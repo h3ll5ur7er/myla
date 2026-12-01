@@ -4,7 +4,7 @@ Which of the tasks open on 18 November 2026 (at `dd57b05`: 110 of 567 not done) 
 
 Brought up to date on 27 November 2026 (at `28fc64a`: 157 of 618 not done). Since the first version, [[MYLA-758]] and [[MYLA-861]] were built and wait in review, round 7's proposals were accepted, and D313's modules landed ([[MYLA-956]] to [[MYLA-971]], all in review): std.image, std.png, std.draw and std.font are what phase 3 of [[Project/GUI-plan]] builds on. The image lanes also filed the compiler's costs they measured, which bear on the renderer's speed (below).
 
-Again on 1 December 2026 (at `ef259b4`: 160 of 621 not done), after a view was painted with the new modules ([[Project/GUI-plan/Rendering]]): [[MYLA-929]] joins the table below, and the std.font and std.draw additions the probe asks for have no tasks yet.
+Again on 1 December 2026 (at `ef259b4`: 160 of 621 not done), after a view was painted with the new modules ([[Project/GUI-plan/Rendering]]): [[MYLA-929]] joins the table below, and the std.font and std.draw additions the probe asks for are [[MYLA-976]] to [[MYLA-982]] since that day, in round 8's packages ([[Project/Follow-up-plan#round-8-2026-12-01]]) with [[MYLA-589]], the language changes ([[MYLA-987]] to [[MYLA-991]]), std.window (D314, [[MYLA-984]] to [[MYLA-986]]) and a task group ([[MYLA-992]]).
 
 [TOC]
 

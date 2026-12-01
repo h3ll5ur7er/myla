@@ -163,3 +163,93 @@ The concurrency lane is merged on its own as soon as it is done; the other four 
 **Then, the native runners** ([[MYLA-926]], D296): CI's tests on `ubuntu-24.04-arm` and `windows-latest` instead of qemu and Wine, which stay for local experiments only.
 
 Not in a wave: [[MYLA-885]] (the poller in Myla's terms) would rewrite the poller in every platform module, after both platform lanes; [[MYLA-799]] (the website) waits for its agent. The tasks round 7 left in `review` wait for the owner's sign-off.
+
+## Round 8 (2026-12-01)
+
+The open tasks grouped into packages that run side by side, each by one sub-agent (Claude Opus 5.5) in a worktree of its own, with one coordinator that hands out the packages, merges them and keeps master building. Planned on 2026-12-01 at `ef259b4`, when 160 of 621 tasks were open: 75 waiting for the owner's review, 85 to work on, to which this round adds 17 new ones ([[MYLA-976]] to [[MYLA-992]]) from the GUI plan ([[Project/GUI-plan]], D314) and the owner's request for the language changes (long statements over several lines, a call's trailing block, and the small forms beside them).
+
+The packages are cut by the files they touch. Two packages that share a file touch different functions of it, and their merge order is given.
+
+### Wave 1: twelve packages side by side
+
+| Package | Tasks, in the lane's order | Files | Merges |
+| --- | --- | --- | --- |
+| **L1** Lines and lists | [[MYLA-589]] (long statements over several lines), [[MYLA-988]] (`if` and `for` as list elements) | `selfhost/lexer.my`, the parser's list literal, `grammar/`, the tree-sitter grammar, the language pages, the skill | 4th |
+| **L2** Calls | [[MYLA-987]] (named arguments), [[MYLA-989]] (`.Title` where an enum is expected), [[MYLA-991]] (a variant as a function value), [[MYLA-990]] (a call's trailing block, its two steps) | the parser's calls and primary expressions, `selfhost/checker.my` (`fill_in`, expected types), `grammar/`, the language pages, the skill | 5th, on L1 |
+| **C** Compiler bugs | [[MYLA-948]], [[MYLA-952]], [[MYLA-953]], [[MYLA-954]], [[MYLA-972]], [[MYLA-902]], [[MYLA-624]], [[MYLA-775]], [[MYLA-718]], [[MYLA-724]] | `selfhost/checker.my`, `lower.my`, `interp.my`, `harness.my`, `gen_main.my`, the assembly's symbol names | 1st |
+| **S** Native speed | [[MYLA-949]] (`list.filled`), [[MYLA-951]] (slices), [[MYLA-950]] (`float32` through `float64`), [[MYLA-947]] (small `var self` methods across modules), then [[MYLA-929]] (aarch64's 5×: find the cause, fix what is one), and [[MYLA-368]] as far as time allows | `selfhost/lower.my`, `inline.my`, `ir_x86.my`, `ir_a64.my`, `lib/std/list.my`, `lib/std/slice.my`, `benchmarks/` | 2nd |
+| **T** Tasks and the runtime | [[MYLA-992]] (a task group), [[MYLA-296]] (the timer lock), [[MYLA-531]] (four events a wait), [[MYLA-885]] (the poller in Myla's terms), [[MYLA-887]], [[MYLA-928]] (a worker's address space), [[MYLA-504]] | `lib/std/task.my`, `lib/std/rt.my`, the poller's functions of `lib/std/platform*.my` | 3rd |
+| **W** Windows on a screen | [[MYLA-984]] (Unix sockets) beside [[MYLA-985]] (std.window and its headless backend), then [[MYLA-986]] (X11) | `lib/std/net.my`, the socket functions of `lib/std/platform*.my`, `lib/std/window*.my` (new) | 6th |
+| **F** Fonts | [[MYLA-976]] (where every character is), [[MYLA-977]] (truncation), [[MYLA-978]] (a font set, the system's fonts), [[MYLA-979]] (text under a scale, a bounded cache) | `lib/std/font.my` | any |
+| **D** Drawing | [[MYLA-980]] (clip to a path), [[MYLA-981]] (layers, shadows), [[MYLA-982]] (scroll, BGRA, a faster mask blend) | `lib/std/draw.my`, one function of `lib/std/image.my` | any |
+| **U** Unicode | [[MYLA-983]] | `lib/std/unicode.my` (new), its generator, the vendored conformance files | any |
+| **M** Library leftovers | [[MYLA-910]], [[MYLA-911]] (floats' shortest digits), [[MYLA-377]] (`std.num` on `std.bigint`), [[MYLA-628]] (panics that point at the caller), [[MYLA-927]], [[MYLA-530]] (std.http's parked responses and keep-alive cost), [[MYLA-189]] (the helpers duplicated across the tools) | `lib/std/num.my`, `lib/std/http.my`, the modules [[MYLA-628]] names, `tools/` | any |
+| **X** Website | [[MYLA-630]], [[MYLA-799]], [[MYLA-739]], under [[MYLA-159]] | `website/` | any |
+| **B** Board and documents | [[MYLA-193]] (a heading per decision), [[MYLA-194]] (the board validated in CI), [[MYLA-582]] (the skill's stale claims), [[MYLA-288]] (hard expectations for the recorded answers), [[MYLA-234]] (a tutorial and a Why Myla page), [[MYLA-195]], [[MYLA-155]] (the project tool's lock file and the language server's dependencies) | `docs/`, `tasks/`, `.github/`, the skill, `tests/burn/` golden files, `selfhost/project*.my`, `tools/lsp/` | last (it rewrites `Decisions.md`) |
+
+**X** and **B** need no compiler and can start at once on any day.
+
+Dependencies between packages, each answered inside the lane so that nobody waits:
+
+- **W on D**: X11 shows BGRA words, which [[MYLA-982]] adds to std.image. Until D is merged, W keeps a private conversion in `window_x11.my` and names it on the task; the coordinator replaces it.
+- **F on U**: [[MYLA-976]]'s cursor moves by characters until std.unicode's grapheme clusters exist; the box that uses them stays open on the task.
+- **L2 on L1**: [[MYLA-989]]'s rule for a line that starts with `.` is [[MYLA-589]]'s. L2 starts from L1's first commit for [[MYLA-589]] (the coordinator hands it over as soon as its tests pass), not from the end of L1.
+- **C, S and L2 share `checker.my` or `lower.my`** in different functions (C: name resolution, the harness's defaults, the lowering of a `match` arm; S: the lowering of list builtins and method calls; L2: call arguments). The merge order above puts the bug fixes under the features.
+
+### Wave 2: after wave 1 is merged
+
+| Package | Tasks | Why it waits |
+| --- | --- | --- |
+| **G** Grammar tooling | [[MYLA-154]] (the TextMate grammar from the EBNF), [[MYLA-583]] (Myla's own keyword list), [[MYLA-188]] (the language server's completion and cancellation), [[MYLA-196]] (snippets) | It generates from the grammar that L1 and L2 change |
+| **K** One table for builtins | [[MYLA-181]], [[MYLA-185]] (layout constants and a typed table of runtime helpers) | It rewrites the dispatch in the checker, the interpreter and the lowering, which five packages of wave 1 touch. Alone, on the merged tree |
+| **H** The `#test` convention | [[MYLA-184]] (1,164 functions of `selfhost/` without cases) | Mechanical and everywhere in `selfhost/`; split by file among several agents once nothing else is open there |
+| **N** Windows on Windows | [[MYLA-930]], [[MYLA-932]], [[MYLA-940]], [[MYLA-944]], [[MYLA-863]], [[MYLA-760]], [[MYLA-780]], [[MYLA-886]], [[MYLA-888]], [[MYLA-945]], [[MYLA-946]], under [[MYLA-926]] and [[MYLA-165]] | Its tests run on CI's Windows runner (D296), so the lane works through pull-request runs, one change at a time; it can run beside wave 1 if the coordinator opens its pull request early |
+| **V** std.window's other backends | Windows (`user32`, `gdi32`, a window procedure on a thread of the platform layer's), the browser (a canvas and a host-driven loop): tasks to write once [[MYLA-985]]'s interface is accepted | The interface first; Windows also needs N's runner |
+
+### Not in this round
+
+| Tasks | Why |
+| --- | --- |
+| The 75 tasks in `review` | Built; they wait for the owner. A review round as [[Project/Review-2026-11-17]] was (read-only agents that re-run each task's evidence and write verdicts) can run beside wave 1 on request: package **R** |
+| [[MYLA-433]] (private fields), [[MYLA-434]] (async trait methods), [[MYLA-227]] (bodies checked against bounds), [[MYLA-274]] (non-reentrant actor methods) | Each starts with a design the owner decides. One agent can write the four proposals beside wave 1 (package **P**, documents only); [[MYLA-433]] is the one the GUI plan asks for before a framework's API is published |
+| [[MYLA-245]], [[MYLA-262]], [[MYLA-265]], [[MYLA-269]], [[MYLA-272]], [[MYLA-62]] | The platform and toolchain structure: design rounds, partly decided since (D130, D209, D305, D306, D314) |
+| [[MYLA-166]], [[MYLA-241]], [[MYLA-505]], [[MYLA-164]] | The C FFI both ways and macOS: large, and each a design first |
+| [[MYLA-257]], [[MYLA-317]], [[MYLA-260]], [[MYLA-259]], [[MYLA-270]], [[MYLA-776]], [[MYLA-777]], [[MYLA-116]] | Research or large backend work (register allocation, the interpreter's speed, debug information), or work that needs hardware ([[MYLA-270]]) |
+| [[MYLA-63]], [[MYLA-314]], [[MYLA-165]], [[MYLA-159]], [[MYLA-926]] | Umbrellas: they close when their tasks do |
+
+### Rules for a lane
+
+An agent is given its package's tasks and this section.
+
+1. Read `AGENTS.md`, the `myla` skill and your tasks. Work in a worktree of your own, on a branch `r8/<package>` from the round's branch. Take your tasks in the order given; set each to `in-progress` when you start it.
+2. Change only the files your package owns. A helper you need from another package is written privately in your own file and named on the task.
+3. Write the test first and see it fail. A language or compiler change is tested on both runners (`run_source_both_now`), registered for aarch64 and wasm32, and keeps the bootstrap's fixed point (`scripts/bootstrap.sh`). A library change passes `myla test lib/std/<m>.my --stdlib lib`, then `--native`.
+4. Never run `scripts/update-seed.sh` and never commit a seed or `selfhost/embedded_std.my`; don't commit the generated tree-sitter files either (`editor/tree-sitter-myla/src/`, `grammar.js`): say on the task that the grammar changed. If your work can't go on without a new seed (the compiler or std must *use* what you added, D207), stop at the compiler's side and tell the coordinator.
+5. New syntax isn't used in `selfhost/` or `lib/std/` in this round.
+6. A decision your task proposes is written into the task as a proposed row, with the number the coordinator gave your package, not into `Decisions.md`. A follow-up you find is a new task with an ID from your package's block.
+7. When a task is done: self-review the diff, tick its boxes with evidence (test output before and after, measurements, program output), set it to `review`, commit with the task's ID, and report to the coordinator. A task you can't finish stays `in-progress` with what blocks it written down.
+
+| Package | Decision numbers | Task IDs for follow-ups |
+| --- | --- | --- |
+| L1 | D315, D316 | MYLA-993 to 999 |
+| L2 | D317 to D321 | MYLA-1000 to 1009 |
+| C | D322, D323 | MYLA-1010 to 1019 |
+| S | D324, D325 | MYLA-1020 to 1029 |
+| T | D326, D327 | MYLA-1030 to 1039 |
+| W | D328 to D330 | MYLA-1040 to 1049 |
+| F | D331 | MYLA-1050 to 1059 |
+| D | D332 | MYLA-1060 to 1069 |
+| U | D333 | MYLA-1070 to 1079 |
+| M | D334 | MYLA-1080 to 1089 |
+| X, B | D335, D336 | MYLA-1090 to 1099 |
+
+Unused numbers are given back at the end; the image branch had to renumber its tasks and its decision past master's, which this table avoids.
+
+### The coordinator
+
+1. Opens the round's branch, starts the lanes, and answers their questions; hands L2 its start from L1.
+2. Merges finished lanes in the order of the table, one at a time. After each merge: regenerates `selfhost/embedded_std.my` and the tree-sitter grammar, runs `scripts/bootstrap.sh` (the fixed point) and `scripts/check-seed.sh`, then the suites the merge touches, then `scripts/test.sh` before the round's pull request.
+3. Makes the `Stage:` commits (D207), at most one after the compiler packages and one after the library ones.
+4. Writes the proposed decisions into `Decisions.md` for the owner to accept, replaces the private helpers, renumbers nothing.
+5. Re-runs the GUI plan's probes on the merged tree ([[Project/GUI-plan/Rendering]]: the frame's times and the picture's bytes) and records what the speed and drawing packages changed.
+6. Opens one pull request for wave 1 with every lane's evidence linked, and reports what is left.

@@ -76,7 +76,7 @@ Bigger directions, collected as tasks in the `Roadmap ideas` epic: three are don
 | Debugger | [[MYLA-66]] | First step: line tables ([[MYLA-71]]) |
 | Better error messages | [[MYLA-65]] | Files, spans, notes, several errors per run |
 | A project tool like cargo | [[MYLA-64]] | Manifest, dependencies, `myla new/build/run/test`; grows out of `selfhost/main.my` |
-| A declarative GUI system inspired by SwiftUI | [[MYLA-63]] | **On hold** until everything else fits; GPU APIs would need a C FFI |
+| A declarative GUI system inspired by SwiftUI | [[MYLA-63]] | Planned ([[Project/GUI-plan]]): drawing and fonts are std modules (D313), the window layer too (D314), and their next steps and the language changes it wants are tasks of round 8 ([[Project/Follow-up-plan#round-8-2026-12-01]]); GPU drawing would need a C FFI |
 
 ## Proposed after 1.0
 

@@ -210,6 +210,6 @@ Compiler and platform tasks have their own pull requests, staging a seed when th
 
 ## Left out
 
-- **Graphics, audio, GUI and databases.** These are packages for the project tool ([[Architecture/Project-tool]]), not std. Image files, image processing, 2D drawing and fonts are pure computation, and are std modules by D313 ([[Project/Standard-library-roadmap/Images-vision-and-fonts]], [[MYLA-956]]). Displays, windows and the GUI stay out either way.
+- **Graphics, audio, GUI and databases.** These are packages for the project tool ([[Architecture/Project-tool]]), not std. Image files, image processing, 2D drawing and fonts are pure computation, and are std modules by D313 ([[Project/Standard-library-roadmap/Images-vision-and-fonts]], [[MYLA-956]]). Windows are a std module too, `std.window`, by D314 ([[MYLA-985]]): they need the platform layer. The GUI framework above them stays out.
 - **A full YAML, XML Schema or HTTP/2.** Each would be a size 8. The subsets above cover the common use.
 - **Dynamic dispatch for streams** (`[Box<dyn Read>]`). Myla has no trait objects ([[Language/Methods-and-traits]]). Generic adapters and an enum of known stream kinds cover the cases seen so far.

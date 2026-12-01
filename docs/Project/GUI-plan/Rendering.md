@@ -74,7 +74,7 @@ What the numbers say:
 
 ## What the probe found missing or awkward
 
-In the order the framework would meet it. None is a design problem; each is a function or a field to add to std.draw or std.font, or a decision about the framework's own code.
+In the order the framework would meet it; each has a task since 2026-12-01 (1 and 8: [[MYLA-979]]; 2: [[MYLA-976]]; 3: [[MYLA-977]], [[MYLA-983]]; 4: [[MYLA-978]]; 5: [[MYLA-980]]; 6: [[MYLA-981]]; 7 and 10: [[MYLA-982]]). None is a design problem; each is a function or a field to add to std.draw or std.font, or a decision about the framework's own code.
 
 | # | Finding | Effect | Answer |
 | --- | --- | --- | --- |
