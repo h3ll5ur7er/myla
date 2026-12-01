@@ -76,9 +76,9 @@ sequenceDiagram
 
 ### Under the interpreter
 
-Interpreted pixel loops are about 1,200 times slower than native ones (a 1080p fill takes 4.9 s, [[Project/GUI-plan#what-was-measured-and-tried]]). So the display list is where `myla run` hands over: the core and the program are interpreted and produce a display list; one primitive passes it to the renderer compiled into the `myla` binary, as `std.net`'s primitives pass to the compiled std today. The core's own work per event (rebuild, compare, layout) stays interpreted; whether that is fast enough for a tree of a thousand elements is the first thing phase 2 measures, and it is why [[MYLA-317]] matters.
+Interpreted pixel loops are about 1,200 times slower than native ones (a 1080p fill takes 4.9 s, [[Project/GUI-plan#what-was-measured-and-tried]]), and painting a real view with std.draw and std.font about 2,900 times: 9.3 s a frame against 3.2 ms, while the view's build and layout take 25 ms interpreted ([[Project/GUI-plan/Rendering]], 2026-12-01). So the display list is where `myla run` hands over: the core and the program are interpreted and produce a display list; one primitive passes it to the renderer compiled into the `myla` binary, as `std.net`'s primitives pass to the compiled std today. The core's own work per event (rebuild, compare, layout) stays interpreted; whether that is fast enough for a tree of a thousand elements is the first thing phase 2 measures, and it is why [[MYLA-317]] matters.
 
-The same seam serves every other renderer: a GPU one, the browser's canvas calls, a system's text. std.draw is the natural renderer behind it, but under `myla run` it is interpreted today like any other std module ([[Project/GUI-plan/Gaps#r4-compiled-std-code-under-the-interpreter]]).
+The same seam serves every other renderer: a GPU one, the browser's canvas calls, a system's text. std.draw is the natural renderer behind it, but under `myla run` it is interpreted today like any other std module ([[Project/GUI-plan/Gaps#r4-compiled-std-code-under-the-interpreter]]); the four ways out, and which is recommended, are on [[Project/GUI-plan/Rendering#under-the-interpreter]].
 
 ## State and effects
 
@@ -122,7 +122,7 @@ pub enum Event {
 pub fun open(title: str, width: int, height: int) -> Result<Window, WindowError>
 // impl Window:
 //     async fun next_event(self) -> Option<Event>
-//     fun present(self, pixels: [uint32], damage: [Rect]) -> Result<(), WindowError>
+//     fun present(self, pixels: Image8, damage: [Rect]) -> Result<(), WindowError>   // std.draw's RGBA; converted per platform
 //     fun request_frame(self)
 //     fun set_title(self, title: str)
 //     fun close(self)

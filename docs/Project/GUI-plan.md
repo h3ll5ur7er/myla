@@ -4,6 +4,8 @@ A brainstorm of 18 November 2026 for the next phase of development: a cross-plat
 
 Brought up to date with master on 2026-11-27 (at `28fc64a`): std.draw, std.font, std.image and std.png exist now (D313, [[MYLA-956]]), so text and drawing are no longer missing and phase 3 builds on them; D313 also says where drawing and fonts live, which touches decision 1; [[MYLA-758]] (one Linux platform layer) and [[MYLA-861]] (Windows' heap commit) are built and in review, and round 7's proposals were accepted. The program and the probes' error messages were checked again and still hold.
 
+Brought up to date again on 2026-12-01 (at `ef259b4`), this time by using the new modules: a view was laid out and painted with std.draw and std.font ([[Project/GUI-plan/Rendering]]). Natively a whole 960×640 frame takes 3 ms and a changed label 0.15 ms; interpreted the same frame takes 9 s, with the same picture to the byte. That reorders the phases (pixels come with the core, not after it), settles decision 2 in practice, and adds decision 8: how `myla run` runs a GUI program. Since 27 November master also got the comparison with other languages and the 32-bit division ([[MYLA-973]], [[MYLA-974]], [[MYLA-975]]).
+
 [SUBPAGES]
 
 | Page | Answers |
@@ -17,6 +19,7 @@ Brought up to date with master on 2026-11-27 (at `28fc64a`): std.draw, std.font,
 | [[Project/GUI-plan/Testing-and-automation]] | Five levels from `#test` on a model to the built program driven over a socket; pictures, replay, generated tests |
 | [[Project/GUI-plan/Styling]] | Themes as data, inherited attributes, control styles as functions, named styles, the platform look |
 | [[Project/GUI-plan/Concurrency]] | The UI task and its inbox, jobs, actors as services, what crosses between tasks, cancelling, and the task group that is missing |
+| [[Project/GUI-plan/Rendering]] | A view painted with std.draw and std.font: the picture, the times native and interpreted, ten findings, and four ways to run GUI programs under `myla run` |
 | [[Project/GUI-plan/Dependency-injection]] | Three forms that work today (records of functions, bounds, a type alone), services kept out of the model, and context parameters (`using`) as a language proposal |
 
 [TOC]
@@ -89,6 +92,7 @@ Done on 2026-11-18 at `dd57b05`, on a 4-CPU Xeon at 2.1 GHz, with the tools buil
 | Bindings (`Binding<T>` with a two-way `map`), a view found by its id and edited, a theme decoded with `#derive(Toml)`, a button style as a function of its state, a message log encoded to JSON and replayed | Checks; prints the same under `myla run` and natively (at `4ad9493`) |
 | A UI task over an inbox channel, actions that post messages, jobs run by `task.workers`, an actor reporting progress through a sender while a scripted user keeps pressing a button (182 lines) | Checks and runs under `myla run` and natively: the presses land between the progress reports ([[Project/GUI-plan/Concurrency]], at `f78f57c`) |
 | Services as a record of functions (async ones and an actor behind it), as a bounded type parameter, and as a type alone; a fake swapped in under `#test` | Checks; passes under `myla test`, prints the same under `myla run` and natively (at `c507ef2`). `impl Trait for` an actor and `#derive(Eq)` on a struct with a function field are refused |
+| The counter view laid out and painted at 960×640 with std.draw and std.font, hit-tested, encoded as PNG (185 lines, at `ef259b4`, 2026-12-01) | Native: 3.2 ms a whole frame, 0.15 ms for a changed label, 16 to 17 ms for a 1080p page of 5,680 glyphs. Interpreted: 9.3 s a frame. The same PNG bytes from both ([[Project/GUI-plan/Rendering]]) |
 | Filling a 1920×1080 `[uint32]` in a plain Myla loop, native | 4 ms a frame (2 ns a pixel) |
 | Source-over blending the same area, native | 10 to 15 ms a frame |
 | The same two loops under `myla run` (at 192×108, scaled by 100) | 4.9 s and 24 s a frame: about 1,200 and 1,600 to 2,400 times slower |
@@ -102,20 +106,21 @@ In the order they block work. Each has a recommendation on the page that discuss
 | # | Decision | Recommendation |
 | --- | --- | --- |
 | 1 | **Where the GUI lives**: std, an official package, or both ([[MYLA-245]]; the owner leaned toward std). Since D313 (2026-11-24) 2D drawing and TrueType fonts are std modules, std.draw and std.font, and the roadmap's "left out" says displays, windows and the GUI stay out of std | Both: the window layer, the renderer and text in std (the window layer needs primitives, the renderer compiled speed under `myla run`), the declarative framework as a package of pure Myla. D313 settled the renderer's and text's foundations as recommended; the window layer in std goes against D313's "displays and windows stay out", so that part is for the owner to settle again, with [[MYLA-245]] |
-| 2 | **Who draws**: Myla's own renderer everywhere, or each system's drawing and text | Myla's own: the same pixels on every target, golden-image tests, no FFI for Linux. Native text and GPU drawing can replace the renderer behind the display list later |
+| 2 | **Who draws**: Myla's own renderer everywhere, or each system's drawing and text | Myla's own: the same pixels on every target, golden-image tests, no FFI for Linux. Native text and GPU drawing can replace the renderer behind the display list later. Settled in practice since D313: std.draw and std.font exist, give the same picture interpreted and natively, and paint a window in 3 ms ([[Project/GUI-plan/Rendering]]) |
 | 3 | **The state model**: a model with messages, shared state cells, or both | Both, in that order: the model with messages first (no language change, testable with `#test`), then cells for a view's own state once type-erased storage exists |
 | 4 | **Type-erased storage**: a cell primitive in std, an `Any` type, or trait objects | A cell primitive first (small, std-only), trait objects as a language feature of their own later |
 | 5 | **Grammar**: none, tier 1, tier 2 or tier 3 | Tier 1 before the framework's API is published (named arguments change every signature); tiers 2 and 3 after the framework has been used without them |
 | 6 | **Names**: `vstack` and `text` (Myla's convention for functions) or `VStack` and `Text` (SwiftUI's look) | Lower-case for functions; capitalised only where a `view` declaration makes them types (tier 3) |
-| 7 | **The first targets** | A headless target and the terminal first, then X11 on Linux, Windows, the browser, then Wayland and macOS |
+| 7 | **The first targets** | A headless target that draws into a `Canvas` (and the terminal, off the critical path), then X11 on Linux, Windows, the browser, then Wayland and macOS |
+| 8 | **How `myla run` runs a GUI program**: std.draw is pure Myla (D313), so interpreted it paints a frame in 9 s. Build and run natively, compiled std modules under the interpreter, a display-list primitive, or wait for a faster interpreter ([[Project/GUI-plan/Rendering#under-the-interpreter]]) | A display-list primitive for the framework, and `myla run` building natively (0.4 s for the probe) until it exists |
 
 ## Proposed phases
 
 Each phase ends with something that runs and is tested; none needs the one after it.
 
 1. **Decisions and prerequisites**: the table above, and the tasks of [[Project/GUI-plan/Prerequisites]].
-2. **The declarative core without pixels**: view values, state, the element tree, layout, events and focus, against a headless target (a tree and a grid of character cells) and the terminal through `std.term`. This proves the API on every target and under the interpreter with no platform work.
-3. **Pixels without a window**: the software renderer, fonts and text, PNG output; golden-image tests on every target. std.draw, std.font and std.png exist (D313), so what is left here is the display list, its executor over std.draw, damage, and the golden-image tests.
+2. **The declarative core, drawing from the start**: view values, state, the element tree, layout, events and focus, against a headless target that paints into a std.draw `Canvas` and dumps its tree; pictures compared natively (`myla test --native`). In parallel, as std work that doesn't wait for the GUI's design: std.font's cursor positions and truncation, std.draw's path clip ([[Project/GUI-plan/Rendering#what-the-probe-found-missing-or-awkward]]). The terminal target is optional here: it tests state, identity and focus under the interpreter in milliseconds, but nothing waits for it.
+3. **The display list and the interpreter**: the display list between the core and std.draw, damage rectangles, and decision 8's answer, so that `myla run` shows a window at a usable speed.
 4. **The first window**: X11 on Linux, both architectures.
 5. **Windows**, then **the browser**.
 6. **Later**: Wayland, macOS, accessibility, input methods, animation, a GPU renderer.

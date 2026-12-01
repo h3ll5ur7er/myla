@@ -4,6 +4,8 @@ Which of the tasks open on 18 November 2026 (at `dd57b05`: 110 of 567 not done) 
 
 Brought up to date on 27 November 2026 (at `28fc64a`: 157 of 618 not done). Since the first version, [[MYLA-758]] and [[MYLA-861]] were built and wait in review, round 7's proposals were accepted, and D313's modules landed ([[MYLA-956]] to [[MYLA-971]], all in review): std.image, std.png, std.draw and std.font are what phase 3 of [[Project/GUI-plan]] builds on. The image lanes also filed the compiler's costs they measured, which bear on the renderer's speed (below).
 
+Again on 1 December 2026 (at `ef259b4`: 160 of 621 not done), after a view was painted with the new modules ([[Project/GUI-plan/Rendering]]): [[MYLA-929]] joins the table below, and the std.font and std.draw additions the probe asks for have no tasks yet.
+
 [TOC]
 
 ## Before any GUI code
@@ -25,6 +27,8 @@ Brought up to date on 27 November 2026 (at `28fc64a`: 157 of 618 not done). Sinc
 | [[MYLA-181]] | backlog | One builtin table for the checker, the interpreter and the lowering. The window layer adds a dozen or more primitives, each of which is written in three places today |
 | [[MYLA-296]], [[MYLA-531]], [[MYLA-755]] | backlog, backlog, review | The timer lock taken at every loop top while a timer is armed, the poller taking four events a wait, and how often a busy worker looks at the poller. An animating window keeps a timer armed all the time and gets input in bursts |
 | [[MYLA-317]] | backlog | The interpreter's speed. Under `myla run` the framework's rebuild, diff and layout are interpreted on every event; only the pixels can be handed to compiled code ([[Project/GUI-plan/Architecture#under-the-interpreter]]) |
+| [[MYLA-929]] | backlog | Programs built for aarch64 run about 5 times slower than x86-64's on a comparable machine. The probe's 3.2 ms frame would be about 16 ms there, the whole budget of a frame at 60 a second; this is the one compiler task that decides whether the renderer is fast enough on a target |
+| [[MYLA-973]], [[MYLA-974]], [[MYLA-975]] | review | The comparison with 22 other runtimes and an FFT, and integers of at most 32 bits divided with the 32-bit instruction. They say where Myla's native code stands and what it costs past the cache; nothing in them blocks the GUI |
 | [[MYLA-368]], [[MYLA-257]] | backlog | x86-64 code quality in hot loops and register allocation on intervals. The renderer's inner loops are such loops: a plain fill takes 2 ns a pixel today, several times a `memset` |
 | [[MYLA-949]], [[MYLA-950]], [[MYLA-951]], [[MYLA-947]] | todo | Filed by the image lanes (2026-11-24 and 25): `list.filled` pushes one element at a time, so allocating a pixel buffer costs a pass over it; native `float32` arithmetic goes through `float64` and back; a slice copies element by element; small `var self` methods of another module's struct cost 1.7 to 2.6 times the loop by hand. std.draw's coordinates are `float32`, and it allocates its rasteriser's rows and every mask with `list.filled`, so each of them bears on a frame's cost |
 | [[MYLA-314]] (Unicode, #10 of [[Project/Standard-library-roadmap]]; text layout, #9) | todo | Grapheme clusters for the text cursor, line-break opportunities, case mapping beyond ASCII. std.font's layout ([[MYLA-969]]) breaks lines at spaces and tabs only, and #10 still has no task of its own |
