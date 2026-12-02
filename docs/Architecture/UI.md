@@ -48,7 +48,7 @@ fun body(self, cx: Context<Msg, ()>) -> View {
 
 **Containers** take their children last, as `[View]`, so a trailing block collects them (D321) and the settings come first as named arguments (D317): `vstack(spacing: 8, alignment: .Leading) { … }`, `hstack(spacing: 8, alignment: .Center) { … }`, `zstack(alignment: .Center) { … }`, and with a list, `vstack(children: views)`. `group { … }` has no layout of its own: its children join the container it is in, each with the group's modifiers. `for_each(items, key) { (it) => row(it) }` is a group whose rows carry the key (`f"{key(it)}"`), for identity. An `if` without `else` and a `for` collect too, in a block and in a list literal (D316).
 
-**Leaves**: `text(s)`, `image(img)` (an `Image8`, its pixels as points), `rectangle()`, `rounded(r)`, `capsule()`, `circle()`, `spacer(min: 0)`, `divider()`, `empty()`. The controls the core needs to be tried are here too: `button(label, action)` (and `button_view(view, action)`), `toggle(label, binding)`, `text_field(placeholder, binding)`, `slider(binding, from:, to:)`; the rest of the controls are [[MYLA-1186]].
+**Leaves**: `text(s)`, `image(img)` (an `Image8`, its pixels as points), `rectangle()`, `rounded(r)`, `capsule()`, `circle()`, `spacer(min: 0)`, `divider()`, `empty()`. The controls the core needs to be tried are here too: `button(label, action)` (and `button_view(view, action)`), `toggle(label, binding)`, `text_field(placeholder, binding)`, `slider(binding, min:, max:)`; the rest of the controls are [[MYLA-1186]].
 
 **Modifiers** are methods that return a changed copy. Numbers of points are whole (`int`) at the API (D352): an integer literal never becomes a float in Myla, and `padding(8)` reads better than `padding(8.0)`; layout computes in `float`.
 
