@@ -98,6 +98,10 @@ pub const IMPLICIT_ENUM: str = "%implicit"
 // (D320): its last argument until the checker knows what it is.
 pub const BLOCK_ARG: str = "%block"
 
+// The function a collecting block's statement is a call of, `%collect(x)`,
+// until the checker knows whether `x` is added to the list (D321).
+pub const COLLECT: str = "%collect"
+
 
 #test([])[Parser { toks: [], pos: 0, allow_struct_lit: true, next_id: 0, errs: [], pending: None, resume: 0, unwinding: false, stopped: false, depth: 0, stmt_match: false, skip_tests: false, sites: [], elems: false, chain: 0 }]
 pub fun new_parser(toks: [Token]) -> Parser {

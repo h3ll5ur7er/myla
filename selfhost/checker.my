@@ -12,7 +12,7 @@
 // collected, up to MAX_ERRORS: the same errors in the same order as types.py
 // (MYLA-65, D80).
 
-from .parser import parse_source, parse_qualified, Parsed, expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of, is_let_else_marker, named_arg_name, IMPLICIT_ENUM, BLOCK_ARG
+from .parser import parse_source, parse_qualified, Parsed, expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of, is_let_else_marker, named_arg_name, IMPLICIT_ENUM, BLOCK_ARG, COLLECT
 from .ast import int_text, is_unread_body
 from .util import format_specs
 from std.fmt import parse_spec, spec_need
@@ -2598,6 +2598,7 @@ pub struct Checker {
     resolved: [int32: Type],        // expr node id -> resolved type (v0.8 interp side table)
     call_defaults: [int32: [Expr]], // call node id -> the defaults it leaves to its trailing parameters (D136)
     rewrites: [int32: Expr],        // node id -> the node `fill_in` puts in its place, same id: a call with named arguments as its positional one (D317)
+    collects: [int32: Collect],     // a collecting block's statement (`%collect(x)`), by its id: the list it adds to (D321)
     fill_decls: [int32: bool],      // the declarations holding a recorded default, `for` over an iterator or rename: those `fill_in` rewrites (MYLA-382)
     errs: [CheckErr],               // the errors of the functions checked so far (MYLA-65, D80)
     warnings: [CheckErr],           // D95: the warnings found, in the order found
@@ -2701,7 +2702,7 @@ fun new_checker(decls: [Decl]) -> Checker {
         allow_self: false, type_params: [], bounds_cur: [],
         cur_ret: None, has_cur_ret: false, ret_at: None, loop_depth: 0, defer_at: -1,
         frames: [], lambda_infer_active: false, lambda_depth: 0, cur_decl: -1, lambda_infer: [], stmt_match: false,
-        resolved: [:], call_defaults: [:], rewrites: [:], errs: [], warnings: [], primitives: false, called: [:], lazy_bodies: no_lazy_bodies(), read_bodies: [:], read_ids: [:], std_impls: [:], allowed: [], impl_allows: [], method_decl_allows: [], mains: [],
+        resolved: [:], call_defaults: [:], rewrites: [:], collects: [:], errs: [], warnings: [], primitives: false, called: [:], lazy_bodies: no_lazy_bodies(), read_bodies: [:], read_ids: [:], std_impls: [:], allowed: [], impl_allows: [], method_decl_allows: [], mains: [],
         skipped_decls: [:], skipped_fns: [:], broken_impls: [:], redefined: [:],
         lost_methods: [:], lost_traits: [:], failed_consts: [:], bodies: false,
         call_kind: "", call_kind_id: -1, targs_taken: -1, open_at: -1, col_open: [], col_lits: [], tp_fields: [:], tp_fields_ready: false, prelude_needed: false, lazy_prelude: [:], call_target: "", call_mutates: false, fun_name: "", handovers: [:], become_words: [], passed_on: [],
@@ -4880,15 +4881,19 @@ impl Checker {
     // its parameters (`{ (x) => … }`), one that is one expression is the
     // lambda's value (`{ k + 1 }`), any other its body. Checked against the
     // function type and put in the block's place (its id kept) by `fill_in`.
-    #test(checker_on("enum E { A, B(int) }"), expr_of("1"), expr_of("1"), None)[Err(CheckErr { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 2 }, msg: "a block after a call is its last argument, a function, but nothing is expected there", decl: -1, notes: [] })]
+    #test(checker_on("enum E { A, B(int) }"), expr_of("1"), expr_of("1"), None)[Err(CheckErr { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 2 }, msg: "a block after a call is its last argument, a function or a list, but nothing is expected there", decl: -1, notes: [] })]
     fun infer_block_arg(var self, e: Expr, lam: Expr, expected: Option<Type>) -> Result<Type, CheckErr> {
+        match expected {
+            Some(Type.TList(el)) => { return self.collecting_block(e, lam, el) },
+            _ => {},
+        }
         let ft = match expected { Some(t) => strip_async(t), None => Type.TError }
         let is_async = match expected { Some(Type.TAsync(f)) => true, _ => false }
         let nparams = match ft {
             Type.TFunc(ps, r) => ps.len(),
             _ => {
                 let what = match expected { Some(t) => format("'{}' is expected there", type_name(t)), None => "nothing is expected there" }
-                return Err(terr_at(e.line, e.col, e.sp, format("a block after a call is its last argument, a function, but {}", what)))
+                return Err(terr_at(e.line, e.col, e.sp, format("a block after a call is its last argument, a function or a list, but {}", what)))
             },
         }
         let b = match lam.kind { ExprKind.Lambda(ps, rt, ExprOrBlock.EB_Block(bl), asy) => bl, _ => Block { line: e.line, col: e.col, sp: e.sp, stmts: [] } }
@@ -4928,6 +4933,115 @@ impl Checker {
         self.rewrites[e.id] = fun_lam
         self.fill_decls[self.cur_decl] = true
         return Ok(t)
+    }
+
+    // A call's trailing block `e` where a list of `elem` is expected (D321,
+    // MYLA-990 step 2): the call `((%list0) => { var %list = %list0; …;
+    // return %list })([])`, whose statements collect (`collect_block`), put
+    // in the block's place by `fill_in`; the list's type.
+    fun collecting_block(var self, e: Expr, lam: Expr, elem: Type) -> Result<Type, CheckErr> {
+        let b = match lam.kind { ExprKind.Lambda(ps, rt, ExprOrBlock.EB_Block(bl), asy) => bl, _ => Block { line: e.line, col: e.col, sp: e.sp, stmts: [] } }
+        let list = format("%list{}", e.id)
+        let start = list + "_0"
+        let lt = Type.TList(elem)
+        var stmts: [Stmt] = [Stmt { id: self.fresh_id(), line: b.line, col: b.col, sp: b.sp, kind: StmtKind.VarDecl("var", list, None, Expr { id: self.fresh_id(), line: b.line, col: b.col, sp: b.sp, kind: ExprKind.Name(start) }) }]
+        for st in self.collect_block(b, list, elem)?.stmts { stmts.push(st) }
+        stmts.push(Stmt { id: self.fresh_id(), line: b.line, col: b.col, sp: b.sp, kind: StmtKind.ReturnS(Some(Expr { id: self.fresh_id(), line: b.line, col: b.col, sp: b.sp, kind: ExprKind.Name(list) }), false) })
+        let param = Param { line: b.line, col: b.col, sp: b.sp, name: start, ty: None, default: None }
+        let fun_lam = Expr { id: self.fresh_id(), line: lam.line, col: lam.col, sp: lam.sp, kind: ExprKind.Lambda([param], None, ExprOrBlock.EB_Block(Block { line: b.line, col: b.col, sp: b.sp, stmts: stmts }), false) }
+        self.expect_value(fun_lam, Some(Type.TFunc([lt], Some(lt))))?
+        let empty = Expr { id: self.fresh_id(), line: e.line, col: e.col, sp: e.sp, kind: ExprKind.ListLit([]) }
+        self.record_type(empty.id, Some(lt))
+        let call = Expr { id: e.id, line: e.line, col: e.col, sp: e.sp, kind: ExprKind.Call(fun_lam, [empty], []) }
+        self.mark_call(call, "value", "", false, "", false)
+        self.rewrites[e.id] = call
+        self.fill_decls[self.cur_decl] = true
+        return Ok(lt)
+    }
+
+    // The block `b` of a collecting block, or a block inside it, its
+    // expression statements made `%collect(x)` (`infer_collect` decides
+    // what each is once its type is known) and the blocks of its `if`,
+    // `for`, `while` and `match` statements collecting too (D321). A
+    // `return` or `become` is an error: the block is no function's body.
+    fun collect_block(var self, b: Block, list: str, elem: Type) -> Result<Block, CheckErr> {
+        var out: [Stmt] = []
+        for st in b.stmts {
+            let k = match st.kind {
+                StmtKind.ExprStmt(x) => StmtKind.ExprStmt(self.collect_expr(x, list, elem)?),
+                StmtKind.IfS(c, then, el) => StmtKind.IfS(c, self.collect_block(then, list, elem)?, self.collect_else(el, list, elem)?),
+                StmtKind.WhileS(c, body) => StmtKind.WhileS(c, self.collect_block(body, list, elem)?),
+                StmtKind.ForS(v, lo, hi, body, it) => StmtKind.ForS(v, lo, hi, self.collect_block(body, list, elem)?, it),
+                StmtKind.ReturnS(v, bec) => { return Err(terr_at(st.line, st.col, st.sp, format("a collecting block can't '{}': it isn't a function's body, it gives the list", if bec { "become" } else { "return" }))) },
+                _ => st.kind,
+            }
+            out.push(Stmt { id: st.id, line: st.line, col: st.col, sp: st.sp, kind: k })
+        }
+        return Ok(Block { line: b.line, col: b.col, sp: b.sp, stmts: out })
+    }
+
+    fun collect_else(var self, el: Option<ElseTail>, list: str, elem: Type) -> Result<Option<ElseTail>, CheckErr> {
+        return match el {
+            Some(ElseTail.ElseBlock(b)) => Ok(Some(ElseTail.ElseBlock(self.collect_block(b, list, elem)?))),
+            Some(ElseTail.ElseIf(s)) => {
+                let inner = self.collect_block(Block { line: s.line, col: s.col, sp: s.sp, stmts: [s] }, list, elem)?
+                Ok(Some(ElseTail.ElseIf(inner.stmts[0])))
+            },
+            None => Ok(None),
+        }
+    }
+
+    // An expression statement of a collecting block: a `match` statement
+    // with its arms collecting, any other expression `%collect(x)`.
+    fun collect_expr(var self, x: Expr, list: str, elem: Type) -> Result<Expr, CheckErr> {
+        match x.kind {
+            ExprKind.MatchE(sc, arms) => {
+                var arms2: [MatchArm] = []
+                for a in arms {
+                    let body = match a.body {
+                        ExprOrBlock.EB_Block(bl) => ExprOrBlock.EB_Block(self.collect_block(bl, list, elem)?),
+                        ExprOrBlock.EB_Expr(y) => ExprOrBlock.EB_Expr(self.collect_expr(y, list, elem)?),
+                    }
+                    arms2.push(MatchArm { line: a.line, col: a.col, sp: a.sp, pattern: a.pattern, guard: a.guard, body: body })
+                }
+                return Ok(Expr { id: x.id, line: x.line, col: x.col, sp: x.sp, kind: ExprKind.MatchE(sc, arms2) })
+            },
+            _ => {},
+        }
+        let call = Expr { id: self.fresh_id(), line: x.line, col: x.col, sp: x.sp, kind: ExprKind.Call(Expr { id: self.fresh_id(), line: x.line, col: x.col, sp: x.sp, kind: ExprKind.Name(COLLECT) }, [x], []) }
+        self.collects[call.id] = Collect { list: list, elem: elem }
+        return Ok(call)
+    }
+
+    // `%collect(x)`, a statement of a collecting block (D321): a value of
+    // the element type is pushed to the list, a list of them extends it, a
+    // statement without a value stays one; anything else is an error.
+    fun infer_collect(var self, e: Expr, args: [Expr]) -> Result<Option<Type>, CheckErr> {
+        let c = self.collects[e.id]
+        let x = args[0]
+        let lt = Type.TList(c.elem)
+        let t = match self.infer(x, Some(c.elem))? {
+            Some(t) => t,
+            None => {
+                self.rewrites[e.id] = x
+                return Ok(None)
+            },
+        }
+        var method = ""
+        if type_eq(t, c.elem) { method = "push" } else if type_eq(t, lt) { method = "extend" }
+        if method == "" {
+            if is_unit(t) {
+                self.rewrites[e.id] = x
+                return Ok(None)
+            }
+            return Err(terr_at(x.line, x.col, x.sp, format("a statement of a block collecting '{}' gives a '{}': only a '{}', a '{}' or no value can stand there", type_name(lt), type_name(t), type_name(c.elem), type_name(lt))))
+        }
+        let target = Expr { id: self.fresh_id(), line: x.line, col: x.col, sp: x.sp, kind: ExprKind.Name(c.list) }
+        let callee = Expr { id: self.fresh_id(), line: x.line, col: x.col, sp: x.sp, kind: ExprKind.GetField(target, method) }
+        let add = Expr { id: e.id, line: e.line, col: e.col, sp: e.sp, kind: ExprKind.Call(callee, [x], []) }
+        self.infer_node(add, None)?
+        self.rewrites[e.id] = add
+        return Ok(None)
     }
 
     #test(checker_on("fun f(n: int) -> int { return n * 2 }"), expr_of("1 + 2 * 3"), "-", expr_of("1 + 2 * 3"), None)[Ok(Type.TInt(32, true))]
@@ -11325,6 +11439,7 @@ impl Checker {
         }
         let name = match callee.kind { ExprKind.Name(nm) => nm, _ => "" }
         if name == "" { return self.infer_indirect_call(e, callee, args) }
+        if name == COLLECT && self.collects.contains(e.id) { return self.infer_collect(e, args) }
         if self.redefined.contains(name) { return Err(poisoned()) }   // written against the left-out redefinition (MYLA-110)
         if starts_with_dunder(name) && is_builtin_func(name) {
             // raw memory outside the standard library: an error (the review
@@ -13861,6 +13976,10 @@ fun is_name_byte(b: uint8) -> bool {
 // cost every program, a hello world too, check time). The rebuilt nodes keep
 // their ids, so the side tables (types, the calls' targets) still apply; a
 // default's nodes are shared by the calls it fills, as they have one type.
+
+// A statement of a collecting block (D321): the variable of the list it
+// adds to, and the list's element type.
+pub struct Collect { list: str, elem: Type }
 
 pub struct Fills { defaults: [int32: [Expr]], fors: [int32: Stmt], renames: [int32: str], rewrites: [int32: Expr] }
 
