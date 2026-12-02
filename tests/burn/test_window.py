@@ -403,7 +403,11 @@ class X11(unittest.TestCase):
             x.send(wid, 0, x.struct.pack("<BBHII5I", 33, 32, 0, wid, protocols, delete, 0, 0, 0, 0))
             x.sync()
             x.s.close()
-            rest, err = proc.communicate(timeout=60)
+            # read on through the same buffered stream: communicate() would skip
+            # what readline() already took into its buffer (a lost "resize")
+            rest = proc.stdout.read()
+            err = proc.stderr.read()
+            proc.wait(60)
         finally:
             proc.kill()
         return first + ready + rest, err, proc.returncode, wid
