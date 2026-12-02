@@ -47,6 +47,7 @@ The conventions (D164): operations on built-in types are methods (`s.split(",")`
 | `std.bigint` | [[Language/Standard-library/Bigint]] | `BigInt`, integers of any size: arithmetic with Karatsuba and recursive division, `pow`, the three divisions, parsing and printing in any radix |
 | `std.str` | [[Language/Standard-library/Str]] | Methods on `str`: search, split, trim, case, padding, replace |
 | `std.text` | [[Language/Standard-library/Text]] | A `Scanner` for hand-written parsers, `ints` (every integer in a line), word wrap, aligned columns, `indent` and `dedent` |
+| `std.unicode` | [[Language/Standard-library/Unicode]] | Text beyond ASCII (Unicode 15.1, imported): grapheme clusters (`graphemes`, `next_grapheme`, `prev_grapheme`), line break opportunities (`line_breaks`), the full case mappings (`to_upper`, `to_lower`, `to_title`, `fold`), `category`, `is_alphabetic`, `is_numeric`, `is_whitespace`, `char_width` and `width` |
 | `std.fmt` | [[Language/Standard-library/Fmt]] | Format specs and the helpers of `Format` impls |
 | `std.math` | [[Language/Standard-library/Math]] | Floating-point functions after fdlibm |
 | `std.algebra` | [[Language/Standard-library/Algebra]] | The traits `Zero`, `One`, `Identity` (`Vec3.zero()`, `Mat4.identity()`, `T.zero()`), on every number type; `sum`, `product` |
