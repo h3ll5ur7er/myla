@@ -329,3 +329,29 @@ Open after wave 2: the round-trips test on native aarch64 (to be watched through
 ### Accepted (2026-12-02)
 
 The owner reviewed and accepted D315 to D346 as proposed (the 21 of those numbers that were used); pull request #91 with both waves is merged. With D322 accepted, [[MYLA-1010]] (a dropped `Result` warns) can be built: its 31 places in the repository's own sources are listed on the task. With D345, [[MYLA-1146]] builds the page's loop on the browsers' promise integration first.
+
+## Round 9 (2026-12-02)
+
+The declarative framework itself, on what round 8 built, by the owner's choices of 2026-12-02: a model with messages first and view-local state later; the framework in `lib/ui`, next to `lib/std`; private fields ([[MYLA-433]]) later, together with view-local state; and `myla run` as build-and-run with a new `myla interp` for the interpreter. Round 8's rules for a lane hold.
+
+### Wave 1
+
+| Package | Tasks, in order | Files |
+| --- | --- | --- |
+| **U** The framework's core | [[MYLA-1182]] (views, modifiers, layout), [[MYLA-1183]] (the element tree, events, painting), [[MYLA-1184]] (the app loop), [[MYLA-1185]] (the test driver and pictures) | `lib/ui/` (new), `docs/Architecture/UI.md` |
+| **R** `run` and `interp` | [[MYLA-1180]] | `selfhost/main.my`, `driver.my`, the docs, the skill, the suites' helpers |
+| **P** A second library | [[MYLA-1181]] | `selfhost/loader.my`, `stdroot.my`, the embedding, the project tool, the language server |
+| **F** Two open findings | [[MYLA-1165]] (a `#test` on a method whose `impl` is in another module never runs), then [[MYLA-1010]] (a dropped `Result` warns, D322) | `selfhost/interp.my`, `harness.my`, `checker.my`; the 31 places |
+
+U doesn't wait for P: inside `lib/ui` the modules import each other relatively, and its tests are files of that directory, run with `--stdlib lib`. `import ui.…` from a program outside comes with P, and the examples in `examples/` with wave 2.
+
+### Wave 2
+
+[[MYLA-1186]] (the controls), [[MYLA-1187]] (scroll views and lists), [[MYLA-1188]] (examples, the guide, the reference), side by side once U is merged.
+
+| Package | Decision numbers | Task IDs for follow-ups |
+| --- | --- | --- |
+| U | D351 to D355 | MYLA-1190 to 1199 |
+| R | D349 | MYLA-1200 to 1204 |
+| P | D350 | MYLA-1205 to 1209 |
+| F | D356 | MYLA-1210 to 1214 |
