@@ -7094,6 +7094,7 @@ impl Checker {
 
     #test(checker_on("fun main() { print(1 + 2) }"), block_of("{ }"), None, true)[Ok(ArmBody.ABValue(None, None))]
     fun check_arm_block(var self, bl: Block, expected: Option<Type>, as_stmt: bool) -> Result<ArmBody, CheckErr> {
+        self.warn_lone_minus(bl.stmts)
         let n = bl.stmts.len()
         var i = 0
         while i < n {
@@ -7733,6 +7734,7 @@ pub struct LValue { ty: Type, mutable: bool }
 impl Checker {
     #test(checker_on("[int]"), Block { line: 7, col: 12, sp: SrcSpan { sline: 7, scol: 12, eline: 7, ecol: 14 }, stmts: [] })[Ok(0)]
     fun check_block(var self, b: Block) -> Result<int32, CheckErr> {
+        self.warn_lone_minus(b.stmts)
         self.push_scope()
         for s in b.stmts { self.check_stmt(s)? }
         self.pop_scope()
@@ -10081,6 +10083,39 @@ impl Checker {
     }
 }
 
+// The statements of `stmts` (their indices) that are a unary `-` alone,
+// on the line right after a statement that ends in a value (a `let`, an
+// assignment, an expression, a `return` with a value) and indented deeper
+// than it: a line the writer meant to go on, which a `-` doesn't (D315,
+// MYLA-994).
+#test([stmt_of("let x = 1"), Stmt { id: 9, line: 2, col: 9, sp: SrcSpan { sline: 2, scol: 9, eline: 2, ecol: 12 }, kind: StmtKind.ExprStmt(expr_of("-2")) }])[[1]]
+#test([stmt_of("let x = 1"), Stmt { id: 9, line: 2, col: 1, sp: SrcSpan { sline: 2, scol: 1, eline: 2, ecol: 4 }, kind: StmtKind.ExprStmt(expr_of("-2")) }])[[]] // not deeper
+#test([stmt_of("let x = 1"), Stmt { id: 9, line: 3, col: 9, sp: SrcSpan { sline: 3, scol: 9, eline: 3, ecol: 12 }, kind: StmtKind.ExprStmt(expr_of("-2")) }])[[]] // a line between
+#test([stmt_of("break"), Stmt { id: 9, line: 2, col: 9, sp: SrcSpan { sline: 2, scol: 9, eline: 2, ecol: 12 }, kind: StmtKind.ExprStmt(expr_of("-2")) }])[[]] // no value before
+fun lone_minus(stmts: [Stmt]) -> [int32] {
+    var out: [int32] = []
+    var i = 1
+    while i < stmts.len() {
+        let s = stmts[i]
+        let p = stmts[i - 1]
+        let minus = match s.kind {
+            StmtKind.ExprStmt(e) => match e.kind { ExprKind.Unary(op, x) => op == "-", _ => false },
+            _ => false,
+        }
+        let valued = match p.kind {
+            StmtKind.VarDecl(k, n, t, x) => true,
+            StmtKind.DestructDecl(k, b, t, x) => true,
+            StmtKind.Assign(t, v) => true,
+            StmtKind.ExprStmt(x) => true,
+            StmtKind.ReturnS(v, bec) => match v { Some(x) => true, None => false },
+            _ => false,
+        }
+        if minus && valued && p.sp.eline == s.line - 1 && s.col > p.col { out.push(i) }
+        i += 1
+    }
+    return out
+}
+
 // The warnings `#allow` can silence (D161), each by the name its output
 // shows (`warning[primitive]: …`, `diag.warning_name`).
 #test()[["primitive", "reentrancy"]]
@@ -11070,6 +11105,17 @@ impl Checker {
     #test(checker_on("[int]"))[false]
     fun in_std(self) -> bool {
         return self.std_impls.contains(self.cur_decl)
+    }
+
+    // The statements of a block that are a line `- x` after a line that
+    // could have gone on (`lone_minus`), each warned of (MYLA-994, D315):
+    // `let x = 1⏎    - 2` leaves `x == 1`. Not in the standard library.
+    fun warn_lone_minus(var self, stmts: [Stmt]) {
+        if self.in_std() || self.primitives { return }
+        for i in lone_minus(stmts) {
+            let s = stmts[i]
+            self.warnings.push(CheckErr { line: s.line, col: s.col, sp: s.sp, msg: "a line that starts with '-' is a statement of its own: the line before doesn't go on, and this value is dropped (D315)", decl: self.cur_decl, notes: [Note { label: "help", msg: "to subtract it, put the '-' at the end of the line before", line: 0, col: 0, sp: no_span() }] })
+        }
     }
 
     // A call of a `__` primitive outside the standard library: allowed, with
