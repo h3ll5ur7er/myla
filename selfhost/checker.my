@@ -1632,6 +1632,40 @@ fun join_open(a: Type, b: Type) -> Option<Type> {
 // the type the literals had waits for one that fixes a wider type (MYLA-449).
 struct LitColumn { ty: Type, have: bool, first: Expr, slot: int32, fixed: bool, waiting: bool }
 
+// A list literal with an `if` or `for` element while it is checked (D316,
+// MYLA-996): the parser's accumulator `name` (`var %listN = []`, the node
+// `init`), the node of its value (`result`), the element type expected of
+// it, and the column of what is pushed onto it (`col`, opened by the first
+// push), whose type the accumulator takes; the receivers of its pushes,
+// given that type once it is known.
+struct ListBuild { name: str, init: int32, result: int32, exp: Option<Type>, col: Option<LitColumn>, receivers: [int32] }
+
+// The accumulator of a list literal with an `if` or `for` element, as the
+// parser rewrites one (`list_builder`): `match () { _ => { var %listN =
+// []; …; %listN } }`; its name and the nodes of its `[]` and its value.
+fun list_build_of(scrut: Expr, arms: [MatchArm]) -> Option<(str, int32, int32)> {
+    match scrut.kind { ExprKind.TupleLit(es) => { if es.len() > 0 { return None } }, _ => { return None } }
+    if arms.len() != 1 { return None }
+    let b = match arms[0].body { ExprOrBlock.EB_Block(bl) => bl, _ => { return None } }
+    let n = b.stmts.len()
+    if n < 2 { return None }
+    let (name, init) = match b.stmts[0].kind {
+        StmtKind.VarDecl(k, nm, ty, x) => match x.kind {
+            ExprKind.ListLit(es) => (nm, x.id),
+            _ => { return None },
+        },
+        _ => { return None },
+    }
+    if name.len() < 5 || name[0] != '%' || name[1] != 'l' || name[2] != 'i' || name[3] != 's' || name[4] != 't' { return None }
+    return match b.stmts[n - 1].kind {
+        StmtKind.ExprStmt(x) => match x.kind {
+            ExprKind.Name(r) => if r == name { Some((name, init, x.id)) } else { None },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 // Whether `t` holds an `Option` or a `Result` (D182, `prelude_need`).
 #test(Type.TTuple([Type.TStr, Type.TEnum("Option", [Type.TStr])]))[true]
 #test(Type.TMap(Type.TStruct("Box", [Type.TEnum("Result", [Type.TStr, Type.TBool])]), Type.TStr))[true]
@@ -2722,6 +2756,7 @@ pub struct Checker {
     open_at: int32,                 // the list or map literal's element that may leave type parameters open, as holes (MYLA-401)
     col_open: [[Expr]],             // each open literal column's elements with a hole (`LitColumn.slot`)
     col_lits: [[Expr]],             // each open literal column's literals while only literals fix its type (L2)
+    builders: [ListBuild],          // the list literals with an `if` or `for` element being checked, innermost last (MYLA-996)
     tp_fields: [str: bool],         // the names of the fields of a type parameter's type, once `tp_fields_ready` (D178)
     tp_fields_ready: bool,
     prelude_needed: bool,           // whether a type holding an `Option` or a `Result` was compared or hashed
@@ -2784,7 +2819,7 @@ fun new_checker(decls: [Decl]) -> Checker {
         resolved: [:], call_defaults: [:], rewrites: [:], collects: [:], errs: [], warnings: [], primitives: false, called: [:], lazy_bodies: no_lazy_bodies(), read_bodies: [:], read_ids: [:], std_impls: [:], allowed: [], impl_allows: [], method_decl_allows: [], mains: [],
         skipped_decls: [:], skipped_fns: [:], broken_impls: [:], redefined: [:],
         lost_methods: [:], lost_traits: [:], failed_consts: [:], bodies: false,
-        call_kind: "", call_kind_id: -1, targs_taken: -1, open_at: -1, col_open: [], col_lits: [], tp_fields: [:], tp_fields_ready: false, prelude_needed: false, lazy_prelude: [:], call_target: "", call_mutates: false, fun_name: "", handovers: [:], become_words: [], passed_on: [],
+        call_kind: "", call_kind_id: -1, targs_taken: -1, open_at: -1, col_open: [], col_lits: [], builders: [], tp_fields: [:], tp_fields_ready: false, prelude_needed: false, lazy_prelude: [:], call_target: "", call_mutates: false, fun_name: "", handovers: [:], become_words: [], passed_on: [],
         actors: [:], conc_line: 0, conc_col: 0, conc_sp: no_span(), conc_node: -1, in_async: false, self_assignable: false, actor_self: "", builtin_as_method: false, cur_key: "",
         lams: [], awaited: [:], call_key: "", call_async: false, suspended: -1, task_init: false, in_guard: false, neg_lit: -1,
         task_line: 0, task_col: 0, task_sp: no_span(), task_node: -1, fill_decls: [:], renames: [:], mutating_calls: [:],
@@ -4787,7 +4822,7 @@ impl Checker {
             ExprKind.ListLit(elems) => Ok(Some(self.infer_list_lit(e, elems, expected)?)),
             ExprKind.MapLit(entries) => Ok(Some(self.infer_map_lit(e, entries, expected)?)),
             ExprKind.Index(t, i) => Ok(Some(self.infer_index(e, t, i)?)),
-            ExprKind.MatchE(s, arms) => self.infer_match(e, s, arms, expected, as_stmt),
+            ExprKind.MatchE(s, arms) => self.infer_match_or_build(e, s, arms, expected, as_stmt),
             ExprKind.Try(x) => {
                 if self.defer_at >= 0 { return Err(terr_at(e.line, e.col, e.sp, "a deferred block can't use '?': it runs as its block ends")) }
                 Ok(Some(self.infer_try(e, x, expected)?))
@@ -4876,6 +4911,8 @@ impl Checker {
     #test(checker_on("[int]"), Expr { id: 52, line: 4, col: 17, sp: SrcSpan { sline: 4, scol: 17, eline: 4, ecol: 18 }, kind: ExprKind.Name("m") }, "m", None)[Err(CheckErr { line: 4, col: 17, sp: SrcSpan { sline: 4, scol: 17, eline: 4, ecol: 18 }, msg: "unknown name 'm'", decl: -1, notes: [] })]
     fun infer_name(var self, e: Expr, ident: str, expected: Option<Type>) -> Result<Type, CheckErr> {
         if ident == "_" { return Err(terr_at(e.line, e.col, e.sp, "'_' placeholder is only valid as a call argument")) }
+        // a list literal's value, once its elements are checked (MYLA-996)
+        if self.builders.len() > 0 && self.builders[self.builders.len() - 1].result == e.id { return self.builder_result(e) }
         match self.lookup(ident) {
             Some(b) => {
                 if b.task > 0 { return Err(terr_at(e.line, e.col, e.sp, format("'{}' is the result of a child task: read it with 'await {}'", ident, ident))) }
@@ -6203,6 +6240,13 @@ impl Checker {
         // this list may be an element that leaves its type open (MYLA-401)
         let may_open = self.open_at == e.id
         var exp_elem: Option<Type> = drop_hole(list_elem_hint(expected))
+        // the accumulator of a list literal with an `if` or `for` element:
+        // the type expected of the list until its pushes give it one
+        // (`builder_result`, MYLA-996)
+        if elems.len() == 0 && self.builders.len() > 0 && self.builders[self.builders.len() - 1].init == e.id {
+            let b = self.builders[self.builders.len() - 1]
+            return Ok(Type.TList(match b.exp { Some(el) => el, None => hole() }))
+        }
         if elems.len() == 0 {
             match exp_elem { Some(el) => { return Ok(Type.TList(el)) }, None => {} }
             if may_open { return Ok(Type.TList(hole())) }
@@ -6760,6 +6804,85 @@ impl Checker {
 // =========================================================================
 
 impl Checker {
+    // A `match`, or the parser's rewrite of a list literal with an `if` or
+    // `for` element (`list_build_of`), whose accumulator is typed from what
+    // is pushed onto it and the type expected of the list, as a literal's
+    // elements are (D316, MYLA-996).
+    fun infer_match_or_build(var self, e: Expr, scrut: Expr, arms: [MatchArm], expected: Option<Type>, as_stmt: bool) -> Result<Option<Type>, CheckErr> {
+        let (name, init, result) = match list_build_of(scrut, arms) {
+            Some(b) => b,
+            None => { return self.infer_match(e, scrut, arms, expected, as_stmt) },
+        }
+        let depth = self.builders.len()
+        self.builders.push(ListBuild { name: name, init: init, result: result, exp: drop_hole(list_elem_hint(expected)), col: None, receivers: [] })
+        let r = self.infer_match(e, scrut, arms, expected, as_stmt)
+        while self.builders.len() > depth { self.builders.pop() }
+        return r
+    }
+
+    // The innermost list literal being checked whose accumulator is `name`
+    // (`infer_match_or_build`), or -1.
+    fun builder_at(self, name: str) -> int32 {
+        var k = self.builders.len() - 1
+        while k >= 0 {
+            if self.builders[k].name == name { return k }
+            k -= 1
+        }
+        return -1
+    }
+
+    // `%listN.push(x)` onto a list literal's accumulator (`args` the
+    // receiver and `x`): `x` is the next element of its column, checked as a
+    // literal's element is (`column_step`); false for any other push.
+    fun builder_push(var self, args: [Expr]) -> Result<bool, CheckErr> {
+        if args.len() != 2 || self.builders.len() == 0 { return Ok(false) }
+        let n = match args[0].kind { ExprKind.Name(x) => x, _ => { return Ok(false) } }
+        let k = self.builder_at(n)
+        if k < 0 { return Ok(false) }
+        self.check_lvalue(args[0])?
+        self.builders[k].receivers.push(args[0].id)
+        let col = match self.builders[k].col { Some(c) => c, None => self.open_column(args[1]) }
+        self.builders[k].col = Some(self.column_step(col, args[1], self.builders[k].exp)?)
+        return Ok(true)
+    }
+
+    // The value of the innermost list literal being checked: its column
+    // closed, the type its elements share given to its accumulator, to its
+    // `[]` and to the receivers of its pushes, which were checked before
+    // the type was known (`builder_push`).
+    fun builder_result(var self, e: Expr) -> Result<Type, CheckErr> {
+        let b = self.builders[self.builders.len() - 1]
+        var t = Type.TError
+        match b.col {
+            Some(c) => {
+                t = self.close_column(c, false)?
+                self.drop_columns(c.slot)
+            },
+            None => {
+                match b.exp {
+                    Some(el) => { t = el },
+                    None => { return Err(terr_at(e.line, e.col, e.sp, "cannot infer the element type of an empty list `[]`; annotate it (e.g. `: [int]`)")) },
+                }
+            },
+        }
+        let lt = Type.TList(t)
+        self.record_type(b.init, Some(lt))
+        for id in b.receivers { self.record_type(id, Some(lt)) }
+        var i = self.frames.len() - 1
+        while i >= 0 {
+            var j = 0
+            while j < self.frames[i].names.len() {
+                if self.frames[i].names[j] == b.name {
+                    self.frames[i].binds[j].ty = lt
+                    return Ok(lt)
+                }
+                j += 1
+            }
+            i -= 1
+        }
+        return Ok(lt)
+    }
+
     fun infer_match(var self, e: Expr, scrut: Expr, arms: [MatchArm], expected: Option<Type>, as_stmt: bool) -> Result<Option<Type>, CheckErr> {
         let st = self.expect_value(scrut, None)?
         // an arm whose value can't say its type alone (`None`, `[]`,
@@ -11983,6 +12106,7 @@ impl Checker {
             if !type_eq(c_t, Type.TInt(64, true)) { return Err(terr_at(args[0].line, args[0].col, args[0].sp, format("__disarm() takes an 'int64', found '{}'", type_name(c_t)))) }
             return Ok(Some(Type.TBool))
         }
+        if name == "push" && self.builder_push(args)? { return Ok(None) }   // MYLA-996
         if name == "push" || name == "pop" { return self.infer_list_mutation(e, name, args) }
         if name == "contains" || name == "remove" || name == "keys" { return self.infer_map_builtin(e, name, args) }
         if name == "format" { return Ok(Some(self.infer_format(e, args)?)) }
