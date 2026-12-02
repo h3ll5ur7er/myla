@@ -204,12 +204,10 @@ COMMA 37 20 "," end=37:35
 IDENT 37 32 "v" end=37:33
 RPAREN 37 20 ")" end=37:35
 COMMA 37 35 "," end=37:36
-NEWLINE 38 1 "\\n" end=38:1
 IDENT 38 9 "None" end=38:13
 FATARROW 38 14 "=>" end=38:16
 STRING 38 17 "gave up" end=38:26
 COMMA 38 26 "," end=38:27
-NEWLINE 39 1 "\\n" end=39:1
 RBRACE 39 5 "}" end=39:6
 NEWLINE 40 1 "\\n" end=40:1
 RBRACE 40 1 "}" end=40:2

@@ -6,7 +6,6 @@ IDENT 8 5 "value" end=8:10
 COLON 8 10 ":" end=8:11
 IDENT 8 12 "int" end=8:15
 COMMA 8 15 "," end=8:16
-NEWLINE 9 1 "\\n" end=9:1
 RBRACE 9 1 "}" end=9:2
 NEWLINE 10 1 "\\n" end=10:1
 FUN 10 1 "fun" end=10:4

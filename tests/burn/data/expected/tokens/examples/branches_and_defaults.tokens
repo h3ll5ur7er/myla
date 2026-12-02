@@ -290,7 +290,6 @@ COMMA 43 25 "," end=43:43
 IDENT 43 38 "why" end=43:41
 RPAREN 43 25 ")" end=43:43
 COMMA 43 43 "," end=43:44
-NEWLINE 44 1 "\\n" end=44:1
 IDENT 44 13 "Ok" end=44:15
 LPAREN 44 15 "(" end=44:16
 IDENT 44 16 "p" end=44:17
@@ -298,7 +297,6 @@ RPAREN 44 17 ")" end=44:18
 FATARROW 44 19 "=>" end=44:21
 STRING 44 22 "unreachable" end=44:35
 COMMA 44 35 "," end=44:36
-NEWLINE 45 1 "\\n" end=45:1
 RBRACE 45 9 "}" end=45:10
 NEWLINE 46 1 "\\n" end=46:1
 RBRACE 46 5 "}" end=46:6

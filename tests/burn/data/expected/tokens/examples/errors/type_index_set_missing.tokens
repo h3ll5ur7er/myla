@@ -6,7 +6,6 @@ IDENT 4 5 "x" end=4:6
 COLON 4 6 ":" end=4:7
 IDENT 4 8 "float" end=4:13
 COMMA 4 13 "," end=4:14
-NEWLINE 5 1 "\\n" end=5:1
 RBRACE 5 1 "}" end=5:2
 NEWLINE 6 1 "\\n" end=6:1
 IMPL 7 1 "impl" end=7:5

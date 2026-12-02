@@ -7,7 +7,6 @@ LPAREN 5 9 "(" end=5:10
 IDENT 5 10 "int" end=5:13
 RPAREN 5 13 ")" end=5:14
 COMMA 5 14 "," end=5:15
-NEWLINE 6 1 "\\n" end=6:1
 RBRACE 6 1 "}" end=6:2
 NEWLINE 7 1 "\\n" end=7:1
 FUN 8 1 "fun" end=8:4

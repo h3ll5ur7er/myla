@@ -269,14 +269,12 @@ IDENT 62 19 "North" end=62:24
 FATARROW 62 25 "=>" end=62:27
 INT 62 28 "2" int=2 end=62:29
 COMMA 62 29 "," end=62:30
-NEWLINE 63 1 "\\n" end=63:1
 IDENT 63 9 "Direction" end=63:18
 DOT 63 18 "." end=63:19
 IDENT 63 19 "South" end=63:24
 FATARROW 63 25 "=>" end=63:27
 INT 63 28 "0" int=0 end=63:29
 COMMA 63 29 "," end=63:30
-NEWLINE 64 1 "\\n" end=64:1
 IDENT 64 9 "Direction" end=64:18
 DOT 64 18 "." end=64:19
 IDENT 64 19 "East" end=64:23
@@ -285,7 +283,6 @@ IDENT 64 27 "unreachable" end=64:38
 LPAREN 64 38 "(" end=64:39
 RPAREN 64 39 ")" end=64:40
 COMMA 64 40 "," end=64:41
-NEWLINE 65 1 "\\n" end=65:1
 IDENT 65 9 "Direction" end=65:18
 DOT 65 18 "." end=65:19
 IDENT 65 19 "West" end=65:23
@@ -294,7 +291,6 @@ IDENT 65 27 "unreachable" end=65:38
 LPAREN 65 38 "(" end=65:39
 RPAREN 65 39 ")" end=65:40
 COMMA 65 40 "," end=65:41
-NEWLINE 66 1 "\\n" end=66:1
 RBRACE 66 5 "}" end=66:6
 NEWLINE 67 1 "\\n" end=67:1
 RBRACE 67 1 "}" end=67:2

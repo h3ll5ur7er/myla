@@ -1,7 +1,7 @@
 ---
 id: MYLA-758
 title: "One Linux platform layer for x86-64 and aarch64, over the generic system calls"
-type: refactor
+type: improvement
 status: review
 priority: low
 labels: [platforms, linux]

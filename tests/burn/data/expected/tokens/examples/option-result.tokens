@@ -387,7 +387,6 @@ RPAREN 60 13 ")" end=60:14
 FATARROW 60 15 "=>" end=60:17
 STRING 60 18 "ok" end=60:22
 COMMA 60 22 "," end=60:23
-NEWLINE 61 1 "\\n" end=61:1
 IDENT 61 9 "Err" end=61:12
 LPAREN 61 12 "(" end=61:13
 IDENT 61 13 "e" end=61:14
@@ -395,7 +394,6 @@ RPAREN 61 14 ")" end=61:15
 FATARROW 61 16 "=>" end=61:18
 IDENT 61 19 "e" end=61:20
 COMMA 61 20 "," end=61:21
-NEWLINE 62 1 "\\n" end=62:1
 RBRACE 62 5 "}" end=62:6
 NEWLINE 63 1 "\\n" end=63:1
 RBRACE 63 1 "}" end=63:2
@@ -455,12 +453,10 @@ RPAREN 69 15 ")" end=69:16
 FATARROW 69 17 "=>" end=69:19
 IDENT 69 20 "v" end=69:21
 COMMA 69 21 "," end=69:22
-NEWLINE 70 1 "\\n" end=70:1
 IDENT 70 9 "None" end=70:13
 FATARROW 70 14 "=>" end=70:16
 IDENT 70 17 "fallback" end=70:25
 COMMA 70 25 "," end=70:26
-NEWLINE 71 1 "\\n" end=71:1
 RBRACE 71 5 "}" end=71:6
 NEWLINE 72 1 "\\n" end=72:1
 RBRACE 72 1 "}" end=72:2

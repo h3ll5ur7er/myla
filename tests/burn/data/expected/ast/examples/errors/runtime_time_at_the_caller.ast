@@ -1,0 +1,2 @@
+(import (ipath 0 ["std" "time"]) nil "time" false)
+(fun "main" [] nil (block [(vardecl "let" "d" nil (call (getfield (call (getfield (name "time") "seconds") [(int 1 nil false)]) "div_int") [(int 0 nil false)]))]) [] [] nil false)

@@ -19,7 +19,6 @@ IDENT 9 5 "cents" end=9:10
 COLON 9 10 ":" end=9:11
 IDENT 9 12 "int" end=9:15
 COMMA 9 15 "," end=9:16
-NEWLINE 10 1 "\\n" end=10:1
 RBRACE 10 1 "}" end=10:2
 NEWLINE 11 1 "\\n" end=11:1
 IMPL 12 1 "impl" end=12:5

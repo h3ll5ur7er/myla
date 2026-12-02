@@ -6,7 +6,6 @@ IDENT 5 5 "cents" end=5:10
 COLON 5 10 ":" end=5:11
 IDENT 5 12 "int" end=5:15
 COMMA 5 15 "," end=5:16
-NEWLINE 6 1 "\\n" end=6:1
 RBRACE 6 1 "}" end=6:2
 NEWLINE 7 1 "\\n" end=7:1
 IMPL 9 1 "impl" end=9:5

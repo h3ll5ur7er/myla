@@ -41,7 +41,6 @@ RPAREN 5 23 ")" end=5:24
 FATARROW 5 26 "=>" end=5:28
 IDENT 5 29 "r" end=5:30
 COMMA 5 30 "," end=5:31
-NEWLINE 6 1 "\\n" end=6:1
 IDENT 6 9 "Shape" end=6:14
 DOT 6 14 "." end=6:15
 IDENT 6 15 "Rect" end=6:19
@@ -53,14 +52,12 @@ RPAREN 6 24 ")" end=6:25
 FATARROW 6 26 "=>" end=6:28
 TRUE 6 29 "true" end=6:33
 COMMA 6 33 "," end=6:34
-NEWLINE 7 1 "\\n" end=7:1
 IDENT 7 9 "Shape" end=7:14
 DOT 7 14 "." end=7:15
 IDENT 7 15 "Empty" end=7:20
 FATARROW 7 26 "=>" end=7:28
 INT 7 29 "0" int=0 end=7:30
 COMMA 7 30 "," end=7:31
-NEWLINE 8 1 "\\n" end=8:1
 RBRACE 8 5 "}" end=8:6
 NEWLINE 9 1 "\\n" end=9:1
 RBRACE 9 1 "}" end=9:2

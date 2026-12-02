@@ -22,7 +22,6 @@ IDENT 10 5 "v" end=10:6
 COLON 10 6 ":" end=10:7
 IDENT 10 8 "T" end=10:9
 COMMA 10 9 "," end=10:10
-NEWLINE 11 1 "\\n" end=11:1
 RBRACE 11 1 "}" end=11:2
 NEWLINE 12 1 "\\n" end=12:1
 IMPL 13 1 "impl" end=13:5

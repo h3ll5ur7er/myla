@@ -92,25 +92,19 @@ LBRACE 27 16 "{" end=27:17
 NEWLINE 28 1 "\\n" end=28:1
 IDENT 28 5 "Unauthorized" end=28:17
 COMMA 28 17 "," end=28:18
-NEWLINE 29 1 "\\n" end=29:1
 IDENT 29 5 "Success" end=29:12
 COMMA 29 12 "," end=29:13
-NEWLINE 30 1 "\\n" end=30:1
 IDENT 30 5 "NotFound" end=30:13
 COMMA 30 13 "," end=30:14
-NEWLINE 31 1 "\\n" end=31:1
 IDENT 31 5 "ImATeapot" end=31:14
 COMMA 31 14 "," end=31:15
-NEWLINE 32 1 "\\n" end=32:1
 IDENT 32 5 "InternalServerError" end=32:24
 COMMA 32 24 "," end=32:25
-NEWLINE 33 1 "\\n" end=33:1
 IDENT 33 5 "ParseError" end=33:15
 LPAREN 33 15 "(" end=33:16
 IDENT 33 16 "int" end=33:19
 RPAREN 33 19 ")" end=33:20
 COMMA 33 20 "," end=33:21
-NEWLINE 34 1 "\\n" end=34:1
 RBRACE 34 1 "}" end=34:2
 NEWLINE 35 1 "\\n" end=35:1
 IMPL 36 1 "impl" end=36:5
@@ -164,35 +158,30 @@ IDENT 47 20 "ErrorCode" end=47:29
 DOT 47 29 "." end=47:30
 IDENT 47 30 "Success" end=47:37
 COMMA 47 37 "," end=47:38
-NEWLINE 48 1 "\\n" end=48:1
 INT 48 13 "401" int=401 end=48:16
 FATARROW 48 17 "=>" end=48:19
 IDENT 48 20 "ErrorCode" end=48:29
 DOT 48 29 "." end=48:30
 IDENT 48 30 "Unauthorized" end=48:42
 COMMA 48 42 "," end=48:43
-NEWLINE 49 1 "\\n" end=49:1
 INT 49 13 "404" int=404 end=49:16
 FATARROW 49 17 "=>" end=49:19
 IDENT 49 20 "ErrorCode" end=49:29
 DOT 49 29 "." end=49:30
 IDENT 49 30 "NotFound" end=49:38
 COMMA 49 38 "," end=49:39
-NEWLINE 50 1 "\\n" end=50:1
 INT 50 13 "418" int=418 end=50:16
 FATARROW 50 17 "=>" end=50:19
 IDENT 50 20 "ErrorCode" end=50:29
 DOT 50 29 "." end=50:30
 IDENT 50 30 "ImATeapot" end=50:39
 COMMA 50 39 "," end=50:40
-NEWLINE 51 1 "\\n" end=51:1
 INT 51 13 "500" int=500 end=51:16
 FATARROW 51 17 "=>" end=51:19
 IDENT 51 20 "ErrorCode" end=51:29
 DOT 51 29 "." end=51:30
 IDENT 51 30 "InternalServerError" end=51:49
 COMMA 51 49 "," end=51:50
-NEWLINE 52 1 "\\n" end=52:1
 IDENT 52 13 "_" end=52:14
 FATARROW 52 15 "=>" end=52:17
 IDENT 52 18 "ErrorCode" end=52:27
@@ -202,7 +191,6 @@ LPAREN 52 38 "(" end=52:39
 SELF 52 39 "self" end=52:43
 RPAREN 52 43 ")" end=52:44
 COMMA 52 44 "," end=52:45
-NEWLINE 53 1 "\\n" end=53:1
 RBRACE 53 9 "}" end=53:10
 NEWLINE 54 1 "\\n" end=54:1
 RBRACE 54 5 "}" end=54:6
@@ -235,35 +223,30 @@ IDENT 60 23 "Success" end=60:30
 FATARROW 60 31 "=>" end=60:33
 STRING 60 34 "Success" end=60:43
 COMMA 60 43 "," end=60:44
-NEWLINE 61 1 "\\n" end=61:1
 IDENT 61 13 "ErrorCode" end=61:22
 DOT 61 22 "." end=61:23
 IDENT 61 23 "Unauthorized" end=61:35
 FATARROW 61 36 "=>" end=61:38
 STRING 61 39 "Unauthorized" end=61:53
 COMMA 61 53 "," end=61:54
-NEWLINE 62 1 "\\n" end=62:1
 IDENT 62 13 "ErrorCode" end=62:22
 DOT 62 22 "." end=62:23
 IDENT 62 23 "NotFound" end=62:31
 FATARROW 62 32 "=>" end=62:34
 STRING 62 35 "Not Found" end=62:46
 COMMA 62 46 "," end=62:47
-NEWLINE 63 1 "\\n" end=63:1
 IDENT 63 13 "ErrorCode" end=63:22
 DOT 63 22 "." end=63:23
 IDENT 63 23 "ImATeapot" end=63:32
 FATARROW 63 33 "=>" end=63:35
 STRING 63 36 "I'm a teapot" end=63:50
 COMMA 63 50 "," end=63:51
-NEWLINE 64 1 "\\n" end=64:1
 IDENT 64 13 "ErrorCode" end=64:22
 DOT 64 22 "." end=64:23
 IDENT 64 23 "InternalServerError" end=64:42
 FATARROW 64 43 "=>" end=64:45
 STRING 64 46 "Internal Server Error" end=64:69
 COMMA 64 69 "," end=64:70
-NEWLINE 65 1 "\\n" end=65:1
 IDENT 65 13 "ErrorCode" end=65:22
 DOT 65 22 "." end=65:23
 IDENT 65 23 "ParseError" end=65:33
@@ -273,7 +256,6 @@ RPAREN 65 36 ")" end=65:37
 FATARROW 65 38 "=>" end=65:40
 STRING 65 41 "This is not the error you are looking for. It is the answer to life, the universe, and everything." end=65:141
 COMMA 65 141 "," end=65:142
-NEWLINE 66 1 "\\n" end=66:1
 IDENT 66 13 "ErrorCode" end=66:22
 DOT 66 22 "." end=66:23
 IDENT 66 23 "ParseError" end=66:33
@@ -288,7 +270,6 @@ COMMA 66 43 "," end=66:101
 IDENT 66 95 "code" end=66:99
 RPAREN 66 43 ")" end=66:101
 COMMA 66 101 "," end=66:102
-NEWLINE 67 1 "\\n" end=67:1
 RBRACE 67 9 "}" end=67:10
 NEWLINE 68 1 "\\n" end=68:1
 RBRACE 68 5 "}" end=68:6

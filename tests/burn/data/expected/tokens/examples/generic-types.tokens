@@ -9,7 +9,6 @@ IDENT 19 5 "value" end=19:10
 COLON 19 10 ":" end=19:11
 IDENT 19 12 "T" end=19:13
 COMMA 19 13 "," end=19:14
-NEWLINE 20 1 "\\n" end=20:1
 RBRACE 20 1 "}" end=20:2
 NEWLINE 21 1 "\\n" end=21:1
 STRUCT 22 1 "struct" end=22:7
@@ -25,12 +24,10 @@ IDENT 23 5 "first" end=23:10
 COLON 23 10 ":" end=23:11
 IDENT 23 12 "A" end=23:13
 COMMA 23 13 "," end=23:14
-NEWLINE 24 1 "\\n" end=24:1
 IDENT 24 5 "second" end=24:11
 COLON 24 11 ":" end=24:12
 IDENT 24 13 "B" end=24:14
 COMMA 24 14 "," end=24:15
-NEWLINE 25 1 "\\n" end=25:1
 RBRACE 25 1 "}" end=25:2
 NEWLINE 26 1 "\\n" end=26:1
 ENUM 27 1 "enum" end=27:5
@@ -105,14 +102,12 @@ RPAREN 41 21 ")" end=41:22
 FATARROW 41 23 "=>" end=41:25
 IDENT 41 26 "v" end=41:27
 COMMA 41 27 "," end=41:28
-NEWLINE 42 1 "\\n" end=42:1
 IDENT 42 9 "Maybe" end=42:14
 DOT 42 14 "." end=42:15
 IDENT 42 15 "Nothing" end=42:22
 FATARROW 42 23 "=>" end=42:25
 IDENT 42 26 "fallback" end=42:34
 COMMA 42 34 "," end=42:35
-NEWLINE 43 1 "\\n" end=43:1
 RBRACE 43 5 "}" end=43:6
 NEWLINE 44 1 "\\n" end=44:1
 RBRACE 44 1 "}" end=44:2
@@ -191,14 +186,12 @@ LPAREN 52 41 "(" end=52:42
 IDENT 52 42 "rest" end=52:46
 RPAREN 52 46 ")" end=52:47
 COMMA 52 47 "," end=52:48
-NEWLINE 53 1 "\\n" end=53:1
 IDENT 53 9 "List" end=53:13
 DOT 53 13 "." end=53:14
 IDENT 53 14 "Nil" end=53:17
 FATARROW 53 18 "=>" end=53:20
 INT 53 21 "0" int=0 end=53:22
 COMMA 53 22 "," end=53:23
-NEWLINE 54 1 "\\n" end=54:1
 RBRACE 54 5 "}" end=54:6
 NEWLINE 55 1 "\\n" end=55:1
 RBRACE 55 1 "}" end=55:2
@@ -281,14 +274,12 @@ LPAREN 61 49 "(" end=61:50
 IDENT 61 50 "rest" end=61:54
 RPAREN 61 54 ")" end=61:55
 COMMA 61 55 "," end=61:56
-NEWLINE 62 1 "\\n" end=62:1
 IDENT 62 9 "List" end=62:13
 DOT 62 13 "." end=62:14
 IDENT 62 14 "Nil" end=62:17
 FATARROW 62 18 "=>" end=62:20
 INT 62 21 "0" int=0 end=62:22
 COMMA 62 22 "," end=62:23
-NEWLINE 63 1 "\\n" end=63:1
 RBRACE 63 5 "}" end=63:6
 NEWLINE 64 1 "\\n" end=64:1
 RBRACE 64 1 "}" end=64:2

@@ -6,7 +6,6 @@ IDENT 5 5 "name" end=5:9
 COLON 5 9 ":" end=5:10
 STR 5 11 "str" end=5:14
 COMMA 5 14 "," end=5:15
-NEWLINE 6 1 "\\n" end=6:1
 RBRACE 6 1 "}" end=6:2
 NEWLINE 7 1 "\\n" end=7:1
 IMPL 8 1 "impl" end=8:5

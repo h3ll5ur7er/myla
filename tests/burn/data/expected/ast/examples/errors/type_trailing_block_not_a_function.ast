@@ -1,0 +1,2 @@
+(fun "clamp" [(param "x" (tref "int" [])) (param "limit" (tref "int" []))] (tref "int" []) (block [(if (binary ">" (name "x") (name "limit")) (block [(return (name "limit"))]) nil) (return (name "x"))]) [] [] nil false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (name "clamp") [(int 5 nil false) (binary "%block" (hole) (lambda [] nil (block [(exprstmt (int 3 nil false))])))])]))]) [] [] nil false)

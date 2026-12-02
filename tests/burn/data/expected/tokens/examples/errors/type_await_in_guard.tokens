@@ -44,12 +44,10 @@ RPAREN 9 25 ")" end=9:26
 FATARROW 9 27 "=>" end=9:29
 STRING 9 30 "big" end=9:35
 COMMA 9 35 "," end=9:36
-NEWLINE 10 1 "\\n" end=10:1
 IDENT 10 9 "_" end=10:10
 FATARROW 10 11 "=>" end=10:13
 STRING 10 14 "small" end=10:21
 COMMA 10 21 "," end=10:22
-NEWLINE 11 1 "\\n" end=11:1
 RBRACE 11 5 "}" end=11:6
 NEWLINE 12 1 "\\n" end=12:1
 RBRACE 12 1 "}" end=12:2

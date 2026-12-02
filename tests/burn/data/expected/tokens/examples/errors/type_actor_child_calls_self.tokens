@@ -27,7 +27,6 @@ LBRACKET 11 9 "[" end=11:10
 IDENT 11 10 "int" end=11:13
 RBRACKET 11 13 "]" end=11:14
 COMMA 11 14 "," end=11:15
-NEWLINE 12 1 "\\n" end=12:1
 RBRACE 12 1 "}" end=12:2
 NEWLINE 13 1 "\\n" end=13:1
 IMPL 14 1 "impl" end=14:5

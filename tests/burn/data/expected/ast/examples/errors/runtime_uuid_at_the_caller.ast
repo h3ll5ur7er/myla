@@ -1,0 +1,3 @@
+(import (ipath 0 ["std" "uuid"]) nil "uuid" false)
+(import (ipath 0 ["std" "random"]) nil "random" false)
+(fun "main" [] nil (block [(vardecl "var" "g" nil (call (getfield (name "uuid") "generator") [(call (getfield (name "random") "seeded") [(int 1 "u64" false)])])) (vardecl "let" "u" nil (call (getfield (name "g") "v7") [(unary "-" (int 1 nil false))]))]) [] [] nil false)

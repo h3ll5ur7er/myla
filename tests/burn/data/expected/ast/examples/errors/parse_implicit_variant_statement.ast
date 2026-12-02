@@ -1,0 +1,1 @@
+err 15 9 15:9-15:10 parse: a statement can't start with '.': a line that starts with '.' continues the line before it (D315), and a block's first line has none to continue; write 'E.Name' for a variant (D318)

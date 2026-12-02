@@ -1,0 +1,35 @@
+IMPORT 6 1 "import" end=6:7
+IDENT 6 8 "std" end=6:11
+DOT 6 11 "." end=6:12
+IDENT 6 12 "http" end=6:16
+AS 6 17 "as" end=6:19
+IDENT 6 20 "http" end=6:24
+NEWLINE 7 1 "\\n" end=7:1
+FUN 8 1 "fun" end=8:4
+IDENT 8 5 "main" end=8:9
+LPAREN 8 9 "(" end=8:10
+RPAREN 8 10 ")" end=8:11
+LBRACE 8 12 "{" end=8:13
+NEWLINE 9 1 "\\n" end=9:1
+LET 9 5 "let" end=9:8
+IDENT 9 9 "r" end=9:10
+ASSIGN 9 11 "=" end=9:12
+IDENT 9 13 "http" end=9:17
+DOT 9 17 "." end=9:18
+IDENT 9 18 "request" end=9:25
+LPAREN 9 25 "(" end=9:26
+STRING 9 26 "GET" end=9:31
+COMMA 9 31 "," end=9:32
+STRING 9 33 "http://localhost/" end=9:52
+RPAREN 9 52 ")" end=9:53
+DOT 9 53 "." end=9:54
+IDENT 9 54 "with_limits" end=9:65
+LPAREN 9 65 "(" end=9:66
+MINUS 9 66 "-" end=9:67
+INT 9 67 "1" int=1 end=9:68
+COMMA 9 68 "," end=9:69
+INT 9 70 "0" int=0 end=9:71
+RPAREN 9 71 ")" end=9:72
+NEWLINE 10 1 "\\n" end=10:1
+RBRACE 10 1 "}" end=10:2
+EOF 11 1 "" end=11:1

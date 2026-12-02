@@ -6,7 +6,6 @@ IDENT 8 5 "v" end=8:6
 COLON 8 6 ":" end=8:7
 IDENT 8 8 "int" end=8:11
 COMMA 8 11 "," end=8:12
-NEWLINE 9 1 "\\n" end=9:1
 RBRACE 9 1 "}" end=9:2
 NEWLINE 10 1 "\\n" end=10:1
 HASH 13 1 "#" end=13:2
@@ -69,12 +68,10 @@ INT 22 9 "1" int=1 end=22:10
 FATARROW 22 11 "=>" end=22:13
 STRING 22 14 "one" end=22:19
 COMMA 22 19 "," end=22:20
-NEWLINE 23 1 "\\n" end=23:1
 IDENT 23 9 "_" end=23:10
 FATARROW 23 11 "=>" end=23:13
 STRING 23 14 "many" end=23:20
 COMMA 23 20 "," end=23:21
-NEWLINE 24 1 "\\n" end=24:1
 RBRACE 24 5 "}" end=24:6
 NEWLINE 25 1 "\\n" end=25:1
 RBRACE 25 1 "}" end=25:2
@@ -224,22 +221,18 @@ INT 50 10 "1" int=1 end=50:11
 FATARROW 50 12 "=>" end=50:14
 STRING 50 15 "minus one" end=50:26
 COMMA 50 26 "," end=50:27
-NEWLINE 51 1 "\\n" end=51:1
 INT 51 9 "0" int=0 end=51:10
 FATARROW 51 12 "=>" end=51:14
 STRING 51 15 "zero" end=51:21
 COMMA 51 21 "," end=51:22
-NEWLINE 52 1 "\\n" end=52:1
 INT 52 9 "1" int=1 end=52:10
 FATARROW 52 12 "=>" end=52:14
 STRING 52 15 "one" end=52:20
 COMMA 52 20 "," end=52:21
-NEWLINE 53 1 "\\n" end=53:1
 IDENT 53 9 "_" end=53:10
 FATARROW 53 12 "=>" end=53:14
 STRING 53 15 "other" end=53:22
 COMMA 53 22 "," end=53:23
-NEWLINE 54 1 "\\n" end=54:1
 RBRACE 54 5 "}" end=54:6
 NEWLINE 55 1 "\\n" end=55:1
 RBRACE 55 1 "}" end=55:2

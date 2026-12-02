@@ -46,7 +46,6 @@ IDENT 19 5 "cents" end=19:10
 COLON 19 10 ":" end=19:11
 INT64 19 12 "int64" end=19:17
 COMMA 19 17 "," end=19:18
-NEWLINE 20 1 "\\n" end=20:1
 RBRACE 20 1 "}" end=20:2
 NEWLINE 21 1 "\\n" end=21:1
 IMPL 22 1 "impl" end=22:5

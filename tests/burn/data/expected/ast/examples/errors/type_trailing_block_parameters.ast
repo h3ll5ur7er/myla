@@ -1,0 +1,2 @@
+(fun "each" [(param "xs" (ltype (tref "int" []))) (param "f" (ftype [(tref "int" [])] (ttype [])))] nil (block [(for "x" nil nil (block [(exprstmt (call (name "f") [(name "x")]))]) (name "xs"))]) [] [] nil false)
+(fun "main" [] nil (block [(exprstmt (call (name "each") [(list [(int 1 nil false) (int 2 nil false)]) (binary "%block" (hole) (lambda [] nil (block [(exprstmt (call (name "print") [(int 1 nil false)]))])))]))]) [] [] nil false)

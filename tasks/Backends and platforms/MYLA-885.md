@@ -1,7 +1,7 @@
 ---
 id: MYLA-885
 title: "The poller in Myla's terms: what MYLA-716 left"
-type: refactor
+type: improvement
 status: review
 priority: low
 labels: [platforms, runtime, poller]

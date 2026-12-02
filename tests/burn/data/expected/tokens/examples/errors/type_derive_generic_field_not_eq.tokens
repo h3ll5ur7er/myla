@@ -19,7 +19,6 @@ COLON 6 18 ":" end=6:19
 IDENT 6 20 "T" end=6:21
 RBRACKET 6 21 "]" end=6:22
 COMMA 6 22 "," end=6:23
-NEWLINE 7 1 "\\n" end=7:1
 RBRACE 7 1 "}" end=7:2
 NEWLINE 8 1 "\\n" end=8:1
 FUN 9 1 "fun" end=9:4

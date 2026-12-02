@@ -1,0 +1,2 @@
+(import (ipath 0 ["std" "bitset"]) nil "bitset" false)
+(fun "main" [] nil (block [(vardecl "let" "b" nil (call (getfield (name "bitset") "fixed") [(unary "-" (int 1 nil false))]))]) [] [] nil false)

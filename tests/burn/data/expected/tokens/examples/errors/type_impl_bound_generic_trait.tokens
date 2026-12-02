@@ -9,7 +9,6 @@ IDENT 8 5 "v" end=8:6
 COLON 8 6 ":" end=8:7
 IDENT 8 8 "I" end=8:9
 COMMA 8 9 "," end=8:10
-NEWLINE 9 1 "\\n" end=9:1
 RBRACE 9 1 "}" end=9:2
 NEWLINE 10 1 "\\n" end=10:1
 IMPL 11 1 "impl" end=11:5

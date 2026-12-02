@@ -31,7 +31,6 @@ RBRACE 9 25 "}" end=9:26
 FATARROW 9 27 "=>" end=9:29
 IDENT 9 30 "count" end=9:35
 COMMA 9 35 "," end=9:36
-NEWLINE 10 1 "\\n" end=10:1
 RBRACE 10 5 "}" end=10:6
 NEWLINE 11 1 "\\n" end=11:1
 RBRACE 11 1 "}" end=11:2

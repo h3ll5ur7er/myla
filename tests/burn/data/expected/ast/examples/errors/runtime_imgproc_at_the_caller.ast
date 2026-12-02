@@ -1,0 +1,2 @@
+(import (ipath 0 ["std" "imgproc"]) nil "imgproc" false)
+(fun "main" [] nil (block [(vardecl "let" "k" nil (call (getfield (name "imgproc") "kernel") [(int 2 nil false) (int 2 nil false) (list [(float "f32")])]))]) [] [] nil false)

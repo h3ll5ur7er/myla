@@ -1,0 +1,2 @@
+(import (ipath 0 ["std" "archive"]) nil "archive" false)
+(fun "main" [] nil (block [(vardecl "let" "r" nil (call (getfield (name "archive") "zip_read") [(list []) (unary "-" (int 1 nil false))]))]) [] [] nil false)

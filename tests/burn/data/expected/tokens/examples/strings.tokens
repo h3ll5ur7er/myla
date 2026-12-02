@@ -340,32 +340,26 @@ CHAR 67 9 "'a'" cp=97 end=67:12
 FATARROW 67 13 "=>" end=67:15
 INT 67 16 "1" int=1 end=67:17
 COMMA 67 17 "," end=67:18
-NEWLINE 68 1 "\\n" end=68:1
 CHAR 68 9 "'e'" cp=101 end=68:12
 FATARROW 68 13 "=>" end=68:15
 INT 68 16 "1" int=1 end=68:17
 COMMA 68 17 "," end=68:18
-NEWLINE 69 1 "\\n" end=69:1
 CHAR 69 9 "'i'" cp=105 end=69:12
 FATARROW 69 13 "=>" end=69:15
 INT 69 16 "1" int=1 end=69:17
 COMMA 69 17 "," end=69:18
-NEWLINE 70 1 "\\n" end=70:1
 CHAR 70 9 "'o'" cp=111 end=70:12
 FATARROW 70 13 "=>" end=70:15
 INT 70 16 "1" int=1 end=70:17
 COMMA 70 17 "," end=70:18
-NEWLINE 71 1 "\\n" end=71:1
 CHAR 71 9 "'u'" cp=117 end=71:12
 FATARROW 71 13 "=>" end=71:15
 INT 71 16 "1" int=1 end=71:17
 COMMA 71 17 "," end=71:18
-NEWLINE 72 1 "\\n" end=72:1
 IDENT 72 9 "_" end=72:10
 FATARROW 72 11 "=>" end=72:13
 INT 72 14 "0" int=0 end=72:15
 COMMA 72 15 "," end=72:16
-NEWLINE 73 1 "\\n" end=73:1
 RBRACE 73 5 "}" end=73:6
 NEWLINE 74 1 "\\n" end=74:1
 RBRACE 74 1 "}" end=74:2

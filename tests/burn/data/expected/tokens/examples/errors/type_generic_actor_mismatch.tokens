@@ -9,7 +9,6 @@ IDENT 4 5 "value" end=4:10
 COLON 4 10 ":" end=4:11
 IDENT 4 12 "T" end=4:13
 COMMA 4 13 "," end=4:14
-NEWLINE 5 1 "\\n" end=5:1
 RBRACE 5 1 "}" end=5:2
 NEWLINE 6 1 "\\n" end=6:1
 IMPL 7 1 "impl" end=7:5
