@@ -3168,6 +3168,9 @@ impl CodeGen {
                 return
             }
             let is_u64 = match src { Type.TInt(w, sg) => w == 64 && !sg, _ => false }
+            // `cvtsi2sd` writes only the low half of %xmm0: cleared first, so
+            // that it needn't wait for %xmm0's last value (MYLA-950)
+            self.emit("xorps %xmm0, %xmm0")
             if is_u64 {
                 // uint64 with the high bit set can't go through the signed
                 // cvtsi2sd: halve with round-to-odd, convert, double
