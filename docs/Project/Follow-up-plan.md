@@ -325,3 +325,7 @@ Nine lanes ran, at most five at a time, and are merged on pull request #91's bra
 What CI showed that the lanes' machine couldn't: the aarch64 seed staged before the aarch64 offset fix was itself a compiler with the bug (staged again); the Windows runner's bundle lacked the font two new examples read; six suites on the native Windows runner and two under Wine failed on wave 1's new tests; and pushes made while a run was going cancelled its long jobs, so no run completed until pushes were held back. The first complete run with every job passing was on `2543b8a9`.
 
 Open after wave 2: the round-trips test on native aarch64 (to be watched through its printed timings); [[MYLA-1165]]; [[MYLA-1010]]; [[MYLA-185]]; the tasks done in part in wave 1 ([[MYLA-950]], [[MYLA-947]], [[MYLA-368]], [[MYLA-902]], [[MYLA-928]], [[MYLA-288]]); the follow-ups filed (MYLA-1110 to 1112, 1120, 1130, 1131, 1140 to 1146, 1150); and the owner's choices: D315 to D346 as proposed, the page's loop (D345), std.term's widths ([[MYLA-1070]]), the four proposals of [[Project/Proposals]].
+
+### Accepted (2026-12-02)
+
+The owner reviewed and accepted D315 to D346 as proposed (the 21 of those numbers that were used); pull request #91 with both waves is merged. With D322 accepted, [[MYLA-1010]] (a dropped `Result` warns) can be built: its 31 places in the repository's own sources are listed on the task. With D345, [[MYLA-1146]] builds the page's loop on the browsers' promise integration first.

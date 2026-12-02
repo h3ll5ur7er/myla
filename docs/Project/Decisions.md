@@ -355,189 +355,189 @@ Add a row at the top with the next number (D348, …; round 8 gave out D315 to D
 
 *2026-12-02*
 
-**Decision.** *(proposed in round 8, built; the owner accepts or changes it)* (`selfhost/builtins.my`): a builtin's name maps to a code, and what kind of builtin it is (family, method, std-only, lowered as std.rt's function) is a function of that code; the checker builds the map once and the interpreter and the code generator share it. Each builtin's typing and its two implementations stay code of their own runner, reached by the code or the name within it.
+**Decision.** (`selfhost/builtins.my`): a builtin's name maps to a code, and what kind of builtin it is (family, method, std-only, lowered as std.rt's function) is a function of that code; the checker builds the map once and the interpreter and the code generator share it. Each builtin's typing and its two implementations stay code of their own runner, reached by the code or the name within it.
 
-**Rationale.** A new builtin or primitive was a line in up to six lists of names (2.79 on average) that had to agree, and the checker's `is_builtin_func` walked 155 strings for every name it asked about; signatures can't be data without a second type language, and the messages are pinned
+**Rationale.** The owner's acceptance of round 8's proposal (2026-12-02), built before it was accepted. A new builtin or primitive was a line in up to six lists of names (2.79 on average) that had to agree, and the checker's `is_builtin_func` walked 155 strings for every name it asked about; signatures can't be data without a second type language, and the messages are pinned
 
 <a id="d345"></a>
 ### D345: The page's loop: the browsers' promise integration first, a host-driven export once wasm modules have exports, a worker on a shared buffer only with cross-origin isolation
 
 *2026-12-02*
 
-**Decision.** *(proposed in round 8, built; the owner accepts or changes it)* ([[MYLA-1107]])
+**Decision.** ([[MYLA-1107]])
 
-**Rationale.** Proposed by round 8's wave 2 (lane V), and the owner's to choose. Measured under Node: an export 0.8 to 1.0 µs an event, promise integration 0.9 to 1.1 µs, a worker 22 to 24 µs and 0.2 to 0.3 ms to copy a 960×640 frame; promise integration needs host code only but isn't in every browser, the export needs [[MYLA-241]]'s wasm part, the worker headers GitHub Pages doesn't send
+**Rationale.** The owner's acceptance of round 8's proposal (2026-12-02), built before it was accepted. Proposed by round 8's wave 2 (lane V), and the recommendation was accepted. Measured under Node: an export 0.8 to 1.0 µs an event, promise integration 0.9 to 1.1 µs, a worker 22 to 24 µs and 0.2 to 0.3 ms to copy a 960×640 frame; promise integration needs host code only but isn't in every browser, the export needs [[MYLA-241]]'s wasm part, the worker headers GitHub Pages doesn't send
 
 <a id="d344"></a>
 ### D344: std.window in a page talks to its host through imports of a module of its own, `myla_window`
 
 *2026-12-02*
 
-**Decision.** *(proposed in round 8, built; the owner accepts or changes it)* ([[MYLA-1107]]): `size`, `present` of a rectangle of RGBA, `take` of events as four i32 words, `title`, `frame`, the same whichever way the loop is driven; under Node a fake canvas serves them for the suites
+**Decision.** ([[MYLA-1107]]): `size`, `present` of a rectangle of RGBA, `take` of events as four i32 words, `title`, `frame`, the same whichever way the loop is driven; under Node a fake canvas serves them for the suites
 
-**Rationale.** Proposed by round 8's wave 2 (lane V). The canvas's `ImageData` is std.draw's RGBA, so `present` copies nothing but the rectangle; the imports don't depend on D345's choice
+**Rationale.** The owner's acceptance of round 8's proposal (2026-12-02), built before it was accepted. Proposed by round 8's wave 2 (lane V). The canvas's `ImageData` is std.draw's RGBA, so `present` copies nothing but the rectangle; the imports don't depend on D345's choice
 
 <a id="d343"></a>
 ### D343: A window on Windows belongs to a thread of the runtime's
 
 *2026-12-02*
 
-**Decision.** *(proposed in round 8, built; the owner accepts or changes it)* ([[MYLA-1106]]) that creates it and runs its message loop; its window procedure is a routine of the runtime's that records the messages in a ring of the window's and sets an event, which std.window waits for through the poller's watch of a waitable handle; `present` copies BGRX into the window's picture under a lock and invalidates it, the window's thread painting it
+**Decision.** ([[MYLA-1106]]) that creates it and runs its message loop; its window procedure is a routine of the runtime's that records the messages in a ring of the window's and sets an event, which std.window waits for through the poller's watch of a waitable handle; `present` copies BGRX into the window's picture under a lock and invalidates it, the window's thread painting it
 
-**Rationale.** Proposed by round 8's wave 2 (lane V). Windows delivers a window's messages to the thread that made it, and tasks move between workers; a thread of the platform layer's leaves the scheduler as it is, as the console control handler does (D230, D244). Its end-to-end test passed on CI's Windows runner
+**Rationale.** The owner's acceptance of round 8's proposal (2026-12-02), built before it was accepted. Proposed by round 8's wave 2 (lane V). Windows delivers a window's messages to the thread that made it, and tasks move between workers; a thread of the platform layer's leaves the scheduler as it is, as the console control handler does (D230, D244). Its end-to-end test passed on CI's Windows runner
 
 <a id="d342"></a>
 ### D342: A float32 prints the nearest of the decimals with the fewest digits that read back as it
 
 *2026-12-02*
 
-**Decision.** *(proposed in round 8, built; the owner accepts or changes it)* ([[MYLA-1080]], refining D155 and D334), as a float64 does: Schubfach's digits for the float32 (std.num's `shortest_digits32`), unless a decimal of no more digits rounds, as a float64, to a float32 midpoint around it; then the search that reads candidates back
+**Decision.** ([[MYLA-1080]], refining D155 and D334), as a float64 does: Schubfach's digits for the float32 (std.num's `shortest_digits32`), unless a decimal of no more digits rounds, as a float64, to a float32 midpoint around it; then the search that reads candidates back
 
-**Rationale.** Proposed by round 8's wave 2 (lane L3). Of all 2^31 positive float32s two take the second path, and three printed a unit off the nearest before
+**Rationale.** The owner's acceptance of round 8's proposal (2026-12-02), built before it was accepted. Proposed by round 8's wave 2 (lane L3). Of all 2^31 positive float32s two take the second path, and three printed a unit off the nearest before
 
 <a id="d341"></a>
 ### D341: std.font lays text out by std.unicode
 
 *2026-12-02*
 
-**Decision.** *(proposed in round 8, built; the owner accepts or changes it)* ([[MYLA-1050]]): caret stops at extended grapheme clusters (UAX #29) and line breaks at UAX #14's opportunities, always, not as an option; a layout that doesn't wrap and ASCII text skip the parts they don't need
+**Decision.** ([[MYLA-1050]]): caret stops at extended grapheme clusters (UAX #29) and line breaks at UAX #14's opportunities, always, not as an option; a layout that doesn't wrap and ASCII text skip the parts they don't need
 
-**Rationale.** Proposed by round 8's wave 2 (lane L3). It costs about 55 KB of tables in a binary that lays text out, a few milliseconds of `myla check` and a third more time for a wrapped layout; an option would leave the default wrong for every text that isn't ASCII
+**Rationale.** The owner's acceptance of round 8's proposal (2026-12-02), built before it was accepted. Proposed by round 8's wave 2 (lane L3). It costs about 55 KB of tables in a binary that lays text out, a few milliseconds of `myla check` and a third more time for a wrapped layout; an option would leave the default wrong for every text that isn't ASCII
 
 <a id="d338"></a>
 ### D338: The first failure is a test case's verdict on every runner
 
 *2026-12-02*
 
-**Decision.** *(proposed in round 8, built; the owner accepts or changes it)* interpreted, a failed case still unwinds its deferred blocks (D162), and one that fails then is named beside a failing verdict (`; deferred block: runtime error: …`), never instead of it; a case that expected the first failure passes. Natively the first failure ends the case's child, so no deferred block runs
+**Decision.** interpreted, a failed case still unwinds its deferred blocks (D162), and one that fails then is named beside a failing verdict (`; deferred block: runtime error: …`), never instead of it; a case that expected the first failure passes. Natively the first failure ends the case's child, so no deferred block runs
 
-**Rationale.** R8-3: the interpreter reported the deferred block's failure as the verdict, so `[panic("first")]` passed natively and failed interpreted, against D191's one verdict. The review's recommended rule; a later failure is still shown where the case fails anyway
+**Rationale.** The owner's acceptance of round 8's proposal (2026-12-02), built before it was accepted. R8-3: the interpreter reported the deferred block's failure as the verdict, so `[panic("first")]` passed natively and failed interpreted, against D191's one verdict. The review's recommended rule; a later failure is still shown where the case fails anyway
 
 <a id="d337"></a>
 ### D337: Myla owns its keyword list
 
 *2026-12-02*
 
-**Decision.** *(proposed in round 8, built; the owner accepts or changes it)* ([[MYLA-583]]). The reserved words are `@keywords` in [[grammar/myla.ebnf]]; `keywords()`, `keyword_kind` and `TokenKind` in [[selfhost/tokens.my]] name the same words, and `soft_keywords()` the words of `@soft`, checked in both directions by the grammar tool (it refuses to generate otherwise) and `test_grammar`. A word becomes a hard keyword by a change there on purpose; the cost (every program that uses it as a name stops parsing) is weighed on its task, and a word that can't bear it is soft, an identifier the parser recognises in place (`defer`, D135)
+**Decision.** ([[MYLA-583]]). The reserved words are `@keywords` in [[grammar/myla.ebnf]]; `keywords()`, `keyword_kind` and `TokenKind` in [[selfhost/tokens.my]] name the same words, and `soft_keywords()` the words of `@soft`, checked in both directions by the grammar tool (it refuses to generate otherwise) and `test_grammar`. A word becomes a hard keyword by a change there on purpose; the cost (every program that uses it as a name stops parsing) is weighed on its task, and a word that can't bear it is soft, an identifier the parser recognises in place (`defer`, D135)
 
-**Rationale.** The list was pinned to the retired Python lexer's (D101) by a frozen recording that can no longer change, so no word could ever become a keyword. One reference in the repository, the grammar description every editor grammar is generated from, keeps the lexer, the tree-sitter and TextMate grammars and the language server's completion in step
+**Rationale.** The owner's acceptance of round 8's proposal (2026-12-02), built before it was accepted. The list was pinned to the retired Python lexer's (D101) by a frozen recording that can no longer change, so no word could ever become a keyword. One reference in the repository, the grammar description every editor grammar is generated from, keeps the lexer, the tree-sitter and TextMate grammars and the language server's completion in step
 
 <a id="d334"></a>
 ### D334: A float's shortest digits are the nearest of them
 
 *2026-12-02*
 
-**Decision.** *(proposed in round 8, built; the owner accepts or changes it)* ([[MYLA-910]], [[MYLA-911]]; refining D155): of the decimals with the fewest significant digits that read back as a float64, `print` writes the one nearest its exact value, the one with an even last digit when two are as near, as Python's repr, Ryū and Schubfach do; a float32's stay the fewest that read back as it (D155's reading: as a float64, then rounded)
+**Decision.** ([[MYLA-910]], [[MYLA-911]]; refining D155): of the decimals with the fewest significant digits that read back as a float64, `print` writes the one nearest its exact value, the one with an even last digit when two are as near, as Python's repr, Ryū and Schubfach do; a float32's stay the fewest that read back as it (D155's reading: as a float64, then rounded)
 
-**Rationale.** D155 said "the fewest digits", which two decimals can be for some subnormals; the old search wrote the first that read back (`3.800032974362634e-309`, 0.77 of a unit off, where repr writes `…635e-309`, 0.23). Schubfach gives the nearest by construction, without reading any back, so the digits are those of every other language's shortest printing
+**Rationale.** The owner's acceptance of round 8's proposal (2026-12-02), built before it was accepted. D155 said "the fewest digits", which two decimals can be for some subnormals; the old search wrote the first that read back (`3.800032974362634e-309`, 0.77 of a unit off, where repr writes `…635e-309`, 0.23). Schubfach gives the nearest by construction, without reading any back, so the digits are those of every other language's shortest printing
 
 <a id="d333"></a>
 ### D333: Generated tables of `lib/std/` are `str` constants of digits in base 95
 
 *2026-12-02*
 
-**Decision.** *(proposed in round 8, built; the owner accepts or changes it)* ([[MYLA-983]], D258): the byte `32 + digit`, `"` and `\` escaped, looked up by index (a trie) or by binary search, not functions that return list literals. A module with such tables is imported, never implicit, so a program that doesn't use it doesn't carry them
+**Decision.** ([[MYLA-983]], D258): the byte `32 + digit`, `"` and `\` escaped, looked up by index (a trie) or by binary search, not functions that return list literals. A module with such tables is imported, never implicit, so a program that doesn't use it doesn't carry them
 
-**Rationale.** Proposed by round 8's lane U. A list literal is built at every call; measured for std.unicode: check 2.6 times slower, binary 3.4 times larger, a lookup 45 times slower interpreted and 900 times natively
+**Rationale.** The owner's acceptance of round 8's proposal (2026-12-02), built before it was accepted. Proposed by round 8's lane U. A list literal is built at every call; measured for std.unicode: check 2.6 times slower, binary 3.4 times larger, a lookup 45 times slower interpreted and 900 times natively
 
 <a id="d328"></a>
 ### D328: `std.window`'s `Window` is a struct the program owns, with `var self` methods; `next_event` is the only async one
 
 *2026-12-02*
 
-**Decision.** *(proposed in round 8, built; the owner accepts or changes it)* ([[MYLA-985]]). Its `Key` is its own enum with `term_key` to std.term's; a frame is asked for (`request_frame`) and comes as an event with the injected clock's time; the headless backend is chosen by `headless(…)` or by `MYLA_WINDOW=headless` at `open`
+**Decision.** ([[MYLA-985]]). Its `Key` is its own enum with `term_key` to std.term's; a frame is asked for (`request_frame`) and comes as an event with the injected clock's time; the headless backend is chosen by `headless(…)` or by `MYLA_WINDOW=headless` at `open`
 
-**Rationale.** An actor would make `present` and every setter async and can't implement a trait; a window's keys have releases and separate modifiers, which std.term's can't hold; frames on request let an idle program sleep and a test count them; an environment variable lets the same program run headless in a suite
+**Rationale.** The owner's acceptance of round 8's proposal (2026-12-02), built before it was accepted. An actor would make `present` and every setter async and can't implement a trait; a window's keys have releases and separate modifiers, which std.term's can't hold; frames on request let an idle program sleep and a test count them; an environment variable lets the same program run headless in a suite
 
 <a id="d326"></a>
 ### D326: `std.task`'s task group
 
 *2026-12-02*
 
-**Decision.** *(proposed in round 8, built; the owner accepts or changes it)* ([[MYLA-992]]): `task.group(body)` runs `body` with a handle `Group<T>` that spawns (`spawn`), cancels (`cancel`, `cancel_all`) and collects (`next`, `wait`) tasks while it runs; the group ends when `body` returns and waits for its tasks then (structured, D89). A cancel is D96's request; a task cancelled still gives its result. Options: a limit on tasks running at once, and dropping the results
+**Decision.** ([[MYLA-992]]): `task.group(body)` runs `body` with a handle `Group<T>` that spawns (`spawn`), cancels (`cancel`, `cancel_all`) and collects (`next`, `wait`) tasks while it runs; the group ends when `body` returns and waits for its tasks then (structured, D89). A cancel is D96's request; a task cancelled still gives its result. Options: a limit on tasks running at once, and dropping the results
 
-**Rationale.** Proposed by round 8's lane T. Written in Myla over an actor, notifiers and `async let`, with no new primitive. Children were fixed in the source (`async let`), a list known up front (`task.all`, `task.pool`) or a fixed number of slots (`task.workers`); a UI and a server start and cancel tasks one by one ([[Project/GUI-plan/Concurrency]])
+**Rationale.** The owner's acceptance of round 8's proposal (2026-12-02), built before it was accepted. Proposed by round 8's lane T. Written in Myla over an actor, notifiers and `async let`, with no new primitive. Children were fixed in the source (`async let`), a list known up front (`task.all`, `task.pool`) or a fixed number of slots (`task.workers`); a UI and a server start and cancel tasks one by one ([[Project/GUI-plan/Concurrency]])
 
 <a id="d323"></a>
 ### D323: A list or a map can't implement `Format`
 
 *2026-12-02*
 
-**Decision.** *(proposed in round 8, built; the owner accepts or changes it)* ([[MYLA-1100]], option A1 of [[Project/Proposals/Generic-bodies-and-bounds]]): `impl Format for [int]`, `impl<V> Format for [str: V]` are the type error `a list can't implement 'Format': a list isn't printed through an impl; build its text from its elements`. Tuples and function types take no impls already
+**Decision.** ([[MYLA-1100]], option A1 of [[Project/Proposals/Generic-bodies-and-bounds]]): `impl Format for [int]`, `impl<V> Format for [str: V]` are the type error `a list can't implement 'Format': a list isn't printed through an impl; build its text from its elements`. Tuples and function types take no impls already
 
-**Rationale.** A list or a map is never printed nor put in a hole, so the impl was accepted and ignored; through a `T: Format` bound it reached the runners, which couldn't call it: `ERR: VList()` printed with status 0 interpreted, an internal error natively. Nothing in the repository used it; honouring it (A2) would need a branch in each runner and the harness's repr for a form nothing asks for
+**Rationale.** The owner's acceptance of round 8's proposal (2026-12-02), built before it was accepted. A list or a map is never printed nor put in a hole, so the impl was accepted and ignored; through a `T: Format` bound it reached the runners, which couldn't call it: `ERR: VList()` printed with status 0 interpreted, an internal error natively. Nothing in the repository used it; honouring it (A2) would need a branch in each runner and the harness's repr for a form nothing asks for
 
 <a id="d322"></a>
 ### D322: A dropped `Result` is a warning
 
 *2026-12-02*
 
-**Decision.** *(proposed in round 8, built; the owner accepts or changes it)* an expression statement whose value is a `Result` (`write(1, s)`, `fs.remove_file(p)`) gives `warning[unused_result]: this 'Result' is dropped: an error would go unnoticed`, with the help `match it, pass it on with '?', or write 'let _ = …' to drop it on purpose`; `#allow(unused_result)` silences it on a function or impl, as `#allow(primitive)` does (D161). An `Option` or another value stays silent
+**Decision.** an expression statement whose value is a `Result` (`write(1, s)`, `fs.remove_file(p)`) gives `warning[unused_result]: this 'Result' is dropped: an error would go unnoticed`, with the help `match it, pass it on with '?', or write 'let _ = …' to drop it on purpose`; `#allow(unused_result)` silences it on a function or impl, as `#allow(primitive)` does (D161). An `Option` or another value stays silent
 
-**Rationale.** MYLA-718: `write(1, asm)` compiled without a word and a full disk passed for a compile. Rust's `#[must_use]` on `Result` and Swift's unused-result warning do the same; Myla has no attribute on types to choose, and `Result` is the one type whose dropping loses an error. A warning, not an error, so existing programs still build; `let _ = …` is already the idiom (`lib/std/imgproc.my`). Follow-up: [[MYLA-1010]]
+**Rationale.** The owner's acceptance of round 8's proposal (2026-12-02), built before it was accepted. MYLA-718: `write(1, asm)` compiled without a word and a full disk passed for a compile. Rust's `#[must_use]` on `Result` and Swift's unused-result warning do the same; Myla has no attribute on types to choose, and `Result` is the one type whose dropping loses an error. A warning, not an error, so existing programs still build; `let _ = …` is already the idiom (`lib/std/imgproc.my`). Follow-up: [[MYLA-1010]]
 
 <a id="d321"></a>
 ### D321: A call's trailing block, step 2: a collecting block
 
 *2026-12-02*
 
-**Decision.** *(proposed in round 8, built; the owner accepts or changes it)* ([[MYLA-990]], with D320): where the block's parameter is a list `[T]`, each expression statement of type `T` is added to the list in order, one of type `[T]` adds its elements, one without a value stays a statement, any other value is an error (`a statement of a block collecting '[int32]' gives a 'str'`); `let`, `var`, assignments, `if`, `for`, `while` and `match` (`if let` and `let`-else, which are matches, too) are ordinary statements whose blocks collect. `return` and `become` are errors inside it (it gives the list, it is no function's body), so the rule that every path of a value-returning function returns is untouched; `?`, `await` and a `break` to a loop around it can't leave it either. A `defer` inside runs when its block ends, as anywhere. The block reads the variables around it by value (D93) and can't assign them.
+**Decision.** ([[MYLA-990]], with D320): where the block's parameter is a list `[T]`, each expression statement of type `T` is added to the list in order, one of type `[T]` adds its elements, one without a value stays a statement, any other value is an error (`a statement of a block collecting '[int32]' gives a 'str'`); `let`, `var`, assignments, `if`, `for`, `while` and `match` (`if let` and `let`-else, which are matches, too) are ordinary statements whose blocks collect. `return` and `become` are errors inside it (it gives the list, it is no function's body), so the rule that every path of a value-returning function returns is untouched; `?`, `await` and a `break` to a loop around it can't leave it either. A `defer` inside runs when its block ends, as anywhere. The block reads the variables around it by value (D93) and can't assign them.
 
-**Rationale.** The GUI plan's tier 2 (`vstack(spacing: 8) { … }` with `text("a")` and `if c { text("b") }` inside): a container's children as statements, with no brackets and commas, and `if`/`for` as statements rather than the list literal's forms of [[MYLA-988]]. One rule, "collect into the list", not Swift's result builders. The checker makes the block the call of a lambda that builds the list (`%list.push(x)` or `.extend(x)` once each statement's type is known), so the interpreter and the backends see an ordinary call of a lambda; being a lambda's body is also what gives the block D93's capture rule and keeps `return` from leaving the enclosing function silently, which is why it is refused.
+**Rationale.** The owner's acceptance of round 8's proposal (2026-12-02), built before it was accepted. The GUI plan's tier 2 (`vstack(spacing: 8) { … }` with `text("a")` and `if c { text("b") }` inside): a container's children as statements, with no brackets and commas, and `if`/`for` as statements rather than the list literal's forms of [[MYLA-988]]. One rule, "collect into the list", not Swift's result builders. The checker makes the block the call of a lambda that builds the list (`%list.push(x)` or `.extend(x)` once each statement's type is known), so the interpreter and the backends see an ordinary call of a lambda; being a lambda's body is also what gives the block D93's capture rule and keeps `return` from leaving the enclosing function silently, which is why it is refused.
 
 <a id="d320"></a>
 ### D320: A call's trailing block, step 1: a lambda
 
 *2026-12-02*
 
-**Decision.** *(proposed in round 8, built; the owner accepts or changes it)* ([[MYLA-990]]): a block on the line of a call's `)` (or of a name alone, `twice { 3 }`) is the call's last argument, given to its last parameter (defaults before it filled). Where that parameter has a function type the block is a lambda: a block that is one expression is its value (`twice() { k + 1 }` is `twice(() => k + 1)`), any other block its body (`return` for a value); an async function type makes it async (`task.timeout(500) { await f() }`); a function type with parameters takes a block that is one lambda, which names them (`each(xs) { (x) => … }`). Not in the head of an `if`, `while`, `for` or `match`, nor in a guard (parentheses there, as for a struct literal); after a name alone, `{ }` and `{ name: …` stay a struct literal, after a `)` any block is the trailing one. Errors: a block whose parameter isn't a function, a block for a function with parameters that doesn't name them, a block after a builtin.
+**Decision.** ([[MYLA-990]]): a block on the line of a call's `)` (or of a name alone, `twice { 3 }`) is the call's last argument, given to its last parameter (defaults before it filled). Where that parameter has a function type the block is a lambda: a block that is one expression is its value (`twice() { k + 1 }` is `twice(() => k + 1)`), any other block its body (`return` for a value); an async function type makes it async (`task.timeout(500) { await f() }`); a function type with parameters takes a block that is one lambda, which names them (`each(xs) { (x) => … }`). Not in the head of an `if`, `while`, `for` or `match`, nor in a guard (parentheses there, as for a struct literal); after a name alone, `{ }` and `{ name: …` stay a struct literal, after a `)` any block is the trailing one. Errors: a block whose parameter isn't a function, a block for a function with parameters that doesn't name them, a block after a builtin.
 
-**Rationale.** The GUI plan's tier 2, which the owner asked for on 2026-12-01 (`button("Save") { … }`, `task.timeout(500) { … }`). A one-expression block as the lambda's value keeps the common short callback (`{ await fetch(url) }`) free of a `return`, which matches how a match arm's block gives its last expression. The checker, which knows the parameter's type, makes the lambda (`fill_in` puts it in place), so the interpreter and the backends see an ordinary call; nothing reaches them that they didn't see before.
+**Rationale.** The owner's acceptance of round 8's proposal (2026-12-02), built before it was accepted. The GUI plan's tier 2, which the owner asked for on 2026-12-01 (`button("Save") { … }`, `task.timeout(500) { … }`). A one-expression block as the lambda's value keeps the common short callback (`{ await fetch(url) }`) free of a `return`, which matches how a match arm's block gives its last expression. The checker, which knows the parameter's type, makes the lambda (`fill_in` puts it in place), so the interpreter and the backends see an ordinary call; nothing reaches them that they didn't see before.
 
 <a id="d319"></a>
 ### D319: A variant with a payload is a function value where a function type is expected
 
 *2026-12-02*
 
-**Decision.** *(proposed in round 8, built; the owner accepts or changes it)* ([[MYLA-991]]): named without arguments (`Msg.Rename`, the implicit `.Rename` of D318, the prelude's `Some`, `Ok`, `Err`) where the context expects a function type with as many parameters as the payload has values (an argument, an annotated `let` or `var`, a struct literal's field), it is the function that builds the variant, `(s) => Msg.Rename(s)`; a generic enum's type arguments come from the function type (`Some` as `(int) -> Option<int>`), the implicit form's enum from its result. Elsewhere it stays the error `variant 'Msg.Rename' takes 1 argument(s)`, now with a help that says where it is a value.
+**Decision.** ([[MYLA-991]]): named without arguments (`Msg.Rename`, the implicit `.Rename` of D318, the prelude's `Some`, `Ok`, `Err`) where the context expects a function type with as many parameters as the payload has values (an argument, an annotated `let` or `var`, a struct literal's field), it is the function that builds the variant, `(s) => Msg.Rename(s)`; a generic enum's type arguments come from the function type (`Some` as `(int) -> Option<int>`), the implicit form's enum from its result. Elsewhere it stays the error `variant 'Msg.Rename' takes 1 argument(s)`, now with a help that says where it is a value.
 
-**Rationale.** The GUI plan's probes: message constructors are passed to bindings everywhere (`ui.send_text(Msg.Rename)`), Swift, Rust and Haskell allow it. The checker puts a lambda in the variant's place (`fill_in`), so the backends need no adapter of their own: the lowering's existing lambda path does it. Only where a function type is expected, so `let f = Msg.Rename` doesn't pick a type silently.
+**Rationale.** The owner's acceptance of round 8's proposal (2026-12-02), built before it was accepted. The GUI plan's probes: message constructors are passed to bindings everywhere (`ui.send_text(Msg.Rename)`), Swift, Rust and Haskell allow it. The checker puts a lambda in the variant's place (`fill_in`), so the backends need no adapter of their own: the lowering's existing lambda path does it. Only where a function type is expected, so `let f = Msg.Rename` doesn't pick a type silently.
 
 <a id="d318"></a>
 ### D318: A variant by its name alone where its enum is expected
 
 *2026-12-02*
 
-**Decision.** *(proposed in round 8, built; the owner accepts or changes it)* ([[MYLA-989]]): where an expression starts, `.Name` and `.Name(args)` are a variant of the enum the context expects: a parameter's type (a default's too), an annotated `let` or `var`, a struct literal's field, a `return`, an assignment's target, a list's element type, the other operand of `==` and `!=` (on either side), and a branch's value of an `if` or `match` whose other branch says the type. A generic enum takes its type arguments from the expected type (`.Some(3)` for an `Option<int>`). Without an expected enum it is an error (`'.Title' is a variant of the enum its context expects, but none is expected here`) whose help writes the qualified form when one enum alone has a variant of that name. A `.` that starts a line is never one: there it continues the line before (D315, [[MYLA-589]]), and on a block's first line, which D315 leaves a statement of its own, a statement that starts with it is a parse error; on one line a block's value may be one (`if c { .Body } else { .Sized(2) }`). A trait's function without `self` isn't reached this way.
+**Decision.** ([[MYLA-989]]): where an expression starts, `.Name` and `.Name(args)` are a variant of the enum the context expects: a parameter's type (a default's too), an annotated `let` or `var`, a struct literal's field, a `return`, an assignment's target, a list's element type, the other operand of `==` and `!=` (on either side), and a branch's value of an `if` or `match` whose other branch says the type. A generic enum takes its type arguments from the expected type (`.Some(3)` for an `Option<int>`). Without an expected enum it is an error (`'.Title' is a variant of the enum its context expects, but none is expected here`) whose help writes the qualified form when one enum alone has a variant of that name. A `.` that starts a line is never one: there it continues the line before (D315, [[MYLA-589]]), and on a block's first line, which D315 leaves a statement of its own, a statement that starts with it is a parse error; on one line a block's value may be one (`if c { .Body } else { .Sized(2) }`). A trait's function without `self` isn't reached this way.
 
-**Rationale.** The GUI plan's tier 1c, accepted by the owner on 2026-12-01; patterns have had `.V` since the start, and this is its other half (Swift's implicit member expression, restricted to enums). The checker only names the enum the context gives (`fill_in` renames the marker), so the interpreter and the backends see `E.V` and nothing else changes.
+**Rationale.** The owner's acceptance of round 8's proposal (2026-12-02), built before it was accepted. The GUI plan's tier 1c, accepted by the owner on 2026-12-01; patterns have had `.V` since the start, and this is its other half (Swift's implicit member expression, restricted to enums). The checker only names the enum the context gives (`fill_in` renames the marker), so the interpreter and the backends see `E.V` and nothing else changes.
 
 <a id="d317"></a>
 ### D317: Named arguments
 
 *2026-12-02*
 
-**Decision.** *(proposed in round 8, built; the owner accepts or changes it)* ([[MYLA-987]], extending D136): a call's argument may be `name: value`, the name its parameter's (no separate labels). Positional arguments come first, named ones after them in any order; a parameter with a default may be left out wherever the arguments after it are named (D136's declaration rule, defaults on trailing parameters only, stays). The call stands for the positional call with every argument in its parameter's place, the defaults it leaves out included, and **its arguments are evaluated in that order**, not the written one. A method of a concrete type is called with its own declaration's names, one reached through a type parameter's bound with the trait's; a function value, a variant, a builtin (`xs.push(v)`) and a partial application take their arguments by position, and so do `#test` cases. Errors: a name the callee has no parameter of (with a near name suggested), an argument given twice, a positional argument after a named one, a parameter without a default that no argument gives.
+**Decision.** ([[MYLA-987]], extending D136): a call's argument may be `name: value`, the name its parameter's (no separate labels). Positional arguments come first, named ones after them in any order; a parameter with a default may be left out wherever the arguments after it are named (D136's declaration rule, defaults on trailing parameters only, stays). The call stands for the positional call with every argument in its parameter's place, the defaults it leaves out included, and **its arguments are evaluated in that order**, not the written one. A method of a concrete type is called with its own declaration's names, one reached through a type parameter's bound with the trait's; a function value, a variant, a builtin (`xs.push(v)`) and a partial application take their arguments by position, and so do `#test` cases. Errors: a name the callee has no parameter of (with a near name suggested), an argument given twice, a positional argument after a named one, a parameter without a default that no argument gives.
 
-**Rationale.** The GUI plan's tier 1a ([[Project/GUI-plan/Syntax-with-grammar-change]]), accepted by the owner on 2026-12-01: a framework function's shape (`slider(v, to: 100.0, step: 1.0)`) depends on it, so it comes before the API is published. Evaluation in parameter order is the simplest rule the encoding gives: the checker rewrites the call where it fills defaults (`fill_in`), so the interpreter and every backend see an ordinary positional call; the written order would need a temporary per argument, which Myla has no expression for (no block expressions). Swift requires the declared order anyway; Kotlin and Python evaluate in written order, which a later decision can adopt without changing what a program means unless its arguments have effects.
+**Rationale.** The owner's acceptance of round 8's proposal (2026-12-02), built before it was accepted. The GUI plan's tier 1a ([[Project/GUI-plan/Syntax-with-grammar-change]]), accepted by the owner on 2026-12-01: a framework function's shape (`slider(v, to: 100.0, step: 1.0)`) depends on it, so it comes before the API is published. Evaluation in parameter order is the simplest rule the encoding gives: the checker rewrites the call where it fills defaults (`fill_in`), so the interpreter and every backend see an ordinary positional call; the written order would need a temporary per argument, which Myla has no expression for (no block expressions). Swift requires the declared order anyway; Kotlin and Python evaluate in written order, which a later decision can adopt without changing what a program means unless its arguments have effects.
 
 <a id="d316"></a>
 ### D316: `if` and `for` as elements of a list literal
 
 *2026-12-02*
 
-**Decision.** *(proposed in round 8, built; the owner accepts or changes it)* ([[MYLA-988]]). In a list literal an element may be an `if` without a final `else` (its branch's value when a branch holds, `else if` arms included; no element when none does) or a `for` (its block's value once a turn). Each block ends with its value after any statements, as a match arm's block does; that value may itself be an `if` without a final `else` (a filter), never a `for` (a value is one element, never spread). An `if` with a final `else` stays the value it is. `if let`, `while` and `match` aren't such elements (`match` stays an ordinary value), nor is anything in a map literal. The parser rewrites the literal into a `match () { _ => { var %list = …; pushes; %list } }`, so `?`, `await` and `return` inside an element act as in the function around it; the checker types the list itself (since [[MYLA-996]], round 8's wave 2): the element type comes from every element as a literal's does (MYLA-401), a type expected of the list reaches its elements (`let b: [uint8] = [1, if c { 2 }]`), a list of only `for`s may use `?` and `await`, and no witness is parsed
+**Decision.** ([[MYLA-988]]). In a list literal an element may be an `if` without a final `else` (its branch's value when a branch holds, `else if` arms included; no element when none does) or a `for` (its block's value once a turn). Each block ends with its value after any statements, as a match arm's block does; that value may itself be an `if` without a final `else` (a filter), never a `for` (a value is one element, never spread). An `if` with a final `else` stays the value it is. `if let`, `while` and `match` aren't such elements (`match` stays an ordinary value), nor is anything in a map literal. The parser rewrites the literal into a `match () { _ => { var %list = …; pushes; %list } }`, so `?`, `await` and `return` inside an element act as in the function around it; the checker types the list itself (since [[MYLA-996]], round 8's wave 2): the element type comes from every element as a literal's does (MYLA-401), a type expected of the list reaches its elements (`let b: [uint8] = [1, if c { 2 }]`), a list of only `for`s may use `?` and `await`, and no witness is parsed
 
-**Rationale.** Tier 1b of the GUI plan ([[Project/GUI-plan/Syntax-with-grammar-change]]): a view's children written as one literal. The rewrite into existing nodes leaves the checker, the interpreter, the lowering and the three back ends untouched (and the files of the lanes working on them); the `match` block, unlike an immediately called lambda, keeps `?`, `await` and `return`. The filter tail is the same rule as the `if` element, applied to a block's value, and makes `[for x in xs { if p(x) { x } }]` the comprehension one expects
+**Rationale.** The owner's acceptance of round 8's proposal (2026-12-02), built before it was accepted. Tier 1b of the GUI plan ([[Project/GUI-plan/Syntax-with-grammar-change]]): a view's children written as one literal. The rewrite into existing nodes leaves the checker, the interpreter, the lowering and the three back ends untouched (and the files of the lanes working on them); the `match` block, unlike an immediately called lambda, keeps `?`, `await` and `return`. The filter tail is the same rule as the `if` element, applied to a block's value, and makes `[for x in xs { if p(x) { x } }]` the comprehension one expects
 
 <a id="d315"></a>
 ### D315: Long statements over several lines without parentheses
 
 *2026-12-02*
 
-**Decision.** *(proposed in round 8, built; the owner accepts or changes it)* (extends D104 (3), [[MYLA-589]]). A line break doesn't end a statement (1) before a line that starts with `.` and a name or a tuple's index (`xs⏎ .map(f)⏎ .len()`, `pair⏎ .1`), unless that line starts a match arm: the name, maybe a payload in parentheses, then `=>`, or a `|` or `if` with a `=>` later on the line (`.Red => 1`, `.Rect(w, h) => …`, `.A | .B => …`, `.Some(x) if c => …`); (2) before a line that starts with a binary operator that can't begin an expression: `+ * / % && || == != < <= << > >= >> & | ^ |>` and `as`, not `-`, `!`, `(`, `[`, `..` nor a compound assignment (`+=`); (3) after a line that ends with `=`, `=>`, `->` or a `,` outside brackets (`let x =⏎ long()`, `(x) =>⏎ body`, `fun f() ->⏎ int`, `return a,⏎ b`, `from m import a,⏎ b`). Blank lines and comments may stand between the two lines. A line after `{` or `;` starts a statement; a held line that starts with a statement's or declaration's keyword (after a trailing `,` also `async` or an attribute) gets its line break back. A line `- 2` stays a statement of its own (a warning for it after a line that could go on: [[MYLA-994]])
+**Decision.** (extends D104 (3), [[MYLA-589]]). A line break doesn't end a statement (1) before a line that starts with `.` and a name or a tuple's index (`xs⏎ .map(f)⏎ .len()`, `pair⏎ .1`), unless that line starts a match arm: the name, maybe a payload in parentheses, then `=>`, or a `|` or `if` with a `=>` later on the line (`.Red => 1`, `.Rect(w, h) => …`, `.A | .B => …`, `.Some(x) if c => …`); (2) before a line that starts with a binary operator that can't begin an expression: `+ * / % && || == != < <= << > >= >> & | ^ |>` and `as`, not `-`, `!`, `(`, `[`, `..` nor a compound assignment (`+=`); (3) after a line that ends with `=`, `=>`, `->` or a `,` outside brackets (`let x =⏎ long()`, `(x) =>⏎ body`, `fun f() ->⏎ int`, `return a,⏎ b`, `from m import a,⏎ b`). Blank lines and comments may stand between the two lines. A line after `{` or `;` starts a statement; a held line that starts with a statement's or declaration's keyword (after a trailing `,` also `async` or an attribute) gets its line break back. A line `- 2` stays a statement of its own (a warning for it after a line that could go on: [[MYLA-994]])
 
-**Rationale.** The owner asked for long statements without the parentheses the method chains needed, the GUI plan's modifier chains most of all (tier 1d). The rules are Swift's and Kotlin's; each of them gives a line break that was a parse error before a meaning, so no program changes: the trees of every `.my` file of the repository and every `myla` block of its pages are the same as before (1,244 sources). Leading `-` stays as it was because `- 2` is a statement today; a tuple's index is allowed as a field is, so that the rule reads "a line that starts with `.`"; the match-arm rule looks only at the line's own tokens, so the lexer decides alone
+**Rationale.** The owner's acceptance of round 8's proposal (2026-12-02), built before it was accepted. The owner asked for long statements without the parentheses the method chains needed, the GUI plan's modifier chains most of all (tier 1d). The rules are Swift's and Kotlin's; each of them gives a line break that was a parse error before a meaning, so no program changes: the trees of every `.my` file of the repository and every `myla` block of its pages are the same as before (1,244 sources). Leading `-` stays as it was because `- 2` is a statement today; a tuple's index is allowed as a field is, so that the rule reads "a line that starts with `.`"; the match-arm rule looks only at the line's own tokens, so the lexer decides alone
 
 <a id="d314"></a>
 ### D314: The window layer is a std module
