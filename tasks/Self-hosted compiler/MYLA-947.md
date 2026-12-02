@@ -2,7 +2,7 @@
 id: MYLA-947
 title: "Small `var self` methods of a struct in another module cost 1.7 to 2.6 times the same loop by hand"
 type: improvement
-status: todo
+status: in-progress
 priority: medium
 labels: [performance, native, stdlib, images]
 ---
