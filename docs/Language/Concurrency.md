@@ -65,6 +65,8 @@ async fun squares(n: int) -> [int] {
 
 For tasks that hand values to each other while they run, `std.task` has channels (`let ch: task.Channel<int> = task.channel(4)`, `await ch.send(x)`, `await ch.recv()`), worker pools (`task.pool`, `task.workers`) and `task.first`, the first of several to finish ([[Language/Standard-library/Task#Channels]], [[MYLA-351]]). A channel is a [generic actor](#generic-actors) whose waiting senders and receivers park on [notifiers](#waiting-until-woken).
 
+For tasks started and cancelled one by one while the program runs (a UI's jobs, a server's connections), `await task.group(async (g: task.Group<T>) => …)` gives a handle that spawns them (`await g.spawn(f)`, a `TaskId`), cancels one (`await g.cancel(id)`, D96) and takes their results as they finish (`await g.next()`); when the body returns, the group waits for its tasks, so they don't outlive it either ([[Language/Standard-library/Task#Task groups]], [[MYLA-992]]). It is written in Myla over an actor, notifiers and `async let`.
+
 ## Asking a child to stop: `task.cancel` and `task.cancelled`
 
 Cancelling is cooperative (D96): `task.cancel(a)` asks the child task of `async let a` to stop, and the child decides where it can stop safely, by checking `task.cancelled()`:
