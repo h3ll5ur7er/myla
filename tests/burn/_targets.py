@@ -226,6 +226,9 @@ WINE_ONLY = {
     "test_reactor_scaling.BusyWorkers.test_round_trips_beside_tasks_that_only_yield",
     "test_stdio.TestArgsExample.test_native_matches_interpreter",
     "test_stdio.TestStdioParity.test_args_round_trip",
+    # on Windows itself the interpreter is Windows' (MYLA-780: every module's
+    # cases pass interpreted by a Windows-built myla.exe under Wine)
+    "test_std_modules.StdModuleCases.test_interpreted",
 }
 
 
