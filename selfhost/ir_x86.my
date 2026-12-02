@@ -835,6 +835,19 @@ impl CodeGen {
                                 }
                                 // in range already, as `emit_int_op`'s (MYLA-251)
                                 if !same_int(t, rt) { self.wrap(rt) }
+                            } else if k > 0 && k < 63 && op == "/" {
+                                // a signed one: rounded toward zero, so a
+                                // negative dividend gets 2^k - 1 added before
+                                // the arithmetic shift, not `cqto; idiv`
+                                // (MYLA-368: `(lo + hi) / 2` in a binary
+                                // search); the register holds the value
+                                // sign-extended, and %rdx is idiv's scratch
+                                self.emit("movq %rax, %rdx")
+                                self.emit("sarq $63, %rdx")
+                                self.emit(format("shrq ${}, %rdx", 64 - k))
+                                self.emit("addq %rdx, %rax")
+                                self.emit(format("sarq ${}, %rax", k))
+                                if !same_int(t, rt) { self.wrap(rt) }
                             } else {
                                 self.load_temp(b, "rcx", temp_base)
                                 self.emit_int_op(op, t, rt, pos.line, pos.col, self.temp_imm[b])

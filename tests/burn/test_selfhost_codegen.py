@@ -1837,6 +1837,34 @@ class SelfHostedCodegenParity(unittest.TestCase):
         g = self._function_asm(asm, "g")
         self.assertIn("testq %rcx, %rcx", g, g)
 
+    def test_a_signed_division_by_a_power_of_two_shifts(self) -> None:
+        # MYLA-368: `(lo + hi) / 2` and other signed divisions by 2^k are a
+        # rounding toward zero and an arithmetic shift, not `cqto; idiv`;
+        # negative dividends, the smallest values and narrow widths give
+        # what the interpreter gives
+        source = (
+            "fun mid(a: int, b: int) -> int { return (a + b) / 2 }\n"
+            "fun q(x: int64) -> int64 { return x / 1024 + x / 1073741824 }\n"
+            "fun n8(x: int8) -> int8 { return x / 4 }\n"
+            "fun main() {\n"
+            "    for v in [-7, -8, -1, 0, 1, 7, -2147483647, 2147483647] { print(mid(v, 0)) }\n"
+            "    for v in [-1025i64, -1024i64, -1i64, 1023i64, -9223372036854775807i64 - 1i64, 9223372036854775807i64] { print(q(v)) }\n"
+            "    for v in [-128i8, -5i8, -4i8, -3i8, 127i8] { print(n8(v)) }\n"
+            "}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "prog.my")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(source)
+            ran = subprocess.run([selfhost_tool("main"), "run", path, "--stdlib", STDLIB_ROOT],
+                                 capture_output=True, text=True)
+            self.assertEqual(ran.returncode, 0, ran.stderr)
+            asm = self._emit_asm(path, flags=("--no-inline",))
+            self.assertEqual(self._build_and_run(asm), (ran.stdout, 0))
+        for name in ("mid", "q", "n8"):
+            body = self._function_asm(asm, name)
+            self.assertNotIn("idiv", body, body)
+            self.assertIn("sarq $", body, body)
+
     def test_narrow_integers_divide_in_32_bits(self) -> None:
         # MYLA-974: operands of at most 32 bits divide with the 32-bit
         # instruction, which is the faster one; only 64-bit ones need idivq/divq
