@@ -1931,35 +1931,33 @@ pub fun advise_huge_pages(p: int64, n: int64) {
 }
 
 // --- time ----------------------------------------------------------------------
+// The clocks are read into, and a sleep's time kept in, `__clock_ts`: with
+// tasks each thread's own (its block), not a cell of the heap, so a worker
+// that only reads the clock while timers wait maps no heap chunk (MYLA-887).
 
 // The monotonic clock, in nanoseconds since some fixed point in the past.
 pub fun clock_ns() -> int64 {
-    let ts = __alloc(16)
+    let ts = __rt_addr("__clock_ts")
     sys(SYS_CLOCK_GETTIME, 1, ts, 0)  // CLOCK_MONOTONIC
-    let t = __load64(ts) * 1000000000 + __load64(ts + 8)
-    __free(ts)
-    return t
+    return __load64(ts) * 1000000000 + __load64(ts + 8)
 }
 
 // The wall clock, in nanoseconds since 1970-01-01T00:00:00Z (it follows
 // changes to the date, so it can go back).
 pub fun wall_ns() -> int64 {
-    let ts = __alloc(16)
+    let ts = __rt_addr("__clock_ts")
     sys(SYS_CLOCK_GETTIME, 0, ts, 0)  // CLOCK_REALTIME
-    let t = __load64(ts) * 1000000000 + __load64(ts + 8)
-    __free(ts)
-    return t
+    return __load64(ts) * 1000000000 + __load64(ts + 8)
 }
 
 // The calling thread asleep for `n` nanoseconds (again after an
 // interruption, for what is left).
 pub fun sleep_ns(n: int64) {
-    let ts = __alloc(16)
+    let ts = __rt_addr("__clock_ts")
     __store64(ts, n / 1000000000)
     __store64(ts + 8, n % 1000000000)
     while sys(SYS_NANOSLEEP, ts, ts, 0) == -INTERRUPTED {
     }
-    __free(ts)
 }
 
 // --- the poller (D124) -----------------------------------------------------------

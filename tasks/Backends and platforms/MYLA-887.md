@@ -2,7 +2,7 @@
 id: MYLA-887
 title: "Linux: every worker maps a 16 MiB chunk of address space to read the clock"
 type: bug
-status: in-progress
+status: review
 priority: low
 labels: [platforms, linux, memory]
 ---
@@ -82,3 +82,10 @@ Each needs the other: with the `timers_fire_at` fix alone, 16 workers still mapp
 To add with step 3: a burn test that runs the idle program on 16 workers and counts its 16 MiB mappings (at most 2), next to [[MYLA-928]]'s.
 
 - [ ] Step 3 after the stage, with the test
+
+## Staged and applied (2026-12-02, the coordinator)
+
+- The `Stage:` commit (`scripts/update-seed.sh` on the round's merged tree; all three seeds are the current compiler by `scripts/check-seed.sh`), then the patch above applied to `lib/std/platform.my` (its hunk at an offset of 30 lines after lane W's socket changes).
+- The fixed point holds; `task.sleep(120)` takes its time under `myla run`, natively and on 16 workers; `test_platform_interface`, `test_time` and `test_reactor_scaling` pass.
+- Not done here: the test the task describes for a worker's mapped address space (it belongs with [[MYLA-928]] and [[MYLA-1030]], whose 256 MiB bound can't pass yet).
+
