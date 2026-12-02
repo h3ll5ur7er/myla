@@ -10,7 +10,7 @@ Found by the October 2026 review of the whole project ([[Project/Review-2026-10]
 
 - [x] ~~A table `name → (signature check, interpreter, code generator)` or a `Builtin` enum, used by all three~~ — no longer applies: the Python toolchain is gone (D101, [[MYLA-219]])
 - [x] ~~Every checker annotation declared on its dataclass with a default, the `getattr` idiom gone~~ — no longer applies, for the same reason
-- [ ] The same shape considered for [[selfhost/checker.my]], [[selfhost/interp.my]] and [[selfhost/lower.my]] (`eval_name_call` is an if-chain on names)
+- [x] The same shape considered for [[selfhost/checker.my]], [[selfhost/interp.my]] and [[selfhost/lower.my]] (`eval_name_call` is an if-chain on names) — done: one table, [[selfhost/builtins.my]], below
 
 D101 ([[MYLA-201]]) freezes the Python toolchain and removes it ([[MYLA-219]]), so the first two items are moot; what is left is the third, for the self-hosted checker, interpreter and lowering, before new backends ([[MYLA-62]]).
 
@@ -18,7 +18,8 @@ D101 ([[MYLA-201]]) freezes the Python toolchain and removes it ([[MYLA-219]]), 
 
 What is left is the self-hosted side. A builtin is still added in three if-chains on its name: [[selfhost/checker.my]], [[selfhost/interp.my]] (`eval_name_call`) and [[selfhost/lower.my]]. Two more consumers came with the backends: each one recognises the lowering's runtime operations by name (`Inst.Rt`, 19 names), and [[MYLA-264]] turns those into a typed intrinsic. One table for the builtins — name, signature, interpreter, lowering to an intrinsic or a call — fits beside that.
 
-- [ ] A builtin table (or a `Builtin` enum) used by the self-hosted checker, interpreter and lowering, the lowering producing [[MYLA-264]]'s typed intrinsics
+- [x] A builtin table (or a `Builtin` enum) used by the self-hosted checker, interpreter and lowering — `builtin_codes()` in [[selfhost/builtins.my]], one map built by `new_checker` and shared (2026-12-02, below)
+- [ ] … the lowering producing [[MYLA-264]]'s typed intrinsics — not done: [[MYLA-1150]] (with `Lower.call` entering its builtins' branches by the code)
 
 *Historical paths ([[MYLA-800]]): the `src/myla/` and `tests/unit/` files this task names were the Python toolchain's, removed by D101 ([[MYLA-219]]); the tag `python-toolchain-final` keeps them.*
 
@@ -35,3 +36,25 @@ A record per builtin with its signature was considered and not done: the signatu
 Proposed decision (lane K's number):
 
 | D346 | 2026-12-02 | **The builtins are one table** (`selfhost/builtins.my`): a builtin's name maps to a code, and what kind of builtin it is (family, method, std-only, lowered as std.rt's function) is a function of that code; the checker builds the map once and the interpreter and the code generator share it. Each builtin's typing and its two implementations stay code of their own runner, reached by the code or the name within it. | A new builtin or primitive was a line in up to six lists of names (2.79 on average) that had to agree, and the checker's `is_builtin_func` walked 155 strings for every name it asked about; signatures can't be data without a second type language, and the messages are pinned |
+
+## Evidence (2026-12-02, branch `r8b/K`)
+
+How far it went, family by family, each step a commit with the bootstrap's byte-identical fixed point, `scripts/check-seed.sh` (exit 0: the committed seed still bootstraps the sources; it compiles `builtins.my` like any module of the closure, which uses no new feature), the six suites (`test_selfhost_checker`, `test_platform_primitives`, `test_builtin_methods`, `test_error_corpus`, `test_check_cost`, `test_lazy_std`) and the `#test` cases of the files changed:
+
+1. `4a2b7e61` [[selfhost/builtins.my]]: the interpreter's codes and `builtin_codes()` ([[MYLA-605]]) moved out unchanged, with the family predicates of a code (`is_raw_memory_code`, `is_platform_code`, `is_net_code`, `is_lot_code`, `is_term_code`, `is_notify_code`, `is_wrapping_code`, `is_method_code`); std.task's `cancel`, which only the interpreter takes over, is added by `interp_codes`.
+2. `fa6c48bb` checker: `Checker.bcodes` built once in `new_checker`, `Checker.builtin_code(name)`; `is_builtin_func` (155 names) gone; `collect_globals` (`cannot redefine builtin`), `infer_name`, `check_allow`, `infer_call` and `infer_platform_primitive` test the code's family.
+3. `495f7154` interpreter: `new_interp` takes the checker's map; `primitive_group` (its fallback to the checker's lists) and `builtin_codes_agree` (which compared two lists) gone.
+4. `a5457843` lowering and code generator: `CodeGen.bcodes` (the checker's map), `CodeGen.builtin_code`; `Lower.call` and `Lower.io_call` by `is_wrapping_code`, `is_io_call_code`, `is_raw_memory_code`, `is_platform_code`, `is_notify_code`; `is_builtin_call_name` gone; `myla_runtime_function(code, name)` asks `is_rt_function_code` for a builtin and names only the lowering's own helpers (`is_rt_helper`); the checker's raw-memory, platform, net, lot, term and notify lists and `builtin_method_name` gone.
+5. `ec0e3a28` builtin methods: `builtin_method(t, code)` (the receiver typing, five callers, all with the table); `is_wrapping_method` gone; the checker's `mutating_builtin` and the code generator's `is_mutating_builtin`, two copies of one list, are `is_mutating_method`, and `receiver_only` is `is_receiver_only_method`, in `builtins.my`.
+6. `eb10ede4` the checker's 420 lines of builtin branches moved unchanged (a move in `git diff`) into `Checker.infer_builtin_call`, entered only for a name with a code: a call of a program's function no longer compares its name with each builtin's.
+7. `7eb6e3fc` an unknown function's suggestions from the table (`suggested_builtins`, in the order of the codes, as `builtin_func_names` had them); `builtin_func_names` gone.
+
+What stays an if-chain, on purpose: each builtin's typing inside `infer_builtin_call` (its messages are pinned by the error corpus; `print`, `push`, `format`, `__rt_get` aren't signatures a record could hold) and the primitives' signatures (`net_primitive_sig`, `term_primitive_sig`); the interpreter's implementations (`eval_builtin_call` by code since MYLA-605, `net_primitive` etc. by name within a family); the lowering's own branches in `Lower.call` for `print` … `build` ([[MYLA-1150]]). `is_mutating_method` and `is_receiver_only_method` are by name because the walks that ask them (the actor analyses, `may_write_expr`, `resized_in_part`) have no table at hand.
+
+**Places per builtin** (a script over the five files, counting the functions whose code names a builtin as a string): before, 155 names in 820 places, 5.29 per name, and **432 entries in lists that only say what a name is, 2.79 per name** (every name in two at least, `__stat` in five). After, 533 places, 3.44 per name, and **156 entries, 1.01 per name**: each name once, in `builtin_codes()` (the one more is `__tasks_waiting`, whose std.rt function the lowering spells out so that `test_lazy_std` sees it called). A new primitive is now one line in the table plus its typing, its two implementations and std.rt's function.
+
+**Instructions** (callgrind, `MYLA_THREADS=1`, the pinned hello world of `tests.burn.test_check_cost`): `myla check` 22,547,575 before → 22,085,916 after; `myla run` 23,897,168 → 23,361,713 (bounds 23,500,000 and 25,300,000). The table is a hash lookup where `is_builtin_func` walked up to 155 strings (585,766 instructions of the check, 2.6 %). Step 6 alone, on bigger programs: `myla check selfhost/checker.my` 1,011,822,814 → 1,005,923,111, `examples/concurrency.my` 23,414,651 → 23,379,224 (a hello world's calls are mostly builtins', each now a method call more: +35,757 there).
+
+**Generated code unchanged**: the assembly `build/stage3` emits for ten examples (`hello`, `concurrency`, `lists`, `maps`, `strings`, `floats`, `subprocess/main`, `time_and_math`, `chars`, `operators`) and a probe that calls the net, term, notify, fs, process, random and wrapping families, on x86-64, aarch64 and wasm32, plus `--emit-ir` of `lists.my` (34 files), is byte for byte the same after every step as before the first.
+
+**Suites before finishing**: `test_compiler_parity` (291), `test_selfhost_codegen` (51), `test_native_runtime` (11), `test_net` (21), `test_term` (28), `test_test_native` (32), `test_doc_blocks` (5), `test_aarch64` (21), `test_wasm` (37, 8 skipped); `build/myla test` of `builtins.my`, `checker.my`, `interp.my`, `lower.my`, `codegen.my`: all pass.

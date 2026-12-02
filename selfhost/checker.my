@@ -12267,7 +12267,7 @@ impl Checker {
         return Ok(None)
     }
 
-    // MYLA-336's primitives (`is_platform_primitive`): `__random_bytes(n)`,
+    // MYLA-336's primitives (`is_platform_code`): `__random_bytes(n)`,
     // `__open(path, flags, mode)`, `__seek(fd, offset, whence)`,
     // `__fstat(fd)`, `__spawn_piped(program, argv, opts)`, `__try_reap(pid)`,
     // MYLA-334's `__wall_ns()`, MYLA-378's `__path_stat(path, follow)` and
@@ -12334,7 +12334,7 @@ impl Checker {
         return Ok(Some(result))
     }
 
-    // MYLA-387's primitives (`is_notify_primitive`): `__notifier()`,
+    // MYLA-387's primitives (`G_NOTIFY`): `__notifier()`,
     // `__notify(n, all)` (whether `n` is open, D181), `__notify_gen(n)`,
     // `__waiter(n, since, ms)`, `await __park(w)` (it suspends),
     // `__woken(w)` and `__notifier_close(n)`
