@@ -1,0 +1,20 @@
+//~ type error: a collecting block can't 'return'
+// A collecting block gives the list; it isn't a function's body, so it
+// can't return from one (D321).
+fun total(xs: [int]) -> int {
+    return xs.len()
+}
+
+fun count(stop: bool) -> int {
+    return total() {
+        1
+        if stop {
+            return 0
+        }
+        2
+    }
+}
+
+fun main() {
+    print(count(false))
+}

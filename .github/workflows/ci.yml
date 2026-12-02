@@ -613,10 +613,11 @@ jobs:
 
   pages:
     # master only: the site of the website job, with the master build's tools
-    # and the VS Code extension under downloads/ (MYLA-635)
+    # (Linux's, and Windows' in a zip, MYLA-739) and the VS Code extension under
+    # downloads/ (MYLA-635)
     name: Deploy the website to GitHub Pages
     if: github.event_name == 'push'
-    needs: [website, bootstrap, bootstrap-arm64, vscode-extension]
+    needs: [website, bootstrap, bootstrap-arm64, windows, vscode-extension]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # master's runs aren't cancelled (above): one deploy at a time
@@ -639,6 +640,11 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           pattern: myla-*-linux-${{ github.sha }}
+          path: artifacts
+      # myla.exe and myla-lsp.exe, which downloads.mjs zips (MYLA-739)
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: myla-x86_64-windows-${{ github.sha }}
           path: artifacts
       - uses: actions/download-artifact@v7
         with:

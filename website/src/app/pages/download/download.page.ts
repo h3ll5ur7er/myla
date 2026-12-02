@@ -34,6 +34,7 @@ export class DownloadPage {
   readonly platforms = [
     { id: 'x86_64-linux', icon: '🐧', title: 'Linux x86-64', body: 'A static binary, no libc: myla and myla-lsp.' },
     { id: 'aarch64-linux', icon: '🍓', title: 'Linux aarch64', body: 'ARM servers, a Raspberry Pi 4 or 5 with a 64-bit OS.' },
+    { id: 'x86_64-windows', icon: '🪟', title: 'Windows x86-64', body: 'myla.exe and myla-lsp.exe in a zip, no runtime to install.' },
     { id: 'vscode', icon: '🧩', title: 'VS Code extension', body: 'Highlighting, diagnostics, hovers, go-to-definition and a debugger.' },
   ];
 

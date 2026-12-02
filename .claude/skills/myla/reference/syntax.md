@@ -58,11 +58,12 @@ fun main() {
 //    255|***255***|0x00ff|11111111|3.14|+0003.14|{lit}
 ```
 
-## Statements end at newlines (`emit_newline`, `continues_line` in `lexer.my`)
+## Statements end at newlines (`emit_newline`, `continues_line`, `ends_unfinished`, `next_line_continues` in `lexer.my`)
 
-- A line break ends a statement or declaration, except: (1) inside `( )` or `[ ]` (but again inside a `{ }` nested in them); (2) after a line-final binary operator: `+ - * / % == != < <= >= && || & | ^ |>`.
-- It does **not** continue after `>` (it may close a generic type), `=`, `->`, `=>`, `,` outside brackets, `.`, `as`, `?`, or a keyword. `let x =⏎ 5`, `return a,⏎ b`, `1 =>⏎ 5` and `from m import a,⏎ b` are errors.
-- A line **starting** with an operator is a new statement: `.len()` or `+ b` on the next line is a parse error, and a leading `- 2` is **silently** a separate expression statement (`let x = 1⏎ - 2` leaves `x == 1`). Put the operator at the line's end or wrap in `( )`; for method chains, wrap the whole chain in parentheses.
+- A line break ends a statement or declaration, except: (1) inside `( )` or `[ ]` (but again inside a `{ }` nested in them); (2) after a line-final binary operator: `+ - * / % == != < <= >= && || & | ^ |>`; (3) after a line-final `=`, `=>`, `->` or a `,` outside brackets (D315, MYLA-589): `let x =⏎ 5`, `1 =>⏎ 5`, `fun f() ->⏎ int`, `return a,⏎ b`, `from m import a,⏎ b`; (4) before a line that starts with `.` and a name or a tuple index (`xs⏎ .map(f)⏎ .len()`), or with `+ * / % && || == != < <= << > >= >> & | ^ |>` or `as` (D315). Blank lines and comments may stand between.
+- It does **not** continue after `>` (it may close a generic type), `.`, `as`, `?`, or a keyword, nor after a line that ends in `{` or `;`.
+- A line that starts with `.Name` and reads as a match arm (`.Red => 1`, `.Rect(w, h) => …`, `.A | .B => …`, `.Some(x) if c => …`) is the next arm's pattern (`pattern_at`: the name, a payload, then `=>`, or `|`/`if` with a `=>` later on the line).
+- A line that starts with `-`, `!`, `(`, `[`, `..` or `+=` is a new statement: a leading `- 2` is **silently** a separate expression statement (`let x = 1⏎ - 2` leaves `x == 1`), so a `-` goes at the line's end. A held line that starts with a statement keyword (`let`, `fun`, …; after a trailing `,` also `async` or `#`) gets its line break back.
 - `{` must be on the same line as `fun …`, `if cond`, `while`, `for`, `match x`, `impl …`, `struct …` (no Allman style). `else` may start the next line (statement and expression `if`).
 - `;` = a line break: between statements, declarations, methods. Trailing `;` is harmless. Not allowed inside `( )`, `[ ]`, struct fields, match arms (`1 => 2; _ => 0` is an error).
 
@@ -109,7 +110,7 @@ impl<I: Iterator<T>, T> Iterator<T> for Wrap<I> { … }
 typealias Grid = [[int]]                     // `typealias`, not `type`; no type parameters
 const MAX: int = 10                          // the type is required
 async fun work(c: Counter, k: int) -> int { … }
-fun greet(name: str, greeting: str = "hi") -> str { … }   // defaults (D136); no named arguments at the call
+fun greet(name: str, greeting: str = "hi") -> str { … }   // defaults (D136); greet("a", greeting: "yo"), named arguments (D317)
 fun big<T: Ord + Eq, U>(a: T, b: U,) -> T { … }           // bounds on fun/impl/method only; no `where`
 fun f<T: json.ToJson>(x: T) { … }                         // a module's trait in a bound
 ```
@@ -170,9 +171,11 @@ A block `{ … }` is not an expression (`let v = { 1 }` is an error).
 | Form | Example | Notes |
 | --- | --- | --- |
 | Names, `self` | `x`, `self.n` | `int.zero()`, `int64.zero()`: a type's function |
-| Call | `f(a, b,)` | trailing comma ok; no named args, no spread |
+| Call | `f(a, b,)`, `f(a, y: 3)` | trailing comma ok; named arguments after the positional ones, the parameter's name, evaluated in parameter order (D317); no spread |
 | Explicit type args | `f<int>(x)`, `m.f<str>()`, `xs.conv<str>(g)` | after a name or `.name` only, see below |
+| Trailing block | `twice() { k + 1 }`, `twice { 3 }`, `each(xs) { (x) => print(x) }`, `await task.timeout(500) { await g() }` | the last argument, on the call's line, where the last parameter has a function type (D320): one expression is the lambda's value, other blocks its body, an async function type an async lambda; not in a head (`if (f { 1 }) == 2`); after a name alone `{ }` and `{ x: …` are a struct literal. For a list parameter `[T]` the block collects (D321): `vstack(spacing: 8) { text("a")⏎ if c { text("b") }⏎ for t in ts { text(t) } }`, each `T` statement pushed, a `[T]` extended, a statement without a value kept; `return` refused |
 | Partial application | `f(_, 2)`, `f(1, _, _)` | `_` must be a whole argument, one per open position |
+| Implicit variant | `f(.Title)`, `let a: Align = .Leading`, `.Sized(3)` | a variant of the enum the context expects (D318); an error without one (`'.Title' is a variant of the enum its context expects, but none is expected here`); never at the start of a line |
 | Field, tuple index | `p.x`, `t.0`, `t.0.1` | a number right after `.` is always a tuple index, never a float (`t.0.1` is `(t.0).1`, MYLA-545) |
 | Index, from end | `xs[i]`, `xs[^1]` | `^` only inside `[ ]` |
 | Slice | `xs[1:3]`, `xs[:2]`, `xs[2:]`, `xs[::-1]`, `s[^2:]` | `a:b:step`; new values, clamped |
@@ -181,7 +184,7 @@ A block `{ … }` is not an expression (`let v = { 1 }` is an error).
 | Unary | `-x`, `!b`, `~bits`, `await f()` | |
 | Struct literal | `Point { x: 1, y: 2 }` | every field; no shorthand `P { x }`, no `..base`; the name must be a bare identifier: no `m.T { … }`, no `Box<int> { … }` (annotate the `let`) |
 | Tuple, unit | `(1, "a")`, `(1,)`, `()` | |
-| List, map | `[1, 2]`, `[]`, `["a": 1, "b": 2]`, `[:]` | |
+| List, map | `[1, 2]`, `[]`, `["a": 1, "b": 2]`, `[:]` | a list's element may be an `if` without `else` (no element when no branch holds) or a `for` (its block's value each turn): `["h", if c { "t" }, for x in xs { f(x) }]` (D316); not in maps |
 | Lambda | `(x: int) => x + 1`, `(a, b) => { return a + b }`, `() => 7`, `async () => await g()` | parentheses always; no return-type annotation; a block body needs `return` |
 | `if` value | `if c { 1 } else if d { 2 } else { 3 }` | `else` required; the block's last expression is the value |
 | `match` | `match x { 1 \| 2 => "a", n if n > 9 => "b", _ => "c" }` | see below |
@@ -234,7 +237,7 @@ A bare name that is a unit variant of the scrutinee's enum matches that variant;
 
 ## Things Rust and Swift programmers get wrong (front end)
 
-- `fn`/`func`, `let mut`, `::`, `&`, `'a`, `loop`, labels, `..=`, `where`, `type X = …`, `impl` blocks with `pub fun`, `#[attr]`, `r"…"`, `"""…"""`, `\x41`, `///` docs, Allman braces, leading-dot method chains, `.V` to construct (patterns only), struct shorthand `P { x }`, named arguments, `import a.b` expecting `b` to be bound, nested functions, block expressions, `x++`.
+- `fn`/`func`, `let mut`, `::`, `&`, `'a`, `loop`, labels, `..=`, `where`, `type X = …`, `impl` blocks with `pub fun`, `#[attr]`, `r"…"`, `"""…"""`, `\x41`, `///` docs, Allman braces, leading-dot method chains, `.V` to construct where no enum is expected, struct shorthand `P { x }`, `import a.b` expecting `b` to be bound, nested functions, block expressions, `x++`.
 - `str` and `bool` are keywords, `int`, `float` and `char` are not.
 - Struct fields need commas; enum variants don't.
 - `t.0 = v` isn't assignable (`t.0.1` reads a nested tuple's field).

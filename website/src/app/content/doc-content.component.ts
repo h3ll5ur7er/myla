@@ -68,6 +68,7 @@ export class DocContentComponent {
       ref.setInput('code', ex.source);
       ref.setInput('kind', ex.kind);
       ref.setInput('expected', ex.output);
+      ref.setInput('browser', ex.browser ?? null);
       this.appRef.attachView(ref.hostView);
       this.editors.push(ref);
     }

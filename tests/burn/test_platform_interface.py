@@ -144,6 +144,21 @@ class Declarations(unittest.TestCase):
         for name in ("fs.my", "io.my", "process.my", "net.my", "http.my", "term.my", "signal.my"):
             self.assertFalse(re.search(r"from_errno\(|const E[A-Z]+: int", _read(name)), name)
 
+    def test_the_poller_in_myla_terms(self):
+        # MYLA-885: a wait gives the (token, ready) pairs of what is ready,
+        # not a count to read an epoll-shaped buffer by; and a target says
+        # whether it has a poller at all
+        for target, name in MODULES.items():
+            funs, consts = interface(name)
+            with self.subTest(target=target):
+                self.assertEqual(funs.get("poller_events"), (("int64", "int64"), "[(int64, int64)]"))
+                for gone in ("poller_wait", "poller_event", "poller_event_ready"):
+                    self.assertNotIn(gone, funs)
+                self.assertEqual(consts.get("POLLER"), ("bool", "true"))
+        rt = _read("rt.my")
+        self.assertNotIn("os.poller_event(", rt)
+        self.assertIn("os.POLLER", rt)
+
     def test_the_numbering_outside_agrees(self):
         _, platform = interface(MODULES["x86_64-linux"])
         causes = {c: v for c, (ty, v) in platform.items() if ty == "int64" and not c.startswith("KIND_") and c not in PER_TARGET}

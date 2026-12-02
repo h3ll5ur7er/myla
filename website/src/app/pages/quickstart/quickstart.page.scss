@@ -9,9 +9,13 @@
   padding: 0;
   margin: 28px 0 40px;
   display: grid;
+  // one column no wider than the page: a long command scrolls in its own box
+  // instead of widening the page on a phone (MYLA-799)
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   max-width: var(--prose-w);
   li {
+    min-width: 0;
     display: flex;
     gap: 16px;
     align-items: flex-start;
@@ -52,6 +56,7 @@
   border: 1px solid var(--border);
   code {
     flex: 1;
+    min-width: 0;
     overflow-x: auto;
     white-space: nowrap;
     font-size: 0.88rem;

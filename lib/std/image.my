@@ -1144,6 +1144,60 @@ impl Indexed {
     }
 }
 
+// The pixels of `img` inside `r` (clipped to the image; none if it misses
+// it) as BGRA bytes, row by row, `r`'s width a row: what X11's and
+// Windows' 32-bit pixmaps and DIBs hold, little-endian `0xAARRGGBB`
+// words. The colour premultiplied by alpha (rounded, as `premultiplied`),
+// or with `opaque` as it is and the alpha 255 (BGRX). Any layout; a layout
+// without alpha is opaque.
+#test(Image { width: 2, height: 1, layout: Layout.Rgba, data: [10u8, 20u8, 30u8, 128u8, 1u8, 2u8, 3u8, 255u8] }, Rect { x: 0, y: 0, w: 2, h: 1 }, false)[[15u8, 10u8, 5u8, 128u8, 3u8, 2u8, 1u8, 255u8]]
+#test(Image { width: 2, height: 1, layout: Layout.Rgba, data: [10u8, 20u8, 30u8, 128u8, 1u8, 2u8, 3u8, 0u8] }, Rect { x: 0, y: 0, w: 2, h: 1 }, true)[[30u8, 20u8, 10u8, 255u8, 3u8, 2u8, 1u8, 255u8]] // opaque: BGRX
+#test(Image { width: 2, height: 2, layout: Layout.Rgba, data: [1u8, 2u8, 3u8, 255u8, 4u8, 5u8, 6u8, 255u8, 7u8, 8u8, 9u8, 0u8, 10u8, 11u8, 12u8, 255u8] }, Rect { x: 1, y: -1, w: 5, h: 5 }, false)[[6u8, 5u8, 4u8, 255u8, 12u8, 11u8, 10u8, 255u8]] // clipped to the image
+#test(Image { width: 2, height: 1, layout: Layout.Rgba, data: [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8] }, Rect { x: 2, y: 0, w: 1, h: 1 }, false)[[]] // outside
+#test(Image { width: 2, height: 1, layout: Layout.Gray, data: [7u8, 200u8] }, Rect { x: 0, y: 0, w: 2, h: 1 }, false)[[7u8, 7u8, 7u8, 255u8, 200u8, 200u8, 200u8, 255u8]] // gray
+#test(Image { width: 1, height: 1, layout: Layout.GrayAlpha, data: [200u8, 51u8] }, Rect { x: 0, y: 0, w: 1, h: 1 }, false)[[40u8, 40u8, 40u8, 51u8]]
+#test(Image { width: 1, height: 1, layout: Layout.GrayAlpha, data: [200u8, 51u8] }, Rect { x: 0, y: 0, w: 1, h: 1 }, true)[[200u8, 200u8, 200u8, 255u8]]
+pub fun to_bgra(img: Image8, r: Rect, opaque: bool = false) -> [uint8] {
+    let c = r.intersect(Rect { x: 0, y: 0, w: img.width, h: img.height })
+    if c.is_empty() {
+        return []
+    }
+    if img.layout != Layout.Rgba {
+        return to_bgra(img.crop(c).convert(Layout.Rgba), Rect { x: 0, y: 0, w: c.w, h: c.h }, opaque)
+    }
+    // the whole image is copied at once and converted in place; a part of
+    // it is copied pixel by pixel into a list of its size
+    let whole = c.w == img.width && c.h == img.height
+    var out = if whole { img.data } else { list_m.filled(c.w * c.h * 4, 0u8) }
+    let src = img.data
+    var j = 0
+    for y in c.y..c.y + c.h {
+        var s = (y * img.width + c.x) * 4
+        let end = s + c.w * 4
+        while s < end {
+            let r = src[s]
+            let g = src[s + 1]
+            let b = src[s + 2]
+            let a = src[s + 3]
+            if opaque || a == 255u8 {
+                out[j] = b
+                out[j + 1] = g
+                out[j + 2] = r
+                out[j + 3] = 255u8
+            } else {
+                let ai = a as uint32
+                out[j] = (((b as uint32) * ai + 127u32) / 255u32) as uint8
+                out[j + 1] = (((g as uint32) * ai + 127u32) / 255u32) as uint8
+                out[j + 2] = (((r as uint32) * ai + 127u32) / 255u32) as uint8
+                out[j + 3] = a
+            }
+            s += 4
+            j += 4
+        }
+    }
+    return out
+}
+
 // `img` reduced to at most `colors` colours (1 to 256; else a failure):
 // exactly its own colours if it has that few, else a palette by median
 // cut (Heckbert's: the box with the widest channel range split at its

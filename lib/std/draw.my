@@ -1072,31 +1072,64 @@ pub enum Filter {
     Bilinear
 }
 
+// A layer being drawn: the image under it with its origin, the opacity it
+// is composited with (0 to 255), and the depth of the saved states when it
+// began.
+struct Layer {
+    parent: Image8,
+    ox: int,
+    oy: int,
+    opacity: int,
+    depth: int,
+}
+
 // A saved transform and clip.
 #derive(Eq)
 struct CanvasState {
     transform: Mat3,
     clip: Rect,
+    clip_mask: Mask,
+    masked: bool,
 }
 
 // An RGBA image to draw on: `transform` takes user space to the image's
 // pixels (paths, strokes and paints go through it), and `clip` is the
 // rectangle of pixels drawing may change. Pixel art, images and masks are
 // placed in pixels, without the transform, and clipped too. `scratch` is
-// the rasteriser's, kept between fills (all zeros).
+// the rasteriser's, kept between fills (all zeros). When `masked`, a clip
+// path's coverage `clip_mask` (over a rectangle that holds `clip`)
+// multiplies every drawing's. Inside a layer `image` is the layer's
+// buffer, whose top left pixel is the canvas's `(ox, oy)`, and `layers`
+// holds the images under it; coordinates stay the canvas's. `cleared` is
+// the last image `clear` made whole, of `cleared_color`: the next clear of
+// the whole image to that colour takes it back (copied once, at the first
+// write after it) instead of writing every pixel.
 pub struct Canvas {
     image: Image8,
     transform: Mat3,
     clip: Rect,
     stack: [CanvasState],
     scratch: [float64],
+    clip_mask: Mask,
+    masked: bool,
+    ox: int,
+    oy: int,
+    layers: [Layer],
+    cleared: [uint8],
+    cleared_color: Color,
+}
+
+// A mask of no pixels, at the origin.
+fun no_mask() -> Mask {
+    return Mask { image: Image { width: 0, height: 0, layout: Layout.Gray, data: [] }, x: 0, y: 0 }
 }
 
 // A canvas over `img`, converted to RGBA.
 pub fun canvas(img: Image8) -> Canvas {
     let rgba = img.convert(Layout.Rgba)
     return Canvas { image: rgba, transform: Mat3.identity(), clip: Rect { x: 0, y: 0, w: rgba.width, h: rgba.height },
-        stack: [], scratch: [] }
+        stack: [], scratch: [], clip_mask: no_mask(), masked: false, ox: 0, oy: 0, layers: [],
+        cleared: [], cleared_color: Color { r: 0u8, g: 0u8, b: 0u8, a: 0u8 } }
 }
 
 // A `width` by `height` canvas of `background`.
@@ -1126,29 +1159,39 @@ fun intersect(a: Rect, b: Rect) -> Rect {
 }
 
 impl Canvas {
-    // The canvas's width in pixels.
+    // The canvas's width in pixels (inside a layer too).
     #test(blank(3, 2, image.rgb(0u8, 0u8, 0u8)))[3]
     fun width(self) -> int {
-        return self.image.width
+        return if self.layers.len() > 0 { self.layers[0].parent.width } else { self.image.width }
     }
 
     // The canvas's height in pixels.
     #test(blank(3, 2, image.rgb(0u8, 0u8, 0u8)))[2]
     fun height(self) -> int {
-        return self.image.height
+        return if self.layers.len() > 0 { self.layers[0].parent.height } else { self.image.height }
     }
 
-    // Saves the transform and the clip, for `restore`.
+    // The index in `image.data` of the canvas pixel `(x, y)`.
+    fun index(self, x: int, y: int) -> int {
+        return ((y - self.oy) * self.image.width + x - self.ox) * 4
+    }
+
+    // Saves the transform and the clip (its path's too), for `restore`.
     fun save(var self) {
-        self.stack.push(CanvasState { transform: self.transform, clip: self.clip })
+        self.stack.push(CanvasState { transform: self.transform, clip: self.clip, clip_mask: self.clip_mask,
+            masked: self.masked })
     }
 
-    // The transform and the clip of the last `save`; nothing without one.
+    // The transform and the clip of the last `save`; nothing without one,
+    // nor past the start of the layer being drawn.
     fun restore(var self) {
-        if self.stack.len() > 0 {
+        let base = if self.layers.len() > 0 { self.layers[^1].depth } else { 0 }
+        if self.stack.len() > base {
             let s = self.stack.pop()
             self.transform = s.transform
             self.clip = s.clip
+            self.clip_mask = s.clip_mask
+            self.masked = s.masked
         }
     }
 
@@ -1182,25 +1225,170 @@ impl Canvas {
         self.clip = intersect(self.clip, r)
     }
 
-    // Sets every pixel of the clip to `color`, alpha included (no blending).
-    fun clear(var self, color: Color) {
-        let r = intersect(self.clip, Rect { x: 0, y: 0, w: self.image.width, h: self.image.height })
-        let w = self.image.width
-        for y in r.y..r.y + r.h {
-            for x in r.x..r.x + r.w {
-                let i = (y * w + x) * 4
-                self.image.data[i] = color.r
-                self.image.data[i + 1] = color.g
-                self.image.data[i + 2] = color.b
-                self.image.data[i + 3] = color.a
+    // Narrows the clip to the coverage of `path` (user space) by `rule`,
+    // anti-aliased: what is drawn afterwards is multiplied by it. Clips
+    // intersect (their coverages multiply), and `save`/`restore` keep them.
+    // A path that covers whole pixels only (a rectangle at whole numbers)
+    // leaves a rectangle clip, the fast path.
+    fun clip_path(var self, path: Path, rule: FillRule = FillRule.NonZero) {
+        let p = if self.transform == Mat3.identity() { path } else { path.transformed(self.transform) }
+        let bounds = self.clip_bounds()
+        var m = rasterize_clipped(p, bounds, rule)
+        let mw = m.image.width
+        let mh = m.image.height
+        if mw == 0 || mh == 0 {
+            self.clip = Rect { x: bounds.x, y: bounds.y, w: 0, h: 0 }
+            self.masked = false
+            self.clip_mask = no_mask()
+            return
+        }
+        var whole = true
+        for y in 0..mh {
+            for x in 0..mw {
+                var v = m.image.data[y * mw + x] as int
+                if self.masked {
+                    v = div255(v * self.clip_at(m.x + x, m.y + y))
+                    m.image.data[y * mw + x] = v as uint8
+                }
+                if v != 255 {
+                    whole = false
+                }
             }
         }
+        self.clip = Rect { x: m.x, y: m.y, w: mw, h: mh }
+        self.masked = !whole
+        self.clip_mask = if whole { no_mask() } else { m }
+    }
+
+    // The clip path's coverage of the pixel `(x, y)` of the clip: 255
+    // without one.
+    fun clip_at(self, x: int, y: int) -> int {
+        if !self.masked {
+            return 255
+        }
+        let m = self.clip_mask
+        return m.image.data[(y - m.y) * m.image.width + x - m.x] as int
+    }
+
+    // Sets every pixel of the clip to `color`, alpha included (no blending);
+    // where a clip path covers a pixel in part, `color` and the pixel are
+    // mixed by that coverage (premultiplied).
+    fun clear(var self, color: Color) {
+        let r = self.clip_bounds()
+        if self.masked {
+            for y in r.y..r.y + r.h {
+                for x in r.x..r.x + r.w {
+                    let k = self.clip_at(x, y)
+                    if k == 255 {
+                        self.set_at(self.index(x, y), color)
+                    } else if k != 0 {
+                        self.copy_blend(self.index(x, y), color, k)
+                    }
+                }
+            }
+            return
+        }
+        let whole = r.w == self.image.width && r.h == self.image.height
+        if whole && self.cleared_color == color && self.cleared.len() == self.image.data.len() {
+            self.image.data = self.cleared
+            return
+        }
+        // over the list taken out of the canvas, a row at a time (a write
+        // through `self.image` costs more than the write)
+        let cr = color.r
+        let cg = color.g
+        let cb = color.b
+        let ca = color.a
+        let iw = self.image.width
+        var d = self.image.data
+        self.image.data = []
+        for y in r.y..r.y + r.h {
+            var i = ((y - self.oy) * iw + r.x - self.ox) * 4
+            let end = i + r.w * 4
+            while i < end {
+                d[i] = cr
+                d[i + 1] = cg
+                d[i + 2] = cb
+                d[i + 3] = ca
+                i += 4
+            }
+        }
+        self.image.data = d
+        if whole {
+            self.cleared = d
+            self.cleared_color = color
+        }
+    }
+
+    // Moves the pixels of the rectangle `r` (pixels, within the clip's
+    // rectangle) by `(dx, dy)` within it: what lands outside it is dropped,
+    // and the strip it uncovers keeps its pixels for the caller to paint.
+    // Overlapping moves are copied right in every direction. The pixels
+    // are copied as they are (no clip path, no blending).
+    fun scroll(var self, r: Rect, dx: int, dy: int) {
+        let b = intersect(self.clip_bounds(), r)
+        let adx = if dx < 0 { -dx } else { dx }
+        let ady = if dy < 0 { -dy } else { dy }
+        let w = b.w - adx
+        let h = b.h - ady
+        if w <= 0 || h <= 0 || (dx == 0 && dy == 0) {
+            return
+        }
+        // the first pixel written and the one it comes from
+        let tx = if dx > 0 { b.x + dx } else { b.x }
+        let ty = if dy > 0 { b.y + dy } else { b.y }
+        let iw = self.image.width
+        let n = w * 4
+        var d = self.image.data
+        self.image.data = []
+        for k in 0..h {
+            // downwards from the bottom row, upwards from the top one
+            let row = if dy > 0 { h - 1 - k } else { k }
+            let t = ((ty + row - self.oy) * iw + tx - self.ox) * 4
+            let f = t - (dy * iw + dx) * 4
+            if dx > 0 {
+                var q = n - 1
+                while q >= 0 {
+                    d[t + q] = d[f + q]
+                    q -= 1
+                }
+            } else {
+                for q in 0..n {
+                    d[t + q] = d[f + q]
+                }
+            }
+        }
+        self.image.data = d
+    }
+
+    // The pixel at `i` set to `color`, alpha included.
+    fun set_at(var self, i: int, color: Color) {
+        self.image.data[i] = color.r
+        self.image.data[i + 1] = color.g
+        self.image.data[i + 2] = color.b
+        self.image.data[i + 3] = color.a
+    }
+
+    // `color` replacing the pixel at `i` by the share `k` (1 to 254 of
+    // 255): the premultiplied mix, alpha included, each value rounded once.
+    fun copy_blend(var self, i: int, color: Color, k: int) {
+        let ca = (color.a as int) * k
+        let da = (self.image.data[i + 3] as int) * (255 - k)
+        let oa = ca + da
+        if oa == 0 {
+            return
+        }
+        let half = oa / 2
+        self.image.data[i] = (((color.r as int) * ca + (self.image.data[i] as int) * da + half) / oa) as uint8
+        self.image.data[i + 1] = (((color.g as int) * ca + (self.image.data[i + 1] as int) * da + half) / oa) as uint8
+        self.image.data[i + 2] = (((color.b as int) * ca + (self.image.data[i + 2] as int) * da + half) / oa) as uint8
+        self.image.data[i + 3] = ((oa + 127) / 255) as uint8
     }
 
     // The clip within the image.
     #test(blank(3, 2, image.rgb(0u8, 0u8, 0u8)))[Rect { x: 0, y: 0, w: 3, h: 2 }]
     fun clip_bounds(self) -> Rect {
-        return intersect(self.clip, Rect { x: 0, y: 0, w: self.image.width, h: self.image.height })
+        return intersect(self.clip, Rect { x: self.ox, y: self.oy, w: self.image.width, h: self.image.height })
     }
 
     // Blends the colour `(r, g, b)` of alpha `sa` at coverage `cov` (0 to
@@ -1245,21 +1433,25 @@ impl Canvas {
         if r.w == 0 {
             return
         }
+        if !self.masked {
+            match paint {
+                Solid(c) => {
+                    self.mask_solid(m, r, c)
+                    return
+                }
+                _ => {}
+            }
+        }
         let mw = m.image.width
-        let w = self.image.width
         let sh = shader(paint, self.transform)
-        if sh.kind == 0 {
-            let c = sh.solid
-            let cr = c.r as int
-            let cg = c.g as int
-            let cb = c.b as int
-            let ca = c.a as int
+        if self.masked {
             for y in r.y..r.y + r.h {
                 let mrow = (y - m.y) * mw - m.x
                 for x in r.x..r.x + r.w {
-                    let cov = m.image.data[mrow + x] as int
+                    let cov = div255((m.image.data[mrow + x] as int) * self.clip_at(x, y))
                     if cov != 0 {
-                        self.blend((y * w + x) * 4, cr, cg, cb, ca, cov)
+                        let c = if sh.kind == 0 { sh.solid } else { sh.at(x, y) }
+                        self.blend(self.index(x, y), c.r as int, c.g as int, c.b as int, c.a as int, cov)
                     }
                 }
             }
@@ -1271,10 +1463,70 @@ impl Canvas {
                 let cov = m.image.data[mrow + x] as int
                 if cov != 0 {
                     let c = sh.at(x, y)
-                    self.blend((y * w + x) * 4, c.r as int, c.g as int, c.b as int, c.a as int, cov)
+                    self.blend(self.index(x, y), c.r as int, c.g as int, c.b as int, c.a as int, cov)
                 }
             }
         }
+    }
+
+    // The solid colour `c` through the mask `m` onto the pixels of `r` (in
+    // the clip, no clip path): `blend` written out, a row at a time, over
+    // the list taken out of the canvas. How text arrives, so the fast path:
+    // a call or a write through `self.image` a pixel would cost more than
+    // the blend.
+    fun mask_solid(var self, m: Mask, r: Rect, c: Color) {
+        let ca = c.a as int
+        if ca == 0 {
+            return
+        }
+        let cr = c.r as int
+        let cg = c.g as int
+        let cb = c.b as int
+        let c8r = c.r
+        let c8g = c.g
+        let c8b = c.b
+        let mw = m.image.width
+        let md = m.image.data
+        let iw = self.image.width
+        var d = self.image.data
+        self.image.data = []
+        for y in r.y..r.y + r.h {
+            var j = (y - m.y) * mw + r.x - m.x
+            let end = j + r.w
+            var i = ((y - self.oy) * iw + r.x - self.ox) * 4
+            while j < end {
+                let cov = md[j] as int
+                if cov != 0 {
+                    // the coverage scales the alpha first (div255 written out)
+                    let a = if ca == 255 { cov } else { ((ca * cov + 128) * 257) >> 16 }
+                    if a == 255 {
+                        d[i] = c8r
+                        d[i + 1] = c8g
+                        d[i + 2] = c8b
+                        d[i + 3] = 255u8
+                    } else if a != 0 {
+                        let na = 255 - a
+                        let da = d[i + 3] as int
+                        if da == 255 {
+                            d[i] = ((((d[i] as int) * na + cr * a + 128) * 257) >> 16) as uint8
+                            d[i + 1] = ((((d[i + 1] as int) * na + cg * a + 128) * 257) >> 16) as uint8
+                            d[i + 2] = ((((d[i + 2] as int) * na + cb * a + 128) * 257) >> 16) as uint8
+                        } else {
+                            let oa = a * 255 + da * na
+                            let half = oa / 2
+                            let dw = da * na
+                            d[i] = ((cr * a * 255 + (d[i] as int) * dw + half) / oa) as uint8
+                            d[i + 1] = ((cg * a * 255 + (d[i + 1] as int) * dw + half) / oa) as uint8
+                            d[i + 2] = ((cb * a * 255 + (d[i + 2] as int) * dw + half) / oa) as uint8
+                            d[i + 3] = ((oa + 127) / 255) as uint8
+                        }
+                    }
+                }
+                j += 1
+                i += 4
+            }
+        }
+        self.image.data = d
     }
 
     // Fills `path` (in user space) with `paint` by `rule`.
@@ -1303,10 +1555,19 @@ impl Canvas {
         let cb = sh.solid.b as int
         let ca = sh.solid.a as int
         let even_odd = rule == FillRule.EvenOdd
+        let masked = self.masked
         let iw = self.image.width
+        // a solid colour without a clip path writes the list taken out of
+        // the canvas; the other cases blend through it
+        let direct = solid && !masked
+        var dd: [uint8] = []
+        if direct {
+            dd = self.image.data
+            self.image.data = []
+        }
         for y in 0..h {
             let row = y * stride
-            let out = ((y0 + y) * iw + x0) * 4
+            let out = ((y0 + y - self.oy) * iw + x0 - self.ox) * 4
             var sum: float64 = 0.0
             var cov = 0
             // a solid colour at this coverage: its alpha, the source's
@@ -1339,25 +1600,42 @@ impl Canvas {
                     continue
                 }
                 let i = out + x * 4
-                if !solid {
+                if masked {
+                    let k = div255(cov * self.clip_at(x0 + x, y0 + y))
+                    if k != 0 {
+                        let c = if solid { sh.solid } else { sh.at(x0 + x, y0 + y) }
+                        self.blend(i, c.r as int, c.g as int, c.b as int, c.a as int, k)
+                    }
+                } else if !solid {
                     let k = sh.at(x0 + x, y0 + y)
                     self.blend(i, k.r as int, k.g as int, k.b as int, k.a as int, cov)
                 } else if a == 255 {
-                    self.image.data[i] = cr as uint8
-                    self.image.data[i + 1] = cg as uint8
-                    self.image.data[i + 2] = cb as uint8
-                    self.image.data[i + 3] = 255u8
+                    dd[i] = cr as uint8
+                    dd[i + 1] = cg as uint8
+                    dd[i + 2] = cb as uint8
+                    dd[i + 3] = 255u8
                 } else if a != 0 {
-                    if self.image.data[i + 3] == 255u8 {
+                    let da = dd[i + 3] as int
+                    if da == 255 {
                         // over an opaque pixel: div255 written out
-                        self.image.data[i] = ((((self.image.data[i] as int) * na + ra + 128) * 257) >> 16) as uint8
-                        self.image.data[i + 1] = ((((self.image.data[i + 1] as int) * na + ga + 128) * 257) >> 16) as uint8
-                        self.image.data[i + 2] = ((((self.image.data[i + 2] as int) * na + ba + 128) * 257) >> 16) as uint8
+                        dd[i] = ((((dd[i] as int) * na + ra + 128) * 257) >> 16) as uint8
+                        dd[i + 1] = ((((dd[i + 1] as int) * na + ga + 128) * 257) >> 16) as uint8
+                        dd[i + 2] = ((((dd[i + 2] as int) * na + ba + 128) * 257) >> 16) as uint8
                     } else {
-                        self.blend(i, cr, cg, cb, ca, cov)
+                        // over a translucent one: `blend`'s exact division
+                        let oa = a * 255 + da * na
+                        let half = oa / 2
+                        let dw = da * na
+                        dd[i] = ((ra * 255 + (dd[i] as int) * dw + half) / oa) as uint8
+                        dd[i + 1] = ((ga * 255 + (dd[i + 1] as int) * dw + half) / oa) as uint8
+                        dd[i + 2] = ((ba * 255 + (dd[i + 2] as int) * dw + half) / oa) as uint8
+                        dd[i + 3] = ((oa + 127) / 255) as uint8
                     }
                 }
             }
+        }
+        if direct {
+            self.image.data = dd
         }
         self.scratch = r.acc
     }
@@ -1375,11 +1653,11 @@ impl Canvas {
         if r.w == 0 || cov == 0 {
             return
         }
-        let w = self.image.width
         for py in r.y..r.y + r.h {
             for px in r.x..r.x + r.w {
                 let c = src.color_at(px - x, py - y)
-                self.blend((py * w + px) * 4, c.r as int, c.g as int, c.b as int, c.a as int, cov)
+                let k = if self.masked { div255(cov * self.clip_at(px, py)) } else { cov }
+                self.blend(self.index(px, py), c.r as int, c.g as int, c.b as int, c.a as int, k)
             }
         }
     }
@@ -1392,7 +1670,6 @@ impl Canvas {
         if r.w == 0 || src.width == 0 || src.height == 0 {
             return
         }
-        let w = self.image.width
         let kx = (src.width as float32) / (dst.w as float32)
         let ky = (src.height as float32) / (dst.h as float32)
         for py in r.y..r.y + r.h {
@@ -1404,10 +1681,174 @@ impl Canvas {
                 } else {
                     bilinear(src, sx - 0.5f32, sy - 0.5f32)
                 }
-                self.blend((py * w + px) * 4, c.r as int, c.g as int, c.b as int, c.a as int, 255)
+                self.blend(self.index(px, py), c.r as int, c.g as int, c.b as int, c.a as int, self.clip_at(px, py))
             }
         }
     }
+
+    // Begins a layer: what is drawn until `end_layer` goes to a transparent
+    // buffer over the clip (and `bounds`, pixels, if given), which
+    // `end_layer` composites onto the canvas with its alpha times `opacity`
+    // (0 to 1), as `draw_image` would. Layers nest; the transform and the
+    // clip carry into the layer, and `end_layer` brings back the ones of
+    // `begin_layer` (it saves them).
+    fun begin_layer(var self, opacity: float32 = 1.0, bounds: Option<Rect> = None) {
+        self.save()
+        var r = self.clip_bounds()
+        if let Some(b) = bounds {
+            r = intersect(r, b)
+        }
+        self.layers.push(Layer { parent: self.image, ox: self.ox, oy: self.oy, opacity: table_index(opacity),
+            depth: self.stack.len() })
+        self.image = image.new(r.w, r.h, Layout.Rgba, 0u8)
+        self.ox = r.x
+        self.oy = r.y
+    }
+
+    // Ends the layer of the last `begin_layer` (nothing without one): its
+    // buffer composited onto what is under it, source-over with its opacity
+    // (the clip already applied when it was drawn), and the transform and
+    // the clip of `begin_layer` back.
+    fun end_layer(var self) {
+        if self.layers.len() == 0 {
+            return
+        }
+        let l = self.layers.pop()
+        while self.stack.len() >= l.depth {
+            let s = self.stack.pop()
+            self.transform = s.transform
+            self.clip = s.clip
+            self.clip_mask = s.clip_mask
+            self.masked = s.masked
+        }
+        let src = self.image
+        let sx = self.ox
+        let sy = self.oy
+        self.image = l.parent
+        self.ox = l.ox
+        self.oy = l.oy
+        if l.opacity == 0 {
+            return
+        }
+        // `blend` written out over the list taken out of the canvas (a
+        // call a pixel costs more than the blend)
+        let cov = l.opacity
+        let sd = src.data
+        let pw = self.image.width
+        var d = self.image.data
+        self.image.data = []
+        for y in 0..src.height {
+            var j = y * src.width * 4
+            var i = ((sy + y - self.oy) * pw + sx - self.ox) * 4
+            for x in 0..src.width {
+                let sa = sd[j + 3] as int
+                if sa != 0 {
+                    let a = if cov == 255 { sa } else { ((sa * cov + 128) * 257) >> 16 }
+                    let r = sd[j] as int
+                    let g = sd[j + 1] as int
+                    let b = sd[j + 2] as int
+                    if a == 255 {
+                        d[i] = r as uint8
+                        d[i + 1] = g as uint8
+                        d[i + 2] = b as uint8
+                        d[i + 3] = 255u8
+                    } else if a != 0 {
+                        let da = d[i + 3] as int
+                        let na = 255 - a
+                        if da == 255 {
+                            d[i] = ((((d[i] as int) * na + r * a + 128) * 257) >> 16) as uint8
+                            d[i + 1] = ((((d[i + 1] as int) * na + g * a + 128) * 257) >> 16) as uint8
+                            d[i + 2] = ((((d[i + 2] as int) * na + b * a + 128) * 257) >> 16) as uint8
+                        } else {
+                            let oa = a * 255 + da * na
+                            let half = oa / 2
+                            let dw = da * na
+                            d[i] = ((r * a * 255 + (d[i] as int) * dw + half) / oa) as uint8
+                            d[i + 1] = ((g * a * 255 + (d[i + 1] as int) * dw + half) / oa) as uint8
+                            d[i + 2] = ((b * a * 255 + (d[i + 2] as int) * dw + half) / oa) as uint8
+                            d[i + 3] = ((oa + 127) / 255) as uint8
+                        }
+                    }
+                }
+                j += 4
+                i += 4
+            }
+        }
+        self.image.data = d
+    }
+
+    // A shadow of `path` (user space): its coverage moved by `(dx, dy)`
+    // pixels, blurred by a Gaussian of `blur` pixels (its standard
+    // deviation, the kernel 3 of them to each side; none for 0) and filled
+    // with `color` through the clip. Draw it before the shape it is under.
+    fun shadow(var self, path: Path, blur: float32, dx: float32, dy: float32, color: Color) {
+        let r = if blur > 0.0f32 { ((blur as float64) * 3.0).ceil() as int } else { 0 }
+        let m = translation2d(vec2(dx, dy)) * self.transform
+        let p = path.transformed(m)
+        // the coverage that reaches the clip through the kernel
+        let b = self.clip_bounds()
+        if b.w == 0 || b.h == 0 {
+            return
+        }
+        let cov = rasterize_clipped(p, Rect { x: b.x - r, y: b.y - r, w: b.w + 2 * r, h: b.h + 2 * r })
+        if cov.image.width == 0 {
+            return
+        }
+        self.fill_mask(if r == 0 { cov } else { blurred(cov, blur, r) }, Paint.Solid(color))
+    }
+}
+
+// The mask blurred by a Gaussian of `sigma` pixels with `r` pixels to each
+// side (exp(-x² / 2 sigma²), normalised), separably in float64 and rounded
+// once; it grows by `r` on each side, outside the mask counting as 0.
+fun blurred(m: Mask, sigma: float32, r: int) -> Mask {
+    let s = sigma as float64
+    var k: [float64] = []
+    var total: float64 = 0.0
+    for i in 0..2 * r + 1 {
+        let x = (i - r) as float64
+        let v = (-(x * x) / (2.0 * s * s)).exp()
+        k.push(v)
+        total += v
+    }
+    for i in 0..k.len() {
+        k[i] = k[i] / total
+    }
+    let w = m.image.width
+    let h = m.image.height
+    let ow = w + 2 * r
+    let oh = h + 2 * r
+    // across: each row of the mask into a row `ow` wide
+    var across: [float64] = list_m.filled(ow * h, 0.0)
+    for y in 0..h {
+        for x in 0..w {
+            let v = m.image.data[y * w + x] as float64
+            if v != 0.0 {
+                let o = y * ow + x
+                for i in 0..k.len() {
+                    across[o + i] += v * k[i]
+                }
+            }
+        }
+    }
+    // down: each column into one `oh` high
+    var down: [float64] = list_m.filled(ow * oh, 0.0)
+    for y in 0..h {
+        for x in 0..ow {
+            let v = across[y * ow + x]
+            if v != 0.0 {
+                for i in 0..k.len() {
+                    down[(y + i) * ow + x] += v * k[i]
+                }
+            }
+        }
+    }
+    var out: [uint8] = list_m.filled(ow * oh, 0u8)
+    for i in 0..ow * oh {
+        let v = down[i]
+        out[i] = if !(v > 0.0) { 0u8 } else if v >= 255.0 { 255u8 } else { (v + 0.5) as uint8 }
+    }
+    return Mask { image: Image { width: ow, height: oh, layout: Layout.Gray, data: out }, x: m.x - r, y: m.y - r }
 }
 
 // The colour of `img` at `(x, y)` (pixel centres at whole numbers),
@@ -1895,17 +2336,20 @@ pub fun text_size(s: str, scale: int = 1) -> (int, int) {
 
 impl Canvas {
     // Sets the pixel `(x, y)` to `color`, alpha included (no blending);
-    // nothing outside the clip.
+    // nothing outside the clip, and mixed as `clear` mixes where a clip
+    // path covers the pixel in part.
     fun set_pixel(var self, x: int, y: int, color: Color) {
         let r = self.clip_bounds()
         if x < r.x || y < r.y || x >= r.x + r.w || y >= r.y + r.h {
             return
         }
-        let i = (y * self.image.width + x) * 4
-        self.image.data[i] = color.r
-        self.image.data[i + 1] = color.g
-        self.image.data[i + 2] = color.b
-        self.image.data[i + 3] = color.a
+        let i = self.index(x, y)
+        let k = self.clip_at(x, y)
+        if k == 255 {
+            self.set_at(i, color)
+        } else if k != 0 {
+            self.copy_blend(i, color, k)
+        }
     }
 
     // Blends `color` onto the pixel `(x, y)`, if it is in the clip.
@@ -1914,7 +2358,8 @@ impl Canvas {
         if x < r.x || y < r.y || x >= r.x + r.w || y >= r.y + r.h {
             return
         }
-        self.blend((y * self.image.width + x) * 4, color.r as int, color.g as int, color.b as int, color.a as int, 255)
+        self.blend(self.index(x, y), color.r as int, color.g as int, color.b as int, color.a as int,
+            self.clip_at(x, y))
     }
 
     // Blends `color` onto the pixels of `r` that are in the clip.
@@ -1922,8 +2367,8 @@ impl Canvas {
         let b = intersect(self.clip_bounds(), r)
         for y in b.y..b.y + b.h {
             for x in b.x..b.x + b.w {
-                self.blend((y * self.image.width + x) * 4, color.r as int, color.g as int, color.b as int,
-                    color.a as int, 255)
+                self.blend(self.index(x, y), color.r as int, color.g as int, color.b as int,
+                    color.a as int, self.clip_at(x, y))
             }
         }
     }
@@ -2357,6 +2802,382 @@ fun hostile_points() {
     c.draw_image_scaled(c.image, Rect { x: 3, y: 3, w: -4, h: 5 })
     c.text_bitmap("x", -3, 4, image.rgb(0u8, 0u8, 0u8), -2)
     c.line_aliased(-100, -50, 100, 70, image.rgb(0u8, 0u8, 0u8))
+}
+
+// --- tests of the clip path --------------------------------------------------
+
+// The red samples of a canvas, as a Gray image.
+fun reds(c: Canvas) -> Image8 {
+    var out: [uint8] = []
+    for i in 0..c.image.width * c.image.height {
+        out.push(c.image.data[i * 4])
+    }
+    return Image { width: c.image.width, height: c.image.height, layout: Layout.Gray, data: out }
+}
+
+// White on black through a clip to a circle: every drawing call leaves
+// each pixel at the circle's exact coverage, anti-aliased, and nothing
+// outside it; `restore` takes the clip away.
+#test
+fun clip_path_coverage() {
+    let black = image.rgb(0u8, 0u8, 0u8)
+    let white = image.rgb(255u8, 255u8, 255u8)
+    let disc = circle(4.2f32, 3.9f32, 2.6f32)
+    let want = coverage(disc, 8, 8)
+    var c = blank(8, 8, black)
+    c.save()
+    c.clip_path(disc)
+    assert(c.masked && c.clip_bounds() == Rect { x: 1, y: 1, w: 6, h: 6 })
+    c.fill_rect(0.0f32, 0.0f32, 8.0f32, 8.0f32, Paint.Solid(white))
+    assert(reds(c) == want)
+    // through a gradient (the general path) as through a solid colour
+    var g = blank(8, 8, black)
+    g.clip_path(disc)
+    g.fill(rect(0.0f32, 0.0f32, 8.0f32, 8.0f32), linear_gradient(0.0f32, 0.0f32, 8.0f32, 0.0f32, [stop(0.0f32, white), stop(1.0f32, white)]))
+    assert(reds(g) == want)
+    // a stroke, a mask, an image, pixels, a clear: each the same
+    var s = blank(8, 8, black)
+    s.clip_path(disc)
+    s.stroke(line(0.0f32, 4.0f32, 8.0f32, 4.0f32), stroke_style(8.0f32), Paint.Solid(white))
+    assert(reds(s) == want)
+    var m = blank(8, 8, black)
+    m.clip_path(disc)
+    m.fill_mask(Mask { image: image.new(8, 8, Layout.Gray, 255u8), x: 0, y: 0 }, Paint.Solid(white))
+    assert(reds(m) == want)
+    var i = blank(8, 8, black)
+    i.clip_path(disc)
+    i.draw_image(image.new(8, 8, Layout.Rgb, 255u8), 0, 0)
+    assert(reds(i) == want)
+    var k = blank(8, 8, black)
+    k.clip_path(disc)
+    k.clear(white)
+    assert(reds(k) == want)
+    var p = blank(8, 8, black)
+    p.clip_path(disc)
+    for y in 0..8 {
+        p.line_aliased(0, y, 7, y, white)
+    }
+    assert(reds(p) == want)
+    // restored: the whole canvas again
+    c.restore()
+    assert(!c.masked)
+    c.fill_rect(0.0f32, 0.0f32, 8.0f32, 8.0f32, Paint.Solid(white))
+    assert(px(c, 0, 0) == white)
+}
+
+// Two clips intersect: the coverages multiply (the exact area where one
+// of them covers a pixel whole); under a transform; a rectangle at whole
+// pixels keeps the fast path; a clip that misses leaves nothing to draw.
+#test
+fun nested_clip_paths() {
+    let black = image.rgb(0u8, 0u8, 0u8)
+    let white = Paint.Solid(image.rgb(255u8, 255u8, 255u8))
+    var c = blank(7, 7, black)
+    c.clip_path(rect(0.5f32, 0.5f32, 4.0f32, 4.0f32))
+    c.clip_path(rect(2.5f32, 2.5f32, 4.0f32, 4.0f32))
+    c.fill_rect(0.0f32, 0.0f32, 7.0f32, 7.0f32, white)
+    let r = reds(c)
+    assert(r.data[2 * 7 + 2] == 64u8 && r.data[4 * 7 + 4] == 64u8 && r.data[3 * 7 + 3] == 255u8)
+    assert(r.data[3 * 7 + 4] == 128u8 && r.data[4 * 7 + 2] == 64u8)
+    assert(r.data[1 * 7 + 1] == 0u8 && r.data[5 * 7 + 5] == 0u8 && r.data[0] == 0u8)
+    var e = blank(7, 7, black)
+    e.clip_path(rect(0.5f32, 0.5f32, 4.0f32, 4.0f32))
+    e.clip_path(rect(2.5f32, 2.5f32, 4.0f32, 4.0f32), FillRule.EvenOdd)
+    e.fill_rect(0.0f32, 0.0f32, 7.0f32, 7.0f32, white)
+    assert(reds(e) == r)
+    // a translated rectangle at whole pixels: a rectangle clip, no mask
+    var t = blank(6, 6, black)
+    t.translate(1.0f32, 2.0f32)
+    t.clip_path(rect(0.0f32, 0.0f32, 3.0f32, 2.0f32))
+    assert(!t.masked && t.clip_bounds() == Rect { x: 1, y: 2, w: 3, h: 2 })
+    t.clip_path(rect(1.0f32, 0.0f32, 9.0f32, 9.0f32))
+    assert(!t.masked && t.clip_bounds() == Rect { x: 2, y: 2, w: 2, h: 2 })
+    // one that misses: nothing is drawn, and `restore` brings the canvas back
+    var n = blank(4, 4, black)
+    n.save()
+    n.clip_path(circle(20.0f32, 20.0f32, 2.0f32))
+    assert(n.clip_bounds().w == 0)
+    n.fill_rect(0.0f32, 0.0f32, 4.0f32, 4.0f32, white)
+    n.clear(image.rgb(255u8, 255u8, 255u8))
+    assert(reds(n).data == list_m.filled(16, 0u8))
+    n.restore()
+    n.fill_rect(0.0f32, 0.0f32, 4.0f32, 4.0f32, white)
+    assert(reds(n).data == list_m.filled(16, 255u8))
+    // a rectangle clip after a path clip narrows it, the mask kept
+    var q = blank(8, 8, black)
+    q.clip_path(circle(4.0f32, 4.0f32, 3.0f32))
+    q.clip_to(Rect { x: 0, y: 0, w: 4, h: 8 })
+    q.fill_rect(0.0f32, 0.0f32, 8.0f32, 8.0f32, white)
+    let full = coverage(circle(4.0f32, 4.0f32, 3.0f32), 8, 8)
+    let got = reds(q)
+    for y in 0..8 {
+        for x in 0..8 {
+            let want = if x < 4 { full.data[y * 8 + x] } else { 0u8 }
+            assert(got.data[y * 8 + x] == want)
+        }
+    }
+}
+
+// A clip's partial coverage blends `clear` and `set_pixel` with what is
+// there (premultiplied, alpha included), as a source-copy through an
+// anti-aliased edge does.
+#test
+fun clear_through_a_clip() {
+    var c = blank(2, 1, image.rgba(0u8, 0u8, 0u8, 0u8))
+    c.clip_path(rect(0.0f32, 0.0f32, 1.5f32, 1.0f32))
+    c.clear(image.rgba(200u8, 100u8, 50u8, 255u8))
+    assert(px(c, 0, 0) == image.rgba(200u8, 100u8, 50u8, 255u8))
+    // half of an opaque colour over transparent: the colour at alpha 128
+    assert(px(c, 1, 0) == image.rgba(200u8, 100u8, 50u8, 128u8))
+    var d = blank(2, 1, image.rgb(0u8, 0u8, 0u8))
+    d.clip_path(rect(0.0f32, 0.0f32, 1.5f32, 1.0f32))
+    d.set_pixel(1, 0, image.rgba(255u8, 255u8, 255u8, 0u8))
+    // halfway to transparent white: alpha 127, the black kept
+    assert(px(d, 1, 0) == image.rgba(0u8, 0u8, 0u8, 127u8))
+}
+
+// --- tests of layers and shadows ---------------------------------------------
+
+// A group at half opacity: where its shapes overlap the top one shows, and
+// the group is composited once (the red under the blue doesn't show
+// through); the same as drawing it on a canvas of its own and drawing that
+// with `draw_image` at that opacity.
+#test
+fun layers() {
+    let white = image.rgb(255u8, 255u8, 255u8)
+    let red = Paint.Solid(image.rgb(255u8, 0u8, 0u8))
+    let blue = Paint.Solid(image.rgb(0u8, 0u8, 255u8))
+    var c = blank(4, 2, white)
+    c.begin_layer(0.5f32)
+    assert(c.width() == 4 && c.height() == 2)
+    c.fill_rect(0.0f32, 0.0f32, 3.0f32, 2.0f32, red)
+    c.fill_rect(1.0f32, 0.0f32, 3.0f32, 2.0f32, blue)
+    c.end_layer()
+    assert(px(c, 0, 0) == image.rgb(255u8, 127u8, 127u8))
+    assert(px(c, 1, 1) == image.rgb(127u8, 127u8, 255u8) && px(c, 3, 0) == image.rgb(127u8, 127u8, 255u8))
+    // translucent shapes, a gradient and a transform, nested layers: as
+    // canvases of their own drawn with draw_image
+    let clear = image.rgba(0u8, 0u8, 0u8, 0u8)
+    let green = Paint.Solid(image.rgba(0u8, 200u8, 40u8, 180u8))
+    let fade = linear_gradient(0.0f32, 0.0f32, 6.0f32, 0.0f32, [stop(0.0f32, image.rgba(250u8, 10u8, 10u8, 255u8)), stop(1.0f32, image.rgba(0u8, 0u8, 250u8, 60u8))])
+    var a = blank(6, 5, image.rgba(240u8, 230u8, 10u8, 200u8))
+    var b = a
+    a.translate(0.5f32, 0.25f32)
+    a.begin_layer(0.7f32)
+    a.fill(circle(2.5f32, 2.0f32, 2.0f32), fade)
+    a.begin_layer(0.4f32)
+    a.fill_rect(1.0f32, 1.0f32, 4.0f32, 3.0f32, green)
+    a.end_layer()
+    a.end_layer()
+    var inner = blank(6, 5, clear)
+    inner.translate(0.5f32, 0.25f32)
+    inner.fill_rect(1.0f32, 1.0f32, 4.0f32, 3.0f32, green)
+    var outer = blank(6, 5, clear)
+    outer.translate(0.5f32, 0.25f32)
+    outer.fill(circle(2.5f32, 2.0f32, 2.0f32), fade)
+    outer.draw_image(inner.image, 0, 0, 0.4f32)
+    b.draw_image(outer.image, 0, 0, 0.7f32)
+    assert(a.image == b.image)
+    // the transform is the one of `begin_layer` again afterwards
+    assert(a.transform == translation2d(vec2(0.5, 0.25)) && a.stack.len() == 0 && a.layers.len() == 0)
+}
+
+// A layer's bounds: drawing outside them is dropped; pixel-placed calls
+// (pixels, masks, images) keep the canvas's coordinates; `restore` inside a
+// layer doesn't reach past it, and `end_layer` undoes the saves made in it.
+#test
+fun layer_bounds() {
+    let black = image.rgb(0u8, 0u8, 0u8)
+    let white = image.rgb(255u8, 255u8, 255u8)
+    var c = blank(4, 3, black)
+    c.translate(1.0f32, 0.0f32)
+    c.begin_layer(1.0f32, Some(Rect { x: 1, y: 1, w: 2, h: 2 }))
+    c.restore()
+    assert(c.transform == translation2d(vec2(1.0, 0.0)))
+    c.save()
+    c.translate(5.0f32, 5.0f32)
+    c.fill_rect(-6.0f32, -6.0f32, 1.0f32, 2.0f32, Paint.Solid(white))
+    c.set_pixel(2, 1, white)
+    c.fill_mask(Mask { image: image.new(1, 1, Layout.Gray, 255u8), x: 2, y: 2 }, Paint.Solid(white))
+    c.draw_image(image.new(4, 1, Layout.Rgb, 255u8), 0, 0)
+    c.end_layer()
+    assert(c.stack.len() == 0 && c.transform == translation2d(vec2(1.0, 0.0)))
+    var lit: [(int, int)] = []
+    for y in 0..3 {
+        for x in 0..4 {
+            if px(c, x, y) == white {
+                lit.push((x, y))
+            }
+        }
+    }
+    // the rectangle (0..1, -1..1 after the transforms) is outside the bounds
+    assert(lit == [(2, 1), (2, 2)])
+    // an empty layer, and `end_layer` without one, draw nothing
+    c.begin_layer(1.0f32, Some(Rect { x: 9, y: 9, w: 2, h: 2 }))
+    c.clear(white)
+    c.end_layer()
+    c.end_layer()
+    assert(lit.len() == 2 && px(c, 0, 0) == black)
+}
+
+// A shadow without a blur is the path moved by `(dx, dy)` and filled; with
+// one, the coverage blurred by a Gaussian of `blur` pixels: each pixel the
+// exact sum of the kernel's weights over the square, to a level, and the
+// area kept.
+#test
+fun shadows() {
+    let white = image.rgb(255u8, 255u8, 255u8)
+    let black = image.rgb(0u8, 0u8, 0u8)
+    var a = blank(6, 6, white)
+    a.shadow(rect(1.0f32, 1.0f32, 2.0f32, 2.0f32), 0.0f32, 1.0f32, 2.0f32, black)
+    var b = blank(6, 6, white)
+    b.fill_rect(2.0f32, 3.0f32, 2.0f32, 2.0f32, Paint.Solid(black))
+    assert(a.image == b.image)
+    var c = blank(12, 12, white)
+    c.shadow(rect(4.0f32, 4.0f32, 2.0f32, 2.0f32), 1.0f32, 1.0f32, 0.0f32, black)
+    // the kernel: exp(-x² / 2) for x in -3..3, normalised
+    var k: [float64] = []
+    var sum: float64 = 0.0
+    for i in 0..7 {
+        let x = (i - 3) as float64
+        k.push((-(x * x) / 2.0).exp())
+        sum += k[i]
+    }
+    var total: float64 = 0.0
+    for y in 0..12 {
+        for x in 0..12 {
+            // the square covers columns 5 and 6 (moved by 1) and rows 4 and 5
+            var gx: float64 = 0.0
+            var gy: float64 = 0.0
+            for q in 5..7 {
+                let d = x - q + 3
+                if d >= 0 && d < 7 {
+                    gx += k[d] / sum
+                }
+            }
+            for q in 4..6 {
+                let d = y - q + 3
+                if d >= 0 && d < 7 {
+                    gy += k[d] / sum
+                }
+            }
+            let want = 255.0 * gx * gy
+            let got = 255.0 - (px(c, x, y).r as float64)
+            total += got
+            assert((got - want).abs() <= 1.0)
+        }
+    }
+    assert((total / 255.0 - 4.0).abs() < 0.05)
+}
+
+// --- tests of what a window needs --------------------------------------------
+
+// A canvas whose pixel `(x, y)` is `(x, y, 10 x + y, 255)`.
+fun numbered(w: int, h: int) -> Canvas {
+    var c = blank(w, h, image.rgb(0u8, 0u8, 0u8))
+    for y in 0..h {
+        for x in 0..w {
+            c.set_pixel(x, y, image.rgb(x as uint8, y as uint8, (10 * x + y) as uint8))
+        }
+    }
+    return c
+}
+
+// Scrolling moves the pixels of a rectangle within it, in every direction
+// (the overlap copied right), and leaves the strip it uncovers as it was.
+#test
+fun scrolling() {
+    for (dx, dy) in [(1, 0), (-1, 0), (0, 2), (0, -1), (2, 1), (-2, -2), (1, -1), (-1, 2), (9, 0), (0, 0)] {
+        let before = numbered(6, 5)
+        var c = before
+        let r = Rect { x: 1, y: 1, w: 4, h: 3 }
+        c.scroll(r, dx, dy)
+        for y in 0..5 {
+            for x in 0..6 {
+                let fx = x - dx
+                let fy = y - dy
+                let inside = r.contains(x, y)
+                let src = if inside && r.contains(fx, fy) { px(before, fx, fy) } else { px(before, x, y) }
+                assert(px(c, x, y) == src)
+            }
+        }
+    }
+    // only the clip's part of the rectangle; inside a layer too
+    var d = numbered(4, 2)
+    d.clip_to(Rect { x: 0, y: 0, w: 3, h: 2 })
+    d.scroll(Rect { x: 0, y: 0, w: 4, h: 2 }, 1, 0)
+    assert(px(d, 1, 0) == image.rgb(0u8, 0u8, 0u8) && px(d, 2, 1) == image.rgb(1u8, 1u8, 11u8))
+    assert(px(d, 3, 0) == image.rgb(3u8, 0u8, 30u8))
+}
+
+// A clear of the whole canvas after drawing gives the cleared image again,
+// whatever was drawn in between, and another colour or a part of the
+// canvas is cleared pixel by pixel.
+#test
+fun clearing_again() {
+    let white = image.rgb(255u8, 255u8, 255u8)
+    let blank_white = blank(3, 2, white)
+    var c = blank(3, 2, white)
+    c.fill_rect(0.0f32, 0.0f32, 2.0f32, 1.0f32, Paint.Solid(image.rgb(1u8, 2u8, 3u8)))
+    let drawn = c.image
+    c.clear(white)
+    assert(c.image == blank_white.image && drawn != c.image)
+    c.set_pixel(2, 1, image.rgb(0u8, 0u8, 0u8))
+    c.clear(image.rgba(9u8, 8u8, 7u8, 6u8))
+    assert(c.image == blank(3, 2, image.rgba(9u8, 8u8, 7u8, 6u8)).image)
+    c.save()
+    c.clip_to(Rect { x: 0, y: 0, w: 1, h: 2 })
+    c.clear(white)
+    c.restore()
+    assert(px(c, 0, 1) == white && px(c, 1, 1) == image.rgba(9u8, 8u8, 7u8, 6u8))
+    c.clear(white)
+    assert(c.image == blank_white.image)
+}
+
+// The mask blend of `fill_mask` against `blend` pixel by pixel: solid
+// colours of every alpha over opaque, translucent and transparent pixels,
+// masks partly outside the canvas and the clip.
+#test
+fun fill_mask_is_blend() {
+    var s: uint32 = 2024
+    for k in 0..24 {
+        var data: [uint8] = []
+        for i in 0..6 * 5 {
+            s = lcg(s)
+            data.push((s >> 8) as uint8)
+            data.push((s >> 16) as uint8)
+            data.push((s >> 24) as uint8)
+            let a = if k % 3 == 0 { 255u8 } else if i % 5 == 0 { 0u8 } else { (s >> 4) as uint8 }
+            data.push(a)
+        }
+        var c = canvas(Image { width: 6, height: 5, layout: Layout.Rgba, data: data })
+        if k % 4 == 3 {
+            c.clip_to(Rect { x: 1, y: 0, w: 4, h: 4 })
+        }
+        var want = c
+        s = lcg(s)
+        let mx = ((s >> 8) % 7u32) as int - 2
+        let my = ((s >> 12) % 6u32) as int - 2
+        var mdata: [uint8] = []
+        for i in 0..4 * 4 {
+            s = lcg(s)
+            mdata.push(if i % 3 == 0 { 255u8 } else if i % 7 == 0 { 0u8 } else { (s >> 8) as uint8 })
+        }
+        let m = Mask { image: Image { width: 4, height: 4, layout: Layout.Gray, data: mdata }, x: mx, y: my }
+        s = lcg(s)
+        let col = image.rgba((s >> 8) as uint8, (s >> 16) as uint8, (s >> 24) as uint8, if k % 2 == 0 { 255u8 } else { (s >> 3) as uint8 })
+        c.fill_mask(m, Paint.Solid(col))
+        let b = want.clip_bounds()
+        for y in 0..4 {
+            for x in 0..4 {
+                if b.contains(mx + x, my + y) {
+                    want.blend(want.index(mx + x, my + y), col.r as int, col.g as int, col.b as int, col.a as int,
+                        mdata[y * 4 + x] as int)
+                }
+            }
+        }
+        assert(c.image == want.image)
+    }
 }
 
 // --- tests of strokes --------------------------------------------------------

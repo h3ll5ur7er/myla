@@ -4,7 +4,7 @@ The syntax of Myla 1.0 in EBNF, as [[selfhost/parser.my]] accepts it. The origin
 
 This page shows the rules of [[grammar/myla.ebnf]], the machine-readable grammar: the same rules plus annotations for the editor grammars it generates (MYLA-77, [[Architecture/Editor-tooling]]). A test compares the two, so change both together.
 
-Notation: `"x"` or `'x'` is a terminal (no escapes: `"\"` is a backslash), `/…/` a character class in regex syntax, `A B` a sequence, `A | B` an alternative, `( … )` a group, `?` optional, `*` zero or more, `+` one or more. Names in capitals whose rules use only terminals, classes and lowercase helper rules are tokens; their helpers are token fragments. `NL` is a newline token; where a rule doesn't mention `NL`, a line break isn't allowed (see [[Language/Lexical-structure]]). The lexer makes no `NL` inside `( )` or `[ ]` (unless within a `{ }` in them) nor after a binary operator that ends a line, except `>` (D104 (3), [[MYLA-224]]); the rules show `NL` where that matters most, at the edges of bracketed lists and after operators, which is what the editor grammar follows (it doesn't see a line break before an operator inside brackets). `SEP` is a separator, a newline or a `;` (D61).
+Notation: `"x"` or `'x'` is a terminal (no escapes: `"\"` is a backslash), `/…/` a character class in regex syntax, `A B` a sequence, `A | B` an alternative, `( … )` a group, `?` optional, `*` zero or more, `+` one or more. Names in capitals whose rules use only terminals, classes and lowercase helper rules are tokens; their helpers are token fragments. `NL` is a newline token; where a rule doesn't mention `NL`, a line break isn't allowed (see [[Language/Lexical-structure]]). The lexer makes no `NL` inside `( )` or `[ ]` (unless within a `{ }` in them) nor after a binary operator that ends a line, except `>` (D104 (3), [[MYLA-224]]); nor after a line that ends with `=`, `=>`, `->` or `,`, nor before a line that starts with `.` and a name or a tuple's index (unless it starts a match arm: `.Red =>`) or with a binary operator other than `-` (D315, [[MYLA-589]]). The rules show `NL` where that matters most, at the edges of bracketed lists and after operators, `=`, `=>`, `->` and `,`, which is what the editor grammar follows (it doesn't see a line break before an operator inside brackets, nor one before a line that starts with `.` or an operator, which needs an external scanner: [[MYLA-993]]). `SEP` is a separator, a newline or a `;` (D61).
 
 [TOC]
 
@@ -64,8 +64,8 @@ field        = IDENT ":" type ;
 enum_decl    = "enum" IDENT type_params? "{" NL* ( variant ","? NL* )* "}" ;
 variant      = IDENT ( "(" type ( "," type )* ","? ")" )? ;
 
-fun_decl     = "async"? "fun" IDENT generics? "(" NL* ( param NL* ( "," NL* param NL* )* ( "," NL* )? )? ")" ( "->" type )? block ;
-param        = IDENT ":" type ( "=" expression )? ;   (* a default: D136 *)
+fun_decl     = "async"? "fun" IDENT generics? "(" NL* ( param NL* ( "," NL* param NL* )* ( "," NL* )? )? ")" ( "->" NL* type )? block ;
+param        = IDENT ":" type ( "=" NL* expression )? ;   (* a default: D136 *)
 generics     = "<" generic ( "," generic )* ","? ">" ;
 generic      = IDENT ( ":" trait_bound ( "+" trait_bound )* )? ;
 trait_bound  = IDENT ( "." IDENT )* type_args? ;   (* I: Iterator<T>, a generic trait with its arguments: D171; m.Trait, a module's: MYLA-398 *)
@@ -73,19 +73,19 @@ type_params  = "<" IDENT ( "," IDENT )* ","? ">" ;
 
 impl_decl    = "impl" generics? ( type | named_type "for" type ) "{" SEP* ( method SEP* )* "}" ;
 method       = attribute* method_head block ;
-method_head  = "async"? "fun" IDENT generics? "(" NL* method_params? ")" ( "->" type )? ;
+method_head  = "async"? "fun" IDENT generics? "(" NL* method_params? ")" ( "->" NL* type )? ;
 method_params = ( receiver | param ) NL* ( "," NL* param NL* )* ( "," NL* )? ;
               (* without a receiver: a trait's function, called on a type, D172 *)
 receiver     = "self" | "var" "self" ;
 
 trait_decl   = "trait" IDENT type_params? "{" SEP* ( method_head SEP* )* "}" ;
 
-typealias_decl = "typealias" IDENT "=" type ;
-const_decl   = "const" IDENT ":" type "=" expression ;
+typealias_decl = "typealias" IDENT "=" NL* type ;
+const_decl   = "const" IDENT ":" type "=" NL* expression ;
 
 import_decl  = "import" import_path ( "as" IDENT )? | from_import ;
 pub_import   = "import" import_path "as" IDENT | from_import ;
-from_import  = "from" import_path "import" import_item ( "," import_item )* ","? ;
+from_import  = "from" import_path "import" import_item ( "," NL* import_item )* ","? ;
 import_path  = ( "." | ".." )* path_segment ( "." path_segment )* ;
 path_segment = IDENT | prim_type ;   (* a type's keyword names a module too, std.str: MYLA-320 *)
 import_item  = IDENT ( "as" IDENT )? ;
@@ -101,7 +101,7 @@ type_args     = "<" type ( "," type )* ","? ">" ;
 prim_type     = "bool" | "str" | "int8" | "int16" | "int32" | "int64"
               | "uint8" | "uint16" | "uint32" | "uint64" ;
 tuple_type    = "(" type "," ( type ( "," type )* ","? )? ")" ;
-function_type = "async"? "(" ( type ( "," type )* ","? )? ")" "->" type ;
+function_type = "async"? "(" ( type ( "," type )* ","? )? ")" "->" NL* type ;
 ```
 
 ## Statements
@@ -111,8 +111,8 @@ block       = "{" SEP* ( statement ( SEP+ statement )* SEP* )? "}" ;
 statement   = var_decl | let_else | async_let | if_stmt | while_stmt | for_stmt | return_stmt | become_stmt
             | "break" | "continue" | defer_stmt | assignment | expression ;
 
-var_decl    = ( "let" | "var" ) ( IDENT | bind_tuple ) ( ":" type )? "=" expression ;
-async_let   = "async" "let" IDENT ( ":" type )? "=" expression ;   (* a child task, D89 *)
+var_decl    = ( "let" | "var" ) ( IDENT | bind_tuple ) ( ":" type )? "=" NL* expression ;
+async_let   = "async" "let" IDENT ( ":" type )? "=" NL* expression ;   (* a child task, D89 *)
 let_else    = "let" variant_pattern ( "|" base_pattern )* "=" expression "else" block ;   (* D137: a pattern that can fail; the else block leaves *)
 bind_tuple  = "(" bind_elem "," ( bind_elem ( "," bind_elem )* ","? )? ")" ;
 bind_elem   = IDENT | "(" ")" | bind_tuple ;                  (* the name "_" discards *)
@@ -122,11 +122,11 @@ let_cond    = "let" pattern "=" cond ;   (* if let, while let: D104 (5) *)
 while_stmt  = "while" ( cond | let_cond ) block ;
 for_stmt    = "for" ( IDENT | bind_tuple ) "in" cond ( ".." cond )? block ;   (* a tuple binds its parts, MYLA-390 *)
 cond        = expression ;                          (* without struct literals *)
-return_stmt = "return" ( expression ( "," expression )* )? ;   (* a, b is a tuple *)
+return_stmt = "return" ( expression ( "," NL* expression )* )? ;   (* a, b is a tuple *)
 become_stmt = "become" expression ;                (* a call, D87 *)
 defer_stmt  = "defer" block ;                      (* runs as its block ends, D135 *)
 
-assignment  = place ( "=" | compound_op ) expression ;
+assignment  = place ( "=" | compound_op ) NL* expression ;
 compound_op = "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ;   (* D104 (2): place = place op expression *)
 place       = ( IDENT | "self" | "(" place ")" )
               ( "." IDENT | "[" index_part "]" )* ;
@@ -152,19 +152,30 @@ unary       = ( "-" | "!" | "~" ) unary | "await" unary
             | postfix | lambda ;
               (* the parser also lets a suffix follow a lambda whose body
                  can't take it, as in (x) => x as T [0]; write ((x) => …)[0] *)
-postfix     = primary ( "(" call_args? ")" | "[" NL* index_part NL* "]"
+postfix     = primary ( "(" call_args? ")" trailing_block? | "[" NL* index_part NL* "]"
                       | "." member | "?" )* ;
 member      = IDENT | TUPLE_INDEX | generic_call ;
 call_args   = NL+ | NL* call_arg NL* ( "," NL* call_arg NL* )* ( "," NL* )? ;
-call_arg    = "_" | expression ;            (* "_" alone: a partial-application hole *)
+call_arg    = "_" | IDENT ":" expression | expression ;
+              (* "_" alone: a partial-application hole; name: value, a named
+                 argument (D317) *)
 index_part  = bound | bound? ":" bound? ( ":" expression? )? ;   (* D142 *)
 bound       = "^" expression | expression ;   (* "^n": the n-th from the end *)
 
 primary     = INT | FLOAT | CHAR | STRING | fstring | "true" | "false"
-            | "self" | IDENT | generic_call | struct_literal | "(" NL* expression NL* ")"
+            | "self" | IDENT | block_call | generic_call | struct_literal | "(" NL* expression NL* ")"
             | "(" NL* ")" | tuple | list | map | match_expr | if_expr
-            | prim_type "." member ;   (* "()": the unit value, D138; int64.zero(): a type's function, D172 *)
-generic_call = IDENT type_args "(" call_args? ")" ;
+            | prim_type "." member
+            | "." IDENT ;
+              (* "()": the unit value, D138; int64.zero(): a type's function,
+                 D172; .Name: a variant of the enum the context expects, D318,
+                 never at the start of a line *)
+generic_call = IDENT type_args "(" call_args? ")" trailing_block? ;
+block_call = IDENT trailing_block ;
+trailing_block = block ;
+              (* a call's last argument, on its line (D320): a lambda's body
+                 where the last parameter has a function type; after a name
+                 alone, "{ }" and "{ name:" start a struct literal instead *)
               (* f<T>(…), m.f<T>(…), x.method<T>(…) (D169): after a name, the
                  parser tries "<" as type arguments, kept when they close and
                  "(" follows, else "<" compares; in a list, map or tuple
@@ -177,9 +188,13 @@ if_expr     = "if" ( cond | let_cond ) block NL* "else" ( if_expr | block ) ;   
 struct_literal = IDENT "{" NL* ( field_init ( "," NL* field_init )* ","? NL* )? "}" ;
 field_init  = IDENT ":" expression ;
 tuple       = "(" NL* expression NL* "," NL* ( expression NL* ( "," NL* expression NL* )* ( "," NL* )? )? ")" ;
-lambda      = "async"? "(" NL* ( lambda_param NL* ( "," NL* lambda_param NL* )* ( "," NL* )? )? ")" "=>" ( block | expression ) ;
+lambda      = "async"? "(" NL* ( lambda_param NL* ( "," NL* lambda_param NL* )* ( "," NL* )? )? ")" "=>" NL* ( block | expression ) ;
 lambda_param = IDENT ( ":" type )? ;
-list        = "[" NL* ( expression NL* ( "," NL* expression NL* )* ( "," NL* )? )? "]" ;
+list        = "[" NL* ( list_element NL* ( "," NL* list_element NL* )* ( "," NL* )? )? "]" ;
+list_element = expression | list_if | list_for ;   (* if and for as elements: D316, MYLA-988 *)
+list_if     = "if" cond element_block ( NL* "else" "if" cond element_block )* ;   (* with a final else it is an if_expr *)
+list_for    = "for" ( IDENT | bind_tuple ) "in" cond ( ".." cond )? element_block ;
+element_block = "{" SEP* ( statement SEP+ )* ( expression | list_if ) SEP* "}" ;   (* its value is the element *)
 map         = "[" NL* ":" "]"
             | "[" NL* map_entry NL* ( "," NL* map_entry NL* )* ( "," NL* )? "]" ;
 map_entry   = expression ":" expression ;
@@ -187,8 +202,8 @@ map_entry   = expression ":" expression ;
 match_expr  = "match" cond "{" NL* ( block_arm ARM_SEP? | expr_arm ARM_SEP )*
               ( block_arm ARM_SEP? | expr_arm ARM_SEP? ) "}" ;
 ARM_SEP     = "," NL* | NL+ ;
-block_arm   = pattern ( "if" guard )? "=>" block ;
-expr_arm    = pattern ( "if" guard )? "=>" expression ;
+block_arm   = pattern ( "if" guard )? "=>" NL* block ;
+expr_arm    = pattern ( "if" guard )? "=>" NL* expression ;
 guard       = expression ;                          (* without struct literals *)
 ```
 

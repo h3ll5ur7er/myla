@@ -12,7 +12,7 @@
 // collected, up to MAX_ERRORS: the same errors in the same order as types.py
 // (MYLA-65, D80).
 
-from .parser import parse_source, parse_qualified, Parsed, expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of, is_let_else_marker
+from .parser import parse_source, parse_qualified, Parsed, expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of, is_let_else_marker, named_arg_name, IMPLICIT_ENUM, BLOCK_ARG, COLLECT
 from .ast import int_text, is_unread_body
 from .util import format_specs
 from std.fmt import parse_spec, spec_need
@@ -2098,7 +2098,11 @@ fun subst_then(first: [Subst], more: [Subst]) -> [Subst] {
 #test(expr_of("(x) => x"))[true]
 #test(expr_of("f(x)"))[false]
 fun is_lambda(e: Expr) -> bool {
-    return match e.kind { ExprKind.Lambda(ps, rt, body, asy) => true, _ => false }
+    return match e.kind {
+        ExprKind.Lambda(ps, rt, body, asy) => true,
+        ExprKind.Binary(op, l, r) => op == BLOCK_ARG,   // a trailing block (D320)
+        _ => false,
+    }
 }
 
 #test(Type.TStr)[false]
@@ -2639,6 +2643,8 @@ pub struct Checker {
     stmt_match: bool,
     resolved: [int32: Type],        // expr node id -> resolved type (v0.8 interp side table)
     call_defaults: [int32: [Expr]], // call node id -> the defaults it leaves to its trailing parameters (D136)
+    rewrites: [int32: Expr],        // node id -> the node `fill_in` puts in its place, same id: a call with named arguments as its positional one (D317)
+    collects: [int32: Collect],     // a collecting block's statement (`%collect(x)`), by its id: the list it adds to (D321)
     fill_decls: [int32: bool],      // the declarations holding a recorded default, `for` over an iterator or rename: those `fill_in` rewrites (MYLA-382)
     errs: [CheckErr],               // the errors of the functions checked so far (MYLA-65, D80)
     warnings: [CheckErr],           // D95: the warnings found, in the order found
@@ -2742,7 +2748,7 @@ fun new_checker(decls: [Decl]) -> Checker {
         allow_self: false, type_params: [], bounds_cur: [],
         cur_ret: None, has_cur_ret: false, ret_at: None, loop_depth: 0, defer_at: -1,
         frames: [], lambda_infer_active: false, lambda_depth: 0, cur_decl: -1, lambda_infer: [], stmt_match: false,
-        resolved: [:], call_defaults: [:], errs: [], warnings: [], primitives: false, called: [:], lazy_bodies: no_lazy_bodies(), read_bodies: [:], read_ids: [:], std_impls: [:], allowed: [], impl_allows: [], method_decl_allows: [], mains: [],
+        resolved: [:], call_defaults: [:], rewrites: [:], collects: [:], errs: [], warnings: [], primitives: false, called: [:], lazy_bodies: no_lazy_bodies(), read_bodies: [:], read_ids: [:], std_impls: [:], allowed: [], impl_allows: [], method_decl_allows: [], mains: [],
         skipped_decls: [:], skipped_fns: [:], broken_impls: [:], redefined: [:],
         lost_methods: [:], lost_traits: [:], failed_consts: [:], bodies: false,
         call_kind: "", call_kind_id: -1, targs_taken: -1, open_at: -1, col_open: [], col_lits: [], tp_fields: [:], tp_fields_ready: false, prelude_needed: false, lazy_prelude: [:], call_target: "", call_mutates: false, fun_name: "", handovers: [:], become_words: [], passed_on: [],
@@ -4626,6 +4632,57 @@ impl Checker {
         }
         return None
     }
+
+    // The enum of the implicit variant `e`, `.V` (D318, MYLA-989): the enum
+    // `expected` names. Its marker is renamed to it by `fill_in`, so the
+    // runners see `E.V`. Without an expected enum it is an error whose help
+    // names the enum when one enum alone has the variant.
+    #test(checker_on("enum E { A, B(int) }"), expr_of(".A"), Some(Type.TEnum("E", [])))[Ok("E")]
+    #test(checker_on("enum E { A, B(int) }"), expr_of(".A"), None)[Err(CheckErr { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 3 }, msg: "'.A' is a variant of the enum its context expects, but none is expected here", decl: -1, notes: [Note { label: "help", msg: "write 'E.A'", line: 0, col: 0, sp: SrcSpan { sline: 0, scol: 0, eline: 0, ecol: 0 } }] })]
+    fun implicit_enum(var self, e: Expr, expected: Option<Type>) -> Result<str, CheckErr> {
+        let (target, variant) = match e.kind { ExprKind.GetField(t, f) => (t, f), _ => (e, "") }
+        match expected {
+            Some(Type.TEnum(en, args)) => {
+                self.renames[target.id] = en
+                self.fill_decls[self.cur_decl] = true
+                return Ok(en)
+            },
+            _ => {},
+        }
+        var owners: [str] = []
+        for info in self.enums {
+            if self.enum_has_variant(info.name, variant) { owners.push(info.name) }
+        }
+        var notes: [Note] = []
+        if owners.len() == 1 { notes.push(Note { label: "help", msg: format("write '{}.{}'", type_name(Type.TEnum(owners[0], [])), variant), line: 0, col: 0, sp: no_span() }) }
+        var what = "none is expected here"
+        match expected {
+            Some(t) => { if !has_error(t) { what = format("a '{}' is expected here", type_name(t)) } },
+            None => {},
+        }
+        return Err(with_notes(terr_at(e.line, e.col, e.sp, format("'.{}' is a variant of the enum its context expects, but {}", variant, what)), notes))
+    }
+}
+
+// The type an implicit variant's enum is read from (D318): the expected
+// type, or the result of an expected function type, which a variant with a
+// payload builds (D319).
+#test(Some(Type.TFunc([Type.TStr], Some(Type.TEnum("M", [])))))[Some(Type.TEnum("M", []))]
+#test(None)[None]
+fun built_by(expected: Option<Type>) -> Option<Type> {
+    return match expected {
+        Some(Type.TFunc(ps, r)) => r,
+        _ => expected,
+    }
+}
+
+// Whether `e` is the marker an implicit variant `.Name` stands on (D318).
+#test(expr_of("A"))[false]
+fun is_implicit_enum(e: Expr) -> bool {
+    return match e.kind {
+        ExprKind.Name(n) => n == IMPLICIT_ENUM,
+        _ => false,
+    }
 }
 
 // =========================================================================
@@ -4674,6 +4731,10 @@ impl Checker {
             ExprKind.BoolLit(b) => Ok(Some(Type.TBool)),
             ExprKind.Name(n) => Ok(Some(self.infer_name(e, n, expected)?)),
             ExprKind.Unary(op, x) => Ok(Some(self.infer_unary(e, op, x, expected)?)),
+            // a named argument the call's callee didn't take by name (D317)
+            ExprKind.Binary(op, l, r) if op == "%named" => { by_position([e])?; Ok(None) },
+            // a call's trailing block, the lambda its parameter asks for (D320)
+            ExprKind.Binary(op, l, r) if op == BLOCK_ARG => Ok(Some(self.infer_block_arg(e, r, expected)?)),
             ExprKind.Binary(op, l, r) => Ok(Some(self.infer_binary(e, op, l, r, expected)?)),
             ExprKind.Call(c, args, targs) => {
                 self.call_kind_id = -1
@@ -4826,7 +4887,12 @@ impl Checker {
     #test(checker_on("enum E { A, B(int) }"), expr_of("a.b[0]"), "Option", "None", None)[Err(CheckErr { line: 1, col: 4, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 7 }, msg: "enum 'Option' has no variant 'None'", decl: -1, notes: [] })]
     fun infer_bare_variant(var self, e: Expr, enum_name: str, variant: str, expected: Option<Type>) -> Result<Type, CheckErr> {
         let payload = match self.enum_variant_payload(enum_name, [], variant) { Some(p) => p, None => { return Err(terr_at(e.line, e.col, e.sp, format("enum '{}' has no variant '{}'", enum_name, variant))) } }
-        if payload.len() > 0 { return Err(terr_at(e.line, e.col, e.sp, format("variant '{}' carries a payload; call it like '{}(...)'", variant, variant))) }
+        if payload.len() > 0 {
+            // where a function type is expected, the function that builds it (D319)
+            let callee = Expr { id: self.fresh_id(), line: e.line, col: e.col, sp: e.sp, kind: ExprKind.Name(variant) }
+            match self.variant_value(e, callee, payload.len(), expected)? { Some(ft) => { return Ok(ft) }, None => {} }
+            return Err(terr_at(e.line, e.col, e.sp, format("variant '{}' carries a payload; call it like '{}(...)'", variant, variant)))
+        }
         let ei = self.enum_idx(enum_name)
         let nparams = self.enums[ei].type_params.len()
         match expected {
@@ -4835,6 +4901,205 @@ impl Checker {
         }
         if self.open_at == e.id { return Ok(Type.TEnum(enum_name, holes(nparams))) }   // MYLA-401
         return Err(terr_at(e.line, e.col, e.sp, format("cannot infer type argument(s) for '{}'; annotate the binding (e.g. ': {}<...>')", variant, enum_name)))
+    }
+
+    // A variant with `n` payload values named without arguments, `e`, where
+    // `expected` is a function type of `n` parameters (D319, MYLA-991): the
+    // lambda `(%v0, …) => callee(%v0, …)`, checked against it and put in
+    // `e`'s place (its id kept) by `fill_in`, so the runners see a lambda;
+    // its type. None where no such function type is expected.
+    #test(checker_on("enum E { A, B(int) }"), expr_of("E.B"), expr_of("E.B"), 1, None)[Ok(None)]
+    #test(checker_on("enum E { A, B(int) }"), expr_of("E.B"), expr_of("E.B"), 1, Some(Type.TFunc([Type.TStr, Type.TStr], Some(Type.TEnum("E", [])))))[Ok(None)]
+    fun variant_value(var self, e: Expr, callee: Expr, n: int32, expected: Option<Type>) -> Result<Option<Type>, CheckErr> {
+        let ok = match expected { Some(Type.TFunc(ps, r)) => ps.len() == n, _ => false }
+        if !ok { return Ok(None) }
+        var params: [Param] = []
+        var args: [Expr] = []
+        var i = 0
+        while i < n {
+            let name = format("%v{}", i)
+            params.push(Param { line: e.line, col: e.col, sp: e.sp, name: name, ty: None, default: None })
+            args.push(Expr { id: self.fresh_id(), line: e.line, col: e.col, sp: e.sp, kind: ExprKind.Name(name) })
+            i += 1
+        }
+        let call = Expr { id: self.fresh_id(), line: e.line, col: e.col, sp: e.sp, kind: ExprKind.Call(callee, args, []) }
+        let lam = Expr { id: e.id, line: e.line, col: e.col, sp: e.sp, kind: ExprKind.Lambda(params, None, ExprOrBlock.EB_Expr(call), false) }
+        let t = self.expect_value(lam, expected)?
+        self.rewrites[e.id] = lam
+        self.fill_decls[self.cur_decl] = true
+        return Ok(Some(t))
+    }
+
+    // A call's trailing block `e`, whose lambda is `lam` (D320, MYLA-990):
+    // where its parameter has a function type, the lambda it stands for,
+    // async for an async function type; a block that is one lambda gives
+    // its parameters (`{ (x) => … }`), one that is one expression is the
+    // lambda's value (`{ k + 1 }`), any other its body. Checked against the
+    // function type and put in the block's place (its id kept) by `fill_in`.
+    #test(checker_on("enum E { A, B(int) }"), expr_of("1"), expr_of("1"), None)[Err(CheckErr { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 2 }, msg: "a block after a call is its last argument, a function or a list, but nothing is expected there", decl: -1, notes: [] })]
+    fun infer_block_arg(var self, e: Expr, lam: Expr, expected: Option<Type>) -> Result<Type, CheckErr> {
+        match expected {
+            Some(Type.TList(el)) => { return self.collecting_block(e, lam, el) },
+            _ => {},
+        }
+        let ft = match expected { Some(t) => strip_async(t), None => Type.TError }
+        let is_async = match expected { Some(Type.TAsync(f)) => true, _ => false }
+        let nparams = match ft {
+            Type.TFunc(ps, r) => ps.len(),
+            _ => {
+                let what = match expected { Some(t) => format("'{}' is expected there", type_name(t)), None => "nothing is expected there" }
+                return Err(terr_at(e.line, e.col, e.sp, format("a block after a call is its last argument, a function or a list, but {}", what)))
+            },
+        }
+        let b = match lam.kind { ExprKind.Lambda(ps, rt, ExprOrBlock.EB_Block(bl), asy) => bl, _ => Block { line: e.line, col: e.col, sp: e.sp, stmts: [] } }
+        var params: [Param] = []
+        var ret: Option<TypeExpr> = None
+        var body = ExprOrBlock.EB_Block(b)
+        var explicit = false
+        if b.stmts.len() == 1 {
+            match b.stmts[0].kind {
+                StmtKind.ExprStmt(x) => {
+                    match x.kind {
+                        ExprKind.Lambda(ps, rt, bd, asy) => {
+                            params = ps
+                            ret = rt
+                            body = bd
+                            explicit = true
+                        },
+                        _ => { body = ExprOrBlock.EB_Expr(x) },
+                    }
+                },
+                _ => {},
+            }
+        }
+        if !explicit && nparams > 0 {
+            let letters = ["a", "b", "c", "d", "e", "f"]
+            var names = ""
+            var i = 0
+            while i < nparams {
+                if i > 0 { names = names + ", " }
+                names = names + (if i < letters.len() { letters[i] } else { format("p{}", i) })
+                i += 1
+            }
+            return Err(terr_at(e.line, e.col, e.sp, format("the block is a function of {} parameter(s): write them first, '{{ ({}) => … }}'", nparams, names)))
+        }
+        let fun_lam = Expr { id: e.id, line: lam.line, col: lam.col, sp: lam.sp, kind: ExprKind.Lambda(params, ret, body, is_async) }
+        let t = self.expect_value(fun_lam, expected)?
+        self.rewrites[e.id] = fun_lam
+        self.fill_decls[self.cur_decl] = true
+        return Ok(t)
+    }
+
+    // A call's trailing block `e` where a list of `elem` is expected (D321,
+    // MYLA-990 step 2): the call `((%list0) => { var %list = %list0; …;
+    // return %list })([])`, whose statements collect (`collect_block`), put
+    // in the block's place by `fill_in`; the list's type.
+    fun collecting_block(var self, e: Expr, lam: Expr, elem: Type) -> Result<Type, CheckErr> {
+        let b = match lam.kind { ExprKind.Lambda(ps, rt, ExprOrBlock.EB_Block(bl), asy) => bl, _ => Block { line: e.line, col: e.col, sp: e.sp, stmts: [] } }
+        let list = format("%list{}", e.id)
+        let start = list + "_0"
+        let lt = Type.TList(elem)
+        var stmts: [Stmt] = [Stmt { id: self.fresh_id(), line: b.line, col: b.col, sp: b.sp, kind: StmtKind.VarDecl("var", list, None, Expr { id: self.fresh_id(), line: b.line, col: b.col, sp: b.sp, kind: ExprKind.Name(start) }) }]
+        for st in self.collect_block(b, list, elem)?.stmts { stmts.push(st) }
+        stmts.push(Stmt { id: self.fresh_id(), line: b.line, col: b.col, sp: b.sp, kind: StmtKind.ReturnS(Some(Expr { id: self.fresh_id(), line: b.line, col: b.col, sp: b.sp, kind: ExprKind.Name(list) }), false) })
+        let param = Param { line: b.line, col: b.col, sp: b.sp, name: start, ty: None, default: None }
+        let fun_lam = Expr { id: self.fresh_id(), line: lam.line, col: lam.col, sp: lam.sp, kind: ExprKind.Lambda([param], None, ExprOrBlock.EB_Block(Block { line: b.line, col: b.col, sp: b.sp, stmts: stmts }), false) }
+        self.expect_value(fun_lam, Some(Type.TFunc([lt], Some(lt))))?
+        let empty = Expr { id: self.fresh_id(), line: e.line, col: e.col, sp: e.sp, kind: ExprKind.ListLit([]) }
+        self.record_type(empty.id, Some(lt))
+        let call = Expr { id: e.id, line: e.line, col: e.col, sp: e.sp, kind: ExprKind.Call(fun_lam, [empty], []) }
+        self.mark_call(call, "value", "", false, "", false)
+        self.rewrites[e.id] = call
+        self.fill_decls[self.cur_decl] = true
+        return Ok(lt)
+    }
+
+    // The block `b` of a collecting block, or a block inside it, its
+    // expression statements made `%collect(x)` (`infer_collect` decides
+    // what each is once its type is known) and the blocks of its `if`,
+    // `for`, `while` and `match` statements collecting too (D321). A
+    // `return` or `become` is an error: the block is no function's body.
+    fun collect_block(var self, b: Block, list: str, elem: Type) -> Result<Block, CheckErr> {
+        var out: [Stmt] = []
+        for st in b.stmts {
+            let k = match st.kind {
+                StmtKind.ExprStmt(x) => StmtKind.ExprStmt(self.collect_expr(x, list, elem)?),
+                StmtKind.IfS(c, then, el) => StmtKind.IfS(c, self.collect_block(then, list, elem)?, self.collect_else(el, list, elem)?),
+                StmtKind.WhileS(c, body) => StmtKind.WhileS(c, self.collect_block(body, list, elem)?),
+                StmtKind.ForS(v, lo, hi, body, it) => StmtKind.ForS(v, lo, hi, self.collect_block(body, list, elem)?, it),
+                StmtKind.ReturnS(v, bec) => { return Err(terr_at(st.line, st.col, st.sp, format("a collecting block can't '{}': it isn't a function's body, it gives the list", if bec { "become" } else { "return" }))) },
+                _ => st.kind,
+            }
+            out.push(Stmt { id: st.id, line: st.line, col: st.col, sp: st.sp, kind: k })
+        }
+        return Ok(Block { line: b.line, col: b.col, sp: b.sp, stmts: out })
+    }
+
+    fun collect_else(var self, el: Option<ElseTail>, list: str, elem: Type) -> Result<Option<ElseTail>, CheckErr> {
+        return match el {
+            Some(ElseTail.ElseBlock(b)) => Ok(Some(ElseTail.ElseBlock(self.collect_block(b, list, elem)?))),
+            Some(ElseTail.ElseIf(s)) => {
+                let inner = self.collect_block(Block { line: s.line, col: s.col, sp: s.sp, stmts: [s] }, list, elem)?
+                Ok(Some(ElseTail.ElseIf(inner.stmts[0])))
+            },
+            None => Ok(None),
+        }
+    }
+
+    // An expression statement of a collecting block: a `match` statement
+    // with its arms collecting, any other expression `%collect(x)`.
+    fun collect_expr(var self, x: Expr, list: str, elem: Type) -> Result<Expr, CheckErr> {
+        match x.kind {
+            ExprKind.MatchE(sc, arms) => {
+                var arms2: [MatchArm] = []
+                for a in arms {
+                    let body = match a.body {
+                        ExprOrBlock.EB_Block(bl) => ExprOrBlock.EB_Block(self.collect_block(bl, list, elem)?),
+                        ExprOrBlock.EB_Expr(y) => ExprOrBlock.EB_Expr(self.collect_expr(y, list, elem)?),
+                    }
+                    arms2.push(MatchArm { line: a.line, col: a.col, sp: a.sp, pattern: a.pattern, guard: a.guard, body: body })
+                }
+                return Ok(Expr { id: x.id, line: x.line, col: x.col, sp: x.sp, kind: ExprKind.MatchE(sc, arms2) })
+            },
+            _ => {},
+        }
+        let call = Expr { id: self.fresh_id(), line: x.line, col: x.col, sp: x.sp, kind: ExprKind.Call(Expr { id: self.fresh_id(), line: x.line, col: x.col, sp: x.sp, kind: ExprKind.Name(COLLECT) }, [x], []) }
+        self.collects[call.id] = Collect { list: list, elem: elem }
+        return Ok(call)
+    }
+
+    // `%collect(x)`, a statement of a collecting block (D321): a value of
+    // the element type is pushed to the list, a list of them extends it, a
+    // statement without a value stays one; anything else is an error.
+    fun infer_collect(var self, e: Expr, args: [Expr]) -> Result<Option<Type>, CheckErr> {
+        let c = self.collects[e.id]
+        let x = args[0]
+        let lt = Type.TList(c.elem)
+        let t = match self.infer(x, Some(c.elem))? {
+            Some(t) => t,
+            None => {
+                self.rewrites[e.id] = x
+                return Ok(None)
+            },
+        }
+        var method = ""
+        if type_eq(t, c.elem) { method = "push" } else if type_eq(t, lt) { method = "extend" }
+        if method == "" {
+            if is_unit(t) {
+                self.rewrites[e.id] = x
+                return Ok(None)
+            }
+            return Err(terr_at(x.line, x.col, x.sp, format("a statement of a block collecting '{}' gives a '{}': only a '{}', a '{}' or no value can stand there", type_name(lt), type_name(t), type_name(c.elem), type_name(lt))))
+        }
+        let target = Expr { id: self.fresh_id(), line: x.line, col: x.col, sp: x.sp, kind: ExprKind.Name(c.list) }
+        let callee = Expr { id: self.fresh_id(), line: x.line, col: x.col, sp: x.sp, kind: ExprKind.GetField(target, method) }
+        let add = Expr { id: e.id, line: e.line, col: e.col, sp: e.sp, kind: ExprKind.Call(callee, [x], []) }
+        // the builtin `push` of a known `var` of a known list type records
+        // only its receiver's type: checked again, `x` (a nested collecting
+        // block among them) would be checked twice at each level
+        if method == "push" { self.record_type(target.id, Some(lt)) } else { self.infer_node(add, None)? }
+        self.rewrites[e.id] = add
+        return Ok(None)
     }
 
     #test(checker_on("fun f(n: int) -> int { return n * 2 }"), expr_of("1 + 2 * 3"), "-", expr_of("1 + 2 * 3"), None)[Ok(Type.TInt(32, true))]
@@ -6145,6 +6410,7 @@ impl Checker {
     fun unshadowed(self, n: str) -> bool { return match self.lookup(n) { Some(b) => false, None => true } }
 
     fun is_variant_ref(self, target: Expr, field: str) -> bool {
+        if is_implicit_enum(target) { return true }   // `.V` (D318)
         return match self.enum_name_ref(target) {
             Some(en) => self.enum_has_variant(en, field),
             None => false,
@@ -6247,11 +6513,19 @@ impl Checker {
 
     #test(checker_on("enum E { A, B(int) }"), expr_of("a.b[0]"), expr_of("a.b[0]"), "f", None)[Err(CheckErr { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 2 }, msg: "unknown name 'a'", decl: -1, notes: [] })]
     fun infer_field(var self, e: Expr, target: Expr, field: str, expected: Option<Type>) -> Result<Type, CheckErr> {
-        match self.enum_name_ref(target) {
+        // `.V`, a variant of the enum expected (D318)
+        let named = if is_implicit_enum(target) { Some(self.implicit_enum(e, built_by(expected))?) } else { self.enum_name_ref(target) }
+        match named {
             Some(enum_name) => {
                 if !self.enum_has_variant(enum_name, field) { return Err(terr_at(e.line, e.col, e.sp, format("enum '{}' has no variant '{}'", enum_name, field))) }
                 let payload = match self.enum_variant_payload(enum_name, [], field) { Some(p) => p, None => empty_types() }
-                if payload.len() > 0 { return Err(terr_at(e.line, e.col, e.sp, format("variant '{}.{}' takes {} argument(s); call it like '{}.{}(...)'", enum_name, field, payload.len(), enum_name, field))) }
+                if payload.len() > 0 {
+                    // where a function type is expected, the function that builds it (D319)
+                    let callee = Expr { id: self.fresh_id(), line: e.line, col: e.col, sp: e.sp, kind: ExprKind.GetField(target, field) }
+                    match self.variant_value(e, callee, payload.len(), expected)? { Some(ft) => { return Ok(ft) }, None => {} }
+                    let help = Note { label: "help", msg: "as a value it is the function that builds it where a function type is expected: an argument, an annotated 'let', a field (D319)", line: 0, col: 0, sp: no_span() }
+                    return Err(with_notes(terr_at(e.line, e.col, e.sp, format("variant '{}.{}' takes {} argument(s); call it like '{}.{}(...)'", enum_name, field, payload.len(), enum_name, field)), [help]))
+                }
                 let ei = self.enum_idx(enum_name)
                 let nparams = self.enums[ei].type_params.len()
                 if nparams == 0 { return Ok(Type.TEnum(enum_name, [])) }
@@ -6581,6 +6855,7 @@ impl Checker {
             ExprKind.ListLit(es) => { return es.len() == 0 },
             ExprKind.MapLit(es) => { return es.len() == 0 },
             ExprKind.GetField(target, field) => {
+                if is_implicit_enum(target) { return true }   // `.V` (D318)
                 return match self.enum_name_ref(target) {
                     Some(en) => self.variant_leaves_params(en, field),
                     None => false,
@@ -6593,6 +6868,7 @@ impl Checker {
                         return match self.lookup(n) { Some(b) => false, None => true }
                     },
                     ExprKind.GetField(target, field) => {
+                        if is_implicit_enum(target) { return true }   // `.V(x)` (D318)
                         return match self.enum_name_ref(target) {
                             Some(en) => self.variant_leaves_params(en, field),
                             None => false,
@@ -7633,6 +7909,8 @@ impl Checker {
         for a in args { match a.kind { ExprKind.Hole => { partial = true }, _ => {} } }
         self.call_kind_id = -1
         let t = self.infer_node(ve, self.cur_ret)?
+        // named arguments as the positional call they stand for (D317)
+        if self.rewrites.contains(ve.id) { args = call_args_of(self.rewrites[ve.id]) }
         var kind = ""
         if !partial && self.call_kind_id == ve.id { kind = self.call_kind }
         if kind == "" { return Err(terr_at(ve.line, ve.col, ve.sp, "'become' needs a call of a function, a method or a function value")) }
@@ -8219,6 +8497,111 @@ impl Checker {
             self.fill_decls[self.cur_decl] = true
         }
         return Ok(true)
+    }
+
+    // The arguments of the call `e` in its parameters' order (D317,
+    // MYLA-987): `args` as they are when none is named; else the positional
+    // ones, then for each parameter up to the last one named its named
+    // argument or its default, the parameters after it left to `call_arity`'s
+    // trailing defaults. `params[skip + i]` is the parameter of the `i`-th
+    // argument (a method's receiver comes first). The call is recorded in
+    // `rewrites` as the positional call it stands for, which `fill_in` puts
+    // in its place, so the runners never see a name. A default put between
+    // the arguments is evaluated by the caller in its parameter's place, as
+    // a left-out trailing one is.
+    fun positional_args(var self, e: Expr, params: [Param], skip: int32, args: [Expr], what: str) -> Result<[Expr], CheckErr> {
+        var named = false
+        for a in args { if named_arg_name(a) != "" { named = true } }
+        let n = params.len() - skip
+        // a trailing block is the last parameter's, the defaults before it
+        // filled (D320)
+        let block = args.len() > 0 && is_block_arg(args[args.len() - 1])
+        if block && args.len() < n { named = true }
+        if !named { return Ok(args) }
+        var slots: [Option<Expr>] = []
+        var i = 0
+        while i < n {
+            slots.push(None)
+            i += 1
+        }
+        var npos = 0
+        var last = -1
+        var ai = 0
+        for a in args {
+            ai += 1
+            if block && ai == args.len() && n > 0 {
+                match slots[n - 1] { Some(x) => { return Err(terr_at(a.line, a.col, a.sp, "a trailing block is the last parameter's, which another argument gives")) }, None => {} }
+                slots[n - 1] = Some(a)
+                last = n - 1
+                continue
+            }
+            let name = named_arg_name(a)
+            if name == "" {
+                if last >= 0 { return Err(terr_at(a.line, a.col, a.sp, "a positional argument can't follow a named one")) }
+                if npos < n { slots[npos] = Some(a) }
+                npos += 1
+                continue
+            }
+            if npos > n { return Err(terr_at(e.line, e.col, e.sp, format("{} expects {} argument(s), got {}", what, n, npos))) }
+            var k = 0
+            while k < n && params[skip + k].name != name { k += 1 }
+            if k == n {
+                var names: [str] = []
+                var j = skip
+                while j < params.len() {
+                    names.push(params[j].name)
+                    j += 1
+                }
+                return Err(with_notes(terr_at(a.line, a.col, a.sp, format("{} has no parameter '{}'", what, name)), did_you_mean(name, names)))
+            }
+            let value = match a.kind { ExprKind.Binary(op, nm, v) => v, _ => a }
+            match slots[k] {
+                Some(x) => { return Err(terr_at(a.line, a.col, a.sp, format("argument '{}' is given twice", name))) },
+                None => { slots[k] = Some(value) },
+            }
+            if k > last { last = k }
+        }
+        var out: [Expr] = []
+        i = 0
+        while i < n {
+            match slots[i] {
+                Some(x) => { if i <= last { out.push(x) } },
+                None => {
+                    let p = params[skip + i]
+                    match p.default {
+                        Some(d) => { if i < last { out.push(d) } },
+                        None => { return Err(terr_at(e.line, e.col, e.sp, format("{} needs an argument for parameter '{}'", what, p.name))) },
+                    }
+                },
+            }
+            i += 1
+        }
+        match e.kind {
+            ExprKind.Call(c, a, targs) => {
+                self.rewrites[e.id] = Expr { id: e.id, line: e.line, col: e.col, sp: e.sp, kind: ExprKind.Call(c, out, targs) }
+                self.fill_decls[self.cur_decl] = true
+            },
+            _ => {},
+        }
+        return Ok(out)
+    }
+
+    // The parameters of trait `tr`'s method or function `m` as its
+    // declaration names them, without the receiver: a call on a type
+    // parameter names its arguments by the trait's names (D317).
+    #test(checker_on("trait Sh { fun area(self, k: int) -> int }"), "Sh", "area")[[Param { line: 1, col: 27, sp: SrcSpan { sline: 1, scol: 27, eline: 1, ecol: 33 }, name: "k", ty: Some(TypeExpr { id: 0, line: 1, col: 30, sp: SrcSpan { sline: 1, scol: 30, eline: 1, ecol: 33 }, kind: TypeKind.TRef("int", []) }), default: None }]]
+    #test(checker_on("trait Sh { fun area(self, k: int) -> int }"), "Sh", "nope")[[]]
+    fun trait_params(self, tr: str, m: str) -> [Param] {
+        for d in self.trait_decls {
+            match d.kind {
+                DeclKind.TraitDecl(n, ms, tps, p, dattrs) => {
+                    if n != tr { continue }
+                    for f in ms { if f.name == m { return f.params } }
+                },
+                _ => {},
+            }
+        }
+        return []
     }
 
     // The defaults of `fd`'s parameters (D136): only trailing ones, each of
@@ -11079,7 +11462,10 @@ impl Checker {
     #test(checker_on("fun mk<T>() -> [T] { return [] }"), expr_of("mk<int, str>()"), expr_of("mk"), [], None)[Err(CheckErr { line: 1, col: 4, sp: SrcSpan { sline: 1, scol: 4, eline: 1, ecol: 12 }, msg: "function 'mk' expects 1 type argument(s), got 2", decl: -1, notes: [] })]
     #test(checker_on("fun two(x: int) -> int { return x }"), expr_of("two<int>(1)"), expr_of("two"), [expr_of("1")], None)[Err(CheckErr { line: 1, col: 5, sp: SrcSpan { sline: 1, scol: 5, eline: 1, ecol: 8 }, msg: "function 'two' is not generic (it takes no type arguments)", decl: -1, notes: [] })]
     fun infer_call(var self, e: Expr, callee: Expr, args: [Expr], expected: Option<Type>) -> Result<Option<Type>, CheckErr> {
-        for a in args { match a.kind { ExprKind.Hole => { return Ok(Some(self.infer_partial(e, callee, args)?)) }, _ => {} } }
+        for a in args { match a.kind { ExprKind.Hole => {
+            by_position(args)?
+            return Ok(Some(self.infer_partial(e, callee, args)?))
+        }, _ => {} } }
         // local binding shadows a global function: call as a value
         let as_method = self.builtin_as_method
         self.builtin_as_method = false
@@ -11092,6 +11478,8 @@ impl Checker {
         }
         match callee.kind {
             ExprKind.GetField(target, field) => {
+                // `.V(args)`, a variant of the enum expected (D318)
+                if is_implicit_enum(target) { return Ok(Some(self.infer_variant_ctor(e, self.implicit_enum(callee, expected)?, field, args, expected)?)) }
                 match self.enum_name_ref(target) {
                     Some(en) => {
                         // a function of the enum's (D172), where no variant has its name
@@ -11124,6 +11512,7 @@ impl Checker {
         }
         let name = match callee.kind { ExprKind.Name(nm) => nm, _ => "" }
         if name == "" { return self.infer_indirect_call(e, callee, args) }
+        if name == COLLECT && self.collects.contains(e.id) { return self.infer_collect(e, args) }
         if self.redefined.contains(name) { return Err(poisoned()) }   // written against the left-out redefinition (MYLA-110)
         if starts_with_dunder(name) && is_builtin_func(name) {
             // raw memory outside the standard library: an error (the review
@@ -11132,6 +11521,11 @@ impl Checker {
             self.warn_primitive(callee, name)
         }
         if !as_method && builtin_method_name(name) { return Err(function_form(callee, name)) }
+        if is_builtin_func(name) && self.func_idx(name) < 0 {
+            by_position(args)?
+            // a builtin takes no trailing block (D320)
+            for a in args { if is_block_arg(a) { return Err(terr_at(a.line, a.col, a.sp, format("a block after a call is its last argument, a function or a list, which builtin '{}' doesn't take", name))) } }
+        }
 
         if name == "print" {
             if args.len() != 1 { return Err(terr_at(e.line, e.col, e.sp, "print() takes exactly one argument")) }
@@ -11582,6 +11976,7 @@ impl Checker {
             return Ok(gr)
         }
         if call_targs(e).len() > 0 { return Err(not_generic(e, format("function '{}'", name))) }
+        let args = self.positional_args(e, sig.decl.params, 0, args, format("function '{}'", name))?
         self.call_arity(e, sig, 0, args.len(), format("function '{}'", name))?
         var i = 0
         while i < args.len() {
@@ -11863,6 +12258,7 @@ impl Checker {
 
     #test(checker_on("enum E { A, B(int) }"), expr_of("a.b[0]"), expr_of("a.b[0]"), [Expr { id: 46, line: 32, col: 21, sp: SrcSpan { sline: 32, scol: 21, eline: 32, ecol: 22 }, kind: ExprKind.Name("x") }])[Err(CheckErr { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 2 }, msg: "unknown name 'a'", decl: -1, notes: [] })]
     fun infer_indirect_call(var self, e: Expr, callee: Expr, args: [Expr]) -> Result<Option<Type>, CheckErr> {
+        by_position(args)?
         let ft = self.expect_value(callee, None)?
         let ps = match strip_async(ft) { Type.TFunc(p, r) => p, _ => { return Err(terr_at(e.line, e.col, e.sp, format("cannot call a value of type '{}'", type_name(ft)))) } }
         let rr: Option<Type> = func_ret_of(ft)
@@ -11880,6 +12276,7 @@ impl Checker {
     #test(checker_on("enum E { A, B(int) }"), expr_of("a.b[0]"), "Maybe", "Just", [Expr { id: 118, line: 82, col: 33, sp: SrcSpan { sline: 82, scol: 33, eline: 82, ecol: 34 }, kind: ExprKind.IntLit(9, None, false, "") }], None)[Err(CheckErr { line: 1, col: 4, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 7 }, msg: "enum 'Maybe' has no variant 'Just'", decl: -1, notes: [] })]
     fun infer_variant_ctor(var self, e: Expr, enum_name: str, variant: str, args: [Expr], expected: Option<Type>) -> Result<Type, CheckErr> {
         if !self.enum_has_variant(enum_name, variant) { return Err(terr_at(e.line, e.col, e.sp, format("enum '{}' has no variant '{}'", enum_name, variant))) }
+        by_position(args)?
         let payload = match self.enum_variant_payload(enum_name, [], variant) { Some(p) => p, None => empty_types() }
         if args.len() != payload.len() { return Err(terr_at(e.line, e.col, e.sp, format("variant '{}.{}' expects {} argument(s), got {}", enum_name, variant, payload.len(), args.len()))) }
         let ei = self.enum_idx(enum_name)
@@ -11934,6 +12331,7 @@ impl Checker {
     fun infer_generic_call(var self, e: Expr, name: str, sig: FuncSig, args: [Expr], expected: Option<Type>) -> Result<Option<Type>, CheckErr> {
         if sig_has_error(sig.params, sig.ret) { return Err(poisoned()) }   // its type arguments can't be inferred (MYLA-110)
         var subst = self.explicit_subst(e, sig, format("function '{}'", name))?
+        let args = self.positional_args(e, sig.decl.params, 0, args, format("function '{}'", name))?
         self.call_arity(e, sig, 0, args.len(), format("function '{}'", name))?
         let from_expected = expected_subst(sig.ret, expected)
         var arg_types: [Type] = []
@@ -12157,6 +12555,7 @@ impl Checker {
                     let lv = self.check_lvalue(target)?
                     if !lv.mutable { return Err(with_notes(terr_at(e.line, e.col, e.sp, format("cannot call the mutating method '{}' on an immutable receiver (declare it with 'var')", field)), self.declared_at(target))) }
                 }
+                let args = self.positional_args(e, sig.decl.params, 1, args, format("method '{}'", field))?
                 self.call_arity(e, sig, 1, args.len(), format("method '{}'", field))?
                 // a list's or map's methods are keyed by its kind: an `impl
                 // [int]`'s take only an `[int32]` (MYLA-221)
@@ -12263,6 +12662,7 @@ impl Checker {
                         let lv = self.check_lvalue(target)?
                         if !lv.mutable { return Err(with_notes(terr_at(e.line, e.col, e.sp, format("cannot call the mutating method '{}' on an immutable receiver (declare it with 'var')", field)), self.declared_at(target))) }
                     }
+                    let args = self.positional_args(e, self.trait_params(tr, field), 0, args, format("method '{}'", field))?
                     if args.len() != m.params.len() - 1 { return Err(terr_at(e.line, e.col, e.sp, format("method '{}' expects {} argument(s), got {}", field, m.params.len() - 1, args.len()))) }
                     var i = 0
                     while i < args.len() {
@@ -12330,6 +12730,7 @@ impl Checker {
         self.static_calls[e.id] = st
         let what = format("{}.{}", tn, field)
         if sig.type_params.len() > 0 { return self.infer_generic_call(e, what, sig, args, expected) }
+        let args = self.positional_args(e, sig.decl.params, 0, args, format("function '{}'", what))?
         self.call_arity(e, sig, 0, args.len(), format("function '{}'", what))?
         if call_targs(e).len() > 0 { return Err(not_generic(e, format("function '{}'", what))) }
         var i = 0
@@ -12369,6 +12770,7 @@ impl Checker {
                 for m in self.traits[ti].methods {
                     if m.name != field { continue }
                     if m.receiver != "" { return Err(terr_at(e.line, e.col, e.sp, format("'{}' is a method of trait '{}' (it takes '{}'): call it on a value of type '{}', 'x.{}(…)'", field, tr, m.receiver, pn, field))) }
+                    let args = self.positional_args(e, self.trait_params(tr, field), 0, args, format("function '{}.{}'", pn, field))?
                     if args.len() != m.params.len() { return Err(terr_at(e.line, e.col, e.sp, format("function '{}.{}' expects {} argument(s), got {}", pn, field, m.params.len(), args.len()))) }
                     if call_targs(e).len() > 0 { return Err(not_generic(e, format("function '{}.{}'", pn, field))) }
                     var i = 0
@@ -13648,7 +14050,11 @@ fun is_name_byte(b: uint8) -> bool {
 // their ids, so the side tables (types, the calls' targets) still apply; a
 // default's nodes are shared by the calls it fills, as they have one type.
 
-pub struct Fills { defaults: [int32: [Expr]], fors: [int32: Stmt], renames: [int32: str] }
+// A statement of a collecting block (D321): the variable of the list it
+// adds to, and the list's element type.
+pub struct Collect { list: str, elem: Type }
+
+pub struct Fills { defaults: [int32: [Expr]], fors: [int32: Stmt], renames: [int32: str], rewrites: [int32: Expr] }
 
 impl Checker {
     // Every recorded call given its defaults and every loop over an iterator
@@ -13657,7 +14063,7 @@ impl Checker {
     // those of the declarations that hold one (`fill_decls`).
     fun fill_in(var self) {
         if self.fill_decls.len() == 0 { return }
-        let t = Fills { defaults: self.call_defaults, fors: self.for_iters, renames: self.renames }
+        let t = Fills { defaults: self.call_defaults, fors: self.for_iters, renames: self.renames, rewrites: self.rewrites }
         let at = self.fill_decls
         var i = 0
         while i < self.decls.len() {
@@ -13777,6 +14183,8 @@ fun fd_body(b: ExprOrBlock, t: Fills) -> ExprOrBlock {
 }
 
 pub fun fd_expr(e: Expr, t: Fills) -> Expr {
+    // a node the checker replaced, its id kept (D317)
+    let e = if t.rewrites.contains(e.id) { t.rewrites[e.id] } else { e }
     let k = match e.kind {
         ExprKind.Unary(op, a) => ExprKind.Unary(op, fd_expr(a, t)),
         ExprKind.Binary(op, a, b) => ExprKind.Binary(op, fd_expr(a, t), fd_expr(b, t)),
@@ -13817,6 +14225,37 @@ pub fun fd_expr(e: Expr, t: Fills) -> Expr {
         _ => e.kind,
     }
     return Expr { id: e.id, line: e.line, col: e.col, sp: e.sp, kind: k }
+}
+
+// An error at the first named argument of `args`, for a call that takes
+// its arguments by position only: a function value's, a variant's, a
+// builtin's, a partial application's (D317).
+#test([])[Ok(true)]
+fun by_position(args: [Expr]) -> Result<bool, CheckErr> {
+    for a in args {
+        let name = named_arg_name(a)
+        if name != "" { return Err(terr_at(a.line, a.col, a.sp, format("named argument '{}': a function value, a variant or a builtin takes its arguments by position", name))) }
+    }
+    return Ok(true)
+}
+
+// Whether `e` is a call's trailing block (D320).
+#test(expr_of("x"))[false]
+fun is_block_arg(e: Expr) -> bool {
+    return match e.kind {
+        ExprKind.Binary(op, l, r) => op == BLOCK_ARG,
+        _ => false,
+    }
+}
+
+// The arguments of the call `e` (none for any other node).
+#test(expr_of("f(1, 2)"))[[Expr { id: 1, line: 1, col: 3, sp: SrcSpan { sline: 1, scol: 3, eline: 1, ecol: 4 }, kind: ExprKind.IntLit(1, None, false, "") }, Expr { id: 2, line: 1, col: 6, sp: SrcSpan { sline: 1, scol: 6, eline: 1, ecol: 7 }, kind: ExprKind.IntLit(2, None, false, "") }]]
+#test(expr_of("x"))[[]]
+fun call_args_of(e: Expr) -> [Expr] {
+    return match e.kind {
+        ExprKind.Call(c, args, targs) => args,
+        _ => [],
+    }
 }
 
 // How many of `ps`, from the last, have a default (D136).

@@ -1,0 +1,5 @@
+type error: a block after a call is its last argument, a function or a list, which builtin 'print' doesn't take
+  --> examples/errors/type_trailing_block_builtin.my:4:14
+  |
+4 |     print(1) { 2 }
+  |              ^^^^^

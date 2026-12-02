@@ -1049,6 +1049,507 @@ async fun run_in<T>(finished: Channel<int>, i: int, f: async () -> T) -> T {
     return r
 }
 
+// --- task groups (MYLA-992) -------------------------------------------------------
+//
+// `group(body)` runs `body` with a `Group<T>`, a handle that starts tasks
+// (`spawn`), asks them to stop (`cancel`, `cancel_all`) and takes their
+// results as they finish (`next`, `wait`) for as long as `body` runs; when
+// `body` returns, the group waits for the tasks still in it, so none
+// outlives it (D89). Written over what `std.task` has: an actor (`Crew`)
+// holding the group's state, notifiers, and `async let`.
+//
+// A task of a group runs as the `async let` of a *slot*, a task that takes
+// a job from the crew, runs it and parks on its own notifier meanwhile. A
+// `cancel` marks the job and wakes its slot, which cancels its `async let`
+// (only a function cancels its own children, D96); the job hands its result
+// to the crew and wakes its slot when it ends. An idle slot parks on the
+// same notifier until a `spawn` wakes it. A *grower* starts slots when a
+// job finds none free, in batches of 1, 2, 4 and so on, each batch a
+// halving tree of `async let`s, so n slots nest O(log n) deep (a task's
+// `cancelled()` walks up its parents). Slots stay until the group ends: it
+// holds as many as tasks ever ran in it at once, at most twice that.
+//
+// When the task running `group` is asked to stop, so are its tasks, and
+// every wait of theirs and of `body` ends at once (D96): nothing can park
+// any more. Slots then run what waits and leave, the grower leaves,
+// `spawn` runs its function in the spawning task itself, and `next` and
+// `wait` look again after a `yield`.
+
+// A task of a group, as `Group.spawn` gave it: a group never gives an id
+// twice. `Eq` and `Hash`, so it keys a map (keyed jobs, "the latest wins").
+#derive(Eq, Hash)
+pub struct TaskId {
+    n: int64,
+}
+
+impl Format for TaskId {
+    // `task 3`; the spec is ignored.
+    #test(TaskId { n: 3i64 }, "")["task 3"]
+    fun format(self, spec: str) -> str {
+        return f"task {self.n}"
+    }
+}
+
+// How a group runs: `group_options()`, then `.limit(n)`, `.discard()`.
+pub struct GroupOptions {
+    most: int,
+    keep: bool,
+}
+
+// No limit, the results kept for `next`.
+pub fun group_options() -> GroupOptions {
+    return GroupOptions { most: 0, keep: true }
+}
+
+impl GroupOptions {
+    // At most `n` tasks of the group run at once (none for `n <= 0`); the
+    // others wait for a turn, in the order they were spawned.
+    fun limit(self, n: int) -> GroupOptions {
+        return GroupOptions { most: n, keep: self.keep }
+    }
+
+    // The results aren't kept: `next` gives none, a group that runs long
+    // holds no result of the tasks it ran.
+    fun discard(self) -> GroupOptions {
+        return GroupOptions { most: self.most, keep: false }
+    }
+}
+
+// A running task of a group: the slot that runs it (-1: `spawn` runs it,
+// the group being cancelled), whether a cancel was asked, and whether the
+// slot was told.
+struct Running {
+    slot: int,
+    asked: bool,
+    told: bool,
+}
+
+// What a slot's `take` gives: a job (its id, its function, whether it
+// starts cancelled), a wait on the slot's notifier, or the end.
+enum Take<T> {
+    Job(int64, async () -> T, bool),
+    Wait,
+    Quit,
+}
+
+// What `next` finds: a result, nothing yet, or nothing to come.
+enum Taken<T> {
+    Ready(int64, T),
+    Later,
+    Nothing,
+}
+
+// A group's state; every step of a slot, the grower and the handle is one
+// call of it.
+actor Crew<T> {
+    last_id: int64,
+    // the jobs not started yet, and whether each was asked to stop
+    pending: Fifo<(int64, async () -> T)>,
+    waiting: [int64: bool],
+    running: [int64: Running],
+    // the slots' notifiers, whether each is idle, the idle ones oldest first
+    // (an entry whose slot isn't idle any more is skipped)
+    slots: [Notifier],
+    idle: [bool],
+    idlers: Fifo<int>,
+    // slots started or being started, and those running a job
+    capacity: int,
+    busy: int,
+    most: int,
+    keep: bool,
+    done: Fifo<(int64, T)>,
+    closed: bool,
+    // woken (all) when a task finishes, and (one) when a slot is needed
+    finished: Notifier,
+    grow_n: Notifier,
+}
+
+impl<T> Crew<T> {
+    // Whether a job waits that no free slot will take, and a slot may be
+    // added.
+    fun need(self) -> bool {
+        return self.pending.len() > self.capacity - self.busy && (self.most <= 0 || self.capacity < self.most)
+    }
+
+    // Whether the group has ended: its body returned and no task of it runs
+    // or waits. (Until then its tasks may spawn more.)
+    fun over(self) -> bool {
+        return self.closed && self.running.len() == 0 && self.pending.len() == 0
+    }
+
+    // A new task's id, its job queued, an idle slot woken, the grower asked
+    // for a slot if none is free; -1 once the group has ended.
+    fun spawn(var self, f: async () -> T) -> int64 {
+        if self.over() {
+            return -1i64
+        }
+        self.last_id += 1i64
+        let id = self.last_id
+        self.pending.push((id, f))
+        self.waiting[id] = false
+        while let Some(i) = self.idlers.pop() {
+            if self.idle[i] {
+                self.idle[i] = false
+                self.slots[i].notify_one()
+                break
+            }
+        }
+        if self.need() {
+            self.grow_n.notify_one()
+        }
+        return id
+    }
+
+    // A new task's id for a job its spawner runs itself (the group being
+    // cancelled); -1 once the group has ended.
+    fun spawn_here(var self) -> int64 {
+        if self.over() {
+            return -1i64
+        }
+        self.last_id += 1i64
+        self.running[self.last_id] = Running { slot: -1, asked: true, told: true }
+        return self.last_id
+    }
+
+    // How many slots the grower is to start now (at least `batch`, at most
+    // up to the limit), 0 when it is to end, -1 when it is to wait.
+    fun grow(var self, batch: int, stop: bool) -> int {
+        if self.need() {
+            var k = self.pending.len() - (self.capacity - self.busy)
+            if k < batch {
+                k = batch
+            }
+            if self.most > 0 && self.capacity + k > self.most {
+                k = self.most - self.capacity
+            }
+            self.capacity += k
+            return k
+        }
+        if self.over() || stop {
+            return 0
+        }
+        return -1
+    }
+
+    // A new slot, waking on `n`: its index.
+    fun join(var self, n: Notifier) -> int {
+        self.slots.push(n)
+        self.idle.push(false)
+        return self.slots.len() - 1
+    }
+
+    // The next job for the slot `i`; once there is none, the slot waits, or
+    // leaves when the group has ended or is cancelled (`stop`).
+    fun take(var self, i: int, stop: bool) -> Take<T> {
+        if let Some(p) = self.pending.pop() {
+            let asked = self.waiting[p.0]
+            self.waiting.remove(p.0)
+            self.idle[i] = false
+            self.busy += 1
+            self.running[p.0] = Running { slot: i, asked: asked, told: asked }
+            return Take.Job(p.0, p.1, asked)
+        }
+        if self.over() || stop {
+            self.idle[i] = false
+            self.capacity -= 1
+            return Take.Quit
+        }
+        if !self.idle[i] {
+            self.idle[i] = true
+            self.idlers.push(i)
+        }
+        return Take.Wait
+    }
+
+    // What the slot running `id` is to do after a wake: 0 nothing, 1 cancel
+    // it, 2 it has finished.
+    fun watch(var self, id: int64) -> int {
+        if !self.running.contains(id) {
+            return 2
+        }
+        let r = self.running[id]
+        if r.asked && !r.told {
+            self.running[id] = Running { slot: r.slot, asked: true, told: true }
+            return 1
+        }
+        return 0
+    }
+
+    // `id` finished with `v`.
+    fun finish(var self, id: int64, v: T) {
+        if self.running.contains(id) {
+            if self.running[id].slot >= 0 {
+                self.busy -= 1
+            }
+            self.running.remove(id)
+        }
+        if self.keep {
+            self.done.push((id, v))
+        }
+        self.finished.notify_all()
+        if self.over() {
+            self.wake_to_leave()
+        }
+    }
+
+    // `id` asked to stop: whether it was running or waiting to start.
+    fun cancel(var self, id: int64) -> bool {
+        if self.running.contains(id) {
+            let r = self.running[id]
+            if !r.asked {
+                self.running[id] = Running { slot: r.slot, asked: true, told: false }
+                if r.slot >= 0 {
+                    self.slots[r.slot].notify_one()
+                }
+            }
+            return true
+        }
+        if self.waiting.contains(id) {
+            self.waiting[id] = true
+            return true
+        }
+        return false
+    }
+
+    // Every task there is now asked to stop.
+    fun cancel_all(var self) {
+        var ids: [int64] = []
+        for id in self.running {
+            ids.push(id)
+        }
+        for id in self.waiting {
+            ids.push(id)
+        }
+        for id in ids {
+            let c = self.cancel(id)
+        }
+    }
+
+    // The oldest result not taken, or whether one may come.
+    fun result(var self) -> Taken<T> {
+        if let Some(p) = self.done.pop() {
+            return Taken.Ready(p.0, p.1)
+        }
+        if self.running.len() == 0 && self.pending.len() == 0 {
+            return Taken.Nothing
+        }
+        return Taken.Later
+    }
+
+    // The results not taken dropped: whether no task runs or waits.
+    fun settled(var self) -> bool {
+        self.done = Fifo { xs: [], head: 0 }
+        return self.running.len() == 0 && self.pending.len() == 0
+    }
+
+    // Tasks running or waiting to start.
+    fun count(self) -> int {
+        return self.running.len() + self.pending.len()
+    }
+
+    // `body` returned: once no task runs or waits, the group has ended, and
+    // its idle slots and the grower leave.
+    fun close(var self) {
+        self.closed = true
+        if self.over() {
+            self.wake_to_leave()
+        }
+    }
+
+    // The idle slots and the grower woken, to see that the group has ended.
+    fun wake_to_leave(var self) {
+        for i in 0..self.slots.len() {
+            if self.idle[i] {
+                self.idle[i] = false
+                self.slots[i].notify_one()
+            }
+        }
+        self.grow_n.notify_one()
+    }
+}
+
+// A task group, while its `group` runs: copies reach the same group.
+pub struct Group<T> {
+    crew: Crew<T>,
+    finished: Notifier,
+}
+
+// `body` run with a new group; when it returns, the tasks still in the
+// group are waited for (not cancelled) and their results dropped: `body`'s
+// result.
+pub async fun group<T, R>(body: async (Group<T>) -> R) -> R {
+    return await group_with(group_options(), body)
+}
+
+// `group` with options (`group_options().limit(n)`, `.discard()`).
+pub async fun group_with<T, R>(o: GroupOptions, body: async (Group<T>) -> R) -> R {
+    let finished = notifier()
+    let grow_n = notifier()
+    let crew: Crew<T> = Crew { last_id: 0i64, pending: Fifo { xs: [], head: 0 }, waiting: [:], running: [:], slots: [], idle: [], idlers: Fifo { xs: [], head: 0 }, capacity: 0, busy: 0, most: o.most, keep: o.keep, done: Fifo { xs: [], head: 0 }, closed: false, finished: finished, grow_n: grow_n }
+    async let grower = grow(crew, grow_n, 1)
+    let r = await body(Group { crew: crew, finished: finished })
+    await crew.close()
+    await grower
+    finished.close()
+    grow_n.close()
+    return r
+}
+
+impl<T> Group<T> {
+    // `f` started as a task of the group: its id, at once. (In a cancelled
+    // group `f` runs here, cancelled, before its id is given.) After the
+    // group's `body` returned, the runtime error "spawn on a task group that
+    // has ended".
+    async fun spawn(self, f: async () -> T) -> TaskId {
+        if cancelled() {
+            let id = await self.crew.spawn_here()
+            if id < 0i64 {
+                ended_group()
+            }
+            let v = await f()
+            await self.crew.finish(id, v)
+            return TaskId { n: id }
+        }
+        let id = await self.crew.spawn(f)
+        if id < 0i64 {
+            ended_group()
+        }
+        return TaskId { n: id }
+    }
+
+    // The task `id` asked to stop (D96), or started so when it waits for a
+    // turn: false when it had finished. It still runs to its end, and its
+    // result comes out of `next`.
+    async fun cancel(self, id: TaskId) -> bool {
+        return await self.crew.cancel(id.n)
+    }
+
+    // Every task of the group now asked to stop (not those spawned later).
+    async fun cancel_all(self) {
+        await self.crew.cancel_all()
+    }
+
+    // The next result as the tasks finish, waiting while some run: `None`
+    // when none runs or waits and every result was taken.
+    async fun next(self) -> Option<(TaskId, T)> {
+        while true {
+            let l = self.finished.listen()
+            match await self.crew.result() {
+                Ready(id, v) => { return Some((TaskId { n: id }, v)) }
+                Nothing => { return None }
+                Later => {}
+            }
+            if !(await l.wait()) {
+                await yield()
+            }
+        }
+        unreachable()
+    }
+
+    // Waits until no task of the group runs or waits to start, dropping
+    // the results not taken.
+    async fun wait(self) {
+        while true {
+            let l = self.finished.listen()
+            if await self.crew.settled() {
+                return
+            }
+            if !(await l.wait()) {
+                await yield()
+            }
+        }
+    }
+
+    // How many tasks run or wait to start now.
+    async fun len(self) -> int {
+        return await self.crew.count()
+    }
+}
+
+// A group's handle used after its `body` returned.
+fun ended_group() {
+    panic("spawn on a task group that has ended")
+}
+
+// The grower: slots started as the crew asks, `batch` (doubling) at a time
+// at least; each batch's tasks are this task's, a level further down.
+async fun grow<T>(crew: Crew<T>, grow_n: Notifier, batch: int) {
+    while true {
+        let k = await crew.grow(batch, cancelled())
+        if k == 0 {
+            return
+        }
+        if k > 0 {
+            async let more = grow(crew, grow_n, batch * 2)
+            await slots(crew, k)
+            await more
+            return
+        }
+        // (false only when cancelled: `grow` then gives 0 or a batch)
+        let woken = await grow_n.wait()
+    }
+}
+
+// `k` slots (at least 1), as a halving tree of tasks.
+async fun slots<T>(crew: Crew<T>, k: int) {
+    if k == 1 {
+        await slot(crew)
+        return
+    }
+    async let low = slots(crew, k / 2)
+    async let high = slots(crew, k - k / 2)
+    await low
+    await high
+}
+
+// A slot: jobs taken from the crew and run one at a time until it leaves.
+async fun slot<T>(crew: Crew<T>) {
+    let me = notifier()
+    let i = await crew.join(me)
+    while true {
+        match await crew.take(i, cancelled()) {
+            Job(id, f, asked) => await run_job(crew, me, id, f, asked)
+            Wait => {
+                // (false only when cancelled: `take` then doesn't say wait)
+                let woken = await me.wait()
+            }
+            Quit => {
+                me.close()
+                return
+            }
+        }
+    }
+}
+
+// The job `id` run as this slot's child, cancelled when the crew says so.
+async fun run_job<T>(crew: Crew<T>, me: Notifier, id: int64, f: async () -> T, asked: bool) {
+    async let job = job_of(crew, me, id, f)
+    if asked {
+        cancel(job)
+    }
+    while true {
+        if !(await me.wait()) {
+            // the group cancelled from above: so is the job
+            break
+        }
+        let w = await crew.watch(id)
+        if w == 2 {
+            break
+        }
+        if w == 1 {
+            cancel(job)
+        }
+    }
+    await job
+}
+
+// `f` run, its result handed to the crew, its slot woken.
+async fun job_of<T>(crew: Crew<T>, me: Notifier, id: int64, f: async () -> T) {
+    let v = await f()
+    await crew.finish(id, v)
+    me.notify_one()
+}
+
 // --- the tests of channels, pools and the first of several -----------------------
 
 // A step in words, to compare.
@@ -1479,4 +1980,239 @@ async fun all_and_timeout() {
         Some(v) => assert(false, "too late")
         None => {}
     }
+}
+
+// --- the tests of task groups (MYLA-992) ------------------------------------------
+
+// `v` after `ms` milliseconds, or `-v` when asked to stop first.
+async fun nap_then(ms: int, v: int) -> int {
+    await sleep(ms)
+    if cancelled() {
+        return -v
+    }
+    return v
+}
+
+// How many tasks run at once, and the most there were.
+actor Gauge {
+    now: int,
+    most: int,
+    ended: int,
+}
+
+impl Gauge {
+    fun enter(var self) {
+        self.now += 1
+        if self.now > self.most {
+            self.most = self.now
+        }
+    }
+
+    fun leave(var self) {
+        self.now -= 1
+        self.ended += 1
+    }
+
+    fun most_and_ended(self) -> (int, int) {
+        return (self.most, self.ended)
+    }
+}
+
+async fun gauged(gauge: Gauge, ms: int, v: int) -> int {
+    await gauge.enter()
+    let r = await nap_then(ms, v)
+    await gauge.leave()
+    return r
+}
+
+// Every task's result comes out of `next` once, as they finish, each with
+// the id `spawn` gave; then `None`.
+#test
+async fun group_results_as_they_finish() {
+    let got = await group(async (g: Group<int>) => {
+        var ids: [TaskId: int] = [:]
+        for i in 0..20 {
+            let id = await g.spawn(async () => await nap_then((i * 7) % 5, i))
+            ids[id] = i
+        }
+        assert((await g.len()) <= 20, "running or waiting")
+        var sum = 0
+        var n = 0
+        while let Some(r) = await g.next() {
+            assert(ids[r.0] == r.1, "its id")
+            sum += r.1
+            n += 1
+        }
+        assert((await g.next()).is_none(), "none left")
+        assert((await g.len()) == 0, "nothing running")
+        return (n, sum)
+    })
+    assert(got.0 == 20 && got.1 == 190, "every result once")
+}
+
+// Tasks are added while others run, by the body and by the tasks
+// themselves (the handle is a value); the group's end waits for them all.
+#test
+async fun group_spawns_while_it_runs() {
+    let gauge = Gauge { now: 0, most: 0, ended: 0 }
+    let n = await group(async (g: Group<int>) => {
+        for i in 0..5 {
+            let a = await g.spawn(async () => {
+                for k in 0..3 {
+                    let b = await g.spawn(async () => await gauged(gauge, 2, 1))
+                }
+                return await gauged(gauge, 1, 10)
+            })
+            await sleep(1)
+        }
+        return 5
+    })
+    let me = await gauge.most_and_ended()
+    assert(n == 5 && me.1 == 20, "the group's end waited for every task")
+}
+
+// The body returned while a task of the group spawns on: until no task
+// runs or waits, the group hasn't ended (MYLA-992: natively on 4 workers a
+// spawner's spawns were "spawn on a task group that has ended").
+#test
+async fun group_spawns_after_its_body() {
+    let gauge = Gauge { now: 0, most: 0, ended: 0 }
+    let r = await group(async (g: Group<int>) => {
+        let a = await g.spawn(async () => {
+            for k in 0..4 {
+                await sleep(2)
+                let b = await g.spawn(async () => await gauged(gauge, 2, 1))
+            }
+            return 0
+        })
+        return 1
+    })
+    assert(r == 1 && (await gauge.most_and_ended()).1 == 4, "the late spawns ran")
+}
+
+// A cancel reaches one task: its sleep ends, it gives its result; a cancel
+// of a task that finished gives false.
+#test
+async fun group_cancels_one() {
+    let t0 = __clock_ns()
+    let got = await group(async (g: Group<int>) => {
+        let quick = await g.spawn(async () => await nap_then(1, 1))
+        let slow = await g.spawn(async () => await nap_then(20000, 2))
+        let other = await g.spawn(async () => await nap_then(30, 3))
+        let first = (await g.next()).expect("a result")
+        assert(first.0 == quick && first.1 == 1, "the quick one first")
+        assert(!(await g.cancel(quick)), "finished already")
+        assert(await g.cancel(slow), "running")
+        var rs: [TaskId: int] = [:]
+        while let Some(r) = await g.next() {
+            rs[r.0] = r.1
+        }
+        return rs[slow] == -2 && rs[other] == 3
+    })
+    assert(got, "the slow one cancelled, the other not")
+    assert(__clock_ns() - t0 < 10000000000i64, "it didn't sleep its time")
+}
+
+// `cancel_all` reaches every task there is, not those spawned after it.
+#test
+async fun group_cancel_all() {
+    let got = await group(async (g: Group<int>) => {
+        for i in 1..6 {
+            let id = await g.spawn(async () => await nap_then(20000, i))
+        }
+        await g.cancel_all()
+        let late = await g.spawn(async () => await nap_then(1, 100))
+        var sum = 0
+        while let Some(r) = await g.next() {
+            sum += r.1
+        }
+        return sum
+    })
+    assert(got == 100 - 15, "five cancelled, the late one not")
+}
+
+// A limit: at most that many run at once, the others start in turn; one
+// cancelled before it started starts cancelled.
+#test
+async fun group_limit() {
+    let gauge = Gauge { now: 0, most: 0, ended: 0 }
+    let got = await group_with(group_options().limit(3), async (g: Group<int>) => {
+        var last = TaskId { n: 0i64 }
+        for i in 0..12 {
+            last = await g.spawn(async () => await gauged(gauge, 3, 1))
+        }
+        assert(await g.cancel(last), "waiting to start")
+        var sum = 0
+        while let Some(r) = await g.next() {
+            sum += r.1
+        }
+        return sum
+    })
+    let me = await gauge.most_and_ended()
+    assert(got == 10 && me.0 <= 3 && me.1 == 12, "three at a time, the last cancelled")
+}
+
+// Results dropped: `next` gives none, `wait` waits for the tasks.
+#test
+async fun group_discard_and_wait() {
+    let gauge = Gauge { now: 0, most: 0, ended: 0 }
+    let got = await group_with(group_options().discard(), async (g: Group<int>) => {
+        for i in 0..10 {
+            let id = await g.spawn(async () => await gauged(gauge, i % 3, i))
+        }
+        await g.wait()
+        let ended = (await gauge.most_and_ended()).1
+        let none = (await g.next()).is_none()
+        return ended == 10 && none
+    })
+    assert(got, "waited for every task, kept no result")
+}
+
+// The group's own task cancelled: its tasks are, and so is what it spawns
+// later; nothing waits for ever.
+#test
+async fun group_cancelled_from_above() {
+    let t0 = __clock_ns()
+    async let n = group(async (g: Group<int>) => {
+        for i in 1..4 {
+            let id = await g.spawn(async () => await nap_then(20000, i))
+        }
+        await sleep(20000)
+        let late = await g.spawn(async () => await nap_then(20000, 10))
+        var sum = 0
+        while let Some(r) = await g.next() {
+            sum += r.1
+        }
+        return sum
+    })
+    await sleep(5)
+    cancel(n)
+    assert((await n) == -16, "every task cancelled")
+    assert(__clock_ns() - t0 < 10000000000i64, "nothing slept its time")
+}
+
+// The handle kept past its group.
+actor Keeper {
+    g: Option<Group<int>>,
+}
+
+impl Keeper {
+    fun keep(var self, g: Group<int>) {
+        self.g = Some(g)
+    }
+
+    fun kept(self) -> Group<int> {
+        return self.g.expect("kept")
+    }
+}
+
+#test()[panic("spawn on a task group that has ended")]
+async fun group_spawn_after_its_end() {
+    let k = Keeper { g: None }
+    let r = await group(async (g: Group<int>) => {
+        await k.keep(g)
+        return 0
+    })
+    let g = await k.kept()
+    let id = await g.spawn(async () => 1)
 }

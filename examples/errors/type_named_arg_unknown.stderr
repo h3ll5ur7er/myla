@@ -1,0 +1,6 @@
+type error: function 'connect' has no parameter 'prot'
+  --> examples/errors/type_named_arg_unknown.my:9:34
+  |
+9 |     print(connect("example.org", prot: 8080))
+  |                                  ^^^^^^^^^^
+help: did you mean 'port'?

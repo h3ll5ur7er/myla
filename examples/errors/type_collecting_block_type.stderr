@@ -1,0 +1,5 @@
+type error: a statement of a block collecting '[int32]' gives a 'str': only a 'int32', a '[int32]' or no value can stand there
+  --> examples/errors/type_collecting_block_type.my:15:9
+   |
+15 |         "two"
+   |         ^^^^^

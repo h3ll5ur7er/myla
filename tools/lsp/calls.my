@@ -1,0 +1,174 @@
+// calls.my: the call the cursor stands in, read from the text before it,
+// for signature help and the completion of parameter names (D317,
+// MYLA-987). Textual, so that it works while the argument being typed
+// doesn't parse yet.
+
+// The innermost call whose argument list is still open at the end of the
+// text: `found` when there is one; `callee` the name before its `(` (a
+// method's name for `x.m(`), `index` the argument the cursor is in (from
+// 0), `named` the names of its arguments written `name: value` so far,
+// `current` the name of the one the cursor is in when it is named, and
+// `bare` whether that argument is so far an identifier or nothing, where a
+// parameter's name may be typed.
+pub struct CallSpot { found: bool, callee: str, index: int32, named: [str], current: str, bare: bool }
+
+// A bracket still open: its character, its offset, its argument's start
+// and how many arguments came before.
+struct Open { ch: char, at: int32, arg_start: int32, index: int32, named: [str] }
+
+#test("f(1, ")[CallSpot { found: true, callee: "f", index: 1, named: [], current: "", bare: true }]
+#test("x.slider(0.5, to: 2.0, st")[CallSpot { found: true, callee: "slider", index: 2, named: ["to"], current: "", bare: true }]
+#test("g(a, [1, 2], step: h(3), ")[CallSpot { found: true, callee: "g", index: 3, named: ["step"], current: "", bare: true }]
+#test("g(\"(,\", y: ")[CallSpot { found: true, callee: "g", index: 1, named: [], current: "y", bare: false }]
+#test("fun f(a: int")[CallSpot { found: false, callee: "", index: 0, named: [], current: "", bare: false }]
+#test("if (a")[CallSpot { found: false, callee: "", index: 0, named: [], current: "", bare: false }]
+#test("f(1) + 2")[CallSpot { found: false, callee: "", index: 0, named: [], current: "", bare: false }]
+pub fun call_spot(text: str) -> CallSpot {
+    let none = CallSpot { found: false, callee: "", index: 0, named: [], current: "", bare: false }
+    let cs = text.chars()
+    var stack: [Open] = []
+    var i = 0
+    let n = cs.len() as int32
+    while i < n {
+        let c = cs[i]
+        if c == '"' || c == '\'' {
+            // a string or a char: to its closing quote
+            i += 1
+            while i < n && cs[i] != c {
+                if cs[i] == '\\' { i += 1 }
+                i += 1
+            }
+        } else if c == '/' && i + 1 < n && cs[i + 1] == '/' {
+            while i < n && cs[i] != '\n' { i += 1 }
+        } else if c == '(' || c == '[' || c == '{' {
+            stack.push(Open { ch: c, at: i, arg_start: i + 1, index: 0, named: [] })
+        } else if c == ')' || c == ']' || c == '}' {
+            if stack.len() > 0 { let gone = stack.pop() }
+        } else if c == ',' && stack.len() > 0 {
+            var top = stack.pop()
+            let name = arg_name(cs, top.arg_start, i)
+            if name != "" { top.named.push(name) }
+            top.index += 1
+            top.arg_start = i + 1
+            stack.push(top)
+        }
+        i += 1
+    }
+    if stack.len() == 0 { return none }
+    let top = stack[stack.len() - 1]
+    if top.ch != '(' { return none }
+    // the name before the `(`, and the word before that
+    var k = top.at - 1
+    while k >= 0 && (cs[k] == ' ' || cs[k] == '\t') { k -= 1 }
+    let end = k + 1
+    while k >= 0 && is_word(cs[k]) { k -= 1 }
+    if end == k + 1 { return none }
+    let callee = text_of(cs, k + 1, end)
+    if callee_keyword(callee) || callee[0] >= '0' && callee[0] <= '9' { return none }
+    var j = k
+    while j >= 0 && (cs[j] == ' ' || cs[j] == '\t') { j -= 1 }
+    let wend = j + 1
+    while j >= 0 && is_word(cs[j]) { j -= 1 }
+    if text_of(cs, j + 1, wend) == "fun" { return none }
+    let current = arg_name(cs, top.arg_start, n)
+    let rest = text_of(cs, top.arg_start, n).trim()
+    var bare = true
+    for c in rest.chars() {
+        if !is_word(c) { bare = false }
+    }
+    return CallSpot { found: true, callee: callee, index: top.index, named: top.named, current: current, bare: bare }
+}
+
+// The name of the argument `cs[lo:hi]` when it is written `name: value`
+// (a `::` or a lone name is none).
+#test("y: 3".chars(), 0, 4)["y"]
+#test(" a".chars(), 0, 2)[""]
+fun arg_name(cs: [char], lo: int32, hi: int32) -> str {
+    var i = lo
+    while i < hi && (cs[i] == ' ' || cs[i] == '\t' || cs[i] == '\n' || cs[i] == '\r') { i += 1 }
+    let start = i
+    while i < hi && is_word(cs[i]) { i += 1 }
+    if i == start { return "" }
+    let end = i
+    while i < hi && (cs[i] == ' ' || cs[i] == '\t') { i += 1 }
+    if i < hi && cs[i] == ':' && !(i + 1 < hi && cs[i + 1] == ':') { return text_of(cs, start, end) }
+    return ""
+}
+
+#test('a')[true]
+#test('.')[false]
+fun is_word(c: char) -> bool {
+    return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || (c as int32) > 127
+}
+
+#test("abc".chars(), 1, 3)["bc"]
+fun text_of(cs: [char], lo: int32, hi: int32) -> str {
+    var sb = StringBuilder()
+    var i = lo
+    while i < hi {
+        sb.append_char(cs[i])
+        i += 1
+    }
+    return sb.build()
+}
+
+// The words a `(` may follow that make it no call.
+#test("while")[true]
+#test("f")[false]
+fun callee_keyword(w: str) -> bool {
+    return w == "if" || w == "while" || w == "for" || w == "match" || w == "return" || w == "in" || w == "and" || w == "or" || w == "not" || w == "become" || w == "await" || w == "async" || w == "else" || w == "let" || w == "var"
+}
+
+// The parameters of the signature `sig` (`fun f<T>(self, a: T, b: (int) ->
+// int) -> R`, as the outline writes one), each as written, without the
+// receiver.
+#test("fun f(a: int, b: [str: int]) -> int")[["a: int", "b: [str: int]"]]
+#test("pub fun g<A, B>(self, h: (A, B) -> int)")[["h: (A, B) -> int"]]
+#test("fun none()")[[]]
+pub fun param_labels(sig: str) -> [str] {
+    let cs = sig.chars()
+    let n = cs.len() as int32
+    var i = 0
+    var angles = 0
+    while i < n && !(cs[i] == '(' && angles == 0) {
+        if cs[i] == '<' { angles += 1 }
+        if cs[i] == '>' { angles -= 1 }
+        i += 1
+    }
+    var out: [str] = []
+    if i >= n { return out }
+    i += 1
+    var depth = 0
+    var start = i
+    while i < n {
+        let c = cs[i]
+        if c == '(' || c == '[' || c == '<' { depth += 1 }
+        if (c == ')' || c == ']' || (c == '>' && !(i > 0 && cs[i - 1] == '-'))) {
+            if depth == 0 { break }
+            depth -= 1
+        }
+        if c == ',' && depth == 0 {
+            let p = text_of(cs, start, i).trim()
+            if keep_param(p) { out.push(p) }
+            start = i + 1
+        }
+        i += 1
+    }
+    let last = text_of(cs, start, i).trim()
+    if keep_param(last) { out.push(last) }
+    return out
+}
+
+// Whether `p` is a parameter (not the receiver, not nothing).
+#test("self")[false]
+#test("a: int")[true]
+fun keep_param(p: str) -> bool {
+    return p != "" && p != "self" && p != "var self"
+}
+
+// The name of the parameter `label` (`a: int` is `a`).
+#test("a: int")["a"]
+pub fun param_name(label: str) -> str {
+    let parts = label.split(":")
+    return parts[0].trim()
+}

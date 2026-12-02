@@ -1,0 +1,148 @@
+// A 1920x1080 page of text repainted whole (MYLA-982, finding 10 of
+// docs/Project/GUI-plan/Rendering.md): std.font lays a text out wrapped at
+// the page's width, the glyph cache gives its masks, and std.draw's
+// `fill_masks` composites them onto the canvas. Natively:
+// `build/myla build benchmarks/text_page_std.my -o /tmp/page && /tmp/page`,
+// from the repository's root (it reads the suites' test font,
+// tests/burn/data/images/fonts/MylaTestSans.ttf). `/tmp/page 14` sets the
+// size in pixels: at the default 20 the page holds 46 lines, 6,437 glyphs
+// (the probe's page had 5,680), at 14 px 65 lines, 10,873 glyphs.
+//
+// It prints the glyphs drawn, then the best and median times of the whole
+// frame (clear, layout, masks from the warm cache, fill) and of each of its
+// phases over 30 frames, and the fill's time a glyph. `--png out.png`
+// writes the page.
+//
+// 2026-12-02, natively on a shared 4-core 2.1 GHz Xeon, the best of 30
+// frames (docs/Language/Standard-library/Draw.md, MYLA-982):
+//
+//     frame (clear, layout, masks, fill)   21.5 ms before, 6.9 ms after
+//     clear                                 9.7 ms before, 0 after (the
+//                                           cleared image taken back; its
+//                                           copy lands in the fill)
+//     fill_masks, 6,437 glyphs             10.1 ms before, 5.5 ms after
+
+import std.draw as draw
+from std.draw import Paint
+import std.font as font
+import std.fs as fs
+import std.image as image
+import std.num as num
+import std.png as png
+import std.process as process
+import std.time as time
+
+const WIDTH: int = 1920
+const HEIGHT: int = 1080
+const MARGIN: float32 = 8.0
+
+// A paragraph of `n` sentences from a fixed list, for a page of prose.
+#test(1)["The quick brown fox jumps over the lazy dog. "]
+#test(0)[""]
+fun paragraph(n: int) -> str {
+    let sentences = ["The quick brown fox jumps over the lazy dog. ", "Pack my box with five dozen liquor jugs. ",
+        "Sphinx of black quartz, judge my vow! ", "How vexingly quick daft zebras jump. ",
+        "A window repaints the lines that scrolled in and moves the rest. ",
+        "Text in a view is laid out once and drawn every frame from the cache. "]
+    var sb = StringBuilder()
+    for i in 0..n {
+        sb.append(sentences[i % sentences.len()], 0, sentences[i % sentences.len()].len())
+    }
+    return sb.build()
+}
+
+// The page's text at `px`: paragraphs until the layout is as tall as the
+// page.
+fun page_text(f: font.Font, px: float32, opts: font.LayoutOptions) -> str {
+    var text = ""
+    var k = 0
+    while true {
+        let next = text + paragraph(7 + k % 5) + "\n"
+        if font.layout(f, next, px, opts).height > (HEIGHT as float32) - 2.0f32 * MARGIN {
+            return text
+        }
+        text = next
+        k += 1
+    }
+    unreachable()
+}
+
+const RUNS: int = 30
+
+// A phase's best and median time over the runs, in milliseconds.
+fun show(name: str, ns: [int64]) {
+    let s = ns.sorted()
+    let best = (s[0] as float64) / 1000000.0
+    let median = (s[s.len() / 2] as float64) / 1000000.0
+    print(f"{name}: best {best:.3} ms, median {median:.3} ms")
+}
+
+fun main() {
+    let args = process.args()
+    var px: float32 = 20.0
+    var out = ""
+    var i = 1
+    while i < args.len() {
+        if args[i] == "--png" && i + 1 < args.len() {
+            out = args[i + 1]
+            i += 2
+            continue
+        }
+        px = (num.parse_float(args[i]).unwrap_or(20.0)) as float32
+        i += 1
+    }
+    let path = "tests/burn/data/images/fonts/MylaTestSans.ttf"
+    let Ok(b) = fs.read_bytes(path) else {
+        print(f"{path} not found (run from the repository's root)")
+        return
+    }
+    let Ok(f) = font.parse(b, 0) else {
+        print(f"{path} isn't a font")
+        return
+    }
+    let opts = font.layout_options().with_max_width((WIDTH as float32) - 2.0f32 * MARGIN)
+    let text = page_text(f, px, opts)
+    let paint = Paint.Solid(image.rgb(20u8, 20u8, 24u8))
+    let white = image.rgb(255u8, 255u8, 255u8)
+    var cache = font.glyph_cache(f)
+    let l = font.layout(f, text, px, opts)
+    let ms = cache.masks(l, MARGIN, MARGIN)
+    print(f"{ms.len()} glyphs at {px} px on {WIDTH}x{HEIGHT}, {l.lines} lines, {cache.count()} masks in the cache")
+    var c = draw.blank(WIDTH, HEIGHT, white)
+    // each phase timed over RUNS runs by hand (a closure can't change the
+    // canvas it captures); the best and the median
+    var frame: [int64] = []
+    var lay: [int64] = []
+    var mk: [int64] = []
+    var clr: [int64] = []
+    var fil: [int64] = []
+    for r in 0..RUNS {
+        let t0 = time.now_ns()
+        c.clear(white)
+        let t1 = time.now_ns()
+        let l2 = font.layout(f, text, px, opts)
+        let t2 = time.now_ns()
+        let ms2 = cache.masks(l2, MARGIN, MARGIN)
+        let t3 = time.now_ns()
+        c.fill_masks(ms2, paint)
+        let t4 = time.now_ns()
+        frame.push(t4 - t0)
+        clr.push(t1 - t0)
+        lay.push(t2 - t1)
+        mk.push(t3 - t2)
+        fil.push(t4 - t3)
+    }
+    show("frame: clear, layout, masks, fill", frame)
+    show("clear", clr)
+    show("layout", lay)
+    show("masks (the cache warm)", mk)
+    show("fill_masks", fil)
+    let best = (fil.sorted()[0] as float64) / (ms.len() as float64)
+    print(f"fill_masks a glyph: {best:.0} ns (best run)")
+    if out.len() > 0 {
+        c.clear(white)
+        c.fill_masks(ms, paint)
+        let _ = fs.write_bytes(out, png.encode(c.image))
+        print(f"wrote {out}")
+    }
+}

@@ -994,7 +994,7 @@ impl Interp {
         self.push_scope()
         // the calls in the attribute given the defaults they leave out, as
         // `fill_in` gives the bodies' (D136, MYLA-972)
-        let fills = Fills { defaults: self.checker.call_defaults, fors: self.checker.for_iters, renames: self.checker.renames }
+        let fills = Fills { defaults: self.checker.call_defaults, fors: self.checker.for_iters, renames: self.checker.renames, rewrites: self.checker.rewrites }
         var argv: [Value] = []
         for a in attr.args { argv.push(self.eval(fd_expr(a, fills))) }
         var expected = Value.VUnit
