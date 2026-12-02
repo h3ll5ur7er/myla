@@ -3224,8 +3224,11 @@ impl Parser {
     // Whether a call's trailing block follows (D320, MYLA-990): a `{` on
     // the line of what came before, where a struct literal could stand (not
     // in the head of an `if`, `while`, `for` or `match`); after a name
-    // alone, one that doesn't start a struct literal (`{ }`, `{ name: …`).
+    // alone, one that doesn't start a struct literal (`{ }`, `{ name: …`,
+    // and `{ name` at the end of the source, where the struct literal's
+    // "expected ':'" says more than a block's missing `}`).
     #test(parser_on("{ 1 }"), false)[true]
+    #test(parser_on("{ x"), false)[false]
     #test(parser_on("{ }"), false)[false]
     #test(parser_on("{ }"), true)[true]
     #test(parser_on("{\n    x: 1 }"), false)[false]
@@ -3239,7 +3242,7 @@ impl Parser {
         if self.toks[k].kind != TokenKind.IDENT { return true }
         k += 1
         while k < self.toks.len() && self.toks[k].kind == TokenKind.NEWLINE { k += 1 }
-        return !(k < self.toks.len() && self.toks[k].kind == TokenKind.COLON)
+        return !(k < self.toks.len() && (self.toks[k].kind == TokenKind.COLON || self.toks[k].kind == TokenKind.EOF))
     }
 
     // A call's trailing block (D320): `Binary("%block", Hole, Lambda([], …,
