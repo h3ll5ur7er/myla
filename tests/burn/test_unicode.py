@@ -103,14 +103,17 @@ class Runner:
         self.binary = binary
 
     def run(self, mode: str, text: str) -> list[str]:
+        return self.run_bytes(mode, text.encode("utf-8")).decode("utf-8").split("\n")[:-1]
+
+    def run_bytes(self, mode: str, data: bytes) -> bytes:
         if self.binary is not None:
             argv, exe = run_argv(self.binary, args=[mode])
         else:
             argv, exe = [selfhost_tool("main"), "run", DRIVER, mode, "--stdlib", STDLIB_ROOT], None
-        proc = subprocess.run(argv, executable=exe, input=text.encode("utf-8"), capture_output=True, timeout=600)
+        proc = subprocess.run(argv, executable=exe, input=data, capture_output=True, timeout=600)
         if proc.returncode != 0:
             raise AssertionError(f"driver {mode} failed ({proc.returncode}): {proc.stderr.decode('utf-8', 'replace')}")
-        return proc.stdout.decode("utf-8").split("\n")[:-1]
+        return proc.stdout
 
 
 class UnicodeConformance:
@@ -142,6 +145,15 @@ class UnicodeConformance:
                 bad.append(f"{' '.join(f'{c:04X}' for c in cps)}: want {want}, got {line}")
         self.assertEqual(bad, [], f"{len(bad)} of {len(cs)} line break cases fail")
         return len(cs)
+
+    def test_bytes_that_are_no_characters(self) -> None:
+        # each byte that doesn't start a well-formed character is one
+        # character of its own (U+FFFD's properties), copied by the case
+        # functions: a lone 0xFF, a cut-short three-byte sequence, a final 0xEF
+        got = self.runner.run_bytes("raw", b"a\xff\xc3\xa9\xe2\x82 x\xef\n")
+        offsets = b"1 2 4 5 6 7 8 9"
+        self.assertEqual(got, b"|".join([offsets, offsets, offsets, b"7 9!", b"A\xff\xc3\x89\xe2\x82 X\xef",
+                                         b"A\xff\xc3\x89\xe2\x82 X\xef", b"a\xff\xc3\xa9\xe2\x82 x\xef"]) + b"\n")
 
     def check_chars(self, ranges: list[tuple[int, int]]) -> None:
         if unicodedata.unidata_version != VERSION:

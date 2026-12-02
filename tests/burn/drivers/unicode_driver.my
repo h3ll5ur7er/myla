@@ -12,6 +12,9 @@
 //   for each scalar between them: the category, the upper, lower, title and
 //   folded case (`=` for the character itself), the width and the flags
 //   alphabetic, numeric and white space, by tabs.
+// - `raw`: a line of any bytes, well-formed UTF-8 or not; the answer is
+//   its grapheme boundaries (as `graphemes`), its line breaks, and its
+//   upper case, title case and folding, `|` between them.
 import std.unicode as unicode
 import std.process as process
 from std.io import stdin, println
@@ -145,6 +148,8 @@ fun main() {
             println(graphemes(text_of(line)))
         } else if mode == "lines" {
             println(lines(text_of(line)))
+        } else if mode == "raw" {
+            println(graphemes(line) + "|" + lines(line) + "|" + unicode.to_upper(line) + "|" + unicode.to_title(line) + "|" + unicode.fold(line))
         } else {
             println(char_lines(line))
         }

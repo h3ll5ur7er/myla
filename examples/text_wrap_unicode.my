@@ -1,0 +1,72 @@
+// Text beyond ASCII with std.unicode (MYLA-983): a paragraph of mixed
+// scripts wrapped to a width in terminal columns at UAX #14's line break
+// opportunities, a cursor moved by grapheme clusters, and names compared
+// without case.
+
+import std.unicode as unicode
+
+// The lines of `s` no wider than `cols` columns, broken at the last
+// opportunity that fits (a word longer than a line overflows it); the
+// spaces at a line's end are dropped.
+#test("a bb ccc", 4)[["a bb", "ccc"]]
+#test("line\nnext", 20)[["line", "next"]]
+#test("中文字", 4)[["中文", "字"]]
+fun wrap(s: str, cols: int) -> [str] {
+    var lines: [str] = []
+    var start = 0
+    var fit = -1                      // the last break that still fits
+    for b in unicode.line_breaks(s) {
+        if unicode.width(s[start:b.at].trim_end()) > cols && fit > start {
+            lines.push(s[start:fit].trim_end())
+            start = fit
+        }
+        if b.required {
+            lines.push(s[start:b.at].trim_end())
+            start = b.at
+        }
+        fit = b.at
+    }
+    return lines
+}
+
+// Where a cursor at byte `at` of `s` lands after `moves` steps right (or
+// left, when negative), a grapheme cluster a step.
+#test("e\u{301}x", 0, 1)[3]
+#test("e\u{301}x", 4, -1)[3]
+#test("👍🏽!", 0, 1)[8]
+fun move_cursor(s: str, at: int, moves: int) -> int {
+    var p = at
+    var n = moves
+    while n > 0 {
+        p = unicode.next_grapheme(s, p)
+        n -= 1
+    }
+    while n < 0 {
+        p = unicode.prev_grapheme(s, p)
+        n += 1
+    }
+    return p
+}
+
+fun main() {
+    let text = "Größe matters: 東京は日本の首都です。 Ünïcödé text, wrapped (politely) at ten columns.\nNew paragraph!"
+    for line in wrap(text, 10) {
+        print(f"|{line}|")
+    }
+
+    let word = "🇨🇭 Zürich 👨‍👩‍👧"
+    var at = 0
+    var stops = ""
+    while at < word.len() {
+        at = move_cursor(word, at, 1)
+        stops += f"{at} "
+    }
+    print(stops.trim_end())
+    print(move_cursor(word, word.len(), -2))
+
+    let names = ["STRASSE", "Straße", "straße", "ΣΊΣΥΦΟΣ", "σίσυφος"]
+    for n in names {
+        print(f"{n} -> {unicode.fold(n)} / {unicode.to_title(unicode.to_lower(n))}")
+    }
+    print(unicode.fold(names[0]) == unicode.fold(names[1]))
+}

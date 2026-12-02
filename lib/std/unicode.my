@@ -458,6 +458,7 @@ fun full(table: str, cp: int) -> int {
     return -1
 }
 
+// The kinds of case mapping.
 const MAP_UPPER: int = 0
 const MAP_LOWER: int = 1
 const MAP_TITLE: int = 2
@@ -517,6 +518,9 @@ fun full_text(kind: int) -> str {
 
 // `s` with every character mapped by `kind`: lower case with Final_Sigma,
 // and title case as `to_title` says.
+#test("ΑΣ Σ", MAP_LOWER)["ας σ"]
+#test("ǆ ǆ", MAP_TITLE)["ǅ ǅ"]
+#test("a\u{80}", MAP_UPPER)["A\u{80}"]
 fun map_str(s: str, kind: int) -> str {
     var sb = StringBuilder(s.len())
     var in_word = false
@@ -525,7 +529,7 @@ fun map_str(s: str, kind: int) -> str {
         let d = decode(s, i)
         let n = d >> 21
         let cp = d & 0x1FFFFF
-        if cp == 0xFFFD && n == 1 && s[i] != 0xEF {
+        if cp == 0xFFFD && n == 1 {
             sb.append(s, i, i + 1)        // not a character: copied as it is
             in_word = false
         } else {
@@ -673,6 +677,8 @@ pub fun char_fold(c: char) -> str {
 }
 
 // The mapping `kind` of `c`.
+#test('ß', MAP_FOLD)["ss"]
+#test('a', MAP_TITLE)["A"]
 fun map_char(c: char, kind: int) -> str {
     let m = mapping(kind, c as int)
     if m >= 0 {
@@ -963,7 +969,7 @@ fun items_of(s: str) -> [Item] {
     return out
 }
 
-// Whether the class `k` is one of AK, AS and the dotted circle's (LB28a).
+// Whether the item `it` is of class AK or AS, or the dotted circle (LB28a).
 fun aks(it: Item) -> bool {
     return it.cls == LB_AK || it.cls == LB_AS || it.cp == 0x25CC
 }
@@ -985,6 +991,8 @@ fun number_before(it: [Item], m: int) -> bool {
 }
 
 // Whether the East Asian width of the record `r` is F, W or H (LB30).
+#test(record(0x3008))[true]
+#test(record(0x28))[false]
 fun east_asian(r: int) -> bool {
     let w = field(r, 3)
     return w == EAW_F || w == EAW_W || w == EAW_H
