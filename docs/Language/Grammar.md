@@ -165,7 +165,11 @@ bound       = "^" expression | expression ;   (* "^n": the n-th from the end *)
 primary     = INT | FLOAT | CHAR | STRING | fstring | "true" | "false"
             | "self" | IDENT | generic_call | struct_literal | "(" NL* expression NL* ")"
             | "(" NL* ")" | tuple | list | map | match_expr | if_expr
-            | prim_type "." member ;   (* "()": the unit value, D138; int64.zero(): a type's function, D172 *)
+            | prim_type "." member
+            | "." IDENT ;
+              (* "()": the unit value, D138; int64.zero(): a type's function,
+                 D172; .Name: a variant of the enum the context expects, D318,
+                 never at the start of a line *)
 generic_call = IDENT type_args "(" call_args? ")" ;
               (* f<T>(…), m.f<T>(…), x.method<T>(…) (D169): after a name, the
                  parser tries "<" as type arguments, kept when they close and

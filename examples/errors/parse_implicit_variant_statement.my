@@ -1,0 +1,15 @@
+//~ parse error: a statement can't start with '.'
+// At the start of a line a `.` continues the line before it (MYLA-589),
+// so an implicit variant can't begin a statement (D318).
+enum Font {
+    Body
+    Title
+}
+
+fun pick(f: Font) {
+}
+
+fun main() {
+    pick(Font.Body)
+    .Title
+}

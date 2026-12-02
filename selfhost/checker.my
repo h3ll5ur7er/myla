@@ -12,7 +12,7 @@
 // collected, up to MAX_ERRORS: the same errors in the same order as types.py
 // (MYLA-65, D80).
 
-from .parser import parse_source, parse_qualified, Parsed, expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of, is_let_else_marker, named_arg_name
+from .parser import parse_source, parse_qualified, Parsed, expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of, is_let_else_marker, named_arg_name, IMPLICIT_ENUM
 from .ast import int_text, is_unread_body
 from .util import format_specs
 from std.fmt import parse_spec, spec_need
@@ -4572,6 +4572,45 @@ impl Checker {
         }
         return None
     }
+
+    // The enum of the implicit variant `e`, `.V` (D318, MYLA-989): the enum
+    // `expected` names. Its marker is renamed to it by `fill_in`, so the
+    // runners see `E.V`. Without an expected enum it is an error whose help
+    // names the enum when one enum alone has the variant.
+    #test(checker_on("enum E { A, B(int) }"), expr_of(".A"), Some(Type.TEnum("E", [])))[Ok("E")]
+    #test(checker_on("enum E { A, B(int) }"), expr_of(".A"), None)[Err(CheckErr { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 3 }, msg: "'.A' is a variant of the enum its context expects, but none is expected here", decl: -1, notes: [Note { label: "help", msg: "write 'E.A'", line: 0, col: 0, sp: SrcSpan { sline: 0, scol: 0, eline: 0, ecol: 0 } }] })]
+    fun implicit_enum(var self, e: Expr, expected: Option<Type>) -> Result<str, CheckErr> {
+        let (target, variant) = match e.kind { ExprKind.GetField(t, f) => (t, f), _ => (e, "") }
+        match expected {
+            Some(Type.TEnum(en, args)) => {
+                self.renames[target.id] = en
+                self.fill_decls[self.cur_decl] = true
+                return Ok(en)
+            },
+            _ => {},
+        }
+        var owners: [str] = []
+        for info in self.enums {
+            if self.enum_has_variant(info.name, variant) { owners.push(info.name) }
+        }
+        var notes: [Note] = []
+        if owners.len() == 1 { notes.push(Note { label: "help", msg: format("write '{}.{}'", type_name(Type.TEnum(owners[0], [])), variant), line: 0, col: 0, sp: no_span() }) }
+        var what = "none is expected here"
+        match expected {
+            Some(t) => { if !has_error(t) { what = format("a '{}' is expected here", type_name(t)) } },
+            None => {},
+        }
+        return Err(with_notes(terr_at(e.line, e.col, e.sp, format("'.{}' is a variant of the enum its context expects, but {}", variant, what)), notes))
+    }
+}
+
+// Whether `e` is the marker an implicit variant `.Name` stands on (D318).
+#test(expr_of("A"))[false]
+fun is_implicit_enum(e: Expr) -> bool {
+    return match e.kind {
+        ExprKind.Name(n) => n == IMPLICIT_ENUM,
+        _ => false,
+    }
 }
 
 // =========================================================================
@@ -6079,6 +6118,7 @@ impl Checker {
     fun unshadowed(self, n: str) -> bool { return match self.lookup(n) { Some(b) => false, None => true } }
 
     fun is_variant_ref(self, target: Expr, field: str) -> bool {
+        if is_implicit_enum(target) { return true }   // `.V` (D318)
         return match self.enum_name_ref(target) {
             Some(en) => self.enum_has_variant(en, field),
             None => false,
@@ -6181,7 +6221,9 @@ impl Checker {
 
     #test(checker_on("enum E { A, B(int) }"), expr_of("a.b[0]"), expr_of("a.b[0]"), "f", None)[Err(CheckErr { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 2 }, msg: "unknown name 'a'", decl: -1, notes: [] })]
     fun infer_field(var self, e: Expr, target: Expr, field: str, expected: Option<Type>) -> Result<Type, CheckErr> {
-        match self.enum_name_ref(target) {
+        // `.V`, a variant of the enum expected (D318)
+        let named = if is_implicit_enum(target) { Some(self.implicit_enum(e, expected)?) } else { self.enum_name_ref(target) }
+        match named {
             Some(enum_name) => {
                 if !self.enum_has_variant(enum_name, field) { return Err(terr_at(e.line, e.col, e.sp, format("enum '{}' has no variant '{}'", enum_name, field))) }
                 let payload = match self.enum_variant_payload(enum_name, [], field) { Some(p) => p, None => empty_types() }
@@ -6515,6 +6557,7 @@ impl Checker {
             ExprKind.ListLit(es) => { return es.len() == 0 },
             ExprKind.MapLit(es) => { return es.len() == 0 },
             ExprKind.GetField(target, field) => {
+                if is_implicit_enum(target) { return true }   // `.V` (D318)
                 return match self.enum_name_ref(target) {
                     Some(en) => self.variant_leaves_params(en, field),
                     None => false,
@@ -6527,6 +6570,7 @@ impl Checker {
                         return match self.lookup(n) { Some(b) => false, None => true }
                     },
                     ExprKind.GetField(target, field) => {
+                        if is_implicit_enum(target) { return true }   // `.V(x)` (D318)
                         return match self.enum_name_ref(target) {
                             Some(en) => self.variant_leaves_params(en, field),
                             None => false,
@@ -11123,6 +11167,8 @@ impl Checker {
         }
         match callee.kind {
             ExprKind.GetField(target, field) => {
+                // `.V(args)`, a variant of the enum expected (D318)
+                if is_implicit_enum(target) { return Ok(Some(self.infer_variant_ctor(e, self.implicit_enum(callee, expected)?, field, args, expected)?)) }
                 match self.enum_name_ref(target) {
                     Some(en) => {
                         // a function of the enum's (D172), where no variant has its name

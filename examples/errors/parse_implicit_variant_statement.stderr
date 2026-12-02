@@ -1,0 +1,5 @@
+parse error: a statement can't start with '.': '.Name' at the start of a line is no implicit variant (D318); write 'E.Name'
+  --> examples/errors/parse_implicit_variant_statement.my:14:5
+   |
+14 |     .Title
+   |     ^

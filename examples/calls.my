@@ -1,28 +1,36 @@
-// Calls: named arguments (D317).
+// Calls: named arguments (D317) and variants by their name alone (D318).
 from std.io import println
+
+enum Weight {
+    Regular
+    Bold
+}
 
 struct Style {
     size: int,
-    bold: bool,
+    weight: Weight,
     color: str,
 }
 
 // A parameter with a default may be left out wherever the arguments after it
-// are named.
-#test("x", 12, false, "black")[Style { size: 12, bold: false, color: "black" }]
-fun style(name: str, size: int = 12, bold: bool = false, color: str = "black") -> Style {
-    return Style { size: size, bold: bold, color: color }
+// are named; `.Regular` is `Weight.Regular`, the enum the parameter expects.
+#test("x", 12, Weight.Regular, "black")[Style { size: 12, weight: Weight.Regular, color: "black" }]
+fun style(name: str, size: int = 12, weight: Weight = .Regular, color: str = "black") -> Style {
+    return Style { size: size, weight: weight, color: color }
 }
 
-#test(Style { size: 12, bold: true, color: "red" })["12pt bold red"]
-#test(Style { size: 9, bold: false, color: "gray" })["9pt gray"]
+#test(Style { size: 12, weight: Weight.Bold, color: "red" })["12pt bold red"]
+#test(Style { size: 9, weight: Weight.Regular, color: "gray" })["9pt gray"]
 fun shown(s: Style) -> str {
-    let weight = if s.bold { " bold" } else { "" }
+    let weight = match s.weight {
+        .Regular => ""
+        .Bold => " bold"
+    }
     return f"{s.size}pt{weight} {s.color}"
 }
 
 fun main() {
-    println(shown(style("title", bold: true, color: "red")))
+    println(shown(style("title", weight: .Bold, color: "red")))
     println(shown(style("note", color: "gray", size: 9)))
     println(shown(style(name: "body")))
 }

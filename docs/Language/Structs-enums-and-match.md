@@ -60,9 +60,66 @@ fun main() {
 ```
 
 - Variants have no payload or a positional payload (D32); named-field variants don't exist.
-- Construct with the enum's name: `Expr.Num(1)`, `Color.Red`. Only the prelude's `Some`, `None`, `Ok` and `Err` work without it (D31).
+- Construct with the enum's name: `Expr.Num(1)`, `Color.Red`. Only the prelude's `Some`, `None`, `Ok` and `Err` work without it (D31), and [an implicit variant](#a-variant-by-its-name-alone) where the enum is expected.
 - A generic variant without a payload (`List.Nil`, `None`) needs the expected type from context.
 - **Recursive enums** are allowed: an enum that takes part in a cycle is *boxed*, stored as a pointer to a reference-counted heap cell wherever it appears inside another aggregate. This is invisible in the language; see [[Architecture/Native-backend]].
+
+### A variant by its name alone
+
+Where an expression starts and the context expects an enum, `.Name` and `.Name(args)` are that enum's variant (D318, [[MYLA-989]]): `Font.Title` is `.Title` as an argument for a `Font` parameter, in a `let` or `var` annotated `Font`, as a struct literal's `Font` field, after `return` in a function that returns a `Font`, assigned to a `Font` place, as an element of a `[Font]`, beside a `Font` on the other side of `==` or `!=`, and as a branch's value where another branch says the type.
+
+```myla
+#derive(Eq)
+enum Align {
+    Leading
+    Center
+    Trailing
+}
+
+enum Font {
+    Body
+    Sized(int)
+}
+
+struct Label {
+    text: str,
+    align: Align,
+}
+
+fun points(f: Font) -> int {
+    return match f {
+        .Body => 12
+        .Sized(n) => n
+    }
+}
+
+fun centered(t: str) -> Label {
+    return Label { text: t, align: .Center }
+}
+
+fun main() {
+    print(points(.Sized(18)))
+    var a: Align = .Leading
+    a = .Trailing
+    print(a == .Trailing)
+    print(centered("x").align != .Leading)
+    let sizes: [Font] = [.Body, .Sized(9)]
+    print(points(sizes[1]))
+    let o: Option<int> = .Some(3)
+    print(o.unwrap_or(0))
+}
+// output:
+// 18
+// true
+// true
+// 9
+// 3
+```
+
+- **It needs the expected enum:** `let x = .Title` is an error, `'.Title' is a variant of the enum its context expects, but none is expected here`, with the fix (`write 'Font.Title'`) when one enum alone has a variant of that name.
+- **Not at the start of a line:** a line that starts with `.` continues the line before it ([[MYLA-589]]), so a statement can't start with an implicit variant (one would be a useless statement anyway). On one line, a block's value may be one: `if c { .Body } else { .Sized(2) }`.
+- A generic enum takes its type arguments from the expected type (`.Some(3)` where an `Option<int>` is expected). A trait's function without `self` isn't reached this way (`.zero()`).
+- **Implementation:** the parser builds `GetField(Name("%implicit"), Name)`; the checker renames the marker to the expected enum, which `fill_in` puts in place, so the interpreter and the backends see `E.Name`.
 
 ## match
 

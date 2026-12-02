@@ -174,7 +174,7 @@ Loops never count, `while true { return x }` included: add `unreachable()` after
 - A struct pattern may list only some fields (`P { x: 1 }`); the rest are ignored.
 - The alternatives of an or-pattern must bind the same names with the same types.
 - **A bare name in a pattern** that is a payload-less variant of the scrutinee's enum matches that variant (`Red => …`). Any other bare name binds anything, so a misspelt `Gren =>` catches all values silently.
-- In patterns a variant may be bare (`Circle(_, r)`) or qualified by its own enum (`C.Red`), and that works for an enum reached through `import m as m` too. In expressions only `Some`, `None`, `Ok` and `Err` may be bare.
+- In patterns a variant may be bare (`Circle(_, r)`) or qualified by its own enum (`C.Red`), and that works for an enum reached through `import m as m` too. In expressions only `Some`, `None`, `Ok` and `Err` may be bare, and `.V`/`.V(x)` names a variant of the enum the context expects (D318).
 - `if let` and `while let` need a refutable pattern (`the pattern of this 'if let' always matches: use 'let' instead`).
 - `let P = e else { … }` (let-else): the `else` must leave the block, with `return`, `become`, `break`, `continue`, `panic` or `unreachable`.
 
