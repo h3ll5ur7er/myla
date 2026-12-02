@@ -1,0 +1,162 @@
+// A window that counts key presses (MYLA-985): std.window's events, a
+// picture painted with std.draw and std.font, shown with `present`. Run
+// with `show` it opens a real window (X11 on Linux, MYLA-986; Escape or
+// the close button ends it); without, it runs in a headless window fed
+// three key presses, then prints the count, the picture as text and the
+// picture's CRC-32, which the interpreter and native code agree on. Run
+// it from the repository's root, where the test font is; without it the
+// digits are std.draw's bitmap font.
+
+import std.window as window
+from std.window import Window, Event, Key
+import std.draw as draw
+import std.font as font
+import std.image as image
+import std.checksum as checksum
+import std.fs as fs
+import std.process as process
+from std.draw import Canvas, Paint
+from std.font import Font
+from std.image import Image8
+
+// What the counter shows, and how it draws its digits.
+struct Counter {
+    count: int,
+    face: Option<Font>,
+}
+
+impl Counter {
+    // The counter with the test font of the image corpus, if it is there.
+    fun with_font(self) -> Counter {
+        let Ok(bytes) = fs.read_bytes("tests/burn/data/images/fonts/MylaTestSans.ttf") else {
+            return self
+        }
+        return match font.parse(bytes, 0) {
+            Ok(f) => Counter { count: self.count, face: Some(f) }
+            Err(_) => self
+        }
+    }
+
+    // The counter painted at `w` by `h` pixels and the display scale `scale`:
+    // a blue rounded panel, the count in it, a bar per key pressed (at most
+    // ten) under it.
+    fun paint(self, w: int, h: int, scale: float) -> Canvas {
+        let k = scale as float32
+        var cv = draw.blank(w, h, image.rgb(245u8, 245u8, 247u8))
+        let pad = 4.0f32 * k
+        cv.fill(draw.rounded_rect(pad, pad, (w as float32) - 2.0f32 * pad, (h as float32) - 2.0f32 * pad, 6.0f32 * k),
+                Paint.Solid(image.rgb(10u8, 132u8, 255u8)))
+        let label = f"{self.count}"
+        match self.face {
+            Some(f) => {
+                let l = font.layout(f, label, 20.0f32 * k)
+                var cache = font.glyph_cache(f)
+                let x = ((w as float32) - l.width) / 2.0f32
+                cv.fill_masks(cache.masks(l, x, pad), Paint.Solid(image.rgb(255u8, 255u8, 255u8)))
+            }
+            None => {
+                let (tw, th) = draw.text_size(label, 2)
+                cv.text_bitmap(label, (w - tw) / 2, (pad as int) + 2, image.rgb(255u8, 255u8, 255u8), 2)
+            }
+        }
+        var i = 0
+        while i < self.count && i < 10 {
+            let bx = pad * 2.0f32 + (i as float32) * 5.0f32 * k
+            cv.fill_rect(bx, (h as float32) - pad * 2.0f32 - 3.0f32 * k, 3.0f32 * k, 3.0f32 * k,
+                         Paint.Solid(image.rgb(255u8, 214u8, 10u8)))
+            i += 1
+        }
+        return cv
+    }
+}
+
+// The CRC-32 of a small counter's picture, drawn with the bitmap font:
+// what the suites compare on both runners.
+#test(2)[4013380165u32]
+fun picture_crc(count: int) -> uint32 {
+    let cv = Counter { count: count, face: None }.paint(32, 24, 1.0)
+    return checksum.crc32_bytes(cv.image.data)
+}
+
+// The picture as text, a character for every `step` pixels each way: ` `
+// the background, `@` light (the digits, the bars), `+` the panel, `.`
+// what is between.
+#test(draw.blank(4, 2, image.rgb(245u8, 245u8, 247u8)).image, 2)[["  "]]
+fun as_text(p: Image8, step: int) -> [str] {
+    var lines: [str] = []
+    var y = 0
+    while y < p.height {
+        var sb = StringBuilder()
+        var x = 0
+        while x < p.width {
+            let c = p.color_at(x, y)
+            let lum = ((c.r as int) * 3 + (c.g as int) * 6 + (c.b as int)) / 10
+            let ch = if c == image.rgb(245u8, 245u8, 247u8) { ' ' } else if lum >= 200 { '@' } else if lum >= 100 { '+' } else { '.' }
+            sb.append_char(ch)
+            x += step
+        }
+        lines.push(sb.build())
+        y += step
+    }
+    return lines
+}
+
+// The window's events until it closes: a key pressed counts, Escape or
+// the close button ends it, a frame paints. The count and the window.
+async fun run(win: Window, start: Counter) -> (int, Window) {
+    var w = win
+    var c = start
+    while let Some(e) = await w.next_event() {
+        match e {
+            Resize(_, _, _) => { w.request_frame() }
+            Key(Key.Escape, _, true) => { w.close() }
+            Key(_, _, true) => {
+                c.count += 1
+                w.set_title(f"{c.count} keys")
+                w.request_frame()
+            }
+            Frame(_) => {
+                let (pw, ph) = w.size()
+                let cv = c.paint(pw, ph, w.scale())
+                match w.present(cv.image, []) {
+                    Ok(()) => {}
+                    Err(err) => {
+                        print(f"present: {err}")
+                        w.close()
+                    }
+                }
+            }
+            Close => { w.close() }
+            _ => {}
+        }
+    }
+    return (c.count, w)
+}
+
+#main
+async fun main() {
+    let counter = Counter { count: 0, face: None }.with_font()
+    let argv = process.args()
+    if argv.len() > 1 && argv[1] == "show" {
+        let opened = window.open("Myla counter", 320, 160)
+        let Ok(w) = opened else {
+            print("no window")
+            return
+        }
+        let (n, _) = await run(w, counter)
+        print(f"{n} keys")
+        return
+    }
+    var w = window.headless(64, 32, 1.0)
+    for name in ["a", "b", "space"] {
+        if let Some(e) = window.parse_event(f"key {name} down").ok() {
+            w.inject(e)
+        }
+    }
+    let (n, done) = await run(w, counter)
+    print(f"{n} keys, title '{done.title()}', {done.presented()} picture")
+    for line in as_text(done.picture(), 2) {
+        print(f"|{line}|")
+    }
+    print(f"crc {checksum.crc32_bytes(done.picture().data)}")
+}

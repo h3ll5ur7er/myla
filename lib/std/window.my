@@ -1,0 +1,821 @@
+// std.window — windows, their events and a surface to show pixels on
+// (D314, MYLA-985).
+//
+// - `open(title, width, height)` gives the system's window (X11 on Linux,
+//   MYLA-986), or a headless one when `MYLA_WINDOW=headless`;
+//   `headless(width, height, scale)` always gives one in memory, on every
+//   target and under the interpreter.
+// - A `Window` is a struct the program owns (`var w`): `await
+//   w.next_event()` gives the next `Event` (`None` once the window is
+//   closed), `w.present(img, damage)` shows an RGBA `Image8` as std.draw
+//   paints it, `w.request_frame()` asks for one `Frame` event.
+// - The headless backend keeps what was presented (`picture()`), takes
+//   its events from the program (`inject`) and runs a virtual frame clock
+//   (`now`, `advance`); `set_clock` injects a clock on any backend.
+// - Events have a text form, one a line (`key ctrl+q down`, `text hi`,
+//   `button left down 3 4`), which their `Format` writes and
+//   `parse_events` reads: `MYLA_WINDOW_EVENTS` names a file of them for a
+//   headless `open`.
+//
+// No primitive: the headless backend is Myla, X11 is std.net's Unix socket.
+
+from .image import Image8, Rect, Layout
+from .ioerror import IoError
+import .image as image
+import .term as term
+import .fs as fs
+import .num as num
+import .str as str_m // find, split, trim, starts_with, ends_with
+import .option as option_m // unwrap_or
+from .platform import TARGET
+
+// --- events ----------------------------------------------------------------------
+
+// What happened to a window.
+#derive(Eq)
+pub enum Event {
+    // the close button, or the window manager closing it
+    Close
+    // its size in pixels and the display's scale; the first event of
+    // every window
+    Resize(int, int, float)
+    // a frame asked for by `request_frame` is due: the frame clock's time,
+    // in nanoseconds
+    Frame(int64)
+    // a key pressed (true) or released (false), by its meaning in the
+    // keyboard's layout
+    Key(Key, Modifiers, bool)
+    // the characters a key press typed, after the layout
+    Text(str)
+    // the pointer, in pixels from the top left
+    PointerMove(float, float)
+    // a button pressed (true) or released, where the pointer is
+    PointerButton(Button, bool, float, float)
+    // a wheel or a touchpad, in steps: x to the right, y down (a wheel's
+    // notch is 1)
+    Scroll(float, float)
+    // the keyboard's focus gained (true) or lost
+    Focus(bool)
+}
+
+// A key, by its meaning: a character's key is that character, lower-case
+// for a letter (shift is in the modifiers; the typed text comes as
+// `Event.Text`).
+#derive(Eq, Hash)
+pub enum Key {
+    Char(char)
+    Enter
+    Tab
+    Backspace
+    Escape
+    Up
+    Down
+    Left
+    Right
+    Home
+    End
+    PageUp
+    PageDown
+    Insert
+    Delete
+    F(int)
+    Shift
+    Control
+    Alt
+    Meta
+    CapsLock
+    // the system's code for a key with no name here (an X11 key symbol)
+    Unknown(int)
+}
+
+// The modifier keys held during a key's or a button's event.
+#derive(Eq, Hash)
+pub struct Modifiers {
+    shift: bool,
+    ctrl: bool,
+    alt: bool,
+    meta: bool,
+}
+
+// A pointer's button.
+#derive(Eq, Hash)
+pub enum Button {
+    Left
+    Middle
+    Right
+    Back
+    Forward
+    Other(int)
+}
+
+// Modifiers, in their order: shift, control, alt, meta (the logo key).
+pub fun modifiers(shift: bool, ctrl: bool, alt: bool, meta: bool) -> Modifiers {
+    return Modifiers { shift: shift, ctrl: ctrl, alt: alt, meta: meta }
+}
+
+// No modifier held.
+pub fun no_modifiers() -> Modifiers {
+    return modifiers(false, false, false, false)
+}
+
+// --- errors ----------------------------------------------------------------------
+
+// Why a window failed (D168).
+#derive(Eq)
+pub enum WindowError {
+    // no windows on this target (D132), or not yet
+    Unsupported(str)
+    // no display to open a window on: what was missing
+    NoDisplay(str)
+    // the display server refused the connection: its reason
+    Refused(str)
+    // the display server said something this module doesn't understand
+    Protocol(str)
+    // a picture whose size isn't the window's
+    Mismatch(str)
+    // the window was closed
+    Closed
+    Io(IoError)
+}
+
+impl WindowError {
+    fun message(self) -> str {
+        return match self {
+            Unsupported(what) => f"unsupported: {what}"
+            NoDisplay(what) => f"no display: {what}"
+            Refused(why) => f"refused: {why}"
+            Protocol(what) => f"protocol error: {what}"
+            Mismatch(what) => f"mismatch: {what}"
+            Closed => "the window is closed"
+            Io(e) => f"{e}"
+        }
+    }
+}
+
+impl Format for WindowError {
+    fun format(self, spec: str) -> str {
+        return self.message()
+    }
+}
+
+// --- the text form of events ---------------------------------------------------
+
+// A key's name in the text form: its character (`space` for ' '), else
+// its name in lower case.
+#test(Key.Char('a'))["a"]
+#test(Key.Char(' '))["space"]
+#test(Key.F(5))["f5"]
+#test(Key.PageUp)["pageup"]
+#test(Key.Unknown(65027))["unknown:65027"]
+pub fun key_name(k: Key) -> str {
+    return match k {
+        Char(c) => if c == ' ' { "space" } else { f"{c}" }
+        Enter => "enter"
+        Tab => "tab"
+        Backspace => "backspace"
+        Escape => "escape"
+        Up => "up"
+        Down => "down"
+        Left => "left"
+        Right => "right"
+        Home => "home"
+        End => "end"
+        PageUp => "pageup"
+        PageDown => "pagedown"
+        Insert => "insert"
+        Delete => "delete"
+        F(n) => f"f{n}"
+        Shift => "shift"
+        Control => "control"
+        Alt => "alt"
+        Meta => "meta"
+        CapsLock => "capslock"
+        Unknown(code) => f"unknown:{code}"
+    }
+}
+
+// The key a name of `key_name`'s names.
+#test("a")[Some(Key.Char('a'))]
+#test("space")[Some(Key.Char(' '))]
+#test("f12")[Some(Key.F(12))]
+#test("unknown:7")[Some(Key.Unknown(7))]
+#test("fx")[None]
+#test("ab")[None]
+pub fun key_of_name(name: str) -> Option<Key> {
+    let named = [Key.Enter, Key.Tab, Key.Backspace, Key.Escape, Key.Up, Key.Down, Key.Left, Key.Right, Key.Home,
+                 Key.End, Key.PageUp, Key.PageDown, Key.Insert, Key.Delete, Key.Shift, Key.Control, Key.Alt, Key.Meta,
+                 Key.CapsLock]
+    for k in named {
+        if key_name(k) == name {
+            return Some(k)
+        }
+    }
+    if name == "space" {
+        return Some(Key.Char(' '))
+    }
+    let cs = name.chars()
+    if cs.len() == 1 {
+        return Some(Key.Char(cs[0]))
+    }
+    if name.len() > 1 && name[0] == 'f' {
+        if let Some(n) = num.parse_int(name[1:]) {
+            if n >= 1 && n <= 35 {
+                return Some(Key.F(n as int))
+            }
+        }
+        return None
+    }
+    if name.starts_with("unknown:") {
+        if let Some(n) = num.parse_int(name[8:]) {
+            return Some(Key.Unknown(n as int))
+        }
+    }
+    return None
+}
+
+// The modifiers as the prefix of a key's name: `ctrl+shift+`.
+fun modifiers_prefix(m: Modifiers) -> str {
+    var sb = StringBuilder()
+    if m.ctrl {
+        sb.append("ctrl+")
+    }
+    if m.alt {
+        sb.append("alt+")
+    }
+    if m.shift {
+        sb.append("shift+")
+    }
+    if m.meta {
+        sb.append("meta+")
+    }
+    return sb.build()
+}
+
+// A button's name in the text form.
+fun button_name(b: Button) -> str {
+    return match b {
+        Left => "left"
+        Middle => "middle"
+        Right => "right"
+        Back => "back"
+        Forward => "forward"
+        Other(n) => f"button{n}"
+    }
+}
+
+// The button of a name of `button_name`'s.
+fun button_of_name(name: str) -> Option<Button> {
+    for b in [Button.Left, Button.Middle, Button.Right, Button.Back, Button.Forward] {
+        if button_name(b) == name {
+            return Some(b)
+        }
+    }
+    if name.starts_with("button") {
+        if let Some(n) = num.parse_int(name[6:]) {
+            return Some(Button.Other(n as int))
+        }
+    }
+    return None
+}
+
+fun down_up(pressed: bool) -> str {
+    return if pressed { "down" } else { "up" }
+}
+
+impl Format for Event {
+    // The event's line in the text form `parse_events` reads.
+    fun format(self, spec: str) -> str {
+        return match self {
+            Close => "close"
+            Resize(w, h, s) => f"resize {w} {h} {s}"
+            Frame(t) => f"frame {t}"
+            Key(k, m, pressed) => f"key {modifiers_prefix(m)}{key_name(k)} {down_up(pressed)}"
+            Text(s) => f"text {s}"
+            PointerMove(x, y) => f"move {x} {y}"
+            PointerButton(b, pressed, x, y) => f"button {button_name(b)} {down_up(pressed)} {x} {y}"
+            Scroll(dx, dy) => f"scroll {dx} {dy}"
+            Focus(on) => if on { "focus in" } else { "focus out" }
+        }
+    }
+}
+
+// The key and modifiers of a text form's `ctrl+shift+a` (a `+` key is
+// `+`, `ctrl++`).
+fun parse_chord(s: str) -> Option<(Key, Modifiers)> {
+    var m = no_modifiers()
+    var rest = s
+    while true {
+        let at = rest.find("+").unwrap_or(-1)
+        if at <= 0 || at == rest.len() - 1 {
+            break
+        }
+        let word = rest[0:at]
+        if word == "ctrl" {
+            m.ctrl = true
+        } else if word == "alt" {
+            m.alt = true
+        } else if word == "shift" {
+            m.shift = true
+        } else if word == "meta" {
+            m.meta = true
+        } else {
+            return None
+        }
+        rest = rest[at + 1:]
+    }
+    let k = key_of_name(rest)?
+    return Some((k, m))
+}
+
+// A pressed or released word.
+fun parse_pressed(s: str) -> Option<bool> {
+    if s == "down" {
+        return Some(true)
+    }
+    if s == "up" {
+        return Some(false)
+    }
+    return None
+}
+
+fun parse_num(s: str) -> Option<float> {
+    return num.parse_float(s)
+}
+
+fun parse_whole(s: str) -> Option<int> {
+    let n = num.parse_int(s)?
+    return Some(n as int)
+}
+
+// One event of the text form (a line without its end), or why not.
+#test("key ctrl+shift+a down")["key ctrl+shift+a down"]
+#test("key ctrl++ up")["key ctrl++ up"]
+#test("resize 640 480 2")["resize 640 480 2"]
+#test("button right up 1.5 2")["button right up 1.5 2"]
+#test("text hello  world")["text hello  world"]
+#test("move 1 2 3")["error: 'move' takes 2 values"]
+#test("key hyper+a down")["error: bad key 'hyper+a'"]
+#test("frame x")["error: bad number 'x'"]
+fun event_round_trip(line: str) -> str {
+    return match parse_event(line) {
+        Ok(e) => f"{e}"
+        Err(why) => f"error: {why}"
+    }
+}
+
+// The event of one line of the text form.
+pub fun parse_event(line: str) -> Result<Event, str> {
+    let sp = line.find(" ").unwrap_or(-1)
+    let word = if sp < 0 { line } else { line[0:sp] }
+    let rest = if sp < 0 { "" } else { line[sp + 1:] }
+    if word == "text" {
+        return Ok(Event.Text(rest))
+    }
+    var args: [str] = []
+    for a in rest.split(" ") {
+        if a.len() > 0 {
+            args.push(a)
+        }
+    }
+    let want = match word {
+        "close" => 0
+        "resize" => 3
+        "frame" => 1
+        "key" => 2
+        "move" => 2
+        "button" => 4
+        "scroll" => 2
+        "focus" => 1
+        _ => -1
+    }
+    if want < 0 {
+        return Err(f"unknown event '{word}'")
+    }
+    if args.len() != want {
+        return Err(f"'{word}' takes {want} values")
+    }
+    var nums: [float] = []
+    var bad = ""
+    let first_num = match word {
+        "key" => 2
+        "button" => 2
+        "focus" => 1
+        _ => 0
+    }
+    for i in first_num..args.len() {
+        match parse_num(args[i]) {
+            Some(v) => { nums.push(v) }
+            None => { if bad.len() == 0 { bad = args[i] } }
+        }
+    }
+    if bad.len() > 0 {
+        return Err(f"bad number '{bad}'")
+    }
+    return match word {
+        "close" => Ok(Event.Close)
+        "resize" => match (parse_whole(args[0]), parse_whole(args[1])) {
+            (Some(w), Some(h)) => Ok(Event.Resize(w, h, nums[2]))
+            _ => Err("a size is whole pixels")
+        }
+        "frame" => match num.parse_int(args[0]) {
+            Some(t) => Ok(Event.Frame(t))
+            None => Err(f"bad time '{args[0]}'")
+        }
+        "key" => match (parse_chord(args[0]), parse_pressed(args[1])) {
+            (Some((k, m)), Some(p)) => Ok(Event.Key(k, m, p))
+            (None, _) => Err(f"bad key '{args[0]}'")
+            _ => Err(f"'{args[1]}' is neither down nor up")
+        }
+        "move" => Ok(Event.PointerMove(nums[0], nums[1]))
+        "button" => match (button_of_name(args[0]), parse_pressed(args[1])) {
+            (Some(b), Some(p)) => Ok(Event.PointerButton(b, p, nums[0], nums[1]))
+            (None, _) => Err(f"bad button '{args[0]}'")
+            _ => Err(f"'{args[1]}' is neither down nor up")
+        }
+        "scroll" => Ok(Event.Scroll(nums[0], nums[1]))
+        _ => match args[0] {
+            "in" => Ok(Event.Focus(true))
+            "out" => Ok(Event.Focus(false))
+            _ => Err(f"focus is in or out, not '{args[0]}'")
+        }
+    }
+}
+
+// The events of a text, one a line; empty lines and lines starting with
+// `#` skipped. The error names the line: `3: unknown event 'wiggle'`.
+
+pub fun parse_events(text: str) -> Result<[Event], str> {
+    var out: [Event] = []
+    var n = 0
+    for raw in text.split("\n") {
+        n += 1
+        var line = raw
+        if line.ends_with("\r") {
+            line = line[0:line.len() - 1]
+        }
+        if line.trim().len() == 0 || line.starts_with("#") {
+            continue
+        }
+        match parse_event(line) {
+            Ok(e) => { out.push(e) }
+            Err(why) => { return Err(f"{n}: {why}") }
+        }
+    }
+    return Ok(out)
+}
+
+// How many events `parse_events` reads, for the cases.
+#test("key a down\n\n# hi\nclose\n")[2]
+#test("close\nnope\n")[-1]
+fun events_count(text: str) -> int {
+    return match parse_events(text) {
+        Ok(es) => es.len()
+        Err(_) => -1
+    }
+}
+
+// --- std.term's keys -------------------------------------------------------------
+
+// The key as std.term reads it from a terminal, where there is one: a
+// character with control or alt is `Ctrl(c)` or `Alt(c)`, shift gives the
+// upper-case letter; a modifier key alone, a release's key and an unknown
+// one have none.
+#test(Key.Char('a'), Modifiers { shift: true, ctrl: false, alt: false, meta: false })["Char(A)"]
+#test(Key.Char('c'), Modifiers { shift: false, ctrl: true, alt: false, meta: false })["Ctrl(c)"]
+#test(Key.Enter, Modifiers { shift: false, ctrl: false, alt: false, meta: false })["Enter"]
+#test(Key.Shift, Modifiers { shift: true, ctrl: false, alt: false, meta: false })["none"]
+fun term_key_text(k: Key, m: Modifiers) -> str {
+    return match term_key(k, m) {
+        Some(Char(c)) => f"Char({c})"
+        Some(Ctrl(c)) => f"Ctrl({c})"
+        Some(Alt(c)) => f"Alt({c})"
+        Some(Enter) => "Enter"
+        Some(_) => "another"
+        None => "none"
+    }
+}
+
+pub fun term_key(k: Key, m: Modifiers) -> Option<term.Key> {
+    return match k {
+        Char(c) => {
+            if m.ctrl {
+                Some(term.Key.Ctrl(c))
+            } else if m.alt {
+                Some(term.Key.Alt(c))
+            } else if m.shift && c >= 'a' && c <= 'z' {
+                Some(term.Key.Char(c - 32))
+            } else {
+                Some(term.Key.Char(c))
+            }
+        }
+        Enter => Some(term.Key.Enter)
+        Tab => Some(term.Key.Tab)
+        Backspace => Some(term.Key.Backspace)
+        Escape => Some(term.Key.Escape)
+        Up => Some(term.Key.Up)
+        Down => Some(term.Key.Down)
+        Left => Some(term.Key.Left)
+        Right => Some(term.Key.Right)
+        Home => Some(term.Key.Home)
+        End => Some(term.Key.End)
+        PageUp => Some(term.Key.PageUp)
+        PageDown => Some(term.Key.PageDown)
+        Insert => Some(term.Key.Insert)
+        Delete => Some(term.Key.Delete)
+        F(n) => Some(term.Key.F(n))
+        _ => None
+    }
+}
+
+// --- windows ---------------------------------------------------------------------
+
+// How long a frame lasts: a sixtieth of a second, in nanoseconds.
+pub const FRAME_NS: int64 = 16666667
+
+// Where frames' times come from.
+enum Clock {
+    // the headless window's virtual time, which `advance` and each frame move
+    Virtual(int64)
+    // the system's monotonic clock
+    System
+    // a clock the program injected
+    Given(() -> int64)
+}
+
+// A window in memory.
+struct Headless {
+    queue: [Event],
+    picture: Image8,
+    presented: int,
+}
+
+// Which backend a window has.
+enum Backend {
+    InMemory(Headless)
+}
+
+// A window: made by `open` or `headless`, owned by the program. A copy
+// keeps its own size, events and picture: keep one.
+pub struct Window {
+    backend: Backend,
+    width: int,
+    height: int,
+    scale: float,
+    title: str,
+    frame_wanted: bool,
+    clock: Clock,
+    closed: bool,
+}
+
+// A picture of `w` by `h` RGBA pixels, white.
+fun blank_picture(w: int, h: int) -> Image8 {
+    return image.new<uint8>(w, h, Layout.Rgba, 255u8)
+}
+
+// A window in memory of `width` by `height` pixels at the display scale
+// `scale`, on every target: its first event is `Resize(width, height,
+// scale)`; then the events `inject` gives it, and a `Frame` when one is
+// asked for and no event waits. Its picture starts white. A size below 1
+// is a runtime error.
+pub fun headless(width: int, height: int, scale: float) -> Window {
+    if width < 1 || height < 1 {
+        panic(f"headless: a window of {width}x{height}")
+    }
+    let h = Headless { queue: [Event.Resize(width, height, scale)], picture: blank_picture(width, height), presented: 0 }
+    return Window { backend: Backend.InMemory(h), width: width, height: height, scale: scale, title: "",
+                    frame_wanted: false, clock: Clock.Virtual(0), closed: false }
+}
+
+// A window titled `title`, of `width` by `height` pixels: the system's
+// (X11 on Linux, from `DISPLAY`), or a headless one when the environment
+// says `MYLA_WINDOW=headless` (at the scale `MYLA_WINDOW_SCALE`, 1 by
+// default, with the events of the file `MYLA_WINDOW_EVENTS`, if set, in
+// `parse_events`' form). `NoDisplay` when there is no display,
+// `Unsupported` on a target without windows.
+pub fun open(title: str, width: int, height: int) -> Result<Window, WindowError> {
+    if width < 1 || height < 1 {
+        return Err(WindowError.Mismatch(f"a window of {width}x{height}"))
+    }
+    if env_var("MYLA_WINDOW") == "headless" {
+        return open_headless(title, width, height)
+    }
+    if TARGET != "x86_64-linux" && TARGET != "aarch64-linux" {
+        return Err(WindowError.Unsupported(f"windows on {TARGET}"))
+    }
+    if env_var("DISPLAY").len() == 0 {
+        return Err(WindowError.NoDisplay("DISPLAY is not set"))
+    }
+    return Err(WindowError.Unsupported("X11 (MYLA-986)"))
+}
+
+// The environment variable `name`, "" when it isn't set.
+fun env_var(name: str) -> str {
+    let v = __getenv(name)
+    if __io_errno() != 0 {
+        return ""
+    }
+    return v
+}
+
+// `open`'s headless window, from the environment.
+fun open_headless(title: str, width: int, height: int) -> Result<Window, WindowError> {
+    var scale = 1.0
+    let s = env_var("MYLA_WINDOW_SCALE")
+    if s.len() > 0 {
+        match num.parse_float(s) {
+            Some(v) => { scale = v }
+            None => { return Err(WindowError.NoDisplay(f"MYLA_WINDOW_SCALE is '{s}'")) }
+        }
+    }
+    var w = headless(width, height, scale)
+    w.title = title
+    let path = env_var("MYLA_WINDOW_EVENTS")
+    if path.len() > 0 {
+        let text = match fs.read_to_string(path) {
+            Ok(t) => t
+            Err(e) => { return Err(WindowError.NoDisplay(f"{path}: {e}")) }
+        }
+        match parse_events(text) {
+            Ok(es) => {
+                for e in es {
+                    w.inject(e)
+                }
+            }
+            Err(why) => { return Err(WindowError.NoDisplay(f"{path}:{why}")) }
+        }
+    }
+    return Ok(w)
+}
+
+impl Window {
+    // The next event, the task waiting for it: `None` once the window is
+    // closed. A headless window gives its injected events in order, then
+    // a frame if one was asked for; `None` when neither is left.
+    async fun next_event(var self) -> Option<Event> {
+        if self.closed {
+            return None
+        }
+        match self.backend {
+            InMemory(h) => {
+                if h.queue.len() > 0 {
+                    var q = h.queue
+                    let e = q[0]
+                    var rest = q[1:]
+                    self.backend = Backend.InMemory(Headless { queue: rest, picture: h.picture, presented: h.presented })
+                    self.took(e)
+                    return Some(e)
+                }
+                if self.frame_wanted {
+                    return Some(self.frame())
+                }
+                return None
+            }
+        }
+    }
+
+    // The window's state after giving the event `e`.
+    fun took(var self, e: Event) {
+        match e {
+            Resize(w, h, s) => {
+                self.width = w
+                self.height = h
+                self.scale = s
+                match self.backend {
+                    InMemory(hl) => {
+                        var p = blank_picture(w, h)
+                        p.paste(hl.picture, 0, 0)
+                        self.backend = Backend.InMemory(Headless { queue: hl.queue, picture: p, presented: hl.presented })
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // The frame asked for, now: its event, the virtual clock moved on.
+    fun frame(var self) -> Event {
+        self.frame_wanted = false
+        let t = self.now()
+        match self.clock {
+            Virtual(v) => { self.clock = Clock.Virtual(v + FRAME_NS) }
+            _ => {}
+        }
+        return Event.Frame(t)
+    }
+
+    // The RGBA picture `img` (std.draw's canvas's `image`; another layout
+    // is converted) shown in the window: the rectangles `damage` of it, or
+    // all of it for `[]`. `Mismatch` for a picture whose size isn't the
+    // window's, `Closed` after `close`.
+    fun present(var self, img: Image8, damage: [Rect]) -> Result<(), WindowError> {
+        if self.closed {
+            return Err(WindowError.Closed)
+        }
+        if img.width != self.width || img.height != self.height {
+            return Err(WindowError.Mismatch(f"a {img.width}x{img.height} picture for a {self.width}x{self.height} window"))
+        }
+        var src = img
+        if src.layout != Layout.Rgba {
+            src = src.convert(Layout.Rgba)
+        }
+        let all = [image.rect(0, 0, self.width, self.height)]
+        let rects = if damage.len() == 0 { all } else { damage }
+        match self.backend {
+            InMemory(h) => {
+                var p = h.picture
+                for r in rects {
+                    let cut = r.intersect(all[0])
+                    if !cut.is_empty() {
+                        p.paste(src.crop(cut), cut.x, cut.y)
+                    }
+                }
+                self.backend = Backend.InMemory(Headless { queue: h.queue, picture: p, presented: h.presented + 1 })
+            }
+        }
+        return Ok(())
+    }
+
+    // One `Frame` event asked for, given once the frame is due.
+    fun request_frame(var self) {
+        self.frame_wanted = true
+    }
+
+    // The title the window manager shows.
+    fun set_title(var self, title: str) {
+        self.title = title
+    }
+
+    // The window closed: `next_event` gives `None` from now on.
+    fun close(var self) {
+        self.closed = true
+    }
+
+    // Its size in pixels, as the last `Resize` said.
+    fun size(self) -> (int, int) {
+        return (self.width, self.height)
+    }
+
+    // The display's scale, as the last `Resize` said (2 on a screen of
+    // twice the usual density).
+    fun scale(self) -> float {
+        return self.scale
+    }
+
+    fun title(self) -> str {
+        return self.title
+    }
+
+    fun is_headless(self) -> bool {
+        return match self.backend {
+            InMemory(_) => true
+        }
+    }
+
+    // The frame clock replaced by `now_ns` (nanoseconds): `Frame` events
+    // carry its time.
+    fun set_clock(var self, now_ns: () -> int64) {
+        self.clock = Clock.Given(now_ns)
+    }
+
+    // The frame clock's time, in nanoseconds.
+    fun now(self) -> int64 {
+        return match self.clock {
+            Virtual(t) => t
+            System => __clock_ns()
+            Given(f) => f()
+        }
+    }
+
+    // The headless window's virtual clock moved on by `ns` nanoseconds.
+    fun advance(var self, ns: int64) {
+        match self.clock {
+            Virtual(t) => { self.clock = Clock.Virtual(t + ns) }
+            _ => {}
+        }
+    }
+
+    // The event `e` given to the headless window, after those before it.
+    fun inject(var self, e: Event) {
+        match self.backend {
+            InMemory(h) => {
+                var q = h.queue
+                q.push(e)
+                self.backend = Backend.InMemory(Headless { queue: q, picture: h.picture, presented: h.presented })
+            }
+        }
+    }
+
+    // What the headless window shows: every picture presented, RGBA.
+    fun picture(self) -> Image8 {
+        return match self.backend {
+            InMemory(h) => h.picture
+        }
+    }
+
+    // How many pictures were presented.
+    fun presented(self) -> int {
+        return match self.backend {
+            InMemory(h) => h.presented
+        }
+    }
+}
