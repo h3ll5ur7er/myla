@@ -612,6 +612,40 @@ pub fun ref_text(r: GitRef) -> str {
     }
 }
 
+// A Git URL as the project records and compares it (MYLA-195): a local
+// repository's path taken from `base` (the directory of the manifest that
+// names it) and normalised, as a path dependency's directory is (D77 (1)), a
+// `file://` URL's path normalised, any other URL (`https://`, `ssh://`,
+// `git@host:path`) as written. So two spellings of one repository are one
+// package, and the lock file holds the one spelling.
+#test("/w/app", "../repos/./util/")["/w/repos/util"]
+#test("/w/app", "/srv/x/../g.git")["/srv/g.git"]
+#test("/w/app", "file:///srv/x/../g.git")["file:///srv/g.git"]
+#test("/w/app", "https://example.org/a/../g.git")["https://example.org/a/../g.git"]
+#test("/w/app", "git@example.org:me/g.git")["git@example.org:me/g.git"]
+#test("/w/app", "g")["/w/app/g"]
+pub fun canonical_git_url(base: str, url: str) -> str {
+    if url.starts_with("file://") {
+        let rest = url[7:]
+        if rest.starts_with("/") { return "file://" + normalize_path(rest) }
+        return url
+    }
+    if url.contains("://") { return url }
+    // scp-like syntax, `host:path`: a colon before any slash, and more than a
+    // drive letter before it (git's own rule)
+    match url.find(":") {
+        Some(colon) => {
+            let slash = match url.find("/") {
+                Some(s) => s
+                None => url.len()
+            }
+            if colon < slash && colon > 1 { return url }
+        },
+        None => {},
+    }
+    return join_path(base, url)
+}
+
 // Whether two requests name the same Git source.
 #test("u", GitRef.Tag("a"), "u", GitRef.Tag("a"))[true]
 #test("u", GitRef.Tag("a"), "u", GitRef.Branch("a"))[false]
@@ -867,7 +901,8 @@ pub fun resolve_project(manifest: str, lock: Lock, allow_unlocked: bool) -> Resu
                     text = "path " + p
                     source = Source.Path(dir)
                 },
-                DepSource.FromGit(url, r) => {
+                DepSource.FromGit(written, r) => {
+                    let url = canonical_git_url(parent.dir, written)
                     key = "git:" + url + ref_text(r)
                     text = "git " + url + ref_text(r)
                     git = GitSource { url: url, reference: r, commit: "" }
@@ -892,12 +927,13 @@ pub fun resolve_project(manifest: str, lock: Lock, allow_unlocked: bool) -> Resu
                     Some(e) => e
                     None => LockEntry { name: "", git: git }
                 }
-                if entry.name == "" || !same_git(entry.git.url, entry.git.reference, git.url, git.reference) {
+                // (an entry's local URL is the lock file's directory's)
+                if entry.name == "" || !same_git(canonical_git_url(root_dir, entry.git.url), entry.git.reference, git.url, git.reference) {
                     if !allow_unlocked { return Err(dep_error(parent, d, format("dependency '{}' is not locked: run `myla fetch`", d.name))) }
                     unlocked.push(GitPackage { name: d.name, git: git, dir: "" })
                     continue
                 }
-                git = entry.git
+                git = GitSource { url: git.url, reference: entry.git.reference, commit: entry.git.commit }
                 dir = format("{}/.myla/deps/{}-{}", root_dir, d.name, git.commit)
                 checkout = dir
                 source = Source.Git(git)
