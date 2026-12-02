@@ -1157,6 +1157,49 @@ class TestExtensionStartsTheServer(unittest.TestCase):
             self.assertIn("completionProvider", client.response(rid)["result"]["capabilities"])
 
 
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+class TestMylaLspCalls(LspRequestHelpers, unittest.TestCase):
+    """Named arguments (D317, MYLA-987): signature help names the parameter
+    an argument is for, and a call's argument list completes the names of
+    the parameters not given yet."""
+
+    TEXT = ("fun slider(value: float, lo: float = 0.0, to: float = 1.0, step: float = 0.0) -> float {\n"
+            "    return value\n}\n\nfun main() {\n    let v = slider(0.5, step: 1.0, )\n}\n")
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.binary = myla_tool("tools/lsp/main.my", "lsp")
+
+    def server_command(self) -> list[str]:
+        return [self.binary, "--stdlib", STDLIB_ROOT]
+
+    def test_signature_help(self):
+        self.assertEqual(self.capabilities["signatureHelpProvider"]["triggerCharacters"], ["(", ","])
+        uri = self.open(self.TEXT)
+        line = self.TEXT.splitlines()[5]
+        help = self.at("textDocument/signatureHelp", uri, 5, len(line) - 1)
+        self.assertEqual(help["signatures"][0]["label"],
+                         "fun slider(value: float, lo: float, to: float, step: float) -> float")
+        self.assertEqual([p["label"] for p in help["signatures"][0]["parameters"]],
+                         ["value: float", "lo: float", "to: float", "step: float"])
+        self.assertEqual(help["activeParameter"], 2)
+        # a named argument is its parameter's
+        help = self.at("textDocument/signatureHelp", uri, 5, line.index("1.0"))
+        self.assertEqual(help["activeParameter"], 3)
+        self.assertIsNone(self.at("textDocument/signatureHelp", uri, 1, 8))
+
+    def test_parameter_names_complete(self):
+        uri = self.open(self.TEXT)
+        line = self.TEXT.splitlines()[5]
+        items = self.at("textDocument/completion", uri, 5, len(line) - 1)["items"]
+        labels = [i["label"] for i in items]
+        self.assertEqual([x for x in labels if x.endswith(":")], ["value:", "lo:", "to:"])
+        self.assertEqual(items[labels.index("to:")]["insertText"], "to: ")
+        # inside an argument's value, no names
+        labels = [i["label"] for i in self.at("textDocument/completion", uri, 5, line.index("1.0") + 1)["items"]]
+        self.assertFalse([x for x in labels if x.endswith(":")])
+
+
 class TestOwnTests(unittest.TestCase):
     def test_the_server_s_own_tests_pass(self) -> None:
         # server.my imports every other module of tools/lsp (and std.json, std.num)

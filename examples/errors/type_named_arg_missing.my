@@ -1,0 +1,9 @@
+//~ type error: function 'connect' needs an argument for parameter 'host'
+// Only a parameter with a default may be left out (D317).
+fun connect(host: str, port: int = 80) -> str {
+    return f"{host}:{port}"
+}
+
+fun main() {
+    print(connect(port: 8080))
+}

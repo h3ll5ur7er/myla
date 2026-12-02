@@ -152,19 +152,29 @@ unary       = ( "-" | "!" | "~" ) unary | "await" unary
             | postfix | lambda ;
               (* the parser also lets a suffix follow a lambda whose body
                  can't take it, as in (x) => x as T [0]; write ((x) => …)[0] *)
-postfix     = primary ( "(" call_args? ")" | "[" NL* index_part NL* "]"
+postfix     = primary ( "(" call_args? ")" trailing_block? | "[" NL* index_part NL* "]"
                       | "." member | "?" )* ;
 member      = IDENT | TUPLE_INDEX | generic_call ;
 call_args   = NL+ | NL* call_arg NL* ( "," NL* call_arg NL* )* ( "," NL* )? ;
-call_arg    = "_" | expression ;            (* "_" alone: a partial-application hole *)
+call_arg    = "_" | IDENT ":" expression | expression ;
+              (* "_" alone: a partial-application hole; name: value, a named
+                 argument (D317) *)
 index_part  = bound | bound? ":" bound? ( ":" expression? )? ;   (* D142 *)
 bound       = "^" expression | expression ;   (* "^n": the n-th from the end *)
 
 primary     = INT | FLOAT | CHAR | STRING | fstring | "true" | "false"
-            | "self" | IDENT | generic_call | struct_literal | "(" NL* expression NL* ")"
+            | "self" | IDENT | IDENT trailing_block | generic_call | struct_literal | "(" NL* expression NL* ")"
             | "(" NL* ")" | tuple | list | map | match_expr | if_expr
-            | prim_type "." member ;   (* "()": the unit value, D138; int64.zero(): a type's function, D172 *)
-generic_call = IDENT type_args "(" call_args? ")" ;
+            | prim_type "." member
+            | "." IDENT ;
+              (* "()": the unit value, D138; int64.zero(): a type's function,
+                 D172; .Name: a variant of the enum the context expects, D318,
+                 never at the start of a line *)
+generic_call = IDENT type_args "(" call_args? ")" trailing_block? ;
+trailing_block = block ;
+              (* a call's last argument, on its line (D320): a lambda's body
+                 where the last parameter has a function type; after a name
+                 alone, "{ }" and "{ name:" start a struct literal instead *)
               (* f<T>(…), m.f<T>(…), x.method<T>(…) (D169): after a name, the
                  parser tries "<" as type arguments, kept when they close and
                  "(" follows, else "<" compares; in a list, map or tuple

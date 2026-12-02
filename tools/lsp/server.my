@@ -26,6 +26,7 @@ from .semantic import semantic_tokens, token_types, token_modifiers
 from .resolve import Resolution, Outline, Completion, Def, DefKind, resolve, resolve_at, at_position, same_def, is_global, render_local
 from .projects import Context, context_of
 from .imports import import_spot, module_candidates, module_exports
+from .calls import CallSpot, call_spot, param_labels, param_name
 
 const DEBOUNCE_MS: int32 = 400
 
@@ -150,6 +151,8 @@ impl Server {
             self.reply(id, self.references(params))
         } else if method == "textDocument/completion" {
             self.reply(id, self.completion(params))
+        } else if method == "textDocument/signatureHelp" {
+            self.reply(id, self.signature_help(params))
         } else if method == "textDocument/semanticTokens/full" {
             self.reply(id, self.semantic(params))
         } else if method == "myla/stdSource" {
@@ -577,6 +580,17 @@ impl Server {
                 return completion_list(items)
             }
         }
+        // in a call's argument list, where a name may start: its parameters'
+        // names not given yet, `name: ` (D317)
+        let spot = call_spot(text_before(current, pos))
+        if spot.found && spot.bare {
+            for label in param_labels(self.signature_of(d, spot.callee)) {
+                let name = param_name(label)
+                if !spot.named.contains(name) {
+                    items.push(Json.Object([("label", Json.Str(name + ":")), ("kind", Json.Int(5)), ("detail", Json.Str(label)), ("insertText", Json.Str(name + ": "))]))
+                }
+            }
+        }
         let ctx = self.completion_context(d, pos)
         var seen: [str: bool] = [:]
         if ctx.found && (ctx.known || !ctx.member) {
@@ -611,6 +625,48 @@ impl Server {
             }
         }
         return completion_list(items)
+    }
+
+    // The signature of the call the cursor stands in (D317): the callee's
+    // parameters, the one the cursor's argument is for active (by its name
+    // when it is named, else by its position).
+    fun signature_help(var self, params: Json) -> Json {
+        let d = match self.doc_of(params) {
+            Some(x) => x,
+            None => { return Json.Null },
+        }
+        let current = match self.docs.get(d.uri) {
+            Some(t) => t,
+            None => d.text,
+        }
+        let spot = call_spot(text_before(current, position_of(params)))
+        if !spot.found { return Json.Null }
+        let sig = self.signature_of(d, spot.callee)
+        if sig == "" { return Json.Null }
+        let labels = param_labels(sig)
+        var active = spot.index
+        var ps: [Json] = []
+        var k = 0
+        while k < labels.len() {
+            ps.push(Json.Object([("label", Json.Str(labels[k]))]))
+            if spot.current != "" && param_name(labels[k]) == spot.current { active = k }
+            k += 1
+        }
+        let one = Json.Object([("label", Json.Str(sig)), ("parameters", Json.Array(ps))])
+        return Json.Object([("signatures", Json.Array([one])), ("activeSignature", Json.Int(0)), ("activeParameter", Json.Int(active as int64))])
+    }
+
+    // The signature of the function or method `name`, as the outline writes
+    // it: this document's declaration first, then the workspace's and the
+    // library's; "" when none is known.
+    fun signature_of(var self, d: Doc, name: str) -> str {
+        for s in d.symbols {
+            if s.name == name && s.detail.contains("fun ") { return s.detail }
+        }
+        for e in self.ws.lookup(name, self.overrides(), self.context(d.path).package_dirs) {
+            if e.detail.contains("fun ") { return e.detail }
+        }
+        return ""
     }
 
     // What completes at `pos` in the document's current text (see
@@ -654,6 +710,20 @@ impl Server {
         }
         return path_uri(f)
     }
+}
+
+// The text of a document up to the position `pos`.
+#test("a\nbc\nd", Pos { line: 1, character: 1 })["a\nb"]
+fun text_before(text: str, pos: Pos) -> str {
+    let lines = lines_of(text)
+    var sb = StringBuilder()
+    var i = 0
+    while i < pos.line && i < lines.len() {
+        sb.append(lines[i] + "\n")
+        i += 1
+    }
+    if pos.line < lines.len() { sb.append(before_cursor(lines[pos.line], pos.character)) }
+    return sb.build()
 }
 
 // The start of `line` up to the LSP position `character` (UTF-16 code
@@ -806,6 +876,7 @@ fun initialize_result() -> Json {
                             ("save", Json.Object([("includeText", Json.Bool(false))]))])
     let caps = Json.Object([("positionEncoding", Json.Str("utf-16")), ("textDocumentSync", sync),
                             ("completionProvider", Json.Object([("triggerCharacters", strings(["."]))])), ("hoverProvider", Json.Bool(true)),
+                            ("signatureHelpProvider", Json.Object([("triggerCharacters", strings(["(", ","]))])),
                             ("definitionProvider", Json.Bool(true)), ("referencesProvider", Json.Bool(true)),
                             ("documentSymbolProvider", Json.Bool(true)), ("semanticTokensProvider", semantic_provider()),
                             ("workspace", Json.Object([("workspaceFolders", Json.Object([("supported", Json.Bool(true)), ("changeNotifications", Json.Bool(true))]))]))])

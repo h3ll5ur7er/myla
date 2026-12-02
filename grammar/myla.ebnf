@@ -175,19 +175,29 @@ unary       = ( "-" | "!" | "~" ) unary @unary_expression | "await" unary @await
             | postfix | lambda ;
               (* the parser also lets a suffix follow a lambda whose body
                  can't take it, as in (x) => x as T [0]; write ((x) => …)[0] *)
-postfix     = primary ( "(" call_args? ")" @call_expression | "[" NL* index_part NL* "]" @index_expression
+postfix     = primary ( "(" call_args? ")" trailing_block? @call_expression | "[" NL* index_part NL* "]" @index_expression
                       | "." member @field_expression | "?" @try_expression )* ;
 member      = IDENT | TUPLE_INDEX | generic_call ;
 call_args   = NL+ | NL* call_arg NL* ( "," NL* call_arg NL* )* ( "," NL* )? ;
-call_arg    = "_" @hole | expression ;            (* "_" alone: a partial-application hole *)
+call_arg    = "_" @hole | IDENT ":" expression @named_argument | expression ;
+              (* "_" alone: a partial-application hole; name: value, a named
+                 argument (D317) *)
 index_part  = bound | bound? ":" bound? ( ":" expression? )? @slice ;   (* D142 *)
 bound       = "^" expression @from_end | expression ;   (* "^n": the n-th from the end *)
 
 primary     = INT | FLOAT | CHAR | STRING | fstring | "true" @boolean | "false" @boolean
-            | "self" @self | IDENT | generic_call | struct_literal | "(" NL* expression NL* ")" @paren_expression
+            | "self" @self | IDENT | IDENT trailing_block @call_expression | generic_call | struct_literal | "(" NL* expression NL* ")" @paren_expression
             | "(" NL* ")" @unit | tuple | list | map | match_expr | if_expr
-            | prim_type "." member @field_expression ;   (* "()": the unit value, D138; int64.zero(): a type's function, D172 *)
-generic_call @call_expression = IDENT type_args "(" call_args? ")" ;
+            | prim_type "." member @field_expression
+            | "." IDENT @implicit_variant ;
+              (* "()": the unit value, D138; int64.zero(): a type's function,
+                 D172; .Name: a variant of the enum the context expects, D318,
+                 never at the start of a line *)
+generic_call @call_expression = IDENT type_args "(" call_args? ")" trailing_block? ;
+trailing_block = block ;
+              (* a call's last argument, on its line (D320): a lambda's body
+                 where the last parameter has a function type; after a name
+                 alone, "{ }" and "{ name:" start a struct literal instead *)
               (* f<T>(…), m.f<T>(…), x.method<T>(…) (D169): after a name, the
                  parser tries "<" as type arguments, kept when they close and
                  "(" follows, else "<" compares; in a list, map or tuple
@@ -254,10 +264,13 @@ field_pattern = IDENT ( ":" pattern )? ;
 @conflict block element_block ;       (* "if c {": a list_if's block or an if_expr's *)
 @conflict from_import ;               (* a trailing "," then a line break: the next declaration, or the next name (MYLA-589) *)
 
-@restrict cond struct_literal lambda ;            (* a lambda's body would take the "{" *)
-@restrict guard struct_literal paren_expression unit tuple lambda ;   (* "(…) =>" would read as a lambda *)
+@restrict cond struct_literal lambda trailing_block ;            (* a lambda's body would take the "{" *)
+@restrict guard struct_literal paren_expression unit tuple lambda trailing_block ;   (* "(…) =>" would read as a lambda *)
 @restrict cast_expression named_type ;            (* "a as T < b": "<" opens type arguments *)
 @restrict element_block if_expr match_expr ;      (* "if … else { } + 1" at a block's start reads as a statement *)
+@restrict tuple generic_call ;                    (* in a literal's element a comma ends type arguments (D186) *)
+@restrict list generic_call ;
+@restrict map generic_call ;
 @restrict fstring NL ;                            (* f-strings are single-line *)
 
 @sample IDENT "x" "y" "count" "Point" "_t" "f" "größe" "π" ;

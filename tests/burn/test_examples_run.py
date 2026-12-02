@@ -337,6 +337,7 @@ EXPECTED = {
         'weight 900, italic true: Myla Test Sans Bold (700)\n'
         "'→' from face 0, glyph 0; 63.67 px wide\n"
     ),
+    "calls.my": "12pt bold red\n9pt gray\n12pt black\n[note!]\ntyped q\none / two / three / four\n",
 }
 
 def run_file(path: str) -> str:

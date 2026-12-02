@@ -1,0 +1,12 @@
+//~ type error: variant 'Msg.Rename' takes 1 argument(s); call it like 'Msg.Rename(...)'
+//~ help: as a value it is the function that builds it where a function type is expected
+// A variant with a payload is a function value only where a function type
+// is expected (D319): here nothing says which.
+enum Msg {
+    Rename(str)
+    Quit
+}
+
+fun main() {
+    let f = Msg.Rename
+}

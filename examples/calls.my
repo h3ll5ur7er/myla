@@ -1,0 +1,82 @@
+// Calls: named arguments (D317), variants by their name alone (D318),
+// variants as function values (D319), trailing blocks (D320) and collecting
+// blocks (D321).
+from std.io import println
+
+enum Weight {
+    Regular
+    Bold
+}
+
+struct Style {
+    size: int,
+    weight: Weight,
+    color: str,
+}
+
+// A parameter with a default may be left out wherever the arguments after it
+// are named; `.Regular` is `Weight.Regular`, the enum the parameter expects.
+#test("x", 12, Weight.Regular, "black")[Style { size: 12, weight: Weight.Regular, color: "black" }]
+fun style(name: str, size: int = 12, weight: Weight = .Regular, color: str = "black") -> Style {
+    return Style { size: size, weight: weight, color: color }
+}
+
+#test(Style { size: 12, weight: Weight.Bold, color: "red" })["12pt bold red"]
+#test(Style { size: 9, weight: Weight.Regular, color: "gray" })["9pt gray"]
+fun shown(s: Style) -> str {
+    let weight = match s.weight {
+        .Regular => ""
+        .Bold => " bold"
+    }
+    return f"{s.size}pt{weight} {s.color}"
+}
+
+// A trailing block is the last argument: here the lambda that makes the
+// line's text.
+#test("x", (s: str) => s)["[x]"]
+fun framed(tag: str, make: (str) -> str) -> str {
+    return "[" + make(tag) + "]"
+}
+
+// A list parameter last: a trailing block collects its elements.
+#test(", ", ["a", "b"])["a, b"]
+fun joined(sep: str = ", ", parts: [str] = []) -> str {
+    var out = ""
+    for p in parts {
+        if out != "" {
+            out = out + sep
+        }
+        out = out + p
+    }
+    return out
+}
+
+enum Event {
+    Typed(str)
+}
+
+#test(Event.Typed("a"))["typed a"]
+fun event_text(e: Event) -> str {
+    return match e {
+        .Typed(s) => f"typed {s}"
+    }
+}
+
+fun main() {
+    println(shown(style("title", weight: .Bold, color: "red")))
+    println(shown(style("note", color: "gray", size: 9)))
+    println(shown(style(name: "body")))
+    println(framed("note") { (t) => t + "!" })
+    let make: (str) -> Event = Event.Typed
+    println(event_text(make("q")))
+    let extra = true
+    println(joined(sep: " / ") {
+        "one"
+        if extra {
+            "two"
+        }
+        for n in ["three", "four"] {
+            n
+        }
+    })
+}

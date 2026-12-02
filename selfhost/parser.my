@@ -165,6 +165,19 @@ fun chain_limit() -> int32 {
 const CALL_WEIGHT: int32 = 2
 const PIPE_WEIGHT: int32 = 3
 
+// The name an implicit variant's `.Name` stands on, `GetField(Name(
+// IMPLICIT_ENUM), Name)`, until the checker names the enum its context
+// expects (D318); no program can spell it.
+pub const IMPLICIT_ENUM: str = "%implicit"
+
+// The operator of a call's trailing block, `Binary(BLOCK_ARG, Hole, lambda)`
+// (D320): its last argument until the checker knows what it is.
+pub const BLOCK_ARG: str = "%block"
+
+// The function a collecting block's statement is a call of, `%collect(x)`,
+// until the checker knows whether `x` is added to the list (D321).
+pub const COLLECT: str = "%collect"
+
 
 #test([])[Parser { toks: [], pos: 0, allow_struct_lit: true, next_id: 0, errs: [], pending: None, resume: 0, unwinding: false, stopped: false, depth: 0, stmt_match: false, skip_tests: false, sites: [], elems: false, chain: 0 }]
 pub fun new_parser(toks: [Token]) -> Parser {
@@ -1562,6 +1575,10 @@ impl Parser {
             let body = self.block()
             return self.mk_stmt(tok.line, tok.column, StmtKind.DeferS(body))
         }
+        // an implicit variant is never at the start of a line (D318): there
+        // a `.` continues the line before it (MYLA-589); `{ .A }` on one line
+        // is a block's value
+        if k == TokenKind.DOT && (self.pos == 0 || self.toks[self.pos - 1].kind == TokenKind.NEWLINE) { self.fail_at(self.peek(), "a statement can't start with '.': '.Name' at the start of a line is no implicit variant (D318); write 'E.Name'") }
         return self.assign_or_expr()
     }
 
@@ -1660,7 +1677,7 @@ impl Parser {
         return BindElem.BWild
     }
 
-    #test(parser_on("a.b[0]"))[Stmt { id: 1, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 7 }, kind: StmtKind.IfS(Expr { id: 0, line: 1, col: 2, sp: SrcSpan { sline: 1, scol: 2, eline: 1, ecol: 7 }, kind: ExprKind.Hole }, Block { line: 1, col: 7, sp: SrcSpan { sline: 1, scol: 7, eline: 1, ecol: 7 }, stmts: [] }, None) }]
+    #test(parser_on("a.b[0]"))[Stmt { id: 5, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 7 }, kind: StmtKind.IfS(Expr { id: 4, line: 1, col: 4, sp: SrcSpan { sline: 1, scol: 2, eline: 1, ecol: 7 }, kind: ExprKind.Index(Expr { id: 1, line: 1, col: 2, sp: SrcSpan { sline: 1, scol: 2, eline: 1, ecol: 4 }, kind: ExprKind.GetField(Expr { id: 0, line: 1, col: 2, sp: SrcSpan { sline: 1, scol: 2, eline: 1, ecol: 4 }, kind: ExprKind.Name("%implicit") }, "b") }, Expr { id: 3, line: 1, col: 5, sp: SrcSpan { sline: 1, scol: 5, eline: 1, ecol: 6 }, kind: ExprKind.IntLit(0, None, false, "") }) }, Block { line: 1, col: 7, sp: SrcSpan { sline: 1, scol: 7, eline: 1, ecol: 7 }, stmts: [] }, None) }]
     fun if_stmt(var self) -> Stmt {
         let kw = self.advance()
         if self.check(TokenKind.LET) { return self.if_let_stmt(kw) }
@@ -1686,7 +1703,7 @@ impl Parser {
         return self.mk_stmt(kw.line, kw.column, StmtKind.IfS(cond, then, otherwise))
     }
 
-    #test(parser_on("a.b[0]"))[Stmt { id: 1, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 7 }, kind: StmtKind.WhileS(Expr { id: 0, line: 1, col: 2, sp: SrcSpan { sline: 1, scol: 2, eline: 1, ecol: 7 }, kind: ExprKind.Hole }, Block { line: 1, col: 7, sp: SrcSpan { sline: 1, scol: 7, eline: 1, ecol: 7 }, stmts: [] }) }]
+    #test(parser_on("a.b[0]"))[Stmt { id: 5, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 7 }, kind: StmtKind.WhileS(Expr { id: 4, line: 1, col: 4, sp: SrcSpan { sline: 1, scol: 2, eline: 1, ecol: 7 }, kind: ExprKind.Index(Expr { id: 1, line: 1, col: 2, sp: SrcSpan { sline: 1, scol: 2, eline: 1, ecol: 4 }, kind: ExprKind.GetField(Expr { id: 0, line: 1, col: 2, sp: SrcSpan { sline: 1, scol: 2, eline: 1, ecol: 4 }, kind: ExprKind.Name("%implicit") }, "b") }, Expr { id: 3, line: 1, col: 5, sp: SrcSpan { sline: 1, scol: 5, eline: 1, ecol: 6 }, kind: ExprKind.IntLit(0, None, false, "") }) }, Block { line: 1, col: 7, sp: SrcSpan { sline: 1, scol: 7, eline: 1, ecol: 7 }, stmts: [] }) }]
     fun while_stmt(var self) -> Stmt {
         let kw = self.advance()
         if self.check(TokenKind.LET) { return self.while_let_stmt(kw) }
@@ -1881,7 +1898,7 @@ impl Parser {
         }
     }
 
-    #test(parser_on("a.b[0]"))[Stmt { id: 1, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 7 }, kind: StmtKind.ReturnS(Some(Expr { id: 0, line: 1, col: 2, sp: SrcSpan { sline: 1, scol: 2, eline: 1, ecol: 7 }, kind: ExprKind.Hole }), false) }]
+    #test(parser_on("a.b[0]"))[Stmt { id: 5, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 7 }, kind: StmtKind.ReturnS(Some(Expr { id: 4, line: 1, col: 4, sp: SrcSpan { sline: 1, scol: 2, eline: 1, ecol: 7 }, kind: ExprKind.Index(Expr { id: 1, line: 1, col: 2, sp: SrcSpan { sline: 1, scol: 2, eline: 1, ecol: 4 }, kind: ExprKind.GetField(Expr { id: 0, line: 1, col: 2, sp: SrcSpan { sline: 1, scol: 2, eline: 1, ecol: 4 }, kind: ExprKind.Name("%implicit") }, "b") }, Expr { id: 3, line: 1, col: 5, sp: SrcSpan { sline: 1, scol: 5, eline: 1, ecol: 6 }, kind: ExprKind.IntLit(0, None, false, "") }) }), false) }]
     fun return_stmt(var self) -> Stmt {
         let kw = self.advance()
         if self.at_separator() || self.check(TokenKind.RBRACE) || self.at_end() {
@@ -2273,8 +2290,9 @@ impl Parser {
         while true {
             if self.check(TokenKind.LPAREN) {
                 let lp = self.advance()
-                let args = self.call_args()
+                var args = self.call_args()
                 self.expect(TokenKind.RPAREN, "')'")
+                if self.block_arg_ahead(true) { args.push(self.block_arg()) }
                 expr = self.mk_expr_at(st, lp.line, lp.column, ExprKind.Call(expr, args, []))
                 self.chained_by(lp, CALL_WEIGHT)
             } else if self.check(TokenKind.LBRACKET) {
@@ -2307,8 +2325,9 @@ impl Parser {
                 match self.explicit_type_args() {
                     Some(targs) => {
                         let lp = self.advance()
-                        let args = self.call_args()
+                        var args = self.call_args()
                         self.expect(TokenKind.RPAREN, "')'")
+                        if self.block_arg_ahead(true) { args.push(self.block_arg()) }
                         expr = self.mk_expr_at(st, lp.line, lp.column, ExprKind.Call(expr, args, targs))
                         self.chained_by(lp, CALL_WEIGHT)
                     },
@@ -2562,6 +2581,13 @@ impl Parser {
         if k == TokenKind.IDENT {
             self.skip()
             if self.allow_struct_lit && self.check(TokenKind.LBRACE) {
+                // `name { … }`: a call whose one argument is its block
+                // (D320), unless `{ }` or `{ field: …` makes a struct literal
+                if self.block_arg_ahead(false) {
+                    let callee = self.mk_expr(tok.line, tok.column, ExprKind.Name(tok.lexeme))
+                    let block = self.block_arg()
+                    return self.mk_expr(tok.line, tok.column, ExprKind.Call(callee, [block], []))
+                }
                 return self.struct_lit(tok)
             }
             return self.mk_expr(tok.line, tok.column, ExprKind.Name(tok.lexeme))
@@ -2601,11 +2627,20 @@ impl Parser {
         if k == TokenKind.LBRACKET {
             return self.list_or_map_lit()
         }
+        // `.Name` where an expression starts: a variant of the enum the
+        // context expects (D318, MYLA-989), `GetField(Name("%implicit"),
+        // Name)`; the checker names the enum, which `fill_in` puts in place
+        if k == TokenKind.DOT && self.peek_kind_at(1) == TokenKind.IDENT {
+            self.skip()
+            let name = self.advance()
+            let marker = self.mk_expr(tok.line, tok.column, ExprKind.Name(IMPLICIT_ENUM))
+            return self.mk_expr(tok.line, tok.column, ExprKind.GetField(marker, name.lexeme))
+        }
         self.fail_at(tok, format("expected an expression, found '{}'", tok.lexeme))
         return self.mk_expr(tok.line, tok.column, ExprKind.Hole)
     }
 
-    #test(parser_on("a.b[0]"))[Expr { id: 1, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 7 }, kind: ExprKind.ListLit([Expr { id: 0, line: 1, col: 2, sp: SrcSpan { sline: 1, scol: 2, eline: 1, ecol: 7 }, kind: ExprKind.Hole }]) }]
+    #test(parser_on("a.b[0]"))[Expr { id: 5, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 7 }, kind: ExprKind.ListLit([Expr { id: 4, line: 1, col: 4, sp: SrcSpan { sline: 1, scol: 2, eline: 1, ecol: 7 }, kind: ExprKind.Index(Expr { id: 1, line: 1, col: 2, sp: SrcSpan { sline: 1, scol: 2, eline: 1, ecol: 4 }, kind: ExprKind.GetField(Expr { id: 0, line: 1, col: 2, sp: SrcSpan { sline: 1, scol: 2, eline: 1, ecol: 4 }, kind: ExprKind.Name("%implicit") }, "b") }, Expr { id: 3, line: 1, col: 5, sp: SrcSpan { sline: 1, scol: 5, eline: 1, ecol: 6 }, kind: ExprKind.IntLit(0, None, false, "") }) }]) }]
     fun list_or_map_lit(var self) -> Expr {
         let lb = self.advance()
         self.skip_newlines()
@@ -2905,7 +2940,7 @@ impl Parser {
         return self.mk_expr(lb.line, lb.column, ExprKind.MapLit(entries))
     }
 
-    #test(parser_on("a.b[0]"))[Expr { id: 1, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 7 }, kind: ExprKind.MatchE(Expr { id: 0, line: 1, col: 2, sp: SrcSpan { sline: 1, scol: 2, eline: 1, ecol: 7 }, kind: ExprKind.Hole }, []) }]
+    #test(parser_on("a.b[0]"))[Expr { id: 5, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 7 }, kind: ExprKind.MatchE(Expr { id: 4, line: 1, col: 4, sp: SrcSpan { sline: 1, scol: 2, eline: 1, ecol: 7 }, kind: ExprKind.Index(Expr { id: 1, line: 1, col: 2, sp: SrcSpan { sline: 1, scol: 2, eline: 1, ecol: 4 }, kind: ExprKind.GetField(Expr { id: 0, line: 1, col: 2, sp: SrcSpan { sline: 1, scol: 2, eline: 1, ecol: 4 }, kind: ExprKind.Name("%implicit") }, "b") }, Expr { id: 3, line: 1, col: 5, sp: SrcSpan { sline: 1, scol: 5, eline: 1, ecol: 6 }, kind: ExprKind.IntLit(0, None, false, "") }) }, []) }]
     fun match_expr(var self) -> Expr {
         let as_stmt = self.stmt_match
         self.stmt_match = false
@@ -3155,7 +3190,7 @@ impl Parser {
         return self.mk_expr(lp.line, lp.column, ExprKind.Lambda(params, None, body, false))
     }
 
-    #test(parser_on("a.b[0]"))[Expr { id: 0, line: 1, col: 2, sp: SrcSpan { sline: 1, scol: 2, eline: 1, ecol: 7 }, kind: ExprKind.Hole }]
+    #test(parser_on("a.b[0]"))[Expr { id: 4, line: 1, col: 4, sp: SrcSpan { sline: 1, scol: 2, eline: 1, ecol: 7 }, kind: ExprKind.Index(Expr { id: 1, line: 1, col: 2, sp: SrcSpan { sline: 1, scol: 2, eline: 1, ecol: 4 }, kind: ExprKind.GetField(Expr { id: 0, line: 1, col: 2, sp: SrcSpan { sline: 1, scol: 2, eline: 1, ecol: 4 }, kind: ExprKind.Name("%implicit") }, "b") }, Expr { id: 3, line: 1, col: 5, sp: SrcSpan { sline: 1, scol: 5, eline: 1, ecol: 6 }, kind: ExprKind.IntLit(0, None, false, "") }) }]
     fun paren_or_tuple(var self) -> Expr {
         let lp = self.advance()
         if self.match1(TokenKind.RPAREN) {
@@ -3182,6 +3217,42 @@ impl Parser {
         self.elems = in_elems
         self.expect(TokenKind.RPAREN, "')'")
         return self.mk_expr(lp.line, lp.column, ExprKind.TupleLit(elems))
+    }
+
+    // Whether a call's trailing block follows (D320, MYLA-990): a `{` on
+    // the line of what came before, where a struct literal could stand (not
+    // in the head of an `if`, `while`, `for` or `match`); after a name
+    // alone, one that doesn't start a struct literal (`{ }`, `{ name: …`).
+    #test(parser_on("{ 1 }"), false)[true]
+    #test(parser_on("{ }"), false)[false]
+    #test(parser_on("{ }"), true)[true]
+    #test(parser_on("{\n    x: 1 }"), false)[false]
+    #test(parser_on("x"), true)[false]
+    fun block_arg_ahead(self, after_call: bool) -> bool {
+        if !self.allow_struct_lit || !self.check(TokenKind.LBRACE) { return false }
+        if after_call { return true }
+        var k = self.pos + 1
+        while k < self.toks.len() && self.toks[k].kind == TokenKind.NEWLINE { k += 1 }
+        if k >= self.toks.len() || self.toks[k].kind == TokenKind.RBRACE { return false }
+        if self.toks[k].kind != TokenKind.IDENT { return true }
+        k += 1
+        while k < self.toks.len() && self.toks[k].kind == TokenKind.NEWLINE { k += 1 }
+        return !(k < self.toks.len() && self.toks[k].kind == TokenKind.COLON)
+    }
+
+    // A call's trailing block (D320): `Binary("%block", Hole, Lambda([], …,
+    // block))`, its last argument, which the checker makes the lambda (or,
+    // for a list, the collection) its parameter's type asks for. Kept as a
+    // lambda so that every walker before the checker scopes its names.
+    fun block_arg(var self) -> Expr {
+        let lb = self.peek()
+        let elems = self.elems
+        self.elems = false
+        let body = self.block()
+        self.elems = elems
+        let hole = self.mk_expr(lb.line, lb.column, ExprKind.Hole)
+        let lam = self.mk_expr(lb.line, lb.column, ExprKind.Lambda([], None, ExprOrBlock.EB_Block(body), false))
+        return self.mk_expr(lb.line, lb.column, ExprKind.Binary(BLOCK_ARG, hole, lam))
     }
 
     #test(parser_on("[int]"), Token { kind: TokenKind.IDENT, lexeme: "Box", line: 70, column: 13, eline: 70, ecol: 16, ival: 0, suffix: "", big: "" })[Expr { id: 0, line: 70, col: 13, sp: SrcSpan { sline: 70, scol: 13, eline: 1, ecol: 6 }, kind: ExprKind.StructLit("Box", []) }]
@@ -3242,6 +3313,8 @@ impl Parser {
             if self.hole_ahead() {
                 let tok = self.advance()
                 args.push(self.mk_expr(tok.line, tok.column, ExprKind.Hole))
+            } else if self.check(TokenKind.IDENT) && self.peek_kind_at(1) == TokenKind.COLON {
+                args.push(self.named_arg())
             } else {
                 args.push(self.expression())
             }
@@ -3265,6 +3338,31 @@ impl Parser {
         }
         let k1 = self.peek_kind_at(1)
         return k1 == TokenKind.COMMA || k1 == TokenKind.RPAREN
+    }
+
+    // A named argument, `name: value` (D317, MYLA-987): the node
+    // `Binary("%named", StrLit(name), value)`, which the checker turns into
+    // a positional call once it knows the callee's parameters, so nothing
+    // after it sees one. The name is a string so that no walker takes it for
+    // a variable.
+    #test(parser_on("y: 3"))[Expr { id: 2, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 5 }, kind: ExprKind.Binary("%named", Expr { id: 0, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 2 }, kind: ExprKind.StrLit("y") }, Expr { id: 1, line: 1, col: 4, sp: SrcSpan { sline: 1, scol: 4, eline: 1, ecol: 5 }, kind: ExprKind.IntLit(3, None, false, "") }) }]
+    fun named_arg(var self) -> Expr {
+        let st = self.peek_pos()
+        let name_tok = self.advance()
+        let name = self.mk_expr(name_tok.line, name_tok.column, ExprKind.StrLit(name_tok.lexeme))
+        self.skip()
+        let value = self.expression()
+        return self.mk_expr_at(st, name_tok.line, name_tok.column, ExprKind.Binary("%named", name, value))
+    }
+}
+
+// The parameter name of a named argument `name: value` (D317), or "" for
+// any other argument.
+#test(expr_of("f(y: 3)"))[""]
+pub fun named_arg_name(e: Expr) -> str {
+    return match e.kind {
+        ExprKind.Binary(op, n, v) => if op == "%named" { match n.kind { ExprKind.StrLit(s) => s, _ => "" } } else { "" },
+        _ => "",
     }
 }
 
