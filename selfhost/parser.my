@@ -1576,9 +1576,11 @@ impl Parser {
             return self.mk_stmt(tok.line, tok.column, StmtKind.DeferS(body))
         }
         // an implicit variant is never at the start of a line (D318): there
-        // a `.` continues the line before it (MYLA-589); `{ .A }` on one line
-        // is a block's value
-        if k == TokenKind.DOT && (self.pos == 0 || self.toks[self.pos - 1].kind == TokenKind.NEWLINE) { self.fail_at(self.peek(), "a statement can't start with '.': '.Name' at the start of a line is no implicit variant (D318); write 'E.Name'") }
+        // a `.` continues the line before it (D315), so the only line that
+        // starts a statement with one is a block's first (after `{` or `;`,
+        // D315 leaves the line break), which is refused; `{ .A }` on one
+        // line is a block's value
+        if k == TokenKind.DOT && (self.pos == 0 || self.toks[self.pos - 1].kind == TokenKind.NEWLINE) { self.fail_at(self.peek(), "a statement can't start with '.': a line that starts with '.' continues the line before it (D315), and a block's first line has none to continue; write 'E.Name' for a variant (D318)") }
         return self.assign_or_expr()
     }
 
