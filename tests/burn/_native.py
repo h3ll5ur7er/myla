@@ -151,18 +151,27 @@ def wine_env(persist: str = "60") -> None:
         return
     quiet = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
     server = wine_server()
-    if not os.path.isdir(os.environ["WINEPREFIX"]):
+    prefix = os.environ["WINEPREFIX"]
+    if not os.path.isdir(prefix):
         # the prefix made first, and its setup waited for to its end (its
         # server stopped): a server can't start on a prefix that isn't there
         # yet, and one started before would have stopped at once, leaving
         # the suites to a server of the boot's, setting up as they ran
-        # (MYLA-759: CI's runners start with no prefix)
+        # (MYLA-759: CI's runners start with no prefix). Its parent made
+        # first: Wine makes the prefix's directory alone, and on a CI run
+        # without the cached build/test-tools there is no build/ yet, so
+        # the setup failed unseen and the suites' first programs made the
+        # prefix, Wine's messages on their standard error
+        os.makedirs(os.path.dirname(os.path.abspath(prefix)), exist_ok=True)
         subprocess.run([*wine(), "wineboot", "--init"], timeout=300, **quiet)
         if server:
             subprocess.run([server, "-w"], timeout=300, **quiet)
     if server:
         subprocess.run([server, "-p" + persist], **quiet)
     subprocess.run([*wine(), "wineboot"], timeout=300, **quiet)
+    if not os.path.isfile(os.path.join(prefix, ".update-timestamp")):
+        raise RuntimeError(f"Wine's prefix {prefix} wasn't set up (`{' '.join(wine())} wineboot --init` failed): "
+                           "run it to see why")
 
 
 def target_flags() -> list[str]:

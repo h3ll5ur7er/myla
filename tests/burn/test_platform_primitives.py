@@ -608,19 +608,24 @@ class Descriptors(unittest.TestCase):
         # MYLA-724: interpreted, a `print` set the cause `__io_errno` reads
         # back to 0 (its own write's); natively it is what the last primitive
         # left, as std.rt's print leaves it. A call of the program's own,
-        # `len` and a format between don't change it; another primitive does.
-        src = ("#allow(primitive)\nfun show(n: int64) -> str {\n    return f\"<{n}>\"\n}\n\n"
-               "#allow(primitive)\nfun main() {\n    let r = __seek(12345, 0, 0)\n    print(r)\n    print(__io_errno())\n"
-               "    print(show(r))\n    print([1, 2].len())\n    print(__io_errno())\n"
-               "    let fd = __open(\".\", 1, 0)\n    print(fd >= 0)\n    print(__io_errno())\n}\n")
+        # `len` and a format between don't change it; another primitive does:
+        # a successful open of a file (of a file: Windows' open of a directory
+        # as a file is IS_A_DIRECTORY, MYLA-704, where Linux's succeeds).
         with tempfile.TemporaryDirectory() as tmp:
+            data = os.path.join(tmp, "data.txt").replace("\\", "/")
+            with open(data, "w") as f:
+                f.write("x")
+            src = ("#allow(primitive)\nfun show(n: int64) -> str {\n    return f\"<{n}>\"\n}\n\n"
+                   "#allow(primitive)\nfun main() {\n    let r = __seek(12345, 0, 0)\n    print(r)\n    print(__io_errno())\n"
+                   "    print(show(r))\n    print([1, 2].len())\n    print(__io_errno())\n"
+                   f"    let fd = __open(\"{data}\", 1, 0)\n    print(fd >= 0)\n    print(__io_errno())\n}}\n")
             path = write_program(tmp, src)
             interp = selfhost_run(path)
             native = build_and_run_full(Program(path), argv0=path)
         self.assertEqual(native, interp)
         self.assertEqual(interp[0].split("\n")[1], interp[0].split("\n")[4])
         self.assertNotEqual(interp[0].split("\n")[1], "0")
-        self.assertEqual(interp[0].split("\n")[6], "0")
+        self.assertEqual(interp[0].split("\n")[5:7], ["true", "0"])
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)

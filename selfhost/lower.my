@@ -29,11 +29,12 @@
 
 from std.num import f64_literal_bits, f32_round_bits
 from .ast import Expr, ExprKind, Stmt, StmtKind, Block, FunData, ElseTail, ExprOrBlock, MatchArm, Pattern, PatternKind, FieldInit, MapEntry, BindElem, bind_elems, Param, call_targs, is_unread_body, unread_fun
-from .checker import CheckErr, REG_ARG_WORDS, type_name, Type, is_unit, is_slice_expr, from_end_of, slice_parts, is_hole_part, is_raw_memory_primitive, is_platform_primitive, Subst, FuncSig, opt_subst_type, subst_type, builtin_method, is_wrapping_method, int_op_overflows, int_min
-from .checker import is_notify_primitive, tracks_caller
+from .checker import CheckErr, REG_ARG_WORDS, type_name, Type, is_unit, is_slice_expr, from_end_of, slice_parts, is_hole_part, Subst, FuncSig, opt_subst_type, subst_type, builtin_method, int_op_overflows, int_min
+from .checker import tracks_caller
+from .builtins import is_mutating_method, is_wrapping_code, is_io_call_code, is_raw_memory_code, is_platform_code, is_notify_code, is_rt_function_code, B_STAT, B_EXIT, B_TASKS_WAITING, G_NET, G_RAW_MEMORY
 from .checker import arith_trait
 from .checker import is_diverging_builtin
-from .codegen import codegen_on, type_job_name, recv_by_address, may_write_expr, is_mutating_builtin, list_has_str, contains_int, is_actor_t, is_sb_t, is_async_t, CodeGen, LamJob, PartialJob, Cap, DropEntry, tfunc_params, tfunc_ret, is_hole_expr, mangle_fn, is_builtin_call_name, is_aggregate, tuple_elems, is_struct_or_enum_t, is_tfunc, is_overloadable_op, arith_method_cg, enum_name_of, is_tstr, is_cmp, place_root, is_aggregate_opt, arms_may_write, is_cell_t, list_elem, is_list_t, is_map_t, is_str_t, map_key, map_val, format_segments, args_have_hole, success_variant, failure_variant
+from .codegen import codegen_on, type_job_name, recv_by_address, may_write_expr, list_has_str, contains_int, is_actor_t, is_sb_t, is_async_t, CodeGen, LamJob, PartialJob, Cap, DropEntry, tfunc_params, tfunc_ret, is_hole_expr, mangle_fn, is_aggregate, tuple_elems, is_struct_or_enum_t, is_tfunc, is_overloadable_op, arith_method_cg, enum_name_of, is_tstr, is_cmp, place_root, is_aggregate_opt, arms_may_write, is_cell_t, list_elem, is_list_t, is_map_t, is_str_t, map_key, map_val, format_segments, args_have_hole, success_variant, failure_variant
 from .util import format_specs, written_type_name
 from .tokens import Note, no_span
 from .ir_x86 import slots_at, frame_size
@@ -920,7 +921,7 @@ impl Lower {
     // (`std.rt`, MYLA-162) when the program has it (a native build) and it
     // takes nothing owned, else the assembly routine.
     fun rt_call(var self, cg: CodeGen, d: int32, name: str, args: [int32]) {
-        let f = myla_runtime_function(name)
+        let f = myla_runtime_function(cg.builtin_code(name), name)
         if f != "" && cg.has_func(f) && !cg.owning.contains(f) { self.add(Inst.Call(d, f, args)) }
         else { self.add(rt_inst(d, name, args)) }
     }
@@ -3969,8 +3970,9 @@ impl Lower {
                     self.add(Inst.SbBuild(d, c))
                     return self.owned_value(cg, d, Type.TStr)
                 }
-                if is_wrapping_method(nm) { return self.wrapping(cg, e, nm, args) }
-                if is_builtin_call_name(nm) { return self.io_call(cg, e, nm, args) }
+                let bc = cg.builtin_code(nm)
+                if is_wrapping_code(bc) { return self.wrapping(cg, e, nm, args) }
+                if is_io_call_code(bc) { return self.io_call(cg, e, nm, args) }
                 // `__cancel_after(a, ms)` (D124): the child's first frame on
                 // the timers as a deadline
                 if nm == "__cancel_after" && args.len() == 2 {
@@ -4024,7 +4026,7 @@ impl Lower {
                 let mname = format("{}.{}", key, field)
                 // a builtin function called as a method of its first argument
                 // (`xs.push(v)` is `push(xs, v)`, D103, MYLA-221)
-                if !cg.has_func(mname) && builtin_method(cg.type_of(recv.id), field) {
+                if !cg.has_func(mname) && builtin_method(cg.type_of(recv.id), cg.builtin_code(field)) {
                     var all: [Expr] = [recv]
                     for a in args { all.push(a) }
                     return self.call(cg, e, Expr { id: callee.id, line: callee.line, col: callee.col, sp: callee.sp, kind: ExprKind.Name(field) }, all, into)
@@ -5264,7 +5266,7 @@ impl Lower {
     // std.rt's `sb_with_capacity`; without std.rt an empty one.
     fun sb_with_capacity(var self, cg: CodeGen, n: Expr) -> int32 {
         let v = self.expr(cg, n)
-        let f = myla_runtime_function("__sb_with_capacity")
+        let f = myla_runtime_function(0, "__sb_with_capacity")
         if !cg.has_func(f) || cg.owning.contains(f) { return self.sb_new(cg) }
         let cell = self.temp(Type.TSB)
         self.add(Inst.Call(cell, f, [v]))
@@ -5302,7 +5304,7 @@ impl Lower {
             self.add(Inst.SbAppendRange(h, v, a, b, Pos { line: e.line, col: e.col }))
         } else {
             // std.rt's `sb_append` where the program has it (MYLA-162)
-            let f = myla_runtime_function("__sb_append")
+            let f = myla_runtime_function(0, "__sb_append")
             if cg.has_func(f) && !cg.owning.contains(f) { self.add(Inst.Call(-1, f, [h, v])) }
             else { self.add(Inst.SbAppend(h, v)) }
         }
@@ -5669,6 +5671,7 @@ impl Lower {
     #test(lower_on(), codegen_on("enum E { A, B(int) }"), expr_of("a.b[0]"), "let", [])[0]
     fun io_call(var self, cg: CodeGen, e: Expr, nm: str, args: [Expr]) -> int32 {
         let t = cg.type_of(e.id)
+        let bc = cg.builtin_code(nm)
         if nm == "__io_errno" || nm == "__run_stderr" {
             let d = self.temp(t)
             self.add(Inst.Global(d, nm + "_val", 8))
@@ -5694,7 +5697,7 @@ impl Lower {
         }
         // raw memory (MYLA-162's prototype): loads and stores of a width,
         // the allocator, a string's cell and back
-        if is_raw_memory_primitive(nm) {
+        if is_raw_memory_code(bc) {
             // a runtime variable, by its name (MYLA-162)
             if nm == "__rt_addr" || nm == "__rt_get" || nm == "__rt_waddr" {
                 let sym = match args[0].kind {
@@ -5784,13 +5787,13 @@ impl Lower {
                 has_result = true
             }
         }
-        if is_platform_primitive(nm) {
+        if is_platform_code(bc) {
             known = true
             has_result = true
         }
         // a notifier's (MYLA-387); without tasks, `__notify` wakes nobody and
         // an awaited `__park` (a statement, not `await_let`'s) can't be woken
-        if is_notify_primitive(nm) && (nm != "__park" || !cg.frames) {
+        if is_notify_code(bc) && (nm != "__park" || !cg.frames) {
             var vs: [int32] = []
             for a in args { vs.push(self.expr(cg, a)) }
             if nm == "__park" {
@@ -5833,7 +5836,7 @@ impl Lower {
         if is_struct_or_enum_t(t) {
             let text = Expr { id: arg.id, line: arg.line, col: arg.col, sp: arg.sp, kind: ExprKind.StrLit("{}") }
             let s = self.format_call(cg, [text, arg])
-            let f = myla_runtime_function("__print_str")
+            let f = myla_runtime_function(0, "__print_str")
             if cg.has_func(f) && !cg.owning.contains(f) { self.add(Inst.Call(-1, f, [s])) }
             else { self.add(Inst.Print(Type.TStr, s)) }
             return -1
@@ -5850,7 +5853,7 @@ impl Lower {
             Type.TInt(w, s) => { if s { nm = "__print_int" } else { nm = "__print_uint" } },
             _ => {},
         }
-        let f = myla_runtime_function(nm)
+        let f = myla_runtime_function(0, nm)
         if nm != "" && cg.has_func(f) && !cg.owning.contains(f) { self.add(Inst.Call(-1, f, [v])) }
         else { self.add(Inst.Print(t, v)) }
         return -1
@@ -6179,32 +6182,43 @@ fun char_cast_checked(src: Type, t: Type) -> bool {
 
 // The function of the runtime written in Myla (`std.rt`) that does what the
 // assembly routine `name` does, or "" (MYLA-162: the routines move one by
-// one).
-#test("__str_concat")["std$rt$str_concat"]
-#test("__alloc")[""]
-pub fun myla_runtime_function(name: str) -> str {
+// one): for a builtin (its code `c` not 0), the one table says
+// (`is_rt_function_code`, D346); the lowering's own helpers are named here.
+#test(0, "__str_concat")["std$rt$str_concat"]
+#test(0, "__print_int")["std$rt$print_int"]
+#test(0, "__park_frame")["std$rt$park_frame"]
+#test(B_STAT, "__stat")["std$rt$stat"]
+#test(G_NET, "__sock_send")["std$rt$sock_send"]
+#test(B_TASKS_WAITING, "__tasks_waiting")["std$rt$tasks_waiting"]
+#test(G_RAW_MEMORY, "__alloc")[""]
+#test(B_EXIT, "__exit")[""]
+pub fun myla_runtime_function(c: int32, name: str) -> str {
     if name == "__str_concat" { return "std$rt$str_concat" }
     if name == "__str_eq" { return "std$rt$str_eq" }
-    if name == "__stat" || name == "__mkdir" || name == "__unlink" || name == "__rmdir" || name == "__rename" || name == "__getcwd" || name == "__read_file" || name == "__write_file" || name == "__list_dir" || name == "__getenv" || name == "__run" || name == "__read" || name == "__poll" || name == "__args" || name == "__int_to_str" || name == "__uint_to_str" || name == "__str_chars" || name == "__map_lookup" || name == "__sb_append" || name == "__print_str" || name == "__print_int" || name == "__print_uint" || name == "__print_bool" || name == "__print_char" || name == "__write" || name == "__map_keys" || name == "__bool_to_str" || name == "__char_to_str" || name == "__clock_ns" || name == "__sleep_ns" || name == "__disarm" || name == "__spawn" || name == "__run_with" || name == "__spawn_with" || name == "__reap" || name == "__kill" || name == "__close" || name == "__str_to_bytes" || name == "__bytes_to_str" || name == "__read_bytes" || name == "__write_bytes" || name == "__sb_with_capacity" || is_platform_primitive(name) {
+    // whether other tasks wait for a worker, with tasks (MYLA-548): called
+    // where it is used, so a library without it builds every other program
+    // (spelled out for `test_lazy_std`, which reads the names a back end
+    // calls from its text)
+    if name == "__tasks_waiting" { return "std$rt$tasks_waiting" }
+    if is_rt_function_code(c) || is_rt_helper(name) {
         // `__stat` -> `std$rt$stat`
         var sb = StringBuilder()
         sb.append(name, 2, name.len())
         return "std$rt$" + sb.build()
     }
-    // a notifier's (MYLA-387), a wait's park with or without tasks
-    // and a descriptor's wait without tasks, or for room to write
-    // (MYLA-419)
-    if is_notify_primitive(name) || name == "__notify_alone" || name == "__park_frame" || name == "__park_alone" || name == "__wait_alone" || name == "__wait_writable_frame" {
-        var sb = StringBuilder()
-        sb.append(name, 2, name.len())
-        return "std$rt$" + sb.build()
-    }
-    // whether other tasks wait for a worker, with tasks (MYLA-548): called
-    // where it is used, so a library without it builds every other program
-    if name == "__tasks_waiting" {
-        return "std$rt$tasks_waiting"
-    }
     return ""
+}
+
+// Whether `name` is one of the lowering's runtime helpers that std.rt has
+// a function for (no builtin a program calls): conversions, a map's
+// lookup, a builder's growth, printing; a notifier's wake without tasks and
+// a wait's park with or without them, a descriptor's wait without tasks or
+// for room to write (MYLA-387, MYLA-419).
+#test("__print_char")[true]
+#test("__wait_alone")[true]
+#test("__stat")[false]
+fun is_rt_helper(name: str) -> bool {
+    return name == "__int_to_str" || name == "__uint_to_str" || name == "__str_chars" || name == "__map_lookup" || name == "__sb_append" || name == "__print_str" || name == "__print_int" || name == "__print_uint" || name == "__print_bool" || name == "__print_char" || name == "__map_keys" || name == "__bool_to_str" || name == "__char_to_str" || name == "__sb_with_capacity" || name == "__notify_alone" || name == "__park_frame" || name == "__park_alone" || name == "__wait_alone" || name == "__wait_writable_frame"
 }
 
 // `a` and `b`, the same integer type (width and sign).
@@ -8386,7 +8400,7 @@ fun resized_in_expr(e: Expr, acc: [str]) -> [str] {
                     }
                 },
                 ExprKind.Name(f) => {
-                    if is_mutating_builtin(f) && args.len() > 0 {
+                    if is_mutating_method(f) && args.len() > 0 {
                         match args[0].kind {
                             ExprKind.Name(n) => { out.push(n) },
                             _ => {},

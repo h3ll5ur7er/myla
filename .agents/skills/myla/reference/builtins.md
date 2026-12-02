@@ -15,7 +15,7 @@ Verified against `selfhost/checker.my`, `selfhost/loader.my` and `lib/std/` (Nov
 | `std.process.exit(code)` | not builtin (import `std.process`), but the checker treats `std$process$exit` as never returning (`is_diverging_builtin`) |
 | `__name(...)` primitives | a program may call them, with a `warning[primitive]` (silence it with `#allow(primitive)` or `#allow(primitive(__poll))`). The raw-memory ones (`__load64`, `__syscall`, …) are an error outside `std` (`raw_memory_call`) |
 
-`len push pop contains remove keys chars append append_byte append_char build` are methods only: `push(xs, v)` is the error `'push' is a method: call it as 'x.push(…)'` (`function_form`). None of the names `print assert panic unreachable len push pop contains remove keys format chars StringBuilder append append_byte append_char build` (nor `wrapping_*`) may be a top-level declaration: `cannot redefine builtin 'keys'` (`collect_globals`, `is_builtin_func`). A method may use these names, except on the receivers in the next table.
+`len push pop contains remove keys chars append append_byte append_char build` are methods only: `push(xs, v)` is the error `'push' is a method: call it as 'x.push(…)'` (`function_form`). None of the names `print assert panic unreachable len push pop contains remove keys format chars StringBuilder append append_byte append_char build` (nor `wrapping_*`) may be a top-level declaration: `cannot redefine builtin 'keys'` (`collect_globals`, `Checker.builtin_code`: the names of `builtin_codes` in `selfhost/builtins.my`). A method may use these names, except on the receivers in the next table.
 
 ## Methods on built-in types
 

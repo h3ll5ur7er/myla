@@ -28,7 +28,7 @@ from unittest import mock
 from ._native import (
     CAN_BUILD_NATIVE,
     SKIP_REASON,
-    TEST_TARGET,
+    BUILD_TARGET,
     Program,
     build_and_run_full,
     native_build,
@@ -177,7 +177,7 @@ class Headless(unittest.TestCase):
             out = run_both(OPENED, {"MYLA_WINDOW": "headless", "MYLA_WINDOW_EVENTS": events})
         self.assertEqual(out, (f"no display: {events}:2: unknown event 'wiggle'\n", "", 0))
 
-    @unittest.skipIf(TEST_TARGET in ("wasm32-wasi", "x86_64-windows"), "Linux's X11")
+    @unittest.skipIf(BUILD_TARGET in ("wasm32-wasi", "x86_64-windows"), "Linux's X11: DISPLAY means nothing to Windows' or wasm32's programs")
     def test_no_display_is_an_error_not_a_hang(self):
         env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "MYLA_WINDOW")}
         with mock.patch.dict(os.environ, env, clear=True):
@@ -355,7 +355,7 @@ def xvfb_display():
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
 @unittest.skipUnless(shutil.which("Xvfb"), "Xvfb isn't installed: the end-to-end test of X11 needs it")
-@unittest.skipIf(TEST_TARGET in ("wasm32-wasi", "x86_64-windows"), "Linux's X11")
+@unittest.skipIf(BUILD_TARGET in ("wasm32-wasi", "x86_64-windows"), "Linux's X11: DISPLAY means nothing to Windows' or wasm32's programs")
 class X11(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

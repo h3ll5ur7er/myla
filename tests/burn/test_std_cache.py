@@ -27,13 +27,15 @@ from ._tools import STDLIB_ROOT, selfhost_tool
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir, os.pardir))
 
 # a runtime error inside a body of std.list, which the loader reads late:
-# its message names the place in the library's file (std.option's `expect`
-# reports its caller's position since MYLA-435)
+# its message names the place in the library's file. An index out of range
+# inside `swap` (std.option's `expect` and std.list's `chunks` report their
+# caller's position, MYLA-435, MYLA-628)
 PANIC = """fun main() {
     let xs = [3, 1, 2]
     print(xs.sorted()[0])
-    let n = 0
-    print(xs.chunks(n).len())
+    var ys = xs
+    ys.swap(0, xs.len() + 4)
+    print(ys[0])
 }
 """
 
@@ -156,7 +158,7 @@ class WithAndWithoutTheCache(unittest.TestCase):
     def test_an_error_in_a_body_read_late_is_at_its_place(self):
         code, out, err = self.carried["panic run"]
         self.assertEqual((code, out), (1, "1\n"))
-        self.assertRegex(err, r"^runtime error: chunks: size 0 isn't positive\n  --> .*/std/list\.my:\d+:\d+\n")
+        self.assertRegex(err, r"^runtime error: list index 7 out of bounds \(len 3\)\n  --> .*/std/list\.my:\d+:\d+\n")
         self._same("panic")
 
 

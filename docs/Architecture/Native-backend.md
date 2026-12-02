@@ -109,7 +109,7 @@ Two primitives give the one-sided orders: `__load_acq64` (`ldar`) and `__store_r
 
 ## Runtime helpers
 
-The generated code reaches the runtime four ways, the same on every target ([[MYLA-162]], [[MYLA-263]]): std.rt's functions under their Myla names (`myla_std$rt$stat`; lowering maps a primitive's name to its function, `__stat` to `std$rt$stat`, in `myla_runtime_function` of [[selfhost/lower.my]]); a few of them also under the name the code calls (`.set __alloc, myla_std$rt$alloc`); the per-type routines, built as IR; and the target's runtime file for what Myla can't express. Checked against the assembly of the compiler itself (2026-11-07, [[MYLA-298]]).
+The generated code reaches the runtime four ways, the same on every target ([[MYLA-162]], [[MYLA-263]]): std.rt's functions under their Myla names (`myla_std$rt$stat`; lowering maps a primitive's name to its function, `__stat` to `std$rt$stat`, in `myla_runtime_function` of [[selfhost/lower.my]], which asks the builtins' table, `is_rt_function_code` of [[selfhost/builtins.my]], for a builtin and names the lowering's own helpers itself); a few of them also under the name the code calls (`.set __alloc, myla_std$rt$alloc`); the per-type routines, built as IR; and the target's runtime file for what Myla can't express. Checked against the assembly of the compiler itself (2026-11-07, [[MYLA-298]]).
 
 | Group | Entries |
 | --- | --- |

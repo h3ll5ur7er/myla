@@ -9,7 +9,7 @@ import unittest
 
 from tests.burn._targets import program_excuse
 from tests.burn._tools import STDLIB_ROOT, peak_memory, selfhost_tool
-from tests.burn._native import (CAN_BUILD_NATIVE, SKIP_REASON, TEST_TARGET, Program, build_and_run, build_and_run_full, interpret,
+from tests.burn._native import (CAN_BUILD_NATIVE, HOST_TARGET, SKIP_REASON, TEST_TARGET, Program, build_and_run, build_and_run_full, interpret,
                                 native_build, run_argv, run_file_both_now, selfhost_run, shown, write_program)
 
 PROGRAMS = {
@@ -11629,8 +11629,13 @@ class TestCompilerParity(unittest.TestCase):
         want = "55\n9\n10\ngröße\n"
         myla = selfhost_tool("main")
         root = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, os.pardir)
-        runners = {"x86_64-linux": [], "aarch64-linux": ["qemu-aarch64"],
+        # how each target's program runs here: the host's own directly, the
+        # others under their emulator; None: built only (x86-64 Linux's has
+        # none, on a Windows or aarch64 host)
+        runners = {"x86_64-linux": None, "aarch64-linux": ["qemu-aarch64"],
                    "wasm32-wasi": ["node", os.path.join(root, "tools", "wasm", "run.mjs")], "x86_64-windows": ["wine"]}
+        if HOST_TARGET in runners:
+            runners[HOST_TARGET] = []
         tools = {"x86_64-linux": ["as", "ld"], "aarch64-linux": ["clang", "ld.lld"], "wasm32-wasi": ["clang", "wasm-ld"],
                  "x86_64-windows": ["clang", "llvm-dlltool", "lld-link"]}
         unicode = os.path.join(root, "examples", "unicode.my")
@@ -11647,7 +11652,7 @@ class TestCompilerParity(unittest.TestCase):
                         built = subprocess.run([myla, "build", entry, "-o", out, "--target", target, *flags],
                                                capture_output=True, text=True, timeout=120)
                         self.assertEqual((built.returncode, built.stderr), (0, ""))
-                        if entry == path and (not runner or shutil.which(runner[0])):
+                        if entry == path and runner is not None and (not runner or shutil.which(runner[0])):
                             ran = subprocess.run([*runner, out], capture_output=True, text=True, timeout=120)
                             self.assertEqual((ran.stdout, ran.returncode), (want, 0))
             # every target's assembly writes the bytes outside ASCII as `$xx`,
