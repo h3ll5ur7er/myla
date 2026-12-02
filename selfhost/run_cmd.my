@@ -70,6 +70,18 @@ pub fun cmd_run(file: str, opts: LoadOptions, prog_args: [str], root: str) -> in
         eprintln(format("myla: '{}' was not found, so the program is interpreted (`myla interp`); building it needs {}", missing, toolchain(target, host()).needs))
         return cmd_interp(file, opts, prog_args)
     }
+    // a build touches megabytes of fresh heap (MYLA-608)
+    heap_huge_pages()
+    // compiled before the cache is touched: a program with an error leaves
+    // nothing there
+    let c = match compile_program(file, opts, false, true, target) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln(e)
+            return 1
+        },
+    }
+    for w in c.warnings { eprintln(w) }
     // the manifest goes first: from here on the entry holds no program a
     // run would take, until the new one is in place; then the old program
     // (still running elsewhere on Windows, it stays, without a manifest)
@@ -84,17 +96,6 @@ pub fun cmd_run(file: str, opts: LoadOptions, prog_args: [str], root: str) -> in
         },
     }
     sweep_scratch(entry, scratch)
-    // a build touches megabytes of fresh heap (MYLA-608)
-    heap_huge_pages()
-    let c = match compile_program(file, opts, false, true, target) {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln(e)
-            let gone = remove_dir_all(scratch)
-            return 1
-        },
-    }
-    for w in c.warnings { eprintln(w) }
     let built = join(scratch, "program" + target.exe_suffix)
     if link_program(c, built, target, false) != 0 {
         let gone = remove_dir_all(scratch)

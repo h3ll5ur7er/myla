@@ -174,8 +174,7 @@ class RunBuilds(_Layout):
         self.assertEqual(proc.returncode, 1)
         self.assertIn("type error: cannot assign value of type 'str'", proc.stderr)
         self.assertEqual(proc.stdout, "")
-        for e in self.entries():
-            self.assertEqual(os.listdir(os.path.join(self.cache, "myla", "run", e)), [], e)
+        self.assertEqual(self.entries(), [], "the cache untouched")
 
     def test_the_cache_builds_nothing_for_an_unchanged_program(self):
         self.write("deep.my", DEEP)
