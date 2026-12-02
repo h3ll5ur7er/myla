@@ -2,7 +2,7 @@
 id: MYLA-985
 title: "std.window: windows, events and a surface; the headless backend"
 type: feature
-status: in-progress
+status: review
 priority: high
 labels: [stdlib, gui, platforms, design]
 ---
@@ -12,7 +12,7 @@ D314: the window layer is a std module. This task is its interface and the backe
 - **Package:** W of round 8, beside [[MYLA-984]]
 - Work by the lane rules of [[Project/Follow-up-plan#round-8-2026-12-01]]: touch only the files this task owns; don't commit seeds or `selfhost/embedded_std.my`.
 
-- [ ] The interface, as a short proposal in this task first (the owner reads it before the X11 backend builds on it): `Window`, `Event` (close, resize with scale, frame, key, text, pointer move and button, scroll, focus), `Key` and `Modifiers` (shared with or converted from `std.term.Key`), `WindowError` with `Unsupported` (D132), `open(title, width, height)`, `await w.next_event()`, `w.present(img: Image8, damage: [Rect])`, `w.request_frame()`, `w.set_title`, `w.close()`
+- [x] The interface, as a short proposal in this task first (the owner reads it before the X11 backend builds on it): `Window`, `Event` (close, resize with scale, frame, key, text, pointer move and button, scroll, focus), `Key` and `Modifiers` (shared with or converted from `std.term.Key`), `WindowError` with `Unsupported` (D132), `open(title, width, height)`, `await w.next_event()`, `w.present(img: Image8, damage: [Rect])`, `w.request_frame()`, `w.set_title`, `w.close()`
 
 ## Proposal: the interface (2026-12-02, before the code)
 
@@ -64,8 +64,21 @@ Proposed decision:
 |---|------|----------|-----------|
 | D328 | 2026-12-02 | **`std.window`'s `Window` is a struct the program owns, with `var self` methods; `next_event` is the only async one** ([[MYLA-985]]). Its `Key` is its own enum with `term_key` to std.term's; a frame is asked for (`request_frame`) and comes as an event with the injected clock's time; the headless backend is chosen by `headless(…)` or by `MYLA_WINDOW=headless` at `open` | An actor would make `present` and every setter async and can't implement a trait; a window's keys have releases and separate modifiers, which std.term's can't hold; frames on request let an idle program sleep and a test count them; an environment variable lets the same program run headless in a suite |
 
-- [ ] Backends chosen at `open`: `window.headless(width, height, scale)` always; the system's by `open`; `MYLA_WINDOW=headless` makes `open` headless, for tests of whole programs
-- [ ] The headless backend: `present` keeps the picture (`w.picture() -> Image8`), events are injected (`w.inject(e)`), frames come when asked for; no primitive, so it runs interpreted and on every target
-- [ ] The frame clock injected, so a test advances time ([[Project/GUI-plan/Testing-and-automation#what-it-needs]])
-- [ ] An example: a window that draws a counter with std.draw and std.font and counts key presses, run headless in the suites (its picture compared natively) and by hand on a display once [[MYLA-986]] exists
-- [ ] `Window.md`; the lazy-loading guard (D258, D283) unchanged for a hello world
+- [x] Backends chosen at `open`: `window.headless(width, height, scale)` always; the system's by `open`; `MYLA_WINDOW=headless` makes `open` headless, for tests of whole programs
+- [x] The headless backend: `present` keeps the picture (`w.picture() -> Image8`), events are injected (`w.inject(e)`), frames come when asked for; no primitive, so it runs interpreted and on every target
+- [x] The frame clock injected, so a test advances time ([[Project/GUI-plan/Testing-and-automation#what-it-needs]])
+- [x] An example: a window that draws a counter with std.draw and std.font and counts key presses, run headless in the suites (its picture compared natively) and by hand on a display once [[MYLA-986]] exists
+- [x] `Window.md`; the lazy-loading guard (D258, D283) unchanged for a hello world
+
+## What was built (2026-12-02, round 8 lane W)
+
+The interface as proposed above, plus `id()` and `screenshot()` (X11's XID and GetImage; a headless window's picture), which the end-to-end test of [[MYLA-986]] needed. Public names of `std.window`: `open`, `headless`, `Window` (`next_event`, `present`, `request_frame`, `set_title`, `title`, `size`, `scale`, `close`, `is_headless`, `id`, `screenshot`, `set_clock`, `now`, `inject`, `picture`, `presented`, `advance`), `Event`, `Key`, `Modifiers`, `modifiers`, `no_modifiers`, `Button`, `WindowError`, `FRAME_NS`, `term_key`, `key_name`, `key_of_name`, `key_of_keysym`, `parse_event`, `parse_events`.
+
+**Evidence.**
+
+- Before: `python3 -m unittest tests.burn.test_window` failed 4 of 4 (no module `std.window`). After: the headless tests pass (events in order, frames and their virtual clock, a picture whole and by a damaged rectangle, `Mismatch`, a resize keeping the picture, the close; `MYLA_WINDOW=headless` with an events file and a bad one; `NoDisplay` without `DISPLAY`), interpreter and native output equal.
+- `build/myla test lib/std/window.my --stdlib lib`: 39/39; `--native`: 39/39 (the text form, key names, `term_key`, keysyms, modifiers, scroll buttons). `build/myla check … --target aarch64-linux | wasm32-wasi | x86_64-windows`: ok.
+- `examples/window_counter.my`: registered in `test_examples_run` and `test_examples_compile`; its two `#test` cases pass interpreted and `--native` (the bitmap-font picture's CRC-32 `4013380165`); headless it prints the 64×32 picture a character a pixel and `crc 656441744`, the same from `myla run` and the built program. Run with `show` on Xvfb and three key presses sent: [[docs/Language/Standard-library/window-counter-x11.png]] (sha256 `0fc1443d…bd8ef`), the digit 3 in the test font and three bars; it printed `3 keys` after Escape.
+- [[Language/Standard-library/Window]], an index row on [[Language/Standard-library]], [[Language/Targets]]' row, the skill's section (both copies). Its tested block prints the same from both runners.
+- The lazy-loading guard: `python3 -m unittest tests.burn.test_lazy_std`, 11 tests OK (a hello world loads none of it).
+- `scripts/bootstrap.sh`: `OK: byte-identical fixpoint reached`.
