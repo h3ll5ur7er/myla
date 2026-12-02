@@ -2,7 +2,7 @@
 id: MYLA-979
 title: "std.font: text that follows a canvas's scale, and a bounded glyph cache"
 type: improvement
-status: todo
+status: in-progress
 priority: medium
 labels: [stdlib, fonts, gui]
 ---
