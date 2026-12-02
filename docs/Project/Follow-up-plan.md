@@ -253,3 +253,31 @@ Unused numbers are given back at the end; the image branch had to renumber its t
 4. Writes the proposed decisions into `Decisions.md` for the owner to accept, replaces the private helpers, renumbers nothing.
 5. Re-runs the GUI plan's probes on the merged tree ([[Project/GUI-plan/Rendering]]: the frame's times and the picture's bytes) and records what the speed and drawing packages changed.
 6. Opens one pull request for wave 1 with every lane's evidence linked, and reports what is left.
+
+### Wave 1's outcome (2026-12-02)
+
+All twelve packages and the two side lanes (R, the review; P, the proposals) ran and are merged on the round's branch, in 156 commits. The board went from 85 tasks to work on to 128 in `review`, 13 `in-progress` and 69 in `todo` or `backlog` (671 tasks, the round's follow-ups included).
+
+| Package | Result |
+| --- | --- |
+| L1, L2 | [[MYLA-589]], [[MYLA-988]], [[MYLA-987]], [[MYLA-989]], [[MYLA-991]] and [[MYLA-990]] (both steps) built; D315 to D321 proposed. Where the two met (a leading `.` after a block's `{`, the grammar's sampler, the tree-sitter conflicts of a trailing block) was settled after the merge |
+| C | Eleven bugs fixed, among them the review's native miscompile ([[MYLA-1101]]) and [[MYLA-1100]]; [[MYLA-902]] in part |
+| S | [[MYLA-949]], [[MYLA-951]] and [[MYLA-929]]'s first step built; [[MYLA-950]], [[MYLA-947]] and [[MYLA-368]] in part ([[MYLA-1020]], [[MYLA-1021]]) |
+| T | [[MYLA-992]], [[MYLA-531]], [[MYLA-296]], [[MYLA-885]] and, after the `Stage:` commit, [[MYLA-887]]; [[MYLA-928]] in part ([[MYLA-1030]]); [[MYLA-504]] left, with the reason |
+| W | [[MYLA-984]], [[MYLA-985]], [[MYLA-986]]: a window on a real X server (Xvfb), no primitive of its own |
+| F, D, U | [[MYLA-976]] to [[MYLA-982]] and [[MYLA-983]]; then [[MYLA-1102]] from the review |
+| M | [[MYLA-628]], [[MYLA-911]] with [[MYLA-910]], [[MYLA-927]], [[MYLA-189]]'s tools; [[MYLA-530]] and [[MYLA-377]] measured and found not worth doing |
+| X | [[MYLA-799]], [[MYLA-630]], [[MYLA-739]] |
+| B | [[MYLA-194]], [[MYLA-582]], [[MYLA-195]], [[MYLA-155]], [[MYLA-234]], [[MYLA-193]]; [[MYLA-288]] in part |
+| R | [[Project/Review-2026-12-02]]: 50 accept, 13 with a note, 4 reopen, 8 that need Windows; four bugs, [[MYLA-1101]] to [[MYLA-1104]] |
+| P | [[Project/Proposals]]: four proposals for the owner |
+
+What the coordinator did beside merging: the seeds staged once (all three are the current compiler, so `lib/std/` and `selfhost/` may use the round's syntax); D315 to D334 written as proposed decisions; the tree-sitter grammar's conflicts for a trailing block; `Truncation.Off` and the X11 events' `MouseButton`, two variant names that read as other names; the pinned expectations re-pinned (115 token files lose NEWLINE tokens, no tree changes).
+
+What the full suite found on the merged tree (`scripts/test.sh`, 2,167 tests): aarch64 programs with tasks didn't assemble, because [[MYLA-887]]'s `__clock_ts` sits at offset 4800 of a worker's block and an `add`'s immediate holds 12 bits (no lane could see it: the offset is used only after the `Stage:` commit); and five expectations the round's changes moved. With those fixed every suite that had failed passes when run again; the one failure left is [[MYLA-1105]], an image test that depends on the installed Pillow. The whole suite wasn't run a second time after those fixes.
+
+What a lane couldn't check: nothing ran on Windows or on aarch64 hardware (CI's `burn-windows` and arm jobs do); aarch64 ran under qemu. The container was restarted once with fourteen lanes at work, most likely out of memory; six at a time went through.
+
+Rendering, measured before and after on the GUI plan's probe ([[Project/GUI-plan/Rendering#after-round-8]]): a 960×640 frame 3.2 ms → 0.85 ms, a 1080p page of 5,680 glyphs 16–17 ms → 5.1 ms, the picture the same bytes.
+
+Left for wave 2 beside its table above: [[MYLA-1103]], [[MYLA-1104]] (the review's two unassigned bugs), `#track_caller` on four of std.list's methods ([[MYLA-628]]'s open box), and the follow-ups the lanes filed (MYLA-993 to 996, 1000 to 1002, 1010, 1020, 1021, 1030, 1040 to 1045, 1050, 1060, 1061, 1070, 1071, 1080 to 1082, 1090, 1095).
