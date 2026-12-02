@@ -1,328 +1,3162 @@
 # Decisions
 
-The locked design decisions, newest first: the first ones while the language was designed (June 2026), the later ones as it grew (to D314 in December 2026). They are the "why" behind the rules on the [[Language]] pages. A decision is settled: changing one means adding a new numbered decision that supersedes it, not editing the old row, which gets an italic note naming the new one. A row may gain a dated clause when a later task applies its decision to a case it left out, as D170 did for bounds.
+The locked design decisions, newest first: the first ones while the language was designed (June 2026), the later ones as it grew (to D314 in December 2026). They are the "why" behind the rules on the [[Language]] pages. A decision is settled: changing one means adding a new numbered decision that supersedes it, not editing the old entry, which gets an italic note naming the new one. An entry may gain a dated clause when a later task applies its decision to a case it left out, as D170 did for bounds.
 
-Links in the early rows point at the design documents in [[Archive]], where those decisions are discussed in detail; the later rows link their tasks.
+Links in the early entries point at the design documents in [[Archive]], where those decisions are discussed in detail; the later entries link their tasks.
 
 ## Adding a decision
 
-Add a row at the top with the next number (D315, …), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add an entry with the next number at the top of its month's section and a line at the top of the index (or a row `| D<n> | <date> | <decision> | <rationale> |` anywhere on the page, then run `python3 scripts/decisions_to_headings.py`, which puts it in place), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
-## Log
+## Index
 
-| # | Date | Decision | Rationale |
-|---|------|----------|-----------|
-| D314 | 2026-12-01 | **The window layer is a std module** ([[MYLA-985]], [[MYLA-986]], [[Project/GUI-plan]]; changing D313 (1)'s "displays, windows and the GUI stay out"): `std.window` holds windows, their events and a surface to show an `Image8` on, with a backend per target (X11 first, over [[MYLA-984]]'s Unix sockets) and a headless one. The declarative framework above it, and its widgets, stay outside std for now | The owner's decision (2026-12-01). A window layer talks to the system: sockets and shared memory on Linux, `user32` and a callback on Windows, a host's imports on wasm, which only std may reach (the raw-memory primitives are an error outside it), and each target's copy is chosen by the loader as the platform modules are (D306). It is to drawing what std.term is to text: the place the pixels of std.draw (D313) go. The framework needs none of that, changes fastest, and isn't the only thing a window is for (a game, a plot, an image viewer) |
-| D313 | 2026-11-24 | *(1)'s "windows stay out" changed by D314: the window layer is `std.window`.* **Images, vision and fonts go into std** ([[MYLA-956]], [[Project/Standard-library-roadmap/Images-vision-and-fonts]]). (1) Image codecs, image processing, 2D drawing and TrueType fonts are std modules (`std.image`, `std.png`, `std.jpeg`, `std.gif`, `std.tiff`, `std.pnm`, `std.bmp`, `std.qoi`, `std.imageio`, `std.imgproc`, `std.draw`, `std.font`); displays, windows and the GUI stay out. (2) One generic `Image<S: Sample>` over `uint8`, `uint16` and `float32`, with the aliases `Image8`, `Image16`, `ImageF`. (3) Samples interleaved row-major in one `[S]` without row padding, the channel layout a runtime `Layout` (`Gray`, `GrayAlpha`, `Rgb`, `Rgba`). (4) One bare enum `ImageError` (D168) for every codec, std.imageio and std.imgproc. (5) Methods for what belongs to an image, free functions taking the image first (chained with `|>`) for algorithms, a `Canvas` with `var self` methods for drawing. (6) Freely licensed test files vendored under `tests/burn/data/`, their expected pixels made once with Pillow and committed; the tests need no third-party package. (7) std.jpeg decodes bit-identical to libjpeg's default (islow IDCT, fancy upsampling). (8) A small built-in bitmap font of Myla's own design; TrueType from files; an OFL font's subset vendored for the tests | The owner's acceptance of the page's recommendations (2026-11-24). Codecs, processing and font parsing are portable computation like std.compress; a module costs only the programs that import it. The generic type and the interleaved buffer were prototyped and measured (interleaved `[uint8]` 2.3 times faster natively than a list of pixel structs); `?` doesn't convert errors, so one error type keeps `imageio.load` one line per format; exact JPEG decoding lets tests compare pixels exactly on every target |
-| D312 | 2026-11-24 | **A read-only file is removed on Windows as on Linux** ([[MYLA-937]]): `remove_file` (and through it `remove_dir_all`, `myla clean --deps`, fetch's interrupted clone) clears a file's read-only attribute when its delete is denied for it and deletes it again, its attributes put back if that fails too; `Fs.md`'s note that such a file isn't removed on Windows (`PermissionDenied`) goes | The owner's acceptance of the recommendation of [[MYLA-926]] step 2 (2026-11-24). On Linux the directory's permissions decide, not the file's; Git makes its objects read-only, so without it a project's dependencies couldn't be cleaned on Windows. Go's `os.Remove` does the same |
-| D311 | 2026-11-24 | **A source file's path is written with `/` on Windows** ([[MYLA-931]], [[MYLA-930]], [[MYLA-926]]): the loader, the project tool and the diagnostics keep and print a path with `/` for each `\`, a drive (`C:/w/main.my`) or a share (`//srv/share/x`) as its root, `--> C:/Users/me/app/main.my:2:5`; a path shown relative to the working directory stays relative (`src/main.my`) | The owner's acceptance of the recommendation of [[MYLA-926]] step 2 (2026-11-24). One spelling on every machine, the one the loader compares and joins with; Windows' API, editors and terminals take `/`, so a path shown can be given back. Windows' `\` (rustc's, go's) would need a conversion at every print and recorded diagnostics per machine; the path as typed would mix spellings between an entry and its imports |
-| D310 | 2026-11-19 | **`myla test` puts itself in a job object of its own on Windows** ([[MYLA-819]], D300): `cmd_test`, `cmd_test_native` and `project_test` call `own_job()` first, so killing `myla test` takes the harness, its cases and what they started along | The owner's acceptance of the recommendation of round 7's follow-ups, wave 2 (2026-11-19). Parity with Linux, where `PR_SET_PDEATHSIG` and the watcher do this (D304). Only the runner in a job would leave the harness's own descendants when `myla test` itself is killed |
-| D309 | 2026-11-19 | **`OpenOptions.no_follow`: a link at the end of the path is an error on every target** ([[MYLA-842]]), `Other(40)` (ELOOP), Windows' open of the reparse point itself refused too | The owner's acceptance of the recommendation of round 7's follow-ups, wave 2 (2026-11-19). Windows' own behaviour, the link opened as a file of kind `Symlink`, would make the same program see a file on one target and an error on another; std.http refuses either |
-| D308 | 2026-11-19 | **A response its socket doesn't take at once waits parked until the socket can send more, holding no worker** ([[MYLA-833]], D269, D270), its time limit `write_ms` for each 64 KiB; the bytes of those that wait so stay within `workers` × `max_body_bytes`, as the request bodies kept parked do, past which a worker sends one itself | The owner's acceptance of the recommendation of round 7's follow-ups, wave 2 (2026-11-19). A room of `workers` responses starved under load (the dribbled-body test passed 0 of 5 beside 4 busy processes; with the room in bytes, 5 of 5); no room lets memory grow with the slow readers; a pool of sender tasks is held by as many slow readers. Past the room, starvation is still possible ([[MYLA-927]]) |
-| D307 | 2026-11-19 | **`static_files` follows a symbolic link below its root when where it leads is under where the root leads** ([[MYLA-841]], D260, changing D284): `fs.canonical` of both, and the path from the root's to the link's must pass the root's rules (no dot file, no device's name); a link out of the root stays 404, with no option | The owner's acceptance of the recommendation of round 7's follow-ups, wave 2 (2026-11-19). An option to serve links out of the root would let a link someone made under it publish anything the server can read. `canonical` is realpath's algorithm in Myla over one primitive (`__read_link`), the same on every target: Linux and WASI have no canonical-path call, and Windows' would respell the path |
-| D306 | 2026-11-19 | **A target's own copy of a module ends as the target's record says** ([[MYLA-758]], changing D223): a field `copies` (`_windows.my`, `_wasm.my`, `_aarch64.my`), no longer the name of the target's platform module, which a target may share | The owner's acceptance of the recommendation of round 7's follow-ups (2026-11-19). Once [[MYLA-758]]'s second half lands, aarch64 has no platform module of its own to name its copies after. An ending derived from the architecture would rename Windows' and wasm32's files, and a dummy `platform_file` would be a fiction |
-| D305 | 2026-11-19 | **Linux's platform layer is one module on both architectures, over the generic system calls** ([[MYLA-758]], D223): x86-64 makes the calls aarch64 does (`openat`, `newfstatat`, `mkdirat`, `unlinkat`, `renameat2`, `dup3`, `ppoll`, `epoll_pwait`, `clone`); the call numbers and the layouts that differ are a per-architecture copy (`std/linux_calls.my`, `std/linux_calls_aarch64.my`) | The owner's acceptance of the recommendation of round 7's follow-ups (2026-11-19). The recommendation of [[MYLA-716]]'s sixth proposal, whose form the owner accepted on 2026-11-17. The two modules differed in 47 places, 158 of their 229 differing lines system-call numbers; a shared module both import would declare each of its 85 `pub` functions again. `strace` of eleven suites before and after: only those substitutions |
-| D304 | 2026-11-19 | **On Linux the native test runner's watcher kills the running case's group when the runner dies** ([[MYLA-819]], D272): one watcher per run (`--watch-groups`), told each case's process ID | The owner's acceptance of the recommendation of round 7's follow-ups (2026-11-19). A case's own children outlived a killed harness. A subreaper parent per case costs a process per case; a parent-death signal caught by a handler of the runtime's would be a runtime and seed change |
-| D303 | 2026-11-19 | **Interpreted, the children a case started and didn't reap are killed with their descendants when the case ends** ([[MYLA-818]], D272), as natively its process group is; the descendants are found through `/proc` where the platform has it | The owner's acceptance of the recommendation of round 7's follow-ups (2026-11-19). Parity with the native runner. An interpreted case's `sh -c "sleep …"` left its `sleep` running, as the shell forks it; a process group would need a spawn option of the platform's |
-| D302 | 2026-11-19 | **A float reads JSON's `null` as NaN** ([[MYLA-851]], D291): std.json writes a NaN and the infinities as `null` ([[MYLA-424]]), and `float64`'s and `float32`'s `from_json` read it back as NaN, as the linear algebra types do; an infinity comes back as NaN, an `Option<float>`'s `null` stays `None` | The owner's acceptance of the recommendation of round 7's follow-ups (2026-11-19). A NaN round-trips and every float in a document reads alike; the cost is that a `null` where a number belongs reads silently as NaN. `encode` returning an error would change every caller, and writing `NaN` or `Infinity` isn't JSON |
-| D301 | 2026-11-19 | **The tools built for wasm32 allow at most 256 operators, calls, fields and `else if` arms in one expression** ([[MYLA-826]], amending D279; the others 2,048): `MAX_CHAIN_WASM`, chosen by the target the tools were built for | The owner's acceptance of the recommendation of round 7's follow-ups (2026-11-19). V8's own stack, which a web page can't raise, held 532 `&&` and the shadow stack 273 method calls; 256 keeps the native tools' margin of about twice the room. A cheaper checker per level ([[MYLA-902]]) would let the limit go |
-| D300 | 2026-11-19 | **On Windows a test case's child is in a job object of its own** ([[MYLA-819]], `KILL_ON_JOB_CLOSE`, `std.platform.own_job()`), so a case killed past its time limit takes its children along; `myla test` is to be in one too | The owner's acceptance of the recommendation of round 7's follow-ups (2026-11-19). There are no process groups on Windows: a timed-out case's children were left behind. Under Wine a child dies with its parent's job and outlives a parent without one |
-| D299 | 2026-11-19 | **A stress test asserts only the orders its program establishes** ([[MYLA-781]]): t15's failure now happens inside the actor method it holds, and the sibling prints only if it got the actor after the failure | The owner's acceptance of the recommendation of round 7's follow-ups (2026-11-19). t15 printed `never` 13 of 4,000 times natively, 16 of 800 under qemu and 5 of 800 under Wine, and in 41 of 41 such runs the failure came after the sibling's suspension point: the test assumed an order its program didn't make, and no `await` missed a cancellation |
-| D298 | 2026-11-19 | **Where committed memory counts against a limit, std.rt commits a heap chunk in steps of `std.platform.HEAP_COMMIT`** ([[MYLA-861]], D106, D275): Windows 256 KiB, 0 elsewhere, through `reserve_memory` and `commit_memory` | The owner's acceptance of the recommendation of round 7's follow-ups (2026-11-19). 16 idle workers committed 8 to 13 chunks of 16 MiB on Windows, against Windows' commit limit; now none. The allocator's fast path is unchanged |
-| D297 | 2026-11-19 | **`ServerOptions.max_requests` counts answers sent** ([[MYLA-863]]): an answer whose connection closed under it gives its place back, and a request that would pass the limit, counting the answers being sent, waits for them | The owner's acceptance of the recommendation of round 7's follow-ups (2026-11-19). `serve_ready` counted an answer whose send failed, so `serve_n` stopped one request early and a kept-alive client's last request, sent again on a new connection, waited where nobody served: 60 of 60 runs wrong natively in a test sending exactly the limit, 300 of 300 right after |
-| D296 | 2026-11-19 | **Tests run on native runners; Wine is for local experiments only** ([[MYLA-759]], [[MYLA-926]], changing D213): CI is to run the Windows tests on a Windows runner (`windows-latest`) and the aarch64 tests on an arm64 runner (`ubuntu-24.04-arm`), not under Wine or qemu on x86-64 Linux. Wine and qemu stay for local runs, where no such machine is at hand (`scripts/test-target.py`, `tests/burn/_wine_run.py`), and gate nothing | The owner's decision (2026-11-19), in place of the proposal of PR #83 (Wine's runs behind a relay). Emulation is error-prone (MYLA-759: Wine's services held a program's pipes, and its prefix was set up while the suites ran; t15 under Wine), slow (installing Wine took up to 45 minutes of a 75-minute job) and doesn't show what the machine does (qemu runs in program order, so it can't show a memory-ordering bug), and it needs more build tools. The switch is [[MYLA-926]] |
-| D295 | 2026-11-18 | **The generated tests' full-size run is a job of its own on every push to master** ([[MYLA-800]], D262): `MYLA_GENERATED=full` with the run's number as `MYLA_GENERATED_SEED`, which a failure names with how to run it again; at full size every case runs and the seed draws nothing, so it is passed for what later draws at full size | The owner's acceptance of the recommendation of round 7's wave B (2026-11-18). A failure names its commit, as a nightly run's wouldn't; 24 minutes beside the other jobs, with no apt. The alternatives: the sample on master with a per-run seed (74 s, the space turned over in about a dozen runs), or the sample on every push and full size on a schedule |
-| D294 | 2026-11-18 | **A master commit's CI run is never cancelled** ([[MYLA-800]], D207): the workflow's concurrency group is the commit for a push and the ref otherwise, and only a pull request's newer push cancels its older run; the `pages` job deploys one at a time | The owner's acceptance of the recommendation of round 7's wave B (2026-11-18). `cancel-in-progress` on the branch's group let a second merge cancel the first one's run and its seeds and tools ([[MYLA-629]]'s follow-up); `cancel-in-progress: false` with one group per ref still loses a pending run when a third arrives, as GitHub keeps one pending run per group. Left open: an older run's deploy that starts after a newer one's shows the older site until the next merge |
-| D293 | 2026-11-18 | **`XmlStreamReader.read_event` may be called again after an `Io` error** ([[MYLA-797]], [[MYLA-857]]) and goes on where it stopped, the bytes read before the failure kept; its iterator still ends at the first error | The owner's acceptance of the recommendation of round 7's wave B (2026-11-18). Over a source that would block, a read that would block is an `Io` error, and the reader must be able to go on; `fill` dropped the bytes read before a failed read in the same pass. `std.csv`'s stream reader ends at an error on purpose, and stays so |
-| D292 | 2026-11-18 | **D258's laziness is decided by the loader from the program's text** ([[MYLA-796]]): std.float, and through it std.math, is loaded when a module calls a method by one of std.float's 40 names (`.sqrt(`, `x . abs ()`, `.max<`) or has an impl on a float type | The owner's acceptance of the recommendation of round 7's wave B (2026-11-18). The alternative, the checker loading the module at the first float method it doesn't find, is exact but needs a module loaded, renamed and merged mid-check. The names over-approximate only for an integer's `abs`, `min`, `max`, `pow`, `clamp` and `signum`, which then cost what every program paid before. A hello world's `myla check` went from 25.5 M to 21.4 M instructions |
-| D291 | 2026-11-18 | **The linear algebra types read a `null` component as NaN** ([[MYLA-796]]), as std.json writes a NaN; a plain float doesn't yet ([[MYLA-851]] decides that) | The owner's acceptance of the recommendation of round 7's wave B (2026-11-18). `json.encode` of a NaN vector gave `[null,null]`, which didn't decode; whether a document's `null` may read as any float silently is a wider choice, left to [[MYLA-851]] |
-| D290 | 2026-11-18 | **`MatN.inverse` is `None` when its determinant is 0 or not finite, or the inverse isn't** ([[MYLA-796]]): the adjugate over the determinant, the matrix scaled by powers of two where the determinant under- or overflows; `Matrix.inverse` by its pivots, `None` for a pivot of 0 | The owner's acceptance of the recommendation of round 7's wave B (2026-11-18). An exactly singular matrix of small integers has a determinant of exactly 0, and `1e-200 · I` has an inverse; a tolerance (n·ε) would also refuse a badly scaled matrix that has one, by a threshold no caller sees. As numpy's `inv` and glam: a matrix singular only by rounding still gets huge elements |
-| D289 | 2026-11-18 | **std.json keeps 800 significant digits of a number and a sticky one** ([[MYLA-795]]): a number of any length is accepted, the digits past 800 replaced by a 1 where any of them isn't 0, the exponent made up for them | The owner's acceptance of the recommendation of round 7's wave B (2026-11-18). A halfway point between two float64s has at most 767 significant digits, so the rounding is that of all the digits; std.num's parse was quadratic in them (64,000 digits in 11 s, four 300 kB bodies stopped a server). Refusing long numbers would refuse valid JSON |
-| D288 | 2026-11-18 | **A response body sent from a file is `Response.file`** ([[MYLA-795]], D260): a path, which `text()`, `bytes()` and `format_response` read, and which the server opens when it sends the response and streams 64 KiB at a time | The owner's acceptance of the recommendation of round 7's wave B (2026-11-18). A body enum would change every use of `r.body`, and a producer closure can't sit in a `#derive(Eq)` `Response`; a 200 MB file is sent with 4 MB of memory (122 MB when read whole) |
-| D287 | 2026-11-18 | **`static_files` refuses a path segment with `~` followed by a digit** ([[MYLA-795]], D260) | The owner's acceptance of the recommendation of round 7's wave B (2026-11-18). On Windows a short name such as `TOPSEC~1.TXT` can name `.topsecret` and get past the dot file rule; a real name with `~1` is rare |
-| D286 | 2026-11-18 | **`static_files` refuses dot files by default, `.well-known` too; `static_files(prefix, dir, dot_files = true)` serves them** ([[MYLA-795]], D260, D136) | The owner's acceptance of the recommendation of round 7's wave B (2026-11-18). One defaulted argument settles it without a new type; a `StaticOptions` struct can come with the first second option |
-| D285 | 2026-11-18 | **`..` in a path `static_files` serves is resolved** ([[MYLA-795]], D260): `/assets/sub/../app.css` is `app.css`, and a path that goes above the root is 404 | The owner's acceptance of the recommendation of round 7's wave B (2026-11-18). As Go's `path.Clean` and nginx; refusing every `..` would 404 a well-formed relative link in a served page |
-| D284 | 2026-11-18 | *Changed by D307: a link that stays under the root is followed.* **`static_files` refuses every symbolic link below its root**, one that stays inside too ([[MYLA-795]], D260) | The owner's acceptance of the recommendation of round 7's wave B (2026-11-18). D260 forbids links out of the root, and std.fs can't tell where a link leads (no `readlink` or canonical path); following one that stays inside needs a primitive staged on every target ([[MYLA-841]]) |
-| D283 | 2026-11-18 | **D258's guard allows 10 percent over the instruction counts measured** ([[MYLA-793]], [[MYLA-796]]), for `myla check` and `myla run` of a hello world; the bounds are lowered when a change makes the start cheaper | The owner's acceptance of the recommendation of round 7's wave B (2026-11-18). An implicit module of std.float's size is about 18 percent, so 10 catches it, and the checker's ordinary growth trips it less often than 5 would |
-| D282 | 2026-11-18 | **The driver takes the library root as the entry spells it when the two are one directory by device and file number** ([[MYLA-793]]) | The owner's acceptance of the recommendation of round 7's wave B (2026-11-18). A root reached through a symbolic link gave 18 duplicate-method errors. A `realpath` primitive would need staging and would show resolved paths in diagnostics |
-| D281 | 2026-11-18 | **D186's note goes only with an error that starts at the callee or its type arguments** ([[MYLA-793]], D186), not with one in the call's arguments alone | The owner's acceptance of the recommendation of round 7's wave B (2026-11-18). A plain argument error (`expected 'str', found 'int32'`) got the note proposing `(pair < int), str > (1, 2)`; the loader can't know the callee's type parameters, which the other way would need |
-| D280 | 2026-11-18 | **A lazily read module that doesn't parse reports the errors of the module parsed whole** ([[MYLA-793]], [[MYLA-413]]) | The owner's acceptance of the recommendation of round 7's wave B (2026-11-18). A body skipped short or long by a missing or extra brace left text read as declarations, and the error landed elsewhere than in an eager read (116 of 3,000 mutants); a skipper can't know a brace is missing before it reads past it |
-| D279 | 2026-11-18 | *Amended by D301: the tools built for wasm32 allow 256.* **An expression holds at most 2,048 operators, calls, fields and `else if` arms** ([[MYLA-793]], [[MYLA-545]]), a call counting 2 and a `|>` 3; past it, a parse error that says to split it with a `let` or a `match` | The owner's acceptance of the recommendation of round 7's wave B (2026-11-18). 6,000 `|>` or 20,000 `else if` arms overflowed the compiler's stack; aarch64's tools overflowed at 4,187 `&&` with 8,192 allowed, and a limit must hold on every host the tools run on (wasm32's still overflow sooner: [[MYLA-826]]) |
-| D278 | 2026-11-18 | **`SpawnError.Other`'s message is `could not start the program: error N`** ([[MYLA-798]], [[MYLA-770]]), not the system's words for N | The owner's acceptance of the recommendation of round 7's wave A (2026-11-18). N can be std's own number (`Other(24)`), for which Windows' words would be wrong; the number still names the cause |
-| D277 | 2026-11-18 | **Every Windows program with a console adds its control handler at start** ([[MYLA-798]], changing D230), so the console's code pages are put back after a default Ctrl-C | The owner's acceptance of the recommendation of round 7's wave A (2026-11-18). A default Ctrl-C left the console in UTF-8; adding the handler only where a program listens or goes raw missed the default case |
-| D276 | 2026-11-18 | **`env` on Windows matches names folding ASCII case only** ([[MYLA-798]]) | The owner's acceptance of the recommendation of round 7's wave A (2026-11-18). What Windows does for the names programs use: `env("PATH")` finds `Path`; full Unicode folding would differ from the system for no name a program uses |
-| D275 | 2026-11-18 | **A Windows program's workers' rings of ready frames are reserved at start and committed as they are touched** ([[MYLA-798]], D106) | The owner's acceptance of the recommendation of round 7's wave A (2026-11-18). Each 16-worker child committed 128 MiB at start (H12's commit-limit candidate). The heap can't do the same, as a system call writing into reserved memory fails ([[MYLA-861]]) |
-| D274 | 2026-11-18 | **On Windows, a close whose send or write goes on waits for it at most 30 seconds, then cancels it** ([[MYLA-798]], [[MYLA-706]]) | The owner's acceptance of the recommendation of round 7's wave A (2026-11-18). A peer that stopped reading held the handle and its buffer for good; a limit set by the program can come when one needs it |
-| D273 | 2026-11-18 | **A run-time format spec that doesn't fit its value's type is an error on both runners** ([[MYLA-792]], D139): `the format spec 'x' needs an integer, found 'float64'` | The owner's acceptance of the recommendation of round 7's wave A (2026-11-18). A literal spec that doesn't fit is a check error already; ignoring one at run time printed something else silently |
-| D272 | 2026-11-18 | **D259's details** ([[MYLA-792]]): 60 s by default, whole seconds, 0 for none; a case past it is `timed out after <n> s` whatever it expected, and runs no deferred block; on Linux each case's child leads a process group, killed when the case ends or passes the limit, and dies with the harness, which dies with `myla test` (`PR_SET_PDEATHSIG`); a child a signal ended has no record (D191), and a case's `process.args()` is the program only | The owner's acceptance of the recommendation of round 7's wave A (2026-11-18). A spinning case hung both runners, a killed run left its children, and a forged record of a killed child passed. A shorter default would fail slow but correct cases on emulators |
-| D271 | 2026-11-18 | **D245 amended: a busy worker also glances every 64 turns while its glances wake frames**, twice as many turns after each glance that wakes none, up to 1,048,576 ([[MYLA-794]], `glance_gap`) | The owner's acceptance of the recommendation of round 7's wave A (2026-11-18). Recovers the ping-pong beside a yielding task (93,121 round trips a second against 468) without the review's candidate's cost (every 64 turns whatever it finds: 1,441 ms against 73 to 88 ms for yielding tasks under Wine) |
-| D270 | 2026-11-18 | **The request bodies std.http keeps parked share `workers` × `max_body_bytes`** ([[MYLA-794]], [[MYLA-549]]); a body that would pass that room is answered 503 | The owner's acceptance of the recommendation of round 7's wave A (2026-11-18). 100 parked 4 MB bodies held 575 MB, now 160 MB; holding a worker per body would hand the server to slow clients |
-| D269 | 2026-11-18 | **Past `max_connections`, std.http closes the parked connection that has waited longest since it last got on** ([[MYLA-794]]): parked, a head's first byte, or a body's last 16 KiB | The owner's acceptance of the recommendation of round 7's wave A (2026-11-18). A flood of begun one-byte requests closed 99 of 100 newcomers when the one whose limit ran out first went; now the flood's oldest go, and newcomers wait their turn (100 of 100 per wave) |
-| D268 | 2026-11-18 | **A method call on a place evaluates its indices and keys, then the elements before its last index, then its arguments, then finds the last element** ([[MYLA-791]], refining D193): a missing one is reported after the arguments (`g[5].put(val(7))` runs `val(7)` first) | The owner's acceptance of the recommendation of round 7's wave A (2026-11-18). The interpreter's order already, so only native code's output changed, the runner that disagreed; every element after the arguments would change the interpreter instead |
-| D267 | 2026-11-18 | **D95's walk follows a deferred block at its block's end** ([[MYLA-790]]) | The owner's acceptance of the recommendation of round 7's wave A (2026-11-18). Conservative: it may warn where an exit skips the await, but never misses one; following it at each exit would be exact and much more work |
-| D266 | 2026-11-18 | **A struct literal left of an operator is typed by itself where the right operand's type picks an impl alone, otherwise by the right operand** ([[MYLA-790]], [[MYLA-544]]) | The owner's acceptance of the recommendation of round 7's wave A (2026-11-18). `B { v: 1 } * b` took `b`'s type for `B` |
-| D265 | 2026-11-18 | **A literal operand takes the type of the only impl of its kind (integer or float) on its side of the operator** ([[MYLA-790]], D257); with none or several it keeps `int32` or `float64`, which then needs an impl | The owner's acceptance of the recommendation of round 7's wave A (2026-11-18). `2.0 * v` on a `vector32.Vec3` works without an annotation, and two impls never pick one silently; the review's 4,108 literal cases: 142 wrong before, none now |
-| D264 | 2026-11-18 | **A repeated impl is reported at the later impl, unless that one is the library's and the other the program's** ([[MYLA-790]], D257); a note names the other by its place, its file or its library module | The owner's acceptance of the recommendation of round 7's wave A (2026-11-18). The error lands where the program's author can act; before, it could land in the library's file |
-| D263 | 2026-11-18 | **A file `std.my` at a program's root is refused too, as a `std` folder is** ([[MYLA-790]], D255) | The owner's acceptance of the recommendation of round 7's wave A (2026-11-18). Either one names the module `std`; [[Language/Modules]] already said "file or folder" |
-| D262 | 2026-11-17 | **The generated tests run at full size on master** ([[MYLA-800]], [[MYLA-555]]): a master-only or scheduled CI step runs them with `MYLA_GENERATED=full` and a seed from the run number; a pull request keeps the fixed sample | The owner's acceptance of the review's recommendation ([[Project/Review-2026-11-17]], decision 8, 2026-11-17). A fixed sample (1,500 of 17,497 extreme calls, seed 555) never tries the rest; a seed per run turns the whole space over time, and a failure names its seed |
-| D261 | 2026-11-17 | **Windows paths past `MAX_PATH` get the `\\?\` prefix** ([[MYLA-798]], D215): std.platform makes a long path absolute and verbatim before it reaches the system, as Rust's standard library does | The owner's acceptance of the review's recommendation ([[Project/Review-2026-11-17]], decision 7, 2026-11-17). Without it a path past 260 characters fails on Windows unless the machine opted in; Rust's way works on every Windows Myla runs on |
-| D260 | 2026-11-17 | **std.http's `static_files` serves regular files under the resolved root only** ([[MYLA-795]], D202): a request's path is decoded and split on every separator the target knows, resolved, and must stay under the root; no dot files by default, no device names, no trailing dots or spaces on Windows, no symlinks out of the root, no FIFOs; a file is streamed, not read whole | The owner's acceptance of the review's recommendation ([[Project/Review-2026-11-17]], decision 6, 2026-11-17). `..%5c` escaped the root on Windows and `.env` was served; what other servers do by default (nginx, Go's `http.FileServer` with a guard, Python's `http.server` minus its dot files) |
-| D259 | 2026-11-17 | **A test case has a time limit** ([[MYLA-792]], [[MYLA-547]]'s third proposal): `myla test --timeout <s>` with a default, for both runners; a case past it fails as timed out, and the runner kills the child's process group when it ends or dies | The owner's acceptance of the review's recommendation ([[Project/Review-2026-11-17]], decision 5, 2026-11-17). A spinning case hung both runners, and killing `myla test --native` left the harness and its child behind |
-| D258 | 2026-11-17 | **An implicit module costs nothing until it is used** ([[MYLA-796]], [[MYLA-793]], D199): `std.float`'s methods are registered lazily and `std.math` is loaded only when a float method is called; a test pins a hello world's check and start-up instruction counts, with headroom | The owner's acceptance of the review's recommendation ([[Project/Review-2026-11-17]], decision 4, 2026-11-17). The implicit `std.float` added 4.6 M instructions (22 percent) to every `myla check` and about 5 M to every run, which no test caught |
-| D257 | 2026-11-17 | **Any module may implement any trait for any type** ([[MYLA-790]], D200; unlike Rust's orphan rule): an operator impl may live anywhere, as any other impl; two impls of the same trait with the same type arguments for the same type are an error wherever they are, both named. The operators page states the rule for a literal operand | The owner's decision (2026-11-17), against the review's recommendation of Rust's orphan rule: adding a trait to anything is a flexibility Myla offers over Rust. What it must not allow is two impls that say the same thing, which made `v * 2` resolve differently depending on what was imported |
-| D256 | 2026-11-17 | **`async` on a trait impl's method is refused where the trait's method isn't async** ([[MYLA-790]]): the operator traits, `Eq`, `Ord`, `Hash` and `Format`, until [[MYLA-434]] designs async trait methods | The owner's acceptance of the review's recommendation ([[Project/Review-2026-11-17]], decision 2, 2026-11-17). `v + v` called an async `add` from plain code: 6 interpreted, a segfault natively, an internal error on wasm32 |
-| D255 | 2026-11-17 | *Extended by D263: a file `std.my` too.* **A folder named `std` at a program's root is refused** ([[MYLA-790]], [[MYLA-584]], D57): the loader reports it, so a program's own module is never taken for the library's and gets none of its privileges | The owner's acceptance of the review's recommendation ([[Project/Review-2026-11-17]], decision 1, 2026-11-17). `Modules.md` said it was an error and it wasn't for `from .std.x import`; a program's own `std/process.my` made a function without a `return` pass (H2), and its `std/rt.my` broke every build. Taking each privilege by the loader's root instead would leave the names to collide |
-| D254 | 2026-11-17 | **wasm32 gives WASI's block and character devices and sockets their `FileKind`, as Linux does** ([[MYLA-716]]): `/dev/null` is `CharDevice` on every target | The owner's acceptance of the recommendation (2026-11-17). They were `Other`; four lines of `kind_of_type` |
-| D253 | 2026-11-17 | **std.ioerror's `from_errno` reads a Linux errno on every target** ([[MYLA-716]]); std itself never calls it | The owner's acceptance of the recommendation (2026-11-17). It is public, and programs may call it with Linux's numbers: this documents what it already did, instead of removing or renaming it |
-| D252 | 2026-11-17 | **Running out of descriptors or handles is a cause code std acts on, `TOO_MANY_OPEN` and `TOO_MANY_OPEN_SYSTEM`** ([[MYLA-716]], D219), which an `IoError` shows as `Other(24)` and `Other(23)` on every target: Linux's EMFILE and ENFILE, Windows' TOO_MANY_OPEN_FILES and WSAEMFILE, and a full table of Windows' watched handles | The owner's acceptance of the recommendation (2026-11-17). std.http's `accept_fate` backs off on them on every target. A new `IoError` variant would break every exhaustive `match`; comparing each system's numbers in std.http would spread them; one code for both would make ENFILE 24 on Linux |
-| D251 | 2026-11-17 | **`SpawnError.WorkingDir` holds the `IoError` of why the working directory can't be entered** ([[MYLA-716]], refining D189), the same cause on every target, and `IoError` is `Eq` | The owner's acceptance of the recommendation (2026-11-17). `WorkingDir(2)` was a Linux errno on Windows too; the messages for NotFound, NotADirectory and PermissionDenied are unchanged, any other cause reads `could not enter the working directory: <IoError>` |
-| D250 | 2026-11-17 | **A Windows error code with no cause is `Other` of Windows' own code** ([[MYLA-716]], superseding D220, D219's letter): a full disk is `Other(112)`; where the platform module finds an error Windows has a code for, it gives that code (a name too long `Other(206)`, a file that isn't a program `Other(193)`). A failed write names a system's code in the target's words: std.system_error's `error_text`, a module with a copy per target (D223), `there is not enough space on the disk` on Windows and `Windows error N` for a code without words. wasm32 keeps Linux's numbers (MYLA-426), and the numbers std gives its own causes are the same on every target | The owner's acceptance of the recommendation (2026-11-17). `Other(28)` named a Linux errno that Windows never gives, where Windows' documentation and tools show 112. Offsetting Windows' codes past 4096 keeps them apart only for std; `FormatMessageW` at run time is localized and Wine's texts differ; an `__error_text` primitive would need a `Stage:` commit of the three seeds. Checking a program that imports std.io costs 48.6 M instructions, 49.2 M with the module |
-| D249 | 2026-11-17 | **std's cases that start processes start the test tool** ([[MYLA-727]]): the program running the cases, in a mode of its own, `<program> --test-tool <step>…` (the harness natively, `myla` interpreted; std.test's `tool_mode`), found with the primitive `__test_tool()` (natively `MYLA_TEST_TOOL`, which std.test's runner sets to its own path; interpreted, the running `myla`), under `MYLA_TEST_EMULATOR`; its steps stand in for `cat`, `sh`, `head`, `tr`, `wc`, `printf`, `sleep` and `true` | The owner's acceptance of the recommendation (2026-11-17). Every target with processes has that program, Windows too, at native speed and with no build of its own (std.process's cases: 35 of 51 under Wine before, all after). A helper built per run costs a link per `myla test`, a script run interpreted is too slow for the cases' 16 MiB pipes, and each target's own programs would make the cases differ by target. Each harness carries the tool's code, about 7 KB |
-| D248 | 2026-11-17 | **On COFF, a code range's `DW_AT_high_pc` is an address (`DW_FORM_addr`); ELF keeps a length (`DW_FORM_data8`)** ([[MYLA-757]]) | The owner's acceptance of the recommendation (2026-11-17). clang works a length out itself, an address is a relocation the linker fills in: `selfhost/main.my -g` assembled in 31–59 s with lengths, 2.5–6.5 s with addresses and 2.1–3.6 s without `-g` (2026-11-16, clang 18.1.3, over 478d656). The address everywhere would change Linux's `-g` output and its recorded abbreviation table for nothing GNU `as` needs |
-| D247 | 2026-11-17 | **`myla build -g --target x86_64-windows` writes Linux's DWARF into the `.exe`** ([[MYLA-757]], changing D216's "no debug information at first" for Windows): COFF's section flags (`"dr"`), section-relative offsets (`.secrel32`), D248's `DW_AT_high_pc`, and the printers' `.debug_gdb_scripts`; `lld-link /debug:dwarf /opt:ref` keeps it in the image, without a PDB and with the code as without `-g`. gdb and lldb read it, gdb under Wine too; the Microsoft debuggers don't, which CodeView would serve ([[MYLA-777]], after the unwind tables, [[MYLA-776]]) | The owner's acceptance of the recommendation (2026-11-17). The same DWARF as Linux's, so the same printers and tests; CodeView first would take as much code as today's DWARF writer and still need a natvis file, and DWARF in a separate file is one more file to keep beside the program |
-| D246 | 2026-11-17 | **A line typed at Windows' console ends with `\n`, as at a terminal on Linux** ([[MYLA-734]], D215): std.platform's `read` of a console reading lines gives the CR LF that ends one as `\n` (a CR that fills a read is dropped, its LF the next read's); a file's or a pipe's bytes stay as written, and `read_line` keeps a `\r` before `\n` on every target | The owner's acceptance of the recommendation (2026-11-17). Linux's terminal turns Enter into LF, so a program reads the same line on both, whatever reads it. Dropping `\r` in `read_line` everywhere would change what Linux programs read from CRLF files and leave a raw read with the CR; Python's translation of every stream goes against D215; Rust and Go keep the CR for their line readers to strip |
-| D245 | 2026-11-17 | *Amended by D271: also every 64 turns while its glances wake frames.* **A busy worker glances at the poller once a millisecond has passed since its last glance** ([[MYLA-755]], D124): `exec_run` reads the monotonic clock every so many turns (`glance_every`: about every 250 µs of turns, at most every 64, the spacing at most doubling from one read to the next) and glances once 1 ms has passed; each worker keeps its own times, no runtime variable | The owner's acceptance of the recommendation (2026-11-17). A glance every 64 turns came seconds apart while every worker ran 20 ms frames (a ready reader waited 1,060 ms, now under 200 ms). The clock at every turn costs a system call a turn on Linux (276 ms against 62 ms on a yield benchmark with a descriptor watched, BASE 61 ms, on Linux 2026-11-16); a shared time would need a seed staged for the same reads; a monitor thread would wake the process periodically, which D244 just ended |
-| D244 | 2026-11-17 | **Windows' console control handler tells the poller of a signal with a packet** ([[MYLA-744]], D230, D236): after writing the byte to std.signal's pipe, `__win_on_ctrl` posts a packet of no operation with the key 1 to the process's completion port (its handle in `__win_net`, none before there is a port), and the poller looks at the pipe for it or for the pipe's arm; the pipe is never looked at each millisecond | The owner's acceptance of the recommendation (2026-11-17). A program that only waited for a signal woke a thousand times a second (0.22 s of CPU in 5 s, now 0.00 s, 2026-11-16 at 0adad44 under Wine). An overlapped named pipe would make `signal_take`'s read overlapped for the same packet; an event that a thread-pool wait turns into a packet adds a hop through the pool |
-| D243 | 2026-11-16 | **std.rt's spin lock gives its CPU up after 64 spins, on every target** ([[MYLA-754]]): `take_lock` calls `os.yield_cpu` (`sched_yield` on Linux, `SwitchToThread` on Windows, nothing on wasm32) and spins again; an uncontended take is as before | The owner's acceptance of the recommendation (2026-11-16). Its locks are held for a few loads and stores, never across a wait, so a yielding waiter gets its CPU back soon; with more workers than CPUs, waiters spun through their time slices behind a preempted holder (16 workers on 4 CPUs under Wine: 4.7–5.3 s and 13.6–16.1 s of CPU, now 1.26–1.37 s and 0.5–0.6 s, `SOCKETS 200 50` at f0fd58f). Parking on the lock's word would cost a store on every release; yielding on Windows only would leave Linux's smaller convoy (32 workers: 0.42 s of CPU, now 0.22 s) |
-| D242 | 2026-11-16 | **A wait of Windows' poller takes every packet queued on its port, 64 a call, at most 4,096** ([[MYLA-753]], D236): while a call of `GetQueuedCompletionStatusEx` fills its 64 entries, the wait calls it again without waiting (`poller_drain`); each handle is still looked at once a wait | The owner's acceptance of the recommendation (2026-11-16). The port is a queue in arrival order that every arm and every operation's end adds to; a wait that took one batch left a ready handle seconds behind the rest (4.8 s in a Wine trace), past the HTTP server's 5 s for a request. A bigger single batch is bounded the same way; fewer packets would leave the backlog of operations' ends |
-| D241 | 2026-11-16 | **Every text file of the repository is checked out with LF line endings** (`.gitattributes`: `* text=auto eol=lf`, [[MYLA-709]]), whatever a Windows checkout's `core.autocrlf` | The owner's acceptance of the recommendation (2026-11-16). Any CRLF file that the compiler, the bootstrap or a test reads (sources, seeds, pinned outputs, docs the tests compare) would differ on Windows; covering only `*.my`, `*.s` and `*.sh` would leave the rest to each checkout's settings |
-| D240 | 2026-11-16 | **`scripts/update-seed.sh` writes the seeds of the targets it is given** (`scripts/update-seed.sh x86_64-windows`; all of them when given none, [[MYLA-709]], D207) | The owner's acceptance of the recommendation (2026-11-16). A new target's seed is added without rewriting seeds that still bootstrap the sources, as D207 asks: a seed changes only when it must |
-| D239 | 2026-11-16 | **The `bootstrap-windows` job publishes nothing; D233 stands** ([[MYLA-709]]): the `windows` job publishes the `myla.exe` and `myla-lsp.exe` built on Linux once they ran its cases on Windows | The owner's acceptance of the recommendation (2026-11-16). The bootstrap's `.exe` files are the same assembly (byte-identical `.s`), differing only in lld-link's timestamps; publishing them too would give two artifacts of one program |
-| D238 | 2026-11-16 | **The Windows seed is checked on Windows, by the `bootstrap-windows` job** (`scripts/bootstrap.sh` from `bootstrap/seed-windows.s` under Git Bash to the fixed point, then `scripts/check-seed.sh`; [[MYLA-709]], D214, D207), as the aarch64 seed is by `bootstrap-arm64`; on Linux `check-seed.sh` only reports whether it is the current compiler, and `MYLA_OS=windows MYLA_RUN=wine64` checks it under Wine on demand | The owner's acceptance of the recommendation (2026-11-16). Real Windows proves more than Wine (Git Bash, the image's LLVM, its paths); a Wine check in a Linux job (about 23 s and Wine's setup) would duplicate the job |
-| D237 | 2026-11-16 | **On Windows std.net looks names up itself, as on every target** ([[MYLA-706]]): the hosts file `%SystemRoot%\System32\drivers\etc\hosts` and the name servers `GetNetworkParams` gives (`net_config`) | The owner's acceptance of the recommendation (2026-11-16). `lookup`, `Resolver.lookup` and a resolver given by hand answer alike on every target; `GetAddrInfoW` (the system's resolver, its cache, LLMNR and DNS over HTTPS) would need a primitive on every target, the interpreter's included |
-| D236 | 2026-11-16 | **Windows' poller waits on one I/O completion port of the process's and gives std.rt readiness, not completions** ([[MYLA-706]], [[MYLA-726]]; supersedes D226): `GetQueuedCompletionStatusEx`, a wake posted with `PostQueuedCompletionStatus`; each armed handle has one operation going that ends when it may be ready (a read of no bytes, `AcceptEx`, `ConnectEx`, the send or the pipe write that would have waited, sent from a copy of at most 256 KiB; for a child's end a wait of the thread pool's that posts a packet), and a packet only makes the poller look again and give the event, or start the operation again; a watched handle lives until no packet is due for it, and a close while a send or a write goes on is done once it has ended. A child's pipes are named pipes, our end overlapped | The owner's acceptance of the recommendation (2026-11-16). `AFD_POLL`, what libuv, mio and wepoll use, goes through ntdll, which D212 leaves out; `ProcessSocketNotifications` isn't in Wine 9.0 nor before Windows 10 21H1; `WSAPoll` can't wait on pipes or processes |
-| D235 | 2026-11-16 | **The Windows job runs the concurrency stress programs 3 times on each worker count** ([[MYLA-708]]; 1, 4 and 16 workers) | The owner's acceptance of the recommendation (2026-11-16). Windows' memory order is x86-64's, which the burn job's own runs cover; what is Windows' own is the threads, the parking and the poller. bootstrap-arm64's 20 runs would cost about seven times the stress cases' share of the job |
-| D234 | 2026-11-16 | **A missing LLVM tool on the Windows runner skips `myla.exe`'s build case with an annotation** ([[MYLA-708]]), rather than failing the job | The owner's acceptance of the recommendation (2026-11-16). The image ships clang, lld-link and llvm-dlltool (LLVM 20.1.8 on 2026-11-16); a later image without one turns the job yellow, not red |
-| D233 | 2026-11-16 | **CI publishes each master commit's `myla.exe` and `myla-lsp.exe` as the artifact `myla-x86_64-windows-<sha>`** ([[MYLA-708]], D207, D213, D214): built on Linux by `windows-build`, published by the `windows` job once they ran there, a zip (90 days) | The owner's acceptance of the recommendation (2026-11-16). Only tools that ran on Windows are published; a zip, as no executable bit is to be kept |
-| D232 | 2026-11-16 | **A Windows program puts back at its exit the console's output mode that `enable_ansi` changed**, as it puts back the code pages ([[MYLA-707]], D215) | The owner's acceptance of the recommendation (2026-11-16). As D192 puts a raw terminal back on Linux; Rust's crossterm and Python leave escape sequences on |
-| D231 | 2026-11-16 | **On Windows `cbreak_mode` takes keys one at a time without echo** ([[MYLA-707]]), as the console echoes only a line it edits | The owner's acceptance of the recommendation (2026-11-16). `SetConsoleMode` refuses `ENABLE_ECHO_INPUT` without `ENABLE_LINE_INPUT`; echoing in std.term would read nothing while a program runs, which is the mode's point |
-| D230 | 2026-11-16 | *Changed by D277: every program with a console adds the handler at start.* **Windows' console control handler is one routine of the runtime's (`__win_on_ctrl`), added the first time a program listens for signals or makes the console raw and never removed** ([[MYLA-707]], D216, D192): while someone listens it writes the signal to std.signal's pipe and handles the event (after a close, a logoff or a shutdown it waits until the program ends itself or Windows' time runs out); else, while the console is raw, it puts the mode back and passes the event on to Windows' default; else it passes it on. A read of the console's lines that a Ctrl-C or a Ctrl-Break ends goes on: the handler counts them, and a read that gave nothing waits up to 100 ms for the count | The owner's acceptance of the recommendation (2026-11-16). Windows calls the last added handler first, so a second routine for raw mode would pass on a Ctrl-C the listener takes; a removal can race an event's thread already in the routine. Windows' `ReadFile` gives a Ctrl-C's read 0 bytes and no error (MYLA-708's runner), so the count, as Python's console reader waits for its SIGINT |
-| D229 | 2026-11-16 | **A temporary file's path on Windows is joined with `\`** ([[MYLA-722]]) | The owner's acceptance of the recommendation (2026-11-16). As Rust's `env::temp_dir().join` and Python's `tempfile` give it; `/`, which Windows takes, shows mixed (`C:\Temp/myla-…`) |
-| D228 | 2026-11-16 | **A Windows program imports each system function from its DLL through an import library of that DLL's** ([[MYLA-722]]): `windows_dlls` in selfhost/codegen.my names the DLL of every function that isn't kernel32's (bcrypt's `BCryptGenRandom`; `WaitOnAddress` and `WakeByAddressSingle` from `api-ms-win-core-synch-l1-2-0.dll`, ending D227's `GetProcAddress`), and the driver makes `<out>.<dll>.lib` of each DLL with a function called and links them all, so a program calling only kernel32 imports only it. Random bytes are `BCryptGenRandom` with the system's preferred generator. Windows 8 or later is needed | The owner's acceptance of the recommendation (2026-11-16). One table, and no call site's text changes; Microsoft's `Synchronization.lib` and Rust's std link the API set's DLL |
-| D227 | 2026-11-15 | **Windows wave 3's other proposals stand as built** ([[MYLA-703]], [[MYLA-704]], [[MYLA-705]]; the alternatives in the tasks): WaitOnAddress and WakeByAddressSingle are found at the start with `GetProcAddress` until wave 4 links a second import library; an access violation within 64 KiB below or 1 MiB above the stack pointer is a stack overflow too, and each thread keeps 64 KiB of stack for its report (`SetThreadStackGuarantee`); a Windows path is absolute as `ntpath.isabs` says (`\a` and `C:a` aren't); where Windows reports what Linux reports otherwise, a program gets Linux's error (a directory opened as a file `IsADirectory`, a path through a file `NotADirectory`, a too long name `Other(36)`); the temporary directory is `TMPDIR`, `TEMP`, `TMP`, else `.`; a batch file runs through `cmd.exe /e:ON /v:OFF /d /c` with its arguments quoted as Rust quotes them since CVE-2024-24576; a reaped child's whole status passes through the run's status words (`__set_run_status`), no primitive widened; a relative program path is this process's directory's, not the `cwd` given's | The owner's acceptance of the recommendations (2026-11-15). Each is the choice of Rust's or Python's standard library, or Linux's behaviour where a program would see a difference; the import library and the per-platform error texts ([[MYLA-716]]) are later steps |
-| D226 | 2026-11-15 | **Windows' poller waits on the program's own handles under a lock of its own, never held across the wait** ([[MYLA-705]], [[MYLA-703]]; *superseded by D236: an I/O completion port*): a wait copies the armed watches under the lock, waits without it (`WaitForMultipleObjects` on the processes and a wake event, a pipe looked at each millisecond) and records an event only for a watch still there, armed and the same; a watch forgotten wakes the wait and returns once it is over, so a handle is never closed while a wait holds it | The owner's acceptance of the recommendation (2026-11-15). With workers, std.rt watches and forgets under its own lock while another worker waits: the lock-free poller crashed in 2 of 6 runs of 200 children on 4 workers, the locked one in none of 15. A `DuplicateHandle` per wait would keep a pipe open after the program closed it and costs two calls a handle; [[MYLA-706]]'s completion port replaces the wait |
-| D225 | 2026-11-15 | **On Windows a program named alone is looked for in each of `PATH`'s entries with each of `PATHEXT`'s extensions, not in the working directory first** ([[MYLA-705]], D147); one named with a directory is itself, then itself with the extensions | The owner's acceptance of the recommendation (2026-11-15). It is D147's search, as on Linux, and Rust's since it stopped searching the working directory; CreateProcess's own search looks in places a Linux-minded reader wouldn't expect and appends only `.exe` |
-| D224 | 2026-11-15 | **On Windows `kill` ends a child with `TerminateProcess` and the exit code 1; a child's status is always `Exited`, with all 32 bits of its code** ([[MYLA-705]], D216) | The owner's acceptance of the recommendation (2026-11-15). Rust's, Python's and Go's `kill` do the same; 137 would pretend a shell's signal, and `Signaled(9)` a status Windows never reported |
-| D223 | 2026-11-15 | *Changed by D306: a copy ends as its target's record says.* **A module of the standard library may have a copy for a target, named as its platform module is** ([[MYLA-704]], D215): `std/path_windows.my` beside `std/platform_windows.my`, which the loader takes for `std/path.my` there (`for_target`), and `std/path_style_windows.my` for `std/path_style.my`, whose one constant std.fs and std.glob read. std.path is Windows' on Windows as Python's `os.path` is `ntpath`, and what it writes is `/` on every target | The owner's acceptance of the recommendation (2026-11-15). Checking a program that imports std.path stays at 26.8 M instructions (26.7 M before); both rule sets in one `path.my` cost 29.9 M on every target, std.platform's flag 40.4 M. `/` keeps a program's output the same on every target, and Windows reads it. Declarations chosen per target ([[MYLA-245]]) would replace the copies |
-| D222 | 2026-11-15 | **Windows runs its tasks on workers as Linux does** ([[MYLA-703]], superseding D221): threads of `CreateThread`, `MYLA_THREADS` or one per CPU of the process's affinity mask, at most 32; each thread's state block is the value of a TLS slot of its TEB (`TlsAlloc`, one of the 64 at `%gs:0x1480`), not `%fs`, which Wine holds; they park with WaitOnAddress and WakeByAddressSingle | The owner's acceptance of the recommendation (2026-11-15). The TEB's `ArbitraryUserPointer` would save a load but is a word the loader and debuggers may write; the PE's static TLS costs the same two loads and a TLS directory to write. 4 CPU-bound tasks under Wine: 3.6 s on one worker, 1.3 s on four |
-| D221 | 2026-11-15 | **Until Windows has threads, its tasks run on one worker** ([[MYLA-702]], [[MYLA-703]]; *superseded by D222: workers as on Linux*), as on wasm32 (D125): `MYLA_THREADS` is ignored there, and the worker's state block is addressed next to `%rip`, not through `%fs`, which Wine itself uses | The owner's acceptance of the recommendation (2026-11-15). Refusing a program with tasks would refuse every program that loads std.process (even for `exit`) or std.test, and with them `myla test --target x86_64-windows`; [[MYLA-703]] gives Windows its workers |
-| D220 | 2026-11-15 | *Superseded by D250: Windows' own code.* **A Windows error code with no cause is `Other` of Linux's errno of the same meaning, else of 4096 plus the code** ([[MYLA-702]], refining D219), as wasm32 maps WASI's ([[MYLA-426]]): `ERROR_DISK_FULL` is ENOSPC's `Other(28)`, "no space left on device"; a code Linux has no errno for is `Other(4096 + code)`, never taken for a Linux number | The owner's acceptance of the recommendation (2026-11-15). std's texts name Linux's numbers; a Windows code as it is would read as an unrelated errno in every message (`ERROR_NOT_SAME_DEVICE` 17 as "file exists") until [[MYLA-716]]'s per-platform texts |
-| D219 | 2026-11-15 | **The platform's errors are std.ioerror's cause codes** ([[MYLA-701]], under D209). A platform function that fails returns minus a cause code, a numbering of its own and not Linux's errnos: 1 to 21 `IoError`'s causes in its order, 32 to 35 those std acts on itself (`WOULD_BLOCK`, `IN_PROGRESS`, `BAD_HANDLE`, `NOT_A_TERMINAL`), 256 plus a system's own code for the rest. Each platform module maps its system's codes; an error type's `Other` shows Linux's errno for a cause it has no variant for, on every target, as before | The owner's acceptance of the recommendation (2026-11-15). A Windows code can't be read as a cause (`ERROR_FILE_NOT_FOUND` is 2, Linux's ENOENT too); nothing above the platform compares a system's number. Linux's errnos as the numbering would let an unmapped Windows code collide with one; a `Result<int64, IoError>` from every platform function would put an enum on the hot paths and std.ioerror into every program |
-| D218 | 2026-11-15 | **A file's permissions stay POSIX's bits on every target** ([[MYLA-701]], under D209). `Metadata.permissions` is `0o7777`'s bits everywhere: a platform without them gives what its system has as such bits (wasm32 from the kind, Windows from the read-only attribute: 0o444 or 0o666, 0o555 or 0o777 for a directory) and ignores the mode given to `make_dir` and `OpenOptions.mode`. The type bits are gone from every interface: a kind is `FileKind` | The owner's acceptance of the recommendation (2026-11-15). Programs that read or set `permissions` keep working on every target with one `std.fs`. Rust's portable `readonly: bool` or an `Option<int32>` would break them; a `readonly()` method can come beside the bits later |
-| D217 | 2026-11-15 | **A target is a record** ([[MYLA-700]]; the part of [[MYLA-262]] the Windows port needs). `selfhost/target.my`'s `Target` holds the OS, architecture, object format, the programs' suffix, the platform module (`std/platform_windows.my` for Windows), the tools from any machine and on the target's own, the emulator and whether its programs start processes; `parse_target` is the one place a name is read. A target the compiler can't build for yet is refused before the program is loaded. Windows' programs are `a.exe` and a project's `build/<name>.exe`, and start no processes (`spawns: false`, so a test harness runs its cases as runs of itself, as on wasm32) until [[MYLA-705]] | The owner's acceptance of the recommendation (2026-11-15). What differs between targets is in one place instead of strings and three-way chains, and the driver runs each target's tools by the record, naming a missing one. Refusing first says a Windows build isn't supported rather than listing a program's errors; Windows runs only `.exe` files by name; the first `myla test --target x86_64-windows` needs no `CreateProcess` |
-| D216 | 2026-11-14 | *Changed by D247: `-g` gives Windows DWARF debug information.* **What Windows defines differently** ([[MYLA-703]], [[MYLA-705]], [[MYLA-707]]). `exit(code)` passes the code with its 32 bits; tests compare `n & 255` as D191 does. Ctrl-C and the console's close event are SIGINT and SIGTERM to `std.signal`. A stack overflow is caught by a vectored exception handler on the guard page and reported as on Linux. No debug information at first, as on aarch64 | The owner's acceptance of the recommendation (2026-11-14, the Windows plan, [[MYLA-165]]). It keeps what the targets promise alike the same and leaves the rest to the Targets page; CodeView or DWARF in PE can come later |
-| D215 | 2026-11-14 | **Text and paths on Windows** ([[MYLA-702]], [[MYLA-704]]). Strings stay UTF-8 in Myla and are UTF-16 only in calls of the Windows API; `std.path` takes `/` and `\` and drive letters; `"\n"` is written as is, without a CRLF translation; the console is switched to UTF-8 | The owner's acceptance of the recommendation (2026-11-14, the Windows plan, [[MYLA-165]]). A program prints the same bytes on every target ([[Language/Targets]], "The same on every target") |
-| D214 | 2026-11-14 | **Windows is cross-built first, bootstrapped on Windows later** ([[MYLA-702]], [[MYLA-709]]). `myla build --target x86_64-windows` on Linux comes first, with `myla.exe` a CI artifact; the bootstrap on Windows, with a third seed and Git Bash, follows | The owner's acceptance of the recommendation (2026-11-14, the Windows plan, [[MYLA-165]]). The scripts are bash; D207 makes the third seed cheap when it comes; Git Bash is on GitHub's Windows runners |
-| D213 | 2026-11-14 | *Changed by D296: tests run on native runners, Wine only for local experiments.* **Windows is tested under Wine and on a Windows runner** ([[MYLA-702]], [[MYLA-708]]). Wine runs the target suites on CI's Linux runner, as qemu does for aarch64 (`MYLA_EMULATOR`); a `windows-latest` job runs what Wine can't prove, as `bootstrap-arm64` does | The owner's acceptance of the recommendation (2026-11-14, the Windows plan, [[MYLA-165]]). Wine is cheap and fits the harness, but isn't Windows: the console, IOCP and processes differ in places |
-| D212 | 2026-11-14 | **A Windows program links only system libraries, no C runtime** ([[MYLA-702]]). `kernel32`, `ws2_32` for sockets and `bcrypt` for random bytes; not `ntdll`'s native API | The owner's acceptance of the recommendation (2026-11-14, the Windows plan, [[MYLA-165]]). As the Linux programs use no libc: small, static and always present; `ntdll` is undocumented |
-| D211 | 2026-11-14 | **Windows builds with LLVM's assembler and linker** ([[MYLA-702]]). clang assembles the backend's GAS text into COFF objects, `llvm-dlltool` makes the import libraries from a list of the functions used, `lld-link` links the executable | The owner's acceptance of the recommendation (2026-11-14, the Windows plan, [[MYLA-165]]). D117 and D125 allow LLVM's assembler and linker; one toolchain on Linux CI and on Windows (LLVM for Windows ships both), and no Windows SDK |
-| D210 | 2026-11-14 | **The Windows port goes in steps, a feature `Unsupported` until its step** ([[MYLA-702]] to [[MYLA-707]]). A hello world as a static `.exe`; then memory, threads, thread-local state and stack overflow; files and paths; processes; the poller on IOCP and sockets; the terminal and signals. What isn't there yet is `Unsupported` (D129), as on wasm32 | The owner's acceptance of the recommendation (2026-11-14, the Windows plan, [[MYLA-165]]). Each step is tested, and the suites show what is left |
-| D209 | 2026-11-14 | **The platform interface in Myla's terms before the Windows port** ([[MYLA-701]], the part of [[MYLA-265]] the port needs). Platform functions give errors as Myla's causes (D129), a directory's entries as names and kinds, a file's kind and size, and the poller and processes as operations a target may lack; a test holds every platform module to the same functions | The owner's acceptance of the recommendation (2026-11-14, the Windows plan, [[MYLA-165]]). Translating Windows into Linux's shapes (errnos, `getdents64` records, `st_mode` bits, epoll) would be the port's largest and most fragile part; the same change removes wasm32's translation |
-| D208 | 2026-11-14 | **The website** ([[MYLA-159]]). An Angular 22 app in `website/` (standalone components, signals, zoneless, lazy routes), static, deployed to GitHub Pages by CI on a push to master; no backend, a learner's progress kept in the browser. Its docs are the wiki's language and library pages, converted at build time (`website/scripts/content.mjs`): the wiki stays the single source. Its API reference is generated from `lib/std` by the self-hosted parser (`tools/doc`). Every `myla` code block is a CodeMirror 6 editor running the real checker and interpreter (`play.wasm`, MYLA-158) in a Web Worker; this supersedes MYLA-159's Monaco. The learn area's exercises are `.my` files in `learn/` with `#test` cases, which CI checks fail as given and pass solved | The owner's choices (2026-11-14): CodeMirror 6, GitHub Pages, a full first version. CodeMirror is about 150 KB and cheap per instance, so a reference page can hold dozens of live editors, where Monaco is about 3 MB and heavy per instance; it also works on phones. Generating the docs and the reference from the wiki and the sources keeps them from drifting, and checking every example and exercise with the toolchain keeps them from going stale |
-| D207 | 2026-11-13 | **A seed is updated only when it can't bootstrap the sources; CI publishes each master commit's seeds and tools** ([[MYLA-629]]; supersedes D156). `bootstrap/seed.s` and `bootstrap/seed-aarch64.s` need not be the compiler of the sources they are committed with: they must bootstrap them (stage 0 builds the current compiler, stages 2 and 3 at the fixed point), checked by `scripts/check-seed.sh` and CI's bootstrap jobs, each seed on its own machine. When the compiler or the standard library starts using something the seed doesn't know (a primitive, a runtime variable, an attribute), the branch stages a new seed: a commit of the compiler's side, a `Stage:` commit of `scripts/update-seed.sh`'s seeds, then the use. `selfhost/embedded_std.my` stays required current. On a push to master CI uploads that commit's seeds for every target and each machine's `myla` and `myla-lsp` as workflow artifacts (90 days); tagged releases can replace them | The owner's decision (2026-11-13), before Windows adds a third seed. A seed in every pull request made every parallel pull request conflict on the seeds and grew the history with each one; an older seed that still bootstraps the sources is an older compiler whose output the fixed point proves. The seeds stay in the repository rather than only in artifacts or releases: artifacts expire (90 days at most on a public repository) and need a token to download, and a commit must bootstrap from what it carries; a release pinned by a lock file can come later |
-| D206 | 2026-11-13 | **Linear algebra in JSON is arrays** ([[MYLA-587]]). `Vec2`–`Vec4` are the arrays of their components (`[1.0, 2.0, 3.0]`), `Mat2`–`Mat4` of their elements column by column (16 numbers for a `Mat4`), `Quat` `[x, y, z, w]`, `Vector` the array of its elements, `Matrix` `{"rows", "cols", "data"}` with its data column by column; written by hand in the generated modules, not derived. A wrong length, an element that isn't a number, and a `Matrix` whose data doesn't fit its shape are errors with their path | The owner's choice (2026-11-13), of arrays, derived objects (`{"x": 1, …}`) or none. Arrays are what glTF, three.js and the GPU APIs use, so a later std.gltf reads a node's `translation`, `rotation` and `matrix` directly, and they are a third of the size. The cost, measured: the modules import std.json, which made checking a program that uses std.vector 34 → 47 ms and building it 148 → 174 ms (before the impls) |
-| D205 | 2026-11-13 | **Huge pages for the commands that check or compile** ([[MYLA-608]]). `myla check` and `myla build`, `gen_main` (the bootstrap's stages) and the language server ask for transparent huge pages for their heap at their start (std.rt's `heap_huge_pages`): every chunk mapped afterwards is advised `MADV_HUGEPAGE`, and the current arena goes on from its next 2 MiB boundary. A program, built or interpreted (`myla run`, `test`, `repl`), doesn't, unless it calls `heap_huge_pages` itself | The owner's acceptance of the recommendation (2026-11-13). A third of a hello world's check was page faults on a few MB of fresh heap: 5.05 to 5.72 ms of CPU and 1,130 faults before, 3.81 to 4.45 ms and 112 after (MYLA-359's 5 ms). For every program with tasks it would cost 0.2 ms at start and 2 MiB a worker; for an interpreted program, whose heap is the program's, an occasional stall of up to a second zeroing 2 MiB pages (round 6's follow-up). An environment variable would help only whoever sets it |
-| D204 | 2026-11-13 | **Polymorphic recursion is a type error for every command** ([[MYLA-543]]; with [[MYLA-415]], [[MYLA-544]]). A generic function that asks, directly or through others (a lambda, a method, an imported module, a generic type), for an instance of itself with a larger type (`grow<T>` calling `grow<[T]>`) is refused at the call that makes the type larger, by `myla check`, `run` and `build` alike, whether or not the program calls it. The checker refuses what it can see; the build's instance limit refuses what it can't (a recursion through a trait's method, whose impl depends on the type) | The owner's acceptance of the recommendation (2026-11-13). `myla check` said `ok` and the interpreter ran what `myla build` refused; an error only some commands give is a program that works until it is built. As D119 refuses a `become` the build can't make, and as Go's instantiation-cycle rule. The alternatives: only in `check` and `build`; only a recursion reachable from `main`; the build alone |
-| D203 | 2026-11-13 | **`#track_caller`** ([[MYLA-435]]). A function, or a method of a type's own `impl` (generic too), under `#track_caller` reports its caller's position: its `panic`, `assert` and `unreachable` fail at its call, and a call from one such function to another passes its own caller's position on; the other runtime errors in it (an index, a key, an overflow) keep their own position, and so does a lambda in it. Open to every program. Natively the position travels as a hidden last argument word, the address of the call's position record, so the attribute is refused on an async function, an actor's or a trait impl's method and the entry point, and such a function can only be called (no function value, partial application or `become`). std.option's `expect`s (an `Option`'s and a `Result`'s) and std.args' spec and name checks use it | The owner's acceptance of the recommendation (2026-11-13). A failing `expect` pointed into `<myla>/std/option.my`, a bad spec into `args.my`: the mistake is the caller's. As Rust's `#[track_caller]`. A std-only attribute costs the same and helps less; a `Location` value with `caller()` can come on top of this; walking the stack needs unwind tables, which wasm32 hasn't; inlining `expect` still gives std's position. The cost: one `leaq` a call (the compiler's assembly 0.011 % larger) |
-| D202 | 2026-11-13 | **std.http's router** ([[MYLA-613]]). A route is a method, a path pattern and a handler `(Request) -> Response`; a `Router` holds its routes in a map by method and pattern under a base path and is a handler itself (`r.handler()`), so sub-routers (`mount`), static files (`static_files`) and middleware (`wrap`, a function from a handler to a handler, the first added outermost) are all built from that one shape. Patterns take literal segments, `{name}`, `{name:int}` and a last `{name:path}`; the most specific matching route answers whatever the order routes were added in (literal 3, `int` 2, parameter 1, rest 0; ties: the first added); a path matched only for other methods is 405 with `Allow`, else 404. Handlers read `req.param(name)`/`param_int`; typed endpoints are plain functions of `#derive(Json)` types made handlers by `http.json` and `http.json_body` (a body that doesn't decode is 422) | The owner's design (2026-11-13): routes and routers both a base path and a handler, the router a map of routes, which gives sub-routers, static mounts and middleware without more concepts; a later attribute (`#route(GET, "/api/user/{id:int}", UserDTO)`) desugars into these calls. Specificity instead of registration order, so `/users/me` beside `/users/{id}` needs no care, as in FastAPI's common pitfall. Handlers stay sync for now: closures can't be async yet, and `serve`/`serve_n` take sync handlers |
-| D201 | 2026-11-13 | **The linear algebra library's shape** ([[MYLA-587]]). `std.vector`, `std.matrix` and `std.quaternion` are `float64`; `std.vector32`, `std.matrix32` and `std.quaternion32` are their `float32` twins with the same names (`vector32.Vec3`), each pair generated from one template (`scripts/gen_std_linalg.py`), converting into each other (`to_f32`, `to_f64`). The common sizes are their own types (`Vec2` to `Vec4`, `Mat2` to `Mat4`, `Quat`) beside `Vector` and `Matrix` of any size, whose shapes are checked when they run. Matrices are column-major, multiply column vectors (`m * v`) and build right-handed transforms; `m[(row, col)]` is an element, `m[i]` a column. Construction is free functions (`vec3(x, y, z)`, `mat4(c0, c1, c2, c3)`, `translation(v)`) and the traits of `std.algebra`: `Zero`, `One` (also on every number type) and `Identity` (`Vec3.zero()`, `Mat4.identity()`, `T.zero()`) | The owner's choices (2026-11-13): both precisions, column-major, construction through traits. Myla has no overloading, so one module with both precisions would need two names for every constructor and transform; two modules keep one vocabulary. Column-major and column vectors are the GPU APIs' and glam's; types have no static functions, and D172's trait functions give `Mat4.identity()` |
-| D200 | 2026-11-13 | **Operator traits take type arguments; `Neg`, `Index` and `IndexSet`** ([[MYLA-612]]; extends D52, D53). `Add<R, O>`, `Sub`, `Mul`, `Div`, `Rem` with `fun mul(self, other: R) -> O`; a bare `Mul` is `Mul<Self, Self>`, `Mul<R>` `Mul<R, Self>`, so every impl and bound written before keeps its meaning. A type implements a trait once per right operand's type, the operands' types picking the impl and its result; a number may implement one with a struct or enum on the right (`2.0 * v`). `Neg<O>` gives unary `-`, `Index<I, O>` `x[i]`, `IndexSet<I, V>` `x[i] = v` (the place first, as a method call takes it, D193). An integer literal never becomes a float beside an operator either: with only `Mul<float>`, `v * 2` is an error. The right operand of such an impl can't use the impl's type parameters, and an impl's method beside others of its trait is named by its right operand's type (`mul$float64`), reached through the operator | The owner's choice of option A of [[MYLA-612]] (2026-11-13), with `Neg` and `Index` in the same round. Vector, matrix and quaternion code ([[MYLA-587]]) is unreadable as method calls; Rust's `Mul<Rhs>`, without associated types (D55, D171), its result a type argument instead. Overloading by parameter types (Swift) would reach every call, lambda and function value; built-in vector types would leave out quaternions, big integers and money |
-| D199 | 2026-11-13 | **Floats have methods** ([[MYLA-585]]; with D164). `float32` and `float64` get their operations as methods, from an implicit module `std.float` loaded into every program as `std.int` is: `x.abs()`, `x.sqrt()`, `x.floor()`, `a.atan2(b)`, `x.is_nan()`, `x.to_bits()`, …, the same at both widths. `std.math` keeps its functions, which implement them | The owner's decision (2026-11-13). Numeric code read inside out as nested `math.f(…)` calls, and only `float64` had them; D164's convention, operations on built-in types as methods of implicit std modules, already gave the integers theirs |
-| D198 | 2026-11-13 | **Floats are `Hash`; hashing a NaN is a runtime error** ([[MYLA-586]]; supersedes D163's "floats aren't"). `float32` and `float64` are `Hash`, so floats, and tuples, lists, `Option`s and derived types holding them, can be map keys; `-0.0` and `0.0`, which are `==`, hash alike. Hashing a NaN is a runtime error, interpreted and natively alike | The owner's decision (2026-11-13), revising D163. Vector, colour and coordinate types ([[MYLA-587]]) need float keys, and hashing `to_bits` by hand put the zero and NaN pitfalls on every user. NaN, unequal to itself, would be a key no lookup finds; failing at the hash makes that visible at once |
-| D197 | 2026-11-13 | **A timing is a comparison or is pinned** ([[MYLA-610]]). Everywhere, in the code's comments, the wiki and the tasks, a measured time is either a comparison with another ("C took 10 s, Myla 20 s"; "before the change 12 ms, now 7 ms") or pinned with the date and the git hash it was measured at: `(2026-11-13, 748f3c2)`. A comment avoids timings where its reason stands without one: it says what the code does and why ("the import costs every importer check time"). The wiki keeps the timings it needs (a benchmark without its timings is useless), compared or pinned | The owner's decisions (2026-11-13). A bare figure goes stale without a sign: `lib/std/task.my`'s "about 2.5 ms of checking" and `lib/std/time.my`'s "16 ms" were measured before the lazy modules ([[MYLA-554]]). A comparison holds while both sides are measured the same way; a date and a commit tell a reader how old a figure is and what to measure again |
-| D196 | 2026-11-13 | **A function's local labels are named by its name** ([[MYLA-552]]): its blocks and branches are `.L<name>_<n>`, its positions' records `.L<name>_p<n>` and its epilogue `.L<name>_ret`, under the mangled name its symbol `myla_<name>` has (`.Lmain_3`, `.Llexer$Lexer.peek_ret`), numbered from 1 in each function | The owner's decision (2026-11-13): "whatever a human user can comprehend best". A reader of the assembly, a seed's diff or a debugger's disassembly sees whose label it is. The alternative first built, six digits of the name's hash, kept the seeds smaller (3.8 % more on x86-64 than the labels counted over the program, against 17 %) |
-| D195 | 2026-11-12 | **A wait on a closed notifier returns at once** ([[MYLA-548]]; changes D189's "a closed notifier a runtime error", [[MYLA-419]]). `n.wait()` and `n.wait_timeout(ms)` on a notifier that is closed, before the wait starts or while it starts, give false at once, as a closed channel's `recv` gives `None` and as a wait parked before the close does. Only a forged handle, a `Notifier` no `task.notifier()` made, stays the runtime error `use of a closed notifier` | The owner's acceptance of the reviewed recommendation (2026-11-12, [[Project/Review-2026-11-12]] §4). By D189 the wait was a runtime error, but a close can't be ordered against a wait that is starting on another worker: a test with six waiters closed 1 ms after they announced themselves died in 2 of 9 runs |
-| D194 | 2026-11-12 | **A recursive enum is a map key natively too** ([[MYLA-543]]; with D163). A recursive enum that is `Eq + Hash` (`#derive(Eq, Hash) enum Lst { Nil, Cons(int, Lst) }`) is a map key in a build as it is interpreted: `[Lst: int]` builds and runs, where it was `internal error: main can't be lowered to the IR` | The owner's acceptance of the reviewed recommendation (2026-11-12, [[Project/Review-2026-11-12]] §4, C11). D163: every `Eq + Hash` type is a key, and the interpreter already takes this one. The alternative, a checker error with a real message, would make an exception to D163 |
-| D193 | 2026-11-12 | *Refined by D268: the place's last element is found after the arguments.* **A method call on a place takes the place before the arguments** ([[MYLA-543]]; with [[MYLA-238]]'s rule in [[Language/Expressions-and-operators#evaluation-order]]). `place[i()].push(v())` evaluates the receiver's place first (its indices and keys, left to right, once), then the arguments, as the interpreter does and as every other method call does: `c.g[c.k()].push(c.v())` runs `k`, then `v`. Native code, which ran the value first, changes. The container is still written only after both, so MYLA-4's rule (a write evaluates its value before it touches the container) holds | The owner's acceptance of the reviewed recommendation (2026-11-12, [[Project/Review-2026-11-12]] §4, C9). The two runners disagreed on one program; one order for every method call is the one to keep, and the interpreter is the oracle |
-| D192 | 2026-11-12 | **A signal doesn't leave the terminal raw** ([[MYLA-548]]; with D187). While std.term holds the terminal raw, the runtime catches SIGINT, SIGTERM and SIGHUP; on one it restores the terminal's mode, as D187's exit hook does, and ends the program as the signal would have. Outside raw mode those signals are left as they were. SIGKILL can't be caught and still leaves the terminal raw | The owner's acceptance of the reviewed recommendation (2026-11-12, [[Project/Review-2026-11-12]] §4). D187 says raw mode ends with the program, and Ctrl-C is the commonest way a terminal program ends; a death by signal left the terminal raw, as [[Language/Standard-library/Term]] documents |
-| D191 | 2026-11-12 | **A test child's report is a framed record the runtime writes** ([[MYLA-547]]; supersedes D189's "a child's verdict as a mark on stderr", [[MYLA-418]]). In a test child (a case `myla test --native` runs in a process of its own), and only there, the runtime writes how the case ended (its verdict when it returns, a runtime error with its whole message, an `exit` with its status) as a framed record on stderr, which nothing the case writes can pass for or cut short. What the case writes on stderr is passed on as it is. So a multi-line panic is matched whole (C5), a case can't forge the protocol's marks, and a case that writes a line `runtime error: …` and then calls `exit(1)` is reported as the exit it is | The owner's acceptance of the reviewed recommendation (2026-11-12, [[Project/Review-2026-11-12]] §4, C5). Stderr alone can't tell a multi-line panic from an `eprint` followed by a panic: `[panic("a\nruntime error: b")]` passed interpreted and failed natively. It takes up the alternative D189 set aside, the runtime marking its own report, which also closes the forged marks and the confusion MYLA-418 declared; the other choice was to document a second limit |
-| D190 | 2026-11-12 | **A kept HTTP connection waits parked on the reactor, holding no worker** ([[MYLA-468]], with [[MYLA-518]]). std.http parks its listener and every idle kept connection on a std.rt lot (sockets on the reactor with no frame waiting); a worker takes a socket from the lot when it is ready, serves the requests that have arrived and parks it again, so `workers` bounds the requests served at once, not the connections open. `idle_ms` and `keep_alive_ms` are the parking deadline, enforced by a keeper task; `read_ms` and `write_ms` apply only while a read or write waits. The lane's proposals (`max_connections`, bursts of accepts, keep-alive counted from the accept) are open in the task | The owner's choice of alternative 1 for MYLA-468 (2026-11-11): idle clients can no longer hold every worker, so a server with few workers stays responsive under many kept or silent connections (measured in the task) |
-| D189 | 2026-11-11 | **Round 5's built proposals are accepted** ([[Project/Review-2026-11-09]], [[Project/Review-2026-11-10]]). Each package task's proposals stand as built, the alternatives in the task: the interpreter's misses as `internal error: …` runtime errors, type parameters bound at every generic call, a packed `[uint8]` unpacked for good on a change ([[MYLA-414]]); instance limits of 64 types deep and 4,096 parts, a missing struct, enum or list key natively `map key not found` ([[MYLA-441]]), only operands that may touch their container computed first ([[MYLA-415]]); an unread body as an empty block with an empty range, `(f<A, B>(x))` a tuple of comparisons (D186), an f-string hole's brackets closed in it, a `#test` skipped where it may stand lexically ([[MYLA-416]]); a child's verdict as a mark on stderr, a `lib/std` file loaded with its own library, the host's platform module refused for another target ([[MYLA-418]]); `SpawnError.WorkingDir(errno)`, a closed notifier a runtime error, notifiers closed per waiter, handles from 2^23 ([[MYLA-419]]); `io.short_reads` public, a CSV record given at its line end ([[MYLA-420]]); a port's leading zero refused, the server's limits idle 5 s, read 20 s, write 30 s, only idempotent requests retried, NUL and bare CR refused in fields ([[MYLA-422]]); tar owners as `int64`, a bad pax number `BadHeader`, `max_output` as a default parameter, the tar reader as strict as Python's ([[MYLA-423]]); TOML nested at most 100 deep, NaN and the infinities written as JSON `null`, a `uint64` above 2^63 left to `encode`'s float and documented (no `Json.UInt`), the W3C suite fetched, YAML 1.1's misreadings quoted ([[MYLA-424]]); a negative width a runtime error, `Duration.abs()` of the minimum the maximum, `Heap.iter()` in pop order, `Set`'s `==` order-free ([[MYLA-425]]); `wrap` and `columns` in characters, `ints` a `Result`, a WASI errno past preview 1's as `4096 + e`, `localhost` the loopback everywhere, the terminal's own exit hook, an invalid argument spec a panic ([[MYLA-426]]); toml on std.bytes' UTF-8 check ([[MYLA-428]]); maps shrinking below an eighth of their capacity ([[MYLA-429]]); the `fits` intrinsic ([[MYLA-430]]); `std.ioerror`, std.rt read whole ([[MYLA-432]]). Kept for now: the task runtime a program importing std.process gets from that module's test function, a possible future optimisation ([[MYLA-504]]) *"A child's verdict as a mark on stderr" superseded by D191: a framed record the runtime writes in a test child. "A closed notifier a runtime error" changed by D195: a wait on a closed notifier returns at once; only a forged handle stays an error.* | The owner's acceptance of the recommendations (2026-11-11). Each was built and measured in its lane; rows 3 and 9 of the owner's table were decided otherwise (D188, and the module named in `does not export`, [[MYLA-417]]) |
-| D188 | 2026-11-11 | **`myla build` of a file without an entry point is an error of its own** ([[MYLA-415]]). It says `error: no entry point: define '#main' or a function named 'main'` (the kind `error`, not `type error`: nothing is wrong with the program's types), exits 1 and writes nothing, on every target; `myla run` keeps its runtime error. Once Myla has a foreign function interface ([[MYLA-166]]), such a file builds into a library instead ([[MYLA-505]]) | The owner's decision (2026-11-11). Before MYLA-415 such a build exited 0 and wrote a program that did nothing; a type error named the wrong kind of mistake, and a library is what a file without an entry will mean once other code can call it |
-| D187 | 2026-11-10 | **Raw mode ends with the program** ([[MYLA-350]]). std.term registers an exit hook with the runtime when it enters raw mode, and the hook restores the terminal's mode on every end of the program: a return from `main`, `exit`, a panic and any other runtime error. Leaving raw mode removes the hook | The owner's acceptance of the reviewed recommendation (2026-11-10, [[Project/Review-2026-11-09]] §4). A panic in raw mode left the user's shell raw; `myla repl` runs the line editor |
-| D186 | 2026-11-10 | **Where D169's type arguments are tried** ([[MYLA-373]]; narrows D169). `a < b, c > (d)` is read as one generic call only in a call's argument list, as in C#. In a list, map or tuple literal it is two comparisons, and each hole of an f-string is parsed on its own, so `f"{a < b} {c > (a)}"` is two comparisons. The look-ahead has a budget, so a long run of comparisons is parsed in linear time | The owner's acceptance of the reviewed recommendation (2026-11-10, [[Project/Review-2026-11-09]] §4). MYLA-373's scan read f-string holes and list and tuple literals as one call (a regression) and was quadratic (32,000 comparisons in a list: 25 s). A generic call with two type arguments inside a literal is rare; a `let` with the type written covers it |
-| D185 | 2026-11-10 | **The process and walk APIs of MYLA-378 and MYLA-363, as built**. A child's stdin from another child's stdout is `Command.stdin_from_stdout(ChildStdout)`, not a `Stdio` variant; following symbolic links is `glob.walk_with(dir, follow_links: bool)`, not an options builder, and a directory already being walked is skipped silently; a path's status is one primitive, `__path_stat(path, follow)`, as WASI and Windows take a flag | The owner's acceptance of the reviewed recommendation (2026-11-10, [[Project/Review-2026-11-09]] §4). Both were built and signed off in review; no caller needed the other forms |
-| D184 | 2026-11-10 | **Overflow in library code** (with D175). The standard library's arithmetic on numbers it doesn't control follows one rule: (1) a parser of outside input (HTTP, tar, TOML, JSON, YAML, CSV, number parsing) returns its error for a number out of range, never traps or wraps; (2) an argument outside the range a function documents (a width, a capacity, a count, a duration) is a runtime error whose message names the argument; (3) arithmetic wraps, through the `wrapping_*` methods, only where the algorithm is defined to wrap (hashes, digests, checksums, random generators). Nothing may rely on a plain build's wrapping | The owner's acceptance of the reviewed recommendation (2026-11-10, [[Project/Review-2026-11-09]] §4). D175 made such arithmetic trap where checked and wrap where plain: one chunked HTTP request killed a checked server and passed a plain one's body limit (H7); `to_hex`'s width, `Duration.abs`, `deque.with_capacity` and tar's pax numbers did the same (M18) |
-| D183 | 2026-11-10 | **An expected runtime error matches exactly on every runner** ([[MYLA-312]]; changes the native prefix rule of [[Language/Attributes-and-testing]]). A case `[panic("boom")]` passes only when the call fails with exactly `boom`, natively as interpreted. Native runtime errors carry the interpreter's texts, values included (`map key 5 not found`, `index 7 out of bounds for length 3`), so any runtime error can be expected on both runners, and the parity tests compare stderr | The owner's acceptance of the reviewed recommendation (2026-11-10, [[Project/Review-2026-11-09]] §4). The prefix rule let `panic("bo")` pass `[panic("boom")]` natively, and no spelling of an index error passed on both runners (M9) |
-| D182 | 2026-11-10 | **`Option` and `Result` are `Hash`** ([[MYLA-379]]; with D163). The prelude derives `Hash` for both beside `Eq`, so an `Option` or `Result` of hashable types is a map key, and a derived key struct may have such a field | The owner's acceptance of the reviewed recommendation (2026-11-10, [[Project/Review-2026-11-09]] §4). `Eq` without `Hash` refused a derived key struct with an `Option` field |
-| D181 | 2026-11-10 | **Handles are table indices with a generation**. `File`, `TcpStream`, `TcpListener`, `UdpSocket`, `Child` and `Notifier` hold an index into a runtime table and the generation of its entry, not a descriptor or an address. Closing a handle frees its entry and advances the generation, so an operation through a copy made before the close, or through a value built by hand, fails as an operation on a closed handle does (an `IoError` for a stream, a runtime error for a notifier) and never reaches the descriptor or the memory the entry is reused for. The entry holds what the platform uses (a descriptor, a Windows `HANDLE`, an address) | The owner's acceptance of the reviewed recommendation (2026-11-10, [[Project/Review-2026-11-09]] §4). A copy of a closed `TcpStream` wrote into, and closed, whichever socket got its descriptor next (M13), and `Notifier { id: 4096 }` was a wild pointer in safe code (H8). An opaque handle type would stop forging only; a generation catches both, for every handle type at once |
-| D180 | 2026-11-10 | **Text on a socket** ([[MYLA-399]]; follows D177). `TcpStream` stays in bytes, without `read_str_async` and `write_str_async`. std.net gains an async line reader over a socket, which doesn't block its worker as `io.buffered(s)` does, and `str` gains `s.bytes()` in the implicit std.str, so text goes to any stream as `w.write(line.bytes())` without an import | The owner's acceptance of the reviewed recommendation (2026-11-10, [[Project/Review-2026-11-10]]). The removed methods gave a chunk, not a line: four socket programs written before and after needed the same hand-written line buffer. The missing piece is an async line, which no form had; a trait method can't be async yet ([[MYLA-434]]), so there is no async `Read` |
-| D179 | 2026-11-10 | **Libraries' bodies are read when first needed** ([[MYLA-359]], [[MYLA-413]]). (1) The bodies of the implicit modules' functions are lexed and parsed when a program first needs them, for the built-in library and for one named with `--stdlib` or `MYLA_STDLIB`. An unread body carries a marker, and compiling one is an internal error. (2) Once that marker, the list of standard functions the back ends call by name, and `IoError` in a module of its own are in, an imported standard-library module's bodies are read the same way (MYLA-413). (3) A program's own modules are always read and checked whole. A broken body nobody calls is caught by `myla check` and `myla test` of its module, `test_std_modules`, the language server, and `scripts/update-seed.sh`, which checks the implicit modules whole | The owner's acceptance of the reviewed recommendation (2026-11-10, [[Project/Review-2026-11-10]]). Every contributor and the burn suite run with `--stdlib lib`: limiting laziness to the built-in copy would leave the path they use to two tests and cost every tool run in the repository 61 M instructions again. For a program's own modules `myla check` must keep meaning that everything type-checks |
-| D178 | 2026-11-10 | **A method may share its name with a field that holds no function** ([[MYLA-406]]; refines D45). `c.keys` is the field and `c.keys()` the method, as in Rust; there are no method values (D46), so `c.keys` without `()` is the field. A field of function type keeps D45's rule: a method of its name is an error at the declaration. Where `x.f(…)` finds a method and the receiver's field `f` holds a function at that instantiation (a field of type-parameter type, `struct Cell<T> { get: T }` with `T` a function type), the call is an error: `bind the field first: let g = x.f`. A field that holds no function, called with `()` where no method has its name, is `type 'Lru' has no method 'keys'` with `help: 'keys' is a field of type '[int32]', not a function: read it without '()'` | The owner's acceptance of the reviewed recommendation (2026-11-10, [[Project/Review-2026-11-10]]). D45's rule forbade the getter named like its field, `#derive(Eq, Hash)` on a struct with a field `hash`, and `impl Format` on one with a field `format`; with no orphan rule, a module couldn't implement a trait for another's type whose field had the method's name. Rust's whole rule needs the parentheses of `(h.on)(x)`, which the parser drops, and would make the call-site error's silent case (a method added beside a function field retargets `x.f(…)`) the general one |
-| D177 | 2026-11-09 | **`Read` and `Write` deal in bytes only** ([[MYLA-399]]; refines [[MYLA-338]]'s traits). `Read` is `read` alone and `Write` is `write` and `flush`: `read_str` and `write_str` leave the traits. `Buffered` pulls bytes and keeps its text methods (`read_line`, `read_exact`, `read_to_end`), `BufferedWriter` gains an inherent `write_str`, and a stream implements one method less. | Since [[MYLA-369]] a `str` and a `[uint8]` convert in one copy, and the byte path is now the faster one natively (a median of 106 ms against 132 ms for 50 MB of lines), so a text method of its own on every stream no longer pays for itself. |
-| D176 | 2026-11-09 | **std.toml reads and writes TOML 1.0, and `#derive(Toml)`** ([[MYLA-407]]; refines D73 (1) and D172). (1) `std.toml` parses all of TOML 1.0, not D73's subset; a manifest and a lock file are TOML 1.0 documents whose own rules refuse values they have no use for (`'package.version' must be a string`). (2) `Toml` gains `Float(float64)`, `DateTime(TomlDateTime)`, `Date(TomlDate)` and `Time(TomlTime)`, the date and time kinds as structs of their fields (equal by value; the spelling isn't kept). (3) `#derive(Toml)` writes `ToToml` and `FromToml` against std.toml as `#derive(Json)` writes std.json's, and both share the derive's code; D172's "TOML reaches typed values through its `Json` conversion" is superseded. Enums are externally tagged as in JSON; TOML has no null, so an `Option` is only a struct's field, left out when `None`; `toml.encode` returns a `Result`, as a document must be a table; an integer field doesn't take a float. (4) The derive stays in std.toml: only programs that import it pay for it (check time about 35 → 52 ms). | The writer ([[MYLA-402]]) could write values the subset couldn't read back; the owner chose the whole format over a writer that refuses them. The toml-test suite's TOML 1.0 files (208 valid, 509 invalid) are the measure, and `tomllib` agrees on generated documents. |
-| D175 | 2026-11-09 | **Integer overflow traps where programs are developed and tested** ([[MYLA-311]]; refines D4, keeps D6). An `+`, `-`, `*` (and unary `-`, and `<<` past the width?) on integers that overflows its operand's width is the runtime error `integer overflow` in the interpreter (`myla run`, `myla repl`), under `myla test` (interpreted and `--native`), and in a build with `--checked`; a plain `myla build` wraps as D4 says, with no check. Code that wraps on purpose says so with `std.int`'s `wrapping_add`, `wrapping_sub`, `wrapping_mul` (and `checked_*`, `saturating_*` for the other intents): hashes, the random generator, digests, `std.num`, `std.rt` and `selfhost/` move to them. `int` stays `int32` (D6) | The owner's choice of the recommendation (2026-11-09), Rust's model. AoC's F2: `2147483647 + 1` gave `-2147483648` with no error, the one finding that can produce a wrong answer quietly. Trapping where code is run and tested catches it there; release builds pay nothing |
-| D174 | 2026-11-09 | **A string slice's bound is refused only inside a well-formed character** ([[MYLA-390]]; refines D143). `s[a:b]` stays by bytes. A bound is the runtime error `a slice bound inside a character` only when it falls strictly inside a well-formed UTF-8 sequence (a lead byte with its continuation bytes, as `s.chars()` decodes it); a bound beside a byte that belongs to no well-formed sequence is allowed, so a `str` holding binary data or broken text can be sliced anywhere such bytes are. With a step other than 1 the rule is unchanged | The owner's acceptance of the recommendation (2026-11-09). Strings are bytes (D164); the check looked only at the byte at the bound (`10xxxxxx`), so DNS replies, XML input and terminal bytes failed at random, and four modules copied through `StringBuilder.append` to avoid it |
-| D173 | 2026-11-09 | **`IoError`'s text** ([[MYLA-379]]; D168). `IoError` gets `message()` and `Format`: a lowercase description with the cause after it in parentheses, `not found (NotFound)`, `permission denied (PermissionDenied)`, `connection refused (ConnectionRefused)`, `error 5 (Other(5))`. `f"{e}"` and the test reports show that text | The owner's acceptance of the recommendation (2026-11-09). Every module error has `message()` and `Format` (D168) but `IoError`; the cause's name stays visible for whoever matches on it, and several modules' private name tables go |
-| D172 | 2026-11-08 | **Trait functions without `self`, and serialisation by derive** ([[MYLA-354]]). (1) A trait may declare, and an impl define, a function without a receiver, `fun from_json(j: Json) -> Result<Self, JsonError>`, called on a type or a type parameter: `Point.from_json(j)`, `T.from_json(j)` under a bound `T: FromJson`; it is not called on a value. (2) `#derive(Json)` on a struct or enum generates `impl ToJson` (`fun to_json(self) -> Json`) and `impl FromJson` against `std.json`'s `Json`; `json.encode(v)` and `json.decode<T>(text)` build on them; YAML and TOML reach typed values through their `Json` conversions. Fields are named as written (no renames yet: fields have no attributes); an `Option` field is absent when `None` and reads back from an absent field or `null`; unknown fields are ignored; a missing field, a wrong type, an integer out of its type's range or an unknown variant is a `JsonError` with its path (`$.items[2].label`, D168). Enums are externally tagged: `"Red"` for a variant without payload, `{"Circle": [1, 2]}` (`{"Some": x}` for one payload) for one with. Writing is infallible: a non-finite float is `null`, a `uint64` beyond `int64` a float | The owner's choice of the recommendation (2026-11-08), which they had been about to ask for. Decoding has to make a `T` with no `T` in hand, which needs a function on the type; the same feature gives `Default`/zero traits (`iter.sum` without its zero) and constructors in traits. One derive against `Json` serves the three formats without a new value type |
-| D171 | 2026-11-08 | **Iterators** ([[MYLA-353]]): `trait Iterator<T> { fun next(var self) -> Option<T> }` in the prelude, and a bound may name a generic trait with its arguments (`I: Iterator<T>`; D55's one impl per type makes `I` fix `T`). `for x in e` over a type implementing `Iterator<T>` is `var it = e; while let Some(x) = it.next() { … }`; lists, maps, strings and ranges keep their own loops. The adapters (`map`, `filter`, `take`, …) and consumers (`to_list`, `sum`, `fold`, …) are functions of `std.iter`, chained with `\|>`: `xs.iter() \|> iter.map(f) \|> iter.sum()`; `xs.iter()` is `std.list`'s, `m.iter()` `std.map`'s. An iterator is a value: a copy keeps its own position. The list methods stay eager | The owner's choice of the recommendation (2026-11-08). Natively a lazy pipeline was 4 times faster than the eager list methods, in constant memory; it needs no trait default bodies (option B) and no wrapper type (option C). A thin wrapper type with methods (`iter.of(xs).map(f)`) can be added on top if someone asks for it. Interpreted, `next` is 3 times slower than the eager methods, so `std.list`'s own methods don't move onto iterators |
-| D170 | 2026-11-07 | **A module's type by its module's name in a type position or a bound** ([[MYLA-371]]): with `import std.args as args`, `fun cli() -> args.Spec` and `let p: num.ParseIntError = …` name the module's exported type, as `args.parse(…)` names its function. A dotted name in a type is resolved as the expression `m.T` would be (a module bound by `import … as`, or a nested path of one); `from … import` stays the other way. The grammar's type rule, the checker's resolution, tree-sitter and the language server follow. A bound names a module's trait the same way, `T: json.ToJson`, `I: m.Pair<T>` ([[MYLA-398]], 2026-11-09), as an impl's trait already did (`impl json.ToJson for P`) | The owner's choice of the recommendation (2026-11-07). D164 makes "import the module, call `m.f`" the standard library's form, and two wave 2 lanes met the second import line a result's type needed. Extended to bounds on 2026-11-09 ([[MYLA-398]]): a bound is the one position MYLA-371 left out, and the review of round 4 kept it in this row |
-| D169 | 2026-11-07 | **Explicit type arguments on a call, parsed speculatively** ([[MYLA-315]]; revises D34): `mk<int>()`, `deque.new<str>()`, `xs.mapped<str>(f)`. After a name in an expression, `<` is tried as a type-argument list, kept when it closes with `>` and the next token is `(`, else read as a comparison (C#'s and Swift's rule; no turbofish). The arguments seed the call's substitution before its arguments and expected type do; a count that doesn't match the type parameters is an error. A method's explicit arguments name its own type parameters, not its impl's *Narrowed by D186: only in a call's argument list; a literal's elements and each f-string hole read comparisons.* | The owner's choice of the speculative form (2026-11-07). Since MYLA-315 an expected type fixes most calls; this covers the rest (`let d = deque.new<int>()`, a call statement, an argument of a generic call whose parameter is still open) and reads as the type positions do |
-| D168 | 2026-11-07 | **The two shapes of a module's error** (refines D164 (3)): a bare enum when its variants carry different data or none (`ParseIntError { Empty, InvalidDigit(int), Overflow }`, `EncodingError`, `UrlError`, `TimeError`); a struct with a `kind` enum when every error has the same position (`CsvError { kind: CsvErrorKind, line: int, col: int }`, `IniError`, `RegexError`, `JsonError`). Both have `message()` and implement `Format` | The owner's acceptance of the recommendation (2026-11-07), after wave 2 used both: a position shared by every error is a field once, not one in each variant, and `e.line` needs no `match` |
-| D167 | 2026-11-07 | **A map key's bound is written** (refines D163): a type parameter used as a map key, in a signature or a body, needs `Eq + Hash` written where it is declared (`fun counts<T: Eq + Hash>(xs: [T]) -> [T: int]`, `impl<K: Eq + Hash, V> [K: V]`); the prelude's `get` and `std.map` write it. Without it, `map key type must be Eq and Hash, found 'T': it needs the bound 'T: Eq + Hash'` | The owner's choice once the seed knew `Hash` (the wave 2 seed, 2026-11-07): MYLA-313 implied the bound in signatures only because the seed of the day couldn't compile a written one in `std.map`. Written bounds are one rule for signatures and bodies, and the bound is where a reader looks |
-| D166 | 2026-11-07 | **`std.hash` is implicit** (extends D164 (1)): the impls of `Hash` for the built-in types are seen wherever a map key is, so `std.hash` joins the six implicit modules (seven now). Its checksums (FNV-1a, CRC-32, Adler-32) move to a module of their own, imported as any other, with [[MYLA-359]] | The owner's acceptance of the recommendation (2026-11-07). `#derive(Hash)` and compound keys must work without an import; the 8 ms per program it adds goes with MYLA-359's check-time work |
-| D165 | 2026-11-07 | **A string's characters, order and the arithmetic of `char`** ([[MYLA-318]]; the owner's acceptance, 2026-11-07). (1) `for c in s` visits the characters of `s`, each a `char`, as `s.chars()` gives them (U+FFFD for a byte outside a well-formed sequence), decoded as the loop goes; the bytes stay `s[i]`. (2) `<`, `<=`, `>`, `>=` order strings byte by byte, unsigned, a prefix first, and `str` is `Ord`. (3) `c - d` on two chars is an `int32`; `c + n` and `c - n` with an `int32` `n` are a `char`, checked to be a Unicode scalar as `n as char` is; the char is the left operand, the integer an `int32` only, two chars don't add. A char literal of at most 127 is still an integer where one is expected and beside an integer it doesn't move (`s[i] - 'a'`, `'0' + d` with `d: uint8`), but `'a' + 1` is now the char `'b'` (it was the `int32` 98) | Found by Advent of Code (F9 of [[Project/AoC-2015-2021]]). By character, not by byte: it is what `chars()` gives and what text loops want (a byte loop has `s[i]`), as in Swift, Python and Go's `range`; one meaning for `for` over every string, whatever its bytes. Byte-wise order is what `list_dir` already sorts by, Rust's and Go's, and needs no locale. A char's distance and its moves are what `'p' - 'a'` and Caesar shifts mean; the result types keep D4: a distance is an integer, a moved char a char, and only `int32`, the type of a plain integer literal and of `c - d`, moves one, so `c + (d - c)` is `d` with no cast. The literal rule keeps every byte idiom of the library (`'0' + d` on a `uint8`) as it was |
-| D164 | 2026-11-07 | **The standard library's conventions** ([[MYLA-319]]). (1) Operations on built-in types (`str`, `char`, the integers, lists, maps, `Option`, `Result`) are methods, each in a `std` module's `impl` (`impl str` in `std.str`); `std.str`, `std.char`, `std.int`, `std.list`, `std.option` and `std.map` are imported into every program implicitly ([[MYLA-320]]), not into the modules of `std`, which import what they use. Everything else is a function of its module (`import std.path as path`, `path.join(a, b)`). (2) Strings are bytes: search, split and trim work on bytes, character classes are ASCII, Unicode comes later. (3) A function that can fail returns a `Result` with an error enum of its module, as `IoError` is (D129); `Option` means only "there is none". (4) Rust's names where Rust has the operation; a method that changes its receiver is a `var self` method (`xs.sort()`), one that returns a new value has a past participle or a noun (`xs.sorted()`). (5) Every public function has `#test` cases where it has values to compare, generic ones test functions (D162); a module's cases pass interpreted and natively (`test_std_modules`), and on aarch64 and wasm32 when it does I/O. (6) One wiki page per module below [[Language/Standard-library]], which is the index | The owner's acceptance of the recommendations (2026-11-07), before the roadmap's first wave ([[Project/Standard-library-roadmap]]). Methods read like the built-ins and work today through an imported module's `impl`; bytes and ASCII are what Go and Rust do and what Myla's strings are; a page and a file per module let the lanes of a wave work at once |
-| D163 | 2026-11-07 | **Map keys are the types that are `Eq + Hash`** ([[MYLA-313]]). A trait `Hash { fun hash(self, h: Hasher) -> Hasher }`, the hasher's state passed through by value (Myla has no `var` parameters), its algorithm `std.hash`'s; derivable, `#derive(Eq, Hash)`, a derived impl adding the fields or the variant and its payload in order. The integers, `char`, `bool` and `str` are `Hash`; a tuple, and a list, is `Hash` when its elements are; floats aren't (NaN is unequal to itself), so `#derive(Hash)` refuses a float field (a hand-written impl may hash `to_bits`). `#derive(Hash)` needs an `Eq` of the type, derived or written; that `a == b` gives equal hashes is the impl's promise, stated in the docs. A map's key type, and a generic `[K: V]`'s `K`, must be `Eq + Hash`. Natively a compound key gets a hash and an equality routine per key type, generated as the drop and copy routines are; primitive and `str` keys keep their fast path; the interpreter calls the trait's method. [[MYLA-310]] comes first, as both rewrite the map routines *"Floats aren't" superseded by D198: floats are `Hash`, and hashing a NaN is a runtime error.* | The owner's acceptance of the proposal (2026-11-07), after Advent of Code packed every grid and state key by hand ([[Project/AoC-2015-2021]], F4). Value semantics make a key a copy, so no key changes inside a map, and lists can be keys too; insertion order (D105) hides the hash, so its algorithm and a per-map seed stay free to change. Rust's `Hash + Eq` and Swift's synthesised `Hashable`, without `&mut` |
-| D162 | 2026-11-07 | **Tests beyond `#test`** ([[MYLA-303]]; changes D116 and D141). (1) A bare `#test` on a function without parameters is a *test function*, sugar for `#test()[()]`: it passes when it returns, fails on a runtime error or `exit`; a result of `Result<(), E>` fails on `Err(e)` with `e` rendered as `{}` shows it; reported by its name, `PASS  writes_and_reads`. (2) Under `myla test` a failed case unwinds: the deferred blocks between the failure and the case's function run, innermost first, as for a `return`; a deferred block that fails is reported with the case. Outside `myla test` D141 holds: a failure runs none. `std.test.temp_dir()` gives a fresh directory the runner removes when the case ends however it ends. (3) `std.test` has `expect`, `expect_eq`, `expect_ne`, `fail`, `temp_dir` and `program`; `[panic("message")]` and `[exit(n)]` are expected values: the case passes when the call ends in that runtime error (the message exact in the interpreter, by its prefix natively) or that exit status. (4) `#test` on an `async fun` runs the case as the entry task of a program of its own, every task it starts joined before the case ends; actor methods and async methods stay out. (5) In a project `myla test` runs `tests/*.my` after `src/`: a file whose trailing comment block has `// output:` (`// input:`, `// exit:`, `// stderr:`) is a test program whose output and exit status are compared; the others are files of `#test` cases; `std.test.program()` is the path of the project's program, which `myla test` builds first. (6) `myla test --native` and `--target <t>` run the cases natively through a generated harness that prints the interpreter's report. (7) `--only <text>` runs the cases whose name contains the text, `--list` names them; a case's standard output is shown only when it fails. No skips, no expected-failure marks, no random order | The owner's choice of all seven recommendations (2026-11-07). One construct and a library, no new keyword or registry; a fixture is a value and a failure a runtime error, so the existing rules (`defer`, `?`, methods, `Format`) carry the whole system; the test programs are the convention the docs' blocks and the examples' pinned output already use |
-| D161 | 2026-11-07 | **Named warnings and `#allow`** (the owner's choice for [[MYLA-285]]): each warning has a name, shown as `warning[primitive]: …` and sent as the editor diagnostic's code: `primitive` (D100) and `reentrancy` (D95) so far. `#allow(name, …)` on a function, a method or an `impl` block silences those warnings in it, `#allow(primitive(__poll, __spawn))` only those primitives. Errors can't be allowed (a raw-memory primitive in the list is an error); an unknown name is a warning. Names, not numbers: `#allow(primitive)` reads where it stands | The interpreter runs a program's I/O through the primitives and drew 36 warnings nobody could act on; numbered codes would need a registry of every message for four warnings |
-| D160 | 2026-11-07 | **`SpawnError.InvalidInput`** (the owner's decision on [[MYLA-295]]): a spawn given what no process can take, an environment variable's name that is empty or holds `=` or a NUL byte (or EINVAL from the system), is `Err(SpawnError.InvalidInput)`, as `IoError.InvalidInput` is for a path with a NUL byte (D153); the command runs nothing | `Other(22)` said it in the platform's numbers; an exhaustive match on `SpawnError` names the new cause |
-| D159 | 2026-11-07 | **`print(x)` takes a value with its own form** (the owner's decision on [[MYLA-291]]): a struct or enum implementing `Format`, or a `T: Format`, prints `x.format("")` and a newline, as `print(f"{x}")` does; the other non-scalar types stay an error | `print(f"{x}")` took it and `print(x)` didn't: the trait's main use read worse than its workaround |
-| D158 | 2026-11-07 | **Node is the tested wasm32 host** (the owner's decision on [[MYLA-297]]): the target suites run wasm32 programs under Node's WASI only; the Targets page says other WASI hosts such as `wasmtime` should work but are untested, and CI runs the browser page with Playwright | A host claimed and never run is a promise nothing checks |
-| D157 | 2026-11-07 | **Whole free big cells go back to the system** (the owner's decision on [[MYLA-284]], amending D106): a cell larger than an arena chunk is its own mapping, unmapped when freed on the native targets; the small-cell arenas stay per worker and keep their memory | A big list freed should not stay resident for the program's life; the fast path for small cells is unchanged |
-| D156 | 2026-11-07 | **One seed per pull request** (the owner's decision on [[MYLA-289]]; *superseded by D207: a seed only when needed*): a branch's commits may leave `bootstrap/seed*.s` behind the sources; the pull request's last commit brings them up to date, and CI and the pre-push hook check the tip only. A seed is still updated mid-branch when a new primitive must be in it before the standard library can use it | 153 seed versions in six days were 110 of the pack's 117 MB; one per pull request keeps the self-certifying chain in the tree at about a twentieth of the growth |
-| D155 | 2026-11-07 | **A float prints in its shortest round-trip form** (the owner's decision on [[MYLA-300]]): `print`, `str(x)` and an f-string hole without a spec give the fewest significant digits that read back to the same value, a `float32`'s as that `float32` (`0.1`, not `0.10000000000000001`; `0.1f32 + 0.2f32` is `0.3`), in plain digits from 1e-4 up to 1e16 and outside with an exponent written as a literal is (`1.5e-7`, `1e300`); a format spec keeps exact control | What every mainstream language prints; 17 digits was a correct but unreadable default |
-| D154 | 2026-11-07 | **A negative slice bound is a runtime error** (the owner's decision on [[MYLA-292]], changing D142's clamping for it): `xs[1:-1]` traps as `xs[-1]` does; `^n` counts from the end, and bounds past the end still clamp | A negative bound is the `i - 1` slip `^` was adopted to catch; silently empty hid it |
-| D153 | 2026-11-07 | **A write that fails ends the program** (the owner's decision on [[MYLA-287]], extending D146): `print`, `println`, `eprint` and the other writes without a result end the program with `runtime error: write failed: <cause>` and exit status 1 on any error but a broken pipe, which keeps D146's quiet end | Output lost without a word (`prog > /dev/full` exiting 0) is worse than every Unix tool; Rust's `println!` panics there too |
-| D152 | 2026-11-07 | **The raw-memory primitives are the standard library's** (the review of 2026-11-06, R4, [[MYLA-285]], narrowing D100): a program's call of `__load64`, `__store64`, `__alloc`, `__free`, `__addr_of`, `__copy_bytes`, `__call_code` or another of them is a type error; the I/O primitives keep D100's warning. The toolchain's tests of their code opt in with `gen_main --primitives`; a file of the standard library checked on its own (`myla check lib/std/rt.my`, with `--stdlib lib` or the embedded library: a file under a `std` directory holding `rt.my`) may call them, without D100's warning either | Natively such a call was a bare crash with no runtime error; the checker already knew the set |
-| D151 | 2026-11-07 | **A builtin method's name is reserved on its kind** (the owner's decision on [[MYLA-221]], the review's R3): an `impl` on a list, map, string or builder can't define a method named like one of that kind's builtin methods (`len`, `push`, `pop`, `contains`, `keys`, `remove`, `chars`, `append`, `append_byte`, `build`), as a program can't define a function of a builtin's name | A program's `len` was called by the standard library's own code natively and not interpreted; reserving the names closes it in every runner at once |
-| D150 | 2026-11-06 | **Board and process rules** (the owner's decision of 2026-11-01 in [[MYLA-214]], numbered with the review of 2026-11-06, [[Project/Review-2026-11]]). Agents put tasks into `review`; the owner moves them to `done`, or asks for it explicitly. No `decision` task type; the task types are the board's four (`bug`, `feature`, `improvement`, `chore`). Epic parents live in their epics' folders with a `## Children` list. One pull request per theme (an epic step or a review round), named after its tasks. `## Evidence` is the one evidence heading | Recorded here so it can be cited: the rules were decided and written into [[Development/Conventions]] but not numbered, and the board drifted from them within days (seven tasks with undefined types, the epic parents elsewhere) |
-| D149 | 2026-11-06 | **The roadmap's scope stays as it is** (the owner's decision of 2026-11-01 in [[MYLA-208]], option A, numbered with [[Project/Review-2026-11]]): the backlog of platforms, the C FFI, the website and the GUI stand, beside the open bugs; the order is the reflection's ([[Project/Reflection-2026-11]]) | Recorded here so it can be cited |
-| D148 | 2026-11-06 | **How decisions are recorded, for now** (the owner's decision of 2026-11-01 in [[MYLA-205]], numbered with [[Project/Review-2026-11]]): a number at once, one table, newest first, until Genbeya has a decision mechanism; the heading-per-decision page ([[MYLA-193]]) and a provisional state wait for it. A decision made and changed within days gets D134's mark, not a new format | Recorded here so it can be cited. The review's count: 50 decisions in six days, two changed the day they were made (D138 by D140, D135 by D141) |
-| D147 | 2026-11-06 | **A child process's program found on `PATH`, and its directory, environment and input given** ([[MYLA-190]]). A program name without a `/` is looked up in `PATH` as `execvp` does, in `run` and in `Command` (Windows will add `PATHEXT`, [[MYLA-165]]). `Command` gains `cwd(dir)`, `env(name, value)`, `env_remove(name)`, `env_clear()` and `stdin(text)`: the child inherits the environment unless told otherwise, and its standard input is the whole text given (streaming waits for handles to spawned processes). `run(program, args)` stays the shortcut. On wasm32 all of it is `Unsupported`, as `run` is | The owner's choice of the recommendations (2026-11-06): what every other language's process API does; a string for stdin matches how the output is captured |
-| D146 | 2026-11-06 | **Writes report their errors; a broken pipe ends the program** ([[MYLA-190]]). `std.io.write(fd, s)` returns `Result<(), IoError>`. `print`, `println`, `eprint` and `eprintln` return nothing, as now, and a write of theirs to a closed pipe ends the program quietly, as Unix tools stop in `yes \| head`, on every target | The owner's choice of the recommendations (2026-11-06): an error a program can act on where it writes to a file descriptor, and no result to ignore at every `println`; Linux already ends the program by SIGPIPE, which the decision makes the rule on wasm32 too, where the error is ignored today |
-| D145 | 2026-11-06 | **`RtPair` removed from the IR** ([[MYLA-264]]). The two-result `rt` (`%t, %t2 = rt name(%args)`) is no longer an instruction; with the operations every backend does in place now the typed `intr`, `rt` is one call of a runtime routine with at most one result | The owner's approval (2026-11-06). Only a fallback for a program without std.rt's `map_put_slot` emitted it, which can't happen since std.rt is always loaded, and no runtime defined the routine it called; [[Architecture/IR]]'s stability rules ask a decision for removing an instruction |
-| D144 | 2026-11-06 | **`var self` methods on builtin types take the receiver by address** ([[MYLA-221]]). A `var self` method of a list, map, string, builder, number, `bool` or `char` (`impl [T]`, `impl int`, …) gets the address of its caller's place, as a struct's `var self` method already does; what it writes to `self` is in that place on every way out (`return`, `?`, a failure, a `become` to another `var self` method of the same receiver). The call site's place is one a struct's `var self` method can take. In such a method `self = v` writes the receiver, the way a number or a list is changed as a whole; `self` stays unassignable in a struct's `var self` method and in a read-only one. An async one is refused for now (its receiver would have to come back from its frame, as a struct's does) | The owner's acceptance of the proposal (2026-11-06). It is the convention structs already use, so the language gains no rule; the lowering gains a one-word value behind a pointer, which every backend translates. The other options were a hidden second result, which every exit must produce and a `become` must refuse or wrap, and refusing such methods |
-| D143 | 2026-11-05 | **The rest of slicing** ([[MYLA-280]]; completes D142). A slice's bounds are clamped to the list, so a slice never fails (`xs[2:99]` is the rest of `xs`, `xs[5:2]` is empty); a single index out of range is still an error. A `str` is sliced by bytes, as `s[i]` and `len(s)` count them, and a bound inside a character is a runtime error. A slice is a value to read: assigning to one (`xs[1:3] = ys`) is not part of the language yet. Maps have no slices | The owner's choice of the recommendations (2026-11-05): clamping is Python's rule and what slicing code expects; bytes keep `str` as it is everywhere else, and the boundary error is Rust's, which never makes an invalid string |
-| D142 | 2026-11-05 | **Slices, and `^` for counting from the end** ([[MYLA-280]]). `xs[^1]` is the last element and `xs[^n]` the n-th from the end, in an index and in a slice's bounds: `xs[a:b]`, `xs[a:]`, `xs[:b]`, `xs[1:^1]` (both ends dropped). A slice's step is an ordinary signed integer, `xs[a:b:step]`: `xs[::2]` every second element, `xs[::-1]` reversed, and with a negative step the bounds default to the end and the start as in Python. A plain negative index stays an error, as it is today | The owner's choice (2026-11-05) after comparing Python, Ruby, JavaScript, C#, Nim, D, Julia, Rust, Swift, Go, Kotlin and Zig: `^` (C#, Nim) gives Python's convenience without its trap, where `xs[i - 1]` at `i == 0` reads the last element without a word, and costs an ordinary index nothing; a step has no such trap, so it keeps Python's signed form |
-| D141 | 2026-11-05 | **When a deferred block runs, narrowed** ([[MYLA-229]]; changes D135). A deferred block runs on every way its block ends that the program survives: its end, `return`, `?`, `break`, `continue`, `become`. A failure (D97) runs none. D135's "when its task is stopped at a suspension point" is dropped: under D96 nothing is stopped, and the only stop at a suspension point is D97's, while a failure ends the program. If a cancellation that stops a task comes, that stop runs the task's deferred blocks as it unwinds, as a `return` does, and is part of that decision | The owner's choice of the recommendation (2026-11-05). It is what is built, and it stays right when a stopping cancellation comes; running deferred blocks while a failure ends the program would print after its report and clean up a program known to be broken (neither Swift nor Go does) |
-| D140 | 2026-11-05 | **A function without a result type returns `()`** ([[MYLA-279]]; changes D138). `fun f()` and `fun f() -> ()` are the same: `(int) -> ()` is the type of a function without a result, `return` and `return ()` are the same, and a call of it is the value `()` (`let u = f()`, `f() == ()`) | The owner's decision (2026-11-05), as Swift's `Void` is `()`: one notion instead of two, and every function's type can be written |
-| D139 | 2026-11-05 | **Format specs and the `Format` trait** ([[MYLA-277]]; settles D113's "format width and precision in f-strings"). A hole is `{expression:spec}`, the spec in the source (an f-string or a constant `format` string), checked against the value's type at compile time: `[[fill]align][sign][#][0][width][.precision][kind]` as Rust has it, without run-time widths. Alignment `<` `>` `^` with any one `char` as fill, right for numbers and left for text by default; the width counts Unicode scalars and never truncates; precision only on floats, rounded on the exact binary value (ties to even); `+` and `0` (after the sign) on numbers; kinds `x X b o` on integers, a negative signed value as its two's complement at the type's width; `#` adds `0x`, `0b`, `0o`, counted in the width (`{255:#06x}` is `0x00ff`); width, fill and alignment also on `str`, `char` and `bool`; anything else in a spec is an error at its position. A non-constant `format` string reads no specs. A user's type implementing `trait Format { fun format(self, spec: str) -> str }` can stand in a hole: `{x}` calls `x.format("")`, `{x:spec}` passes the spec's text as it is, read when the program runs; `std.fmt.pad(text, spec)` applies fill, alignment and width for such a type. `print` still takes the five scalar types | The owner accepted the proposal of [[MYLA-277]] and asked for `#` and a trait (2026-11-05). Rust's spec grammar is the most widely known; checking it at compile time is what an f-string allows; the string-spec trait is Python's `__format__`, the smallest design that gives a date or a money type its own shorthand |
-| D138 | 2026-11-05 | *Changed by D140: a function without a result type returns `()` too.* **A unit type `()`** ([[MYLA-278]]; changes D35). `()` is a type with one value, also written `()`. Functions that succeed or fail with nothing to give return `Result<(), E>`: `write_to_file`, `make_dir`, the `remove_*` functions and `rename` return `Result<(), IoError>` instead of an `int32` that is always 0. A function without a return type still returns nothing, as before; `#test(...)[()]` names its value. | The owner's choice of the recommendation (2026-11-05), from the open decisions of [[Project/Reflection-2026-11]] and the board. Every "succeeds or fails" API needs it, and an `int32` that is always 0 says something untrue. |
-| D137 | 2026-11-05 | **let-else, not `guard`** ([[MYLA-256]]). `let P = e else { … }`: a refutable pattern binds for the rest of the block, and the `else` block must leave it (`return`, `become`, `break`, `continue`, `panic`, `unreachable`). Sugar over `match`, as `if let` is (D104 (5)). No `guard` keyword, and no plain-condition form: `if !c { return … }` already reads well. | The owner's choice of the recommendation (2026-11-05), from the open decisions of [[Project/Reflection-2026-11]] and the board. No new keyword, and it reads as the `let` it is. |
-| D136 | 2026-11-05 | **Default parameter values** ([[MYLA-255]]). A function's or method's trailing parameters may have defaults (`port: int = 80`); a call may leave out a suffix of them. A default is any expression that doesn't refer to other parameters, evaluated by the caller at each call. Defaults belong to the declaration, not to the function type: a function value of `connect` takes every argument. No named arguments for now (a decision of its own). The caller fills the arguments in, so the callee, its calling convention and `become`'s word count are unchanged. | The owner's choice of the recommendation (2026-11-05), from the open decisions of [[Project/Reflection-2026-11]] and the board. Swift's model without its named arguments: the smallest form that removes most wrapper functions. |
-| D135 | 2026-11-05 | *(when a deferred block runs) narrowed by D141: not when a task is stopped at a suspension point; a cancellation that stops a task is a decision of its own.* **`defer`, as Swift has it** ([[MYLA-229]]). `defer { … }` runs its block when the enclosing block ends, last registered first: at its end, at `return`, `?`, `break` and `continue`, and when its task is stopped at a suspension point (D96). Not on a failure, which ends the program (D97). The deferred block may not `await`, `return`, `break` or `continue`, and a `become` runs the function's pending deferred blocks before its call. | The owner's choice of the recommendation (2026-11-05), from the open decisions of [[Project/Reflection-2026-11]] and the board. Block scope is what file handles and locks want (D113); running on a stopped task is what makes cleanup reliable with D96. |
-| D134 | 2026-11-05 | **Superseded parts of decisions are marked** ([[MYLA-273]]). A row that a later decision changes in part starts with an italic note naming what changed and by which decision, as D19 and D71 already did; marked now: D2, D26, D29, D35, D58, D67, D82, D85, D86, D87, D108, D117, D119. The page's format stays as it is until [[MYLA-193]]. | The owner's choice of the recommendation (2026-11-05), from the open decisions of [[Project/Reflection-2026-11]] and the board. Ten short notes now, and they carry over into any later format. |
-| D133 | 2026-11-05 | **One worker may skip what only parallel workers need** ([[MYLA-266]]). An implementation that can only ever run one worker (wasm32 today, D125 (4)) may leave out the deep copies at task boundaries and use plain counts for actor handles; the difference can show only in speed. | The owner's choice of the recommendation (2026-11-05), from the open decisions of [[Project/Reflection-2026-11]] and the board. Values are immutable (D48, D92), so a copy that nobody else can observe changes no output. |
-| D132 | 2026-11-05 | **What a target can do: errors at run time, code per target at compile time** ([[MYLA-266]], [[MYLA-245]]). A program finds a missing capability as an error (D129's `Unsupported`); the standard library and packages choose declarations per target at compile time (MYLA-245's code per target), replacing the loader's file substitution. A runtime query (`std.target`) only if a program needs one. | The owner's choice of the recommendation (2026-11-05), from the open decisions of [[Project/Reflection-2026-11]] and the board. Errors are what programs handle anyway; choosing code at compile time keeps std's ports out of each other's way. |
-| D131 | 2026-11-05 | **`become` passes six words freely on every target** ([[MYLA-272]]). The checker's rule stays as it is (D119): six argument words in registers, and on the stack no more words than the function received. Myla's own convention (D130) passes six words in registers on every target, Win64 included, so the rule is one number everywhere. | The owner's choice of the recommendation (2026-11-05), from the open decisions of [[Project/Reflection-2026-11]] and the board. One rule, no program broken, and the language doesn't depend on one platform's register count. |
-| D130 | 2026-11-05 | **Myla's own calling convention per target; each platform's C convention only at C boundaries** ([[MYLA-272]]; changes D119). Myla functions call each other the way the target's backend chooses: today's x86-64 (System V's integer registers, floats in general registers), aarch64 (x0–x7, floats in x registers, an aggregate result's address as the first word) and wasm32 (uniform `(i64…) -> i64` signatures). The C FFI ([[MYLA-166]], [[MYLA-241]]) converts at the boundary. On wasm32 the closure environment becomes a parameter instead of the memory word `myla_env`, which stands in the way of threads. | The owner's choice of the recommendation (2026-11-05), from the open decisions of [[Project/Reflection-2026-11]] and the board. It is what the backends do and test; the FFI converting at the boundary is what Swift and Go do; it lets D131 hold everywhere. |
-| D129 | 2026-11-05 | **Errors as portable causes** ([[MYLA-190]], [[MYLA-265]]; completes D113). `IoError` and `SpawnError` name the causes programs handle on every target (`NotFound`, `PermissionDenied`, `AlreadyExists`, `IsADirectory`, `NotADirectory`, `NotEmpty`, `Interrupted`, `Unsupported`, …), and `Other(code)` holds the rest with the platform's own code, documented as platform-specific. A capability a target lacks is `Unsupported` (wasm32's `std.process.run`). | The owner's choice of the recommendation (2026-11-05), from the open decisions of [[Project/Reflection-2026-11]] and the board. The meaning of D113's "enum of causes"; Linux errno numbers in programs don't port to WASI, macOS or Windows. |
-| D128 | 2026-11-05 | **NaNs are canonical where their bits can be seen** ([[MYLA-266]]). Arithmetic is unchanged, but `std.math.to_bits`, `copysign` and anything else that reads a float's sign or payload see every NaN as `0x7FF8000000000000`. Today `copysign(1.0, 0.0 / 0.0)` is -1 on x86-64 and 1 on aarch64 (measured); with D128 it is 1 everywhere. | The owner's choice of the recommendation (2026-11-05), from the open decisions of [[Project/Reflection-2026-11]] and the board. Every target prints the same (std.math's promise), at the cost of a check in the few functions that read bits. |
-| D127 | 2026-11-04 | **The toolchain bootstraps on the machine it runs on: a seed per machine, the machine its default target** ([[MYLA-276]]). (1) A seed per machine the toolchain builds on, each the compiler at its fixed point as that machine's assembly: `bootstrap/seed.s` for x86-64 Linux (as since D101), `bootstrap/seed-aarch64.s` for aarch64 Linux; `scripts/bootstrap.sh` (`just bootstrap`) picks the machine's by `uname -m` and needs only its GNU `as` and `ld`. (2) Both seeds are written from one machine, the other's as the compiler's output for that target, and checked by CI on x86-64 and on an arm64 runner. (3) The compiler's default target is the one it was built for (`std.platform.TARGET`), so tools bootstrapped on a machine build for it without `--target`; its own target goes through `as` and `ld`, another through clang and lld. | The owner's request: clone the repository on a Raspberry Pi 4, run `just bootstrap` and start writing Myla, with no other tool and no extra arguments afterwards. A seed per machine is what lets a machine with only binutils start; cross-compiling from x86-64 needs a second machine, and a wasm seed would need a wasm runtime. The aarch64 seed is 19 MB of text (2 MB compressed), as its backend keeps every temporary in a frame cell; it shrinks with [[MYLA-257]]. Checked first: the aarch64 bootstrap under qemu with aarch64 binutils reaches its fixed point, the aarch64 compiler writes the x86-64 seed byte for byte, and every example built by the aarch64 `myla` matches the interpreter |
-| D126 | 2026-11-04 | **wasm32 keeps 8-byte layouts for now; D122's 4-byte pointers deferred** ([[MYLA-158]], [[MYLA-260]]). wasm32 runs with 32-bit addresses (held zero-extended in i64 locals) and today's layouts: a pointer in memory is an 8-byte word, the upper half 0. The 4-byte layouts D122 decided come later, as a memory optimisation, together with packing struct fields, which touches the same code | D122's reason was to avoid wasm's 64-bit memory (absent in Safari, a bounds check on every access); 32-bit addresses already do that. The 4-byte layouts would only halve pointer-heavy data on wasm, and they reach the lowering's pointer loads and stores, the ownership pass, closures, partial applications, composition, the deep copies and the wasm backend; struct-field packing reaches the same places, so the two are one piece of work. The owner's choice |
-| D125 | 2026-11-04 | **wasm32 on WASI preview 1, through clang and wasm-ld, a dispatch loop, one worker** ([[MYLA-158]], with D122). (1) A program talks to its host through `wasi_snapshot_preview1` imports: `std.platform` for wasm over them (output, files, arguments, environment, the clock, `poll_oneoff` for timers and reads; no processes: `std.process.run` gives an error); it runs in wasmtime and Node unchanged and in a browser through a small shim of the calls used. (2) The backend writes LLVM's wasm assembly, which `clang --target=wasm32-wasi` assembles and `wasm-ld` links, as the native targets go through an assembler and a linker; a writer of the binary format in Myla comes when the toolchain itself must build wasm in a page. (3) Control flow: each function a loop over a block-number local with `br_table`, correct for any IR, replaced by a stackifier (Ramsey's "Beyond Relooper") when speed matters. (4) Tasks run on one worker (the order of `MYLA_THREADS=1`), frame functions and `become` through `return_call`; no shared memory, so a static host can serve it. (5) Addresses are 32-bit (D122: the lowering takes the target's pointer size); temporaries are wasm locals, so the engine allocates registers. | The owner's choice of the recommendations. WASI preview 1 is what runtimes and Node run today, and a browser needs only a shim; WASI 0.2's components need transpiling for browsers. The assembler and linker give symbols, relocations and the runtime linked in without a format writer first. The dispatch loop is the simple, cheap-to-replace start, as aarch64's allocation is (D117). Threads need cross-origin isolation in browsers. Checked first: a hand-written module with `fd_write`, a 10-million-deep `return_call` recursion and `proc_exit` ran under Node 22's WASI |
-| D124 | 2026-11-04 | **The reactor: idle workers poll; sleep, now and timeout first; cancelling wakes reactor waits** ([[MYLA-258]], [[MYLA-230]]). (1) The API: `await task.sleep(ms)`, `time.now_ms()` and `time.now_ns()` (monotonic, a new `std.time`), `await task.timeout(ms, f)` giving `Some(result)` or `None`; `std.io`'s reads and `std.process.run` stay as they are (blocking), and async versions beside them (`read_line_async`, `run_async`, …) suspend the task inside tasks and block outside: only an async function can suspend, and making the existing ones async would put an `await` at every call (refined 2026-11-04, the owner's choice); a duration type when a second user needs it. (2) The timers (a heap under the queues' lock) and the watched descriptors live with the executor; an idle worker that sees either waits in the platform's poll with the nearest deadline as its timeout, one worker at a time, the others parked on the futex; a push wakes the poller through an event descriptor; a program that never sleeps or waits pays nothing. `exec_stuck` means nothing queued, no timer, no descriptor watched. (3) `std.platform` gains a clock, a sleep, a poller (`poller_new`, `poller_watch`, `poller_forget`, `poller_wait`, `poller_wake`) and non-blocking descriptors; on Linux epoll, eventfd and pidfds. (4) Cancelling a task wakes it in `sleep` or a suspending read (a read gives ECANCELED); `timeout` races the child against a sleeping sibling and awaits both; cancellation stays a request for code that computes (D96). (5) Real time in the interpreter and native code alike; `MYLA_TIME=virtual` gives the interpreter a clock that jumps to the next deadline when every task sleeps, for fast tests | Polling from idle workers adds no thread and costs nothing until a program uses time or I/O; io_uring would not port. A timeout that can't interrupt a sleep or a read never fires around one, so cancellation has to reach the reactor's waits. One clock everywhere keeps the interpreter and native code agreeing on `now`; the virtual clock is for tests of timeout logic, behind a switch like `MYLA_SCHED` |
-| D123 | 2026-11-03 | **SSA with block parameters in the IR, after a prototype** ([[MYLA-254]]). The IR moves to SSA form: each temporary defined once, values flowing into a block as its parameters (as Cranelift, MLIR and Swift's SIL do) instead of phi nodes. A pass after the lowering promotes the scalar slots that own nothing and whose address isn't taken; owning and aggregate slots stay slots, so the ownership verifier works on them as it does. First a prototype of that pass on today's IR measures what it removes; the form changes after it | The optimisations D117 (3) plans (hoisting copy-on-write and bounds checks, propagating constants and copies, keeping a parameter in its register) all want each value defined once. Block parameters map onto wasm's locals and the register allocator's moves at edges; SSA only inside an optimisation pass would leave the backends without it, and no SSA would make each optimisation track every slot's writes itself |
-| D122 | 2026-11-03 | *Deferred in part by D126: wasm32 keeps 8-byte layouts for now.* **Sizes per target, from a target description** ([[MYLA-254]]). The lowering takes the target's pointer size and alignment and computes sizes, field offsets, strides and cell layouts from them; each target gets its own IR, and the runtime in Myla is compiled per target. wasm uses its 32-bit memory | wasm's 64-bit memory is missing in Safari and slower by design (a bounds check on every access), worth it only beyond 4 GB. The sizes are already computed in one place; symbolic sizes in the IR would only buy sharing an IR between targets, which a build for one target doesn't need |
-| D121 | 2026-11-03 | **A pointer kind for addresses in the IR** ([[MYLA-254]]). A temporary holding an address (of a slot, a member, an element, a string, a symbol, or loaded from a pointer field) has the pointer kind, not `uint64`; arithmetic on it goes only through `offset`, which the verifier checks | On wasm32 an address is an `i32` while an `int64` stays an `i64`; the optimisations of D117 (3) need to tell what may alias. The lowering knows which values are addresses, so it marks them once instead of each backend re-deriving it |
-| D120 | 2026-11-03 | **Memory accesses with a width** ([[MYLA-254]], [[MYLA-247]]). The IR's loads and stores carry a width of 1, 2, 4 or 8 bytes, zero- or sign-extended on load (and `float32`); temporaries stay one class of 8-byte values. Lists store their elements at their natural size | One rule instead of a family of narrow instructions; it maps directly onto each target (`movzbl`/`movb`, `ldrb`/`strb`, `i32.load8_u`/`i32.store8`). An element took 8 bytes whatever its type: the sieve's 40 million flags peaked at 817 MB against C's 40 MB |
-| D119 | 2026-11-03 | *Changed by D130: Myla's own convention per target, each platform's C convention only at C boundaries.* **Each target's C calling convention for Myla's own functions** ([[MYLA-250]]). Arguments and results as the platform's C convention passes them: System V on Linux and macOS x86-64 (the first six integer words in `%rdi`…`%r9`, eight floats in `%xmm0`…`%xmm7`, the rest on the stack, which the caller pops; results in `%rax` or `%xmm0`; an aggregate result through a hidden pointer in `%rdi`), AAPCS64 on aarch64, Win64 on Windows, wasm's C convention on wasm. Between Myla functions a struct or tuple argument travels by pointer, as a borrow; C's classification of small structs applies only at `extern` and `#export` boundaries ([[MYLA-166]], [[MYLA-241]]). A closure's environment is a hidden parameter in the IR, mapped per backend: the platform's static-chain register where it has one (`%r10` on x86-64), an extra first parameter on wasm, so a function value's call stays a plain call. `become` (D87) stays a guaranteed tail call: on wasm by `return_call`; natively the checker rejects a tail call that would hand over more stack words than the caller received (none while the arguments fit the registers). The frame pointer stays: frame cells and parameters are addressed from `%rbp`, and so is the debug information | The owner's choice among three conventions (MYLA-250): the benchmarks put call-heavy code at gcc `-O0`'s level (fib 4.7×, Ackermann 8.7× C with Myla's semantics), from arguments pushed and popped through memory. Of the three, only the platform's convention needs no adapters at the C boundary (the FFI, the runtime's platform layer, D117), is understood by debuggers, profilers and unwinders, and asks each new backend for one convention instead of two; its one cost, the stack-word rule for `become`, rarely applies. On wasm the registers-or-stack question doesn't arise (parameters are typed), which leaves the C convention as the natural choice there too |
-| D118 | 2026-11-02 | **The toolchain carries its standard library** ([[MYLA-243]]). `myla`, `myla-lsp` and the compiler carry `lib/` (the standard library and the gdb script) as a generated module, `selfhost/embedded_std.my`, which `scripts/bootstrap.sh` writes from `lib/` with `tools/embed/main.my` before stage 1 and which is committed and checked like the seed. Its files are read from memory under the root `<myla>` (`<myla>/std/io.my`), through the loader's path for an editor's buffers: no file is written, on any platform. `--stdlib <dir>`, then `MYLA_STDLIB` (with `std.process.env` and its primitive `__getenv`), name a directory instead; the guess from `argv[0]` is gone. The language server answers in std's files and serves their text for `myla-std:` documents (`myla/stdSource`); the VS Code extension shows them and finds `myla` and `myla-lsp` on PATH. Libraries between Myla programs stay source packages ([[MYLA-241]]); shipping std as checked modules instead of source waits for measurements ([[MYLA-245]]) | The owner installed `myla` with a symbolic link and had to name `lib/` on every command, and the language server knew nothing of std: the tools looked for `lib/` next to the `build/` of `argv[0]`, which a command found on PATH doesn't name, and a user who installs only the executable has no `lib/`. Reading from memory works where there is no file system (wasm) and the same on Windows, which a cache directory or `/proc/self/exe` wouldn't; one string per file costs about the text itself (about 90 KB per binary), where a list of lines cost twice that |
-| D117 | 2026-11-02 | *(4) narrowed by D125 (2): LLVM's assembler and linker (clang, ld.lld, wasm-ld) are allowed as external tools; its optimiser and code generation still aren't.* **No LLVM: Myla's own backends from its IR, the runtime in Myla** ([[MYLA-62]], [[MYLA-160]]; replaces the LLVM plan of [[MYLA-62]]). (1) Other CPUs and platforms come from backends of Myla's own written from the IR ([[Architecture/IR]]), as the x86-64 one is: wasm and aarch64 first. (2) The runtime moves from hand-written x86-64 assembly to Myla compiled through the IR, over a thin platform layer per target (Linux system calls, Windows' system DLLs, macOS's libSystem, a wasm host's imports, [[MYLA-162]]), so each new backend only has to translate the IR. (3) The optimisations Myla's costs call for (inlining, fewer reference-count operations, bounds checks proven away) are done on the IR, in SSA form where a pass wants it. (4) External tools stay allowed where a platform needs them (its assembler or linker, as `as` and `ld` today); LLVM is not one of them. Bringing it back takes a new decision, and only if measurements show a gap the IR can't close ([[MYLA-242]]). (5) Before the first new backend, the plan is de-risked: the gap to C measured, the runtime's port sized, and the IR's open points (a pointer kind, sizes per target) settled ([[MYLA-160]]) | The owner's decision after weighing what LLVM buys. Its optimiser helps less than it seems: Myla's main costs (reference counting, copy-on-write, bounds checks) are invisible to LLVM, which is why Swift optimises reference counting in its own IR. Its targets cost a C++ toolchain in a self-hosted project with no dependencies (D2, D101), slow compiles (the self-compile takes 0.8 s), interfaces that change every release, and a poor fit for Myla's own calling convention, guaranteed tail calls (D87) and suspended frames (D90). The C calling conventions a C FFI needs are left to the language front end by LLVM anyway. The expensive part of a new platform is the runtime, which LLVM doesn't port. Go and OCaml show that a language's own backends can reach many targets with fast compiles and good code |
-| D116 | 2026-11-01 | **`#test` on methods** ([[MYLA-236]]). A method takes `#test` cases, written above it inside its `impl`; the receiver is the first argument (`#test(Counter { n: 2 }, 3)[5]` above `fun plus(self, k: int) -> int`), and for a `var self` method only the result is compared. The report names a case `Type.method #n` (the method's checked name: `int32.double` for a method on `int`). Not allowed: methods of a generic `impl` or with their own type parameters (as for generic functions), actor methods (the receiver is a running actor, not a value), `async` methods (as for functions), and any attribute but `#test` on a method. Cases run in source order, functions and methods alike | The owner's decision: methods are 46 % of the self-hosted compiler's value-returning functions, and generated test cases ([[MYLA-184]], D109) need them; value semantics make the receiver an ordinary argument |
-| D115 | 2026-11-01 | **CI runs the burn suite against the bootstrapped toolchain** ([[MYLA-216]]). The burn job bootstraps (from the seed, D101) and runs the suite with the resulting `build/myla` and `build/myla-lsp`; an artifact or cache shared with the bootstrap job only if measuring on a runner says the bootstrap costs too much ([[MYLA-235]]) | The owner's decision, following the review's recommendation: CI tests what users run; the bootstrap takes seconds |
-| D114 | 2026-11-01 | **Documentation plan** ([[MYLA-213]]). First a burn test that extracts every `myla` block of the wiki and the README, checks it and compares its printed output with the comments ([[MYLA-233]]); then a tutorial of 10–15 chapters in the wiki following the examples' order, with a "Why Myla" page, written after the ergonomics round (D102 to D104) and reused by the website ([[MYLA-234]]); the standard-library reference is generated with the standard-library round (D113) | The owner's decision, following the review's recommendation: protect the docs first; write the tutorial once the code it shows has stopped changing |
-| D113 | 2026-11-01 | *Format specs settled by D139 (Rust's grammar); `std.str`, `std.char`, `std.sort` and the integer `min`/`max`/`abs` still to come ([[MYLA-189]]).* **The standard-library round** ([[MYLA-211]]). After D103 (methods on builtin types): the pure modules first, written in Myla (`std.str`, `std.char`, `std.sort`, `min`/`max`/`abs`, format width and precision in f-strings as `{x:>8.3}`), sorting through an `Ord` trait (derivable) plus `sort_by` with a comparator; then I/O and processes, which return `Result<T, IoError>` with an enum of causes, with an explicit `close` on file handles plus a scoped helper (`defer` follows D107). Each duplicated helper in the repository is deleted when its module lands ([[MYLA-189]], [[MYLA-190]]) | The owner's decision, following the review's recommendation: modules written in Myla cost nothing per implementation; only new primitives do |
-| D112 | 2026-11-01 | **Frame cells shared by scope** ([[MYLA-210]]). In the native backend's frame layout, the slots of disjoint lexical scopes and of different `match` arms share frame cells; a liveness analysis only if measurements after that still show a need ([[MYLA-183]]) | The owner's decision, following the review's recommendation: the assembly backend stays the default and builds `build/myla`, so the gain (deeper recursion in the interpreter, smaller async frames) lands where users feel it |
-| D111 | 2026-11-01 | **Tree-sitter output in the repository** ([[MYLA-209]]): the generated grammar, `src/parser.c` and the queries stay (the tree-sitter convention, so editors can build the grammar from the repository); the six language bindings and their packaging files go and are regenerated when a package is published ([[MYLA-232]]); generating everything in CI waits for a consumer | The owner's decision, following the review's recommendation: keep what an editor needs, drop what nobody uses |
-| D110 | 2026-11-01 | **Depth-first scheduling** ([[MYLA-207]]). Every runner runs the newest ready task of its own queue first (thieves take the oldest), and the interpreters run a child task as soon as it is spawned, so the order on one worker stays identical across runners; the order across several workers is unspecified; `MYLA_SCHED` (FIFO, LIFO or a seed) makes the stress suite reproducible and lets it explore interleavings ([[MYLA-231]]). Replaces the FIFO policy of the D9x runtime decisions | The owner's decision, following the review's recommendation: FIFO expanded task trees breadth-first, 3.3 GB against 631 MB on one test; depth-first keeps memory proportional to the depth and the parity of order |
-| D109 | 2026-11-01 | **`#test` coverage of the self-hosted compiler: at least 80 %, softly enforced** ([[MYLA-184]]). A burn test reports, per module of `selfhost/` and overall, the share of value-returning functions with `#test` cases, and warns (without failing) while the overall share is below 80 %; the convention in [[Development/Conventions]], the `myla` skill and [[Architecture/Self-hosted-compiler]] says so. `examples/` stays strictly enforced | The owner's decision: the convention becomes measurable and true as a target; 95 of 1,259 functions (8 %) had cases on 2026-10-31 |
-| D108 | 2026-11-01 | *"Later by the LLVM backend" changed by D117: there is none; the other backends are Myla's own.* **Splitting the native backend** ([[MYLA-217]]). Now: one frame-layout record shared by the parts of the code generator (and later by the LLVM backend), and one visitor for the AST walks that collect names ([[MYLA-185]]). The runtime leaves `codegen.my` when it moves off assembly ([[MYLA-162]]), with no `.s` templates before that; the Python backend's runtime strings stay as they are (D101) | The owner's decision, following the review's recommendation: the layout record is needed by any second backend; the runtime code is about to be rewritten anyway |
-| D107 | 2026-11-01 | *The reactor came sooner, by D124.* **The next concurrency slice** ([[MYLA-212]]): the reentrancy warning of D95 through `self` methods ([[MYLA-171]]), a `yield` builtin ([[MYLA-228]]; named `task.yield()`, the owner's choice on 2026-11-02) and `defer` ([[MYLA-229]], its semantics a decision of their own). Sleep, timers, timeouts and suspending I/O on a reactor wait for the runtime off assembly ([[MYLA-230]], [[MYLA-162]]); async trait methods and a non-reentrant method kind wait for a program that needs them | The owner's decision, following the review's recommendation: a known hole and small, general features first; a reactor is far cheaper to write once in the new runtime than twice in hand-written assembly |
-| D106 | 2026-11-01 | **Runtime memory** ([[MYLA-206]]). The task runtime reserves one arena per worker that can exist (`MYLA_THREADS`, at most 32) instead of always 32; every worker stack gets a `PROT_NONE` guard page and an alternate signal stack of its own, so an overflow on a worker is reported as `runtime error: stack overflow` like one on the main stack ([[MYLA-172]]). Arenas that grow lazily wait for the runtime off assembly ([[MYLA-162]]) | The owner's decision, following the review's recommendation: the two small fixes now, the allocator rework where it is cheaper to write |
-| D105 | 2026-11-01 | **Maps iterate in insertion order** ([[MYLA-179]]). Every walk over a map (`for k in m`, its keys, its entries) visits the keys in the order they were first inserted; removing a key and inserting it again moves it to the end. The same in every implementation | The owner's decision: deterministic output that `#test` cases can pin, and the order the Python interpreter already had |
-| D104 | 2026-11-01 | **The ergonomics round** ([[MYLA-215]]). (1) `if` is an expression: `let x = if c { a } else { b }`, each branch block ending in an expression, `else` required; no ternary operator ([[MYLA-222]]). (2) Compound assignment `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `\|=`, `^=`, `<<=`, `>>=`, meaning `x = x op y` with the place evaluated once ([[MYLA-223]]). (3) A newline inside `()` or `[]`, inside the braces of a struct or map literal, or after a binary operator that ends a line does not end the statement; a line that starts with an operator still starts a new one ([[MYLA-224]]). (4) A trailing comma is allowed after the last element of every comma-separated list ([[MYLA-225]]). (5) `if let` and `while let`, as sugar over `match` ([[MYLA-226]]). (6) Checking generic bodies against their trait bounds waits until the standard library needs it ([[MYLA-227]]) | The owner's decision, following the review's recommendations: shorter everyday code; (1) to (5) are sugar the front end resolves, so the backends are untouched |
-| D103 | 2026-11-01 | **Builtin types have methods** ([[MYLA-204]]). `impl` blocks on builtin types (`[T]`, `Map<K, V>`, `str`, `char`, the numeric types) are allowed in the standard library and in programs; the builtin collection and string functions become methods (`xs.push(v)`, `s.len()`, with `var self` where they change the receiver). The free forms stay, with a deprecation warning, until the repository's code has moved, then they go: one call style ([[MYLA-221]]) | The owner's decision: two styles for the same kind of call were the largest source of code that looks right and fails (the owner fell for it too); the standard library gets a natural home for `std.str` and the rest |
-| D102 | 2026-11-01 | **`float` is `float64`** ([[MYLA-203]]; changes D19). The alias `float` means `float64`, and a float literal without a suffix is a `float64`; `float32` and the `f32` suffix stay ([[MYLA-220]]) | The owner's decision: 64 bits is the default of every language Myla's users know; float32 as the default surprised everyone and needed warnings in the docs |
-| D101 | 2026-11-01 | **The bootstrap starts from a committed assembly seed; the Python toolchain is frozen, then removed** ([[MYLA-201]]; replaces D71). `bootstrap/seed.s` is the self-hosted compiler's own generated assembly: `as` and `ld` turn it into stage 1, which compiles `selfhost/`, and the stages go on to the fixed point as today ([[MYLA-218]]). The seed only has to compile the compiler's own source; what the compiler emits for programs (new system calls, IPC, a C FFI, LLVM output, other platforms) is not limited by it. The compiler's source uses a new construct only after a seed that knows it is committed (change the compiler, regenerate the seed, then use the construct). Other hosts bootstrap by cross-compiling from x86-64 Linux, or later from a seed of their own. The Python toolchain gets no new features from now on, and is removed with its interpreter once the seed bootstrap works and the gates compare the self-hosted interpreter with native code ([[MYLA-219]]); the self-hosted interpreter stays (the REPL, Myla in the browser). The branch `backup/python-toolchain-final` keeps the last state with the whole Python toolchain | The owner's decision: a bootstrap that closes no door on later low-level integrations, without six implementations of every change. A seed built by the compiler has every capability the compiler has, where the Python backend was already behind; committing a generated stage 0 is what Go and Rust do with binaries. 6.2 MB of assembly text (0.6 MB compressed in Git) stays auditable, anyone can regenerate and compare it, and it needs only `as` and `ld` (D1) |
-| D100 | 2026-11-01 | **Calling a primitive from a program is a warning** ([[MYLA-186]]). A call of one of the standard library's `__` primitives (`__write`, `__getcwd`, `__run`, …) from a function outside the standard library (one not named `std$…` after linking) is accepted, with a warning at the call in both checkers (`'__getcwd' is a primitive of the standard library, not meant to be called from a program`, and a help line); inside the standard library it is silent | The owner's decision: rejecting them is too hard on code that knows what it does (a new std function in the making, the self-hosted interpreter, which implements them); a warning still tells everyone else |
-| D99 | 2026-11-01 | **An awaited `var self` method on a place in an actor writes back** ([[MYLA-169]]; extends [[MYLA-142]]). Awaiting an async `var self` method of a struct whose receiver is a field of the actor's `self` (or a field or list element inside one) works as for a local place: the method gets a copy (deep, natively, since it runs off the actor), the indices of the place are computed once before the call, and the method's final `self` is written back to that place when it returns, with the actor held again. Changes the actor's other calls make to the same place while the method waits are replaced by the write-back | The owner's decision: the same solution as for list elements. It keeps value semantics (the method's `self` is a value), it gives one answer in every implementation (the Python interpreter changed the field in place, the self-hosted interpreter wrote back, native code refused it), and the lost update is the reentrancy hazard D95 describes, now with a defined outcome |
-| D98 | 2026-11-01 | **An invalid `as char` traps at run time** ([[MYLA-177]]). A cast from an integer to `char` gives the code point when it is a Unicode scalar value (0 to 0x10FFFF, not a surrogate 0xD800 to 0xDFFF), and is otherwise a runtime error at the cast: `invalid char: 55296 is not a Unicode scalar value` in the interpreters, `invalid char` from native code (whose messages carry no values, MYLA-17). Casts from `uint8` need no check | The owner's decision, like an index out of range: a `char` is documented as a Unicode scalar, and an invalid one crashed the interpreter when printed and printed garbage natively |
-| D97 | 2026-10-31 | **A failure ends the program at once** ([[MYLA-150]]; supersedes D89 (1)'s holding of a child's failure for its parent's `await` or scope end, and D94 (1) and (3)). (1) A failure (a panic, a runtime error or `exit`) in any task ends the program: the first one claims it, and every other task, the entry's too, is cancelled: it stops at its next suspension point as D94 (2) says. (2) Once no other task runs, the failure is reported as the entry's would be (a panic's message and place, `exit`'s code). (3) A later failure, and a cancelled task's stopping, isn't reported. (4) `task.cancel` used as a value, not called, is an error (D96) | A failure can't be caught, so it always ended the program, but only once its parent awaited the failing child or ended its scope: a parent awaiting a looping child first, or `task.all` waiting for its first function while a later one failed, waited for ever. The user chose to let failures through at once for every child, as Swift's task groups do; which of two failures at about the same time is reported now depends on timing, and natively the per-subtree cancelling of D94 becomes one flag |
-| D96 | 2026-10-31 | **Cancelling a child task by asking it** ([[MYLA-149]], from the concurrency stress tests, [[MYLA-144]]; supersedes D94 (4)). (1) `task.cancel(a)` of `std.task` takes the name of an `async let` of the calling function (not of a lambda in it), sets that child task's "asked to stop" flag and goes on; the compiler takes the call itself, as `push`. (2) `task.cancelled()` is true in a task asked to stop or below one (its children, started before or after the request); false elsewhere. (3) Nothing is stopped: the child checks the flag where it can stop safely and runs to its end, `await a` gives what it returned, scopes wait for their children as before; cancelling an ended child does nothing | The stress test of a resource taken and given back (test 7) needs a program to stop a task without losing what it holds, and its stale result (test 9) to keep an old request from publishing. A cooperative flag, the user's choice, leaves every stop at a place the program chose, so cleanup is ordinary code and nothing new can be cut off midway (Swift's `Task.isCancelled`, Kotlin's `isActive`); functions of `std.task` add no syntax |
-| D95 | 2026-10-31 | **Warnings, and one for actor state changed across an await** ([[MYLA-146]], from the concurrency stress tests, [[MYLA-144]]; D89 (2) unchanged). (1) Both checkers can give warnings: diagnostics that don't stop the program, printed (`warning: …`, with their place, notes and help, as errors are) by `myla run`, `build`, `check` and `test` of both CLIs before the program is run or built, published by the language server with severity 2, and given by `check --canonical` as `warn` lines before `ok`. (2) The first: in an actor's async method, a field of `self` changed (assigned, or by `push`, `pop`, `remove`, `append`) after an `await`, when a condition examined it (directly or through a local read from it) before that `await` and nothing examined or changed it since; or when it is set from a local read before the `await`. Each statement holding an `await` starts a new epoch; the walk goes through the method in order, both branches of a condition one after the other, loops once, lambdas left out | Actors stay reentrant, so call cycles can't deadlock, but an invariant checked before an `await` can be broken after it: the stress test's shop sold its last item twice. The user chose a warning, which needed warnings; the rule catches the common shapes (a check, then a change after the `await`; a value read, then written back) and stays quiet for the two ways out (checking again after the `await`, changing the field before it) |
-| D94 | 2026-10-31 | *(1) and (3) superseded by D97: a failure ends the program at once; (4) by D96: `task.cancel` and `task.cancelled`.* **Failing scopes cancel their children** ([[MYLA-147]], from the concurrency stress tests, [[MYLA-144]]; extends D89 (1)). (1) When a failure (a panic, a runtime error or `exit`) is raised in a task, its own or a child's at the child's `await` or its scope's end, every child task still running in the task's open scopes is cancelled, and with each its own children. (2) A cancelled task runs on until its next suspension point at which it gives up its worker (waiting for a child task, the turn after an awaited call, waiting for a busy actor) and stops there: the rest of its body doesn't run. An awaited call of an async function that doesn't suspend is no such point, and a task that never reaches one (a loop without such an `await`) is not stopped. (3) The failing task waits until its cancelled children have stopped, then the failure goes on as D89 says: to its parent's `await` or scope end, or in the entry's task to the end of the program. (4) Programs can't cancel or ask whether they are cancelled: no syntax and no library | A child failing while its sibling looped forever left both interpreters waiting for the sibling at the scope's end, for ever, and native code ended the program without waiting, so a failing task's children could outlive their scope. Cancelling keeps "no task outlives its scope" and lets the failure through. Since Myla can't catch a failure, nothing needs a cancelled task's result or cleanup; an explicit API (tests 7 and 9 of the plan) waits for a decision of its own |
-| D93 | 2026-10-31 | **A lambda can't change what it captures** ([[MYLA-145]], from the concurrency stress tests, [[MYLA-144]]; supersedes "mutation affects only the copy" of D48). Assigning to a captured variable, to a field or element of one, or changing it with `push`, `pop`, `remove`, `append` or a `var self` method, inside a lambda, is a type error in both checkers ("a lambda can't change 'x', a variable it captures: it holds a copy of its own"). A lambda's own parameters and locals stay changeable; shared state lives in an actor | A change to a lambda's copy reached neither the variable nor, depending on the implementation, the lambda's next call: two callbacks counting into a captured counter left it at 0 without a word, and the implementations disagreed on whether the copy lasted between calls. Rejecting it turns a silent lost update into a compile-time error, as Swift does for the captures of concurrent closures |
-| D92 | 2026-10-31 | **The native runtime's threads: actor executors, deep copies by the sender, `MYLA_THREADS`** ([[MYLA-137]], under D89 (2–4) and D90). (1) An actor has an executor, as in Swift: a running flag and a queue of frames waiting for it, at the end of its cell. A task entering the actor's code (a call into it, an async method's start and every resumption after an `await` in it) runs on if the actor is free, else queues its frame there and its worker moves on; leaving it (before every `await` in its code, and at the end) hands the actor to the next frame queued, which goes to the run queue still holding it. No worker ever waits for an actor. (2) Every suspension is a tail call into the runtime with the frame's resume point already stored (parking on a child, yielding a turn, entering an actor), so a frame is published only once its function has left it and another worker may resume it at once. (3) Values cross by deep copy (D89 (4)), made by the sender while it alone holds them: an `async let`'s captures by the parent into the child's environment, which the child takes over; an actor method's arguments by the method as it starts (its caller waits for it meanwhile), its result by the method before it leaves the actor. A child's result needs no copy: the child has ended. Actor handles are shared by design: their cells' counts are atomic. (4) The workers are one per CPU unless the environment variable `MYLA_THREADS` says how many; the tests that depend on the one-thread order run with `MYLA_THREADS=1` | (1) The user's choice over a lock per actor: no worker blocks, at the cost of a hop through the actor's queue when it is busy and more runtime. (2) Storing the state after publishing would race with the worker that resumes the frame. (3) Copying where one thread holds the value is what keeps every other count plain; a child's domain is dead when its result is read. (4) Output order between tasks is undefined with several workers (D89 (3)); one worker keeps the order the self-hosted interpreter has, which the held-failure tests check |
-| D91 | 2026-10-31 | **Native concurrency: one thread first, the self-hosted backend first** ([[MYLA-137]], [[MYLA-138]]; changes D89 (7) and the "both backends" of D89 (5)). (1) [[MYLA-138]] comes before [[MYLA-137]]: the stackless lowering of D90 runs first on an executor with one thread, so the concurrency parity programs run natively and are held to the interpreters; [[MYLA-137]] then makes the executor multi-threaded (OS threads, `futex`, a heap per thread), with the same programs and stress runs as its gate. (2) Only the self-hosted backend compiles concurrency for now; the Python backend, which has no IR, keeps refusing concurrent programs, and whether it ever compiles them is decided later | (1) A runtime of threads, parking and per-thread heaps can only be tested through compiled async code; with one thread first, every later step has the parity programs as its gate, and a bug in the lowering isn't mistaken for a race. (2) D90 is a decision about the IR, which the Python backend doesn't have; it needs it only to bootstrap the self-hosted one, which compiles no concurrency |
-| D90 | 2026-10-31 | **Async functions in the IR: heap frames and continuations** ([[MYLA-138]], under D85 and D89 (5)). (1) Every slot of an async function lives in its heap frame: a slot has a home, the stack or the frame, and a backend addresses a frame slot from the frame's pointer instead of `%rbp`; the instructions that reach slots (`addr`, `load`/`store`, `drop`, `init`, `moved`, `bind`) are unchanged. (2) A new terminator `suspend L`: the function stores where it stands and returns to the executor, which resumes it at `L`; for the verifier it is a `jmp L`, so owned slots stay owned across it. (3) Continuations, as Swift: an async function is called with a fresh frame holding its arguments and its caller's continuation (the caller's frame and resumption point); when it finishes it resumes its caller directly with a guaranteed tail call (D87). A task is a chain of frames, and the executor runs the frames that are ready. (4) To start with, a frame is a heap cell of the thread's heap, its size known statically (the IR is monomorphic); a per-task frame allocator can follow, measured | (1) Putting every slot in the frame needs no liveness analysis, keeps the verifier checking ownership in async code, and leaves synchronous code untouched, as D89 (6) wants: only code that can suspend pays. (2) A terminator the verifier understands keeps the checks on every path, where a `ret` with a status would need an exemption. (3) Resuming the caller directly costs one jump per level when a chain finishes, where polling would walk the chain from the task's root again at every wake; `become` already gives the guaranteed tail calls it needs. (4) Static sizes make a frame an ordinary allocation; a faster allocator is an optimisation for later |
-| D89 | 2026-10-31 | *(1)'s holding of a child's failure superseded by D97; (1)'s "no channels in the first version" ended by [[MYLA-351]]: `std.task` has channels, a library over generic actors and notifiers, not a construct of the language, and like them they can wait for each other (see the Concurrency page's guarantees); (3)'s FIFO replaced by D110 (depth-first); (7)'s phasing changed by D91.* **Concurrency: Swift-style actors, stackless and multi-threaded** ([[MYLA-61]]; the syntax and the rules follow on [[Language]] pages). (1) `async fun` may suspend; `await` marks every suspension; an `actor` is a reference type whose state only its own methods reach, and every call into it from outside is awaited; structured tasks only: `async let` and task groups, and a scope waits for its children; no detached tasks and no channels in the first version. (2) Actors are reentrant: a method that awaits doesn't hold the actor, so call cycles can't deadlock and an actor's state may change across an `await`. (3) Tasks run in parallel on a pool of OS threads; the order of output between tasks running at once is not defined, and each `print` writes its line at once. (4) Values crossing an actor or task boundary (a method's arguments and results, a child task's captures and result) are copied deeply, so no reference count is shared between threads: counts stay plain and each thread allocates from a heap of its own. They must be sendable: scalars, `str`, actor handles, and lists, maps, structs, tuples, enums and function values made of sendable values. (5) The native backends compile `async` functions stackless (state machines with heap frames); how the IR holds those frames is a decision of its own under D85. (6) The interpreters: the Python interpreter runs each task on a Python thread; the self-hosted interpreter keeps its synchronous tree walker for code that can't suspend and evaluates what lies on the path to an `await` (an async function's body, the statements and expressions containing one, which the checker marks) with an async evaluator, compiled stackless. (7) Phasing: the semantics first (the Language pages, both checkers, the Python interpreter), then the native runtime (threads, per-thread heaps, the executor), then the stackless lowering in both backends, then the self-hosted interpreter | (1) Swift's model gives safety from the checker instead of the runtime failures the Rust prototype showed (channels that never closed, tasks killed at the end of `main`, actors deadlocking on themselves): isolation is static, and nothing outlives the scope that started it. (2) Reentrancy is what makes call cycles safe; non-reentrant actors deadlock in ways a checker can't rule out. (3) Parallelism is the point of tasks; a single-threaded executor was the simpler start, but a later switch would change what programs may assume. (4) Myla's value semantics make a deep copy the natural meaning of sending, and it keeps every retain and drop a plain instruction (atomic counts would slow single-threaded code too). (5) Stackless is Swift's way and keeps tasks cheap; it is D85's heaviest pressure point, so its IR form is decided when the lowering is designed. (6) Only code that can suspend pays for it, as in Swift. (7) The interpreter defines the semantics; the parity tests then hold every later step to it |
-| D88 | 2026-10-29 | **Aggregate parameters by value where `become` hands one over** ([[MYLA-131]]). (1) A struct, tuple or enum (or a value of a type parameter) that a `become` passes to a function or method no longer has to be (a part of) one of the function's parameters. The checker records each parameter a `become` passes such a value to, as it records heap values (D87). Both native backends pass those parameters by value: the aggregate's words go into the argument words, owned by the callee, which drops what they hold at its end. Every caller of such a function copies the value there and retains what it holds; so do the adapter from the closure convention and partial applications. Every other aggregate parameter stays a borrowed pointer to the caller's storage. (2) Calls through a function value keep passing pointers, so `become` through one still needs its aggregate arguments to be (parts of) parameters. A `var self` receiver stays a pointer, and `become` still calls a `var self` method only on `self`. (3) The copy is taken into the outgoing words before the jump, so D87's rule against passing a part of `self` to a `var self` method goes | (1) It lifts the restriction that hurt most (a state machine passing its next state, a recursion building a struct) at a cost only to the functions a `become` targets this way, and with D87's own mechanism, so both backends agree. Passing small aggregates by value everywhere was left out: 920 of the compiler's 955 non-`var self` aggregate parameters own heap memory, whose retain and drop may cost more than the pointer saves, and that would need measuring first. (2) A function value's convention is fixed by its type: by value for all of them would make every closure call copy. (3) The copy MYLA-123 takes for such a call no longer lives in the frame |
-| D87 | 2026-10-29 | *(3)'s Python backend was retired by D101; the self-hosted toolchain keeps the guarantee.* **Guaranteed tail calls: `become`** ([[MYLA-128]], details: [[Language/Statements]]). (1) `become f(args)` (also `become x.m(args)`, `become g(args)` with `g` a function value) is a statement that ends the function like `return f(args)` and guarantees the call doesn't grow the stack, in every implementation (both interpreters, both native backends) and with `-g`; a `return` of a call stays an ordinary return, which the self-hosted backend still turns into a jump when it can. `become` is a reserved word. (2) The checker accepts it where a `return` could stand in a function's body (not a lambda's), when the callee's result type is the function's (or both have none) and no `?` follows the call; and it rejects an argument it couldn't pass without the caller's frame: a struct, tuple, enum or function value, or a value of a type parameter, that isn't (a part of) one of the function's parameters (those live in the caller's storage). A function value called this way must be (a part of) a parameter, and so must its arguments that may own heap memory (it only borrows them). A direct callee takes those owned: the checker records each parameter a `become` hands such a value to, and both native backends pass it owned (overriding D86's choice); a parameter a `become` passes on to a function value is borrowed, so one that is both is an error. A `var self` method is called only on `self`, and gets no struct, tuple or enum that is a part of `self`. (3) The interpreters run `become` on a trampoline (the loop that runs a function goes on with the callee and its arguments instead of recursing); the native backends drop the function's owners and jump (the self-hosted IR ends the block with a `become` terminator after the call); the Python backend too, which takes callee-pops (`ret $8n`) as the self-hosted one did ([[MYLA-126]]), owned parameters for the recorded ones, and an adapter from the closure convention that jumps | (1) A guarantee the programmer can rely on needs a mark the checker can verify; an implicit guarantee for every call in tail position would have to hold for arguments that live in the frame the call leaves, and each failure would be a silent stack overflow. Rust's proposed `become` reads as what it does and covers mutual recursion and state machines, which a per-function `tailrec` doesn't. Debug builds keep it, or they would overflow where release builds don't. (2) What the checker accepts is what can be passed without the caller's frame: scalars, heap values handed over or kept alive by the caller's caller, and aggregates the caller's caller holds. A type parameter may stand for either, so it is checked as both. The checker records the handovers so both backends agree on the owned parameters. Lambdas are left out to keep the first version small (a lambda can call a function that uses `become`); a `var self` receiver other than `self`, or a part of it passed alongside, would need a write-back or a copy after the call. Owned aggregate parameters (a copy in the outgoing argument words) would lift the restriction on aggregates and are left for later. (3) The guarantee is the language's, so the reference implementations keep it too; the Python backend stays an independent check of the self-hosted one (D71) |
-| D86 | 2026-10-29 | *(5) changed by D119: the caller pops the arguments it pushed.* **Owned parameters, chosen by the compiler** ([[MYLA-127]], details: [[Architecture/IR]], "Lowering ownership"). (1) A parameter of a function is either borrowed (as before: the caller keeps its reference, nothing in the callee drops it) or owned: the caller hands its reference over, the callee drops it on every exit unless it moves it on. The language has no keyword for it; the self-hosted compiler chooses, and the interpreters, which have no reference counts, see no difference. (2) It chooses owned for a parameter that is a string, list, map or builder when the function keeps it as a whole value (returns it, stores it in a `var`, a field, an element, a map or a payload, pushes it, or captures it) and its calls pass it a new value (a call's result, a concatenation, a list or map literal, or a variable right in a `return`, its last use) more often than another variable; aggregates, `self` and the parameters of lambdas stay borrowed. (3) A caller hands over an owned temporary and retains anything else; calls through function values keep borrowed parameters, so the adapter of a named function and a partial application retain what they pass to an owned parameter. (4) A last use moves: in a block, a retain of the whole value an owning slot (a local or an owned parameter) holds, followed by that slot's drop with nothing reading it in between, hands the slot's reference over; a slot something borrows from keeps its reference. (5) A tail call drops the owners nothing it passes depends on before it jumps, and every function pops the arguments its caller pushed (`ret $8n`), so a call in tail position can take owned arguments and any number of them | (1) Which convention a parameter has changes no result, only who releases a reference, so it is an optimisation the compiler can choose; a keyword would ask programmers to reason about reference counts, which the language otherwise hides. (2) Owned pays where callers pass values they don't keep and the callee keeps them (no retain and drop around the call) and is what lets a recursion threading a list or string jump instead of call; it costs where callers pass variables they keep (a retain at each call site instead of one in the callee), which the census of call sites avoids. On the compiler compiling itself it changes neither the instructions nor the time, and its scan of every body costs about 1.4% of the self-compile. (3) Function values are called without knowing the callee, so their convention has to be fixed. (4) Without moving, an owned value would be retained by whoever takes it and released by the parameter, giving back the pair it saves; borrowers see the value through the owner's reference, so theirs must stay. (5) With the caller popping, a callee with more argument words than its caller couldn't reuse the frame (D85's pressure points) |
-| D85 | 2026-10-28 | *(4) changed by D117: the runtime is Myla, compiled through the IR; (5)'s pressure points were met by D90, D92 and D120–D123.* **The IR is stable** ([[MYLA-109]], details: [[Architecture/IR]], "Stability"). (1) The instruction set, the terminators, the model of slots and temporaries and what each means ([[selfhost/ir.my]], the page's "The IR") are stable: a backend may rely on them. (2) A new instruction comes with its entry on the IR page, its text form, the verifier's rule and its code in every backend, in one change; changing what an existing instruction means, or removing one, needs a new decision. (3) Free to change without one: which instructions the lowering emits for a construct, and how a backend carries them out (instruction selection, registers, the frame), as long as the verifier accepts every function and the gates pass. (4) Not part of the IR, and so for each backend to provide: the runtime (hand-written x86-64 assembly, called with the System V argument registers), the per-type retain, drop and clone walks behind `retain`, `drop` and `cow`, and the thunks and environment release functions of function values; [[MYLA-62]]'s decision settles how an LLVM backend gets them. (5) Two pressure points are known, each a decision of its own when it comes: temporaries have one class, 8-byte values in general-purpose registers (floats are moved to `%xmm` for every operation; SIMD vectors or 128-bit integers would need wider temporaries, register classes and a caller-saved allocator); and addresses are untyped integer temporaries (`uint64`), which LLVM's provenance and alias analysis, and references in the language, would want as a pointer type, best settled with [[MYLA-62]]. Five structural assumptions are named with them: calls never end a block, so nothing leaves a function between instructions (unwinding drops on `panic` would need calls with an unwind successor and cleanup blocks the verifier follows); slots live in the stack frame (stackless coroutines, as C#'s and Python's state machines and Swift's async functions compile to, need the slots of a suspended function in a heap frame, by a lowering that hides them from the verifier and the allocator or by a new home for slots, and Swift's split functions also guaranteed tail calls and a second calling convention; stackful coroutines need only the runtime); `retain` and `cow` assume one thread (shared values would need atomic counts or a type that keeps them from being counted); sizes, offsets and the cell layout `elem`, `append` and `pop` assume are constants in the IR, which is therefore lowered per target; and the IR is monomorphic (decision 3 of D79), so code shared between instances would need sizes and walks from runtime type descriptors | (1) Nothing in the instruction set changed after function values went through the IR ([[MYLA-106]]): making it the only path, the optimisations of [[MYLA-108]] and the instruction selection, register allocation and borrowing of [[MYLA-120]] to [[MYLA-122]] needed only the lowering or the backend, so the form has stopped moving where a second backend would feel it. (2) Every backend must understand every instruction, and the verifier is the oracle for ownership (D79, decision 7), so they change together or not at all. (3) Freezing the lowering or the backend's choices would stop the optimisations the IR exists for; the verifier and the parity gates already guard them. (4) These are the hand-written parts outside the IR today; they, more than the IR, are the work of reaching other targets (Windows, wasm). (5) Thought experiments with SIMD and references found the two limits, and ones with unwinding, coroutines, threads, a second target and shared generic code the five assumptions; naming them makes stable mean that changes are deliberate and these are the expected ones, not that nothing will change. References otherwise mostly need the instruction set the IR has (`addr`, loads and stores through pointers, which `var self` already uses); what they break are the language's guarantees the lowering relies on (immutable `let`s for [[MYLA-122]]'s borrowing, aliasing only through a `var self` receiver for [[MYLA-123]], no pointers into lists that grow or are copied on write) |
-| D84 | 2026-10-28 | **The checker goes on after a declaration's error** ([[MYLA-110]], details: [[Architecture/Type-checker]], "Going on after a declaration's error"; supersedes D80 (2) on the declaration phases). (1) Every declaration phase records the error of each part and goes on: a type that fails (in a signature, field, payload, trait method, impl target, alias or const) becomes the **error type**; a declaration, field, variant, method or impl that can't be added (a duplicate, an impl for a type that failed) is left out with its body; a failed derive or non-conforming impl leaves its (trait, type) pair broken; a bad bound is left out and its function's body unchecked. (2) Bodies are checked as before; where one depends on the error type, a broken pair or something left out, its check **ends without an error**, rather than every operation accepting the error type. A parameter, field, payload or return type of the error type skips its argument or value, and a `let` annotated with a failed alias skips its value, so callers and the rest of the body are still checked. (3) Both checkers do the same, and the first error of a run is the one a single-error run reported, unless that one followed from a declaration error found later | (1) A declaration's error says nothing about the others, so stopping at it hid the rest, and the error type keeps the tables complete for what didn't fail. (2) Teaching every check (188 type tests in each checker) to accept an error type silently, identically in two implementations, would be large and easy to get wrong, and a missed case reports an error that follows from another; ending the dependent check gives no false errors by construction, at the price of the rest of that body, and the skipped arguments and values keep the common case, a call of a function with one bad parameter, fully checked. (3) Editors, the gates and the error corpus rely on the first error; the exception only removes an error that was itself a follow-on |
-| D83 | 2026-10-28 | **Notes and help lines on errors** ([[MYLA-65]], details: [[Architecture/Type-checker]], "Notes"). (1) An error carries a list of notes, each a `note` about a place in the error's file or a `help` line without a place; they are printed after the error, a note like an error (its `-->` and its line with carets), and both checkers give the same notes, compared by the checker gate through one canonical line per note after the error's. (2) The checkers add: where an immutable variable that is assigned to (or whose `var self` method is called) is declared; the first declaration a duplicate repeats; the return type a returned value doesn't match; and "did you mean" for unknown names, functions, types, fields and methods. (3) A suggestion is the closest candidate by optimal string alignment distance over UTF-8 bytes, if within a third of the name's length; ties go to the alphabetically first. (4) The error corpus names every note of an error (`//~ note:`, `//~ help:`, `//~ note span:`), so a file without them expects none | (1) A second place is what the messages that most need context lack (Rust and Swift show it the same way), and keeping notes in the error's file covers every case the checkers have: a function's variables, a module's declarations. Comparing notes like messages keeps the two checkers from drifting. (2) These are the questions a reader asks of those errors: "where did I declare it?", "which one was first?", "why is that type expected?", "what did I mean?". (3) Counting a swap as one edit catches the commonest typo; a third of the length is the limit Rust uses, and without a minimum of one edit, one- and two-letter names, where everything is close, get no noise. Bytes and a fixed tie-break make the choice independent of table order and identical in both checkers. (4) Messages and notes can then only change on purpose |
-| D82 | 2026-10-27 | *(2) changed by D119: results travel in System V's registers.* **gdb pretty-printers embedded in `-g` binaries; result types for `finish`.** (1) Both compilers embed one Python file, `src/myla/debug/myla_gdb.py`, as an inline script in the `.debug_gdb_scripts` section of every `-g` binary (named `myla-printers`); gdb runs it when it loads the program, where its `auto-load safe-path` allows, and the docs say how to allow it or to `source` the file instead. It registers a global printer that shows the cells the DWARF describes (strings, lists, builders, maps) and pointers to them as values, follows pointers to structs and enums, and prints the 8-byte `float32` as a float; the DWARF stays as D75 has it, plus a map cell's slots. The VS Code adapter allows auto-loading for the program it debugs. (2) Every subprogram has its result type: a scalar's or a cell pointer's, for an aggregate a pointer to it (the hidden result pointer `%rax` returns), none for a float, which Myla returns in `%rax` and gdb would read from `%xmm0` ([[MYLA-66]]) | (1) gdb gives fields and array elements only fixed-size types, so only a printer can show nested heap values; it is the mechanism gdb has for language runtimes (Rust and the C++ standard library ship theirs the same way). Embedding it keeps the binary self-describing and the printer in step with the compiler that wrote its layout, with nothing to install or find; a script file named by path breaks when the binary or the toolchain moves. Auto-load's permission check is gdb's own protection against scripts in untrusted files, so it is documented rather than bypassed; `source` works without it. One file read by both compilers can't drift between them, and it stays ASCII to be copied byte for byte. (2) gdb's `finish` reads a result by the x86-64 ABI from the subprogram's type: Myla's integer and pointer results are where the ABI puts them, an aggregate small enough for registers isn't (it is always behind the pointer), and a float isn't (it is in `%rax`); a pointer type is the one honest description of the former, and no type is better than a wrong value for the latter |
-| D81 | 2026-10-27 | **The language server loads a document as its project does** ([[MYLA-97]], details: [[Architecture/Editor-tooling]], "Projects"). (1) A document with a `myla.toml` in its directory or above is checked and resolved with the packages of that project (the project model's `load_project`, as `myla check` uses it) and, under `src/`, with `src/` as the project root; elsewhere in the project its own directory stays the root, with the packages. The resolver takes the loader's `LoadOptions`, so imports are found by one set of rules. (2) Git dependencies count only where they are checked out in `.myla/deps/`: the server never runs Git and never writes files; a locked dependency without a checkout is a diagnostic on the manifest, at its key. (3) A manifest or lock file that doesn't load is a diagnostic on that file, and the document is checked alone, as outside a project. (4) The context is made again for every check and request, not cached; manifest and lock file changes reported by the editor queue the open documents for a check. (5) The workspace index lists files with `std.fs` and skips `.myla/` as well as the directories it skipped before; the document's package directories are searched as extra roots | (1) The editor should show the errors `myla check` prints, and a dependency's names should resolve wherever an import reaches them; scratch files next to `src/` are no part of the project commands, but nothing is lost by letting them import the dependencies. (2) Opening a file must not touch the network or the working tree (settled question 1 of [[Architecture/Project-tool]] keeps resolving references to `myla fetch` for the same reason); `myla build` or `myla fetch` checks out what is missing. (3) A broken manifest shouldn't hide the errors of the code, and its own error belongs where it can be fixed. (4) Finding and reading the manifests takes about 0.2 ms, much less than lexing the document, and without a cache there is nothing to invalidate. (5) `.myla/deps/` holds fetched code that belongs to a project's dependencies, so it is reached through the project, once per dependency, not as workspace files (where every old checkout would show up too) |
-| D80 | 2026-10-27 | **More than one error per run** ([[MYLA-65]], details: [[Architecture/Lexer-and-parser]], [[Architecture/Type-checker]]). (1) **Parser:** a block, an impl or trait body and the program catch a syntax error, record it and resume at the next statement, member or declaration. The skip tracks the brackets opened since that statement, member or declaration began: a statement ends at a newline or `;` with no brace open (with only parentheses or brackets open, when the next line starts a statement, a declaration or with `}`), a member or declaration at a line starting a declaration with no brace open or at column 1, and a `}` closing the enclosing block or body ends either. When the last error is at a line starting a declaration, the block or body it is in is missing its `}` and is left without a further error. An error that is not after the last one recorded is dropped. (2) **Checker:** an error while building the tables (names, aliases, fields, signatures, traits, impls, bounds, constants) still ends the check; after that every declaration's attributes, the entry point, every function body and every method body are checked on their own, from a clean state, and the first error of each is collected. (3) At most 20 errors per run (`MAX_ERRORS`). (4) The errors keep the order they were found in, so the first is the error a single-error run reported; the CLI prints each as before, a blank line apart, then `error: aborting due to N previous errors`, and exits 1. Lex, module and runtime errors stay single. (5) The language server publishes every error for its file; the REPL reports each against the input | (1) Resuming at statements and declarations is what hand-written parsers do and needs no grammar change; tracking brackets from the construct's start keeps a broken call or `match` spanning lines from giving an error per line, and the declaration keywords are reliable anchors in a language without nested functions. (2) A function's errors cannot affect another's, since signatures come from the tables, so collecting per function needs no change to how errors are raised (258 places in each checker) and gives no follow-on errors; going on after a table error needs an error type in both checkers, left for later ([[MYLA-110]]). (3) A badly broken file shouldn't flood the terminal. (4) The gates, the error corpus, editors and the REPL rely on the first error; sorting by position would move it. The summary says the list is complete |
-| D79 | 2026-10-27 | **A mid-level IR for the self-hosted backend** ([[MYLA-67]], design: [[Architecture/IR]]). (1) Only the self-hosted backend gets it; the Python backend stays as it is, as the bootstrap's stage 1 and the independent reference. (2) Three-address code with explicit temporaries and frame slots on basic blocks, not SSA. (3) Close to the machine: 8-byte scalars with an explicit kind, aggregates in slots reached through addresses, loads and stores with offsets, explicit `retain`/`drop`/`cow`; monomorphic. (4) The handwritten runtime stays; only user code goes through the IR. (5) Migration behind `--ir`, function by function, with a fallback to the current path for constructs not lowered yet; the gates run the corpus both ways; the IR becomes the default once every function of the compiler goes through it, and the old emission code is then deleted. (6) First identical behaviour, a reference-count verifier and a text form; optimisations afterwards, each measured. (7) No IR interpreter for now | (1) D71 makes the Python toolchain the reference; an IR in both doubles the work and removes the independent check. (2) The AST lowers into it directly and registers can still be allocated; SSA can be added for an optimisation that needs it. (3) It matches the layouts and the calling convention the runtime and the old path use, so functions from both paths interoperate during the migration. (4) The runtime is shared, tested and not where the ownership bugs were. (5) A function-by-function switch keeps every step small, testable and shippable instead of one large rewrite. (6) Behaviour is what the tests can hold fixed; optimising a moving target hides bugs. (7) The verifier and the existing differential tests cover what an interpreter would, for less code |
-| D78 | 2026-10-27 | **The VS Code extension debugs with its own adapter over gdb's MI.** The extension ships a Debug Adapter Protocol implementation written in TypeScript that drives `gdb --interpreter=mi3`, run in the extension host (and on stdio as `out/debugAdapter.js` for other clients); it depends on no other extension (cpptools, CodeLLDB). Before each session it builds the program with `myla build -g` into the extension's storage. The program runs through gdb's shell with its output redirected into files the adapter reads while it runs and at every stop. Runtime errors stop on a breakpoint on `__panic`, whose message and position the adapter reads from `%rdi`/`%rsi`. Values come from gdb's printing and variable objects, with the adapter showing heap strings and lists inside aggregates as values ([[MYLA-99]], [[MYLA-66]]) | `F5` works with this extension and gdb, nothing else to install or configure. The adapter knows Myla: function names without `myla_`, runtime errors as exceptions with their message, enums by their active variant, cells as values, which a generic C/C++ debugger extension doesn't. MI is gdb's stable machine interface, and the protocol logic stays testable without VS Code (unit tests against a fake gdb, an integration test against real gdb). Files instead of a pipe: a separate pipe for the program would need a pty, which Node can't create without a native module, and gdb's own stdout would mix the program's output with MI records |
-| D77 | 2026-10-27 | **The project model** ([[MYLA-93]], [[MYLA-98]], details: [[Architecture/Project-tool]], "The project model"). (1) Package directories are absolute and lexically normalised paths, a relative one taken from the working directory, which `std.fs.current_dir()` reads through a new primitive `__getcwd` in all six places (both checkers, both interpreters, both backends); two requests name one package when the normalised directories are equal; symbolic links are not resolved. (2) A Git dependency whose locked commit isn't checked out is not an error: the result lists it in `Project.missing` (commit and target directory) and doesn't follow its dependencies, so `myla build` and `myla fetch` check those out and resolve again. One without a current lock entry is ``not locked: run `myla fetch` ``, unless the caller (`myla fetch`) asks for such dependencies in `Project.unlocked`. (3) Errors carry the position of what they are about: `std.toml` gains `parse_doc` with key and value positions; an error about a dependency points at its key in the manifest that asks for it. They print like compile errors (`manifest error:` / `lock file error:`, `-->`, the line, carets), without a position as `myla: <file>: <message>`. (4) A dependency on the root package by the root's own directory is the root (a cycle, allowed; it needs a library, gets no `--package`); any other source for the root's name is two versions | (1) Absolute paths make the one-version rule's "same directory" a string comparison, whatever the spelling (`../x/../util/.`) or the requester's location; lexical normalisation matches how both loaders read paths. getcwd is one system call, as D64 wants of primitives, and it lets the self-hosted DWARF compile unit name the real directory as the Python backend does. (2) A missing checkout is the normal state of a fresh clone, which settled question 1 says builds must handle; reporting it as data lets [[MYLA-94]] and [[MYLA-95]] decide when to clone, with the directory already computed, instead of parsing an error. (3) A manifest error is a source error, so it should look like one and point at the place to edit; positions from the parser are exact where re-scanning the text would not be. (4) `import app` inside a dependency then reaches the root's library as a project module, which is what a cycle back to the root means |
-| D76 | 2026-10-27 | **Packages in the loaders, the details D73 (6) left open** ([[MYLA-92]]). (1) A project `geo.my` or `geo/` shadowing a package is reported when an import names the package, at that import, like a project `std`; a project that never imports `geo` by name may keep such a file. (2) The package list is checked before loading, and its errors are module errors without a position, exit status 1, in both CLIs and in the APIs: a package named `std`, a name that isn't an ASCII letter followed by ASCII letters, digits and `_` (the manifest's rule) or is a keyword, a name given twice, an empty or missing directory, and a flag without `=`; the name ends at the first `=`. (3) A package's module ids are its name, then its path below the package directory; if package directories nest, the innermost wins, and the package comes before the project root. (4) `--package` goes before or after the file in both CLIs; `myla run` takes it out of the program's arguments like `--stdlib`. The project root is a parameter of both loaders' APIs (and `--root` of the test tools `interp_main` and `gen_main`), not a flag of the user CLIs: the project tool sets it in-process | (1) A lazy check has the import's position for the caret and costs nothing for programs that don't use the package; it is what the `std` rule does. (2) The pairs come from a flag or from the project tool, so a malformed one is an input error like a bad import, and one kind of error is easiest to compare between the toolchains; a name that can't be written in an import would be a package nobody can use. (3) Ids must not depend on where a dependency was fetched (no commit hashes in symbols), and must be the same from both loaders. (4) The self-hosted CLI already took `--stdlib` anywhere; the root is only needed by `myla test`/`check` in project mode, which call the loader directly |
-| D75 | 2026-10-27 | **Debugging native binaries.** (1) A runtime error prints its position in every build: the first two lines of the interpreter's report, `runtime error: <message>` (without the values) and `  --> file:line:col` at the position the interpreter reports. Each check calls its trap with the address of a static 16-byte record `[file str][line][col]` (one per position); no line table or `-g` is needed. `panic`, `assert` and `unreachable` print the same prefix as the other runtime errors, as in the interpreter. The file is named as the compiling CLI names it in diagnostics (the entry file as given; the Python CLI's other modules relative to the working directory, the self-hosted loader's paths). (2) `-g` describes every function's parameters and variables, each in a lexical block from its binding to the end of its scope, in DWARF the compiler writes itself, and the compile unit says its language is Rust. Scalars, structs, tuples, enums (as Rust variant parts), and `str`, builder and list variables (through computed locations) print as values; a heap value inside an aggregate or a list is a pointer to a description of its cell ([[MYLA-65]], [[MYLA-66]]) | (1) A message without a position sends people to `myla run` to find out where; mapping a return address through the DWARF line table would work only in `-g` builds and needs a table lookup in the runtime. A record costs 16 bytes and a check a `leaq` and a `call`: the self-hosted compiler's assembly grows by 1.8%. (2) Rust's printing rules are Myla's (`char`, `uint8` as a number, enums, tuples, slices), so any gdb shows values with no script to load; gdb gives array elements and fields only fixed-size types (a value-dependent one fails an internal assertion), so nested heap values stay pointers until a pretty-printer exists |
-| D74 | 2026-10-27 | **Diagnostics underline a range.** Tokens carry where they end, and every syntax node the range of the tokens the parser consumed for it, from the first to the end of the last (so a binary expression, a call or a field access includes its left operand, and parentheses belong to the enclosing expression); a lex error runs from its position to where the lexer stopped. An error raised at a token or node takes its range, and the rendering underlines the range's part on the error's line, to the line's end when the range goes on. The error's position (`--> file:line:col`) stays what it was, also where it isn't the range's start (an operator, a call's `(`); nodes the checker synthesizes have no range and get one caret. Both toolchains record the same ranges, and the self-hosting gates compare them ([[MYLA-65]]) | Ranges at the source are exact, cheap to record while parsing and need no re-parsing when an error is shown; the parser is the only place that knows where a node ends. Keeping positions unchanged keeps every existing position test and the language server's anchors valid; moving them to the range's start is a separate step. The cost: the self-hosted compiler's peak memory grows from 78 to 93 MB and its time by about 10 % when it compiles itself |
-| D73 | 2026-10-27 | **A project tool like cargo** ([[MYLA-64]], design: [[Architecture/Project-tool]]). (1) **Manifest** `myla.toml`, a TOML subset: tables, strings, integers, booleans, string arrays, inline tables; a build configuration section may come later if someone asks for it. (2) **Layout:** `src/main.my` is the program's entry by default; the project root stays the entry file's directory (D57 unchanged), so `src/`; a single file without a manifest works as today. (3) **Libraries:** a dependency named `geo` appears as a package `geo` whose root module is its `src/geo.my`; `import geo` and `from geo.shapes import Circle` work as with a local package directory; a package may have a library, a `main.my`, or both. (4) **Dependencies:** local paths and Git (tag, branch or commit), no registry; a lock file pins Git dependencies to commits; one version per package name, two is an error; no semver solving. (5) **Fetched dependencies** live per project in `.myla/deps/<name>-<commit>/`; no global cache. (6) **Compilers:** both loaders accept `--package name=dir`, computed by the project tool from the manifest and the lock file; a non-relative import is looked up in the project, then the packages, then the standard library; a project module with a dependency's name is an error, like shadowing `std`. (7) **Commands** of the self-hosted `build/myla`, run without a file inside a project: `myla new <name>`, `build`, `run`, `test`, `check`, `fetch` (resolve and lock dependencies), `clean`; commands with a file work as today; the Python CLI gets no project mode (D71). (8) **Defaults:** output in `build/<name>`; `myla test` runs the tests of every `.my` file under `src/`; `myla new` writes a `.gitignore` with `build/` and `.myla/`; no manifest fields for a language version or edition yet. The design page's twelve questions were settled as it proposed (approved the same day): builds check out locked commits but only `myla fetch` resolves and writes the lock file; a library imports its own modules relatively; every package is visible to every module; `rm -rf`/`mv` through `std.process`; `myla new` without `git init` or `--lib`; `myla run` interprets; the manifest is found from the current directory upwards; file mode reads no manifest; unknown manifest keys are errors; `version` is required; `myla test` compiles shared modules per file; no shorthand dependencies | (1) TOML is what cargo and Python projects use, so people know it, and Python's `tomllib` is a reference to test a parser against; a subset is enough for names, paths and Git references and keeps the parser small. (2) cargo's layout is familiar, and keeping D57 means the loaders don't change for single files. (3) A dependency looks like a local package, so there is one import rule to learn. (4) Paths and Git cover sharing code without running a registry; one version per name keeps module names unique without a solver. (5) A project-local directory needs no `HOME` or other environment, is removed with the project, and is easy to inspect. (6) A flag keeps the compilers free of manifest parsing, so both toolchains stay simple and testable alike. (7) The everyday CLI is the self-hosted one (D71); file mode keeps scripts and the tests working. (8) Conventions instead of configuration until someone needs more |
-| D72 | 2026-10-27 | **Unicode identifiers and one escape set.** An identifier is `_` or an XID_Start character, then XID_Continue characters (Unicode's identifier syntax), compared as written, without normalization; keywords and number literals stay ASCII. Both lexers classify characters by one generated table (`scripts/gen_unicode_tables.py`, from Unicode 15.1), not by the host's Unicode library. Characters, strings and f-strings take the same escapes: `\n \t \r \0 \\ \" \'` and `\u{…}` (a scalar: not a surrogate, at most `10FFFF`) ([[MYLA-84]], [[MYLA-86]]) | Names in any script are what people expect of a language in 2026, and Rust and Python agree on XID; normalizing would make two spellings one name and needs Unicode decomposition tables in the self-hosted lexer. A fixed table keeps the two lexers, and Python 3.12 and 3.13 (different Unicode versions), from disagreeing. Protocol code needs `"\r\n"`, and one escape set is one rule to learn |
-| D71 | 2026-10-27 | *Replaced by D101.* The Python toolchain stays as the bootstrap and the semantics reference: stage 1 of the bootstrap compiles the self-hosted compiler with it, and its checker and interpreter are the oracle the self-hosting gates and the `myla test` parity gate compare with; its commands (`run`, `test`, `build`, `check`, `tokenize`, `parse`) stay for that. Everyday use is the self-hosted CLI (`build/myla run/test/build/repl`) and `build/myla-lsp`. Tools other than the compiler exist only in Myla: the Python language server and `myla lsp` are removed ([[MYLA-83]]) | The bootstrap needs a compiler that isn't written in Myla, and the gates need an independent implementation to compare with; a second implementation of a tool without such a role only doubles the work, and the Python server's role as a parity reference ended when the Myla one went beyond it (scopes, types, semantic tokens) |
-| D70 | 2026-10-27 | The language server tells a value's type from the source, without the checker: annotations, literals, function and method results (type parameters bound by matching parameter types against argument types), fields (type arguments substituted), elements, tuple parts, `?`, operators, `self`. Types are kept as written text (`[P]`, `Option<P>`); unknown is empty and falls back to the lookup by name. Completion resolves a patched text (a placeholder at the cursor, or the line cut to the receiver chain) ([[MYLA-80]], [[MYLA-51]]) | Completion happens on text that doesn't type-check or parse; a syntactic guess covers the receivers people write (78 of 79 member accesses in the examples, all agreeing with the checker) at a fraction of a check's cost |
-| D69 | 2026-10-27 | The language server written in Myla resolves names by scope from its own walk over the parsed document, keyed by identifier token positions, rather than through the checker: locals, parameters, type parameters, match and lambda bindings, the file's declarations, imports found by the loader's rules, variants and fields named through their type. Members reached through a value stay unresolved until the server has types, and fall back to the lookup by name; references to a global are its name's occurrences less those that resolve elsewhere and other files' locals ([[MYLA-80]], [[MYLA-51]]) | The checker stops at the first error and records types, not which declaration each use means; a walk works on any document that parses, type errors and all, and is fast enough per request (cached per text). The differences from the Python server's answers are the point of [[MYLA-51]] |
-| D68 | 2026-10-27 | The language server's semantic tokens come from the compiler's lexer, not a separate highlighter: token kinds give keywords, types, numbers, strings and operators; comments are found between tokens; identifiers are classified from the outline and their neighbours (no scopes yet). Legend: the standard LSP token types namespace…decorator and the modifiers declaration, readonly ([[MYLA-80]]) | One definition of the lexical syntax for the compiler and the editor, so highlighting can't drift from what compiles (the task's goal); scope-based classification comes with the checker-based lookups of [[MYLA-51]] |
-| D67 | 2026-10-27 | *"No threads in Myla" changed by D89: tasks run on worker threads; the language server still needs none.* The language server written in Myla syncs documents in full and debounces without threads: a primitive `__poll(fd, timeout_ms)` (one `poll(2)`) behind `Reader.ready` lets the loop wait 0.4 s for more input after a change; opening and saving check at once. A check runs the self-hosted loader with every open document's text as an override ([[MYLA-80]]) | No threads in Myla; full sync needs no range arithmetic and is fast enough for source files; the checker is fast enough to run per change (0.5 ms for a small file, 230 ms for the largest compiler module) |
-| D66 | 2026-10-27 | `std.json` follows Python's `json`: `Json` has `Int` and `Float` numbers, objects are ordered member lists (duplicates kept), errors carry Python 3.13's messages and positions, and `to_string` writes Python's compact form with shortest floats. Number conversion moves from the self-hosted compiler to `std.num`, which both use ([[MYLA-79]]) | One reference to test against byte for byte (values, text and errors); member lists keep order, which maps don't define; one exact float conversion instead of two |
-| D65 | 2026-10-27 | Part of a string is taken with `append(sb, s, start, end)`, which appends the bytes `s[start..end]` to a builder; out-of-range bounds are a runtime error like an index. No slicing syntax and no new builtin name ([[MYLA-85]]) | Interpreted code otherwise copies byte by byte (31 s per MB of lines in the Python interpreter); a new name like `slice` would reserve it and break existing declarations; the builder already normalises split UTF-8 in the interpreter |
-| D64 | 2026-10-27 | Reading is one primitive, `__read(fd, n)` (one `read(2)`, `""` at the end, errno through `__io_errno`), and a buffered `std.io.Reader` written in Myla on top of it (`read_line`, `read_exact`, `read_to_end`); output stays unbuffered, and the interpreter flushes before it reads ([[MYLA-78]]) | One small primitive per implementation, the rest shared Myla code; a struct holds the buffer because Myla has no globals; unbuffered output keeps request/response protocols (the language server) from deadlocking |
-| D63 | 2026-10-27 | The syntax has one machine-readable description, `grammar/myla.ebnf`; the tree-sitter grammar and its highlight keywords are generated from it by a Myla tool, and tests tie it to the compiler (its terminals lex as the self-hosted lexer's tokens, the self-hosted parser accepts programs sampled from it, tree-sitter parses the whole corpus). The parsers stay hand-written ([[MYLA-77]]) | The parsers' error messages need hand-written code, so the grammar can't be derived from them; a hand-written editor grammar drifted (it still followed the Rust dialect) |
-| D62 | 2026-10-27 | **`str` is reference-counted** in native code, like lists and maps: strings built at run time (`+`, `format`, f-strings, `build`, rendering, I/O) are freed when the last owner drops them; a map holds a reference to each `str` key. Literals are cells in the binary whose count never reaches zero, so retain and drop need no branch. Supersedes the "arena-resident, never freed" note on `str` from D41's era. ([[MYLA-18]]) | A long-running program that builds strings, such as a language server, otherwise exhausts the 1 GiB arena; the compiler itself needed 2.6× the memory |
-| D61 | 2026-10-26 | **Optional semicolons**: a `;` may stand for the line break that ends a statement or a declaration: between the statements of a block, between top-level declarations, between the methods of an `impl` or a trait, and after a bare `return`. A run of `;` and line breaks is one separator, so a trailing `;` is harmless. Everywhere else (`f(a; b)`, `[1; 2]`, struct fields, match arms) it is an error. (refines D1; MYLA-76) | Short declarations and bodies read better on one line (`fun abs(x: int) -> int { if x < 0 { return -x }; return x }`); line breaks stay the normal style. A separate token, not a newline, so it can't slip into the places where line breaks are skipped |
-| D60 | 2026-10-26 | **A partial application evaluates its parts once, when it is made**: in `f(a, _)`, `recv.m(a, _)` and `fv(a, _)`, the receiver and the filled arguments are evaluated left to right when the partial is created, and each call of the partial reuses those values; a variable contributes its value at that moment. (refines D51; MYLA-75) | What D51's "captured by value" says, and what the self-hosted interpreter and code generator already did; the Python toolchain re-evaluated the arguments at every call (or never, for an unused partial) |
-| D59 | 2026-10-26 | **Float → integer casts saturate**: `x as T` truncates toward zero and clamps to the range of `T`; NaN gives `0`, `+inf`/`-inf` give the maximum/minimum. Applies to every integer width, `uint64` included (values from 2^63 up are exact). (MYLA-6) | The same rule as Rust; total (no trap, no undefined value), so the interpreter, const folding and native code can agree. Wrapping a truncated float has no hardware equivalent above 2^63, and `cvttsd2si` alone yields 2^63 for anything out of range |
-| D58 | 2026-06-28 | *"No format specs" was for v0.5; D113 adds width and precision (`{x:>8.3}`, [[MYLA-277]]).* **String interpolation `f"…{expr}…"` (sugar over `format`)**: an `f"…"` prefix; arbitrary expressions inside `{ }`; `{{`/`}}` are literal braces; **no** format specs in v0.5 (parity with `format`); single-line only. Lowers at parse time to `format(fmt, args…)` (lexer balanced-brace split, each slice re-parsed as an expression). | Opt-in prefix keeps plain strings / existing `format` calls untouched; zero new runtime, reuses the `format` checks + both backends; the lexer scan is the only real cost so it lands last. [v0.5-modules-and-runtime.md](../Archive/v0.5-modules-and-runtime.md) §7 |
-| D57 | 2026-06-28 | **Package/module resolution corner cases**: files=modules, dirs=packages; an optional `foo/foo.my` package-root module defines a package's public surface via `pub import` (no implicit glob re-export); a file/dir name clash in one parent → compile error; the **project root = the entry-file's directory** (no manifest yet); reserved roots (`std`, prelude) are **shadow-protected** (a project dir shadowing one is an error); `from a.b import c` resolves **module-before-item**; import cycles are allowed (only `const`-init cycles error, D28). | Pins the filesystem↔namespace mapping left open by D17/D22 with the simplest unambiguous rules; reuses D54 re-exports for package surfaces instead of inventing `__init__` semantics. [v0.5-modules-and-runtime.md](../Archive/v0.5-modules-and-runtime.md) §1.4 |
-| D56 | 2026-06-28 | **Floats pulled into v0.5 scope**: implement `float32`/`float64` (+ the `float` alias and `f32`/`f64` literal suffixes) as designed in D19, in v0.5 alongside modules & runtime. (schedules D19/D20) | The self-hosted compiler/stdlib and numeric code benefit; v0.5 is the natural home now that the integer/abstraction tiers are complete |
-| D55 | 2026-06-28 | **Generic traits (restricted) scheduled for v0.5**: a `trait` may take type parameters (`trait Comparable<T>`) but is implementable **at most once per type** — no multiple `impl`s of the same trait for one type with different arguments, hence **no overload resolution**. Needs trait-parameter substitution in conformance + `(trait, type)` method-table keying, but no new dispatch model. Full multi-impl / argument-overloaded generic traits, trait objects, and user-defined bounds remain deferred. (refines D53) | Adds the generic traits the self-hosted compiler wants without importing argument overloading, which conflicts with name-only method dispatch (D46) |
-| D54 | 2026-06-28 | **Re-exports via a `pub`-prefixed import**: `pub` is a uniform prefix modifier on an import statement, marking the name(s) it binds as part of the module's public surface (`pub import a.b.c as c`, `pub from .x import foo`). A `pub import` **requires `as <ident>`** (the export must be a simple identifier — no auto-binding the last path segment, per D22); `from … import name` already binds a simple name. No separate `use` keyword. Re-exports obey the existing collision rules (D22). (resolves the open `pub use` question) | Reuses the existing `pub` visibility modifier as one orthogonal "make this binding public" prefix; avoids a `use` keyword Myla lacks and the last-segment footgun D22 rejected |
-| D53 | 2026-06-28 | **Generic trait bounds (limited)**: a type parameter may carry built-in-trait bounds `T: Trait` (`+`-combined); operators/methods named by the bound are usable on `T`, checked at the **call site** during monomorphization (no dynamic dispatch). User-defined trait bounds + trait objects deferred to v0.5. (X9) | Enough for generic numeric/`Eq` code in the self-hosted compiler without a full bounds system |
-| D52 | 2026-06-28 | **Operator overloading via a fixed built-in trait set** (`Add/Sub/Mul/Div/Rem/Eq/Ord`): `a OP b` desugars **uniformly** to the trait method, resolving to a user `impl` or the type's built-in implicit default (primitives ship defaults; zero runtime cost when unoverridden). `#derive(Eq)` synthesizes structural equality (allow-list = `Eq` first, then `Ord`); lifts the D37 primitives-only restriction for implementing types. (X8) *Extended by D200: the arithmetic traits take the right operand's and the result's types (`Mul<R, O>`, a bare `Mul` the same-type one), with `Neg`, `Index` and `IndexSet` beside them.* | Ergonomic operators + structural equality without committing to a broad trait system |
-| D51 | 2026-06-28 | **Partial application** `f(…, _, …)`: `_` holes in call-argument position desugar to a lambda over the holes (left-to-right), filled/receiver args captured by value; works on method calls too. **No implicit auto-currying** (a missing non-`_` arg is still an arity error). (X7) | Explicit and loud; keeps arity mistakes from silently becoming partial applications |
-| D50 | 2026-06-28 | **`\|>` pipeline + `>>` composition**: `\|>` is a new lowest-precedence, left-associative operator splicing the left value as the **first** argument; `>>` composes when both operands are function-typed, else right-shifts (operand-typed, D24). (X6) | Unambiguous functional plumbing that reuses the existing `>>` token |
-| D49 | 2026-06-28 | **Function-value representation**: a 16-byte `(code_ptr, env_ptr)` fat value; `env_ptr` → a refcounted heap cell of captures; non-capturing lambdas & plain `fun`s use `env_ptr = 0`; one calling convention `code_ptr(env_ptr, args…)`. Forward-compatible with `ref` capture (D15) as an additive change (box `ref`-captured locals, store box pointers in the env). (X5) | The OCaml/Rust closure representation; lets `ref` land later without redesign |
-| D48 | 2026-06-28 | **Closures capture by value** (snapshot copy at creation, retaining heap captures into the env; mutation affects only the copy). By-reference `ref` capture deferred. (X4, refines D15) | Simple codegen now; clear additive path to `ref` |
-| D47 | 2026-06-28 | **Method receivers**: `self` is read-only by value; `var self` mutates and **requires a mutable lvalue receiver** (same rule as `push`/`m[k]=v`, D40) — no mutating calls on temporaries or `let` bindings. (X3, refines D27) | Consistent with the binding-mutability + lvalue rules already in the language |
-| D46 | 2026-06-28 | **No UFCS**: methods live in a **per-type namespace**; `recv.method(args)` is the only surface call form (`T::method` is internal lowering). Complementary to the functional operators (method chaining ↔ `\|>`; `_` works on method calls; wrap a method in a lambda to compose). A method-reference value / UFCS may be added later as a non-breaking extension. (X2) | Avoids polluting the value namespace / colliding with builtins (`len`/`push`); the restrictive choice is reversible |
-| D45 | 2026-06-28 | **No orphan rule / no origin restriction on `impl`**: any trait (user or built-in) is implementable for any type (user or built-in) — user-on-builtin, builtin-on-user, and builtin-on-builtin all allowed; inherent + trait `impl` allowed on any named type incl. builtins; method names unique per type and distinct from fields; at most one *user* impl per `(Trait, T)`, which **overrides** any built-in implicit default; whole-program coherence. (X1) *"Distinct from fields" refined by D178: a method may share its name with a field that holds no function.* | Myla is inspired by Rust, not a copy — "simplicity over safety": free mix-and-match, the author takes responsibility |
-| D44 | 2026-06-27 | Out-of-range shift amounts: a **constant** amount `>= width` is a compile error; a **runtime** amount is **masked to the operand width** (`n & (width-1)`) rather than trapping (refines the v0.3 "runtime trap" sketch). `<<`/`>>` are parsed as two column-adjacent `<`/`>` tokens, not lexed as single tokens, so nested generic closers (`Option<List<int>>`) keep working. | Masking keeps the interpreter and native backend trivially in parity and matches the hardware shift instructions; the common (constant) mistake is still caught at compile time |
-| D43 | 2026-06-27 | Add `0x`/`0b`/`0o` integer literals (with `_` separators + type suffixes) in v0.3. (W6) | Bitmasks and byte/char tables read far better in hex; pairs with the new bitwise ops |
-| D42 | 2026-06-27 | v0.3 strings are **byte-oriented**: `s[i] -> uint8`, char literals `'a'`/`'\n'` are their byte code (ASCII only); the dedicated Unicode **`char`** type stays in v0.5. (W5) | What a byte-level lexer needs; keeps Unicode complexity out of v0.3 |
-| D41 | 2026-06-27 | `str` `+` concatenation is **allowed** (produces a new immutable `str`); `StringBuilder` is provided for hot loops to avoid O(n²). (W4) | Ergonomic for the compiler's many small concatenations; builder covers the loop case |
-| D40 | 2026-06-27 | Mutating collection ops are **in-place on a mutable (`var`) lvalue**: `xs[i] = v`, `push(xs, x)`, `pop`, `insert`/`remove`/`m[k] = v` (built-in intrinsics, since methods arrive in v0.4). (W3) | Extends the lvalue assignment we already have for struct fields; ergonomic |
-| D39 | 2026-06-27 | v0.3 ships **list `[T]` + map `[K: V]`**; **sets are deferred** (a set can be a thin map later). (W2) | Lists/maps are what the self-hosted lexer/parser/checker need; sets aren't yet |
-| D38 | 2026-06-27 | Lists & maps have **value semantics with copy-on-write** under RC: a copy shares the cell (refcount bump) and any write through a mutable lvalue clones cells with refcount > 1 first; deep immutability (D14) holds. (W1) | Consistent with struct/enum/tuple value semantics, but avoids O(n) copies when threading collections through the compiler |
-| D37 | 2026-06-27 | Structural equality is deferred: `==`/`!=` stay **primitives-only** (int/bool/str/char) in v0.2; structs/enums/tuples are compared via `match`. A derivable `Eq` / structural `==` arrives with traits (v0.4). (V8) | Avoids committing equality semantics before traits exist |
-| D36 | 2026-06-27 | `?` requires the enclosing function to return the **same carrier** as the operand (Result→Result, Option→Option); no cross-carrier / error-type coercion in v0.2 — traits may generalize it later. (V7) | Simple and explicit; cleaner once traits land |
-| D35 | 2026-06-27 | *"No unit type" changed by D138: `()` is a type.* Tuples have **arity ≥ 1**; the 1-tuple is written `(x,)` (type `(T,)`), the trailing comma disambiguating from grouping. **No unit `()` type** yet (void stays "no return type"). (V6) | 1-tuples may be needed; a unit type can come later |
-| D34 | 2026-06-27 | Generic type arguments are explicit only in **type positions** (`Option<int>`); at call sites they are **inferred** (no `f<int>(x)` expression syntax, to dodge the `<` ambiguity); annotate the binding if inference is insufficient. (V5) | Avoids turbofish ambiguity; keeps expressions clean |
-| D33 | 2026-06-27 | v0.2 `match` pattern set: wildcard `_`, binding, literal (int/bool/str/char), enum variant, tuple, struct, nested, **or-patterns `\|`**, and **guards `if`**; redundant arms are an error. `@`-bindings and range patterns deferred. (V4) | Covers AST-walking needs; room to grow |
-| D32 | 2026-06-27 | Enum variant payloads are **positional only** in v0.2 (`Add(Expr, Expr)`); struct-style named-field variants come later. (V3) | Smaller first cut; wrap a struct if names are needed |
-| D31 | 2026-06-27 | Variant qualification: construct as **`Enum.Variant(...)`**; `match` patterns may use bare / `.Variant` (scrutinee type is known); the **prelude** exports `Option`/`Result` variants unqualified. (V2) | Explicit construction, ergonomic patterns + common types |
-| D30 | 2026-06-27 | **`match` is an expression** (arms are an expression or a block-with-value; also usable as a statement when discarded) — the first value-producing block construct, relaxing the statement-orientation of D1. (V1) | Pattern matching that yields a value is essential for AST-walking code |
-| D29 | 2026-06-27 | *The runtime changed by D117: `std.rt` in Myla over `std.platform`, one platform module per target.* Freestanding (no-libc) runtime: `std.fs`/`std.io`/`std.process` are thin syscall wrappers (`open`/`read`/`write`/`close`/`exit`, `argv` from `_start`). Process-spawning (driving `as`/`ld` via `fork`/`execve`) is **deferred until after a self-hosted code generator works** — the compiler emits asm and a shell wrapper links it first. (C7) | Honors D2; keeps the hard part (`exec`) off the critical path |
-| D28 | 2026-06-27 | Module-level `const NAME: T = <const expr>` only (compile-time constant, file-scoped); **no** top-level mutable/runtime bindings. (C6) | Gives keyword/precedence tables a home without global init-order issues |
-| D27 | 2026-06-27 | Mutating methods take a **`var self`** receiver (mirrors `let`/`var`); `recv.method(args)` desugars to `Method(recv, args)` with static dispatch. (C5) | Consistent with the binding-mutability spelling |
-| D26 | 2026-06-27 | *The shift rule changed by D44: only a constant amount `>= width` is an error; a run-time amount is masked.* Explicit numeric conversions via **`x as T`**; narrowing wraps (mod 2^width), widening sign/zero-extends by source signedness, equal-width sign reinterpret is a no-op; shifting by ≥ width is an error. (C4) | Visible, intentional conversions given no implicit mixing (D4) |
-| D25 | 2026-06-27 | Add a dedicated **`char`** type (Unicode scalar value) with char literals (`'a'`, `'\n'`); the lexer / string iteration is UTF-8 codepoint-aware; raw byte access stays available via a bytes view. (C3) | UTF-8 correctness in the self-hosted lexer |
-| D24 | 2026-06-27 | **`>>` serves both** right-shift and function composition, disambiguated **by operand type** at type-check time (integer operands → shift; function operands → compose); `<<` is left-shift. (C2, refines D8) | Avoids inventing a token; operand context makes intent unambiguous |
-| D23 | 2026-06-27 | Self-hosting is the **destination (v1.0)**, reached through feature milestones v0.2–v0.5 + bring-up v0.6–v0.9; retires the old "v0.1 = self-host" framing. (C1) | Self-hosting depends on the post-v0.0 features (see self-hosting.md §2) |
-| D22 | 2026-06-27 | Import resolution: leading-dot count selects the search base (no dot = builtins like `std` or project root; `.` = current file's directory; `..` = parent; `...` = grandparent; etc.). Any granularity importable (package/dir, module/file, function, const, struct, trait, ...). `import a.b.c` binds the **full path** `a.b.c`; use `import a.b.c as c` to rebind. `pub` marks exports (private by default). Name collisions are **errors** — resolve with aliases, no automatic resolution. | Explicit and predictable; avoids the footgun of magically binding the last path segment |
-| D21 | 2026-06-27 | `str` in v0.0 is **length-prefixed, immutable, UTF-8** (pointer+length), supporting only literals + `print`. `StringBuilder`, string interpolation, views/slices, byte-indexing, and `format` come later (v0.3) | Keeps the bootstrap minimal while guaranteeing a performant, ergonomic string story before self-hosting |
-| D20 | 2026-06-27 | Type names use full `intN`/`uintN`/`floatN`; literal suffixes use short `iN`/`uN`/`fN` (e.g. `255u8`, `123i64`, `3f32`) | Readable type names, terse literal disambiguation |
-| D19 | 2026-06-27 | *`float` changed by D102.* Floats are `float32`/`float64`; `float` is an alias for `float32`; literal suffixes `f32`/`f64` (e.g. `1.04f64`, `6f32`) | Mirrors the sized-integer model |
-| D18 | 2026-06-27 | Operator overloading via traits to start; fully custom operators postponed to beyond 1.0 | Get things working first; custom operators are a large parser commitment |
-| D17 | 2026-06-27 | Python-like imports, explicit only (no wildcards), from builtins or project files | Familiar, explicit (resolution rules later refined in D22) |
-| D16 | 2026-06-27 | Error handling via `Result`/`Option` enums + `?` propagation operator (no exceptions) | Fits the ADT direction; explicit error flow |
-| D15 | 2026-06-27 | Closures capture by value first; by-reference planned later via a `ref` keyword (e.g. `func(ref a)`) | Simple codegen now, clear path to by-ref |
-| D14 | 2026-06-27 | Collections use deep immutability: `let` is immutable in binding and contents; mutation needs `var` | Predictable; safe sharing under reference counting |
-| D13 | 2026-06-27 | Generics implemented via monomorphization | Simple native codegen, no boxing, no runtime type tags |
-| D12 | 2026-06-27 | Memory model: reference counting first (once we leave all-on-stack) | Simple and predictable; revisit if needed |
-| D11 | 2026-06-27 | Integer literals default to `int` (= `int32`); optional type suffixes disambiguate (`255u8`, `123i64`); float suffixes later | Ergonomic default with explicit override |
-| D10 | 2026-06-27 | Pull `#main` / `#test(...)[...]` attributes into v0.0 (v0.0.0/0.0.1) so the parser/AST carry attribute metadata from the start; fixed built-in attribute set (not user macros) | Flagged as needed early; cheap if designed in, costly to retrofit |
-| D9 | 2026-06-27 | Drop `++`/`--` operators from the core; once custom operators exist (post-1.0), a user may define `++` deliberately | Avoids the prefix/postfix footgun while leaving the door open |
-| D8 | 2026-06-27 | Functional style uses `|>` (pipeline), `>>` (composition), `_` partial application; juxtaposition-composition and implicit auto-currying are rejected | Unambiguous grammar, keeps arity errors loud |
-| D7 | 2026-06-27 | Primitives are explicitly sized integers (`int8`..`int64`, `uint8`..`uint64`); no dynamic/bignum integers | Fixed widths map to registers/memory; predictable self-hosting |
-| D6 | 2026-06-27 | `int` is a built-in transparent type alias for `int32` | Ergonomic default while staying explicitly sized |
-| D5 | 2026-06-27 | Support user `typealias Name = Type` (transparent, not new-type) in v0.0 | Cheap; needed to express `int`; improves readability |
-| D4 | 2026-06-27 | Integer overflow wraps per operand width; no implicit mixing/widening between integer types | Simple codegen; explicit conversions keep semantics clear |
-| D3 | 2026-06-26 | Function keyword is `fun` (not `fn`) | Owner preference |
-| D2 | 2026-06-26 | *Targets changed by D117, D125 and D127: aarch64 Linux and wasm32 too, through clang and lld where the machine isn't the target; each machine bootstraps from its own seed.* Native backend targets x86-64, emits GAS assembly, links via `as`/`ld`, no libc | Honors no-dependency vision; syscalls cover v0.0 I/O |
-| D1 | 2026-06-26 | v0.0 is statically typed, statement-oriented, value-semantics structs, tree-walking interpreter + direct-to-asm compiler | Simplicity; faithful interpreter/compiler parity for self-hosting |
+| # | Date | Decision | Changed by |
+| --- | --- | --- | --- |
+| [D314](#d314) | 2026-12-01 | The window layer is a std module |  |
+| [D313](#d313) | 2026-11-24 | Images, vision and fonts go into std | D314 |
+| [D312](#d312) | 2026-11-24 | A read-only file is removed on Windows as on Linux |  |
+| [D311](#d311) | 2026-11-24 | A source file's path is written with `/` on Windows |  |
+| [D310](#d310) | 2026-11-19 | `myla test` puts itself in a job object of its own on Windows |  |
+| [D309](#d309) | 2026-11-19 | `OpenOptions.no_follow`: a link at the end of the path is an error on every target |  |
+| [D308](#d308) | 2026-11-19 | A response its socket doesn't take at once waits parked until the socket can send more, holding no worker |  |
+| [D307](#d307) | 2026-11-19 | `static_files` follows a symbolic link below its root when where it leads is under where the root leads |  |
+| [D306](#d306) | 2026-11-19 | A target's own copy of a module ends as the target's record says |  |
+| [D305](#d305) | 2026-11-19 | Linux's platform layer is one module on both architectures, over the generic system calls |  |
+| [D304](#d304) | 2026-11-19 | On Linux the native test runner's watcher kills the running case's group when the runner dies |  |
+| [D303](#d303) | 2026-11-19 | Interpreted, the children a case started and didn't reap are killed with their descendants when the case ends |  |
+| [D302](#d302) | 2026-11-19 | A float reads JSON's `null` as NaN |  |
+| [D301](#d301) | 2026-11-19 | The tools built for wasm32 allow at most 256 operators, calls, fields and `else if` arms in one expression |  |
+| [D300](#d300) | 2026-11-19 | On Windows a test case's child is in a job object of its own |  |
+| [D299](#d299) | 2026-11-19 | A stress test asserts only the orders its program establishes |  |
+| [D298](#d298) | 2026-11-19 | Where committed memory counts against a limit, std.rt commits a heap chunk in steps of `std.platform.HEAP_COMMIT` |  |
+| [D297](#d297) | 2026-11-19 | `ServerOptions.max_requests` counts answers sent |  |
+| [D296](#d296) | 2026-11-19 | Tests run on native runners; Wine is for local experiments only |  |
+| [D295](#d295) | 2026-11-18 | The generated tests' full-size run is a job of its own on every push to master |  |
+| [D294](#d294) | 2026-11-18 | A master commit's CI run is never cancelled |  |
+| [D293](#d293) | 2026-11-18 | `XmlStreamReader.read_event` may be called again after an `Io` error |  |
+| [D292](#d292) | 2026-11-18 | D258's laziness is decided by the loader from the program's text |  |
+| [D291](#d291) | 2026-11-18 | The linear algebra types read a `null` component as NaN |  |
+| [D290](#d290) | 2026-11-18 | `MatN.inverse` is `None` when its determinant is 0 or not finite, or the inverse isn't |  |
+| [D289](#d289) | 2026-11-18 | std.json keeps 800 significant digits of a number and a sticky one |  |
+| [D288](#d288) | 2026-11-18 | A response body sent from a file is `Response.file` |  |
+| [D287](#d287) | 2026-11-18 | `static_files` refuses a path segment with `~` followed by a digit |  |
+| [D286](#d286) | 2026-11-18 | `static_files` refuses dot files by default, `.well-known` too; `static_files(prefix, dir, dot_files = true)` serves them |  |
+| [D285](#d285) | 2026-11-18 | `..` in a path `static_files` serves is resolved |  |
+| [D284](#d284) | 2026-11-18 | `static_files` refuses every symbolic link below its root | D307 |
+| [D283](#d283) | 2026-11-18 | D258's guard allows 10 percent over the instruction counts measured |  |
+| [D282](#d282) | 2026-11-18 | The driver takes the library root as the entry spells it when the two are one directory by device and file number |  |
+| [D281](#d281) | 2026-11-18 | D186's note goes only with an error that starts at the callee or its type arguments |  |
+| [D280](#d280) | 2026-11-18 | A lazily read module that doesn't parse reports the errors of the module parsed whole |  |
+| [D279](#d279) | 2026-11-18 | An expression holds at most 2,048 operators, calls, fields and `else if` arms | D301 |
+| [D278](#d278) | 2026-11-18 | `SpawnError.Other`'s message is `could not start the program: error N` |  |
+| [D277](#d277) | 2026-11-18 | Every Windows program with a console adds its control handler at start |  |
+| [D276](#d276) | 2026-11-18 | `env` on Windows matches names folding ASCII case only |  |
+| [D275](#d275) | 2026-11-18 | A Windows program's workers' rings of ready frames are reserved at start and committed as they are touched |  |
+| [D274](#d274) | 2026-11-18 | On Windows, a close whose send or write goes on waits for it at most 30 seconds, then cancels it |  |
+| [D273](#d273) | 2026-11-18 | A run-time format spec that doesn't fit its value's type is an error on both runners |  |
+| [D272](#d272) | 2026-11-18 | D259's details |  |
+| [D271](#d271) | 2026-11-18 | D245 amended: a busy worker also glances every 64 turns while its glances wake frames |  |
+| [D270](#d270) | 2026-11-18 | The request bodies std.http keeps parked share `workers` × `max_body_bytes` |  |
+| [D269](#d269) | 2026-11-18 | Past `max_connections`, std.http closes the parked connection that has waited longest since it last got on |  |
+| [D268](#d268) | 2026-11-18 | A method call on a place evaluates its indices and keys, then the elements before its last index, then its arguments, then finds the last element |  |
+| [D267](#d267) | 2026-11-18 | D95's walk follows a deferred block at its block's end |  |
+| [D266](#d266) | 2026-11-18 | A struct literal left of an operator is typed by itself where the right operand's type picks an impl alone, otherwise by the right operand |  |
+| [D265](#d265) | 2026-11-18 | A literal operand takes the type of the only impl of its kind (integer or float) on its side of the operator |  |
+| [D264](#d264) | 2026-11-18 | A repeated impl is reported at the later impl, unless that one is the library's and the other the program's |  |
+| [D263](#d263) | 2026-11-18 | A file `std.my` at a program's root is refused too, as a `std` folder is |  |
+| [D262](#d262) | 2026-11-17 | The generated tests run at full size on master |  |
+| [D261](#d261) | 2026-11-17 | Windows paths past `MAX_PATH` get the `\\?\` prefix |  |
+| [D260](#d260) | 2026-11-17 | std.http's `static_files` serves regular files under the resolved root only |  |
+| [D259](#d259) | 2026-11-17 | A test case has a time limit |  |
+| [D258](#d258) | 2026-11-17 | An implicit module costs nothing until it is used |  |
+| [D257](#d257) | 2026-11-17 | Any module may implement any trait for any type |  |
+| [D256](#d256) | 2026-11-17 | `async` on a trait impl's method is refused where the trait's method isn't async |  |
+| [D255](#d255) | 2026-11-17 | A folder named `std` at a program's root is refused | D263 |
+| [D254](#d254) | 2026-11-17 | wasm32 gives WASI's block and character devices and sockets their `FileKind`, as Linux does |  |
+| [D253](#d253) | 2026-11-17 | std.ioerror's `from_errno` reads a Linux errno on every target |  |
+| [D252](#d252) | 2026-11-17 | Running out of descriptors or handles is a cause code std acts on, `TOO_MANY_OPEN` and `TOO_MANY_OPEN_SYSTEM` |  |
+| [D251](#d251) | 2026-11-17 | `SpawnError.WorkingDir` holds the `IoError` of why the working directory can't be entered |  |
+| [D250](#d250) | 2026-11-17 | A Windows error code with no cause is `Other` of Windows' own code |  |
+| [D249](#d249) | 2026-11-17 | std's cases that start processes start the test tool |  |
+| [D248](#d248) | 2026-11-17 | On COFF, a code range's `DW_AT_high_pc` is an address (`DW_FORM_addr`); ELF keeps a length (`DW_FORM_data8`) |  |
+| [D247](#d247) | 2026-11-17 | `myla build -g --target x86_64-windows` writes Linux's DWARF into the `.exe` |  |
+| [D246](#d246) | 2026-11-17 | A line typed at Windows' console ends with `\n`, as at a terminal on Linux |  |
+| [D245](#d245) | 2026-11-17 | A busy worker glances at the poller once a millisecond has passed since its last glance | D271 |
+| [D244](#d244) | 2026-11-17 | Windows' console control handler tells the poller of a signal with a packet |  |
+| [D243](#d243) | 2026-11-16 | std.rt's spin lock gives its CPU up after 64 spins, on every target |  |
+| [D242](#d242) | 2026-11-16 | A wait of Windows' poller takes every packet queued on its port, 64 a call, at most 4,096 |  |
+| [D241](#d241) | 2026-11-16 | Every text file of the repository is checked out with LF line endings |  |
+| [D240](#d240) | 2026-11-16 | `scripts/update-seed.sh` writes the seeds of the targets it is given |  |
+| [D239](#d239) | 2026-11-16 | The `bootstrap-windows` job publishes nothing; D233 stands |  |
+| [D238](#d238) | 2026-11-16 | The Windows seed is checked on Windows, by the `bootstrap-windows` job |  |
+| [D237](#d237) | 2026-11-16 | On Windows std.net looks names up itself, as on every target |  |
+| [D236](#d236) | 2026-11-16 | Windows' poller waits on one I/O completion port of the process's and gives std.rt readiness, not completions |  |
+| [D235](#d235) | 2026-11-16 | The Windows job runs the concurrency stress programs 3 times on each worker count |  |
+| [D234](#d234) | 2026-11-16 | A missing LLVM tool on the Windows runner skips `myla.exe`'s build case with an annotation |  |
+| [D233](#d233) | 2026-11-16 | CI publishes each master commit's `myla.exe` and `myla-lsp.exe` as the artifact `myla-x86_64-windows-<sha>` |  |
+| [D232](#d232) | 2026-11-16 | A Windows program puts back at its exit the console's output mode that `enable_ansi` changed |  |
+| [D231](#d231) | 2026-11-16 | On Windows `cbreak_mode` takes keys one at a time without echo |  |
+| [D230](#d230) | 2026-11-16 | Windows' console control handler is one routine of the runtime's (`__win_on_ctrl`), added the first time a program listens for signals or makes the console raw and never removed | D277 |
+| [D229](#d229) | 2026-11-16 | A temporary file's path on Windows is joined with `\` |  |
+| [D228](#d228) | 2026-11-16 | A Windows program imports each system function from its DLL through an import library of that DLL's |  |
+| [D227](#d227) | 2026-11-15 | Windows wave 3's other proposals stand as built |  |
+| [D226](#d226) | 2026-11-15 | Windows' poller waits on the program's own handles under a lock of its own, never held across the wait |  |
+| [D225](#d225) | 2026-11-15 | On Windows a program named alone is looked for in each of `PATH`'s entries with each of `PATHEXT`'s extensions, not in the working directory first |  |
+| [D224](#d224) | 2026-11-15 | On Windows `kill` ends a child with `TerminateProcess` and the exit code 1; a child's status is always `Exited`, with all 32 bits of its code |  |
+| [D223](#d223) | 2026-11-15 | A module of the standard library may have a copy for a target, named as its platform module is | D306 |
+| [D222](#d222) | 2026-11-15 | Windows runs its tasks on workers as Linux does |  |
+| [D221](#d221) | 2026-11-15 | Until Windows has threads, its tasks run on one worker |  |
+| [D220](#d220) | 2026-11-15 | A Windows error code with no cause is `Other` of Linux's errno of the same meaning, else of 4096 plus the code | D250 |
+| [D219](#d219) | 2026-11-15 | The platform's errors are std.ioerror's cause codes |  |
+| [D218](#d218) | 2026-11-15 | A file's permissions stay POSIX's bits on every target |  |
+| [D217](#d217) | 2026-11-15 | A target is a record |  |
+| [D216](#d216) | 2026-11-14 | What Windows defines differently | D247 |
+| [D215](#d215) | 2026-11-14 | Text and paths on Windows |  |
+| [D214](#d214) | 2026-11-14 | Windows is cross-built first, bootstrapped on Windows later |  |
+| [D213](#d213) | 2026-11-14 | Windows is tested under Wine and on a Windows runner | D296 |
+| [D212](#d212) | 2026-11-14 | A Windows program links only system libraries, no C runtime |  |
+| [D211](#d211) | 2026-11-14 | Windows builds with LLVM's assembler and linker |  |
+| [D210](#d210) | 2026-11-14 | The Windows port goes in steps, a feature `Unsupported` until its step |  |
+| [D209](#d209) | 2026-11-14 | The platform interface in Myla's terms before the Windows port |  |
+| [D208](#d208) | 2026-11-14 | The website |  |
+| [D207](#d207) | 2026-11-13 | A seed is updated only when it can't bootstrap the sources; CI publishes each master commit's seeds and tools |  |
+| [D206](#d206) | 2026-11-13 | Linear algebra in JSON is arrays |  |
+| [D205](#d205) | 2026-11-13 | Huge pages for the commands that check or compile |  |
+| [D204](#d204) | 2026-11-13 | Polymorphic recursion is a type error for every command |  |
+| [D203](#d203) | 2026-11-13 | `#track_caller` |  |
+| [D202](#d202) | 2026-11-13 | std.http's router |  |
+| [D201](#d201) | 2026-11-13 | The linear algebra library's shape |  |
+| [D200](#d200) | 2026-11-13 | Operator traits take type arguments; `Neg`, `Index` and `IndexSet` |  |
+| [D199](#d199) | 2026-11-13 | Floats have methods |  |
+| [D198](#d198) | 2026-11-13 | Floats are `Hash`; hashing a NaN is a runtime error |  |
+| [D197](#d197) | 2026-11-13 | A timing is a comparison or is pinned |  |
+| [D196](#d196) | 2026-11-13 | A function's local labels are named by its name |  |
+| [D195](#d195) | 2026-11-12 | A wait on a closed notifier returns at once |  |
+| [D194](#d194) | 2026-11-12 | A recursive enum is a map key natively too |  |
+| [D193](#d193) | 2026-11-12 | A method call on a place takes the place before the arguments | D268 |
+| [D192](#d192) | 2026-11-12 | A signal doesn't leave the terminal raw |  |
+| [D191](#d191) | 2026-11-12 | A test child's report is a framed record the runtime writes |  |
+| [D190](#d190) | 2026-11-12 | A kept HTTP connection waits parked on the reactor, holding no worker |  |
+| [D189](#d189) | 2026-11-11 | Round 5's built proposals are accepted |  |
+| [D188](#d188) | 2026-11-11 | `myla build` of a file without an entry point is an error of its own |  |
+| [D187](#d187) | 2026-11-10 | Raw mode ends with the program |  |
+| [D186](#d186) | 2026-11-10 | Where D169's type arguments are tried |  |
+| [D185](#d185) | 2026-11-10 | The process and walk APIs of MYLA-378 and MYLA-363, as built |  |
+| [D184](#d184) | 2026-11-10 | Overflow in library code |  |
+| [D183](#d183) | 2026-11-10 | An expected runtime error matches exactly on every runner |  |
+| [D182](#d182) | 2026-11-10 | `Option` and `Result` are `Hash` |  |
+| [D181](#d181) | 2026-11-10 | Handles are table indices with a generation |  |
+| [D180](#d180) | 2026-11-10 | Text on a socket |  |
+| [D179](#d179) | 2026-11-10 | Libraries' bodies are read when first needed |  |
+| [D178](#d178) | 2026-11-10 | A method may share its name with a field that holds no function |  |
+| [D177](#d177) | 2026-11-09 | `Read` and `Write` deal in bytes only |  |
+| [D176](#d176) | 2026-11-09 | std.toml reads and writes TOML 1.0, and `#derive(Toml)` |  |
+| [D175](#d175) | 2026-11-09 | Integer overflow traps where programs are developed and tested |  |
+| [D174](#d174) | 2026-11-09 | A string slice's bound is refused only inside a well-formed character |  |
+| [D173](#d173) | 2026-11-09 | `IoError`'s text |  |
+| [D172](#d172) | 2026-11-08 | Trait functions without `self`, and serialisation by derive |  |
+| [D171](#d171) | 2026-11-08 | Iterators |  |
+| [D170](#d170) | 2026-11-07 | A module's type by its module's name in a type position or a bound |  |
+| [D169](#d169) | 2026-11-07 | Explicit type arguments on a call, parsed speculatively |  |
+| [D168](#d168) | 2026-11-07 | The two shapes of a module's error |  |
+| [D167](#d167) | 2026-11-07 | A map key's bound is written |  |
+| [D166](#d166) | 2026-11-07 | `std.hash` is implicit |  |
+| [D165](#d165) | 2026-11-07 | A string's characters, order and the arithmetic of `char` |  |
+| [D164](#d164) | 2026-11-07 | The standard library's conventions |  |
+| [D163](#d163) | 2026-11-07 | Map keys are the types that are `Eq + Hash` |  |
+| [D162](#d162) | 2026-11-07 | Tests beyond `#test` |  |
+| [D161](#d161) | 2026-11-07 | Named warnings and `#allow` |  |
+| [D160](#d160) | 2026-11-07 | `SpawnError.InvalidInput` |  |
+| [D159](#d159) | 2026-11-07 | `print(x)` takes a value with its own form |  |
+| [D158](#d158) | 2026-11-07 | Node is the tested wasm32 host |  |
+| [D157](#d157) | 2026-11-07 | Whole free big cells go back to the system |  |
+| [D156](#d156) | 2026-11-07 | One seed per pull request |  |
+| [D155](#d155) | 2026-11-07 | A float prints in its shortest round-trip form |  |
+| [D154](#d154) | 2026-11-07 | A negative slice bound is a runtime error |  |
+| [D153](#d153) | 2026-11-07 | A write that fails ends the program |  |
+| [D152](#d152) | 2026-11-07 | The raw-memory primitives are the standard library's |  |
+| [D151](#d151) | 2026-11-07 | A builtin method's name is reserved on its kind |  |
+| [D150](#d150) | 2026-11-06 | Board and process rules |  |
+| [D149](#d149) | 2026-11-06 | The roadmap's scope stays as it is |  |
+| [D148](#d148) | 2026-11-06 | How decisions are recorded, for now |  |
+| [D147](#d147) | 2026-11-06 | A child process's program found on `PATH`, and its directory, environment and input given |  |
+| [D146](#d146) | 2026-11-06 | Writes report their errors; a broken pipe ends the program |  |
+| [D145](#d145) | 2026-11-06 | `RtPair` removed from the IR |  |
+| [D144](#d144) | 2026-11-06 | `var self` methods on builtin types take the receiver by address |  |
+| [D143](#d143) | 2026-11-05 | The rest of slicing |  |
+| [D142](#d142) | 2026-11-05 | Slices, and `^` for counting from the end |  |
+| [D141](#d141) | 2026-11-05 | When a deferred block runs, narrowed |  |
+| [D140](#d140) | 2026-11-05 | A function without a result type returns `()` |  |
+| [D139](#d139) | 2026-11-05 | Format specs and the `Format` trait |  |
+| [D138](#d138) | 2026-11-05 | A unit type `()` | D140 |
+| [D137](#d137) | 2026-11-05 | let-else, not `guard` |  |
+| [D136](#d136) | 2026-11-05 | Default parameter values |  |
+| [D135](#d135) | 2026-11-05 | `defer`, as Swift has it | D141 |
+| [D134](#d134) | 2026-11-05 | Superseded parts of decisions are marked |  |
+| [D133](#d133) | 2026-11-05 | One worker may skip what only parallel workers need |  |
+| [D132](#d132) | 2026-11-05 | What a target can do: errors at run time, code per target at compile time |  |
+| [D131](#d131) | 2026-11-05 | `become` passes six words freely on every target |  |
+| [D130](#d130) | 2026-11-05 | Myla's own calling convention per target; each platform's C convention only at C boundaries |  |
+| [D129](#d129) | 2026-11-05 | Errors as portable causes |  |
+| [D128](#d128) | 2026-11-05 | NaNs are canonical where their bits can be seen |  |
+| [D127](#d127) | 2026-11-04 | The toolchain bootstraps on the machine it runs on: a seed per machine, the machine its default target |  |
+| [D126](#d126) | 2026-11-04 | wasm32 keeps 8-byte layouts for now; D122's 4-byte pointers deferred |  |
+| [D125](#d125) | 2026-11-04 | wasm32 on WASI preview 1, through clang and wasm-ld, a dispatch loop, one worker |  |
+| [D124](#d124) | 2026-11-04 | The reactor: idle workers poll; sleep, now and timeout first; cancelling wakes reactor waits |  |
+| [D123](#d123) | 2026-11-03 | SSA with block parameters in the IR, after a prototype |  |
+| [D122](#d122) | 2026-11-03 | Sizes per target, from a target description | D126 |
+| [D121](#d121) | 2026-11-03 | A pointer kind for addresses in the IR |  |
+| [D120](#d120) | 2026-11-03 | Memory accesses with a width |  |
+| [D119](#d119) | 2026-11-03 | Each target's C calling convention for Myla's own functions | D130 |
+| [D118](#d118) | 2026-11-02 | The toolchain carries its standard library |  |
+| [D117](#d117) | 2026-11-02 | No LLVM: Myla's own backends from its IR, the runtime in Myla | D125 |
+| [D116](#d116) | 2026-11-01 | `#test` on methods |  |
+| [D115](#d115) | 2026-11-01 | CI runs the burn suite against the bootstrapped toolchain |  |
+| [D114](#d114) | 2026-11-01 | Documentation plan |  |
+| [D113](#d113) | 2026-11-01 | The standard-library round | D139 |
+| [D112](#d112) | 2026-11-01 | Frame cells shared by scope |  |
+| [D111](#d111) | 2026-11-01 | Tree-sitter output in the repository |  |
+| [D110](#d110) | 2026-11-01 | Depth-first scheduling |  |
+| [D109](#d109) | 2026-11-01 | `#test` coverage of the self-hosted compiler: at least 80 %, softly enforced |  |
+| [D108](#d108) | 2026-11-01 | Splitting the native backend | D117 |
+| [D107](#d107) | 2026-11-01 | The next concurrency slice | D124 |
+| [D106](#d106) | 2026-11-01 | Runtime memory |  |
+| [D105](#d105) | 2026-11-01 | Maps iterate in insertion order |  |
+| [D104](#d104) | 2026-11-01 | The ergonomics round |  |
+| [D103](#d103) | 2026-11-01 | Builtin types have methods |  |
+| [D102](#d102) | 2026-11-01 | `float` is `float64` |  |
+| [D101](#d101) | 2026-11-01 | The bootstrap starts from a committed assembly seed; the Python toolchain is frozen, then removed |  |
+| [D100](#d100) | 2026-11-01 | Calling a primitive from a program is a warning |  |
+| [D99](#d99) | 2026-11-01 | An awaited `var self` method on a place in an actor writes back |  |
+| [D98](#d98) | 2026-11-01 | An invalid `as char` traps at run time |  |
+| [D97](#d97) | 2026-10-31 | A failure ends the program at once |  |
+| [D96](#d96) | 2026-10-31 | Cancelling a child task by asking it |  |
+| [D95](#d95) | 2026-10-31 | Warnings, and one for actor state changed across an await |  |
+| [D94](#d94) | 2026-10-31 | Failing scopes cancel their children | D97, D96 |
+| [D93](#d93) | 2026-10-31 | A lambda can't change what it captures |  |
+| [D92](#d92) | 2026-10-31 | The native runtime's threads: actor executors, deep copies by the sender, `MYLA_THREADS` |  |
+| [D91](#d91) | 2026-10-31 | Native concurrency: one thread first, the self-hosted backend first |  |
+| [D90](#d90) | 2026-10-31 | Async functions in the IR: heap frames and continuations |  |
+| [D89](#d89) | 2026-10-31 | Concurrency: Swift-style actors, stackless and multi-threaded | D97, D110, D91 |
+| [D88](#d88) | 2026-10-29 | Aggregate parameters by value where `become` hands one over |  |
+| [D87](#d87) | 2026-10-29 | Guaranteed tail calls: `become` | D101 |
+| [D86](#d86) | 2026-10-29 | Owned parameters, chosen by the compiler | D119 |
+| [D85](#d85) | 2026-10-28 | The IR is stable | D117, D90, D92, D120, D123 |
+| [D84](#d84) | 2026-10-28 | The checker goes on after a declaration's error |  |
+| [D83](#d83) | 2026-10-28 | Notes and help lines on errors |  |
+| [D82](#d82) | 2026-10-27 | gdb pretty-printers embedded in `-g` binaries; result types for `finish` | D119 |
+| [D81](#d81) | 2026-10-27 | The language server loads a document as its project does |  |
+| [D80](#d80) | 2026-10-27 | More than one error per run |  |
+| [D79](#d79) | 2026-10-27 | A mid-level IR for the self-hosted backend |  |
+| [D78](#d78) | 2026-10-27 | The VS Code extension debugs with its own adapter over gdb's MI |  |
+| [D77](#d77) | 2026-10-27 | The project model |  |
+| [D76](#d76) | 2026-10-27 | Packages in the loaders, the details D73 (6) left open |  |
+| [D75](#d75) | 2026-10-27 | Debugging native binaries |  |
+| [D74](#d74) | 2026-10-27 | Diagnostics underline a range |  |
+| [D73](#d73) | 2026-10-27 | A project tool like cargo |  |
+| [D72](#d72) | 2026-10-27 | Unicode identifiers and one escape set |  |
+| [D71](#d71) | 2026-10-27 | The Python toolchain stays as the bootstrap and the semantics reference | D101 |
+| [D70](#d70) | 2026-10-27 | The language server tells a value's type from the source, without the checker |  |
+| [D69](#d69) | 2026-10-27 | The language server written in Myla resolves names by scope from its own walk … |  |
+| [D68](#d68) | 2026-10-27 | The language server's semantic tokens come from the compiler's lexer, not a … |  |
+| [D67](#d67) | 2026-10-27 | The language server written in Myla syncs documents in full and debounces without threads | D89 |
+| [D66](#d66) | 2026-10-27 | `std.json` follows Python's `json` |  |
+| [D65](#d65) | 2026-10-27 | Part of a string is taken with `append(sb, s, start, end)`, which appends the … |  |
+| [D64](#d64) | 2026-10-27 | Reading is one primitive, `__read(fd, n)` (one `read(2)`, `""` at the end, … |  |
+| [D63](#d63) | 2026-10-27 | The syntax has one machine-readable description, `grammar/myla.ebnf` |  |
+| [D62](#d62) | 2026-10-27 | `str` is reference-counted |  |
+| [D61](#d61) | 2026-10-26 | Optional semicolons |  |
+| [D60](#d60) | 2026-10-26 | A partial application evaluates its parts once, when it is made |  |
+| [D59](#d59) | 2026-10-26 | Float → integer casts saturate |  |
+| [D58](#d58) | 2026-06-28 | String interpolation `f"…{expr}…"` (sugar over `format`) | D113 |
+| [D57](#d57) | 2026-06-28 | Package/module resolution corner cases |  |
+| [D56](#d56) | 2026-06-28 | Floats pulled into v0.5 scope |  |
+| [D55](#d55) | 2026-06-28 | Generic traits (restricted) scheduled for v0.5 |  |
+| [D54](#d54) | 2026-06-28 | Re-exports via a `pub`-prefixed import |  |
+| [D53](#d53) | 2026-06-28 | Generic trait bounds (limited) |  |
+| [D52](#d52) | 2026-06-28 | Operator overloading via a fixed built-in trait set |  |
+| [D51](#d51) | 2026-06-28 | Partial application |  |
+| [D50](#d50) | 2026-06-28 | `\|>` pipeline + `>>` composition |  |
+| [D49](#d49) | 2026-06-28 | Function-value representation |  |
+| [D48](#d48) | 2026-06-28 | Closures capture by value |  |
+| [D47](#d47) | 2026-06-28 | Method receivers |  |
+| [D46](#d46) | 2026-06-28 | No UFCS |  |
+| [D45](#d45) | 2026-06-28 | No orphan rule / no origin restriction on `impl` |  |
+| [D44](#d44) | 2026-06-27 | Out-of-range shift amounts |  |
+| [D43](#d43) | 2026-06-27 | Add `0x`/`0b`/`0o` integer literals (with `_` separators + type suffixes) in v0.3 |  |
+| [D42](#d42) | 2026-06-27 | v0.3 strings are byte-oriented |  |
+| [D41](#d41) | 2026-06-27 | `str` `+` concatenation is allowed (produces a new immutable `str`) |  |
+| [D40](#d40) | 2026-06-27 | Mutating collection ops are in-place on a mutable (`var`) lvalue |  |
+| [D39](#d39) | 2026-06-27 | v0.3 ships list `[T]` + map `[K |  |
+| [D38](#d38) | 2026-06-27 | Lists & maps have value semantics with copy-on-write under RC |  |
+| [D37](#d37) | 2026-06-27 | Structural equality is deferred |  |
+| [D36](#d36) | 2026-06-27 | `?` requires the enclosing function to return the same carrier as the operand … |  |
+| [D35](#d35) | 2026-06-27 | Tuples have arity ≥ 1 | D138 |
+| [D34](#d34) | 2026-06-27 | Generic type arguments are explicit only in type positions (`Option<int>`) |  |
+| [D33](#d33) | 2026-06-27 | v0.2 `match` pattern set |  |
+| [D32](#d32) | 2026-06-27 | Enum variant payloads are positional only in v0.2 (`Add(Expr, Expr)`) |  |
+| [D31](#d31) | 2026-06-27 | Variant qualification |  |
+| [D30](#d30) | 2026-06-27 | `match` is an expression |  |
+| [D29](#d29) | 2026-06-27 | Freestanding (no-libc) runtime | D117 |
+| [D28](#d28) | 2026-06-27 | Module-level `const NAME |  |
+| [D27](#d27) | 2026-06-27 | Mutating methods take a `var self` receiver (mirrors `let`/`var`) |  |
+| [D26](#d26) | 2026-06-27 | Explicit numeric conversions via `x as T` | D44 |
+| [D25](#d25) | 2026-06-27 | Add a dedicated `char` type (Unicode scalar value) with char literals (`'a'`, `'\n'`) |  |
+| [D24](#d24) | 2026-06-27 | `>>` serves both |  |
+| [D23](#d23) | 2026-06-27 | Self-hosting is the destination (v1.0), reached through feature milestones … |  |
+| [D22](#d22) | 2026-06-27 | Import resolution |  |
+| [D21](#d21) | 2026-06-27 | `str` in v0.0 is length-prefixed, immutable, UTF-8 (pointer+length), supporting … |  |
+| [D20](#d20) | 2026-06-27 | Type names use full `intN`/`uintN`/`floatN` |  |
+| [D19](#d19) | 2026-06-27 | Floats are `float32`/`float64` | D102 |
+| [D18](#d18) | 2026-06-27 | Operator overloading via traits to start |  |
+| [D17](#d17) | 2026-06-27 | Python-like imports, explicit only (no wildcards), from builtins or project files |  |
+| [D16](#d16) | 2026-06-27 | Error handling via `Result`/`Option` enums + `?` propagation operator (no exceptions) |  |
+| [D15](#d15) | 2026-06-27 | Closures capture by value first |  |
+| [D14](#d14) | 2026-06-27 | Collections use deep immutability |  |
+| [D13](#d13) | 2026-06-27 | Generics implemented via monomorphization |  |
+| [D12](#d12) | 2026-06-27 | Memory model |  |
+| [D11](#d11) | 2026-06-27 | Integer literals default to `int` (= `int32`) |  |
+| [D10](#d10) | 2026-06-27 | Pull `#main` / `#test(...)[...]` attributes into v0.0 (v0.0.0/0.0.1) so the … |  |
+| [D9](#d9) | 2026-06-27 | Drop `++`/`--` operators from the core |  |
+| [D8](#d8) | 2026-06-27 | Functional style uses `\|>` (pipeline), `>>` (composition), `_` partial application |  |
+| [D7](#d7) | 2026-06-27 | Primitives are explicitly sized integers (`int8`..`int64`, `uint8`..`uint64`) |  |
+| [D6](#d6) | 2026-06-27 | `int` is a built-in transparent type alias for `int32` |  |
+| [D5](#d5) | 2026-06-27 | Support user `typealias Name = Type` (transparent, not new-type) in v0.0 |  |
+| [D4](#d4) | 2026-06-27 | Integer overflow wraps per operand width |  |
+| [D3](#d3) | 2026-06-26 | Function keyword is `fun` (not `fn`) |  |
+| [D2](#d2) | 2026-06-26 | Native backend targets x86-64, emits GAS assembly, links via `as`/`ld`, no libc | D117, D125, D127 |
+| [D1](#d1) | 2026-06-26 | v0.0 is statically typed, statement-oriented, value-semantics structs, … |  |
+
+## December 2026
+
+<a id="d314"></a>
+### D314: The window layer is a std module
+
+*2026-12-01*
+
+**Decision.** ([[MYLA-985]], [[MYLA-986]], [[Project/GUI-plan]]; changing D313 (1)'s "displays, windows and the GUI stay out"): `std.window` holds windows, their events and a surface to show an `Image8` on, with a backend per target (X11 first, over [[MYLA-984]]'s Unix sockets) and a headless one. The declarative framework above it, and its widgets, stay outside std for now
+
+**Rationale.** The owner's decision (2026-12-01). A window layer talks to the system: sockets and shared memory on Linux, `user32` and a callback on Windows, a host's imports on wasm, which only std may reach (the raw-memory primitives are an error outside it), and each target's copy is chosen by the loader as the platform modules are (D306). It is to drawing what std.term is to text: the place the pixels of std.draw (D313) go. The framework needs none of that, changes fastest, and isn't the only thing a window is for (a game, a plot, an image viewer)
+
+## November 2026
+
+<a id="d313"></a>
+### D313: Images, vision and fonts go into std
+
+*2026-11-24*
+
+**Decision.** *(1)'s "windows stay out" changed by D314: the window layer is `std.window`.* ([[MYLA-956]], [[Project/Standard-library-roadmap/Images-vision-and-fonts]]). (1) Image codecs, image processing, 2D drawing and TrueType fonts are std modules (`std.image`, `std.png`, `std.jpeg`, `std.gif`, `std.tiff`, `std.pnm`, `std.bmp`, `std.qoi`, `std.imageio`, `std.imgproc`, `std.draw`, `std.font`); displays, windows and the GUI stay out. (2) One generic `Image<S: Sample>` over `uint8`, `uint16` and `float32`, with the aliases `Image8`, `Image16`, `ImageF`. (3) Samples interleaved row-major in one `[S]` without row padding, the channel layout a runtime `Layout` (`Gray`, `GrayAlpha`, `Rgb`, `Rgba`). (4) One bare enum `ImageError` (D168) for every codec, std.imageio and std.imgproc. (5) Methods for what belongs to an image, free functions taking the image first (chained with `|>`) for algorithms, a `Canvas` with `var self` methods for drawing. (6) Freely licensed test files vendored under `tests/burn/data/`, their expected pixels made once with Pillow and committed; the tests need no third-party package. (7) std.jpeg decodes bit-identical to libjpeg's default (islow IDCT, fancy upsampling). (8) A small built-in bitmap font of Myla's own design; TrueType from files; an OFL font's subset vendored for the tests
+
+**Rationale.** The owner's acceptance of the page's recommendations (2026-11-24). Codecs, processing and font parsing are portable computation like std.compress; a module costs only the programs that import it. The generic type and the interleaved buffer were prototyped and measured (interleaved `[uint8]` 2.3 times faster natively than a list of pixel structs); `?` doesn't convert errors, so one error type keeps `imageio.load` one line per format; exact JPEG decoding lets tests compare pixels exactly on every target
+
+<a id="d312"></a>
+### D312: A read-only file is removed on Windows as on Linux
+
+*2026-11-24*
+
+**Decision.** ([[MYLA-937]]): `remove_file` (and through it `remove_dir_all`, `myla clean --deps`, fetch's interrupted clone) clears a file's read-only attribute when its delete is denied for it and deletes it again, its attributes put back if that fails too; `Fs.md`'s note that such a file isn't removed on Windows (`PermissionDenied`) goes
+
+**Rationale.** The owner's acceptance of the recommendation of [[MYLA-926]] step 2 (2026-11-24). On Linux the directory's permissions decide, not the file's; Git makes its objects read-only, so without it a project's dependencies couldn't be cleaned on Windows. Go's `os.Remove` does the same
+
+<a id="d311"></a>
+### D311: A source file's path is written with `/` on Windows
+
+*2026-11-24*
+
+**Decision.** ([[MYLA-931]], [[MYLA-930]], [[MYLA-926]]): the loader, the project tool and the diagnostics keep and print a path with `/` for each `\`, a drive (`C:/w/main.my`) or a share (`//srv/share/x`) as its root, `--> C:/Users/me/app/main.my:2:5`; a path shown relative to the working directory stays relative (`src/main.my`)
+
+**Rationale.** The owner's acceptance of the recommendation of [[MYLA-926]] step 2 (2026-11-24). One spelling on every machine, the one the loader compares and joins with; Windows' API, editors and terminals take `/`, so a path shown can be given back. Windows' `\` (rustc's, go's) would need a conversion at every print and recorded diagnostics per machine; the path as typed would mix spellings between an entry and its imports
+
+<a id="d310"></a>
+### D310: `myla test` puts itself in a job object of its own on Windows
+
+*2026-11-19*
+
+**Decision.** ([[MYLA-819]], D300): `cmd_test`, `cmd_test_native` and `project_test` call `own_job()` first, so killing `myla test` takes the harness, its cases and what they started along
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's follow-ups, wave 2 (2026-11-19). Parity with Linux, where `PR_SET_PDEATHSIG` and the watcher do this (D304). Only the runner in a job would leave the harness's own descendants when `myla test` itself is killed
+
+<a id="d309"></a>
+### D309: `OpenOptions.no_follow`: a link at the end of the path is an error on every target
+
+*2026-11-19*
+
+**Decision.** ([[MYLA-842]]), `Other(40)` (ELOOP), Windows' open of the reparse point itself refused too
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's follow-ups, wave 2 (2026-11-19). Windows' own behaviour, the link opened as a file of kind `Symlink`, would make the same program see a file on one target and an error on another; std.http refuses either
+
+<a id="d308"></a>
+### D308: A response its socket doesn't take at once waits parked until the socket can send more, holding no worker
+
+*2026-11-19*
+
+**Decision.** ([[MYLA-833]], D269, D270), its time limit `write_ms` for each 64 KiB; the bytes of those that wait so stay within `workers` × `max_body_bytes`, as the request bodies kept parked do, past which a worker sends one itself
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's follow-ups, wave 2 (2026-11-19). A room of `workers` responses starved under load (the dribbled-body test passed 0 of 5 beside 4 busy processes; with the room in bytes, 5 of 5); no room lets memory grow with the slow readers; a pool of sender tasks is held by as many slow readers. Past the room, starvation is still possible ([[MYLA-927]])
+
+<a id="d307"></a>
+### D307: `static_files` follows a symbolic link below its root when where it leads is under where the root leads
+
+*2026-11-19*
+
+**Decision.** ([[MYLA-841]], D260, changing D284): `fs.canonical` of both, and the path from the root's to the link's must pass the root's rules (no dot file, no device's name); a link out of the root stays 404, with no option
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's follow-ups, wave 2 (2026-11-19). An option to serve links out of the root would let a link someone made under it publish anything the server can read. `canonical` is realpath's algorithm in Myla over one primitive (`__read_link`), the same on every target: Linux and WASI have no canonical-path call, and Windows' would respell the path
+
+<a id="d306"></a>
+### D306: A target's own copy of a module ends as the target's record says
+
+*2026-11-19*
+
+**Decision.** ([[MYLA-758]], changing D223): a field `copies` (`_windows.my`, `_wasm.my`, `_aarch64.my`), no longer the name of the target's platform module, which a target may share
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's follow-ups (2026-11-19). Once [[MYLA-758]]'s second half lands, aarch64 has no platform module of its own to name its copies after. An ending derived from the architecture would rename Windows' and wasm32's files, and a dummy `platform_file` would be a fiction
+
+<a id="d305"></a>
+### D305: Linux's platform layer is one module on both architectures, over the generic system calls
+
+*2026-11-19*
+
+**Decision.** ([[MYLA-758]], D223): x86-64 makes the calls aarch64 does (`openat`, `newfstatat`, `mkdirat`, `unlinkat`, `renameat2`, `dup3`, `ppoll`, `epoll_pwait`, `clone`); the call numbers and the layouts that differ are a per-architecture copy (`std/linux_calls.my`, `std/linux_calls_aarch64.my`)
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's follow-ups (2026-11-19). The recommendation of [[MYLA-716]]'s sixth proposal, whose form the owner accepted on 2026-11-17. The two modules differed in 47 places, 158 of their 229 differing lines system-call numbers; a shared module both import would declare each of its 85 `pub` functions again. `strace` of eleven suites before and after: only those substitutions
+
+<a id="d304"></a>
+### D304: On Linux the native test runner's watcher kills the running case's group when the runner dies
+
+*2026-11-19*
+
+**Decision.** ([[MYLA-819]], D272): one watcher per run (`--watch-groups`), told each case's process ID
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's follow-ups (2026-11-19). A case's own children outlived a killed harness. A subreaper parent per case costs a process per case; a parent-death signal caught by a handler of the runtime's would be a runtime and seed change
+
+<a id="d303"></a>
+### D303: Interpreted, the children a case started and didn't reap are killed with their descendants when the case ends
+
+*2026-11-19*
+
+**Decision.** ([[MYLA-818]], D272), as natively its process group is; the descendants are found through `/proc` where the platform has it
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's follow-ups (2026-11-19). Parity with the native runner. An interpreted case's `sh -c "sleep …"` left its `sleep` running, as the shell forks it; a process group would need a spawn option of the platform's
+
+<a id="d302"></a>
+### D302: A float reads JSON's `null` as NaN
+
+*2026-11-19*
+
+**Decision.** ([[MYLA-851]], D291): std.json writes a NaN and the infinities as `null` ([[MYLA-424]]), and `float64`'s and `float32`'s `from_json` read it back as NaN, as the linear algebra types do; an infinity comes back as NaN, an `Option<float>`'s `null` stays `None`
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's follow-ups (2026-11-19). A NaN round-trips and every float in a document reads alike; the cost is that a `null` where a number belongs reads silently as NaN. `encode` returning an error would change every caller, and writing `NaN` or `Infinity` isn't JSON
+
+<a id="d301"></a>
+### D301: The tools built for wasm32 allow at most 256 operators, calls, fields and `else if` arms in one expression
+
+*2026-11-19*
+
+**Decision.** ([[MYLA-826]], amending D279; the others 2,048): `MAX_CHAIN_WASM`, chosen by the target the tools were built for
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's follow-ups (2026-11-19). V8's own stack, which a web page can't raise, held 532 `&&` and the shadow stack 273 method calls; 256 keeps the native tools' margin of about twice the room. A cheaper checker per level ([[MYLA-902]]) would let the limit go
+
+<a id="d300"></a>
+### D300: On Windows a test case's child is in a job object of its own
+
+*2026-11-19*
+
+**Decision.** ([[MYLA-819]], `KILL_ON_JOB_CLOSE`, `std.platform.own_job()`), so a case killed past its time limit takes its children along; `myla test` is to be in one too
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's follow-ups (2026-11-19). There are no process groups on Windows: a timed-out case's children were left behind. Under Wine a child dies with its parent's job and outlives a parent without one
+
+<a id="d299"></a>
+### D299: A stress test asserts only the orders its program establishes
+
+*2026-11-19*
+
+**Decision.** ([[MYLA-781]]): t15's failure now happens inside the actor method it holds, and the sibling prints only if it got the actor after the failure
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's follow-ups (2026-11-19). t15 printed `never` 13 of 4,000 times natively, 16 of 800 under qemu and 5 of 800 under Wine, and in 41 of 41 such runs the failure came after the sibling's suspension point: the test assumed an order its program didn't make, and no `await` missed a cancellation
+
+<a id="d298"></a>
+### D298: Where committed memory counts against a limit, std.rt commits a heap chunk in steps of `std.platform.HEAP_COMMIT`
+
+*2026-11-19*
+
+**Decision.** ([[MYLA-861]], D106, D275): Windows 256 KiB, 0 elsewhere, through `reserve_memory` and `commit_memory`
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's follow-ups (2026-11-19). 16 idle workers committed 8 to 13 chunks of 16 MiB on Windows, against Windows' commit limit; now none. The allocator's fast path is unchanged
+
+<a id="d297"></a>
+### D297: `ServerOptions.max_requests` counts answers sent
+
+*2026-11-19*
+
+**Decision.** ([[MYLA-863]]): an answer whose connection closed under it gives its place back, and a request that would pass the limit, counting the answers being sent, waits for them
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's follow-ups (2026-11-19). `serve_ready` counted an answer whose send failed, so `serve_n` stopped one request early and a kept-alive client's last request, sent again on a new connection, waited where nobody served: 60 of 60 runs wrong natively in a test sending exactly the limit, 300 of 300 right after
+
+<a id="d296"></a>
+### D296: Tests run on native runners; Wine is for local experiments only
+
+*2026-11-19*
+
+**Decision.** ([[MYLA-759]], [[MYLA-926]], changing D213): CI is to run the Windows tests on a Windows runner (`windows-latest`) and the aarch64 tests on an arm64 runner (`ubuntu-24.04-arm`), not under Wine or qemu on x86-64 Linux. Wine and qemu stay for local runs, where no such machine is at hand (`scripts/test-target.py`, `tests/burn/_wine_run.py`), and gate nothing
+
+**Rationale.** The owner's decision (2026-11-19), in place of the proposal of PR #83 (Wine's runs behind a relay). Emulation is error-prone (MYLA-759: Wine's services held a program's pipes, and its prefix was set up while the suites ran; t15 under Wine), slow (installing Wine took up to 45 minutes of a 75-minute job) and doesn't show what the machine does (qemu runs in program order, so it can't show a memory-ordering bug), and it needs more build tools. The switch is [[MYLA-926]]
+
+<a id="d295"></a>
+### D295: The generated tests' full-size run is a job of its own on every push to master
+
+*2026-11-18*
+
+**Decision.** ([[MYLA-800]], D262): `MYLA_GENERATED=full` with the run's number as `MYLA_GENERATED_SEED`, which a failure names with how to run it again; at full size every case runs and the seed draws nothing, so it is passed for what later draws at full size
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's wave B (2026-11-18). A failure names its commit, as a nightly run's wouldn't; 24 minutes beside the other jobs, with no apt. The alternatives: the sample on master with a per-run seed (74 s, the space turned over in about a dozen runs), or the sample on every push and full size on a schedule
+
+<a id="d294"></a>
+### D294: A master commit's CI run is never cancelled
+
+*2026-11-18*
+
+**Decision.** ([[MYLA-800]], D207): the workflow's concurrency group is the commit for a push and the ref otherwise, and only a pull request's newer push cancels its older run; the `pages` job deploys one at a time
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's wave B (2026-11-18). `cancel-in-progress` on the branch's group let a second merge cancel the first one's run and its seeds and tools ([[MYLA-629]]'s follow-up); `cancel-in-progress: false` with one group per ref still loses a pending run when a third arrives, as GitHub keeps one pending run per group. Left open: an older run's deploy that starts after a newer one's shows the older site until the next merge
+
+<a id="d293"></a>
+### D293: `XmlStreamReader.read_event` may be called again after an `Io` error
+
+*2026-11-18*
+
+**Decision.** ([[MYLA-797]], [[MYLA-857]]) and goes on where it stopped, the bytes read before the failure kept; its iterator still ends at the first error
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's wave B (2026-11-18). Over a source that would block, a read that would block is an `Io` error, and the reader must be able to go on; `fill` dropped the bytes read before a failed read in the same pass. `std.csv`'s stream reader ends at an error on purpose, and stays so
+
+<a id="d292"></a>
+### D292: D258's laziness is decided by the loader from the program's text
+
+*2026-11-18*
+
+**Decision.** ([[MYLA-796]]): std.float, and through it std.math, is loaded when a module calls a method by one of std.float's 40 names (`.sqrt(`, `x . abs ()`, `.max<`) or has an impl on a float type
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's wave B (2026-11-18). The alternative, the checker loading the module at the first float method it doesn't find, is exact but needs a module loaded, renamed and merged mid-check. The names over-approximate only for an integer's `abs`, `min`, `max`, `pow`, `clamp` and `signum`, which then cost what every program paid before. A hello world's `myla check` went from 25.5 M to 21.4 M instructions
+
+<a id="d291"></a>
+### D291: The linear algebra types read a `null` component as NaN
+
+*2026-11-18*
+
+**Decision.** ([[MYLA-796]]), as std.json writes a NaN; a plain float doesn't yet ([[MYLA-851]] decides that)
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's wave B (2026-11-18). `json.encode` of a NaN vector gave `[null,null]`, which didn't decode; whether a document's `null` may read as any float silently is a wider choice, left to [[MYLA-851]]
+
+<a id="d290"></a>
+### D290: `MatN.inverse` is `None` when its determinant is 0 or not finite, or the inverse isn't
+
+*2026-11-18*
+
+**Decision.** ([[MYLA-796]]): the adjugate over the determinant, the matrix scaled by powers of two where the determinant under- or overflows; `Matrix.inverse` by its pivots, `None` for a pivot of 0
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's wave B (2026-11-18). An exactly singular matrix of small integers has a determinant of exactly 0, and `1e-200 · I` has an inverse; a tolerance (n·ε) would also refuse a badly scaled matrix that has one, by a threshold no caller sees. As numpy's `inv` and glam: a matrix singular only by rounding still gets huge elements
+
+<a id="d289"></a>
+### D289: std.json keeps 800 significant digits of a number and a sticky one
+
+*2026-11-18*
+
+**Decision.** ([[MYLA-795]]): a number of any length is accepted, the digits past 800 replaced by a 1 where any of them isn't 0, the exponent made up for them
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's wave B (2026-11-18). A halfway point between two float64s has at most 767 significant digits, so the rounding is that of all the digits; std.num's parse was quadratic in them (64,000 digits in 11 s, four 300 kB bodies stopped a server). Refusing long numbers would refuse valid JSON
+
+<a id="d288"></a>
+### D288: A response body sent from a file is `Response.file`
+
+*2026-11-18*
+
+**Decision.** ([[MYLA-795]], D260): a path, which `text()`, `bytes()` and `format_response` read, and which the server opens when it sends the response and streams 64 KiB at a time
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's wave B (2026-11-18). A body enum would change every use of `r.body`, and a producer closure can't sit in a `#derive(Eq)` `Response`; a 200 MB file is sent with 4 MB of memory (122 MB when read whole)
+
+<a id="d287"></a>
+### D287: `static_files` refuses a path segment with `~` followed by a digit
+
+*2026-11-18*
+
+**Decision.** ([[MYLA-795]], D260)
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's wave B (2026-11-18). On Windows a short name such as `TOPSEC~1.TXT` can name `.topsecret` and get past the dot file rule; a real name with `~1` is rare
+
+<a id="d286"></a>
+### D286: `static_files` refuses dot files by default, `.well-known` too; `static_files(prefix, dir, dot_files = true)` serves them
+
+*2026-11-18*
+
+**Decision.** ([[MYLA-795]], D260, D136)
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's wave B (2026-11-18). One defaulted argument settles it without a new type; a `StaticOptions` struct can come with the first second option
+
+<a id="d285"></a>
+### D285: `..` in a path `static_files` serves is resolved
+
+*2026-11-18*
+
+**Decision.** ([[MYLA-795]], D260): `/assets/sub/../app.css` is `app.css`, and a path that goes above the root is 404
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's wave B (2026-11-18). As Go's `path.Clean` and nginx; refusing every `..` would 404 a well-formed relative link in a served page
+
+<a id="d284"></a>
+### D284: `static_files` refuses every symbolic link below its root
+
+*2026-11-18*
+
+**Decision.** *Changed by D307: a link that stays under the root is followed.* , one that stays inside too ([[MYLA-795]], D260)
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's wave B (2026-11-18). D260 forbids links out of the root, and std.fs can't tell where a link leads (no `readlink` or canonical path); following one that stays inside needs a primitive staged on every target ([[MYLA-841]])
+
+<a id="d283"></a>
+### D283: D258's guard allows 10 percent over the instruction counts measured
+
+*2026-11-18*
+
+**Decision.** ([[MYLA-793]], [[MYLA-796]]), for `myla check` and `myla run` of a hello world; the bounds are lowered when a change makes the start cheaper
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's wave B (2026-11-18). An implicit module of std.float's size is about 18 percent, so 10 catches it, and the checker's ordinary growth trips it less often than 5 would
+
+<a id="d282"></a>
+### D282: The driver takes the library root as the entry spells it when the two are one directory by device and file number
+
+*2026-11-18*
+
+**Decision.** ([[MYLA-793]])
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's wave B (2026-11-18). A root reached through a symbolic link gave 18 duplicate-method errors. A `realpath` primitive would need staging and would show resolved paths in diagnostics
+
+<a id="d281"></a>
+### D281: D186's note goes only with an error that starts at the callee or its type arguments
+
+*2026-11-18*
+
+**Decision.** ([[MYLA-793]], D186), not with one in the call's arguments alone
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's wave B (2026-11-18). A plain argument error (`expected 'str', found 'int32'`) got the note proposing `(pair < int), str > (1, 2)`; the loader can't know the callee's type parameters, which the other way would need
+
+<a id="d280"></a>
+### D280: A lazily read module that doesn't parse reports the errors of the module parsed whole
+
+*2026-11-18*
+
+**Decision.** ([[MYLA-793]], [[MYLA-413]])
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's wave B (2026-11-18). A body skipped short or long by a missing or extra brace left text read as declarations, and the error landed elsewhere than in an eager read (116 of 3,000 mutants); a skipper can't know a brace is missing before it reads past it
+
+<a id="d279"></a>
+### D279: An expression holds at most 2,048 operators, calls, fields and `else if` arms
+
+*2026-11-18*
+
+**Decision.** *Amended by D301: the tools built for wasm32 allow 256.* ([[MYLA-793]], [[MYLA-545]]), a call counting 2 and a `|>` 3; past it, a parse error that says to split it with a `let` or a `match`
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's wave B (2026-11-18). 6,000 `|>` or 20,000 `else if` arms overflowed the compiler's stack; aarch64's tools overflowed at 4,187 `&&` with 8,192 allowed, and a limit must hold on every host the tools run on (wasm32's still overflow sooner: [[MYLA-826]])
+
+<a id="d278"></a>
+### D278: `SpawnError.Other`'s message is `could not start the program: error N`
+
+*2026-11-18*
+
+**Decision.** ([[MYLA-798]], [[MYLA-770]]), not the system's words for N
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's wave A (2026-11-18). N can be std's own number (`Other(24)`), for which Windows' words would be wrong; the number still names the cause
+
+<a id="d277"></a>
+### D277: Every Windows program with a console adds its control handler at start
+
+*2026-11-18*
+
+**Decision.** ([[MYLA-798]], changing D230), so the console's code pages are put back after a default Ctrl-C
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's wave A (2026-11-18). A default Ctrl-C left the console in UTF-8; adding the handler only where a program listens or goes raw missed the default case
+
+<a id="d276"></a>
+### D276: `env` on Windows matches names folding ASCII case only
+
+*2026-11-18*
+
+**Decision.** ([[MYLA-798]])
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's wave A (2026-11-18). What Windows does for the names programs use: `env("PATH")` finds `Path`; full Unicode folding would differ from the system for no name a program uses
+
+<a id="d275"></a>
+### D275: A Windows program's workers' rings of ready frames are reserved at start and committed as they are touched
+
+*2026-11-18*
+
+**Decision.** ([[MYLA-798]], D106)
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's wave A (2026-11-18). Each 16-worker child committed 128 MiB at start (H12's commit-limit candidate). The heap can't do the same, as a system call writing into reserved memory fails ([[MYLA-861]])
+
+<a id="d274"></a>
+### D274: On Windows, a close whose send or write goes on waits for it at most 30 seconds, then cancels it
+
+*2026-11-18*
+
+**Decision.** ([[MYLA-798]], [[MYLA-706]])
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's wave A (2026-11-18). A peer that stopped reading held the handle and its buffer for good; a limit set by the program can come when one needs it
+
+<a id="d273"></a>
+### D273: A run-time format spec that doesn't fit its value's type is an error on both runners
+
+*2026-11-18*
+
+**Decision.** ([[MYLA-792]], D139): `the format spec 'x' needs an integer, found 'float64'`
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's wave A (2026-11-18). A literal spec that doesn't fit is a check error already; ignoring one at run time printed something else silently
+
+<a id="d272"></a>
+### D272: D259's details
+
+*2026-11-18*
+
+**Decision.** ([[MYLA-792]]): 60 s by default, whole seconds, 0 for none; a case past it is `timed out after <n> s` whatever it expected, and runs no deferred block; on Linux each case's child leads a process group, killed when the case ends or passes the limit, and dies with the harness, which dies with `myla test` (`PR_SET_PDEATHSIG`); a child a signal ended has no record (D191), and a case's `process.args()` is the program only
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's wave A (2026-11-18). A spinning case hung both runners, a killed run left its children, and a forged record of a killed child passed. A shorter default would fail slow but correct cases on emulators
+
+<a id="d271"></a>
+### D271: D245 amended: a busy worker also glances every 64 turns while its glances wake frames
+
+*2026-11-18*
+
+**Decision.** , twice as many turns after each glance that wakes none, up to 1,048,576 ([[MYLA-794]], `glance_gap`)
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's wave A (2026-11-18). Recovers the ping-pong beside a yielding task (93,121 round trips a second against 468) without the review's candidate's cost (every 64 turns whatever it finds: 1,441 ms against 73 to 88 ms for yielding tasks under Wine)
+
+<a id="d270"></a>
+### D270: The request bodies std.http keeps parked share `workers` × `max_body_bytes`
+
+*2026-11-18*
+
+**Decision.** ([[MYLA-794]], [[MYLA-549]]); a body that would pass that room is answered 503
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's wave A (2026-11-18). 100 parked 4 MB bodies held 575 MB, now 160 MB; holding a worker per body would hand the server to slow clients
+
+<a id="d269"></a>
+### D269: Past `max_connections`, std.http closes the parked connection that has waited longest since it last got on
+
+*2026-11-18*
+
+**Decision.** ([[MYLA-794]]): parked, a head's first byte, or a body's last 16 KiB
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's wave A (2026-11-18). A flood of begun one-byte requests closed 99 of 100 newcomers when the one whose limit ran out first went; now the flood's oldest go, and newcomers wait their turn (100 of 100 per wave)
+
+<a id="d268"></a>
+### D268: A method call on a place evaluates its indices and keys, then the elements before its last index, then its arguments, then finds the last element
+
+*2026-11-18*
+
+**Decision.** ([[MYLA-791]], refining D193): a missing one is reported after the arguments (`g[5].put(val(7))` runs `val(7)` first)
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's wave A (2026-11-18). The interpreter's order already, so only native code's output changed, the runner that disagreed; every element after the arguments would change the interpreter instead
+
+<a id="d267"></a>
+### D267: D95's walk follows a deferred block at its block's end
+
+*2026-11-18*
+
+**Decision.** ([[MYLA-790]])
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's wave A (2026-11-18). Conservative: it may warn where an exit skips the await, but never misses one; following it at each exit would be exact and much more work
+
+<a id="d266"></a>
+### D266: A struct literal left of an operator is typed by itself where the right operand's type picks an impl alone, otherwise by the right operand
+
+*2026-11-18*
+
+**Decision.** ([[MYLA-790]], [[MYLA-544]])
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's wave A (2026-11-18). `B { v: 1 } * b` took `b`'s type for `B`
+
+<a id="d265"></a>
+### D265: A literal operand takes the type of the only impl of its kind (integer or float) on its side of the operator
+
+*2026-11-18*
+
+**Decision.** ([[MYLA-790]], D257); with none or several it keeps `int32` or `float64`, which then needs an impl
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's wave A (2026-11-18). `2.0 * v` on a `vector32.Vec3` works without an annotation, and two impls never pick one silently; the review's 4,108 literal cases: 142 wrong before, none now
+
+<a id="d264"></a>
+### D264: A repeated impl is reported at the later impl, unless that one is the library's and the other the program's
+
+*2026-11-18*
+
+**Decision.** ([[MYLA-790]], D257); a note names the other by its place, its file or its library module
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's wave A (2026-11-18). The error lands where the program's author can act; before, it could land in the library's file
+
+<a id="d263"></a>
+### D263: A file `std.my` at a program's root is refused too, as a `std` folder is
+
+*2026-11-18*
+
+**Decision.** ([[MYLA-790]], D255)
+
+**Rationale.** The owner's acceptance of the recommendation of round 7's wave A (2026-11-18). Either one names the module `std`; [[Language/Modules]] already said "file or folder"
+
+<a id="d262"></a>
+### D262: The generated tests run at full size on master
+
+*2026-11-17*
+
+**Decision.** ([[MYLA-800]], [[MYLA-555]]): a master-only or scheduled CI step runs them with `MYLA_GENERATED=full` and a seed from the run number; a pull request keeps the fixed sample
+
+**Rationale.** The owner's acceptance of the review's recommendation ([[Project/Review-2026-11-17]], decision 8, 2026-11-17). A fixed sample (1,500 of 17,497 extreme calls, seed 555) never tries the rest; a seed per run turns the whole space over time, and a failure names its seed
+
+<a id="d261"></a>
+### D261: Windows paths past `MAX_PATH` get the `\\?\` prefix
+
+*2026-11-17*
+
+**Decision.** ([[MYLA-798]], D215): std.platform makes a long path absolute and verbatim before it reaches the system, as Rust's standard library does
+
+**Rationale.** The owner's acceptance of the review's recommendation ([[Project/Review-2026-11-17]], decision 7, 2026-11-17). Without it a path past 260 characters fails on Windows unless the machine opted in; Rust's way works on every Windows Myla runs on
+
+<a id="d260"></a>
+### D260: std.http's `static_files` serves regular files under the resolved root only
+
+*2026-11-17*
+
+**Decision.** ([[MYLA-795]], D202): a request's path is decoded and split on every separator the target knows, resolved, and must stay under the root; no dot files by default, no device names, no trailing dots or spaces on Windows, no symlinks out of the root, no FIFOs; a file is streamed, not read whole
+
+**Rationale.** The owner's acceptance of the review's recommendation ([[Project/Review-2026-11-17]], decision 6, 2026-11-17). `..%5c` escaped the root on Windows and `.env` was served; what other servers do by default (nginx, Go's `http.FileServer` with a guard, Python's `http.server` minus its dot files)
+
+<a id="d259"></a>
+### D259: A test case has a time limit
+
+*2026-11-17*
+
+**Decision.** ([[MYLA-792]], [[MYLA-547]]'s third proposal): `myla test --timeout <s>` with a default, for both runners; a case past it fails as timed out, and the runner kills the child's process group when it ends or dies
+
+**Rationale.** The owner's acceptance of the review's recommendation ([[Project/Review-2026-11-17]], decision 5, 2026-11-17). A spinning case hung both runners, and killing `myla test --native` left the harness and its child behind
+
+<a id="d258"></a>
+### D258: An implicit module costs nothing until it is used
+
+*2026-11-17*
+
+**Decision.** ([[MYLA-796]], [[MYLA-793]], D199): `std.float`'s methods are registered lazily and `std.math` is loaded only when a float method is called; a test pins a hello world's check and start-up instruction counts, with headroom
+
+**Rationale.** The owner's acceptance of the review's recommendation ([[Project/Review-2026-11-17]], decision 4, 2026-11-17). The implicit `std.float` added 4.6 M instructions (22 percent) to every `myla check` and about 5 M to every run, which no test caught
+
+<a id="d257"></a>
+### D257: Any module may implement any trait for any type
+
+*2026-11-17*
+
+**Decision.** ([[MYLA-790]], D200; unlike Rust's orphan rule): an operator impl may live anywhere, as any other impl; two impls of the same trait with the same type arguments for the same type are an error wherever they are, both named. The operators page states the rule for a literal operand
+
+**Rationale.** The owner's decision (2026-11-17), against the review's recommendation of Rust's orphan rule: adding a trait to anything is a flexibility Myla offers over Rust. What it must not allow is two impls that say the same thing, which made `v * 2` resolve differently depending on what was imported
+
+<a id="d256"></a>
+### D256: `async` on a trait impl's method is refused where the trait's method isn't async
+
+*2026-11-17*
+
+**Decision.** ([[MYLA-790]]): the operator traits, `Eq`, `Ord`, `Hash` and `Format`, until [[MYLA-434]] designs async trait methods
+
+**Rationale.** The owner's acceptance of the review's recommendation ([[Project/Review-2026-11-17]], decision 2, 2026-11-17). `v + v` called an async `add` from plain code: 6 interpreted, a segfault natively, an internal error on wasm32
+
+<a id="d255"></a>
+### D255: A folder named `std` at a program's root is refused
+
+*2026-11-17*
+
+**Decision.** *Extended by D263: a file `std.my` too.* ([[MYLA-790]], [[MYLA-584]], D57): the loader reports it, so a program's own module is never taken for the library's and gets none of its privileges
+
+**Rationale.** The owner's acceptance of the review's recommendation ([[Project/Review-2026-11-17]], decision 1, 2026-11-17). `Modules.md` said it was an error and it wasn't for `from .std.x import`; a program's own `std/process.my` made a function without a `return` pass (H2), and its `std/rt.my` broke every build. Taking each privilege by the loader's root instead would leave the names to collide
+
+<a id="d254"></a>
+### D254: wasm32 gives WASI's block and character devices and sockets their `FileKind`, as Linux does
+
+*2026-11-17*
+
+**Decision.** ([[MYLA-716]]): `/dev/null` is `CharDevice` on every target
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-17). They were `Other`; four lines of `kind_of_type`
+
+<a id="d253"></a>
+### D253: std.ioerror's `from_errno` reads a Linux errno on every target
+
+*2026-11-17*
+
+**Decision.** ([[MYLA-716]]); std itself never calls it
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-17). It is public, and programs may call it with Linux's numbers: this documents what it already did, instead of removing or renaming it
+
+<a id="d252"></a>
+### D252: Running out of descriptors or handles is a cause code std acts on, `TOO_MANY_OPEN` and `TOO_MANY_OPEN_SYSTEM`
+
+*2026-11-17*
+
+**Decision.** ([[MYLA-716]], D219), which an `IoError` shows as `Other(24)` and `Other(23)` on every target: Linux's EMFILE and ENFILE, Windows' TOO_MANY_OPEN_FILES and WSAEMFILE, and a full table of Windows' watched handles
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-17). std.http's `accept_fate` backs off on them on every target. A new `IoError` variant would break every exhaustive `match`; comparing each system's numbers in std.http would spread them; one code for both would make ENFILE 24 on Linux
+
+<a id="d251"></a>
+### D251: `SpawnError.WorkingDir` holds the `IoError` of why the working directory can't be entered
+
+*2026-11-17*
+
+**Decision.** ([[MYLA-716]], refining D189), the same cause on every target, and `IoError` is `Eq`
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-17). `WorkingDir(2)` was a Linux errno on Windows too; the messages for NotFound, NotADirectory and PermissionDenied are unchanged, any other cause reads `could not enter the working directory: <IoError>`
+
+<a id="d250"></a>
+### D250: A Windows error code with no cause is `Other` of Windows' own code
+
+*2026-11-17*
+
+**Decision.** ([[MYLA-716]], superseding D220, D219's letter): a full disk is `Other(112)`; where the platform module finds an error Windows has a code for, it gives that code (a name too long `Other(206)`, a file that isn't a program `Other(193)`). A failed write names a system's code in the target's words: std.system_error's `error_text`, a module with a copy per target (D223), `there is not enough space on the disk` on Windows and `Windows error N` for a code without words. wasm32 keeps Linux's numbers (MYLA-426), and the numbers std gives its own causes are the same on every target
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-17). `Other(28)` named a Linux errno that Windows never gives, where Windows' documentation and tools show 112. Offsetting Windows' codes past 4096 keeps them apart only for std; `FormatMessageW` at run time is localized and Wine's texts differ; an `__error_text` primitive would need a `Stage:` commit of the three seeds. Checking a program that imports std.io costs 48.6 M instructions, 49.2 M with the module
+
+<a id="d249"></a>
+### D249: std's cases that start processes start the test tool
+
+*2026-11-17*
+
+**Decision.** ([[MYLA-727]]): the program running the cases, in a mode of its own, `<program> --test-tool <step>…` (the harness natively, `myla` interpreted; std.test's `tool_mode`), found with the primitive `__test_tool()` (natively `MYLA_TEST_TOOL`, which std.test's runner sets to its own path; interpreted, the running `myla`), under `MYLA_TEST_EMULATOR`; its steps stand in for `cat`, `sh`, `head`, `tr`, `wc`, `printf`, `sleep` and `true`
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-17). Every target with processes has that program, Windows too, at native speed and with no build of its own (std.process's cases: 35 of 51 under Wine before, all after). A helper built per run costs a link per `myla test`, a script run interpreted is too slow for the cases' 16 MiB pipes, and each target's own programs would make the cases differ by target. Each harness carries the tool's code, about 7 KB
+
+<a id="d248"></a>
+### D248: On COFF, a code range's `DW_AT_high_pc` is an address (`DW_FORM_addr`); ELF keeps a length (`DW_FORM_data8`)
+
+*2026-11-17*
+
+**Decision.** ([[MYLA-757]])
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-17). clang works a length out itself, an address is a relocation the linker fills in: `selfhost/main.my -g` assembled in 31–59 s with lengths, 2.5–6.5 s with addresses and 2.1–3.6 s without `-g` (2026-11-16, clang 18.1.3, over 478d656). The address everywhere would change Linux's `-g` output and its recorded abbreviation table for nothing GNU `as` needs
+
+<a id="d247"></a>
+### D247: `myla build -g --target x86_64-windows` writes Linux's DWARF into the `.exe`
+
+*2026-11-17*
+
+**Decision.** ([[MYLA-757]], changing D216's "no debug information at first" for Windows): COFF's section flags (`"dr"`), section-relative offsets (`.secrel32`), D248's `DW_AT_high_pc`, and the printers' `.debug_gdb_scripts`; `lld-link /debug:dwarf /opt:ref` keeps it in the image, without a PDB and with the code as without `-g`. gdb and lldb read it, gdb under Wine too; the Microsoft debuggers don't, which CodeView would serve ([[MYLA-777]], after the unwind tables, [[MYLA-776]])
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-17). The same DWARF as Linux's, so the same printers and tests; CodeView first would take as much code as today's DWARF writer and still need a natvis file, and DWARF in a separate file is one more file to keep beside the program
+
+<a id="d246"></a>
+### D246: A line typed at Windows' console ends with `\n`, as at a terminal on Linux
+
+*2026-11-17*
+
+**Decision.** ([[MYLA-734]], D215): std.platform's `read` of a console reading lines gives the CR LF that ends one as `\n` (a CR that fills a read is dropped, its LF the next read's); a file's or a pipe's bytes stay as written, and `read_line` keeps a `\r` before `\n` on every target
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-17). Linux's terminal turns Enter into LF, so a program reads the same line on both, whatever reads it. Dropping `\r` in `read_line` everywhere would change what Linux programs read from CRLF files and leave a raw read with the CR; Python's translation of every stream goes against D215; Rust and Go keep the CR for their line readers to strip
+
+<a id="d245"></a>
+### D245: A busy worker glances at the poller once a millisecond has passed since its last glance
+
+*2026-11-17*
+
+**Decision.** *Amended by D271: also every 64 turns while its glances wake frames.* ([[MYLA-755]], D124): `exec_run` reads the monotonic clock every so many turns (`glance_every`: about every 250 µs of turns, at most every 64, the spacing at most doubling from one read to the next) and glances once 1 ms has passed; each worker keeps its own times, no runtime variable
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-17). A glance every 64 turns came seconds apart while every worker ran 20 ms frames (a ready reader waited 1,060 ms, now under 200 ms). The clock at every turn costs a system call a turn on Linux (276 ms against 62 ms on a yield benchmark with a descriptor watched, BASE 61 ms, on Linux 2026-11-16); a shared time would need a seed staged for the same reads; a monitor thread would wake the process periodically, which D244 just ended
+
+<a id="d244"></a>
+### D244: Windows' console control handler tells the poller of a signal with a packet
+
+*2026-11-17*
+
+**Decision.** ([[MYLA-744]], D230, D236): after writing the byte to std.signal's pipe, `__win_on_ctrl` posts a packet of no operation with the key 1 to the process's completion port (its handle in `__win_net`, none before there is a port), and the poller looks at the pipe for it or for the pipe's arm; the pipe is never looked at each millisecond
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-17). A program that only waited for a signal woke a thousand times a second (0.22 s of CPU in 5 s, now 0.00 s, 2026-11-16 at 0adad44 under Wine). An overlapped named pipe would make `signal_take`'s read overlapped for the same packet; an event that a thread-pool wait turns into a packet adds a hop through the pool
+
+<a id="d243"></a>
+### D243: std.rt's spin lock gives its CPU up after 64 spins, on every target
+
+*2026-11-16*
+
+**Decision.** ([[MYLA-754]]): `take_lock` calls `os.yield_cpu` (`sched_yield` on Linux, `SwitchToThread` on Windows, nothing on wasm32) and spins again; an uncontended take is as before
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-16). Its locks are held for a few loads and stores, never across a wait, so a yielding waiter gets its CPU back soon; with more workers than CPUs, waiters spun through their time slices behind a preempted holder (16 workers on 4 CPUs under Wine: 4.7–5.3 s and 13.6–16.1 s of CPU, now 1.26–1.37 s and 0.5–0.6 s, `SOCKETS 200 50` at f0fd58f). Parking on the lock's word would cost a store on every release; yielding on Windows only would leave Linux's smaller convoy (32 workers: 0.42 s of CPU, now 0.22 s)
+
+<a id="d242"></a>
+### D242: A wait of Windows' poller takes every packet queued on its port, 64 a call, at most 4,096
+
+*2026-11-16*
+
+**Decision.** ([[MYLA-753]], D236): while a call of `GetQueuedCompletionStatusEx` fills its 64 entries, the wait calls it again without waiting (`poller_drain`); each handle is still looked at once a wait
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-16). The port is a queue in arrival order that every arm and every operation's end adds to; a wait that took one batch left a ready handle seconds behind the rest (4.8 s in a Wine trace), past the HTTP server's 5 s for a request. A bigger single batch is bounded the same way; fewer packets would leave the backlog of operations' ends
+
+<a id="d241"></a>
+### D241: Every text file of the repository is checked out with LF line endings
+
+*2026-11-16*
+
+**Decision.** (`.gitattributes`: `* text=auto eol=lf`, [[MYLA-709]]), whatever a Windows checkout's `core.autocrlf`
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-16). Any CRLF file that the compiler, the bootstrap or a test reads (sources, seeds, pinned outputs, docs the tests compare) would differ on Windows; covering only `*.my`, `*.s` and `*.sh` would leave the rest to each checkout's settings
+
+<a id="d240"></a>
+### D240: `scripts/update-seed.sh` writes the seeds of the targets it is given
+
+*2026-11-16*
+
+**Decision.** (`scripts/update-seed.sh x86_64-windows`; all of them when given none, [[MYLA-709]], D207)
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-16). A new target's seed is added without rewriting seeds that still bootstrap the sources, as D207 asks: a seed changes only when it must
+
+<a id="d239"></a>
+### D239: The `bootstrap-windows` job publishes nothing; D233 stands
+
+*2026-11-16*
+
+**Decision.** ([[MYLA-709]]): the `windows` job publishes the `myla.exe` and `myla-lsp.exe` built on Linux once they ran its cases on Windows
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-16). The bootstrap's `.exe` files are the same assembly (byte-identical `.s`), differing only in lld-link's timestamps; publishing them too would give two artifacts of one program
+
+<a id="d238"></a>
+### D238: The Windows seed is checked on Windows, by the `bootstrap-windows` job
+
+*2026-11-16*
+
+**Decision.** (`scripts/bootstrap.sh` from `bootstrap/seed-windows.s` under Git Bash to the fixed point, then `scripts/check-seed.sh`; [[MYLA-709]], D214, D207), as the aarch64 seed is by `bootstrap-arm64`; on Linux `check-seed.sh` only reports whether it is the current compiler, and `MYLA_OS=windows MYLA_RUN=wine64` checks it under Wine on demand
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-16). Real Windows proves more than Wine (Git Bash, the image's LLVM, its paths); a Wine check in a Linux job (about 23 s and Wine's setup) would duplicate the job
+
+<a id="d237"></a>
+### D237: On Windows std.net looks names up itself, as on every target
+
+*2026-11-16*
+
+**Decision.** ([[MYLA-706]]): the hosts file `%SystemRoot%\System32\drivers\etc\hosts` and the name servers `GetNetworkParams` gives (`net_config`)
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-16). `lookup`, `Resolver.lookup` and a resolver given by hand answer alike on every target; `GetAddrInfoW` (the system's resolver, its cache, LLMNR and DNS over HTTPS) would need a primitive on every target, the interpreter's included
+
+<a id="d236"></a>
+### D236: Windows' poller waits on one I/O completion port of the process's and gives std.rt readiness, not completions
+
+*2026-11-16*
+
+**Decision.** ([[MYLA-706]], [[MYLA-726]]; supersedes D226): `GetQueuedCompletionStatusEx`, a wake posted with `PostQueuedCompletionStatus`; each armed handle has one operation going that ends when it may be ready (a read of no bytes, `AcceptEx`, `ConnectEx`, the send or the pipe write that would have waited, sent from a copy of at most 256 KiB; for a child's end a wait of the thread pool's that posts a packet), and a packet only makes the poller look again and give the event, or start the operation again; a watched handle lives until no packet is due for it, and a close while a send or a write goes on is done once it has ended. A child's pipes are named pipes, our end overlapped
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-16). `AFD_POLL`, what libuv, mio and wepoll use, goes through ntdll, which D212 leaves out; `ProcessSocketNotifications` isn't in Wine 9.0 nor before Windows 10 21H1; `WSAPoll` can't wait on pipes or processes
+
+<a id="d235"></a>
+### D235: The Windows job runs the concurrency stress programs 3 times on each worker count
+
+*2026-11-16*
+
+**Decision.** ([[MYLA-708]]; 1, 4 and 16 workers)
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-16). Windows' memory order is x86-64's, which the burn job's own runs cover; what is Windows' own is the threads, the parking and the poller. bootstrap-arm64's 20 runs would cost about seven times the stress cases' share of the job
+
+<a id="d234"></a>
+### D234: A missing LLVM tool on the Windows runner skips `myla.exe`'s build case with an annotation
+
+*2026-11-16*
+
+**Decision.** ([[MYLA-708]]), rather than failing the job
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-16). The image ships clang, lld-link and llvm-dlltool (LLVM 20.1.8 on 2026-11-16); a later image without one turns the job yellow, not red
+
+<a id="d233"></a>
+### D233: CI publishes each master commit's `myla.exe` and `myla-lsp.exe` as the artifact `myla-x86_64-windows-<sha>`
+
+*2026-11-16*
+
+**Decision.** ([[MYLA-708]], D207, D213, D214): built on Linux by `windows-build`, published by the `windows` job once they ran there, a zip (90 days)
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-16). Only tools that ran on Windows are published; a zip, as no executable bit is to be kept
+
+<a id="d232"></a>
+### D232: A Windows program puts back at its exit the console's output mode that `enable_ansi` changed
+
+*2026-11-16*
+
+**Decision.** , as it puts back the code pages ([[MYLA-707]], D215)
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-16). As D192 puts a raw terminal back on Linux; Rust's crossterm and Python leave escape sequences on
+
+<a id="d231"></a>
+### D231: On Windows `cbreak_mode` takes keys one at a time without echo
+
+*2026-11-16*
+
+**Decision.** ([[MYLA-707]]), as the console echoes only a line it edits
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-16). `SetConsoleMode` refuses `ENABLE_ECHO_INPUT` without `ENABLE_LINE_INPUT`; echoing in std.term would read nothing while a program runs, which is the mode's point
+
+<a id="d230"></a>
+### D230: Windows' console control handler is one routine of the runtime's (`__win_on_ctrl`), added the first time a program listens for signals or makes the console raw and never removed
+
+*2026-11-16*
+
+**Decision.** *Changed by D277: every program with a console adds the handler at start.* ([[MYLA-707]], D216, D192): while someone listens it writes the signal to std.signal's pipe and handles the event (after a close, a logoff or a shutdown it waits until the program ends itself or Windows' time runs out); else, while the console is raw, it puts the mode back and passes the event on to Windows' default; else it passes it on. A read of the console's lines that a Ctrl-C or a Ctrl-Break ends goes on: the handler counts them, and a read that gave nothing waits up to 100 ms for the count
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-16). Windows calls the last added handler first, so a second routine for raw mode would pass on a Ctrl-C the listener takes; a removal can race an event's thread already in the routine. Windows' `ReadFile` gives a Ctrl-C's read 0 bytes and no error (MYLA-708's runner), so the count, as Python's console reader waits for its SIGINT
+
+<a id="d229"></a>
+### D229: A temporary file's path on Windows is joined with `\`
+
+*2026-11-16*
+
+**Decision.** ([[MYLA-722]])
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-16). As Rust's `env::temp_dir().join` and Python's `tempfile` give it; `/`, which Windows takes, shows mixed (`C:\Temp/myla-…`)
+
+<a id="d228"></a>
+### D228: A Windows program imports each system function from its DLL through an import library of that DLL's
+
+*2026-11-16*
+
+**Decision.** ([[MYLA-722]]): `windows_dlls` in selfhost/codegen.my names the DLL of every function that isn't kernel32's (bcrypt's `BCryptGenRandom`; `WaitOnAddress` and `WakeByAddressSingle` from `api-ms-win-core-synch-l1-2-0.dll`, ending D227's `GetProcAddress`), and the driver makes `<out>.<dll>.lib` of each DLL with a function called and links them all, so a program calling only kernel32 imports only it. Random bytes are `BCryptGenRandom` with the system's preferred generator. Windows 8 or later is needed
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-16). One table, and no call site's text changes; Microsoft's `Synchronization.lib` and Rust's std link the API set's DLL
+
+<a id="d227"></a>
+### D227: Windows wave 3's other proposals stand as built
+
+*2026-11-15*
+
+**Decision.** ([[MYLA-703]], [[MYLA-704]], [[MYLA-705]]; the alternatives in the tasks): WaitOnAddress and WakeByAddressSingle are found at the start with `GetProcAddress` until wave 4 links a second import library; an access violation within 64 KiB below or 1 MiB above the stack pointer is a stack overflow too, and each thread keeps 64 KiB of stack for its report (`SetThreadStackGuarantee`); a Windows path is absolute as `ntpath.isabs` says (`\a` and `C:a` aren't); where Windows reports what Linux reports otherwise, a program gets Linux's error (a directory opened as a file `IsADirectory`, a path through a file `NotADirectory`, a too long name `Other(36)`); the temporary directory is `TMPDIR`, `TEMP`, `TMP`, else `.`; a batch file runs through `cmd.exe /e:ON /v:OFF /d /c` with its arguments quoted as Rust quotes them since CVE-2024-24576; a reaped child's whole status passes through the run's status words (`__set_run_status`), no primitive widened; a relative program path is this process's directory's, not the `cwd` given's
+
+**Rationale.** The owner's acceptance of the recommendations (2026-11-15). Each is the choice of Rust's or Python's standard library, or Linux's behaviour where a program would see a difference; the import library and the per-platform error texts ([[MYLA-716]]) are later steps
+
+<a id="d226"></a>
+### D226: Windows' poller waits on the program's own handles under a lock of its own, never held across the wait
+
+*2026-11-15*
+
+**Decision.** ([[MYLA-705]], [[MYLA-703]]; *superseded by D236: an I/O completion port*): a wait copies the armed watches under the lock, waits without it (`WaitForMultipleObjects` on the processes and a wake event, a pipe looked at each millisecond) and records an event only for a watch still there, armed and the same; a watch forgotten wakes the wait and returns once it is over, so a handle is never closed while a wait holds it
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-15). With workers, std.rt watches and forgets under its own lock while another worker waits: the lock-free poller crashed in 2 of 6 runs of 200 children on 4 workers, the locked one in none of 15. A `DuplicateHandle` per wait would keep a pipe open after the program closed it and costs two calls a handle; [[MYLA-706]]'s completion port replaces the wait
+
+<a id="d225"></a>
+### D225: On Windows a program named alone is looked for in each of `PATH`'s entries with each of `PATHEXT`'s extensions, not in the working directory first
+
+*2026-11-15*
+
+**Decision.** ([[MYLA-705]], D147); one named with a directory is itself, then itself with the extensions
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-15). It is D147's search, as on Linux, and Rust's since it stopped searching the working directory; CreateProcess's own search looks in places a Linux-minded reader wouldn't expect and appends only `.exe`
+
+<a id="d224"></a>
+### D224: On Windows `kill` ends a child with `TerminateProcess` and the exit code 1; a child's status is always `Exited`, with all 32 bits of its code
+
+*2026-11-15*
+
+**Decision.** ([[MYLA-705]], D216)
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-15). Rust's, Python's and Go's `kill` do the same; 137 would pretend a shell's signal, and `Signaled(9)` a status Windows never reported
+
+<a id="d223"></a>
+### D223: A module of the standard library may have a copy for a target, named as its platform module is
+
+*2026-11-15*
+
+**Decision.** *Changed by D306: a copy ends as its target's record says.* ([[MYLA-704]], D215): `std/path_windows.my` beside `std/platform_windows.my`, which the loader takes for `std/path.my` there (`for_target`), and `std/path_style_windows.my` for `std/path_style.my`, whose one constant std.fs and std.glob read. std.path is Windows' on Windows as Python's `os.path` is `ntpath`, and what it writes is `/` on every target
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-15). Checking a program that imports std.path stays at 26.8 M instructions (26.7 M before); both rule sets in one `path.my` cost 29.9 M on every target, std.platform's flag 40.4 M. `/` keeps a program's output the same on every target, and Windows reads it. Declarations chosen per target ([[MYLA-245]]) would replace the copies
+
+<a id="d222"></a>
+### D222: Windows runs its tasks on workers as Linux does
+
+*2026-11-15*
+
+**Decision.** ([[MYLA-703]], superseding D221): threads of `CreateThread`, `MYLA_THREADS` or one per CPU of the process's affinity mask, at most 32; each thread's state block is the value of a TLS slot of its TEB (`TlsAlloc`, one of the 64 at `%gs:0x1480`), not `%fs`, which Wine holds; they park with WaitOnAddress and WakeByAddressSingle
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-15). The TEB's `ArbitraryUserPointer` would save a load but is a word the loader and debuggers may write; the PE's static TLS costs the same two loads and a TLS directory to write. 4 CPU-bound tasks under Wine: 3.6 s on one worker, 1.3 s on four
+
+<a id="d221"></a>
+### D221: Until Windows has threads, its tasks run on one worker
+
+*2026-11-15*
+
+**Decision.** ([[MYLA-702]], [[MYLA-703]]; *superseded by D222: workers as on Linux*), as on wasm32 (D125): `MYLA_THREADS` is ignored there, and the worker's state block is addressed next to `%rip`, not through `%fs`, which Wine itself uses
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-15). Refusing a program with tasks would refuse every program that loads std.process (even for `exit`) or std.test, and with them `myla test --target x86_64-windows`; [[MYLA-703]] gives Windows its workers
+
+<a id="d220"></a>
+### D220: A Windows error code with no cause is `Other` of Linux's errno of the same meaning, else of 4096 plus the code
+
+*2026-11-15*
+
+**Decision.** *Superseded by D250: Windows' own code.* ([[MYLA-702]], refining D219), as wasm32 maps WASI's ([[MYLA-426]]): `ERROR_DISK_FULL` is ENOSPC's `Other(28)`, "no space left on device"; a code Linux has no errno for is `Other(4096 + code)`, never taken for a Linux number
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-15). std's texts name Linux's numbers; a Windows code as it is would read as an unrelated errno in every message (`ERROR_NOT_SAME_DEVICE` 17 as "file exists") until [[MYLA-716]]'s per-platform texts
+
+<a id="d219"></a>
+### D219: The platform's errors are std.ioerror's cause codes
+
+*2026-11-15*
+
+**Decision.** ([[MYLA-701]], under D209). A platform function that fails returns minus a cause code, a numbering of its own and not Linux's errnos: 1 to 21 `IoError`'s causes in its order, 32 to 35 those std acts on itself (`WOULD_BLOCK`, `IN_PROGRESS`, `BAD_HANDLE`, `NOT_A_TERMINAL`), 256 plus a system's own code for the rest. Each platform module maps its system's codes; an error type's `Other` shows Linux's errno for a cause it has no variant for, on every target, as before
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-15). A Windows code can't be read as a cause (`ERROR_FILE_NOT_FOUND` is 2, Linux's ENOENT too); nothing above the platform compares a system's number. Linux's errnos as the numbering would let an unmapped Windows code collide with one; a `Result<int64, IoError>` from every platform function would put an enum on the hot paths and std.ioerror into every program
+
+<a id="d218"></a>
+### D218: A file's permissions stay POSIX's bits on every target
+
+*2026-11-15*
+
+**Decision.** ([[MYLA-701]], under D209). `Metadata.permissions` is `0o7777`'s bits everywhere: a platform without them gives what its system has as such bits (wasm32 from the kind, Windows from the read-only attribute: 0o444 or 0o666, 0o555 or 0o777 for a directory) and ignores the mode given to `make_dir` and `OpenOptions.mode`. The type bits are gone from every interface: a kind is `FileKind`
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-15). Programs that read or set `permissions` keep working on every target with one `std.fs`. Rust's portable `readonly: bool` or an `Option<int32>` would break them; a `readonly()` method can come beside the bits later
+
+<a id="d217"></a>
+### D217: A target is a record
+
+*2026-11-15*
+
+**Decision.** ([[MYLA-700]]; the part of [[MYLA-262]] the Windows port needs). `selfhost/target.my`'s `Target` holds the OS, architecture, object format, the programs' suffix, the platform module (`std/platform_windows.my` for Windows), the tools from any machine and on the target's own, the emulator and whether its programs start processes; `parse_target` is the one place a name is read. A target the compiler can't build for yet is refused before the program is loaded. Windows' programs are `a.exe` and a project's `build/<name>.exe`, and start no processes (`spawns: false`, so a test harness runs its cases as runs of itself, as on wasm32) until [[MYLA-705]]
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-15). What differs between targets is in one place instead of strings and three-way chains, and the driver runs each target's tools by the record, naming a missing one. Refusing first says a Windows build isn't supported rather than listing a program's errors; Windows runs only `.exe` files by name; the first `myla test --target x86_64-windows` needs no `CreateProcess`
+
+<a id="d216"></a>
+### D216: What Windows defines differently
+
+*2026-11-14*
+
+**Decision.** *Changed by D247: `-g` gives Windows DWARF debug information.* ([[MYLA-703]], [[MYLA-705]], [[MYLA-707]]). `exit(code)` passes the code with its 32 bits; tests compare `n & 255` as D191 does. Ctrl-C and the console's close event are SIGINT and SIGTERM to `std.signal`. A stack overflow is caught by a vectored exception handler on the guard page and reported as on Linux. No debug information at first, as on aarch64
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-14, the Windows plan, [[MYLA-165]]). It keeps what the targets promise alike the same and leaves the rest to the Targets page; CodeView or DWARF in PE can come later
+
+<a id="d215"></a>
+### D215: Text and paths on Windows
+
+*2026-11-14*
+
+**Decision.** ([[MYLA-702]], [[MYLA-704]]). Strings stay UTF-8 in Myla and are UTF-16 only in calls of the Windows API; `std.path` takes `/` and `\` and drive letters; `"\n"` is written as is, without a CRLF translation; the console is switched to UTF-8
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-14, the Windows plan, [[MYLA-165]]). A program prints the same bytes on every target ([[Language/Targets]], "The same on every target")
+
+<a id="d214"></a>
+### D214: Windows is cross-built first, bootstrapped on Windows later
+
+*2026-11-14*
+
+**Decision.** ([[MYLA-702]], [[MYLA-709]]). `myla build --target x86_64-windows` on Linux comes first, with `myla.exe` a CI artifact; the bootstrap on Windows, with a third seed and Git Bash, follows
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-14, the Windows plan, [[MYLA-165]]). The scripts are bash; D207 makes the third seed cheap when it comes; Git Bash is on GitHub's Windows runners
+
+<a id="d213"></a>
+### D213: Windows is tested under Wine and on a Windows runner
+
+*2026-11-14*
+
+**Decision.** *Changed by D296: tests run on native runners, Wine only for local experiments.* ([[MYLA-702]], [[MYLA-708]]). Wine runs the target suites on CI's Linux runner, as qemu does for aarch64 (`MYLA_EMULATOR`); a `windows-latest` job runs what Wine can't prove, as `bootstrap-arm64` does
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-14, the Windows plan, [[MYLA-165]]). Wine is cheap and fits the harness, but isn't Windows: the console, IOCP and processes differ in places
+
+<a id="d212"></a>
+### D212: A Windows program links only system libraries, no C runtime
+
+*2026-11-14*
+
+**Decision.** ([[MYLA-702]]). `kernel32`, `ws2_32` for sockets and `bcrypt` for random bytes; not `ntdll`'s native API
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-14, the Windows plan, [[MYLA-165]]). As the Linux programs use no libc: small, static and always present; `ntdll` is undocumented
+
+<a id="d211"></a>
+### D211: Windows builds with LLVM's assembler and linker
+
+*2026-11-14*
+
+**Decision.** ([[MYLA-702]]). clang assembles the backend's GAS text into COFF objects, `llvm-dlltool` makes the import libraries from a list of the functions used, `lld-link` links the executable
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-14, the Windows plan, [[MYLA-165]]). D117 and D125 allow LLVM's assembler and linker; one toolchain on Linux CI and on Windows (LLVM for Windows ships both), and no Windows SDK
+
+<a id="d210"></a>
+### D210: The Windows port goes in steps, a feature `Unsupported` until its step
+
+*2026-11-14*
+
+**Decision.** ([[MYLA-702]] to [[MYLA-707]]). A hello world as a static `.exe`; then memory, threads, thread-local state and stack overflow; files and paths; processes; the poller on IOCP and sockets; the terminal and signals. What isn't there yet is `Unsupported` (D129), as on wasm32
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-14, the Windows plan, [[MYLA-165]]). Each step is tested, and the suites show what is left
+
+<a id="d209"></a>
+### D209: The platform interface in Myla's terms before the Windows port
+
+*2026-11-14*
+
+**Decision.** ([[MYLA-701]], the part of [[MYLA-265]] the port needs). Platform functions give errors as Myla's causes (D129), a directory's entries as names and kinds, a file's kind and size, and the poller and processes as operations a target may lack; a test holds every platform module to the same functions
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-14, the Windows plan, [[MYLA-165]]). Translating Windows into Linux's shapes (errnos, `getdents64` records, `st_mode` bits, epoll) would be the port's largest and most fragile part; the same change removes wasm32's translation
+
+<a id="d208"></a>
+### D208: The website
+
+*2026-11-14*
+
+**Decision.** ([[MYLA-159]]). An Angular 22 app in `website/` (standalone components, signals, zoneless, lazy routes), static, deployed to GitHub Pages by CI on a push to master; no backend, a learner's progress kept in the browser. Its docs are the wiki's language and library pages, converted at build time (`website/scripts/content.mjs`): the wiki stays the single source. Its API reference is generated from `lib/std` by the self-hosted parser (`tools/doc`). Every `myla` code block is a CodeMirror 6 editor running the real checker and interpreter (`play.wasm`, MYLA-158) in a Web Worker; this supersedes MYLA-159's Monaco. The learn area's exercises are `.my` files in `learn/` with `#test` cases, which CI checks fail as given and pass solved
+
+**Rationale.** The owner's choices (2026-11-14): CodeMirror 6, GitHub Pages, a full first version. CodeMirror is about 150 KB and cheap per instance, so a reference page can hold dozens of live editors, where Monaco is about 3 MB and heavy per instance; it also works on phones. Generating the docs and the reference from the wiki and the sources keeps them from drifting, and checking every example and exercise with the toolchain keeps them from going stale
+
+<a id="d207"></a>
+### D207: A seed is updated only when it can't bootstrap the sources; CI publishes each master commit's seeds and tools
+
+*2026-11-13*
+
+**Decision.** ([[MYLA-629]]; supersedes D156). `bootstrap/seed.s` and `bootstrap/seed-aarch64.s` need not be the compiler of the sources they are committed with: they must bootstrap them (stage 0 builds the current compiler, stages 2 and 3 at the fixed point), checked by `scripts/check-seed.sh` and CI's bootstrap jobs, each seed on its own machine. When the compiler or the standard library starts using something the seed doesn't know (a primitive, a runtime variable, an attribute), the branch stages a new seed: a commit of the compiler's side, a `Stage:` commit of `scripts/update-seed.sh`'s seeds, then the use. `selfhost/embedded_std.my` stays required current. On a push to master CI uploads that commit's seeds for every target and each machine's `myla` and `myla-lsp` as workflow artifacts (90 days); tagged releases can replace them
+
+**Rationale.** The owner's decision (2026-11-13), before Windows adds a third seed. A seed in every pull request made every parallel pull request conflict on the seeds and grew the history with each one; an older seed that still bootstraps the sources is an older compiler whose output the fixed point proves. The seeds stay in the repository rather than only in artifacts or releases: artifacts expire (90 days at most on a public repository) and need a token to download, and a commit must bootstrap from what it carries; a release pinned by a lock file can come later
+
+<a id="d206"></a>
+### D206: Linear algebra in JSON is arrays
+
+*2026-11-13*
+
+**Decision.** ([[MYLA-587]]). `Vec2`–`Vec4` are the arrays of their components (`[1.0, 2.0, 3.0]`), `Mat2`–`Mat4` of their elements column by column (16 numbers for a `Mat4`), `Quat` `[x, y, z, w]`, `Vector` the array of its elements, `Matrix` `{"rows", "cols", "data"}` with its data column by column; written by hand in the generated modules, not derived. A wrong length, an element that isn't a number, and a `Matrix` whose data doesn't fit its shape are errors with their path
+
+**Rationale.** The owner's choice (2026-11-13), of arrays, derived objects (`{"x": 1, …}`) or none. Arrays are what glTF, three.js and the GPU APIs use, so a later std.gltf reads a node's `translation`, `rotation` and `matrix` directly, and they are a third of the size. The cost, measured: the modules import std.json, which made checking a program that uses std.vector 34 → 47 ms and building it 148 → 174 ms (before the impls)
+
+<a id="d205"></a>
+### D205: Huge pages for the commands that check or compile
+
+*2026-11-13*
+
+**Decision.** ([[MYLA-608]]). `myla check` and `myla build`, `gen_main` (the bootstrap's stages) and the language server ask for transparent huge pages for their heap at their start (std.rt's `heap_huge_pages`): every chunk mapped afterwards is advised `MADV_HUGEPAGE`, and the current arena goes on from its next 2 MiB boundary. A program, built or interpreted (`myla run`, `test`, `repl`), doesn't, unless it calls `heap_huge_pages` itself
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-13). A third of a hello world's check was page faults on a few MB of fresh heap: 5.05 to 5.72 ms of CPU and 1,130 faults before, 3.81 to 4.45 ms and 112 after (MYLA-359's 5 ms). For every program with tasks it would cost 0.2 ms at start and 2 MiB a worker; for an interpreted program, whose heap is the program's, an occasional stall of up to a second zeroing 2 MiB pages (round 6's follow-up). An environment variable would help only whoever sets it
+
+<a id="d204"></a>
+### D204: Polymorphic recursion is a type error for every command
+
+*2026-11-13*
+
+**Decision.** ([[MYLA-543]]; with [[MYLA-415]], [[MYLA-544]]). A generic function that asks, directly or through others (a lambda, a method, an imported module, a generic type), for an instance of itself with a larger type (`grow<T>` calling `grow<[T]>`) is refused at the call that makes the type larger, by `myla check`, `run` and `build` alike, whether or not the program calls it. The checker refuses what it can see; the build's instance limit refuses what it can't (a recursion through a trait's method, whose impl depends on the type)
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-13). `myla check` said `ok` and the interpreter ran what `myla build` refused; an error only some commands give is a program that works until it is built. As D119 refuses a `become` the build can't make, and as Go's instantiation-cycle rule. The alternatives: only in `check` and `build`; only a recursion reachable from `main`; the build alone
+
+<a id="d203"></a>
+### D203: `#track_caller`
+
+*2026-11-13*
+
+**Decision.** ([[MYLA-435]]). A function, or a method of a type's own `impl` (generic too), under `#track_caller` reports its caller's position: its `panic`, `assert` and `unreachable` fail at its call, and a call from one such function to another passes its own caller's position on; the other runtime errors in it (an index, a key, an overflow) keep their own position, and so does a lambda in it. Open to every program. Natively the position travels as a hidden last argument word, the address of the call's position record, so the attribute is refused on an async function, an actor's or a trait impl's method and the entry point, and such a function can only be called (no function value, partial application or `become`). std.option's `expect`s (an `Option`'s and a `Result`'s) and std.args' spec and name checks use it
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-13). A failing `expect` pointed into `<myla>/std/option.my`, a bad spec into `args.my`: the mistake is the caller's. As Rust's `#[track_caller]`. A std-only attribute costs the same and helps less; a `Location` value with `caller()` can come on top of this; walking the stack needs unwind tables, which wasm32 hasn't; inlining `expect` still gives std's position. The cost: one `leaq` a call (the compiler's assembly 0.011 % larger)
+
+<a id="d202"></a>
+### D202: std.http's router
+
+*2026-11-13*
+
+**Decision.** ([[MYLA-613]]). A route is a method, a path pattern and a handler `(Request) -> Response`; a `Router` holds its routes in a map by method and pattern under a base path and is a handler itself (`r.handler()`), so sub-routers (`mount`), static files (`static_files`) and middleware (`wrap`, a function from a handler to a handler, the first added outermost) are all built from that one shape. Patterns take literal segments, `{name}`, `{name:int}` and a last `{name:path}`; the most specific matching route answers whatever the order routes were added in (literal 3, `int` 2, parameter 1, rest 0; ties: the first added); a path matched only for other methods is 405 with `Allow`, else 404. Handlers read `req.param(name)`/`param_int`; typed endpoints are plain functions of `#derive(Json)` types made handlers by `http.json` and `http.json_body` (a body that doesn't decode is 422)
+
+**Rationale.** The owner's design (2026-11-13): routes and routers both a base path and a handler, the router a map of routes, which gives sub-routers, static mounts and middleware without more concepts; a later attribute (`#route(GET, "/api/user/{id:int}", UserDTO)`) desugars into these calls. Specificity instead of registration order, so `/users/me` beside `/users/{id}` needs no care, as in FastAPI's common pitfall. Handlers stay sync for now: closures can't be async yet, and `serve`/`serve_n` take sync handlers
+
+<a id="d201"></a>
+### D201: The linear algebra library's shape
+
+*2026-11-13*
+
+**Decision.** ([[MYLA-587]]). `std.vector`, `std.matrix` and `std.quaternion` are `float64`; `std.vector32`, `std.matrix32` and `std.quaternion32` are their `float32` twins with the same names (`vector32.Vec3`), each pair generated from one template (`scripts/gen_std_linalg.py`), converting into each other (`to_f32`, `to_f64`). The common sizes are their own types (`Vec2` to `Vec4`, `Mat2` to `Mat4`, `Quat`) beside `Vector` and `Matrix` of any size, whose shapes are checked when they run. Matrices are column-major, multiply column vectors (`m * v`) and build right-handed transforms; `m[(row, col)]` is an element, `m[i]` a column. Construction is free functions (`vec3(x, y, z)`, `mat4(c0, c1, c2, c3)`, `translation(v)`) and the traits of `std.algebra`: `Zero`, `One` (also on every number type) and `Identity` (`Vec3.zero()`, `Mat4.identity()`, `T.zero()`)
+
+**Rationale.** The owner's choices (2026-11-13): both precisions, column-major, construction through traits. Myla has no overloading, so one module with both precisions would need two names for every constructor and transform; two modules keep one vocabulary. Column-major and column vectors are the GPU APIs' and glam's; types have no static functions, and D172's trait functions give `Mat4.identity()`
+
+<a id="d200"></a>
+### D200: Operator traits take type arguments; `Neg`, `Index` and `IndexSet`
+
+*2026-11-13*
+
+**Decision.** ([[MYLA-612]]; extends D52, D53). `Add<R, O>`, `Sub`, `Mul`, `Div`, `Rem` with `fun mul(self, other: R) -> O`; a bare `Mul` is `Mul<Self, Self>`, `Mul<R>` `Mul<R, Self>`, so every impl and bound written before keeps its meaning. A type implements a trait once per right operand's type, the operands' types picking the impl and its result; a number may implement one with a struct or enum on the right (`2.0 * v`). `Neg<O>` gives unary `-`, `Index<I, O>` `x[i]`, `IndexSet<I, V>` `x[i] = v` (the place first, as a method call takes it, D193). An integer literal never becomes a float beside an operator either: with only `Mul<float>`, `v * 2` is an error. The right operand of such an impl can't use the impl's type parameters, and an impl's method beside others of its trait is named by its right operand's type (`mul$float64`), reached through the operator
+
+**Rationale.** The owner's choice of option A of [[MYLA-612]] (2026-11-13), with `Neg` and `Index` in the same round. Vector, matrix and quaternion code ([[MYLA-587]]) is unreadable as method calls; Rust's `Mul<Rhs>`, without associated types (D55, D171), its result a type argument instead. Overloading by parameter types (Swift) would reach every call, lambda and function value; built-in vector types would leave out quaternions, big integers and money
+
+<a id="d199"></a>
+### D199: Floats have methods
+
+*2026-11-13*
+
+**Decision.** ([[MYLA-585]]; with D164). `float32` and `float64` get their operations as methods, from an implicit module `std.float` loaded into every program as `std.int` is: `x.abs()`, `x.sqrt()`, `x.floor()`, `a.atan2(b)`, `x.is_nan()`, `x.to_bits()`, …, the same at both widths. `std.math` keeps its functions, which implement them
+
+**Rationale.** The owner's decision (2026-11-13). Numeric code read inside out as nested `math.f(…)` calls, and only `float64` had them; D164's convention, operations on built-in types as methods of implicit std modules, already gave the integers theirs
+
+<a id="d198"></a>
+### D198: Floats are `Hash`; hashing a NaN is a runtime error
+
+*2026-11-13*
+
+**Decision.** ([[MYLA-586]]; supersedes D163's "floats aren't"). `float32` and `float64` are `Hash`, so floats, and tuples, lists, `Option`s and derived types holding them, can be map keys; `-0.0` and `0.0`, which are `==`, hash alike. Hashing a NaN is a runtime error, interpreted and natively alike
+
+**Rationale.** The owner's decision (2026-11-13), revising D163. Vector, colour and coordinate types ([[MYLA-587]]) need float keys, and hashing `to_bits` by hand put the zero and NaN pitfalls on every user. NaN, unequal to itself, would be a key no lookup finds; failing at the hash makes that visible at once
+
+<a id="d197"></a>
+### D197: A timing is a comparison or is pinned
+
+*2026-11-13*
+
+**Decision.** ([[MYLA-610]]). Everywhere, in the code's comments, the wiki and the tasks, a measured time is either a comparison with another ("C took 10 s, Myla 20 s"; "before the change 12 ms, now 7 ms") or pinned with the date and the git hash it was measured at: `(2026-11-13, 748f3c2)`. A comment avoids timings where its reason stands without one: it says what the code does and why ("the import costs every importer check time"). The wiki keeps the timings it needs (a benchmark without its timings is useless), compared or pinned
+
+**Rationale.** The owner's decisions (2026-11-13). A bare figure goes stale without a sign: `lib/std/task.my`'s "about 2.5 ms of checking" and `lib/std/time.my`'s "16 ms" were measured before the lazy modules ([[MYLA-554]]). A comparison holds while both sides are measured the same way; a date and a commit tell a reader how old a figure is and what to measure again
+
+<a id="d196"></a>
+### D196: A function's local labels are named by its name
+
+*2026-11-13*
+
+**Decision.** ([[MYLA-552]]): its blocks and branches are `.L<name>_<n>`, its positions' records `.L<name>_p<n>` and its epilogue `.L<name>_ret`, under the mangled name its symbol `myla_<name>` has (`.Lmain_3`, `.Llexer$Lexer.peek_ret`), numbered from 1 in each function
+
+**Rationale.** The owner's decision (2026-11-13): "whatever a human user can comprehend best". A reader of the assembly, a seed's diff or a debugger's disassembly sees whose label it is. The alternative first built, six digits of the name's hash, kept the seeds smaller (3.8 % more on x86-64 than the labels counted over the program, against 17 %)
+
+<a id="d195"></a>
+### D195: A wait on a closed notifier returns at once
+
+*2026-11-12*
+
+**Decision.** ([[MYLA-548]]; changes D189's "a closed notifier a runtime error", [[MYLA-419]]). `n.wait()` and `n.wait_timeout(ms)` on a notifier that is closed, before the wait starts or while it starts, give false at once, as a closed channel's `recv` gives `None` and as a wait parked before the close does. Only a forged handle, a `Notifier` no `task.notifier()` made, stays the runtime error `use of a closed notifier`
+
+**Rationale.** The owner's acceptance of the reviewed recommendation (2026-11-12, [[Project/Review-2026-11-12]] §4). By D189 the wait was a runtime error, but a close can't be ordered against a wait that is starting on another worker: a test with six waiters closed 1 ms after they announced themselves died in 2 of 9 runs
+
+<a id="d194"></a>
+### D194: A recursive enum is a map key natively too
+
+*2026-11-12*
+
+**Decision.** ([[MYLA-543]]; with D163). A recursive enum that is `Eq + Hash` (`#derive(Eq, Hash) enum Lst { Nil, Cons(int, Lst) }`) is a map key in a build as it is interpreted: `[Lst: int]` builds and runs, where it was `internal error: main can't be lowered to the IR`
+
+**Rationale.** The owner's acceptance of the reviewed recommendation (2026-11-12, [[Project/Review-2026-11-12]] §4, C11). D163: every `Eq + Hash` type is a key, and the interpreter already takes this one. The alternative, a checker error with a real message, would make an exception to D163
+
+<a id="d193"></a>
+### D193: A method call on a place takes the place before the arguments
+
+*2026-11-12*
+
+**Decision.** *Refined by D268: the place's last element is found after the arguments.* ([[MYLA-543]]; with [[MYLA-238]]'s rule in [[Language/Expressions-and-operators#evaluation-order]]). `place[i()].push(v())` evaluates the receiver's place first (its indices and keys, left to right, once), then the arguments, as the interpreter does and as every other method call does: `c.g[c.k()].push(c.v())` runs `k`, then `v`. Native code, which ran the value first, changes. The container is still written only after both, so MYLA-4's rule (a write evaluates its value before it touches the container) holds
+
+**Rationale.** The owner's acceptance of the reviewed recommendation (2026-11-12, [[Project/Review-2026-11-12]] §4, C9). The two runners disagreed on one program; one order for every method call is the one to keep, and the interpreter is the oracle
+
+<a id="d192"></a>
+### D192: A signal doesn't leave the terminal raw
+
+*2026-11-12*
+
+**Decision.** ([[MYLA-548]]; with D187). While std.term holds the terminal raw, the runtime catches SIGINT, SIGTERM and SIGHUP; on one it restores the terminal's mode, as D187's exit hook does, and ends the program as the signal would have. Outside raw mode those signals are left as they were. SIGKILL can't be caught and still leaves the terminal raw
+
+**Rationale.** The owner's acceptance of the reviewed recommendation (2026-11-12, [[Project/Review-2026-11-12]] §4). D187 says raw mode ends with the program, and Ctrl-C is the commonest way a terminal program ends; a death by signal left the terminal raw, as [[Language/Standard-library/Term]] documents
+
+<a id="d191"></a>
+### D191: A test child's report is a framed record the runtime writes
+
+*2026-11-12*
+
+**Decision.** ([[MYLA-547]]; supersedes D189's "a child's verdict as a mark on stderr", [[MYLA-418]]). In a test child (a case `myla test --native` runs in a process of its own), and only there, the runtime writes how the case ended (its verdict when it returns, a runtime error with its whole message, an `exit` with its status) as a framed record on stderr, which nothing the case writes can pass for or cut short. What the case writes on stderr is passed on as it is. So a multi-line panic is matched whole (C5), a case can't forge the protocol's marks, and a case that writes a line `runtime error: …` and then calls `exit(1)` is reported as the exit it is
+
+**Rationale.** The owner's acceptance of the reviewed recommendation (2026-11-12, [[Project/Review-2026-11-12]] §4, C5). Stderr alone can't tell a multi-line panic from an `eprint` followed by a panic: `[panic("a\nruntime error: b")]` passed interpreted and failed natively. It takes up the alternative D189 set aside, the runtime marking its own report, which also closes the forged marks and the confusion MYLA-418 declared; the other choice was to document a second limit
+
+<a id="d190"></a>
+### D190: A kept HTTP connection waits parked on the reactor, holding no worker
+
+*2026-11-12*
+
+**Decision.** ([[MYLA-468]], with [[MYLA-518]]). std.http parks its listener and every idle kept connection on a std.rt lot (sockets on the reactor with no frame waiting); a worker takes a socket from the lot when it is ready, serves the requests that have arrived and parks it again, so `workers` bounds the requests served at once, not the connections open. `idle_ms` and `keep_alive_ms` are the parking deadline, enforced by a keeper task; `read_ms` and `write_ms` apply only while a read or write waits. The lane's proposals (`max_connections`, bursts of accepts, keep-alive counted from the accept) are open in the task
+
+**Rationale.** The owner's choice of alternative 1 for MYLA-468 (2026-11-11): idle clients can no longer hold every worker, so a server with few workers stays responsive under many kept or silent connections (measured in the task)
+
+<a id="d189"></a>
+### D189: Round 5's built proposals are accepted
+
+*2026-11-11*
+
+**Decision.** ([[Project/Review-2026-11-09]], [[Project/Review-2026-11-10]]). Each package task's proposals stand as built, the alternatives in the task: the interpreter's misses as `internal error: …` runtime errors, type parameters bound at every generic call, a packed `[uint8]` unpacked for good on a change ([[MYLA-414]]); instance limits of 64 types deep and 4,096 parts, a missing struct, enum or list key natively `map key not found` ([[MYLA-441]]), only operands that may touch their container computed first ([[MYLA-415]]); an unread body as an empty block with an empty range, `(f<A, B>(x))` a tuple of comparisons (D186), an f-string hole's brackets closed in it, a `#test` skipped where it may stand lexically ([[MYLA-416]]); a child's verdict as a mark on stderr, a `lib/std` file loaded with its own library, the host's platform module refused for another target ([[MYLA-418]]); `SpawnError.WorkingDir(errno)`, a closed notifier a runtime error, notifiers closed per waiter, handles from 2^23 ([[MYLA-419]]); `io.short_reads` public, a CSV record given at its line end ([[MYLA-420]]); a port's leading zero refused, the server's limits idle 5 s, read 20 s, write 30 s, only idempotent requests retried, NUL and bare CR refused in fields ([[MYLA-422]]); tar owners as `int64`, a bad pax number `BadHeader`, `max_output` as a default parameter, the tar reader as strict as Python's ([[MYLA-423]]); TOML nested at most 100 deep, NaN and the infinities written as JSON `null`, a `uint64` above 2^63 left to `encode`'s float and documented (no `Json.UInt`), the W3C suite fetched, YAML 1.1's misreadings quoted ([[MYLA-424]]); a negative width a runtime error, `Duration.abs()` of the minimum the maximum, `Heap.iter()` in pop order, `Set`'s `==` order-free ([[MYLA-425]]); `wrap` and `columns` in characters, `ints` a `Result`, a WASI errno past preview 1's as `4096 + e`, `localhost` the loopback everywhere, the terminal's own exit hook, an invalid argument spec a panic ([[MYLA-426]]); toml on std.bytes' UTF-8 check ([[MYLA-428]]); maps shrinking below an eighth of their capacity ([[MYLA-429]]); the `fits` intrinsic ([[MYLA-430]]); `std.ioerror`, std.rt read whole ([[MYLA-432]]). Kept for now: the task runtime a program importing std.process gets from that module's test function, a possible future optimisation ([[MYLA-504]]) *"A child's verdict as a mark on stderr" superseded by D191: a framed record the runtime writes in a test child. "A closed notifier a runtime error" changed by D195: a wait on a closed notifier returns at once; only a forged handle stays an error.*
+
+**Rationale.** The owner's acceptance of the recommendations (2026-11-11). Each was built and measured in its lane; rows 3 and 9 of the owner's table were decided otherwise (D188, and the module named in `does not export`, [[MYLA-417]])
+
+<a id="d188"></a>
+### D188: `myla build` of a file without an entry point is an error of its own
+
+*2026-11-11*
+
+**Decision.** ([[MYLA-415]]). It says `error: no entry point: define '#main' or a function named 'main'` (the kind `error`, not `type error`: nothing is wrong with the program's types), exits 1 and writes nothing, on every target; `myla run` keeps its runtime error. Once Myla has a foreign function interface ([[MYLA-166]]), such a file builds into a library instead ([[MYLA-505]])
+
+**Rationale.** The owner's decision (2026-11-11). Before MYLA-415 such a build exited 0 and wrote a program that did nothing; a type error named the wrong kind of mistake, and a library is what a file without an entry will mean once other code can call it
+
+<a id="d187"></a>
+### D187: Raw mode ends with the program
+
+*2026-11-10*
+
+**Decision.** ([[MYLA-350]]). std.term registers an exit hook with the runtime when it enters raw mode, and the hook restores the terminal's mode on every end of the program: a return from `main`, `exit`, a panic and any other runtime error. Leaving raw mode removes the hook
+
+**Rationale.** The owner's acceptance of the reviewed recommendation (2026-11-10, [[Project/Review-2026-11-09]] §4). A panic in raw mode left the user's shell raw; `myla repl` runs the line editor
+
+<a id="d186"></a>
+### D186: Where D169's type arguments are tried
+
+*2026-11-10*
+
+**Decision.** ([[MYLA-373]]; narrows D169). `a < b, c > (d)` is read as one generic call only in a call's argument list, as in C#. In a list, map or tuple literal it is two comparisons, and each hole of an f-string is parsed on its own, so `f"{a < b} {c > (a)}"` is two comparisons. The look-ahead has a budget, so a long run of comparisons is parsed in linear time
+
+**Rationale.** The owner's acceptance of the reviewed recommendation (2026-11-10, [[Project/Review-2026-11-09]] §4). MYLA-373's scan read f-string holes and list and tuple literals as one call (a regression) and was quadratic (32,000 comparisons in a list: 25 s). A generic call with two type arguments inside a literal is rare; a `let` with the type written covers it
+
+<a id="d185"></a>
+### D185: The process and walk APIs of MYLA-378 and MYLA-363, as built
+
+*2026-11-10*
+
+**Decision.** A child's stdin from another child's stdout is `Command.stdin_from_stdout(ChildStdout)`, not a `Stdio` variant; following symbolic links is `glob.walk_with(dir, follow_links: bool)`, not an options builder, and a directory already being walked is skipped silently; a path's status is one primitive, `__path_stat(path, follow)`, as WASI and Windows take a flag
+
+**Rationale.** The owner's acceptance of the reviewed recommendation (2026-11-10, [[Project/Review-2026-11-09]] §4). Both were built and signed off in review; no caller needed the other forms
+
+<a id="d184"></a>
+### D184: Overflow in library code
+
+*2026-11-10*
+
+**Decision.** (with D175). The standard library's arithmetic on numbers it doesn't control follows one rule: (1) a parser of outside input (HTTP, tar, TOML, JSON, YAML, CSV, number parsing) returns its error for a number out of range, never traps or wraps; (2) an argument outside the range a function documents (a width, a capacity, a count, a duration) is a runtime error whose message names the argument; (3) arithmetic wraps, through the `wrapping_*` methods, only where the algorithm is defined to wrap (hashes, digests, checksums, random generators). Nothing may rely on a plain build's wrapping
+
+**Rationale.** The owner's acceptance of the reviewed recommendation (2026-11-10, [[Project/Review-2026-11-09]] §4). D175 made such arithmetic trap where checked and wrap where plain: one chunked HTTP request killed a checked server and passed a plain one's body limit (H7); `to_hex`'s width, `Duration.abs`, `deque.with_capacity` and tar's pax numbers did the same (M18)
+
+<a id="d183"></a>
+### D183: An expected runtime error matches exactly on every runner
+
+*2026-11-10*
+
+**Decision.** ([[MYLA-312]]; changes the native prefix rule of [[Language/Attributes-and-testing]]). A case `[panic("boom")]` passes only when the call fails with exactly `boom`, natively as interpreted. Native runtime errors carry the interpreter's texts, values included (`map key 5 not found`, `index 7 out of bounds for length 3`), so any runtime error can be expected on both runners, and the parity tests compare stderr
+
+**Rationale.** The owner's acceptance of the reviewed recommendation (2026-11-10, [[Project/Review-2026-11-09]] §4). The prefix rule let `panic("bo")` pass `[panic("boom")]` natively, and no spelling of an index error passed on both runners (M9)
+
+<a id="d182"></a>
+### D182: `Option` and `Result` are `Hash`
+
+*2026-11-10*
+
+**Decision.** ([[MYLA-379]]; with D163). The prelude derives `Hash` for both beside `Eq`, so an `Option` or `Result` of hashable types is a map key, and a derived key struct may have such a field
+
+**Rationale.** The owner's acceptance of the reviewed recommendation (2026-11-10, [[Project/Review-2026-11-09]] §4). `Eq` without `Hash` refused a derived key struct with an `Option` field
+
+<a id="d181"></a>
+### D181: Handles are table indices with a generation
+
+*2026-11-10*
+
+**Decision.** `File`, `TcpStream`, `TcpListener`, `UdpSocket`, `Child` and `Notifier` hold an index into a runtime table and the generation of its entry, not a descriptor or an address. Closing a handle frees its entry and advances the generation, so an operation through a copy made before the close, or through a value built by hand, fails as an operation on a closed handle does (an `IoError` for a stream, a runtime error for a notifier) and never reaches the descriptor or the memory the entry is reused for. The entry holds what the platform uses (a descriptor, a Windows `HANDLE`, an address)
+
+**Rationale.** The owner's acceptance of the reviewed recommendation (2026-11-10, [[Project/Review-2026-11-09]] §4). A copy of a closed `TcpStream` wrote into, and closed, whichever socket got its descriptor next (M13), and `Notifier { id: 4096 }` was a wild pointer in safe code (H8). An opaque handle type would stop forging only; a generation catches both, for every handle type at once
+
+<a id="d180"></a>
+### D180: Text on a socket
+
+*2026-11-10*
+
+**Decision.** ([[MYLA-399]]; follows D177). `TcpStream` stays in bytes, without `read_str_async` and `write_str_async`. std.net gains an async line reader over a socket, which doesn't block its worker as `io.buffered(s)` does, and `str` gains `s.bytes()` in the implicit std.str, so text goes to any stream as `w.write(line.bytes())` without an import
+
+**Rationale.** The owner's acceptance of the reviewed recommendation (2026-11-10, [[Project/Review-2026-11-10]]). The removed methods gave a chunk, not a line: four socket programs written before and after needed the same hand-written line buffer. The missing piece is an async line, which no form had; a trait method can't be async yet ([[MYLA-434]]), so there is no async `Read`
+
+<a id="d179"></a>
+### D179: Libraries' bodies are read when first needed
+
+*2026-11-10*
+
+**Decision.** ([[MYLA-359]], [[MYLA-413]]). (1) The bodies of the implicit modules' functions are lexed and parsed when a program first needs them, for the built-in library and for one named with `--stdlib` or `MYLA_STDLIB`. An unread body carries a marker, and compiling one is an internal error. (2) Once that marker, the list of standard functions the back ends call by name, and `IoError` in a module of its own are in, an imported standard-library module's bodies are read the same way (MYLA-413). (3) A program's own modules are always read and checked whole. A broken body nobody calls is caught by `myla check` and `myla test` of its module, `test_std_modules`, the language server, and `scripts/update-seed.sh`, which checks the implicit modules whole
+
+**Rationale.** The owner's acceptance of the reviewed recommendation (2026-11-10, [[Project/Review-2026-11-10]]). Every contributor and the burn suite run with `--stdlib lib`: limiting laziness to the built-in copy would leave the path they use to two tests and cost every tool run in the repository 61 M instructions again. For a program's own modules `myla check` must keep meaning that everything type-checks
+
+<a id="d178"></a>
+### D178: A method may share its name with a field that holds no function
+
+*2026-11-10*
+
+**Decision.** ([[MYLA-406]]; refines D45). `c.keys` is the field and `c.keys()` the method, as in Rust; there are no method values (D46), so `c.keys` without `()` is the field. A field of function type keeps D45's rule: a method of its name is an error at the declaration. Where `x.f(…)` finds a method and the receiver's field `f` holds a function at that instantiation (a field of type-parameter type, `struct Cell<T> { get: T }` with `T` a function type), the call is an error: `bind the field first: let g = x.f`. A field that holds no function, called with `()` where no method has its name, is `type 'Lru' has no method 'keys'` with `help: 'keys' is a field of type '[int32]', not a function: read it without '()'`
+
+**Rationale.** The owner's acceptance of the reviewed recommendation (2026-11-10, [[Project/Review-2026-11-10]]). D45's rule forbade the getter named like its field, `#derive(Eq, Hash)` on a struct with a field `hash`, and `impl Format` on one with a field `format`; with no orphan rule, a module couldn't implement a trait for another's type whose field had the method's name. Rust's whole rule needs the parentheses of `(h.on)(x)`, which the parser drops, and would make the call-site error's silent case (a method added beside a function field retargets `x.f(…)`) the general one
+
+<a id="d177"></a>
+### D177: `Read` and `Write` deal in bytes only
+
+*2026-11-09*
+
+**Decision.** ([[MYLA-399]]; refines [[MYLA-338]]'s traits). `Read` is `read` alone and `Write` is `write` and `flush`: `read_str` and `write_str` leave the traits. `Buffered` pulls bytes and keeps its text methods (`read_line`, `read_exact`, `read_to_end`), `BufferedWriter` gains an inherent `write_str`, and a stream implements one method less.
+
+**Rationale.** Since [[MYLA-369]] a `str` and a `[uint8]` convert in one copy, and the byte path is now the faster one natively (a median of 106 ms against 132 ms for 50 MB of lines), so a text method of its own on every stream no longer pays for itself.
+
+<a id="d176"></a>
+### D176: std.toml reads and writes TOML 1.0, and `#derive(Toml)`
+
+*2026-11-09*
+
+**Decision.** ([[MYLA-407]]; refines D73 (1) and D172). (1) `std.toml` parses all of TOML 1.0, not D73's subset; a manifest and a lock file are TOML 1.0 documents whose own rules refuse values they have no use for (`'package.version' must be a string`). (2) `Toml` gains `Float(float64)`, `DateTime(TomlDateTime)`, `Date(TomlDate)` and `Time(TomlTime)`, the date and time kinds as structs of their fields (equal by value; the spelling isn't kept). (3) `#derive(Toml)` writes `ToToml` and `FromToml` against std.toml as `#derive(Json)` writes std.json's, and both share the derive's code; D172's "TOML reaches typed values through its `Json` conversion" is superseded. Enums are externally tagged as in JSON; TOML has no null, so an `Option` is only a struct's field, left out when `None`; `toml.encode` returns a `Result`, as a document must be a table; an integer field doesn't take a float. (4) The derive stays in std.toml: only programs that import it pay for it (check time about 35 → 52 ms).
+
+**Rationale.** The writer ([[MYLA-402]]) could write values the subset couldn't read back; the owner chose the whole format over a writer that refuses them. The toml-test suite's TOML 1.0 files (208 valid, 509 invalid) are the measure, and `tomllib` agrees on generated documents.
+
+<a id="d175"></a>
+### D175: Integer overflow traps where programs are developed and tested
+
+*2026-11-09*
+
+**Decision.** ([[MYLA-311]]; refines D4, keeps D6). An `+`, `-`, `*` (and unary `-`, and `<<` past the width?) on integers that overflows its operand's width is the runtime error `integer overflow` in the interpreter (`myla run`, `myla repl`), under `myla test` (interpreted and `--native`), and in a build with `--checked`; a plain `myla build` wraps as D4 says, with no check. Code that wraps on purpose says so with `std.int`'s `wrapping_add`, `wrapping_sub`, `wrapping_mul` (and `checked_*`, `saturating_*` for the other intents): hashes, the random generator, digests, `std.num`, `std.rt` and `selfhost/` move to them. `int` stays `int32` (D6)
+
+**Rationale.** The owner's choice of the recommendation (2026-11-09), Rust's model. AoC's F2: `2147483647 + 1` gave `-2147483648` with no error, the one finding that can produce a wrong answer quietly. Trapping where code is run and tested catches it there; release builds pay nothing
+
+<a id="d174"></a>
+### D174: A string slice's bound is refused only inside a well-formed character
+
+*2026-11-09*
+
+**Decision.** ([[MYLA-390]]; refines D143). `s[a:b]` stays by bytes. A bound is the runtime error `a slice bound inside a character` only when it falls strictly inside a well-formed UTF-8 sequence (a lead byte with its continuation bytes, as `s.chars()` decodes it); a bound beside a byte that belongs to no well-formed sequence is allowed, so a `str` holding binary data or broken text can be sliced anywhere such bytes are. With a step other than 1 the rule is unchanged
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-09). Strings are bytes (D164); the check looked only at the byte at the bound (`10xxxxxx`), so DNS replies, XML input and terminal bytes failed at random, and four modules copied through `StringBuilder.append` to avoid it
+
+<a id="d173"></a>
+### D173: `IoError`'s text
+
+*2026-11-09*
+
+**Decision.** ([[MYLA-379]]; D168). `IoError` gets `message()` and `Format`: a lowercase description with the cause after it in parentheses, `not found (NotFound)`, `permission denied (PermissionDenied)`, `connection refused (ConnectionRefused)`, `error 5 (Other(5))`. `f"{e}"` and the test reports show that text
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-09). Every module error has `message()` and `Format` (D168) but `IoError`; the cause's name stays visible for whoever matches on it, and several modules' private name tables go
+
+<a id="d172"></a>
+### D172: Trait functions without `self`, and serialisation by derive
+
+*2026-11-08*
+
+**Decision.** ([[MYLA-354]]). (1) A trait may declare, and an impl define, a function without a receiver, `fun from_json(j: Json) -> Result<Self, JsonError>`, called on a type or a type parameter: `Point.from_json(j)`, `T.from_json(j)` under a bound `T: FromJson`; it is not called on a value. (2) `#derive(Json)` on a struct or enum generates `impl ToJson` (`fun to_json(self) -> Json`) and `impl FromJson` against `std.json`'s `Json`; `json.encode(v)` and `json.decode<T>(text)` build on them; YAML and TOML reach typed values through their `Json` conversions. Fields are named as written (no renames yet: fields have no attributes); an `Option` field is absent when `None` and reads back from an absent field or `null`; unknown fields are ignored; a missing field, a wrong type, an integer out of its type's range or an unknown variant is a `JsonError` with its path (`$.items[2].label`, D168). Enums are externally tagged: `"Red"` for a variant without payload, `{"Circle": [1, 2]}` (`{"Some": x}` for one payload) for one with. Writing is infallible: a non-finite float is `null`, a `uint64` beyond `int64` a float
+
+**Rationale.** The owner's choice of the recommendation (2026-11-08), which they had been about to ask for. Decoding has to make a `T` with no `T` in hand, which needs a function on the type; the same feature gives `Default`/zero traits (`iter.sum` without its zero) and constructors in traits. One derive against `Json` serves the three formats without a new value type
+
+<a id="d171"></a>
+### D171: Iterators
+
+*2026-11-08*
+
+**Decision.** ([[MYLA-353]]): `trait Iterator<T> { fun next(var self) -> Option<T> }` in the prelude, and a bound may name a generic trait with its arguments (`I: Iterator<T>`; D55's one impl per type makes `I` fix `T`). `for x in e` over a type implementing `Iterator<T>` is `var it = e; while let Some(x) = it.next() { … }`; lists, maps, strings and ranges keep their own loops. The adapters (`map`, `filter`, `take`, …) and consumers (`to_list`, `sum`, `fold`, …) are functions of `std.iter`, chained with `|>`: `xs.iter() |> iter.map(f) |> iter.sum()`; `xs.iter()` is `std.list`'s, `m.iter()` `std.map`'s. An iterator is a value: a copy keeps its own position. The list methods stay eager
+
+**Rationale.** The owner's choice of the recommendation (2026-11-08). Natively a lazy pipeline was 4 times faster than the eager list methods, in constant memory; it needs no trait default bodies (option B) and no wrapper type (option C). A thin wrapper type with methods (`iter.of(xs).map(f)`) can be added on top if someone asks for it. Interpreted, `next` is 3 times slower than the eager methods, so `std.list`'s own methods don't move onto iterators
+
+<a id="d170"></a>
+### D170: A module's type by its module's name in a type position or a bound
+
+*2026-11-07*
+
+**Decision.** ([[MYLA-371]]): with `import std.args as args`, `fun cli() -> args.Spec` and `let p: num.ParseIntError = …` name the module's exported type, as `args.parse(…)` names its function. A dotted name in a type is resolved as the expression `m.T` would be (a module bound by `import … as`, or a nested path of one); `from … import` stays the other way. The grammar's type rule, the checker's resolution, tree-sitter and the language server follow. A bound names a module's trait the same way, `T: json.ToJson`, `I: m.Pair<T>` ([[MYLA-398]], 2026-11-09), as an impl's trait already did (`impl json.ToJson for P`)
+
+**Rationale.** The owner's choice of the recommendation (2026-11-07). D164 makes "import the module, call `m.f`" the standard library's form, and two wave 2 lanes met the second import line a result's type needed. Extended to bounds on 2026-11-09 ([[MYLA-398]]): a bound is the one position MYLA-371 left out, and the review of round 4 kept it in this row
+
+<a id="d169"></a>
+### D169: Explicit type arguments on a call, parsed speculatively
+
+*2026-11-07*
+
+**Decision.** ([[MYLA-315]]; revises D34): `mk<int>()`, `deque.new<str>()`, `xs.mapped<str>(f)`. After a name in an expression, `<` is tried as a type-argument list, kept when it closes with `>` and the next token is `(`, else read as a comparison (C#'s and Swift's rule; no turbofish). The arguments seed the call's substitution before its arguments and expected type do; a count that doesn't match the type parameters is an error. A method's explicit arguments name its own type parameters, not its impl's *Narrowed by D186: only in a call's argument list; a literal's elements and each f-string hole read comparisons.*
+
+**Rationale.** The owner's choice of the speculative form (2026-11-07). Since MYLA-315 an expected type fixes most calls; this covers the rest (`let d = deque.new<int>()`, a call statement, an argument of a generic call whose parameter is still open) and reads as the type positions do
+
+<a id="d168"></a>
+### D168: The two shapes of a module's error
+
+*2026-11-07*
+
+**Decision.** (refines D164 (3)): a bare enum when its variants carry different data or none (`ParseIntError { Empty, InvalidDigit(int), Overflow }`, `EncodingError`, `UrlError`, `TimeError`); a struct with a `kind` enum when every error has the same position (`CsvError { kind: CsvErrorKind, line: int, col: int }`, `IniError`, `RegexError`, `JsonError`). Both have `message()` and implement `Format`
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-07), after wave 2 used both: a position shared by every error is a field once, not one in each variant, and `e.line` needs no `match`
+
+<a id="d167"></a>
+### D167: A map key's bound is written
+
+*2026-11-07*
+
+**Decision.** (refines D163): a type parameter used as a map key, in a signature or a body, needs `Eq + Hash` written where it is declared (`fun counts<T: Eq + Hash>(xs: [T]) -> [T: int]`, `impl<K: Eq + Hash, V> [K: V]`); the prelude's `get` and `std.map` write it. Without it, `map key type must be Eq and Hash, found 'T': it needs the bound 'T: Eq + Hash'`
+
+**Rationale.** The owner's choice once the seed knew `Hash` (the wave 2 seed, 2026-11-07): MYLA-313 implied the bound in signatures only because the seed of the day couldn't compile a written one in `std.map`. Written bounds are one rule for signatures and bodies, and the bound is where a reader looks
+
+<a id="d166"></a>
+### D166: `std.hash` is implicit
+
+*2026-11-07*
+
+**Decision.** (extends D164 (1)): the impls of `Hash` for the built-in types are seen wherever a map key is, so `std.hash` joins the six implicit modules (seven now). Its checksums (FNV-1a, CRC-32, Adler-32) move to a module of their own, imported as any other, with [[MYLA-359]]
+
+**Rationale.** The owner's acceptance of the recommendation (2026-11-07). `#derive(Hash)` and compound keys must work without an import; the 8 ms per program it adds goes with MYLA-359's check-time work
+
+<a id="d165"></a>
+### D165: A string's characters, order and the arithmetic of `char`
+
+*2026-11-07*
+
+**Decision.** ([[MYLA-318]]; the owner's acceptance, 2026-11-07). (1) `for c in s` visits the characters of `s`, each a `char`, as `s.chars()` gives them (U+FFFD for a byte outside a well-formed sequence), decoded as the loop goes; the bytes stay `s[i]`. (2) `<`, `<=`, `>`, `>=` order strings byte by byte, unsigned, a prefix first, and `str` is `Ord`. (3) `c - d` on two chars is an `int32`; `c + n` and `c - n` with an `int32` `n` are a `char`, checked to be a Unicode scalar as `n as char` is; the char is the left operand, the integer an `int32` only, two chars don't add. A char literal of at most 127 is still an integer where one is expected and beside an integer it doesn't move (`s[i] - 'a'`, `'0' + d` with `d: uint8`), but `'a' + 1` is now the char `'b'` (it was the `int32` 98)
+
+**Rationale.** Found by Advent of Code (F9 of [[Project/AoC-2015-2021]]). By character, not by byte: it is what `chars()` gives and what text loops want (a byte loop has `s[i]`), as in Swift, Python and Go's `range`; one meaning for `for` over every string, whatever its bytes. Byte-wise order is what `list_dir` already sorts by, Rust's and Go's, and needs no locale. A char's distance and its moves are what `'p' - 'a'` and Caesar shifts mean; the result types keep D4: a distance is an integer, a moved char a char, and only `int32`, the type of a plain integer literal and of `c - d`, moves one, so `c + (d - c)` is `d` with no cast. The literal rule keeps every byte idiom of the library (`'0' + d` on a `uint8`) as it was
+
+<a id="d164"></a>
+### D164: The standard library's conventions
+
+*2026-11-07*
+
+**Decision.** ([[MYLA-319]]). (1) Operations on built-in types (`str`, `char`, the integers, lists, maps, `Option`, `Result`) are methods, each in a `std` module's `impl` (`impl str` in `std.str`); `std.str`, `std.char`, `std.int`, `std.list`, `std.option` and `std.map` are imported into every program implicitly ([[MYLA-320]]), not into the modules of `std`, which import what they use. Everything else is a function of its module (`import std.path as path`, `path.join(a, b)`). (2) Strings are bytes: search, split and trim work on bytes, character classes are ASCII, Unicode comes later. (3) A function that can fail returns a `Result` with an error enum of its module, as `IoError` is (D129); `Option` means only "there is none". (4) Rust's names where Rust has the operation; a method that changes its receiver is a `var self` method (`xs.sort()`), one that returns a new value has a past participle or a noun (`xs.sorted()`). (5) Every public function has `#test` cases where it has values to compare, generic ones test functions (D162); a module's cases pass interpreted and natively (`test_std_modules`), and on aarch64 and wasm32 when it does I/O. (6) One wiki page per module below [[Language/Standard-library]], which is the index
+
+**Rationale.** The owner's acceptance of the recommendations (2026-11-07), before the roadmap's first wave ([[Project/Standard-library-roadmap]]). Methods read like the built-ins and work today through an imported module's `impl`; bytes and ASCII are what Go and Rust do and what Myla's strings are; a page and a file per module let the lanes of a wave work at once
+
+<a id="d163"></a>
+### D163: Map keys are the types that are `Eq + Hash`
+
+*2026-11-07*
+
+**Decision.** ([[MYLA-313]]). A trait `Hash { fun hash(self, h: Hasher) -> Hasher }`, the hasher's state passed through by value (Myla has no `var` parameters), its algorithm `std.hash`'s; derivable, `#derive(Eq, Hash)`, a derived impl adding the fields or the variant and its payload in order. The integers, `char`, `bool` and `str` are `Hash`; a tuple, and a list, is `Hash` when its elements are; floats aren't (NaN is unequal to itself), so `#derive(Hash)` refuses a float field (a hand-written impl may hash `to_bits`). `#derive(Hash)` needs an `Eq` of the type, derived or written; that `a == b` gives equal hashes is the impl's promise, stated in the docs. A map's key type, and a generic `[K: V]`'s `K`, must be `Eq + Hash`. Natively a compound key gets a hash and an equality routine per key type, generated as the drop and copy routines are; primitive and `str` keys keep their fast path; the interpreter calls the trait's method. [[MYLA-310]] comes first, as both rewrite the map routines *"Floats aren't" superseded by D198: floats are `Hash`, and hashing a NaN is a runtime error.*
+
+**Rationale.** The owner's acceptance of the proposal (2026-11-07), after Advent of Code packed every grid and state key by hand ([[Project/AoC-2015-2021]], F4). Value semantics make a key a copy, so no key changes inside a map, and lists can be keys too; insertion order (D105) hides the hash, so its algorithm and a per-map seed stay free to change. Rust's `Hash + Eq` and Swift's synthesised `Hashable`, without `&mut`
+
+<a id="d162"></a>
+### D162: Tests beyond `#test`
+
+*2026-11-07*
+
+**Decision.** ([[MYLA-303]]; changes D116 and D141). (1) A bare `#test` on a function without parameters is a *test function*, sugar for `#test()[()]`: it passes when it returns, fails on a runtime error or `exit`; a result of `Result<(), E>` fails on `Err(e)` with `e` rendered as `{}` shows it; reported by its name, `PASS  writes_and_reads`. (2) Under `myla test` a failed case unwinds: the deferred blocks between the failure and the case's function run, innermost first, as for a `return`; a deferred block that fails is reported with the case. Outside `myla test` D141 holds: a failure runs none. `std.test.temp_dir()` gives a fresh directory the runner removes when the case ends however it ends. (3) `std.test` has `expect`, `expect_eq`, `expect_ne`, `fail`, `temp_dir` and `program`; `[panic("message")]` and `[exit(n)]` are expected values: the case passes when the call ends in that runtime error (the message exact in the interpreter, by its prefix natively) or that exit status. (4) `#test` on an `async fun` runs the case as the entry task of a program of its own, every task it starts joined before the case ends; actor methods and async methods stay out. (5) In a project `myla test` runs `tests/*.my` after `src/`: a file whose trailing comment block has `// output:` (`// input:`, `// exit:`, `// stderr:`) is a test program whose output and exit status are compared; the others are files of `#test` cases; `std.test.program()` is the path of the project's program, which `myla test` builds first. (6) `myla test --native` and `--target <t>` run the cases natively through a generated harness that prints the interpreter's report. (7) `--only <text>` runs the cases whose name contains the text, `--list` names them; a case's standard output is shown only when it fails. No skips, no expected-failure marks, no random order
+
+**Rationale.** The owner's choice of all seven recommendations (2026-11-07). One construct and a library, no new keyword or registry; a fixture is a value and a failure a runtime error, so the existing rules (`defer`, `?`, methods, `Format`) carry the whole system; the test programs are the convention the docs' blocks and the examples' pinned output already use
+
+<a id="d161"></a>
+### D161: Named warnings and `#allow`
+
+*2026-11-07*
+
+**Decision.** (the owner's choice for [[MYLA-285]]): each warning has a name, shown as `warning[primitive]: …` and sent as the editor diagnostic's code: `primitive` (D100) and `reentrancy` (D95) so far. `#allow(name, …)` on a function, a method or an `impl` block silences those warnings in it, `#allow(primitive(__poll, __spawn))` only those primitives. Errors can't be allowed (a raw-memory primitive in the list is an error); an unknown name is a warning. Names, not numbers: `#allow(primitive)` reads where it stands
+
+**Rationale.** The interpreter runs a program's I/O through the primitives and drew 36 warnings nobody could act on; numbered codes would need a registry of every message for four warnings
+
+<a id="d160"></a>
+### D160: `SpawnError.InvalidInput`
+
+*2026-11-07*
+
+**Decision.** (the owner's decision on [[MYLA-295]]): a spawn given what no process can take, an environment variable's name that is empty or holds `=` or a NUL byte (or EINVAL from the system), is `Err(SpawnError.InvalidInput)`, as `IoError.InvalidInput` is for a path with a NUL byte (D153); the command runs nothing
+
+**Rationale.** `Other(22)` said it in the platform's numbers; an exhaustive match on `SpawnError` names the new cause
+
+<a id="d159"></a>
+### D159: `print(x)` takes a value with its own form
+
+*2026-11-07*
+
+**Decision.** (the owner's decision on [[MYLA-291]]): a struct or enum implementing `Format`, or a `T: Format`, prints `x.format("")` and a newline, as `print(f"{x}")` does; the other non-scalar types stay an error
+
+**Rationale.** `print(f"{x}")` took it and `print(x)` didn't: the trait's main use read worse than its workaround
+
+<a id="d158"></a>
+### D158: Node is the tested wasm32 host
+
+*2026-11-07*
+
+**Decision.** (the owner's decision on [[MYLA-297]]): the target suites run wasm32 programs under Node's WASI only; the Targets page says other WASI hosts such as `wasmtime` should work but are untested, and CI runs the browser page with Playwright
+
+**Rationale.** A host claimed and never run is a promise nothing checks
+
+<a id="d157"></a>
+### D157: Whole free big cells go back to the system
+
+*2026-11-07*
+
+**Decision.** (the owner's decision on [[MYLA-284]], amending D106): a cell larger than an arena chunk is its own mapping, unmapped when freed on the native targets; the small-cell arenas stay per worker and keep their memory
+
+**Rationale.** A big list freed should not stay resident for the program's life; the fast path for small cells is unchanged
+
+<a id="d156"></a>
+### D156: One seed per pull request
+
+*2026-11-07*
+
+**Decision.** (the owner's decision on [[MYLA-289]]; *superseded by D207: a seed only when needed*): a branch's commits may leave `bootstrap/seed*.s` behind the sources; the pull request's last commit brings them up to date, and CI and the pre-push hook check the tip only. A seed is still updated mid-branch when a new primitive must be in it before the standard library can use it
+
+**Rationale.** 153 seed versions in six days were 110 of the pack's 117 MB; one per pull request keeps the self-certifying chain in the tree at about a twentieth of the growth
+
+<a id="d155"></a>
+### D155: A float prints in its shortest round-trip form
+
+*2026-11-07*
+
+**Decision.** (the owner's decision on [[MYLA-300]]): `print`, `str(x)` and an f-string hole without a spec give the fewest significant digits that read back to the same value, a `float32`'s as that `float32` (`0.1`, not `0.10000000000000001`; `0.1f32 + 0.2f32` is `0.3`), in plain digits from 1e-4 up to 1e16 and outside with an exponent written as a literal is (`1.5e-7`, `1e300`); a format spec keeps exact control
+
+**Rationale.** What every mainstream language prints; 17 digits was a correct but unreadable default
+
+<a id="d154"></a>
+### D154: A negative slice bound is a runtime error
+
+*2026-11-07*
+
+**Decision.** (the owner's decision on [[MYLA-292]], changing D142's clamping for it): `xs[1:-1]` traps as `xs[-1]` does; `^n` counts from the end, and bounds past the end still clamp
+
+**Rationale.** A negative bound is the `i - 1` slip `^` was adopted to catch; silently empty hid it
+
+<a id="d153"></a>
+### D153: A write that fails ends the program
+
+*2026-11-07*
+
+**Decision.** (the owner's decision on [[MYLA-287]], extending D146): `print`, `println`, `eprint` and the other writes without a result end the program with `runtime error: write failed: <cause>` and exit status 1 on any error but a broken pipe, which keeps D146's quiet end
+
+**Rationale.** Output lost without a word (`prog > /dev/full` exiting 0) is worse than every Unix tool; Rust's `println!` panics there too
+
+<a id="d152"></a>
+### D152: The raw-memory primitives are the standard library's
+
+*2026-11-07*
+
+**Decision.** (the review of 2026-11-06, R4, [[MYLA-285]], narrowing D100): a program's call of `__load64`, `__store64`, `__alloc`, `__free`, `__addr_of`, `__copy_bytes`, `__call_code` or another of them is a type error; the I/O primitives keep D100's warning. The toolchain's tests of their code opt in with `gen_main --primitives`; a file of the standard library checked on its own (`myla check lib/std/rt.my`, with `--stdlib lib` or the embedded library: a file under a `std` directory holding `rt.my`) may call them, without D100's warning either
+
+**Rationale.** Natively such a call was a bare crash with no runtime error; the checker already knew the set
+
+<a id="d151"></a>
+### D151: A builtin method's name is reserved on its kind
+
+*2026-11-07*
+
+**Decision.** (the owner's decision on [[MYLA-221]], the review's R3): an `impl` on a list, map, string or builder can't define a method named like one of that kind's builtin methods (`len`, `push`, `pop`, `contains`, `keys`, `remove`, `chars`, `append`, `append_byte`, `build`), as a program can't define a function of a builtin's name
+
+**Rationale.** A program's `len` was called by the standard library's own code natively and not interpreted; reserving the names closes it in every runner at once
+
+<a id="d150"></a>
+### D150: Board and process rules
+
+*2026-11-06*
+
+**Decision.** (the owner's decision of 2026-11-01 in [[MYLA-214]], numbered with the review of 2026-11-06, [[Project/Review-2026-11]]). Agents put tasks into `review`; the owner moves them to `done`, or asks for it explicitly. No `decision` task type; the task types are the board's four (`bug`, `feature`, `improvement`, `chore`). Epic parents live in their epics' folders with a `## Children` list. One pull request per theme (an epic step or a review round), named after its tasks. `## Evidence` is the one evidence heading
+
+**Rationale.** Recorded here so it can be cited: the rules were decided and written into [[Development/Conventions]] but not numbered, and the board drifted from them within days (seven tasks with undefined types, the epic parents elsewhere)
+
+<a id="d149"></a>
+### D149: The roadmap's scope stays as it is
+
+*2026-11-06*
+
+**Decision.** (the owner's decision of 2026-11-01 in [[MYLA-208]], option A, numbered with [[Project/Review-2026-11]]): the backlog of platforms, the C FFI, the website and the GUI stand, beside the open bugs; the order is the reflection's ([[Project/Reflection-2026-11]])
+
+**Rationale.** Recorded here so it can be cited
+
+<a id="d148"></a>
+### D148: How decisions are recorded, for now
+
+*2026-11-06*
+
+**Decision.** (the owner's decision of 2026-11-01 in [[MYLA-205]], numbered with [[Project/Review-2026-11]]): a number at once, one table, newest first, until Genbeya has a decision mechanism; the heading-per-decision page ([[MYLA-193]]) and a provisional state wait for it. A decision made and changed within days gets D134's mark, not a new format
+
+**Rationale.** Recorded here so it can be cited. The review's count: 50 decisions in six days, two changed the day they were made (D138 by D140, D135 by D141)
+
+<a id="d147"></a>
+### D147: A child process's program found on `PATH`, and its directory, environment and input given
+
+*2026-11-06*
+
+**Decision.** ([[MYLA-190]]). A program name without a `/` is looked up in `PATH` as `execvp` does, in `run` and in `Command` (Windows will add `PATHEXT`, [[MYLA-165]]). `Command` gains `cwd(dir)`, `env(name, value)`, `env_remove(name)`, `env_clear()` and `stdin(text)`: the child inherits the environment unless told otherwise, and its standard input is the whole text given (streaming waits for handles to spawned processes). `run(program, args)` stays the shortcut. On wasm32 all of it is `Unsupported`, as `run` is
+
+**Rationale.** The owner's choice of the recommendations (2026-11-06): what every other language's process API does; a string for stdin matches how the output is captured
+
+<a id="d146"></a>
+### D146: Writes report their errors; a broken pipe ends the program
+
+*2026-11-06*
+
+**Decision.** ([[MYLA-190]]). `std.io.write(fd, s)` returns `Result<(), IoError>`. `print`, `println`, `eprint` and `eprintln` return nothing, as now, and a write of theirs to a closed pipe ends the program quietly, as Unix tools stop in `yes | head`, on every target
+
+**Rationale.** The owner's choice of the recommendations (2026-11-06): an error a program can act on where it writes to a file descriptor, and no result to ignore at every `println`; Linux already ends the program by SIGPIPE, which the decision makes the rule on wasm32 too, where the error is ignored today
+
+<a id="d145"></a>
+### D145: `RtPair` removed from the IR
+
+*2026-11-06*
+
+**Decision.** ([[MYLA-264]]). The two-result `rt` (`%t, %t2 = rt name(%args)`) is no longer an instruction; with the operations every backend does in place now the typed `intr`, `rt` is one call of a runtime routine with at most one result
+
+**Rationale.** The owner's approval (2026-11-06). Only a fallback for a program without std.rt's `map_put_slot` emitted it, which can't happen since std.rt is always loaded, and no runtime defined the routine it called; [[Architecture/IR]]'s stability rules ask a decision for removing an instruction
+
+<a id="d144"></a>
+### D144: `var self` methods on builtin types take the receiver by address
+
+*2026-11-06*
+
+**Decision.** ([[MYLA-221]]). A `var self` method of a list, map, string, builder, number, `bool` or `char` (`impl [T]`, `impl int`, …) gets the address of its caller's place, as a struct's `var self` method already does; what it writes to `self` is in that place on every way out (`return`, `?`, a failure, a `become` to another `var self` method of the same receiver). The call site's place is one a struct's `var self` method can take. In such a method `self = v` writes the receiver, the way a number or a list is changed as a whole; `self` stays unassignable in a struct's `var self` method and in a read-only one. An async one is refused for now (its receiver would have to come back from its frame, as a struct's does)
+
+**Rationale.** The owner's acceptance of the proposal (2026-11-06). It is the convention structs already use, so the language gains no rule; the lowering gains a one-word value behind a pointer, which every backend translates. The other options were a hidden second result, which every exit must produce and a `become` must refuse or wrap, and refusing such methods
+
+<a id="d143"></a>
+### D143: The rest of slicing
+
+*2026-11-05*
+
+**Decision.** ([[MYLA-280]]; completes D142). A slice's bounds are clamped to the list, so a slice never fails (`xs[2:99]` is the rest of `xs`, `xs[5:2]` is empty); a single index out of range is still an error. A `str` is sliced by bytes, as `s[i]` and `len(s)` count them, and a bound inside a character is a runtime error. A slice is a value to read: assigning to one (`xs[1:3] = ys`) is not part of the language yet. Maps have no slices
+
+**Rationale.** The owner's choice of the recommendations (2026-11-05): clamping is Python's rule and what slicing code expects; bytes keep `str` as it is everywhere else, and the boundary error is Rust's, which never makes an invalid string
+
+<a id="d142"></a>
+### D142: Slices, and `^` for counting from the end
+
+*2026-11-05*
+
+**Decision.** ([[MYLA-280]]). `xs[^1]` is the last element and `xs[^n]` the n-th from the end, in an index and in a slice's bounds: `xs[a:b]`, `xs[a:]`, `xs[:b]`, `xs[1:^1]` (both ends dropped). A slice's step is an ordinary signed integer, `xs[a:b:step]`: `xs[::2]` every second element, `xs[::-1]` reversed, and with a negative step the bounds default to the end and the start as in Python. A plain negative index stays an error, as it is today
+
+**Rationale.** The owner's choice (2026-11-05) after comparing Python, Ruby, JavaScript, C#, Nim, D, Julia, Rust, Swift, Go, Kotlin and Zig: `^` (C#, Nim) gives Python's convenience without its trap, where `xs[i - 1]` at `i == 0` reads the last element without a word, and costs an ordinary index nothing; a step has no such trap, so it keeps Python's signed form
+
+<a id="d141"></a>
+### D141: When a deferred block runs, narrowed
+
+*2026-11-05*
+
+**Decision.** ([[MYLA-229]]; changes D135). A deferred block runs on every way its block ends that the program survives: its end, `return`, `?`, `break`, `continue`, `become`. A failure (D97) runs none. D135's "when its task is stopped at a suspension point" is dropped: under D96 nothing is stopped, and the only stop at a suspension point is D97's, while a failure ends the program. If a cancellation that stops a task comes, that stop runs the task's deferred blocks as it unwinds, as a `return` does, and is part of that decision
+
+**Rationale.** The owner's choice of the recommendation (2026-11-05). It is what is built, and it stays right when a stopping cancellation comes; running deferred blocks while a failure ends the program would print after its report and clean up a program known to be broken (neither Swift nor Go does)
+
+<a id="d140"></a>
+### D140: A function without a result type returns `()`
+
+*2026-11-05*
+
+**Decision.** ([[MYLA-279]]; changes D138). `fun f()` and `fun f() -> ()` are the same: `(int) -> ()` is the type of a function without a result, `return` and `return ()` are the same, and a call of it is the value `()` (`let u = f()`, `f() == ()`)
+
+**Rationale.** The owner's decision (2026-11-05), as Swift's `Void` is `()`: one notion instead of two, and every function's type can be written
+
+<a id="d139"></a>
+### D139: Format specs and the `Format` trait
+
+*2026-11-05*
+
+**Decision.** ([[MYLA-277]]; settles D113's "format width and precision in f-strings"). A hole is `{expression:spec}`, the spec in the source (an f-string or a constant `format` string), checked against the value's type at compile time: `[[fill]align][sign][#][0][width][.precision][kind]` as Rust has it, without run-time widths. Alignment `<` `>` `^` with any one `char` as fill, right for numbers and left for text by default; the width counts Unicode scalars and never truncates; precision only on floats, rounded on the exact binary value (ties to even); `+` and `0` (after the sign) on numbers; kinds `x X b o` on integers, a negative signed value as its two's complement at the type's width; `#` adds `0x`, `0b`, `0o`, counted in the width (`{255:#06x}` is `0x00ff`); width, fill and alignment also on `str`, `char` and `bool`; anything else in a spec is an error at its position. A non-constant `format` string reads no specs. A user's type implementing `trait Format { fun format(self, spec: str) -> str }` can stand in a hole: `{x}` calls `x.format("")`, `{x:spec}` passes the spec's text as it is, read when the program runs; `std.fmt.pad(text, spec)` applies fill, alignment and width for such a type. `print` still takes the five scalar types
+
+**Rationale.** The owner accepted the proposal of [[MYLA-277]] and asked for `#` and a trait (2026-11-05). Rust's spec grammar is the most widely known; checking it at compile time is what an f-string allows; the string-spec trait is Python's `__format__`, the smallest design that gives a date or a money type its own shorthand
+
+<a id="d138"></a>
+### D138: A unit type `()`
+
+*2026-11-05*
+
+**Decision.** *Changed by D140: a function without a result type returns `()` too.* ([[MYLA-278]]; changes D35). `()` is a type with one value, also written `()`. Functions that succeed or fail with nothing to give return `Result<(), E>`: `write_to_file`, `make_dir`, the `remove_*` functions and `rename` return `Result<(), IoError>` instead of an `int32` that is always 0. A function without a return type still returns nothing, as before; `#test(...)[()]` names its value.
+
+**Rationale.** The owner's choice of the recommendation (2026-11-05), from the open decisions of [[Project/Reflection-2026-11]] and the board. Every "succeeds or fails" API needs it, and an `int32` that is always 0 says something untrue.
+
+<a id="d137"></a>
+### D137: let-else, not `guard`
+
+*2026-11-05*
+
+**Decision.** ([[MYLA-256]]). `let P = e else { … }`: a refutable pattern binds for the rest of the block, and the `else` block must leave it (`return`, `become`, `break`, `continue`, `panic`, `unreachable`). Sugar over `match`, as `if let` is (D104 (5)). No `guard` keyword, and no plain-condition form: `if !c { return … }` already reads well.
+
+**Rationale.** The owner's choice of the recommendation (2026-11-05), from the open decisions of [[Project/Reflection-2026-11]] and the board. No new keyword, and it reads as the `let` it is.
+
+<a id="d136"></a>
+### D136: Default parameter values
+
+*2026-11-05*
+
+**Decision.** ([[MYLA-255]]). A function's or method's trailing parameters may have defaults (`port: int = 80`); a call may leave out a suffix of them. A default is any expression that doesn't refer to other parameters, evaluated by the caller at each call. Defaults belong to the declaration, not to the function type: a function value of `connect` takes every argument. No named arguments for now (a decision of its own). The caller fills the arguments in, so the callee, its calling convention and `become`'s word count are unchanged.
+
+**Rationale.** The owner's choice of the recommendation (2026-11-05), from the open decisions of [[Project/Reflection-2026-11]] and the board. Swift's model without its named arguments: the smallest form that removes most wrapper functions.
+
+<a id="d135"></a>
+### D135: `defer`, as Swift has it
+
+*2026-11-05*
+
+**Decision.** *(when a deferred block runs) narrowed by D141: not when a task is stopped at a suspension point; a cancellation that stops a task is a decision of its own.* ([[MYLA-229]]). `defer { … }` runs its block when the enclosing block ends, last registered first: at its end, at `return`, `?`, `break` and `continue`, and when its task is stopped at a suspension point (D96). Not on a failure, which ends the program (D97). The deferred block may not `await`, `return`, `break` or `continue`, and a `become` runs the function's pending deferred blocks before its call.
+
+**Rationale.** The owner's choice of the recommendation (2026-11-05), from the open decisions of [[Project/Reflection-2026-11]] and the board. Block scope is what file handles and locks want (D113); running on a stopped task is what makes cleanup reliable with D96.
+
+<a id="d134"></a>
+### D134: Superseded parts of decisions are marked
+
+*2026-11-05*
+
+**Decision.** ([[MYLA-273]]). A row that a later decision changes in part starts with an italic note naming what changed and by which decision, as D19 and D71 already did; marked now: D2, D26, D29, D35, D58, D67, D82, D85, D86, D87, D108, D117, D119. The page's format stays as it is until [[MYLA-193]].
+
+**Rationale.** The owner's choice of the recommendation (2026-11-05), from the open decisions of [[Project/Reflection-2026-11]] and the board. Ten short notes now, and they carry over into any later format.
+
+<a id="d133"></a>
+### D133: One worker may skip what only parallel workers need
+
+*2026-11-05*
+
+**Decision.** ([[MYLA-266]]). An implementation that can only ever run one worker (wasm32 today, D125 (4)) may leave out the deep copies at task boundaries and use plain counts for actor handles; the difference can show only in speed.
+
+**Rationale.** The owner's choice of the recommendation (2026-11-05), from the open decisions of [[Project/Reflection-2026-11]] and the board. Values are immutable (D48, D92), so a copy that nobody else can observe changes no output.
+
+<a id="d132"></a>
+### D132: What a target can do: errors at run time, code per target at compile time
+
+*2026-11-05*
+
+**Decision.** ([[MYLA-266]], [[MYLA-245]]). A program finds a missing capability as an error (D129's `Unsupported`); the standard library and packages choose declarations per target at compile time (MYLA-245's code per target), replacing the loader's file substitution. A runtime query (`std.target`) only if a program needs one.
+
+**Rationale.** The owner's choice of the recommendation (2026-11-05), from the open decisions of [[Project/Reflection-2026-11]] and the board. Errors are what programs handle anyway; choosing code at compile time keeps std's ports out of each other's way.
+
+<a id="d131"></a>
+### D131: `become` passes six words freely on every target
+
+*2026-11-05*
+
+**Decision.** ([[MYLA-272]]). The checker's rule stays as it is (D119): six argument words in registers, and on the stack no more words than the function received. Myla's own convention (D130) passes six words in registers on every target, Win64 included, so the rule is one number everywhere.
+
+**Rationale.** The owner's choice of the recommendation (2026-11-05), from the open decisions of [[Project/Reflection-2026-11]] and the board. One rule, no program broken, and the language doesn't depend on one platform's register count.
+
+<a id="d130"></a>
+### D130: Myla's own calling convention per target; each platform's C convention only at C boundaries
+
+*2026-11-05*
+
+**Decision.** ([[MYLA-272]]; changes D119). Myla functions call each other the way the target's backend chooses: today's x86-64 (System V's integer registers, floats in general registers), aarch64 (x0–x7, floats in x registers, an aggregate result's address as the first word) and wasm32 (uniform `(i64…) -> i64` signatures). The C FFI ([[MYLA-166]], [[MYLA-241]]) converts at the boundary. On wasm32 the closure environment becomes a parameter instead of the memory word `myla_env`, which stands in the way of threads.
+
+**Rationale.** The owner's choice of the recommendation (2026-11-05), from the open decisions of [[Project/Reflection-2026-11]] and the board. It is what the backends do and test; the FFI converting at the boundary is what Swift and Go do; it lets D131 hold everywhere.
+
+<a id="d129"></a>
+### D129: Errors as portable causes
+
+*2026-11-05*
+
+**Decision.** ([[MYLA-190]], [[MYLA-265]]; completes D113). `IoError` and `SpawnError` name the causes programs handle on every target (`NotFound`, `PermissionDenied`, `AlreadyExists`, `IsADirectory`, `NotADirectory`, `NotEmpty`, `Interrupted`, `Unsupported`, …), and `Other(code)` holds the rest with the platform's own code, documented as platform-specific. A capability a target lacks is `Unsupported` (wasm32's `std.process.run`).
+
+**Rationale.** The owner's choice of the recommendation (2026-11-05), from the open decisions of [[Project/Reflection-2026-11]] and the board. The meaning of D113's "enum of causes"; Linux errno numbers in programs don't port to WASI, macOS or Windows.
+
+<a id="d128"></a>
+### D128: NaNs are canonical where their bits can be seen
+
+*2026-11-05*
+
+**Decision.** ([[MYLA-266]]). Arithmetic is unchanged, but `std.math.to_bits`, `copysign` and anything else that reads a float's sign or payload see every NaN as `0x7FF8000000000000`. Today `copysign(1.0, 0.0 / 0.0)` is -1 on x86-64 and 1 on aarch64 (measured); with D128 it is 1 everywhere.
+
+**Rationale.** The owner's choice of the recommendation (2026-11-05), from the open decisions of [[Project/Reflection-2026-11]] and the board. Every target prints the same (std.math's promise), at the cost of a check in the few functions that read bits.
+
+<a id="d127"></a>
+### D127: The toolchain bootstraps on the machine it runs on: a seed per machine, the machine its default target
+
+*2026-11-04*
+
+**Decision.** ([[MYLA-276]]). (1) A seed per machine the toolchain builds on, each the compiler at its fixed point as that machine's assembly: `bootstrap/seed.s` for x86-64 Linux (as since D101), `bootstrap/seed-aarch64.s` for aarch64 Linux; `scripts/bootstrap.sh` (`just bootstrap`) picks the machine's by `uname -m` and needs only its GNU `as` and `ld`. (2) Both seeds are written from one machine, the other's as the compiler's output for that target, and checked by CI on x86-64 and on an arm64 runner. (3) The compiler's default target is the one it was built for (`std.platform.TARGET`), so tools bootstrapped on a machine build for it without `--target`; its own target goes through `as` and `ld`, another through clang and lld.
+
+**Rationale.** The owner's request: clone the repository on a Raspberry Pi 4, run `just bootstrap` and start writing Myla, with no other tool and no extra arguments afterwards. A seed per machine is what lets a machine with only binutils start; cross-compiling from x86-64 needs a second machine, and a wasm seed would need a wasm runtime. The aarch64 seed is 19 MB of text (2 MB compressed), as its backend keeps every temporary in a frame cell; it shrinks with [[MYLA-257]]. Checked first: the aarch64 bootstrap under qemu with aarch64 binutils reaches its fixed point, the aarch64 compiler writes the x86-64 seed byte for byte, and every example built by the aarch64 `myla` matches the interpreter
+
+<a id="d126"></a>
+### D126: wasm32 keeps 8-byte layouts for now; D122's 4-byte pointers deferred
+
+*2026-11-04*
+
+**Decision.** ([[MYLA-158]], [[MYLA-260]]). wasm32 runs with 32-bit addresses (held zero-extended in i64 locals) and today's layouts: a pointer in memory is an 8-byte word, the upper half 0. The 4-byte layouts D122 decided come later, as a memory optimisation, together with packing struct fields, which touches the same code
+
+**Rationale.** D122's reason was to avoid wasm's 64-bit memory (absent in Safari, a bounds check on every access); 32-bit addresses already do that. The 4-byte layouts would only halve pointer-heavy data on wasm, and they reach the lowering's pointer loads and stores, the ownership pass, closures, partial applications, composition, the deep copies and the wasm backend; struct-field packing reaches the same places, so the two are one piece of work. The owner's choice
+
+<a id="d125"></a>
+### D125: wasm32 on WASI preview 1, through clang and wasm-ld, a dispatch loop, one worker
+
+*2026-11-04*
+
+**Decision.** ([[MYLA-158]], with D122). (1) A program talks to its host through `wasi_snapshot_preview1` imports: `std.platform` for wasm over them (output, files, arguments, environment, the clock, `poll_oneoff` for timers and reads; no processes: `std.process.run` gives an error); it runs in wasmtime and Node unchanged and in a browser through a small shim of the calls used. (2) The backend writes LLVM's wasm assembly, which `clang --target=wasm32-wasi` assembles and `wasm-ld` links, as the native targets go through an assembler and a linker; a writer of the binary format in Myla comes when the toolchain itself must build wasm in a page. (3) Control flow: each function a loop over a block-number local with `br_table`, correct for any IR, replaced by a stackifier (Ramsey's "Beyond Relooper") when speed matters. (4) Tasks run on one worker (the order of `MYLA_THREADS=1`), frame functions and `become` through `return_call`; no shared memory, so a static host can serve it. (5) Addresses are 32-bit (D122: the lowering takes the target's pointer size); temporaries are wasm locals, so the engine allocates registers.
+
+**Rationale.** The owner's choice of the recommendations. WASI preview 1 is what runtimes and Node run today, and a browser needs only a shim; WASI 0.2's components need transpiling for browsers. The assembler and linker give symbols, relocations and the runtime linked in without a format writer first. The dispatch loop is the simple, cheap-to-replace start, as aarch64's allocation is (D117). Threads need cross-origin isolation in browsers. Checked first: a hand-written module with `fd_write`, a 10-million-deep `return_call` recursion and `proc_exit` ran under Node 22's WASI
+
+<a id="d124"></a>
+### D124: The reactor: idle workers poll; sleep, now and timeout first; cancelling wakes reactor waits
+
+*2026-11-04*
+
+**Decision.** ([[MYLA-258]], [[MYLA-230]]). (1) The API: `await task.sleep(ms)`, `time.now_ms()` and `time.now_ns()` (monotonic, a new `std.time`), `await task.timeout(ms, f)` giving `Some(result)` or `None`; `std.io`'s reads and `std.process.run` stay as they are (blocking), and async versions beside them (`read_line_async`, `run_async`, …) suspend the task inside tasks and block outside: only an async function can suspend, and making the existing ones async would put an `await` at every call (refined 2026-11-04, the owner's choice); a duration type when a second user needs it. (2) The timers (a heap under the queues' lock) and the watched descriptors live with the executor; an idle worker that sees either waits in the platform's poll with the nearest deadline as its timeout, one worker at a time, the others parked on the futex; a push wakes the poller through an event descriptor; a program that never sleeps or waits pays nothing. `exec_stuck` means nothing queued, no timer, no descriptor watched. (3) `std.platform` gains a clock, a sleep, a poller (`poller_new`, `poller_watch`, `poller_forget`, `poller_wait`, `poller_wake`) and non-blocking descriptors; on Linux epoll, eventfd and pidfds. (4) Cancelling a task wakes it in `sleep` or a suspending read (a read gives ECANCELED); `timeout` races the child against a sleeping sibling and awaits both; cancellation stays a request for code that computes (D96). (5) Real time in the interpreter and native code alike; `MYLA_TIME=virtual` gives the interpreter a clock that jumps to the next deadline when every task sleeps, for fast tests
+
+**Rationale.** Polling from idle workers adds no thread and costs nothing until a program uses time or I/O; io_uring would not port. A timeout that can't interrupt a sleep or a read never fires around one, so cancellation has to reach the reactor's waits. One clock everywhere keeps the interpreter and native code agreeing on `now`; the virtual clock is for tests of timeout logic, behind a switch like `MYLA_SCHED`
+
+<a id="d123"></a>
+### D123: SSA with block parameters in the IR, after a prototype
+
+*2026-11-03*
+
+**Decision.** ([[MYLA-254]]). The IR moves to SSA form: each temporary defined once, values flowing into a block as its parameters (as Cranelift, MLIR and Swift's SIL do) instead of phi nodes. A pass after the lowering promotes the scalar slots that own nothing and whose address isn't taken; owning and aggregate slots stay slots, so the ownership verifier works on them as it does. First a prototype of that pass on today's IR measures what it removes; the form changes after it
+
+**Rationale.** The optimisations D117 (3) plans (hoisting copy-on-write and bounds checks, propagating constants and copies, keeping a parameter in its register) all want each value defined once. Block parameters map onto wasm's locals and the register allocator's moves at edges; SSA only inside an optimisation pass would leave the backends without it, and no SSA would make each optimisation track every slot's writes itself
+
+<a id="d122"></a>
+### D122: Sizes per target, from a target description
+
+*2026-11-03*
+
+**Decision.** *Deferred in part by D126: wasm32 keeps 8-byte layouts for now.* ([[MYLA-254]]). The lowering takes the target's pointer size and alignment and computes sizes, field offsets, strides and cell layouts from them; each target gets its own IR, and the runtime in Myla is compiled per target. wasm uses its 32-bit memory
+
+**Rationale.** wasm's 64-bit memory is missing in Safari and slower by design (a bounds check on every access), worth it only beyond 4 GB. The sizes are already computed in one place; symbolic sizes in the IR would only buy sharing an IR between targets, which a build for one target doesn't need
+
+<a id="d121"></a>
+### D121: A pointer kind for addresses in the IR
+
+*2026-11-03*
+
+**Decision.** ([[MYLA-254]]). A temporary holding an address (of a slot, a member, an element, a string, a symbol, or loaded from a pointer field) has the pointer kind, not `uint64`; arithmetic on it goes only through `offset`, which the verifier checks
+
+**Rationale.** On wasm32 an address is an `i32` while an `int64` stays an `i64`; the optimisations of D117 (3) need to tell what may alias. The lowering knows which values are addresses, so it marks them once instead of each backend re-deriving it
+
+<a id="d120"></a>
+### D120: Memory accesses with a width
+
+*2026-11-03*
+
+**Decision.** ([[MYLA-254]], [[MYLA-247]]). The IR's loads and stores carry a width of 1, 2, 4 or 8 bytes, zero- or sign-extended on load (and `float32`); temporaries stay one class of 8-byte values. Lists store their elements at their natural size
+
+**Rationale.** One rule instead of a family of narrow instructions; it maps directly onto each target (`movzbl`/`movb`, `ldrb`/`strb`, `i32.load8_u`/`i32.store8`). An element took 8 bytes whatever its type: the sieve's 40 million flags peaked at 817 MB against C's 40 MB
+
+<a id="d119"></a>
+### D119: Each target's C calling convention for Myla's own functions
+
+*2026-11-03*
+
+**Decision.** *Changed by D130: Myla's own convention per target, each platform's C convention only at C boundaries.* ([[MYLA-250]]). Arguments and results as the platform's C convention passes them: System V on Linux and macOS x86-64 (the first six integer words in `%rdi`…`%r9`, eight floats in `%xmm0`…`%xmm7`, the rest on the stack, which the caller pops; results in `%rax` or `%xmm0`; an aggregate result through a hidden pointer in `%rdi`), AAPCS64 on aarch64, Win64 on Windows, wasm's C convention on wasm. Between Myla functions a struct or tuple argument travels by pointer, as a borrow; C's classification of small structs applies only at `extern` and `#export` boundaries ([[MYLA-166]], [[MYLA-241]]). A closure's environment is a hidden parameter in the IR, mapped per backend: the platform's static-chain register where it has one (`%r10` on x86-64), an extra first parameter on wasm, so a function value's call stays a plain call. `become` (D87) stays a guaranteed tail call: on wasm by `return_call`; natively the checker rejects a tail call that would hand over more stack words than the caller received (none while the arguments fit the registers). The frame pointer stays: frame cells and parameters are addressed from `%rbp`, and so is the debug information
+
+**Rationale.** The owner's choice among three conventions (MYLA-250): the benchmarks put call-heavy code at gcc `-O0`'s level (fib 4.7×, Ackermann 8.7× C with Myla's semantics), from arguments pushed and popped through memory. Of the three, only the platform's convention needs no adapters at the C boundary (the FFI, the runtime's platform layer, D117), is understood by debuggers, profilers and unwinders, and asks each new backend for one convention instead of two; its one cost, the stack-word rule for `become`, rarely applies. On wasm the registers-or-stack question doesn't arise (parameters are typed), which leaves the C convention as the natural choice there too
+
+<a id="d118"></a>
+### D118: The toolchain carries its standard library
+
+*2026-11-02*
+
+**Decision.** ([[MYLA-243]]). `myla`, `myla-lsp` and the compiler carry `lib/` (the standard library and the gdb script) as a generated module, `selfhost/embedded_std.my`, which `scripts/bootstrap.sh` writes from `lib/` with `tools/embed/main.my` before stage 1 and which is committed and checked like the seed. Its files are read from memory under the root `<myla>` (`<myla>/std/io.my`), through the loader's path for an editor's buffers: no file is written, on any platform. `--stdlib <dir>`, then `MYLA_STDLIB` (with `std.process.env` and its primitive `__getenv`), name a directory instead; the guess from `argv[0]` is gone. The language server answers in std's files and serves their text for `myla-std:` documents (`myla/stdSource`); the VS Code extension shows them and finds `myla` and `myla-lsp` on PATH. Libraries between Myla programs stay source packages ([[MYLA-241]]); shipping std as checked modules instead of source waits for measurements ([[MYLA-245]])
+
+**Rationale.** The owner installed `myla` with a symbolic link and had to name `lib/` on every command, and the language server knew nothing of std: the tools looked for `lib/` next to the `build/` of `argv[0]`, which a command found on PATH doesn't name, and a user who installs only the executable has no `lib/`. Reading from memory works where there is no file system (wasm) and the same on Windows, which a cache directory or `/proc/self/exe` wouldn't; one string per file costs about the text itself (about 90 KB per binary), where a list of lines cost twice that
+
+<a id="d117"></a>
+### D117: No LLVM: Myla's own backends from its IR, the runtime in Myla
+
+*2026-11-02*
+
+**Decision.** *(4) narrowed by D125 (2): LLVM's assembler and linker (clang, ld.lld, wasm-ld) are allowed as external tools; its optimiser and code generation still aren't.* ([[MYLA-62]], [[MYLA-160]]; replaces the LLVM plan of [[MYLA-62]]). (1) Other CPUs and platforms come from backends of Myla's own written from the IR ([[Architecture/IR]]), as the x86-64 one is: wasm and aarch64 first. (2) The runtime moves from hand-written x86-64 assembly to Myla compiled through the IR, over a thin platform layer per target (Linux system calls, Windows' system DLLs, macOS's libSystem, a wasm host's imports, [[MYLA-162]]), so each new backend only has to translate the IR. (3) The optimisations Myla's costs call for (inlining, fewer reference-count operations, bounds checks proven away) are done on the IR, in SSA form where a pass wants it. (4) External tools stay allowed where a platform needs them (its assembler or linker, as `as` and `ld` today); LLVM is not one of them. Bringing it back takes a new decision, and only if measurements show a gap the IR can't close ([[MYLA-242]]). (5) Before the first new backend, the plan is de-risked: the gap to C measured, the runtime's port sized, and the IR's open points (a pointer kind, sizes per target) settled ([[MYLA-160]])
+
+**Rationale.** The owner's decision after weighing what LLVM buys. Its optimiser helps less than it seems: Myla's main costs (reference counting, copy-on-write, bounds checks) are invisible to LLVM, which is why Swift optimises reference counting in its own IR. Its targets cost a C++ toolchain in a self-hosted project with no dependencies (D2, D101), slow compiles (the self-compile takes 0.8 s), interfaces that change every release, and a poor fit for Myla's own calling convention, guaranteed tail calls (D87) and suspended frames (D90). The C calling conventions a C FFI needs are left to the language front end by LLVM anyway. The expensive part of a new platform is the runtime, which LLVM doesn't port. Go and OCaml show that a language's own backends can reach many targets with fast compiles and good code
+
+<a id="d116"></a>
+### D116: `#test` on methods
+
+*2026-11-01*
+
+**Decision.** ([[MYLA-236]]). A method takes `#test` cases, written above it inside its `impl`; the receiver is the first argument (`#test(Counter { n: 2 }, 3)[5]` above `fun plus(self, k: int) -> int`), and for a `var self` method only the result is compared. The report names a case `Type.method #n` (the method's checked name: `int32.double` for a method on `int`). Not allowed: methods of a generic `impl` or with their own type parameters (as for generic functions), actor methods (the receiver is a running actor, not a value), `async` methods (as for functions), and any attribute but `#test` on a method. Cases run in source order, functions and methods alike
+
+**Rationale.** The owner's decision: methods are 46 % of the self-hosted compiler's value-returning functions, and generated test cases ([[MYLA-184]], D109) need them; value semantics make the receiver an ordinary argument
+
+<a id="d115"></a>
+### D115: CI runs the burn suite against the bootstrapped toolchain
+
+*2026-11-01*
+
+**Decision.** ([[MYLA-216]]). The burn job bootstraps (from the seed, D101) and runs the suite with the resulting `build/myla` and `build/myla-lsp`; an artifact or cache shared with the bootstrap job only if measuring on a runner says the bootstrap costs too much ([[MYLA-235]])
+
+**Rationale.** The owner's decision, following the review's recommendation: CI tests what users run; the bootstrap takes seconds
+
+<a id="d114"></a>
+### D114: Documentation plan
+
+*2026-11-01*
+
+**Decision.** ([[MYLA-213]]). First a burn test that extracts every `myla` block of the wiki and the README, checks it and compares its printed output with the comments ([[MYLA-233]]); then a tutorial of 10–15 chapters in the wiki following the examples' order, with a "Why Myla" page, written after the ergonomics round (D102 to D104) and reused by the website ([[MYLA-234]]); the standard-library reference is generated with the standard-library round (D113)
+
+**Rationale.** The owner's decision, following the review's recommendation: protect the docs first; write the tutorial once the code it shows has stopped changing
+
+<a id="d113"></a>
+### D113: The standard-library round
+
+*2026-11-01*
+
+**Decision.** *Format specs settled by D139 (Rust's grammar); `std.str`, `std.char`, `std.sort` and the integer `min`/`max`/`abs` still to come ([[MYLA-189]]).* ([[MYLA-211]]). After D103 (methods on builtin types): the pure modules first, written in Myla (`std.str`, `std.char`, `std.sort`, `min`/`max`/`abs`, format width and precision in f-strings as `{x:>8.3}`), sorting through an `Ord` trait (derivable) plus `sort_by` with a comparator; then I/O and processes, which return `Result<T, IoError>` with an enum of causes, with an explicit `close` on file handles plus a scoped helper (`defer` follows D107). Each duplicated helper in the repository is deleted when its module lands ([[MYLA-189]], [[MYLA-190]])
+
+**Rationale.** The owner's decision, following the review's recommendation: modules written in Myla cost nothing per implementation; only new primitives do
+
+<a id="d112"></a>
+### D112: Frame cells shared by scope
+
+*2026-11-01*
+
+**Decision.** ([[MYLA-210]]). In the native backend's frame layout, the slots of disjoint lexical scopes and of different `match` arms share frame cells; a liveness analysis only if measurements after that still show a need ([[MYLA-183]])
+
+**Rationale.** The owner's decision, following the review's recommendation: the assembly backend stays the default and builds `build/myla`, so the gain (deeper recursion in the interpreter, smaller async frames) lands where users feel it
+
+<a id="d111"></a>
+### D111: Tree-sitter output in the repository
+
+*2026-11-01*
+
+**Decision.** ([[MYLA-209]]): the generated grammar, `src/parser.c` and the queries stay (the tree-sitter convention, so editors can build the grammar from the repository); the six language bindings and their packaging files go and are regenerated when a package is published ([[MYLA-232]]); generating everything in CI waits for a consumer
+
+**Rationale.** The owner's decision, following the review's recommendation: keep what an editor needs, drop what nobody uses
+
+<a id="d110"></a>
+### D110: Depth-first scheduling
+
+*2026-11-01*
+
+**Decision.** ([[MYLA-207]]). Every runner runs the newest ready task of its own queue first (thieves take the oldest), and the interpreters run a child task as soon as it is spawned, so the order on one worker stays identical across runners; the order across several workers is unspecified; `MYLA_SCHED` (FIFO, LIFO or a seed) makes the stress suite reproducible and lets it explore interleavings ([[MYLA-231]]). Replaces the FIFO policy of the D9x runtime decisions
+
+**Rationale.** The owner's decision, following the review's recommendation: FIFO expanded task trees breadth-first, 3.3 GB against 631 MB on one test; depth-first keeps memory proportional to the depth and the parity of order
+
+<a id="d109"></a>
+### D109: `#test` coverage of the self-hosted compiler: at least 80 %, softly enforced
+
+*2026-11-01*
+
+**Decision.** ([[MYLA-184]]). A burn test reports, per module of `selfhost/` and overall, the share of value-returning functions with `#test` cases, and warns (without failing) while the overall share is below 80 %; the convention in [[Development/Conventions]], the `myla` skill and [[Architecture/Self-hosted-compiler]] says so. `examples/` stays strictly enforced
+
+**Rationale.** The owner's decision: the convention becomes measurable and true as a target; 95 of 1,259 functions (8 %) had cases on 2026-10-31
+
+<a id="d108"></a>
+### D108: Splitting the native backend
+
+*2026-11-01*
+
+**Decision.** *"Later by the LLVM backend" changed by D117: there is none; the other backends are Myla's own.* ([[MYLA-217]]). Now: one frame-layout record shared by the parts of the code generator (and later by the LLVM backend), and one visitor for the AST walks that collect names ([[MYLA-185]]). The runtime leaves `codegen.my` when it moves off assembly ([[MYLA-162]]), with no `.s` templates before that; the Python backend's runtime strings stay as they are (D101)
+
+**Rationale.** The owner's decision, following the review's recommendation: the layout record is needed by any second backend; the runtime code is about to be rewritten anyway
+
+<a id="d107"></a>
+### D107: The next concurrency slice
+
+*2026-11-01*
+
+**Decision.** *The reactor came sooner, by D124.* ([[MYLA-212]]): the reentrancy warning of D95 through `self` methods ([[MYLA-171]]), a `yield` builtin ([[MYLA-228]]; named `task.yield()`, the owner's choice on 2026-11-02) and `defer` ([[MYLA-229]], its semantics a decision of their own). Sleep, timers, timeouts and suspending I/O on a reactor wait for the runtime off assembly ([[MYLA-230]], [[MYLA-162]]); async trait methods and a non-reentrant method kind wait for a program that needs them
+
+**Rationale.** The owner's decision, following the review's recommendation: a known hole and small, general features first; a reactor is far cheaper to write once in the new runtime than twice in hand-written assembly
+
+<a id="d106"></a>
+### D106: Runtime memory
+
+*2026-11-01*
+
+**Decision.** ([[MYLA-206]]). The task runtime reserves one arena per worker that can exist (`MYLA_THREADS`, at most 32) instead of always 32; every worker stack gets a `PROT_NONE` guard page and an alternate signal stack of its own, so an overflow on a worker is reported as `runtime error: stack overflow` like one on the main stack ([[MYLA-172]]). Arenas that grow lazily wait for the runtime off assembly ([[MYLA-162]])
+
+**Rationale.** The owner's decision, following the review's recommendation: the two small fixes now, the allocator rework where it is cheaper to write
+
+<a id="d105"></a>
+### D105: Maps iterate in insertion order
+
+*2026-11-01*
+
+**Decision.** ([[MYLA-179]]). Every walk over a map (`for k in m`, its keys, its entries) visits the keys in the order they were first inserted; removing a key and inserting it again moves it to the end. The same in every implementation
+
+**Rationale.** The owner's decision: deterministic output that `#test` cases can pin, and the order the Python interpreter already had
+
+<a id="d104"></a>
+### D104: The ergonomics round
+
+*2026-11-01*
+
+**Decision.** ([[MYLA-215]]). (1) `if` is an expression: `let x = if c { a } else { b }`, each branch block ending in an expression, `else` required; no ternary operator ([[MYLA-222]]). (2) Compound assignment `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`, meaning `x = x op y` with the place evaluated once ([[MYLA-223]]). (3) A newline inside `()` or `[]`, inside the braces of a struct or map literal, or after a binary operator that ends a line does not end the statement; a line that starts with an operator still starts a new one ([[MYLA-224]]). (4) A trailing comma is allowed after the last element of every comma-separated list ([[MYLA-225]]). (5) `if let` and `while let`, as sugar over `match` ([[MYLA-226]]). (6) Checking generic bodies against their trait bounds waits until the standard library needs it ([[MYLA-227]])
+
+**Rationale.** The owner's decision, following the review's recommendations: shorter everyday code; (1) to (5) are sugar the front end resolves, so the backends are untouched
+
+<a id="d103"></a>
+### D103: Builtin types have methods
+
+*2026-11-01*
+
+**Decision.** ([[MYLA-204]]). `impl` blocks on builtin types (`[T]`, `Map<K, V>`, `str`, `char`, the numeric types) are allowed in the standard library and in programs; the builtin collection and string functions become methods (`xs.push(v)`, `s.len()`, with `var self` where they change the receiver). The free forms stay, with a deprecation warning, until the repository's code has moved, then they go: one call style ([[MYLA-221]])
+
+**Rationale.** The owner's decision: two styles for the same kind of call were the largest source of code that looks right and fails (the owner fell for it too); the standard library gets a natural home for `std.str` and the rest
+
+<a id="d102"></a>
+### D102: `float` is `float64`
+
+*2026-11-01*
+
+**Decision.** ([[MYLA-203]]; changes D19). The alias `float` means `float64`, and a float literal without a suffix is a `float64`; `float32` and the `f32` suffix stay ([[MYLA-220]])
+
+**Rationale.** The owner's decision: 64 bits is the default of every language Myla's users know; float32 as the default surprised everyone and needed warnings in the docs
+
+<a id="d101"></a>
+### D101: The bootstrap starts from a committed assembly seed; the Python toolchain is frozen, then removed
+
+*2026-11-01*
+
+**Decision.** ([[MYLA-201]]; replaces D71). `bootstrap/seed.s` is the self-hosted compiler's own generated assembly: `as` and `ld` turn it into stage 1, which compiles `selfhost/`, and the stages go on to the fixed point as today ([[MYLA-218]]). The seed only has to compile the compiler's own source; what the compiler emits for programs (new system calls, IPC, a C FFI, LLVM output, other platforms) is not limited by it. The compiler's source uses a new construct only after a seed that knows it is committed (change the compiler, regenerate the seed, then use the construct). Other hosts bootstrap by cross-compiling from x86-64 Linux, or later from a seed of their own. The Python toolchain gets no new features from now on, and is removed with its interpreter once the seed bootstrap works and the gates compare the self-hosted interpreter with native code ([[MYLA-219]]); the self-hosted interpreter stays (the REPL, Myla in the browser). The branch `backup/python-toolchain-final` keeps the last state with the whole Python toolchain
+
+**Rationale.** The owner's decision: a bootstrap that closes no door on later low-level integrations, without six implementations of every change. A seed built by the compiler has every capability the compiler has, where the Python backend was already behind; committing a generated stage 0 is what Go and Rust do with binaries. 6.2 MB of assembly text (0.6 MB compressed in Git) stays auditable, anyone can regenerate and compare it, and it needs only `as` and `ld` (D1)
+
+<a id="d100"></a>
+### D100: Calling a primitive from a program is a warning
+
+*2026-11-01*
+
+**Decision.** ([[MYLA-186]]). A call of one of the standard library's `__` primitives (`__write`, `__getcwd`, `__run`, …) from a function outside the standard library (one not named `std$…` after linking) is accepted, with a warning at the call in both checkers (`'__getcwd' is a primitive of the standard library, not meant to be called from a program`, and a help line); inside the standard library it is silent
+
+**Rationale.** The owner's decision: rejecting them is too hard on code that knows what it does (a new std function in the making, the self-hosted interpreter, which implements them); a warning still tells everyone else
+
+<a id="d99"></a>
+### D99: An awaited `var self` method on a place in an actor writes back
+
+*2026-11-01*
+
+**Decision.** ([[MYLA-169]]; extends [[MYLA-142]]). Awaiting an async `var self` method of a struct whose receiver is a field of the actor's `self` (or a field or list element inside one) works as for a local place: the method gets a copy (deep, natively, since it runs off the actor), the indices of the place are computed once before the call, and the method's final `self` is written back to that place when it returns, with the actor held again. Changes the actor's other calls make to the same place while the method waits are replaced by the write-back
+
+**Rationale.** The owner's decision: the same solution as for list elements. It keeps value semantics (the method's `self` is a value), it gives one answer in every implementation (the Python interpreter changed the field in place, the self-hosted interpreter wrote back, native code refused it), and the lost update is the reentrancy hazard D95 describes, now with a defined outcome
+
+<a id="d98"></a>
+### D98: An invalid `as char` traps at run time
+
+*2026-11-01*
+
+**Decision.** ([[MYLA-177]]). A cast from an integer to `char` gives the code point when it is a Unicode scalar value (0 to 0x10FFFF, not a surrogate 0xD800 to 0xDFFF), and is otherwise a runtime error at the cast: `invalid char: 55296 is not a Unicode scalar value` in the interpreters, `invalid char` from native code (whose messages carry no values, MYLA-17). Casts from `uint8` need no check
+
+**Rationale.** The owner's decision, like an index out of range: a `char` is documented as a Unicode scalar, and an invalid one crashed the interpreter when printed and printed garbage natively
+
+## October 2026
+
+<a id="d97"></a>
+### D97: A failure ends the program at once
+
+*2026-10-31*
+
+**Decision.** ([[MYLA-150]]; supersedes D89 (1)'s holding of a child's failure for its parent's `await` or scope end, and D94 (1) and (3)). (1) A failure (a panic, a runtime error or `exit`) in any task ends the program: the first one claims it, and every other task, the entry's too, is cancelled: it stops at its next suspension point as D94 (2) says. (2) Once no other task runs, the failure is reported as the entry's would be (a panic's message and place, `exit`'s code). (3) A later failure, and a cancelled task's stopping, isn't reported. (4) `task.cancel` used as a value, not called, is an error (D96)
+
+**Rationale.** A failure can't be caught, so it always ended the program, but only once its parent awaited the failing child or ended its scope: a parent awaiting a looping child first, or `task.all` waiting for its first function while a later one failed, waited for ever. The user chose to let failures through at once for every child, as Swift's task groups do; which of two failures at about the same time is reported now depends on timing, and natively the per-subtree cancelling of D94 becomes one flag
+
+<a id="d96"></a>
+### D96: Cancelling a child task by asking it
+
+*2026-10-31*
+
+**Decision.** ([[MYLA-149]], from the concurrency stress tests, [[MYLA-144]]; supersedes D94 (4)). (1) `task.cancel(a)` of `std.task` takes the name of an `async let` of the calling function (not of a lambda in it), sets that child task's "asked to stop" flag and goes on; the compiler takes the call itself, as `push`. (2) `task.cancelled()` is true in a task asked to stop or below one (its children, started before or after the request); false elsewhere. (3) Nothing is stopped: the child checks the flag where it can stop safely and runs to its end, `await a` gives what it returned, scopes wait for their children as before; cancelling an ended child does nothing
+
+**Rationale.** The stress test of a resource taken and given back (test 7) needs a program to stop a task without losing what it holds, and its stale result (test 9) to keep an old request from publishing. A cooperative flag, the user's choice, leaves every stop at a place the program chose, so cleanup is ordinary code and nothing new can be cut off midway (Swift's `Task.isCancelled`, Kotlin's `isActive`); functions of `std.task` add no syntax
+
+<a id="d95"></a>
+### D95: Warnings, and one for actor state changed across an await
+
+*2026-10-31*
+
+**Decision.** ([[MYLA-146]], from the concurrency stress tests, [[MYLA-144]]; D89 (2) unchanged). (1) Both checkers can give warnings: diagnostics that don't stop the program, printed (`warning: …`, with their place, notes and help, as errors are) by `myla run`, `build`, `check` and `test` of both CLIs before the program is run or built, published by the language server with severity 2, and given by `check --canonical` as `warn` lines before `ok`. (2) The first: in an actor's async method, a field of `self` changed (assigned, or by `push`, `pop`, `remove`, `append`) after an `await`, when a condition examined it (directly or through a local read from it) before that `await` and nothing examined or changed it since; or when it is set from a local read before the `await`. Each statement holding an `await` starts a new epoch; the walk goes through the method in order, both branches of a condition one after the other, loops once, lambdas left out
+
+**Rationale.** Actors stay reentrant, so call cycles can't deadlock, but an invariant checked before an `await` can be broken after it: the stress test's shop sold its last item twice. The user chose a warning, which needed warnings; the rule catches the common shapes (a check, then a change after the `await`; a value read, then written back) and stays quiet for the two ways out (checking again after the `await`, changing the field before it)
+
+<a id="d94"></a>
+### D94: Failing scopes cancel their children
+
+*2026-10-31*
+
+**Decision.** *(1) and (3) superseded by D97: a failure ends the program at once; (4) by D96: `task.cancel` and `task.cancelled`.* ([[MYLA-147]], from the concurrency stress tests, [[MYLA-144]]; extends D89 (1)). (1) When a failure (a panic, a runtime error or `exit`) is raised in a task, its own or a child's at the child's `await` or its scope's end, every child task still running in the task's open scopes is cancelled, and with each its own children. (2) A cancelled task runs on until its next suspension point at which it gives up its worker (waiting for a child task, the turn after an awaited call, waiting for a busy actor) and stops there: the rest of its body doesn't run. An awaited call of an async function that doesn't suspend is no such point, and a task that never reaches one (a loop without such an `await`) is not stopped. (3) The failing task waits until its cancelled children have stopped, then the failure goes on as D89 says: to its parent's `await` or scope end, or in the entry's task to the end of the program. (4) Programs can't cancel or ask whether they are cancelled: no syntax and no library
+
+**Rationale.** A child failing while its sibling looped forever left both interpreters waiting for the sibling at the scope's end, for ever, and native code ended the program without waiting, so a failing task's children could outlive their scope. Cancelling keeps "no task outlives its scope" and lets the failure through. Since Myla can't catch a failure, nothing needs a cancelled task's result or cleanup; an explicit API (tests 7 and 9 of the plan) waits for a decision of its own
+
+<a id="d93"></a>
+### D93: A lambda can't change what it captures
+
+*2026-10-31*
+
+**Decision.** ([[MYLA-145]], from the concurrency stress tests, [[MYLA-144]]; supersedes "mutation affects only the copy" of D48). Assigning to a captured variable, to a field or element of one, or changing it with `push`, `pop`, `remove`, `append` or a `var self` method, inside a lambda, is a type error in both checkers ("a lambda can't change 'x', a variable it captures: it holds a copy of its own"). A lambda's own parameters and locals stay changeable; shared state lives in an actor
+
+**Rationale.** A change to a lambda's copy reached neither the variable nor, depending on the implementation, the lambda's next call: two callbacks counting into a captured counter left it at 0 without a word, and the implementations disagreed on whether the copy lasted between calls. Rejecting it turns a silent lost update into a compile-time error, as Swift does for the captures of concurrent closures
+
+<a id="d92"></a>
+### D92: The native runtime's threads: actor executors, deep copies by the sender, `MYLA_THREADS`
+
+*2026-10-31*
+
+**Decision.** ([[MYLA-137]], under D89 (2–4) and D90). (1) An actor has an executor, as in Swift: a running flag and a queue of frames waiting for it, at the end of its cell. A task entering the actor's code (a call into it, an async method's start and every resumption after an `await` in it) runs on if the actor is free, else queues its frame there and its worker moves on; leaving it (before every `await` in its code, and at the end) hands the actor to the next frame queued, which goes to the run queue still holding it. No worker ever waits for an actor. (2) Every suspension is a tail call into the runtime with the frame's resume point already stored (parking on a child, yielding a turn, entering an actor), so a frame is published only once its function has left it and another worker may resume it at once. (3) Values cross by deep copy (D89 (4)), made by the sender while it alone holds them: an `async let`'s captures by the parent into the child's environment, which the child takes over; an actor method's arguments by the method as it starts (its caller waits for it meanwhile), its result by the method before it leaves the actor. A child's result needs no copy: the child has ended. Actor handles are shared by design: their cells' counts are atomic. (4) The workers are one per CPU unless the environment variable `MYLA_THREADS` says how many; the tests that depend on the one-thread order run with `MYLA_THREADS=1`
+
+**Rationale.** (1) The user's choice over a lock per actor: no worker blocks, at the cost of a hop through the actor's queue when it is busy and more runtime. (2) Storing the state after publishing would race with the worker that resumes the frame. (3) Copying where one thread holds the value is what keeps every other count plain; a child's domain is dead when its result is read. (4) Output order between tasks is undefined with several workers (D89 (3)); one worker keeps the order the self-hosted interpreter has, which the held-failure tests check
+
+<a id="d91"></a>
+### D91: Native concurrency: one thread first, the self-hosted backend first
+
+*2026-10-31*
+
+**Decision.** ([[MYLA-137]], [[MYLA-138]]; changes D89 (7) and the "both backends" of D89 (5)). (1) [[MYLA-138]] comes before [[MYLA-137]]: the stackless lowering of D90 runs first on an executor with one thread, so the concurrency parity programs run natively and are held to the interpreters; [[MYLA-137]] then makes the executor multi-threaded (OS threads, `futex`, a heap per thread), with the same programs and stress runs as its gate. (2) Only the self-hosted backend compiles concurrency for now; the Python backend, which has no IR, keeps refusing concurrent programs, and whether it ever compiles them is decided later
+
+**Rationale.** (1) A runtime of threads, parking and per-thread heaps can only be tested through compiled async code; with one thread first, every later step has the parity programs as its gate, and a bug in the lowering isn't mistaken for a race. (2) D90 is a decision about the IR, which the Python backend doesn't have; it needs it only to bootstrap the self-hosted one, which compiles no concurrency
+
+<a id="d90"></a>
+### D90: Async functions in the IR: heap frames and continuations
+
+*2026-10-31*
+
+**Decision.** ([[MYLA-138]], under D85 and D89 (5)). (1) Every slot of an async function lives in its heap frame: a slot has a home, the stack or the frame, and a backend addresses a frame slot from the frame's pointer instead of `%rbp`; the instructions that reach slots (`addr`, `load`/`store`, `drop`, `init`, `moved`, `bind`) are unchanged. (2) A new terminator `suspend L`: the function stores where it stands and returns to the executor, which resumes it at `L`; for the verifier it is a `jmp L`, so owned slots stay owned across it. (3) Continuations, as Swift: an async function is called with a fresh frame holding its arguments and its caller's continuation (the caller's frame and resumption point); when it finishes it resumes its caller directly with a guaranteed tail call (D87). A task is a chain of frames, and the executor runs the frames that are ready. (4) To start with, a frame is a heap cell of the thread's heap, its size known statically (the IR is monomorphic); a per-task frame allocator can follow, measured
+
+**Rationale.** (1) Putting every slot in the frame needs no liveness analysis, keeps the verifier checking ownership in async code, and leaves synchronous code untouched, as D89 (6) wants: only code that can suspend pays. (2) A terminator the verifier understands keeps the checks on every path, where a `ret` with a status would need an exemption. (3) Resuming the caller directly costs one jump per level when a chain finishes, where polling would walk the chain from the task's root again at every wake; `become` already gives the guaranteed tail calls it needs. (4) Static sizes make a frame an ordinary allocation; a faster allocator is an optimisation for later
+
+<a id="d89"></a>
+### D89: Concurrency: Swift-style actors, stackless and multi-threaded
+
+*2026-10-31*
+
+**Decision.** *(1)'s holding of a child's failure superseded by D97; (1)'s "no channels in the first version" ended by [[MYLA-351]]: `std.task` has channels, a library over generic actors and notifiers, not a construct of the language, and like them they can wait for each other (see the Concurrency page's guarantees); (3)'s FIFO replaced by D110 (depth-first); (7)'s phasing changed by D91.* ([[MYLA-61]]; the syntax and the rules follow on [[Language]] pages). (1) `async fun` may suspend; `await` marks every suspension; an `actor` is a reference type whose state only its own methods reach, and every call into it from outside is awaited; structured tasks only: `async let` and task groups, and a scope waits for its children; no detached tasks and no channels in the first version. (2) Actors are reentrant: a method that awaits doesn't hold the actor, so call cycles can't deadlock and an actor's state may change across an `await`. (3) Tasks run in parallel on a pool of OS threads; the order of output between tasks running at once is not defined, and each `print` writes its line at once. (4) Values crossing an actor or task boundary (a method's arguments and results, a child task's captures and result) are copied deeply, so no reference count is shared between threads: counts stay plain and each thread allocates from a heap of its own. They must be sendable: scalars, `str`, actor handles, and lists, maps, structs, tuples, enums and function values made of sendable values. (5) The native backends compile `async` functions stackless (state machines with heap frames); how the IR holds those frames is a decision of its own under D85. (6) The interpreters: the Python interpreter runs each task on a Python thread; the self-hosted interpreter keeps its synchronous tree walker for code that can't suspend and evaluates what lies on the path to an `await` (an async function's body, the statements and expressions containing one, which the checker marks) with an async evaluator, compiled stackless. (7) Phasing: the semantics first (the Language pages, both checkers, the Python interpreter), then the native runtime (threads, per-thread heaps, the executor), then the stackless lowering in both backends, then the self-hosted interpreter
+
+**Rationale.** (1) Swift's model gives safety from the checker instead of the runtime failures the Rust prototype showed (channels that never closed, tasks killed at the end of `main`, actors deadlocking on themselves): isolation is static, and nothing outlives the scope that started it. (2) Reentrancy is what makes call cycles safe; non-reentrant actors deadlock in ways a checker can't rule out. (3) Parallelism is the point of tasks; a single-threaded executor was the simpler start, but a later switch would change what programs may assume. (4) Myla's value semantics make a deep copy the natural meaning of sending, and it keeps every retain and drop a plain instruction (atomic counts would slow single-threaded code too). (5) Stackless is Swift's way and keeps tasks cheap; it is D85's heaviest pressure point, so its IR form is decided when the lowering is designed. (6) Only code that can suspend pays for it, as in Swift. (7) The interpreter defines the semantics; the parity tests then hold every later step to it
+
+<a id="d88"></a>
+### D88: Aggregate parameters by value where `become` hands one over
+
+*2026-10-29*
+
+**Decision.** ([[MYLA-131]]). (1) A struct, tuple or enum (or a value of a type parameter) that a `become` passes to a function or method no longer has to be (a part of) one of the function's parameters. The checker records each parameter a `become` passes such a value to, as it records heap values (D87). Both native backends pass those parameters by value: the aggregate's words go into the argument words, owned by the callee, which drops what they hold at its end. Every caller of such a function copies the value there and retains what it holds; so do the adapter from the closure convention and partial applications. Every other aggregate parameter stays a borrowed pointer to the caller's storage. (2) Calls through a function value keep passing pointers, so `become` through one still needs its aggregate arguments to be (parts of) parameters. A `var self` receiver stays a pointer, and `become` still calls a `var self` method only on `self`. (3) The copy is taken into the outgoing words before the jump, so D87's rule against passing a part of `self` to a `var self` method goes
+
+**Rationale.** (1) It lifts the restriction that hurt most (a state machine passing its next state, a recursion building a struct) at a cost only to the functions a `become` targets this way, and with D87's own mechanism, so both backends agree. Passing small aggregates by value everywhere was left out: 920 of the compiler's 955 non-`var self` aggregate parameters own heap memory, whose retain and drop may cost more than the pointer saves, and that would need measuring first. (2) A function value's convention is fixed by its type: by value for all of them would make every closure call copy. (3) The copy MYLA-123 takes for such a call no longer lives in the frame
+
+<a id="d87"></a>
+### D87: Guaranteed tail calls: `become`
+
+*2026-10-29*
+
+**Decision.** *(3)'s Python backend was retired by D101; the self-hosted toolchain keeps the guarantee.* ([[MYLA-128]], details: [[Language/Statements]]). (1) `become f(args)` (also `become x.m(args)`, `become g(args)` with `g` a function value) is a statement that ends the function like `return f(args)` and guarantees the call doesn't grow the stack, in every implementation (both interpreters, both native backends) and with `-g`; a `return` of a call stays an ordinary return, which the self-hosted backend still turns into a jump when it can. `become` is a reserved word. (2) The checker accepts it where a `return` could stand in a function's body (not a lambda's), when the callee's result type is the function's (or both have none) and no `?` follows the call; and it rejects an argument it couldn't pass without the caller's frame: a struct, tuple, enum or function value, or a value of a type parameter, that isn't (a part of) one of the function's parameters (those live in the caller's storage). A function value called this way must be (a part of) a parameter, and so must its arguments that may own heap memory (it only borrows them). A direct callee takes those owned: the checker records each parameter a `become` hands such a value to, and both native backends pass it owned (overriding D86's choice); a parameter a `become` passes on to a function value is borrowed, so one that is both is an error. A `var self` method is called only on `self`, and gets no struct, tuple or enum that is a part of `self`. (3) The interpreters run `become` on a trampoline (the loop that runs a function goes on with the callee and its arguments instead of recursing); the native backends drop the function's owners and jump (the self-hosted IR ends the block with a `become` terminator after the call); the Python backend too, which takes callee-pops (`ret $8n`) as the self-hosted one did ([[MYLA-126]]), owned parameters for the recorded ones, and an adapter from the closure convention that jumps
+
+**Rationale.** (1) A guarantee the programmer can rely on needs a mark the checker can verify; an implicit guarantee for every call in tail position would have to hold for arguments that live in the frame the call leaves, and each failure would be a silent stack overflow. Rust's proposed `become` reads as what it does and covers mutual recursion and state machines, which a per-function `tailrec` doesn't. Debug builds keep it, or they would overflow where release builds don't. (2) What the checker accepts is what can be passed without the caller's frame: scalars, heap values handed over or kept alive by the caller's caller, and aggregates the caller's caller holds. A type parameter may stand for either, so it is checked as both. The checker records the handovers so both backends agree on the owned parameters. Lambdas are left out to keep the first version small (a lambda can call a function that uses `become`); a `var self` receiver other than `self`, or a part of it passed alongside, would need a write-back or a copy after the call. Owned aggregate parameters (a copy in the outgoing argument words) would lift the restriction on aggregates and are left for later. (3) The guarantee is the language's, so the reference implementations keep it too; the Python backend stays an independent check of the self-hosted one (D71)
+
+<a id="d86"></a>
+### D86: Owned parameters, chosen by the compiler
+
+*2026-10-29*
+
+**Decision.** *(5) changed by D119: the caller pops the arguments it pushed.* ([[MYLA-127]], details: [[Architecture/IR]], "Lowering ownership"). (1) A parameter of a function is either borrowed (as before: the caller keeps its reference, nothing in the callee drops it) or owned: the caller hands its reference over, the callee drops it on every exit unless it moves it on. The language has no keyword for it; the self-hosted compiler chooses, and the interpreters, which have no reference counts, see no difference. (2) It chooses owned for a parameter that is a string, list, map or builder when the function keeps it as a whole value (returns it, stores it in a `var`, a field, an element, a map or a payload, pushes it, or captures it) and its calls pass it a new value (a call's result, a concatenation, a list or map literal, or a variable right in a `return`, its last use) more often than another variable; aggregates, `self` and the parameters of lambdas stay borrowed. (3) A caller hands over an owned temporary and retains anything else; calls through function values keep borrowed parameters, so the adapter of a named function and a partial application retain what they pass to an owned parameter. (4) A last use moves: in a block, a retain of the whole value an owning slot (a local or an owned parameter) holds, followed by that slot's drop with nothing reading it in between, hands the slot's reference over; a slot something borrows from keeps its reference. (5) A tail call drops the owners nothing it passes depends on before it jumps, and every function pops the arguments its caller pushed (`ret $8n`), so a call in tail position can take owned arguments and any number of them
+
+**Rationale.** (1) Which convention a parameter has changes no result, only who releases a reference, so it is an optimisation the compiler can choose; a keyword would ask programmers to reason about reference counts, which the language otherwise hides. (2) Owned pays where callers pass values they don't keep and the callee keeps them (no retain and drop around the call) and is what lets a recursion threading a list or string jump instead of call; it costs where callers pass variables they keep (a retain at each call site instead of one in the callee), which the census of call sites avoids. On the compiler compiling itself it changes neither the instructions nor the time, and its scan of every body costs about 1.4% of the self-compile. (3) Function values are called without knowing the callee, so their convention has to be fixed. (4) Without moving, an owned value would be retained by whoever takes it and released by the parameter, giving back the pair it saves; borrowers see the value through the owner's reference, so theirs must stay. (5) With the caller popping, a callee with more argument words than its caller couldn't reuse the frame (D85's pressure points)
+
+<a id="d85"></a>
+### D85: The IR is stable
+
+*2026-10-28*
+
+**Decision.** *(4) changed by D117: the runtime is Myla, compiled through the IR; (5)'s pressure points were met by D90, D92 and D120–D123.* ([[MYLA-109]], details: [[Architecture/IR]], "Stability"). (1) The instruction set, the terminators, the model of slots and temporaries and what each means ([[selfhost/ir.my]], the page's "The IR") are stable: a backend may rely on them. (2) A new instruction comes with its entry on the IR page, its text form, the verifier's rule and its code in every backend, in one change; changing what an existing instruction means, or removing one, needs a new decision. (3) Free to change without one: which instructions the lowering emits for a construct, and how a backend carries them out (instruction selection, registers, the frame), as long as the verifier accepts every function and the gates pass. (4) Not part of the IR, and so for each backend to provide: the runtime (hand-written x86-64 assembly, called with the System V argument registers), the per-type retain, drop and clone walks behind `retain`, `drop` and `cow`, and the thunks and environment release functions of function values; [[MYLA-62]]'s decision settles how an LLVM backend gets them. (5) Two pressure points are known, each a decision of its own when it comes: temporaries have one class, 8-byte values in general-purpose registers (floats are moved to `%xmm` for every operation; SIMD vectors or 128-bit integers would need wider temporaries, register classes and a caller-saved allocator); and addresses are untyped integer temporaries (`uint64`), which LLVM's provenance and alias analysis, and references in the language, would want as a pointer type, best settled with [[MYLA-62]]. Five structural assumptions are named with them: calls never end a block, so nothing leaves a function between instructions (unwinding drops on `panic` would need calls with an unwind successor and cleanup blocks the verifier follows); slots live in the stack frame (stackless coroutines, as C#'s and Python's state machines and Swift's async functions compile to, need the slots of a suspended function in a heap frame, by a lowering that hides them from the verifier and the allocator or by a new home for slots, and Swift's split functions also guaranteed tail calls and a second calling convention; stackful coroutines need only the runtime); `retain` and `cow` assume one thread (shared values would need atomic counts or a type that keeps them from being counted); sizes, offsets and the cell layout `elem`, `append` and `pop` assume are constants in the IR, which is therefore lowered per target; and the IR is monomorphic (decision 3 of D79), so code shared between instances would need sizes and walks from runtime type descriptors
+
+**Rationale.** (1) Nothing in the instruction set changed after function values went through the IR ([[MYLA-106]]): making it the only path, the optimisations of [[MYLA-108]] and the instruction selection, register allocation and borrowing of [[MYLA-120]] to [[MYLA-122]] needed only the lowering or the backend, so the form has stopped moving where a second backend would feel it. (2) Every backend must understand every instruction, and the verifier is the oracle for ownership (D79, decision 7), so they change together or not at all. (3) Freezing the lowering or the backend's choices would stop the optimisations the IR exists for; the verifier and the parity gates already guard them. (4) These are the hand-written parts outside the IR today; they, more than the IR, are the work of reaching other targets (Windows, wasm). (5) Thought experiments with SIMD and references found the two limits, and ones with unwinding, coroutines, threads, a second target and shared generic code the five assumptions; naming them makes stable mean that changes are deliberate and these are the expected ones, not that nothing will change. References otherwise mostly need the instruction set the IR has (`addr`, loads and stores through pointers, which `var self` already uses); what they break are the language's guarantees the lowering relies on (immutable `let`s for [[MYLA-122]]'s borrowing, aliasing only through a `var self` receiver for [[MYLA-123]], no pointers into lists that grow or are copied on write)
+
+<a id="d84"></a>
+### D84: The checker goes on after a declaration's error
+
+*2026-10-28*
+
+**Decision.** ([[MYLA-110]], details: [[Architecture/Type-checker]], "Going on after a declaration's error"; supersedes D80 (2) on the declaration phases). (1) Every declaration phase records the error of each part and goes on: a type that fails (in a signature, field, payload, trait method, impl target, alias or const) becomes the **error type**; a declaration, field, variant, method or impl that can't be added (a duplicate, an impl for a type that failed) is left out with its body; a failed derive or non-conforming impl leaves its (trait, type) pair broken; a bad bound is left out and its function's body unchecked. (2) Bodies are checked as before; where one depends on the error type, a broken pair or something left out, its check **ends without an error**, rather than every operation accepting the error type. A parameter, field, payload or return type of the error type skips its argument or value, and a `let` annotated with a failed alias skips its value, so callers and the rest of the body are still checked. (3) Both checkers do the same, and the first error of a run is the one a single-error run reported, unless that one followed from a declaration error found later
+
+**Rationale.** (1) A declaration's error says nothing about the others, so stopping at it hid the rest, and the error type keeps the tables complete for what didn't fail. (2) Teaching every check (188 type tests in each checker) to accept an error type silently, identically in two implementations, would be large and easy to get wrong, and a missed case reports an error that follows from another; ending the dependent check gives no false errors by construction, at the price of the rest of that body, and the skipped arguments and values keep the common case, a call of a function with one bad parameter, fully checked. (3) Editors, the gates and the error corpus rely on the first error; the exception only removes an error that was itself a follow-on
+
+<a id="d83"></a>
+### D83: Notes and help lines on errors
+
+*2026-10-28*
+
+**Decision.** ([[MYLA-65]], details: [[Architecture/Type-checker]], "Notes"). (1) An error carries a list of notes, each a `note` about a place in the error's file or a `help` line without a place; they are printed after the error, a note like an error (its `-->` and its line with carets), and both checkers give the same notes, compared by the checker gate through one canonical line per note after the error's. (2) The checkers add: where an immutable variable that is assigned to (or whose `var self` method is called) is declared; the first declaration a duplicate repeats; the return type a returned value doesn't match; and "did you mean" for unknown names, functions, types, fields and methods. (3) A suggestion is the closest candidate by optimal string alignment distance over UTF-8 bytes, if within a third of the name's length; ties go to the alphabetically first. (4) The error corpus names every note of an error (`//~ note:`, `//~ help:`, `//~ note span:`), so a file without them expects none
+
+**Rationale.** (1) A second place is what the messages that most need context lack (Rust and Swift show it the same way), and keeping notes in the error's file covers every case the checkers have: a function's variables, a module's declarations. Comparing notes like messages keeps the two checkers from drifting. (2) These are the questions a reader asks of those errors: "where did I declare it?", "which one was first?", "why is that type expected?", "what did I mean?". (3) Counting a swap as one edit catches the commonest typo; a third of the length is the limit Rust uses, and without a minimum of one edit, one- and two-letter names, where everything is close, get no noise. Bytes and a fixed tie-break make the choice independent of table order and identical in both checkers. (4) Messages and notes can then only change on purpose
+
+<a id="d82"></a>
+### D82: gdb pretty-printers embedded in `-g` binaries; result types for `finish`
+
+*2026-10-27*
+
+**Decision.** *(2) changed by D119: results travel in System V's registers.* (1) Both compilers embed one Python file, `src/myla/debug/myla_gdb.py`, as an inline script in the `.debug_gdb_scripts` section of every `-g` binary (named `myla-printers`); gdb runs it when it loads the program, where its `auto-load safe-path` allows, and the docs say how to allow it or to `source` the file instead. It registers a global printer that shows the cells the DWARF describes (strings, lists, builders, maps) and pointers to them as values, follows pointers to structs and enums, and prints the 8-byte `float32` as a float; the DWARF stays as D75 has it, plus a map cell's slots. The VS Code adapter allows auto-loading for the program it debugs. (2) Every subprogram has its result type: a scalar's or a cell pointer's, for an aggregate a pointer to it (the hidden result pointer `%rax` returns), none for a float, which Myla returns in `%rax` and gdb would read from `%xmm0` ([[MYLA-66]])
+
+**Rationale.** (1) gdb gives fields and array elements only fixed-size types, so only a printer can show nested heap values; it is the mechanism gdb has for language runtimes (Rust and the C++ standard library ship theirs the same way). Embedding it keeps the binary self-describing and the printer in step with the compiler that wrote its layout, with nothing to install or find; a script file named by path breaks when the binary or the toolchain moves. Auto-load's permission check is gdb's own protection against scripts in untrusted files, so it is documented rather than bypassed; `source` works without it. One file read by both compilers can't drift between them, and it stays ASCII to be copied byte for byte. (2) gdb's `finish` reads a result by the x86-64 ABI from the subprogram's type: Myla's integer and pointer results are where the ABI puts them, an aggregate small enough for registers isn't (it is always behind the pointer), and a float isn't (it is in `%rax`); a pointer type is the one honest description of the former, and no type is better than a wrong value for the latter
+
+<a id="d81"></a>
+### D81: The language server loads a document as its project does
+
+*2026-10-27*
+
+**Decision.** ([[MYLA-97]], details: [[Architecture/Editor-tooling]], "Projects"). (1) A document with a `myla.toml` in its directory or above is checked and resolved with the packages of that project (the project model's `load_project`, as `myla check` uses it) and, under `src/`, with `src/` as the project root; elsewhere in the project its own directory stays the root, with the packages. The resolver takes the loader's `LoadOptions`, so imports are found by one set of rules. (2) Git dependencies count only where they are checked out in `.myla/deps/`: the server never runs Git and never writes files; a locked dependency without a checkout is a diagnostic on the manifest, at its key. (3) A manifest or lock file that doesn't load is a diagnostic on that file, and the document is checked alone, as outside a project. (4) The context is made again for every check and request, not cached; manifest and lock file changes reported by the editor queue the open documents for a check. (5) The workspace index lists files with `std.fs` and skips `.myla/` as well as the directories it skipped before; the document's package directories are searched as extra roots
+
+**Rationale.** (1) The editor should show the errors `myla check` prints, and a dependency's names should resolve wherever an import reaches them; scratch files next to `src/` are no part of the project commands, but nothing is lost by letting them import the dependencies. (2) Opening a file must not touch the network or the working tree (settled question 1 of [[Architecture/Project-tool]] keeps resolving references to `myla fetch` for the same reason); `myla build` or `myla fetch` checks out what is missing. (3) A broken manifest shouldn't hide the errors of the code, and its own error belongs where it can be fixed. (4) Finding and reading the manifests takes about 0.2 ms, much less than lexing the document, and without a cache there is nothing to invalidate. (5) `.myla/deps/` holds fetched code that belongs to a project's dependencies, so it is reached through the project, once per dependency, not as workspace files (where every old checkout would show up too)
+
+<a id="d80"></a>
+### D80: More than one error per run
+
+*2026-10-27*
+
+**Decision.** ([[MYLA-65]], details: [[Architecture/Lexer-and-parser]], [[Architecture/Type-checker]]). (1) **Parser:** a block, an impl or trait body and the program catch a syntax error, record it and resume at the next statement, member or declaration. The skip tracks the brackets opened since that statement, member or declaration began: a statement ends at a newline or `;` with no brace open (with only parentheses or brackets open, when the next line starts a statement, a declaration or with `}`), a member or declaration at a line starting a declaration with no brace open or at column 1, and a `}` closing the enclosing block or body ends either. When the last error is at a line starting a declaration, the block or body it is in is missing its `}` and is left without a further error. An error that is not after the last one recorded is dropped. (2) **Checker:** an error while building the tables (names, aliases, fields, signatures, traits, impls, bounds, constants) still ends the check; after that every declaration's attributes, the entry point, every function body and every method body are checked on their own, from a clean state, and the first error of each is collected. (3) At most 20 errors per run (`MAX_ERRORS`). (4) The errors keep the order they were found in, so the first is the error a single-error run reported; the CLI prints each as before, a blank line apart, then `error: aborting due to N previous errors`, and exits 1. Lex, module and runtime errors stay single. (5) The language server publishes every error for its file; the REPL reports each against the input
+
+**Rationale.** (1) Resuming at statements and declarations is what hand-written parsers do and needs no grammar change; tracking brackets from the construct's start keeps a broken call or `match` spanning lines from giving an error per line, and the declaration keywords are reliable anchors in a language without nested functions. (2) A function's errors cannot affect another's, since signatures come from the tables, so collecting per function needs no change to how errors are raised (258 places in each checker) and gives no follow-on errors; going on after a table error needs an error type in both checkers, left for later ([[MYLA-110]]). (3) A badly broken file shouldn't flood the terminal. (4) The gates, the error corpus, editors and the REPL rely on the first error; sorting by position would move it. The summary says the list is complete
+
+<a id="d79"></a>
+### D79: A mid-level IR for the self-hosted backend
+
+*2026-10-27*
+
+**Decision.** ([[MYLA-67]], design: [[Architecture/IR]]). (1) Only the self-hosted backend gets it; the Python backend stays as it is, as the bootstrap's stage 1 and the independent reference. (2) Three-address code with explicit temporaries and frame slots on basic blocks, not SSA. (3) Close to the machine: 8-byte scalars with an explicit kind, aggregates in slots reached through addresses, loads and stores with offsets, explicit `retain`/`drop`/`cow`; monomorphic. (4) The handwritten runtime stays; only user code goes through the IR. (5) Migration behind `--ir`, function by function, with a fallback to the current path for constructs not lowered yet; the gates run the corpus both ways; the IR becomes the default once every function of the compiler goes through it, and the old emission code is then deleted. (6) First identical behaviour, a reference-count verifier and a text form; optimisations afterwards, each measured. (7) No IR interpreter for now
+
+**Rationale.** (1) D71 makes the Python toolchain the reference; an IR in both doubles the work and removes the independent check. (2) The AST lowers into it directly and registers can still be allocated; SSA can be added for an optimisation that needs it. (3) It matches the layouts and the calling convention the runtime and the old path use, so functions from both paths interoperate during the migration. (4) The runtime is shared, tested and not where the ownership bugs were. (5) A function-by-function switch keeps every step small, testable and shippable instead of one large rewrite. (6) Behaviour is what the tests can hold fixed; optimising a moving target hides bugs. (7) The verifier and the existing differential tests cover what an interpreter would, for less code
+
+<a id="d78"></a>
+### D78: The VS Code extension debugs with its own adapter over gdb's MI
+
+*2026-10-27*
+
+**Decision.** The extension ships a Debug Adapter Protocol implementation written in TypeScript that drives `gdb --interpreter=mi3`, run in the extension host (and on stdio as `out/debugAdapter.js` for other clients); it depends on no other extension (cpptools, CodeLLDB). Before each session it builds the program with `myla build -g` into the extension's storage. The program runs through gdb's shell with its output redirected into files the adapter reads while it runs and at every stop. Runtime errors stop on a breakpoint on `__panic`, whose message and position the adapter reads from `%rdi`/`%rsi`. Values come from gdb's printing and variable objects, with the adapter showing heap strings and lists inside aggregates as values ([[MYLA-99]], [[MYLA-66]])
+
+**Rationale.** `F5` works with this extension and gdb, nothing else to install or configure. The adapter knows Myla: function names without `myla_`, runtime errors as exceptions with their message, enums by their active variant, cells as values, which a generic C/C++ debugger extension doesn't. MI is gdb's stable machine interface, and the protocol logic stays testable without VS Code (unit tests against a fake gdb, an integration test against real gdb). Files instead of a pipe: a separate pipe for the program would need a pty, which Node can't create without a native module, and gdb's own stdout would mix the program's output with MI records
+
+<a id="d77"></a>
+### D77: The project model
+
+*2026-10-27*
+
+**Decision.** ([[MYLA-93]], [[MYLA-98]], details: [[Architecture/Project-tool]], "The project model"). (1) Package directories are absolute and lexically normalised paths, a relative one taken from the working directory, which `std.fs.current_dir()` reads through a new primitive `__getcwd` in all six places (both checkers, both interpreters, both backends); two requests name one package when the normalised directories are equal; symbolic links are not resolved. (2) A Git dependency whose locked commit isn't checked out is not an error: the result lists it in `Project.missing` (commit and target directory) and doesn't follow its dependencies, so `myla build` and `myla fetch` check those out and resolve again. One without a current lock entry is ``not locked: run `myla fetch` ``, unless the caller (`myla fetch`) asks for such dependencies in `Project.unlocked`. (3) Errors carry the position of what they are about: `std.toml` gains `parse_doc` with key and value positions; an error about a dependency points at its key in the manifest that asks for it. They print like compile errors (`manifest error:` / `lock file error:`, `-->`, the line, carets), without a position as `myla: <file>: <message>`. (4) A dependency on the root package by the root's own directory is the root (a cycle, allowed; it needs a library, gets no `--package`); any other source for the root's name is two versions
+
+**Rationale.** (1) Absolute paths make the one-version rule's "same directory" a string comparison, whatever the spelling (`../x/../util/.`) or the requester's location; lexical normalisation matches how both loaders read paths. getcwd is one system call, as D64 wants of primitives, and it lets the self-hosted DWARF compile unit name the real directory as the Python backend does. (2) A missing checkout is the normal state of a fresh clone, which settled question 1 says builds must handle; reporting it as data lets [[MYLA-94]] and [[MYLA-95]] decide when to clone, with the directory already computed, instead of parsing an error. (3) A manifest error is a source error, so it should look like one and point at the place to edit; positions from the parser are exact where re-scanning the text would not be. (4) `import app` inside a dependency then reaches the root's library as a project module, which is what a cycle back to the root means
+
+<a id="d76"></a>
+### D76: Packages in the loaders, the details D73 (6) left open
+
+*2026-10-27*
+
+**Decision.** ([[MYLA-92]]). (1) A project `geo.my` or `geo/` shadowing a package is reported when an import names the package, at that import, like a project `std`; a project that never imports `geo` by name may keep such a file. (2) The package list is checked before loading, and its errors are module errors without a position, exit status 1, in both CLIs and in the APIs: a package named `std`, a name that isn't an ASCII letter followed by ASCII letters, digits and `_` (the manifest's rule) or is a keyword, a name given twice, an empty or missing directory, and a flag without `=`; the name ends at the first `=`. (3) A package's module ids are its name, then its path below the package directory; if package directories nest, the innermost wins, and the package comes before the project root. (4) `--package` goes before or after the file in both CLIs; `myla run` takes it out of the program's arguments like `--stdlib`. The project root is a parameter of both loaders' APIs (and `--root` of the test tools `interp_main` and `gen_main`), not a flag of the user CLIs: the project tool sets it in-process
+
+**Rationale.** (1) A lazy check has the import's position for the caret and costs nothing for programs that don't use the package; it is what the `std` rule does. (2) The pairs come from a flag or from the project tool, so a malformed one is an input error like a bad import, and one kind of error is easiest to compare between the toolchains; a name that can't be written in an import would be a package nobody can use. (3) Ids must not depend on where a dependency was fetched (no commit hashes in symbols), and must be the same from both loaders. (4) The self-hosted CLI already took `--stdlib` anywhere; the root is only needed by `myla test`/`check` in project mode, which call the loader directly
+
+<a id="d75"></a>
+### D75: Debugging native binaries
+
+*2026-10-27*
+
+**Decision.** (1) A runtime error prints its position in every build: the first two lines of the interpreter's report, `runtime error: <message>` (without the values) and `  --> file:line:col` at the position the interpreter reports. Each check calls its trap with the address of a static 16-byte record `[file str][line][col]` (one per position); no line table or `-g` is needed. `panic`, `assert` and `unreachable` print the same prefix as the other runtime errors, as in the interpreter. The file is named as the compiling CLI names it in diagnostics (the entry file as given; the Python CLI's other modules relative to the working directory, the self-hosted loader's paths). (2) `-g` describes every function's parameters and variables, each in a lexical block from its binding to the end of its scope, in DWARF the compiler writes itself, and the compile unit says its language is Rust. Scalars, structs, tuples, enums (as Rust variant parts), and `str`, builder and list variables (through computed locations) print as values; a heap value inside an aggregate or a list is a pointer to a description of its cell ([[MYLA-65]], [[MYLA-66]])
+
+**Rationale.** (1) A message without a position sends people to `myla run` to find out where; mapping a return address through the DWARF line table would work only in `-g` builds and needs a table lookup in the runtime. A record costs 16 bytes and a check a `leaq` and a `call`: the self-hosted compiler's assembly grows by 1.8%. (2) Rust's printing rules are Myla's (`char`, `uint8` as a number, enums, tuples, slices), so any gdb shows values with no script to load; gdb gives array elements and fields only fixed-size types (a value-dependent one fails an internal assertion), so nested heap values stay pointers until a pretty-printer exists
+
+<a id="d74"></a>
+### D74: Diagnostics underline a range
+
+*2026-10-27*
+
+**Decision.** Tokens carry where they end, and every syntax node the range of the tokens the parser consumed for it, from the first to the end of the last (so a binary expression, a call or a field access includes its left operand, and parentheses belong to the enclosing expression); a lex error runs from its position to where the lexer stopped. An error raised at a token or node takes its range, and the rendering underlines the range's part on the error's line, to the line's end when the range goes on. The error's position (`--> file:line:col`) stays what it was, also where it isn't the range's start (an operator, a call's `(`); nodes the checker synthesizes have no range and get one caret. Both toolchains record the same ranges, and the self-hosting gates compare them ([[MYLA-65]])
+
+**Rationale.** Ranges at the source are exact, cheap to record while parsing and need no re-parsing when an error is shown; the parser is the only place that knows where a node ends. Keeping positions unchanged keeps every existing position test and the language server's anchors valid; moving them to the range's start is a separate step. The cost: the self-hosted compiler's peak memory grows from 78 to 93 MB and its time by about 10 % when it compiles itself
+
+<a id="d73"></a>
+### D73: A project tool like cargo
+
+*2026-10-27*
+
+**Decision.** ([[MYLA-64]], design: [[Architecture/Project-tool]]). (1) **Manifest** `myla.toml`, a TOML subset: tables, strings, integers, booleans, string arrays, inline tables; a build configuration section may come later if someone asks for it. (2) **Layout:** `src/main.my` is the program's entry by default; the project root stays the entry file's directory (D57 unchanged), so `src/`; a single file without a manifest works as today. (3) **Libraries:** a dependency named `geo` appears as a package `geo` whose root module is its `src/geo.my`; `import geo` and `from geo.shapes import Circle` work as with a local package directory; a package may have a library, a `main.my`, or both. (4) **Dependencies:** local paths and Git (tag, branch or commit), no registry; a lock file pins Git dependencies to commits; one version per package name, two is an error; no semver solving. (5) **Fetched dependencies** live per project in `.myla/deps/<name>-<commit>/`; no global cache. (6) **Compilers:** both loaders accept `--package name=dir`, computed by the project tool from the manifest and the lock file; a non-relative import is looked up in the project, then the packages, then the standard library; a project module with a dependency's name is an error, like shadowing `std`. (7) **Commands** of the self-hosted `build/myla`, run without a file inside a project: `myla new <name>`, `build`, `run`, `test`, `check`, `fetch` (resolve and lock dependencies), `clean`; commands with a file work as today; the Python CLI gets no project mode (D71). (8) **Defaults:** output in `build/<name>`; `myla test` runs the tests of every `.my` file under `src/`; `myla new` writes a `.gitignore` with `build/` and `.myla/`; no manifest fields for a language version or edition yet. The design page's twelve questions were settled as it proposed (approved the same day): builds check out locked commits but only `myla fetch` resolves and writes the lock file; a library imports its own modules relatively; every package is visible to every module; `rm -rf`/`mv` through `std.process`; `myla new` without `git init` or `--lib`; `myla run` interprets; the manifest is found from the current directory upwards; file mode reads no manifest; unknown manifest keys are errors; `version` is required; `myla test` compiles shared modules per file; no shorthand dependencies
+
+**Rationale.** (1) TOML is what cargo and Python projects use, so people know it, and Python's `tomllib` is a reference to test a parser against; a subset is enough for names, paths and Git references and keeps the parser small. (2) cargo's layout is familiar, and keeping D57 means the loaders don't change for single files. (3) A dependency looks like a local package, so there is one import rule to learn. (4) Paths and Git cover sharing code without running a registry; one version per name keeps module names unique without a solver. (5) A project-local directory needs no `HOME` or other environment, is removed with the project, and is easy to inspect. (6) A flag keeps the compilers free of manifest parsing, so both toolchains stay simple and testable alike. (7) The everyday CLI is the self-hosted one (D71); file mode keeps scripts and the tests working. (8) Conventions instead of configuration until someone needs more
+
+<a id="d72"></a>
+### D72: Unicode identifiers and one escape set
+
+*2026-10-27*
+
+**Decision.** An identifier is `_` or an XID_Start character, then XID_Continue characters (Unicode's identifier syntax), compared as written, without normalization; keywords and number literals stay ASCII. Both lexers classify characters by one generated table (`scripts/gen_unicode_tables.py`, from Unicode 15.1), not by the host's Unicode library. Characters, strings and f-strings take the same escapes: `\n \t \r \0 \\ \" \'` and `\u{…}` (a scalar: not a surrogate, at most `10FFFF`) ([[MYLA-84]], [[MYLA-86]])
+
+**Rationale.** Names in any script are what people expect of a language in 2026, and Rust and Python agree on XID; normalizing would make two spellings one name and needs Unicode decomposition tables in the self-hosted lexer. A fixed table keeps the two lexers, and Python 3.12 and 3.13 (different Unicode versions), from disagreeing. Protocol code needs `"\r\n"`, and one escape set is one rule to learn
+
+<a id="d71"></a>
+### D71: The Python toolchain stays as the bootstrap and the semantics reference
+
+*2026-10-27*
+
+**Decision.** *Replaced by D101.* The Python toolchain stays as the bootstrap and the semantics reference: stage 1 of the bootstrap compiles the self-hosted compiler with it, and its checker and interpreter are the oracle the self-hosting gates and the `myla test` parity gate compare with; its commands (`run`, `test`, `build`, `check`, `tokenize`, `parse`) stay for that. Everyday use is the self-hosted CLI (`build/myla run/test/build/repl`) and `build/myla-lsp`. Tools other than the compiler exist only in Myla: the Python language server and `myla lsp` are removed ([[MYLA-83]])
+
+**Rationale.** The bootstrap needs a compiler that isn't written in Myla, and the gates need an independent implementation to compare with; a second implementation of a tool without such a role only doubles the work, and the Python server's role as a parity reference ended when the Myla one went beyond it (scopes, types, semantic tokens)
+
+<a id="d70"></a>
+### D70: The language server tells a value's type from the source, without the checker
+
+*2026-10-27*
+
+**Decision.** The language server tells a value's type from the source, without the checker: annotations, literals, function and method results (type parameters bound by matching parameter types against argument types), fields (type arguments substituted), elements, tuple parts, `?`, operators, `self`. Types are kept as written text (`[P]`, `Option<P>`); unknown is empty and falls back to the lookup by name. Completion resolves a patched text (a placeholder at the cursor, or the line cut to the receiver chain) ([[MYLA-80]], [[MYLA-51]])
+
+**Rationale.** Completion happens on text that doesn't type-check or parse; a syntactic guess covers the receivers people write (78 of 79 member accesses in the examples, all agreeing with the checker) at a fraction of a check's cost
+
+<a id="d69"></a>
+### D69: The language server written in Myla resolves names by scope from its own walk …
+
+*2026-10-27*
+
+**Decision.** The language server written in Myla resolves names by scope from its own walk over the parsed document, keyed by identifier token positions, rather than through the checker: locals, parameters, type parameters, match and lambda bindings, the file's declarations, imports found by the loader's rules, variants and fields named through their type. Members reached through a value stay unresolved until the server has types, and fall back to the lookup by name; references to a global are its name's occurrences less those that resolve elsewhere and other files' locals ([[MYLA-80]], [[MYLA-51]])
+
+**Rationale.** The checker stops at the first error and records types, not which declaration each use means; a walk works on any document that parses, type errors and all, and is fast enough per request (cached per text). The differences from the Python server's answers are the point of [[MYLA-51]]
+
+<a id="d68"></a>
+### D68: The language server's semantic tokens come from the compiler's lexer, not a …
+
+*2026-10-27*
+
+**Decision.** The language server's semantic tokens come from the compiler's lexer, not a separate highlighter: token kinds give keywords, types, numbers, strings and operators; comments are found between tokens; identifiers are classified from the outline and their neighbours (no scopes yet). Legend: the standard LSP token types namespace…decorator and the modifiers declaration, readonly ([[MYLA-80]])
+
+**Rationale.** One definition of the lexical syntax for the compiler and the editor, so highlighting can't drift from what compiles (the task's goal); scope-based classification comes with the checker-based lookups of [[MYLA-51]]
+
+<a id="d67"></a>
+### D67: The language server written in Myla syncs documents in full and debounces without threads
+
+*2026-10-27*
+
+**Decision.** *"No threads in Myla" changed by D89: tasks run on worker threads; the language server still needs none.* The language server written in Myla syncs documents in full and debounces without threads: a primitive `__poll(fd, timeout_ms)` (one `poll(2)`) behind `Reader.ready` lets the loop wait 0.4 s for more input after a change; opening and saving check at once. A check runs the self-hosted loader with every open document's text as an override ([[MYLA-80]])
+
+**Rationale.** No threads in Myla; full sync needs no range arithmetic and is fast enough for source files; the checker is fast enough to run per change (0.5 ms for a small file, 230 ms for the largest compiler module)
+
+<a id="d66"></a>
+### D66: `std.json` follows Python's `json`
+
+*2026-10-27*
+
+**Decision.** `std.json` follows Python's `json`: `Json` has `Int` and `Float` numbers, objects are ordered member lists (duplicates kept), errors carry Python 3.13's messages and positions, and `to_string` writes Python's compact form with shortest floats. Number conversion moves from the self-hosted compiler to `std.num`, which both use ([[MYLA-79]])
+
+**Rationale.** One reference to test against byte for byte (values, text and errors); member lists keep order, which maps don't define; one exact float conversion instead of two
+
+<a id="d65"></a>
+### D65: Part of a string is taken with `append(sb, s, start, end)`, which appends the …
+
+*2026-10-27*
+
+**Decision.** Part of a string is taken with `append(sb, s, start, end)`, which appends the bytes `s[start..end]` to a builder; out-of-range bounds are a runtime error like an index. No slicing syntax and no new builtin name ([[MYLA-85]])
+
+**Rationale.** Interpreted code otherwise copies byte by byte (31 s per MB of lines in the Python interpreter); a new name like `slice` would reserve it and break existing declarations; the builder already normalises split UTF-8 in the interpreter
+
+<a id="d64"></a>
+### D64: Reading is one primitive, `__read(fd, n)` (one `read(2)`, `""` at the end, …
+
+*2026-10-27*
+
+**Decision.** Reading is one primitive, `__read(fd, n)` (one `read(2)`, `""` at the end, errno through `__io_errno`), and a buffered `std.io.Reader` written in Myla on top of it (`read_line`, `read_exact`, `read_to_end`); output stays unbuffered, and the interpreter flushes before it reads ([[MYLA-78]])
+
+**Rationale.** One small primitive per implementation, the rest shared Myla code; a struct holds the buffer because Myla has no globals; unbuffered output keeps request/response protocols (the language server) from deadlocking
+
+<a id="d63"></a>
+### D63: The syntax has one machine-readable description, `grammar/myla.ebnf`
+
+*2026-10-27*
+
+**Decision.** The syntax has one machine-readable description, `grammar/myla.ebnf`; the tree-sitter grammar and its highlight keywords are generated from it by a Myla tool, and tests tie it to the compiler (its terminals lex as the self-hosted lexer's tokens, the self-hosted parser accepts programs sampled from it, tree-sitter parses the whole corpus). The parsers stay hand-written ([[MYLA-77]])
+
+**Rationale.** The parsers' error messages need hand-written code, so the grammar can't be derived from them; a hand-written editor grammar drifted (it still followed the Rust dialect)
+
+<a id="d62"></a>
+### D62: `str` is reference-counted
+
+*2026-10-27*
+
+**Decision.** in native code, like lists and maps: strings built at run time (`+`, `format`, f-strings, `build`, rendering, I/O) are freed when the last owner drops them; a map holds a reference to each `str` key. Literals are cells in the binary whose count never reaches zero, so retain and drop need no branch. Supersedes the "arena-resident, never freed" note on `str` from D41's era. ([[MYLA-18]])
+
+**Rationale.** A long-running program that builds strings, such as a language server, otherwise exhausts the 1 GiB arena; the compiler itself needed 2.6× the memory
+
+<a id="d61"></a>
+### D61: Optional semicolons
+
+*2026-10-26*
+
+**Decision.** a `;` may stand for the line break that ends a statement or a declaration: between the statements of a block, between top-level declarations, between the methods of an `impl` or a trait, and after a bare `return`. A run of `;` and line breaks is one separator, so a trailing `;` is harmless. Everywhere else (`f(a; b)`, `[1; 2]`, struct fields, match arms) it is an error. (refines D1; MYLA-76)
+
+**Rationale.** Short declarations and bodies read better on one line (`fun abs(x: int) -> int { if x < 0 { return -x }; return x }`); line breaks stay the normal style. A separate token, not a newline, so it can't slip into the places where line breaks are skipped
+
+<a id="d60"></a>
+### D60: A partial application evaluates its parts once, when it is made
+
+*2026-10-26*
+
+**Decision.** in `f(a, _)`, `recv.m(a, _)` and `fv(a, _)`, the receiver and the filled arguments are evaluated left to right when the partial is created, and each call of the partial reuses those values; a variable contributes its value at that moment. (refines D51; MYLA-75)
+
+**Rationale.** What D51's "captured by value" says, and what the self-hosted interpreter and code generator already did; the Python toolchain re-evaluated the arguments at every call (or never, for an unused partial)
+
+<a id="d59"></a>
+### D59: Float → integer casts saturate
+
+*2026-10-26*
+
+**Decision.** `x as T` truncates toward zero and clamps to the range of `T`; NaN gives `0`, `+inf`/`-inf` give the maximum/minimum. Applies to every integer width, `uint64` included (values from 2^63 up are exact). (MYLA-6)
+
+**Rationale.** The same rule as Rust; total (no trap, no undefined value), so the interpreter, const folding and native code can agree. Wrapping a truncated float has no hardware equivalent above 2^63, and `cvttsd2si` alone yields 2^63 for anything out of range
+
+## June 2026
+
+<a id="d58"></a>
+### D58: String interpolation `f"…{expr}…"` (sugar over `format`)
+
+*2026-06-28*
+
+**Decision.** *"No format specs" was for v0.5; D113 adds width and precision (`{x:>8.3}`, [[MYLA-277]]).* an `f"…"` prefix; arbitrary expressions inside `{ }`; `{{`/`}}` are literal braces; **no** format specs in v0.5 (parity with `format`); single-line only. Lowers at parse time to `format(fmt, args…)` (lexer balanced-brace split, each slice re-parsed as an expression).
+
+**Rationale.** Opt-in prefix keeps plain strings / existing `format` calls untouched; zero new runtime, reuses the `format` checks + both backends; the lexer scan is the only real cost so it lands last. [v0.5-modules-and-runtime.md](../Archive/v0.5-modules-and-runtime.md) §7
+
+<a id="d57"></a>
+### D57: Package/module resolution corner cases
+
+*2026-06-28*
+
+**Decision.** files=modules, dirs=packages; an optional `foo/foo.my` package-root module defines a package's public surface via `pub import` (no implicit glob re-export); a file/dir name clash in one parent → compile error; the **project root = the entry-file's directory** (no manifest yet); reserved roots (`std`, prelude) are **shadow-protected** (a project dir shadowing one is an error); `from a.b import c` resolves **module-before-item**; import cycles are allowed (only `const`-init cycles error, D28).
+
+**Rationale.** Pins the filesystem↔namespace mapping left open by D17/D22 with the simplest unambiguous rules; reuses D54 re-exports for package surfaces instead of inventing `__init__` semantics. [v0.5-modules-and-runtime.md](../Archive/v0.5-modules-and-runtime.md) §1.4
+
+<a id="d56"></a>
+### D56: Floats pulled into v0.5 scope
+
+*2026-06-28*
+
+**Decision.** implement `float32`/`float64` (+ the `float` alias and `f32`/`f64` literal suffixes) as designed in D19, in v0.5 alongside modules & runtime. (schedules D19/D20)
+
+**Rationale.** The self-hosted compiler/stdlib and numeric code benefit; v0.5 is the natural home now that the integer/abstraction tiers are complete
+
+<a id="d55"></a>
+### D55: Generic traits (restricted) scheduled for v0.5
+
+*2026-06-28*
+
+**Decision.** a `trait` may take type parameters (`trait Comparable<T>`) but is implementable **at most once per type** — no multiple `impl`s of the same trait for one type with different arguments, hence **no overload resolution**. Needs trait-parameter substitution in conformance + `(trait, type)` method-table keying, but no new dispatch model. Full multi-impl / argument-overloaded generic traits, trait objects, and user-defined bounds remain deferred. (refines D53)
+
+**Rationale.** Adds the generic traits the self-hosted compiler wants without importing argument overloading, which conflicts with name-only method dispatch (D46)
+
+<a id="d54"></a>
+### D54: Re-exports via a `pub`-prefixed import
+
+*2026-06-28*
+
+**Decision.** `pub` is a uniform prefix modifier on an import statement, marking the name(s) it binds as part of the module's public surface (`pub import a.b.c as c`, `pub from .x import foo`). A `pub import` **requires `as <ident>`** (the export must be a simple identifier — no auto-binding the last path segment, per D22); `from … import name` already binds a simple name. No separate `use` keyword. Re-exports obey the existing collision rules (D22). (resolves the open `pub use` question)
+
+**Rationale.** Reuses the existing `pub` visibility modifier as one orthogonal "make this binding public" prefix; avoids a `use` keyword Myla lacks and the last-segment footgun D22 rejected
+
+<a id="d53"></a>
+### D53: Generic trait bounds (limited)
+
+*2026-06-28*
+
+**Decision.** a type parameter may carry built-in-trait bounds `T: Trait` (`+`-combined); operators/methods named by the bound are usable on `T`, checked at the **call site** during monomorphization (no dynamic dispatch). User-defined trait bounds + trait objects deferred to v0.5. (X9)
+
+**Rationale.** Enough for generic numeric/`Eq` code in the self-hosted compiler without a full bounds system
+
+<a id="d52"></a>
+### D52: Operator overloading via a fixed built-in trait set
+
+*2026-06-28*
+
+**Decision.** (`Add/Sub/Mul/Div/Rem/Eq/Ord`): `a OP b` desugars **uniformly** to the trait method, resolving to a user `impl` or the type's built-in implicit default (primitives ship defaults; zero runtime cost when unoverridden). `#derive(Eq)` synthesizes structural equality (allow-list = `Eq` first, then `Ord`); lifts the D37 primitives-only restriction for implementing types. (X8) *Extended by D200: the arithmetic traits take the right operand's and the result's types (`Mul<R, O>`, a bare `Mul` the same-type one), with `Neg`, `Index` and `IndexSet` beside them.*
+
+**Rationale.** Ergonomic operators + structural equality without committing to a broad trait system
+
+<a id="d51"></a>
+### D51: Partial application
+
+*2026-06-28*
+
+**Decision.** `f(…, _, …)`: `_` holes in call-argument position desugar to a lambda over the holes (left-to-right), filled/receiver args captured by value; works on method calls too. **No implicit auto-currying** (a missing non-`_` arg is still an arity error). (X7)
+
+**Rationale.** Explicit and loud; keeps arity mistakes from silently becoming partial applications
+
+<a id="d50"></a>
+### D50: `|>` pipeline + `>>` composition
+
+*2026-06-28*
+
+**Decision.** `|>` is a new lowest-precedence, left-associative operator splicing the left value as the **first** argument; `>>` composes when both operands are function-typed, else right-shifts (operand-typed, D24). (X6)
+
+**Rationale.** Unambiguous functional plumbing that reuses the existing `>>` token
+
+<a id="d49"></a>
+### D49: Function-value representation
+
+*2026-06-28*
+
+**Decision.** a 16-byte `(code_ptr, env_ptr)` fat value; `env_ptr` → a refcounted heap cell of captures; non-capturing lambdas & plain `fun`s use `env_ptr = 0`; one calling convention `code_ptr(env_ptr, args…)`. Forward-compatible with `ref` capture (D15) as an additive change (box `ref`-captured locals, store box pointers in the env). (X5)
+
+**Rationale.** The OCaml/Rust closure representation; lets `ref` land later without redesign
+
+<a id="d48"></a>
+### D48: Closures capture by value
+
+*2026-06-28*
+
+**Decision.** (snapshot copy at creation, retaining heap captures into the env; mutation affects only the copy). By-reference `ref` capture deferred. (X4, refines D15)
+
+**Rationale.** Simple codegen now; clear additive path to `ref`
+
+<a id="d47"></a>
+### D47: Method receivers
+
+*2026-06-28*
+
+**Decision.** `self` is read-only by value; `var self` mutates and **requires a mutable lvalue receiver** (same rule as `push`/`m[k]=v`, D40) — no mutating calls on temporaries or `let` bindings. (X3, refines D27)
+
+**Rationale.** Consistent with the binding-mutability + lvalue rules already in the language
+
+<a id="d46"></a>
+### D46: No UFCS
+
+*2026-06-28*
+
+**Decision.** methods live in a **per-type namespace**; `recv.method(args)` is the only surface call form (`T::method` is internal lowering). Complementary to the functional operators (method chaining ↔ `|>`; `_` works on method calls; wrap a method in a lambda to compose). A method-reference value / UFCS may be added later as a non-breaking extension. (X2)
+
+**Rationale.** Avoids polluting the value namespace / colliding with builtins (`len`/`push`); the restrictive choice is reversible
+
+<a id="d45"></a>
+### D45: No orphan rule / no origin restriction on `impl`
+
+*2026-06-28*
+
+**Decision.** any trait (user or built-in) is implementable for any type (user or built-in) — user-on-builtin, builtin-on-user, and builtin-on-builtin all allowed; inherent + trait `impl` allowed on any named type incl. builtins; method names unique per type and distinct from fields; at most one *user* impl per `(Trait, T)`, which **overrides** any built-in implicit default; whole-program coherence. (X1) *"Distinct from fields" refined by D178: a method may share its name with a field that holds no function.*
+
+**Rationale.** Myla is inspired by Rust, not a copy — "simplicity over safety": free mix-and-match, the author takes responsibility
+
+<a id="d44"></a>
+### D44: Out-of-range shift amounts
+
+*2026-06-27*
+
+**Decision.** Out-of-range shift amounts: a **constant** amount `>= width` is a compile error; a **runtime** amount is **masked to the operand width** (`n & (width-1)`) rather than trapping (refines the v0.3 "runtime trap" sketch). `<<`/`>>` are parsed as two column-adjacent `<`/`>` tokens, not lexed as single tokens, so nested generic closers (`Option<List<int>>`) keep working.
+
+**Rationale.** Masking keeps the interpreter and native backend trivially in parity and matches the hardware shift instructions; the common (constant) mistake is still caught at compile time
+
+<a id="d43"></a>
+### D43: Add `0x`/`0b`/`0o` integer literals (with `_` separators + type suffixes) in v0.3
+
+*2026-06-27*
+
+**Decision.** Add `0x`/`0b`/`0o` integer literals (with `_` separators + type suffixes) in v0.3. (W6)
+
+**Rationale.** Bitmasks and byte/char tables read far better in hex; pairs with the new bitwise ops
+
+<a id="d42"></a>
+### D42: v0.3 strings are byte-oriented
+
+*2026-06-27*
+
+**Decision.** v0.3 strings are **byte-oriented**: `s[i] -> uint8`, char literals `'a'`/`'\n'` are their byte code (ASCII only); the dedicated Unicode **`char`** type stays in v0.5. (W5)
+
+**Rationale.** What a byte-level lexer needs; keeps Unicode complexity out of v0.3
+
+<a id="d41"></a>
+### D41: `str` `+` concatenation is allowed (produces a new immutable `str`)
+
+*2026-06-27*
+
+**Decision.** `str` `+` concatenation is **allowed** (produces a new immutable `str`); `StringBuilder` is provided for hot loops to avoid O(n²). (W4)
+
+**Rationale.** Ergonomic for the compiler's many small concatenations; builder covers the loop case
+
+<a id="d40"></a>
+### D40: Mutating collection ops are in-place on a mutable (`var`) lvalue
+
+*2026-06-27*
+
+**Decision.** Mutating collection ops are **in-place on a mutable (`var`) lvalue**: `xs[i] = v`, `push(xs, x)`, `pop`, `insert`/`remove`/`m[k] = v` (built-in intrinsics, since methods arrive in v0.4). (W3)
+
+**Rationale.** Extends the lvalue assignment we already have for struct fields; ergonomic
+
+<a id="d39"></a>
+### D39: v0.3 ships list `[T]` + map `[K
+
+*2026-06-27*
+
+**Decision.** v0.3 ships **list `[T]` + map `[K: V]`**; **sets are deferred** (a set can be a thin map later). (W2)
+
+**Rationale.** Lists/maps are what the self-hosted lexer/parser/checker need; sets aren't yet
+
+<a id="d38"></a>
+### D38: Lists & maps have value semantics with copy-on-write under RC
+
+*2026-06-27*
+
+**Decision.** Lists & maps have **value semantics with copy-on-write** under RC: a copy shares the cell (refcount bump) and any write through a mutable lvalue clones cells with refcount > 1 first; deep immutability (D14) holds. (W1)
+
+**Rationale.** Consistent with struct/enum/tuple value semantics, but avoids O(n) copies when threading collections through the compiler
+
+<a id="d37"></a>
+### D37: Structural equality is deferred
+
+*2026-06-27*
+
+**Decision.** Structural equality is deferred: `==`/`!=` stay **primitives-only** (int/bool/str/char) in v0.2; structs/enums/tuples are compared via `match`. A derivable `Eq` / structural `==` arrives with traits (v0.4). (V8)
+
+**Rationale.** Avoids committing equality semantics before traits exist
+
+<a id="d36"></a>
+### D36: `?` requires the enclosing function to return the same carrier as the operand …
+
+*2026-06-27*
+
+**Decision.** `?` requires the enclosing function to return the **same carrier** as the operand (Result→Result, Option→Option); no cross-carrier / error-type coercion in v0.2 — traits may generalize it later. (V7)
+
+**Rationale.** Simple and explicit; cleaner once traits land
+
+<a id="d35"></a>
+### D35: Tuples have arity ≥ 1
+
+*2026-06-27*
+
+**Decision.** *"No unit type" changed by D138: `()` is a type.* Tuples have **arity ≥ 1**; the 1-tuple is written `(x,)` (type `(T,)`), the trailing comma disambiguating from grouping. **No unit `()` type** yet (void stays "no return type"). (V6)
+
+**Rationale.** 1-tuples may be needed; a unit type can come later
+
+<a id="d34"></a>
+### D34: Generic type arguments are explicit only in type positions (`Option<int>`)
+
+*2026-06-27*
+
+**Decision.** Generic type arguments are explicit only in **type positions** (`Option<int>`); at call sites they are **inferred** (no `f<int>(x)` expression syntax, to dodge the `<` ambiguity); annotate the binding if inference is insufficient. (V5)
+
+**Rationale.** Avoids turbofish ambiguity; keeps expressions clean
+
+<a id="d33"></a>
+### D33: v0.2 `match` pattern set
+
+*2026-06-27*
+
+**Decision.** v0.2 `match` pattern set: wildcard `_`, binding, literal (int/bool/str/char), enum variant, tuple, struct, nested, **or-patterns `|`**, and **guards `if`**; redundant arms are an error. `@`-bindings and range patterns deferred. (V4)
+
+**Rationale.** Covers AST-walking needs; room to grow
+
+<a id="d32"></a>
+### D32: Enum variant payloads are positional only in v0.2 (`Add(Expr, Expr)`)
+
+*2026-06-27*
+
+**Decision.** Enum variant payloads are **positional only** in v0.2 (`Add(Expr, Expr)`); struct-style named-field variants come later. (V3)
+
+**Rationale.** Smaller first cut; wrap a struct if names are needed
+
+<a id="d31"></a>
+### D31: Variant qualification
+
+*2026-06-27*
+
+**Decision.** Variant qualification: construct as **`Enum.Variant(...)`**; `match` patterns may use bare / `.Variant` (scrutinee type is known); the **prelude** exports `Option`/`Result` variants unqualified. (V2)
+
+**Rationale.** Explicit construction, ergonomic patterns + common types
+
+<a id="d30"></a>
+### D30: `match` is an expression
+
+*2026-06-27*
+
+**Decision.** (arms are an expression or a block-with-value; also usable as a statement when discarded) — the first value-producing block construct, relaxing the statement-orientation of D1. (V1)
+
+**Rationale.** Pattern matching that yields a value is essential for AST-walking code
+
+<a id="d29"></a>
+### D29: Freestanding (no-libc) runtime
+
+*2026-06-27*
+
+**Decision.** *The runtime changed by D117: `std.rt` in Myla over `std.platform`, one platform module per target.* Freestanding (no-libc) runtime: `std.fs`/`std.io`/`std.process` are thin syscall wrappers (`open`/`read`/`write`/`close`/`exit`, `argv` from `_start`). Process-spawning (driving `as`/`ld` via `fork`/`execve`) is **deferred until after a self-hosted code generator works** — the compiler emits asm and a shell wrapper links it first. (C7)
+
+**Rationale.** Honors D2; keeps the hard part (`exec`) off the critical path
+
+<a id="d28"></a>
+### D28: Module-level `const NAME
+
+*2026-06-27*
+
+**Decision.** Module-level `const NAME: T = <const expr>` only (compile-time constant, file-scoped); **no** top-level mutable/runtime bindings. (C6)
+
+**Rationale.** Gives keyword/precedence tables a home without global init-order issues
+
+<a id="d27"></a>
+### D27: Mutating methods take a `var self` receiver (mirrors `let`/`var`)
+
+*2026-06-27*
+
+**Decision.** Mutating methods take a **`var self`** receiver (mirrors `let`/`var`); `recv.method(args)` desugars to `Method(recv, args)` with static dispatch. (C5)
+
+**Rationale.** Consistent with the binding-mutability spelling
+
+<a id="d26"></a>
+### D26: Explicit numeric conversions via `x as T`
+
+*2026-06-27*
+
+**Decision.** *The shift rule changed by D44: only a constant amount `>= width` is an error; a run-time amount is masked.* Explicit numeric conversions via **`x as T`**; narrowing wraps (mod 2^width), widening sign/zero-extends by source signedness, equal-width sign reinterpret is a no-op; shifting by ≥ width is an error. (C4)
+
+**Rationale.** Visible, intentional conversions given no implicit mixing (D4)
+
+<a id="d25"></a>
+### D25: Add a dedicated `char` type (Unicode scalar value) with char literals (`'a'`, `'\n'`)
+
+*2026-06-27*
+
+**Decision.** Add a dedicated **`char`** type (Unicode scalar value) with char literals (`'a'`, `'\n'`); the lexer / string iteration is UTF-8 codepoint-aware; raw byte access stays available via a bytes view. (C3)
+
+**Rationale.** UTF-8 correctness in the self-hosted lexer
+
+<a id="d24"></a>
+### D24: `>>` serves both
+
+*2026-06-27*
+
+**Decision.** right-shift and function composition, disambiguated **by operand type** at type-check time (integer operands → shift; function operands → compose); `<<` is left-shift. (C2, refines D8)
+
+**Rationale.** Avoids inventing a token; operand context makes intent unambiguous
+
+<a id="d23"></a>
+### D23: Self-hosting is the destination (v1.0), reached through feature milestones …
+
+*2026-06-27*
+
+**Decision.** Self-hosting is the **destination (v1.0)**, reached through feature milestones v0.2–v0.5 + bring-up v0.6–v0.9; retires the old "v0.1 = self-host" framing. (C1)
+
+**Rationale.** Self-hosting depends on the post-v0.0 features (see self-hosting.md §2)
+
+<a id="d22"></a>
+### D22: Import resolution
+
+*2026-06-27*
+
+**Decision.** Import resolution: leading-dot count selects the search base (no dot = builtins like `std` or project root; `.` = current file's directory; `..` = parent; `...` = grandparent; etc.). Any granularity importable (package/dir, module/file, function, const, struct, trait, ...). `import a.b.c` binds the **full path** `a.b.c`; use `import a.b.c as c` to rebind. `pub` marks exports (private by default). Name collisions are **errors** — resolve with aliases, no automatic resolution.
+
+**Rationale.** Explicit and predictable; avoids the footgun of magically binding the last path segment
+
+<a id="d21"></a>
+### D21: `str` in v0.0 is length-prefixed, immutable, UTF-8 (pointer+length), supporting …
+
+*2026-06-27*
+
+**Decision.** `str` in v0.0 is **length-prefixed, immutable, UTF-8** (pointer+length), supporting only literals + `print`. `StringBuilder`, string interpolation, views/slices, byte-indexing, and `format` come later (v0.3)
+
+**Rationale.** Keeps the bootstrap minimal while guaranteeing a performant, ergonomic string story before self-hosting
+
+<a id="d20"></a>
+### D20: Type names use full `intN`/`uintN`/`floatN`
+
+*2026-06-27*
+
+**Decision.** Type names use full `intN`/`uintN`/`floatN`; literal suffixes use short `iN`/`uN`/`fN` (e.g. `255u8`, `123i64`, `3f32`)
+
+**Rationale.** Readable type names, terse literal disambiguation
+
+<a id="d19"></a>
+### D19: Floats are `float32`/`float64`
+
+*2026-06-27*
+
+**Decision.** *`float` changed by D102.* Floats are `float32`/`float64`; `float` is an alias for `float32`; literal suffixes `f32`/`f64` (e.g. `1.04f64`, `6f32`)
+
+**Rationale.** Mirrors the sized-integer model
+
+<a id="d18"></a>
+### D18: Operator overloading via traits to start
+
+*2026-06-27*
+
+**Decision.** Operator overloading via traits to start; fully custom operators postponed to beyond 1.0
+
+**Rationale.** Get things working first; custom operators are a large parser commitment
+
+<a id="d17"></a>
+### D17: Python-like imports, explicit only (no wildcards), from builtins or project files
+
+*2026-06-27*
+
+**Decision.** Python-like imports, explicit only (no wildcards), from builtins or project files
+
+**Rationale.** Familiar, explicit (resolution rules later refined in D22)
+
+<a id="d16"></a>
+### D16: Error handling via `Result`/`Option` enums + `?` propagation operator (no exceptions)
+
+*2026-06-27*
+
+**Decision.** Error handling via `Result`/`Option` enums + `?` propagation operator (no exceptions)
+
+**Rationale.** Fits the ADT direction; explicit error flow
+
+<a id="d15"></a>
+### D15: Closures capture by value first
+
+*2026-06-27*
+
+**Decision.** Closures capture by value first; by-reference planned later via a `ref` keyword (e.g. `func(ref a)`)
+
+**Rationale.** Simple codegen now, clear path to by-ref
+
+<a id="d14"></a>
+### D14: Collections use deep immutability
+
+*2026-06-27*
+
+**Decision.** Collections use deep immutability: `let` is immutable in binding and contents; mutation needs `var`
+
+**Rationale.** Predictable; safe sharing under reference counting
+
+<a id="d13"></a>
+### D13: Generics implemented via monomorphization
+
+*2026-06-27*
+
+**Decision.** Generics implemented via monomorphization
+
+**Rationale.** Simple native codegen, no boxing, no runtime type tags
+
+<a id="d12"></a>
+### D12: Memory model
+
+*2026-06-27*
+
+**Decision.** Memory model: reference counting first (once we leave all-on-stack)
+
+**Rationale.** Simple and predictable; revisit if needed
+
+<a id="d11"></a>
+### D11: Integer literals default to `int` (= `int32`)
+
+*2026-06-27*
+
+**Decision.** Integer literals default to `int` (= `int32`); optional type suffixes disambiguate (`255u8`, `123i64`); float suffixes later
+
+**Rationale.** Ergonomic default with explicit override
+
+<a id="d10"></a>
+### D10: Pull `#main` / `#test(...)[...]` attributes into v0.0 (v0.0.0/0.0.1) so the …
+
+*2026-06-27*
+
+**Decision.** Pull `#main` / `#test(...)[...]` attributes into v0.0 (v0.0.0/0.0.1) so the parser/AST carry attribute metadata from the start; fixed built-in attribute set (not user macros)
+
+**Rationale.** Flagged as needed early; cheap if designed in, costly to retrofit
+
+<a id="d9"></a>
+### D9: Drop `++`/`--` operators from the core
+
+*2026-06-27*
+
+**Decision.** Drop `++`/`--` operators from the core; once custom operators exist (post-1.0), a user may define `++` deliberately
+
+**Rationale.** Avoids the prefix/postfix footgun while leaving the door open
+
+<a id="d8"></a>
+### D8: Functional style uses `|>` (pipeline), `>>` (composition), `_` partial application
+
+*2026-06-27*
+
+**Decision.** Functional style uses `|>` (pipeline), `>>` (composition), `_` partial application; juxtaposition-composition and implicit auto-currying are rejected
+
+**Rationale.** Unambiguous grammar, keeps arity errors loud
+
+<a id="d7"></a>
+### D7: Primitives are explicitly sized integers (`int8`..`int64`, `uint8`..`uint64`)
+
+*2026-06-27*
+
+**Decision.** Primitives are explicitly sized integers (`int8`..`int64`, `uint8`..`uint64`); no dynamic/bignum integers
+
+**Rationale.** Fixed widths map to registers/memory; predictable self-hosting
+
+<a id="d6"></a>
+### D6: `int` is a built-in transparent type alias for `int32`
+
+*2026-06-27*
+
+**Decision.** `int` is a built-in transparent type alias for `int32`
+
+**Rationale.** Ergonomic default while staying explicitly sized
+
+<a id="d5"></a>
+### D5: Support user `typealias Name = Type` (transparent, not new-type) in v0.0
+
+*2026-06-27*
+
+**Decision.** Support user `typealias Name = Type` (transparent, not new-type) in v0.0
+
+**Rationale.** Cheap; needed to express `int`; improves readability
+
+<a id="d4"></a>
+### D4: Integer overflow wraps per operand width
+
+*2026-06-27*
+
+**Decision.** Integer overflow wraps per operand width; no implicit mixing/widening between integer types
+
+**Rationale.** Simple codegen; explicit conversions keep semantics clear
+
+<a id="d3"></a>
+### D3: Function keyword is `fun` (not `fn`)
+
+*2026-06-26*
+
+**Decision.** Function keyword is `fun` (not `fn`)
+
+**Rationale.** Owner preference
+
+<a id="d2"></a>
+### D2: Native backend targets x86-64, emits GAS assembly, links via `as`/`ld`, no libc
+
+*2026-06-26*
+
+**Decision.** *Targets changed by D117, D125 and D127: aarch64 Linux and wasm32 too, through clang and lld where the machine isn't the target; each machine bootstraps from its own seed.* Native backend targets x86-64, emits GAS assembly, links via `as`/`ld`, no libc
+
+**Rationale.** Honors no-dependency vision; syscalls cover v0.0 I/O
+
+<a id="d1"></a>
+### D1: v0.0 is statically typed, statement-oriented, value-semantics structs, …
+
+*2026-06-26*
+
+**Decision.** v0.0 is statically typed, statement-oriented, value-semantics structs, tree-walking interpreter + direct-to-asm compiler
+
+**Rationale.** Simplicity; faithful interpreter/compiler parity for self-hosting
