@@ -340,6 +340,14 @@ impl Engine {
             }
             return sizes
         }
+        // spacers are offered space after everything else, as SwiftUI does
+        var prio: [int] = []
+        for k in kids {
+            prio.push(match k.kind {
+                Spacer(_) => k.priority - 1000000
+                _ => k.priority
+            })
+        }
         var lows: [float] = []
         var flex: [float] = []
         for k in kids {
@@ -355,8 +363,8 @@ impl Engine {
             order.push(i)
         }
         order.sort_by((x: int, y: int) => {
-            if kids[x].priority != kids[y].priority {
-                return kids[x].priority > kids[y].priority
+            if prio[x] != prio[y] {
+                return prio[x] > prio[y]
             }
             if flex[x] != flex[y] {
                 return flex[x] < flex[y]
@@ -374,7 +382,7 @@ impl Engine {
             var reserve = 0.0
             for q in j..n {
                 let o = order[q]
-                if kids[o].priority == kids[i].priority {
+                if prio[o] == prio[i] {
                     same += 1
                 } else {
                     reserve += lows[o]
