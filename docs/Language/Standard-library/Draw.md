@@ -238,7 +238,7 @@ The canvas strokes in user space and flattens to a quarter pixel after the trans
 | --- | --- |
 | `c.set_pixel(x, y, color)` | Sets one pixel, alpha included, if it is in the clip |
 | `c.put_pixel(x, y, color)` | Blends `color` onto one pixel, if it is in the clip |
-| `c.line_aliased(x0, y0, x1, y1, color)` | A line of whole pixels, both ends included (Bresenham's), `color` blended onto each |
+| `c.line_aliased(x0, y0, x1, y1, color)` | A line of whole pixels, both ends included (Bresenham's), `color` blended onto each. Only the part within the clip's bounds is walked: the walk's pixel after k steps along the longer axis is in closed form, so a line from x = −2³¹ to 2³¹ − 1 costs the pixels it crosses on the canvas, and lights the same pixels as the whole walk ([[MYLA-1061]]). `text_bitmap` likewise counts its cells in `int64` and cuts each to the clip |
 | `c.text_bitmap(s, x, y, color, scale = 1)` | `s` in the built-in font, its first cell's top left corner at `(x, y)`, each font pixel `scale` by `scale`; `\n` starts a line below |
 | `text_size(s, scale = 1) -> (int, int)` | The size `text_bitmap` gives `s`: the longest line by `GLYPH_WIDTH` (6), the lines by `GLYPH_HEIGHT` (10); a failure for a size past the `int` range |
 
@@ -254,4 +254,3 @@ The font was drawn for std.draw. It covers ASCII 32 to 126, and any other charac
 
 - Hairlines thinner than a pixel get their exact area, which makes them faint, with no minimum width.
 - No conical (two-circle) gradients, no repeat or reflect spread, no transformed images (draw an image through `Paint.Pattern` for that), and no blend modes other than source-over.
-- `line_aliased` visits every pixel of its line, even outside the clip (its arithmetic is in `int64`, so ends far apart don't overflow, but a line two billion pixels long takes as long as that). `text_bitmap` counts its cells in `int64` and cuts each to the clip, so a huge scale draws what lands on the canvas.
