@@ -2,7 +2,9 @@
 // `.ttc` collections, glyph outlines as std.draw paths, glyph masks
 // rasterised unhinted at a quarter of a pixel, and a simple text layout:
 // characters to glyphs through `cmap`, advances, `kern` pairs, lines broken
-// at spaces within a width and at `\n`, left, centred or right aligned.
+// within a width at Unicode's line-break opportunities and at `\n`, carets
+// at grapheme clusters (std.unicode, MYLA-1050), left, centred or right
+// aligned.
 //
 // A font is untrusted input. `parse` checks the tables it keeps (their
 // places in the file and the lengths of their arrays); the glyphs are read
@@ -1995,10 +1997,28 @@ fun cluster_starts(text: str, offs: [int], n: int) -> [bool] {
 // opportunities (UAX #14), the required ones included.
 #test("ab cd", [0, 1, 2, 3, 4, 5], 5)[[false, false, false, true, false, true]]
 #test("a-b", [0, 1, 2, 3], 3)[[false, false, true, true]]
+#test("\u{4E00}\u{4E8C}", [0, 3, 6], 2)[[false, true, true]]
 fun break_points(text: str, offs: [int], n: int) -> [bool] {
     var out = list_m.filled(n + 1, false)
+    var i = 0
     for b in unicode.line_breaks(text) {
-        out[char_index(offs, b.at)] = true
+        // the breaks ascend, at character boundaries
+        while i < n && offs[i] < b.at {
+            i += 1
+        }
+        out[i] = true
+    }
+    return out
+}
+
+// Breaks after spaces and tabs, for a layout that doesn't wrap: where a
+// word starts makes no difference to it then, so std.unicode's rules aren't
+// needed.
+#test(['a', ' ', 'b', '\t', '\t', 'c'])[[false, false, true, false, false, true, true]]
+fun space_breaks(cs: [char]) -> [bool] {
+    var out = list_m.filled(cs.len() + 1, true)
+    for i in 0..cs.len() {
+        out[i] = i > 0 && is_space(cs[i - 1]) && !is_space(cs[i])
     }
     return out
 }
@@ -2057,13 +2077,14 @@ fun char_offsets(cs: [char], total: int) -> [int] {
 // `cmap`) at its pen position, advanced by the glyphs' advances and kerned
 // by the `kern` table's pairs. A line ends at `\n` and, with a
 // `max_width`, before a word that would pass it (a word longer than the
-// width overflows its line). Spaces at a break are dropped. Lines are
+// width overflows its line); a word runs from one of UAX #14's break
+// opportunities to the next (std.unicode's `line_breaks`). Spaces at a break are dropped. Lines are
 // `line_height` times the font's line height apart, aligned within
 // `max_width` (or the widest line without one). Characters below U+0020
 // other than `\t` and `\n` are left out. The layout also says where each
-// character is: its lines, and a caret stop for every character. With
-// `break_words` a word wider than `max_width` is broken between
-// characters; with `max_lines` the lines past them go; with a truncation
+// character is: its lines, and a caret stop for every grapheme cluster.
+// With `break_words` a word wider than `max_width` is broken between
+// clusters; with `max_lines` the lines past them go; with a truncation
 // the last line kept, and a line wider than `max_width`, are cut and show
 // an ellipsis.
 #test(tiny(), "AB A", 10.0f32, layout_options())[TextLayout { glyphs: [Placed { glyph: 2, x: 0.0f32, y: 8.0f32, offset: 0, face: 0 }, Placed { glyph: 3, x: 9.5f32, y: 8.0f32, offset: 1, face: 0 }, Placed { glyph: 2, x: 22.0f32, y: 8.0f32, offset: 3, face: 0 }], width: 32.0f32, height: 10.0f32, lines: 1, px: 10.0f32, text_lines: [TextLine { start: 0, end: 4, baseline: 8.0f32, x: 0.0f32, advance: 32.0f32 }], stops: [CaretStop { offset: 0, x: 0.0f32, line: 0 }, CaretStop { offset: 1, x: 9.5f32, line: 0 }, CaretStop { offset: 2, x: 19.5f32, line: 0 }, CaretStop { offset: 3, x: 22.0f32, line: 0 }, CaretStop { offset: 4, x: 32.0f32, line: 0 }], ascent: 8.0f32, descent: 2.0f32, truncated: false }] // kerned: A B is -50 units
@@ -2088,7 +2109,7 @@ fun layout_faces(faces: [Font], text: str, px: float32, opts: LayoutOptions) -> 
     let n = cs.len()
     let offs = char_offsets(cs, text.len())
     l.cluster = cluster_starts(text, offs, n)
-    let brk = break_points(text, offs, n)
+    let brk = if opts.max_width > 0.0f32 { break_points(text, offs, n) } else { space_breaks(cs) }
     var i = 0
     while i < n {
         if cs[i] == '\n' {
