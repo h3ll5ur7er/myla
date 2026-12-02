@@ -184,8 +184,8 @@ fun main() {
 // 7
 ```
 
-- **Not a function's body:** `return` and `become` in a collecting block are errors (`a collecting block can't 'return'`), so the rule that every path of a value-returning function returns is untouched by it; `?` and `await` can't leave it either. A `defer` inside runs when its block ends, as anywhere.
-- **It reads, it doesn't assign:** the block is evaluated as a lambda's body, so it captures the variables around it by value (D93) and can't assign them; its own `let`s and `var`s are its own.
+- **Not a function's body:** `return` and `become` in a collecting block are errors (`a collecting block can't 'return'`), so the rule that every path of a value-returning function returns is untouched by it; `?`, `await`, and a `break` or `continue` aimed at a loop around the call can't leave it either (`a collecting block can't use '?': it gives the list, not a function's result`, `a collecting block can't 'await': …`, `a collecting block can't 'break' out of a loop around it`, [[MYLA-1000]]). A `defer` inside runs when its block ends, as anywhere.
+- **It reads, it doesn't assign:** the block is evaluated as a lambda's body, so it captures the variables around it by value (D93) and can't assign them (`a collecting block can't change 'count': it reads the variables around it`); its own `let`s and `var`s are its own.
 - A container whose children come last and has options with defaults before them gives the children a default too (`children: [View] = []`), as D136 asks of a parameter after one with a default; `vstack(spacing: 8) { … }` then fills `spacing` by name and the children by the block.
 - After a name alone, `{ }` is a struct literal: an empty collection is written `vstack() { }`.
 - **Implementation:** the checker makes the block the call `((%list0) => { var %list = %list0; …; return %list })([])`, each expression statement `%collect(x)`, which it turns into `%list.push(x)`, `%list.extend(x)` or `x` once `x`'s type is known (`collecting_block`, `infer_collect`); `fill_in` puts that in place, so the runners see an ordinary call of a lambda.

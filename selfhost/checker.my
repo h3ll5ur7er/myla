@@ -1656,7 +1656,7 @@ fun list_build_of(scrut: Expr, arms: [MatchArm]) -> Option<(str, int32, int32)> 
         },
         _ => { return None },
     }
-    if name.len() < 5 || name[0] != '%' || name[1] != 'l' || name[2] != 'i' || name[3] != 's' || name[4] != 't' { return None }
+    if !name.starts_with("%list") { return None }
     return match b.stmts[n - 1].kind {
         StmtKind.ExprStmt(x) => match x.kind {
             ExprKind.Name(r) => if r == name { Some((name, init, x.id)) } else { None },
@@ -2603,7 +2603,12 @@ pub struct ConstDeclT { name: str, declared: TypeExpr, value: Expr, line: int32,
 pub struct Binding { ty: Type, mutable: bool, line: int32, col: int32, sp: SrcSpan, task: int32 }
 // A lambda being checked (D89): its parameters' frame and where it is
 // `defer_at`: the checker's `defer_at` outside the lambda, given back after it
-pub struct LamAt { base: int32, line: int32, col: int32, sp: SrcSpan, defer_at: int32 }
+// A lambda being checked: its scope's frame, where it is, the deferred
+// block and the loops around it (`loop_depth`, which its own body starts
+// again from 0), and whether it is a collecting block (D321, `collecting`:
+// the checker's own lambda, whose parameter is `%list…`), whose errors say
+// so (MYLA-1000).
+pub struct LamAt { base: int32, line: int32, col: int32, sp: SrcSpan, defer_at: int32, loop_depth: int32, collecting: bool }
 // A function with a `#main` attribute: where it is, its name and declaration.
 pub struct MainAt { line: int32, col: int32, sp: SrcSpan, name: str, id: int32 }
 pub struct Frame { names: [str], binds: [Binding] }
@@ -7809,12 +7814,12 @@ impl Checker {
                 match v { Some(ve) => self.check_become(ve), None => Ok(0) }
             },
             StmtKind.BreakS => {
-                if self.loop_depth == 0 { return Err(terr_at(s.line, s.col, s.sp, "'break' outside of a loop")) }
+                if self.loop_depth == 0 { return Err(self.no_loop(s, "break")) }
                 if self.loop_depth == self.defer_at { return Err(terr_at(s.line, s.col, s.sp, "a deferred block can't 'break' out of itself")) }
                 Ok(0)
             },
             StmtKind.ContinueS => {
-                if self.loop_depth == 0 { return Err(terr_at(s.line, s.col, s.sp, "'continue' outside of a loop")) }
+                if self.loop_depth == 0 { return Err(self.no_loop(s, "continue")) }
                 if self.loop_depth == self.defer_at { return Err(terr_at(s.line, s.col, s.sp, "a deferred block can't 'continue' out of itself")) }
                 Ok(0)
             },
@@ -8435,6 +8440,7 @@ impl Checker {
     // `await x`: in async code, a call that may suspend or an `async let`'s name.
     #test(checker_on("enum E { A, B(int) }"), expr_of("a.b[0]"), expr_of("a.b[0]"), None)[Err(CheckErr { line: 1, col: 4, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 7 }, msg: "'await' can only stand in an async function", decl: -1, notes: [] })]
     fun infer_await(var self, e: Expr, op: Expr, expected: Option<Type>) -> Result<Option<Type>, CheckErr> {
+        if !self.in_async && self.in_collecting() { return Err(terr_at(e.line, e.col, e.sp, "a collecting block can't 'await': it runs inside the call that takes its list")) }
         if !self.in_async { return Err(terr_at(e.line, e.col, e.sp, "'await' can only stand in an async function")) }
         if self.in_guard { return Err(terr_at(e.line, e.col, e.sp, "'await' can't stand in a match guard: bind the awaited value before the 'match'")) }
         match op.kind {
@@ -8580,6 +8586,7 @@ impl Checker {
                 // a lambda holds copies of what it captures (D48): a change to
                 // one would reach neither the variable nor its next call (D93)
                 if self.lams.len() > 0 && self.frame_of(n) >= 0 && self.frame_of(n) < self.lams[self.lams.len() - 1].base {
+                    if self.in_collecting() { return Err(with_notes(terr_at(e.line, e.col, e.sp, format("a collecting block can't change '{}': it reads the variables around it", n)), [Note { label: "help", msg: format("give the block's values to the list, and change '{}' before or after the call", n), line: 0, col: 0, sp: no_span() }])) }
                     return Err(with_notes(terr_at(e.line, e.col, e.sp, format("a lambda can't change '{}', a variable it captures: it holds a copy of its own", n)), [Note { label: "help", msg: "return the new value, or keep shared state in an actor", line: 0, col: 0, sp: no_span() }]))
                 }
                 match self.lookup(n) { Some(b) => Ok(LValue { ty: b.ty, mutable: b.mutable }), None => Err(with_notes(terr_at(e.line, e.col, e.sp, format("unknown name '{}'", n)), did_you_mean(n, self.scope_names()))) }
@@ -13034,6 +13041,7 @@ impl Checker {
         if opt_has_error(self.cur_ret) { return Err(poisoned()) }   // the return type failed (MYLA-110)
         // `?` returns from the innermost function or lambda (MYLA-72)
         let where = if_str(self.lambda_depth > 0, "lambda", "function")
+        if self.in_collecting() { return Err(terr_at(e.line, e.col, e.sp, "a collecting block can't use '?': it gives the list, not a function's result")) }
         if !self.has_cur_ret && self.lambda_depth > 0 {
             return Err(terr_at(e.line, e.col, e.sp, "'?' in a lambda needs the lambda's result type: pass the lambda where a function type is expected, or annotate the variable (e.g. 'let f: (int) -> Option<int> = …')"))
         }
@@ -13118,7 +13126,11 @@ impl Checker {
         self.task_init = false
         self.in_guard = false
         self.lambda_depth = self.lambda_depth + 1
-        self.lams.push(LamAt { base: self.frames.len() - 1, line: e.line, col: e.col, sp: e.sp, defer_at: self.defer_at })
+        let collecting = params.len() == 1 && params[0].name.starts_with("%list")
+        self.lams.push(LamAt { base: self.frames.len() - 1, line: e.line, col: e.col, sp: e.sp, defer_at: self.defer_at, loop_depth: self.loop_depth, collecting: collecting })
+        // a loop around a lambda is no loop of its body (MYLA-1000: `break`
+        // in one was accepted)
+        self.loop_depth = 0
         // a lambda in a deferred block is a function of its own (D135)
         self.defer_at = -1
         self.in_async = asy
@@ -13189,9 +13201,27 @@ impl Checker {
         return Ok(func_type(ptypes, ret_t, asy))
     }
 
+    // Whether the innermost lambda being checked is a collecting block
+    // (D321, MYLA-1000).
+    fun in_collecting(self) -> bool {
+        return self.lams.len() > 0 && self.lams[self.lams.len() - 1].collecting
+    }
+
+    // The error of a `break` or `continue` (`what`) outside a loop of its
+    // own function: a loop around a lambda or a collecting block it stands
+    // in is named (MYLA-1000).
+    fun no_loop(self, s: Stmt, what: str) -> CheckErr {
+        if self.lams.len() > 0 && self.lams[self.lams.len() - 1].loop_depth > 0 {
+            let who = if_str(self.in_collecting(), "a collecting block", "a lambda")
+            return terr_at(s.line, s.col, s.sp, format("{} can't '{}' out of a loop around it", who, what))
+        }
+        return terr_at(s.line, s.col, s.sp, format("'{}' outside of a loop", what))
+    }
+
     fun restore_lambda(var self, r: Option<Type>, h: bool, a: bool, inf: [MatchVal], asy: bool, ti: bool, ig: bool) {
         self.lambda_depth = self.lambda_depth - 1
         self.defer_at = self.lams[self.lams.len() - 1].defer_at
+        self.loop_depth = self.lams[self.lams.len() - 1].loop_depth
         self.lams.pop()
         self.in_async = asy
         self.task_init = ti

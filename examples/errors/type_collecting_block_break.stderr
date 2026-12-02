@@ -1,0 +1,5 @@
+type error: a collecting block can't 'break' out of a loop around it
+  --> examples/errors/type_collecting_block_break.my:12:17
+   |
+12 |                 break
+   |                 ^^^^^
