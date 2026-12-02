@@ -9,11 +9,11 @@
 
 from .ast import Expr, ExprKind, Stmt, StmtKind, Block, Decl, DeclKind, FunData, Param, MatchArm, Pattern, PatternKind, FieldPat, BindElem, ExprOrBlock, ElseTail, FieldInit, MapEntry, Attribute, TypeExpr, TypeKind, TypeParam, bind_elems, names_in_expr, names_in_block, Expected, expected_failure, is_unread_body
 from .tokens import SrcSpan, no_span
-from .checker import is_notify_primitive, tracks_caller
-from .builtins import builtin_codes, interp_codes, is_method_code, B_IO_ERRNO, B_TASK_CANCEL, B_CANCEL_AFTER, B_DISARM, B_TASK_CANCELLED, G_NOTIFY, B_YIELD, B_SLEEP, B_CLOCK_NS, B_WALL_NS, B_WAIT_READABLE, B_WAIT_WRITABLE, B_POLL_WRITE, B_WAIT_SOCKET, B_WAIT_EITHER, B_SLEEP_NS, B_PRINT, B_WRITE, B_EXIT, B_READ_FILE, B_READ, B_READ_BYTES, B_WRITE_BYTES, B_POLL, B_GETCWD, B_TEST_DIR, B_TEST_PROGRAM, B_GETENV, B_SQRT, G_RAW_MEMORY, B_F64_BITS, B_F64_FROM_BITS, B_WRITE_FILE, B_LIST_DIR, B_STAT, B_MKDIR, B_UNLINK, B_RMDIR, B_RENAME, B_ARGS, B_SPAWN, B_RUN_WITH, B_SPAWN_WITH, B_REAP, B_RANDOM_BYTES, B_OPEN, B_SEEK, B_FSTAT, B_STR_TO_BYTES, B_BYTES_TO_STR, B_PATH_STAT, B_SPAWN_PIPED, G_LOT, G_NET, G_TERM, B_TRY_REAP, B_CLOSE, B_KILL, B_RUN, B_RUN_STDERR, B_RUN_EXIT_CODE, B_RUN_SIGNAL, B_RUN_ERRNO, B_ASSERT, B_PANIC, B_UNREACHABLE, B_LEN, G_WRAPPING, B_PUSH, B_POP, B_CONTAINS, B_REMOVE, B_KEYS, B_CHARS, B_FORMAT, B_STRINGBUILDER, B_APPEND, B_APPEND_CHAR, B_APPEND_BYTE, B_BUILD, B_TASKS_WAITING, B_TEST_TOOL, B_READ_LINK
+from .checker import tracks_caller
+from .builtins import interp_codes, is_method_code, B_IO_ERRNO, B_TASK_CANCEL, B_CANCEL_AFTER, B_DISARM, B_TASK_CANCELLED, G_NOTIFY, B_YIELD, B_SLEEP, B_CLOCK_NS, B_WALL_NS, B_WAIT_READABLE, B_WAIT_WRITABLE, B_POLL_WRITE, B_WAIT_SOCKET, B_WAIT_EITHER, B_SLEEP_NS, B_PRINT, B_WRITE, B_EXIT, B_READ_FILE, B_READ, B_READ_BYTES, B_WRITE_BYTES, B_POLL, B_GETCWD, B_TEST_DIR, B_TEST_PROGRAM, B_GETENV, B_SQRT, G_RAW_MEMORY, B_F64_BITS, B_F64_FROM_BITS, B_WRITE_FILE, B_LIST_DIR, B_STAT, B_MKDIR, B_UNLINK, B_RMDIR, B_RENAME, B_ARGS, B_SPAWN, B_RUN_WITH, B_SPAWN_WITH, B_REAP, B_RANDOM_BYTES, B_OPEN, B_SEEK, B_FSTAT, B_STR_TO_BYTES, B_BYTES_TO_STR, B_PATH_STAT, B_SPAWN_PIPED, G_LOT, G_NET, G_TERM, B_TRY_REAP, B_CLOSE, B_KILL, B_RUN, B_RUN_STDERR, B_RUN_EXIT_CODE, B_RUN_SIGNAL, B_RUN_ERRNO, B_ASSERT, B_PANIC, B_UNREACHABLE, B_LEN, G_WRAPPING, B_PUSH, B_POP, B_CONTAINS, B_REMOVE, B_KEYS, B_CHARS, B_FORMAT, B_STRINGBUILDER, B_APPEND, B_APPEND_CHAR, B_APPEND_BYTE, B_BUILD, B_TASKS_WAITING, B_TEST_TOOL, B_READ_LINK
 from .checker import OpImpl, find_op_impl, op_part, arith_trait
 from .checker import Fills, fd_expr
-from .checker import Checker, Type, Subst, subst_type, subst_get, unify_param, type_name, is_raw_memory_primitive, is_net_primitive, is_lot_primitive, is_term_primitive, checker_on, builtin_method, builtin_method_name, is_wrapping_method, add_overflows, sub_overflows, mul_overflows, int_min, int_neg_overflows, shift_out_of_range, is_slice_expr, from_end_of, slice_parts, is_hole_part
+from .checker import Checker, Type, Subst, subst_type, subst_get, unify_param, type_name, checker_on, builtin_method, add_overflows, sub_overflows, mul_overflows, int_min, int_neg_overflows, shift_out_of_range, is_slice_expr, from_end_of, slice_parts, is_hole_part
 from .anf import Norm, new_norm, stmt_suspends, body_suspends
 from .util import cp_utf8, format_specs, written_type_name
 from std.fmt import fmt_int, fmt_float, fmt_text, spec_misfit
@@ -344,7 +344,8 @@ pub struct Interp {
     // runs itself (`run_own`), -1 when the program has none
     fi_find_from: int32,
     fi_extend: int32,
-    // each builtin's code (`builtin_codes`, MYLA-605)
+    // each builtin's code (the checker's `bcodes`, D346, MYLA-605), and
+    // std.task's `cancel`, which the interpreter takes over
     bcodes: [str: int32],
     sleep_seq: int64,
     virtual_time: bool,
@@ -670,7 +671,7 @@ pub fun new_interp(c: Checker, argv: [str]) -> Interp {
         failing: false, fail_err: None, fail_code: 0,
         on_failure: (r: RtError) => false, fail_reported: false,
         depth: 0,
-        sleepers: [], deadlines: [], fired: [], fd_waits: [], fds_seen: 0, fds_gap: LOOK_GAP_MIN, notifs: [], free_notifs: [], notif_seq: 0, pwaits: [], free_waits: [], parked_waits: [], lots: [], sock_tags: [:], parked_socks: 0, lots_seen: 0, lots_gap: LOOK_GAP_MIN, fi_find_from: -1, fi_extend: -1, bcodes: interp_codes(builtin_codes()), sleep_seq: 0, virtual_time: false, vclock: 0,
+        sleepers: [], deadlines: [], fired: [], fd_waits: [], fds_seen: 0, fds_gap: LOOK_GAP_MIN, notifs: [], free_notifs: [], notif_seq: 0, pwaits: [], free_waits: [], parked_waits: [], lots: [], sock_tags: [:], parked_socks: 0, lots_seen: 0, lots_gap: LOOK_GAP_MIN, fi_find_from: -1, fi_extend: -1, bcodes: interp_codes(c.bcodes), sleep_seq: 0, virtual_time: false, vclock: 0,
         testing: false, test_timeout: 0, case_deadline: 0, timed_out: false, case_ticks: 0, case_children: [], run_stderr: None, defer_errs: [], captured: [], captured_io: false, print_errno: -1, test_root: "", test_program: "", checker: c,
         static_calls: c.static_calls, op_sites: c.op_sites, op_sets: c.op_sets, op_impls: c.op_impls, impl_selfs: c.static_selfs, call_types: c.call_types,
         tparams: [], envs: [], env_memo: [:], type_env_memo: [:], env_next: -1, env_fi: -1, env_tail: -1, env_tail_fi: -1,
@@ -5359,7 +5360,7 @@ impl Interp {
         return argv
     }
 
-    // MYLA-346's socket primitives (`is_net_primitive`): the host's own,
+    // MYLA-346's socket primitives (`G_NET`): the host's own,
     // each argument evaluated in order
     fun net_primitive(var self, nm: str, args: [Expr]) -> Value {
         var ints: [int32] = []
@@ -5395,7 +5396,7 @@ impl Interp {
         return Value.VInt(r as int64)
     }
 
-    // MYLA-350's terminal and signal primitives (`is_term_primitive`): the
+    // MYLA-350's terminal and signal primitives (`G_TERM`): the
     // host's own, so the interpreted program has the interpreter's terminal
     // and signals
     fun term_primitive(var self, nm: str, args: [Expr]) -> Value {
@@ -5428,16 +5429,14 @@ impl Interp {
         return self.eval_builtin_call(e, c, nm, args)
     }
 
-    // The code of the builtin `nm` (`builtin_codes`, MYLA-605), 0 for a name
-    // that is no builtin's. (A primitive of the checker's lists the table
-    // misses still finds its group, by name.)
+    // The code of the builtin `nm` (the one table, `builtins.my`, D346; by
+    // code since MYLA-605), 0 for a name that is no builtin's.
     #test(interp_on("[int]"), "len")[B_LEN]
     #test(interp_on("[int]"), "__sock_poll")[G_NET]
+    #test(interp_on("[int]"), "std$task$cancel")[B_TASK_CANCEL]
     #test(interp_on("[int]"), "fib")[0]
     fun builtin_code(self, nm: str) -> int32 {
-        let c = self.bcodes.get_or(nm, 0)
-        if c != 0 || nm.len() < 3 || nm[0] != '_' || nm[1] != '_' { return c }
-        return primitive_group(nm)
+        return self.bcodes.get_or(nm, 0)
     }
 
     // The call of the builtin `nm`, whose code is `c` (not 0): each case
@@ -6195,23 +6194,6 @@ fun format_typed(v: Value, t: Option<Type>) -> str {
     return format_value(v)
 }
 
-// The group of the primitive `nm` by the checker's lists, 0 for none: a
-// primitive the table misses is still taken (only slower).
-#test("__park")[G_NOTIFY]
-#test("__load64")[G_RAW_MEMORY]
-#test("__sock_tag")[G_LOT]
-#test("__sock_send")[G_NET]
-#test("__term_raw")[G_TERM]
-#test("__no_such")[0]
-fun primitive_group(nm: str) -> int32 {
-    if is_notify_primitive(nm) { return G_NOTIFY }
-    if is_raw_memory_primitive(nm) { return G_RAW_MEMORY }
-    if is_lot_primitive(nm) { return G_LOT }
-    if is_net_primitive(nm) { return G_NET }
-    if is_term_primitive(nm) { return G_TERM }
-    return 0
-}
-
 // The program the interpreter's cases run in, which is their test tool too
 // (`myla --test-tool`, std.test's `tool_mode`, MYLA-727): this process as
 // it was started, `argv0`, from the working directory `cwd` when it names
@@ -6230,18 +6212,6 @@ fun program_path(argv0: str, cwd: str) -> str {
     if !named_dir { return argv0 }
     let windows = cwd.len() > 1 && cwd[1] == ':'
     return cwd + (if windows { "\\" } else { "/" }) + argv0
-}
-
-// The table agrees with the checker's lists: a name's group is the one its
-// list names, and its code a method's when the name is a method's.
-#test
-fun builtin_codes_agree() {
-    for (nm, c) in builtin_codes().items() {
-        if is_method_code(c) != builtin_method_name(nm) { panic(f"{nm}: a method's code {is_method_code(c)}") }
-        if c == G_WRAPPING && !is_wrapping_method(nm) { panic(f"{nm}: not a wrapping method") }
-        let g = primitive_group(nm)
-        if (c == G_NOTIFY || c == G_RAW_MEMORY || c == G_LOT || c == G_NET || c == G_TERM) && g != c { panic(f"{nm}: group {c}, the checker's {g}") }
-    }
 }
 
 // Whether `t` names a type parameter, which a generic function's frame
