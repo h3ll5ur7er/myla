@@ -1,0 +1,3 @@
+(fun "rows" [(param "xs" (ltype (tref "int" [])))] (ltype (tref "int" [])) (block [(return (name "xs"))]) [] [] nil false)
+(async-fun "two" [] (tref "int" []) (block [(return (int 2 nil false))]) [] [] nil false)
+(async-fun "main" [] nil (block [(vardecl "let" "r" nil (call (name "rows") [(binary "%block" (hole) (lambda [] nil (block [(exprstmt (await (call (name "two") [])))])))])) (exprstmt (call (name "print") [(call (getfield (name "r") "len") [])]))]) [] [] nil false)

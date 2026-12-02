@@ -67,7 +67,7 @@ fun main() {
 ```
 
 - The literal is built by pushes in the function it stands in, so `?`, `await` and `return` inside an element act as they do around it: `[0, for w in words { parse(w)? }]` gives up on the first word that doesn't parse.
-- The element type is inferred from the elements as a literal's is (MYLA-401): each `if`'s values and each `for`'s values stand as elements. Two limits until the checker types these lists itself ([[MYLA-996]]): a type expected of the list doesn't reach its elements (`let b: [uint8] = [1, if c { 2 }]` is an error: write `1u8`), and a list of only `for`s whose values need `?` or `await`, or whose block does more than `let` before its value, can't be typed (`cannot infer the element type of an empty list`): add an element outside the `for`, or build it with `push`.
+- The element type is inferred from the elements as a literal's is (MYLA-401): each `if`'s values and each `for`'s values stand as elements, checked where they stand (so `?` and `await` in a `for`'s values work in a list of nothing else), and a type expected of the list reaches them as it reaches a literal's (`let b: [uint8] = [1, if c { 2 }]`, [[MYLA-996]]).
 - `if let`, `while` and `match` aren't such elements (`match` is an ordinary value); a map literal takes none of them.
 
 ## Slices and indexes from the end

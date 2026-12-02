@@ -1,0 +1,2 @@
+(fun "rows" [(param "xs" (ltype (tref "str" [])))] (ltype (tref "str" [])) (block [(return (name "xs"))]) [] [] nil false)
+(fun "main" [] nil (block [(vardecl "var" "count" nil (int 0 nil false)) (vardecl "let" "r" nil (call (name "rows") [(binary "%block" (hole) (lambda [] nil (block [(exprstmt (str "a")) (assign (name "count") (binary "+" (name "count") (int 1 nil false)))])))])) (exprstmt (call (name "print") [(binary "+" (call (getfield (name "r") "len") []) (name "count"))]))]) [] [] nil false)

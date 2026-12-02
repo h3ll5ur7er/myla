@@ -73,6 +73,38 @@ async fun doubled(xs: [int]) -> [int] {
     return [-1, for x in xs { await double(x) }, if xs.len() > 2 { await double(100) }]
 }
 
+// MYLA-996: the checker types the list from what is pushed onto it and
+// the type expected of it, so these need no other element to go by
+fun bytes(c: bool) -> [uint8] {
+    let b: [uint8] = [1, if c { 2 }]
+    return b
+}
+
+fun wide(c: bool) -> [int64] {
+    return [if c { 4000000000 }, 7]
+}
+
+fun only_q(words: [str]) -> Option<[int]> {
+    return Some([for w in words { digit(w)? }])
+}
+
+async fun only_await(xs: [int]) -> [int] {
+    return [for x in xs { await double(x) }]
+}
+
+fun running(xs: [int]) -> [int] {
+    var n = 0
+    return [for x in xs {
+        n += x
+        n
+    }]
+}
+
+fun maybe(c: bool) -> int {
+    let os = [None, if c { Some(5) }]
+    return match os[os.len() - 1] { Some(v) => v, None => 0 }
+}
+
 #main
 async fun main() {
     println(join(view(true, ["a", "b"])))
@@ -109,6 +141,19 @@ async fun main() {
     let words = ["x", "y"]
         .map((w: str) => w + "!")
     println(join([for w in words { w }]))
+    let bs = bytes(true)
+    println(f"{bs.len()} {bs[1] + 250}")
+    let ws = wide(true)
+    println(f"{ws[0] + ws[1]}")
+    match only_q(["2", "1"]) {
+        Some(vs) => println(f"{vs.len()} {vs[0]}"),
+        None => println("none"),
+    }
+    let os = await only_await([4, 5])
+    println(f"{os[0]} {os[1]}")
+    let rs = running([1, 2, 3])
+    println(f"{rs[2]}")
+    println(f"{maybe(true)} {maybe(false)}")
 }
 """
 
@@ -127,7 +172,13 @@ WANT = ("header toolbar row a row b footer\n"
         "5 -1 6 200\n"
         "2 2 z\n"
         "0\n"
-        "x! y!\n")
+        "x! y!\n"
+        "2 252\n"
+        "4000000007\n"
+        "2 2\n"
+        "8 10\n"
+        "6\n"
+        "5 0\n")
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
@@ -158,10 +209,14 @@ class ListElements(unittest.TestCase):
              "parse error: an 'if' used as a value needs an 'else'", "3:15"),
             ("fun main() {\n    let xs = [while true { 1 }]\n}\n",
              "parse error: expected an expression, found 'while'", "2:15"),
-            # a list of only `for`s whose values a lambda can't give the
-            # type of (`?`, `await`): no witness (MYLA-996)
-            ("fun f(xs: [str]) -> Option<[int]> {\n    return Some([for x in xs { x.find(\"a\")? }])\n}\n",
-             "type error: cannot infer the element type of an empty list", "2:17"),
+            # the type expected of the list is its elements' (MYLA-996)
+            ("fun main() {\n    let c = true\n    let b: [uint8] = [1, if c { 300 }]\n}\n",
+             "type error: integer literal 300 does not fit in 'uint8'", "3:33"),
+            ("fun main() {\n    let n: int64 = 1\n    let b: [int32] = [for i in 0..2 { n }]\n}\n",
+             "type error: cannot assign value of type '[int64]' to binding of type '[int32]'", "3:5"),
+            # a list of only elements whose values nothing gives a type to
+            ("fun main() {\n    let xs = [for x in [1] { [] }]\n}\n",
+             "type error: cannot infer the element type of an empty list", "2:30"),
             # a block that gives no value
             ("fun main() {\n    let xs = [for x in [1] { let y = x }]\n}\n",
              "parse error: a 'for' element's block ends with the element's value", "2:30"),

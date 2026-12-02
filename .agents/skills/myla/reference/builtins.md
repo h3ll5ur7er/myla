@@ -261,6 +261,8 @@ Loops never count, `while true { return x }` included: add `unreachable()` after
 | `unary '-' is not defined for 'V': it needs 'impl Neg for V'`, `type 'V' can't be indexed: it needs 'impl Index<int32, …> for V'`, `cannot assign to an index of 'V': it needs 'impl IndexSet<int32, float64> for V'` | implement the operator trait (D200) |
 | `operator '*' on a value of type parameter 'T' is not defined for 'int32': its bounds give 'T: Mul<float64>'` | the bound's right operand decides |
 | `a lambda can't change 'n', a variable it captures: it holds a copy of its own` | return the new value, or use an actor |
+| `a collecting block can't change 'n': it reads the variables around it`, `… can't use '?'`, `… can't 'await'`, `… can't 'break' out of a loop around it` | a block that collects (D321) gives the list: change `n` before or after the call, and handle failures outside it |
+| `a lambda can't 'break' out of a loop around it` | a lambda is a function of its own: return a value and `break` after the call |
 | `cannot infer the type of lambda parameter 'x'; annotate it (e.g. 'x: int')` | |
 | `type parameter 'T' has no method 'm': it has no bounds …` / `… requires the bound 'T: Ord'` | add the bound |
 | `type 'X' does not satisfy the bound 'T: Ord' required by 'f'` | implement the trait for `X` |
