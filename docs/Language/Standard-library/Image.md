@@ -78,7 +78,7 @@ The samples are interleaved row by row without padding: sample `c` of the pixel 
 
 | Function or method | Result |
 | --- | --- |
-| `new<S: Sample>(width, height, layout, fill: S) -> Image<S>` | Every sample `fill`. A negative size or more than 2^31 − 1 samples is a failure, as for `grid.new` (D184) |
+| `new<S: Sample>(width, height, layout, fill: S) -> Image<S>` | Every sample `fill`. A negative size or more than 2^31 − 1 samples is a failure, as for `grid.new` (D184); `convert`, `ix.to_image()` and `to_bgra` count their results the same way, and `merge` returns `TooLarge` ([[MYLA-1102]]) |
 | `from_data<S: Sample>(width, height, layout, data: [S]) -> Result<Image<S>, ImageError>` | The image around `data`; `Mismatch` unless it holds `width * height * channels` samples |
 | `img[(x, y, c)]`, `img[(x, y, c)] = v` | A sample. Out of bounds is a failure, as for a list |
 | `img.get(x, y, c) -> Option<S>`, `img.in_bounds(x, y)`, `img.channels()`, `img.offset(x, y, c)`, `img.bounds() -> Rect` | The checked read, the bounds, the index in `data` |
