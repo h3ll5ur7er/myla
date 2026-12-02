@@ -34,7 +34,10 @@
      @extras … ;          tokens skipped between any two tokens
      @conflict R S … ;    the ambiguity tree-sitter resolves at run time (GLR)
      @adjacent "t" … ;    a terminal that the lexer produces as two tokens
-     @soft "t" … ;        a word the lexer produces as an identifier
+     @keywords "w" … ;    the reserved words: the list the lexer follows
+                          (keywords() in selfhost/tokens.my, MYLA-583, D337)
+     @soft "t" … ;        a word the lexer produces as an identifier (a soft
+                          keyword: soft_keywords() in selfhost/tokens.my)
      @lexical R ;         a rule the lexer handles inside one token (f-strings)
      @restrict R X … ;    samples of R never contain the node or rule X
      @sample T "…" … ;    the lexemes a sample uses for token T *)
@@ -243,7 +246,11 @@ field_pattern = IDENT ( ":" pattern )? ;
 (* ----- For the generators ----- *)
 
 @adjacent "<<" ">>" "+=" "-=" "*=" "/=" "%=" "&=" "|=" "^=" "<<=" ">>=" ;   (* D44, D104 (2): the parser joins touching tokens *)
-@soft "_" ;                     (* an identifier the parser treats specially *)
+@keywords "let" "var" "fun" "return" "become" "actor" "async" "await" "struct" "enum"
+          "impl" "trait" "self" "match" "typealias" "as" "pub" "import" "from" "const"
+          "break" "continue" "if" "else" "while" "for" "in" "true" "false"
+          "bool" "str" "int8" "int16" "int32" "int64" "uint8" "uint16" "uint32" "uint64" ;
+@soft "_" ;                  (* an identifier the parser treats specially *)
 @soft "defer" ;                 (* a keyword only before the block of a statement, D135 *)
 @lexical fstring ;
 

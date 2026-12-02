@@ -21,7 +21,7 @@
 
 from .ebnf import Grammar, GRule, GExpr, rule_index, directive_args, arg_text, is_upper_name, refs_of, children, unlabel
 from ...selfhost.lexer import lex
-from ...selfhost.tokens import TokenKind, keyword_kind, keywords
+from ...selfhost.tokens import TokenKind, keyword_kind, keywords, soft_keywords
 
 // -- classification ----------------------------------------------------------
 
@@ -691,8 +691,9 @@ pub fun directive_words(g: Grammar, name: str) -> [str] {
 
 // Every terminal of a syntactic rule must be one token of the self-hosted
 // lexer with the same text, a keyword when it is a word (except @soft words,
-// which lex as identifiers), unless it is @adjacent or in a @lexical rule;
-// and every keyword of the lexer must be a terminal.
+// which lex as identifiers), unless it is @adjacent or in a @lexical rule; a
+// word must be in @keywords or @soft, every word of @keywords must be a
+// terminal, and the lexer's lists must be the grammar's (keyword_errors).
 fun check_terminals(g: Grammar, kinds: [str]) -> [str] {
     var errors: [str] = []
     let adjacent = directive_words(g, "adjacent")
@@ -727,8 +728,64 @@ fun check_terminals(g: Grammar, kinds: [str]) -> [str] {
             }
         }
     }
-    for kw in keywords() {
+    let declared = directive_words(g, "keywords")
+    for t in terms {
+        if is_word(t) && !list_has(soft, t) && !list_has(declared, t) {
+            errors.push(format("word \"{}\" is not in @keywords", t))
+        }
+    }
+    for kw in declared {
         if !list_has(terms, kw) { errors.push(format("keyword \"{}\" is missing from the grammar", kw)) }
+    }
+    for msg in keyword_errors(declared, soft_words(g)) { errors.push(msg) }
+    return errors
+}
+
+// The words of the grammar's `@soft` directives (not `_`): the soft keywords.
+pub fun soft_words(g: Grammar) -> [str] {
+    var out: [str] = []
+    for w in directive_words(g, "soft") {
+        if is_word(w) && w != "_" { out.push(w) }
+    }
+    return out
+}
+
+// The keyword lists of the lexer (selfhost/tokens.my) checked against the
+// grammar's, `@keywords` and the words of `@soft`, in both directions
+// (MYLA-583, D337): the grammar description is the reference.
+pub fun keyword_errors(declared: [str], soft: [str]) -> [str] {
+    return keyword_errors_against(declared, soft, keywords(), soft_keywords())
+}
+
+#test(["let", "var"], ["defer"], ["var", "let"], ["defer"])[[]]
+#test(["let"], ["defer"], ["let", "var"], ["defer"])[["@keywords lacks \"var\", a keyword of the lexer (selfhost/tokens.my keywords())"]]
+#test(["let", "var", "loop"], ["defer"], ["let", "var"], ["defer"])[["@keywords word \"loop\" is not in the lexer's keywords() (selfhost/tokens.my)"]]
+#test(["let", "loop"], [], ["let", "loop"], [])[["keyword_kind doesn't recognise \"loop\" (selfhost/tokens.my)"]]
+#test(["let"], [], ["let"], ["defer"])[["@soft lacks \"defer\", a soft keyword of the lexer (selfhost/tokens.my soft_keywords())"]]
+#test(["let"], ["defer", "priv"], ["let"], ["defer"])[["@soft word \"priv\" is not in the lexer's soft_keywords() (selfhost/tokens.my)"]]
+fun keyword_errors_against(declared: [str], soft: [str], lexer: [str], lexer_soft: [str]) -> [str] {
+    var errors: [str] = []
+    for kw in lexer {
+        if !list_has(declared, kw) {
+            errors.push(format("@keywords lacks \"{}\", a keyword of the lexer (selfhost/tokens.my keywords())", kw))
+        } else if keyword_kind(kw) == TokenKind.IDENT {
+            errors.push(format("keyword_kind doesn't recognise \"{}\" (selfhost/tokens.my)", kw))
+        }
+    }
+    for w in declared {
+        if !list_has(lexer, w) {
+            errors.push(format("@keywords word \"{}\" is not in the lexer's keywords() (selfhost/tokens.my)", w))
+        }
+    }
+    for w in lexer_soft {
+        if !list_has(soft, w) {
+            errors.push(format("@soft lacks \"{}\", a soft keyword of the lexer (selfhost/tokens.my soft_keywords())", w))
+        }
+    }
+    for w in soft {
+        if !list_has(lexer_soft, w) {
+            errors.push(format("@soft word \"{}\" is not in the lexer's soft_keywords() (selfhost/tokens.my)", w))
+        }
     }
     return errors
 }

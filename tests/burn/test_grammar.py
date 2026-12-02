@@ -8,8 +8,22 @@ from it (MYLA-77).
   `tools/grammar` generates: not edited by hand, not stale.
 - The self-hosted parser accepts thousands of random programs sampled from
   the grammar, so the grammar allows nothing the compiler rejects.
-- `keywords()` in `selfhost/tokens.my`, which the grammar must use in full, is
-  the Python lexer's keyword table (recorded, `tests/burn/_golden.py`, MYLA-219).
+- The keywords are Myla's own (MYLA-583, D337): `@keywords` in the grammar
+  description is the list, and `keywords()`, `keyword_kind` and the keyword
+  variants of `TokenKind` in `selfhost/tokens.my` name the same words, as
+  `@soft` and `soft_keywords()` do the soft ones. The grammar tool checks the
+  lists against each other and every word terminal against them.
+
+  Adding a hard keyword `w`: put it in `@keywords` and in a rule of
+  `grammar/myla.ebnf` (and the wiki's Language/Grammar), in `keywords()`,
+  `keyword_kind`, `TokenKind` and `kind_name` in `selfhost/tokens.my`, then
+  regenerate the editor grammars (`scripts/gen_treesitter.sh`, which writes the
+  TextMate grammar too). It costs every program that uses `w` as a name: `let
+  w = 1` no longer parses, so rename such names in the repository first
+  (`grep -rw`), and if the compiler or the standard library must use the word,
+  D207's seed steps apply. A word that can't take that cost is soft: `@soft`
+  and `soft_keywords()`, an identifier the parser recognises in place, as
+  `defer` is.
 - The grammar tool's own `#test` cases pass (`myla test` of the self-hosted CLI).
 
 With the tree-sitter CLI (`TREE_SITTER`, the package's `node_modules`, or
@@ -33,7 +47,6 @@ import subprocess
 import tempfile
 import unittest
 
-from ._golden import golden
 from ._native import CAN_BUILD_NATIVE, SKIP_REASON
 from ._tools import STDLIB_ROOT, myla_tool, selfhost_tool
 
@@ -96,11 +109,25 @@ def _syntax_errors() -> list[str]:
     return out
 
 
-@golden("grammar.keywords")
-def _python_keywords() -> list[str]:
-    """The Python lexer's keyword table, sorted."""
-    from myla.tokens import KEYWORDS
-    return sorted(KEYWORDS)
+def _tokens_my_keywords() -> dict[str, list[str]]:
+    """The keyword lists of `selfhost/tokens.my`, read from its source."""
+    with open(os.path.join(_REPO, "selfhost", "tokens.my"), encoding="utf-8") as fh:
+        src = fh.read()
+
+    def body(fn: str) -> str:
+        m = re.search(r"pub fun " + fn + r"\(\) -> \[str\] \{\s*return \[(.*?)\]", src, re.S)
+        assert m, f"{fn}() not found in selfhost/tokens.my"
+        return m.group(1)
+
+    kind_fn = src.split("pub fun keyword_kind(")[1].split("\n}\n")[0]
+    variants = re.findall(r"\b[A-Z][A-Z0-9]*\b", src.split("pub enum TokenKind {")[1].split("}")[0])
+    words = variants[variants.index("IDENT") + 1:variants.index("ARROW")]
+    return {
+        "keywords()": sorted(re.findall(r'"(\w+)"', body("keywords"))),
+        "keyword_kind": sorted(re.findall(r'text == "(\w+)"', kind_fn)),
+        "TokenKind": sorted(v.lower() for v in words),
+        "soft_keywords()": sorted(re.findall(r'"(\w+)"', body("soft_keywords"))),
+    }
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
@@ -142,14 +169,21 @@ class GrammarDescription(unittest.TestCase):
                 proc = self.run_tool("sample", _GRAMMAR, str(seed), str(SAMPLES_PER_SEED), "parse")
                 self.assertEqual(proc.returncode, 0, proc.stdout[-3000:] + proc.stderr)
 
-    def test_the_keyword_list_is_the_lexer_s(self) -> None:
-        # The grammar check asks for every word of keywords() in
-        # selfhost/tokens.my, so that list must be complete: the Python
-        # lexer's table is the reference.
-        with open(os.path.join(_REPO, "selfhost", "tokens.my"), encoding="utf-8") as fh:
-            body = re.search(r"pub fun keywords\(\) -> \[str\] \{\s*return \[(.*?)\]", fh.read(), re.S)
-        self.assertIsNotNone(body, "keywords() not found in selfhost/tokens.my")
-        self.assertEqual(sorted(re.findall(r'"(\w+)"', body.group(1))), _python_keywords())
+    def test_the_keyword_list_is_the_grammar_s(self) -> None:
+        # MYLA-583, D337: grammar/myla.ebnf's @keywords and @soft are the
+        # reference, and the lexer's lists follow them in both directions.
+        proc = self.run_tool("keywords", _GRAMMAR)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        pairs = [line.split() for line in proc.stdout.splitlines()]
+        hard = sorted(w for k, w in pairs if k == "keyword")
+        soft = sorted(w for k, w in pairs if k == "soft")
+        self.assertGreater(len(hard), 30)
+        self.assertIn("defer", soft)
+        lists = _tokens_my_keywords()
+        for name in ("keywords()", "keyword_kind", "TokenKind"):
+            with self.subTest(list=name):
+                self.assertEqual(lists[name], hard)
+        self.assertEqual(lists["soft_keywords()"], soft)
 
     def test_the_tool_s_own_tests_pass(self) -> None:
         sources = sorted(glob.glob(os.path.join(_REPO, "tools", "grammar", "*.my")))
