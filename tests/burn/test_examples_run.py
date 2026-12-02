@@ -245,6 +245,10 @@ EXPECTED = {
         "quality  50, 4:2:0:   967 bytes, PSNR 26.7 dB\nquality  75, 4:2:0:  1108 bytes, PSNR 28.4 dB\n"
         "quality  90, 4:2:0:  1391 bytes, PSNR 29.8 dB\nquality  90, 4:2:2:  1481 bytes, PSNR 32.5 dB\n"
         "quality  90, 4:4:4:  1728 bytes, PSNR 38.0 dB\ngray at quality 75: 663 bytes, read back as gray\n",
+    "text_wrap_unicode.my": "|Größe|\n|matters:|\n|東京は日本|\n|の首都で|\n|す。|\n|Ünïcödé|\n|text,|\n|wrapped|\n"
+        "|(politely)|\n|at ten|\n|columns.|\n|New|\n|paragraph!|\n8 9 10 12 13 14 15 16 17 35\n16\n"
+        "STRASSE -> strasse / Strasse\nStraße -> strasse / Straße\nstraße -> strasse / Straße\n"
+        "ΣΊΣΥΦΟΣ -> σίσυφοσ / Σίσυφος\nσίσυφος -> σίσυφοσ / Σίσυφος\ntrue\n",
 }
 
 def run_file(path: str) -> str:

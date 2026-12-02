@@ -1,0 +1,1752 @@
+// std.unicode: grapheme clusters, line break opportunities, case mapping,
+// general categories and character widths beyond ASCII (MYLA-983).
+//
+// From the Unicode Character Database 15.1.0, the version of the compiler's
+// identifier tables (selfhost/unicode.my), by scripts/gen_std_unicode.py:
+// every property of a code point is a record found through a three-stage
+// trie, and the case mappings are runs of code points that move by one
+// delta. The module is imported (`import std.unicode as unicode`), never
+// implicit, so a program that doesn't import it carries none of it (D258).
+//
+// Strings are UTF-8 bytes and every position is a byte offset. A byte that
+// doesn't start a well-formed character counts as one character on its own
+// with U+FFFD's properties, and the case mappings copy it unchanged.
+//
+// - Grapheme clusters are UAX #29's extended grapheme clusters (`graphemes`,
+//   `grapheme_ranges`, `next_grapheme`, `prev_grapheme`).
+// - Line break opportunities are UAX #14's default rules with its Example 7
+//   for numbers, which the conformance file uses (`line_breaks`); classes AI,
+//   SG and XX are resolved to AL, SA to CM or AL, CJ to NS (LB1).
+// - Case mappings are the full ones, without a language's tailoring:
+//   `to_upper("ß")` is "SS", `fold` is CaseFolding.txt's C and F, and
+//   `to_lower` turns a final capital sigma into `ς` (Final_Sigma).
+
+// --- characters of a string ----------------------------------------------------
+
+// The code point at byte `at` of `s` and its length in bytes, as
+// `cp | len << 21`; a byte that doesn't start a well-formed character is
+// U+FFFD, one byte long.
+#test("a", 0)[2097249]
+#test("é", 0)[4194537]
+#test("€", 0)[6299820]
+#test("😀", 0)[8517120]
+#test("\u{e9}", 1)[2162685]
+fun decode(s: str, at: int) -> int {
+    let b0 = s[at] as int
+    if b0 < 0x80 {
+        return b0 | 1 << 21
+    }
+    let n = s.len()
+    if b0 >= 0xC2 && b0 <= 0xDF {
+        if at + 1 < n && cont(s[at + 1]) {
+            return ((b0 & 0x1F) << 6 | (s[at + 1] as int) & 0x3F) | 2 << 21
+        }
+    } else if b0 >= 0xE0 && b0 <= 0xEF {
+        if at + 2 < n && cont(s[at + 2]) {
+            let b1 = s[at + 1] as int
+            let lo = if b0 == 0xE0 { 0xA0 } else { 0x80 }
+            let hi = if b0 == 0xED { 0x9F } else { 0xBF }
+            if b1 >= lo && b1 <= hi {
+                return ((b0 & 0x0F) << 12 | (b1 & 0x3F) << 6 | (s[at + 2] as int) & 0x3F) | 3 << 21
+            }
+        }
+    } else if b0 >= 0xF0 && b0 <= 0xF4 {
+        if at + 3 < n && cont(s[at + 2]) && cont(s[at + 3]) {
+            let b1 = s[at + 1] as int
+            let lo = if b0 == 0xF0 { 0x90 } else { 0x80 }
+            let hi = if b0 == 0xF4 { 0x8F } else { 0xBF }
+            if b1 >= lo && b1 <= hi {
+                return ((b0 & 0x07) << 18 | (b1 & 0x3F) << 12 | ((s[at + 2] as int) & 0x3F) << 6 | (s[at + 3] as int) & 0x3F) | 4 << 21
+            }
+        }
+    }
+    return 0xFFFD | 1 << 21
+}
+
+// Whether `b` is a continuation byte, 10xxxxxx.
+#test(0x80u8)[true]
+#test(0xC0u8)[false]
+fun cont(b: uint8) -> bool {
+    return b & 0xC0 == 0x80
+}
+
+// Where the character before byte `at` (> 0) of `s` starts.
+#test("aé", 3)[1]
+#test("aé", 1)[0]
+#test("a\u{1F600}", 5)[1]
+fun prev_start(s: str, at: int) -> int {
+    var p = at - 1
+    while p > 0 && at - p < 4 && cont(s[p]) {
+        p -= 1
+    }
+    if decode(s, p) >> 21 == at - p {
+        return p
+    }
+    return at - 1
+}
+
+// --- properties --------------------------------------------------------------------
+
+// The record of the code point `cp`'s properties.
+#test(0x378)[record(0x379)]
+#test(0x10FFFF)[record(0x10FFFE)]
+fun record(cp: int) -> int {
+    let b2 = pair(STAGE1, (cp >> 9) * 2)
+    let b3 = pair(STAGE2, (b2 * 64 + ((cp >> 3) & 63)) * 2)
+    return pair(STAGE3, (b3 * 8 + (cp & 7)) * 2)
+}
+
+// The two base-95 digits of `t` at `i`.
+#test("!\"", 0)[97]
+fun pair(t: str, i: int) -> int {
+    return ((t[i] as int) - 32) * 95 + (t[i + 1] as int) - 32
+}
+
+// The digit of `t` at `i`.
+#test("#", 0)[3]
+fun digit(t: str, i: int) -> int {
+    return (t[i] as int) - 32
+}
+
+// Field `k` of record `r`: 0 the general category, 1 the grapheme cluster
+// break property times 4 plus Indic_Conjunct_Break, 2 the line break class,
+// 3 the East Asian width, 4 the flags.
+#test(record(0x41), 0)[0]
+#test(record(0x41), 2)[3]
+fun field(r: int, k: int) -> int {
+    return digit(RECORDS, r * 5 + k)
+}
+
+const EXT_PICT: int = 1
+const ALPHABETIC: int = 2
+const WHITE_SPACE: int = 4
+const CASED: int = 8
+const CASE_IGNORABLE: int = 16
+
+// Whether the code point `cp` has the flag `f`.
+#test(0x1F600, 1)[true]
+#test(0x41, 8)[true]
+#test(0x27, 16)[true]
+#test(0x41, 16)[false]
+fun has(cp: int, f: int) -> bool {
+    return field(record(cp), 4) & f != 0
+}
+
+// A general category (UAX #44): letters (L), marks (M), numbers (N),
+// punctuation (P), symbols (S), separators (Z) and others (C).
+#derive(Eq, Hash)
+pub enum Category {
+    Lu
+    Ll
+    Lt
+    Lm
+    Lo
+    Mn
+    Mc
+    Me
+    Nd
+    Nl
+    No
+    Pc
+    Pd
+    Ps
+    Pe
+    Pi
+    Pf
+    Po
+    Sm
+    Sc
+    Sk
+    So
+    Zs
+    Zl
+    Zp
+    Cc
+    Cf
+    Cs
+    Co
+    Cn
+}
+
+impl Category {
+    // The category's long name, as UAX #44 spells it.
+    #test(Category.Lu)["Uppercase_Letter"]
+    #test(Category.Cn)["Unassigned"]
+    fun name(self) -> str {
+        return match self {
+            Lu => "Uppercase_Letter"
+            Ll => "Lowercase_Letter"
+            Lt => "Titlecase_Letter"
+            Lm => "Modifier_Letter"
+            Lo => "Other_Letter"
+            Mn => "Nonspacing_Mark"
+            Mc => "Spacing_Mark"
+            Me => "Enclosing_Mark"
+            Nd => "Decimal_Number"
+            Nl => "Letter_Number"
+            No => "Other_Number"
+            Pc => "Connector_Punctuation"
+            Pd => "Dash_Punctuation"
+            Ps => "Open_Punctuation"
+            Pe => "Close_Punctuation"
+            Pi => "Initial_Punctuation"
+            Pf => "Final_Punctuation"
+            Po => "Other_Punctuation"
+            Sm => "Math_Symbol"
+            Sc => "Currency_Symbol"
+            Sk => "Modifier_Symbol"
+            So => "Other_Symbol"
+            Zs => "Space_Separator"
+            Zl => "Line_Separator"
+            Zp => "Paragraph_Separator"
+            Cc => "Control"
+            Cf => "Format"
+            Cs => "Surrogate"
+            Co => "Private_Use"
+            Cn => "Unassigned"
+        }
+    }
+
+    // The category's two letters, as `f"{c}"` writes them.
+    #test(Category.Lu)["Lu"]
+    #test(Category.Zs)["Zs"]
+    fun abbrev(self) -> str {
+        return match self {
+            Lu => "Lu"
+            Ll => "Ll"
+            Lt => "Lt"
+            Lm => "Lm"
+            Lo => "Lo"
+            Mn => "Mn"
+            Mc => "Mc"
+            Me => "Me"
+            Nd => "Nd"
+            Nl => "Nl"
+            No => "No"
+            Pc => "Pc"
+            Pd => "Pd"
+            Ps => "Ps"
+            Pe => "Pe"
+            Pi => "Pi"
+            Pf => "Pf"
+            Po => "Po"
+            Sm => "Sm"
+            Sc => "Sc"
+            Sk => "Sk"
+            So => "So"
+            Zs => "Zs"
+            Zl => "Zl"
+            Zp => "Zp"
+            Cc => "Cc"
+            Cf => "Cf"
+            Cs => "Cs"
+            Co => "Co"
+            Cn => "Cn"
+        }
+    }
+}
+
+impl Format for Category {
+    fun format(self, spec: str) -> str {
+        return self.abbrev()
+    }
+}
+
+// The category with the index `i` of the records.
+#test(0)[Category.Lu]
+#test(29)[Category.Cn]
+fun category_of(i: int) -> Category {
+    return match i {
+        0 => Category.Lu
+        1 => Category.Ll
+        2 => Category.Lt
+        3 => Category.Lm
+        4 => Category.Lo
+        5 => Category.Mn
+        6 => Category.Mc
+        7 => Category.Me
+        8 => Category.Nd
+        9 => Category.Nl
+        10 => Category.No
+        11 => Category.Pc
+        12 => Category.Pd
+        13 => Category.Ps
+        14 => Category.Pe
+        15 => Category.Pi
+        16 => Category.Pf
+        17 => Category.Po
+        18 => Category.Sm
+        19 => Category.Sc
+        20 => Category.Sk
+        21 => Category.So
+        22 => Category.Zs
+        23 => Category.Zl
+        24 => Category.Zp
+        25 => Category.Cc
+        26 => Category.Cf
+        27 => Category.Cs
+        28 => Category.Co
+        _ => Category.Cn
+    }
+}
+
+// The general category of `c`.
+#test('A')[Category.Lu]
+#test('ß')[Category.Ll]
+#test('ǅ')[Category.Lt]
+#test('中')[Category.Lo]
+#test('\u{301}')[Category.Mn]
+#test('٣')[Category.Nd]
+#test('½')[Category.No]
+#test('«')[Category.Pi]
+#test('€')[Category.Sc]
+#test('\u{3000}')[Category.Zs]
+#test('\u{200D}')[Category.Cf]
+#test('\u{E000}')[Category.Co]
+#test('\u{378}')[Category.Cn]
+#test('\u{10FFFF}')[Category.Cn]
+pub fun category(c: char) -> Category {
+    return category_of(field(record(c as int), 0))
+}
+
+// Whether `c` is Alphabetic (DerivedCoreProperties.txt): a letter, a letter
+// number, or a mark that is part of a letter (Other_Alphabetic).
+#test('a')[true]
+#test('é')[true]
+#test('中')[true]
+#test('\u{903}')[true]
+#test('1')[false]
+#test('_')[false]
+#test('\u{301}')[false]
+pub fun is_alphabetic(c: char) -> bool {
+    return has(c as int, ALPHABETIC)
+}
+
+// Whether `c` is a number: of the general categories Nd, Nl or No.
+#test('7')[true]
+#test('٣')[true]
+#test('Ⅻ')[true]
+#test('½')[true]
+#test('a')[false]
+#test('三')[false]
+pub fun is_numeric(c: char) -> bool {
+    let g = field(record(c as int), 0)
+    return g >= 8 && g <= 10
+}
+
+// Whether `c` is White_Space (PropList.txt), as `\u{85}` and `\u{3000}` are.
+#test(' ')[true]
+#test('\n')[true]
+#test('\u{85}')[true]
+#test('\u{a0}')[true]
+#test('\u{3000}')[true]
+#test('\u{200B}')[false]
+#test('a')[false]
+pub fun is_whitespace(c: char) -> bool {
+    return has(c as int, WHITE_SPACE)
+}
+
+// The columns a terminal gives `c`: 0 for controls, combining and enclosing
+// marks, formats (but the soft hyphen) and the Hangul vowels and final
+// consonants that join a syllable; 2 for East Asian Wide and Fullwidth
+// characters (UAX #11), emoji among them; 1 for the rest, ambiguous
+// characters too.
+#test('a')[1]
+#test('\t')[0]
+#test('\u{300}')[0]
+#test('\u{200B}')[0]
+#test('\u{ad}')[1]
+#test('\u{1161}')[0]
+#test('中')[2]
+#test('😀')[2]
+#test('\u{ff21}')[2]
+#test('\u{ff61}')[1]
+#test('é')[1]
+pub fun char_width(c: char) -> int {
+    let cp = c as int
+    let r = record(cp)
+    let g = field(r, 0)
+    if g == 25 || g == 5 || g == 7 || g == 23 || g == 24 || (g == 26 && cp != 0xAD) {
+        return 0
+    }
+    let gb = field(r, 1) >> 2
+    if gb == GB_V || gb == GB_T {
+        return 0
+    }
+    let w = field(r, 3)
+    if w == EAW_W || w == EAW_F {
+        return 2
+    }
+    return 1
+}
+
+// The columns of `s`: the sum of its characters' (`char_width`); a byte that
+// is no character takes 1.
+#test("")[0]
+#test("abc")[3]
+#test("中文")[4]
+#test("e\u{301}")[1]
+pub fun width(s: str) -> int {
+    var w = 0
+    var i = 0
+    while i < s.len() {
+        let d = decode(s, i)
+        w += char_width((d & 0x1FFFFF) as char)
+        i += d >> 21
+    }
+    return w
+}
+
+// --- case mapping ---------------------------------------------------------------
+
+// The code point `cp` maps to by the runs of `table`, or -1 if no run
+// holds it.
+#test(UPPER, 0x61)[0x41]
+#test(UPPER, 0x41)[-1]
+#test(LOWER, 0x100)[0x101]
+#test(LOWER, 0x101)[-1]
+#test(TITLE, 0x1C5)[0x1C5]
+fun simple(table: str, cp: int) -> int {
+    var lo = 0
+    var hi = table.len() / 8
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if triple(table, mid * 8) <= cp {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    if lo == 0 {
+        return -1
+    }
+    let at = (lo - 1) * 8
+    let off = cp - triple(table, at)
+    let k = pair(table, at + 3)
+    let stride = (k & 1) + 1
+    if off % stride != 0 || off / stride > k >> 1 {
+        return -1
+    }
+    return cp + triple(table, at + 5) - 428687
+}
+
+// The three base-95 digits of `t` at `i`.
+#test("!!!", 0)[9121]
+fun triple(t: str, i: int) -> int {
+    return pair(t, i) * 95 + digit(t, i + 2)
+}
+
+// Where the full mapping of `cp` is in the text of `table`, as
+// `start << 8 | len`, or -1 if it has none.
+#test(UPPER_FULL, 0xDF)[2]
+#test(UPPER_FULL, 0x41)[-1]
+fun full(table: str, cp: int) -> int {
+    var lo = 0
+    var hi = table.len() / 6
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let k = triple(table, mid * 6)
+        if k == cp {
+            return pair(table, mid * 6 + 3) << 8 | digit(table, mid * 6 + 5)
+        }
+        if k < cp {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    return -1
+}
+
+// The kinds of case mapping.
+const MAP_UPPER: int = 0
+const MAP_LOWER: int = 1
+const MAP_TITLE: int = 2
+const MAP_FOLD: int = 3
+
+// The mapping `kind` of the code point `cp`: a code point, or, for a full
+// mapping to several characters, `-1 - (start << 8 | len)` of its bytes in
+// `full_text(kind)`.
+#test(MAP_UPPER, 0x61)[0x41]
+#test(MAP_LOWER, 0x61)[0x61]
+#test(MAP_TITLE, 0x1C6)[0x1C5]
+#test(MAP_FOLD, 0x17F)[0x73]
+#test(MAP_UPPER, 0xDF)[-3]
+fun mapping(kind: int, cp: int) -> int {
+    if cp < 0x80 {
+        if (kind == MAP_UPPER || kind == MAP_TITLE) && cp >= 0x61 && cp <= 0x7A {
+            return cp - 32
+        }
+        if (kind == MAP_LOWER || kind == MAP_FOLD) && cp >= 0x41 && cp <= 0x5A {
+            return cp + 32
+        }
+        return cp
+    }
+    if kind == MAP_UPPER {
+        let f = full(UPPER_FULL, cp)
+        return if f >= 0 { -1 - f } else { simple_or(UPPER, cp) }
+    }
+    if kind == MAP_LOWER {
+        let f = full(LOWER_FULL, cp)
+        return if f >= 0 { -1 - f } else { simple_or(LOWER, cp) }
+    }
+    if kind == MAP_FOLD {
+        let f = full(FOLD_FULL, cp)
+        return if f >= 0 { -1 - f } else { simple_or(FOLD, cp) }
+    }
+    let f = full(TITLE_FULL, cp)
+    if f >= 0 {
+        return -1 - f
+    }
+    let t = simple(TITLE, cp)
+    return if t >= 0 { t } else { simple_or(UPPER, cp) }
+}
+
+// The code point `cp` maps to by the runs of `table`, or `cp` itself.
+#test(UPPER, 0x61)[0x41]
+#test(UPPER, 0x41)[0x41]
+fun simple_or(table: str, cp: int) -> int {
+    let m = simple(table, cp)
+    return if m >= 0 { m } else { cp }
+}
+
+// The text of the full mappings `kind`.
+#test(MAP_FOLD)[FOLD_FULL_TEXT]
+fun full_text(kind: int) -> str {
+    return if kind == MAP_UPPER { UPPER_FULL_TEXT } else if kind == MAP_LOWER { LOWER_FULL_TEXT } else if kind == MAP_TITLE { TITLE_FULL_TEXT } else { FOLD_FULL_TEXT }
+}
+
+// `s` with every character mapped by `kind`: lower case with Final_Sigma,
+// and title case as `to_title` says.
+#test("ΑΣ Σ", MAP_LOWER)["ας σ"]
+#test("ǆ ǆ", MAP_TITLE)["ǅ ǅ"]
+#test("a\u{80}", MAP_UPPER)["A\u{80}"]
+fun map_str(s: str, kind: int) -> str {
+    var sb = StringBuilder(s.len())
+    var in_word = false
+    var i = 0
+    while i < s.len() {
+        let d = decode(s, i)
+        let n = d >> 21
+        let cp = d & 0x1FFFFF
+        if cp == 0xFFFD && n == 1 {
+            sb.append(s, i, i + 1)        // not a character: copied as it is
+            in_word = false
+        } else {
+            var k = kind
+            if kind == MAP_TITLE {
+                if has(cp, CASED) {
+                    k = if in_word { MAP_LOWER } else { MAP_TITLE }
+                    in_word = true
+                } else {
+                    k = MAP_LOWER
+                    if !has(cp, CASE_IGNORABLE) {
+                        in_word = false
+                    }
+                }
+            }
+            if cp == 0x3A3 && k == MAP_LOWER && final_sigma(s, i, i + n) {
+                sb.append_char('\u{3C2}')
+            } else {
+                let m = mapping(k, cp)
+                if m >= 0 {
+                    sb.append_char(m as char)
+                } else {
+                    let f = -1 - m
+                    sb.append(full_text(k), f >> 8, (f >> 8) + (f & 255))
+                }
+            }
+        }
+        i += n
+    }
+    return sb.build()
+}
+
+// Whether the capital sigma from `at` to `end` of `s` ends a word: a cased
+// character before it and none after it, case-ignorable ones skipped
+// (SpecialCasing.txt's Final_Sigma).
+#test("ΑΣ", 2, 4)[true]
+#test("Σ", 0, 2)[false]
+#test("ΑΣΑ", 2, 4)[false]
+#test("Α'Σ'", 3, 5)[true]
+#test("ΑΣ'Α", 2, 4)[false]
+fun final_sigma(s: str, at: int, end: int) -> bool {
+    var p = at
+    var before = false
+    while p > 0 {
+        p = prev_start(s, p)
+        let cp = decode(s, p) & 0x1FFFFF
+        if !has(cp, CASE_IGNORABLE) {
+            before = has(cp, CASED)
+            break
+        }
+    }
+    if !before {
+        return false
+    }
+    var q = end
+    while q < s.len() {
+        let d = decode(s, q)
+        let cp = d & 0x1FFFFF
+        if !has(cp, CASE_IGNORABLE) {
+            return !has(cp, CASED)
+        }
+        q += d >> 21
+    }
+    return true
+}
+
+// `s` in upper case, by the full mappings: "straße" is "STRASSE".
+#test("abc")["ABC"]
+#test("straße")["STRASSE"]
+#test("ǆemal")["ǄEMAL"]
+#test("ﬁx")["FIX"]
+#test("ἀι")["ἈΙ"]
+#test("ꭰ")["Ꭰ"]
+#test("1 + 2")["1 + 2"]
+pub fun to_upper(s: str) -> str {
+    return map_str(s, MAP_UPPER)
+}
+
+// `s` in lower case, by the full mappings, a final capital sigma as `ς`.
+#test("ABC")["abc"]
+#test("ÀÉÎ")["àéî"]
+#test("İ")["i\u{307}"]
+#test("ΟΔΟΣ ΟΔΟΣ.")["οδος οδος."]
+#test("Σ")["σ"]
+#test("ᎠᏴ")["ꭰᏼ"]
+pub fun to_lower(s: str) -> str {
+    return map_str(s, MAP_LOWER)
+}
+
+// `s` case-folded (CaseFolding.txt's C and F): strings that differ only in
+// case fold to the same string.
+#test("Straße")["strasse"]
+#test("ΣΊΣΥΦΟΣ")["σίσυφοσ"]
+#test("ﬃ")["ffi"]
+#test("Ꭰ")["Ꭰ"]
+#test("ꭰ")["Ꭰ"]
+pub fun fold(s: str) -> str {
+    return map_str(s, MAP_FOLD)
+}
+
+// `s` in title case: the first cased character of each word in title case,
+// the others in lower case. A word starts after a character that is neither
+// cased nor case-ignorable, so "o'neil" is "O'neil".
+#test("hello world")["Hello World"]
+#test("HELLO wORLD")["Hello World"]
+#test("ǆungla")["ǅungla"]
+#test("ßa")["Ssa"]
+#test("o'neil")["O'neil"]
+#test("2nd place")["2Nd Place"]
+pub fun to_title(s: str) -> str {
+    return map_str(s, MAP_TITLE)
+}
+
+// The full upper case of `c`: one character or more.
+#test('a')["A"]
+#test('ß')["SS"]
+#test('ŉ')["ʼN"]
+#test('1')["1"]
+pub fun char_to_upper(c: char) -> str {
+    return map_char(c, MAP_UPPER)
+}
+
+// The full lower case of `c` (a capital sigma is `σ`: alone it ends no word).
+#test('A')["a"]
+#test('İ')["i\u{307}"]
+#test('Σ')["σ"]
+pub fun char_to_lower(c: char) -> str {
+    return map_char(c, MAP_LOWER)
+}
+
+// The full title case of `c`.
+#test('ǆ')["ǅ"]
+#test('ß')["Ss"]
+#test('a')["A"]
+pub fun char_to_title(c: char) -> str {
+    return map_char(c, MAP_TITLE)
+}
+
+// The full case folding of `c`.
+#test('A')["a"]
+#test('ß')["ss"]
+#test('ſ')["s"]
+pub fun char_fold(c: char) -> str {
+    return map_char(c, MAP_FOLD)
+}
+
+// The mapping `kind` of `c`.
+#test('ß', MAP_FOLD)["ss"]
+#test('a', MAP_TITLE)["A"]
+fun map_char(c: char, kind: int) -> str {
+    let m = mapping(kind, c as int)
+    if m >= 0 {
+        return f"{m as char}"
+    }
+    let f = -1 - m
+    return full_text(kind)[f >> 8:(f >> 8) + (f & 255)]
+}
+
+// --- grapheme clusters (UAX #29) ---------------------------------------------
+
+// Whether there is a boundary between a character of the grapheme cluster
+// break property `p` and one of `q` (with the properties `qr` of its record)
+// when the cluster so far has `ri` regional indicators, `emo` is 2 after an
+// Extended_Pictographic Extend* ZWJ (1 after Extended_Pictographic Extend*)
+// and `ic` is 2 after an InCB consonant, then Extend or Linker characters
+// with a Linker among them (GB3 to GB999).
+#test(GB_CR, GB_LF, 0, 0, 0, 0)[false]
+#test(GB_OTHER, GB_EXTEND, 0, 0, 0, 0)[false]
+#test(GB_OTHER, GB_OTHER, 0, 0, 0, 0)[true]
+#test(GB_RI, GB_RI, 1, 0, 0, 0)[false]
+#test(GB_RI, GB_RI, 2, 0, 0, 0)[true]
+fun grapheme_break(p: int, q: int, ri: int, emo: int, ic: int, qr: int) -> bool {
+    if p == GB_CR && q == GB_LF {
+        return false
+    }
+    if p == GB_CONTROL || p == GB_CR || p == GB_LF || q == GB_CONTROL || q == GB_CR || q == GB_LF {
+        return true
+    }
+    if p == GB_L && (q == GB_L || q == GB_V || q == GB_LV || q == GB_LVT) {
+        return false
+    }
+    if (p == GB_LV || p == GB_V) && (q == GB_V || q == GB_T) {
+        return false
+    }
+    if (p == GB_LVT || p == GB_T) && q == GB_T {
+        return false
+    }
+    if q == GB_EXTEND || q == GB_ZWJ || q == GB_SPACING_MARK || p == GB_PREPEND {
+        return false
+    }
+    if ic == 2 && field(qr, 1) & 3 == INCB_CONSONANT {
+        return false
+    }
+    if emo == 2 && field(qr, 4) & EXT_PICT != 0 {
+        return false
+    }
+    if p == GB_RI && q == GB_RI && ri % 2 == 1 {
+        return false
+    }
+    return true
+}
+
+// Where the grapheme cluster that starts at byte `at` of `s` ends (`at`
+// should be a boundary: 0, or what `next_grapheme` gave); `s.len()` from the
+// end.
+#test("abc", 0)[1]
+#test("e\u{301}x", 0)[3]
+#test("\r\nx", 0)[2]
+#test("🇩🇪🇫🇷", 0)[8]
+#test("👨‍👩‍👧", 0)[18]
+#test("각", 0)[3]
+#test("\u{1100}\u{1161}\u{11A8}", 0)[9]
+#test("क्षि", 0)[12]
+#test("ab", 2)[2]
+pub fun next_grapheme(s: str, at: int) -> int {
+    let n = s.len()
+    if at >= n {
+        return n
+    }
+    let d = decode(s, at)
+    let r = record(d & 0x1FFFFF)
+    var p = field(r, 1) >> 2
+    var ri = if p == GB_RI { 1 } else { 0 }
+    var emo = if field(r, 4) & EXT_PICT != 0 { 1 } else { 0 }
+    var ic = if field(r, 1) & 3 == INCB_CONSONANT { 1 } else { 0 }
+    var j = at + (d >> 21)
+    while j < n {
+        let e = decode(s, j)
+        let qr = record(e & 0x1FFFFF)
+        let q = field(qr, 1) >> 2
+        if grapheme_break(p, q, ri, emo, ic, qr) {
+            return j
+        }
+        if q == GB_RI {
+            ri += 1
+        }
+        if emo >= 1 && q == GB_EXTEND {
+            emo = 1
+        } else if emo >= 1 && q == GB_ZWJ {
+            emo = 2
+        } else {
+            emo = if field(qr, 4) & EXT_PICT != 0 { 1 } else { 0 }
+        }
+        let qc = field(qr, 1) & 3
+        if qc == INCB_CONSONANT {
+            ic = 1
+        } else if ic >= 1 && qc == INCB_LINKER {
+            ic = 2
+        } else if !(ic >= 1 && qc == INCB_EXTEND) {
+            ic = 0
+        }
+        p = q
+        j += e >> 21
+    }
+    return n
+}
+
+// Whether there is a grapheme cluster boundary between characters of the
+// records `pr` and `qr` whatever comes before them.
+#test(record(0x61), record(0x62))[true]
+#test(record(0x1F1E9), record(0x1F1EA))[false]
+#test(record(0x61), record(0x301))[false]
+fun certain_break(pr: int, qr: int) -> bool {
+    let p = field(pr, 1) >> 2
+    let q = field(qr, 1) >> 2
+    if p == GB_RI && q == GB_RI || p == GB_ZWJ && field(qr, 4) & EXT_PICT != 0 {
+        return false
+    }
+    let pc = field(pr, 1) & 3
+    if field(qr, 1) & 3 == INCB_CONSONANT && (pc == INCB_EXTEND || pc == INCB_LINKER) {
+        return false
+    }
+    return grapheme_break(p, q, 0, 0, 0, qr)
+}
+
+// Where the grapheme cluster that ends at byte `at` of `s` starts (`at`
+// should be a boundary); 0 from the start.
+#test("abc", 3)[2]
+#test("ae\u{301}", 4)[1]
+#test("x\r\n", 3)[1]
+#test("🇩🇪🇫🇷🇮", 20)[16]
+#test("🇩🇪🇫🇷", 16)[8]
+#test("🇩🇪🇫🇷", 8)[0]
+#test("👨‍👩‍👧", 18)[0]
+#test("ab", 0)[0]
+pub fun prev_grapheme(s: str, at: int) -> int {
+    if at <= 0 {
+        return 0
+    }
+    // back to a boundary no context can undo, then forward from it
+    var q = prev_start(s, at)
+    while q > 0 {
+        let p = prev_start(s, q)
+        if certain_break(record(decode(s, p) & 0x1FFFFF), record(decode(s, q) & 0x1FFFFF)) {
+            break
+        }
+        q = p
+    }
+    var start = q
+    while true {
+        let end = next_grapheme(s, start)
+        if end >= at {
+            return start
+        }
+        start = end
+    }
+    unreachable()
+}
+
+// The grapheme clusters of `s`, each a string.
+#test("")[[]]
+#test("abc")[["a", "b", "c"]]
+#test("e\u{301}\u{302}x")[["e\u{301}\u{302}", "x"]]
+#test("a\r\nb")[["a", "\r\n", "b"]]
+#test("🇩🇪🇫🇷")[["🇩🇪", "🇫🇷"]]
+#test("👍🏽!")[["👍🏽", "!"]]
+pub fun graphemes(s: str) -> [str] {
+    var out: [str] = []
+    var at = 0
+    while at < s.len() {
+        let end = next_grapheme(s, at)
+        out.push(s[at:end])
+        at = end
+    }
+    return out
+}
+
+// How many grapheme clusters `s` has.
+#test("")[0]
+#test("e\u{301}🇩🇪")[2]
+pub fun grapheme_count(s: str) -> int {
+    var n = 0
+    var at = 0
+    while at < s.len() {
+        at = next_grapheme(s, at)
+        n += 1
+    }
+    return n
+}
+
+// What `grapheme_ranges` gives: the string and where the next cluster
+// starts. A copy keeps its own position.
+pub struct Graphemes {
+    s: str,
+    at: int,
+}
+
+impl Iterator<(int, int)> for Graphemes {
+    fun next(var self) -> Option<(int, int)> {
+        if self.at >= self.s.len() {
+            return None
+        }
+        let start = self.at
+        self.at = next_grapheme(self.s, start)
+        return Some((start, self.at))
+    }
+}
+
+// The grapheme clusters of `s` as byte ranges `(start, end)`, lazily.
+#test("e\u{301}x")[Graphemes { s: "e\u{301}x", at: 0 }]
+pub fun grapheme_ranges(s: str) -> Graphemes {
+    return Graphemes { s: s, at: 0 }
+}
+
+// --- line breaks (UAX #14) -----------------------------------------------------
+
+// A line break opportunity: the byte offset a line may start at, and whether
+// it must (after a hard line break, and at the end of the text).
+#derive(Eq)
+pub struct LineBreak {
+    at: int,
+    required: bool,
+}
+
+impl Format for LineBreak {
+    fun format(self, spec: str) -> str {
+        return if self.required { f"{self.at}!" } else { f"{self.at}" }
+    }
+}
+
+// A character with the combining marks that follow it (LB9): its resolved
+// line break class, where it starts, its code point and its record, and
+// whether it ends with a ZWJ.
+struct Item {
+    cls: int,
+    at: int,
+    cp: int,
+    rec: int,
+    zwj: bool,
+}
+
+// The line break class of the record `r`, resolved by LB1.
+#test(record(0x41))[3]
+#test(record(0xE01))[3]
+#test(record(0xE31))[13]
+#test(record(0x3041))[32]
+fun resolved_class(r: int) -> int {
+    let k = field(r, 2)
+    if k == LB_AI || k == LB_SG || k == LB_XX {
+        return LB_AL
+    }
+    if k == LB_SA {
+        let g = field(r, 0)
+        return if g == 5 || g == 6 { LB_CM } else { LB_AL }
+    }
+    if k == LB_CJ {
+        return LB_NS
+    }
+    return k
+}
+
+// The items of `s` (LB9, LB10).
+fun items_of(s: str) -> [Item] {
+    var out: [Item] = []
+    var i = 0
+    while i < s.len() {
+        let d = decode(s, i)
+        let cp = d & 0x1FFFFF
+        let r = record(cp)
+        let k = resolved_class(r)
+        if k == LB_CM || k == LB_ZWJ {
+            let n = out.len()
+            if n > 0 {
+                let b = out[n - 1].cls
+                if b != LB_BK && b != LB_CR && b != LB_LF && b != LB_NL && b != LB_SP && b != LB_ZW {
+                    out[n - 1].zwj = k == LB_ZWJ
+                    i += d >> 21
+                    continue
+                }
+            }
+            out.push(Item { cls: LB_AL, at: i, cp: cp, rec: r, zwj: k == LB_ZWJ })
+        } else {
+            out.push(Item { cls: k, at: i, cp: cp, rec: r, zwj: false })
+        }
+        i += d >> 21
+    }
+    return out
+}
+
+// Whether the item `it` is of class AK or AS, or the dotted circle (LB28a).
+fun aks(it: Item) -> bool {
+    return it.cls == LB_AK || it.cls == LB_AS || it.cp == 0x25CC
+}
+
+// Whether items before `m` (from `m` back) are NU (NU | SY | IS)*.
+fun number_before(it: [Item], m: int) -> bool {
+    var j = m
+    while j >= 0 {
+        let k = it[j].cls
+        if k == LB_NU {
+            return true
+        }
+        if k != LB_SY && k != LB_IS {
+            return false
+        }
+        j -= 1
+    }
+    return false
+}
+
+// Whether the East Asian width of the record `r` is F, W or H (LB30).
+#test(record(0x3008))[true]
+#test(record(0x28))[false]
+fun east_asian(r: int) -> bool {
+    let w = field(r, 3)
+    return w == EAW_F || w == EAW_W || w == EAW_H
+}
+
+// The break before item `k` (> 0) of `it`: 0 none, 1 allowed, 2 required.
+fun line_break_at(it: [Item], k: int) -> int {
+    let p = it[k - 1].cls
+    let c = it[k].cls
+    let nxt = if k + 1 < it.len() { it[k + 1].cls } else { -1 }
+    if p == LB_BK {
+        return 2
+    }
+    if p == LB_CR && c == LB_LF {
+        return 0
+    }
+    if p == LB_CR || p == LB_LF || p == LB_NL {
+        return 2
+    }
+    if c == LB_BK || c == LB_CR || c == LB_LF || c == LB_NL || c == LB_SP || c == LB_ZW {
+        return 0
+    }
+    var j = k - 1
+    while j >= 0 && it[j].cls == LB_SP {
+        j -= 1
+    }
+    let before = if j >= 0 { it[j].cls } else { -1 }
+    if before == LB_ZW {
+        return 1
+    }
+    if it[k - 1].zwj || c == LB_WJ || p == LB_WJ || p == LB_GL {
+        return 0
+    }
+    if c == LB_GL && p != LB_SP && p != LB_BA && p != LB_HY {
+        return 0
+    }
+    if c == LB_CL || c == LB_CP || c == LB_EX || c == LB_IS || c == LB_SY || before == LB_OP {
+        return 0
+    }
+    if before == LB_QU && field(it[j].rec, 0) == 15 {
+        let b = if j > 0 { it[j - 1].cls } else { -1 }
+        if b == -1 || b == LB_BK || b == LB_CR || b == LB_LF || b == LB_NL || b == LB_OP || b == LB_QU || b == LB_GL || b == LB_SP || b == LB_ZW {
+            return 0
+        }
+    }
+    if c == LB_QU && field(it[k].rec, 0) == 16 {
+        if nxt == -1 || nxt == LB_SP || nxt == LB_GL || nxt == LB_WJ || nxt == LB_CL || nxt == LB_QU || nxt == LB_CP || nxt == LB_EX || nxt == LB_IS || nxt == LB_SY || nxt == LB_BK || nxt == LB_CR || nxt == LB_LF || nxt == LB_NL || nxt == LB_ZW {
+            return 0
+        }
+    }
+    if (before == LB_CL || before == LB_CP) && c == LB_NS || before == LB_B2 && c == LB_B2 {
+        return 0
+    }
+    if p == LB_SP {
+        return 1
+    }
+    if c == LB_QU || p == LB_QU {
+        return 0
+    }
+    if c == LB_CB || p == LB_CB {
+        return 1
+    }
+    if c == LB_BA || c == LB_HY || c == LB_NS || p == LB_BB {
+        return 0
+    }
+    if (p == LB_HY || p == LB_BA) && k >= 2 && it[k - 2].cls == LB_HL {
+        return 0
+    }
+    if p == LB_SY && c == LB_HL || c == LB_IN {
+        return 0
+    }
+    let p_alpha = p == LB_AL || p == LB_HL
+    let c_alpha = c == LB_AL || c == LB_HL
+    if p_alpha && c == LB_NU || p == LB_NU && c_alpha {
+        return 0
+    }
+    let p_ideo = p == LB_ID || p == LB_EB || p == LB_EM
+    let c_ideo = c == LB_ID || c == LB_EB || c == LB_EM
+    if p == LB_PR && c_ideo || p_ideo && c == LB_PO {
+        return 0
+    }
+    let p_affix = p == LB_PR || p == LB_PO
+    let c_affix = c == LB_PR || c == LB_PO
+    if p_affix && c_alpha || p_alpha && c_affix {
+        return 0
+    }
+    // numbers, by UAX #14's Example 7
+    if p_affix && (c == LB_NU || (c == LB_OP || c == LB_HY) && nxt == LB_NU) {
+        return 0
+    }
+    if (p == LB_OP || p == LB_HY) && c == LB_NU {
+        return 0
+    }
+    if (c == LB_NU || c == LB_SY || c == LB_IS || c == LB_CL || c == LB_CP) && number_before(it, k - 1) {
+        return 0
+    }
+    if c_affix {
+        let m = if p == LB_CL || p == LB_CP { k - 2 } else { k - 1 }
+        if number_before(it, m) {
+            return 0
+        }
+    }
+    // Korean syllables
+    if p == LB_JL && (c == LB_JL || c == LB_JV || c == LB_H2 || c == LB_H3) {
+        return 0
+    }
+    if (p == LB_JV || p == LB_H2) && (c == LB_JV || c == LB_JT) || (p == LB_JT || p == LB_H3) && c == LB_JT {
+        return 0
+    }
+    let p_korean = p == LB_JL || p == LB_JV || p == LB_JT || p == LB_H2 || p == LB_H3
+    let c_korean = c == LB_JL || c == LB_JV || c == LB_JT || c == LB_H2 || c == LB_H3
+    if p_korean && c == LB_PO || p == LB_PR && c_korean {
+        return 0
+    }
+    if p_alpha && c_alpha {
+        return 0
+    }
+    // Brahmic orthographic syllables
+    if p == LB_AP && aks(it[k]) || aks(it[k - 1]) && (c == LB_VF || c == LB_VI) {
+        return 0
+    }
+    if p == LB_VI && k >= 2 && aks(it[k - 2]) && (c == LB_AK || it[k].cp == 0x25CC) {
+        return 0
+    }
+    if aks(it[k - 1]) && aks(it[k]) && nxt == LB_VF {
+        return 0
+    }
+    if p == LB_IS && c_alpha {
+        return 0
+    }
+    if (p_alpha || p == LB_NU) && c == LB_OP && !east_asian(it[k].rec) {
+        return 0
+    }
+    if p == LB_CP && !east_asian(it[k - 1].rec) && (c_alpha || c == LB_NU) {
+        return 0
+    }
+    if p == LB_RI && c == LB_RI {
+        var n = 0
+        var m = k - 1
+        while m >= 0 && it[m].cls == LB_RI {
+            n += 1
+            m -= 1
+        }
+        if n % 2 == 1 {
+            return 0
+        }
+    }
+    if c == LB_EM && (p == LB_EB || field(it[k - 1].rec, 4) & EXT_PICT != 0 && field(it[k - 1].rec, 0) == 29) {
+        return 0
+    }
+    return 1
+}
+
+// Where a line of `s` may break, in order: the byte offset of each line
+// break opportunity and whether the break is required (after a hard line
+// break, and at the end). The start isn't one; the end is, unless `s` is
+// empty.
+#test("")[[]]
+#test("ab")[[LineBreak { at: 2, required: true }]]
+#test("a b")[[LineBreak { at: 2, required: false }, LineBreak { at: 3, required: true }]]
+#test("a\nb")[[LineBreak { at: 2, required: true }, LineBreak { at: 3, required: true }]]
+#test("a-b")[[LineBreak { at: 2, required: false }, LineBreak { at: 3, required: true }]]
+#test("$(12.35) x")[[LineBreak { at: 9, required: false }, LineBreak { at: 10, required: true }]]
+#test("中文")[[LineBreak { at: 3, required: false }, LineBreak { at: 6, required: true }]]
+#test("(a)")[[LineBreak { at: 3, required: true }]]
+pub fun line_breaks(s: str) -> [LineBreak] {
+    var out: [LineBreak] = []
+    let it = items_of(s)
+    for k in 1..it.len() {
+        let b = line_break_at(it, k)
+        if b > 0 {
+            out.push(LineBreak { at: it[k].at, required: b == 2 })
+        }
+    }
+    if s.len() > 0 {
+        out.push(LineBreak { at: s.len(), required: true })
+    }
+    return out
+}
+
+// --- BEGIN GENERATED TABLES
+// Generated by scripts/gen_std_unicode.py from the Unicode Character Database
+// 15.1.0: don't edit, run the script. 46814 bytes of tables.
+
+// The version of the Unicode Character Database the tables are from.
+pub const UNICODE_VERSION: str = "15.1.0"
+
+// The values of the records' fields.
+const GB_OTHER: int = 0
+const GB_CR: int = 1
+const GB_LF: int = 2
+const GB_CONTROL: int = 3
+const GB_EXTEND: int = 4
+const GB_ZWJ: int = 5
+const GB_RI: int = 6
+const GB_PREPEND: int = 7
+const GB_SPACING_MARK: int = 8
+const GB_L: int = 9
+const GB_V: int = 10
+const GB_T: int = 11
+const GB_LV: int = 12
+const GB_LVT: int = 13
+const INCB_NONE: int = 0
+const INCB_CONSONANT: int = 1
+const INCB_EXTEND: int = 2
+const INCB_LINKER: int = 3
+const LB_XX: int = 0
+const LB_AI: int = 1
+const LB_AK: int = 2
+const LB_AL: int = 3
+const LB_AP: int = 4
+const LB_AS: int = 5
+const LB_B2: int = 6
+const LB_BA: int = 7
+const LB_BB: int = 8
+const LB_BK: int = 9
+const LB_CB: int = 10
+const LB_CJ: int = 11
+const LB_CL: int = 12
+const LB_CM: int = 13
+const LB_CP: int = 14
+const LB_CR: int = 15
+const LB_EB: int = 16
+const LB_EM: int = 17
+const LB_EX: int = 18
+const LB_GL: int = 19
+const LB_H2: int = 20
+const LB_H3: int = 21
+const LB_HL: int = 22
+const LB_HY: int = 23
+const LB_ID: int = 24
+const LB_IN: int = 25
+const LB_IS: int = 26
+const LB_JL: int = 27
+const LB_JT: int = 28
+const LB_JV: int = 29
+const LB_LF: int = 30
+const LB_NL: int = 31
+const LB_NS: int = 32
+const LB_NU: int = 33
+const LB_OP: int = 34
+const LB_PO: int = 35
+const LB_PR: int = 36
+const LB_QU: int = 37
+const LB_RI: int = 38
+const LB_SA: int = 39
+const LB_SG: int = 40
+const LB_SP: int = 41
+const LB_SY: int = 42
+const LB_VF: int = 43
+const LB_VI: int = 44
+const LB_WJ: int = 45
+const LB_ZW: int = 46
+const LB_ZWJ: int = 47
+const EAW_N: int = 0
+const EAW_A: int = 1
+const EAW_H: int = 2
+const EAW_W: int = 3
+const EAW_F: int = 4
+const EAW_NA: int = 5
+
+// 2176 blocks of STAGE2, one per 512 code points (4352 bytes)
+const STAGE1: str = "   ! \" # $ % & ' ( ) * + , - . / 0 1 2 3 4 5 6 7 8 9 : : : : : : : : : : : : ; : : : : : : : : : : :" +
+    " : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : < : = > ? @ A B C D E F G A B C D E F G" +
+    " A B C D E F G H I I I I J J J J J J J J J J J J K L M N O P Q R S T U V W X Y Z [ \\ ] ^ _ ` a b b b" +
+    " b c _ d e b b b b b b b f g b b b b b b b b b b b b b b b b _ h b i : : : : : : : : : : : j : k l b" +
+    " b b b b b b b b b b b b b b b m n o b b b b p b b b b b b b b q r s t u v w b x y z { | } b ~! !!!\"" +
+    "!#!$!%!&!'!( : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : :" +
+    " : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : :!) : : : : : : :!*!+ :" +
+    " : : : : : : : : :!, : : : : : : : : : : : : :!- :!.!/!/!/!/ :!0!/!1 : : : : : : : : :!2 : : : : : :" +
+    " :!3!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/" +
+    "!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/" +
+    "!/!/!/!/!/!/!/!/!/!/!/!1 b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
+    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
+    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
+    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
+    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
+    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
+    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
+    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
+    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
+    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
+    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
+    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
+    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
+    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
+    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
+    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
+    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
+    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
+    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
+    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
+    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
+    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
+    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
+    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
+    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
+    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b!4!5!5!5!5!5!5!5" +
+    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
+    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
+    " b b b b b b b b b b b b b b b b b b b b J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J" +
+    " J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J" +
+    " J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J!6 J J" +
+    " J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J" +
+    " J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J" +
+    " J J J J J J J J J J J J J J J J J J J J J J J J J!6"
+
+// 118 blocks of 64 blocks of STAGE3 (15104 bytes)
+const STAGE2: str = "   !     \" # $ % & ' ' ( ) * * + ,       - . / 0 1 2 3 4 5 6 7 8 9 : ; < = < > ? @ A B : = < : C D E" +
+    " F G H I J K L M N O : : P : : : : : : : Q R S : T U T U U U U U V U U U W X Y Z [ \\ ] ^ _ _ ` ` ` `" +
+    " ` ` ` ` a b ` c d ` e f g h i j k l m n o p q : : : r s t 2 j j j j n n n n T U : : : : u v : : : :" +
+    " : : w x : : : : : : : : : : : : y 2 2 2 z { U U U U U | } ~ ~ ~! !!!\"!#!$!$!$!%!&!#!'!(! !)!*!*!*!*" +
+    "!+!,! !-!.!/!0!*!*!*!*!*!*!*!*!*!*!*!1!2!3!4!.!5!6!7!8!*!*!*! !  ~!9!*!*!*!*!*!*!*!*!*!*!:!;!<!#!.!=" +
+    "!*!*!*!>!?!@!*!*!A!B!C!D!6!E!*!*!*!F!*!G!*!*!*!H!I ~!*!*!*!*!*!J!K! !L!M! ! !N!*!O!P!P!P!P!Q!R!S!T!P" +
+    "!U!.!V!P!W!X!Y!P!P!Z![!\\!]!^!_!`!a!.!b!c!d!e!f!*!*!g!h!i!j!k!l!m!n!.!o!#!d!p!q!P!P!Z!r!s!t!u!v!#!a!." +
+    "!w!x!y!X!Y!P!P!Z!r!z!]!{!|!`!a!.!}!#!~\" \"!\"\"\"#\" !*\"$\"%\"&\"'!#!n!.\"(\")\"*\"+\",!P!P!Z!P\"-\".\"/\"0\"1!a!.\"2\"3" +
+    "\"4\"+!g!*!*!g\"5\"6\"7\"8\"9\":!a!.\";!#\"<\"+\",!P!P!P!P\"=\">\"?\"@\"A!a!.\"B\"C!y!*\"D\"E!*!*\"F\"G\"D\"H\"I\"J!n!.\"K!#\"L\"M" +
+    "\"M\"M\"M\"M\"N\"O\"P\"Q!.\"R!#!#!#!#\"S\"T\"M\"M\"U\"M\"N\"V\"W\"X!.\"Y!#!#!#!#\"Z\"[\"\\\"]!.\"^\"_\"`!*\"a!*!*!*\"b\"c\"d\"e\"f!;\"g" +
+    "!;!;!;\"h\"i\"j\"k\"l!#!#!#!#\"M\"M\"M\"M\"M\"m\"n\"o!.\"p\"q\"r\"s\"t\"u\"M\"v\"w!.\"x 2 2 2 2\"y\"z U U U U U\"{\"|\"|\"|\"|\"|\"|" +
+    "\"|\"|\"|\"|\"|\"|\"}\"}\"}\"}\"}\"}\"}\"}\"}\"~\"~\"~\"~\"~\"~\"~\"~\"~\"~\"~!*!*!*!*!*!*!*!*!*\"!\"D\"!!*!*!*!*!*\"!!*!*!*!*\"!\"D" +
+    "\"!!*\"D!*!*!*!*!*!*!*\"!!*!*!*!*!*!*!*!*# #!#\"\"B##!*!*#$#% 2 2 2 2 2 2 2 2 2 2#&#'#(!*!*!*!*!*!*!*!*!*" +
+    "!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*" +
+    "!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*#)!*!*#*!*!*#+!*!*!*!*!*!*!*!*!*#,#-!v!*!*#.#/!*!*#0!#!*!*#1!#!*\"+" +
+    "#2!#\"M\"M\"M\"M\"M\"M#3#4#5#6#7#8!.#9\"B#:#;#<!.#9!*!*!*!*#=!*!*!*!*!*!*!v#>!*!*!*!*#?!*!*!*!*!*!*!*!*#@!#" +
+    "!*!*!*\"D#A#B#C#D#E!.\"M\"M\"M#F#G!#\"M\"M\"M\"M\"M#H\"M\"M\"M#I!.#J#$#$#$#$!*!*#K#L\"M\"M\"M\"M\"M\"M#M#N#O#P#Q#R!.#9" +
+    "!.#9#S#T ~#U#V#W!#!#!#!#!#!##X#Y#Y#Y#Y#Y#Z#[#\\#]#^#_#`#a#b#c#d!*!*!*#e#f!.!=#g#g#g#g#h#i#j#k!*!*!*!*" +
+    "#l#m#n#o!.#p!.!=!*!*!*#q U#r 2 2 2 2 2#s!6!##t ~#u#v#w#x U U U U U#y W W W W W W W#z U#{ U U U#| W W" +
+    " W W ~#} ~ ~#~! $ $! : : : : : : : : : : : : : : : : : :$\"$# : : : : : : : : : : : : U 2#'#& U 2 U 2" +
+    "#'#& U$$ U 2 U#' U$% U$% U$%$&$'$($)$*$+ U$,$-$.$/$0$1$2$3$4$5$6$7$8$9$:$;$<$=$>$?$@ W$A$B$C$D$E$F$G" +
+    " ~$H$I ~$J!#$K$L$M$N$O$P$Q$R$S$T$U$V$W$X$W$Y$Z$[$\\$]$^$_#$$`#$$a$b#$$c#$$d$e$f$g$h$i$j$k$l$m$e$n$o$e" +
+    "$p$q$e$e$q$e$r$s$r$e$e$t$e$e$e$e$e$u$e$e#$$v$w$x$y$z#$#$#$#$#$#$#$#$#$${#$$|#$$}$e$e$~#$#$% #$$d$y%!" +
+    "%\"%##$#$#$#$%$!#!#!##$%%!#!#%&%&%&%&%&%&%&%'%(%(%)%*%+%*%*%*%*%,%&%-%(%(%(%(%(%(%(%(%(%.%(%(%(%(%/#$" +
+    "%(%(%0#$%1%2%3%4%5%6%7#$%0%8#$%9%:%;%<%=%>%>%>%?%@%A%B%>%C%D%>%E%F#$%G%H%I%J%>%K%L%M%N%O%P%Q%R%S%T%U" +
+    "%V%W%X%Y%Z%[%\\%]%^%_%`%a%b%&%c%c%d#$%X#$%Y%e%f$e$e$e%g%h$e$e#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$" +
+    "#$#$#$#$#$#$#$#$#$#$#$#$$e$e$e$e$e$e%i$e$e$e$e$e$e$e$e$e%j%k%k%l$e$e$e$e$e$e$e%m$e$e$e%n$e$e$e$e$e$e" +
+    "$e$e$e$e$e$e$e$e$e$e$e$e$e$e$e$e$e$e$e$e$e$e$e$e$e$e%o#$#$%p#$#$$e$e%q%r%s%7#$#$%t#$#$#$%u#$#$#$#$#$" +
+    "#$#$#$#$#$#$#$#$ 2 2 2 2 2 2 U U U U U U%v%w%x%y : : : : : : : : : : : :%z%{%|%} U U U U%~& !*!*!*!*" +
+    "!*!*!*&!&\"&#!*!*\"D!#\"D\"D\"D\"D\"D\"D\"D\"D! ! ! ! &$&%&&&'&(&)&*&+&,&-&.&/!#!#!#!#&0&0&0&1&0&0&0&0&0&0&0&0" +
+    "&0&0&2!#&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&3!#!#!#&0&0&4&5&6&7&8&9&:&;&<&=&>&>&?&>" +
+    "&>&>&@&A&B&C&D&=&>&>&?&>&>&>&@&A&E&F&G&>&>&>&>&>&H&>&>&>&>&>&>&>&>&>&>&I&J&0&>&>&>&>&0&0&0&0&2&K&L&L" +
+    "&0&0&0&M&N&O&0&0&0%&&P&N&0&0&0&0&N&O&Q&R&0&0&P&N&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0" +
+    "&0&0&0&0&0&0&0&0&0&0&0&0&0&0&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>" +
+    "&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>" +
+    "&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>#$#$#$#$#$#$#$#$&>&>&S&>&>&>&>&>" +
+    "&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>" +
+    "&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&T&0&0&0&0&0&0&M!#!*!*!*!*!*#q!*!*!*!*!*!*!*!*!*!*!*!*" +
+    "!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*&U!*!*!.&V!#!# : : : : :&W&X&Y : : :&Z!*!*!*!*!*!*!*!*&[&\\" +
+    "&]!# _ _&^&_&` :&a : : : : : : :#{&b :&c&d : :&e&f :&g&h&i&j!#!#&k&l&m&n!*!*&o&p&q&r!*!*!*!*!*!*&s!#" +
+    "&t!*!*!*!*!*#l&u&v&w!.#9 ~ ~&x&y!.!=!*!*!:&z!*!*&{!;&|&}\"|\"|\"|&~' #Y#Y#Y#Y#Y'!'\"'#'$#^'%'&\"M!.''#g#g" +
+    "#g#g#g'(')!#'*'+#^',\"M\"M'-'.\"M\"M\"M\"M\"M\"M'/'0'1!#!#'2!*'3'4!#'5'5'5!#\"D\"D U U U U U'6 U'7 U U U U U U" +
+    " U U U U!*!*!*!*'8'9!.#9':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';" +
+    "'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<" +
+    "';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';" +
+    "';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';" +
+    "';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';" +
+    "':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':" +
+    "';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';" +
+    "';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';" +
+    "'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<" +
+    "';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';" +
+    "';';':';';'<';';';':';';'=!#\"}\"}'>'?\"~\"~\"~\"~\"~'@'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A" +
+    "'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'B'B'B'B'B'B'B'B'B'B'B'B" +
+    "'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B" +
+    "'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>" +
+    "&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>'C&>&>&>&>&>&>&>&>&>&>&>&>&>'D'E'E'E'E'F!#" +
+    "'G'H!$'I'J'K'L!$!*!*!*!*!*!*!*!*!*!*!*!*'M _'N!#'O!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*" +
+    "!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*'P#$#$!*!*!*!*!*!*!*!*\"E!*!*!*!*!*!*'Q!#!#!#!#!*'R'S'S'T'U ~ ~" +
+    "'V'W'X'Y'Z'['\\']\"+!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*'^'_'`'a'b'c'd'd'e'f'g'g'h'i'j'k'l'l'l'l'm'l'l'l'n" +
+    "'o'o'o'p'q'r's't!*\"5!*!*\"D!*!*'u!*#@!*#@!#!#!#!#!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!G'v\"B\"B\"B\"B\"B'w#$&\\&\\" +
+    "&\\&\\&\\&\\'x'y#$'z#$'{'|!#!#!#!#!##$#$#$#$#$'}!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!*!*!*\"b!*!*!*!*!*!*!v!#" +
+    "'~\"B\"B( !*!*!*!*( (!!*!*(\"(#!*!*!*!*!A($!*!*!*(%!*!*!*!*(&!*('!#!#!#!#!# 2 2 2 2 2 U U U U U!*!*!*!*" +
+    "!*!*!*!*!*#@!.#9 2 2 2 2(( U U U U()!*!*!*!*!*!#!*!*!*!*!*!*(&&} 2(* 2(*(+ U(, U(,(-!#!#!#!#!#!#!#!#" +
+    "!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*\"D!#!*!*#@!#!*!#!#!#(. W" +
+    " W W W W(/(0!#!#!#!#!#!#!#!##@!g!*!*!*!*!p(1!*!*(%\"B!*!*(2(3!*!*!*\"D(4\"B!#!#!#!#!#!#!*!*(5(6!*!*(7(8" +
+    "!*!*!*(9!#!#!#!#!#!#!#!#!*!*!*!*!*!*!*(:\"B\"B(;\"B\"B\"B\"B\"B(<(=\"5\"a!*!*#@(>\"B(?(@(A!*!*!*(B!*!*!*(C!#!#" +
+    "!#!#!*(D!*!*(E(6(F!#!*!*!*!*!*!*#@(G!*!*#@\"B!*!*!G\"B!*!*(H(I!#(J!#!#!#!#!#!#!#!#!#!#!*!*!*!*!*!*!*!*" +
+    "!*!v!#!#!#!#!#!# 2 2 2 2 2 2(K!# U U U U U U(L(;!*!*!*!*(M!#!.#9!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#" +
+    "!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#\"B\"B\"B(N!*!*!*!*!*(O(H!#!#!#!#!#!#!#!#(P!*!*!*(C\"A!#!*!*(Q ~(R(S" +
+    "!#!#!*!*(T(S!#!#!#!#!*!*(C( !#!#!*!*\"D!#(U#Y#Y#Y#Y#Y#Y!;(V(W(X(Y(Z([(\\(]#d!*!*!*!*!*(^(_(`(a!*!*!*!v" +
+    "!.#9(b!*!*!*&{(c(d!.(e!#!*!*!*!*(f!##d!*!*!*!*!*(g(h(i(j!.(k(J\"B##!#!*!*\"F!*!*(l(m(n(o!#!#!#!#!#!#!#" +
+    "\"D(p!*!p!*(q!*!*!*!*!*&{(r(s!.#9(t(u(v#Y#Y(w(x(y(z({(|(}(~) ) !#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!*!*" +
+    "!*!*!*!*)!!;)\")#!.)$(H!#!#!#!*!*!*!*!*!*)%)&)'!#!.#9!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!*!*!*!*" +
+    "!*)()))*)+),(@)-!#!#!#!#!*!*!*!*!*!*(r).)/!#!.#9)0)1!#!#!*!*!*!*!*)2)3)4!.#9!#!#!#!#!#!#\"M\"M\"M)5)6)7" +
+    "!.)8)9!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!*!*!*!*!*(l!;):!#!#!#!#!#!#!#!#!#!#!#!# 2 2 2 2" +
+    " U U U U!.\"^);#/)<)=)>#Y#Y#Y)?)@)A!##^)B!#!#!#!#!#!#!#!#!*\"E!*!*!*!*)C)D)E!#!#!#)F)G!*!*!*!*)H)I)J!#" +
+    ")K)L!*!*!*!*)M)N(h)O)P!#!*!*!*!*!*!*!*!*!*!v)0)Q!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#" +
+    "!#!#!#!#!*!g!*!*!*)R)S)T)U!#!.\"^\"B##)V!*!*!*)W!;!;)X)Y!#!#!#!#!#!#!#!#!#\"D\"F!*!*!*!*)Z)[)\\!#!.#9!p!g" +
+    "!*!*!*)])^!v!.#9!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!##g#g)_&\"" +
+    ")`#Y(w#Y#Y#Y)a)b)c)d([)e!#!#!#!#!#!#!#!#!#!#!v!#\"B\"B)f)g)h#$#%)i!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*" +
+    "!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*" +
+    "!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*(H!#!#" +
+    "!#!#!#!#!#!#!#!#!#!#&\\&\\&\\&\\&\\&\\&\\&\\&\\&\\&\\&\\&\\)j)k!#!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*" +
+    "(&!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#" +
+    "!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#" +
+    "!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!*!*!*!*!*!*!*!*!*!*!*!*" +
+    ")l!#!*!*!*!*!*!*!*!*!*!*!*)m!*!*!*!*)n)o!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*)p" +
+    "!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*)q)r)s)t)u)v!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#" +
+    "!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*" +
+    "!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*)w!*!*!*!*!*!*!*!*!*!*!*!*" +
+    "!*!*\"D!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#" +
+    "!#!#!#!#!#!#!#!#!*!*!*!*!*!*!*!v!*!*!*\"D!.)x!*!*!*!*!*!*!*!*!*\"D!.#9!*!*!*#@)y!#!*!*!*!*!*!*)z){)|!#" +
+    "!.)})~!*!*(!!*!*!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!# 2 2 2 2 U U U U\"B\"B* *!!#!#!#!#!#!#!#!#" +
+    "!#!#!#!#!*!*!*!*!*!*!*!*!**\"*#&u&u&u&u&u&u*$*%&_!#!#!#!#!#!#!#!#*&!#*'!#&>&>&>&>&>&>&>&>&>&>&>&>&>&>" +
+    "&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>!#" +
+    "&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(" +
+    "*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*)!#!#!#!#!#&>**!#!#" +
+    "!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#" +
+    "!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#*+*,&>&>&>&>&>&>&>&>" +
+    "&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>*-!#*.!#!#!#*/!#*0!#&>&>&>&>&>&>&>&>&>&>&>&>" +
+    "&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>*1!#!#!#!#!#!#!#!#!#!#!#!#" +
+    "!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!*!*!*!*!*!*!*!*!*!*!*!*!*!G!*\"b!*!v!**2*3!#!#!#!#!#!#!#!#!#" +
+    "!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#" +
+    "!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#)u)u)u)u)u)v)u)u*4!##$#$#$#$#$#$#$#$#$#$#$#$#$#$*5!#!#!#!#!#!#!##$#$" +
+    "#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$*6!##$#$#$#$%$*7#$#$#$#$#$#$*8*9*:*;*<*=#$#$" +
+    "#$*>#$#$#$#$#$#$#$%%!#!##$#$#$#$#$#$#$#$*?!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#\"B\"B( !#\"B\"B( !##$#$#$#$#$#$" +
+    "#$#$#$#$%$!#\"B\"B\"B(?!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!# 2 2 2*@ U U*A 2 2*B$& U U 2 2 2*@ U U*C*D*E*B*F" +
+    "*G U 2 2 2*@ U U*H#s*I*J U U U*K*L*M*N U U*A 2 2*B U U U 2 2 2*@ U U*A 2 2*B U U U 2 2 2*@ U U*A 2 2" +
+    "*B U U U 2 2 2*@ U U#' 2 2 2*O U U*P*Q 2 2*R U U*S*A 2 2*T U U*U*V 2 2*W U U U*X 2 2 2*O U U*P*Y!.!." +
+    "!.!.!.!.#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$" +
+    "#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$)u)u)u)u)u)u*Z*[)u)u)u)u)u*\\*]#$*^*_!#*`*a)u!#!#!#!#!#!#!#!#!#!#" +
+    "!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#" +
+    "!#!#!#!#!#!#!#!#!#!#!#!#!#!# U*b U'F*c(L!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#*d! ! *e" +
+    "*f($ W W W W W W W*g!#!#!#*h!#!#!#!#!#!#!#!#!#!#!#!#!#!#!*!*!*!*!*\"b*i*j!.*k!#!#!#!#!#!#!#!#!#!#!#!#" +
+    "!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!*!*!**l!#!#!*!*!*!*!**m!.*n!#!#!#!#!#!#!#!#" +
+    "!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#" +
+    "!*!*!**o!.#9!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#" +
+    "!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#\"D*p" +
+    "!*\"D!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!**q\"B*r!#!#!#!#!# 2 2 2 2*@ U U U*s*t!.*u!#!#!#!#" +
+    "!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#(J\"B\"B\"B\"B\"B\"B*v*w!#!#!#!#!#!#!#!#!#(J\"B" +
+    "\"B\"B\"B*x\"B*y!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#\"5!*!*!**z\"a*{*|*}*~*z+ *z*{*{!m!*\"F!*(&" +
+    "+!\"F!*(&!#!#!#!#!#!#+\"!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#+#+$+$+$+$+%" +
+    "+$+$+$+$+$+$+$+$+$+$+$+$+%+&+$+'+(+$+(+)+(+$+$+$+*+&%&++%(%(%(+,%*%*%*+-%*%*%*+.+/+0%*+1+2+3%(+4+&+&" +
+    "+&+&+&+&+5+6+6+6+7+&&0+8&0&Q+9+:&0+;+<+&+=+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+>+>+>+>+?+@+A+>+>+>" +
+    "+>+>+>+>+>+B+C+>+D+E+>+>+F+G+H+I+D+$+>+>+J+K+>+>+>+>+>+>+>+L+M+N+O+>+P+N+N+Q+R+S+T+>+U+V+W+>+>+>+>+>" +
+    "+>+>+>+X+Y+>+Z%A+[+>+\\+]+^+_+>+>+>+$+`+a+$+$+b+$+#+$+$+$+$+$+c+d+$+$+c+e+>+>+>+>+>+>+>+>+f+g#$#$#$#$" +
+    "+h+i+>+>+>+>+j+>+k+>+l+m+n+o+$+p+q+r#$#$#$#$#$#$#$#$#$#$#$#$#$#$+s+t#$#$#$#$#$#$#$#$#$#$+u+v+>+w+x+&" +
+    "#$+y#$#$#$#$#$#$#$+&#$+z#$#$#$#$#$+&#$#$#$+{+v+&+&+&+&+&+&+&+&+&#$+|+>+N+}+>+N+~, +>+>+>+>+>+S+>+>+>" +
+    "+>+>+>+>,!,\"+>+f,#,$+>+>+>+>%>%>%>%>%>%>%>%>%>%>,%+&+$+*+>+r+>+x+>+>+>+>+>,&,',(+>+w+>+x+N,)#$#$#$#$" +
+    "#$#$#$#$#$#$#$#$#$#$#$#$#$#$,*#$#$#$#$#$#$%%!#!#!#!#!.#9+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&" +
+    "+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&" +
+    "+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&" +
+    "+&+&+&+&+&,+&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>'E'E'E'E&>&>&>&>&>&>&>&>&>&>&>&>" +
+    "&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>" +
+    "&>&>&>&>&>&>&>&>&>'D&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>'C&>&>&>&>&>&>&>&>&>&>&>&>" +
+    "&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>" +
+    "&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>'D'E&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>" +
+    "&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>" +
+    "&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>,,'E&>&>&>&>&>&>&>&>&>&>&>&>&>'C'E'E'E'E'E'E'E'E'E'E'E'E" +
+    "'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E" +
+    "'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E" +
+    "'E'E'E'E&>&>&>'C'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E" +
+    "'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E" +
+    "'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E,-&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>" +
+    "&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>,.&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>" +
+    "&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>" +
+    "'E'E'E'E'E'E'E'E'E'E,/'s's's,0,0,0,0,0,0,0,0,0,0,0,0's's's's's's's's's's's's's's's's'S'S'S'S'S'S'S'S" +
+    "'S'S'S'S'S'S'S'S'S'S'S'S'S'S'S'S'S'S'S'S'S'S's's's's's's's's's's's's's's's's's's's's's's's's's's's's" +
+    "'s's's's's's's's's's's's's's's's's's's's's's's's's's's's's's's's's's's's's's'B'B'B'B'B'B'B'B'B'B'B'B" +
+    "'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B" +
+    "'B,1"
+
+// 1158 blocks of 8 records (18528 bytes)
+const STAGE3: str = "                   ! \" # # $     % & ' ( ) * ( + , - ( . / 0 1 2 3 3 3 3 3 3 3 3 3 3 1 / 4 4 4 & ( 5" +
+    " 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 , 6 - 7 8 7 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 , : ; 4          " +
+    "   <     = > ? ) @ ) A B C D E F 4 G H 7 I J K K L M B N C K E O K K K > P P P P P P Q P P P P P P P" +
+    " P P Q P P P P P P R Q P P P P P Q S S S M M M M S M S S S M S S M M S M S S M M M R S S S M S M S M" +
+    " P S P M P M P M P M P M P M P M P S P S P M P M P M P S P M P M P M P M P M Q S P S Q S P M P M S P" +
+    " M P M P M Q S Q S P S P M P S S Q S P S P M P M Q S P M P M P P M P M P M M M P P M P M P P M P P P" +
+    " M M P P P P M P P M P P P M M M P P M P P M P M P M P P M P M M P M P P M P P P M P M P P M M T P M" +
+    " M M T T T T P U M P U M P U M P S P S P S P S P S P S P S P S M P M M P U M P M P P P M P M M M M M" +
+    " M M P P M P P M M P M P P P P M M S M M M M M M M M M M M M M M M M M M T M M M V V V V V V V V V W" +
+    " W W W W W W V V X X Y X W Z [ Z Z Z [ Z W W Z W X X X X X X C C C C X C X L V V V V V X X X X X X X" +
+    " W X W X X X X X X X X X \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ ] \\ \\ \\ \\ \\ \\ \\ \\ \\ ^ \\ \\ \\ \\ _ _ _ _ _ _ _ \\ \\ \\" +
+    " \\ \\ P M P M W X P M ` ` V M M M a P ` ` ` ` X X P b P P P ` P ` P P M Q Q Q Q Q Q Q Q Q Q Q Q Q Q Q" +
+    " Q Q ` Q Q Q Q Q Q Q P P M M M M M S S S S S S S S S S S S S S S S S M S S S S S S S M M M M M P M M" +
+    " P P P M M M M M M M P M c P M P P M M P P P P Q P P P P P P P M d e e e e e f f P M P M P M P P M P" +
+    " M P M P M P M P M P M M ` P P P P P P P P P P P P P P ` ` W g g g g g b M a h ` ` d d i ` e e e e e" +
+    " e e e e e e e e e e j j j j j j j j j j j j j j h j g j j g j j k j ` ` ` ` ` ` ` ` l l l l l l l l" +
+    " l l l ` ` ` ` l l l l g b ` ` ` m m m m m m c c c n n o a a d d j j j k p k k k T T T T T T T T W T" +
+    " T T T T T T T T T j j j j j e j j j j j j j q q q q q q q q q q n r r g T T j T T T T T T T T T T T" +
+    " k T j j j j j j j m d e e j j j j W W j j d e e e j T T q q T T T d d T g g g g g g g g g g g g g g" +
+    " ` s T j T T T T T T e e e ` ` T T T T T T T T T t t t t t t t t t t t T ` ` ` ` ` ` q q T T T T T T" +
+    " T T T e e e e e e e e e W W d g a k W ` ` e i i T T T T T T j j e e W j j j j j j j j j W j j j W j" +
+    " j j j e ` ` g g g g g g g ` T e e e ` ` g ` T T T ` ` ` ` ` X T T T T T T ` m m ` ` ` ` ` ` T W e e" +
+    " e e e e e e e e j j j j e e m j j j j j j j e e e e e e t t t u T T T T T T T T T v v v v v v v v v" +
+    " v v v v t u e T u u u t t t t t t t t u u u u w u u T e e e e t t t T T t t x x q q g W T T T T T T" +
+    " T t u u ` T T T T T T T T ` ` T T ` ` T T v v v v ` v v v v v v v ` v ` ` ` v v v v ` ` e T y u u t" +
+    " t t t ` ` u u ` ` u u w T ` ` ` ` ` ` ` ` y ` ` ` ` v v ` v T T t t ` ` q q v v o o z z z z z { d i" +
+    " T g e ` ` t t u ` T T T T T T ` ` ` ` T T ` ` T T T T T T ` T T T T T T T ` T T ` T T ` T T ` ` e `" +
+    " u u u t t ` ` ` ` t t ` ` t t | ` ` ` t ` ` ` ` ` ` ` T T T T ` T ` ` ` ` ` ` ` q q t t T T T t g `" +
+    " T T T T T T ` T T T ` T T v v v v ` v v ` v v v v v ` ` e T u u u t t t t t ` t t u ` u u w ` ` T `" +
+    " ` ` ` ` ` ` g i ` ` ` ` ` ` ` v t t t | | | ` t u u ` T T T v v ` ` e T y t u ` ` u u w ` ` ` ` ` `" +
+    " ` | t y d v z z z z z z ` ` t T ` T T T T T T ` ` ` T T T ` T T T T ` ` ` T T ` T ` T T ` ` ` T T `" +
+    " ` ` T T ` ` ` ` y u t u u ` ` ` u u u ` u u u | ` ` T ` ` ` ` ` ` y z z z d d d d d d i d ` ` ` ` `" +
+    " t u u u t T T T T T T T T ` T T T ` T T T v v v v v ` ` e T t t t u u u u ` t t t ` t t t w ` ` ` `" +
+    " ` ` ` j j ` v v v ` ` T ` ` ` ` ` ` ` ` ` } z z z z z z z d T t u u } T T T T T T T ` T T T T T ` `" +
+    " e T u t u u y u u ` t u u ` u u t | ` ` ` ` ` ` ` y y ` ` ` ` ` ` T T ` ` T T u ` ` ` ` t t u u T T" +
+    " T T v v v e e T y u u t t t t ` u u u ` u u u w ~ d ` ` ` ` T T T y z z z z z z z T z z z z z z z z" +
+    " z!  T T T T T T T T T T T T T ` ` ` T T T T T T T T ` T T T T T T T T T ` T ` ` ` ` | ` ` ` ` y u u" +
+    " t t t ` t ` u u u u u u u y ` ` u u g ` ` ` `!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\"!!!#!\"!\"!\"!\"!$!$!$ `" +
+    " ` ` ` i!!!!!!!!!!!!!%!&!'!'!'!'!&!\"!& g q q x x ` ` ` ` `!!!! `!! `!!!!!!!!!! `!!!!!!!!!!!!!!!! `!!" +
+    " `!!!$!$!'!\"!\"!! ` `!!!!!!!!!! `!% `!'!'!'!'!&!\"!& ` q q ` `!!!!!!!! T!(!(!( } g } }!) } } x!) k k k" +
+    " k k!) d k d d d e e d d d d d d q q z z z z z z z z z z!* e d e d e!+!,!+!,!-!- ` T T T T T T T T T" +
+    " T T T ` ` ` ` j j t j t t t t t j j j j t!. j t j j e x e e T T T T T t t t ` t t t t t t t t t t t" +
+    " t `!*!* d d d d d d e d d d d d d ` d d } } x } g d d d d!)!) ` ` ` ` `!!!!!!!/!/!\"!\"!\"!\"!0!\"!\"!\"!\"" +
+    "!\"!'!/!'!'!0!0!\"!\"!! q q x x g g g g!!!!!!!!!!!!!0!0!\"!\"!!!!!!!!!\"!\"!\"!!!/!/!/!!!!!/!/!/!/!/!/!/!!!!" +
+    "!!!\"!\"!\"!\"!!!!!!!!!!!\"!/!0!\"!\"!/!/!/!/!/!/!$!!!/ q q!/!/!/!\"!1!1 P P P P P P ` P ` ` ` ` ` P ` ` M M" +
+    " M g V M M M!2!2!2!2!2!2!2!2!3!3!3!3!3!3!3!3!4!4!4!4!4!4!4!4 T T T ` ` e e e g x g g g g g g g z z z" +
+    " z z z z z z z z z ` ` ` d d d d d d d d d d ` ` ` ` ` ` P P P P P P ` ` M M M M M M ` ` h T T T T T" +
+    " T T T T T T T d g T!5 T T T T T T T T T T!+!, ` ` ` T T T x x x!6!6!6 T T T T T T T T T t t e!- ` `" +
+    " ` ` ` ` ` ` ` T T T t t!- x x ` T T t t ` ` ` ` T ` t t ` ` ` `!!!!!!!!!&!&!0!\"!\"!\"!\"!\"!\"!\"!0!0!0!0" +
+    "!0!0!0!0!\"!0!0!&!&!&!&!&!&!&!&!&!'!& x x!7!% x g x i!!!' ` ` q q ` ` ` ` ` ` z z ` ` ` ` ` ` g g k k" +
+    " x x!8 g k k g | | |!9 | T T T W T T T T T T T T T t t T T j T ` ` ` ` ` T T T T T T ` ` t t t u u u" +
+    " u t t u u u ` ` ` ` u u t u u u u u u e e e ` ` ` ` d ` ` ` k k q q!!!!!!!!!!!! ` `!!!!!!!!!! ` ` `" +
+    "!!!!!!!! ` ` ` `!!!! ` ` ` ` ` ` q q!: ` ` `!1!1 T T T T T T T j j u u t ` ` g g!!!!!!!!!!!0!\"!0!\"!\"" +
+    "!\"!\"!\"!\"!\" `!'!/!\"!/!/!\"!\"!\"!\"!\"!\"!\"!\"!0!0!0!0!0!0!\"!\"!'!'!'!'!'!'!'!' ` ` e!;!;!;!;!;!;!;!%!;!;!;!;" +
+    "!;!; ` ` e e e e e e f j j e e e e e e e e e e e j j j ` t t t t u!<!<!<!<!<!<!<!<!<!<!<!<!<!<!< e y" +
+    " t t t t t u t u u u u u t u!=!<!<!<!<!<!<!<!< ` ` `!>!>!>!>!>!>!>!>!>!> x x!? x x x x!@!@!@!@!@!@!@" +
+    "!@!@!@ e e e e e e e e e!@!@!@!@!@!@!@!@!@ x x ` t t u T T T T T T u t t t t u u t t!- e t t T T!A!A" +
+    "!A!A!A!A!A!A!A!A!A!A!A!A e u t t u u u t u t t t!B!B ` ` ` ` ` ` ` ` g g g g T T T T u u u u u u u u" +
+    " t t t t t t t t u u t e ` ` ` x x x x x q q ` ` ` T T T W W W W W W x x M ` ` ` ` ` ` ` P P P ` ` P" +
+    " P P e e e g e e e e e!- e e e e e e e T T T T e T T T T T T e T T!- e e T ` ` ` ` ` M M M M V V V V" +
+    " V V V M M M M M V M M M M M M M M M M V V V V V e e e e e!C e e e e e e e e e j j j j j j e e e e e" +
+    " e e!C e e e P M P M P M M M M M M M M M P M ` P ` P ` P ` P U U U U U U U U M M M M M ` M M P P P P" +
+    " U X M X X X M M M ` M M P P P P U X X X M M M M ` ` M M P P P P ` X X X P P P P P X X X ` ` M M M `" +
+    " M M P P P P U!D X `!5!5!5!5!5!5!5 =!5!5!5!E!F!G p p!H!I h!H!J!K B g!L!M!+ F!N!O!+ F B B!P g!Q!R!R!S" +
+    "!T!U p p p p p =!V n!V!V n!V n n g F O B!W!7!P!X!X g g g!Y!+!,!7!7!W g g g g g g g g c g!X g x n x x" +
+    " x x g x x!5!Z![![![![!\\ p p p p p p p p p p z V ` ` K z z z z z c c c!+!,!] z K K K K z z z z z c c" +
+    " c!+!, ` V V V V V ` ` ` i i i i i i i o i!^ i i @ i i i i i i i i i o i i i i o i i o i o!_!_!_!_!_" +
+    "!_!_!_!_!_!_!_!_!_!_ e e e e e f f f f e f f f e e e e ` ` ` ` ` ` ` d d P I d!` d P d I M P P P M M" +
+    " P P P!a d P!b d c P P P P P d d d!`!c d P d Q d P d P!d P P d M P P P P M T T T T!e d d M M P P c c" +
+    " c c c P M M M M d c d d M d z z z!f K!g z z z z z K!f!f K z!h!h!h!h!h!h!h!h!h!h!h!h!i!i!i!i!h!h!i!i" +
+    "!i!i!i!i!6!6!6 P M!6!6!6!6 K d d ` ` ` ` R R R R!j!c!c!c!c!c c c d d d d c d d c d d c d d D D d d d" +
+    " c d!k!k d d d d d d d d d d d d c c d d R d R d d d d d d d d d d!k d d d d c c c c c c c c c c c c" +
+    " R c R R c c c R R c c R c c c R c R!l!l c R c c c c R c c R R R R c c R c R c R R R R R R c R c c c" +
+    " c c R R R R c c c c R R c c R c c c R c c c c c R c c c c c R R c c R R R R c c R R c c R R c c c c" +
+    " c R c c c R c c c c c c c c c c c c c R c c c c c c c!m!+!,!+!, d d d d d d!` d d d d d d d!n!n d d" +
+    " d d c c d d d d d d D!o!p d d d d d d d d d c d d d D d d d d d d d d d d c c c c c c c c c d d d d" +
+    " d d d d d d d D d!q!q!q!q D D D!n!r!r!n d d d d D D D d d d d d d d d d d d d ` d d d ` ` ` ` ` K K" +
+    " K K K K K K K K K K!`!`!`!`!`!`!`!`!`!`!`!`!`!`!`!`!`!`!s!s!s!s!s!s!s!s!s!s!s!s!t!s!s!s!s!s!s!s!g K" +
+    " K K K K K K K K K K K!f!`!`!`!` d d d d!`!`!`!`!u d d d d d!`!`!`!` d d!`!` d!`!`!`!`!`!`!` D D d d" +
+    " d d d d!`!` d d!c R d d d d!`!` d d!c R d d d d!`!`!` d d!` d d!`!`!`!` d d d d d d d d d d d d d!`" +
+    " c c c!v!v!w!w c!r!r!r!r D!c!` D D!c D D D D!c!c D D D d!n!n!x!x!r D!r!r!y!z!y!r D D D D D D D D D!r" +
+    "!r!r D D D D!c D!c D D D D D!q!q!q!q!q!q!q!q!q!q!q!q D D D D!c!c D!c!c!c D!c!y!c!c D!c!c D!j D D D D" +
+    " D D D!n D D D D D D d d D D D!q D D D D D D D D D D!c!c D!q D D D D D D D D!q!q D D D D D D D D D!n" +
+    "!n!y!r!r!r!r!n!n!y!y!y!c!c!c!c!y!q!y!y!y!c!y!n!c!c!c!y!y!c!c!y!c!c!y!y!y D!c D D D D!c!c!n!c!c!c!c!c" +
+    "!c!y!n!n!y!n!c!y!y!{!n!c!c!n!y!y!r!r!r!r!r!q d d!r!r!|!|!z!z D D D D D d D d D d d d d d d D d d d D" +
+    " d d d d d d!q d d d d d d d d d d D D d d d d d d d d!k d d d d d d D d d D d d d d!q d!q d d d d!q" +
+    "!q!q d!} d d d!~!~!~!~!~!~ d\" \"!!r D D D!+!,!+!,!+!,!+!,!+!,!+!,!+!, K K!g!g!g!g!g!g!g!g!g!g!g!g d!q" +
+    "!q!q d d d d d d d!q c c c c c!+!, c c c c c c c , ; , ; , ; , ;!+!, c c c c!v!v c c c c c!+!, , ;!+" +
+    "!,!+!,!+!,!+!,!+!, c c c c c c c!+!,!+!, c c c c c c c c!+!, c c d d d d d D D D d d d!q!q d d d c c" +
+    " c c c d d c c c c c c d d d!q d d d d!}!`!` d d d d ` ` d d d d d d d d ` d P M P P P M M P M P M P" +
+    " M P P P P M P M M P M M M M M M V V P P P M P M M d d d d d d P M P M e e e P M ` ` ` ` ` k x x x z" +
+    " k x M M M M M M ` M ` ` ` ` ` M ` ` ` ` ` ` ` ` ` W x ` ` ` ` ` ` ` ` ` ` ` ` ` ` e\"\"\"\" F O F O\"\"\"\"" +
+    "\"\" F O\"\" F O x x x x x x x x g h\"# x\"$ g F O g g F O!+!,!+!,!+!,!+!, x x x x k W x x g x x g g g g g" +
+    "\"%\"% x x x g h x!+ x x x x x x x x g x g x x d d g k k!+!,!+!,!+!,!+!, h ` `\"&\"&\"&\"&\"&\"&\"&\"&\"&\"& `\"&" +
+    "\"&\"&\"&\"&\"&\"&\"&\"& ` ` ` `\"&\"&\"&\"&\"&\"& ` `\"'\"(\"(\")\"&\"*\"+\",!o!p!o!p!o!p!o!p!o!p\"&\"&!o!p!o!p!o!p!o!p\"-!o" +
+    "!p!p\"&\",\",\",\",\",\",\",\",\",\".\".\".\".\"/\"/\"0\"1\"1\"1\"1\"2\"&\"&\",\",\",\"*\"3\"4\"&!@ `\"5\"+\"5\"+\"5\"+\"5\"+\"5\"+\"+\"+\"+\"+\"+" +
+    "\"+\"+\"+\"+\"+\"+\"+\"+\"+\"+\"+\"5\"+\"+\"+\"+\"+\"+\"+\"5\"+\"5\"+\"5\"+\"+\"+\"+\"+\"+\"5\"+\"+\"+\"+\"+\"+\"5\"5 ` `\".\".\"6\"6\"*\"*\"+\"-\"5" +
+    "\"+\"5\"+\"5\"+\"5\"+\"+\"+\"+\"+\"5\"5\"+\"+\"+\"+\"7\"8\"*\"*\"+ ` ` ` ` `\"+\"+\"+ `\"+\"+\"+\"+\"+\"+\"+\"+\"+\"+\"+\"+\"+\"+ `\"&\"&\"9\"9" +
+    "\"9\"9\"&\"& ` ` ` ` ` ` `\"&\"5\"5\"5\"5\"5\"5\"5\"5\"&\"&\"&\"&\"&\"&\"& `\"9\"9\"9\"9\"9\"9\"9\"9\"9\"9\"&\"&\"&\"&\"&\"&\"&\"9\"9\"9\"9\"9" +
+    "\"9\"9\"&\"&\"&\"&\"&\"&\"&!n\"&!n\"&\"&\"&\"&\"&\"&\"+\"+\"+\"+\"+\"*\"+\"+\"+\"+\"+\"+\"+ ` ` ` T T T T W x k x q q T T ` ` ` `" +
+    " P M P M P M T e f f f g j j j j j j j j e e g W P M P M V V j j T T T T T T!6!6!6!6!6!6!6!6!6!6 e e" +
+    " g x x x x x X X X X X X X W W W W W W W W W X X P M P M P M M M P M P M P M M P M P M P P M W X X P" +
+    " M P M T P M P M M M P M P M P P P P P M P P P P P M P M P M P M P P P P M P M ` ` ` ` ` P M ` M ` M" +
+    " P M P M ` ` ` ` ` ` ` ` V V V P M T V V M T T T T T T T t T T T | T T T T t T T T T T T T u u t t u" +
+    " d d d d e ` ` ` z z z z z z d d o d ` ` ` ` ` ` T T T T } } k k u u T T T T T T u u u u u u u u u u" +
+    " u u | t ` ` ` ` ` ` ` ` x x e e T T T T T T g g g T } T T t t t t e e e x x T T T T T T T t t t u!-" +
+    " ` ` ` ` ` ` ` ` ` ` ` g!2!2!2!2!2 ` ` ` t t t u!<!<!<!<!<!<!< e u u t t t t u u t t u u!=!?!?!?!?!?" +
+    "!? x x x!?!?!?!? `\":!>!> ` ` ` `!?!?!!!!!!!!!!!\"!%!! q q!!!!!!!!!! `!A t t t t t t u u t t u u t t `" +
+    "\";\";\"; t\";\";\";\";\";\";\";\"; t u ` `!>!> ` `!? x x x!%!!!!!!!!!!!!!1!1!1!!!/!\"!/!!!!!$!!!$!$!$!!!!!$!$!!" +
+    "!!!!!!!!!$!'!!!'!! ` ` ` ` ` ` ` `!!!!!%!;!; T T T u t t u u x x T W W u e ` ` T T T T T T ` M M M X" +
+    " V V V V M V X X ` ` ` ` T T T u u t u u t u u x!- e ` `\"<\"=\"=\"=\"=\"=\"=\"=\"=\"=\"=\"=\"=\"=\"=\"=\"=\"=\"=\"=\"<\"=" +
+    "\"=\"=\"=\"=\"=\"= ` ` ` `!3!3!3!3!3!3!3 ` ` ` `!4!4!4!4!4!4!4!4!4 ` ` ` `\">\">\">\">\">\">\">\">\"?\"?\"?\"?\"?\"?\"?\"?" +
+    "\"+\"+\"+\"+\"+\"+\"@\"@\"+\"+\"@\"@\"@\"@\"@\"@\"@\"@\"@\"@\"@\"@\"@\"@ M M M M M M M ` ` ` ` M M M M M ` ` ` ` ` l j l l c" +
+    " l l l l l l l l l l l l l ` l l l l l ` l ` l l ` l l ` l l T T X X X X X X X X X ` ` ` ` ` ` ` ` T" +
+    " T T T T T T T T T T!,!+ ` ` ` ` ` ` ` d T T T T o d d d\"A\"A\"A\"A\"A\"A\"A\"A\"B\"(\"(\"C\"B\"D\"D!o!p\"E ` ` ` `" +
+    " ` `\")\"F\"F\"G\"G!o!p!o!p!o!p!o!p!o!p!o!p!o!p!o!p\")\")!o!p\")\")\")\")\"G\"G\"G\"(\")\"H `\"7\"I\"D\"D\"F!o!p!o!p!o!p\")" +
+    "\")\")\"J\"F\"J\"J\"J `\")\"K\"L\") ` ` ` ` T T T T T ` `!Z `\"M\"N\"N\"O\"P\"N\"Q\"R\"S\"N\"T\"U\"V\"W\"N\"X\"X\"X\"X\"X\"X\"X\"X\"X\"X" +
+    "\"Y\"Z\"T\"T\"T\"M\"N\"[\"[\"[\"[\"[\"[\"[\"[\"[\"[\"[\"[\"[\"[\"[\"[\"[\"[\"R\"N\"S\"\\\"]\"\\\"^\"^\"^\"^\"^\"^\"^\"^\"^\"^\"^\"^\"^\"^\"^\"^\"^\"^\"R" +
+    "\"T\"S\"T\"R\"S\"_\"`\"a\"_\"b\"c\"d\"d\"d\"d\"d\"d\"d\"d\"d\"e\"c\"c\"c\"c\"c\"c\"c\"c\"c\"c\"c\"c\"c\"c\"c\"c\"c\"c\"c\"c\"c\"f\"f\"c\"c\"c\"c\"c\"c" +
+    "\"c ` ` `\"c\"c\"c\"c\"c\"c ` `\"c\"c\"c ` ` `\"g\"O\"T\"\\\"h\"O\"O `\"i\"j\"j\"j\"j\"i\"i `!\\!\\!\\!\\!\\!\\!\\!\\!\\ p p p\"k!` ` `" +
+    " T T T ` T T ` T x x x ` ` ` ` z z z z z ` ` ` d!6!6!6!6!6 z z z z d d d d d d d d d z z d d d ` d d" +
+    " d d d ` ` ` d ` ` ` ` ` ` ` d d d d d e ` ` e z z z z z z z z z z z ` ` ` ` ` ` ` ` ` T T T T!6 T T" +
+    " T T T T T T!6 ` ` ` ` ` j j j ` ` ` ` ` T T T T T T ` x T T T T ` ` ` ` x!6!6!6!6!6 ` ` P P P P ` `" +
+    " ` ` M M M M ` ` ` ` P P P ` P P P P P P P ` P P ` M M M ` M M M M M M M ` M M ` ` ` V W W V V V ` V" +
+    " V ` V V V V V V V V V ` ` ` ` ` T ` ` ` T ` ` T T T T T T T T d d z z z z z z z ` ` ` ` ` ` ` z T T" +
+    " T ` T T ` ` ` ` ` z z z z z T T T T T T z z z z z z ` ` ` x T T ` ` ` ` ` g ` ` ` ` z z T T ` ` z z" +
+    " z z z z T t t t ` t t ` ` ` ` ` t j t j e e e ` ` ` ` e z ` ` ` ` ` ` ` x x x x x x x x g ` ` ` ` `" +
+    " ` ` T T T T T z z g T T T T T z z z d T T T T T T T T T T T T e e ` x x x x x x\"l ` ` x x x x x x x" +
+    " T T ` ` ` ` ` ` ` g g g g ` ` ` ` z z z z z z z P P P ` ` ` ` ` M M M ` ` ` ` ` T T T T j j j j z z" +
+    " z z z z z ` T T ` j j h ` ` ` ` ` ` ` e e e T T T T T T e e e z z z z g g g g g ` ` ` ` ` ` T T e e" +
+    " e e g g u t u\"m\"m!<!<!< t t t t t t\"n x x!?!?!?!?!? ` ` ` `\"o\"o\"o\"o\"o\"o\"o\"o\"o\"o\"o\"o\"o\"o\"o\"o\"o\"o\"o\"o" +
+    "\"p\"p\"p\"p\"p\"p\"p\"p\"p\"p e!<!< t t!< ` ` ` ` ` ` ` ` `!C u u u t t t t u u | e g g m x x x x t ` ` ` ` `" +
+    " ` ` ` ` ` m ` ` j j j T T T T T t t t t u t t t t t t e e ` q q x x x x T u u T T T T e g } T ` T T" +
+    " T u u u t t t t t t t t t u!- T ~ ~ T x x g x | e | | g u t q q T } T x x x T T T T u u u t t t u u" +
+    " t!- e t x x g x x g t T T t ` ` ` ` ` ` T ` T T T T ` T T x ` ` ` ` ` ` u u u t t t t t t e e ` ` `" +
+    " ` ` t t u u `!<!<!<!<!<!<!<!< ` `!<!< ` `!<!<!<!<!<!< `!<!<!<!<!<!<!< `!<!< `!<!<!<!<!< ` e e\"; y u" +
+    " t u u u u ` ` u u ` ` u u!= ` `!A ` ` ` ` ` ` y ` ` ` ` `\";!A!A!<!< u u ` ` e e e e e e e ` ` ` T T" +
+    " T T T u u u u u | t t u e T T T T x x x x g q q x x ` g e T y u u t t t t t t u t u u y u t t u | e" +
+    " T T g T T T T T T T T y u u t t t t ` ` u u u u t t u | e } x x k k g g g x x x x x x x T T T T t t" +
+    " ` ` t t t u u t u | t x x g T ` ` ` } } } } } } } } } } } } } ` ` ` T T T t u t u u t t t t t t!- e" +
+    " T g ` ` ` ` ` `!!!!!! ` `!\"!\"!\"!/!/!\"!\"!\"!\"!0!\"!\"!\"!\"!' ` ` ` ` q q!:!: x x x!1!!!!!!!!!!!!!! ` u |" +
+    " e g ` ` ` ` z z z ` ` ` ` `!<!<!<!<!<!<!< ` `!< ` `!<!<!<!<!<!<!<!< `!<!< ` y u u u u u ` u u ` ` t" +
+    " t!-\"q\"r u\"r u e x x x `!>!> ` ` ` ` ` ` T u u u t t t t ` ` t t u u u u | T } T u ` ` ` T t t t t t" +
+    " t t t t t T T T T T T T T | e t t t t u ~ t t t t } g x x x x } g e T t t t t t t u u t t t T T T T" +
+    " T T T T ~ ~ ~ ~ ~ ~ t t t t t t | e x x x T } } } x x ` ` ` ` ` } } ` ` ` ` ` ` T T T T T T T u t t" +
+    " t t t t t ` t t t t t t u | T x x x x x ` ` } k T T T T T T ` ` t t t t t t ` u t t t t t t t u t t" +
+    " u t t ` T t t t t t t ` ` ` t ` t t ` t t t e t e e ~ t T T u u u u u ` t t ` u u t u e!A!A\"; t t u" +
+    " u x t t\"r u!<!<!<!<!<!<!<!< u u t t t t t ` ` ` u u t!-\"q x x!?!?!?!?!?!?!?!?!?!?!?\"p\"p ` ` ` ` ` `" +
+    " z z z z z d d d d d d d d o o o o d d d d d d d ` ` ` ` ` ` ` x!6!6!6!6!6!6!6 ` x x x x x ` ` ` T g" +
+    " g ` ` ` ` `\"s\"s\"s\"t\"t\"t T T T T\"t T T T\"s\"t\"s\"t T T T T T T T\"s\"t\"t T T T T T T T T T T T\"s!9!9!9!9" +
+    "!9!9!9\"u\"v!9!9!9\"u\"v\"u\"v | T T T T T T | | | | | | | | | | | | | | | ` ` T T T T T T\"s\"t q q ` ` ` `" +
+    " x x e e e e e x ` ` e e e e e e e x x x g g d d d d W W W W x d ` ` q q ` z z z z z z z ` T T T T T" +
+    " z z z z z z z x x g g ` ` ` ` ` T T T ` ` ` ` t T u u u u u u u ` ` ` ` ` ` ` t t t t W W W W W\"*\"*" +
+    "\"7\"*\"w ` ` `\"x\"x ` ` ` ` ` `\"y\"y\"y\"y\"y\"y\"y\"y\"y\"y\"y\"y\"y\"y ` `\"+ ` ` ` ` ` ` `\"z\"z\"z\"z `\"z\"z\"z\"z\"z\"z\"z" +
+    " `\"z\"z `\"+\"+\"+ ` ` ` ` ` ` `\"5 ` ` ` ` `\"5\"5\"5 ` `\"5 ` ` ` ` ` `\"5\"5\"5\"5\"+\"+\"+\"+ ` ` ` ` T T ` ` d |" +
+    " j x p p p p ` ` ` ` | | | | | | | ` d d d d ` ` ` ` d d d d d d ` ` ` d d d d d d d d d d d d\"{!- e" +
+    " e e d d d!-\"{\"{\"{\"{\"{ p p p p p p p p e e e e e e e e d d e e e e e e e d d d d d d e e e e d d d d" +
+    " e e e d ` ` P P M M M M M M M M M M P P P P P P P P P P M M M M M M P ` P P ` ` P ` ` P P ` ` P P P" +
+    " P ` P P M M ` M ` M M M M M M M ` M M M M M M M P P ` P P P P P P ` P P P P P P P ` M M P P ` P P P" +
+    " P ` P P P P P ` P ` ` ` P P P P P P P ` M M M M M M P c M M M M M M M M M c M M M M M M P P P P P P" +
+    " P P P c M M M M M M M M M c M M P P P P P c M M M M M M M M M c M M M M M M P P P P P P P P P c M c" +
+    " M M M M M M M M P M ` ` q q | | | | | | | d d d d | | | | | | | | | | d d d d d d d d | d d d d d d" +
+    " | d d x x x x g ` ` ` ` ` ` ` | | | | | ` | | | | | | | M M T M M M M M ` ` ` ` ` M M M j j j j j j" +
+    " j ` j ` ` j j j j j j j ` j j ` j j V V V V V V ` ` ` ` ` ` ` ` ` j e e e e e e e W W W W W W W ` `" +
+    " q q ` ` ` ` T d T T T T T T e ` T T T T e e e e q q ` ` ` ` ` i T T T W e e e e T T T T ` T T ` T T" +
+    " T T T ` ` z e e e e e e e ` M M M M e e e j e e e W ` ` ` ` q q ` ` ` `\"#\"# z z z z!  z z z o z z z" +
+    " z ` ` ` z z z z z z d z z z z z z z ` ` ` T T ` T ` ` T T T T ` T T T T ` T ` T ` ` ` ` ` ` T ` ` `" +
+    " ` T ` T ` T ` T T T ` T ` T ` T ` T ` T T T ` T T T c c ` ` ` ` ` `!r!r!r!r!n!r!r!r!r!r!r!r!r!r!r!r" +
+    "!r!r!r!r\"|\"|\"|\"|\"|\"|\"|\"|\"|\"|\"|\"|!r!r!r!r!r!r!r\"|\"|!r!r!r!r!r!r!r!r!r!r!r!r!r!r!n!r!r!r!r!r!r\"|\"| K K" +
+    " K!g!g!r!r!r!`!`!`!`!`!` d D!s!s!`!`!`!`!`!`!s!s d d D!r!r!r!t!t!s!s!s!s!s!s!s!s!s!s!s!s!t!t!s!s!`!`" +
+    "!`!`!}!`!`!}!}!}!}!}!}!}!}!}!}!`!`!`!`!`!`!`!`!`!`!r\"|\"|\"|\"|\"|\"|\"|\"|\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"&!n!n\"|\"|\"|" +
+    "\"|\"|\"&\"&!n\"&\"&\"&\"&\"&\"&\"&!n!n!n!n!n!n!n!n!n\"&\"|\"|\"|\"|\"&\"|\"|\"|\"|\"|\"|\"|!n!n\"|\"|\"|\"|\"|\"|!n!n!n!n!n!n\"|\"|" +
+    "!n!n!n!n!n!n!n!n!n!r!r!r!r!r!r!r!r!r!r!r!r!n!n!n!n!n!n!n!n!n!r!n!n!n!n!n!n!r!n!n!n!n!n!n!n!|!n!n!n!n" +
+    "!n!n!r!r!r!r!r!r!r!r D D!r!r!n!n!n!n!n!q!q!n!n!n!n!n!q!n!n!n!n!n!|!|!|!n!n!|!n!n!|!z!z!r!r!n!n!r!r!r" +
+    "!n!r!r!r!n!n!n\"~\"~\"~\"~\"~!n!n!n!n!n!n!n!r!n!r!|!|!n!n!|!|!|!|!|!|!|!|!|!|!|!n!n!n!n!n!n!n!n!n!n!n!n!n" +
+    "!|!|!|!n!n!n!|!n!n!n!n!|!|!|!n!|!|!|!n!n!n!n!n!n!n!|!n!|!n!n!n!n!n!n!q!n!q!n!q!n!n!n!n!n!|!n!n!n!n!q" +
+    "!n!q!q!n!n!n!n!n!n!n!n!n!n!r!r!n!q!q!q!q!q!q!q!n!n!n!n!n!n!n!n!q!q!q!q!q!q!n!n!n!n!n!q!q!q!q!q!q!q!q" +
+    "!q!q!q!q d d d d d d d d D D D D!r!n!n!n!n!r!r!r!r!r!z!z!r!r!r!r!|!r!r!r!r!r!z!r!r!r!r!|!|!r!r!r!r!r" +
+    " D D D D D D D D!r!r!r!r D D!r!n!n!n!n!n!n!n!n!n!n!|!|!|!n!n!n!|!|!|!|!| d d d d d d!~!~!~# # #  d d" +
+    " d d!n!n!n!|!n!n!n!n!n!n!n!n!|!|!|!n!|!n!n!n!n!n!r!r!r!r!r!r!|!r!r!r!n!n!n!r!r!n!n!n\"|\"|\"|\"|!n!n!n!n" +
+    "!r!r!r!n!n\"|\"|\"|!r!r!r!r!n!n!n!n!n!n!n!n!n\"|\"|\"| d d d d!r!r!r\"|\"|\"|\"|!r!r!r!r!r d d d d d!r!r!r!r!r" +
+    "\"|\"|\"|\"|\"|\"|!n!n!n!n\"|\"|\"|\"|!n\"|\"|\"|\"|\"|\"|\"| d d d d\"|\"|\"|\"| d d\"|\"|\"|\"|\"|\"| d d d d d d\"|\"| d d d d" +
+    "!|!n!n!|!n!n!n!n!n!n!|!n!|!|!n!@!|!|!|!n!n!n!n!n!n!n!@!n!n!n!n!n!n!|!|!n!|!|!n!|!n!n!n!n!n!|!|!|!|!|" +
+    "!|!|!|!|!|!|!|!|!n!n D D D D\"|\"|\"|\"|!n!n!n!n!n!n\"|!n!n!n!n!|!|!|\"|\"|\"|\"|\"|\"|\"|\"|!n!n!|\"|\"|\"|\"|\"|\"|\"|" +
+    " d d d ` d d d d\"|\"|\"|\"|\"|\"| ` `\"+\"@\"@\"@\"@\"@\"@\"@\"@\"@\"@\"@\"@\"@ ` `\"+\"+\"+\"@\"@\"@\"@\"@!\\ p!\\!\\!\\!\\!\\!\\!F!F" +
+    "!F!F!F!F!F!F\"?\"?\"?\"?\"?\"? ` `"
+
+// 286 records of 5 digits (1430 bytes)
+const RECORDS: str = "9,-  9,' $9(> $9,) $9$/ $6 I%$1 2% 1 E% 1 #% 3 D% 1 C% 1 E%0- B% . .% 2 D% 1 :% , 7% 1 :%01 J% ( A% " +
+    "2 #%   #%*1 D% 4 #%0+ #% ! #%*2 '% . ,% 9,? $6 3 $1 B! 3 C% 3 D! 5 #% 1 !! 4 !!05 # !$ !!*/ E  :,'!0" +
+    "5 #!!5 C! 2 D! * !! 4 (!0! # *1 !!00 E    # *  #!*2 !! ! #!*$ # \"\" # *# # :# # 24 # 04 #!0# !!2# ( 2" +
+    "%2-!0%2-!:%03!0%23!0=    1 :  1 # 02 #  5 #  %2- 0'0- 01 #  , '  3 D  %2- 21 2  $ 6 \":<A 01 C  3 C  " +
+    ":,- 0( A  1 A  :<# 0%0- 2&@- \"$!# \"%3- 01 '  &0- \"* #  * C  %0- 01 (  $<# \"5 C  $ G \"%0G 2$@G \"%2G 2" +
+    "# G 2%0G 0%2G 05 (  1 3  5 '  - B  . ,  &@-  &@' \"& G \"&@G \"5 G  $D;#\"$H= \"$L< \"6 ' $) # \"1 @  , (  " +
+    ":,3 0* G  1 G  $ \" \"&@L  ( 8  1 8  5 8  $ % \"&@K  %23 04 ( 0:,N 0:0- 0:6O 0, '! , 3  , &! , !! / E!0" +
+    "0 E!0/ E! 0 E! 1 #! 1 9!01 9! 1 '!07,) $8,) $1 C! 1 @ !+ #  2 :  :,M 0:,# 0=,   # !!:3 D\" = D  5 !! " +
+    "! !!*5 D! 5 !!!  !!*! # +* #! * !  ) !!*) # *2 !!!5 #! 2 D  2 9  5 8#!- B# . ,# 5 ##!5 8 !5 !!*5 !!+" +
+    "5 !  2 # !2 ##!5 ! !5 8!!5 0 !5 0!!5 0#!5 !#!5 E  5 2  5 2 !1 E  1 B  , #  , &  5 8# 6 '$$1 ,# 1 8# " +
+    "# @#2$ 8#\") 8#\", @# %2-#0&2-# , 8#!# 8#2# -#2$ @#\"1 8#!$ +#\"4 @#01 @# # +#2* 8# # ' 2$ ' \"$P4#\"$T5#\"" +
+    "; H  <  ! = 8# %0-!01 :# 1 :#01 2# 1 9# , 8# + 8# 1 ,#01 @#02 8# 3 D# 1 C# 1 2$ 1 8$ 3 D$ 1 C$ 1 8$0" +
+    "- B$ . ,$ 2 8$ 1 ,$ , 8$ 1 ,$0( 8$ 1 @$01 @$   8$*4 8$0+ 8$ ! 8$*1 ,\" - B\" . ,\" 1 @\" $ 8\"\"$ +\"\"# +\"2" +
+    "#0@\"23 C$ 5 8$ 5 #\" 2 #\" 5 *  1 9  $ $ \"%0L 0* 8  ( %  %2L 0$<$ \"$ B \"$ , \":,B 0:,, 0%03#0&@-#\"$ ##\"" +
+    "# ##2&2-  = 8 !58F  401#05 @  "
+
+// 200 runs of simple upper case mappings (1600 bytes)
+const UPPER: str = " !\" ROO/ !v  OW> \"B LOO/ \"Z ,OO/ \"a  OPi \"c OOON #4  OM% #6 %OON #= /OON #N MOON #} %OON $#  OL@ $$ " +
+    " OQT $' #OON $,  OON $0  OON $6  OON $9  OPQ $=  OON $>  OQ4 $B  OPr $E %OON $L  OON $Q  OON $T  OON" +
+    " $X #OON $]  OON $a  OON $c  OP( $i  OON $j  OOM $l  OON $m  OOM $o  OON $p  OOM $r /OON %\"  ON_ %$ " +
+    "1OON %7  OON %8  OOM %:  OON %> GOON %h 1OON &\"  OON &% \"Pb@ &(  OON &- )OON &6  Pb  &7  Pa| &8  Pa~" +
+    " &9  OM; &:  OM? &< \"OM@ &?  OMC &A  OMB &B  T1{ &F  OM@ &G  T1w &I  OM> &K  T1T &L  T1p &N  OM< &O " +
+    " OM: &P  T1p &Q  PaW &R  T1m &U  OM: &W  Pa] &X  OM8 &[  OM7 &c  PaG &f  OM3 &h  T1o &i  OM3 &m  T1V" +
+    " &n  OM3 &o  ONi &p \"OM4 &r  ONg &x  OM2 '$  T1A '%  T1> (m  OPD ): #OON )@  OON )D $OPr )u  OO) )v " +
+    "$OO* )z @OO/ *,  OO0 *- 0OO/ *6  ONn *7 \"ONo *:  ONp *;  ONu *?  OO  *@  ONx *A  OOG *C 7OON *Z  ONX" +
+    " *[  ON^ *\\  OOV *]  ON: *_  ONN *b  OON *e  OON +; ^OO/ +[ >ON^ +l AOON ,7 UOON ,n -OON ,{  OO@ ,}!" +
+    " OON .O jON~ M= tOo/ Mj $Oo/ Um *OOG ll  Nl_ lm  Nl` ln  Nli lo \"Nlk lq  Nlj lr  Nlq ls  NmI lt  SFd" +
+    " oH  SGG oL  Ow] o]  SG{ pq!VOON rM  ONs rS! OON sS .OOW sc *OOW ss .OOW t$ .OOW t4 *OOW tE 'OOW tT " +
+    ".OOW td \"OP: tf &OPF tj \"OPT tl \"OPp tn \"OP` tp \"OPn tt .OOW u% .OOW u5 .OOW uE \"OOW uH  OOX uS  Nb^" +
+    " uX  OOX ue \"OOW uu \"OOW uz  OOV v)  OOX yg  OO3 z* >OO? z>  OON!$3 ROO5!8' ~ON~!8X  OON!8\\  N<r!8] " +
+    " N<u!8_ %OON!8j  OON!8m  OON!8x!$OON!:% #OON!:,  OON!:9 jNb#!:`  Nb#!:f  Nb#$d! MOON$da ;OON$fE -OON" +
+    "$fU ]OON$g= #OON$gB )OON$gO  OON$gT #OON$gW  OP $gZ 3OON$gx /OON$h, #OON$h5  OON$h; #OON$hZ  OON$q` " +
+    " OEe$q}!_K2F'6p ROO/'D% nOO''Ev fOO''Gw 4OO('H$ <OO('H4 ,OO('H< \"OO('[4!%ONn'{T ^OO/*E; ^OO/-s( bOO-"
+
+// 182 runs of simple lower case mappings (1456 bytes)
+const LOWER: str = "  a ROOo \"\" LOOo \": ,OOo \"b OOOP #3  OMF #5 %OOP #< /OOP #M MOOP #{  ON5 #| %OOP $%  OQc $& #OOP $* " +
+    " OQ_ $+  OOP $- \"OQ^ $/  OOP $2  OP? $3  OQ[ $4  OQ\\ $5  OOP $7  OQ^ $8  OQ` $:  OQd $;  OQb $<  OOP" +
+    " $@  OQd $A  OQf $C  OQg $D %OOP $J  OQk $K  OOP $M  OQk $P  OOP $R  OQk $S  OOP $U \"OQj $W #OOP $[ " +
+    " OQl $\\  OOP $`  OOP $h  OOQ $i  OOP $k  OOQ $l  OOP $n  OOQ $o 1OOP %# 1OOP %6  OOQ %7 #OOP %;  ONM" +
+    " %<  ONv %= GOOP %e  ON, %g 1OOP &   Pb, &!  OOP &#  OMj &$  Pb) &'  OOP &)  OMJ &*  OP5 &+  OP7 &, " +
+    ")OOP )9 #OOP )?  OOP )H  OPd )O  OOu )Q $OOt )U  OP0 )W \"OP/ )Z @OOo )l 0OOo *9  OOW *B 7OOP *^  ONr" +
+    " *a  OOP *c  OOH *d  OOP *g $ON, *j >OP@ *z ^OOo +k AOOP ,6 UOOP ,l  OO^ ,m -OOP ,|! OOP -~ jOP  Ll " +
+    "jP<{ M4  P<{ M:  P<{ Tt!_SlX Ue *OOW l| tO/o mJ $O/o pp!VOOP rP  N^@ rR! OOP s[ .OOG sk *OOG s{ .OOG" +
+    " t, .OOG t< *OOG tM 'OOG t\\ .OOG t| .OOG u- .OOG u= .OOG uM \"OOG uO \"ONd uQ  OOF u] &ONX ua  OOF um " +
+    "\"OOG uo \"ONJ u} \"OOG v  \"ON> v\"  OOH v. \"ON. v0 \"ON0 v2  OOF y?  N_C yC  NV8 yD  NWR yK  OOk yy >OO_" +
+    " z=  OOP!#x ROOi!7V ~OP !8W  OOP!8Y  N=G!8Z  O'A!8[  N=W!8^ %OOP!8d  N=\"!8e  N=A!8f  N<~!8g  N= !8i " +
+    " OOP!8l  OOP!8u \"N<^!8w!$OOP!:$ #OOP!:+  OOP$d  MOOP$d` ;OOP$fD -OOP$fT ]OOP$g< #OOP$g@  KWW$gA )OOP" +
+    "$gN  OOP$gP  JmJ$gS #OOP$gY 3OOP$gm  Jm.$gn  Jm#$go  Jm'$gp  Jm1$gq  Jm.$gs  Jm`$gt  JmH$gu  Jm]$gv " +
+    " OY9$gw /OOP$h(  ON~$h)  Jm/$h*  KW#$h+ #OOP$h4  OOP$h: #OOP$hY  OOP'6P ROOo'C\\ nOOw'EN fOOw'GP 4OOv" +
+    "'G\\ <OOv'Gl ,OOv'Gt \"OOv'ZS!%OP0'{4 ^OOo*Dz ^OOo-re bOOq"
+
+// 14 runs of simple title case mappings (112 bytes)
+const TITLE: str = " $h  OOP $i  OOO $j  OON $k  OOP $l  OOO $m  OON $n  OOP $o  OOO $p  OON %6  OOP %7  OOO %8  OON M= " +
+    "tOOO Mj $OOO"
+
+// 195 runs of simple fold case mappings (1560 bytes)
+const FOLD: str = "  a ROOo !v  OW^ \"\" LOOo \": ,OOo \"b OOOP #5 %OOP #< /OOP #M MOOP #{  ON5 #| %OOP $#  OL` $%  OQc $& " +
+    "#OOP $*  OQ_ $+  OOP $- \"OQ^ $/  OOP $2  OP? $3  OQ[ $4  OQ\\ $5  OOP $7  OQ^ $8  OQ` $:  OQd $;  OQb" +
+    " $<  OOP $@  OQd $A  OQf $C  OQg $D %OOP $J  OQk $K  OOP $M  OQk $P  OOP $R  OQk $S  OOP $U \"OQj $W " +
+    "#OOP $[  OQl $\\  OOP $`  OOP $h  OOQ $i  OOP $k  OOQ $l  OOP $n  OOQ $o 1OOP %# 1OOP %6  OOQ %7 #OOP" +
+    " %;  ONM %<  ONv %= GOOP %e  ON, %g 1OOP &   Pb, &!  OOP &#  OMj &$  Pb) &'  OOP &)  OMJ &*  OP5 &+ " +
+    " OP7 &, )OOP (m  OPd )9 #OOP )?  OOP )H  OPd )O  OOu )Q $OOt )U  OP0 )W \"OP/ )Z @OOo )l 0OOo *,  OOP" +
+    " *9  OOW *:  OO1 *;  OO6 *?  OO@ *@  OO9 *B 7OOP *Z  ONx *[  ON~ *^  ONr *_  ONn *a  OOP *c  OOH *d " +
+    " OOP *g $ON, *j >OP@ *z ^OOo +k AOOP ,6 UOOP ,l  OO^ ,m -OOP ,|! OOP -~ jOP  Ll jP<{ M4  P<{ M:  P<{" +
+    " Um *OOG ll  Nm  lm  Nm! ln  Nm* lo \"Nm, lq  Nm+ lr  Nm2 ls  NmJ lt  SFe l| tO/o mJ $O/o pp!VOOP rM " +
+    " ONt rR! OOP s[ .OOG sk *OOG s{ .OOG t, .OOG t< *OOG tM 'OOG t\\ .OOG uM \"OOG uO \"ONd uS  Nb~ u] &ONX" +
+    " um \"OOG uo \"ONJ u} \"OOG v  \"ON> v\"  OOH v. \"ON. v0 \"ON0 y?  N_C yC  NV8 yD  NWR yK  OOk yy >OO_ z= " +
+    " OOP!#x ROOi!7V ~OP !8W  OOP!8Y  N=G!8Z  O'A!8[  N=W!8^ %OOP!8d  N=\"!8e  N=A!8f  N<~!8g  N= !8i  OOP" +
+    "!8l  OOP!8u \"N<^!8w!$OOP!:$ #OOP!:+  OOP$d  MOOP$d` ;OOP$fD -OOP$fT ]OOP$g< #OOP$g@  KWW$gA )OOP$gN " +
+    " OOP$gP  JmJ$gS #OOP$gY 3OOP$gm  Jm.$gn  Jm#$go  Jm'$gp  Jm1$gq  Jm.$gs  Jm`$gt  JmH$gu  Jm]$gv  OY9" +
+    "$gw /OOP$h(  ON~$h)  Jm/$h*  KW#$h+ #OOP$h4  OOP$h: #OOP$hY  OOP$q}!_K2F'6P ROOo'C\\ nOOw'EN fOOw'GP " +
+    "4OOv'G\\ <OOv'Gl ,OOv'Gt \"OOv'ZS!%OP0'{4 ^OOo*Dz ^OOo-re bOOq"
+
+// 102 full upper case mappings (612 bytes)
+const UPPER_FULL: str = " \"A  \" #L \"# %5 %# )Y (& )y .& .u 4$ rH 8# rI ;# rJ ># rK A# rL D# tD G$ tF K& tH Q& tJ W& tt ]% tu " +
+    "b% tv g% tw l% tx q% ty v% tz {% t{!!% t|!&% t}!+% t~!0% u !5% u!!:% u\"!?% u#!D% u$!I% u%!N% u&!S% u" +
+    "'!X% u(!]% u)!b% u*!g% u+!l% u,!q% u-!v% u.!{% u/\"!% u0\"&% u1\"+% u2\"0% u3\"5% u4\":% u5\"?% u6\"D% u7\"I%" +
+    " u8\"N% u9\"S% u:\"X% u;\"]% u<\"b% u=\"g% u>\"l% u?\"q% u@\"v% uA\"{% uB#!% uC#&% uD#+% uG#0% uH#5$ uI#9$ uK#" +
+    "=$ uL#A& uQ#G$ uW#K% uX#P$ uY#T$ u[#X$ u\\#\\& ua#b$ ug#f& uh#l& uk#r$ ul#v& uw#|& ux$#& uy$)$ u{$-$ u" +
+    "|$1& v($7% v)$<$ v*$@$ v,$D$ v-$H& v2$N$'+D$R\"'+E$T\"'+F$V\"'+G$X#'+H$[#'+I$^\"'+J$`\"'+W$b$'+X$f$'+Y$j$" +
+    "'+Z$n$'+[$r$"
+
+const UPPER_FULL_TEXT: str = "SS\u{2bc}NJ\u{30c}\u{399}\u{308}\u{301}\u{3a5}\u{308}\u{301}\u{535}\u{552}H\u{331}T\u{308}W\u{30a}Y\u{30a}A\u{2be}\u{3a5}\u{313}\u{3a5}\u{313}\u{300}\u{3a5}\u{313}\u{301}\u{3a5}\u{313}\u{342}\u{1f08}\u{399}\u{1f09}\u{399}\u{1f0a}\u{399}\u{1f0b}\u{399}\u{1f0c}\u{399}\u{1f0d}\u{399}\u{1f0e}\u{399}\u{1f0f}\u{399}\u{1f08}\u{399}\u{1f09}\u{399}\u{1f0a}\u{399}\u{1f0b}\u{399}\u{1f0c}\u{399}\u{1f0d}\u{399}\u{1f0e}\u{399}\u{1f0f}\u{399}\u{1f28}\u{399}\u{1f29}\u{399}\u{1f2a}\u{399}\u{1f2b}\u{399}\u{1f2c}\u{399}\u{1f2d}\u{399}\u{1f2e}\u{399}\u{1f2f}\u{399}\u{1f28}\u{399}\u{1f29}\u{399}\u{1f2a}\u{399}\u{1f2b}\u{399}\u{1f2c}\u{399}\u{1f2d}\u{399}\u{1f2e}\u{399}\u{1f2f}\u{399}\u{1f68}\u{399}\u{1f69}\u{399}\u{1f6a}\u{399}\u{1f6b}\u{399}\u{1f6c}\u{399}\u{1f6d}\u{399}\u{1f6e}\u{399}\u{1f6f}\u{399}\u{1f68}\u{399}\u{1f69}\u{399}\u{1f6a}\u{399}\u{1f6b}\u{399}\u{1f6c}\u{399}\u{1f6d}\u{399}\u{1f6e}\u{399}\u{1f6f}\u{399}\u{1fba}\u{399}\u{391}\u{399}\u{386}\u{399}\u{391}\u{342}\u{391}\u{342}\u{399}\u{391}\u{399}\u{1fca}\u{399}\u{397}\u{399}\u{389}\u{399}\u{397}\u{342}\u{397}\u{342}\u{399}\u{397}\u{399}\u{399}\u{308}\u{300}\u{399}\u{308}\u{301}\u{399}\u{342}\u{399}\u{308}\u{342}\u{3a5}\u{308}\u{300}\u{3a5}\u{308}\u{301}\u{3a1}\u{313}\u{3a5}\u{342}\u{3a5}\u{308}\u{342}\u{1ffa}\u{399}\u{3a9}\u{399}\u{38f}\u{399}\u{3a9}\u{342}\u{3a9}\u{342}\u{399}\u{3a9}\u{399}FFFIFLFFIFFLSTST\u{544}\u{546}\u{544}\u{535}\u{544}\u{53b}\u{54e}\u{546}\u{544}\u{53d}"
+
+// 1 full lower case mappings (6 bytes)
+const LOWER_FULL: str = " #3  #"
+
+const LOWER_FULL_TEXT: str = "i\u{307}"
+
+// 48 full title case mappings (288 bytes)
+const TITLE_FULL: str = " \"A  \" #L \"# %5 %# )Y (& )y .& .u 4$ rH 8# rI ;# rJ ># rK A# rL D# tD G$ tF K& tH Q& tJ W& uG ]% uI " +
+    "b$ uK f$ uL j& uW p% uY u$ u[ y$ u\\ }& ug!$& uh!*& uk!0$ ul!4& uw!:& ux!@& uy!F$ u{!J$ u|!N& v(!T% v" +
+    "*!Y$ v,!]$ v-!a&'+D!g\"'+E!i\"'+F!k\"'+G!m#'+H!p#'+I!s\"'+J!u\"'+W!w$'+X!{$'+Y\" $'+Z\"$$'+[\"($"
+
+const TITLE_FULL_TEXT: str = "Ss\u{2bc}NJ\u{30c}\u{399}\u{308}\u{301}\u{3a5}\u{308}\u{301}\u{535}\u{582}H\u{331}T\u{308}W\u{30a}Y\u{30a}A\u{2be}\u{3a5}\u{313}\u{3a5}\u{313}\u{300}\u{3a5}\u{313}\u{301}\u{3a5}\u{313}\u{342}\u{1fba}\u{345}\u{386}\u{345}\u{391}\u{342}\u{391}\u{342}\u{345}\u{1fca}\u{345}\u{389}\u{345}\u{397}\u{342}\u{397}\u{342}\u{345}\u{399}\u{308}\u{300}\u{399}\u{308}\u{301}\u{399}\u{342}\u{399}\u{308}\u{342}\u{3a5}\u{308}\u{300}\u{3a5}\u{308}\u{301}\u{3a1}\u{313}\u{3a5}\u{342}\u{3a5}\u{308}\u{342}\u{1ffa}\u{345}\u{38f}\u{345}\u{3a9}\u{342}\u{3a9}\u{342}\u{345}FfFiFlFfiFflStSt\u{544}\u{576}\u{544}\u{565}\u{544}\u{56b}\u{54e}\u{576}\u{544}\u{56d}"
+
+// 104 full fold case mappings (624 bytes)
+const FOLD_FULL: str = " \"A  \" #3 \"# #L %# %5 (# )Y +& )y 1& .u 7$ rH ;# rI ># rJ A# rK D# rL G# rP J\" tD L$ tF P& tH V& tJ " +
+    "\\& tt b% tu g% tv l% tw q% tx v% ty {% tz!!% t{!&% t|!+% t}!0% t~!5% u !:% u!!?% u\"!D% u#!I% u$!N% u" +
+    "%!S% u&!X% u'!]% u(!b% u)!g% u*!l% u+!q% u,!v% u-!{% u.\"!% u/\"&% u0\"+% u1\"0% u2\"5% u3\":% u4\"?% u5\"D%" +
+    " u6\"I% u7\"N% u8\"S% u9\"X% u:\"]% u;\"b% u<\"g% u=\"l% u>\"q% u?\"v% u@\"{% uA#!% uB#&% uC#+% uD#0% uG#5% uH#" +
+    ":$ uI#>$ uK#B$ uL#F& uQ#L$ uW#P% uX#U$ uY#Y$ u[#]$ u\\#a& ua#g$ ug#k& uh#q& uk#w$ ul#{& uw$\"& ux$(& u" +
+    "y$.$ u{$2$ u|$6& v($<% v)$A$ v*$E$ v,$I$ v-$M& v2$S$'+D$W\"'+E$Y\"'+F$[\"'+G$]#'+H$`#'+I$c\"'+J$e\"'+W$g$" +
+    "'+X$k$'+Y$o$'+Z$s$'+[$w$"
+
+const FOLD_FULL_TEXT: str = "ssi\u{307}\u{2bc}nj\u{30c}\u{3b9}\u{308}\u{301}\u{3c5}\u{308}\u{301}\u{565}\u{582}h\u{331}t\u{308}w\u{30a}y\u{30a}a\u{2be}ss\u{3c5}\u{313}\u{3c5}\u{313}\u{300}\u{3c5}\u{313}\u{301}\u{3c5}\u{313}\u{342}\u{1f00}\u{3b9}\u{1f01}\u{3b9}\u{1f02}\u{3b9}\u{1f03}\u{3b9}\u{1f04}\u{3b9}\u{1f05}\u{3b9}\u{1f06}\u{3b9}\u{1f07}\u{3b9}\u{1f00}\u{3b9}\u{1f01}\u{3b9}\u{1f02}\u{3b9}\u{1f03}\u{3b9}\u{1f04}\u{3b9}\u{1f05}\u{3b9}\u{1f06}\u{3b9}\u{1f07}\u{3b9}\u{1f20}\u{3b9}\u{1f21}\u{3b9}\u{1f22}\u{3b9}\u{1f23}\u{3b9}\u{1f24}\u{3b9}\u{1f25}\u{3b9}\u{1f26}\u{3b9}\u{1f27}\u{3b9}\u{1f20}\u{3b9}\u{1f21}\u{3b9}\u{1f22}\u{3b9}\u{1f23}\u{3b9}\u{1f24}\u{3b9}\u{1f25}\u{3b9}\u{1f26}\u{3b9}\u{1f27}\u{3b9}\u{1f60}\u{3b9}\u{1f61}\u{3b9}\u{1f62}\u{3b9}\u{1f63}\u{3b9}\u{1f64}\u{3b9}\u{1f65}\u{3b9}\u{1f66}\u{3b9}\u{1f67}\u{3b9}\u{1f60}\u{3b9}\u{1f61}\u{3b9}\u{1f62}\u{3b9}\u{1f63}\u{3b9}\u{1f64}\u{3b9}\u{1f65}\u{3b9}\u{1f66}\u{3b9}\u{1f67}\u{3b9}\u{1f70}\u{3b9}\u{3b1}\u{3b9}\u{3ac}\u{3b9}\u{3b1}\u{342}\u{3b1}\u{342}\u{3b9}\u{3b1}\u{3b9}\u{1f74}\u{3b9}\u{3b7}\u{3b9}\u{3ae}\u{3b9}\u{3b7}\u{342}\u{3b7}\u{342}\u{3b9}\u{3b7}\u{3b9}\u{3b9}\u{308}\u{300}\u{3b9}\u{308}\u{301}\u{3b9}\u{342}\u{3b9}\u{308}\u{342}\u{3c5}\u{308}\u{300}\u{3c5}\u{308}\u{301}\u{3c1}\u{313}\u{3c5}\u{342}\u{3c5}\u{308}\u{342}\u{1f7c}\u{3b9}\u{3c9}\u{3b9}\u{3ce}\u{3b9}\u{3c9}\u{342}\u{3c9}\u{342}\u{3b9}\u{3c9}\u{3b9}fffiflffifflstst\u{574}\u{576}\u{574}\u{565}\u{574}\u{56b}\u{57e}\u{576}\u{574}\u{56d}"
+// --- END GENERATED TABLES

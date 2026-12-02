@@ -4,7 +4,7 @@ Read from the source, `lib/std/*.my` (November 2026); the prose reference is `do
 
 Implicit modules (methods in every program, no import): `std.str`, `std.char`, `std.int`, `std.float`, `std.list`, `std.option`, `std.map`, `std.hash`.
 
-Other modules: `std.algebra`, `std.archive`, `std.args`, `std.bench`, `std.bigint`, `std.bitset`, `std.btree`, `std.bmp`, `std.bytes`, `std.cache`, `std.checksum`, `std.compress`, `std.csv`, `std.deque`, `std.digest`, `std.draw`, `std.encoding`, `std.fmt`, `std.font`, `std.fs`, `std.gif`, `std.glob`, `std.graph`, `std.grid`, `std.heap`, `std.http`, `std.image`, `std.imgproc`, `std.imageio`, `std.ini`, `std.io`, `std.ioerror`, `std.iter`, `std.jpeg`, `std.json`, `std.log`, `std.math`, `std.net`, `std.num`, `std.path`, `std.platform` (with `std.rt`: internal), `std.png`, `std.pnm`, `std.process`, `std.qoi`, `std.random`, `std.regex`, `std.set`, `std.signal`, `std.slice`, `std.task`, `std.term`, `std.test`, `std.text`, `std.tiff`, `std.time`, `std.toml`, `std.unionfind`, `std.url`, `std.uuid`, `std.vector` (with `std.matrix`, `std.quaternion` and the `32` twins), `std.xml`, `std.yaml`, and the gdb helper `lib/debug/myla_gdb.py`.
+Other modules: `std.algebra`, `std.archive`, `std.args`, `std.bench`, `std.bigint`, `std.bitset`, `std.btree`, `std.bmp`, `std.bytes`, `std.cache`, `std.checksum`, `std.compress`, `std.csv`, `std.deque`, `std.digest`, `std.draw`, `std.encoding`, `std.fmt`, `std.font`, `std.fs`, `std.gif`, `std.glob`, `std.graph`, `std.grid`, `std.heap`, `std.http`, `std.image`, `std.imgproc`, `std.imageio`, `std.ini`, `std.io`, `std.ioerror`, `std.iter`, `std.jpeg`, `std.json`, `std.log`, `std.math`, `std.net`, `std.num`, `std.path`, `std.platform` (with `std.rt`: internal), `std.png`, `std.pnm`, `std.process`, `std.qoi`, `std.random`, `std.regex`, `std.set`, `std.signal`, `std.slice`, `std.task`, `std.term`, `std.test`, `std.text`, `std.tiff`, `std.time`, `std.toml`, `std.unicode`, `std.unionfind`, `std.url`, `std.uuid`, `std.vector` (with `std.matrix`, `std.quaternion` and the `32` twins), `std.xml`, `std.yaml`, and the gdb helper `lib/debug/myla_gdb.py`.
 
 ## Conventions
 
@@ -35,7 +35,7 @@ fun main() {
 ```
 
 
-Notation: `fun f(a: A) -> R` is a module function (`mod.f(…)` after `import std.mod as mod`); indented `.m(…)` lines are methods (no `pub` on methods: every method of an `impl` is public). `async` = must be `await`ed, and only in async code. `var self` methods need a `var` receiver. Prose: `docs/Language/Standard-library/<Module>.md` (Archive, Bigint, Bitset, Btree, Cache, Checksum, Compress, Csv, Deque, Digest, Graph, Grid, Heap, Http, Ini, Json, Net, Regex, Rt, Set, Task, Toml, Unionfind, Xml, Yaml).
+Notation: `fun f(a: A) -> R` is a module function (`mod.f(…)` after `import std.mod as mod`); indented `.m(…)` lines are methods (no `pub` on methods: every method of an `impl` is public). `async` = must be `await`ed, and only in async code. `var self` methods need a `var` receiver. Prose: `docs/Language/Standard-library/<Module>.md` (Archive, Bigint, Bitset, Btree, Cache, Checksum, Compress, Csv, Deque, Digest, Graph, Grid, Heap, Http, Ini, Json, Net, Regex, Rt, Set, Task, Toml, Unicode, Unionfind, Xml, Yaml).
 
 Conventions seen across these modules:
 - Error types come in two shapes. A struct with a `kind` enum plus position: `JsonError`, `TomlError` (`kind, msg, line, col, path`), `RegexError` (`kind, pos`), `YamlError`, `XmlError`, `CsvError` (`kind, line, col`), `IniError` (`kind, line`). A bare enum (variants carry data): `HttpError`, `ChannelError`, `CompressError`, `ArchiveError`, `AddrParseError`, `GraphError`, `GridError`, `ParseBigIntError`. `std.net` uses `std.ioerror`'s `IoError`. All have `.message() -> str` and `impl Format` (so `f"{e}"` works); most derive `Eq` (`HttpError`, `CompressError`, `ArchiveError` compare by message because `IoError` has no `Eq`).
@@ -1071,6 +1071,19 @@ TOML 1.0 read/write, positions, typed encode/decode with `#derive(Toml)`. `impor
 - Typed: `trait ToToml { fun to_toml(self) -> Toml }` · `trait FromToml { fun from_toml(t: Toml) -> Result<Self, TomlError> }` · `fun encode<T: ToToml>(v: T) -> Result<str, TomlError>` (`WrongType` unless it is a table) · `fun decode<T: FromToml>(text: str) -> Result<T, TomlError>` · helpers `wrong_type`, `members`, `member<T>`, `optional_member<T>` as in std.json.
 - Impls: all ints, `float32/64`, `bool`, `str`, `char`, `TomlDateTime`, `TomlDate`, `TomlTime`, `Toml`, `[T]`, `[str: V]`; no `Option<T>` impl (only as a derived struct's field, omitted when `None`).
 - Gotchas: no `as_*`/`at` helpers (match `Toml.Table(ms)` or use `field`); `encode` is a `Result`, `json.encode` isn't. Enums as with JSON: `"Red"`, `{ Dot = x }`, `{ Line = [a, b] }`.
+
+## std.unicode: grapheme clusters, line breaks, full case mapping, categories
+Purpose: text beyond ASCII from the UCD 15.1.0 (MYLA-983). `import std.unicode as unicode`; never implicit (its 47 KB of tables cost only the programs that import it). Tables GENERATED by `scripts/gen_std_unicode.py --ucd DIR` between `// --- BEGIN GENERATED TABLES` and `// --- END GENERATED TABLES` (edit the script, not the tables).
+- Grapheme clusters (UAX #29, extended): `graphemes(s: str) -> [str]`, `grapheme_ranges(s: str) -> Graphemes` (`Iterator<(int, int)>` of byte ranges), `grapheme_count(s: str) -> int`, `next_grapheme(s: str, at: int) -> int` (end of the cluster starting at `at`), `prev_grapheme(s: str, at: int) -> int` (start of the cluster ending at `at`)
+- Line breaks (UAX #14 with Example 7's numbers): `line_breaks(s: str) -> [LineBreak]`, `LineBreak { at: int, required: bool }` (`Eq`, `f"{b}"` is `7` or `14!`); the end of a non-empty text is one, required; the start never
+- Case (full mappings, no locale): `to_upper(s: str) -> str`, `to_lower(s: str) -> str` (Final_Sigma), `to_title(s: str) -> str`, `fold(s: str) -> str`; one character: `char_to_upper(c: char) -> str`, `char_to_lower`, `char_to_title`, `char_fold` (a `str`: `'ß'` is `"SS"`)
+- Properties: `category(c: char) -> Category` (enum `Lu`, `Ll`, … `Cn`, `Eq + Hash`, `f"{c}"`/`.abbrev()` two letters, `.name()` long name), `is_alphabetic(c: char) -> bool` (Alphabetic), `is_numeric(c: char) -> bool` (Nd, Nl, No), `is_whitespace(c: char) -> bool` (White_Space), `char_width(c: char) -> int` (0, 1, 2), `width(s: str) -> int` (sum), `UNICODE_VERSION`
+- Gotchas:
+  - Offsets are **byte** offsets; a byte that isn't well-formed UTF-8 is one character with U+FFFD's properties, copied unchanged by the case functions.
+  - The implicit `s.to_upper()`, `c.is_alpha()` of std.str/std.char stay ASCII: these are free functions, `unicode.to_upper(s)`.
+  - `char_width` is not `std.term.char_width` (they differ on 11,054 scalars).
+  - No normalisation (NFC/NFD), word or sentence boundaries, bidi or collation.
+- Prose: `docs/Language/Standard-library/Unicode.md`
 
 ## std.unionfind
 Disjoint sets over 0..n-1 (path compression + union by rank). `import std.unionfind as unionfind`.
