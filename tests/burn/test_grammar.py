@@ -97,6 +97,52 @@ _PARSER_LIMITS = {"parse_nested_too_deeply.my", "parse_d186_call_read_as_compari
                   "parse_implicit_variant_statement.my", "parse_generic_type_function.my"}
 
 
+# Continued lines (MYLA-993): each form of D315's leading side, with a blank
+# line and comments between, beside a match arm's `.Name =>`, a line `- 2`
+# that is a statement of its own and a block's last line before `}`.
+_CONTINUED = """\
+enum Color {
+    Red
+    Blue
+}
+
+fun name(c: Color) -> str {
+    return match c {
+        .Red => "red"
+        .Blue => "blue"
+    }
+}
+
+fun twice(x: int) -> int {
+    return x * 2
+}
+
+fun main() {
+    let xs = [1, 2, 3]
+    let n = xs
+        .map(twice)
+
+        // a comment between
+        .len()
+    let total = n
+        + 1
+        * 2
+    var ok = total > 1
+        && n < 10
+        || false
+    let big = total
+        as int64
+    let piped = n
+        |> twice
+    ok = ok
+        == true
+    let two = 2
+    - 2
+    print(name(Color.Red).len() + piped + (big as int))
+}
+"""
+
+
 def _syntax_errors() -> list[str]:
     """The error-corpus files that must fail to lex or parse by the grammar."""
     out = []
@@ -264,6 +310,34 @@ class TreeSitterGrammar(unittest.TestCase):
         for path in files:
             with self.subTest(file=os.path.basename(path)):
                 self.assertIn(path, flagged, "parsed without an ERROR or MISSING node")
+
+    def test_continued_lines(self) -> None:
+        # MYLA-993, D315: a line that starts with `.name` or a binary operator
+        # other than `-` continues the one before (src/scanner.c decides as
+        # the lexer does); a match arm's `.Red =>` and a line `- 2` don't
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "continued.my")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(_CONTINUED)
+            check = subprocess.run([selfhost_tool("main"), "check", path, "--stdlib", STDLIB_ROOT],
+                                   capture_output=True, text=True)
+            self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+            proc = subprocess.run([self.ts, "parse", path], cwd=_PACKAGE, capture_output=True, text=True)
+        tree = proc.stdout
+        self.assertEqual(proc.returncode, 0, tree + proc.stderr)
+        self.assertNotIn("ERROR", tree)
+        self.assertNotIn("MISSING", tree)
+        # main's statements, at the rows that start one: the continued lines
+        # add none, and `- 2` is one of its own
+        main = tree.split("(fun_decl")[-1]
+        statements = re.findall(r"^ {8}\((\w+) \[(\d+), 4\]", main, re.M)
+        self.assertEqual(statements, [
+            ("var_decl", "17"), ("var_decl", "18"), ("var_decl", "23"), ("var_decl", "26"),
+            ("var_decl", "29"), ("var_decl", "31"), ("assignment", "33"), ("var_decl", "35"),
+            ("unary_expression", "36"), ("call_expression", "37")], tree)
+        self.assertEqual(tree.count("(match_arm"), 2, tree)
+        self.assertEqual(tree.count("(cast_expression"), 2, tree)
+        self.assertEqual(tree.count("(unary_expression"), 1, tree)
 
     def test_queries_compile(self) -> None:
         sample = os.path.join(_REPO, "examples", "control_flow.my")

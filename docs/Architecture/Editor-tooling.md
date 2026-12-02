@@ -98,7 +98,7 @@ sequenceDiagram
 ## tree-sitter grammar
 
 `editor/tree-sitter-myla/` is a tree-sitter grammar with highlight, fold, indent and injection queries, **generated** from [[grammar/myla.ebnf]] since [[MYLA-77]]. The repository keeps what editors and the tests use (D111, [[MYLA-232]]):
-- `grammar.js` and `src/` (`parser.c`, `grammar.json`, `node-types.json`, `tree_sitter/`): the grammar and the parser generated from it;
+- `grammar.js` and `src/` (`parser.c`, `grammar.json`, `node-types.json`, `tree_sitter/`): the grammar and the parser generated from it, and the hand-written external scanner `src/scanner.c`;
 - `queries/`;
 - `tree-sitter.json`, which the CLI needs to generate;
 - a `package.json` and its lock that install only the tree-sitter CLI (for `scripts/gen_treesitter.sh`, the grammar tests and CI).
@@ -109,7 +109,7 @@ The bindings `tree-sitter init` generates for C, Go, Node, Python, Rust and Swif
 
 [[grammar/myla.ebnf]] is the machine-readable syntax of Myla: the EBNF of [[Language/Grammar]] plus annotations for the generators (its header documents them). `tests/burn/test_grammar.py` compares the wiki page and the file in the canonical form `grammar canon` prints (annotations dropped, spacing and redundant groups normalised), so a change goes into both.
 
-Rules in capitals whose bodies use only terminals, classes and lowercase helpers are tokens (`IDENT`, `INT`, `NL` …); other capitalised rules (`SEP`, `ARM_SEP`) are syntactic but make no node. Newlines are a token (`NL`) and every place that allows a line break says so, as the parser does; that is what lets the editor grammar work without an external scanner.
+Rules in capitals whose bodies use only terminals, classes and lowercase helpers are tokens (`IDENT`, `INT`, `NL` …); other capitalised rules (`SEP`, `ARM_SEP`) are syntactic but make no node. Newlines are a token (`NL`) and every place that allows a line break says so, as the parser does. A line break before a line that continues the statement (it starts with `.name` or a binary operator other than `-`, D315) is `CONT_NL` in the rules; the editor grammar's external scanner tells the two apart (`@scanner`, below).
 
 ### The generator
 
@@ -129,7 +129,8 @@ How the description becomes tree-sitter:
 - A labelled alternative (`… @struct_literal`) becomes a rule of that name. When several make the same node (`binary_expression`, `match_arm`), each is a hidden helper aliased to the name; identical alternatives (`"self" @self` in `place` and `primary`) share one, or the parser couldn't tell which of two equal rules to reduce.
 - `R = H ( A @l | … )*` (the operator levels, `postfix`, `pattern`, `place`) becomes left-recursive: each suffix wraps what precedes it in a node `l`, so trees nest like the parser's AST. Each suffix has `prec.left(1)`, which makes an operator extend the expression before it rather than end an enclosing construct, such as a lambda's expression body: the recursive-descent parser is greedy there.
 - `X*` and `X+` of a single rule share a helper `_x_rep`, so every repetition of `NL` or `SEP` shifts the same symbol; without it, `"," NL* x` next to `"," NL* "}"` was a conflict.
-- `@word`, `@extras` and `@conflict` become `word`, `extras` and `conflicts`. The declared conflicts are the places where the parser uses context or scans ahead: a lambda's `( … )`, a struct literal in a condition, an assignment target, tuple versus function types, `as T <`, and a newline before `else`.
+- `@word`, `@extras` and `@conflict` become `word`, `extras` and `conflicts`.
+- `@scanner NL CONT_NL` makes both external tokens of `src/scanner.c` ([[MYLA-993]]): `NL`'s token rule and `CONT_NL`'s rule aren't generated, the references to `CONT_NL` are dropped (`CONT_NL? "."` is `"."`), and `CONT_NL` is an extra. At a line break the scanner looks past blank lines and comments at the next line, with the rules of the lexer's `next_line_continues`, `pattern_at` and `arrow_on_line` (kept in step by hand): when the line continues the statement it makes a `CONT_NL`, which the parser skips, else a `NL` where the grammar allows one (elsewhere it makes nothing, and the line break is an error, as before). Allowing `NL*` before the operators without a scanner didn't work: the suffixes' `prec.left` shifted every line break into a continuation, so `print(x)⏎}` stopped parsing. The scanner can't see the token before the line break, so it continues after a `{` or `;` where the lexer doesn't: a block's first line starting with `.name` or an operator, which the compiler rejects anyway. The declared conflicts are the places where the parser uses context or scans ahead: a lambda's `( … )`, a struct literal in a condition, an assignment target, tuple versus function types, `as T <`, and a newline before `else`.
 
 Highlights: the hand-written structural part (`tools/grammar/highlights.scm`), then generated lists of the grammar's keywords, operators and punctuation. Left to the hand-written part, so that no two patterns capture the same node: a terminal it captures itself (`"self" @…`), the terminals of a rule whose node it captures (`(prim_type)`), and a labelled terminal whose node it names (`(boolean)`).
 

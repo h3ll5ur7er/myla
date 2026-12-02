@@ -407,17 +407,79 @@ impl Gen {
     }
 }
 
+// `e` without rule `name`, where it stands alone or optional in a sequence
+// (`CONT_NL? "."` becomes `"."`); an emptied sequence is GSeq([]), and one
+// left with a single item is that item.
+#test(GExpr.GSeq([GExpr.GOpt(GExpr.GRef("C")), GExpr.GTerm(".")]), "C")[GExpr.GTerm(".")]
+#test(GExpr.GAlt([GExpr.GSeq([GExpr.GOpt(GExpr.GRef("C")), GExpr.GTerm("+")]), GExpr.GTerm("-")]), "C")[GExpr.GAlt([GExpr.GTerm("+"), GExpr.GTerm("-")])]
+#test(GExpr.GLabel(GExpr.GSeq([GExpr.GRef("C"), GExpr.GTerm("as"), GExpr.GRef("type")]), "cast"), "C")[GExpr.GLabel(GExpr.GSeq([GExpr.GTerm("as"), GExpr.GRef("type")]), "cast")]
+#test(GExpr.GSeq([GExpr.GRef("NL"), GExpr.GTerm("x")]), "C")[GExpr.GSeq([GExpr.GRef("NL"), GExpr.GTerm("x")])]
+pub fun without_ref(e: GExpr, name: str) -> GExpr {
+    return match e {
+        GExpr.GRef(n) => if n == name { GExpr.GSeq([]) } else { e },
+        GExpr.GSeq(xs) => {
+            var kept: [GExpr] = []
+            for x in xs {
+                let y = without_ref(x, name)
+                if !is_empty_seq(y) { kept.push(y) }
+            }
+            if kept.len() == 1 { kept[0] } else { GExpr.GSeq(kept) }
+        },
+        GExpr.GAlt(xs) => {
+            var out: [GExpr] = []
+            for x in xs { out.push(without_ref(x, name)) }
+            GExpr.GAlt(out)
+        },
+        GExpr.GOpt(x) => opt_of(without_ref(x, name)),
+        GExpr.GStar(x) => GExpr.GStar(without_ref(x, name)),
+        GExpr.GPlus(x) => GExpr.GPlus(without_ref(x, name)),
+        GExpr.GLabel(x, l) => GExpr.GLabel(without_ref(x, name), l),
+        _ => e,
+    }
+}
+
+fun opt_of(x: GExpr) -> GExpr {
+    if is_empty_seq(x) { return x }
+    return GExpr.GOpt(x)
+}
+
+fun is_empty_seq(e: GExpr) -> bool {
+    return match e {
+        GExpr.GSeq(xs) => xs.len() == 0,
+        _ => false,
+    }
+}
+
+// The grammar tree-sitter sees: with `@scanner T C`, rule C's references
+// dropped, since the external scanner makes its line breaks an extra.
+fun for_tree_sitter(g: Grammar) -> Grammar {
+    var out = g
+    for args in directive_args(g, "scanner") {
+        let cont = arg_text(args[1])
+        var rules: [GRule] = []
+        for r in out.rules {
+            var r2 = r
+            if r.name != cont { r2.body = without_ref(r.body, cont) }
+            rules.push(r2)
+        }
+        out.rules = rules
+    }
+    return out
+}
+
 // The tree-sitter grammar (grammar.js) of a checked grammar description.
-pub fun grammar_js(g: Grammar) -> str {
+pub fun grammar_js(described: Grammar) -> str {
+    let g = for_tree_sitter(described)
     let kinds = rule_kinds(g)
     var gen = Gen { g: g, kinds: kinds, names: node_names(g, kinds), defs: [], label_n: 0, made: [], made_names: [], reps: [] }
     var rules: [str] = []
     let start = start_rule(kinds)
     rules.push(gen.emit_rule(start))           // the root comes first
     var inline: [str] = []
+    let external = directive_words(g, "scanner")
     var k = 0
     while k < g.rules.len() {
-        if k != start && kinds[k] != "fragment" {
+        if k != start && kinds[k] != "fragment" && !list_has(external, g.rules[k].name) {
             rules.push(gen.emit_rule(k))
             if kinds[k] == "syntax" && is_single_ref(g.rules[k].body) { inline.push(gen.symbol(g.rules[k].name)) }
         }
@@ -430,6 +492,9 @@ pub fun grammar_js(g: Grammar) -> str {
     for args in directive_args(g, "word") {
         out.append(format("  word: $ => {},\n", gen.symbol(arg_text(args[0]))))
     }
+    var externals: [str] = []
+    for w in external { externals.push(gen.symbol(w)) }
+    if externals.len() > 0 { out.append(format("  externals: $ => [{}],\n", externals.join(", "))) }
     for args in directive_args(g, "extras") {
         var items: [str] = []
         for a in args {
@@ -438,6 +503,8 @@ pub fun grammar_js(g: Grammar) -> str {
                 _ => { items.push(gen.symbol(arg_text(a))) },
             }
         }
+        // the line breaks the scanner skips (@scanner's second rule)
+        for sargs in directive_args(g, "scanner") { items.push(gen.symbol(arg_text(sargs[1]))) }
         out.append(format("  extras: $ => [{}],\n", items.join(", ")))
     }
     out.append(format("  inline: $ => [{}],\n", inline.join(", ")))
@@ -614,7 +681,7 @@ pub fun check_grammar(g: Grammar) -> [str] {
         }
         k = k + 1
     }
-    for name in ["word", "extras", "conflict"] {
+    for name in ["word", "extras", "conflict", "scanner"] {
         for n in directive_words(g, name) { used.push(n) }
     }
     let start = start_rule(kinds)

@@ -4,7 +4,7 @@ The syntax of Myla 1.0 in EBNF, as [[selfhost/parser.my]] accepts it. The origin
 
 This page shows the rules of [[grammar/myla.ebnf]], the machine-readable grammar: the same rules plus annotations for the editor grammars it generates (MYLA-77, [[Architecture/Editor-tooling]]). A test compares the two, so change both together.
 
-Notation: `"x"` or `'x'` is a terminal (no escapes: `"\"` is a backslash), `/…/` a character class in regex syntax, `A B` a sequence, `A | B` an alternative, `( … )` a group, `?` optional, `*` zero or more, `+` one or more. Names in capitals whose rules use only terminals, classes and lowercase helper rules are tokens; their helpers are token fragments. `NL` is a newline token; where a rule doesn't mention `NL`, a line break isn't allowed (see [[Language/Lexical-structure]]). The lexer makes no `NL` inside `( )` or `[ ]` (unless within a `{ }` in them) nor after a binary operator that ends a line, except `>` (D104 (3), [[MYLA-224]]); nor after a line that ends with `=`, `=>`, `->` or `,`, nor before a line that starts with `.` and a name or a tuple's index (unless it starts a match arm: `.Red =>`) or with a binary operator other than `-` (D315, [[MYLA-589]]). The rules show `NL` where that matters most, at the edges of bracketed lists and after operators, `=`, `=>`, `->` and `,`, which is what the editor grammar follows (it doesn't see a line break before an operator inside brackets, nor one before a line that starts with `.` or an operator, which needs an external scanner: [[MYLA-993]]). `SEP` is a separator, a newline or a `;` (D61).
+Notation: `"x"` or `'x'` is a terminal (no escapes: `"\"` is a backslash), `/…/` a character class in regex syntax, `A B` a sequence, `A | B` an alternative, `( … )` a group, `?` optional, `*` zero or more, `+` one or more. Names in capitals whose rules use only terminals, classes and lowercase helper rules are tokens; their helpers are token fragments. `NL` is a newline token; where a rule doesn't mention `NL`, a line break isn't allowed (see [[Language/Lexical-structure]]). The lexer makes no `NL` inside `( )` or `[ ]` (unless within a `{ }` in them) nor after a binary operator that ends a line, except `>` (D104 (3), [[MYLA-224]]); nor after a line that ends with `=`, `=>`, `->` or `,`, nor before a line that starts with `.` and a name or a tuple's index (unless it starts a match arm: `.Red =>`) or with a binary operator other than `-` (D315, [[MYLA-589]]). The rules show `NL` where that matters most, at the edges of bracketed lists and after operators, `=`, `=>`, `->` and `,`, and `CONT_NL` before a `.` or an operator that starts a line, which is what the editor grammar follows (it doesn't see a line break before an operator inside brackets); its external scanner decides, as the lexer does, whether a line break is a `NL` or a `CONT_NL` ([[MYLA-993]]). `SEP` is a separator, a newline or a `;` (D61).
 
 [TOC]
 
@@ -51,6 +51,9 @@ The lexer also checks what this grammar can't say: an integer literal fits 64 bi
 ```ebnf
 program = SEP* ( declaration ( SEP+ declaration )* SEP* )? ;
 SEP          = NL | ";" ;
+CONT_NL      = NL+ ;   (* line breaks before a line that continues: it starts
+                          with "." and a name or with a binary operator other
+                          than "-" (D315) *)
 
 declaration  = attribute* ( "pub"? item_decl | impl_decl ) | import_decl | "pub" pub_import ;
 item_decl    = struct_decl | enum_decl | fun_decl | trait_decl | typealias_decl | const_decl ;
@@ -129,31 +132,31 @@ defer_stmt  = "defer" block ;                      (* runs as its block ends, D1
 assignment  = place ( "=" | compound_op ) NL* expression ;
 compound_op = "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ;   (* D104 (2): place = place op expression *)
 place       = ( IDENT | "self" | "(" place ")" )
-              ( "." IDENT | "[" index_part "]" )* ;
+              ( CONT_NL? "." IDENT | "[" index_part "]" )* ;
 ```
 
 ## Expressions
 
 ```ebnf
 expression  = pipe ;
-pipe        = logic_or ( "|>" NL* logic_or )* ;
-logic_or    = logic_and ( "||" NL* logic_and )* ;
-logic_and   = equality ( "&&" NL* equality )* ;
-equality    = comparison ( ( "==" | "!=" ) NL* comparison )* ;
-comparison  = bit_or ( ( ( "<" | "<=" | ">=" ) NL* | ">" ) bit_or )* ;
-bit_or      = bit_xor ( "|" NL* bit_xor )* ;
-bit_xor     = bit_and ( "^" NL* bit_and )* ;
-bit_and     = shift ( "&" NL* shift )* ;
-shift       = term ( ( "<<" NL* | ">>" ) term )* ;   (* two touching "<" or ">" *)
-term        = factor ( ( "+" | "-" ) NL* factor )* ;
-factor      = cast ( ( "*" | "/" | "%" ) NL* cast )* ;
-cast        = unary ( "as" type )* ;
+pipe        = logic_or ( CONT_NL? "|>" NL* logic_or )* ;
+logic_or    = logic_and ( CONT_NL? "||" NL* logic_and )* ;
+logic_and   = equality ( CONT_NL? "&&" NL* equality )* ;
+equality    = comparison ( CONT_NL? ( "==" | "!=" ) NL* comparison )* ;
+comparison  = bit_or ( CONT_NL? ( ( "<" | "<=" | ">=" ) NL* | ">" ) bit_or )* ;
+bit_or      = bit_xor ( CONT_NL? "|" NL* bit_xor )* ;
+bit_xor     = bit_and ( CONT_NL? "^" NL* bit_and )* ;
+bit_and     = shift ( CONT_NL? "&" NL* shift )* ;
+shift       = term ( CONT_NL? ( "<<" NL* | ">>" ) term )* ;   (* two touching "<" or ">" *)
+term        = factor ( ( CONT_NL? "+" | "-" ) NL* factor )* ;
+factor      = cast ( CONT_NL? ( "*" | "/" | "%" ) NL* cast )* ;
+cast        = unary ( CONT_NL? "as" type )* ;
 unary       = ( "-" | "!" | "~" ) unary | "await" unary
             | postfix | lambda ;
               (* the parser also lets a suffix follow a lambda whose body
                  can't take it, as in (x) => x as T [0]; write ((x) => …)[0] *)
 postfix     = primary ( "(" call_args? ")" trailing_block? | "[" NL* index_part NL* "]"
-                      | "." member | "?" )* ;
+                      | CONT_NL? "." member | "?" )* ;
 member      = IDENT | TUPLE_INDEX | generic_call ;
 call_args   = NL+ | NL* call_arg NL* ( "," NL* call_arg NL* )* ( "," NL* )? ;
 call_arg    = "_" | IDENT ":" expression | expression ;
