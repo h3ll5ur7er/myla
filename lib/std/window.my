@@ -822,7 +822,7 @@ impl X11Window {
                     }
                 }
             }
-            Button(b, pressed, x, y, state) => {
+            MouseButton(b, pressed, x, y, state) => {
                 match scroll_of_button(b) {
                     Some((dx, dy)) => {
                         if pressed {

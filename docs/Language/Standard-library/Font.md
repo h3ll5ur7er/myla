@@ -94,7 +94,7 @@ pub struct LayoutOptions { max_width: float32, align: Align, line_height: float3
     max_lines: int, truncation: Truncation, break_words: bool }
 pub fun layout_options() -> LayoutOptions   // no wrapping, Align.Left, 1.0, 4, kerned, any lines, nothing cut, words whole
 pub enum Align { Left, Center, Right }
-pub enum Truncation { None, End, Middle, Start }
+pub enum Truncation { Off, End, Middle, Start }
 pub struct TextLayout { glyphs: [Placed], width: float32, height: float32, lines: int, px: float32,
     text_lines: [TextLine], stops: [CaretStop], ascent: float32, descent: float32, truncated: bool }
 pub struct Placed { glyph: int, x: float32, y: float32, offset: int, face: int }
@@ -110,7 +110,7 @@ The `with_max_width`, `with_align`, `with_line_height`, `with_tab`, `with_kernin
 
 ### Truncation and a line limit
 
-A label that must fit can be cut instead of wrapped ([[MYLA-977]]). With `max_lines` other than 0 the lines past them are left out. With a `truncation` other than `None`, the last line kept is then cut and shows an ellipsis, `…` (U+2026), or three full stops when the font lacks it: `End` keeps as many characters of its paragraph (to the next `\n`) as fit `max_width` with the ellipsis after them, `Start` the ellipsis and as many of the text's last paragraph as fit, `Middle` the start and the end around it (a character of the start, then one of the end, while they fit). Spaces beside the ellipsis are dropped. Without a `max_width`, `End` keeps the line as it was and adds the ellipsis, `Start` shows the ellipsis and the text's last line, `Middle` both. A truncation also cuts a line wider than `max_width` (a word that didn't break) to fit it, at its end, middle or start. `truncated` is true when lines were left out or cut, so a view can offer the whole text in a tooltip.
+A label that must fit can be cut instead of wrapped ([[MYLA-977]]). With `max_lines` other than 0 the lines past them are left out. With a `truncation` other than `Off`, the last line kept is then cut and shows an ellipsis, `…` (U+2026), or three full stops when the font lacks it: `End` keeps as many characters of its paragraph (to the next `\n`) as fit `max_width` with the ellipsis after them, `Start` the ellipsis and as many of the text's last paragraph as fit, `Middle` the start and the end around it (a character of the start, then one of the end, while they fit). Spaces beside the ellipsis are dropped. Without a `max_width`, `End` keeps the line as it was and adds the ellipsis, `Start` shows the ellipsis and the text's last line, `Middle` both. A truncation also cuts a line wider than `max_width` (a word that didn't break) to fit it, at its end, middle or start. `truncated` is true when lines were left out or cut, so a view can offer the whole text in a tooltip.
 
 ```myla fragment
 let opts = font.layout_options().with_max_width(110.0).with_max_lines(1)

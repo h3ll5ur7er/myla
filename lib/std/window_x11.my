@@ -703,7 +703,7 @@ pub enum XEvent {
     // a key's code, the modifier state, pressed (true) or released
     Key(int, int, bool)
     // a button's number, pressed or released, where (x, y), the state
-    Button(int, bool, int, int, int)
+    MouseButton(int, bool, int, int, int)
     Motion(int, int)
     Focus(bool)
     // a rectangle to paint again, and how many Expose events follow
@@ -724,8 +724,8 @@ pub fun decode_event(p: [uint8]) -> XEvent {
     return match kind {
         2 => XEvent.Key(p[1] as int, u16_at(p, 28), true)
         3 => XEvent.Key(p[1] as int, u16_at(p, 28), false)
-        4 => XEvent.Button(p[1] as int, true, i16_at(p, 24), i16_at(p, 26), u16_at(p, 28))
-        5 => XEvent.Button(p[1] as int, false, i16_at(p, 24), i16_at(p, 26), u16_at(p, 28))
+        4 => XEvent.MouseButton(p[1] as int, true, i16_at(p, 24), i16_at(p, 26), u16_at(p, 28))
+        5 => XEvent.MouseButton(p[1] as int, false, i16_at(p, 24), i16_at(p, 26), u16_at(p, 28))
         6 => XEvent.Motion(i16_at(p, 24), i16_at(p, 26))
         9 => XEvent.Focus(true)
         10 => XEvent.Focus(false)
@@ -766,7 +766,7 @@ fun decoded(kind: int, detail: int, state: int) -> str {
     p[1] = detail as uint8
     return match decode_event(p) {
         Key(code, st, down) => f"key {code} {st} {down}"
-        Button(b, down, x, y, st) => f"button {b} {down} {x} {y}"
+        MouseButton(b, down, x, y, st) => f"button {b} {down} {x} {y}"
         Configure(w, h) => f"configure {w} {h}"
         Expose(x, y, w, h, n) => f"expose {x} {y} {w} {h} {n}"
         Other(k) => f"other {k}"

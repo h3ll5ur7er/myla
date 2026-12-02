@@ -1168,7 +1168,7 @@ pub enum Align {
 // at its end, in its middle or at its start.
 #derive(Eq)
 pub enum Truncation {
-    None
+    Off
     End
     Middle
     Start
@@ -1194,15 +1194,15 @@ pub struct LayoutOptions {
 
 // No wrapping, left aligned, the font's line height, tabs of 4 spaces,
 // kerned, any number of lines, nothing cut, words kept whole.
-#test()[LayoutOptions { max_width: 0.0f32, align: Align.Left, line_height: 1.0f32, tab: 4, kerning: true, max_lines: 0, truncation: Truncation.None, break_words: false }]
+#test()[LayoutOptions { max_width: 0.0f32, align: Align.Left, line_height: 1.0f32, tab: 4, kerning: true, max_lines: 0, truncation: Truncation.Off, break_words: false }]
 pub fun layout_options() -> LayoutOptions {
     return LayoutOptions { max_width: 0.0, align: Align.Left, line_height: 1.0, tab: 4, kerning: true, max_lines: 0,
-        truncation: Truncation.None, break_words: false }
+        truncation: Truncation.Off, break_words: false }
 }
 
 impl LayoutOptions {
     // A copy wrapping at `w` pixels.
-    #test(layout_options(), 80.0f32)[LayoutOptions { max_width: 80.0f32, align: Align.Left, line_height: 1.0f32, tab: 4, kerning: true, max_lines: 0, truncation: Truncation.None, break_words: false }]
+    #test(layout_options(), 80.0f32)[LayoutOptions { max_width: 80.0f32, align: Align.Left, line_height: 1.0f32, tab: 4, kerning: true, max_lines: 0, truncation: Truncation.Off, break_words: false }]
     fun with_max_width(self, w: float32) -> LayoutOptions {
         var o = self
         o.max_width = w
@@ -1210,7 +1210,7 @@ impl LayoutOptions {
     }
 
     // A copy aligned by `a`.
-    #test(layout_options(), Align.Right)[LayoutOptions { max_width: 0.0f32, align: Align.Right, line_height: 1.0f32, tab: 4, kerning: true, max_lines: 0, truncation: Truncation.None, break_words: false }]
+    #test(layout_options(), Align.Right)[LayoutOptions { max_width: 0.0f32, align: Align.Right, line_height: 1.0f32, tab: 4, kerning: true, max_lines: 0, truncation: Truncation.Off, break_words: false }]
     fun with_align(self, a: Align) -> LayoutOptions {
         var o = self
         o.align = a
@@ -1218,7 +1218,7 @@ impl LayoutOptions {
     }
 
     // A copy with lines `k` times the font's line height apart.
-    #test(layout_options(), 1.5f32)[LayoutOptions { max_width: 0.0f32, align: Align.Left, line_height: 1.5f32, tab: 4, kerning: true, max_lines: 0, truncation: Truncation.None, break_words: false }]
+    #test(layout_options(), 1.5f32)[LayoutOptions { max_width: 0.0f32, align: Align.Left, line_height: 1.5f32, tab: 4, kerning: true, max_lines: 0, truncation: Truncation.Off, break_words: false }]
     fun with_line_height(self, k: float32) -> LayoutOptions {
         var o = self
         o.line_height = k
@@ -1226,7 +1226,7 @@ impl LayoutOptions {
     }
 
     // A copy with tabs `n` spaces wide.
-    #test(layout_options(), 8)[LayoutOptions { max_width: 0.0f32, align: Align.Left, line_height: 1.0f32, tab: 8, kerning: true, max_lines: 0, truncation: Truncation.None, break_words: false }]
+    #test(layout_options(), 8)[LayoutOptions { max_width: 0.0f32, align: Align.Left, line_height: 1.0f32, tab: 8, kerning: true, max_lines: 0, truncation: Truncation.Off, break_words: false }]
     fun with_tab(self, n: int) -> LayoutOptions {
         var o = self
         o.tab = n
@@ -1234,7 +1234,7 @@ impl LayoutOptions {
     }
 
     // A copy kerned or not.
-    #test(layout_options(), false)[LayoutOptions { max_width: 0.0f32, align: Align.Left, line_height: 1.0f32, tab: 4, kerning: false, max_lines: 0, truncation: Truncation.None, break_words: false }]
+    #test(layout_options(), false)[LayoutOptions { max_width: 0.0f32, align: Align.Left, line_height: 1.0f32, tab: 4, kerning: false, max_lines: 0, truncation: Truncation.Off, break_words: false }]
     fun with_kerning(self, on: bool) -> LayoutOptions {
         var o = self
         o.kerning = on
@@ -1244,7 +1244,7 @@ impl LayoutOptions {
     // A copy with at most `n` lines (0 for any number): the lines past
     // them are left out, and with a truncation the last one kept ends in an
     // ellipsis.
-    #test(layout_options(), 2)[LayoutOptions { max_width: 0.0f32, align: Align.Left, line_height: 1.0f32, tab: 4, kerning: true, max_lines: 2, truncation: Truncation.None, break_words: false }]
+    #test(layout_options(), 2)[LayoutOptions { max_width: 0.0f32, align: Align.Left, line_height: 1.0f32, tab: 4, kerning: true, max_lines: 2, truncation: Truncation.Off, break_words: false }]
     fun with_max_lines(self, n: int) -> LayoutOptions {
         var o = self
         o.max_lines = n
@@ -1263,7 +1263,7 @@ impl LayoutOptions {
 
     // A copy that breaks a word wider than `max_width` inside, between
     // characters, or keeps it whole.
-    #test(layout_options(), true)[LayoutOptions { max_width: 0.0f32, align: Align.Left, line_height: 1.0f32, tab: 4, kerning: true, max_lines: 0, truncation: Truncation.None, break_words: true }]
+    #test(layout_options(), true)[LayoutOptions { max_width: 0.0f32, align: Align.Left, line_height: 1.0f32, tab: 4, kerning: true, max_lines: 0, truncation: Truncation.Off, break_words: true }]
     fun with_break_words(self, on: bool) -> LayoutOptions {
         var o = self
         o.break_words = on
@@ -1807,7 +1807,7 @@ impl Layouter {
         if opts.max_lines > 0 && self.recs.len() > opts.max_lines {
             let k = opts.max_lines - 1
             cut_any = true
-            if opts.truncation == Truncation.None {
+            if opts.truncation == Truncation.Off {
                 let next = self.recs[k + 1]
                 var kept = self.items[:next.first]
                 kept.push(Item { off: next.start, glyph: -1, x: self.recs[k].advance, stop: true })
@@ -1836,7 +1836,7 @@ impl Layouter {
                 cut_line = k
             }
         }
-        if opts.truncation != Truncation.None && self.max_w > 0.0 {
+        if opts.truncation != Truncation.Off && self.max_w > 0.0 {
             for k in 0..self.recs.len() {
                 let r = self.recs[k]
                 if k != cut_line && r.width > self.max_w {
