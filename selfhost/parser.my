@@ -2212,7 +2212,7 @@ impl Parser {
                 let lp = self.advance()
                 var args = self.call_args()
                 self.expect(TokenKind.RPAREN, "')'")
-                if self.block_arg_ahead() { args.push(self.block_arg()) }
+                if self.block_arg_ahead(true) { args.push(self.block_arg()) }
                 expr = self.mk_expr_at(st, lp.line, lp.column, ExprKind.Call(expr, args, []))
                 self.chained_by(lp, CALL_WEIGHT)
             } else if self.check(TokenKind.LBRACKET) {
@@ -2247,7 +2247,7 @@ impl Parser {
                         let lp = self.advance()
                         var args = self.call_args()
                         self.expect(TokenKind.RPAREN, "')'")
-                        if self.block_arg_ahead() { args.push(self.block_arg()) }
+                        if self.block_arg_ahead(true) { args.push(self.block_arg()) }
                         expr = self.mk_expr_at(st, lp.line, lp.column, ExprKind.Call(expr, args, targs))
                         self.chained_by(lp, CALL_WEIGHT)
                     },
@@ -2503,7 +2503,7 @@ impl Parser {
             if self.allow_struct_lit && self.check(TokenKind.LBRACE) {
                 // `name { … }`: a call whose one argument is its block
                 // (D320), unless `{ }` or `{ field: …` makes a struct literal
-                if self.block_arg_ahead() {
+                if self.block_arg_ahead(false) {
                     let callee = self.mk_expr(tok.line, tok.column, ExprKind.Name(tok.lexeme))
                     let block = self.block_arg()
                     return self.mk_expr(tok.line, tok.column, ExprKind.Call(callee, [block], []))
@@ -2901,14 +2901,16 @@ impl Parser {
 
     // Whether a call's trailing block follows (D320, MYLA-990): a `{` on
     // the line of what came before, where a struct literal could stand (not
-    // in the head of an `if`, `while`, `for` or `match`), that doesn't start
-    // a struct literal's fields (`{ }`, `{ name: …`).
-    #test(parser_on("{ 1 }"))[true]
-    #test(parser_on("{ }"))[false]
-    #test(parser_on("{\n    x: 1 }"))[false]
-    #test(parser_on("x"))[false]
-    fun block_arg_ahead(self) -> bool {
+    // in the head of an `if`, `while`, `for` or `match`); after a name
+    // alone, one that doesn't start a struct literal (`{ }`, `{ name: …`).
+    #test(parser_on("{ 1 }"), false)[true]
+    #test(parser_on("{ }"), false)[false]
+    #test(parser_on("{ }"), true)[true]
+    #test(parser_on("{\n    x: 1 }"), false)[false]
+    #test(parser_on("x"), true)[false]
+    fun block_arg_ahead(self, after_call: bool) -> bool {
         if !self.allow_struct_lit || !self.check(TokenKind.LBRACE) { return false }
+        if after_call { return true }
         var k = self.pos + 1
         while k < self.toks.len() && self.toks[k].kind == TokenKind.NEWLINE { k += 1 }
         if k >= self.toks.len() || self.toks[k].kind == TokenKind.RBRACE { return false }

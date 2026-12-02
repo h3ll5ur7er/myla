@@ -11333,7 +11333,11 @@ impl Checker {
             self.warn_primitive(callee, name)
         }
         if !as_method && builtin_method_name(name) { return Err(function_form(callee, name)) }
-        if is_builtin_func(name) && self.func_idx(name) < 0 { by_position(args)? }
+        if is_builtin_func(name) && self.func_idx(name) < 0 {
+            by_position(args)?
+            // a builtin takes no trailing block (D320)
+            for a in args { if is_block_arg(a) { return Err(terr_at(a.line, a.col, a.sp, format("a block after a call is its last argument, a function or a list, which builtin '{}' doesn't take", name))) } }
+        }
 
         if name == "print" {
             if args.len() != 1 { return Err(terr_at(e.line, e.col, e.sp, "print() takes exactly one argument")) }
