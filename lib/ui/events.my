@@ -1,0 +1,366 @@
+// Events (MYLA-1183, docs/Architecture/UI.md): the window's events go to
+// the element tree. Hit testing finds the topmost node that takes input;
+// a press marks it pressed and captures the pointer, the release over it
+// fires it; moving marks the hovered element; Tab moves the focus; keys and
+// typed text go to the focused element. And the semantic tree: what each
+// element is to a test or an assistive tool.
+
+import std.unicode as unicode
+from std.window import Event, Key, Button
+from .geometry import Rect, num
+from .view import Action, Role
+from .layout import Node, Handler, FieldState
+from .element import Marks, no_marks
+
+// The interaction state (internal): pressed, hovered, focused, the element
+// holding the pointer, the text fields' editing state.
+pub struct Interaction {
+    marks: Marks,
+    capture: int,
+    fields: [int: FieldState],
+    changed: bool,
+}
+
+pub fun interaction() -> Interaction {
+    return Interaction { marks: no_marks(), capture: 0, fields: [:], changed: false }
+}
+
+fun takes_input(n: Node) -> bool {
+    return match n.handler {
+        Inert => false
+        _ => true
+    }
+}
+
+// The index of the topmost node under `(x, y)` points that takes input
+// and isn't hidden, or -1. A disabled one is found (it blocks what is
+// under it) but does nothing.
+pub fun hit(nodes: [Node], x: float, y: float) -> int {
+    var i = nodes.len()
+    while i > 0 {
+        i -= 1
+        let n = nodes[i]
+        if !n.hidden && takes_input(n) && n.rect.contains(x, y) && n.clip.contains(x, y) {
+            return i
+        }
+    }
+    return -1
+}
+
+// The index of the node of element `eid`, or -1.
+pub fun find(nodes: [Node], eid: int) -> int {
+    if eid <= 0 {
+        return -1
+    }
+    for i in 0..nodes.len() {
+        if nodes[i].eid == eid {
+            return i
+        }
+    }
+    return -1
+}
+
+// The elements that take focus, in the order they are drawn.
+pub fun focus_order(nodes: [Node]) -> [int] {
+    var out: [int] = []
+    for n in nodes {
+        if n.focusable {
+            out.push(n.eid)
+        }
+    }
+    return out
+}
+
+// The next element to focus after `current` (`back`: before it), wrapping.
+#test([3, 5, 9], 5, false)[9]
+#test([3, 5, 9], 9, false)[3]
+#test([3, 5, 9], 3, true)[9]
+#test([3, 5, 9], 0, false)[3] // nothing focused yet
+#test([], 0, false)[0]
+pub fun next_focus(order: [int], current: int, back: bool) -> int {
+    if order.len() == 0 {
+        return 0
+    }
+    var at = -1
+    for i in 0..order.len() {
+        if order[i] == current {
+            at = i
+        }
+    }
+    if at < 0 {
+        return if back { order[order.len() - 1] } else { order[0] }
+    }
+    let n = order.len()
+    return if back { order[(at + n - 1) % n] } else { order[(at + 1) % n] }
+}
+
+// A slider's value at `x` points in its box.
+#test(Rect { x: 0.0, y: 0.0, width: 120.0, height: 24.0 }, 60.0, 0.0, 1.0)[0.5]
+#test(Rect { x: 0.0, y: 0.0, width: 120.0, height: 24.0 }, -5.0, 0.0, 10.0)[0.0]
+pub fun slider_value(r: Rect, x: float, lo: float, hi: float) -> float {
+    let knob = 20.0
+    let w = (r.width - knob).max(1.0)
+    let f = ((x - r.x - knob / 2.0) / w).clamp(0.0, 1.0)
+    return lo + f * (hi - lo)
+}
+
+// A text with `s` put in at the byte offset `at`: the text and the caret.
+#test("ac", 1, "b")[("abc", 2)]
+pub fun insert(t: str, at: int, s: str) -> (str, int) {
+    return (t[:at] + s + t[at:], at + s.len())
+}
+
+impl Interaction {
+    fun mark(var self, pressed: int, hovered: int, focused: int) {
+        let m = Marks { pressed: pressed, hovered: hovered, focused: focused }
+        if m != self.marks {
+            self.marks = m
+            self.changed = true
+        }
+    }
+
+    fun field(self, n: Node) -> FieldState {
+        if let Some(st) = self.fields.get(n.eid) {
+            return st
+        }
+        return match n.handler {
+            Edit(t, _) => FieldState { text: t, caret: t.len(), value: t }
+            _ => FieldState { text: "", caret: 0, value: "" }
+        }
+    }
+
+    // The field `n` edited to `t` with the caret at `caret`: the action
+    // its binding gives for the new text (when the text changed).
+    fun edit(var self, n: Node, t: str, caret: int) -> [Action] {
+        let old = self.field(n)
+        self.fields[n.eid] = FieldState { text: t, caret: caret, value: old.value }
+        self.changed = true
+        if t == old.text {
+            return []
+        }
+        return match n.handler {
+            Edit(_, f) => [f(t)]
+            _ => []
+        }
+    }
+
+    // What the event `e` does to the nodes of the frame shown, at the
+    // window's scale `k`: the actions to fire, in order. `changed` is set
+    // when a look changed (pressed, hover, focus, a field).
+    fun handle(var self, nodes: [Node], e: Event, k: float) -> [Action] {
+        let m = self.marks
+        match e {
+            PointerButton(Left, true, px, py) => {
+                let i = hit(nodes, px / k, py / k)
+                if i < 0 {
+                    self.mark(0, m.hovered, 0)
+                    return []
+                }
+                let n = nodes[i]
+                if n.disabled {
+                    return []
+                }
+                self.capture = n.eid
+                self.mark(n.eid, n.eid, if n.focusable { n.eid } else { m.focused })
+                match n.handler {
+                    Slide(_, lo, hi, f) => { return [f(slider_value(n.rect, px / k, lo, hi))] }
+                    _ => { return [] }
+                }
+            }
+            PointerButton(Left, false, px, py) => {
+                let held = self.capture
+                self.capture = 0
+                self.mark(0, m.hovered, m.focused)
+                let i = find(nodes, held)
+                if i < 0 {
+                    return []
+                }
+                let n = nodes[i]
+                if n.disabled || !n.rect.contains(px / k, py / k) {
+                    return []
+                }
+                return match n.handler {
+                    Tap(a) => [a]
+                    Switch(on, f) => [f(!on)]
+                    _ => []
+                }
+            }
+            PointerMove(px, py) => {
+                let i = find(nodes, self.capture)
+                if i >= 0 {
+                    match nodes[i].handler {
+                        Slide(_, lo, hi, f) => { return [f(slider_value(nodes[i].rect, px / k, lo, hi))] }
+                        _ => {}
+                    }
+                }
+                let h = hit(nodes, px / k, py / k)
+                self.mark(m.pressed, if h >= 0 && !nodes[h].disabled { nodes[h].eid } else { 0 }, m.focused)
+                return []
+            }
+            Key(key, mods, true) => { return self.key(nodes, key, mods.shift) }
+            Text(s) => {
+                let i = find(nodes, m.focused)
+                if i < 0 {
+                    return []
+                }
+                let n = nodes[i]
+                match n.handler {
+                    Edit(_, _) => {
+                        let st = self.field(n)
+                        let (t, c) = insert(st.text, st.caret.clamp(0, st.text.len()), s)
+                        return self.edit(n, t, c)
+                    }
+                    _ => { return [] }
+                }
+            }
+            Focus(false) => {
+                self.capture = 0
+                self.mark(0, 0, m.focused)
+                return []
+            }
+            _ => { return [] }
+        }
+    }
+
+    fun key(var self, nodes: [Node], key: Key, shift: bool) -> [Action] {
+        let m = self.marks
+        if key == Key.Tab {
+            self.mark(m.pressed, m.hovered, next_focus(focus_order(nodes), m.focused, shift))
+            return []
+        }
+        let i = find(nodes, m.focused)
+        if i < 0 {
+            return []
+        }
+        let n = nodes[i]
+        match n.handler {
+            Tap(a) => {
+                if key == Key.Enter || key == Key.Char(' ') {
+                    return [a]
+                }
+            }
+            Switch(on, f) => {
+                if key == Key.Enter || key == Key.Char(' ') {
+                    return [f(!on)]
+                }
+            }
+            Slide(x, lo, hi, f) => {
+                let step = (hi - lo) / 20.0
+                if key == Key.Left || key == Key.Down {
+                    return [f((x - step).max(lo))]
+                }
+                if key == Key.Right || key == Key.Up {
+                    return [f((x + step).min(hi))]
+                }
+            }
+            Edit(_, _) => {
+                let st = self.field(n)
+                let t = st.text
+                let c = st.caret.clamp(0, t.len())
+                match key {
+                    Backspace => {
+                        if c > 0 {
+                            let b = unicode.prev_grapheme(t, c)
+                            return self.edit(n, t[:b] + t[c:], b)
+                        }
+                    }
+                    Delete => {
+                        if c < t.len() {
+                            let a = unicode.next_grapheme(t, c)
+                            return self.edit(n, t[:c] + t[a:], c)
+                        }
+                    }
+                    Left => { return self.edit(n, t, if c > 0 { unicode.prev_grapheme(t, c) } else { 0 }) }
+                    Right => { return self.edit(n, t, if c < t.len() { unicode.next_grapheme(t, c) } else { c }) }
+                    Home => { return self.edit(n, t, 0) }
+                    End => { return self.edit(n, t, t.len()) }
+                    _ => {}
+                }
+            }
+            Inert => {}
+        }
+        return []
+    }
+}
+
+// ---- the semantic tree ---------------------------------------------------
+
+// An element as a test or an assistive tool sees it.
+#derive(Eq)
+pub struct Semantic {
+    role: Role,
+    tag: str,
+    label: str,
+    value: str,
+    id: str,
+    rect: Rect,
+    depth: int,
+    disabled: bool,
+    focused: bool,
+    pressed: bool,
+    hovered: bool,
+}
+
+// The semantic tree of a frame's nodes, in order: hidden nodes left out,
+// and what is inside a control (its look) too.
+pub fun semantics(nodes: [Node], marks: Marks) -> [Semantic] {
+    var out: [Semantic] = []
+    var skip_until = -1
+    var depth_of: [int: int] = [:]
+    for i in 0..nodes.len() {
+        let n = nodes[i]
+        if i <= skip_until {
+            continue
+        }
+        if n.hidden {
+            skip_until = n.end
+            continue
+        }
+        // depth among the nodes kept
+        let d = if n.parent >= 0 { depth_of.get_or(n.parent, -1) + 1 } else { 0 }
+        depth_of[i] = d
+        out.push(Semantic { role: n.role, tag: n.tag, label: n.label, value: n.value, id: n.id, rect: n.rect, depth: d,
+                            disabled: n.disabled, focused: marks.focused == n.eid && n.eid > 0,
+                            pressed: marks.pressed == n.eid && n.eid > 0, hovered: marks.hovered == n.eid && n.eid > 0 })
+        if n.role == Role.Button || n.role == Role.Toggle {
+            skip_until = n.end
+        }
+    }
+    return out
+}
+
+fun quoted(s: str) -> str {
+    return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+}
+
+// One element as a line: its tag, its label, its value, its id and its
+// states, indented two spaces a level.
+pub fun describe(s: Semantic) -> str {
+    var line = "  ".repeat(s.depth) + s.tag
+    if s.label.len() > 0 {
+        line = line + " " + quoted(s.label)
+    }
+    if s.value.len() > 0 && s.value != s.label {
+        line = line + " = " + quoted(s.value)
+    }
+    if s.id.len() > 0 {
+        line = line + " #" + s.id
+    }
+    var states: [str] = []
+    if s.disabled { states.push("disabled") }
+    if s.focused { states.push("focused") }
+    if s.pressed { states.push("pressed") }
+    if states.len() > 0 {
+        line = line + " [" + states.join(", ") + "]"
+    }
+    return line
+}
+
+// The semantic tree as text, a line an element.
+pub fun tree_text(ss: [Semantic]) -> str {
+    var lines: [str] = []
+    for s in ss {
+        lines.push(describe(s))
+    }
+    return lines.join("\n")
+}

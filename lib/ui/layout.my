@@ -550,7 +550,14 @@ impl Engine {
             Field(placeholder, given_value, f) => {
                 role = Role.TextField
                 label = placeholder
-                let st = self.fields.get(v.eid).unwrap_or(FieldState { text: given_value, caret: given_value.len(), value: given_value })
+                var st = self.fields.get(v.eid).unwrap_or(FieldState { text: given_value, caret: given_value.len(), value: given_value })
+                if st.value != given_value {
+                    // the program changed the value: it replaces what was typed
+                    st = FieldState { text: given_value, caret: given_value.len(), value: given_value }
+                }
+                if v.eid > 0 {
+                    self.fields[v.eid] = st
+                }
                 value = st.text
                 handler = Handler.Edit(st.text, f)
                 focusable = true

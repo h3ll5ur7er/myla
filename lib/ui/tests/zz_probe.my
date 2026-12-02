@@ -1,0 +1,43 @@
+import std.fs as fs
+import std.font as font
+import std.png as png
+import std.process as process
+from ..view import View, Env, text, env, vstack, hstack, button, no_action, spacer, divider, rounded, circle, toggle_of, field_of, slider_of
+from ..theme import light, dark, Color, Font
+from ..paint import picture
+
+fun sample() -> View {
+    return vstack(spacing: 12, alignment: .Leading) {
+        text("Groceries")
+            .font(.Title)
+        hstack {
+            button("-", no_action())
+            text("3 items")
+            button("+", no_action())
+        }
+        divider()
+        toggle_of("Dark mode", true, (b) => no_action())
+        field_of("New item", "", (s) => no_action())
+        slider_of(0.3, 0.0, 1.0, (x) => no_action())
+        hstack {
+            circle().foreground(.Accent).frame(width: 16, height: 16)
+            text("A long line of text that wraps at the width it is offered by its stack")
+                .font(.Caption).foreground(.SecondaryText)
+        }
+    }
+    .padding(16)
+    .frame(width: 280, alignment: .TopLeading)
+    .background(.Surface)
+    .corner_radius(10)
+    .shadow()
+}
+
+fun main() {
+    let args = process.args()
+    let bytes = fs.read_bytes("tests/burn/data/images/fonts/MylaTestSans.ttf").expect("font")
+    let f = font.parse(bytes, 0).expect("a font")
+    let k = if args.len() > 2 { 2.0 } else { 1.0 }
+    let t = if args.len() > 3 { dark() } else { light() }
+    let img = picture(sample(), 320, 400, env(t, k, Some(f)))
+    let w = fs.write_bytes(args[1], png.encode(img))
+}
