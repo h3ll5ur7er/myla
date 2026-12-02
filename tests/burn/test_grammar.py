@@ -8,8 +8,22 @@ from it (MYLA-77).
   `tools/grammar` generates: not edited by hand, not stale.
 - The self-hosted parser accepts thousands of random programs sampled from
   the grammar, so the grammar allows nothing the compiler rejects.
-- `keywords()` in `selfhost/tokens.my`, which the grammar must use in full, is
-  the Python lexer's keyword table (recorded, `tests/burn/_golden.py`, MYLA-219).
+- The keywords are Myla's own (MYLA-583, D337): `@keywords` in the grammar
+  description is the list, and `keywords()`, `keyword_kind` and the keyword
+  variants of `TokenKind` in `selfhost/tokens.my` name the same words, as
+  `@soft` and `soft_keywords()` do the soft ones. The grammar tool checks the
+  lists against each other and every word terminal against them.
+
+  Adding a hard keyword `w`: put it in `@keywords` and in a rule of
+  `grammar/myla.ebnf` (and the wiki's Language/Grammar), in `keywords()`,
+  `keyword_kind`, `TokenKind` and `kind_name` in `selfhost/tokens.my`, then
+  regenerate the editor grammars (`scripts/gen_treesitter.sh`, which writes the
+  TextMate grammar too). It costs every program that uses `w` as a name: `let
+  w = 1` no longer parses, so rename such names in the repository first
+  (`grep -rw`), and if the compiler or the standard library must use the word,
+  D207's seed steps apply. A word that can't take that cost is soft: `@soft`
+  and `soft_keywords()`, an identifier the parser recognises in place, as
+  `defer` is.
 - The grammar tool's own `#test` cases pass (`myla test` of the self-hosted CLI).
 
 With the tree-sitter CLI (`TREE_SITTER`, the package's `node_modules`, or
@@ -26,6 +40,7 @@ With the tree-sitter CLI (`TREE_SITTER`, the package's `node_modules`, or
 from __future__ import annotations
 
 import glob
+import json
 import os
 import re
 import shutil
@@ -33,7 +48,6 @@ import subprocess
 import tempfile
 import unittest
 
-from ._golden import golden
 from ._native import CAN_BUILD_NATIVE, SKIP_REASON
 from ._tools import STDLIB_ROOT, myla_tool, selfhost_tool
 
@@ -42,6 +56,9 @@ _GRAMMAR = os.path.join(_REPO, "grammar", "myla.ebnf")
 _WIKI = os.path.join(_REPO, "docs", "Language", "Grammar.md")
 _TEMPLATE = os.path.join(_REPO, "tools", "grammar", "highlights.scm")
 _PACKAGE = os.path.join(_REPO, "editor", "tree-sitter-myla")
+_TEXTMATE_TEMPLATE = os.path.join(_REPO, "tools", "grammar", "myla.tmLanguage.json")
+_TEXTMATE = os.path.join(_REPO, "vscode-extension", "myla", "syntaxes", "myla.tmLanguage.json")
+_SNIPPETS = os.path.join(_REPO, "vscode-extension", "myla", "snippets", "myla.code-snippets")
 
 SAMPLE_SEEDS = (1, 2)            # coverage builds up within a run, so few long runs
 SAMPLES_PER_SEED = 5000
@@ -84,6 +101,98 @@ _PARSER_LIMITS = {"parse_nested_too_deeply.my", "parse_d186_call_read_as_compari
                   "parse_implicit_variant_statement.my", "parse_generic_type_function.my"}
 
 
+# Continued lines (MYLA-993): each form of D315's leading side, with a blank
+# line and comments between, beside a match arm's `.Name =>`, a line `- 2`
+# that is a statement of its own and a block's last line before `}`.
+_CONTINUED = """\
+enum Color {
+    Red
+    Blue
+}
+
+fun name(c: Color) -> str {
+    return match c {
+        .Red => "red"
+        .Blue => "blue"
+    }
+}
+
+fun twice(x: int) -> int {
+    return x * 2
+}
+
+fun main() {
+    let xs = [1, 2, 3]
+    let n = xs
+        .map(twice)
+
+        // a comment between
+        .len()
+    let total = n
+        + 1
+        * 2
+    var ok = total > 1
+        && n < 10
+        || false
+    let big = total
+        as int64
+    let piped = n
+        |> twice
+    ok = ok
+        == true
+    let two = 2
+    - 2
+    print(name(Color.Red).len() + piped + (big as int))
+}
+"""
+
+
+# Round 8's call forms (MYLA-1001, D317 to D321).
+_CALL_FORMS = """\
+#derive(Eq)
+enum Weight {
+    Thin
+    Bold
+}
+
+enum Msg {
+    Rename(str)
+}
+
+fun style(text: str, weight: Weight = Weight.Thin, size: int = 12) -> int {
+    return if weight == .Bold { size * 2 } else { text.len() }
+}
+
+fun twice(f: () -> int) -> int {
+    return f() + f()
+}
+
+fun apply(x: int, f: (int) -> int) -> int {
+    return f(x)
+}
+
+fun items(xs: [int]) -> int {
+    return xs.len()
+}
+
+fun send(make: (str) -> Msg) -> Msg {
+    return make("a")
+}
+
+fun main() {
+    let a = style("t", size: 3, weight: .Bold)
+    let b = twice { 3 }
+    let c = apply(2) { (x) => x + 1 }
+    let n = items() {
+        1
+        if a > 1 { 2 }
+    }
+    let m = send(Msg.Rename)
+    print(a + b + c + n)
+}
+"""
+
+
 def _syntax_errors() -> list[str]:
     """The error-corpus files that must fail to lex or parse by the grammar."""
     out = []
@@ -96,11 +205,25 @@ def _syntax_errors() -> list[str]:
     return out
 
 
-@golden("grammar.keywords")
-def _python_keywords() -> list[str]:
-    """The Python lexer's keyword table, sorted."""
-    from myla.tokens import KEYWORDS
-    return sorted(KEYWORDS)
+def _tokens_my_keywords() -> dict[str, list[str]]:
+    """The keyword lists of `selfhost/tokens.my`, read from its source."""
+    with open(os.path.join(_REPO, "selfhost", "tokens.my"), encoding="utf-8") as fh:
+        src = fh.read()
+
+    def body(fn: str) -> str:
+        m = re.search(r"pub fun " + fn + r"\(\) -> \[str\] \{\s*return \[(.*?)\]", src, re.S)
+        assert m, f"{fn}() not found in selfhost/tokens.my"
+        return m.group(1)
+
+    kind_fn = src.split("pub fun keyword_kind(")[1].split("\n}\n")[0]
+    variants = re.findall(r"\b[A-Z][A-Z0-9]*\b", src.split("pub enum TokenKind {")[1].split("}")[0])
+    words = variants[variants.index("IDENT") + 1:variants.index("ARROW")]
+    return {
+        "keywords()": sorted(re.findall(r'"(\w+)"', body("keywords"))),
+        "keyword_kind": sorted(re.findall(r'text == "(\w+)"', kind_fn)),
+        "TokenKind": sorted(v.lower() for v in words),
+        "soft_keywords()": sorted(re.findall(r'"(\w+)"', body("soft_keywords"))),
+    }
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
@@ -136,20 +259,88 @@ class GrammarDescription(unittest.TestCase):
                         committed = fh.read()
                     self.assertEqual(committed, fresh, f"{name} is stale: run scripts/gen_treesitter.sh")
 
+    def test_the_textmate_grammar_is_current(self) -> None:
+        # MYLA-154: the VS Code grammar's keyword and operator lists come from
+        # the grammar description (tools/grammar/myla.tmLanguage.json is the
+        # hand-written rest)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "myla.tmLanguage.json")
+            proc = self.run_tool("textmate", _GRAMMAR, _TEXTMATE_TEMPLATE, out)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            with open(out, encoding="utf-8") as fh:
+                fresh = fh.read()
+        with open(_TEXTMATE, encoding="utf-8") as fh:
+            committed = fh.read()
+        self.assertEqual(committed, fresh, "the TextMate grammar is stale: run scripts/gen_treesitter.sh")
+        # every keyword is in a `\b(…|…)` group of some pattern
+        words = set()
+        for group in re.findall(r'"match": "\\\\b\(([\w|]+)\)', committed):
+            words.update(group.split("|"))
+        json.loads(committed)
+        proc = self.run_tool("keywords", _GRAMMAR)
+        for line in proc.stdout.splitlines():
+            with self.subTest(word=line):
+                self.assertIn(line.split()[1], words)
+
+    def test_the_snippets(self) -> None:
+        # MYLA-196: each VS Code snippet starts with a keyword of the grammar
+        # (or an attribute), parses with its placeholders' defaults (a
+        # statement's inside a function), and the keywords that start a
+        # declaration or a statement each have one, `actor`, `async fun`,
+        # `async let` and `#main` among them
+        with open(_SNIPPETS, encoding="utf-8") as fh:
+            snippets = json.load(fh)
+        proc = self.run_tool("keywords", _GRAMMAR)
+        keywords = {line.split()[1] for line in proc.stdout.splitlines()}
+        starts = set()
+        parse = selfhost_tool("parse_main")
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, snippet in snippets.items():
+                with self.subTest(snippet=name):
+                    body = snippet["body"] if isinstance(snippet["body"], list) else [snippet["body"]]
+                    text = "\n".join(body)
+                    # ${1:x} is x, ${1} and $0 nothing; a repeated ${1:x} the same
+                    text = re.sub(r"\$\{\d+:([^}]*)\}", r"\1", text)
+                    text = re.sub(r"\$\{\d+\}|\$\d", "", text)
+                    first, second = re.match(r"\s*(#?\w+)\s*(\w*)", text).groups()
+                    self.assertTrue(first.startswith("#") or first in keywords, first)
+                    starts.add(first + " " + second if first == "async" else first)
+                    top = first.startswith("#") or first in ("fun", "struct", "enum", "trait", "impl", "typealias",
+                                                             "const", "import", "from", "actor", "async", "pub")
+                    if top and not text.startswith("async let"):
+                        program = text + "\n"
+                    else:
+                        program = "fun main() {\n" + text + "\n}\n"
+                    path = os.path.join(tmp, "snippet.my")
+                    with open(path, "w", encoding="utf-8") as fh:
+                        fh.write(program)
+                    out = subprocess.run([parse, path], capture_output=True, text=True)
+                    self.assertFalse(out.stdout.startswith("err "), program + out.stdout)
+        for want in ("fun", "struct", "enum", "trait", "impl", "typealias", "const", "import", "from",
+                     "actor", "async fun", "async let", "#main", "match", "while", "for", "if"):
+            self.assertIn(want, starts)
+
     def test_the_self_hosted_parser_accepts_samples(self) -> None:
         for seed in SAMPLE_SEEDS:
             with self.subTest(seed=seed):
                 proc = self.run_tool("sample", _GRAMMAR, str(seed), str(SAMPLES_PER_SEED), "parse")
                 self.assertEqual(proc.returncode, 0, proc.stdout[-3000:] + proc.stderr)
 
-    def test_the_keyword_list_is_the_lexer_s(self) -> None:
-        # The grammar check asks for every word of keywords() in
-        # selfhost/tokens.my, so that list must be complete: the Python
-        # lexer's table is the reference.
-        with open(os.path.join(_REPO, "selfhost", "tokens.my"), encoding="utf-8") as fh:
-            body = re.search(r"pub fun keywords\(\) -> \[str\] \{\s*return \[(.*?)\]", fh.read(), re.S)
-        self.assertIsNotNone(body, "keywords() not found in selfhost/tokens.my")
-        self.assertEqual(sorted(re.findall(r'"(\w+)"', body.group(1))), _python_keywords())
+    def test_the_keyword_list_is_the_grammar_s(self) -> None:
+        # MYLA-583, D337: grammar/myla.ebnf's @keywords and @soft are the
+        # reference, and the lexer's lists follow them in both directions.
+        proc = self.run_tool("keywords", _GRAMMAR)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        pairs = [line.split() for line in proc.stdout.splitlines()]
+        hard = sorted(w for k, w in pairs if k == "keyword")
+        soft = sorted(w for k, w in pairs if k == "soft")
+        self.assertGreater(len(hard), 30)
+        self.assertIn("defer", soft)
+        lists = _tokens_my_keywords()
+        for name in ("keywords()", "keyword_kind", "TokenKind"):
+            with self.subTest(list=name):
+                self.assertEqual(lists[name], hard)
+        self.assertEqual(lists["soft_keywords()"], soft)
 
     def test_the_tool_s_own_tests_pass(self) -> None:
         sources = sorted(glob.glob(os.path.join(_REPO, "tools", "grammar", "*.my")))
@@ -230,6 +421,67 @@ class TreeSitterGrammar(unittest.TestCase):
         for path in files:
             with self.subTest(file=os.path.basename(path)):
                 self.assertIn(path, flagged, "parsed without an ERROR or MISSING node")
+
+    def test_continued_lines(self) -> None:
+        # MYLA-993, D315: a line that starts with `.name` or a binary operator
+        # other than `-` continues the one before (src/scanner.c decides as
+        # the lexer does); a match arm's `.Red =>` and a line `- 2` don't
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "continued.my")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(_CONTINUED)
+            check = subprocess.run([selfhost_tool("main"), "check", path, "--stdlib", STDLIB_ROOT],
+                                   capture_output=True, text=True)
+            self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+            proc = subprocess.run([self.ts, "parse", path], cwd=_PACKAGE, capture_output=True, text=True)
+        tree = proc.stdout
+        self.assertEqual(proc.returncode, 0, tree + proc.stderr)
+        self.assertNotIn("ERROR", tree)
+        self.assertNotIn("MISSING", tree)
+        # main's statements, at the rows that start one: the continued lines
+        # add none, and `- 2` is one of its own
+        main = tree.split("(fun_decl")[-1]
+        statements = re.findall(r"^ {8}\((\w+) \[(\d+), 4\]", main, re.M)
+        self.assertEqual(statements, [
+            ("var_decl", "17"), ("var_decl", "18"), ("var_decl", "23"), ("var_decl", "26"),
+            ("var_decl", "29"), ("var_decl", "31"), ("assignment", "33"), ("var_decl", "35"),
+            ("unary_expression", "36"), ("call_expression", "37")], tree)
+        self.assertEqual(tree.count("(match_arm"), 2, tree)
+        self.assertEqual(tree.count("(cast_expression"), 2, tree)
+        self.assertEqual(tree.count("(unary_expression"), 1, tree)
+
+    def test_round_8_call_forms(self) -> None:
+        # MYLA-1001: a named argument (D317), `.Name` where an enum is
+        # expected (D318), a variant as a function (D319) and a call's
+        # trailing block (D320, D321) make their nodes
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "calls.my")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(_CALL_FORMS)
+            check = subprocess.run([selfhost_tool("main"), "check", path, "--stdlib", STDLIB_ROOT],
+                                   capture_output=True, text=True)
+            self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+            proc = subprocess.run([self.ts, "parse", path], cwd=_PACKAGE, capture_output=True, text=True)
+        tree = proc.stdout
+        self.assertEqual(proc.returncode, 0, tree + proc.stderr)
+        self.assertNotIn("ERROR", tree)
+        self.assertEqual(tree.count("(named_argument"), 2, tree)
+        self.assertEqual(tree.count("(implicit_variant"), 2, tree)
+        # `twice { 3 }`, `apply(2) { (x) => x + 1 }` and the collecting block:
+        # a call with a block among its children
+        lines = tree.splitlines()
+        trailing = 0
+        for i, line in enumerate(lines):
+            if line.lstrip().startswith("(call_expression"):
+                depth = len(line) - len(line.lstrip())
+                for child in lines[i + 1:]:
+                    d = len(child) - len(child.lstrip())
+                    if d <= depth:
+                        break
+                    if d == depth + 2 and child.lstrip().startswith("(block"):
+                        trailing += 1
+        self.assertEqual(trailing, 3, tree)
+        self.assertIn("(field_expression", tree)   # `send(Msg.Rename)`, a variant as a function
 
     def test_queries_compile(self) -> None:
         sample = os.path.join(_REPO, "examples", "control_flow.my")

@@ -137,6 +137,39 @@ class TestModuleIdCollision(unittest.TestCase):
                 "  --> proj/main.my:2:6\n"), proc.stderr)
 
 
+class TestModuleIdsFollowTheResolvedPath(unittest.TestCase):
+    def test_the_same_program_from_two_working_directories(self):
+        # R8-4 (MYLA-1104): `..a.x` from the entry's own directory took the
+        # id `a$x`, its path's without the `..`, and collided with `.a.x`
+        # (and `..std.process` passed for the program's own root `std/`,
+        # D255), while from the directory above both ran. The id now comes
+        # from the path as resolved, the same from every working directory
+        import subprocess
+        from ._tools import STDLIB_ROOT, selfhost_tool
+        main = ("import ..a.x as outer\nimport .a.x as inner\nfrom ..std.process import exit\n\n"
+                "fun main() {\n    print(outer.who())\n    print(inner.who())\n    exit(3)\n}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            idt = os.path.join(tmp, "idt")
+            for d in ("a", "std", os.path.join("sub", "a")):
+                os.makedirs(os.path.join(idt, d))
+            write_program(os.path.join(idt, "a"), 'pub fun who() -> str {\n    return "outer"\n}\n', "x.my")
+            write_program(os.path.join(idt, "sub", "a"), 'pub fun who() -> str {\n    return "inner"\n}\n', "x.my")
+            write_program(os.path.join(idt, "std"), "pub fun exit(code: int) {\n    print(code)\n}\n", "process.my")
+            write_program(os.path.join(idt, "sub"), main)
+            for cwd, path in ((tmp, os.path.join("idt", "sub", "main.my")), (os.path.join(idt, "sub"), "main.my")):
+                with self.subTest(cwd=cwd):
+                    proc = subprocess.run([selfhost_tool("main"), "run", path, "--stdlib", STDLIB_ROOT],
+                                          capture_output=True, text=True, cwd=cwd)
+                    self.assertEqual((proc.stdout, proc.stderr, proc.returncode), ("outer\ninner\n3\n", "", 0))
+                    if CAN_BUILD_NATIVE:
+                        exe = os.path.join(tmp, "prog" + EXE)
+                        proc = subprocess.run([selfhost_tool("main"), "build", path, "-o", exe, "--stdlib",
+                                               STDLIB_ROOT], capture_output=True, text=True, cwd=cwd)
+                        self.assertEqual((proc.stderr, proc.returncode), ("", 0))
+                        proc = subprocess.run([exe], capture_output=True, text=True)
+                        self.assertEqual((proc.stdout, proc.returncode), ("outer\ninner\n3\n", 0))
+
+
 # D257 (MYLA-790): any module may implement any trait for any type, an
 # operator's included: `extra` gives `geo.V` a `Neg`, and the entry a
 # `Mul<str, str>` beside geo's own `Mul<int>`

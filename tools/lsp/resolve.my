@@ -16,12 +16,13 @@
 
 from std.fs import read_to_string
 from ...selfhost.lexer import lex
-from ...selfhost.parser import parse_source
+from ...selfhost.parser import parse_source, named_arg_name
 from ...selfhost.tokens import Token, TokenKind, no_span
 from ...selfhost.loader import normalize, LoadOptions, load_options, source_text, implicit_modules, is_std_module
 from ...selfhost.ast import Program, Decl, DeclKind, FunData, TypeExpr, TypeKind, Expr, ExprKind, ExprOrBlock, Stmt, StmtKind, Block, ElseTail, Pattern, PatternKind, MatchArm, Param, BindElem, TypeParam, Attribute, ImportPath, ImportItem, FieldInit, FieldPat
 from .symbols import Symbol, SymKind, Range, module_outline, outline_parsed, type_str
 from .text import LineIndex, line_index, code_points, Pos
+from .calls import param_labels, param_name
 from .types import base_of, method_key, type_args, index_of, suffix_type, iter_of, success_of, result_of, header_params, subst, is_builtin_type, tuple_elems, sig_type_params, sig_param_types, unify
 
 pub enum DefKind {
@@ -89,7 +90,12 @@ struct Resolver {
     completion: Completion,
     uses: [Use],
     defs: [Def],
+    source: str,                   // the document's text
+    lexed: [str: Lexed],           // other files' tokens, for parameters (MYLA-1002)
 }
+
+// A file's tokens and line index, while its text is the same.
+struct Lexed { text: str, toks: [Token], lines: LineIndex }
 
 // The resolution of the document at `path` with text `source`; `ok` is false
 // (and nothing resolved) when it doesn't lex or parse. Imports are found as
@@ -144,7 +150,7 @@ fun resolve_parsed(path: str, source: str, toks: [Token], program: Program, opts
     for sym in symbols {
         if !kind_is_impl(sym.kind) { defs.push(sym_def(path, sym)) }
     }
-    var r = Resolver { path: path, opts: opts, toks: idents, lines: line_index(source), scopes: [], globals: globals_of(path, symbols), modules: [:], known: known, methods: [:], with_methods: [:], self_type: "", want: want, completion: no_completion(), uses: [], defs: defs, used: [:] }
+    var r = Resolver { path: path, opts: opts, toks: idents, lines: line_index(source), scopes: [], globals: globals_of(path, symbols), modules: [:], known: known, methods: [:], with_methods: [:], self_type: "", want: want, completion: no_completion(), uses: [], defs: defs, used: [:], source: source, lexed: [:] }
     r.add_methods(path, symbols)
     if imports {
         for d in program.decls { r.import_decl(d) }
@@ -427,6 +433,117 @@ impl Resolver {
                 }
             },
         }
+    }
+
+    // What the callee of a call refers to: a function by its name, or the
+    // method `field` resolved to (recorded as the use at its name).
+    fun callee_def(self, callee: Expr) -> Option<Def> {
+        match callee.kind {
+            ExprKind.Name(n) => { return self.lookup(n) },
+            ExprKind.GetField(recv, field) => {
+                let k = self.ident_after(callee.line, callee.col, field)
+                if k < 0 { return None }
+                let at = self.range_of(k).start
+                var i = self.uses.len() - 1
+                while i >= 0 {
+                    let u = self.uses[i]
+                    if u.range.start.line == at.line && u.range.start.character == at.character { return Some(u.def) }
+                    i -= 1
+                }
+            },
+            _ => {},
+        }
+        return None
+    }
+
+    // The parameters of the function or method `d` declares, from its file's
+    // tokens: each name in its parentheses before a `:`, with the type its
+    // signature gives it (MYLA-1002).
+    fun params_of(var self, od: Option<Def>) -> [Def] {
+        var out: [Def] = []
+        let d = match od {
+            Some(x) => x,
+            None => { return out },
+        }
+        match d.kind {
+            DefKind.Global(SymKind.Function) => {},
+            DefKind.Global(SymKind.Method) => {},
+            _ => { return out },
+        }
+        let lx = match self.lexed_file(d.path) {
+            Some(x) => x,
+            None => { return out },
+        }
+        let toks = lx.toks
+        // the declaration's name token, then its parameter list
+        var i = 0
+        while i < toks.len() {
+            let t = toks[i]
+            if t.kind == TokenKind.IDENT && t.lexeme == d.name {
+                let p = lx.lines.pos(t.line, t.column)
+                if p.line == d.range.start.line && p.character == d.range.start.character { break }
+            }
+            i += 1
+        }
+        i += 1
+        if i < toks.len() && toks[i].kind == TokenKind.LT {
+            var angles = 0
+            while i < toks.len() {
+                if toks[i].kind == TokenKind.LT { angles += 1 }
+                if toks[i].kind == TokenKind.GT { angles -= 1 }
+                i += 1
+                if angles == 0 { break }
+            }
+        }
+        if i >= toks.len() || toks[i].kind != TokenKind.LPAREN { return out }
+        let labels = param_labels(d.detail)
+        var depth = 0
+        while i < toks.len() {
+            let k = toks[i].kind
+            if k == TokenKind.LPAREN || k == TokenKind.LBRACKET || k == TokenKind.LBRACE { depth += 1 }
+            if k == TokenKind.RPAREN || k == TokenKind.RBRACKET || k == TokenKind.RBRACE {
+                depth -= 1
+                if depth == 0 { break }
+            }
+            let prev = toks[i - 1].kind
+            if depth == 1 && k == TokenKind.IDENT && i + 1 < toks.len() && toks[i + 1].kind == TokenKind.COLON
+                    && (prev == TokenKind.LPAREN || prev == TokenKind.COMMA) {
+                let t = toks[i]
+                var ty = ""
+                for l in labels {
+                    if param_name(l) == t.lexeme { ty = l[t.lexeme.len() + 1:].trim() }
+                }
+                let range = Range { start: lx.lines.pos(t.line, t.column), end: lx.lines.pos(t.line, t.column + code_points(t.lexeme)) }
+                out.push(Def { name: t.lexeme, path: d.path, range: range, kind: DefKind.Param, detail: "", ty: ty })
+            }
+            i += 1
+        }
+        return out
+    }
+
+    // The tokens of the file `path` (the document's own text, an open
+    // document's or the file's), lexed once per text.
+    fun lexed_file(var self, path: str) -> Option<Lexed> {
+        var text = self.source
+        if path != self.path {
+            match self.text_of(path) {
+                Some(t) => { text = t },
+                None => { return None },
+            }
+        }
+        match self.lexed.get(path) {
+            Some(lx) => {
+                if lx.text == text { return Some(lx) }
+            },
+            None => {},
+        }
+        let toks = match lex(text) {
+            Ok(ts) => ts,
+            Err(e) => { return None },
+        }
+        let lx = Lexed { text: text, toks: toks, lines: line_index(text) }
+        self.lexed[path] = lx
+        return Some(lx)
     }
 
     // The member `name` of the global `owner` (a field, variant or method).
@@ -761,7 +878,19 @@ impl Resolver {
                     _ => { self.expr(callee) },
                 }
                 for t in targs { self.type_expr(t) }      // `mk<Point>()` (D169)
-                for a in args { self.expr(a) }
+                // a named argument's name is the callee's parameter (D317,
+                // MYLA-1002)
+                var params: [Def] = []
+                for a in args {
+                    let name = named_arg_name(a)
+                    if name != "" {
+                        if params.len() == 0 { params = self.params_of(self.callee_def(callee)) }
+                        for pd in params {
+                            if pd.name == name { self.use_at(a.line, a.col, name, pd) }
+                        }
+                    }
+                    self.expr(a)
+                }
             },
             ExprKind.GetField(recv, field) => {
                 self.expr(recv)

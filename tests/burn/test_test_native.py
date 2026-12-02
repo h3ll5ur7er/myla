@@ -620,6 +620,41 @@ fun starts_a_sleeper() {
 """
 
 
+# MYLA-1103 (R8-3, D338): the first failure is a case's verdict on every
+# runner. Interpreted, a failed case still unwinds its deferred blocks, and
+# one that fails then is named beside a failing verdict, never instead of
+# it: a case that expected the first failure passes, as natively (where the
+# first failure ends the child and no deferred block runs).
+_SECOND_FAILURE = """fun boom(m: str) {
+    panic(m)
+}
+
+#test(1)[panic("first")] // expected
+#test(1)[panic("other")] // missed
+fun fails_then_defer_fails(n: int) -> int {
+    defer { panic("second") }
+    if n > 0 {
+        panic("first")
+    }
+    return n
+}
+
+#test(0)[panic("inner")]
+fun two_defers_fail(n: int) -> int {
+    defer { boom("outer") }
+    defer { boom("inner") }
+    return n
+}
+"""
+
+_SECOND_FAILURE_WANT = """PASS  fails_then_defer_fails #1 (expected)
+FAIL  fails_then_defer_fails #2 (missed): expected runtime error 'other', got runtime error 'first'{defer}
+PASS  two_defers_fail #1
+
+2/3 passed.
+"""
+
+
 def _framed(tmp: str, *flags: str, env: dict | None = None) -> subprocess.CompletedProcess:
     """`myla test` of `_FRAMED` with a line on its stdin, which no case reads."""
     path = _write(tmp, "framed.my", _FRAMED)
@@ -744,6 +779,17 @@ class TestNative(unittest.TestCase):
             with self.subTest(flags=flags), tempfile.TemporaryDirectory() as tmp:
                 proc = _framed(tmp, *flags)
                 self.assertEqual((proc.stdout, proc.stderr, proc.returncode), (_FRAMED_WANT, _FRAMED_STDERR, 1))
+
+    def test_a_failure_in_a_deferred_block_after_the_first(self):
+        # MYLA-1103: one verdict on both runners; interpreted, the deferred
+        # block's failure is named beside the failing one
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write(tmp, "second.my", _SECOND_FAILURE)
+            for flags, defer in (([], "; deferred block: runtime error: second"), (["--native"], "")):
+                with self.subTest(flags=flags):
+                    proc = _myla(["test", path, *flags], tmp)
+                    self.assertEqual((proc.stdout, proc.stderr, proc.returncode),
+                                     (_SECOND_FAILURE_WANT.format(defer=defer), "", 1))
 
     def test_a_record_beside_noisy_tasks(self):
         # M2: the record is one write, which no other worker's cuts

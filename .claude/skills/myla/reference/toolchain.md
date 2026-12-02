@@ -251,7 +251,7 @@ A literal format spec in `format`/an f-string is checked at compile time (`type 
 | `scripts/windows-runner.py build OUT` / `run OUT [--wine] [--runs N] [--only t…]` | Windows programs built on Linux with what each must print (`OUT/cases.json`), run on Windows (CI's `windows` job) or under Wine (MYLA-708) |
 | `scripts/build.sh f.my [out]` | `build/stage3 f.my lib` piped to `as`/`ld` (stage3 directly) |
 | `scripts/build-page.sh [OUT=build/page]` | the wasm playground: `play.wasm` + `tools/wasm/{page.html,myla.mjs,wasi.mjs,mem_fs.mjs}` |
-| `scripts/gen_treesitter.sh` | `editor/tree-sitter-myla` from `grammar/myla.ebnf` |
+| `scripts/gen_treesitter.sh` | `editor/tree-sitter-myla` and the VS Code TextMate grammar from `grammar/myla.ebnf` |
 | `scripts/gen_std_int.py [--check]` | generates `lib/std/int.my` (don't edit it by hand) |
 | `scripts/gen_unicode_tables.py` | `selfhost/unicode.my` identifier tables |
 | `scripts/test_coverage.py [DIR]` | share of value-returning functions with `#test` (target 80 %) |
@@ -289,7 +289,7 @@ A pull request's newer push cancels its older run; a master commit's run is neve
 | --- | --- | --- |
 | `tools/lsp/` | language server (stdin/stdout LSP): diagnostics, document symbols, definition, hover, references, completion, semantic tokens; projects resolved with their packages. `--stdlib d`; `--resolve f…` prints what each identifier refers to | `build/myla-lsp` by `bootstrap.sh`; used by `vscode-extension/myla` |
 | `tools/embed/` | `embed <lib dir> <module> [--check]`: writes `selfhost/embedded_std.my` (library text plus pre-parsed declarations) | by `bootstrap.sh` |
-| `tools/grammar/` | `grammar canon <file>`, `grammar treesitter <ebnf> <highlights> <dir>`, `grammar sample <ebnf> <seed> <n> [parse]` | `build/myla build tools/grammar/main.my -o build/grammar` |
+| `tools/grammar/` | `grammar canon <file>`, `grammar treesitter <ebnf> <highlights> <dir>`, `grammar sample <ebnf> <seed> <n> [parse]`, `grammar keywords <ebnf>`, `grammar textmate <ebnf> <template> <out>` | `build/myla build tools/grammar/main.my -o build/grammar` |
 | `tools/doc/` | `doc [-o out.json] <lib/std/m.my>...`: each module's public API (signatures from the LSP outline, doc comments, `#test` cases) as JSON, for the website's reference | `build/myla build tools/doc/main.my -o build/website/doc` (by `website/scripts/prepare.mjs`) |
 | `tools/wasm/` | `run.mjs` (Node WASI runner, `--argv0 NAME`), `wasi.mjs`, `node_fs.mjs`, `mem_fs.mjs`, `myla.mjs` (`loadMyla(...)` → `check`, `run`, `test` in a page), `page.html` | JavaScript, no build; `scripts/build-page.sh` |
 

@@ -1,0 +1,16 @@
+//~ type error: a collecting block can't change 'count'
+//~ help: give the block's values to the list, and change 'count' before or after the call
+// A collecting block reads the variables around it but can't change them:
+// it gives the list, and its statements run as the list is built (D321).
+fun rows(xs: [str]) -> [str] {
+    return xs
+}
+
+fun main() {
+    var count = 0
+    let r = rows() {
+        "a"
+        count += 1
+    }
+    print(r.len() + count)
+}

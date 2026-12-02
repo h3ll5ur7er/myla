@@ -1,0 +1,17 @@
+//~ type error: a collecting block can't 'await'
+// A collecting block runs as the list is built, inside the call: it can't
+// wait for another task (D321).
+fun rows(xs: [int]) -> [int] {
+    return xs
+}
+
+async fun two() -> int {
+    return 2
+}
+
+async fun main() {
+    let r = rows() {
+        await two()
+    }
+    print(r.len())
+}

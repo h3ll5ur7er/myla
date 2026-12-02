@@ -1,0 +1,5 @@
+type error: a lambda can't 'break' out of a loop around it
+  --> examples/errors/type_lambda_break.my:9:17
+  |
+9 |                 break
+  |                 ^^^^^

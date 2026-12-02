@@ -1,6 +1,6 @@
 # std.window
 
-Windows, their events and a surface to show pixels on (D314, [[MYLA-985]]). It is to drawing what [[Language/Standard-library/Term]] is to text: the place the pictures of [[Language/Standard-library/Draw]] and [[Language/Standard-library/Font]] go. A window's backend is chosen when it is made: the system's (X11 on Linux, [[#on-linux-x11]]) or a headless one in memory, which runs on every target and under the interpreter, for tests. There is no primitive: the headless backend is plain Myla, and X11 is spoken over std.net's Unix-domain socket ([[MYLA-984]]). The framework above it, widgets and layout, isn't in std ([[Project/GUI-plan]]).
+Windows, their events and a surface to show pixels on (D314, [[MYLA-985]]). It is to drawing what [[Language/Standard-library/Term]] is to text: the place the pictures of [[Language/Standard-library/Draw]] and [[Language/Standard-library/Font]] go. A window's backend is chosen when it is made: the system's (X11 on Linux, [[#on-linux-x11]]; `user32` on Windows, [[#on-windows]]) or a headless one in memory, which runs on every target and under the interpreter, for tests. There is no primitive: the headless backend is plain Myla, X11 is spoken over std.net's Unix-domain socket ([[MYLA-984]]), and Windows' windows are std.platform's. The framework above it, widgets and layout, isn't in std ([[Project/GUI-plan]]).
 
 [TOC]
 
@@ -50,7 +50,7 @@ A frame asked for comes once no other event waits: here the key came first, then
 
 | Item | Meaning |
 | --- | --- |
-| `open(title: str, width: int, height: int) -> Result<Window, WindowError>` | The system's window: on Linux an X11 window on the display `DISPLAY` names ([[#on-linux-x11]]); `NoDisplay` when there is none, `Unsupported` on another target. With `MYLA_WINDOW=headless` in the environment, a headless one instead ([[#headless-windows]]) |
+| `open(title: str, width: int, height: int) -> Result<Window, WindowError>` | The system's window: on Linux an X11 window on the display `DISPLAY` names ([[#on-linux-x11]]), on Windows a window of `user32`'s ([[#on-windows]]); `NoDisplay` when there is none, `Unsupported` on another target. With `MYLA_WINDOW=headless` in the environment, a headless one instead ([[#headless-windows]]) |
 | `headless(width: int, height: int, scale: float) -> Window` | A window in memory, on every target. A size below 1 is a runtime error |
 | `Window`: `async next_event(var self) -> Option<Event>` | The next event, the task waiting for it (the other tasks run); `None` once the window is closed |
 | `Window`: `present(var self, img: Image8, damage: [Rect]) -> Result<(), WindowError>` | The picture shown: an RGBA `Image8` as std.draw's `Canvas.image` holds it (another layout is converted), the rectangles `damage` of it, or all of it for `[]`. `Mismatch` when its size isn't the window's (paint at the size the last `Resize` gave), `Closed` after `close` |
@@ -118,6 +118,20 @@ On x86-64 and aarch64 Linux `open` speaks the X11 core protocol itself, in Myla 
 
 Not yet ([[MYLA-1041]] to [[MYLA-1044]]): the shared-memory extension (pictures through shared memory instead of the socket), the clipboard, the cursor's shape and input methods (composed characters of other scripts). A dead key or a compose sequence types nothing yet.
 
+## On Windows
+
+On x86-64 Windows `open` makes a window of `user32`'s and shows its pictures with `gdi32` ([[MYLA-1106]], `std.window_windows` over std.platform's `window_*` functions; D343, proposed). A program that opens no window imports neither DLL.
+
+![examples/window_counter.my run with `show` under Wine on Xvfb, after three keys posted to it: Wine's rendering, not Windows'](window-counter-wine.png)
+
+- **A thread of its own.** Windows gives a window's messages to the thread that made it, and a task may resume on any worker, so each window has a thread of the runtime's that creates it and runs its message loop; its window procedure is the runtime's too (assembly: the thread has no state of the runtime's and never allocates). The scheduler doesn't change.
+- **Events.** The window procedure puts each message std.window reads in a ring of the window's, with the modifiers held then and the character the key makes, and sets an event that `next_event` waits for through the poller, the task suspended. Size (`WM_SIZE`, not while minimized), focus, the close button and alt+F4 (`WM_CLOSE`: only an event, the program decides), keys by their virtual-key codes (the number pad's digits and operators as characters, other keys by the character their key makes in the layout), typed text (`WM_CHAR`, a character past the BMP from its two halves; control characters type nothing), the pointer, its buttons (a button pressed captures the pointer until it is released; X buttons are `Back` and `Forward`) and both wheels (a notch, 120, is 1). Alt alone doesn't open the system menu, and alt with a letter doesn't beep.
+- **Pictures.** `present` converts each damaged rectangle to BGRX words (std.image's `to_bgra`), copies it into the window's picture under a lock and invalidates it; the window's thread paints it with `SetDIBitsToDevice` (the class's white brush under a new size). `screenshot()` reads the window back with `BitBlt` of its DC after `UpdateWindow`; `id()` is the HWND.
+- **Scale.** The process is DPI aware (`SetProcessDPIAware`): sizes are pixels and the scale is the screen's dots per inch over 96, read when the window opens.
+- **Native code only.** Under the interpreter (`myla run` on Windows) a window can't be opened ([[MYLA-1144]]).
+
+Not yet ([[MYLA-1140]] to [[MYLA-1144]]): the clipboard, the cursor's shape, input methods (an IME's composition), per-monitor DPI and `WM_DPICHANGED`, drag and drop.
+
 ## Other targets
 
-Windows (`user32` and `gdi32`) and the browser (a canvas) are later backends, `Unsupported` until then; wasm32 under WASI has no display at all. Headless windows work everywhere.
+The browser (a canvas, [[MYLA-1107]]) is a later backend, `Unsupported` until then; wasm32 under WASI has no display at all. Headless windows work everywhere.

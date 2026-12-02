@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(for "i" (int 0 nil false) (int 3 nil false) (block [(vardecl "let" "f" nil (lambda [] nil (block [(if (binary "==" (name "i") (int 1 nil false)) (block [(break)]) nil) (exprstmt (call (name "print") [(name "i")]))]))) (exprstmt (call (name "f") []))]) nil)]) [] [] nil false)

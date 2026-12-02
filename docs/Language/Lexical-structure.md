@@ -35,7 +35,7 @@ fun main() {
   - after a line that ends with `=`, `=>`, `->` or a `,` outside brackets, none of which can end a statement (D315, [[MYLA-589]]): `let x =⏎ long()`, `(x) =>⏎ body`, `.Red =>⏎ 1`, `fun f() ->⏎ int`, `return a,⏎ b`, `from m import a,⏎ b`;
   - before a line that starts with `.` and a name or a tuple's index (a method chain: `xs⏎ .map(f)⏎ .len()`), or with a binary operator that can't begin an expression: `+ * / % && || == != < <= << > >= >> & | ^ |>` or `as` (D315, [[MYLA-589]]). Blank lines and comments may stand between the two lines.
 - A line that starts with `.Name` and goes on as a match arm does (`.Red => 1`, `.Rect(w, h) => …`, `.A | .B => …`, `.Some(x) if x > 0 => …`) is the next arm's pattern, not a continuation: the name, maybe a payload in parentheses, then `=>`, or a `|` or `if` with a `=>` later on that line.
-- A line that starts with `-`, `!`, `(`, `[`, `..` or a compound assignment (`+=`) still starts a new statement: `- 2` is an expression of its own, so **`let x = 1⏎ - 2` leaves `x == 1`**; put a `-` at the end of the line. A line after `{` or `;` starts a statement whatever it starts with. A line inside brackets that starts with a word only a statement or declaration starts (`let`, `return`, `fun`, `while`, `for`, …) ends the bracket that was never closed, so a missing `)` gives one error and the parser goes on; so does a line held open by any of the rules above, and after a trailing `,` also a line that starts with `async` or an attribute (`from m import a,⏎ async fun main()`).
+- A line that starts with `-`, `!`, `(`, `[`, `..` or a compound assignment (`+=`) still starts a new statement: `- 2` is an expression of its own, so **`let x = 1⏎ - 2` leaves `x == 1`**; put a `-` at the end of the line. The checker warns of such a line (`warning: a line that starts with '-' is a statement of its own: …`, [[MYLA-994]]): a statement that is a unary `-` alone, right after a line that ends in a value, indented deeper than it. A line after `{` or `;` starts a statement whatever it starts with. A line inside brackets that starts with a word only a statement or declaration starts (`let`, `return`, `fun`, `while`, `for`, …) ends the bracket that was never closed, so a missing `)` gives one error and the parser goes on; so does a line held open by any of the rules above, and after a trailing `,` also a line that starts with `async` or an attribute (`from m import a,⏎ async fun main()`).
 
 ```myla
 enum Size {
@@ -97,6 +97,10 @@ let var fun return become actor async await struct enum impl trait self match ty
 import from const break continue if else while for in true false
 bool str int8 int16 int32 int64 uint8 uint16 uint32 uint64
 ```
+
+`defer` is a *soft* keyword: an identifier the parser takes as the keyword only before a statement's block (D135), so `let defer = 1` is still a name.
+
+The list is the grammar description's `@keywords` ([[grammar/myla.ebnf]]), which the lexer's lists in [[selfhost/tokens.my]] follow, checked both ways by the grammar tool and `test_grammar` ([[MYLA-583]], D337). A new hard keyword is added there on purpose, with what it costs: every program that uses the word as a name stops parsing, so the repository's own uses are renamed first; a word that can't take that cost is soft (`@soft`, `soft_keywords()`). The steps are in `tests/burn/test_grammar.py`'s docstring.
 
 These are **not** keywords but built-in names, resolved by the checker: `int`, `float`, `float32`, `float64`, `char`, `StringBuilder`, `Self`, `Option`, `Result`, `Some`, `None`, `Ok`, `Err` and the built-in functions ([[Language/Standard-library]]). A bare `_` is the wildcard in patterns and bindings, and the hole of a partial application.
 

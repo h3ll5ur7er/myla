@@ -132,13 +132,6 @@
         "value": "(?:\\/\\/(?:(?:[^\\n]))*|\\/\\*(?:(?:[^*]))*(?:(?:\\*)+(?:[^*\\/])(?:(?:[^*]))*)*(?:\\*)+\\/)"
       }
     },
-    "_nl": {
-      "type": "TOKEN",
-      "content": {
-        "type": "PATTERN",
-        "value": "\\n"
-      }
-    },
     "_sep": {
       "type": "CHOICE",
       "members": [
@@ -6387,6 +6380,10 @@
     {
       "type": "SYMBOL",
       "name": "comment"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_cont_nl"
     }
   ],
   "conflicts": [
@@ -6465,7 +6462,16 @@
     ]
   ],
   "precedences": [],
-  "externals": [],
+  "externals": [
+    {
+      "type": "SYMBOL",
+      "name": "_nl"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_cont_nl"
+    }
+  ],
   "inline": [
     "_cond",
     "_expression",

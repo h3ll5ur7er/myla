@@ -985,6 +985,8 @@ fun dotted(p: ImportPath) -> str {
 // The segments of normalized `path` below normalized `root`, if it is below.
 #test("/work/myla/lib/std/task.my", "/work/myla/lib")[Some(["std", "task.my"])]
 #test("/work/myla/lib/std/process.my", "/work/myla/lib")[Some(["std", "process.my"])]
+#test("../a/x.my", ".")[None] // climbs out of the root
+#test("a/x.my", ".")[Some(["a", "x.my"])]
 fun rel_under(path: str, root: str) -> Option<[str]> {
     let ps = segments(path)
     let rs = segments(root)
@@ -994,12 +996,33 @@ fun rel_under(path: str, root: str) -> Option<[str]> {
         if ps[i] != rs[i] { return None }
         i = i + 1
     }
+    // a relative path that climbs out of the root `.` (`../a/x.my`) isn't
+    // below it (R8-4, MYLA-1104)
+    if i < ps.len() && ps[i] == ".." { return None }
     var rest: [str] = []
     while i < ps.len() {
         rest.push(ps[i])
         i = i + 1
     }
     return Some(rest)
+}
+
+// `path` and `root` normalized, each made absolute from the working
+// directory unless both already are (as they are compared by `module_id`
+// above its root: a relative `..` can't be compared by its text alone).
+#test("/w/idt/a/x.my", "/w/idt/sub")[("/w/idt/a/x.my", "/w/idt/sub")]
+#test("/w/idt/sub/../a/x.my", "/w/idt/sub/.")[("/w/idt/a/x.my", "/w/idt/sub")]
+fun absolute_pair(path: str, root: str) -> (str, str) {
+    var p = normalize(path)
+    var r = normalize(root)
+    if is_absolute(p) && is_absolute(r) { return (p, r) }
+    let here = match current_dir() {
+        Ok(d) => d,
+        Err(e) => { return (p, r) },
+    }
+    if !is_absolute(p) { p = normalize(here + "/" + p) }
+    if !is_absolute(r) { r = normalize(here + "/" + r) }
+    return (p, r)
 }
 
 // The module id for path segments `parts` (`.my` dropped): every run of
@@ -1182,9 +1205,13 @@ impl Loader {
             Some(rest) => { return module_tag(rest) },
             None => {},
         }
-        // above the project root (`..` imports): one `up` per level climbed
-        let ps = segments(path)
-        let rs = segments(self.project_root)
+        // above the project root (`..` imports): one `up` per level climbed,
+        // counted on the paths made absolute, so that the id is the same
+        // from every working directory (R8-4, MYLA-1104: `../a/x.my` from
+        // the root `.` was `a$x`, the id of `a/x.my`)
+        let (ap, ar) = absolute_pair(path, self.project_root)
+        let ps = segments(ap)
+        let rs = segments(ar)
         var common = 0
         while common < ps.len() && common < rs.len() && ps[common] == rs[common] {
             common = common + 1

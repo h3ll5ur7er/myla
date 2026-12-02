@@ -448,18 +448,20 @@ impl CodeGen {
         }
         // `__win_call` (MYLA-705), itself called as `__syscall(
         // __rt_addr("__win_call"), block, 0, 0)`: the function at the
-        // block's first word called with the ten words after it as its
-        // arguments, for kernel32's functions of more than five
-        // (`CreateProcessW` has ten, `DuplicateHandle` seven); the fifth to
-        // the tenth above the shadow space, %rbx (which Win64 keeps) holding
-        // the block across the call, the stack aligned to 16 bytes (8 off it
-        // at the entry, then %rbx and 96 bytes).
+        // block's first word called with the twelve words after it as its
+        // arguments, for the system's functions of more than five
+        // (`CreateProcessW` has ten, `DuplicateHandle` seven, user32's
+        // `CreateWindowExW` and gdi32's `SetDIBitsToDevice` twelve,
+        // MYLA-1106); the fifth to the twelfth above the shadow space, %rbx
+        // (which Win64 keeps) holding the block across the call, the stack
+        // aligned to 16 bytes (8 off it at the entry, then %rbx and 96
+        // bytes, which hold the shadow space and eight words).
         self.raw("__win_call:")
         self.raw("\tpushq %rbx")
         self.raw("\tmovq %rcx, %rbx")
         self.raw("\tsubq $96, %rsp")
         var k = 5
-        while k <= 10 {
+        while k <= 12 {
             self.raw(format("\tmovq {}(%rbx), %rax", 8 * k))
             self.raw(format("\tmovq %rax, {}(%rsp)", 32 + 8 * (k - 5)))
             k += 1
@@ -487,6 +489,294 @@ impl CodeGen {
             "\tmovq $1, 32(%r10)", "\tcall *%rax", "\taddq $40, %rsp", "\tret", ""] {
             self.raw(line)
         }
+    }
+
+    // The routines of a window of user32's (MYLA-1106, D343 proposed), for
+    // std.platform's `window_open`, which names them (`__rt_addr`): emitted
+    // only in a program that registers a window class (`generate`: it
+    // imports `RegisterClassExW`), so that no other program carries them or
+    // imports user32 and gdi32. Both run on the window's own thread, which
+    // has no state block of the runtime's: assembly, never Myla, as
+    // `__win_on_ctrl` is. The window's record is std.platform's (its
+    // offsets, `WB_*` there: 0 the window, 8 the thread's state, 16 the
+    // event, 24 the lock, 32 the ring, 40 its capacity, 48 the next record
+    // to take, 56 the next to put, 64 the records dropped, 72 the picture,
+    // 80 and 88 its size, 96 its BITMAPINFOHEADER, 136 the class's name,
+    // 144 the title, 152 and 160 the window's size, 168 the module, 176
+    // the style).
+    //
+    // `__win_window_thread` (the record in %rcx, CreateThread's parameter):
+    // CreateWindowExW with the record as its last argument; the window (or
+    // -1, GetLastError's code in word 64) and the state 1 stored, the event
+    // set; then GetMessageW, TranslateMessage and DispatchMessageW until
+    // WM_QUIT (or an error), then the state 2 and the event set again, and
+    // the thread ends. %rbx keeps the record; the stack aligned, the shadow
+    // space, eight arguments above it, the MSG from 96.
+    //
+    // `__win_wndproc` (the window, the message, wParam, lParam: Win64's):
+    // WM_NCCREATE keeps CREATESTRUCTW's first word, the record, in the
+    // window's GWLP_USERDATA; then, for a window with a record: WM_PAINT
+    // is answered from the record's picture (BeginPaint, SetDIBitsToDevice
+    // under the lock, EndPaint); WM_CLOSE is recorded only (the program
+    // decides); WM_APP + 1 destroys the window; WM_DESTROY is recorded and
+    // ends the loop (PostQuitMessage); size, focus, keys, WM_CHAR and the
+    // pointer's messages (WM_MOUSEMOVE to WM_MOUSEHWHEEL) are recorded and
+    // passed on, a button pressed capturing the pointer until it is
+    // released, except WM_SYSKEYUP and WM_SYSCHAR, which aren't passed on
+    // (alt alone would enter the system menu, alt and a letter beep);
+    // anything else is DefWindowProcW's. The callee-saved registers it
+    // uses are saved (Win64 keeps %rdi and %rsi too); %r12 to %r15 keep
+    // the arguments, %rbx the record; the stack aligned, the shadow space,
+    // eight arguments above it, the PAINTSTRUCT from 96.
+    //
+    // `.Lwin_wp_put` (called with the record in %rbx and the message in
+    // %r12 to %r15): the record `[message][wParam][lParam][extra]` put in
+    // the ring under the lock (one dropped and counted when it is full),
+    // then the event set. `extra`: the modifiers held (GetKeyState: shift
+    // 1, control 2, alt 4, either logo key 8, caps lock on 16) and, for a
+    // key's message, the character its key makes (MapVirtualKeyW's
+    // MAPVK_VK_TO_CHAR, without its dead-key bit) shifted left by 32.
+    fun emit_windows_window(var self) {
+        self.raw("__win_window_thread:")
+        self.raw("\tpushq %rbx")
+        self.raw("\tpushq %rsi")
+        self.raw("\tsubq $152, %rsp")
+        self.raw("\tmovq %rcx, %rbx")
+        // CreateWindowExW(0, class, title, style, CW_USEDEFAULT,
+        // CW_USEDEFAULT, width, height, 0, 0, module, record)
+        self.raw("\txorl %ecx, %ecx")
+        self.raw("\tmovq 136(%rbx), %rdx")
+        self.raw("\tmovq 144(%rbx), %r8")
+        self.raw("\tmovq 176(%rbx), %r9")
+        self.raw("\tmovl $0x80000000, %eax")
+        self.raw("\tmovq %rax, 32(%rsp)")
+        self.raw("\tmovq %rax, 40(%rsp)")
+        self.raw("\tmovq 152(%rbx), %rax")
+        self.raw("\tmovq %rax, 48(%rsp)")
+        self.raw("\tmovq 160(%rbx), %rax")
+        self.raw("\tmovq %rax, 56(%rsp)")
+        self.raw("\tmovq $0, 64(%rsp)")
+        self.raw("\tmovq $0, 72(%rsp)")
+        self.raw("\tmovq 168(%rbx), %rax")
+        self.raw("\tmovq %rax, 80(%rsp)")
+        self.raw("\tmovq %rbx, 88(%rsp)")
+        self.win_call("CreateWindowExW")
+        self.raw("\ttestq %rax, %rax")
+        self.raw("\tjnz .Lwin_wt_made")
+        self.win_call("GetLastError")
+        self.raw("\tmovl %eax, %eax")
+        self.raw("\tmovq %rax, 64(%rbx)")
+        self.raw("\tmovq $-1, (%rbx)")
+        self.raw("\tjmp .Lwin_wt_end")
+        self.raw(".Lwin_wt_made:")
+        self.raw("\tmovq %rax, (%rbx)")
+        self.raw("\tmovq $1, 8(%rbx)")
+        self.raw("\tmovq 16(%rbx), %rcx")
+        self.win_call("SetEvent")
+        self.raw(".Lwin_wt_loop:")
+        self.raw("\tleaq 96(%rsp), %rcx")
+        self.raw("\txorl %edx, %edx")
+        self.raw("\txorl %r8d, %r8d")
+        self.raw("\txorl %r9d, %r9d")
+        self.win_call("GetMessageW")
+        self.raw("\ttestl %eax, %eax")
+        self.raw("\tjz .Lwin_wt_end")
+        self.raw("\tcmpl $-1, %eax")
+        self.raw("\tje .Lwin_wt_end")
+        self.raw("\tleaq 96(%rsp), %rcx")
+        self.win_call("TranslateMessage")
+        self.raw("\tleaq 96(%rsp), %rcx")
+        self.win_call("DispatchMessageW")
+        self.raw("\tjmp .Lwin_wt_loop")
+        self.raw(".Lwin_wt_end:")
+        self.raw("\tmovq $2, 8(%rbx)")
+        self.raw("\tmovq 16(%rbx), %rcx")
+        self.win_call("SetEvent")
+        self.raw("\txorl %eax, %eax")
+        self.raw("\taddq $152, %rsp")
+        self.raw("\tpopq %rsi")
+        self.raw("\tpopq %rbx")
+        self.raw("\tret")
+        self.raw("")
+        let saved = ["%rbx", "%rsi", "%rdi", "%r12", "%r13", "%r14", "%r15"]
+        self.raw("__win_wndproc:")
+        for r in saved { self.raw(f"\tpushq {r}") }
+        self.raw("\tsubq $176, %rsp")
+        self.raw("\tmovq %rcx, %r12")
+        self.raw("\tmovl %edx, %r13d")
+        self.raw("\tmovq %r8, %r14")
+        self.raw("\tmovq %r9, %r15")
+        // WM_NCCREATE: the record kept with the window (GWLP_USERDATA, -21)
+        self.raw("\tcmpl $0x81, %r13d")
+        self.raw("\tjne .Lwin_wp_record")
+        self.raw("\tmovq %r12, %rcx")
+        self.raw("\tmovl $-21, %edx")
+        self.raw("\tmovq (%r15), %r8")
+        self.win_call("SetWindowLongPtrW")
+        self.raw("\tjmp .Lwin_wp_default")
+        self.raw(".Lwin_wp_record:")
+        self.raw("\tmovq %r12, %rcx")
+        self.raw("\tmovl $-21, %edx")
+        self.win_call("GetWindowLongPtrW")
+        self.raw("\ttestq %rax, %rax")
+        self.raw("\tjz .Lwin_wp_default")
+        self.raw("\tmovq %rax, %rbx")
+        for (msg, label) in [(15, "paint"), (16, "close"), (2, "destroy"), (32769, "app_destroy"), (5, "pass"), (7, "pass"), (8, "pass"), (261, "swallow"), (262, "no_pass")] {
+            self.raw(f"\tcmpl ${msg}, %r13d")
+            self.raw(f"\tje .Lwin_wp_{label}")
+        }
+        // WM_KEYDOWN to WM_SYSKEYDOWN (256 to 260), WM_MOUSEMOVE to
+        // WM_MOUSEHWHEEL (512 to 526)
+        self.raw("\tleal -256(%r13), %eax")
+        self.raw("\tcmpl $4, %eax")
+        self.raw("\tjbe .Lwin_wp_pass")
+        self.raw("\tleal -512(%r13), %eax")
+        self.raw("\tcmpl $14, %eax")
+        self.raw("\tja .Lwin_wp_default")
+        self.raw("\tcall .Lwin_wp_put")
+        // a button pressed captures the pointer, one released lets it go
+        for m in [513, 516, 519, 523] {
+            self.raw(f"\tcmpl ${m}, %r13d")
+            self.raw("\tje .Lwin_wp_capture")
+        }
+        for m in [514, 517, 520, 524] {
+            self.raw(f"\tcmpl ${m}, %r13d")
+            self.raw("\tje .Lwin_wp_release")
+        }
+        self.raw("\tjmp .Lwin_wp_default")
+        self.raw(".Lwin_wp_capture:")
+        self.raw("\tmovq %r12, %rcx")
+        self.win_call("SetCapture")
+        self.raw("\tjmp .Lwin_wp_default")
+        self.raw(".Lwin_wp_release:")
+        self.win_call("ReleaseCapture")
+        self.raw("\tjmp .Lwin_wp_default")
+        self.raw(".Lwin_wp_pass:")
+        self.raw("\tcall .Lwin_wp_put")
+        self.raw(".Lwin_wp_default:")
+        self.raw("\tmovq %r12, %rcx")
+        self.raw("\tmovl %r13d, %edx")
+        self.raw("\tmovq %r14, %r8")
+        self.raw("\tmovq %r15, %r9")
+        self.win_call("DefWindowProcW")
+        self.raw("\tjmp .Lwin_wp_ret")
+        self.raw(".Lwin_wp_swallow:")
+        self.raw("\tcall .Lwin_wp_put")
+        self.raw(".Lwin_wp_no_pass:")
+        self.raw("\txorl %eax, %eax")
+        self.raw("\tjmp .Lwin_wp_ret")
+        self.raw(".Lwin_wp_close:")
+        self.raw("\tcall .Lwin_wp_put")
+        self.raw("\txorl %eax, %eax")
+        self.raw("\tjmp .Lwin_wp_ret")
+        self.raw(".Lwin_wp_destroy:")
+        self.raw("\tcall .Lwin_wp_put")
+        self.raw("\txorl %ecx, %ecx")
+        self.win_call("PostQuitMessage")
+        self.raw("\txorl %eax, %eax")
+        self.raw("\tjmp .Lwin_wp_ret")
+        self.raw(".Lwin_wp_app_destroy:")
+        self.raw("\tmovq %r12, %rcx")
+        self.win_call("DestroyWindow")
+        self.raw("\txorl %eax, %eax")
+        self.raw("\tjmp .Lwin_wp_ret")
+        // WM_PAINT: the picture, SetDIBitsToDevice(dc, 0, 0, width, height,
+        // 0, 0, 0, height, pixels, header, DIB_RGB_COLORS)
+        self.raw(".Lwin_wp_paint:")
+        self.raw("\tmovq %r12, %rcx")
+        self.raw("\tleaq 96(%rsp), %rdx")
+        self.win_call("BeginPaint")
+        self.raw("\tmovq %rax, %rsi")
+        self.raw("\tleaq 24(%rbx), %rcx")
+        self.win_call("AcquireSRWLockExclusive")
+        self.raw("\tmovq %rsi, %rcx")
+        self.raw("\txorl %edx, %edx")
+        self.raw("\txorl %r8d, %r8d")
+        self.raw("\tmovq 80(%rbx), %r9")
+        self.raw("\tmovq 88(%rbx), %rax")
+        self.raw("\tmovq %rax, 32(%rsp)")
+        self.raw("\tmovq $0, 40(%rsp)")
+        self.raw("\tmovq $0, 48(%rsp)")
+        self.raw("\tmovq $0, 56(%rsp)")
+        self.raw("\tmovq %rax, 64(%rsp)")
+        self.raw("\tmovq 72(%rbx), %rax")
+        self.raw("\tmovq %rax, 72(%rsp)")
+        self.raw("\tleaq 96(%rbx), %rax")
+        self.raw("\tmovq %rax, 80(%rsp)")
+        self.raw("\tmovq $0, 88(%rsp)")
+        self.win_call("SetDIBitsToDevice")
+        self.raw("\tleaq 24(%rbx), %rcx")
+        self.win_call("ReleaseSRWLockExclusive")
+        self.raw("\tmovq %r12, %rcx")
+        self.raw("\tleaq 96(%rsp), %rdx")
+        self.win_call("EndPaint")
+        self.raw("\txorl %eax, %eax")
+        self.raw(".Lwin_wp_ret:")
+        self.raw("\taddq $176, %rsp")
+        var k = saved.len() - 1
+        while k >= 0 {
+            self.raw(f"\tpopq {saved[k]}")
+            k -= 1
+        }
+        self.raw("\tret")
+        // the record put (the stack 8 off its alignment at the entry)
+        self.raw(".Lwin_wp_put:")
+        self.raw("\tsubq $40, %rsp")
+        self.raw("\txorl %edi, %edi")
+        for (vk, bit) in [(16, 1), (17, 2), (18, 4), (91, 8), (92, 8)] {
+            self.raw(f"\tmovl ${vk}, %ecx")
+            self.win_call("GetKeyState")
+            self.raw("\ttestw $0x8000, %ax")
+            self.raw(f"\tjz .Lwin_wp_up{vk}")
+            self.raw(f"\torl ${bit}, %edi")
+            self.raw(f".Lwin_wp_up{vk}:")
+        }
+        self.raw("\tmovl $20, %ecx")
+        self.win_call("GetKeyState")
+        self.raw("\ttestw $1, %ax")
+        self.raw("\tjz .Lwin_wp_caps_off")
+        self.raw("\torl $16, %edi")
+        self.raw(".Lwin_wp_caps_off:")
+        // a key's message: the character its key makes
+        self.raw("\tleal -256(%r13), %eax")
+        self.raw("\tcmpl $5, %eax")
+        self.raw("\tja .Lwin_wp_no_char")
+        self.raw("\tmovl %r14d, %ecx")
+        self.raw("\tmovl $2, %edx")
+        self.win_call("MapVirtualKeyW")
+        self.raw("\tandl $0x7fffffff, %eax")
+        self.raw("\tshlq $32, %rax")
+        self.raw("\torq %rax, %rdi")
+        self.raw(".Lwin_wp_no_char:")
+        self.raw("\tleaq 24(%rbx), %rcx")
+        self.win_call("AcquireSRWLockExclusive")
+        self.raw("\tmovq 56(%rbx), %rax")
+        self.raw("\tmovq %rax, %rdx")
+        self.raw("\tsubq 48(%rbx), %rdx")
+        self.raw("\tcmpq 40(%rbx), %rdx")
+        self.raw("\tjae .Lwin_wp_full")
+        self.raw("\tmovq 40(%rbx), %rdx")
+        self.raw("\tdecq %rdx")
+        self.raw("\tandq %rax, %rdx")
+        self.raw("\tshlq $5, %rdx")
+        self.raw("\taddq 32(%rbx), %rdx")
+        self.raw("\tmovq %r13, (%rdx)")
+        self.raw("\tmovq %r14, 8(%rdx)")
+        self.raw("\tmovq %r15, 16(%rdx)")
+        self.raw("\tmovq %rdi, 24(%rdx)")
+        self.raw("\tincq %rax")
+        self.raw("\tmovq %rax, 56(%rbx)")
+        self.raw("\tjmp .Lwin_wp_unlock")
+        self.raw(".Lwin_wp_full:")
+        self.raw("\tincq 64(%rbx)")
+        self.raw(".Lwin_wp_unlock:")
+        self.raw("\tleaq 24(%rbx), %rcx")
+        self.win_call("ReleaseSRWLockExclusive")
+        self.raw("\tmovq 16(%rbx), %rcx")
+        self.win_call("SetEvent")
+        self.raw("\taddq $40, %rsp")
+        self.raw("\tret")
+        self.raw("")
     }
 
     // A call of kernel32's `name` from the runtime's own assembly, through
