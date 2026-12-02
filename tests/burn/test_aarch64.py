@@ -248,6 +248,8 @@ PROGRAMS["unit"] = test_unit_type.PROGRAM
 PROGRAMS["void_is_unit"] = test_unit_type.VOID
 # format specs (D139): the formatting is std.fmt on every target
 PROGRAMS["format_specs"] = test_format_specs.PROGRAM
+# f-strings beside a variable named `format` (MYLA-954)
+PROGRAMS["format_shadowed"] = test_format_specs.SHADOWED
 # a `become` passing its parameters on (MYLA-253)
 PROGRAMS["become_params"] = test_register_args.BECOME_PARAMS
 # impl blocks on lists, maps, char and float64 (MYLA-221)

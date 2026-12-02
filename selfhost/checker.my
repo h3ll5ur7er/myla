@@ -1381,6 +1381,26 @@ pub fun is_diverging_builtin(name: str) -> bool {
     return name == "panic" || name == "unreachable" || name == "__exit" || name == "std$process$exit"
 }
 
+// Whether the call of `format` is an f-string's (MYLA-954): the lexer puts
+// its callee and its format string at the f-string's own position, which no
+// written call can do, so a variable named `format` doesn't shadow it.
+#test(expr_of("format"), [expr_of("\"{}\""), expr_of("1")])[true] // the lexer's positions
+#test(expr_of("format"), [expr_of("  \"{}\""), expr_of("1")])[false] // a written call
+#test(expr_of("show"), [expr_of("\"{}\"")])[false]
+#test(expr_of("format"), [])[false]
+fun is_fstring_call(callee: Expr, args: [Expr]) -> bool {
+    match callee.kind {
+        ExprKind.Name(nm) => { if nm != "format" { return false } },
+        _ => { return false },
+    }
+    if args.len() == 0 { return false }
+    let fs = args[0]
+    return match fs.kind {
+        ExprKind.StrLit(v) => fs.line == callee.line && fs.col == callee.col,
+        _ => false,
+    }
+}
+
 #test("y")[None]
 #test("Ok")[Some("Result")]
 #test("None")[Some("Option")]
@@ -11015,7 +11035,7 @@ impl Checker {
         self.builtin_as_method = false
         match callee.kind {
             ExprKind.Name(nm) => {
-                let shadowed = match self.lookup(nm) { Some(b) => !as_method, None => false }
+                let shadowed = match self.lookup(nm) { Some(b) => !as_method && !is_fstring_call(callee, args), None => false }
                 if shadowed { return self.infer_indirect_call(e, callee, args) }
             },
             _ => {},
