@@ -2,6 +2,7 @@
 // the language server protocol uses it (MYLA-80).
 
 from std.io import Reader, write
+from std.process import exit
 from std.json import Json, parse, to_string, field
 from std.num import parse_int
 from .text import part
@@ -76,7 +77,9 @@ pub fun send(msg: Json) {
     var sb = StringBuilder()
     sb.append(format("Content-Length: {}\r\n\r\n", body.len()))
     sb.append(body)
-    write(1, sb.build())
+    // a client that can't hear the server any more ends it (a closed pipe
+    // ends it quietly in `write`, D146)
+    if write(1, sb.build()) != Ok(()) { exit(1) }
 }
 
 pub fun response(id: Json, result: Json) -> Json {

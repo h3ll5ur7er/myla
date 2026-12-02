@@ -16,7 +16,24 @@
 // help line on its own.
 
 from std.fs import read_to_string
+from std.io import write, eprint, errno_text
 from .tokens import Diag, Note, SrcSpan, no_span
+
+// `s` written to stdout, or why not said on stderr and false (MYLA-718: a
+// full disk mustn't pass for a report): what the tools write as their
+// output, `myla test`'s report, `myla new`'s message (MYLA-1120), the REPL's
+// values (MYLA-1010).
+#allow(primitive)
+pub fun write_report(s: str) -> bool {
+    return match write(1, s) {
+        Ok(_) => true,
+        Err(e) => {
+            // the cause in the words a program's `print` uses (D153)
+            eprint(format("myla: write failed: {}\n", errno_text(__io_errno())))
+            false
+        },
+    }
+}
 
 // An error with the file it is in (`line` 0: no position; `sp` with `eline` 0:
 // no range, one caret), the errors the same stage found after it (only the

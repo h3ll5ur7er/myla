@@ -191,5 +191,36 @@ class UnusedResult(unittest.TestCase):
             self.assertIn(WARNING, native.stderr)
 
 
+FULL = "myla: write failed: no space left on device\n"
+
+
+class FailedWrites(unittest.TestCase):
+    """MYLA-1120, found by the warning's measurement: a project's `myla
+    test` report, `myla new`'s message, `project_main`'s output and the
+    REPL's values dropped their writes' `Result`, so `> /dev/full` said
+    nothing and kept the status, as MYLA-718's `gen_main` did."""
+
+    def run_full(self, argv: list[str], cwd: str, stdin: str | None = None) -> tuple[str, int]:
+        with open("/dev/full", "w") as full:
+            p = subprocess.run(argv, stdout=full, stderr=subprocess.PIPE, text=True, cwd=cwd, input=stdin,
+                               timeout=600)
+        return p.stderr, p.returncode
+
+    def test_the_tools_report_a_failed_write(self):
+        if not os.path.exists("/dev/full"):
+            self.skipTest("no /dev/full")
+        myla = selfhost_tool("main")
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self.run_full([myla, "new", "pkg"], tmp), (FULL, 1))
+            # it wrote the package before its message
+            self.assertTrue(os.path.exists(os.path.join(tmp, "pkg", "src", "main.my")))
+            pkg = os.path.join(tmp, "pkg")
+            self.assertEqual(self.run_full([myla, "test", "--stdlib", STDLIB_ROOT], pkg), (FULL, 1))
+            self.assertEqual(self.run_full([selfhost_tool("project_main")], pkg), (FULL, 1))
+            err, code = self.run_full([myla, "repl", "--stdlib", STDLIB_ROOT], tmp, stdin="1 + 2\n")
+            self.assertIn(FULL, err)
+            self.assertEqual(code, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
