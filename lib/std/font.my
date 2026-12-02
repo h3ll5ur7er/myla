@@ -3298,8 +3298,10 @@ fun system_fonts() {
     }
     let infos = scan([dir, f"{dir}/missing"])
     assert(infos.len() == 5)
-    assert(infos[0] == FaceInfo { path: f"{dir}/a/b/bold.TTF", index: 0, family: "Tiny Sans", style: "Regular", weight: 700, italic: false })
-    let find = (family: str, w: int, it: bool) => find_in(infos, family, w, it).map((i: FaceInfo) => f"{i.path[dir.len() + 1:]}#{i.index}").unwrap_or("none")
+    // a found file's path is joined with the system's separator (Windows' `\`)
+    let sep = if TARGET == "x86_64-windows" { "\\" } else { "/" }
+    assert(infos[0] == FaceInfo { path: f"{dir}{sep}a{sep}b{sep}bold.TTF", index: 0, family: "Tiny Sans", style: "Regular", weight: 700, italic: false })
+    let find = (family: str, w: int, it: bool) => find_in(infos, family, w, it).map((i: FaceInfo) => f"{i.path[dir.len() + 1:].replace(sep, "/")}#{i.index}").unwrap_or("none")
     assert(find("tiny sans", 400, false) == "a/regular.ttf#0" && find("Tiny Sans", 700, false) == "a/b/bold.TTF#0")
     assert(find("TINY SANS", 400, true) == "italic.ttf#0" && find("Tiny Mac\u{E9}", 400, false) == "pair.ttc#1")
     assert(find("Nothing", 400, false) == "none")
