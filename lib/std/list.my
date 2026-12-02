@@ -14,6 +14,36 @@ pub fun filled<T>(n: int, v: T) -> [T] {
     return out
 }
 
+// What native code calls for `filled(n, v)` when `v` holds no heap cell
+// (MYLA-949): `stride` is an element's size in a list (not 0). One cell of
+// the final size, the first element stored by a one-element list, then
+// copied over the rest in runs that double up to about 4 KB (the source
+// stays in the cache), where pushing cost about 60 instructions an element.
+// The interpreter never calls it: it builds `filled`'s list itself.
+pub fun filled_bytes<T>(n: int, v: T, stride: int64) -> [T] {
+    if n <= 0 { return [] }
+    let one = [v]
+    let count = n as int64
+    let total = count * stride
+    let cell = __alloc(total + 16)
+    __store64(cell, count)
+    // the cell may hold more than was asked (its size class)
+    __store64(cell + 8, (__load64(cell - 16) - 16) / stride)
+    let at = cell + 16
+    __copy_bytes(at, __list_addr(one) + 16, stride)
+    var run = stride * (4096 / stride)
+    if run < stride { run = stride }
+    var done = stride
+    while done < total {
+        var k = done
+        if k > run { k = run }
+        if k > total - done { k = total - done }
+        __copy_bytes(at + done, at, k)
+        done += k
+    }
+    return __list_of(cell)
+}
+
 // ---------------------------------------------------------------------------
 // Building and higher-order operations, for any element type.
 

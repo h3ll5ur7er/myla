@@ -1226,10 +1226,128 @@ class SelfHostedCodegenParity(unittest.TestCase):
             self.assertIn("division by zero", run.stderr)
             self.assertIn("m.my:6:", run.stderr)
         self._x86_only()
-        for name in ("pkg$m$Box.bumped", "__list.first_bumped", "__list.len_bumped__4.i32"):
-            body = self._whole_function_asm(asm, name)
-            self.assertNotIn("myla_pkg$m$bump", body, body)
+        # (a method small enough is itself copied into `main` with what it
+        # inlined, MYLA-947, and then isn't emitted at all)
+        for name in ("pkg$m$Box.bumped", "__list.first_bumped", "__list.len_bumped__4.i32", "main"):
+            if f"myla_{name}:" in asm:
+                body = self._whole_function_asm(asm, name)
+                self.assertNotIn("myla_pkg$m$bump\n", body, body)
         self.assertNotIn("myla_pkg$m$ratio", self._whole_function_asm(asm, "__list.per_first"))
+
+    @unittest.skipUnless(READS_X86, X86_REASON)
+    def test_small_methods_of_another_module_are_inlined(self) -> None:
+        # MYLA-947: a small `var self` method of a struct in another module
+        # (its receiver and its `Option` result by address, a call of a
+        # method on its slow path) is copied into its caller, as a reader's
+        # `bits` in a decoder's loop; one whose copy would report a position
+        # (a division) stays a call, so its trap still names its own file
+        module = (
+            "pub struct Bits {\n"
+            "    acc: uint64,\n"
+            "    n: int,\n"
+            "    left: int,\n"
+            "}\n"
+            "pub fun bits_of(k: int) -> Bits {\n"
+            "    return Bits { acc: 0, n: 0, left: k }\n"
+            "}\n"
+            "impl Bits {\n"
+            "    fun refill(var self) {\n"
+            "        while self.n < 56 && self.left > 0 {\n"
+            "            self.acc = (self.acc << 8u64) | 0xA5u64\n"
+            "            self.n += 8\n"
+            "            self.left -= 1\n"
+            "        }\n"
+            "    }\n"
+            "    fun take(var self, k: int) -> Option<uint32> {\n"
+            "        if self.n < k {\n"
+            "            self.refill()\n"
+            "            if self.n < k { return None }\n"
+            "        }\n"
+            "        self.n -= k\n"
+            "        return Some(((self.acc >> (self.n as uint64)) & ((1u64 << (k as uint64)) - 1u64)) as uint32)\n"
+            "    }\n"
+            "    fun per(var self, k: int) -> int {\n"
+            "        return self.n / k\n"
+            "    }\n"
+            "}\n")
+        main = (
+            "from .pkg.m import bits_of\n"
+            "fun main() {\n"
+            "    var r = bits_of(1000)\n"
+            "    var s: uint32 = 0\n"
+            "    var c = 0\n"
+            "    while let Some(v) = r.take(13) {\n"
+            "        s = s.wrapping_add(v)\n"
+            "        c += 1\n"
+            "    }\n"
+            "    print(f\"{c} {s}\")\n"
+            "    print(r.per(1))\n"
+            "    print(r.per(0))\n"
+            "}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            os.mkdir(os.path.join(tmp, "pkg"))
+            with open(os.path.join(tmp, "pkg", "m.my"), "w", encoding="utf-8") as fh:
+                fh.write(module)
+            path = os.path.join(tmp, "main.my")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(main)
+            asm = self._emit_asm(path, STDLIB_ROOT)
+            with tempfile.TemporaryDirectory() as tmp2:
+                asm_path = os.path.join(tmp2, "out.s")
+                bin_path = os.path.join(tmp2, "out")
+                with open(asm_path, "w", encoding="utf-8") as fh:
+                    fh.write(asm)
+                assemble(asm_path, bin_path)
+                run = subprocess.run([bin_path], capture_output=True, text=True, timeout=30)
+            self.assertEqual((run.stdout, run.returncode), ("615 2521383\n5\n", 1))
+            self.assertIn("division by zero", run.stderr)
+            self.assertIn("m.my:26:", run.stderr)
+        body = self._whole_function_asm(asm, "main")
+        self.assertNotIn("call myla_pkg$m$Bits.take", body)
+        self.assertIn("call myla_pkg$m$Bits.refill", body)
+        self.assertIn("call myla_pkg$m$Bits.per", body)
+
+    def test_plain_fills_and_slices_copy_blocks(self) -> None:
+        # MYLA-949, MYLA-951: `list.filled` and a slice of elements that hold
+        # no heap cell are one cell and block copies (std.list's
+        # `filled_bytes`, std.slice's `take_bytes`), not a push an element;
+        # elements that hold cells keep the generic loop; the lists are the
+        # same either way
+        src = (
+            "import std.list as list\n"
+            "struct P { x: int, y: float32 }\n"
+            "fun main() {\n"
+            "    let a = list.filled(5000, 3u8)\n"
+            "    let b = list.filled(3, P { x: 1, y: 2.5f32 })\n"
+            "    let c = list.filled(2, \"s\")\n"
+            "    let z = list.filled(0, 1i64)\n"
+            "    let n = list.filled(-3, 1i64)\n"
+            "    let w = list.filled(1000, 7i64)\n"
+            "    var d = a[1:]\n"
+            "    d.push(9u8)\n"
+            "    let e = b[1:2]\n"
+            "    let f = c[::-1]\n"
+            "    let g = w[^3:]\n"
+            "    let h = w[10:2]\n"
+            "    let k = w[::-300]\n"
+            "    print(a.len() + b.len() + c.len() + z.len() + n.len() + d.len() + e.len() + f.len() + g.len() + h.len() + k.len())\n"
+            "    print(a[4999] as int + b[2].x + d[4999] as int + g[2] as int + k[3] as int)\n"
+            "    print(e[0].y)\n"
+            "    print(f[0] + c[1])\n"
+            "}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "main.my")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            asm = self._emit_asm(path, STDLIB_ROOT)
+            self.assertEqual(self._build_and_run(asm), ("10015\n27\n2.5\nss\n", 0))
+        self._x86_only()
+        body = self._whole_function_asm(asm, "main")
+        for name in ("std$list$filled_bytes__3.u8", "std$list$filled_bytes__1P", "std$list$filled_bytes__4.i64",
+                     "std$slice$take_bytes__3.u8", "std$slice$take_bytes__1P", "std$slice$take_bytes__4.i64"):
+            self.assertIn(f"myla_{name}", body)
+        self.assertIn("myla_std$list$filled__4.str", body)
+        self.assertIn("myla_std$slice$take__4.str", body)
 
     def _whole_function_asm(self, asm: str, name: str) -> str:
         """The lines of `myla_<name>`, up to the next function's label (its
@@ -1718,6 +1836,34 @@ class SelfHostedCodegenParity(unittest.TestCase):
         # a divisor that may be 0 or -1 keeps both tests
         g = self._function_asm(asm, "g")
         self.assertIn("testq %rcx, %rcx", g, g)
+
+    def test_a_signed_division_by_a_power_of_two_shifts(self) -> None:
+        # MYLA-368: `(lo + hi) / 2` and other signed divisions by 2^k are a
+        # rounding toward zero and an arithmetic shift, not `cqto; idiv`;
+        # negative dividends, the smallest values and narrow widths give
+        # what the interpreter gives
+        source = (
+            "fun mid(a: int, b: int) -> int { return (a + b) / 2 }\n"
+            "fun q(x: int64) -> int64 { return x / 1024 + x / 1073741824 }\n"
+            "fun n8(x: int8) -> int8 { return x / 4 }\n"
+            "fun main() {\n"
+            "    for v in [-7, -8, -1, 0, 1, 7, -2147483647, 2147483647] { print(mid(v, 0)) }\n"
+            "    for v in [-1025i64, -1024i64, -1i64, 1023i64, -9223372036854775807i64 - 1i64, 9223372036854775807i64] { print(q(v)) }\n"
+            "    for v in [-128i8, -5i8, -4i8, -3i8, 127i8] { print(n8(v)) }\n"
+            "}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "prog.my")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(source)
+            ran = subprocess.run([selfhost_tool("main"), "run", path, "--stdlib", STDLIB_ROOT],
+                                 capture_output=True, text=True)
+            self.assertEqual(ran.returncode, 0, ran.stderr)
+            asm = self._emit_asm(path, flags=("--no-inline",))
+            self.assertEqual(self._build_and_run(asm), (ran.stdout, 0))
+        for name in ("mid", "q", "n8"):
+            body = self._function_asm(asm, name)
+            self.assertNotIn("idiv", body, body)
+            self.assertIn("sarq $", body, body)
 
     def test_narrow_integers_divide_in_32_bits(self) -> None:
         # MYLA-974: operands of at most 32 bits divide with the 32-bit

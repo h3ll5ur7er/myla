@@ -4379,7 +4379,11 @@ impl Lower {
 
     #test(lower_on(), codegen_on("fun list_sum() { print(1 + 2) }"), expr_of("Some(n)"), "list_sum", [], -1, false)[-1]
     fun direct_call(var self, cg: CodeGen, e: Expr, name: str, argv0: [Expr], into: int32, tail: bool) -> int32 {
-        let sig = cg.sig_of(name)
+        var sig = cg.sig_of(name)
+        // `list.filled(n, v)` of an element holding no heap cell: std.list's
+        // `filled_bytes`, given the element's size too (MYLA-949)
+        let fill_stride = self.plain_fill(cg, name, argv0, e)
+        if fill_stride > 0 { sig = cg.sig_of("std$list$filled_bytes") }
         let ct = self.call_target(cg, sig, argv0, e)
         let target = ct.name
         let params = ct.params
@@ -4481,6 +4485,7 @@ impl Lower {
             }
             i = i + 1
         }
+        if fill_stride > 0 { vals.push(self.konst(Type.TInt(64, true), fill_stride as int64)) }
         // a `#track_caller` function's hidden last argument (MYLA-435)
         if sig.has_decl && tracks_caller(sig.decl) { vals.push(self.caller_position(Pos { line: e.line, col: e.col })) }
         if tail {
@@ -4522,6 +4527,17 @@ impl Lower {
         self.add(Inst.Call(d, target, vals))
         self.write_back(back)
         return self.owned_value(cg, d, ret_t)
+    }
+
+    // The size of an element of the list a call of std.list's `filled`
+    // (`name`) builds, when the element holds no heap cell and has a size,
+    // for `filled_bytes` to copy (MYLA-949); 0 for any other call.
+    #test(lower_on(), codegen_on("fun list_sum() { print(1 + 2) }"), "list_sum", [], expr_of("Some(n)"))[0]
+    fun plain_fill(self, cg: CodeGen, name: str, argv: [Expr], call: Expr) -> int32 {
+        if name != "std$list$filled" || argv.len() != 2 || !cg.has_func("std$list$filled_bytes") { return 0 }
+        let targs = cg.solve_targs(cg.sig_of(name), argv, call.id, call_targs(call))
+        if targs.len() != 1 || cg.owns_heap(targs[0]) { return 0 }
+        return cg.elem_size(targs[0])
     }
 
     // --- lists ------------------------------------------------------------------
@@ -4636,6 +4652,17 @@ impl Lower {
         }
         if !cg.has_func("std$slice$take") { return self.unsupported("a slice without std.slice") }
         let et = list_elem(bt)
+        // elements holding no heap cell: a run of them copied as one block
+        // by `take_bytes`, given their size (MYLA-951)
+        let stride = cg.elem_size(et)
+        if stride > 0 && !cg.owns_heap(et) && cg.has_func("std$slice$take_bytes") {
+            var with_stride: [int32] = [cell, self.konst(i64, stride as int64)]
+            for v in vals[1:] { with_stride.push(v) }
+            self.f.instances.push(Instance { orig: "std$slice$take_bytes", targs: [et] })
+            let d = self.temp(bt)
+            self.add(Inst.Call(d, mangle_fn("std$slice$take_bytes", [et]), with_stride))
+            return self.owned_value(cg, d, bt)
+        }
         let name = mangle_fn("std$slice$take", [et])
         self.f.instances.push(Instance { orig: "std$slice$take", targs: [et] })
         let d = self.temp(bt)

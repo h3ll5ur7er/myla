@@ -5973,6 +5973,9 @@ impl Interp {
         let fi = self.func_idx(nm)
         if fi >= 0 {
             let argv = self.eval_args(args)
+            // std.list's `filled` built here at once, not by `n` interpreted
+            // pushes (MYLA-949); the list is the same
+            if nm == "std$list$filled" && argv.len() == 2 && !self.stop() { return filled_value(argv[0], argv[1]) }
             self.bind_next(fi, e.id, None)
             self.note_caller(fi, e)
             return self.call_func(fi, argv)
@@ -8135,6 +8138,25 @@ fun join_parts(parts: [str]) -> str {
         i = i + 1
     }
     return sb.build()
+}
+
+// The list std.list's `filled(n, v)` returns: `n` copies of `v`, none when
+// `n` isn't positive (MYLA-949).
+#test(Value.VInt(2), Value.VBool(true))[Value.VList([Value.VBool(true), Value.VBool(true)])]
+#test(Value.VInt(-1), Value.VBool(true))[Value.VList([])]
+fun filled_value(n: Value, v: Value) -> Value {
+    var out: [Value] = []
+    match n {
+        Value.VInt(k) => {
+            var i: int64 = 0
+            while i < k {
+                out.push(v)
+                i += 1
+            }
+        },
+        _ => {},
+    }
+    return Value.VList(out)
 }
 
 // `text` with the loader's module ids taken off the names in it:

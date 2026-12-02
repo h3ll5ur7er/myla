@@ -36,6 +36,25 @@ fun main() {
 }
 """
 
+_DOT32 = """fun dot(a: [float32], b: [float32]) -> float32 {
+    var s: float32 = 0.0
+    for i in 0..a.len() {
+        s += a[i] * b[i]
+    }
+    return s
+}
+
+fun main() {
+    var a: [float32] = []
+    var b: [float32] = []
+    for i in 0..10 {
+        a.push((i as float32) / 7.0f32)
+        b.push((i as float32) * 0.7f32 + 0.1f32)
+    }
+    print(dot(a, b))
+}
+"""
+
 _PROGRAM = """from std.math import sqrt, to_bits
 
 fun dist(x: float64, y: float64) -> float64 {
@@ -145,6 +164,25 @@ class FloatRegisters(unittest.TestCase):
         native = subprocess.run([exe], capture_output=True, text=True)
         ran = subprocess.run([myla, "run", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
         self.assertEqual((native.stdout, native.returncode), (ran.stdout, 0))
+
+    def test_a_float32_element_loads_into_a_whole_register(self):
+        # MYLA-950: a `float32` element is loaded by `movss` (which writes all
+        # of %xmm0) and widened in place; a `cvtss2sd` from memory merges
+        # into %xmm0's last value, and in a loop that made each iteration wait
+        # for the previous one's sum (a dot product 2.5 times as slow)
+        path = self.write("dot.my", _DOT32)
+        asm = subprocess.run([selfhost_tool("gen_main"), path, STDLIB_ROOT], capture_output=True, text=True,
+                             check=True).stdout
+        body = _function(asm, "dot")
+        self.assertNotRegex(body, r"cvtss2sd [^%]", body)
+        self.assertGreaterEqual(len(re.findall(r"movss 16\(", body)), 2, body)
+        myla = selfhost_tool("main")
+        exe = os.path.join(self.tmp.name, "dot")
+        subprocess.run([myla, "build", path, "-o", exe, "--stdlib", STDLIB_ROOT], check=True)
+        native = subprocess.run([exe], capture_output=True, text=True)
+        ran = subprocess.run([myla, "run", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
+        self.assertEqual((native.stdout, native.returncode), (ran.stdout, 0))
+        self.assertEqual(ran.stdout, "29.142857\n")
 
     def test_floats_print_the_same_natively_and_interpreted(self):
         path = self.write("floats.my", _PROGRAM)

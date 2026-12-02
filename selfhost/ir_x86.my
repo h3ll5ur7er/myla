@@ -304,7 +304,11 @@ impl CodeGen {
     fun emit_load(var self, width: int32, t: Type, src: str) {
         if width == 4 && is_tfloat32(t) {
             self.uses_float = true
-            self.emit(format("cvtss2sd {}, %xmm0", src))
+            // `movss` from memory writes the whole register: a `cvtss2sd`
+            // from memory would merge into %xmm0's last value and wait for
+            // it, which in a loop is the previous iteration's (MYLA-950)
+            self.emit(format("movss {}, %xmm0", src))
+            self.emit("cvtss2sd %xmm0, %xmm0")
             self.emit("movq %xmm0, %rax")
             return
         }
@@ -317,11 +321,12 @@ impl CodeGen {
     fun emit_store(var self, width: int32, t: Type, v: str, dst: str) {
         if width == 4 && is_tfloat32(t) {
             self.uses_float = true
-            if text_has_xmm(v) { self.emit(format("cvtsd2ss {}, %xmm0", v)) }
-            else {
-                self.emit(format("movq {}, %xmm0", v))
-                self.emit("cvtsd2ss %xmm0, %xmm0")
-            }
+            // narrowed in %xmm0 itself, which a whole-register move filled
+            // first: `cvtsd2ss %xmmN, %xmm0` would wait for %xmm0's last
+            // value too (MYLA-950)
+            if text_has_xmm(v) { if v != "%xmm0" { self.emit(format("movapd {}, %xmm0", v)) } }
+            else { self.emit(format("movq {}, %xmm0", v)) }
+            self.emit("cvtsd2ss %xmm0, %xmm0")
             self.emit(format("movss %xmm0, {}", dst))
             return
         }
@@ -829,6 +834,19 @@ impl CodeGen {
                                     self.emit(format("andq ${}, %rax", (one << (k as int64)) - 1))
                                 }
                                 // in range already, as `emit_int_op`'s (MYLA-251)
+                                if !same_int(t, rt) { self.wrap(rt) }
+                            } else if k > 0 && k < 63 && op == "/" {
+                                // a signed one: rounded toward zero, so a
+                                // negative dividend gets 2^k - 1 added before
+                                // the arithmetic shift, not `cqto; idiv`
+                                // (MYLA-368: `(lo + hi) / 2` in a binary
+                                // search); the register holds the value
+                                // sign-extended, and %rdx is idiv's scratch
+                                self.emit("movq %rax, %rdx")
+                                self.emit("sarq $63, %rdx")
+                                self.emit(format("shrq ${}, %rdx", 64 - k))
+                                self.emit("addq %rdx, %rax")
+                                self.emit(format("sarq ${}, %rax", k))
                                 if !same_int(t, rt) { self.wrap(rt) }
                             } else {
                                 self.load_temp(b, "rcx", temp_base)

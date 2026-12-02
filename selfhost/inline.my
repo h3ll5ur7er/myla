@@ -22,6 +22,9 @@ from .ir import IrFunc, IrBlock, Inst, Term, Slot, ENV_WORD, successors
 // The most instructions (debug ones aside) and blocks a body may have, of
 // those its entry reaches (a `return` leaves an unreachable block behind).
 const MAX_INSTS: int32 = 32
+// A method's: its receiver's fields are loaded and stored through `self`,
+// which takes instructions a function of the same lines doesn't (MYLA-947).
+const MAX_METHOD_INSTS: int32 = 48
 const MAX_BLOCKS: int32 = 16
 // The most lines a declaration may have to be lowered as a candidate.
 const MAX_LINES: int32 = 16
@@ -96,17 +99,24 @@ fun debug_only(i: Inst) -> bool {
     }
 }
 
-// Whether the lowered function `f` may be copied into its callers.
-pub fun inlinable(f: IrFunc) -> bool {
+// Whether the lowered function `f` may be copied into its callers. A
+// `method` (MYLA-947) may also take its receiver, and give an aggregate
+// result, by address (a parameter word holding a pointer: its slot is 8
+// bytes, not the value inline) and call other functions; a function takes
+// and gives scalars and calls nothing.
+pub fun inlinable(f: IrFunc, method: bool) -> bool {
     if f.frame || f.instances.len() > 0 || f.order.len() == 0 {
         return false
     }
     match f.ret {
-        Some(t) => { if !plain_scalar(t) { return false } },
+        Some(t) => { if !plain_scalar(t) && !(method && sret_slot(f)) { return false } },
         None => {},
     }
     for s in f.slots {
-        if s.owns || s.inline || s.word == ENV_WORD || !plain_scalar(s.ty) {
+        if s.owns || s.inline || s.word == ENV_WORD {
+            return false
+        }
+        if !plain_scalar(s.ty) && !(method && s.word >= 0 && s.size == 8) {
             return false
         }
     }
@@ -137,7 +147,11 @@ pub fun inlinable(f: IrFunc) -> bool {
         let b = f.blocks[bi]
         bi += 1
         for i in b.insts {
-            if !copyable(i) {
+            let call = match i {
+                Inst.Call(d, name, args) => method,
+                _ => false,
+            }
+            if !copyable(i) && !call {
                 return false
             }
             if !debug_only(i) && reach[bi - 1] {
@@ -155,7 +169,36 @@ pub fun inlinable(f: IrFunc) -> bool {
             return false
         }
     }
-    return n <= MAX_INSTS
+    return n <= MAX_INSTS || (method && n <= MAX_METHOD_INSTS)
+}
+
+// Whether `f` gives its result through an address its caller passes (an
+// aggregate's: the slot `__sret`, argument word 0).
+fun sret_slot(f: IrFunc) -> bool {
+    return f.slots.len() > 0 && f.slots[0].word == 0 && f.slots[0].name == "__sret"
+}
+
+// Whether the copyable body `f` has nothing that reports a position: no
+// check, trap, division (by zero) or arithmetic checked for overflow
+// (`checked`). A copy in another module's function would report its own
+// file with the callee's line (MYLA-947).
+pub fun reports_no_position(f: IrFunc, checked: bool) -> bool {
+    for b in f.blocks {
+        for i in b.insts {
+            match i {
+                Inst.Check(v, kind, pos) => { return false },
+                Inst.Bin(d, op, lt, rt, a, b2, pos) => { if op == "/" || op == "%" || checked { return false } },
+                Inst.Un(d, op, t, a) => { if checked { return false } },
+                Inst.Cast(d, from_t, to_t, a) => { if checked { return false } },
+                _ => {},
+            }
+        }
+        match b.term {
+            Term.Trap(kind, pos) => { return false },
+            _ => {},
+        }
+    }
+    return true
 }
 
 // A temporary of the callee as the caller's (-1, none, stays): the
@@ -217,8 +260,26 @@ fun moved(i: Inst, to: int32, so: int32, sub: [int32]) -> Inst {
         Inst.Intr(d, op, args) => Inst.Intr(tmp(d, to, sub), op, tmps(args, to, sub)),
         Inst.Global(d, sym, w) => Inst.Global(tmp(d, to, sub), sym, w),
         Inst.Check(v, kind, pos) => Inst.Check(tmp(v, to, sub), kind, pos),
+        Inst.Call(d, name, args) => Inst.Call(tmp(d, to, sub), name, tmps(args, to, sub)),
         _ => i,
     }
+}
+
+// The slot whose address the temporary `t` of `f` holds (`addr`), or -1.
+fun addr_slot(f: IrFunc, t: int32) -> int32 {
+    for b in f.blocks {
+        for i in b.insts {
+            match i {
+                Inst.Addr(d, s) => {
+                    if d == t {
+                        return s
+                    }
+                },
+                _ => {},
+            }
+        }
+    }
+    return -1
 }
 
 // `f` with each call to one of `names` (whose lowered bodies are `bodies`,
@@ -260,6 +321,18 @@ pub fun inline_calls(f: IrFunc, names: [str], bodies: [IrFunc]) -> IrFunc {
                         c += 1
                     }
                 },
+                // a method's aggregate result (MYLA-947)
+                Inst.CallSret(name, r, args) => {
+                    if j == keep { j += 1; continue }
+                    var c = 0
+                    while c < names.len() {
+                        if names[c] == name {
+                            at = j
+                            which = c
+                        }
+                        c += 1
+                    }
+                },
                 _ => {},
             }
             j += 1
@@ -269,11 +342,20 @@ pub fun inline_calls(f: IrFunc, names: [str], bodies: [IrFunc]) -> IrFunc {
         }
         let callee = bodies[which]
         var d = -1
+        var sret = -1
         var args: [int32] = []
         match g.blocks[bi].insts[at] {
             Inst.Call(dd, name, aa) => {
                 d = dd
                 args = aa
+            },
+            // the result's address is the callee's argument word 0
+            Inst.CallSret(name, r, aa) => {
+                args = [r]
+                for a in aa {
+                    args.push(a)
+                }
+                sret = r
             },
             _ => {},
         }
@@ -304,6 +386,14 @@ pub fun inline_calls(f: IrFunc, names: [str], bodies: [IrFunc]) -> IrFunc {
         // what followed the call, in a block after the copy's
         let cont = bo + callee.blocks.len()
         var rest: [Inst] = []
+        // a result through an address: the slot it names holds a value
+        // once the copy has run, as after the call (the ownership verifier)
+        if sret >= 0 {
+            let k = addr_slot(g, sret)
+            if k >= 0 {
+                rest.push(Inst.Init(k))
+            }
+        }
         var r = at + 1
         while r < g.blocks[bi].insts.len() {
             rest.push(g.blocks[bi].insts[r])
