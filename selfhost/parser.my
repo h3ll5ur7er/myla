@@ -36,6 +36,8 @@ enum ListPart {
 }
 
 // The value of a list literal's part, a hole for an `if` or a `for`.
+#test(ListPart.Value(expr_of("x"), 0, 1))[expr_of("x")]
+#test(ListPart.Cond(stmt_of("if c { 1 }"), 0, 5))[Expr { id: 3, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 11 }, kind: ExprKind.Hole }]
 fun part_value(p: ListPart) -> Expr {
     return match p {
         ListPart.Value(e, a, b) => e,
@@ -45,6 +47,11 @@ fun part_value(p: ListPart) -> Expr {
 }
 
 // Whether the `if` statement `st` has an `else` at its every level.
+#test(stmt_of("if a { 1 } else { 2 }"))[true]
+#test(stmt_of("if a { 1 } else if b { 2 } else { 3 }"))[true]
+#test(stmt_of("if a { 1 } else if b { 2 }"))[false]
+#test(stmt_of("if a { 1 }"))[false]
+#test(stmt_of("x"))[false]
 fun has_final_else(st: Stmt) -> bool {
     return match st.kind {
         StmtKind.IfS(c, t, el) => match el {
@@ -59,6 +66,10 @@ fun has_final_else(st: Stmt) -> bool {
 // Whether the statements of the `for` element `st` before each value are
 // `let`s and `var`s only (or `if`s of such blocks): what a witness lambda
 // may hold without changing what they do (MYLA-988).
+#test(stmt_of("for x in xs {\n    let y = x\n    return y\n}"))[true]
+#test(stmt_of("for x in xs {\n    if x > 0 { return x }\n}"))[true]
+#test(stmt_of("for x in xs {\n    n += 1\n    return x\n}"))[false]
+#test(stmt_of("for x in xs { x }"))[false]
 fun lets_only(st: Stmt) -> bool {
     return match st.kind {
         StmtKind.ForS(v, a, b, body, it) => block_lets_only(body),
@@ -71,6 +82,9 @@ fun lets_only(st: Stmt) -> bool {
     }
 }
 
+#test(Block { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 1 }, stmts: [] })[true]
+#test(Block { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 1 }, stmts: [stmt_of("let y = 1")] })[false]
+#test(Block { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 1 }, stmts: [stmt_of("let y = 1"), stmt_of("return y")] })[true]
 fun block_lets_only(b: Block) -> bool {
     var i = 0
     while i < b.stmts.len() {
