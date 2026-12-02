@@ -15,15 +15,16 @@
 from std.process import run, Output, ExitStatus, SpawnError
 from std.io import write, eprintln, errno_text
 from std.fs import write_to_file, remove_file
-from .loader import load_program_opts, LoadOptions, for_target, for_host, copied_modules, file_of, Loaded, type_errors, warning_reports, in_stdlib, normalize, is_absolute, is_std_module, std_tree_root, same_dir
+from .loader import load_program_opts, load_options, LoadOptions, for_target, for_host, copied_modules, file_of, Loaded, type_errors, warning_reports, in_stdlib, normalize, is_absolute, is_std_module, std_tree_root, same_dir
 from .stdroot import EMBEDDED_ROOT
-from .target import Target, Os, parse_target, host, toolchain, with_files, with_libs, missing_tool, unsupported
+from .target import Target, Os, parse_target, host, toolchain, with_files, with_libs, missing_tool, unsupported, targets
 from .diag import render, Report
 from .checker import build_checker_lazy, Checker, CheckErr
 from .codegen import new_codegen
 from .dwarf import read_gdb_script
 from .interp import new_interp, RtError, TestRun, TestOptions, sched_from_env, time_from_env
-from .harness import harness_source, Harness, runner_case
+from .harness import harness_source, Harness, Case, runner_case
+from .ast import Expected
 from std.test import cut_run, case_outcome, case_lines, record_head, output_within, timed_out, run_code
 from std.process import command, env, exit
 from std.time import now_ns
@@ -113,6 +114,8 @@ fun compile_asm(entry: str, given: LoadOptions, debug: bool, checked: bool, targ
 // relative `.json` and an imported module's `std.json` were two); written
 // absolute where the root can't be written as the file is (`yaml.my` in
 // `lib/std`).
+#test("main.my", load_options(""))[("main.my", load_options(""))] // no library: as it is
+#test("lib/std/x.my", load_options("lib"))[("lib/std/x.my", load_options("lib"))] // written under the root as named
 fun own_library(file: str, opts: LoadOptions) -> (str, LoadOptions) {
     var o = opts
     if opts.stdlib_root != EMBEDDED_ROOT {
@@ -502,6 +505,7 @@ fun resumed_tests(h: Harness, exe: str, lead: [str], program: str, dir: str, sec
 // The command the harness runs under: none for this machine's target, else
 // MYLA_EMULATOR's words, else the target's own (qemu-aarch64 for aarch64
 // Linux; none for wasm32).
+#test(host())[[]] // the machine's own target runs as it is
 pub fun emulator(target: Target) -> [str] {
     if target.name == host().name { return [] }
     match env("MYLA_EMULATOR") {
@@ -553,6 +557,9 @@ fun split_words(text: str) -> [str] {
 // counts; when it ended without one (status `code`, its stderr `err`), the
 // case it stopped at failed with the runtime error on stderr, the rest
 // weren't run.
+#test(Harness { source: "", cases: [Case { name: "f #1", kind: Expected.Value, func: "f" }] }, "PASS  f #1\n\n1/1 passed.\n", "", 0)[TestRun { report: ["PASS  f #1\n"], passed: 1, total: 1 }] // up to the blank line before the summary
+#test(Harness { source: "", cases: [Case { name: "f #1", kind: Expected.Value, func: "f" }, Case { name: "f #2", kind: Expected.Value, func: "f" }, Case { name: "g", kind: Expected.Value, func: "g" }] }, "PASS  f #1\n", "runtime error: index out of range\n", 1)[TestRun { report: ["PASS  f #1\n", "FAIL  f #2: runtime error: index out of range\n", "FAIL  g: not run (an earlier failure ended the run)\n"], passed: 1, total: 3 }] // the case it stopped at, with the error
+#test(Harness { source: "", cases: [Case { name: "f #1", kind: Expected.Value, func: "f" }] }, "", "", 139)[TestRun { report: ["FAIL  f #1: the harness ended with status 139\n"], passed: 0, total: 1 }]
 pub fun harness_report(h: Harness, stdout: str, err: str, code: int32) -> TestRun {
     var lines: [str] = []
     var passed = 0
@@ -679,6 +686,9 @@ fun removed(path: str) -> bool {
 // lld-link for Windows, linking the import libraries `libs`
 // (`import_files`, D211, MYLA-702, MYLA-722). With `debug` (`-g`) the
 // link keeps the debug information (the toolchain's `debug_link`, MYLA-757).
+#test(targets()[0], targets()[0], "a.s", "a.o", "a", [], false)[(["as", "--64", "-o", "a.o", "a.s"], ["ld", "-o", "a", "a.o"])] // the host's own: GNU as and ld
+#test(targets()[1], targets()[0], "a.s", "a.o", "a", [], false)[(["clang", "--target=aarch64-linux-gnu", "-c", "-o", "a.o", "a.s"], ["ld.lld", "-static", "-o", "a", "a.o"])] // another Linux: clang and lld (MYLA-163)
+#test(targets()[3], targets()[0], "a.s", "a.o", "a.exe", ["k.lib", "u.lib"], true)[(["clang", "--target=x86_64-pc-windows-msvc", "-c", "-o", "a.o", "a.s"], ["lld-link", "/nologo", "/Brepro", "/subsystem:console", "/entry:_start", "/nodefaultlib", "/stack:125829120", "/out:a.exe", "a.o", "k.lib", "u.lib", "/debug:dwarf", "/opt:ref"])] // the libraries for `{libs}`, `-g`'s words last (MYLA-757)
 pub fun build_commands(target: Target, host: Target, asm: str, obj: str, out: str, libs: [str], debug: bool = false) -> ([str], [str]) {
     let tools = toolchain(target, host)
     let files = ["asm": asm, "obj": obj, "out": out]
@@ -700,6 +710,8 @@ pub fun import_files(out: str, dll: str) -> (str, str) {
 // The command line that makes the import library of the system DLL `dll`
 // from its list (`import_files`, `def_text`) for `target` on `host`; [] for
 // a target without one (all but Windows, D211).
+#test(targets()[3], targets()[0], "build/a", "kernel32.dll")[["llvm-dlltool", "-m", "i386:x86-64", "-d", "build/a.kernel32.def", "-l", "build/a.kernel32.lib"]]
+#test(targets()[0], targets()[0], "build/a", "kernel32.dll")[[]] // Windows' only (D211)
 pub fun import_command(target: Target, host: Target, out: str, dll: str) -> [str] {
     let (def, lib) = import_files(out, dll)
     return with_files(toolchain(target, host).imports, ["def": def, "lib": lib])
