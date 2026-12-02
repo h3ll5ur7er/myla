@@ -24,6 +24,11 @@ import std.float as fl // floor, round, trunc, sqrt, is_finite, to_bits
 import std.list as list_m // filled
 import std.map as map_m // get
 import std.option as option_m // unwrap_or, expect in the tests
+import std.str as str_m // to_lower, ends_with
+import std.fs as fs
+import std.process as process // env
+from std.io import SeekFrom
+from std.platform import TARGET
 
 // How deep composite glyphs may nest (a component of a component …).
 pub const MAX_DEPTH: int = 8
@@ -75,8 +80,9 @@ impl Format for FontError {
     }
 }
 
-// A parsed face. The first seven fields are its names and metrics (font
-// units); the others say where its tables are in `data` (the whole file).
+// A parsed face. The first nine fields are its names, metrics (font
+// units) and style; the others say where its tables are in `data` (the
+// whole file).
 pub struct Font {
     family: str,
     style: str,
@@ -87,6 +93,10 @@ pub struct Font {
     descender: int,
     line_gap: int,
     glyph_count: int,
+    // the weight class (100 thin to 900 black, 400 regular, 700 bold) and
+    // the slope: OS/2's, else head's macStyle
+    weight: int,
+    italic: bool,
     data: [uint8],
     loca: int,
     long_loca: bool,
@@ -270,11 +280,38 @@ pub fun parse(b: [uint8], index: int = 0) -> Result<Font, FontError> {
     let (name, name_len) = t.find("name")?
     let family = if name >= 0 { name_string(b, name, name + name_len, 1) } else { "" }
     let style = if name >= 0 { name_string(b, name, name + name_len, 2) } else { "" }
+    let (weight, italic) = face_style(b, os2, os2_len, u16at(b, head + 44))
 
     return Ok(Font { family: family, style: style, units_per_em: upem, ascender: ascender, descender: descender,
-        line_gap: line_gap, glyph_count: glyphs, data: b, loca: loca, long_loca: loca_format == 1, glyf: glyf,
+        line_gap: line_gap, glyph_count: glyphs, weight: weight, italic: italic, data: b, loca: loca, long_loca: loca_format == 1, glyf: glyf,
         glyf_end: glyf + glyf_len, hmtx: hmtx, hmtx_end: hmtx + hmtx_len, hmetrics: hmetrics, cmap: sub,
         cmap_end: cmap_off + cmap_len, cmap_format: format, kern: kern, kern_pairs: pairs })
+}
+
+// A face's weight class and slope: OS/2's `usWeightClass` (100 to 1000;
+// 1 to 9 as hundreds, as some old fonts have it) and its `fsSelection`
+// bits ITALIC and OBLIQUE, from the table at `os2` (-1 for none) `len`
+// bytes long, else head's `macStyle` bits (bold: 700, italic).
+#test([0u8, 0u8, 0u8, 0u8, 2u8, 188u8], 0, 6, 0)[(700, false)]
+#test([0u8, 0u8, 0u8, 0u8, 0u8, 7u8], 0, 6, 0)[(700, false)]
+#test([], -1, 0, 3)[(700, true)]
+#test([], -1, 0, 0)[(400, false)]
+fun face_style(b: [uint8], os2: int, len: int, mac: int) -> (int, bool) {
+    var weight = 0
+    var italic = (mac & 2) != 0
+    if os2 >= 0 && len >= 6 {
+        weight = u16at(b, os2 + 4)
+        if weight >= 1 && weight <= 9 {
+            weight *= 100
+        }
+    }
+    if os2 >= 0 && len >= 64 && (u16at(b, os2 + 62) & 0x201) != 0 {
+        italic = true
+    }
+    if weight < 1 || weight > 1000 {
+        weight = if (mac & 1) != 0 { 700 } else { 400 }
+    }
+    return (weight, italic)
 }
 
 // The number of faces in a font file: a collection's count, 1 for a font,
@@ -1234,14 +1271,16 @@ impl LayoutOptions {
 }
 
 // A glyph placed: its pen position on its line's baseline, in pixels from
-// the layout's top left corner, and the byte offset in the text of the
-// character it shows.
+// the layout's top left corner, the byte offset in the text of the
+// character it shows, and the face it comes from (an index of a font
+// set's faces; 0 for a layout with one font).
 #derive(Eq)
 pub struct Placed {
     glyph: int,
     x: float32,
     y: float32,
     offset: int,
+    face: int,
 }
 
 // A line of a layout: the bytes of the text it holds (`start` to `end`:
@@ -1430,9 +1469,12 @@ struct LineRec {
     width: float64,
 }
 
+// Lays text out. A glyph is named by a code, `face << 16 | glyph`, so that
+// a font set's faces can share the layout (a face has at most 65535
+// glyphs); the code of the first face's glyph is the glyph.
 struct Layouter {
-    f: Font,
-    s: float64,
+    faces: [Font],
+    scales: [float64],
     max_w: float64,
     tab_w: float64,
     kerning: bool,
@@ -1452,9 +1494,25 @@ struct Layouter {
 }
 
 impl Layouter {
-    // The kerning of a pair in pixels.
+    // The kerning of a pair of glyph codes in pixels: 0 across faces.
     fun kern(self, a: int, b: int) -> float64 {
-        return if self.kerning { (self.f.kerning(a, b) as float64) * self.s } else { 0.0 }
+        let fa = a >> 16
+        if !self.kerning || fa != b >> 16 {
+            return 0.0
+        }
+        return (self.faces[fa].kerning(a & 0xFFFF, b & 0xFFFF) as float64) * self.scales[fa]
+    }
+
+    // The code of `c`'s glyph in the first face that has it, else the
+    // first face's `.notdef` (0).
+    fun lookup(self, c: char) -> int {
+        for i in 0..self.faces.len() {
+            let g = self.faces[i].glyph(c)
+            if g != 0 {
+                return (i << 16) | g
+            }
+        }
+        return 0
     }
 
     // Ends the current line at byte `end`; the next starts at byte `next`.
@@ -1482,7 +1540,7 @@ impl Layouter {
                 if self.prev >= 0 {
                     self.pen += self.kern(self.prev, g)
                 }
-                self.pen += (self.f.advance(g) as float64) * self.s
+                self.pen += self.adv(g)
                 self.prev = g
             }
         }
@@ -1533,7 +1591,11 @@ impl Layouter {
 
     // A glyph's advance in pixels, 0 for none.
     fun adv(self, g: int) -> float64 {
-        return if g < 0 { 0.0 } else { (self.f.advance(g) as float64) * self.s }
+        if g < 0 {
+            return 0.0
+        }
+        let fa = g >> 16
+        return (self.faces[fa].advance(g & 0xFFFF) as float64) * self.scales[fa]
     }
 
     // The kerning of a pair in pixels, 0 when either is no glyph.
@@ -1547,16 +1609,16 @@ impl Layouter {
         if c == '\t' || c == '\n' {
             return self.space
         }
-        return if (c as int) < 0x20 { -1 } else { self.f.glyph(c) }
+        return if (c as int) < 0x20 { -1 } else { self.lookup(c) }
     }
 
     // An ellipsis' glyphs: '…', or three full stops when the font lacks it.
     fun ellipsis(self) -> [int] {
-        let g = self.f.glyph('\u{2026}')
+        let g = self.lookup('\u{2026}')
         if g != 0 {
             return [g]
         }
-        let d = self.f.glyph('.')
+        let d = self.lookup('.')
         return [d, d, d]
     }
 
@@ -1803,7 +1865,7 @@ impl Layouter {
                 pen += self.kern(prev, it.glyph)
             }
             out.push(Item { off: it.off, glyph: it.glyph, x: pen, stop: true })
-            pen += (self.f.advance(it.glyph) as float64) * self.s
+            pen += self.adv(it.glyph)
             prev = it.glyph
         }
         return (pen, out)
@@ -1886,14 +1948,24 @@ fun char_offsets(cs: [char], total: int) -> [int] {
 // characters; with `max_lines` the lines past them go; with a truncation
 // the last line kept, and a line wider than `max_width`, are cut and show
 // an ellipsis.
-#test(tiny(), "AB A", 10.0f32, layout_options())[TextLayout { glyphs: [Placed { glyph: 2, x: 0.0f32, y: 8.0f32, offset: 0 }, Placed { glyph: 3, x: 9.5f32, y: 8.0f32, offset: 1 }, Placed { glyph: 2, x: 22.0f32, y: 8.0f32, offset: 3 }], width: 32.0f32, height: 10.0f32, lines: 1, px: 10.0f32, text_lines: [TextLine { start: 0, end: 4, baseline: 8.0f32, x: 0.0f32, advance: 32.0f32 }], stops: [CaretStop { offset: 0, x: 0.0f32, line: 0 }, CaretStop { offset: 1, x: 9.5f32, line: 0 }, CaretStop { offset: 2, x: 19.5f32, line: 0 }, CaretStop { offset: 3, x: 22.0f32, line: 0 }, CaretStop { offset: 4, x: 32.0f32, line: 0 }], ascent: 8.0f32, descent: 2.0f32, truncated: false }] // kerned: A B is -50 units
-#test(tiny(), "AB A", 10.0f32, layout_options().with_max_width(25.0f32))[TextLayout { glyphs: [Placed { glyph: 2, x: 0.0f32, y: 8.0f32, offset: 0 }, Placed { glyph: 3, x: 9.5f32, y: 8.0f32, offset: 1 }, Placed { glyph: 2, x: 0.0f32, y: 19.0f32, offset: 3 }], width: 19.5f32, height: 21.0f32, lines: 2, px: 10.0f32, text_lines: [TextLine { start: 0, end: 3, baseline: 8.0f32, x: 0.0f32, advance: 22.0f32 }, TextLine { start: 3, end: 4, baseline: 19.0f32, x: 0.0f32, advance: 10.0f32 }], stops: [CaretStop { offset: 0, x: 0.0f32, line: 0 }, CaretStop { offset: 1, x: 9.5f32, line: 0 }, CaretStop { offset: 2, x: 19.5f32, line: 0 }, CaretStop { offset: 3, x: 0.0f32, line: 1 }, CaretStop { offset: 4, x: 10.0f32, line: 1 }], ascent: 8.0f32, descent: 2.0f32, truncated: false }] // wrapped
+#test(tiny(), "AB A", 10.0f32, layout_options())[TextLayout { glyphs: [Placed { glyph: 2, x: 0.0f32, y: 8.0f32, offset: 0, face: 0 }, Placed { glyph: 3, x: 9.5f32, y: 8.0f32, offset: 1, face: 0 }, Placed { glyph: 2, x: 22.0f32, y: 8.0f32, offset: 3, face: 0 }], width: 32.0f32, height: 10.0f32, lines: 1, px: 10.0f32, text_lines: [TextLine { start: 0, end: 4, baseline: 8.0f32, x: 0.0f32, advance: 32.0f32 }], stops: [CaretStop { offset: 0, x: 0.0f32, line: 0 }, CaretStop { offset: 1, x: 9.5f32, line: 0 }, CaretStop { offset: 2, x: 19.5f32, line: 0 }, CaretStop { offset: 3, x: 22.0f32, line: 0 }, CaretStop { offset: 4, x: 32.0f32, line: 0 }], ascent: 8.0f32, descent: 2.0f32, truncated: false }] // kerned: A B is -50 units
+#test(tiny(), "AB A", 10.0f32, layout_options().with_max_width(25.0f32))[TextLayout { glyphs: [Placed { glyph: 2, x: 0.0f32, y: 8.0f32, offset: 0, face: 0 }, Placed { glyph: 3, x: 9.5f32, y: 8.0f32, offset: 1, face: 0 }, Placed { glyph: 2, x: 0.0f32, y: 19.0f32, offset: 3, face: 0 }], width: 19.5f32, height: 21.0f32, lines: 2, px: 10.0f32, text_lines: [TextLine { start: 0, end: 3, baseline: 8.0f32, x: 0.0f32, advance: 22.0f32 }, TextLine { start: 3, end: 4, baseline: 19.0f32, x: 0.0f32, advance: 10.0f32 }], stops: [CaretStop { offset: 0, x: 0.0f32, line: 0 }, CaretStop { offset: 1, x: 9.5f32, line: 0 }, CaretStop { offset: 2, x: 19.5f32, line: 0 }, CaretStop { offset: 3, x: 0.0f32, line: 1 }, CaretStop { offset: 4, x: 10.0f32, line: 1 }], ascent: 8.0f32, descent: 2.0f32, truncated: false }] // wrapped
 pub fun layout(f: Font, text: str, px: float32, opts: LayoutOptions = layout_options()) -> TextLayout {
-    let s = (px as float64) / (f.units_per_em as float64)
-    let space = f.glyph(' ')
-    var l = Layouter { f: f, s: s, max_w: opts.max_width as float64,
-        tab_w: (opts.tab as float64) * (f.advance(space) as float64) * s, kerning: opts.kerning, break_words: opts.break_words,
-        space: space, items: [], recs: [], first: 0, start: 0, pen: 0.0, prev: -1, line_end: 0.0, has_word: false }
+    return layout_faces([f], text, px, opts)
+}
+
+// `text` laid out with the faces of a font set: each character's glyph
+// from the first face that has it, the line metrics the first face's.
+fun layout_faces(faces: [Font], text: str, px: float32, opts: LayoutOptions) -> TextLayout {
+    var scales: [float64] = []
+    for f in faces {
+        scales.push((px as float64) / (f.units_per_em as float64))
+    }
+    var l = Layouter { faces: faces, scales: scales, max_w: opts.max_width as float64, tab_w: 0.0,
+        kerning: opts.kerning, break_words: opts.break_words, space: 0, items: [], recs: [], first: 0, start: 0,
+        pen: 0.0, prev: -1, line_end: 0.0, has_word: false }
+    l.space = l.lookup(' ')
+    l.tab_w = (opts.tab as float64) * l.adv(l.space)
     let cs = text.chars()
     let n = cs.len()
     let offs = char_offsets(cs, text.len())
@@ -1912,7 +1984,7 @@ pub fun layout(f: Font, text: str, px: float32, opts: LayoutOptions = layout_opt
         l.space_run(cs, offs, i, j)
         var word: [Item] = []
         while j < n && cs[j] != '\n' && !is_space(cs[j]) {
-            let g = if (cs[j] as int) >= 0x20 { f.glyph(cs[j]) } else { -1 }
+            let g = if (cs[j] as int) >= 0x20 { l.lookup(cs[j]) } else { -1 }
             word.push(Item { off: offs[j], glyph: g, x: 0.0, stop: true })
             j += 1
         }
@@ -1923,7 +1995,7 @@ pub fun layout(f: Font, text: str, px: float32, opts: LayoutOptions = layout_opt
         l.finish_line(offs[n], offs[n])
     }
     let truncated = l.truncate(opts, cs, offs, offs[n])
-    return finish_layout(f, l, s, px, opts, offs[n], truncated)
+    return finish_layout(faces[0], l, scales[0], px, opts, offs[n], truncated)
 }
 
 fun finish_layout(f: Font, l: Layouter, s: float64, px: float32, opts: LayoutOptions, total: int, truncated: bool) -> TextLayout {
@@ -1949,7 +2021,7 @@ fun finish_layout(f: Font, l: Layouter, s: float64, px: float32, opts: LayoutOpt
             let it = l.items[i]
             let x = (it.x + off) as float32
             if it.glyph >= 0 {
-                out.push(Placed { glyph: it.glyph, x: x, y: y, offset: it.off })
+                out.push(Placed { glyph: it.glyph & 0xFFFF, x: x, y: y, offset: it.off, face: it.glyph >> 16 })
             }
             if it.stop {
                 stops.push(CaretStop { offset: it.off, x: x, line: k })
@@ -1988,23 +2060,376 @@ pub fun measure(f: Font, text: str, px: float32) -> (float32, float32) {
     return (l.width, l.height)
 }
 
+// --- font sets, styles and the system's fonts -----------------------------------
+
+// Faces tried in turn: a layout takes each character's glyph from the first
+// face that has it, so that one text can mix scripts, symbols and emoji
+// that no single font covers. Each `Placed` glyph names its face (an index
+// of `faces`); the line metrics are the first face's.
+pub struct FontSet {
+    faces: [Font],
+}
+
+// A set of `faces`, tried in this order.
+pub fun font_set(faces: [Font]) -> FontSet {
+    return FontSet { faces: faces }
+}
+
+impl FontSet {
+    // The index of the first face with a glyph for `c`; 0 (whose `.notdef`
+    // shows it) when none has.
+    fun face_for(self, c: char) -> int {
+        for i in 0..self.faces.len() {
+            if self.faces[i].glyph(c) != 0 {
+                return i
+            }
+        }
+        return 0
+    }
+
+    // `text` laid out as `layout` does it, each character's glyph from the
+    // first face that has it; kerning applies between glyphs of one face.
+    // A set without faces lays nothing out.
+    fun layout(self, text: str, px: float32, opts: LayoutOptions = layout_options()) -> TextLayout {
+        let faces = if self.faces.len() > 0 { self.faces } else { [empty_font()] }
+        return layout_faces(faces, text, px, opts)
+    }
+
+    // The size the set's `layout` gives `text` with the default options.
+    fun measure(self, text: str, px: float32) -> (float32, float32) {
+        let l = self.layout(text, px, layout_options())
+        return (l.width, l.height)
+    }
+}
+
+// A face of no glyphs, the stand-in for an empty set's first face.
+fun empty_font() -> Font {
+    return Font { family: "", style: "", units_per_em: 1000, ascender: 0, descender: 0, line_gap: 0, glyph_count: 0,
+        weight: 400, italic: false, data: [], loca: 0, long_loca: false, glyf: 0, glyf_end: 0, hmtx: 0, hmtx_end: 0,
+        hmetrics: 1, cmap: 0, cmap_end: 0, cmap_format: 4, kern: 0, kern_pairs: 0 }
+}
+
+// How far weight `w` is from the weight `want` asked for, as CSS chooses
+// (smaller is nearer): from 400 to 500, the weights up to 500 first, then
+// the lighter ones, then the heavier; below 400 the lighter first; above
+// 500 the heavier first.
+#test(400, 500)[100]
+#test(400, 300)[1100]
+#test(400, 600)[2200]
+#test(700, 400)[1300]
+fun weight_rank(want: int, w: int) -> int {
+    if want >= 400 && want <= 500 {
+        if w >= want && w <= 500 {
+            return w - want
+        }
+        return if w < want { 1000 + (want - w) } else { 2000 + (w - want) }
+    }
+    if want < 400 {
+        return if w <= want { want - w } else { 1000 + (w - want) }
+    }
+    return if w >= want { w - want } else { 1000 + (want - w) }
+}
+
+// The index of the style nearest `weight` and `italic` among `styles`
+// (weight, italic): the slope first (an italic face for italic, else an
+// upright one), then the weight by `weight_rank`, the first of equals; -1
+// for none.
+#test([(400, false), (700, false), (400, true)], 700, true)[2]
+#test([(400, false), (700, false)], 600, false)[1]
+#test([], 400, false)[-1]
+fun nearest_style(styles: [(int, bool)], weight: int, italic: bool) -> int {
+    var best = -1
+    var rank = 0
+    for i in 0..styles.len() {
+        let (w, it) = styles[i]
+        let r = weight_rank(weight, w) + (if it == italic { 0 } else { 100000 })
+        if best < 0 || r < rank {
+            best = i
+            rank = r
+        }
+    }
+    return best
+}
+
+// The face of a family's `faces` (regular, bold, italic, bold italic …)
+// nearest the weight (400 regular, 700 bold) and slope asked for, by
+// their OS/2 weight classes and slopes; `None` for no faces.
+#test([], 400, false)[None]
+pub fun choose(faces: [Font], weight: int, italic: bool) -> Option<Font> {
+    var styles: [(int, bool)] = []
+    for f in faces {
+        styles.push((f.weight, f.italic))
+    }
+    let i = nearest_style(styles, weight, italic)
+    return if i < 0 { None } else { Some(faces[i]) }
+}
+
+// A face of a font file the system has: its path, its index in a
+// collection (0 for a `.ttf`), its names and its style.
+#derive(Eq)
+pub struct FaceInfo {
+    path: str,
+    index: int,
+    family: str,
+    style: str,
+    weight: int,
+    italic: bool,
+}
+
+// Where the system keeps fonts, for `scan`: on Linux `/usr/share/fonts`,
+// `/usr/local/share/fonts`, `~/.fonts` and `~/.local/share/fonts` (or
+// `$XDG_DATA_HOME/fonts`); on Windows `%WINDIR%\Fonts` and the user's
+// (`%LOCALAPPDATA%\Microsoft\Windows\Fonts`); none on wasm32, which has no
+// system.
+pub fun system_dirs() -> [str] {
+    if TARGET == "wasm32-wasi" {
+        return []
+    }
+    if TARGET == "x86_64-windows" {
+        var dirs: [str] = []
+        let win = process.env("WINDIR").unwrap_or(process.env("SystemRoot").unwrap_or("C:\\Windows"))
+        dirs.push(f"{win}\\Fonts")
+        if let Some(local) = process.env("LOCALAPPDATA") {
+            dirs.push(f"{local}\\Microsoft\\Windows\\Fonts")
+        }
+        return dirs
+    }
+    var dirs = ["/usr/share/fonts", "/usr/local/share/fonts"]
+    let home = process.env("HOME").unwrap_or("")
+    if home.len() > 0 {
+        dirs.push(f"{home}/.fonts")
+    }
+    let data = process.env("XDG_DATA_HOME").unwrap_or("")
+    if data.len() > 0 {
+        dirs.push(f"{data}/fonts")
+    } else if home.len() > 0 {
+        dirs.push(f"{home}/.local/share/fonts")
+    }
+    return dirs
+}
+
+// The families tried, in order, for the system's sans serif: what Linux
+// desktops and Windows install; none on wasm32.
+pub fun default_families() -> [str] {
+    if TARGET == "wasm32-wasi" {
+        return []
+    }
+    if TARGET == "x86_64-windows" {
+        return ["Segoe UI", "Arial", "Tahoma", "Verdana"]
+    }
+    return ["DejaVu Sans", "Liberation Sans", "Noto Sans", "Cantarell", "Ubuntu", "FreeSans", "Arial"]
+}
+
+// A font file read a part at a time.
+struct FontFile {
+    f: fs.File,
+    size: int,
+}
+
+impl FontFile {
+    // `n` bytes from `at`; `None` past the end or on an error.
+    fun read_at(var self, at: int, n: int) -> Option<[uint8]> {
+        if at < 0 || n < 0 || at + n > self.size {
+            return None
+        }
+        match self.f.seek(SeekFrom.Start(at as int64)) {
+            Ok(_) => {}
+            Err(_) => { return None }
+        }
+        var out: [uint8] = []
+        while out.len() < n {
+            let Ok(part) = self.f.read(n - out.len()) else {
+                return None
+            }
+            if part.len() == 0 {
+                return None
+            }
+            for v in part {
+                out.push(v)
+            }
+        }
+        return Some(out)
+    }
+
+    // The face whose table directory is at `dir`: its names from `name`,
+    // its style from `OS/2` and `head`; only those tables are read. `None`
+    // for no TrueType face.
+    fun face(var self, dir: int, path: str, index: int) -> Option<FaceInfo> {
+        let hdr = self.read_at(dir, 12)?
+        if u32at(hdr, 0) != 0x00010000i64 && !tag_at(hdr, 0, "true") {
+            return None
+        }
+        let count = u16at(hdr, 4)
+        let recs = self.read_at(dir + 12, 16 * count)?
+        var family = ""
+        var style = ""
+        var os2: [uint8] = []
+        var mac = 0
+        for i in 0..count {
+            let r = 16 * i
+            let off = u32at(recs, r + 8) as int
+            let len = u32at(recs, r + 12) as int
+            if tag_at(recs, r, "name") && len <= 1048576 {
+                let b = self.read_at(off, len)?
+                family = name_string(b, 0, len, 16)
+                if family.len() == 0 {
+                    family = name_string(b, 0, len, 1)
+                }
+                style = name_string(b, 0, len, 17)
+                if style.len() == 0 {
+                    style = name_string(b, 0, len, 2)
+                }
+            } else if tag_at(recs, r, "OS/2") && len >= 6 {
+                os2 = self.read_at(off, if len > 64 { 64 } else { len })?
+            } else if tag_at(recs, r, "head") && len >= 54 {
+                let h = self.read_at(off + 44, 2)?
+                mac = u16at(h, 0)
+            }
+        }
+        let (weight, italic) = face_style(os2, if os2.len() > 0 { 0 } else { -1 }, os2.len(), mac)
+        return Some(FaceInfo { path: path, index: index, family: family, style: style, weight: weight, italic: italic })
+    }
+}
+
+// The faces of the font file at `path` (a `.ttf`, or each of a `.ttc`'s);
+// none for a file that isn't one or can't be read.
+fun scan_file(path: str) -> [FaceInfo] {
+    var out: [FaceInfo] = []
+    let Ok(md) = fs.metadata(path) else {
+        return out
+    }
+    let Ok(f) = fs.open(path) else {
+        return out
+    }
+    var file = FontFile { f: f, size: md.size as int }
+    if let Some(hdr) = file.read_at(0, 12) {
+        if tag_at(hdr, 0, "ttcf") {
+            let n = u32at(hdr, 8) as int
+            if n > 0 && n <= 256 {
+                if let Some(offs) = file.read_at(12, 4 * n) {
+                    for i in 0..n {
+                        if let Some(info) = file.face(u32at(offs, 4 * i) as int, path, i) {
+                            out.push(info)
+                        }
+                    }
+                }
+            }
+        } else if let Some(info) = file.face(0, path, 0) {
+            out.push(info)
+        }
+    }
+    let closed = file.f.close()
+    return out
+}
+
+// The faces of the `.ttf` and `.ttc` files in `dirs` and their
+// subdirectories (8 deep at most), in the order of their paths, each
+// file's faces in its order. Only each file's table directory and its
+// `name`, `OS/2` and `head` tables are read; directories that aren't there
+// and files that aren't fonts are passed over. The scan reads every file:
+// keep its result.
+pub fun scan(dirs: [str]) -> [FaceInfo] {
+    var out: [FaceInfo] = []
+    for d in dirs {
+        for info in scan_dir(d, 0) {
+            out.push(info)
+        }
+    }
+    return out
+}
+
+// The faces `scan` finds in `dir`, `depth` below a directory it was given.
+fun scan_dir(dir: str, depth: int) -> [FaceInfo] {
+    var out: [FaceInfo] = []
+    let Ok(names) = fs.list_dir(dir) else {
+        return out
+    }
+    let sep = if TARGET == "x86_64-windows" { "\\" } else { "/" }
+    for name in names {
+        let path = f"{dir}{sep}{name}"
+        if fs.is_dir(path) {
+            if depth < 8 {
+                for info in scan_dir(path, depth + 1) {
+                    out.push(info)
+                }
+            }
+            continue
+        }
+        let lower = name.to_lower()
+        if lower.ends_with(".ttf") || lower.ends_with(".ttc") {
+            for info in scan_file(path) {
+                out.push(info)
+            }
+        }
+    }
+    return out
+}
+
+// The face of `family` (by its name, ASCII letters of either case) in a
+// scan's `faces` nearest the weight and slope asked for (as `choose`
+// picks), the first of equals; for an empty family, that of the first of
+// `default_families()` there is. `None` when there is none.
+pub fun find_in(faces: [FaceInfo], family: str, weight: int, italic: bool) -> Option<FaceInfo> {
+    let wanted = if family.len() > 0 { [family] } else { default_families() }
+    for fam in wanted {
+        let key = fam.to_lower()
+        var of: [FaceInfo] = []
+        var styles: [(int, bool)] = []
+        for info in faces {
+            if info.family.to_lower() == key {
+                of.push(info)
+                styles.push((info.weight, info.italic))
+            }
+        }
+        let i = nearest_style(styles, weight, italic)
+        if i >= 0 {
+            return Some(of[i])
+        }
+    }
+    return None
+}
+
+// `find_in` over a scan of `system_dirs()`: the system's face of `family`
+// (or of its sans serif, for an empty family) nearest the weight and
+// slope. Each call scans the directories again: a program that looks for
+// several faces scans once and calls `find_in`. Load the face with
+// `parse(fs.read_bytes(info.path)?, info.index)`.
+pub fun find(family: str, weight: int, italic: bool) -> Option<FaceInfo> {
+    return find_in(scan(system_dirs()), family, weight, italic)
+}
+
 // --- the glyph cache -----------------------------------------------------------
 
-// Glyph masks rasterised once per glyph, size and quarter-pixel offset.
+// Glyph masks rasterised once per face, glyph, size and quarter-pixel
+// offset. `font` is the first of `fonts`, the faces of a font set.
 pub struct GlyphCache {
     font: Font,
-    cache: [(int, uint32, int): Mask],
+    fonts: [Font],
+    cache: [(int, int, uint32, int): Mask],
 }
 
 // An empty cache for `f`.
 pub fun glyph_cache(f: Font) -> GlyphCache {
-    return GlyphCache { font: f, cache: [:] }
+    return GlyphCache { font: f, fonts: [f], cache: [:] }
+}
+
+// An empty cache for the faces of a font set (its first face must be
+// there: a set without faces is a set of no glyphs, whose cache gives
+// none).
+pub fun glyph_cache_for(set: FontSet) -> GlyphCache {
+    let first = if set.faces.len() > 0 { set.faces[0] } else { empty_font() }
+    return GlyphCache { font: first, fonts: set.faces, cache: [:] }
 }
 
 impl GlyphCache {
     // The mask of glyph `g` at `px` with its pen at `(x, y)` (pixels, the
     // baseline): the pen's x rounded to a quarter pixel, its y to a pixel.
     fun mask(var self, g: int, px: float32, x: float32, y: float32) -> Mask {
+        return self.face_mask(0, g, px, x, y)
+    }
+
+    // `mask` for glyph `g` of face `face` (an index of `fonts`).
+    fun face_mask(var self, face: int, g: int, px: float32, x: float32, y: float32) -> Mask {
         let fx = (x as float64).floor()
         var ix = fx as int
         var q = (((x as float64) - fx) * 4.0 + 0.5).floor() as int
@@ -2013,11 +2438,12 @@ impl GlyphCache {
             ix += 1
         }
         let iy = ((y as float64) + 0.5).floor() as int
-        let key = (g, px.to_bits(), q)
+        let key = (face, g, px.to_bits(), q)
         let m = match self.cache.get(key) {
             Some(m) => m
             None => {
-                let r = render_glyph(self.font, g, px, (q as float32) * 0.25f32)
+                let f = if face >= 0 && face < self.fonts.len() { self.fonts[face] } else { self.font }
+                let r = render_glyph(f, g, px, (q as float32) * 0.25f32)
                 self.cache[key] = r
                 r
             }
@@ -2030,7 +2456,7 @@ impl GlyphCache {
     fun masks(var self, l: TextLayout, x: float32, y: float32) -> [Mask] {
         var out: [Mask] = []
         for p in l.glyphs {
-            let m = self.mask(p.glyph, l.px, x + p.x, y + p.y)
+            let m = self.face_mask(p.face, p.glyph, l.px, x + p.x, y + p.y)
             if m.image.width > 0 {
                 out.push(m)
             }
@@ -2411,7 +2837,7 @@ fun scaled_component_offsets() {
         glyf.u32(o)
     }
     let f = Font { family: "", style: "", units_per_em: 1000, ascender: 800, descender: -200, line_gap: 0,
-        glyph_count: 3, data: glyf.b, loca: end, long_loca: true, glyf: 0, glyf_end: end, hmtx: 0, hmtx_end: 0,
+        glyph_count: 3, weight: 400, italic: false, data: glyf.b, loca: end, long_loca: true, glyf: 0, glyf_end: end, hmtx: 0, hmtx_end: 0,
         hmetrics: 1, cmap: 0, cmap_end: 0, cmap_format: 4, kern: 0, kern_pairs: 0 }
     let r2 = 1.41421356f32
     let want = [(vec2(100.0 + 300.0 * r2, 100.0), vec2(1200.0 + 300.0 * r2, 800.0)),
@@ -2511,13 +2937,13 @@ fun layouts() {
     let opts = layout_options()
     // centred within the width: 19.5 and 10 pixels wide lines in 25
     let c = layout(f, "AB A", 10.0, opts.with_max_width(25.0).with_align(Align.Center))
-    assert(c.glyphs == [Placed { glyph: 2, x: 2.75, y: 8.0, offset: 0 }, Placed { glyph: 3, x: 12.25, y: 8.0, offset: 1 },
-        Placed { glyph: 2, x: 7.5, y: 19.0, offset: 3 }])
+    assert(c.glyphs == [Placed { glyph: 2, x: 2.75, y: 8.0, offset: 0, face: 0 }, Placed { glyph: 3, x: 12.25, y: 8.0, offset: 1, face: 0 },
+        Placed { glyph: 2, x: 7.5, y: 19.0, offset: 3, face: 0 }])
     let r = layout(f, "AB A", 10.0, opts.with_max_width(25.0).with_align(Align.Right))
     assert(r.glyphs[0].x == 5.5 && r.glyphs[2].x == 15.0)
     // a tab goes to the next stop, 4 spaces (10 pixels) apart; no kerning across it
     let t = layout(f, "A\tB", 10.0, opts)
-    assert(t.glyphs[1] == Placed { glyph: 3, x: 20.0, y: 8.0, offset: 2 } && t.width == 30.0f32)
+    assert(t.glyphs[1] == Placed { glyph: 3, x: 20.0, y: 8.0, offset: 2, face: 0 } && t.width == 30.0f32)
     // line breaks: a trailing one makes an empty line; nothing makes no line
     let n = layout(f, "A\n", 10.0, opts.with_line_height(2.0))
     assert(n.lines == 2 && n.height == 32.0f32 && n.width == 10.0f32)
@@ -2525,7 +2951,7 @@ fun layouts() {
     assert(empty.glyphs.len() == 0 && empty.width == 0.0f32 && empty.height == 0.0f32 && empty.lines == 0 && empty.px == 10.0f32)
     // spaces at a break are dropped, those that start a paragraph kept
     let s = layout(f, "  A   A", 10.0, opts.with_max_width(16.0))
-    assert(s.glyphs == [Placed { glyph: 2, x: 5.0, y: 8.0, offset: 2 }, Placed { glyph: 2, x: 0.0, y: 19.0, offset: 6 }])
+    assert(s.glyphs == [Placed { glyph: 2, x: 5.0, y: 8.0, offset: 2, face: 0 }, Placed { glyph: 2, x: 0.0, y: 19.0, offset: 6, face: 0 }])
     assert(s.width == 15.0f32)
     // a word longer than the width stays whole
     let w = layout(f, "AAA", 10.0, opts.with_max_width(5.0))
@@ -2535,7 +2961,7 @@ fun layouts() {
     assert(k.glyphs[1].x == 10.0f32)
     // control characters are left out, missing ones are .notdef
     let z = layout(f, "A\rZ", 10.0, opts)
-    assert(z.glyphs == [Placed { glyph: 2, x: 0.0, y: 8.0, offset: 0 }, Placed { glyph: 0, x: 10.0, y: 8.0, offset: 2 }])
+    assert(z.glyphs == [Placed { glyph: 2, x: 0.0, y: 8.0, offset: 0, face: 0 }, Placed { glyph: 0, x: 10.0, y: 8.0, offset: 2, face: 0 }])
 }
 
 #test
@@ -2602,7 +3028,7 @@ fun carets_and_selections() {
     assert(e.lines == 0 && e.caret(0) == (10.0f32, 0.0f32, 10.0f32) && e.offset_at(3.0, 3.0) == 0)
     // offsets are bytes at character boundaries: 'é' (two bytes, .notdef here) and a tab
     let u = layout(f, "A\u{E9}\tB", 10.0, opts)
-    assert(u.glyphs[1] == Placed { glyph: 0, x: 10.0, y: 8.0, offset: 1 } && u.glyphs[2].offset == 4)
+    assert(u.glyphs[1] == Placed { glyph: 0, x: 10.0, y: 8.0, offset: 1, face: 0 } && u.glyphs[2].offset == 4)
     assert(u.caret(2) == u.caret(1) && u.caret(3) == (16.0f32, 0.0f32, 10.0f32) && u.caret(4) == (20.0f32, 0.0f32, 10.0f32))
     assert(u.offset_at(17.0, 5.0) == 3 && u.offset_at(19.0, 5.0) == 4)
     // centred lines: carets and rectangles move with them
@@ -2621,22 +3047,22 @@ fun truncated_layouts() {
     // "AB A B" wraps after "AB A "; one line, cut at the end: "AB" and the ellipsis (trailing spaces trimmed)
     let e = layout(f, "AB A B", 10.0, opts.with_max_lines(1).with_truncation(Truncation.End))
     assert(e.truncated && e.lines == 1 && e.width == 37.5f32 && e.height == 10.0f32)
-    assert(e.glyphs == [Placed { glyph: 2, x: 0.0, y: 8.0, offset: 0 }, Placed { glyph: 3, x: 9.5, y: 8.0, offset: 1 },
-        Placed { glyph: 0, x: 19.5, y: 8.0, offset: 2 }, Placed { glyph: 0, x: 25.5, y: 8.0, offset: 2 },
-        Placed { glyph: 0, x: 31.5, y: 8.0, offset: 2 }])
+    assert(e.glyphs == [Placed { glyph: 2, x: 0.0, y: 8.0, offset: 0, face: 0 }, Placed { glyph: 3, x: 9.5, y: 8.0, offset: 1, face: 0 },
+        Placed { glyph: 0, x: 19.5, y: 8.0, offset: 2, face: 0 }, Placed { glyph: 0, x: 25.5, y: 8.0, offset: 2, face: 0 },
+        Placed { glyph: 0, x: 31.5, y: 8.0, offset: 2, face: 0 }])
     assert(e.text_lines == [TextLine { start: 0, end: 6, baseline: 8.0, x: 0.0, advance: 37.5 }])
     // the cut characters' carets stand before the ellipsis, the end after it
     assert(e.caret(4) == (19.5f32, 0.0f32, 10.0f32) && e.caret(6) == (37.5f32, 0.0f32, 10.0f32))
     assert(e.offset_at(24.0, 5.0) == 2 && e.offset_at(40.0, 5.0) == 6)
     // at the start: the ellipsis, then as much of the end as fits
     let s = layout(f, "AB A B", 10.0, opts.with_max_lines(1).with_truncation(Truncation.Start))
-    assert(s.glyphs == [Placed { glyph: 0, x: 0.0, y: 8.0, offset: 0 }, Placed { glyph: 0, x: 6.0, y: 8.0, offset: 0 },
-        Placed { glyph: 0, x: 12.0, y: 8.0, offset: 0 }, Placed { glyph: 3, x: 18.0, y: 8.0, offset: 5 }])
+    assert(s.glyphs == [Placed { glyph: 0, x: 0.0, y: 8.0, offset: 0, face: 0 }, Placed { glyph: 0, x: 6.0, y: 8.0, offset: 0, face: 0 },
+        Placed { glyph: 0, x: 12.0, y: 8.0, offset: 0, face: 0 }, Placed { glyph: 3, x: 18.0, y: 8.0, offset: 5, face: 0 }])
     assert(s.caret(0).0 == 0.0f32 && s.caret(3).0 == 0.0f32 && s.caret(5).0 == 18.0f32 && s.width == 28.0f32)
     // in the middle: the start and the end around the ellipsis
     let m = layout(f, "AB A B", 10.0, opts.with_max_lines(1).with_truncation(Truncation.Middle))
-    assert(m.glyphs.len() == 5 && m.glyphs[0].glyph == 2 && m.glyphs[1] == Placed { glyph: 0, x: 10.0, y: 8.0, offset: 1 })
-    assert(m.glyphs[4] == Placed { glyph: 3, x: 28.0, y: 8.0, offset: 5 } && m.caret(3).0 == 10.0f32 && m.caret(6).0 == 38.0f32)
+    assert(m.glyphs.len() == 5 && m.glyphs[0].glyph == 2 && m.glyphs[1] == Placed { glyph: 0, x: 10.0, y: 8.0, offset: 1, face: 0 })
+    assert(m.glyphs[4] == Placed { glyph: 3, x: 28.0, y: 8.0, offset: 5, face: 0 } && m.caret(3).0 == 10.0f32 && m.caret(6).0 == 38.0f32)
     // without truncation the lines past the limit go, and nothing is added
     let n = layout(f, "AB A B", 10.0, opts.with_max_lines(1))
     assert(n.truncated && n.lines == 1 && n.glyphs.len() == 3 && n.text_lines[0].end == 6 && n.caret(5).0 == 34.5f32)
@@ -2647,18 +3073,114 @@ fun truncated_layouts() {
     // without a width, the last line kept ends in the ellipsis
     let w = layout(f, "A\nB\nC", 10.0, layout_options().with_max_lines(2).with_truncation(Truncation.End))
     assert(w.lines == 2 && w.text_lines[1] == TextLine { start: 2, end: 5, baseline: 19.0, x: 0.0, advance: 28.0 })
-    assert(w.glyphs.len() == 5 && w.glyphs[1] == Placed { glyph: 3, x: 0.0, y: 19.0, offset: 2 } && w.glyphs[2].offset == 3)
+    assert(w.glyphs.len() == 5 && w.glyphs[1] == Placed { glyph: 3, x: 0.0, y: 19.0, offset: 2, face: 0 } && w.glyphs[2].offset == 3)
     // a word wider than the line is cut where it overflows
     let o = layout(f, "AAAA", 10.0, layout_options().with_max_width(30.0).with_truncation(Truncation.End))
-    assert(o.truncated && o.glyphs.len() == 4 && o.glyphs[1] == Placed { glyph: 0, x: 10.0, y: 8.0, offset: 1 } && o.width == 28.0f32)
+    assert(o.truncated && o.glyphs.len() == 4 && o.glyphs[1] == Placed { glyph: 0, x: 10.0, y: 8.0, offset: 1, face: 0 } && o.width == 28.0f32)
     assert(o.caret(2).0 == 10.0f32 && o.caret(4).0 == 28.0f32)
     // or broken inside, at characters, onto lines of its own
     let b = layout(f, "AB AAAA", 10.0, layout_options().with_max_width(25.0).with_break_words(true))
     assert(b.lines == 3 && !b.truncated && b.width == 20.0f32)
     assert(b.text_lines[1] == TextLine { start: 3, end: 5, baseline: 19.0, x: 0.0, advance: 20.0 } && b.text_lines[2].start == 5)
-    assert(b.glyphs[4] == Placed { glyph: 2, x: 0.0, y: 30.0, offset: 5 } && b.caret(5) == (0.0f32, 22.0f32, 10.0f32))
+    assert(b.glyphs[4] == Placed { glyph: 2, x: 0.0, y: 30.0, offset: 5, face: 0 } && b.caret(5) == (0.0f32, 22.0f32, 10.0f32))
     assert(layout(f, "AB AAAA", 10.0, layout_options().with_max_width(25.0)).lines == 2)
     // broken words with a limit and an ellipsis: "AA", then nothing of "AAAAA" fits beside it
     let bt = layout(f, "AAAAAAA", 10.0, layout_options().with_max_width(25.0).with_break_words(true).with_max_lines(2).with_truncation(Truncation.End))
     assert(bt.lines == 2 && bt.truncated && bt.text_lines[1].start == 2 && bt.glyphs.len() == 2 + 3)
+}
+
+// The test font with its OS/2 weight class, fsSelection and head's
+// macStyle set to `weight`, `selection` and `mac`.
+fun restyled(b: [uint8], weight: int, selection: int, mac: int) -> [uint8] {
+    let t = Tables { b: b, dir: 0, count: u16at(b, 4) }
+    let (os2, _) = t.find("OS/2").expect("OS/2")
+    let (head, _) = t.find("head").expect("head")
+    var c = b
+    c[os2 + 4] = (weight >> 8) as uint8
+    c[os2 + 5] = (weight & 0xFF) as uint8
+    c[os2 + 62] = (selection >> 8) as uint8
+    c[os2 + 63] = (selection & 0xFF) as uint8
+    c[head + 44] = (mac >> 8) as uint8
+    c[head + 45] = (mac & 0xFF) as uint8
+    return c
+}
+
+// A font set takes each character's glyph from the first face that has it
+// (MYLA-978).
+#test
+fun font_sets() {
+    let f = tiny()
+    let g = tiny12()
+    let set = font_set([f, g])
+    assert(set.face_for('A') == 0 && set.face_for('\u{1F600}') == 1 && set.face_for('Z') == 0)
+    // 'A' and 'B' from the first face, kerned; U+1F600, which only the second has, from it, not kerned
+    let l = set.layout("AB\u{1F600}", 10.0)
+    assert(l.glyphs == [Placed { glyph: 2, x: 0.0, y: 8.0, offset: 0, face: 0 }, Placed { glyph: 3, x: 9.5, y: 8.0, offset: 1, face: 0 },
+        Placed { glyph: 4, x: 19.5, y: 8.0, offset: 2, face: 1 }])
+    // the line metrics are the first face's
+    assert(l.ascent == 8.0f32 && l.height == 10.0f32 && set.measure("AB\u{1F600}", 10.0) == (29.5f32, 10.0f32))
+    // the faces the other way round: 'A' and 'B' from the second face's format 12 cmap, its metrics, and
+    // the first face's space, which it lacks
+    let r = font_set([g, f]).layout("AB ", 10.0)
+    assert(r.glyphs[1] == Placed { glyph: 3, x: 9.5, y: 9.0, offset: 1, face: 0 } && r.stops[3].x == 22.0f32)
+    // a cache over the set draws each glyph from its face
+    var cache = glyph_cache_for(set)
+    let ms = cache.masks(l, 0.0, 0.0)
+    assert(ms.len() == 3 && ms[2].image == render_glyph(g, 4, 10.0, 0.5).image && ms[2].x == 19 && cache.count() == 3)
+    assert(layout(f, "AB", 10.0) == font_set([f]).layout("AB", 10.0))
+}
+
+// A family's faces chosen by weight and slope, from OS/2 and head.
+#test
+fun font_styles() {
+    let b = tiny_bytes()
+    let regular = tiny()
+    assert(regular.weight == 400 && !regular.italic)
+    let bold = parse(restyled(b, 700, 0x20, 1), 0).expect("bold")
+    let italic = parse(restyled(b, 400, 1, 2), 0).expect("italic")
+    let bold_italic = parse(restyled(b, 700, 0x21, 3), 0).expect("bold italic")
+    assert(bold.weight == 700 && !bold.italic && italic.italic && bold_italic.weight == 700 && bold_italic.italic)
+    // without a weight class (0) head's macStyle says bold; an oblique face (fsSelection bit 9) is italic
+    let mac = parse(restyled(b, 0, 0, 3), 0).expect("mac")
+    assert(mac.weight == 700 && mac.italic && parse(restyled(b, 0, 0x200, 0), 0).expect("oblique").italic)
+    let faces = [regular, bold, italic, bold_italic]
+    let pick = (w: int, it: bool) => {
+        let f = choose(faces, w, it).expect("a face")
+        return (f.weight, f.italic)
+    }
+    assert(pick(400, false) == (400, false) && pick(700, true) == (700, true) && pick(600, false) == (700, false))
+    assert(pick(300, false) == (400, false) && pick(500, true) == (400, true) && pick(900, true) == (700, true))
+    // no italic face: the upright ones; nothing to choose from: none
+    let upright = choose([regular, bold], 800, true).expect("upright")
+    assert(upright.weight == 700 && !upright.italic && choose([], 400, false).is_none())
+    // CSS's order between 400 and 500: up to 500 first, then lighter, then heavier
+    assert(weight_rank(400, 500) < weight_rank(400, 300) && weight_rank(400, 300) < weight_rank(400, 600))
+    assert(weight_rank(300, 200) < weight_rank(300, 400) && weight_rank(600, 700) < weight_rank(600, 500))
+}
+
+// The system's fonts: a scan that reads each file's name and OS/2 tables,
+// over a temporary directory.
+#test
+fun system_fonts() {
+    let dir = fs.make_temp_dir().expect("a temporary directory")
+    assert(fs.make_dir_all(f"{dir}/a/b").is_ok())
+    let b = tiny_bytes()
+    for (name, data) in [("a/regular.ttf", b), ("a/b/bold.TTF", restyled(b, 700, 0x20, 1)), ("italic.ttf", restyled(b, 400, 1, 2)),
+        ("pair.ttc", tiny_ttc()), ("broken.ttf", b[:30]), ("notes.txt", b)] {
+        assert(fs.write_bytes(f"{dir}/{name}", data).is_ok())
+    }
+    let infos = scan([dir, f"{dir}/missing"])
+    assert(infos.len() == 5)
+    assert(infos[0] == FaceInfo { path: f"{dir}/a/b/bold.TTF", index: 0, family: "Tiny Sans", style: "Regular", weight: 700, italic: false })
+    let find = (family: str, w: int, it: bool) => find_in(infos, family, w, it).map((i: FaceInfo) => f"{i.path[dir.len() + 1:]}#{i.index}").unwrap_or("none")
+    assert(find("tiny sans", 400, false) == "a/regular.ttf#0" && find("Tiny Sans", 700, false) == "a/b/bold.TTF#0")
+    assert(find("TINY SANS", 400, true) == "italic.ttf#0" && find("Tiny Mac\u{E9}", 400, false) == "pair.ttc#1")
+    assert(find("Nothing", 400, false) == "none")
+    // an empty family: the first of the default families found (none here)
+    assert(find_in(infos, "", 400, false).is_none())
+    assert(fs.remove_dir_all(dir).is_ok())
+    // the places to look, per target
+    let dirs = system_dirs()
+    assert(if TARGET == "wasm32-wasi" { dirs.len() == 0 } else { dirs.len() >= 2 })
+    assert(if TARGET == "x86_64-linux" || TARGET == "aarch64-linux" { dirs[0] == "/usr/share/fonts" && default_families()[0] == "DejaVu Sans" } else { true })
 }

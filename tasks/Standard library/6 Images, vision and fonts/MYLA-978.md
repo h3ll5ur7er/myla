@@ -2,7 +2,7 @@
 id: MYLA-978
 title: "std.font: a font set with fallback, and the system's fonts"
 type: feature
-status: todo
+status: in-progress
 priority: medium
 labels: [stdlib, fonts, gui]
 ---

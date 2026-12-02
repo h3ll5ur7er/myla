@@ -127,6 +127,28 @@ fun main() {
     }
     print(f"broken: {parts.join(" / ")}")
 
+    // a family's faces chosen by weight and slope (MYLA-978): the collection holds a regular and a bold face
+    let ttc = "tests/burn/data/images/fonts/MylaTestSans.ttc"
+    let Ok(cb) = fs.read_bytes(ttc) else {
+        print(f"{ttc} not found")
+        return
+    }
+    var faces: [font.Font] = []
+    for i in 0..font.face_count(cb) {
+        if let Ok(face) = font.parse(cb, i) {
+            faces.push(face)
+        }
+    }
+    for (w, it) in [(400, false), (700, false), (900, true)] {
+        if let Some(face) = font.choose(faces, w, it) {
+            print(f"weight {w}, italic {it}: {face.family} {face.style} ({face.weight})")
+        }
+    }
+    // a font set: each character from the first face that has it ('\u{2192}' is in neither, so .notdef)
+    let set = font.font_set([faces[1], f])
+    let mixed = set.layout("Bold \u{2192} text", 12.0)
+    print(f"'\u{2192}' from face {set.face_for('\u{2192}')}, glyph {mixed.glyphs[4].glyph}; {mixed.width:.2} px wide")
+
     let argv = process.args()
     if argv.len() > 1 {
         match fs.write_bytes(argv[1], png.encode(c.image)) {

@@ -57,11 +57,11 @@ c.fill_masks(cache.masks(l, 4.0, 2.0), Paint.Solid(image.rgb(0u8, 0u8, 0u8)))
 pub fun parse(b: [uint8], index: int = 0) -> Result<Font, FontError>   // index: a face of a .ttc collection
 pub fun face_count(b: [uint8]) -> int                                 // a collection's faces, 1 for a font, 0 for neither
 pub struct Font { family: str, style: str, units_per_em: int, ascender: int, descender: int, line_gap: int,
-    glyph_count: int, … }
+    glyph_count: int, weight: int, italic: bool, … }
 pub enum FontError { Truncated, BadSignature, MissingTable(str), Unsupported(str), Corrupt(str), NoFace(int) }
 ```
 
-`parse` reads the tables `head`, `hhea`, `hmtx`, `maxp`, `cmap`, `loca` and `glyf`, which a font must have, and `kern`, `name` and `OS/2` when it has them. It checks where each table is and that the arrays it uses fit, and keeps the file's bytes: the glyphs are read when they are asked for, so parsing takes a few microseconds whatever the font's size. `family` and `style` are the names 1 and 2 of the `name` table: a Windows Unicode record (UTF-16, English first), else a Unicode one, else a Mac Roman one; `""` without a `name` table. `ascender`, `descender` (negative) and `line_gap` are `hhea`'s, or `OS/2`'s typographic metrics when its `USE_TYPO_METRICS` bit says so. Every value is in font units, `units_per_em` to the em, y up from the baseline.
+`parse` reads the tables `head`, `hhea`, `hmtx`, `maxp`, `cmap`, `loca` and `glyf`, which a font must have, and `kern`, `name` and `OS/2` when it has them. It checks where each table is and that the arrays it uses fit, and keeps the file's bytes: the glyphs are read when they are asked for, so parsing takes a few microseconds whatever the font's size. `family` and `style` are the names 1 and 2 of the `name` table: a Windows Unicode record (UTF-16, English first), else a Unicode one, else a Mac Roman one; `""` without a `name` table. `ascender`, `descender` (negative) and `line_gap` are `hhea`'s, or `OS/2`'s typographic metrics when its `USE_TYPO_METRICS` bit says so. Every value is in font units, `units_per_em` to the em, y up from the baseline. `weight` is the face's weight class (100 thin to 900 black: 400 regular, 700 bold), `OS/2`'s `usWeightClass` (1 to 9 read as hundreds), else 700 or 400 by `head`'s `macStyle` bold bit; `italic` is `OS/2`'s `fsSelection` bit ITALIC or OBLIQUE, or `macStyle`'s italic bit.
 
 `FontError` is a bare enum with `message()` and `Format` (D168), separate from std.image's `ImageError`: a font is no image, and its errors name tables and faces. `Truncated` is a file that ends inside its header, its table directory or a table; `BadSignature` one that is no TrueType font; `MissingTable("glyf")` a table the font needs; `Unsupported` CFF outlines (an OpenType `OTTO` font) or a font without a Unicode `cmap` of format 4 or 12; `Corrupt` numbers out of their range (units per em outside 16 to 16384, a `loca` format other than 0 or 1, more horizontal metrics than glyphs); `NoFace(i)` a face index past the file's faces.
 
@@ -97,14 +97,14 @@ pub enum Align { Left, Center, Right }
 pub enum Truncation { None, End, Middle, Start }
 pub struct TextLayout { glyphs: [Placed], width: float32, height: float32, lines: int, px: float32,
     text_lines: [TextLine], stops: [CaretStop], ascent: float32, descent: float32, truncated: bool }
-pub struct Placed { glyph: int, x: float32, y: float32, offset: int }
+pub struct Placed { glyph: int, x: float32, y: float32, offset: int, face: int }
 pub struct TextLine { start: int, end: int, baseline: float32, x: float32, advance: float32 }
 pub struct CaretStop { offset: int, x: float32, line: int }
 ```
 
 `layout` places each character's glyph at its pen position: the pen moves by the glyphs' advances and the `kern` table's pairs (with `kerning`), in pixels, unrounded. A line ends at `\n` and, with a `max_width` other than 0, before a word that would pass it; a word wider than `max_width` stays whole on its line. Spaces at a break are dropped; spaces that start a paragraph indent it. A tab moves the pen to the next multiple of `tab` spaces' width. Lines are `line_height` times the font's line height apart (ascender minus descender plus line gap), the first baseline the ascender below the top. They are aligned within `max_width`, or within the widest line without one. Characters below U+0020 other than `\t` and `\n` are left out, and a character the font lacks is its `.notdef` glyph. With `break_words`, a word wider than `max_width` is broken between characters instead: as many as fit on each line, at least one.
 
-The result holds the placed glyphs (not the spaces, tabs and breaks), each at its pen position on its line's baseline from the layout's top left corner, with the byte offset in the text of the character it shows; `width`, the widest line's advance (trailing spaces not counted); `height`, from the first line's ascender to the last line's descender; the number of lines (0 for an empty text, 2 for a text that ends in `\n`); and the size. `measure` is `layout` with the default options, as `(width, height)`.
+The result holds the placed glyphs (not the spaces, tabs and breaks), each at its pen position on its line's baseline from the layout's top left corner, with the byte offset in the text of the character it shows and its face (0, or an index of a font set's faces); `width`, the widest line's advance (trailing spaces not counted); `height`, from the first line's ascender to the last line's descender; the number of lines (0 for an empty text, 2 for a text that ends in `\n`); and the size. `measure` is `layout` with the default options, as `(width, height)`.
 
 The `with_max_width`, `with_align`, `with_line_height`, `with_tab`, `with_kerning`, `with_max_lines`, `with_truncation` and `with_break_words` methods give a changed copy of the options.
 
@@ -146,6 +146,46 @@ for r in l.selection_rects(3, 10) { // "é au " on the first line, "l" on the se
 
 `examples/text_field.my` draws a selection and a caret this way. Offsets stand at characters (Unicode scalar values, UTF-8 boundaries): a letter with a combining accent is two stops, and a cursor that moves by user-perceived characters waits for std.unicode's grapheme clusters ([[MYLA-983]]).
 
+## Font sets, styles and the system's fonts
+
+```myla fragment
+pub struct FontSet { faces: [Font] }
+pub fun font_set(faces: [Font]) -> FontSet
+// set.layout(text: str, px: float32, opts: LayoutOptions = layout_options()) -> TextLayout
+// set.measure(text: str, px: float32) -> (float32, float32)
+// set.face_for(c: char) -> int
+pub fun choose(faces: [Font], weight: int, italic: bool) -> Option<Font>
+pub struct FaceInfo { path: str, index: int, family: str, style: str, weight: int, italic: bool }
+pub fun system_dirs() -> [str]
+pub fun default_families() -> [str]
+pub fun scan(dirs: [str]) -> [FaceInfo]
+pub fun find_in(faces: [FaceInfo], family: str, weight: int, italic: bool) -> Option<FaceInfo>
+pub fun find(family: str, weight: int, italic: bool) -> Option<FaceInfo>
+pub fun glyph_cache_for(set: FontSet) -> GlyphCache
+```
+
+One font rarely covers a whole text: a symbol, another script or an emoji is another font's ([[MYLA-978]]). A `FontSet` holds faces tried in turn: `set.layout` takes each character's glyph from the first face that has one (`set.face_for(c)` says which; a character none has is the first face's `.notdef`), and each `Placed` glyph names its `face`, an index of `faces`. Each glyph is advanced by its own face's metrics at the size, kerning applies between two glyphs of one face, and the line metrics (ascent, descent, line gap) are the first face's. `font_set([f]).layout(…)` is `layout(f, …)`. `glyph_cache_for(set)` makes a cache that renders each glyph from its face.
+
+Bold and italic are other faces of a family, other files or other faces of a collection. `choose(faces, weight, italic)` picks the face of `faces` nearest a request as CSS does: the slope first (an italic face for italic, else an upright one, and the other way round when there is none), then the weight: from 400 to 500 the weights up to 500 first, then the lighter ones, then the heavier; below 400 the lighter first, above 500 the heavier first.
+
+`scan(dirs)` lists the faces of the `.ttf` and `.ttc` files in directories and their subdirectories (8 deep), reading only each file's table directory and its `name`, `OS/2` and `head` tables: their family (the typographic family, name 16, else name 1), style, weight and slope, with the file's path and the face's index in a collection. `system_dirs()` are the places a system keeps fonts: on Linux `/usr/share/fonts`, `/usr/local/share/fonts`, `~/.fonts` and `~/.local/share/fonts` (or `$XDG_DATA_HOME/fonts`); on Windows `%WINDIR%\Fonts` and the user's `%LOCALAPPDATA%\Microsoft\Windows\Fonts`; none on wasm32. `find_in(faces, family, weight, italic)` is the face of a family (its name in either case) nearest a weight and slope; an empty family stands for the system's sans serif, the first of `default_families()` found (DejaVu Sans, Liberation Sans, Noto Sans, Cantarell, Ubuntu, FreeSans, Arial on Linux; Segoe UI, Arial, Tahoma, Verdana on Windows). `find(family, weight, italic)` scans `system_dirs()` each time it is called (36 ms for 64 faces on a Linux machine, 2026-12-02), so a program that looks for several faces scans once and keeps the result.
+
+```myla fragment
+let faces = font.scan(font.system_dirs())
+let body = font.find_in(faces, "", 400, false)        // e.g. DejaVuSans.ttf, face 0
+let bold = font.find_in(faces, "", 700, false)        // DejaVuSans-Bold.ttf
+let cjk = font.find_in(faces, "IPAGothic", 400, false)
+var loaded: [Font] = []
+for info in [body, cjk] {
+    if let Some(i) = info {
+        loaded.push(font.parse(fs.read_bytes(i.path)?, i.index)?)
+    }
+}
+let set = font.font_set(loaded)                       // Latin from DejaVu Sans, the rest from IPAGothic
+```
+
+No font is built into std.font: that waits for a way to embed a file in a program ([[Project/GUI-plan/Gaps#l6-smaller-ones]]).
+
 ## The glyph cache and drawing
 
 ```myla fragment
@@ -179,4 +219,5 @@ for line in ["first", "second"] {
 
 - `GPOS` pair kerning (the test font's `kern` table has the same pairs), `CFF` outlines (`.otf` fonts are `Unsupported`), WOFF 1, `GSUB` ligatures.
 - Complex shaping (Arabic, Indic), bidirectional text, hinting, colour and bitmap glyphs, subpixel (LCD) antialiasing, vertical metrics and WOFF 2 are out of scope.
+- A font set's line metrics are its first face's: a fallback face with taller glyphs may reach past a line's ascent.
 - Line breaking is at spaces and tabs only (and inside a word with `break_words`, at any character): there is no hyphenation, and Unicode's line-break classes wait for std.unicode ([[MYLA-983]]).

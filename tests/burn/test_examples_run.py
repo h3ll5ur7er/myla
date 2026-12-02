@@ -292,6 +292,10 @@ EXPECTED = {
         "middle: 'The quick…lazy dog', 108.72 px, truncated: true\n"
         "start: '…over the lazy dog', 103.39 px, truncated: true\n"
         'broken: Donau / dampfs / chiff\n'
+        'weight 400, italic false: Myla Test Sans Regular (400)\n'
+        'weight 700, italic false: Myla Test Sans Bold (700)\n'
+        'weight 900, italic true: Myla Test Sans Bold (700)\n'
+        "'→' from face 0, glyph 0; 63.67 px wide\n"
     ),
 }
 
