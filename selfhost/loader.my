@@ -1771,6 +1771,21 @@ impl Renamer {
         return n
     }
 
+    // A trait's name in an impl or a bound: among the names in scope, only a
+    // trait's; a type of the module named like a prelude trait (`enum
+    // Format`) leaves the name to the prelude (MYLA-953).
+    #test(Renamer { env: ["Format": "kinds$Format"], aliases: [:], exports: ["": [:]], vals: [], tys: [], path: "kinds.my", err: None, kinds: ["kinds$Format": "enum"] }, "Format")["Format"]
+    #test(Renamer { env: ["Show": "kinds$Show"], aliases: [:], exports: ["": [:]], vals: [], tys: [], path: "kinds.my", err: None, kinds: ["kinds$Show": "trait"] }, "Show")["kinds$Show"]
+    #test(Renamer { env: ["P": "P"], aliases: [:], exports: ["": [:]], vals: [], tys: [], path: "main.my", err: None, kinds: ["P": "struct"] }, "Show")["Show"]
+    fun trait_name(self, n: str) -> str {
+        let q = self.type_name(n)
+        match self.kinds.get(q) {
+            Some(k) => { if q != n && is_type_kind(k) { return n } },
+            None => {},
+        }
+        return q
+    }
+
     // -- declarations --
 
     fun decl(var self, d: Decl, mid: str) -> Decl {
@@ -1808,7 +1823,7 @@ impl Renamer {
                 var trait2 = itrait
                 match itrait {
                     Some(tn) => {
-                        if contains_byte(tn, '.') { trait2 = Some(self.module_type(tn, target, false)) } else { trait2 = Some(self.type_name(tn)) }
+                        if contains_byte(tn, '.') { trait2 = Some(self.module_type(tn, target, false)) } else { trait2 = Some(self.trait_name(tn)) }
                     },
                     None => {},
                 }
@@ -1834,7 +1849,7 @@ impl Renamer {
             for b in tp.bounds {
                 // `T: json.ToJson`, a module's trait (MYLA-398), reported at
                 // its type parameter: a bound keeps no position of its own
-                if contains_byte(b, '.') { bs.push(self.module_type(b, TypeExpr { id: -1, line: tp.line, col: tp.col, sp: tp.sp, kind: TypeKind.TRef(b, []) }, false)) } else { bs.push(self.type_name(b)) }
+                if contains_byte(b, '.') { bs.push(self.module_type(b, TypeExpr { id: -1, line: tp.line, col: tp.col, sp: tp.sp, kind: TypeKind.TRef(b, []) }, false)) } else { bs.push(self.trait_name(b)) }
             }
             // a generic trait's arguments are types (D171)
             var bargs: [[TypeExpr]] = []

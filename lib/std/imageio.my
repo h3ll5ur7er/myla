@@ -90,6 +90,14 @@ impl Format {
     }
 }
 
+// A format in an f-string's hole is its name (MYLA-953); the spec is ignored.
+impl Format for Format {
+    #test(Format.Tiff, "")["tiff"]
+    fun format(self, spec: str) -> str {
+        return self.name()
+    }
+}
+
 // Every format, in the order of the enum.
 #test()[[Format.Png, Format.Jpeg, Format.Gif, Format.Tiff, Format.Bmp, Format.Pnm, Format.Qoi]]
 pub fun formats() -> [Format] {
