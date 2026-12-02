@@ -205,6 +205,8 @@ impl Lexer {
         return self.cps[self.pos + 1] as int32
     }
 
+    #test(lexer_on("abc"))[99]
+    #test(lexer_on("ab"))[0] // past the end
     fun peek2(self) -> int32 {
         if self.pos + 2 >= self.n { return 0 }
         return self.cps[self.pos + 2] as int32
@@ -671,6 +673,10 @@ impl Lexer {
     // The scalar of the escape whose letter is next (the backslash was at
     // or just before `line`:`col`), in a `literal` ("char" or "string"), the
     // same escapes in both (D72, MYLA-86); -1 after an error.
+    #test(lexer_on("n"), 1, 1, "string")[10]
+    #test(lexer_on("'"), 1, 1, "string")[39] // the same escapes in strings and chars (MYLA-86)
+    #test(lexer_on("u{1F600}"), 1, 1, "char")[128512]
+    #test(lexer_on("x41"), 1, 1, "string")[-1] // no `\x`
     fun scan_escape(var self, line: int32, col: int32, literal: str) -> int32 {
         let esc = self.advance()
         if esc == 117 { return self.scan_unicode_escape(line, col, literal) }
@@ -683,6 +689,12 @@ impl Lexer {
         return -1
     }
 
+    #test(lexer_on("{41}"), 1, 1, "string")[65]
+    #test(lexer_on("{10FFFF}"), 1, 1, "string")[1114111]
+    #test(lexer_on("{110000}"), 1, 1, "string")[-1] // past the last scalar
+    #test(lexer_on("{D800}"), 1, 1, "string")[-1] // a surrogate
+    #test(lexer_on("{}"), 1, 1, "string")[-1]
+    #test(lexer_on("41}"), 1, 1, "string")[-1] // no brace
     fun scan_unicode_escape(var self, line: int32, col: int32, literal: str) -> int32 {
         if self.at_end() || self.advance() != 123 {
             self.fail(line, col, format("expected '{{' after '\\u' in {} literal", literal))
@@ -849,6 +861,9 @@ impl Lexer {
         return TokenKind.EOF            // not an operator character
     }
 
+    #test(lexer_on("\"a\\\"b\" + c"))["\"a\\\"b\""] // over an escaped quote
+    #test(lexer_on("'}' x"))["'}'"]
+    #test(lexer_on("\"ab\nc\""))["\"ab"] // unterminated at the line's end
     fun copy_quoted(var self) -> str {
         var b = StringBuilder()
         let q = self.advance()
@@ -875,6 +890,9 @@ impl Lexer {
 
     // A hole's expression as tokens, and its format spec (D139): the text
     // after its first `:` outside brackets and strings ("" for none).
+    #test(lexer_on("n:>8} b"), 1, 1)[([Token { kind: TokenKind.IDENT, lexeme: "n", line: 1, column: 1, eline: 1, ecol: 2, ival: 0, suffix: "", big: "" }], ">8")] // the spec after the first `:` (D139)
+    #test(lexer_on("m[\"}\"]} b"), 1, 1)[([Token { kind: TokenKind.IDENT, lexeme: "m", line: 1, column: 1, eline: 1, ecol: 2, ival: 0, suffix: "", big: "" }, Token { kind: TokenKind.LBRACKET, lexeme: "[", line: 1, column: 2, eline: 1, ecol: 3, ival: 0, suffix: "", big: "" }, Token { kind: TokenKind.STRING, lexeme: "}", line: 1, column: 3, eline: 1, ecol: 6, ival: 0, suffix: "", big: "" }, Token { kind: TokenKind.RBRACKET, lexeme: "]", line: 1, column: 6, eline: 1, ecol: 7, ival: 0, suffix: "", big: "" }], "")] // a `}` in a string closes nothing
+    #test(lexer_on("n"), 1, 1)[([], "")] // unterminated: an error, no tokens
     fun scan_fstring_hole(var self, fs_line: int32, fs_col: int32) -> ([Token], str) {
         let slice_line = self.line
         let slice_col = self.col
@@ -1072,6 +1090,7 @@ impl Lexer {
         return self.body == 0 && (k == TokenKind.NEWLINE || k == TokenKind.SEMI || k == TokenKind.LBRACE || k == TokenKind.RBRACE)
     }
 
+    #test(lexer_on("ab"), 1, 1, 2)[false] // always, to end a `||` of tries
     fun rewind(var self, p: int32, line: int32, col: int32) -> bool {
         self.pos = p
         self.line = line
@@ -1231,6 +1250,8 @@ impl Lexer {
         return true
     }
 
+    #test(lexer_on(""))[[Token { kind: TokenKind.EOF, lexeme: "", line: 1, column: 1, eline: 1, ecol: 1, ival: 0, suffix: "", big: "" }]]
+    #test(lexer_on("a\n"))[[Token { kind: TokenKind.IDENT, lexeme: "a", line: 1, column: 1, eline: 1, ecol: 2, ival: 0, suffix: "", big: "" }, Token { kind: TokenKind.EOF, lexeme: "", line: 2, column: 1, eline: 2, ecol: 1, ival: 0, suffix: "", big: "" }]] // no NEWLINE before the EOF
     fun run(var self) -> [Token] {
         while !self.at_end() {
             let c = self.peek()
@@ -1313,6 +1334,9 @@ fun starts_decl_at(src: str, i: int32) -> bool {
     return starts_decl(cps, i, cps.len() as int32)
 }
 
+#test(['f', 'u', 'n'], 0, 3)[true]
+#test(['f', 'u', 'n'], 0, 2)[false] // `n` ends the text
+#test(['x', 'f', 'u'], 1, 3)[false]
 fun starts_decl(cps: [char], i: int32, n: int32) -> bool {
     // by the first two letters, as most lines of a body start otherwise
     // (MYLA-359: every line of the implicit modules' bodies comes here)
@@ -1515,6 +1539,8 @@ fun body_braces(src: str) -> [str] {
     return out
 }
 
+#test("x")[Ok(([Token { kind: TokenKind.IDENT, lexeme: "x", line: 1, column: 1, eline: 1, ecol: 2, ival: 0, suffix: "", big: "" }, Token { kind: TokenKind.EOF, lexeme: "", line: 1, column: 2, eline: 1, ecol: 2, ival: 0, suffix: "", big: "" }], ['x']))]
+#test("\"")[Err(Diag { kind: "lex error", line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 2 }, msg: "unterminated string literal" })]
 pub fun lex_lazy(src: str) -> Result<([Token], [char]), Diag> {
     var lx = new_lexer(src)
     lx.skip_tests = true
