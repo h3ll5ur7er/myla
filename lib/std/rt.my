@@ -4274,6 +4274,10 @@ fun timer_add(at0: int64, fr: int64, cell: int64) -> int64 {
 // and a wait for a descriptor is a runtime error (`no_poller`). Taken
 // under the timers' lock, or before the workers start.
 fun poller() -> int64 {
+    if !os.POLLER {
+        // a target without one (MYLA-885): the timers kept by naps
+        return -os.UNSUPPORTED
+    }
     var p = __rt_get("__exec_poller")
     if p == 0 {
         p = os.poller_new()
@@ -4290,6 +4294,11 @@ fun poller() -> int64 {
 // cause can't reach the waiter as an `IoError`: its frame may go on on
 // another worker, whose cause is another.
 fun no_poller() {
+    if !os.POLLER {
+        let none = __addr_of("runtime error: this target has no poller to wait for input or output in\n")
+        os.write_all(2, none + 8, __load64(none))
+        exit_program(1)
+    }
     let msg = __addr_of("runtime error: no descriptor left to wait for input or output on (too many open files)\n")
     os.write_all(2, msg + 8, __load64(msg))
     exit_program(1)
@@ -4668,7 +4677,7 @@ fun exec_poll() {
             return
         }
         if timeout != 0 {
-            let woken = poll_events(os.poller_wait(__rt_get("__exec_poller"), timeout))
+            let woken = poll_events(os.poller_events(__rt_get("__exec_poller"), timeout))
             __store_rel64(__rt_addr("__exec_polling"), 0)
             push_woken(woken)
             timers_fire()
@@ -4688,7 +4697,7 @@ fun exec_glance() {
 // `exec_glance`: how many frames it woke (0 too when another worker polls).
 fun exec_glanced() -> int64 {
     if __rt_get("__exec_poller") > 0 && __xchg64(__rt_addr("__exec_polling"), 1) == 0 {
-        let woken = poll_events(os.poller_wait(__rt_get("__exec_poller"), 0))
+        let woken = poll_events(os.poller_events(__rt_get("__exec_poller"), 0))
         __store_rel64(__rt_addr("__exec_polling"), 0)
         push_woken(woken)
         return woken.len() as int64
@@ -4696,7 +4705,7 @@ fun exec_glanced() -> int64 {
     return 0
 }
 
-// The `n` events of the last wait (the poll held): for each descriptor
+// The events of a wait (the poll held), `(token, ready)`: for each descriptor
 // ready, the first frame waiting to receive (or read) on it queued if it is
 // ready for that, and the first waiting to send if it is ready for that,
 // each with its other watch taken off, unless a cancel took them already;
@@ -4709,7 +4718,7 @@ fun exec_glanced() -> int64 {
 // `push_woken` queues once the poll is given back (a push while it is held
 // would write to the poller to wake its holder: this worker);
 // `__exec_waking` counts them until then.
-fun poll_events(n: int64) -> [int64] {
+fun poll_events(ready_ones: [(int64, int64)]) -> [int64] {
     let lock = __rt_addr("__timer_lock")
     __fetch_add64(__rt_addr("__exec_waking"), 1)
     var woken: [int64] = []
@@ -4717,11 +4726,8 @@ fun poll_events(n: int64) -> [int64] {
     if t != 0 && __load64(t + 8) != 0 {
         woken = woken_later(woken)
     }
-    var i: int64 = 0
-    while i < n {
-        let tok = os.poller_event(i)
+    for (tok, ready) in ready_ones {
         if tok != 0 {
-            let ready = os.poller_event_ready(i)
             take_lock(lock)
             var a: int64 = 0
             var b: int64 = 0
@@ -4753,7 +4759,6 @@ fun poll_events(n: int64) -> [int64] {
                 woken.push(b)
             }
         }
-        i += 1
     }
     return woken
 }
