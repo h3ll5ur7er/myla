@@ -55,7 +55,11 @@ LLVM_TOOLS = ["clang", "lld-link", "llvm-dlltool"]
 DEBUG_TOOLS = ["llvm-symbolizer"]
 # the repository's files an example reads, from the repository's root: a
 # case of it has each at the same path under its own directory (MYLA-956)
-EXAMPLE_DATA = {"font_text": ["tests/burn/data/images/fonts/MylaTestSans.ttf"]}
+EXAMPLE_DATA = {
+    "font_text": ["tests/burn/data/images/fonts/MylaTestSans.ttf"],
+    "text_field": ["tests/burn/data/images/fonts/MylaTestSans.ttf", "tests/burn/data/images/fonts/MylaTestSans.ttc"],
+    "window_counter": ["tests/burn/data/images/fonts/MylaTestSans.ttf"],
+}
 
 # --- the console cases ---------------------------------------------------------
 # Each: (name, source, steps), a step a dict of `Step`'s fields (see `step`).
