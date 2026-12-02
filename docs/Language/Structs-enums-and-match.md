@@ -121,6 +121,45 @@ fun main() {
 - A generic enum takes its type arguments from the expected type (`.Some(3)` where an `Option<int>` is expected). A trait's function without `self` isn't reached this way (`.zero()`).
 - **Implementation:** the parser builds `GetField(Name("%implicit"), Name)`; the checker renames the marker to the expected enum, which `fill_in` puts in place, so the interpreter and the backends see `E.Name`.
 
+### A variant as a function value
+
+Where a function type is expected, a variant with a payload named without arguments is the function that builds it (D319, [[MYLA-991]]): `Msg.Rename` where a `(str) -> Msg` is expected is `(s) => Msg.Rename(s)`. That holds for an argument, an annotated `let` or `var` and a struct literal's field, for the implicit form (`.Rename`, its enum the function type's result) and for the prelude's `Some`, `Ok` and `Err`, whose type arguments come from the function type.
+
+```myla
+enum Msg {
+    Rename(str)
+    Move(int, int)
+}
+
+fun shown(m: Msg) -> str {
+    return match m {
+        .Rename(s) => f"rename {s}"
+        .Move(x, y) => f"move {x},{y}"
+    }
+}
+
+fun send(make: (str) -> Msg, s: str) -> str {
+    return shown(make(s))
+}
+
+fun main() {
+    print(send(Msg.Rename, "a"))
+    print(send(.Rename, "b"))
+    let mv: (int, int) -> Msg = Msg.Move
+    print(shown(mv(3, 4)))
+    let wrap: (int) -> Option<int> = Some
+    print(wrap(5).unwrap_or(0))
+}
+// output:
+// rename a
+// rename b
+// move 3,4
+// 5
+```
+
+- Without an expected function type of as many parameters as the payload has values, it stays the error `variant 'Msg.Rename' takes 1 argument(s); call it like 'Msg.Rename(...)'`, with a help that says where it is a value.
+- **Implementation:** the checker puts the lambda `(%v0) => Msg.Rename(%v0)` in the variant's place (`variant_value`, through `fill_in`'s `rewrites`), so the runners see an ordinary lambda.
+
 ## match
 
 `match` is an expression (D30):

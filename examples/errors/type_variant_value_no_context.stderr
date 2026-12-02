@@ -1,0 +1,6 @@
+type error: variant 'Msg.Rename' takes 1 argument(s); call it like 'Msg.Rename(...)'
+  --> examples/errors/type_variant_value_no_context.my:11:16
+   |
+11 |     let f = Msg.Rename
+   |             ^^^^^^^^^^
+help: as a value it is the function that builds it where a function type is expected: an argument, an annotated 'let', a field (D319)

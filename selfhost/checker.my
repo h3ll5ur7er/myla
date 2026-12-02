@@ -4604,6 +4604,18 @@ impl Checker {
     }
 }
 
+// The type an implicit variant's enum is read from (D318): the expected
+// type, or the result of an expected function type, which a variant with a
+// payload builds (D319).
+#test(Some(Type.TFunc([Type.TStr], Some(Type.TEnum("M", [])))))[Some(Type.TEnum("M", []))]
+#test(None)[None]
+fun built_by(expected: Option<Type>) -> Option<Type> {
+    return match expected {
+        Some(Type.TFunc(ps, r)) => r,
+        _ => expected,
+    }
+}
+
 // Whether `e` is the marker an implicit variant `.Name` stands on (D318).
 #test(expr_of("A"))[false]
 fun is_implicit_enum(e: Expr) -> bool {
@@ -4813,7 +4825,12 @@ impl Checker {
     #test(checker_on("enum E { A, B(int) }"), expr_of("a.b[0]"), "Option", "None", None)[Err(CheckErr { line: 1, col: 4, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 7 }, msg: "enum 'Option' has no variant 'None'", decl: -1, notes: [] })]
     fun infer_bare_variant(var self, e: Expr, enum_name: str, variant: str, expected: Option<Type>) -> Result<Type, CheckErr> {
         let payload = match self.enum_variant_payload(enum_name, [], variant) { Some(p) => p, None => { return Err(terr_at(e.line, e.col, e.sp, format("enum '{}' has no variant '{}'", enum_name, variant))) } }
-        if payload.len() > 0 { return Err(terr_at(e.line, e.col, e.sp, format("variant '{}' carries a payload; call it like '{}(...)'", variant, variant))) }
+        if payload.len() > 0 {
+            // where a function type is expected, the function that builds it (D319)
+            let callee = Expr { id: self.fresh_id(), line: e.line, col: e.col, sp: e.sp, kind: ExprKind.Name(variant) }
+            match self.variant_value(e, callee, payload.len(), expected)? { Some(ft) => { return Ok(ft) }, None => {} }
+            return Err(terr_at(e.line, e.col, e.sp, format("variant '{}' carries a payload; call it like '{}(...)'", variant, variant)))
+        }
         let ei = self.enum_idx(enum_name)
         let nparams = self.enums[ei].type_params.len()
         match expected {
@@ -4822,6 +4839,33 @@ impl Checker {
         }
         if self.open_at == e.id { return Ok(Type.TEnum(enum_name, holes(nparams))) }   // MYLA-401
         return Err(terr_at(e.line, e.col, e.sp, format("cannot infer type argument(s) for '{}'; annotate the binding (e.g. ': {}<...>')", variant, enum_name)))
+    }
+
+    // A variant with `n` payload values named without arguments, `e`, where
+    // `expected` is a function type of `n` parameters (D319, MYLA-991): the
+    // lambda `(%v0, …) => callee(%v0, …)`, checked against it and put in
+    // `e`'s place (its id kept) by `fill_in`, so the runners see a lambda;
+    // its type. None where no such function type is expected.
+    #test(checker_on("enum E { A, B(int) }"), expr_of("E.B"), expr_of("E.B"), 1, None)[Ok(None)]
+    #test(checker_on("enum E { A, B(int) }"), expr_of("E.B"), expr_of("E.B"), 1, Some(Type.TFunc([Type.TStr, Type.TStr], Some(Type.TEnum("E", [])))))[Ok(None)]
+    fun variant_value(var self, e: Expr, callee: Expr, n: int32, expected: Option<Type>) -> Result<Option<Type>, CheckErr> {
+        let ok = match expected { Some(Type.TFunc(ps, r)) => ps.len() == n, _ => false }
+        if !ok { return Ok(None) }
+        var params: [Param] = []
+        var args: [Expr] = []
+        var i = 0
+        while i < n {
+            let name = format("%v{}", i)
+            params.push(Param { line: e.line, col: e.col, sp: e.sp, name: name, ty: None, default: None })
+            args.push(Expr { id: self.fresh_id(), line: e.line, col: e.col, sp: e.sp, kind: ExprKind.Name(name) })
+            i += 1
+        }
+        let call = Expr { id: self.fresh_id(), line: e.line, col: e.col, sp: e.sp, kind: ExprKind.Call(callee, args, []) }
+        let lam = Expr { id: e.id, line: e.line, col: e.col, sp: e.sp, kind: ExprKind.Lambda(params, None, ExprOrBlock.EB_Expr(call), false) }
+        let t = self.expect_value(lam, expected)?
+        self.rewrites[e.id] = lam
+        self.fill_decls[self.cur_decl] = true
+        return Ok(Some(t))
     }
 
     #test(checker_on("fun f(n: int) -> int { return n * 2 }"), expr_of("1 + 2 * 3"), "-", expr_of("1 + 2 * 3"), None)[Ok(Type.TInt(32, true))]
@@ -6222,12 +6266,18 @@ impl Checker {
     #test(checker_on("enum E { A, B(int) }"), expr_of("a.b[0]"), expr_of("a.b[0]"), "f", None)[Err(CheckErr { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 2 }, msg: "unknown name 'a'", decl: -1, notes: [] })]
     fun infer_field(var self, e: Expr, target: Expr, field: str, expected: Option<Type>) -> Result<Type, CheckErr> {
         // `.V`, a variant of the enum expected (D318)
-        let named = if is_implicit_enum(target) { Some(self.implicit_enum(e, expected)?) } else { self.enum_name_ref(target) }
+        let named = if is_implicit_enum(target) { Some(self.implicit_enum(e, built_by(expected))?) } else { self.enum_name_ref(target) }
         match named {
             Some(enum_name) => {
                 if !self.enum_has_variant(enum_name, field) { return Err(terr_at(e.line, e.col, e.sp, format("enum '{}' has no variant '{}'", enum_name, field))) }
                 let payload = match self.enum_variant_payload(enum_name, [], field) { Some(p) => p, None => empty_types() }
-                if payload.len() > 0 { return Err(terr_at(e.line, e.col, e.sp, format("variant '{}.{}' takes {} argument(s); call it like '{}.{}(...)'", enum_name, field, payload.len(), enum_name, field))) }
+                if payload.len() > 0 {
+                    // where a function type is expected, the function that builds it (D319)
+                    let callee = Expr { id: self.fresh_id(), line: e.line, col: e.col, sp: e.sp, kind: ExprKind.GetField(target, field) }
+                    match self.variant_value(e, callee, payload.len(), expected)? { Some(ft) => { return Ok(ft) }, None => {} }
+                    let help = Note { label: "help", msg: "as a value it is the function that builds it where a function type is expected: an argument, an annotated 'let', a field (D319)", line: 0, col: 0, sp: no_span() }
+                    return Err(with_notes(terr_at(e.line, e.col, e.sp, format("variant '{}.{}' takes {} argument(s); call it like '{}.{}(...)'", enum_name, field, payload.len(), enum_name, field)), [help]))
+                }
                 let ei = self.enum_idx(enum_name)
                 let nparams = self.enums[ei].type_params.len()
                 if nparams == 0 { return Ok(Type.TEnum(enum_name, [])) }
