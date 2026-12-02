@@ -306,3 +306,22 @@ Wave 1 is pull request #91. Wave 2 goes on from its tip, at most six lanes at a 
 | H | – | MYLA-1160 to 1169 |
 
 New in wave 2: `lib/std/` and `selfhost/` may use round 8's syntax, since the seeds know it; a lane that does says so on its task. Each lane commits after every step and runs one heavy thing at a time.
+
+### Wave 2's outcome (2026-12-02)
+
+Nine lanes ran, at most five at a time, and are merged on pull request #91's branch.
+
+| Package | Result |
+| --- | --- |
+| G | [[MYLA-583]], [[MYLA-993]], [[MYLA-154]], [[MYLA-1002]], [[MYLA-1001]], [[MYLA-188]], [[MYLA-196]]; D337 proposed |
+| C2 | [[MYLA-1103]], [[MYLA-1104]], [[MYLA-996]], [[MYLA-1000]], [[MYLA-994]]; [[MYLA-1010]] measured (31 warnings in the repository's own sources) and left for D322's acceptance; D338 proposed |
+| L3 | [[MYLA-628]]'s list methods, [[MYLA-1050]], [[MYLA-1105]], [[MYLA-1060]], [[MYLA-1061]], [[MYLA-1080]]; [[MYLA-1070]]'s three options measured for the owner; D341, D342 proposed |
+| V | [[MYLA-1106]]: std.window on Windows, its end-to-end test passing on CI's Windows runner; [[MYLA-1107]]'s three loops measured, the choice the owner's; D343 to D345 proposed |
+| N | Every Windows failure of the pull request's first runs traced to a test or its setup and fixed; [[MYLA-760]], [[MYLA-888]], [[MYLA-780]]; [[MYLA-930]], [[MYLA-932]], [[MYLA-940]], [[MYLA-944]] to review. Left: [[MYLA-863]], [[MYLA-945]], [[MYLA-946]] (measurements on the native runner), [[MYLA-886]] |
+| K | [[MYLA-181]]: one table of builtins for the checker, the interpreter and the lowering, the generated code of 34 compared files unchanged; D346 proposed. [[MYLA-185]] not started |
+| T, again | The poller's wait without an allocation ([[MYLA-885]]), after CI's native aarch64 runner failed `test_reactor_scaling`'s round trips twice (about 2× beside 50,000 waiting frames, where master passed). No cause was found by counting: the branch does no more work beside the crowd than master. The test passed on the third run; it now prints its three timings on every run |
+| H1, H2 | [[MYLA-184]]: 813 cases added, no behaviour changed; the share of value-returning functions with cases 60 % → 74 % (the front end's files 81 %, the back end's 78 %; `embedded_std.my`'s 183 generated functions count against it). [[MYLA-1165]] found: a `#test` on a method whose `impl` is in another module than its type never runs |
+
+What CI showed that the lanes' machine couldn't: the aarch64 seed staged before the aarch64 offset fix was itself a compiler with the bug (staged again); the Windows runner's bundle lacked the font two new examples read; six suites on the native Windows runner and two under Wine failed on wave 1's new tests; and pushes made while a run was going cancelled its long jobs, so no run completed until pushes were held back. The first complete run with every job passing was on `2543b8a9`.
+
+Open after wave 2: the round-trips test on native aarch64 (to be watched through its printed timings); [[MYLA-1165]]; [[MYLA-1010]]; [[MYLA-185]]; the tasks done in part in wave 1 ([[MYLA-950]], [[MYLA-947]], [[MYLA-368]], [[MYLA-902]], [[MYLA-928]], [[MYLA-288]]); the follow-ups filed (MYLA-1110 to 1112, 1120, 1130, 1131, 1140 to 1146, 1150); and the owner's choices: D315 to D346 as proposed, the page's loop (D345), std.term's widths ([[MYLA-1070]]), the four proposals of [[Project/Proposals]].

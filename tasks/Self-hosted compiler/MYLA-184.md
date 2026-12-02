@@ -2,7 +2,7 @@
 id: MYLA-184
 title: "The #test convention in selfhost/: 1,164 of 1,259 value-returning functions have none"
 type: chore
-status: todo
+status: in-progress
 priority: medium
 labels: [selfhost, tests, docs]
 ---

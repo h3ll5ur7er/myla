@@ -1,17 +1,25 @@
 # Decisions
 
-The locked design decisions, newest first: the first ones while the language was designed (June 2026), the later ones as it grew (to D334 in December 2026). They are the "why" behind the rules on the [[Language]] pages. A decision is settled: changing one means adding a new numbered decision that supersedes it, not editing the old entry, which gets an italic note naming the new one. An entry may gain a dated clause when a later task applies its decision to a case it left out, as D170 did for bounds.
+The locked design decisions, newest first: the first ones while the language was designed (June 2026), the later ones as it grew (to D346 in December 2026). They are the "why" behind the rules on the [[Language]] pages. A decision is settled: changing one means adding a new numbered decision that supersedes it, not editing the old entry, which gets an italic note naming the new one. An entry may gain a dated clause when a later task applies its decision to a case it left out, as D170 did for bounds.
 
 Links in the early entries point at the design documents in [[Archive]], where those decisions are discussed in detail; the later entries link their tasks.
 
 ## Adding a decision
 
-Add a row at the top with the next number (D337, …; round 8 gave out D315 to D336, of which D324, D325, D327, D329 to D332, D335 and D336 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D348, …; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
 | # | Date | Decision | Changed by |
 | --- | --- | --- | --- |
+| [D346](#d346) | 2026-12-02 | The builtins are one table |  |
+| [D345](#d345) | 2026-12-02 | The page's loop: the browsers' promise integration first, a host-driven export once wasm modules have exports, a worker on a shared buffer only with cross-origin isolation |  |
+| [D344](#d344) | 2026-12-02 | std.window in a page talks to its host through imports of a module of its own, `myla_window` |  |
+| [D343](#d343) | 2026-12-02 | A window on Windows belongs to a thread of the runtime's |  |
+| [D342](#d342) | 2026-12-02 | A float32 prints the nearest of the decimals with the fewest digits that read back as it |  |
+| [D341](#d341) | 2026-12-02 | std.font lays text out by std.unicode |  |
+| [D338](#d338) | 2026-12-02 | The first failure is a test case's verdict on every runner |  |
+| [D337](#d337) | 2026-12-02 | Myla owns its keyword list |  |
 | [D334](#d334) | 2026-12-02 | A float's shortest digits are the nearest of them |  |
 | [D333](#d333) | 2026-12-02 | Generated tables of `lib/std/` are `str` constants of digits in base 95 |  |
 | [D328](#d328) | 2026-12-02 | `std.window`'s `Window` is a struct the program owns, with `var self` methods; `next_event` is the only async one |  |
@@ -341,6 +349,78 @@ Add a row at the top with the next number (D337, …; round 8 gave out D315 to D
 | [D1](#d1) | 2026-06-26 | v0.0 is statically typed, statement-oriented, value-semantics structs, … |  |
 
 ## December 2026
+
+<a id="d346"></a>
+### D346: The builtins are one table
+
+*2026-12-02*
+
+**Decision.** *(proposed in round 8, built; the owner accepts or changes it)* (`selfhost/builtins.my`): a builtin's name maps to a code, and what kind of builtin it is (family, method, std-only, lowered as std.rt's function) is a function of that code; the checker builds the map once and the interpreter and the code generator share it. Each builtin's typing and its two implementations stay code of their own runner, reached by the code or the name within it.
+
+**Rationale.** A new builtin or primitive was a line in up to six lists of names (2.79 on average) that had to agree, and the checker's `is_builtin_func` walked 155 strings for every name it asked about; signatures can't be data without a second type language, and the messages are pinned
+
+<a id="d345"></a>
+### D345: The page's loop: the browsers' promise integration first, a host-driven export once wasm modules have exports, a worker on a shared buffer only with cross-origin isolation
+
+*2026-12-02*
+
+**Decision.** *(proposed in round 8, built; the owner accepts or changes it)* ([[MYLA-1107]])
+
+**Rationale.** Proposed by round 8's wave 2 (lane V), and the owner's to choose. Measured under Node: an export 0.8 to 1.0 µs an event, promise integration 0.9 to 1.1 µs, a worker 22 to 24 µs and 0.2 to 0.3 ms to copy a 960×640 frame; promise integration needs host code only but isn't in every browser, the export needs [[MYLA-241]]'s wasm part, the worker headers GitHub Pages doesn't send
+
+<a id="d344"></a>
+### D344: std.window in a page talks to its host through imports of a module of its own, `myla_window`
+
+*2026-12-02*
+
+**Decision.** *(proposed in round 8, built; the owner accepts or changes it)* ([[MYLA-1107]]): `size`, `present` of a rectangle of RGBA, `take` of events as four i32 words, `title`, `frame`, the same whichever way the loop is driven; under Node a fake canvas serves them for the suites
+
+**Rationale.** Proposed by round 8's wave 2 (lane V). The canvas's `ImageData` is std.draw's RGBA, so `present` copies nothing but the rectangle; the imports don't depend on D345's choice
+
+<a id="d343"></a>
+### D343: A window on Windows belongs to a thread of the runtime's
+
+*2026-12-02*
+
+**Decision.** *(proposed in round 8, built; the owner accepts or changes it)* ([[MYLA-1106]]) that creates it and runs its message loop; its window procedure is a routine of the runtime's that records the messages in a ring of the window's and sets an event, which std.window waits for through the poller's watch of a waitable handle; `present` copies BGRX into the window's picture under a lock and invalidates it, the window's thread painting it
+
+**Rationale.** Proposed by round 8's wave 2 (lane V). Windows delivers a window's messages to the thread that made it, and tasks move between workers; a thread of the platform layer's leaves the scheduler as it is, as the console control handler does (D230, D244). Its end-to-end test passed on CI's Windows runner
+
+<a id="d342"></a>
+### D342: A float32 prints the nearest of the decimals with the fewest digits that read back as it
+
+*2026-12-02*
+
+**Decision.** *(proposed in round 8, built; the owner accepts or changes it)* ([[MYLA-1080]], refining D155 and D334), as a float64 does: Schubfach's digits for the float32 (std.num's `shortest_digits32`), unless a decimal of no more digits rounds, as a float64, to a float32 midpoint around it; then the search that reads candidates back
+
+**Rationale.** Proposed by round 8's wave 2 (lane L3). Of all 2^31 positive float32s two take the second path, and three printed a unit off the nearest before
+
+<a id="d341"></a>
+### D341: std.font lays text out by std.unicode
+
+*2026-12-02*
+
+**Decision.** *(proposed in round 8, built; the owner accepts or changes it)* ([[MYLA-1050]]): caret stops at extended grapheme clusters (UAX #29) and line breaks at UAX #14's opportunities, always, not as an option; a layout that doesn't wrap and ASCII text skip the parts they don't need
+
+**Rationale.** Proposed by round 8's wave 2 (lane L3). It costs about 55 KB of tables in a binary that lays text out, a few milliseconds of `myla check` and a third more time for a wrapped layout; an option would leave the default wrong for every text that isn't ASCII
+
+<a id="d338"></a>
+### D338: The first failure is a test case's verdict on every runner
+
+*2026-12-02*
+
+**Decision.** *(proposed in round 8, built; the owner accepts or changes it)* interpreted, a failed case still unwinds its deferred blocks (D162), and one that fails then is named beside a failing verdict (`; deferred block: runtime error: …`), never instead of it; a case that expected the first failure passes. Natively the first failure ends the case's child, so no deferred block runs
+
+**Rationale.** R8-3: the interpreter reported the deferred block's failure as the verdict, so `[panic("first")]` passed natively and failed interpreted, against D191's one verdict. The review's recommended rule; a later failure is still shown where the case fails anyway
+
+<a id="d337"></a>
+### D337: Myla owns its keyword list
+
+*2026-12-02*
+
+**Decision.** *(proposed in round 8, built; the owner accepts or changes it)* ([[MYLA-583]]). The reserved words are `@keywords` in [[grammar/myla.ebnf]]; `keywords()`, `keyword_kind` and `TokenKind` in [[selfhost/tokens.my]] name the same words, and `soft_keywords()` the words of `@soft`, checked in both directions by the grammar tool (it refuses to generate otherwise) and `test_grammar`. A word becomes a hard keyword by a change there on purpose; the cost (every program that uses it as a name stops parsing) is weighed on its task, and a word that can't bear it is soft, an identifier the parser recognises in place (`defer`, D135)
+
+**Rationale.** The list was pinned to the retired Python lexer's (D101) by a frozen recording that can no longer change, so no word could ever become a keyword. One reference in the repository, the grammar description every editor grammar is generated from, keeps the lexer, the tree-sitter and TextMate grammars and the language server's completion in step
 
 <a id="d334"></a>
 ### D334: A float's shortest digits are the nearest of them
