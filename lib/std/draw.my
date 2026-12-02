@@ -747,13 +747,22 @@ fun poly_box(polys: [Poly], clip: Rect) -> (int, int, int, int) {
     if !any {
         return (clip.x, clip.y, clip.x, clip.y)
     }
-    let cx1 = clip.x + clip.w
-    let cy1 = clip.y + clip.h
+    let cx1 = far_edge(clip.x, clip.w)
+    let cy1 = far_edge(clip.y, clip.h)
     let x0 = clamp_to(lo.x.floor(), clip.x, cx1)
     let y0 = clamp_to(lo.y.floor(), clip.y, cy1)
     let x1 = clamp_to(hi.x.ceil(), x0, cx1)
     let y1 = clamp_to(hi.y.ceil(), y0, cy1)
     return (x0, y0, x1, y1)
+}
+
+// `start + length`, at most the largest int (a clip given in pixels may
+// reach past it).
+#test(5, 3)[8]
+#test(2000000000, 2000000000)[2147483647]
+fun far_edge(start: int, length: int) -> int {
+    let e = (start as int64) + (length as int64)
+    return if e > 2147483647i64 { 2147483647 } else { e as int }
 }
 
 // `v` as an int within `lo` to `hi`.
@@ -771,7 +780,9 @@ fun clamp_to(v: float32, lo: int, hi: int) -> int {
 }
 
 // The coverage of `path` within `clip`, as a mask over the pixels the path
-// reaches there (an empty mask at the clip's corner if none).
+// reaches there (an empty mask at the clip's corner if none). A mask of
+// more than `image.MAX_PIXELS` pixels is a failure.
+#test(rect(0.0f32, 0.0f32, 1.0e9f32, 1.0e9f32), Rect { x: 0, y: 0, w: 2147483647, h: 2147483647 }, FillRule.NonZero, 0.25f32)[panic("a mask of 1000000000 by 1000000000 pixels is too large")] // MYLA-1102
 pub fun rasterize_clipped(path: Path, clip: Rect, rule: FillRule = FillRule.NonZero, tolerance: float32 = TOLERANCE) -> Mask {
     let polys = path.polys(tolerance)
     let (x0, y0, x1, y1) = poly_box(polys, clip)
@@ -780,11 +791,17 @@ pub fun rasterize_clipped(path: Path, clip: Rect, rule: FillRule = FillRule.NonZ
 
 // The mask of the polygons over the pixels `x0` to `x1` (past the last) and
 // `y0` to `y1`: an empty one at the origin if that has no pixels.
+// A mask of more than `image.MAX_PIXELS` pixels is a failure.
 fun mask_of(polys: [Poly], x0: int, y0: int, x1: int, y1: int, rule: FillRule) -> Mask {
     if x1 <= x0 || y1 <= y0 {
         return Mask { image: Image { width: 0, height: 0, layout: Layout.Gray, data: [] }, x: 0, y: 0 }
     }
-    var r = raster(x1 - x0, y1 - y0)
+    let w = (x1 as int64) - (x0 as int64)
+    let h = (y1 as int64) - (y0 as int64)
+    if w * h > image.MAX_PIXELS {
+        panic(f"a mask of {w} by {h} pixels is too large")
+    }
+    var r = raster(w as int, h as int)
     r.polys(polys, x0 as float64, y0 as float64)
     return Mask { image: r.to_image(rule), x: x0, y: y0 }
 }
@@ -800,9 +817,6 @@ pub fun rasterize(path: Path, rule: FillRule = FillRule.NonZero, tolerance: floa
     let limit: int = 0x20000000
     let polys = path.polys(tolerance)
     let (x0, y0, x1, y1) = poly_box(polys, Rect { x: -limit, y: -limit, w: 2 * limit, h: 2 * limit })
-    if ((x1 - x0) as int64) * ((y1 - y0) as int64) > image.MAX_PIXELS {
-        panic(f"a mask of {x1 - x0} by {y1 - y0} pixels is too large")
-    }
     return mask_of(polys, x0, y0, x1, y1, rule)
 }
 
@@ -812,16 +826,18 @@ pub fun rasterize(path: Path, rule: FillRule = FillRule.NonZero, tolerance: floa
 #test(rect(-3.5f32, 0.0f32, 5.0f32, 1.0f32), 3, 1, FillRule.NonZero, 0.25f32)[Image { width: 3, height: 1, layout: Layout.Gray, data: [255u8, 128u8, 0u8] }] // clipped left
 #test(rect(1.5f32, -2.0f32, 10.0f32, 9.0f32), 3, 1, FillRule.NonZero, 0.25f32)[Image { width: 3, height: 1, layout: Layout.Gray, data: [0u8, 128u8, 255u8] }] // clipped right, above and below
 #test(polygon([vec2(0.0, 0.0), vec2(2.0, 0.0), vec2(0.0, 2.0)]), 2, 2, FillRule.NonZero, 0.25f32)[Image { width: 2, height: 2, layout: Layout.Gray, data: [255u8, 128u8, 128u8, 0u8] }] // a triangle: its edge through a corner
+#test(path(), 65536, 65536, FillRule.NonZero, 0.25f32)[panic("image size 65536 by 65536 is more than 2147483647 samples")] // MYLA-1102: refused as image.new refuses it
+#test(path(), -1, 2, FillRule.NonZero, 0.25f32)[panic("image size -1 by 2 is negative")]
 pub fun coverage(path: Path, width: int, height: int, rule: FillRule = FillRule.NonZero, tolerance: float32 = TOLERANCE) -> Image8 {
+    var out: Image8 = image.new(width, height, Layout.Gray, 0u8)
     let m = rasterize_clipped(path, Rect { x: 0, y: 0, w: width, h: height }, rule, tolerance)
-    var out: [uint8] = list_m.filled(width * height, 0u8)
     let mw = m.image.width
     for y in 0..m.image.height {
         for x in 0..mw {
-            out[(m.y + y) * width + m.x + x] = m.image.data[y * mw + x]
+            out.data[(m.y + y) * width + m.x + x] = m.image.data[y * mw + x]
         }
     }
-    return Image { width: width, height: height, layout: Layout.Gray, data: out }
+    return out
 }
 
 // --- paints ------------------------------------------------------------------
@@ -1143,19 +1159,20 @@ pub fun blank(width: int, height: int, background: Color) -> Canvas {
 // The rectangle where `a` and `b` overlap (empty: `w` or `h` 0).
 #test(Rect { x: 0, y: 0, w: 4, h: 4 }, Rect { x: 2, y: -1, w: 5, h: 3 })[Rect { x: 2, y: 0, w: 2, h: 2 }]
 #test(Rect { x: 0, y: 0, w: 4, h: 4 }, Rect { x: 6, y: 0, w: 1, h: 1 })[Rect { x: 6, y: 0, w: 0, h: 0 }]
+#test(Rect { x: 2000000000, y: 0, w: 2000000000, h: 1 }, Rect { x: 0, y: 0, w: 2147483647, h: 2147483647 })[Rect { x: 2000000000, y: 0, w: 147483647, h: 1 }] // ends past the int range (in int64)
 fun intersect(a: Rect, b: Rect) -> Rect {
     let x0 = if a.x > b.x { a.x } else { b.x }
     let y0 = if a.y > b.y { a.y } else { b.y }
-    var x1 = if a.x + a.w < b.x + b.w { a.x + a.w } else { b.x + b.w }
-    var y1 = if a.y + a.h < b.y + b.h { a.y + a.h } else { b.y + b.h }
-    if x1 < x0 || y1 < y0 {
-        x1 = x0
-        y1 = y0
-    }
-    if x1 == x0 || y1 == y0 {
+    let ax1 = (a.x as int64) + (a.w as int64)
+    let bx1 = (b.x as int64) + (b.w as int64)
+    let ay1 = (a.y as int64) + (a.h as int64)
+    let by1 = (b.y as int64) + (b.h as int64)
+    let x1 = if ax1 < bx1 { ax1 } else { bx1 }
+    let y1 = if ay1 < by1 { ay1 } else { by1 }
+    if x1 <= (x0 as int64) || y1 <= (y0 as int64) {
         return Rect { x: x0, y: y0, w: 0, h: 0 }
     }
-    return Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+    return Rect { x: x0, y: y0, w: (x1 - (x0 as int64)) as int, h: (y1 - (y0 as int64)) as int }
 }
 
 impl Canvas {
@@ -1327,6 +1344,9 @@ impl Canvas {
     // are copied as they are (no clip path, no blending).
     fun scroll(var self, r: Rect, dx: int, dy: int) {
         let b = intersect(self.clip_bounds(), r)
+        if dx >= b.w || dx <= -b.w || dy >= b.h || dy <= -b.h {
+            return
+        }
         let adx = if dx < 0 { -dx } else { dx }
         let ady = if dy < 0 { -dy } else { dy }
         let w = b.w - adx
@@ -1782,6 +1802,9 @@ impl Canvas {
     // deviation, the kernel 3 of them to each side; none for 0) and filled
     // with `color` through the clip. Draw it before the shape it is under.
     fun shadow(var self, path: Path, blur: float32, dx: float32, dy: float32, color: Color) {
+        if blur > 65536.0f32 / 3.0f32 {
+            panic(f"shadow: a blur of {blur} pixels is more than 21845 (a kernel of 65536 pixels a side)")
+        }
         let r = if blur > 0.0f32 { ((blur as float64) * 3.0).ceil() as int } else { 0 }
         let m = translation2d(vec2(dx, dy)) * self.transform
         let p = path.transformed(m)
@@ -1794,14 +1817,16 @@ impl Canvas {
         if cov.image.width == 0 {
             return
         }
-        self.fill_mask(if r == 0 { cov } else { blurred(cov, blur, r) }, Paint.Solid(color))
+        self.fill_mask(if r == 0 { cov } else { blurred(cov, blur, r, b) }, Paint.Solid(color))
     }
 }
 
 // The mask blurred by a Gaussian of `sigma` pixels with `r` pixels to each
 // side (exp(-x² / 2 sigma²), normalised), separably in float64 and rounded
-// once; it grows by `r` on each side, outside the mask counting as 0.
-fun blurred(m: Mask, sigma: float32, r: int) -> Mask {
+// once, outside the mask counting as 0; over the part of `within` that the
+// mask grown by `r` on each side reaches (each value the same sum, in the
+// same order, as over the whole grown mask).
+fun blurred(m: Mask, sigma: float32, r: int, within: Rect) -> Mask {
     let s = sigma as float64
     var k: [float64] = []
     var total: float64 = 0.0
@@ -1816,29 +1841,39 @@ fun blurred(m: Mask, sigma: float32, r: int) -> Mask {
     }
     let w = m.image.width
     let h = m.image.height
-    let ow = w + 2 * r
-    let oh = h + 2 * r
-    // across: each row of the mask into a row `ow` wide
+    let o = intersect(within, Rect { x: m.x - r, y: m.y - r, w: w + 2 * r, h: h + 2 * r })
+    let ow = o.w
+    let oh = o.h
+    if ow == 0 || oh == 0 {
+        return no_mask()
+    }
+    // across: each row of the mask into a row of the result's columns;
+    // the source pixel `x` reaches the columns `m.x + x - r` to `m.x + x + r`
     var across: [float64] = list_m.filled(ow * h, 0.0)
     for y in 0..h {
         for x in 0..w {
             let v = m.image.data[y * w + x] as float64
             if v != 0.0 {
-                let o = y * ow + x
-                for i in 0..k.len() {
-                    across[o + i] += v * k[i]
+                let first = m.x + x - r
+                let lo = if first > o.x { first } else { o.x }
+                let hi = if first + 2 * r + 1 < o.x + ow { first + 2 * r + 1 } else { o.x + ow }
+                for cx in lo..hi {
+                    across[y * ow + cx - o.x] += v * k[cx - first]
                 }
             }
         }
     }
-    // down: each column into one `oh` high
+    // down: each column of those rows into the result's rows
     var down: [float64] = list_m.filled(ow * oh, 0.0)
     for y in 0..h {
+        let first = m.y + y - r
+        let lo = if first > o.y { first } else { o.y }
+        let hi = if first + 2 * r + 1 < o.y + oh { first + 2 * r + 1 } else { o.y + oh }
         for x in 0..ow {
             let v = across[y * ow + x]
             if v != 0.0 {
-                for i in 0..k.len() {
-                    down[(y + i) * ow + x] += v * k[i]
+                for cy in lo..hi {
+                    down[(cy - o.y) * ow + x] += v * k[cy - first]
                 }
             }
         }
@@ -1848,7 +1883,7 @@ fun blurred(m: Mask, sigma: float32, r: int) -> Mask {
         let v = down[i]
         out[i] = if !(v > 0.0) { 0u8 } else if v >= 255.0 { 255u8 } else { (v + 0.5) as uint8 }
     }
-    return Mask { image: Image { width: ow, height: oh, layout: Layout.Gray, data: out }, x: m.x - r, y: m.y - r }
+    return Mask { image: Image { width: ow, height: oh, layout: Layout.Gray, data: out }, x: o.x, y: o.y }
 }
 
 // The colour of `img` at `(x, y)` (pixel centres at whole numbers),
@@ -2313,6 +2348,7 @@ fun glyph_row(c: char, row: int) -> int {
 #test("hello", 1)[(30, 10)]
 #test("ab\nlonger", 2)[(72, 40)]
 #test("", 1)[(0, 0)]
+#test("abc", 1000000000)[panic("text_size: 18000000000 by 10000000000 pixels is past 2147483647")] // MYLA-1102
 pub fun text_size(s: str, scale: int = 1) -> (int, int) {
     if s.len() == 0 {
         return (0, 0)
@@ -2331,7 +2367,13 @@ pub fun text_size(s: str, scale: int = 1) -> (int, int) {
             }
         }
     }
-    return (widest * GLYPH_WIDTH * scale, lines * GLYPH_HEIGHT * scale)
+    // in int64: a huge scale is a failure, not a wrapped size
+    let w = (widest as int64) * (GLYPH_WIDTH as int64) * (scale as int64)
+    let h = (lines as int64) * (GLYPH_HEIGHT as int64) * (scale as int64)
+    if w > 2147483647i64 || h > 2147483647i64 || w < -2147483648i64 || h < -2147483648i64 {
+        panic(f"text_size: {w} by {h} pixels is past 2147483647")
+    }
+    return (w as int, h as int)
 }
 
 impl Canvas {
@@ -2376,8 +2418,9 @@ impl Canvas {
     // A line of whole pixels from `(x0, y0)` to `(x1, y1)`, both ends
     // included (Bresenham's), `color` blended onto each.
     fun line_aliased(var self, x0: int, y0: int, x1: int, y1: int, color: Color) {
-        let dx = if x1 > x0 { x1 - x0 } else { x0 - x1 }
-        let dy = if y1 > y0 { y0 - y1 } else { y1 - y0 }
+        // the distances and the error in int64: ends far apart don't overflow
+        let dx = if x1 > x0 { (x1 as int64) - (x0 as int64) } else { (x0 as int64) - (x1 as int64) }
+        let dy = if y1 > y0 { (y0 as int64) - (y1 as int64) } else { (y1 as int64) - (y0 as int64) }
         let sx = if x0 < x1 { 1 } else { -1 }
         let sy = if y0 < y1 { 1 } else { -1 }
         var err = dx + dy
@@ -2405,13 +2448,18 @@ impl Canvas {
     // blended. A `\n` starts a line below; characters outside ASCII 32 to
     // 126 are a box.
     fun text_bitmap(var self, s: str, x: int, y: int, color: Color, scale: int = 1) {
-        var cx = x
-        var cy = y
-        let k = if scale < 1 { 1 } else { scale }
+        // positions in int64, each block cut to the clip before it becomes
+        // a rectangle: a huge scale draws what lands on the canvas
+        let k = if scale < 1 { 1i64 } else { scale as int64 }
+        let b = self.clip_bounds()
+        let bx1 = (b.x as int64) + (b.w as int64)
+        let by1 = (b.y as int64) + (b.h as int64)
+        var cx = x as int64
+        var cy = y as int64
         for c in s {
             if c == '\n' {
-                cx = x
-                cy += GLYPH_HEIGHT * k
+                cx = x as int64
+                cy += (GLYPH_HEIGHT as int64) * k
                 continue
             }
             if c != ' ' {
@@ -2420,14 +2468,25 @@ impl Canvas {
                     if bits == 0 {
                         continue
                     }
+                    let y0 = cy + (row as int64) * k
+                    let ya = if y0 > (b.y as int64) { y0 } else { b.y as int64 }
+                    let yb = if y0 + k < by1 { y0 + k } else { by1 }
+                    if ya >= yb {
+                        continue
+                    }
                     for col in 0..5 {
                         if bits & (16 >> col) != 0 {
-                            self.blend_block(Rect { x: cx + col * k, y: cy + row * k, w: k, h: k }, color)
+                            let x0 = cx + (col as int64) * k
+                            let xa = if x0 > (b.x as int64) { x0 } else { b.x as int64 }
+                            let xb = if x0 + k < bx1 { x0 + k } else { bx1 }
+                            if xa < xb {
+                                self.blend_block(Rect { x: xa as int, y: ya as int, w: (xb - xa) as int, h: (yb - ya) as int }, color)
+                            }
                         }
                     }
                 }
             }
-            cx += GLYPH_WIDTH * k
+            cx += (GLYPH_WIDTH as int64) * k
         }
     }
 }
@@ -3178,6 +3237,39 @@ fun fill_mask_is_blend() {
         }
         assert(c.image == want.image)
     }
+}
+
+// --- sizes past the int range (MYLA-1102) -------------------------------------
+
+// A clip that ends past the int range, far out: the mask is right there.
+#test
+fun clips_far_out() {
+    let m = rasterize_clipped(rect(2.1e9f32, 0.0f32, 256.0f32, 1.0f32), Rect { x: 2000000000, y: 0, w: 2000000000, h: 1 })
+    assert(m.x == 2100000000 && m.y == 0 && m.image.width == 256 && m.image.height == 1)
+    assert(m.image.data == list_m.filled(256, 255u8))
+    // a canvas clipped by such a rectangle, scrolled by the most negative
+    // int, drawn on with a huge bitmap scale: nothing overflows
+    var c = blank(4, 3, image.rgb(0u8, 0u8, 0u8))
+    c.clip_to(Rect { x: 1, y: 0, w: 2147483647, h: 2147483647 })
+    assert(c.clip_bounds() == Rect { x: 1, y: 0, w: 3, h: 3 })
+    let before = c.image
+    c.scroll(Rect { x: 0, y: 0, w: 2147483647, h: 2147483647 }, -2147483647 - 1, 0)
+    c.scroll(Rect { x: 0, y: 0, w: 4, h: 3 }, 0, 2147483647)
+    assert(c.image == before)
+    // a box (row 1 lit whole) a billion pixels a font pixel: its first
+    // block covers the canvas, cut to the clip; the rest lies far off
+    c.text_bitmap("\u{E9}B", -5, -1000000005, image.rgb(255u8, 255u8, 255u8), 1000000000)
+    assert(px(c, 1, 0) == image.rgb(255u8, 255u8, 255u8) && px(c, 3, 2) == image.rgb(255u8, 255u8, 255u8))
+    assert(px(c, 0, 0) == image.rgb(0u8, 0u8, 0u8))
+}
+
+// A shadow blurred past a kernel of 65536 pixels a side is refused.
+#test(10.0f32)[3]
+#test(30000.0f32)[panic("shadow: a blur of 30000 pixels is more than 21845 (a kernel of 65536 pixels a side)")]
+fun shadow_blur(blur: float32) -> int {
+    var c = blank(3, 3, image.rgb(255u8, 255u8, 255u8))
+    c.shadow(rect(1.0f32, 1.0f32, 1.0f32, 1.0f32), blur, 0.0f32, 0.0f32, image.rgb(0u8, 0u8, 0u8))
+    return c.width()
 }
 
 // --- tests of strokes --------------------------------------------------------
