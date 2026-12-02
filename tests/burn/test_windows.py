@@ -136,9 +136,13 @@ class WinePrefix(unittest.TestCase):
         running after a boot's own server would have stopped (3 s). The
         server was started before the prefix existed, so it stopped at once,
         and on 2026-11-18 a suite's program got Wine's `configuration ...
-        has been updated` in its output (master's dd57b05)."""
+        has been updated` in its output (master's dd57b05). The prefix's
+        parent isn't there either, as build/ isn't on a CI run without the
+        cached build/test-tools: Wine made no prefix, and on 2026-12-02
+        (f9e6a046) the suites' first programs made it, its messages on their
+        standard error."""
         with tempfile.TemporaryDirectory() as tmp:
-            prefix = os.path.join(tmp, "prefix")
+            prefix = os.path.join(tmp, "build", "prefix")
             env = {k: v for k, v in os.environ.items() if k not in ("WINEPREFIX", "TMPDIR")}
             env["WINEPREFIX"] = prefix
             code = ("import sys, os; sys.path.insert(0, os.getcwd())\n"

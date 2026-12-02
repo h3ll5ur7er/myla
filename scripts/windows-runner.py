@@ -1473,8 +1473,13 @@ def prepare_wine(wine: list[str]) -> None:
     server = shutil.which("wineserver") or os.path.join(os.path.dirname(wine[0]), "wineserver")
     if os.access(server, os.X_OK):
         subprocess.run([server, "-p60"], **quiet)
-    boot = ["wineboot"] if os.path.isdir(os.environ["WINEPREFIX"]) else ["wineboot", "--init"]
+    prefix = os.environ["WINEPREFIX"]
+    boot = ["wineboot"] if os.path.isdir(prefix) else ["wineboot", "--init"]
+    # (Wine makes the prefix's directory alone: its parent first)
+    os.makedirs(os.path.dirname(os.path.abspath(prefix)), exist_ok=True)
     subprocess.run([*wine, *boot], timeout=300, **quiet)
+    if not os.path.isfile(os.path.join(prefix, ".update-timestamp")):
+        sys.exit(f"windows-runner: Wine's prefix {prefix} wasn't set up (`{' '.join(wine)} wineboot --init` failed)")
 
 
 def behind_wine_run(wine: list[str]) -> list[str]:
