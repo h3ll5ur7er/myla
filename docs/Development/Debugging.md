@@ -267,6 +267,8 @@ Without running it: `gdb prog.exe` (`info line`, `break main.my:7`, `info scope`
 - **Calling Myla functions from gdb** (`print myla_add(2, 3)`) isn't supported: Myla's integer arguments travel in System V's registers since D119, but floats travel in general-purpose registers and aggregates by address, so gdb's calls get those wrong ([[MYLA-272]]).
 - **On Windows** the code has no unwind tables (`.pdata`, `.xdata`, [[MYLA-776]]): gdb finds the frames by `%rbp` as on Linux, but Windows' own stack walkers want them for x64 code. A function whose name has a letter outside ASCII doesn't assemble with clang (on Windows, the other Linux target and wasm32, [[MYLA-775]]); `-g`, which inlines nothing, meets that more often.
 - Expressions use gdb's Rust syntax: `print xs[i]` works, Myla's `xs.len()` doesn't (`print xs` shows the elements, `print x.len` a cell's length).
+- **The program's output comes late** in VS Code: gdb runs the program with its stdout and stderr redirected to files, which the adapter reads every 100 ms and at each stop and the exit (D78), so a line printed between stops shows up to 0.1 s later, and output a running program writes in a burst arrives in pieces. Before a stop it is always shown ([[MYLA-196]]).
+- **An interactive program can't be debugged**: its stdin is a file, `/dev/null` unless the configuration's `stdin` names one, so a program that reads its input reads that file to its end; typing into the Debug Console doesn't reach it. A pseudo-terminal would need a native module in the extension ([[MYLA-196]]); run the program in a terminal (`myla run`) and attach gdb by hand (`gdb -p <pid>`) instead.
 
 ## Other tools
 

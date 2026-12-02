@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Snippets for `actor` (with its `impl`), `async fun`, `async let` and an async `#main` (MYLA-196).
+- The TextMate grammar is generated from the grammar description (MYLA-154): `defer` is a keyword, compound assignments (`+=`, `<<=`) are one operator, `..` a range.
+- The language server: a completion with nothing typed lists the document's names, the keywords and the names in scope, and the workspace's other names only as a word is typed, a page at a time; a cancelled request is answered as cancelled, and requests are answered while a long check runs (MYLA-188); a named argument's name goes to its parameter (MYLA-1002).
 - Requires VS Code 1.91 or later: `vscode-languageclient` 10, which writes its log to the *Myla* output channel, now a log channel (MYLA-199).
 - Development dependencies: `@vscode/vsce` 4.1 and the advisory of `@azure/msal-node` it pulled in fixed (Dependabot's updates, MYLA-199).
 - The Python toolchain is retired (MYLA-219): the repository is found by `selfhost/main.my` instead of `myla.py`, and `myla.compilerPath` names the repository root (a file directly in it, such as an old `myla.py` setting, still works); the commands no longer fall back to `python3 myla.py`, so run, test, build and debugging need `build/myla` (`scripts/bootstrap.sh`) or `myla.cliPath`; the language server gets `--stdlib <root>/lib`, where the standard library moved.

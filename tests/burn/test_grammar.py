@@ -58,6 +58,7 @@ _TEMPLATE = os.path.join(_REPO, "tools", "grammar", "highlights.scm")
 _PACKAGE = os.path.join(_REPO, "editor", "tree-sitter-myla")
 _TEXTMATE_TEMPLATE = os.path.join(_REPO, "tools", "grammar", "myla.tmLanguage.json")
 _TEXTMATE = os.path.join(_REPO, "vscode-extension", "myla", "syntaxes", "myla.tmLanguage.json")
+_SNIPPETS = os.path.join(_REPO, "vscode-extension", "myla", "snippets", "myla.code-snippets")
 
 SAMPLE_SEEDS = (1, 2)            # coverage builds up within a run, so few long runs
 SAMPLES_PER_SEED = 5000
@@ -280,6 +281,44 @@ class GrammarDescription(unittest.TestCase):
         for line in proc.stdout.splitlines():
             with self.subTest(word=line):
                 self.assertIn(line.split()[1], words)
+
+    def test_the_snippets(self) -> None:
+        # MYLA-196: each VS Code snippet starts with a keyword of the grammar
+        # (or an attribute), parses with its placeholders' defaults (a
+        # statement's inside a function), and the keywords that start a
+        # declaration or a statement each have one, `actor`, `async fun`,
+        # `async let` and `#main` among them
+        with open(_SNIPPETS, encoding="utf-8") as fh:
+            snippets = json.load(fh)
+        proc = self.run_tool("keywords", _GRAMMAR)
+        keywords = {line.split()[1] for line in proc.stdout.splitlines()}
+        starts = set()
+        parse = selfhost_tool("parse_main")
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, snippet in snippets.items():
+                with self.subTest(snippet=name):
+                    body = snippet["body"] if isinstance(snippet["body"], list) else [snippet["body"]]
+                    text = "\n".join(body)
+                    # ${1:x} is x, ${1} and $0 nothing; a repeated ${1:x} the same
+                    text = re.sub(r"\$\{\d+:([^}]*)\}", r"\1", text)
+                    text = re.sub(r"\$\{\d+\}|\$\d", "", text)
+                    first, second = re.match(r"\s*(#?\w+)\s*(\w*)", text).groups()
+                    self.assertTrue(first.startswith("#") or first in keywords, first)
+                    starts.add(first + " " + second if first == "async" else first)
+                    top = first.startswith("#") or first in ("fun", "struct", "enum", "trait", "impl", "typealias",
+                                                             "const", "import", "from", "actor", "async", "pub")
+                    if top and not text.startswith("async let"):
+                        program = text + "\n"
+                    else:
+                        program = "fun main() {\n" + text + "\n}\n"
+                    path = os.path.join(tmp, "snippet.my")
+                    with open(path, "w", encoding="utf-8") as fh:
+                        fh.write(program)
+                    out = subprocess.run([parse, path], capture_output=True, text=True)
+                    self.assertFalse(out.stdout.startswith("err "), program + out.stdout)
+        for want in ("fun", "struct", "enum", "trait", "impl", "typealias", "const", "import", "from",
+                     "actor", "async fun", "async let", "#main", "match", "while", "for", "if"):
+            self.assertIn(want, starts)
 
     def test_the_self_hosted_parser_accepts_samples(self) -> None:
         for seed in SAMPLE_SEEDS:
