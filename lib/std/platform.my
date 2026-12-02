@@ -2156,3 +2156,60 @@ pub fun unpark_one(addr: int64) {
 pub fun exit(code: int64) {
     sys(SYS_EXIT_GROUP, code, 0, 0)
 }
+
+// --- windows (MYLA-1106): none here ------------------------------------------------
+// A window of the system's own window layer: Windows' (`user32`, std/
+// platform_windows.my); Linux's windows are X11's, spoken over a socket by
+// std.window_x11, so these are UNSUPPORTED and nothing.
+
+// A window titled `title` with a client area of `width` by `height`
+// pixels, shown: its record, or minus the cause.
+pub fun window_open(title: str, width: int64, height: int64) -> int64 {
+    return -UNSUPPORTED
+}
+
+// What a task waits for (`__wait_readable`) until the window `w` has
+// records to take.
+pub fun window_fd(w: int64) -> int64 {
+    return -1
+}
+
+// The records of the window `w` waiting (four words each, the system's
+// message, its two parameters and the modifiers held), taken.
+pub fun window_take(w: int64) -> [int64] {
+    return []
+}
+
+// The `rw` by `rh` BGRX words at `data` copied into the picture the window
+// `w` shows at (`x`, `y`), the picture `width` by `height` (kept as far as
+// it fits when its size changes), and painted: 0, or minus the cause.
+pub fun window_show(w: int64, data: int64, x: int64, y: int64, rw: int64, rh: int64, width: int64, height: int64) -> int64 {
+    return -UNSUPPORTED
+}
+
+// The window `w`'s title: 0, or minus the cause.
+pub fun window_set_title(w: int64, title: str) -> int64 {
+    return -UNSUPPORTED
+}
+
+// What the window `w` shows, `width` by `height` pixels from its client
+// area's top left, read back from the screen as BGRX words to `buf`: 0, or
+// minus the cause.
+pub fun window_grab(w: int64, buf: int64, width: int64, height: int64) -> int64 {
+    return -UNSUPPORTED
+}
+
+// The screen's dots per inch (96 at a scale of 1), 0 when it can't be read.
+pub fun window_dpi(w: int64) -> int64 {
+    return 0
+}
+
+// The system's id of the window `w`.
+pub fun window_handle(w: int64) -> int64 {
+    return 0
+}
+
+// The window `w` destroyed, its thread ended and its record freed (the
+// event of `window_fd` is the caller's to close).
+pub fun window_close(w: int64) {
+}

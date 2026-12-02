@@ -338,7 +338,9 @@ fun codegen_imports(syms: [str]) -> CodeGen {
 // nothing else: the driver makes an import library of each DLL the program
 // calls (`windows_imports`, MYLA-722). The API set's DLL is the documented
 // home of WaitOnAddress and WakeByAddressSingle, which kernel32 doesn't
-// export (Windows 8 on).
+// export (Windows 8 on). user32's and gdi32's are a window's (MYLA-1106:
+// std.platform's `window_*` functions and the runtime's routines of a
+// window, `emit_windows_window`).
 pub fun windows_dlls() -> [(str, [str])] {
     return [
         ("bcrypt.dll", ["BCryptGenRandom"]),
@@ -348,6 +350,13 @@ pub fun windows_dlls() -> [(str, [str])] {
                         "getsockname", "getpeername", "shutdown", "send", "recv", "sendto", "recvfrom",
                         "GetAddrInfoW", "FreeAddrInfoW"]),
         ("iphlpapi.dll", ["GetNetworkParams"]),
+        ("user32.dll", ["SetProcessDPIAware", "LoadCursorW", "RegisterClassExW", "AdjustWindowRectEx", "CreateWindowExW",
+                        "DefWindowProcW", "GetMessageW", "TranslateMessage", "DispatchMessageW", "PostMessageW",
+                        "PostQuitMessage", "DestroyWindow", "SetWindowLongPtrW", "GetWindowLongPtrW", "InvalidateRect",
+                        "UpdateWindow", "BeginPaint", "EndPaint", "GetDC", "ReleaseDC", "SetWindowTextW", "GetKeyState",
+                        "MapVirtualKeyW", "SetCapture", "ReleaseCapture"]),
+        ("gdi32.dll", ["GetStockObject", "SetDIBitsToDevice", "CreateCompatibleDC", "CreateCompatibleBitmap", "SelectObject",
+                       "BitBlt", "GetDIBits", "DeleteObject", "DeleteDC", "GetDeviceCaps"]),
     ]
 }
 
@@ -356,6 +365,9 @@ pub fun windows_dlls() -> [(str, [str])] {
 #test("BCryptGenRandom")["bcrypt.dll"]
 #test("WaitOnAddress")["api-ms-win-core-synch-l1-2-0.dll"]
 #test("WSARecv")["ws2_32.dll"]
+#test("CreateWindowExW")["user32.dll"]
+#test("SetDIBitsToDevice")["gdi32.dll"]
+#test("CreateEventW")["kernel32.dll"]
 pub fun windows_dll(name: str) -> str {
     for (dll, names) in windows_dlls() {
         for n in names { if n == name { return dll } }
@@ -2309,6 +2321,9 @@ impl CodeGen {
             if self.wasm { self.emit_fnval_thunk_wasm(n) } else if self.a64 { self.emit_fnval_thunk_a64(n) } else { self.emit_fnval_thunk(n) }
         }
         self.emit_drop_helpers()
+        // a window's routines, in a Windows program that registers a window
+        // class (std.platform's `window_open`, MYLA-1106) and no other
+        if self.windows && self.imports.contains("RegisterClassExW") { self.emit_windows_window() }
         if self.uses_float && !self.a64 && !self.wasm { self.raw(self.fmod_text()) }
         if self.fn_seen.contains("std$rt$float_to_str") { self.raw("\t.set __float_to_str, myla_std$rt$float_to_str") }
         // nothing to assemble for a refused program (MYLA-272)
