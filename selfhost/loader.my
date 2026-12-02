@@ -406,24 +406,28 @@ pub fun load_options(stdlib_root: str) -> LoadOptions {
 // paths, D215), and `std/system_error_windows.my` for `std/system_error.my`
 // (MYLA-716, the words for Windows' error codes); aarch64 Linux
 // `std/linux_calls_aarch64.my` for `std/linux_calls.my` (MYLA-758, the
-// system calls' numbers std.platform makes).
+// system calls' numbers std.platform makes). A module of `ui` may have one
+// the same way (D350), once it is on `copied_modules`' list.
 pub fun for_target(opts: LoadOptions, t: Target) -> LoadOptions {
     var o = opts
     if t.platform_file != "" { o = platform_copy(opts, t.platform_file) }
     // the other modules a target may have a copy of its own of, each taken
     // where there is one (`own_copy`)
     if t.copies != "" {
-        for name in copied_modules() {
-            o = own_copy(o, opts, name, name + t.copies)
+        for rel in copied_modules() {
+            o = own_copy(o, opts, rel, rel + t.copies)
         }
     }
     return o
 }
 
 // The modules besides std.platform a target may have a copy of its own of
-// (`for_target`): `std/<name><copies>` for `std/<name>.my`.
+// (`for_target`), by their path under the library root without `.my`:
+// `<path><copies>` for `<path>.my`. A module of `ui` would be listed as
+// `ui/<name>` (D350); none has one.
+#test()[["std/path", "std/path_style", "std/system_error", "std/linux_calls"]]
 pub fun copied_modules() -> [str] {
-    return ["path", "path_style", "system_error", "linux_calls"]
+    return ["std/path", "std/path_style", "std/system_error", "std/linux_calls"]
 }
 
 // `opts` with the target's platform module `file` read for
@@ -463,10 +467,10 @@ fun platform_copy(opts: LoadOptions, file: str) -> LoadOptions {
 // loaded from (the driver's `own_library`).
 pub fun for_host(entry: str, opts: LoadOptions) -> LoadOptions {
     var o = for_target(opts, host())
-    var names = ["platform"]
-    for n in copied_modules() { names.push(n) }
-    for name in names {
-        let key = opts.stdlib_root + "/std/" + name + ".my"
+    var rels = ["std/platform"]
+    for r in copied_modules() { rels.push(r) }
+    for rel in rels {
+        let key = opts.stdlib_root + "/" + rel + ".my"
         if o.overrides.contains(key) && same_file(entry, key) {
             let text = match override_text(entry, opts.overrides) {
                 Some(t) => Some(t),
@@ -511,14 +515,17 @@ fun same_file(a: str, b: str) -> bool {
     return x == y
 }
 
-// `o` with `std/<name>.my` read from the target's own copy `file` of it,
-// in the library the tools carry and in `opts`' (where a library without
-// one takes theirs); as it was where neither has one, or where `opts` gives
-// the module a text of its own (a test harness built of it: `myla test
-// lib/std/path.my --target x86_64-windows` runs that module's cases).
-#test(load_options("/x"), LoadOptions { stdlib_root: "/x", packages: [], root: "", overrides: ["/x/std/./path.my": "t"], runtime: false }, "path", "path_windows.my")[load_options("/x")] // the module has a text of its own: kept
-fun own_copy(o: LoadOptions, opts: LoadOptions, name: str, file: str) -> LoadOptions {
-    let own = normalize(opts.stdlib_root + "/std/" + name + ".my")
+// `o` with the module `rel` of the library root (`std/path` for
+// `std/path.my`) read from the target's own copy `file` of it (a path under
+// the root too), in the library the tools carry and in `opts`' (where a
+// library without one takes theirs); as it was where neither has one, or
+// where `opts` gives the module a text of its own (a test harness built of
+// it: `myla test lib/std/path.my --target x86_64-windows` runs that
+// module's cases).
+#test(load_options("/x"), LoadOptions { stdlib_root: "/x", packages: [], root: "", overrides: ["/x/std/./path.my": "t"], runtime: false }, "std/path", "std/path_windows.my")[load_options("/x")] // the module has a text of its own: kept
+#test(load_options("/x"), LoadOptions { stdlib_root: "/x", packages: [], root: "", overrides: ["/x/ui/w_windows.my": "t"], runtime: false }, "ui/w", "ui/w_windows.my")[LoadOptions { stdlib_root: "/x", packages: [], root: "", overrides: ["/x/ui/w.my": "t"], runtime: false }] // a module of `ui` the same way (D350)
+fun own_copy(o: LoadOptions, opts: LoadOptions, rel: str, file: str) -> LoadOptions {
+    let own = normalize(opts.stdlib_root + "/" + rel + ".my")
     for k in opts.overrides.keys() {
         if normalize(k) == own {
             return o
@@ -526,14 +533,14 @@ fun own_copy(o: LoadOptions, opts: LoadOptions, name: str, file: str) -> LoadOpt
     }
     var out = o
     var text = ""
-    match embedded_text(EMBEDDED_ROOT + "/std/" + file) {
+    match embedded_text(EMBEDDED_ROOT + "/" + file) {
         Some(t) => {
             text = t
-            out.overrides[EMBEDDED_ROOT + "/std/" + name + ".my"] = t
+            out.overrides[EMBEDDED_ROOT + "/" + rel + ".my"] = t
         },
         None => {},
     }
-    let path = opts.stdlib_root + "/std/" + file
+    let path = opts.stdlib_root + "/" + file
     match override_text(path, opts.overrides) {
         Some(t) => { text = t },
         None => {
@@ -544,7 +551,7 @@ fun own_copy(o: LoadOptions, opts: LoadOptions, name: str, file: str) -> LoadOpt
         },
     }
     if text != "" {
-        out.overrides[opts.stdlib_root + "/std/" + name + ".my"] = text
+        out.overrides[opts.stdlib_root + "/" + rel + ".my"] = text
     }
     return out
 }

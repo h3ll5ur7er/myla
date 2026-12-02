@@ -378,9 +378,9 @@ fun harness_entry(file: str, stdlib_root: str, own: str, copies: str) -> str {
     if copies == "" { return file }
     // (the modules a target may have a copy of its own of: std.loader's
     // `for_target`)
-    for name in copied_modules() {
-        if absolute(file) == absolute(stdlib_root + "/std/" + name + copies) {
-            return stdlib_root + "/std/" + name + ".my"
+    for rel in copied_modules() {
+        if absolute(file) == absolute(stdlib_root + "/" + rel + copies) {
+            return stdlib_root + "/" + rel + ".my"
         }
     }
     return file
@@ -394,8 +394,8 @@ fun harness_entry(file: str, stdlib_root: str, own: str, copies: str) -> str {
 #test("lib/std/system_error.my", "lib", "_windows.my")["lib/std/system_error_windows.my"]
 #test("lib/std/linux_calls.my", "lib", "_aarch64.my")["lib/std/linux_calls_aarch64.my"]
 fun copy_key(entry: str, stdlib_root: str, copies: str) -> str {
-    let base = entry[stdlib_root.len() + 5:entry.len() - 3]
-    return stdlib_root + "/std/" + base + copies
+    let base = entry[stdlib_root.len() + 1:entry.len() - 3]
+    return stdlib_root + "/" + base + copies
 }
 
 // Whether `file` is the host's own platform module, `std/platform.my`,
