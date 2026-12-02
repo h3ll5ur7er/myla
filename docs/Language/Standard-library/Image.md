@@ -111,6 +111,7 @@ Each returns a new image, except `paste` and `fill`, which change it.
 | `img.flip_h()`, `img.flip_v()` | Mirrored left to right, top to bottom |
 | `img.rotate90()`, `img.rotate180()`, `img.rotate270()` | Turned clockwise by a quarter, a half and three quarters: `rotate90` is Pillow's `Transpose.ROTATE_270` |
 | `img.transpose()` | Mirrored along the main diagonal: `(x, y)` goes to `(y, x)` |
+| `to_bgra(img: Image8, r: Rect, opaque: bool = false) -> [uint8]` | The pixels inside `r` (clipped to the image; none if it misses it) as BGRA bytes, row by row: the little-endian `0xAARRGGBB` words of X11's and Windows' 32-bit pixmaps and DIBs. The colour premultiplied by alpha, rounded as `premultiplied` rounds it, or with `opaque` as it is and the alpha 255 (BGRX). Any layout; one without alpha is opaque. A free function of `Image8`, for a window's `present` ([[MYLA-982]]); natively 6 to 8 ms for a whole 1920×1080 image (copied at once and converted in place), a part of one a pixel at a time |
 | `img.premultiplied()`, `img.unpremultiplied()` | The colour samples times alpha, rounded, and divided by it again, truncated and clamped (left alone where alpha is 0): for 8 bits exactly Pillow's conversions to `"RGBa"` and back, all 65,536 pairs checked. Unchanged without alpha |
 
 ## Colours and rectangles
