@@ -165,8 +165,8 @@ class RunBuilds(_Layout):
         interp = self.cmd("interp", "over.my")
         self.assertEqual((run.stdout, run.returncode), ("before\n", 1))
         self.assertEqual((interp.stdout, interp.returncode), ("before\n", 1))
-        self.assertEqual(run.stderr, "runtime error: integer overflow\n  --> over.my:6:9\n")
-        self.assertTrue(interp.stderr.startswith("runtime error: integer overflow\n  --> over.my:6:9\n"), interp.stderr)
+        self.assertEqual(run.stderr, "runtime error: integer overflow\n  --> over.my:6:11\n")
+        self.assertTrue(interp.stderr.startswith("runtime error: integer overflow\n  --> over.my:6:11\n"), interp.stderr)
 
     def test_a_type_error_is_reported_and_nothing_cached(self):
         self.write("bad.my", "fun main() {\n    let x: int = \"a\"\n}\n")

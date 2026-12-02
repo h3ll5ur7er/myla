@@ -1,5 +1,5 @@
 // project_cmd.my -- the project commands of `myla` (MYLA-94, D73): `new`,
-// `build`, `run`, `test`, `check`, `clean` and `fetch` (MYLA-95), which
+// `build`, `run`, `interp`, `test`, `check`, `clean` and `fetch` (MYLA-95), which
 // main.my runs when no `.my` file is given (wiki: Architecture/Project-tool,
 // "Commands").
 //
@@ -19,6 +19,7 @@ from .target import Target
 from .driver import cmd_build, cmd_interp, own_tests, native_tests, emulator, load_for_host, decode, scratch_dir, scratch_sep, test_in_own_job
 from .interp import TestOptions, selected
 from .stdroot import EMBEDDED_ROOT
+from .run_cmd import cmd_run
 from .test_programs import test_program_of, test_program_report
 from .project import find_manifest, loader_packages, relative_path, parent_dir, name_error, Project, Package, Source
 from .fetch import checked_out_project, fetch
@@ -122,8 +123,19 @@ pub fun project_build(base: LoadOptions, debug: bool, checked: bool, target: Tar
     return cmd_build(entry, shown(h, out_dir + "/" + h.project.root.name + target.exe_suffix), options(h, base), debug, checked, target)
 }
 
-// `myla run [args…]`: interpret `src/main.my` with the arguments.
+// `myla run [args…]`: `src/main.my` built (checked, as `myla run` builds
+// a file, MYLA-1180) into the project's cache, `build/run/`, and run with
+// the arguments.
 pub fun project_run(base: LoadOptions, prog_args: [str]) -> int32 {
+    let h = match with_program() {
+        Some(h) => h
+        None => { return 1 }
+    }
+    return cmd_run(shown(h, h.project.root.dir + "/src/main.my"), options(h, base), prog_args, shown(h, h.project.root.dir + "/build/run"))
+}
+
+// `myla interp [args…]`: interpret `src/main.my` with the arguments.
+pub fun project_interp(base: LoadOptions, prog_args: [str]) -> int32 {
     let h = match with_program() {
         Some(h) => h
         None => { return 1 }
@@ -269,7 +281,7 @@ fun run_test_program_natively(h: Here, path: str, opts: LoadOptions, target: Tar
 }
 
 // The test program `path` run in the interpreter, through this tool (`myla
-// run` with the project's root and packages, its input on stdin), and its
+// interp` with the project's root and packages, its input on stdin), and its
 // output, exit status and stderr compared with what it says
 // (test_programs.my): [] when it passed, else its report lines.
 fun run_test_program(h: Here, path: str, opts: LoadOptions) -> [str] {
@@ -279,7 +291,7 @@ fun run_test_program(h: Here, path: str, opts: LoadOptions) -> [str] {
         Some(tp) => tp,
         None => { return [format("FAIL  {}: not a test program\n", file)] },
     }
-    var argv = ["run", file, "--root", opts.root]
+    var argv = ["interp", file, "--root", opts.root]
     if opts.stdlib_root != EMBEDDED_ROOT { argv.push("--stdlib")
         argv.push(opts.stdlib_root) }
     for pkg in opts.packages {

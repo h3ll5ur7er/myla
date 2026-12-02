@@ -16,7 +16,7 @@ from std.process import run, Output, ExitStatus, SpawnError
 from std.io import write, eprintln, errno_text
 from std.fs import write_to_file, remove_file
 from .loader import load_program_opts, load_options, LoadOptions, for_target, for_host, copied_modules, file_of, Loaded, type_errors, warning_reports, in_stdlib, normalize, is_absolute, is_std_module, std_tree_root, same_dir
-from .stdroot import EMBEDDED_ROOT
+from .stdroot import EMBEDDED_ROOT, is_embedded
 from .target import Target, Os, parse_target, host, toolchain, with_files, with_libs, missing_tool, unsupported, targets
 from .diag import render, Report
 from .checker import build_checker_lazy, Checker, CheckErr
@@ -49,6 +49,16 @@ pub struct Checked { checker: Checker, prog: Loaded }
 // Errors are carried as the diagnostic text to print: every error, then a
 // summary line when there are several (MYLA-65, D80).
 pub fun load_and_check(entry: str, given: LoadOptions) -> Result<Checked, str> {
+    let (ch, warnings) = load_and_check_warned(entry, given)?
+    // its warnings, before the program is run or built (D95)
+    for w in warnings { eprintln(w) }
+    return Ok(ch)
+}
+
+// `load_and_check` without printing the warnings: the checked program and
+// each warning rendered with the blank line after it, as `load_and_check`
+// prints them (`myla run` keeps them with the program it caches, MYLA-1180).
+fun load_and_check_warned(entry: str, given: LoadOptions) -> Result<(Checked, [str]), str> {
     let (file, opts) = own_library(entry, given)
     let prog = match load_program_opts(file, opts) {
         Ok(p) => p,
@@ -57,9 +67,9 @@ pub fun load_and_check(entry: str, given: LoadOptions) -> Result<Checked, str> {
     // a file of the standard library may use its primitives (D152)
     return match build_checker_lazy(prog.decls, prog.next_id, in_stdlib(file, opts.stdlib_root), prog.std_impls, prog.bodies) {
         Ok(c) => {
-            // its warnings, before the program is run or built (D95)
-            for r in warning_reports(prog, c.warnings) { eprintln(render(r) + "\n") }
-            Ok(Checked { checker: c, prog: prog })
+            var warnings: [str] = []
+            for r in warning_reports(prog, c.warnings) { warnings.push(render(r) + "\n") }
+            Ok((Checked { checker: c, prog: prog }, warnings))
         },
         Err(errs) => Err(render(type_errors(prog, errs))),
     }
@@ -84,27 +94,47 @@ pub fun load_for_target(entry: str, given: LoadOptions, target: Target) -> Resul
     return load_and_check(file, for_target(opts, target))
 }
 
+// A program compiled to the target's assembly: the assembly, the system's
+// functions it calls by name, by DLL (Windows' kernel32 and others, whose
+// import libraries are made of them; [] elsewhere), the files its modules
+// were read from (the embedded library's left out), and the checker's
+// warnings, rendered as `load_and_check` prints them.
+pub struct Compiled { asm: str, imports: [(str, [str])], sources: [str], warnings: [str] }
+
 // Type-check `file`, then generate its assembly for `target` (`debug`: with DWARF
 // debug information, MYLA-71, MYLA-66; `checked`: integer overflow traps,
-// D175), and the system's functions it calls by name, by DLL (Windows'
-// kernel32 and others, whose import libraries are made of them; []
-// elsewhere). A target the compiler doesn't build for yet is refused first.
-fun compile_asm(entry: str, given: LoadOptions, debug: bool, checked: bool, target: Target) -> Result<(str, [(str, [str])]), str> {
+// D175). A target the compiler doesn't build for yet is refused first. An
+// error comes after the warnings found before it, as they are printed.
+pub fun compile_program(entry: str, given: LoadOptions, debug: bool, checked: bool, target: Target) -> Result<Compiled, str> {
     let refused = unsupported(target)
     if refused != "" { return Err("myla: " + refused) }
     let (file, opts) = own_library(entry, given)
     var native = for_target(opts, target)
     native.runtime = true
-    let ch = load_and_check(file, native)?
+    let (ch, warnings) = load_and_check_warned(file, native)?
+    if debug && !target.debug_info { return Err(after_warnings(warnings, format("myla: -g is not supported for {} yet", target.name))) }
     var g = new_codegen(ch.checker)
-    if debug && !target.debug_info { return Err(format("myla: -g is not supported for {} yet", target.name)) }
     g.set_target(target)
     g.checked = checked
     g.set_sources(ch.prog.spans, ch.prog.next_id)
     if debug { g.enable_debug_info(read_gdb_script(opts.stdlib_root)) }
     let asm = g.generate()
-    if g.refused.len() > 0 { return Err(render(type_errors(ch.prog, g.refused))) }
-    return Ok((asm, g.windows_imports()))
+    if g.refused.len() > 0 { return Err(after_warnings(warnings, render(type_errors(ch.prog, g.refused)))) }
+    var sources: [str] = []
+    for sp in ch.prog.spans {
+        if !is_embedded(sp.path) && !sources.contains(sp.path) { sources.push(sp.path) }
+    }
+    return Ok(Compiled { asm: asm, imports: g.windows_imports(), sources: sources, warnings: warnings })
+}
+
+// The error `e` printed after the warnings `ws`, as one text.
+#test(["w\n"], "e")["w\n\ne"]
+#test([], "e")["e"]
+fun after_warnings(ws: [str], e: str) -> str {
+    var sb = StringBuilder()
+    for w in ws { sb.append(w + "\n") }
+    sb.append(e)
+    return sb.build()
 }
 
 // The entry file and `opts` it is loaded with: with the library the tools
@@ -422,7 +452,7 @@ fun plain_platform_target() -> str {
 // `p` normalized, from the current directory if it is relative (on
 // Windows a drive's path, `D:\a\lib`, is absolute too: MYLA-943).
 #test("/w/../lib")["/lib"]
-fun absolute(p: str) -> str {
+pub fun absolute(p: str) -> str {
     if is_absolute(p) { return normalize(p) }
     return match current_dir() {
         Ok(d) => normalize(d + "/" + p),
@@ -779,13 +809,25 @@ fun build_step(argv: [str], label: str, target: Target, needs: str) -> bool {
 // `target`'s tools are `build_commands`'. `checked`: integer overflow traps
 // (`--checked`, D175).
 pub fun cmd_build(file: str, output: str, opts: LoadOptions, debug: bool, checked: bool, target: Target) -> int32 {
-    let (asm, imports) = match compile_asm(file, opts, debug, checked, target) {
-        Ok(a) => a,
+    let c = match compile_program(file, opts, debug, checked, target) {
+        Ok(c) => c,
         Err(e) => {
             eprintln(e)
             return 1
         },
     }
+    for w in c.warnings { eprintln(w) }
+    return link_program(c, output, target, debug)
+}
+
+// The compiled program `c` assembled and linked for `target` to the
+// executable `output` (`debug`: the link keeps the debug information): its
+// assembly written to `<output>.s`, the target's assembler and linker run,
+// and the intermediate files removed; the exit status, 1 with the reason
+// printed when a step failed.
+pub fun link_program(c: Compiled, output: str, target: Target, debug: bool) -> int32 {
+    let asm = c.asm
+    let imports = c.imports
     let asm_path = output + ".s"
     let obj_path = output + ".o"
     match write_to_file(asm_path, asm) {
