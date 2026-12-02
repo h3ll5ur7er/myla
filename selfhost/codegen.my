@@ -2911,10 +2911,11 @@ impl CodeGen {
 
     // `f`, declared by the node `decl_id`, with its calls to small leaf
     // functions of its own module replaced by their bodies (`inline.my`,
-    // MYLA-162), and with `methods` to small methods (`inline_pick`). The module is the declaration's file, not a part of the
-    // name: a method of a built-in type (`__list.first_bumped`) is named
-    // after its type, and inlines its module's functions as a struct's
-    // method does (MYLA-526).
+    // MYLA-162), and with `methods` its calls to small methods, of other
+    // modules too (`inline_pick`, MYLA-947). The module is the declaration's
+    // file, not a part of the name: a method of a built-in type
+    // (`__list.first_bumped`) is named after its type, and inlines its
+    // module's functions as a struct's method does (MYLA-526).
     fun inline_small(var self, f: IrFunc, decl_id: int32, methods: bool) -> IrFunc {
         let home = self.module_of(decl_id)
         if home < 0 {
