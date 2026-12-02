@@ -1,0 +1,14 @@
+# Proposals
+
+Language designs written for the owner to decide, one page each: the problem with examples from the repository, what other languages do, the alternatives with what each costs the checker, the interpreter, the back ends and existing code (measured), a recommendation, the decision row as it would be worded, a staged plan and the open questions. A proposal decides nothing: an accepted one becomes a row of [[Project/Decisions]] and its task's work.
+
+[SUBPAGES]
+
+| Page | Task | Recommendation |
+| --- | --- | --- |
+| [[Project/Proposals/Private-fields-and-methods]] | [[MYLA-433]] | A `priv` marker on fields and methods, private to the package (std, a `--package`, the program); nothing breaks, std can hide 627 of its 706 public fields |
+| [[Project/Proposals/Async-trait-methods]] | [[MYLA-434]] | Async methods in traits, resolved per instance as every trait call is; then actors implementing all-async traits. std.io gets `AsyncRead` and `AsyncWrite` and one buffered reader |
+| [[Project/Proposals/Generic-bodies-and-bounds]] | [[MYLA-227]] | Already met: the checker checks generic bodies once. Record it, document what an instance still decides, refuse `impl Format for` a list (a bug found here) |
+| [[Project/Proposals/Non-reentrant-actor-methods]] | [[MYLA-274]] | No method kind: a turn in std.task (a notifier with one permit), which works today, and the pattern documented |
+
+Written on 2 December 2026 at `e70eda2`, for round 8 ([[Project/Follow-up-plan]]). The measurements of [[Project/Proposals/Private-fields-and-methods]] come from a copy of the checker that logged every member reached across modules; the copy isn't part of the repository.
