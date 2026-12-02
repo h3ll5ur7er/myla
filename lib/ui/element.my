@@ -1,0 +1,259 @@
+// The element tree (MYLA-1183, docs/Architecture/UI.md, D353): what
+// survives a rebuild. Each frame's views are matched with the last frame's
+// elements, by key among siblings or else by position among the unkeyed
+// siblings of the same kind; a matched view takes the element's number
+// (`eid`), which keys everything an element keeps (its box, pressed,
+// hovered, focused, a field's text). Matching also resolves the tree:
+// groups join their container, `with_env` views are made, and a control
+// gets its look from its state.
+
+from .view import View, Kind, Env, ButtonState, Mod, env_inside, view_of, vstack, hstack, switch_look, text, rectangle, group, for_each, with_env, button, no_action, env
+from .theme import light
+
+// An element: its number, its kind's name, its key, its children.
+#derive(Eq)
+pub struct Element {
+    eid: int,
+    tag: str,
+    key: str,
+    kids: [Element],
+}
+
+// The states a control's look depends on, by element.
+#derive(Eq)
+pub struct Marks {
+    pressed: int,
+    hovered: int,
+    focused: int,
+}
+
+pub fun no_marks() -> Marks {
+    return Marks { pressed: 0, hovered: 0, focused: 0 }
+}
+
+pub fun no_element() -> Element {
+    return Element { eid: 0, tag: "", key: "", kids: [] }
+}
+
+// Matches views with the last tree and numbers new elements (internal).
+pub struct Matcher {
+    next: int,
+    marks: Marks,
+}
+
+pub fun matcher(next: int, marks: Marks) -> Matcher {
+    return Matcher { next: next, marks: marks }
+}
+
+// The children of a container with groups joined into it: a group's
+// children take its modifiers (outside their own) and its key as a prefix.
+pub fun flatten(kids: [View]) -> [View] {
+    var out: [View] = []
+    for k in kids {
+        match k.kind {
+            Group(inner) => {
+                for c in flatten(inner) {
+                    var v = c
+                    for m in k.mods {
+                        v.mods.push(m)
+                    }
+                    if k.key.len() > 0 {
+                        v.key = if v.key.len() > 0 { k.key + "/" + v.key } else { k.key }
+                    }
+                    if v.id.len() == 0 {
+                        v.id = k.id
+                    }
+                    out.push(v)
+                }
+            }
+            _ => { out.push(k) }
+        }
+    }
+    return out
+}
+
+// `v` with its `with_env` made (the reader's modifiers outside the
+// result's), and a group alone turned into a vertical stack.
+fun made(v: View, e: Env) -> View {
+    match v.kind {
+        Reader(f) => {
+            var r = made(f(env_inside(v, e)), e)
+            for m in v.mods {
+                r.mods.push(m)
+            }
+            if r.key.len() == 0 {
+                r.key = v.key
+            }
+            if r.id.len() == 0 {
+                r.id = v.id
+            }
+            if r.tap.is_none() {
+                r.tap = v.tap
+            }
+            return r
+        }
+        Group(kids) => {
+            var s = vstack(children: kids)
+            s.mods = v.mods
+            s.key = v.key
+            s.id = v.id
+            s.tap = v.tap
+            return s
+        }
+        _ => { return v }
+    }
+}
+
+impl Matcher {
+    // The view `v`, placed where the environment is `e`, matched with the
+    // element `old` (`eid` 0: none): the view resolved, with its element.
+    fun resolve(var self, given: View, e: Env, old: Element) -> (View, Element) {
+        var v = made(given, e)
+        let tag = v.tag()
+        var eid = 0
+        if old.eid > 0 && old.tag == tag {
+            eid = old.eid
+        } else {
+            self.next += 1
+            eid = self.next
+        }
+        v.eid = eid
+        let inside = env_inside(v, e)
+        // a control's look, from its state
+        match v.kind {
+            Button(label, a, _) => {
+                let st = ButtonState { label: label, pressed: self.marks.pressed == eid, hovered: self.marks.hovered == eid,
+                                       focused: self.marks.focused == eid, enabled: !inside.disabled }
+                let f = inside.button_style
+                v = v.with_children([f(st)])
+            }
+            Toggle(label, on, _, _) => { v = v.with_children([switch_look(label, on)]) }
+            _ => {}
+        }
+        let kids = flatten(v.children())
+        if kids.len() == 0 {
+            if v.children().len() > 0 {
+                v = v.with_children([])
+            }
+            return (v, Element { eid: eid, tag: tag, key: v.key, kids: [] })
+        }
+        let olds = if eid == old.eid { old.kids } else { [] }
+        var used: [int: bool] = [:]
+        var unkeyed_old: [Element] = []
+        for o in olds {
+            if o.key.len() == 0 {
+                unkeyed_old.push(o)
+            }
+        }
+        var out_views: [View] = []
+        var out_elems: [Element] = []
+        var pos = 0
+        for k in kids {
+            var match_old = no_element()
+            if k.key.len() > 0 {
+                for o in olds {
+                    if o.key == k.key && !used.contains(o.eid) {
+                        match_old = o
+                        break
+                    }
+                }
+            } else {
+                if pos < unkeyed_old.len() {
+                    match_old = unkeyed_old[pos]
+                }
+                pos += 1
+            }
+            if match_old.eid > 0 {
+                used[match_old.eid] = true
+            }
+            let (rv, re) = self.resolve(k, inside, match_old)
+            out_views.push(rv)
+            out_elems.push(re)
+        }
+        v = v.with_children(out_views)
+        return (v, Element { eid: eid, tag: tag, key: v.key, kids: out_elems })
+    }
+}
+
+// Every element's number in the tree, in order.
+pub fun eids(e: Element) -> [int] {
+    var out = [e.eid]
+    for k in e.kids {
+        out.extend(eids(k))
+    }
+    return out
+}
+
+// ---- cases -------------------------------------------------------------
+
+fun rows(names: [str], keyed: bool) -> View {
+    if keyed {
+        return vstack { for_each(names, (n) => n) { (n) => text(n) } }
+    }
+    return vstack { for n in names { text(n) } }
+}
+
+// The elements of the row "b" before and after inserting "new" at the top.
+fun eid_after_insert(keyed: bool) -> (int, int) {
+    let e = env(light(), 1.0, None)
+    var m = matcher(0, no_marks())
+    let (_, first) = m.resolve(rows(["a", "b"], keyed), e, no_element())
+    let (_, second) = m.resolve(rows(["new", "a", "b"], keyed), e, first)
+    return (first.kids[1].eid, second.kids[2].eid)
+}
+
+#test
+fun keys_keep_identity_under_insertion() {
+    let (before, after) = eid_after_insert(true)
+    assert(before == after)
+}
+
+#test
+fun without_keys_identity_goes_by_position() {
+    let (before, after) = eid_after_insert(false)
+    assert(before != after)
+    // the second row's element went to the row now second, "a"
+    let e = env(light(), 1.0, None)
+    var m = matcher(0, no_marks())
+    let (_, first) = m.resolve(rows(["a", "b"], false), e, no_element())
+    let (_, second) = m.resolve(rows(["new", "a", "b"], false), e, first)
+    assert(second.kids[1].eid == first.kids[1].eid)
+}
+
+#test
+fun a_changed_kind_is_a_new_element() {
+    let e = env(light(), 1.0, None)
+    var m = matcher(0, no_marks())
+    let (_, first) = m.resolve(vstack { text("a") }, e, no_element())
+    let (_, second) = m.resolve(vstack { rectangle() }, e, first)
+    assert(first.eid == second.eid)
+    assert(first.kids[0].eid != second.kids[0].eid)
+}
+
+#test
+fun groups_join_and_readers_are_made() {
+    let e = env(light(), 2.0, None)
+    var m = matcher(0, no_marks())
+    let v = hstack {
+        group { text("a"); text("b") }.font(.Title)
+        with_env((en) => text(f"scale {en.scale}"))
+    }
+    let (rv, el) = m.resolve(v, e, no_element())
+    assert(el.kids.len() == 3)
+    assert(rv.children()[2].text_content() == "scale 2")
+    assert(rv.children()[0].mods.len() == 1)
+}
+
+#test
+fun a_button_gets_its_look_from_its_state() {
+    let e = env(light(), 1.0, None)
+    var m = matcher(0, no_marks())
+    let (rv, el) = m.resolve(button("ok", no_action()), e, no_element())
+    assert(el.kids.len() == 1)
+    assert(rv.children()[0].text_content() == "ok")
+    m.marks = Marks { pressed: el.eid, hovered: 0, focused: el.eid }
+    let (pv, pel) = m.resolve(button("ok", no_action()), e, el)
+    assert(pel.eid == el.eid)
+    // focused: the ring's padding and border are added
+    assert(pv.children()[0].mods.len() > rv.children()[0].mods.len())
+}
