@@ -55,7 +55,8 @@ A frame asked for comes once no other event waits: here the key came first, then
 | `Window`: `async next_event(var self) -> Option<Event>` | The next event, the task waiting for it (the other tasks run); `None` once the window is closed |
 | `Window`: `present(var self, img: Image8, damage: [Rect]) -> Result<(), WindowError>` | The picture shown: an RGBA `Image8` as std.draw's `Canvas.image` holds it (another layout is converted), the rectangles `damage` of it, or all of it for `[]`. `Mismatch` when its size isn't the window's (paint at the size the last `Resize` gave), `Closed` after `close` |
 | `Window`: `request_frame(var self)` | One `Frame` event asked for, given once the frame is due: on X11 a sixtieth of a second after the last one; headless, as soon as no other event waits. Ask again for the next |
-| `Window`: `set_title(var self, title)`, `title()`, `size() -> (int, int)`, `scale() -> float`, `is_headless()` | The title the window manager shows; the size and scale the last `Resize` gave |
+| `Window`: `set_title(var self, title)`, `title()`, `size() -> (int, int)`, `scale() -> float`, `is_headless()`, `id() -> int64` | The title the window manager shows; the size and scale the last `Resize` gave; the system's id of the window (an X11 XID, 0 headless) |
+| `Window`: `screenshot(var self) -> Result<Image8, WindowError>` | What the window shows, read back from the system (X11's GetImage), RGBA; a headless window's picture |
 | `Window`: `close(var self)` | The window closed: `next_event` gives `None` from then on, `present` `Closed` |
 | `Window`: `set_clock(var self, now_ns: () -> int64)`, `now() -> int64` | The frame clock injected: `Frame` events carry its time. By default the system's monotonic clock, and a headless window's virtual one |
 | `FRAME_NS: int64` | A frame's length, 16,666,667 ns |
@@ -93,7 +94,7 @@ A headless window is a window in memory: its first event is `Resize(width, heigh
 | Item | Meaning |
 | --- | --- |
 | `Window`: `inject(var self, e: Event)` | The event given after those before it (on another backend it does nothing) |
-| `Window`: `picture() -> Image8` | Every picture presented, RGBA, as the window shows it (blank on another backend) |
+| `Window`: `picture() -> Image8` | Every picture presented, RGBA, as the window shows it (on X11, the pictures as presented, which `screenshot()` reads back from the server) |
 | `Window`: `presented() -> int` | How many pictures were presented |
 | `Window`: `advance(var self, ns: int64)` | The virtual clock moved on. Each `Frame` carries the clock's time and moves it on by `FRAME_NS`, so a test of an animation needs no sleep ([[Project/GUI-plan/Testing-and-automation]]) |
 
@@ -103,7 +104,19 @@ Pictures are the same from both runners, to the byte, but painting is about 3,00
 
 ## On Linux: X11
 
-Not yet: X11 comes with [[MYLA-986]]; `open` without `MYLA_WINDOW=headless` is `NoDisplay` without `DISPLAY` and `Unsupported` with it.
+On x86-64 and aarch64 Linux `open` speaks the X11 core protocol itself, in Myla (`std.window_x11`, [[MYLA-986]]), so it reaches every X server and, through XWayland, every Wayland desktop. The window manager draws the frame and the title bar.
+
+![examples/window_counter.my run with `show` on Xvfb, after three key presses](window-counter-x11.png)
+
+- **The connection.** `DISPLAY` says where: `:0` (or `:0.0`, `unix:0`) is this machine's socket `/tmp/.X11-unix/X0`, then its abstract name; `host:0` is TCP port 6000 on `host`. The authorization is the MIT-MAGIC-COOKIE-1 of the file `XAUTHORITY` names, else `~/.Xauthority`, for this machine's host name (or any, for a wild entry); without one, nothing is sent, which a server that allows local clients accepts. A server that refuses says why (`Refused`); no display is `NoDisplay` naming what failed.
+- **The setup.** The client says it is little-endian and reads the first screen's root window and visual, the image byte order and the largest request; BIG-REQUESTS is turned on when the server has it. A root visual that isn't 24-bit TrueColor in 32-bit pixels (`0xRRGGBB`) is `Unsupported`, the rare case today.
+- **The window.** CreateWindow with a white background, then its title as `WM_NAME` (its ASCII) and `_NET_WM_NAME` (UTF-8), `WM_PROTOCOLS` with `WM_DELETE_WINDOW` (the close button is a `Close` event, not the connection's end), MapWindow. `set_title` changes both names; `close` destroys the window and closes the connection.
+- **Pictures.** `present` converts each damaged rectangle from RGBA to the server's 32-bit words (B, G, R, 0 for LSBFirst; alpha dropped, as the window is opaque) and sends it with PutImage as a ZPixmap, cut by rows to fit the largest request. The window keeps the picture shown, so the server's Expose is answered without the program. `screenshot()` reads the window back with GetImage; `id()` is the window's XID.
+- **Events.** Key press and release, with the key symbols of GetKeyboardMapping (read again when the mapping changes): the key is the unshifted symbol's meaning, the modifiers Shift, Control, Mod1 (alt) and Mod4 (the logo key), and a press types the shifted column's character (caps lock shifts a letter) as `Text`, unless control, alt or the logo key is held; Latin-1 and the Unicode range of key symbols type, the rest don't. Buttons 1 to 3 are `Left`, `Middle` and `Right`, 8 and 9 `Back` and `Forward`, 4 to 7 the wheel's `Scroll` (a press only); motion is coalesced to the last one read; focus in and out; a size change (ConfigureNotify) is a `Resize`.
+- **Waiting.** `next_event` waits on the socket with the task suspended (std.net's reactor), so timers and other tasks run beside it; with a frame asked for, it waits at most until the frame is due, in steps no longer than a frame.
+- **Scale.** The resource manager's `Xft.dpi` on the root window (`RESOURCE_MANAGER`), divided by 96; 1 without it. The window isn't told again when it changes.
+
+Not yet ([[MYLA-1041]] to [[MYLA-1044]]): the shared-memory extension (pictures through shared memory instead of the socket), the clipboard, the cursor's shape and input methods (composed characters of other scripts). A dead key or a compose sequence types nothing yet.
 
 ## Other targets
 

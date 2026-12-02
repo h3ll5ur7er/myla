@@ -6,7 +6,13 @@
   and natively;
 - `open` under `MYLA_WINDOW=headless`, its events read from
   `MYLA_WINDOW_EVENTS`, so a whole program runs in a suite;
-- `open` with no display: `NoDisplay`, never a hang.
+- `open` with no display: `NoDisplay`, never a hang;
+- X11 under `Xvfb` (skipped, saying so, where it isn't installed): a window
+  opened, a picture presented whole and by a damaged rectangle and read
+  back with GetImage, equal to the headless window's; then keys, buttons,
+  the wheel, motion, focus and the close button sent to it by a tiny X
+  client in Python (SendEvent) and printed by the program; the scale from
+  `Xft.dpi`; a display over TCP; a display that isn't there.
 
 std.window's own `#test` cases cover the text form of events, the key
 conversions and the pixel conversion."""
