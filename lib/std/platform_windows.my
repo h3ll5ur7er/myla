@@ -5934,12 +5934,9 @@ const LOGPIXELSX: int64 = 88
 const SRCCOPY: int64 = 13369376
 
 // The runtime's routines a window needs: its thread's and its window
-// procedure (selfhost/runtime_x86.my's `emit_windows_window`). No
-// addresses until a seed knows them (D207): the commit after the Stage:
-// commit names them here (MYLA-1106), and until then `window_open` gives
-// UNSUPPORTED.
+// procedure (selfhost/runtime_x86.my's `emit_windows_window`, MYLA-1106).
 fun window_routines() -> (int64, int64) {
-    return (0, 0)
+    return (__rt_addr("__win_window_thread"), __rt_addr("__win_wndproc"))
 }
 
 // The `n` bytes at `p` set to 255 (a picture, white).
