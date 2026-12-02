@@ -2,7 +2,7 @@
 id: MYLA-982
 title: "std.draw: what a window needs: moving pixels, BGRA words, a faster mask blend"
 type: improvement
-status: todo
+status: in-progress
 priority: medium
 labels: [stdlib, graphics, gui, performance]
 ---
