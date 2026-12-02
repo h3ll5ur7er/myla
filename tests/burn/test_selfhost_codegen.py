@@ -656,6 +656,7 @@ REGISTER_SAMPLE = (
 # statement reads `1 + print(x)`). `{dir}` is the program's directory.
 SUPERSEDED: dict[str, str] = {
     "parse_error_in_module": "parse error: expected an expression, found '}'\n  --> {dir}/lib.my:3:1\n  |\n3 | }\n  | ^",
+    "parse_error_in_entry": "parse error: expected an expression, found '}'\n  --> {dir}/main.my:3:1\n  |\n3 | }\n  | ^",
     "parse_errors_in_module": (
         "parse error: expected an expression, found '}'\n  --> {dir}/lib.my:3:1\n  |\n3 | }\n  | ^\n\n"
         "parse error: expected parameter name, found '{'\n  --> {dir}/lib.my:4:12\n  |\n4 | pub fun g( {\n  |            ^\n\n"
