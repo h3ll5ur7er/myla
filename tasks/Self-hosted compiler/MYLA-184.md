@@ -65,3 +65,33 @@ The harvester: the Python interpreter runs the self-hosted compiler (`selfhost/g
 - [ ] A decision: a ratchet on the count (CI fails when the number of tested functions drops), or the harvester's recording hook ported to `interp.my` so cases regenerate after a refactor
 - [ ] Generated cases marked (`// generated`) so a refactor may drop and regenerate them
 - [ ] [[Development/Testing]] and this task say 70 percent until it is 80
+
+## Back end (round 8, wave 2, lane H2)
+
+The share of value-returning functions with `#test` cases in the back end's files, by `scripts/test_coverage.py` on `2543b8a9`.
+
+Before:
+
+| Module | Tested | Of | Share |
+| --- | ---: | ---: | ---: |
+| `anf.my` | 18 | 35 | 51 % |
+| `codegen.my` | 199 | 244 | 82 % |
+| `dwarf.my` | 15 | 16 | 94 % |
+| `harness.my` | 15 | 32 | 47 % |
+| `hoist.my` | 3 | 10 | 30 % |
+| `inline.my` | 2 | 14 | 14 % |
+| `interp.my` | 224 | 311 | 72 % |
+| `ir.my` | 42 | 57 | 74 % |
+| `ir_a64.my` | 9 | 16 | 56 % |
+| `ir_util.my` | 4 | 5 | 80 % |
+| `ir_wasm.my` | 5 | 6 | 83 % |
+| `ir_x86.my` | 28 | 85 | 33 % |
+| `lower.my` | 105 | 208 | 50 % |
+| `ownership.my` | 0 | 5 | 0 % |
+| `ranges.my` | 4 | 9 | 44 % |
+| `runtime_a64.my` | 0 | 0 | - |
+| `runtime_wasm.my` | 9 | 20 | 45 % |
+| `runtime_x86.my` | 0 | 2 | 0 % |
+| `ssa.my` | 1 | 25 | 4 % |
+| `test_programs.my` | 10 | 10 | 100 % |
+| **back end** | **693** | **1,110** | **62 %** |
