@@ -1,0 +1,5 @@
+runtime error: png.encode_indexed: a palette of 257 colours (PNG holds 256)
+  --> examples/errors/runtime_png_at_the_caller.my:13:31
+   |
+13 |     let b = png.encode_indexed(Indexed { width: 1, height: 1, palette: pal, indices: [0u8] })
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

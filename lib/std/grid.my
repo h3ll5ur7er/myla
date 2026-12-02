@@ -57,6 +57,7 @@ impl Format for GridError {
 
 // A grid of `width` by `height` cells, each `fill`. A negative size, or one
 // of more cells than an `int` counts, is a failure (D184).
+#track_caller
 pub fun new<T>(width: int, height: int, fill: T) -> Grid<T> {
     if width < 0 || height < 0 {
         panic(f"grid size {width} by {height} is negative")
@@ -137,6 +138,7 @@ impl<T> Grid<T> {
 
     // Sets the cell at `p` to `v`; a `p` out of bounds is a failure, as it
     // is for a list.
+    #track_caller
     fun set(var self, p: (int, int), v: T) {
         let (x, y) = p
         if x < 0 || x >= self.width || y < 0 || y >= self.height {
@@ -219,6 +221,7 @@ impl<T> Grid<T> {
     // The index of `p` in `cells`, `y * width + x`: a node number for the
     // searches of `std.graph` over integers (`bfs_dense`, `dijkstra_dense`).
     // A `p` out of bounds is a failure, as it is for `set`.
+    #track_caller
     fun index(self, p: (int, int)) -> int {
         let (x, y) = p
         if x < 0 || x >= self.width || y < 0 || y >= self.height {
@@ -229,6 +232,7 @@ impl<T> Grid<T> {
 
     // The position of the cell `cells[i]`; an `i` out of bounds is a
     // failure.
+    #track_caller
     fun pos(self, i: int) -> (int, int) {
         if i < 0 || i >= self.cells.len() {
             panic(f"grid index {i} out of bounds for {self.cells.len()} cells")
@@ -257,6 +261,7 @@ impl<T> Grid<T> {
 
     // The cells of row `y`, left to right; a `y` out of bounds is a
     // failure, as it is for `column`.
+    #track_caller
     fun row(self, y: int) -> [T] {
         if y < 0 || y >= self.height {
             panic(f"grid row {y} out of bounds for height {self.height}")
@@ -266,6 +271,7 @@ impl<T> Grid<T> {
 
     // The cells of column `x`, top to bottom; an `x` out of bounds is a
     // failure.
+    #track_caller
     fun column(self, x: int) -> [T] {
         if x < 0 || x >= self.width {
             panic(f"grid column {x} out of bounds for width {self.width}")

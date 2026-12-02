@@ -1,0 +1,10 @@
+//~ runtime error: Duration.div_int: k is 0
+//~ native: runtime error: Duration.div_int: k is 0
+//~ span: time.seconds(1).div_int(0)
+// A mistake in the call of std.time points at the call, not into the
+// library (`#track_caller`, MYLA-628).
+import std.time as time
+
+fun main() {
+    let d = time.seconds(1).div_int(0)
+}

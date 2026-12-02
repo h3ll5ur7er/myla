@@ -1,0 +1,5 @@
+runtime error: expected 3, got 2
+  --> examples/errors/runtime_test_at_the_caller.my:9:19
+  |
+9 |     test.expect_eq(1 + 1, 3)
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^

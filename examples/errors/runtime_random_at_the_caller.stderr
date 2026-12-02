@@ -1,0 +1,5 @@
+runtime error: int_in: the range 3..3 is empty
+  --> examples/errors/runtime_random_at_the_caller.my:10:21
+   |
+10 |     let x = r.int_in(3, 3)
+   |             ^^^^^^^^^^^^^^

@@ -136,6 +136,7 @@ impl Rng {
     #test(seeded(42), 0xffffffffffffffffu64)[1546998764402558741u64]
     #test(seeded(42), 1u64)[0u64]
     #test(seeded(42), 0u64)[panic("below: the range 0..0 is empty")]
+    #track_caller
     fun below(var self, n: uint64) -> uint64 {
         if n == 0 {
             panic("below: the range 0..0 is empty")
@@ -158,6 +159,7 @@ impl Rng {
     #test(seeded(42), -2147483648, 2147483647)[-1787294931]
     #test(seeded(42), 5, 6)[5]
     #test(seeded(42), 3, 3)[panic("int_in: the range 3..3 is empty")]
+    #track_caller
     fun int_in(var self, lo: int, hi: int) -> int {
         if hi <= lo {
             panic(f"int_in: the range {lo}..{hi} is empty")
@@ -181,6 +183,7 @@ impl Rng {
     #test(seeded(42), -1000000000000000000i64, 1000000000000000000i64)[-832274057880235478i64]
     #test(seeded(42), -9223372036854775807i64 - 1, 9223372036854775807i64)[-7676373272452217067i64]
     #test(seeded(42), 0i64, 0i64)[panic("int64_in: the range 0..0 is empty")]
+    #track_caller
     fun int64_in(var self, lo: int64, hi: int64) -> int64 {
         if hi <= lo {
             panic(f"int64_in: the range {lo}..{hi} is empty")

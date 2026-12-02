@@ -1,0 +1,10 @@
+//~ runtime error: bfs_dense: start 5 is out of range for 3 nodes
+//~ native: runtime error: bfs_dense: start 5 is out of range for 3 nodes
+//~ span: graph.bfs_dense(3, 5, (u: int) => [u])
+// A mistake in the call of std.graph points at the call, not into the
+// library (`#track_caller`, MYLA-628).
+import std.graph as graph
+
+fun main() {
+    let d = graph.bfs_dense(3, 5, (u: int) => [u])
+}

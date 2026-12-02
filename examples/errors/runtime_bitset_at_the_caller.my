@@ -1,0 +1,10 @@
+//~ runtime error: bit set size -1 is negative
+//~ native: runtime error: bit set size -1 is negative
+//~ span: bitset.fixed(-1)
+// A mistake in the call of std.bitset points at the call, not into the
+// library (`#track_caller`, MYLA-628).
+import std.bitset as bitset
+
+fun main() {
+    let b = bitset.fixed(-1)
+}

@@ -61,47 +61,6 @@ fun analyse(path: str, text: str) -> Cached {
     return Cached { text: text, entries: entries, idents: index_identifiers(lines_of(text), toks), locals: locals }
 }
 
-// `a` sorts before `b` (by bytes).
-#test("a", "b")[true]
-#test("ab", "a")[false]
-#test("a", "a")[false]
-fun before(a: str, b: str) -> bool {
-    var i = 0
-    while i < a.len() && i < b.len() {
-        if a[i] != b[i] { return a[i] < b[i] }
-        i = i + 1
-    }
-    return a.len() < b.len()
-}
-
-// `xs` sorted (merge sort).
-#test(["b", "c", "a"])[["a", "b", "c"]]
-fun sorted(xs: [str]) -> [str] {
-    if xs.len() <= 1 { return xs }
-    var left: [str] = []
-    var right: [str] = []
-    var i = 0
-    while i < xs.len() {
-        if i < xs.len() / 2 { left.push(xs[i]) } else { right.push(xs[i]) }
-        i = i + 1
-    }
-    let l = sorted(left)
-    let r = sorted(right)
-    var out: [str] = []
-    var a = 0
-    var b = 0
-    while a < l.len() || b < r.len() {
-        if b >= r.len() || (a < l.len() && !before(r[b], l[a])) {
-            out.push(l[a])
-            a = a + 1
-        } else {
-            out.push(r[b])
-            b = b + 1
-        }
-    }
-    return out
-}
-
 // Directories the scan doesn't enter: version control, builds, fetched
 // dependencies (a project's packages are roots of their own), tools' data.
 #test(".myla")[true]
@@ -156,7 +115,7 @@ impl Workspace {
                 }
             }
         }
-        return sorted(out)
+        return out.sorted()
     }
 
     // The text of `path`: its open document's, else the file's ("" when it

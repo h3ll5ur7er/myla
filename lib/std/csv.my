@@ -102,6 +102,7 @@ pub fun parse(text: str) -> Result<[[str]], CsvError> {
 #test("a;\"b;c\"", ';')[Ok([["a", "b;c"]])]
 #test("a,b;c", ';')[Ok([["a,b", "c"]])]
 #test("a", '"')[panic("std.csv: the delimiter must be ASCII and neither '\"' nor a line end")]
+#track_caller
 pub fun parse_with(text: str, delim: char) -> Result<[[str]], CsvError> {
     var r = new_reader(text, delim, false)
     var rows: [[str]] = []
@@ -126,6 +127,7 @@ pub fun parse_records(text: str) -> Result<[[str: str]], CsvError> {
 
 // `parse_records` with another delimiter, as for `parse_with`.
 #test("x\ty\n\"1\t2\"\t3", '\t')[Ok([["x": "1\t2", "y": "3"]])]
+#track_caller
 pub fun parse_records_with(text: str, delim: char) -> Result<[[str: str]], CsvError> {
     var r = new_reader(text, delim, true)
     var out: [[str: str]] = []
@@ -177,6 +179,7 @@ struct Reader {
     cr0: bool,
 }
 
+#track_caller
 fun new_reader(text: str, delim: char, track: bool) -> Reader {
     let d = delim as uint32
     if d >= 128 || delim == '"' || delim == '\n' || delim == '\r' {
@@ -371,12 +374,14 @@ pub fun stream_reader<R: Read>(r: R) -> CsvStreamReader<R> {
 }
 
 // `stream_reader` with another delimiter, as for `parse_with`.
+#track_caller
 pub fun stream_reader_with<R: Read>(r: R, delim: char) -> CsvStreamReader<R> {
     return stream_reader_sized(r, delim, CHUNK)
 }
 
 // A stream reader whose first read is of `chunk` bytes (the tests' small
 // ones put the ends of reads everywhere).
+#track_caller
 fun stream_reader_sized<R: Read>(r: R, delim: char, chunk: int) -> CsvStreamReader<R> {
     return CsvStreamReader { src: [r], rd: new_reader("", delim, false), eof: false, done: false,
                              first: chunk, chunk: chunk, io: None, waiting: false, more: StringBuilder(),
@@ -550,6 +555,7 @@ pub fun write(rows: [[str]]) -> str {
 // another line end, such as "\n".
 #test([["a", "b;c"], ["d,e"]], ';', "\n")["a;\"b;c\"\nd,e\n"]
 #test([["a\tb"]], '\t', "\r\n")["\"a\tb\"\r\n"]
+#track_caller
 pub fun write_with(rows: [[str]], delim: char, line_end: str = "\r\n") -> str {
     let r = new_reader("", delim, false) // checks the delimiter
     var sb = StringBuilder()

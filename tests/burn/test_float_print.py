@@ -124,9 +124,19 @@ _RANDOM_BITS = [b for b in (_rng849.getrandbits(64) for _ in range(220)) if (b >
 # 200 such floats printed natively: 674,605,692 instructions when each
 # candidate's digits were read back in big integers, 1,938,819 since
 # (callgrind, 2026-11-18 over 3add216; the program without the floats
-# 440,068): the bound has twice that headroom (MYLA-849)
-PRINT_BOUND = 4_000_000
+# 440,068): the bound had twice that headroom (MYLA-849). Since Schubfach
+# finds the digits without reading any back, 611,769 (callgrind, 2026-12-02,
+# the program without the floats 486; MYLA-911): about twice that
+PRINT_BOUND = 1_200_000
 _EDGE_BITS = [c for e in range(0, 2047, 3) for c in ((e << 52) - 1, e << 52, (e << 52) + 1) if 0 < c < (2047 << 52)]
+# Subnormals (MYLA-910): two whose shortest digits that read back were
+# printed a unit off the nearest ones, 3.800032974362634e-309 for repr's
+# ...635e-309, and 300 of random bits and of random decimals
+_rng910 = random.Random(910)
+_SUBNORMAL_BITS = ([769135236653079, 198124887009477] + [_rng910.getrandbits(52) or 1 for _ in range(150)] +
+                   [struct.unpack("<Q", struct.pack("<d", float(f"{_rng910.randint(1, 10 ** 16)}e{_rng910.randint(-340, -309)}")))[0]
+                    for _ in range(150)])
+_SUBNORMAL_BITS = [b for b in _SUBNORMAL_BITS if 0 < b < (1 << 52)]
 
 
 def _bits_program(bits: list[int], format_float: bool) -> str:
@@ -155,6 +165,12 @@ class FloatPrint(unittest.TestCase):
         bits = _RANDOM_BITS + _EDGE_BITS
         want = "".join(f"{_print_form(_f64(b))} {repr(_f64(b))}\n" for b in bits)
         self.assertEqual(run_source_both_now(_bits_program(bits, True)), (want, "", 0))
+
+    def test_subnormals_as_python_repr_in_both_runners(self):
+        # the nearest of the shortest digits, as repr, for subnormals too
+        # (MYLA-910): Schubfach finds them exactly (MYLA-911)
+        want = "".join(f"{_print_form(_f64(b))} {repr(_f64(b))}\n" for b in _SUBNORMAL_BITS)
+        self.assertEqual(run_source_both_now(_bits_program(_SUBNORMAL_BITS, True)), (want, "", 0))
 
     @unittest.skipUnless(COUNTER, "no instruction counter (valgrind or perf) here")
     def test_random_floats_print_in_few_instructions(self):

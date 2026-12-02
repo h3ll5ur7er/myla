@@ -1,0 +1,5 @@
+runtime error: a 2x2 kernel needs 4 weights, not 1
+  --> examples/errors/runtime_imgproc_at_the_caller.my:9:27
+  |
+9 |     let k = imgproc.kernel(2, 2, [1.0f32])
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

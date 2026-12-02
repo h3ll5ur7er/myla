@@ -2,7 +2,7 @@
 id: MYLA-910
 title: "A subnormal float prints a farther candidate of its shortest digits than Python's repr"
 type: bug
-status: backlog
+status: review
 priority: low
 labels: [runtime, numerics, round-7]
 ---
@@ -21,8 +21,12 @@ Both texts read back as the float, so the output is a shortest round trip, but t
 
 The scaled value comes from `fscale`'s double-double product, which for these is about 0.3 of a unit off: probably a step that loses the low part for a subnormal (scaled by 10^200 first, then by the rest); not confirmed.
 
-- [ ] A test first: the floats above, and the subnormals of a random corpus, against repr (`tests/burn/test_float_print.py`)
-- [ ] `decimal_digits` exact for subnormals (scale `x` by 2^64 first, which is exact, and fold 2^-64 into the power of ten), or the nearest candidate chosen exactly where two read back
-- [ ] A decision row if the owner wants D155's "fewest digits" to say "the nearest of them", as repr, Ryū and Schubfach give
+Checked 2026-12-02 (round 8, lane M, on `e70eda2`): it still held, `print` of the two floats above gave `3.800032974362634e-309` and `9.78867002575612e-310`, interpreted and natively.
 
-Files: `lib/std/rt.my` (`fscale`, `decimal_digits`, `digits_reading_back`).
+- [x] A test first: `test_subnormals_as_python_repr_in_both_runners` in [[tests/burn/test_float_print.py]], the two floats and 300 subnormals (150 of random bits, 150 read from random decimals) against repr, `print` and `num.format_float`, in both runners. It fails on this branch (`'3.800032974362634e-309 …' != '3.800032974362635e-309 …'`), and passes with [[MYLA-911]]'s change to `float_to_str` applied.
+- [x] Rather than `decimal_digits` exact for subnormals, the digits are now found without scaling and reading back: [[MYLA-911]]'s Schubfach (`std.num.shortest_digits`) gives the nearest of the shortest exactly, for every float64. **Its last step, `float_to_str` in [[lib/std/rt.my]], is another lane's file in round 8: the coordinator applies the patch written on [[MYLA-911]].** With it: the two floats print repr's digits on x86-64 (interpreted and native), aarch64 (qemu) and wasm32 (node); of 500,000 random subnormals 10,312 print differently than before (all now repr's), of 1,000,000 floats of random bits 13 (all subnormal), of 389,440 floats read from random decimals 7 (all subnormal), no normal float.
+- [ ] A decision row, proposed for the owner (D334):
+
+| # | Date | Decision | Reason |
+| --- | --- | --- | --- |
+| D334 | 2026-12-02 | **A float's shortest digits are the nearest of them** ([[MYLA-910]], [[MYLA-911]]; refining D155): of the decimals with the fewest significant digits that read back as a float64, `print` writes the one nearest its exact value, the one with an even last digit when two are as near, as Python's repr, Ryū and Schubfach do; a float32's stay the fewest that read back as it (D155's reading: as a float64, then rounded) | D155 said "the fewest digits", which two decimals can be for some subnormals; the old search wrote the first that read back (`3.800032974362634e-309`, 0.77 of a unit off, where repr writes `…635e-309`, 0.23). Schubfach gives the nearest by construction, without reading any back, so the digits are those of every other language's shortest printing |

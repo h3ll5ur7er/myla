@@ -1,0 +1,10 @@
+//~ runtime error: expected 3, got 2
+//~ native: runtime error: expected 3, got 2
+//~ span: test.expect_eq(1 + 1, 3)
+// A mistake in the call of std.test points at the call, not into the
+// library (`#track_caller`, MYLA-628).
+import std.test as test
+
+fun main() {
+    test.expect_eq(1 + 1, 3)
+}

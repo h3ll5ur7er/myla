@@ -26,57 +26,7 @@ pub struct Grammar { rules: [GRule], directives: [Directive] }
 // the `@`), "term", "class", "punct" or "eof".
 struct GTok { kind: str, text: str, line: int32, col: int32 }
 
-// -- strings ---------------------------------------------------------------
-
-#test("grammar", 1, 4)["ram"]
-#test("ab", 1, 1)[""]
-pub fun substr(s: str, start: int32, end: int32) -> str {
-    var sb = StringBuilder()
-    sb.append(s, start, end)
-    return sb.build()
-}
-
-#test("```ebnf", "```")[true]
-#test("``", "```")[false]
-pub fun starts_with(s: str, prefix: str) -> bool {
-    if prefix.len() > s.len() { return false }
-    var i = 0
-    while i < prefix.len() {
-        if s[i] != prefix[i] { return false }
-        i = i + 1
-    }
-    return true
-}
-
-#test("x.md", ".md")[true]
-#test("md", ".md")[false]
-pub fun ends_with(s: str, suffix: str) -> bool {
-    if suffix.len() > s.len() { return false }
-    return substr(s, s.len() - suffix.len(), s.len()) == suffix
-}
-
-#test("a \"b\" c", "\"b\"")[true]
-#test("abc", "abd")[false]
-pub fun contains_str(s: str, part: str) -> bool {
-    var i = 0
-    while i + part.len() <= s.len() {
-        var j = 0
-        while j < part.len() && s[i + j] == part[j] { j = j + 1 }
-        if j == part.len() { return true }
-        i = i + 1
-    }
-    return false
-}
-
-#test("  ebnf \t")["ebnf"]
-#test("")[""]
-pub fun trim(s: str) -> str {
-    var a = 0
-    var b = s.len()
-    while a < b && is_space(s[a]) { a = a + 1 }
-    while b > a && is_space(s[b - 1]) { b = b - 1 }
-    return substr(s, a, b)
-}
+// -- characters ------------------------------------------------------------
 
 #test(32u8)[true]
 #test(97u8)[false]
@@ -147,21 +97,21 @@ fun lex_grammar(src: str) -> Result<[GTok], str> {
         } else if is_name_start(c) {
             let start = i
             while i < n && is_name_char(src[i]) { i = i + 1 }
-            toks.push(GTok { kind: "name", text: substr(src, start, i), line: line, col: col })
+            toks.push(GTok { kind: "name", text: src[start:i], line: line, col: col })
             col = col + (i - start)
         } else if c == '@' {
             let start = i + 1
             i = i + 1
             while i < n && is_name_char(src[i]) { i = i + 1 }
             if i == start { return Err(format("{}:{}: expected a name after '@'", line, col)) }
-            toks.push(GTok { kind: "at", text: substr(src, start, i), line: line, col: col })
+            toks.push(GTok { kind: "at", text: src[start:i], line: line, col: col })
             col = col + (i - start) + 1
         } else if c == '"' || c == '\'' {
             let start = i + 1
             i = i + 1
             while i < n && src[i] != c && src[i] != '\n' { i = i + 1 }
             if i >= n || src[i] != c { return Err(format("{}:{}: unterminated terminal", line, col)) }
-            toks.push(GTok { kind: "term", text: substr(src, start, i), line: line, col: col })
+            toks.push(GTok { kind: "term", text: src[start:i], line: line, col: col })
             col = col + (i - start) + 2
             i = i + 1
         } else if c == '/' {
@@ -172,11 +122,11 @@ fun lex_grammar(src: str) -> Result<[GTok], str> {
                 i = i + 1
             }
             if i >= n || src[i] != '/' { return Err(format("{}:{}: unterminated class", line, col)) }
-            toks.push(GTok { kind: "class", text: substr(src, start, i), line: line, col: col })
+            toks.push(GTok { kind: "class", text: src[start:i], line: line, col: col })
             col = col + (i - start) + 2
             i = i + 1
         } else if is_punct(c) {
-            toks.push(GTok { kind: "punct", text: substr(src, i, i + 1), line: line, col: col })
+            toks.push(GTok { kind: "punct", text: src[i:i + 1], line: line, col: col })
             i = i + 1
             col = col + 1
         } else {
@@ -344,9 +294,9 @@ pub fun ebnf_blocks(md: str) -> str {
     while i < n {
         var j = i
         while j < n && md[j] != '\n' { j = j + 1 }
-        let line = substr(md, i, j)
-        if starts_with(line, "```") {
-            inside = !inside && trim(substr(line, 3, line.len())) == "ebnf"
+        let line = md[i:j]
+        if line.starts_with("```") {
+            inside = !inside && line[3:].trim() == "ebnf"
         } else if inside {
             out.append(line)
             out.append("\n")
@@ -449,7 +399,7 @@ pub fun canon(e: GExpr, level: int32) -> str {
 #test("x")["\"x\""]
 #test("f\"")["'f\"'"]
 fun quote(t: str) -> str {
-    if contains_str(t, "\"") { return "'" + t + "'" }
+    if t.contains("\"") { return "'" + t + "'" }
     return "\"" + t + "\""
 }
 

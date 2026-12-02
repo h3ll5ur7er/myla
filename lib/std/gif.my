@@ -656,6 +656,7 @@ pub fun encode(img: Image8, dither: bool = true) -> [uint8] {
 // differ from `a.frames` but `composite` shows the same. An animation
 // without frames or a canvas more than 65535 pixels wide or high is a
 // failure.
+#track_caller
 pub fun encode_all(a: Animation, dither: bool = true) -> [uint8] {
     let n = a.frames.len()
     if n == 0 {

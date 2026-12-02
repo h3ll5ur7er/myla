@@ -91,6 +91,7 @@ A number with more digits than the width keeps them all; a long padding goes in 
 | `pow2(k: int32) -> float64` | 2^k, exactly for -1074 <= k <= 1023; 0 below, infinity above |
 | `f64_literal_bits(text) -> uint64`, `f32_round_bits(bits) -> uint64`, `float_from_bits(bits) -> float64` | The bit-level steps (for the compiler); a `text` that isn't a float literal's digits is a runtime error |
 | `decimal_bits(m: uint64, e: int32) -> uint64` | The bits of the float64 nearest `m` × 10^`e`: `f64_literal_bits` without the text, which std.rt's printing reads its candidate digits back by ([[MYLA-849]]) |
+| `shortest_digits(bits: uint64) -> (uint64, int32)` | The shortest decimal `(m, e)`, `m` × 10^`e` without trailing zeros in `m`, of a positive finite float64's bits (`(0, 0)` for zero): the fewest digits that read back, the nearest of them, the even one of two as near, as Python's repr; by Schubfach, a 126-bit power of ten with sticky rounding and no reading back ([[MYLA-911]]): `(3800032974362635, -324)` for the bits 769135236653079 |
 
 `format("{}", x)` writes a float as `print` does, in its shortest round-trip form (`0.1`, `1e300`, D155); `format_float` is Python's `repr` of it (`1.0`, `1e+300`), with `print`'s digits ([[MYLA-849]]: it rounded the exact decimal to each count of digits and so wrote 17 where 16 read back, for a power of two whose nearest 16 digits are below it and read back as the float below).
 

@@ -114,7 +114,7 @@ pub fun result_of(sig: str) -> str {
             if !(c == '>' && i > 0 && sig[i - 1] == '-') { depth = depth - 1 }
             if depth == 0 {
                 let rest = part(sig, i + 1, sig.len())
-                if starts_with(rest, " -> ") { return part(rest, 4, rest.len()) }
+                if rest.starts_with(" -> ") { return part(rest, 4, rest.len()) }
                 return ""
             }
         }
@@ -299,14 +299,6 @@ fun is_name_start(c: uint8) -> bool {
 
 fun is_name_char(c: uint8) -> bool {
     return is_name_start(c) || (c >= '0' && c <= '9')
-}
-
-fun starts_with(s: str, prefix: str) -> bool {
-    if prefix.len() > s.len() { return false }
-    for i in 0..prefix.len() {
-        if s[i] != prefix[i] { return false }
-    }
-    return true
 }
 
 #test("  a b ")["a b"]

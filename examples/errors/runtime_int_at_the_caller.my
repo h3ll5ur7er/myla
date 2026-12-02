@@ -1,0 +1,8 @@
+//~ runtime error: clamp: the minimum 3 is above the maximum 1
+//~ native: runtime error: clamp: the minimum 3 is above the maximum 1
+//~ span: 5.clamp(3, 1)
+// A mistake in the call of std.int points at the call, not into the
+// library (`#track_caller`, MYLA-628).
+fun main() {
+    let x = 5.clamp(3, 1)
+}

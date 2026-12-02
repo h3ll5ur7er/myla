@@ -37,6 +37,7 @@ pub fun new() -> BitSet {
 #test(0)[BitSet { words: [], bits: 0, fixed: true }]
 #test(65)[BitSet { words: [0u64, 0u64], bits: 65, fixed: true }]
 #test(-1)[panic("bit set size -1 is negative")]
+#track_caller
 pub fun fixed(n: int) -> BitSet {
     if n < 0 {
         panic(f"bit set size {n} is negative")
@@ -67,6 +68,7 @@ impl BitSet {
     #test(fixed(8), 7)[true]
     #test(fixed(8), 8)[panic("bit set element 8 out of range for size 8")]
     #test(new(), -1)[panic("bit set element -1 is negative")]
+    #track_caller
     fun insert(var self, i: int) -> bool {
         if i >= self.bits || i < 0 {
             self.reserve(i)
@@ -284,6 +286,7 @@ impl BitSet {
     #test(fixed(5).union(of([0, 2])))[BitSet { words: [26u64], bits: 5, fixed: true }]
     #test(fixed(70))[BitSet { words: [0xffffffffffffffffu64, 63u64], bits: 70, fixed: true }]
     #test(of([1]))[panic("the complement of a growable bit set")]
+    #track_caller
     fun complemented(self) -> BitSet {
         if !self.fixed {
             panic("the complement of a growable bit set")
@@ -360,6 +363,7 @@ impl BitSet {
     }
 
     // Makes room for `i`, which a fixed set must already have.
+    #track_caller
     fun reserve(var self, i: int) {
         if i < 0 {
             panic(f"bit set element {i} is negative")

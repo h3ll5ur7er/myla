@@ -1,0 +1,5 @@
+runtime error: compress.inflate: max_output -1 is below 0
+  --> examples/errors/runtime_compress_at_the_caller.my:9:29
+  |
+9 |     let r = compress.inflate([], -1)
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^

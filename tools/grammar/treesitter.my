@@ -19,7 +19,7 @@
 // - @word, @extras and @conflict become the grammar's word, extras and
 //   conflicts.
 
-from .ebnf import Grammar, GRule, GExpr, rule_index, directive_args, arg_text, is_upper_name, refs_of, children, unlabel, contains_str, starts_with, substr
+from .ebnf import Grammar, GRule, GExpr, rule_index, directive_args, arg_text, is_upper_name, refs_of, children, unlabel
 from ...selfhost.lexer import lex
 from ...selfhost.tokens import TokenKind, keyword_kind, keywords
 
@@ -196,31 +196,6 @@ pub fun list_has(xs: [str], x: str) -> bool {
     return count_of(xs, x) > 0
 }
 
-#test(["a", "b"], ", ")["a, b"]
-pub fun join_strs(xs: [str], sep: str) -> str {
-    var sb = StringBuilder()
-    var first = true
-    for x in xs {
-        if !first { sb.append(sep) }
-        sb.append(x)
-        first = false
-    }
-    return sb.build()
-}
-
-#test("SEP_x")["sep_x"]
-fun lower(s: str) -> str {
-    var sb = StringBuilder()
-    var i = 0
-    while i < s.len() {
-        var c = s[i]
-        if c >= 'A' && c <= 'Z' { c = c + 32 }
-        sb.append_byte(c)
-        i = i + 1
-    }
-    return sb.build()
-}
-
 // A JavaScript string literal.
 #test("it's")["'it\\'s'"]
 #test("\\")["'\\\\'"]
@@ -242,11 +217,9 @@ fun js_string(t: str) -> str {
 #test("/*")["\\/\\*"]
 fun regex_escape(t: str) -> str {
     var sb = StringBuilder()
-    var i = 0
-    while i < t.len() {
-        if contains_str("\\^$.|?*+()[]{}/", substr(t, i, i + 1)) { sb.append("\\") }
-        sb.append_byte(t[i])
-        i = i + 1
+    for c in t {
+        if "\\^$.|?*+()[]{}/".contains(f"{c}") { sb.append("\\") }
+        sb.append_char(c)
     }
     return sb.build()
 }
@@ -269,7 +242,7 @@ pub fun token_regex(g: Grammar, e: GExpr) -> str {
 fun token_regex_list(g: Grammar, xs: [GExpr], sep: str) -> str {
     var parts: [str] = []
     for x in xs { parts.push(token_regex(g, x)) }
-    return join_strs(parts, sep)
+    return parts.join(sep)
 }
 
 // -- generation --------------------------------------------------------------
@@ -295,9 +268,9 @@ impl Gen {
         let r = self.g.rules[k]
         if self.kinds[k] == "token" {
             if r.label != "" && !self.shared(r.label) { return r.label }
-            return "_" + lower(r.name)
+            return "_" + r.name.to_lower()
         }
-        if is_hidden(r) || self.shared(node_name(r)) { return "_" + lower(r.name) }
+        if is_hidden(r) || self.shared(node_name(r)) { return "_" + r.name.to_lower() }
         return node_name(r)
     }
 
@@ -349,7 +322,7 @@ impl Gen {
     fun rep_ref(var self, name: str) -> str {
         let k = rule_index(self.g, name)
         var base = self.def_name(k)
-        if starts_with(base, "_") { base = substr(base, 1, base.len()) }
+        if base.starts_with("_") { base = base[1:] }
         let helper = "_" + base + "_rep"
         if !list_has(self.reps, helper) {
             self.reps.push(helper)
@@ -391,7 +364,7 @@ impl Gen {
     fun emit_list(var self, xs: [GExpr]) -> str {
         var parts: [str] = []
         for x in xs { parts.push(self.emit(x)) }
-        return join_strs(parts, ", ")
+        return parts.join(", ")
     }
 
     // The items of `e` as arguments of seq(): a sequence is spliced in.
@@ -430,7 +403,7 @@ impl Gen {
                 _ => {},
             }
         }
-        return format("    {}: $ => choice({}),", name, join_strs(parts, ", "))
+        return format("    {}: $ => choice({}),", name, parts.join(", "))
     }
 }
 
@@ -465,14 +438,14 @@ pub fun grammar_js(g: Grammar) -> str {
                 _ => { items.push(gen.symbol(arg_text(a))) },
             }
         }
-        out.append(format("  extras: $ => [{}],\n", join_strs(items, ", ")))
+        out.append(format("  extras: $ => [{}],\n", items.join(", ")))
     }
-    out.append(format("  inline: $ => [{}],\n", join_strs(inline, ", ")))
+    out.append(format("  inline: $ => [{}],\n", inline.join(", ")))
     out.append("  conflicts: $ => [\n")
     for args in directive_args(g, "conflict") {
         var syms: [str] = []
         for a in args { syms.push(gen.symbol(arg_text(a))) }
-        out.append(format("    [{}],\n", join_strs(syms, ", ")))
+        out.append(format("    [{}],\n", syms.join(", ")))
     }
     out.append("  ],\n  rules: {\n")
     for line in rules {
@@ -557,7 +530,7 @@ fun capture_list(terms: [str], capture: str) -> str {
     if terms.len() == 0 { return "" }
     var quoted: [str] = []
     for t in terms { quoted.push("  " + query_string(t)) }
-    return "[\n" + join_strs(quoted, "\n") + "\n] @" + capture + "\n\n"
+    return "[\n" + quoted.join("\n") + "\n] @" + capture + "\n\n"
 }
 
 // highlights.scm: the structural `template`, then the keywords, operators and
@@ -580,11 +553,11 @@ pub fun highlights(g: Grammar, template: str) -> str {
     var k = 0
     while k < g.rules.len() {
         let r = g.rules[k]
-        let whole = !is_hidden(r) && contains_str(template, "(" + node_name(r) + ")")
+        let whole = !is_hidden(r) && template.contains("(" + node_name(r) + ")")
         if kinds[k] == "syntax" && !list_has(lexical, r.name) && !whole {
             for t in anonymous_terms(r.body) {
                 let seen = list_has(words, t) || list_has(brackets, t) || list_has(delimiters, t) || list_has(specials, t) || list_has(operators, t)
-                if !seen && !contains_str(template, query_string(t) + " @") {
+                if !seen && !template.contains(query_string(t) + " @") {
                     if is_word(t) {
                         words.push(t)
                     } else if t == "(" || t == ")" || t == "[" || t == "]" || t == "{" || t == "}" {
@@ -599,7 +572,7 @@ pub fun highlights(g: Grammar, template: str) -> str {
                 }
             }
             for l in word_labels(r.body) {
-                if !list_has(labels, l) && !contains_str(template, "(" + l + ")") { labels.push(l) }
+                if !list_has(labels, l) && !template.contains("(" + l + ")") { labels.push(l) }
             }
         }
         k = k + 1
@@ -614,13 +587,7 @@ pub fun highlights(g: Grammar, template: str) -> str {
     out.append(capture_list(brackets, "punctuation.bracket"))
     out.append(capture_list(delimiters, "punctuation.delimiter"))
     out.append(capture_list(specials, "punctuation.special"))
-    return trim_end(out.build()) + "\n"
-}
-
-fun trim_end(s: str) -> str {
-    var n = s.len()
-    while n > 0 && (s[n - 1] == '\n' || s[n - 1] == ' ') { n = n - 1 }
-    return substr(s, 0, n)
+    return out.build().trim_end() + "\n"
 }
 
 // -- checks ------------------------------------------------------------------
