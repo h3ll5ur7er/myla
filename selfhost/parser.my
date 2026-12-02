@@ -26,6 +26,68 @@ from .target import host, Arch
 // A token's start (`peek_pos`).
 struct TokPos { line: int32, column: int32 }
 
+// An element of a list literal (D316, MYLA-988): a value, an `if` without a
+// final `else` (`Cond`) or a `for` (`Loop`), each with the tokens it spans
+// (`start`, `end`), which the element type's witness parses again.
+enum ListPart {
+    Value(Expr, int32, int32),
+    Cond(Stmt, int32, int32),
+    Loop(Stmt, int32, int32),
+}
+
+// The value of a list literal's part, a hole for an `if` or a `for`.
+fun part_value(p: ListPart) -> Expr {
+    return match p {
+        ListPart.Value(e, a, b) => e,
+        ListPart.Cond(st, a, b) => Expr { id: st.id, line: st.line, col: st.col, sp: st.sp, kind: ExprKind.Hole },
+        ListPart.Loop(st, a, b) => Expr { id: st.id, line: st.line, col: st.col, sp: st.sp, kind: ExprKind.Hole },
+    }
+}
+
+// Whether the `if` statement `st` has an `else` at its every level.
+fun has_final_else(st: Stmt) -> bool {
+    return match st.kind {
+        StmtKind.IfS(c, t, el) => match el {
+            Some(ElseTail.ElseBlock(b)) => true,
+            Some(ElseTail.ElseIf(x)) => has_final_else(x),
+            None => false,
+        },
+        _ => false,
+    }
+}
+
+// Whether the statements of the `for` element `st` before each value are
+// `let`s and `var`s only (or `if`s of such blocks): what a witness lambda
+// may hold without changing what they do (MYLA-988).
+fun lets_only(st: Stmt) -> bool {
+    return match st.kind {
+        StmtKind.ForS(v, a, b, body, it) => block_lets_only(body),
+        StmtKind.IfS(c, t, el) => block_lets_only(t) && match el {
+            Some(ElseTail.ElseBlock(b)) => block_lets_only(b),
+            Some(ElseTail.ElseIf(x)) => lets_only(x),
+            None => true,
+        },
+        _ => false,
+    }
+}
+
+fun block_lets_only(b: Block) -> bool {
+    var i = 0
+    while i < b.stmts.len() {
+        let last = i == b.stmts.len() - 1
+        let ok = match b.stmts[i].kind {
+            StmtKind.VarDecl(k, n, t, e) => !last,
+            StmtKind.DestructDecl(k, be, t, e) => !last,
+            StmtKind.ReturnS(v, bc) => last,
+            StmtKind.IfS(c, t, el) => last && lets_only(b.stmts[i]),
+            _ => false,
+        }
+        if !ok { return false }
+        i += 1
+    }
+    return true
+}
+
 pub struct Parser {
     toks: [Token],
     pos: int32,
@@ -2298,7 +2360,7 @@ impl Parser {
     #test(parser_on("<Box<[int]>>()"))[true]
     #test(parser_on("<(int) -> str, m.T>(f)"))[true]
     #test(parser_on("<int>x"))[false]
-    #test(parser_on("< b\n> (c)"))[false]
+    #test(parser_on("< b\nc> (c)"))[false]
     #test(parser_on("< b) > (c)"))[false]
     #test(parser_on("< 1 > (c)"))[false]
     #test(elems_parser_on("<(int) -> str, m.T>(f)"))[false]
@@ -2544,30 +2606,270 @@ impl Parser {
         // its elements, keys and values end at a comma (D186)
         let elems = self.elems
         self.elems = true
-        let first = self.expression()
-        var lit = first
-        if self.match1(TokenKind.COLON) {
-            lit = self.map_lit_tail(lb, first)
+        let first = self.list_part()
+        let map = match first {
+            ListPart.Value(e, a, b) => self.check(TokenKind.COLON),
+            _ => false,
+        }
+        let lit = if map {
+            self.skip()
+            self.map_lit_tail(lb, part_value(first))
         } else {
-            lit = self.list_lit_tail(lb, first)
+            self.list_lit_tail(lb, first)
         }
         self.elems = elems
         return lit
     }
 
-    fun list_lit_tail(var self, lb: Token, first: Expr) -> Expr {
-        var elems: [Expr] = [first]
+    fun list_lit_tail(var self, lb: Token, first: ListPart) -> Expr {
+        var parts: [ListPart] = [first]
         self.skip_newlines()
         while self.match1(TokenKind.COMMA) {
             self.skip_newlines()
             if self.check(TokenKind.RBRACKET) {
                 break
             }
-            elems.push(self.expression())
+            parts.push(self.list_part())
             self.skip_newlines()
         }
         self.expect(TokenKind.RBRACKET, "']' to close list literal")
+        var elems: [Expr] = []
+        for part in parts {
+            match part {
+                ListPart.Value(e, a, b) => { elems.push(e) },
+                _ => { return self.list_builder(lb, parts) },
+            }
+        }
         return self.mk_expr(lb.line, lb.column, ExprKind.ListLit(elems))
+    }
+
+    // An element of a list literal (D316, MYLA-988): an `if` without a final
+    // `else` or a `for` is a part of its own, its blocks' values pushed
+    // (`pushed_values`); an `if` with one is the value it always was (so it
+    // is parsed again as an expression, which an operator may follow).
+    fun list_part(var self) -> ListPart {
+        let start = self.pos
+        let clean = self.no_error()
+        if self.check(TokenKind.FOR) {
+            let st = self.for_stmt()
+            return ListPart.Loop(self.pushed_values(st, "", false, "a 'for' element"), start, self.pos)
+        }
+        if self.check(TokenKind.IF) && self.peek_kind_at(1) != TokenKind.LET {
+            let st = self.if_stmt()
+            if !has_final_else(st) {
+                return ListPart.Cond(self.pushed_values(st, "", false, "an 'if' element"), start, self.pos)
+            }
+            if clean && self.no_error() { self.pos = start }
+            else { return ListPart.Value(self.mk_expr(st.line, st.col, ExprKind.Hole), start, self.pos) }
+        }
+        let e = self.expression()
+        return ListPart.Value(e, start, self.pos)
+    }
+
+    // Whether no parse error is pending.
+    fun no_error(self) -> bool {
+        return match self.pending {
+            None => !self.unwinding && !self.stopped,
+            Some(d) => false,
+        }
+    }
+
+    // The `if` or `for` statement `st` of a list's element with each value
+    // its blocks end with (`what`'s, for the error) pushed onto the list
+    // `name`, or returned (`ret`, the element type's witness); before the
+    // list's name is known (`name` empty) only checked. A block's value may
+    // be an `if` without a final `else` in turn: its blocks' values are.
+    fun pushed_values(var self, st: Stmt, name: str, ret: bool, what: str) -> Stmt {
+        let k = match st.kind {
+            StmtKind.IfS(c, then, el) => {
+                var tail: Option<ElseTail> = None
+                match el {
+                    Some(ElseTail.ElseBlock(b)) => { tail = Some(ElseTail.ElseBlock(self.pushed_block(b, name, ret, what))) },
+                    Some(ElseTail.ElseIf(x)) => { tail = Some(ElseTail.ElseIf(self.pushed_values(x, name, ret, what))) },
+                    None => {},
+                }
+                StmtKind.IfS(c, self.pushed_block(then, name, ret, what), tail)
+            },
+            StmtKind.ForS(v, a, b, body, it) => StmtKind.ForS(v, a, b, self.pushed_block(body, name, ret, what), it),
+            _ => st.kind,
+        }
+        return Stmt { id: st.id, line: st.line, col: st.col, sp: st.sp, kind: k }
+    }
+
+    // The block `b` with its value pushed or returned (`pushed_values`).
+    fun pushed_block(var self, b: Block, name: str, ret: bool, what: str) -> Block {
+        let v = self.valued(b)
+        let n = v.stmts.len()
+        if n == 0 {
+            self.fail(b.line, b.col, b.sp, format("{}'s block ends with the element's value", what))
+            return v
+        }
+        let last = v.stmts[n - 1]
+        var stmts = v.stmts
+        match last.kind {
+            StmtKind.ExprStmt(e) => {
+                if name.len() > 0 {
+                    var k = StmtKind.ReturnS(Some(e), false)
+                    if !ret {
+                        let list = Expr { id: self.fresh(), line: e.line, col: e.col, sp: e.sp, kind: ExprKind.Name(name) }
+                        let push = Expr { id: self.fresh(), line: e.line, col: e.col, sp: e.sp, kind: ExprKind.GetField(list, "push") }
+                        k = StmtKind.ExprStmt(Expr { id: self.fresh(), line: e.line, col: e.col, sp: e.sp, kind: ExprKind.Call(push, [e], []) })
+                    }
+                    stmts[n - 1] = Stmt { id: self.fresh(), line: last.line, col: last.col, sp: last.sp, kind: k }
+                }
+            },
+            StmtKind.IfS(c, t, el) => { stmts[n - 1] = self.pushed_values(last, name, ret, what) },
+            _ => { self.fail(last.line, last.col, last.sp, format("{}'s block ends with the element's value", what)) },
+        }
+        return Block { line: v.line, col: v.col, sp: v.sp, stmts: stmts }
+    }
+
+    // A list literal with an `if` or `for` element (D316, MYLA-988), as a
+    // `match` arm's block, so that `?`, `await` and `return` in an element
+    // act as in the function around it:
+    //
+    //     match () { _ => {
+    //         var %list = if false { [w, …] } else { []  }
+    //         %list.push(a); if c { %list.push(b) }; for x in xs { %list.push(f(x)) }
+    //         %list
+    //     } }
+    //
+    // The witnesses `w` (never run) give the list its element type as a
+    // literal's elements would (MYLA-401): each part's tokens parsed again
+    // (`list_witnesses`).
+    fun list_builder(var self, lb: Token, parts: [ListPart]) -> Expr {
+        let sp = self.span_from(lb.line, lb.column)
+        let line = lb.line
+        let col = lb.column
+        let name = format("%list{}", self.fresh())
+        var init = Expr { id: self.fresh(), line: line, col: col, sp: sp, kind: ExprKind.ListLit([]) }
+        if self.no_error() {
+            let ws = self.list_witnesses(parts)
+            if ws.len() > 0 {
+                let wl = Expr { id: self.fresh(), line: line, col: col, sp: sp, kind: ExprKind.ListLit(ws) }
+                let no = Expr { id: self.fresh(), line: line, col: col, sp: sp, kind: ExprKind.BoolLit(false) }
+                let then = Block { line: line, col: col, sp: sp, stmts: [Stmt { id: self.fresh(), line: line, col: col, sp: sp, kind: StmtKind.ExprStmt(wl) }] }
+                let other = Block { line: line, col: col, sp: sp, stmts: [Stmt { id: self.fresh(), line: line, col: col, sp: sp, kind: StmtKind.ExprStmt(init) }] }
+                init = self.if_match(line, col, sp, no, then, ExprOrBlock.EB_Block(other))
+            }
+        }
+        var stmts = [Stmt { id: self.fresh(), line: line, col: col, sp: sp, kind: StmtKind.VarDecl("var", name, None, init) }]
+        for part in parts {
+            match part {
+                ListPart.Value(e, a, b) => {
+                    let list = Expr { id: self.fresh(), line: e.line, col: e.col, sp: e.sp, kind: ExprKind.Name(name) }
+                    let push = Expr { id: self.fresh(), line: e.line, col: e.col, sp: e.sp, kind: ExprKind.GetField(list, "push") }
+                    let call = Expr { id: self.fresh(), line: e.line, col: e.col, sp: e.sp, kind: ExprKind.Call(push, [e], []) }
+                    stmts.push(Stmt { id: self.fresh(), line: e.line, col: e.col, sp: e.sp, kind: StmtKind.ExprStmt(call) })
+                },
+                ListPart.Cond(st, a, b) => { stmts.push(self.pushed_values(st, name, false, "")) },
+                ListPart.Loop(st, a, b) => { stmts.push(self.pushed_values(st, name, false, "")) },
+            }
+        }
+        let result = Expr { id: self.fresh(), line: line, col: col, sp: sp, kind: ExprKind.Name(name) }
+        stmts.push(Stmt { id: self.fresh(), line: line, col: col, sp: sp, kind: StmtKind.ExprStmt(result) })
+        let body = Block { line: line, col: col, sp: sp, stmts: stmts }
+        let arm = MatchArm { line: line, col: col, sp: sp, pattern: Pattern { id: self.fresh(), line: line, col: col, sp: sp, kind: PatternKind.PWild }, guard: None, body: ExprOrBlock.EB_Block(body) }
+        let unit = Expr { id: self.fresh(), line: line, col: col, sp: sp, kind: ExprKind.TupleLit([]) }
+        return Expr { id: self.fresh(), line: line, col: col, sp: sp, kind: ExprKind.MatchE(unit, [arm]) }
+    }
+
+    // The witnesses of a list literal's element type (`list_builder`), each
+    // part's tokens parsed again into nodes of their own: a value as it is;
+    // each value of an `if` element as `match () { _ => { the statements
+    // before it; value } }`; a `for` element as a lambda that returns its
+    // first value, `(() => { for … { …; return value }; unreachable() })()`,
+    // which binds the loop's variable. A `for` element that a lambda would
+    // change the meaning of (`await`, `?`, `return`, `become`, or a
+    // statement before its value other than a `let` or a `var`) has no
+    // witness: its values take the type the others give.
+    fun list_witnesses(var self, parts: [ListPart]) -> [Expr] {
+        let saved = self.pos
+        let chain = self.chain
+        var ws: [Expr] = []
+        for part in parts {
+            match part {
+                ListPart.Value(e, a, b) => {
+                    self.pos = a
+                    ws.push(self.expression())
+                },
+                ListPart.Cond(st, a, b) => {
+                    self.pos = a
+                    let again = self.if_stmt()
+                    for w in self.branch_witnesses(again, []) { ws.push(w) }
+                },
+                ListPart.Loop(st, a, b) => {
+                    if self.lambda_may_hold(a, b) {
+                        self.pos = a
+                        let again = self.pushed_values(self.for_stmt(), "%", true, "")
+                        if lets_only(again) {
+                            let at = again.sp
+                            let none = Expr { id: self.fresh(), line: again.line, col: again.col, sp: at, kind: ExprKind.Name("unreachable") }
+                            let stop = Expr { id: self.fresh(), line: again.line, col: again.col, sp: at, kind: ExprKind.Call(none, [], []) }
+                            let body = Block { line: again.line, col: again.col, sp: at, stmts: [again, Stmt { id: self.fresh(), line: again.line, col: again.col, sp: at, kind: StmtKind.ExprStmt(stop) }] }
+                            let lam = Expr { id: self.fresh(), line: again.line, col: again.col, sp: at, kind: ExprKind.Lambda([], None, ExprOrBlock.EB_Block(body), false) }
+                            ws.push(Expr { id: self.fresh(), line: again.line, col: again.col, sp: at, kind: ExprKind.Call(lam, [], []) })
+                        }
+                    }
+                },
+            }
+        }
+        self.pos = saved
+        self.chain = chain
+        return ws
+    }
+
+    // Whether no token from `a` to `b` is one whose meaning a lambda changes.
+    fun lambda_may_hold(self, a: int32, b: int32) -> bool {
+        var i = a
+        while i < b {
+            let k = self.toks[i].kind
+            if k == TokenKind.AWAIT || k == TokenKind.QUESTION || k == TokenKind.RETURN || k == TokenKind.BECOME { return false }
+            i += 1
+        }
+        return true
+    }
+
+    // The witnesses of an `if` element `st` (`list_witnesses`): each value
+    // with the statements before it, `before` those of the blocks around.
+    fun branch_witnesses(var self, st: Stmt, before: [Stmt]) -> [Expr] {
+        var out: [Expr] = []
+        match st.kind {
+            StmtKind.IfS(c, then, el) => {
+                for w in self.block_witnesses(then, before) { out.push(w) }
+                match el {
+                    Some(ElseTail.ElseBlock(b)) => { for w in self.block_witnesses(b, before) { out.push(w) } },
+                    Some(ElseTail.ElseIf(x)) => { for w in self.branch_witnesses(x, before) { out.push(w) } },
+                    None => {},
+                }
+            },
+            _ => {},
+        }
+        return out
+    }
+
+    fun block_witnesses(var self, b: Block, before: [Stmt]) -> [Expr] {
+        let v = self.valued(b)
+        let n = v.stmts.len()
+        if n == 0 { return [] }
+        var stmts = before
+        var i = 0
+        while i < n - 1 {
+            stmts.push(v.stmts[i])
+            i += 1
+        }
+        let last = v.stmts[n - 1]
+        match last.kind {
+            StmtKind.ExprStmt(e) => {
+                stmts.push(last)
+                let body = Block { line: v.line, col: v.col, sp: v.sp, stmts: stmts }
+                let arm = MatchArm { line: e.line, col: e.col, sp: e.sp, pattern: Pattern { id: self.fresh(), line: e.line, col: e.col, sp: e.sp, kind: PatternKind.PWild }, guard: None, body: ExprOrBlock.EB_Block(body) }
+                let unit = Expr { id: self.fresh(), line: e.line, col: e.col, sp: e.sp, kind: ExprKind.TupleLit([]) }
+                return [Expr { id: self.fresh(), line: e.line, col: e.col, sp: e.sp, kind: ExprKind.MatchE(unit, [arm]) }]
+            },
+            StmtKind.IfS(c, t, el) => { return self.branch_witnesses(last, stmts) },
+            _ => { return [] },
+        }
     }
 
     fun map_lit_tail(var self, lb: Token, first_key: Expr) -> Expr {
