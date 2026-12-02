@@ -146,6 +146,52 @@ fun main() {
 """
 
 
+# Round 8's call forms (MYLA-1001, D317 to D321).
+_CALL_FORMS = """\
+#derive(Eq)
+enum Weight {
+    Thin
+    Bold
+}
+
+enum Msg {
+    Rename(str)
+}
+
+fun style(text: str, weight: Weight = Weight.Thin, size: int = 12) -> int {
+    return if weight == .Bold { size * 2 } else { text.len() }
+}
+
+fun twice(f: () -> int) -> int {
+    return f() + f()
+}
+
+fun apply(x: int, f: (int) -> int) -> int {
+    return f(x)
+}
+
+fun items(xs: [int]) -> int {
+    return xs.len()
+}
+
+fun send(make: (str) -> Msg) -> Msg {
+    return make("a")
+}
+
+fun main() {
+    let a = style("t", size: 3, weight: .Bold)
+    let b = twice { 3 }
+    let c = apply(2) { (x) => x + 1 }
+    let n = items() {
+        1
+        if a > 1 { 2 }
+    }
+    let m = send(Msg.Rename)
+    print(a + b + c + n)
+}
+"""
+
+
 def _syntax_errors() -> list[str]:
     """The error-corpus files that must fail to lex or parse by the grammar."""
     out = []
@@ -364,6 +410,39 @@ class TreeSitterGrammar(unittest.TestCase):
         self.assertEqual(tree.count("(match_arm"), 2, tree)
         self.assertEqual(tree.count("(cast_expression"), 2, tree)
         self.assertEqual(tree.count("(unary_expression"), 1, tree)
+
+    def test_round_8_call_forms(self) -> None:
+        # MYLA-1001: a named argument (D317), `.Name` where an enum is
+        # expected (D318), a variant as a function (D319) and a call's
+        # trailing block (D320, D321) make their nodes
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "calls.my")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(_CALL_FORMS)
+            check = subprocess.run([selfhost_tool("main"), "check", path, "--stdlib", STDLIB_ROOT],
+                                   capture_output=True, text=True)
+            self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+            proc = subprocess.run([self.ts, "parse", path], cwd=_PACKAGE, capture_output=True, text=True)
+        tree = proc.stdout
+        self.assertEqual(proc.returncode, 0, tree + proc.stderr)
+        self.assertNotIn("ERROR", tree)
+        self.assertEqual(tree.count("(named_argument"), 2, tree)
+        self.assertEqual(tree.count("(implicit_variant"), 2, tree)
+        # `twice { 3 }`, `apply(2) { (x) => x + 1 }` and the collecting block:
+        # a call with a block among its children
+        lines = tree.splitlines()
+        trailing = 0
+        for i, line in enumerate(lines):
+            if line.lstrip().startswith("(call_expression"):
+                depth = len(line) - len(line.lstrip())
+                for child in lines[i + 1:]:
+                    d = len(child) - len(child.lstrip())
+                    if d <= depth:
+                        break
+                    if d == depth + 2 and child.lstrip().startswith("(block"):
+                        trailing += 1
+        self.assertEqual(trailing, 3, tree)
+        self.assertIn("(field_expression", tree)   # `send(Msg.Rename)`, a variant as a function
 
     def test_queries_compile(self) -> None:
         sample = os.path.join(_REPO, "examples", "control_flow.my")

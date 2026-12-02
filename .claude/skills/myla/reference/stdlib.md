@@ -8,7 +8,7 @@ Other modules: `std.algebra`, `std.archive`, `std.args`, `std.bench`, `std.bigin
 
 ## Conventions
 
-A method in an `impl` has no `pub` of its own and follows its type (public type: callable wherever the value is). `pub` free functions are reached as `m.f(…)` after `import std.m as m`. Defaults are trailing parameters with `= value` (D136): they can be left out, but there are no named arguments.
+A method in an `impl` has no `pub` of its own and follows its type (public type: callable wherever the value is). `pub` free functions are reached as `m.f(…)` after `import std.m as m`. Defaults are trailing parameters with `= value` (D136): they can be left out, and named arguments (D317) give the ones that differ in any order after the positional ones: `args.spec("tool").option("out", help: "where", default: Some("a.out"))`. A function-typed last parameter takes a block after the call (D320): `await task.timeout(500) { await f() }`, `bench.run_n("sort", 3) { xs.sorted() }`, `cache.recursive<int, int64>() { (n, known) => { … } }` (a generic function's type arguments aren't inferred from the block).
 
 **Implicit modules** (`str`, `char`, `int`, `list`, `option`, `map`, `hash`): their methods on builtin types work in every program with no import (D164). They bind **no names**: their `pub` functions and types need an import (`import std.list as list_m`, `from std.list import ListIter`). Naming `ListIter<int>` without the import gives the misleading error `type 'ListIter' is not generic`. Modules of `lib/std/` don't get them; they import what they use.
 

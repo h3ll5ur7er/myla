@@ -58,6 +58,25 @@ fun main() {
 //   build              Compiles a program.
 ```
 
+The spec's methods have defaults for all but the name, so named arguments (D317) give only the ones that differ, and a chain may go on at the start of the next line (D315):
+
+```myla
+import std.args as args
+
+fun main() {
+    let spec = args.spec("tool")
+        .option("out", help: "where to write", default: Some("a.out"))
+        .option("level", short: 'O', value: "N")
+        .flag("verbose", help: "say more")
+    match args.parse(spec, ["-O", "2"]) {
+        Ok(a) => print(f"{a.get_or("out", "?")} {a.get_or("level", "?")} {a.flag("verbose")}"),
+        Err(e) => print(f"{e}"),
+    }
+}
+// output:
+// a.out 2 false
+```
+
 ## The spec
 
 `spec(name: str, about: str = "") -> Spec` is a spec without arguments: `name` is the program's name in the help, `about` the help's first line. Each method gives back a new spec with one argument more, so a spec is a chain of calls; in parentheses, as a line can't start with `.`.
