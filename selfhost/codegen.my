@@ -109,6 +109,12 @@ pub struct CodeGen {
     fn_seen: [str: bool],            // queued or emitted, by mangled name
     lam_jobs: [LamJob],
     lam_seen: [str: bool],
+    // the functions whose instances led to each instance and lambda queued
+    // (by its mangled or lifted name), and to the one being lowered: a call
+    // past the instance limit is a recursion only if it calls one of them
+    // (MYLA-624)
+    chains: [str: [str]],
+    cur_chain: [str],
     partial_jobs: [PartialJob],
     fnval_set: [str],
     uses_float: bool,
@@ -418,7 +424,7 @@ pub fun new_codegen(c: Checker) -> CodeGen {
         label_n: 0, label_fn: "", label_fn_n: 0, pos_fn_n: 0, str_names: [:],
         str_texts: [], str_labels: [],
         subst: [], fn_worklist: [], fn_seen: [:],
-        lam_jobs: [], lam_seen: [:], partial_jobs: [], fnval_set: [],
+        lam_jobs: [], lam_seen: [:], chains: [:], cur_chain: [], partial_jobs: [], fnval_set: [],
         uses_float: false,
         epilogue: "", cold_traps: [], cold_keys: [:], cold_from: 0, ret_type: None,
         need_drop: [], type_jobs: [], type_jobs_seen: [:], drop_emitted: [], drop_kinds: [], need_clone: [], clone_emitted: [],
@@ -2264,6 +2270,7 @@ impl CodeGen {
                 if self.fn_worklist.len() > 0 {
                     let job = self.fn_worklist.pop()
                     self.subst = job.subst
+                    self.cur_chain = match self.chains.get(job.mangled) { Some(c) => c, None => [job.orig] }
                     self.gen_any_function(self.sig_of(job.orig).decl, job.mangled)
                     self.subst = []
                 } else if self.type_jobs.len() > 0 {
@@ -2274,6 +2281,7 @@ impl CodeGen {
                     let lj = self.lam_jobs.pop()
                     if self.lam_seen.contains(lj.lifted) { continue }
                     self.lam_seen[lj.lifted] = true
+                    self.cur_chain = self.chains.get_or(lj.lifted, [])
                     self.gen_any_lambda(lj)
                 }
             }
@@ -2883,7 +2891,14 @@ impl CodeGen {
         // with `--ssa`, the text shows each function after promotion instead
         if self.keep_ir && !self.ssa { self.ir_texts.push(render_func(f)) }
         if problem != "" { panic(format("internal error: {}: IR verifier: {}", mangled, problem)) }
-        for inst in l.f.instances { let m = self.request_fn(inst.orig, inst.targs) }
+        for inst in l.f.instances {
+            let m = self.request_fn(inst.orig, inst.targs)
+            if !self.chains.contains(m) {
+                var c = self.cur_chain
+                c.push(inst.orig)
+                self.chains[m] = c
+            }
+        }
         for b in f.blocks {
             for inst in b.insts {
                 match inst {
@@ -2897,7 +2912,10 @@ impl CodeGen {
         for w in l.wants {
             if w.kind >= 7 { self.request_wants([w]) }
         }
-        for lj in l.lams { self.lam_jobs.push(lj) }
+        for lj in l.lams {
+            self.lam_jobs.push(lj)
+            if !self.chains.contains(lj.lifted) { self.chains[lj.lifted] = self.cur_chain }
+        }
         for pj in l.partials {
             self.partial_jobs.push(pj)
             if pj.target != "" { self.request_plain(pj.target) }

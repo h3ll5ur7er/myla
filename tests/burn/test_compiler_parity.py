@@ -11521,6 +11521,27 @@ class TestCompilerParity(unittest.TestCase):
                                              timeout=60)
                     self.assertEqual((checked.stdout, checked.stderr, checked.returncode), ("ok\n", "", 0))
 
+    def test_a_deep_type_wrapped_by_generic_calls_is_no_recursion(self):
+        # MYLA-624: a written type 64 or 100 deep wrapped once more, or twice,
+        # by generic calls (`wrap([x])`, a lambda's, a method's) was refused
+        # as polymorphic recursion ("the instances of 'wrap' nest without
+        # end"); only a call of an instance that led to the asking one is a
+        # recursion
+        for depth in (64, 100):
+            t, v = "int", "5"
+            for _ in range(depth):
+                t, v = f"[{t}]", f"[{v}]"
+            src = ("struct Box<T> {\n    v: T,\n}\n\nimpl<T> Box<T> {\n    fun boxed(self) -> Box<[T]> {\n        return Box { v: [self.v] }\n    }\n}\n\n"
+                   "fun wrap<U>(x: U) -> [U] {\n    return [x]\n}\n"
+                   "fun outer<T>(x: T) -> int {\n    return wrap([x]).len() + wrap(wrap([x])).len()\n}\n"
+                   "fun twice<T>(x: T) -> int {\n    let f = (y: T) => wrap(wrap(y)).len()\n    return f(x) + outer([x])\n}\n"
+                   f"fun main() {{\n    let x: {t} = {v}\n    print(outer(x))\n    print(twice(x))\n"
+                   "    print(Box { v: x }.boxed().boxed().v.len())\n}\n")
+            with self.subTest(depth=depth):
+                interp, native = _both(src)
+                self.assertEqual(native, interp)
+                self.assertEqual(native, ("2\n3\n1\n", "", 0))
+
     def test_an_invalid_spec_of_a_builtin_format_is_a_runtime_error(self):
         # MYLA-544 (C8): a spec known only when it runs, invalid, is the
         # program's runtime error on both runners, and a case's under

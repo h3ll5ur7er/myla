@@ -4350,6 +4350,9 @@ impl Lower {
             if too == "" && cur_size > MAX_INSTANCE_SIZE / 2 && type_size(ta, MAX_INSTANCE_SIZE) > MAX_INSTANCE_SIZE { too = format("more than {} types in all", MAX_INSTANCE_SIZE) }
             else if too == "" && cur_depth >= MAX_INSTANCE_DEPTH && type_depth(ta) > cur_depth { too = format("{} types deep (the limit is {})", type_depth(ta), MAX_INSTANCE_DEPTH) }
         }
+        // and only a call of a function whose instances led here is a
+        // recursion: a written deep type wrapped once more is none (MYLA-624)
+        if too != "" && !cg.cur_chain.contains(sig.name) { too = "" }
         if too != "" { self.refuse_instance(cg, call, if sig.has_decl { sig.decl.name } else { sig.name }, too) }
         else { self.f.instances.push(Instance { orig: sig.name, targs: targs }) }
         var sub: [Subst] = []
