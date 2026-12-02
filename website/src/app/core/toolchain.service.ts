@@ -258,7 +258,7 @@ function decode(chunks: Uint8Array[]): string {
 // about 2,400, a native build far more); null for any other output.
 export function stackNote(stderr: string): string | null {
   return /runtime error: stack overflow/.test(stderr)
-    ? 'In the browser a program recurses only about 200 calls deep: the interpreter runs on a Web Worker’s small stack. `myla run` goes about ten times deeper, a program built with `myla build` deeper still.'
+    ? 'In the browser a program recurses only about 200 calls deep: the interpreter runs on a Web Worker’s small stack. On your machine myla run goes about ten times deeper, and a program built with myla build deeper still.'
     : null;
 }
 
