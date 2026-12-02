@@ -2,7 +2,8 @@
 // (D314, MYLA-985).
 //
 // - `open(title, width, height)` gives the system's window (X11 on Linux,
-//   MYLA-986), or a headless one when `MYLA_WINDOW=headless`;
+//   MYLA-986; user32 on Windows, MYLA-1106), or a headless one when
+//   `MYLA_WINDOW=headless`;
 //   `headless(width, height, scale)` always gives one in memory, on every
 //   target and under the interpreter.
 // - A `Window` is a struct the program owns (`var w`): `await
@@ -17,7 +18,8 @@
 //   `parse_events` reads: `MYLA_WINDOW_EVENTS` names a file of them for a
 //   headless `open`.
 //
-// No primitive: the headless backend is Myla, X11 is std.net's Unix socket.
+// No primitive: the headless backend is Myla, X11 is std.net's Unix socket,
+// Windows' windows are std.platform's (`window_*`, std.window_windows).
 
 from .image import Image8, Rect, Layout
 from .ioerror import IoError
@@ -30,6 +32,8 @@ import .option as option_m // unwrap_or
 from .platform import TARGET
 from .window_x11 import Conn, XError
 import .window_x11 as x11
+from .window_windows import Win, WinEvent
+import .window_windows as win32
 import .task as task
 
 // --- events ----------------------------------------------------------------------
@@ -566,10 +570,28 @@ struct X11Window {
     presented: int,
 }
 
+// A window of Windows' own (MYLA-1106): std.platform's window, the
+// events decoded and not yet given, the picture shown (what `picture()`
+// gives; the window's thread paints its own copy), the size Windows last
+// said, when the next frame is due, the high surrogate of a character
+// typed in two `WM_CHAR`s.
+struct Win32Window {
+    win: Win,
+    pending: [Event],
+    shown: Image8,
+    width: int,
+    height: int,
+    scale: float,
+    next_frame: int64,
+    presented: int,
+    high: int,
+}
+
 // Which backend a window has.
 enum Backend {
     InMemory(Headless)
     X11(X11Window)
+    Win32(Win32Window)
 }
 
 // A window: made by `open` or `headless`, owned by the program. A copy
@@ -617,6 +639,9 @@ pub fun open(title: str, width: int, height: int) -> Result<Window, WindowError>
     if env_var("MYLA_WINDOW") == "headless" {
         return open_headless(title, width, height)
     }
+    if TARGET == "x86_64-windows" {
+        return open_win32(title, width, height)
+    }
     if TARGET != "x86_64-linux" && TARGET != "aarch64-linux" {
         return Err(WindowError.Unsupported(f"windows on {TARGET}"))
     }
@@ -639,6 +664,26 @@ pub fun open(title: str, width: int, height: int) -> Result<Window, WindowError>
     let xw = X11Window { conn: conn, pending: [Event.Resize(width, height, scale)], shown: blank_picture(width, height),
                          width: width, height: height, scale: scale, next_frame: 0, presented: 0 }
     return Ok(Window { backend: Backend.X11(xw), width: width, height: height, scale: scale, title: title,
+                       frame_wanted: false, clock: Clock.System, closed: false })
+}
+
+// A window of Windows' own (std.window_windows over std.platform):
+// `Unsupported` where std.platform has none.
+fun open_win32(title: str, width: int, height: int) -> Result<Window, WindowError> {
+    let w = match win32.open(title, width, height) {
+        Ok(w) => w
+        Err(cause) => {
+            let e = win32.cause_error(cause)
+            if e == IoError.Unsupported {
+                return Err(WindowError.Unsupported(f"windows on {TARGET} (std.platform has none yet)"))
+            }
+            return Err(WindowError.Io(e))
+        }
+    }
+    let scale = w.scale()
+    let ww = Win32Window { win: w, pending: [Event.Resize(width, height, scale)], shown: blank_picture(width, height),
+                           width: width, height: height, scale: scale, next_frame: 0, presented: 0, high: 0 }
+    return Ok(Window { backend: Backend.Win32(ww), width: width, height: height, scale: scale, title: title,
                        frame_wanted: false, clock: Clock.System, closed: false })
 }
 
@@ -807,6 +852,171 @@ fun button_of_number(b: int) -> Button {
     }
 }
 
+// --- Windows' messages as std.window's events (MYLA-1106) --------------------------
+
+// The key of a virtual-key code `vk`, given the character `ch` its key makes
+// unshifted (MapVirtualKeyW's, 0 for none): the named keys by their codes,
+// the number pad's digits and operators, else that character (lower case
+// for a letter), else `Unknown(vk)`.
+#test(65, 65)[Key.Char('a')]
+#test(65, 0)[Key.Char('a')]
+#test(49, 49)[Key.Char('1')]
+#test(186, 59)[Key.Char(';')]                 // VK_OEM_1 on a US layout
+#test(32, 32)[Key.Char(' ')]
+#test(13, 13)[Key.Enter]
+#test(8, 8)[Key.Backspace]
+#test(27, 27)[Key.Escape]
+#test(37, 0)[Key.Left]
+#test(46, 0)[Key.Delete]
+#test(116, 0)[Key.F(5)]
+#test(135, 0)[Key.F(24)]
+#test(160, 0)[Key.Shift]
+#test(17, 0)[Key.Control]
+#test(18, 0)[Key.Alt]
+#test(91, 0)[Key.Meta]
+#test(20, 0)[Key.CapsLock]
+#test(103, 55)[Key.Char('7')]                 // VK_NUMPAD7
+#test(107, 43)[Key.Char('+')]                 // VK_ADD
+#test(173, 0)[Key.Unknown(173)]               // VK_VOLUME_MUTE
+pub fun key_of_vk(vk: int, ch: int) -> Key {
+    if vk >= 112 && vk <= 135 {
+        return Key.F(vk - 111)                       // F1 to F24
+    }
+    if vk >= 96 && vk <= 105 {
+        return Key.Char('0' + (vk - 96))             // the number pad's digits
+    }
+    let named = match vk {
+        8 => Some(Key.Backspace)
+        9 => Some(Key.Tab)
+        13 => Some(Key.Enter)
+        16 => Some(Key.Shift)
+        160 => Some(Key.Shift)
+        161 => Some(Key.Shift)
+        17 => Some(Key.Control)
+        162 => Some(Key.Control)
+        163 => Some(Key.Control)
+        18 => Some(Key.Alt)
+        164 => Some(Key.Alt)
+        165 => Some(Key.Alt)
+        20 => Some(Key.CapsLock)
+        27 => Some(Key.Escape)
+        32 => Some(Key.Char(' '))
+        33 => Some(Key.PageUp)
+        34 => Some(Key.PageDown)
+        35 => Some(Key.End)
+        36 => Some(Key.Home)
+        37 => Some(Key.Left)
+        38 => Some(Key.Up)
+        39 => Some(Key.Right)
+        40 => Some(Key.Down)
+        45 => Some(Key.Insert)
+        46 => Some(Key.Delete)
+        91 => Some(Key.Meta)
+        92 => Some(Key.Meta)
+        106 => Some(Key.Char('*'))
+        107 => Some(Key.Char('+'))
+        109 => Some(Key.Char('-'))
+        110 => Some(Key.Char('.'))
+        111 => Some(Key.Char('/'))
+        _ => None
+    }
+    if let Some(k) = named {
+        return k
+    }
+    var c = ch
+    if c <= 32 && ((vk >= 48 && vk <= 57) || (vk >= 65 && vk <= 90)) {
+        c = vk                                       // a digit's or a letter's key with no character given
+    }
+    if c > 32 && c < 1114112 && (c < 55296 || c >= 57344) {
+        if c >= 65 && c <= 90 {
+            c += 32
+        }
+        return Key.Char(c as char)
+    }
+    return Key.Unknown(vk)
+}
+
+// The modifiers of a record's bits (std.window_windows' MOD_*).
+#test(3)["ctrl+shift+"]
+#test(12)["alt+meta+"]
+#test(16)[""]                                   // caps lock alone
+fun win_mods_text(bits: int) -> str {
+    return modifiers_prefix(modifiers_of_bits(bits))
+}
+
+fun modifiers_of_bits(bits: int) -> Modifiers {
+    return modifiers((bits & 1) != 0, (bits & 2) != 0, (bits & 4) != 0, (bits & 8) != 0)
+}
+
+// The button of std.window_windows' number (1 left, 2 middle, 3 right, 4
+// back, 5 forward).
+fun button_of_win(b: int) -> Button {
+    return match b {
+        1 => Button.Left
+        2 => Button.Middle
+        3 => Button.Right
+        4 => Button.Back
+        5 => Button.Forward
+        _ => Button.Other(b)
+    }
+}
+
+impl Win32Window {
+    // The messages recorded since the last take turned into `pending`'s
+    // events (a pointer's motion coalesced with the one before it): whether
+    // the window is gone.
+    fun absorb(var self) -> bool {
+        var gone = false
+        for m in self.win.take() {
+            match m {
+                Size(w, h) => {
+                    if (w != self.width || h != self.height) && w > 0 && h > 0 {
+                        self.width = w
+                        self.height = h
+                        self.pending.push(Event.Resize(w, h, self.scale))
+                    }
+                }
+                Focus(on) => { self.pending.push(Event.Focus(on)) }
+                Close => { self.pending.push(Event.Close) }
+                Destroyed => { gone = true }
+                Key(vk, pressed, mods, ch) => {
+                    self.pending.push(Event.Key(key_of_vk(vk, ch), modifiers_of_bits(mods), pressed))
+                }
+                Char(unit) => {
+                    let (high, text) = win32.units_text(self.high, unit)
+                    self.high = high
+                    if let Some(t) = text {
+                        self.pending.push(Event.Text(t))
+                    }
+                }
+                Move(x, y) => {
+                    let e = Event.PointerMove(x as float, y as float)
+                    let n = self.pending.len()
+                    var merged = false
+                    if n > 0 {
+                        match self.pending[n - 1] {
+                            PointerMove(_, _) => {
+                                self.pending[n - 1] = e
+                                merged = true
+                            }
+                            _ => {}
+                        }
+                    }
+                    if !merged {
+                        self.pending.push(e)
+                    }
+                }
+                Button(b, pressed, x, y) => {
+                    self.pending.push(Event.PointerButton(button_of_win(b), pressed, x as float, y as float))
+                }
+                Wheel(dx, dy) => { self.pending.push(Event.Scroll(dx, dy)) }
+                Other(_) => {}
+            }
+        }
+        return gone
+    }
+}
+
 impl X11Window {
     // The event in the packet `p` taken: its events added to `pending`
     // (a pointer's motion coalesced with the one before it), an Expose
@@ -902,7 +1112,48 @@ impl Window {
                 let e = await self.next_x11(xw)
                 return e
             }
+            Win32(ww) => {
+                let e = await self.next_win32(ww)
+                return e
+            }
         }
+    }
+
+    // `next_event` of Windows' window `ww`, the window's backend again when
+    // it returns: the records taken, then a frame when one is due; else the
+    // task waits for records (std.platform's event, through the poller), or
+    // sleeps until the frame asked for is due.
+    async fun next_win32(var self, ww: Win32Window) -> Option<Event> {
+        var st = ww
+        while true {
+            let gone = st.absorb()
+            if st.pending.len() > 0 {
+                let e = st.pending[0]
+                st.pending = st.pending[1:]
+                self.backend = Backend.Win32(st)
+                self.took(e)
+                return Some(e)
+            }
+            if gone {
+                st.win.close()
+                self.backend = Backend.Win32(st)
+                self.closed = true
+                return None
+            }
+            if self.frame_wanted {
+                let now = self.now()
+                if now >= st.next_frame {
+                    st.next_frame = now + FRAME_NS
+                    self.backend = Backend.Win32(st)
+                    self.frame_wanted = false
+                    return Some(Event.Frame(now))
+                }
+                await task.sleep(((st.next_frame - now) / 1000000 + 1) as int)
+            } else {
+                await st.win.wait()
+            }
+        }
+        unreachable()
     }
 
     // `next_event` of the X11 window `xw`, the window's backend again when
@@ -969,6 +1220,7 @@ impl Window {
                         self.backend = Backend.InMemory(Headless { queue: hl.queue, picture: p, presented: hl.presented })
                     }
                     X11(_) => {}
+                    Win32(_) => {}
                 }
             }
             _ => {}
@@ -1038,6 +1290,27 @@ impl Window {
                     return Err(window_error(e))
                 }
             }
+            Win32(ww) => {
+                var st = ww
+                if st.shown.width != self.width || st.shown.height != self.height {
+                    var p = blank_picture(self.width, self.height)
+                    p.paste(st.shown, 0, 0)
+                    st.shown = p
+                }
+                var failed: int64 = 0
+                for cut in rects {
+                    st.shown.paste(src.crop(cut), cut.x, cut.y)
+                    let r = st.win.show(src, cut)
+                    if r < 0 {
+                        failed = -r
+                    }
+                }
+                st.presented += 1
+                self.backend = Backend.Win32(st)
+                if failed != 0 {
+                    return Err(WindowError.Io(win32.cause_error(failed)))
+                }
+            }
         }
         return Ok(())
     }
@@ -1056,6 +1329,9 @@ impl Window {
                 let r = st.conn.set_title(title)
                 self.backend = Backend.X11(st)
             }
+            Win32(ww) => {
+                let r = ww.win.set_title(title)
+            }
             InMemory(_) => {}
         }
     }
@@ -1071,6 +1347,11 @@ impl Window {
                 var st = xw
                 st.conn.close()
                 self.backend = Backend.X11(st)
+            }
+            Win32(ww) => {
+                var st = ww
+                st.win.close()
+                self.backend = Backend.Win32(st)
             }
             InMemory(_) => {}
         }
@@ -1095,20 +1376,22 @@ impl Window {
         return match self.backend {
             InMemory(_) => true
             X11(_) => false
+            Win32(_) => false
         }
     }
 
-    // The system's id of the window (an X11 window's XID); 0 for a
-    // headless one.
+    // The system's id of the window (an X11 window's XID, a Windows
+    // window's HWND); 0 for a headless one.
     fun id(self) -> int64 {
         return match self.backend {
             InMemory(_) => 0
             X11(xw) => xw.conn.window
+            Win32(ww) => ww.win.id()
         }
     }
 
-    // What the window shows, read back from the system (X11's GetImage),
-    // RGBA: a headless window's picture.
+    // What the window shows, read back from the system (X11's GetImage,
+    // Windows' BitBlt), RGBA: a headless window's picture.
     fun screenshot(var self) -> Result<Image8, WindowError> {
         if self.closed {
             return Err(WindowError.Closed)
@@ -1125,6 +1408,15 @@ impl Window {
                         Err(e) => Err(WindowError.Protocol(f"{e}"))
                     }
                     Err(e) => Err(window_error(e))
+                }
+            }
+            Win32(ww) => {
+                return match ww.win.grab(self.width, self.height) {
+                    Ok(data) => match image.from_data<uint8>(self.width, self.height, Layout.Rgba, data) {
+                        Ok(img) => Ok(img)
+                        Err(e) => Err(WindowError.Protocol(f"{e}"))
+                    }
+                    Err(cause) => Err(WindowError.Io(win32.cause_error(cause)))
                 }
             }
         }
@@ -1162,6 +1454,7 @@ impl Window {
                 self.backend = Backend.InMemory(Headless { queue: q, picture: h.picture, presented: h.presented })
             }
             X11(_) => {}
+            Win32(_) => {}
         }
     }
 
@@ -1170,6 +1463,7 @@ impl Window {
         return match self.backend {
             InMemory(h) => h.picture
             X11(xw) => xw.shown
+            Win32(ww) => ww.shown
         }
     }
 
@@ -1178,6 +1472,7 @@ impl Window {
         return match self.backend {
             InMemory(h) => h.presented
             X11(xw) => xw.presented
+            Win32(ww) => ww.presented
         }
     }
 }

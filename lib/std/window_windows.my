@@ -1,0 +1,354 @@
+// std.window_windows — a window of Windows' own, `user32` and `gdi32`
+// (MYLA-1106): what std.window's Windows backend asks of std.platform and
+// how it reads Windows' messages.
+//
+// - The window belongs to a thread of the runtime's that made it and runs
+//   its message loop; its window procedure, a routine of the runtime's too,
+//   puts the messages std.window wants in a ring as records `[message]
+//   [wParam][lParam][extra]` and sets an event (D343, proposed;
+//   std.platform's `window_*` functions, selfhost/runtime_x86.my's
+//   `emit_windows_window`).
+// - `Win.open` makes one, `Win.take` gives the records waiting, decoded by
+//   `decode` into `WinEvent`s, `Win.wait` suspends the task until there
+//   are some (the poller watches the event), `Win.show` copies a rectangle
+//   of a picture into the picture the window shows and has it painted.
+// - `decode`, `units_text` and the record's numbers are plain Myla, the
+//   same on every target, where `#test` checks them; on a target other
+//   than Windows std.platform's `window_*` functions are `UNSUPPORTED`.
+//
+// Not here (their own tasks): the clipboard, the cursor's shape, input
+// methods, drag and drop (MYLA-1140 to MYLA-1143).
+
+from .image import Image, Image8, Rect, Layout
+import .image as image
+import .platform as os
+from .ioerror import IoError
+import .ioerror as ioerror
+
+// Windows' messages std.window reads (winuser.h).
+pub const WM_DESTROY: int64 = 2
+pub const WM_SIZE: int64 = 5
+pub const WM_SETFOCUS: int64 = 7
+pub const WM_KILLFOCUS: int64 = 8
+pub const WM_CLOSE: int64 = 16
+pub const WM_KEYDOWN: int64 = 256
+pub const WM_KEYUP: int64 = 257
+pub const WM_CHAR: int64 = 258
+pub const WM_SYSKEYDOWN: int64 = 260
+pub const WM_SYSKEYUP: int64 = 261
+pub const WM_MOUSEMOVE: int64 = 512
+pub const WM_LBUTTONDOWN: int64 = 513
+pub const WM_LBUTTONUP: int64 = 514
+pub const WM_RBUTTONDOWN: int64 = 516
+pub const WM_RBUTTONUP: int64 = 517
+pub const WM_MBUTTONDOWN: int64 = 519
+pub const WM_MBUTTONUP: int64 = 520
+pub const WM_MOUSEWHEEL: int64 = 522
+pub const WM_XBUTTONDOWN: int64 = 523
+pub const WM_XBUTTONUP: int64 = 524
+pub const WM_MOUSEHWHEEL: int64 = 526
+
+// The bits of a record's modifiers (its `extra`'s low word), as the window
+// procedure sets them from `GetKeyState` on the window's thread.
+pub const MOD_SHIFT: int64 = 1
+pub const MOD_CTRL: int64 = 2
+pub const MOD_ALT: int64 = 4
+pub const MOD_META: int64 = 8
+pub const MOD_CAPS: int64 = 16
+
+// A wheel's notch (WHEEL_DELTA).
+const NOTCH: float = 120.0
+
+// A message of the window, decoded.
+#derive(Eq)
+pub enum WinEvent {
+    // the client area's new size in pixels
+    Size(int, int)
+    Focus(bool)
+    // the close button, alt+F4 or the system menu's Close
+    Close
+    // the window is gone (destroyed): its thread ends
+    Destroyed
+    // a key pressed (true) or released: its virtual-key code, the modifiers
+    // held (MOD_*), the character its key makes unshifted (0: none)
+    Key(int, bool, int, int)
+    // a UTF-16 unit typed (`WM_CHAR`; a character past the BMP comes as two)
+    Char(int)
+    // the pointer, in pixels from the client area's top left
+    Move(int, int)
+    // a button pressed (true) or released where the pointer is: 1 left,
+    // 2 middle, 3 right, 4 back, 5 forward
+    Button(int, bool, int, int)
+    // a wheel, in notches: x to the right, y down
+    Wheel(float, float)
+    // a message std.window doesn't read
+    Other(int)
+}
+
+// The low 16 bits of `v` as a signed number (GET_X_LPARAM, GET_WHEEL_DELTA).
+#test(5i64)[5]
+#test(65535i64)[-1]
+#test(4294901770i64)[10]                  // 0xFFFF000A: the low word only
+#test(32768i64)[-32768]
+fun signed16(v: int64) -> int {
+    let w = (v & 65535) as int
+    return if w >= 32768 { w - 65536 } else { w }
+}
+
+// The record `[msg][wparam][lparam][extra]` of the window procedure as an
+// event.
+#test(5i64, 0i64, 31457600i64, 0i64)[WinEvent.Size(320, 480)]            // 480 << 16 | 320
+#test(5i64, 1i64, 0i64, 0i64)[WinEvent.Other(5)]                         // minimized: no size
+#test(7i64, 0i64, 0i64, 0i64)[WinEvent.Focus(true)]
+#test(8i64, 0i64, 0i64, 0i64)[WinEvent.Focus(false)]
+#test(16i64, 0i64, 0i64, 0i64)[WinEvent.Close]
+#test(2i64, 0i64, 0i64, 0i64)[WinEvent.Destroyed]
+#test(256i64, 65i64, 1966081i64, 279172874241i64)[WinEvent.Key(65, true, 1, 65)]  // 'A' with shift, char 'A' << 32
+#test(257i64, 13i64, 3223060481i64, 55834574848i64)[WinEvent.Key(13, false, 0, 13)]
+#test(260i64, 115i64, 540082177i64, 4i64)[WinEvent.Key(115, true, 4, 0)]  // alt+F4 down
+#test(261i64, 18i64, 3225944065i64, 0i64)[WinEvent.Key(18, false, 0, 0)]
+#test(258i64, 233i64, 0i64, 0i64)[WinEvent.Char(233)]
+#test(512i64, 0i64, 1310730i64, 0i64)[WinEvent.Move(10, 20)]               // 20 << 16 | 10
+#test(512i64, 0i64, 4294901765i64, 0i64)[WinEvent.Move(5, -1)]              // y 0xFFFF: -1, off the top
+#test(513i64, 1i64, 196611i64, 0i64)[WinEvent.Button(1, true, 3, 3)]
+#test(514i64, 0i64, 196611i64, 0i64)[WinEvent.Button(1, false, 3, 3)]
+#test(516i64, 2i64, 0i64, 0i64)[WinEvent.Button(3, true, 0, 0)]
+#test(520i64, 0i64, 0i64, 0i64)[WinEvent.Button(2, false, 0, 0)]
+#test(523i64, 131072i64, 0i64, 0i64)[WinEvent.Button(5, true, 0, 0)]        // XBUTTON2 in the high word
+#test(524i64, 65536i64, 0i64, 0i64)[WinEvent.Button(4, false, 0, 0)]
+#test(522i64, 7864320i64, 0i64, 0i64)[WinEvent.Wheel(0.0, -1.0)]           // +120: away from the user, up
+#test(522i64, 4279238656i64, 0i64, 0i64)[WinEvent.Wheel(0.0, 2.0)]         // -240
+#test(526i64, 3932160i64, 0i64, 0i64)[WinEvent.Wheel(0.5, 0.0)]            // +60 to the right
+#test(15i64, 0i64, 0i64, 0i64)[WinEvent.Other(15)]
+pub fun decode(msg: int64, wparam: int64, lparam: int64, extra: int64) -> WinEvent {
+    let mods = (extra & 65535) as int
+    let ch = ((extra >> 32) & 2147483647) as int
+    let x = signed16(lparam)
+    let y = signed16(lparam >> 16)
+    if msg == WM_SIZE {
+        if wparam == 1 {
+            return WinEvent.Other(msg as int)       // SIZE_MINIMIZED: a client area of nothing
+        }
+        return WinEvent.Size((lparam & 65535) as int, ((lparam >> 16) & 65535) as int)
+    }
+    if msg == WM_SETFOCUS || msg == WM_KILLFOCUS {
+        return WinEvent.Focus(msg == WM_SETFOCUS)
+    }
+    if msg == WM_CLOSE {
+        return WinEvent.Close
+    }
+    if msg == WM_DESTROY {
+        return WinEvent.Destroyed
+    }
+    if msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYUP {
+        return WinEvent.Key((wparam & 65535) as int, msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN, mods, ch)
+    }
+    if msg == WM_CHAR {
+        return WinEvent.Char((wparam & 65535) as int)
+    }
+    if msg == WM_MOUSEMOVE {
+        return WinEvent.Move(x, y)
+    }
+    if msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP {
+        return WinEvent.Button(1, msg == WM_LBUTTONDOWN, x, y)
+    }
+    if msg == WM_MBUTTONDOWN || msg == WM_MBUTTONUP {
+        return WinEvent.Button(2, msg == WM_MBUTTONDOWN, x, y)
+    }
+    if msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP {
+        return WinEvent.Button(3, msg == WM_RBUTTONDOWN, x, y)
+    }
+    if msg == WM_XBUTTONDOWN || msg == WM_XBUTTONUP {
+        let which = if ((wparam >> 16) & 65535) == 2 { 5 } else { 4 }
+        return WinEvent.Button(which, msg == WM_XBUTTONDOWN, x, y)
+    }
+    if msg == WM_MOUSEWHEEL {
+        return WinEvent.Wheel(0.0, -(signed16(wparam >> 16) as float) / NOTCH)
+    }
+    if msg == WM_MOUSEHWHEEL {
+        return WinEvent.Wheel((signed16(wparam >> 16) as float) / NOTCH, 0.0)
+    }
+    return WinEvent.Other(msg as int)
+}
+
+// The text the UTF-16 unit `unit` of a `WM_CHAR` types, after the high
+// surrogate `high` an earlier one left (0: none): the high surrogate to keep
+// for the next, and the text (none for a control character, a surrogate
+// waiting for its pair, or one alone).
+#test(0, 97)[(0, "a")]
+#test(0, 233)[(0, "é")]
+#test(0, 55357)[(55357, "")]              // 0xD83D: wait for its pair
+#test(55357, 56832)[(0, "😀")]            // 0xD83D 0xDE00
+#test(0, 56832)[(0, "")]                  // a low surrogate alone
+#test(55357, 97)[(0, "a")]                // a high one alone, dropped
+#test(0, 13)[(0, "")]                     // Enter's carriage return
+#test(0, 27)[(0, "")]
+#test(0, 127)[(0, "")]
+#test(0, 1)[(0, "")]                      // ctrl+a
+#test(0, 32)[(0, " ")]
+fun units_text_case(high: int, unit: int) -> (int, str) {
+    let (h, t) = units_text(high, unit)
+    return (h, t.unwrap_or(""))
+}
+
+pub fun units_text(high: int, unit: int) -> (int, Option<str>) {
+    if unit >= 55296 && unit < 56320 {
+        return (unit, None)
+    }
+    var cp = unit
+    if unit >= 56320 && unit < 57344 {
+        if high == 0 {
+            return (0, None)
+        }
+        cp = 65536 + ((high - 55296) << 10) + (unit - 56320)
+    }
+    if cp < 32 || (cp >= 127 && cp < 160) {
+        return (0, None)
+    }
+    return (0, Some(f"{(cp as char)}"))
+}
+
+// The picture `img` (RGBA) as Windows' BGRX words, the rectangle `r` of it:
+// std.image's `to_bgra`, opaque, as the window is.
+#test(Image { width: 2, height: 1, layout: Layout.Rgba, data: [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 255u8] }, Rect { x: 1, y: 0, w: 1, h: 1 })[[7u8, 6u8, 5u8, 255u8]]
+#test(Image { width: 1, height: 1, layout: Layout.Rgba, data: [10u8, 20u8, 30u8, 0u8] }, Rect { x: 0, y: 0, w: 1, h: 1 })[[30u8, 20u8, 10u8, 255u8]]
+pub fun bgrx(img: Image8, r: Rect) -> [uint8] {
+    return image.to_bgra(img, r, true)
+}
+
+// BGRX words (a screenshot's) as RGBA, opaque.
+#test([30u8, 20u8, 10u8, 0u8, 1u8, 2u8, 3u8, 9u8])[[10u8, 20u8, 30u8, 255u8, 3u8, 2u8, 1u8, 255u8]]
+pub fun rgba_of_bgrx(data: [uint8]) -> [uint8] {
+    var out = data
+    var i = 0
+    while i + 3 < out.len() {
+        let b = out[i]
+        out[i] = out[i + 2]
+        out[i + 2] = b
+        out[i + 3] = 255u8
+        i += 4
+    }
+    return out
+}
+
+// A window of Windows' own: its record in std.platform (0 once closed) and
+// what its task waits for.
+pub struct Win {
+    rec: int64,
+    fd: int64,
+}
+
+// Why std.platform's window failed, as a cause (D209): std.window turns it
+// into a `WindowError`.
+pub fun cause_error(cause: int64) -> IoError {
+    return ioerror.from_cause(cause as int32)
+}
+
+// A window titled `title` with a client area of `width` by `height` pixels,
+// shown: its `Win`, or the cause std.platform gave (UNSUPPORTED on a target
+// without Windows' windows).
+pub fun open(title: str, width: int, height: int) -> Result<Win, int64> {
+    let r = os.window_open(title, width as int64, height as int64)
+    if r < 0 {
+        return Err(-r)
+    }
+    return Ok(Win { rec: r, fd: os.window_fd(r) })
+}
+
+impl Win {
+    // The messages recorded since the last take, decoded, in order.
+    fun take(self) -> [WinEvent] {
+        var out: [WinEvent] = []
+        if self.rec == 0 {
+            return out
+        }
+        let words = os.window_take(self.rec)
+        var i = 0
+        while i + 3 < words.len() {
+            out.push(decode(words[i], words[i + 1], words[i + 2], words[i + 3]))
+            i += 4
+        }
+        return out
+    }
+
+    // The task suspended until messages wait (the other tasks run).
+    async fun wait(self) {
+        if self.rec == 0 {
+            return
+        }
+        await __wait_readable(self.fd as int32)
+    }
+
+    // The rectangle `r` of the RGBA picture `img` shown in the window, whose
+    // picture becomes `img`'s size: 0, or minus a cause.
+    fun show(self, img: Image8, r: Rect) -> int64 {
+        if self.rec == 0 {
+            return -os.BAD_HANDLE
+        }
+        let data = bgrx(img, r)
+        if data.len() == 0 {
+            return 0
+        }
+        let c = r.intersect(image.rect(0, 0, img.width, img.height))
+        return os.window_show(self.rec, __list_addr(data) + 16, c.x as int64, c.y as int64, c.w as int64, c.h as int64,
+                              img.width as int64, img.height as int64)
+    }
+
+    fun set_title(self, title: str) -> int64 {
+        if self.rec == 0 {
+            return -os.BAD_HANDLE
+        }
+        return os.window_set_title(self.rec, title)
+    }
+
+    // What the window shows, `width` by `height` pixels from its client
+    // area's top left, read back from the screen (`BitBlt`), RGBA; or the
+    // cause.
+    fun grab(self, width: int, height: int) -> Result<[uint8], int64> {
+        if self.rec == 0 {
+            return Err(os.BAD_HANDLE)
+        }
+        let n = (width as int64) * (height as int64) * 4
+        let cell = __alloc(n + 16)
+        __store64(cell, 0)
+        __store64(cell + 8, __load64(cell - 16) - 16)
+        let r = os.window_grab(self.rec, cell + 16, width as int64, height as int64)
+        if r == 0 {
+            __store64(cell, n)
+        }
+        let data: [uint8] = __list_of(cell)
+        if r < 0 {
+            return Err(-r)
+        }
+        return Ok(rgba_of_bgrx(data))
+    }
+
+    // The screen's scale: its dots per inch over 96.
+    fun scale(self) -> float {
+        if self.rec == 0 {
+            return 1.0
+        }
+        let dpi = os.window_dpi(self.rec)
+        return if dpi > 0 { (dpi as float) / 96.0 } else { 1.0 }
+    }
+
+    // The window destroyed, its thread ended and its record freed; the
+    // event the task waited for closed (through std.rt, which forgets its
+    // watch).
+    fun close(var self) {
+        if self.rec == 0 {
+            return
+        }
+        os.window_close(self.rec)
+        __close(self.fd as int32)
+        self.rec = 0
+    }
+
+    // The system's id of the window (its HWND).
+    fun id(self) -> int64 {
+        if self.rec == 0 {
+            return 0
+        }
+        return os.window_handle(self.rec)
+    }
+}
