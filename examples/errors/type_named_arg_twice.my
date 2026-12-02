@@ -1,0 +1,9 @@
+//~ type error: argument 'host' is given twice
+// An argument given by position can't be named again (D317).
+fun connect(host: str, port: int = 80) -> str {
+    return f"{host}:{port}"
+}
+
+fun main() {
+    print(connect("example.org", host: "other.org"))
+}

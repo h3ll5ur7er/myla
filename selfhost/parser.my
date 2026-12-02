@@ -2926,6 +2926,8 @@ impl Parser {
             if self.hole_ahead() {
                 let tok = self.advance()
                 args.push(self.mk_expr(tok.line, tok.column, ExprKind.Hole))
+            } else if self.check(TokenKind.IDENT) && self.peek_kind_at(1) == TokenKind.COLON {
+                args.push(self.named_arg())
             } else {
                 args.push(self.expression())
             }
@@ -2949,6 +2951,31 @@ impl Parser {
         }
         let k1 = self.peek_kind_at(1)
         return k1 == TokenKind.COMMA || k1 == TokenKind.RPAREN
+    }
+
+    // A named argument, `name: value` (D317, MYLA-987): the node
+    // `Binary("%named", StrLit(name), value)`, which the checker turns into
+    // a positional call once it knows the callee's parameters, so nothing
+    // after it sees one. The name is a string so that no walker takes it for
+    // a variable.
+    #test(parser_on("y: 3"))[Expr { id: 2, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 5 }, kind: ExprKind.Binary("%named", Expr { id: 0, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 2 }, kind: ExprKind.StrLit("y") }, Expr { id: 1, line: 1, col: 4, sp: SrcSpan { sline: 1, scol: 4, eline: 1, ecol: 5 }, kind: ExprKind.IntLit(3, None, false, "") }) }]
+    fun named_arg(var self) -> Expr {
+        let st = self.peek_pos()
+        let name_tok = self.advance()
+        let name = self.mk_expr(name_tok.line, name_tok.column, ExprKind.StrLit(name_tok.lexeme))
+        self.skip()
+        let value = self.expression()
+        return self.mk_expr_at(st, name_tok.line, name_tok.column, ExprKind.Binary("%named", name, value))
+    }
+}
+
+// The parameter name of a named argument `name: value` (D317), or "" for
+// any other argument.
+#test(expr_of("f(y: 3)"))[""]
+pub fun named_arg_name(e: Expr) -> str {
+    return match e.kind {
+        ExprKind.Binary(op, n, v) => if op == "%named" { match n.kind { ExprKind.StrLit(s) => s, _ => "" } } else { "" },
+        _ => "",
     }
 }
 

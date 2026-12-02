@@ -21,7 +21,7 @@ import unittest
 from ._hang import run_watched
 from ._native import CAN_BUILD_NATIVE, SKIP_REASON, assemble, linux_only
 from ._tools import STDLIB_ROOT, native_compiler
-from . import test_builtin_impls, test_defer, test_format_specs, test_float_keys, test_float_methods, test_linalg, test_loop_overhead, test_operator_traits, test_register_args, test_router, test_slices, test_time, test_unit_type
+from . import test_builtin_impls, test_named_args, test_defer, test_format_specs, test_float_keys, test_float_methods, test_linalg, test_loop_overhead, test_operator_traits, test_register_args, test_router, test_slices, test_time, test_unit_type
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir, os.pardir))
 
@@ -256,6 +256,8 @@ PROGRAMS["builtin_impls"] = test_builtin_impls.PROGRAM
 PROGRAMS["slices"] = test_slices.PROGRAM
 # `defer` (D135): every way a scope ends, in plain and async functions
 PROGRAMS["defer"] = test_defer.PROGRAM
+# named arguments (D317)
+PROGRAMS["named_args"] = test_named_args.PROGRAM
 # operators between different types, `Neg`, `Index`, `IndexSet` (D200)
 PROGRAMS["operator_traits"] = test_operator_traits.PROGRAM
 # floats' methods (D199) and floats as map keys (D198)

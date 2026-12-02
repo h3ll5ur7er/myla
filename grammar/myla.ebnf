@@ -174,7 +174,9 @@ postfix     = primary ( "(" call_args? ")" @call_expression | "[" NL* index_part
                       | "." member @field_expression | "?" @try_expression )* ;
 member      = IDENT | TUPLE_INDEX | generic_call ;
 call_args   = NL+ | NL* call_arg NL* ( "," NL* call_arg NL* )* ( "," NL* )? ;
-call_arg    = "_" @hole | expression ;            (* "_" alone: a partial-application hole *)
+call_arg    = "_" @hole | IDENT ":" expression @named_argument | expression ;
+              (* "_" alone: a partial-application hole; name: value, a named
+                 argument (D317) *)
 index_part  = bound | bound? ":" bound? ( ":" expression? )? @slice ;   (* D142 *)
 bound       = "^" expression @from_end | expression ;   (* "^n": the n-th from the end *)
 

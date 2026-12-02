@@ -109,7 +109,7 @@ impl<I: Iterator<T>, T> Iterator<T> for Wrap<I> { … }
 typealias Grid = [[int]]                     // `typealias`, not `type`; no type parameters
 const MAX: int = 10                          // the type is required
 async fun work(c: Counter, k: int) -> int { … }
-fun greet(name: str, greeting: str = "hi") -> str { … }   // defaults (D136); no named arguments at the call
+fun greet(name: str, greeting: str = "hi") -> str { … }   // defaults (D136); greet("a", greeting: "yo"), named arguments (D317)
 fun big<T: Ord + Eq, U>(a: T, b: U,) -> T { … }           // bounds on fun/impl/method only; no `where`
 fun f<T: json.ToJson>(x: T) { … }                         // a module's trait in a bound
 ```
@@ -170,7 +170,7 @@ A block `{ … }` is not an expression (`let v = { 1 }` is an error).
 | Form | Example | Notes |
 | --- | --- | --- |
 | Names, `self` | `x`, `self.n` | `int.zero()`, `int64.zero()`: a type's function |
-| Call | `f(a, b,)` | trailing comma ok; no named args, no spread |
+| Call | `f(a, b,)`, `f(a, y: 3)` | trailing comma ok; named arguments after the positional ones, the parameter's name, evaluated in parameter order (D317); no spread |
 | Explicit type args | `f<int>(x)`, `m.f<str>()`, `xs.conv<str>(g)` | after a name or `.name` only, see below |
 | Partial application | `f(_, 2)`, `f(1, _, _)` | `_` must be a whole argument, one per open position |
 | Field, tuple index | `p.x`, `t.0`, `t.0.1` | a number right after `.` is always a tuple index, never a float (`t.0.1` is `(t.0).1`, MYLA-545) |
@@ -234,7 +234,7 @@ A bare name that is a unit variant of the scrutinee's enum matches that variant;
 
 ## Things Rust and Swift programmers get wrong (front end)
 
-- `fn`/`func`, `let mut`, `::`, `&`, `'a`, `loop`, labels, `..=`, `where`, `type X = …`, `impl` blocks with `pub fun`, `#[attr]`, `r"…"`, `"""…"""`, `\x41`, `///` docs, Allman braces, leading-dot method chains, `.V` to construct (patterns only), struct shorthand `P { x }`, named arguments, `import a.b` expecting `b` to be bound, nested functions, block expressions, `x++`.
+- `fn`/`func`, `let mut`, `::`, `&`, `'a`, `loop`, labels, `..=`, `where`, `type X = …`, `impl` blocks with `pub fun`, `#[attr]`, `r"…"`, `"""…"""`, `\x41`, `///` docs, Allman braces, leading-dot method chains, `.V` to construct (patterns only), struct shorthand `P { x }`, `import a.b` expecting `b` to be bound, nested functions, block expressions, `x++`.
 - `str` and `bool` are keywords, `int`, `float` and `char` are not.
 - Struct fields need commas; enum variants don't.
 - `t.0 = v` isn't assignable (`t.0.1` reads a nested tuple's field).

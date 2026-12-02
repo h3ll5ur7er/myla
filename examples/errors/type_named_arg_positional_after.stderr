@@ -1,0 +1,5 @@
+type error: a positional argument can't follow a named one
+  --> examples/errors/type_named_arg_positional_after.my:8:31
+  |
+8 |     print(connect(port: 8080, "example.org"))
+  |                               ^^^^^^^^^^^^^

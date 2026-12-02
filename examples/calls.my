@@ -1,0 +1,28 @@
+// Calls: named arguments (D317).
+from std.io import println
+
+struct Style {
+    size: int,
+    bold: bool,
+    color: str,
+}
+
+// A parameter with a default may be left out wherever the arguments after it
+// are named.
+#test("x", 12, false, "black")[Style { size: 12, bold: false, color: "black" }]
+fun style(name: str, size: int = 12, bold: bool = false, color: str = "black") -> Style {
+    return Style { size: size, bold: bold, color: color }
+}
+
+#test(Style { size: 12, bold: true, color: "red" })["12pt bold red"]
+#test(Style { size: 9, bold: false, color: "gray" })["9pt gray"]
+fun shown(s: Style) -> str {
+    let weight = if s.bold { " bold" } else { "" }
+    return f"{s.size}pt{weight} {s.color}"
+}
+
+fun main() {
+    println(shown(style("title", bold: true, color: "red")))
+    println(shown(style("note", color: "gray", size: 9)))
+    println(shown(style(name: "body")))
+}

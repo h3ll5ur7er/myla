@@ -1,0 +1,5 @@
+type error: argument 'host' is given twice
+  --> examples/errors/type_named_arg_twice.my:8:34
+  |
+8 |     print(connect("example.org", host: "other.org"))
+  |                                  ^^^^^^^^^^^^^^^^^

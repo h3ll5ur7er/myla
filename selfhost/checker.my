@@ -12,7 +12,7 @@
 // collected, up to MAX_ERRORS: the same errors in the same order as types.py
 // (MYLA-65, D80).
 
-from .parser import parse_source, parse_qualified, Parsed, expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of, is_let_else_marker
+from .parser import parse_source, parse_qualified, Parsed, expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of, is_let_else_marker, named_arg_name
 from .ast import int_text, is_unread_body
 from .util import format_specs
 from std.fmt import parse_spec, spec_need
@@ -2593,6 +2593,7 @@ pub struct Checker {
     stmt_match: bool,
     resolved: [int32: Type],        // expr node id -> resolved type (v0.8 interp side table)
     call_defaults: [int32: [Expr]], // call node id -> the defaults it leaves to its trailing parameters (D136)
+    rewrites: [int32: Expr],        // node id -> the node `fill_in` puts in its place, same id: a call with named arguments as its positional one (D317)
     fill_decls: [int32: bool],      // the declarations holding a recorded default, `for` over an iterator or rename: those `fill_in` rewrites (MYLA-382)
     errs: [CheckErr],               // the errors of the functions checked so far (MYLA-65, D80)
     warnings: [CheckErr],           // D95: the warnings found, in the order found
@@ -2696,7 +2697,7 @@ fun new_checker(decls: [Decl]) -> Checker {
         allow_self: false, type_params: [], bounds_cur: [],
         cur_ret: None, has_cur_ret: false, ret_at: None, loop_depth: 0, defer_at: -1,
         frames: [], lambda_infer_active: false, lambda_depth: 0, cur_decl: -1, lambda_infer: [], stmt_match: false,
-        resolved: [:], call_defaults: [:], errs: [], warnings: [], primitives: false, called: [:], lazy_bodies: no_lazy_bodies(), read_bodies: [:], read_ids: [:], std_impls: [:], allowed: [], impl_allows: [], method_decl_allows: [], mains: [],
+        resolved: [:], call_defaults: [:], rewrites: [:], errs: [], warnings: [], primitives: false, called: [:], lazy_bodies: no_lazy_bodies(), read_bodies: [:], read_ids: [:], std_impls: [:], allowed: [], impl_allows: [], method_decl_allows: [], mains: [],
         skipped_decls: [:], skipped_fns: [:], broken_impls: [:], redefined: [:],
         lost_methods: [:], lost_traits: [:], failed_consts: [:], bodies: false,
         call_kind: "", call_kind_id: -1, targs_taken: -1, open_at: -1, col_open: [], col_lits: [], tp_fields: [:], tp_fields_ready: false, prelude_needed: false, lazy_prelude: [:], call_target: "", call_mutates: false, fun_name: "", handovers: [:], become_words: [], passed_on: [],
@@ -4619,6 +4620,8 @@ impl Checker {
             ExprKind.BoolLit(b) => Ok(Some(Type.TBool)),
             ExprKind.Name(n) => Ok(Some(self.infer_name(e, n, expected)?)),
             ExprKind.Unary(op, x) => Ok(Some(self.infer_unary(e, op, x, expected)?)),
+            // a named argument the call's callee didn't take by name (D317)
+            ExprKind.Binary(op, l, r) if op == "%named" => { by_position([e])?; Ok(None) },
             ExprKind.Binary(op, l, r) => Ok(Some(self.infer_binary(e, op, l, r, expected)?)),
             ExprKind.Call(c, args, targs) => {
                 self.call_kind_id = -1
@@ -7564,6 +7567,8 @@ impl Checker {
         for a in args { match a.kind { ExprKind.Hole => { partial = true }, _ => {} } }
         self.call_kind_id = -1
         let t = self.infer_node(ve, self.cur_ret)?
+        // named arguments as the positional call they stand for (D317)
+        if self.rewrites.contains(ve.id) { args = call_args_of(self.rewrites[ve.id]) }
         var kind = ""
         if !partial && self.call_kind_id == ve.id { kind = self.call_kind }
         if kind == "" { return Err(terr_at(ve.line, ve.col, ve.sp, "'become' needs a call of a function, a method or a function value")) }
@@ -8150,6 +8155,99 @@ impl Checker {
             self.fill_decls[self.cur_decl] = true
         }
         return Ok(true)
+    }
+
+    // The arguments of the call `e` in its parameters' order (D317,
+    // MYLA-987): `args` as they are when none is named; else the positional
+    // ones, then for each parameter up to the last one named its named
+    // argument or its default, the parameters after it left to `call_arity`'s
+    // trailing defaults. `params[skip + i]` is the parameter of the `i`-th
+    // argument (a method's receiver comes first). The call is recorded in
+    // `rewrites` as the positional call it stands for, which `fill_in` puts
+    // in its place, so the runners never see a name. A default put between
+    // the arguments is evaluated by the caller in its parameter's place, as
+    // a left-out trailing one is.
+    fun positional_args(var self, e: Expr, params: [Param], skip: int32, args: [Expr], what: str) -> Result<[Expr], CheckErr> {
+        var named = false
+        for a in args { if named_arg_name(a) != "" { named = true } }
+        if !named { return Ok(args) }
+        let n = params.len() - skip
+        var slots: [Option<Expr>] = []
+        var i = 0
+        while i < n {
+            slots.push(None)
+            i += 1
+        }
+        var npos = 0
+        var last = -1
+        for a in args {
+            let name = named_arg_name(a)
+            if name == "" {
+                if last >= 0 { return Err(terr_at(a.line, a.col, a.sp, "a positional argument can't follow a named one")) }
+                if npos < n { slots[npos] = Some(a) }
+                npos += 1
+                continue
+            }
+            if npos > n { return Err(terr_at(e.line, e.col, e.sp, format("{} expects {} argument(s), got {}", what, n, npos))) }
+            var k = 0
+            while k < n && params[skip + k].name != name { k += 1 }
+            if k == n {
+                var names: [str] = []
+                var j = skip
+                while j < params.len() {
+                    names.push(params[j].name)
+                    j += 1
+                }
+                return Err(with_notes(terr_at(a.line, a.col, a.sp, format("{} has no parameter '{}'", what, name)), did_you_mean(name, names)))
+            }
+            let value = match a.kind { ExprKind.Binary(op, nm, v) => v, _ => a }
+            match slots[k] {
+                Some(x) => { return Err(terr_at(a.line, a.col, a.sp, format("argument '{}' is given twice", name))) },
+                None => { slots[k] = Some(value) },
+            }
+            if k > last { last = k }
+        }
+        var out: [Expr] = []
+        i = 0
+        while i < n {
+            match slots[i] {
+                Some(x) => { if i <= last { out.push(x) } },
+                None => {
+                    let p = params[skip + i]
+                    match p.default {
+                        Some(d) => { if i < last { out.push(d) } },
+                        None => { return Err(terr_at(e.line, e.col, e.sp, format("{} needs an argument for parameter '{}'", what, p.name))) },
+                    }
+                },
+            }
+            i += 1
+        }
+        match e.kind {
+            ExprKind.Call(c, a, targs) => {
+                self.rewrites[e.id] = Expr { id: e.id, line: e.line, col: e.col, sp: e.sp, kind: ExprKind.Call(c, out, targs) }
+                self.fill_decls[self.cur_decl] = true
+            },
+            _ => {},
+        }
+        return Ok(out)
+    }
+
+    // The parameters of trait `tr`'s method or function `m` as its
+    // declaration names them, without the receiver: a call on a type
+    // parameter names its arguments by the trait's names (D317).
+    #test(checker_on("trait Sh { fun area(self, k: int) -> int }"), "Sh", "area")[[Param { line: 1, col: 27, sp: SrcSpan { sline: 1, scol: 27, eline: 1, ecol: 33 }, name: "k", ty: Some(TypeExpr { id: 0, line: 1, col: 30, sp: SrcSpan { sline: 1, scol: 30, eline: 1, ecol: 33 }, kind: TypeKind.TRef("int", []) }), default: None }]]
+    #test(checker_on("trait Sh { fun area(self, k: int) -> int }"), "Sh", "nope")[[]]
+    fun trait_params(self, tr: str, m: str) -> [Param] {
+        for d in self.trait_decls {
+            match d.kind {
+                DeclKind.TraitDecl(n, ms, tps, p, dattrs) => {
+                    if n != tr { continue }
+                    for f in ms { if f.name == m { return f.params } }
+                },
+                _ => {},
+            }
+        }
+        return []
     }
 
     // The defaults of `fd`'s parameters (D136): only trailing ones, each of
@@ -11009,7 +11107,10 @@ impl Checker {
     #test(checker_on("fun mk<T>() -> [T] { return [] }"), expr_of("mk<int, str>()"), expr_of("mk"), [], None)[Err(CheckErr { line: 1, col: 4, sp: SrcSpan { sline: 1, scol: 4, eline: 1, ecol: 12 }, msg: "function 'mk' expects 1 type argument(s), got 2", decl: -1, notes: [] })]
     #test(checker_on("fun two(x: int) -> int { return x }"), expr_of("two<int>(1)"), expr_of("two"), [expr_of("1")], None)[Err(CheckErr { line: 1, col: 5, sp: SrcSpan { sline: 1, scol: 5, eline: 1, ecol: 8 }, msg: "function 'two' is not generic (it takes no type arguments)", decl: -1, notes: [] })]
     fun infer_call(var self, e: Expr, callee: Expr, args: [Expr], expected: Option<Type>) -> Result<Option<Type>, CheckErr> {
-        for a in args { match a.kind { ExprKind.Hole => { return Ok(Some(self.infer_partial(e, callee, args)?)) }, _ => {} } }
+        for a in args { match a.kind { ExprKind.Hole => {
+            by_position(args)?
+            return Ok(Some(self.infer_partial(e, callee, args)?))
+        }, _ => {} } }
         // local binding shadows a global function: call as a value
         let as_method = self.builtin_as_method
         self.builtin_as_method = false
@@ -11062,6 +11163,7 @@ impl Checker {
             self.warn_primitive(callee, name)
         }
         if !as_method && builtin_method_name(name) { return Err(function_form(callee, name)) }
+        if is_builtin_func(name) && self.func_idx(name) < 0 { by_position(args)? }
 
         if name == "print" {
             if args.len() != 1 { return Err(terr_at(e.line, e.col, e.sp, "print() takes exactly one argument")) }
@@ -11512,6 +11614,7 @@ impl Checker {
             return Ok(gr)
         }
         if call_targs(e).len() > 0 { return Err(not_generic(e, format("function '{}'", name))) }
+        let args = self.positional_args(e, sig.decl.params, 0, args, format("function '{}'", name))?
         self.call_arity(e, sig, 0, args.len(), format("function '{}'", name))?
         var i = 0
         while i < args.len() {
@@ -11793,6 +11896,7 @@ impl Checker {
 
     #test(checker_on("enum E { A, B(int) }"), expr_of("a.b[0]"), expr_of("a.b[0]"), [Expr { id: 46, line: 32, col: 21, sp: SrcSpan { sline: 32, scol: 21, eline: 32, ecol: 22 }, kind: ExprKind.Name("x") }])[Err(CheckErr { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 2 }, msg: "unknown name 'a'", decl: -1, notes: [] })]
     fun infer_indirect_call(var self, e: Expr, callee: Expr, args: [Expr]) -> Result<Option<Type>, CheckErr> {
+        by_position(args)?
         let ft = self.expect_value(callee, None)?
         let ps = match strip_async(ft) { Type.TFunc(p, r) => p, _ => { return Err(terr_at(e.line, e.col, e.sp, format("cannot call a value of type '{}'", type_name(ft)))) } }
         let rr: Option<Type> = func_ret_of(ft)
@@ -11810,6 +11914,7 @@ impl Checker {
     #test(checker_on("enum E { A, B(int) }"), expr_of("a.b[0]"), "Maybe", "Just", [Expr { id: 118, line: 82, col: 33, sp: SrcSpan { sline: 82, scol: 33, eline: 82, ecol: 34 }, kind: ExprKind.IntLit(9, None, false, "") }], None)[Err(CheckErr { line: 1, col: 4, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 7 }, msg: "enum 'Maybe' has no variant 'Just'", decl: -1, notes: [] })]
     fun infer_variant_ctor(var self, e: Expr, enum_name: str, variant: str, args: [Expr], expected: Option<Type>) -> Result<Type, CheckErr> {
         if !self.enum_has_variant(enum_name, variant) { return Err(terr_at(e.line, e.col, e.sp, format("enum '{}' has no variant '{}'", enum_name, variant))) }
+        by_position(args)?
         let payload = match self.enum_variant_payload(enum_name, [], variant) { Some(p) => p, None => empty_types() }
         if args.len() != payload.len() { return Err(terr_at(e.line, e.col, e.sp, format("variant '{}.{}' expects {} argument(s), got {}", enum_name, variant, payload.len(), args.len()))) }
         let ei = self.enum_idx(enum_name)
@@ -11864,6 +11969,7 @@ impl Checker {
     fun infer_generic_call(var self, e: Expr, name: str, sig: FuncSig, args: [Expr], expected: Option<Type>) -> Result<Option<Type>, CheckErr> {
         if sig_has_error(sig.params, sig.ret) { return Err(poisoned()) }   // its type arguments can't be inferred (MYLA-110)
         var subst = self.explicit_subst(e, sig, format("function '{}'", name))?
+        let args = self.positional_args(e, sig.decl.params, 0, args, format("function '{}'", name))?
         self.call_arity(e, sig, 0, args.len(), format("function '{}'", name))?
         let from_expected = expected_subst(sig.ret, expected)
         var arg_types: [Type] = []
@@ -12087,6 +12193,7 @@ impl Checker {
                     let lv = self.check_lvalue(target)?
                     if !lv.mutable { return Err(with_notes(terr_at(e.line, e.col, e.sp, format("cannot call the mutating method '{}' on an immutable receiver (declare it with 'var')", field)), self.declared_at(target))) }
                 }
+                let args = self.positional_args(e, sig.decl.params, 1, args, format("method '{}'", field))?
                 self.call_arity(e, sig, 1, args.len(), format("method '{}'", field))?
                 // a list's or map's methods are keyed by its kind: an `impl
                 // [int]`'s take only an `[int32]` (MYLA-221)
@@ -12193,6 +12300,7 @@ impl Checker {
                         let lv = self.check_lvalue(target)?
                         if !lv.mutable { return Err(with_notes(terr_at(e.line, e.col, e.sp, format("cannot call the mutating method '{}' on an immutable receiver (declare it with 'var')", field)), self.declared_at(target))) }
                     }
+                    let args = self.positional_args(e, self.trait_params(tr, field), 0, args, format("method '{}'", field))?
                     if args.len() != m.params.len() - 1 { return Err(terr_at(e.line, e.col, e.sp, format("method '{}' expects {} argument(s), got {}", field, m.params.len() - 1, args.len()))) }
                     var i = 0
                     while i < args.len() {
@@ -12260,6 +12368,7 @@ impl Checker {
         self.static_calls[e.id] = st
         let what = format("{}.{}", tn, field)
         if sig.type_params.len() > 0 { return self.infer_generic_call(e, what, sig, args, expected) }
+        let args = self.positional_args(e, sig.decl.params, 0, args, format("function '{}'", what))?
         self.call_arity(e, sig, 0, args.len(), format("function '{}'", what))?
         if call_targs(e).len() > 0 { return Err(not_generic(e, format("function '{}'", what))) }
         var i = 0
@@ -12299,6 +12408,7 @@ impl Checker {
                 for m in self.traits[ti].methods {
                     if m.name != field { continue }
                     if m.receiver != "" { return Err(terr_at(e.line, e.col, e.sp, format("'{}' is a method of trait '{}' (it takes '{}'): call it on a value of type '{}', 'x.{}(…)'", field, tr, m.receiver, pn, field))) }
+                    let args = self.positional_args(e, self.trait_params(tr, field), 0, args, format("function '{}.{}'", pn, field))?
                     if args.len() != m.params.len() { return Err(terr_at(e.line, e.col, e.sp, format("function '{}.{}' expects {} argument(s), got {}", pn, field, m.params.len(), args.len()))) }
                     if call_targs(e).len() > 0 { return Err(not_generic(e, format("function '{}.{}'", pn, field))) }
                     var i = 0
@@ -13578,7 +13688,7 @@ fun is_name_byte(b: uint8) -> bool {
 // their ids, so the side tables (types, the calls' targets) still apply; a
 // default's nodes are shared by the calls it fills, as they have one type.
 
-pub struct Fills { defaults: [int32: [Expr]], fors: [int32: Stmt], renames: [int32: str] }
+pub struct Fills { defaults: [int32: [Expr]], fors: [int32: Stmt], renames: [int32: str], rewrites: [int32: Expr] }
 
 impl Checker {
     // Every recorded call given its defaults and every loop over an iterator
@@ -13587,7 +13697,7 @@ impl Checker {
     // those of the declarations that hold one (`fill_decls`).
     fun fill_in(var self) {
         if self.fill_decls.len() == 0 { return }
-        let t = Fills { defaults: self.call_defaults, fors: self.for_iters, renames: self.renames }
+        let t = Fills { defaults: self.call_defaults, fors: self.for_iters, renames: self.renames, rewrites: self.rewrites }
         let at = self.fill_decls
         var i = 0
         while i < self.decls.len() {
@@ -13707,6 +13817,8 @@ fun fd_body(b: ExprOrBlock, t: Fills) -> ExprOrBlock {
 }
 
 fun fd_expr(e: Expr, t: Fills) -> Expr {
+    // a node the checker replaced, its id kept (D317)
+    let e = if t.rewrites.contains(e.id) { t.rewrites[e.id] } else { e }
     let k = match e.kind {
         ExprKind.Unary(op, a) => ExprKind.Unary(op, fd_expr(a, t)),
         ExprKind.Binary(op, a, b) => ExprKind.Binary(op, fd_expr(a, t), fd_expr(b, t)),
@@ -13747,6 +13859,28 @@ fun fd_expr(e: Expr, t: Fills) -> Expr {
         _ => e.kind,
     }
     return Expr { id: e.id, line: e.line, col: e.col, sp: e.sp, kind: k }
+}
+
+// An error at the first named argument of `args`, for a call that takes
+// its arguments by position only: a function value's, a variant's, a
+// builtin's, a partial application's (D317).
+#test([])[Ok(true)]
+fun by_position(args: [Expr]) -> Result<bool, CheckErr> {
+    for a in args {
+        let name = named_arg_name(a)
+        if name != "" { return Err(terr_at(a.line, a.col, a.sp, format("named argument '{}': a function value, a variant or a builtin takes its arguments by position", name))) }
+    }
+    return Ok(true)
+}
+
+// The arguments of the call `e` (none for any other node).
+#test(expr_of("f(1, 2)"))[[Expr { id: 1, line: 1, col: 3, sp: SrcSpan { sline: 1, scol: 3, eline: 1, ecol: 4 }, kind: ExprKind.IntLit(1, None, false, "") }, Expr { id: 2, line: 1, col: 6, sp: SrcSpan { sline: 1, scol: 6, eline: 1, ecol: 7 }, kind: ExprKind.IntLit(2, None, false, "") }]]
+#test(expr_of("x"))[[]]
+fun call_args_of(e: Expr) -> [Expr] {
+    return match e.kind {
+        ExprKind.Call(c, args, targs) => args,
+        _ => [],
+    }
 }
 
 // How many of `ps`, from the last, have a default (D136).

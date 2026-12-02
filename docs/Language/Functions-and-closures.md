@@ -28,7 +28,7 @@ fun main() {
 
 ### Default values
 
-A function's or method's trailing parameters may have default values (`port: int = 80`), and a call may leave out a suffix of them (D136, [[MYLA-255]]). The caller evaluates each default it leaves out, at each call, so a default may be any expression of the parameter's type that doesn't name another parameter: a constant, a call, a literal. There are no named arguments: only the last parameters can be left out.
+A function's or method's trailing parameters may have default values (`port: int = 80`), and a call may leave out a suffix of them (D136, [[MYLA-255]]). The caller evaluates each default it leaves out, at each call, so a default may be any expression of the parameter's type that doesn't name another parameter: a constant, a call, a literal. A positional call leaves out only the last parameters; with [named arguments](#named-arguments) any parameter with a default can be left out.
 
 ```myla
 fun connect(host: str, port: int = 80, retries: int = 3) -> str {
@@ -53,6 +53,42 @@ fun main() {
 - **Errors:** a parameter without a default after one with a default; a default of another type; one that names another parameter, `self` included (a method's default can't read its receiver: it is evaluated by the caller, before the call); a default on a parameter whose type mentions a type parameter, which the caller couldn't evaluate; defaults on a trait's methods, as a call through a bound can't know an implementation's. Too few or too many arguments say how many the function takes (`expects 1 to 3 argument(s)`).
 - **`#test`** cases give every argument.
 - **Implementation:** once the program is checked, every call that leaves arguments out gets its defaults (the checker's `fill_in`), so the interpreter and every backend see each call whole; `become`'s word rule counts them (D131).
+
+### Named arguments
+
+An argument may be written `name: value`, with its parameter's name (D317, [[MYLA-987]]). Positional arguments come first, named ones after them in any order, and a parameter with a default may be left out wherever the arguments after it are named.
+
+```myla
+fun slider(value: float, lo: float = 0.0, hi: float = 1.0, step: float = 0.0) -> str {
+    return f"{value} in {lo}..{hi} by {step}"
+}
+
+struct Pen {
+    width: int,
+}
+
+impl Pen {
+    fun line(self, x: int, y: int, dashed: bool = false) -> str {
+        return f"{self.width}px to {x},{y}, dashed {dashed}"
+    }
+}
+
+fun main() {
+    print(slider(0.5, hi: 100.0, step: 1.0))
+    print(slider(value: 0.25, step: 0.05))
+    print(Pen { width: 2 }.line(y: 4, x: 3))
+}
+// output:
+// 0.5 in 0..100 by 1
+// 0.25 in 0..1 by 0.05
+// 2px to 3,4, dashed false
+```
+
+- **The name is the parameter's**: there are no separate labels, so renaming a parameter changes the calls that name it. A method of a concrete type is called with its own declaration's names; a method or function reached through a type parameter's bound (`s.area(scale: 2)` with `S: Shape`) with the trait's.
+- **Order of evaluation:** the call stands for the positional call with every argument in its parameter's place, the defaults it leaves out included, and the arguments are evaluated in that order: `f(b: g(), a: h())` runs `h()` first.
+- **Only declarations have names:** a function value, a variant, a builtin (`xs.push(v)`) and a partial application (`f(_, 2)`) take their arguments by position, and `#test` cases give every argument in order.
+- **Errors:** a name the callee has no parameter of (`function 'f' has no parameter 'd'`, with a near name suggested), an argument given twice (by position and by name, or named twice), a positional argument after a named one, and a parameter without a default that no argument gives (`function 'f' needs an argument for parameter 'a'`).
+- **Implementation:** the parser keeps a named argument as `Binary("%named", name, value)`; the checker, which knows the callee, records the call in its parameters' order (`positional_args`) and `fill_in` puts that call in its place, so the interpreter and the backends never see a name.
 
 ## Function values
 
