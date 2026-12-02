@@ -6,7 +6,6 @@ async fun compute(n: int) -> int {
     return n
 }
 
-#main
 async fun main() {
     let start = time.now_ms()
     async let a = compute(6)

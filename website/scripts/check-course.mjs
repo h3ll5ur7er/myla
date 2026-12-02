@@ -72,5 +72,23 @@ for (const ch of course.chapters) {
     }
   }
 }
-console.log(`check-course: ${n} exercises in play.wasm, ${bad} wrong`);
+
+// Wrong answers that once passed (MYLA-799: the visible case's answer
+// returned whatever the arguments), each refused now by a hidden case.
+const WRONG = [
+  ["avengers-assemble", "quantum-pair", (s) => s.replace("let p = Pair { first: a, second: b }.swap()\n    return (p.first, p.second)", "return (2, 1)")],
+  ["avengers-assemble", "combined-power", (s) => s.replace("return a + b", "return Power { strength: 13, speed: 8 }")],
+  ["avengers-assemble", "pym-particles", (s) => s.replace("return s * k", "return Size { cm: 1800 }").replace("return s / k", "return Size { cm: 1 }")],
+  ["deep-thought", "the-guide-entry", (s) => s.replace(/return match json\.decode<Entry>\(text\) \{[\s\S]*?\n    \}\n/, 'return "Vogsphere"\n')],
+];
+for (const [chapter, id, wrong] of WRONG) {
+  n++;
+  const ex = course.chapters.find((c) => c.id === chapter)?.exercises.find((e) => e.id === id);
+  const source = ex ? wrong(ex.solution) : "";
+  if (!ex || source === ex.solution || (await solved(ex, source))) {
+    bad++;
+    console.log(`BAD ${chapter}/${id}: a wrong answer ${ex && source !== ex.solution ? "is accepted" : "couldn't be made"}`);
+  }
+}
+console.log(`check-course: ${n} exercises and wrong answers in play.wasm, ${bad} wrong`);
 process.exit(bad ? 1 : 0);

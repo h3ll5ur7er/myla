@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { StringStream } from '@codemirror/language';
-import { MylaState, token } from './myla-language';
+import { StringStream } from '@codemirror/streamparser';
+import { MylaState, token } from './myla-tokens';
 
 // The tokens of each line of `src`, as [text, style] pairs (spaces dropped).
 function tokens(src: string): [string, string | null][] {

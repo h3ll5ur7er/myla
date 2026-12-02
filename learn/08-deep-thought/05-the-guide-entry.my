@@ -1,5 +1,6 @@
 // title: The Guide Entry
 // xp: 30
+// hidden: from_text #test("{\"planet\": \"Magrathea\", \"harmless\": true, \"towels\": 42}")["Magrathea"]
 // hint: `std.json` can only encode and decode a type that derives its trait.
 // hint: One attribute line above `struct Entry` does it.
 //
