@@ -21,7 +21,8 @@ WARNING = """warning[unused_result]: this 'Result' is dropped: an error would go
    |
 12 |     parse("abc")
    |     ^^^^^^^^^^^^
-   = help: match it, pass it on with '?', or write 'let _ = …' to drop it on purpose
+help: match it, pass it on with '?', or write 'let _ = …' to drop it on purpose
+
 """
 
 PROGRAM = """import std.fs as fs
@@ -83,7 +84,7 @@ fun drops() {
     f()
     match s.path.len() {
         1 => s.save()
-        _ => Ok(())
+        _ => Store { path: "" }.save()
     }
 }
 
@@ -133,8 +134,8 @@ class UnusedResult(unittest.TestCase):
         proc = self.tool(PLACES, "check")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         at = [line.split(":")[1] for line in proc.stderr.splitlines() if line.startswith("  --> ")]
-        self.assertEqual(at, ["13", "24", "28", "29", "38"], proc.stderr)
-        self.assertEqual(proc.stderr.count("warning[unused_result]"), 5, proc.stderr)
+        self.assertEqual(at, ["13", "24", "28", "30", "31", "38"], proc.stderr)
+        self.assertEqual(proc.stderr.count("warning[unused_result]"), 6, proc.stderr)
 
     def test_allow(self):
         bare = ALLOWED.replace("ATTR_IMPL", "").replace("ATTR_METHOD", "").replace("ATTR_FUN", "")

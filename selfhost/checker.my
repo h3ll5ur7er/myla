@@ -7076,6 +7076,8 @@ impl Checker {
                 if !as_stmt && arm_literal_waits(ex, expected) { return Ok(ArmBody.ABValue(Some(t_int()), Some(ex))) }
                 let t = self.infer(ex, expected)?
                 if is_diverging(ex) { return Ok(ArmBody.ABDiverge) }
+                // a statement match's arm drops its value as a statement does
+                if as_stmt && is_result_opt(t) { self.warn_unused_result(ex.sp) }
                 return Ok(ArmBody.ABValue(t, Some(ex)))
             },
             ExprOrBlock.EB_Block(bl) => {
@@ -7836,7 +7838,7 @@ impl Checker {
                 match ex.kind { ExprKind.MatchE(sc, arms) => { self.stmt_match = true }, _ => {} }
                 // a result of the error type is fine here: nothing uses it (MYLA-110)
                 let t = self.infer_node(ex, None)?
-                if is_result_opt(t) { self.warn_unused_result(s) }
+                if is_result_opt(t) { self.warn_unused_result(s.sp) }
                 Ok(0)
             },
         }
@@ -11168,15 +11170,17 @@ impl Checker {
         }
     }
 
-    // An expression statement `s` whose value is a `Result`, dropped with
-    // the error it may hold (D322, MYLA-1010): a warning, unless the
+    // An expression statement at `sp` whose value is a `Result`, dropped
+    // with the error it may hold (D322, MYLA-1010), or a statement match's
+    // arm that is one: a warning, unless the
     // function or its impl says `#allow(unused_result)`. Not in the
     // standard library's code in a program, but in a module of it that is
     // the file checked or tested (its own cases, MYLA-1010's places).
-    fun warn_unused_result(var self, s: Stmt) {
+    fun warn_unused_result(var self, sp: SrcSpan) {
         if self.in_std() && !self.in_entry_file() { return }
         if contains_str(self.allowed, "unused_result") { return }
-        self.warnings.push(CheckErr { line: s.line, col: s.col, sp: s.sp, msg: "this 'Result' is dropped: an error would go unnoticed", decl: self.cur_decl, notes: [Note { label: "help", msg: "match it, pass it on with '?', or write 'let _ = …' to drop it on purpose", line: 0, col: 0, sp: no_span() }] })
+        // (at the statement's start: a call's own position is its `(`)
+        self.warnings.push(CheckErr { line: sp.sline, col: sp.scol, sp: sp, msg: "this 'Result' is dropped: an error would go unnoticed", decl: self.cur_decl, notes: [Note { label: "help", msg: "match it, pass it on with '?', or write 'let _ = …' to drop it on purpose", line: 0, col: 0, sp: no_span() }] })
     }
 
     // Whether the declaration being checked is the entry file's: its node
