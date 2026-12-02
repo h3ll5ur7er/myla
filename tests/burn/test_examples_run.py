@@ -2,7 +2,7 @@
 
 These pin down end-to-end behavior (lexer -> parser -> checker -> interpreter)
 and double as living documentation of what each example prints. The
-self-hosted interpreter (`myla run`) runs them; the table is the expectation
+self-hosted interpreter (`myla interp`, `myla run` before MYLA-1180) runs them; the table is the expectation
 (it was checked with the Python interpreter until MYLA-219).
 """
 import os
@@ -341,9 +341,9 @@ EXPECTED = {
 }
 
 def run_file(path: str) -> str:
-    """What `myla run path` prints; it must succeed without diagnostics."""
+    """What `myla interp path` prints; it must succeed without diagnostics."""
     out, err, code = selfhost_run(path)
-    assert (err, code) == ("", 0), f"myla run {os.path.basename(path)} failed ({code}):\n{err}"
+    assert (err, code) == ("", 0), f"myla interp {os.path.basename(path)} failed ({code}):\n{err}"
     return out
 
 

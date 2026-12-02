@@ -1,4 +1,4 @@
-"""What a hello world's `myla check` and `myla run` cost, in instructions
+"""What a hello world's `myla check` and `myla interp` cost, in instructions
 (D258, MYLA-793): an implicit module costs every program its share, as
 std.float's 4.6 M instructions did unnoticed (22 percent of a check,
 MYLA-552's and MYLA-608's follow-up). The bounds have headroom over the

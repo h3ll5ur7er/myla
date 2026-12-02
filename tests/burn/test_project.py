@@ -10,7 +10,7 @@ unlocked, or locked but not checked out yet. Lock files round-trip through
 `render_lock`.
 
 The driver is built by the self-hosted compiler; a few scenarios also run in
-the self-hosted interpreter (`myla run`) and in the driver compiled by
+the self-hosted interpreter (`myla interp`) and in the driver compiled by
 `gen_main`, which must print the same.
 """
 from __future__ import annotations

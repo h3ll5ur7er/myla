@@ -2,7 +2,7 @@
 linked, type-checked, and run through both the interpreter and the native
 compiler, which must agree (the core parity guarantee, extended to modules).
 
-The interpreter is the self-hosted one (`myla run`); the native output is also
+The interpreter is the self-hosted one (`myla interp`); the native output is also
 compared with the retired Python interpreter's recorded answer (MYLA-219)."""
 import os
 import tempfile

@@ -17,7 +17,7 @@ An attribute is written on the lines above a declaration: `#name`, optionally fo
 
 ## Warnings and #allow
 
-A warning doesn't stop the program: `myla check` reports it and succeeds, `myla run` and `myla build` report it and go on. Each has a name, shown in its output (`warning[primitive]: …`) and given as the diagnostic's code in the editor (D161):
+A warning doesn't stop the program: `myla check` reports it and succeeds, `myla run`, `myla interp` and `myla build` report it and go on. Each has a name, shown in its output (`warning[primitive]: …`) and given as the diagnostic's code in the editor (D161):
 
 | Name | Warns about |
 | --- | --- |
@@ -63,7 +63,7 @@ fun main() {
 
 - The arguments must match the parameters and the single expected value the result type; both are checked at compile time. They may use literals, constants, struct literals, enum constructors and other expressions without local variables.
 - `myla test file.my` runs the cases declared in `file.my` itself, not those of the modules it imports, the standard library's included ([[MYLA-187]]); test a module by naming it. It calls the function for each case in the interpreter and compares the result with the expected value structurally (maps whatever their order). A runtime error (`panic`, a failed `assert` included) fails the case, and so does `exit(n)`; the other cases still run. Once all have run, it prints `PASS  add #1` or `FAIL  add #2: expected 101, got 100` for each (values as the Python interpreter's repr shows them: `True`, `'text'`, chars as code points, `P { x: 1 }`, `E.B(2)`, by their type: a `uint64` unsigned, [[MYLA-361]]), `FAIL  f #1: runtime error: <message>` or `FAIL  f #1: exited with status 3`, and a summary; the exit status is 1 if anything failed. This is what the Python CLI printed, and `build/myla test` prints the same ([[MYLA-81]]); output from the tests themselves comes before the report.
-- `#test` never affects `run` or `build`.
+- `#test` never affects `run`, `interp` or `build`.
 - **Selection** (D162): `myla test file.my --only <text>` runs the cases whose function's name contains the text (a method's `Type.method`), `--list` prints the cases' names without running them. There are no skips: a case that must not run is removed.
 - **A time limit** (D259, [[MYLA-792]]): a case runs for at most `--timeout <s>` seconds, 60 by default (`--timeout 0`: no limit). Past it the case stops, `FAIL  f: timed out after 60 s` whatever it expected, without its deferred blocks, and the next case runs; interpreted the limit is looked at as the case runs its blocks and as its tasks wait, natively the runner kills the case's process. Interpreted, a wait of the case's own in the system (a child process it runs or reaps, a read of a pipe, a wait for a socket) lasts at most until the limit too, and the children a case started and didn't reap are killed when it ends, with what they started (on Linux, as /proc names them), as natively its process group is ([[MYLA-818]]). On Linux the runner's watcher, a process of the harness beside it (`--watch-groups`), kills the running case's group when the runner dies (killed, or with `myla test`), so what the case started doesn't outlive it ([[MYLA-819]]).
 - **Output**: what a case prints is kept and shown only when the case fails, under its line, each line after `      | `; a passing case's output isn't shown.
@@ -278,7 +278,7 @@ With `print(percent(140))` in `main`, the program fails with `runtime error: a p
 Both report on stderr and exit 1, with the same message, values included (D183, [[MYLA-415]]). The interpreter gives the message, the source position, the source line and a caret; a native binary prints the first two lines, `runtime error: <message>`, then the same position ([[MYLA-17]], [[MYLA-65]]):
 
 ```
-$ myla run examples/errors/runtime_list_index_oob.my
+$ myla interp examples/errors/runtime_list_index_oob.my
 runtime error: list index 3 out of bounds (len 3)
   --> examples/errors/runtime_list_index_oob.my:8:13
   |
@@ -288,6 +288,8 @@ $ myla build examples/errors/runtime_list_index_oob.my -o oob && ./oob
 runtime error: list index 3 out of bounds (len 3)
   --> examples/errors/runtime_list_index_oob.my:8:13
 ```
+
+`myla run`, which builds the program and runs it, prints what the binary prints.
 
 The position is that of the expression that fails: an index's `[`, a call's `(` (`pop`, `append`, `assert`, `panic`, `unreachable`), a division's operator; in a `#track_caller` function, the `(` of its call for its `panic`, `assert` and `unreachable` ([above](#track_caller)), so a failing `opt.expect("…")` points at the program's line, not into std.option. A binary names the file as `myla build` named it when it was compiled: the entry file as given on the command line, an imported module relative to the working directory (D75).
 

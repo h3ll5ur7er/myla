@@ -545,7 +545,7 @@ class SelfHostedInterpParity(unittest.TestCase):
                 proc.communicate()
 
     def _run_waiting(self, path: str, *argv: str) -> tuple[str, str, int, float]:
-        """`myla run path argv`, its standard input a pipe that stays empty
+        """`myla interp path argv`, its standard input a pipe that stays empty
         and open: (stdout, stderr, status, seconds until it ended); killed
         after 30 s."""
         r, w = os.pipe()

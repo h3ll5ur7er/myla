@@ -82,7 +82,7 @@ Then `test_images.py`'s `CODECS` table names the driver, and its tests run it
 - `check_corpus`: every manifest entry of the format, natively, its pixels
   compared exactly (or within the codec's tolerance: max abs difference,
   PSNR) with the expected ones; `err` entries must be `Err`.
-- the smallest files the same in the interpreter (`myla run`).
+- the smallest files the same in the interpreter (`myla interp`).
 - `fuzz`: every truncation of a few of the format's files up to 512 bytes,
   and 10,000 seeded mutations (bit flips, bytes overwritten with random or
   boundary values, a slice repeated, deleted or inserted, a 16- or 32-bit

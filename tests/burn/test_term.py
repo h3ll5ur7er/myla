@@ -157,7 +157,7 @@ class Pty:
 
 
 class Built:
-    """A program's text, interpreted (`myla run`) and built for the test's
+    """A program's text, interpreted (`myla interp`) and built for the test's
     target: the commands that run each."""
 
     def __init__(self, source: str):
