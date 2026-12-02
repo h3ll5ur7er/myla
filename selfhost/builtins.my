@@ -373,6 +373,7 @@ fun interp_codes_take_cancel() -> bool {
 }
 
 // `codes` with std.task's `cancel`, which the interpreter runs itself.
+#test(["print": 1])[["print": 1, "std$task$cancel": B_TASK_CANCEL]]
 pub fun interp_codes(codes: [str: int32]) -> [str: int32] {
     var m = codes
     m["std$task$cancel"] = B_TASK_CANCEL

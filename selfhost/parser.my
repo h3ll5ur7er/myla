@@ -114,6 +114,7 @@ const MAX_CHAIN_WASM: int32 = 256
 
 // How far an expression may chain in the tools running here: `MAX_CHAIN`,
 // or `MAX_CHAIN_WASM` in those built for wasm32 (MYLA-826).
+#test()[MAX_CHAIN] // the Linux tools' (these cases run there)
 fun chain_limit() -> int32 {
     if host().arch == Arch.Wasm32 { return MAX_CHAIN_WASM }
     return MAX_CHAIN
@@ -159,6 +160,7 @@ pub fun parser_on(src: str) -> Parser {
 
 // A parser at the start of `src` that parses an element of a literal
 // (`Parser.elems`, D186), for the cases of `type_args_then`.
+#test("")[Parser { toks: [Token { kind: TokenKind.EOF, lexeme: "", line: 1, column: 1, eline: 1, ecol: 1, ival: 0, suffix: "", big: "" }], pos: 0, allow_struct_lit: true, next_id: 0, errs: [], pending: None, resume: 0, unwinding: false, stopped: false, depth: 0, stmt_match: false, skip_tests: false, sites: [], elems: true, chain: 0 }]
 fun elems_parser_on(src: str) -> Parser {
     var p = parser_on(src)
     p.elems = true
@@ -167,6 +169,8 @@ fun elems_parser_on(src: str) -> Parser {
 
 // A parser at `<B<B<…<int>…>>(x)`, `n` deep, or at `<(int, int, …)>(x)`, a
 // tuple of `n`, for the cases of `type_args_then` (MYLA-545).
+#test(2, true)[parser_on("<B<B<int>>>(x)")]
+#test(3, false)[parser_on("<(int, int, int)>(x)")]
 fun type_args_parser_on(n: int32, deep: bool) -> Parser {
     var text = "<"
     var k = 0
@@ -377,6 +381,11 @@ fun simple_index(e: Expr) -> bool {
 // literals, as `hoisted` leaves them, with an `rhs` that changes no place
 // (`changes_no_place`). A map's key is then hashed once, not for the read
 // and again for the store.
+#test(expr_of("m[k]"), Expr { id: 9, line: 1, col: 1, sp: no_span(), kind: ExprKind.Binary("+", expr_of("m[k]"), expr_of("1")) })[true] // the operand is the target's node
+#test(expr_of("m[k]"), Expr { id: 9, line: 1, col: 1, sp: no_span(), kind: ExprKind.Binary("+", expr_of("m[j]"), expr_of("1")) })[true]
+#test(expr_of("m[k]"), Expr { id: 9, line: 1, col: 1, sp: no_span(), kind: ExprKind.Binary("+", expr_of("m[k]"), expr_of("f()")) })[false] // the right side may change a place
+#test(expr_of("x"), Expr { id: 9, line: 1, col: 1, sp: no_span(), kind: ExprKind.Binary("+", expr_of("x"), expr_of("1")) })[false] // a variable: nothing to find
+#test(expr_of("s.n"), Expr { id: 9, line: 1, col: 1, sp: no_span(), kind: ExprKind.Binary("&&", expr_of("s.n"), expr_of("b")) })[false]
 pub fun fused_compound(target: Expr, value: Expr) -> bool {
     match target.kind {
         ExprKind.Name(_) => { return false },
@@ -3228,6 +3237,8 @@ pub fun named_arg_name(e: Expr) -> str {
 }
 
 // The program `toks` spell, or its first parse error.
+#test(parser_on("const N: int = 1").toks)[Ok(Program { decls: [decl_of("const N: int = 1")] })]
+#test(parser_on("fun (\nfun )").toks)[Err(Diag { kind: "parse error", line: 1, col: 5, sp: SrcSpan { sline: 1, scol: 5, eline: 1, ecol: 6 }, msg: "expected function name, found '('" })] // the first error
 pub fun parse(toks: [Token]) -> Result<Program, Diag> {
     return match parse_ids(toks, 0) {
         Ok(parsed) => Ok(parsed.program),
@@ -3242,6 +3253,8 @@ pub struct Parsed { program: Program, next_id: int32 }
 // (and the prelude) get ids unique across the whole program: the checker's
 // type tables are keyed by node id (MYLA-30).
 // Err: the parse errors, in the order found (MYLA-65, D80).
+#test(parser_on("fun (\nfun )").toks, 0)[Err([Diag { kind: "parse error", line: 1, col: 5, sp: SrcSpan { sline: 1, scol: 5, eline: 1, ecol: 6 }, msg: "expected function name, found '('" }, Diag { kind: "parse error", line: 2, col: 5, sp: SrcSpan { sline: 2, scol: 5, eline: 2, ecol: 6 }, msg: "expected function name, found ')'" }])] // every error, in order
+#test(parser_on("const N: int = 1").toks, 10)[Ok(Parsed { program: Program { decls: [Decl { id: 12, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 17 }, kind: DeclKind.ConstDecl("N", TypeExpr { id: 10, line: 1, col: 10, sp: SrcSpan { sline: 1, scol: 10, eline: 1, ecol: 13 }, kind: TypeKind.TRef("int", []) }, Expr { id: 11, line: 1, col: 16, sp: SrcSpan { sline: 1, scol: 16, eline: 1, ecol: 17 }, kind: ExprKind.IntLit(1, None, false, "") }, [], false) }] }, next_id: 13 })] // its ids from `first_id`
 pub fun parse_ids(toks: [Token], first_id: int32) -> Result<Parsed, [Diag]> {
     return parse_ids_with(toks, first_id, false)
 }
@@ -3302,6 +3315,8 @@ fun lazy_sites(src: str, first_id: int32) -> [BodySite] {
     }
 }
 
+#test("fun f( {", 0)[Err([Diag { kind: "parse error", line: 1, col: 8, sp: SrcSpan { sline: 1, scol: 8, eline: 1, ecol: 9 }, msg: "expected parameter name, found '{'" }])]
+#test("\"", 0)[Err([Diag { kind: "lex error", line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 2 }, msg: "unterminated string literal" }])] // a lex error
 pub fun parse_source_lazy(src: str, first_id: int32) -> Result<LazyParsed, [Diag]> {
     let (toks, cps) = match lex_lazy(src) {
         Ok(r) => r,
@@ -3332,6 +3347,8 @@ fun first_body(src: str, first_id: int32) -> Result<Block, [Diag]> {
     return parse_body(lp.cps, lp.sites[0])
 }
 
+#test("fun f() { x }".chars(), BodySite { line: 1, col: 9, start: 8, end: 13, first_id: 4, ids: 18 })[Ok(Block { line: 1, col: 9, sp: SrcSpan { sline: 1, scol: 9, eline: 1, ecol: 14 }, stmts: [Stmt { id: 5, line: 1, col: 11, sp: SrcSpan { sline: 1, scol: 11, eline: 1, ecol: 12 }, kind: StmtKind.ExprStmt(Expr { id: 4, line: 1, col: 11, sp: SrcSpan { sline: 1, scol: 11, eline: 1, ecol: 12 }, kind: ExprKind.Name("x") }) }] })]
+#test("fun f() { x }".chars(), BodySite { line: 1, col: 9, start: 8, end: 13, first_id: 4, ids: 1 })[Err([Diag { kind: "parse error", line: 1, col: 9, sp: SrcSpan { sline: 0, scol: 0, eline: 0, ecol: 0 }, msg: "internal error: the function body here needs 2 node ids, 1 were kept" }])] // more nodes than ids kept
 pub fun parse_body(cps: [char], site: BodySite) -> Result<Block, [Diag]> {
     let toks = match lex_part(cps, site.start, site.end, site.line, site.col) {
         Ok(t) => t,
@@ -3382,6 +3399,8 @@ pub fun parses_qualified(src: str, first_id: int32) -> bool {
     }
 }
 
+#test("const A: std$io$T = 1", 0)[Ok(Parsed { program: Program { decls: [Decl { id: 2, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 22 }, kind: DeclKind.ConstDecl("A", TypeExpr { id: 0, line: 1, col: 10, sp: SrcSpan { sline: 1, scol: 10, eline: 1, ecol: 18 }, kind: TypeKind.TRef("std$io$T", []) }, Expr { id: 1, line: 1, col: 21, sp: SrcSpan { sline: 1, scol: 21, eline: 1, ecol: 22 }, kind: ExprKind.IntLit(1, None, false, "") }, [], false) }] }, next_id: 3 })] // names with `$`, as the loader writes them
+#test("fun (", 0)[Err(Diag { kind: "parse error", line: 1, col: 5, sp: SrcSpan { sline: 1, scol: 5, eline: 1, ecol: 6 }, msg: "expected function name, found '('" })]
 pub fun parse_qualified(src: str, first_id: int32) -> Result<Parsed, Diag> {
     return match lex_qualified(src) {
         Ok(toks) => match parse_ids_with(toks, first_id, true) {
