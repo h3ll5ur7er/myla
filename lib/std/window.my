@@ -627,8 +627,8 @@ pub fun headless(width: int, height: int, scale: float) -> Window {
 }
 
 // A window titled `title`, of `width` by `height` pixels: the system's
-// (X11 on Linux, from `DISPLAY`), or a headless one when the environment
-// says `MYLA_WINDOW=headless` (at the scale `MYLA_WINDOW_SCALE`, 1 by
+// (X11 on Linux, from `DISPLAY`; user32 on Windows), or a headless one
+// when the environment says `MYLA_WINDOW=headless` (at the scale `MYLA_WINDOW_SCALE`, 1 by
 // default, with the events of the file `MYLA_WINDOW_EVENTS`, if set, in
 // `parse_events`' form). `NoDisplay` when there is no display,
 // `Unsupported` on a target without windows.
