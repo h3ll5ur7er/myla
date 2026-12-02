@@ -20,7 +20,7 @@ import std.term as term
 from std.term import Stream, TermError
 from .lexer import lex
 from .tokens import Token, TokenKind
-from .ast import Decl, DeclKind, Stmt, StmtKind, ElseTail
+from .ast import Decl, DeclKind, Stmt, StmtKind, ElseTail, Expr, ExprKind
 from .loader import load_program_opts, load_options, for_host, file_of, normalize, Loaded, type_errors
 from .checker import build_checker_lazy, Checker, Type, checker_on
 from .diag import render_one, Report, carets
