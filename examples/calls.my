@@ -1,5 +1,6 @@
 // Calls: named arguments (D317), variants by their name alone (D318),
-// variants as function values (D319) and trailing blocks (D320).
+// variants as function values (D319), trailing blocks (D320) and collecting
+// blocks (D321).
 from std.io import println
 
 enum Weight {
@@ -37,6 +38,19 @@ fun framed(tag: str, make: (str) -> str) -> str {
     return "[" + make(tag) + "]"
 }
 
+// A list parameter last: a trailing block collects its elements.
+#test(", ", ["a", "b"])["a, b"]
+fun joined(sep: str = ", ", parts: [str] = []) -> str {
+    var out = ""
+    for p in parts {
+        if out != "" {
+            out = out + sep
+        }
+        out = out + p
+    }
+    return out
+}
+
 enum Event {
     Typed(str)
 }
@@ -55,4 +69,14 @@ fun main() {
     println(framed("note") { (t) => t + "!" })
     let make: (str) -> Event = Event.Typed
     println(event_text(make("q")))
+    let extra = true
+    println(joined(sep: " / ") {
+        "one"
+        if extra {
+            "two"
+        }
+        for n in ["three", "four"] {
+            n
+        }
+    })
 }

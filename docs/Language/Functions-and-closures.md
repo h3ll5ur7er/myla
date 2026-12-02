@@ -134,6 +134,62 @@ fun main() {
 - A block's lambda captures as any lambda does (by value, D93): it can't assign the caller's variables.
 - **Implementation:** the parser keeps the block as the argument `Binary("%block", _, lambda)`; the checker, which knows the parameter's type, makes it the lambda (`infer_block_arg`) and `fill_in` puts it in place, so the interpreter and the backends see an ordinary call with a lambda.
 
+### A collecting block
+
+Where the last parameter is a list `[T]`, a trailing block collects (D321, [[MYLA-990]]): each expression statement of type `T` is added to the list, one of type `[T]` adds its elements, one without a value (`print(…)`) stays a statement, and `let`, `var`, assignments, `if`, `for`, `while` and `match` are ordinary statements whose blocks collect too. The list is the argument.
+
+```myla
+enum View {
+    Text(str)
+    Stack([View])
+}
+
+fun text(s: str) -> View {
+    return View.Text(s)
+}
+
+fun vstack(spacing: int = 0, children: [View] = []) -> View {
+    return View.Stack(children)
+}
+
+fun count(v: View) -> int {
+    return match v {
+        Text(s) => 1
+        Stack(cs) => {
+            var n = 0
+            for c in cs {
+                n += count(c)
+            }
+            n
+        }
+    }
+}
+
+fun main() {
+    let tags = ["a", "b", "c"]
+    let big = true
+    let page = vstack(spacing: 8) {
+        text("title")
+        if big {
+            text("big")
+        }
+        for t in tags {
+            text(t)
+        }
+        [text("x"), text("y")]
+    }
+    print(count(page))
+}
+// output:
+// 7
+```
+
+- **Not a function's body:** `return` and `become` in a collecting block are errors (`a collecting block can't 'return'`), so the rule that every path of a value-returning function returns is untouched by it; `?` and `await` can't leave it either. A `defer` inside runs when its block ends, as anywhere.
+- **It reads, it doesn't assign:** the block is evaluated as a lambda's body, so it captures the variables around it by value (D93) and can't assign them; its own `let`s and `var`s are its own.
+- A container whose children come last and has options with defaults before them gives the children a default too (`children: [View] = []`), as D136 asks of a parameter after one with a default; `vstack(spacing: 8) { … }` then fills `spacing` by name and the children by the block.
+- After a name alone, `{ }` is a struct literal: an empty collection is written `vstack() { }`.
+- **Implementation:** the checker makes the block the call `((%list0) => { var %list = %list0; …; return %list })([])`, each expression statement `%collect(x)`, which it turns into `%list.push(x)`, `%list.extend(x)` or `x` once `x`'s type is known (`collecting_block`, `infer_collect`); `fill_in` puts that in place, so the runners see an ordinary call of a lambda.
+
 ## Function values
 
 ```myla
