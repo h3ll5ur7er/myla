@@ -1126,10 +1126,22 @@ pub enum Align {
     Right
 }
 
+// Where a text that doesn't fit is cut, and an ellipsis put: not at all,
+// at its end, in its middle or at its start.
+#derive(Eq)
+pub enum Truncation {
+    None
+    End
+    Middle
+    Start
+}
+
 // A layout's options: `max_width` in pixels (0 for no wrapping), the
 // alignment, the line height as a factor of the font's (ascender minus
-// descender plus line gap), a tab's width in spaces, and whether the
-// `kern` table's pairs apply.
+// descender plus line gap), a tab's width in spaces, whether the `kern`
+// table's pairs apply, the most lines (0 for any number), where a text
+// that doesn't fit is cut, and whether a word wider than `max_width` is
+// broken inside.
 #derive(Eq)
 pub struct LayoutOptions {
     max_width: float32,
@@ -1137,18 +1149,22 @@ pub struct LayoutOptions {
     line_height: float32,
     tab: int,
     kerning: bool,
+    max_lines: int,
+    truncation: Truncation,
+    break_words: bool,
 }
 
 // No wrapping, left aligned, the font's line height, tabs of 4 spaces,
-// kerned.
-#test()[LayoutOptions { max_width: 0.0f32, align: Align.Left, line_height: 1.0f32, tab: 4, kerning: true }]
+// kerned, any number of lines, nothing cut, words kept whole.
+#test()[LayoutOptions { max_width: 0.0f32, align: Align.Left, line_height: 1.0f32, tab: 4, kerning: true, max_lines: 0, truncation: Truncation.None, break_words: false }]
 pub fun layout_options() -> LayoutOptions {
-    return LayoutOptions { max_width: 0.0, align: Align.Left, line_height: 1.0, tab: 4, kerning: true }
+    return LayoutOptions { max_width: 0.0, align: Align.Left, line_height: 1.0, tab: 4, kerning: true, max_lines: 0,
+        truncation: Truncation.None, break_words: false }
 }
 
 impl LayoutOptions {
     // A copy wrapping at `w` pixels.
-    #test(layout_options(), 80.0f32)[LayoutOptions { max_width: 80.0f32, align: Align.Left, line_height: 1.0f32, tab: 4, kerning: true }]
+    #test(layout_options(), 80.0f32)[LayoutOptions { max_width: 80.0f32, align: Align.Left, line_height: 1.0f32, tab: 4, kerning: true, max_lines: 0, truncation: Truncation.None, break_words: false }]
     fun with_max_width(self, w: float32) -> LayoutOptions {
         var o = self
         o.max_width = w
@@ -1156,7 +1172,7 @@ impl LayoutOptions {
     }
 
     // A copy aligned by `a`.
-    #test(layout_options(), Align.Right)[LayoutOptions { max_width: 0.0f32, align: Align.Right, line_height: 1.0f32, tab: 4, kerning: true }]
+    #test(layout_options(), Align.Right)[LayoutOptions { max_width: 0.0f32, align: Align.Right, line_height: 1.0f32, tab: 4, kerning: true, max_lines: 0, truncation: Truncation.None, break_words: false }]
     fun with_align(self, a: Align) -> LayoutOptions {
         var o = self
         o.align = a
@@ -1164,7 +1180,7 @@ impl LayoutOptions {
     }
 
     // A copy with lines `k` times the font's line height apart.
-    #test(layout_options(), 1.5f32)[LayoutOptions { max_width: 0.0f32, align: Align.Left, line_height: 1.5f32, tab: 4, kerning: true }]
+    #test(layout_options(), 1.5f32)[LayoutOptions { max_width: 0.0f32, align: Align.Left, line_height: 1.5f32, tab: 4, kerning: true, max_lines: 0, truncation: Truncation.None, break_words: false }]
     fun with_line_height(self, k: float32) -> LayoutOptions {
         var o = self
         o.line_height = k
@@ -1172,7 +1188,7 @@ impl LayoutOptions {
     }
 
     // A copy with tabs `n` spaces wide.
-    #test(layout_options(), 8)[LayoutOptions { max_width: 0.0f32, align: Align.Left, line_height: 1.0f32, tab: 8, kerning: true }]
+    #test(layout_options(), 8)[LayoutOptions { max_width: 0.0f32, align: Align.Left, line_height: 1.0f32, tab: 8, kerning: true, max_lines: 0, truncation: Truncation.None, break_words: false }]
     fun with_tab(self, n: int) -> LayoutOptions {
         var o = self
         o.tab = n
@@ -1180,10 +1196,39 @@ impl LayoutOptions {
     }
 
     // A copy kerned or not.
-    #test(layout_options(), false)[LayoutOptions { max_width: 0.0f32, align: Align.Left, line_height: 1.0f32, tab: 4, kerning: false }]
+    #test(layout_options(), false)[LayoutOptions { max_width: 0.0f32, align: Align.Left, line_height: 1.0f32, tab: 4, kerning: false, max_lines: 0, truncation: Truncation.None, break_words: false }]
     fun with_kerning(self, on: bool) -> LayoutOptions {
         var o = self
         o.kerning = on
+        return o
+    }
+
+    // A copy with at most `n` lines (0 for any number): the lines past
+    // them are left out, and with a truncation the last one kept ends in an
+    // ellipsis.
+    #test(layout_options(), 2)[LayoutOptions { max_width: 0.0f32, align: Align.Left, line_height: 1.0f32, tab: 4, kerning: true, max_lines: 2, truncation: Truncation.None, break_words: false }]
+    fun with_max_lines(self, n: int) -> LayoutOptions {
+        var o = self
+        o.max_lines = n
+        return o
+    }
+
+    // A copy that cuts a text that doesn't fit where `t` says, with an
+    // ellipsis: the last line past `max_lines`, and a line wider than
+    // `max_width`.
+    #test(layout_options(), Truncation.Middle)[LayoutOptions { max_width: 0.0f32, align: Align.Left, line_height: 1.0f32, tab: 4, kerning: true, max_lines: 0, truncation: Truncation.Middle, break_words: false }]
+    fun with_truncation(self, t: Truncation) -> LayoutOptions {
+        var o = self
+        o.truncation = t
+        return o
+    }
+
+    // A copy that breaks a word wider than `max_width` inside, between
+    // characters, or keeps it whole.
+    #test(layout_options(), true)[LayoutOptions { max_width: 0.0f32, align: Align.Left, line_height: 1.0f32, tab: 4, kerning: true, max_lines: 0, truncation: Truncation.None, break_words: true }]
+    fun with_break_words(self, on: bool) -> LayoutOptions {
+        var o = self
+        o.break_words = on
         return o
     }
 }
@@ -1240,6 +1285,8 @@ pub struct TextRect {
 // caret stands), a caret stop for every character and one for the text's
 // end, in the order of their offsets, and the font's ascent and descent in
 // pixels (both positive), a caret's extent above and below a baseline.
+// `truncated` says whether lines were left out (`max_lines`) or cut with an
+// ellipsis (the truncation).
 #derive(Eq)
 pub struct TextLayout {
     glyphs: [Placed],
@@ -1251,6 +1298,7 @@ pub struct TextLayout {
     stops: [CaretStop],
     ascent: float32,
     descent: float32,
+    truncated: bool,
 }
 
 impl TextLayout {
@@ -1388,6 +1436,7 @@ struct Layouter {
     max_w: float64,
     tab_w: float64,
     kerning: bool,
+    break_words: bool,
     space: int,
     // the items so far, each line's, and the current line's first item and
     // first byte
@@ -1440,7 +1489,9 @@ impl Layouter {
     }
 
     // A word's characters, from the current pen; a new line first if it
-    // would pass the width.
+    // would pass the width, and with `break_words` as many lines as a word
+    // wider than the width needs, the most characters that fit on each (at
+    // least one).
     fun word(var self, w: [Item]) {
         var glyphs = 0
         for it in w {
@@ -1460,7 +1511,268 @@ impl Layouter {
             self.finish_line(w[0].off, w[0].off)
             r = self.place(w, 0.0, -1)
         }
+        var rest = w
+        while self.break_words && self.max_w > 0.0 && r.0 > self.max_w && rest.len() > 1 {
+            let placed = r.1
+            var k = 1
+            while k < rest.len() && self.after(placed[k]) <= self.max_w {
+                k += 1
+            }
+            self.push_placed(placed[:k], self.after(placed[k - 1]))
+            self.finish_line(rest[k].off, rest[k].off)
+            rest = rest[k:]
+            r = self.place(rest, 0.0, -1)
+        }
         self.push_placed(r.1, r.0)
+    }
+
+    // The pen after a placed item.
+    fun after(self, it: Item) -> float64 {
+        return it.x + self.adv(it.glyph)
+    }
+
+    // A glyph's advance in pixels, 0 for none.
+    fun adv(self, g: int) -> float64 {
+        return if g < 0 { 0.0 } else { (self.f.advance(g) as float64) * self.s }
+    }
+
+    // The kerning of a pair in pixels, 0 when either is no glyph.
+    fun kern_or_none(self, a: int, b: int) -> float64 {
+        return if a < 0 || b < 0 { 0.0 } else { self.kern(a, b) }
+    }
+
+    // The glyph a character shows in a cut line: tabs and breaks as
+    // spaces, control characters none.
+    fun cut_glyph(self, c: char) -> int {
+        if c == '\t' || c == '\n' {
+            return self.space
+        }
+        return if (c as int) < 0x20 { -1 } else { self.f.glyph(c) }
+    }
+
+    // An ellipsis' glyphs: '…', or three full stops when the font lacks it.
+    fun ellipsis(self) -> [int] {
+        let g = self.f.glyph('\u{2026}')
+        if g != 0 {
+            return [g]
+        }
+        let d = self.f.glyph('.')
+        return [d, d, d]
+    }
+
+    // Cuts line `k` to fit `w` pixels (0: any width) with an ellipsis
+    // where `mode` says: it keeps the characters from `h0` (up to `h1` at
+    // the most) and those up to `t1` (from `t0` at the earliest), indexes
+    // of `cs`; those between are hidden behind the ellipsis, with one caret
+    // stop before it. The line then holds the bytes to `end`; with
+    // `newline` the `\n` at `t1` ends it; with `drop_rest` the items after
+    // it go.
+    fun cut(var self, k: int, mode: Truncation, cs: [char], offs: [int], h0: int, h1: int, t0: int, t1: int, w: float64,
+        end: int, newline: bool, drop_rest: bool) {
+        let ell = self.ellipsis()
+        var ew = 0.0
+        var ep = -1
+        for g in ell {
+            ew += self.kern_or_none(ep, g) + self.adv(g)
+            ep = g
+        }
+        // the head's pen after each of its characters, and its last glyph
+        var hp: [float64] = [0.0]
+        var hl: [int] = [-1]
+        for i in h0..h1 {
+            let g = self.cut_glyph(cs[i])
+            if g < 0 {
+                hp.push(hp[^1])
+                hl.push(hl[^1])
+            } else {
+                hp.push(hp[^1] + self.kern_or_none(hl[^1], g) + self.adv(g))
+                hl.push(g)
+            }
+        }
+        // the tail's width from each of its characters, and its first glyph
+        let tn = t1 - t0
+        var tw: [float64] = []
+        var tf: [int] = []
+        for i in 0..tn + 1 {
+            tw.push(0.0)
+            tf.push(-1)
+        }
+        var j = tn - 1
+        while j >= 0 {
+            let g = self.cut_glyph(cs[t0 + j])
+            if g < 0 {
+                tw[j] = tw[j + 1]
+                tf[j] = tf[j + 1]
+            } else {
+                tw[j] = self.adv(g) + self.kern_or_none(g, tf[j + 1]) + tw[j + 1]
+                tf[j] = g
+            }
+            j -= 1
+        }
+        // how many head characters, and from which the tail; `ks` the
+        // kerning a pair of glyphs the fit looks at needs
+        var ks: [(int, int): float64] = [:]
+        for a in [ell[0], ell[^1]] {
+            for b in hl {
+                ks[(b, a)] = self.kern_or_none(b, a)
+            }
+            for b in tf {
+                ks[(a, b)] = self.kern_or_none(a, b)
+            }
+        }
+        var he = h0
+        var ts = t1
+        if w <= 0.0 {
+            he = if mode == Truncation.Start { h0 } else { h1 }
+            ts = if mode == Truncation.End { t1 } else { t0 }
+        } else {
+            let fits = (a: int, b: int) => hp[a - h0] + kerned(ks, hl[a - h0], ell[0]) + ew + kerned(ks, ell[^1], tf[b - t0]) +
+                tw[b - t0] <= w
+            if mode == Truncation.End {
+                while he < h1 && fits(he + 1, ts) {
+                    he += 1
+                }
+            } else if mode == Truncation.Start {
+                while ts > t0 && fits(he, ts - 1) {
+                    ts -= 1
+                }
+            } else {
+                var going = true
+                while going {
+                    going = false
+                    if he < h1 && he < ts && fits(he + 1, ts) {
+                        he += 1
+                        going = true
+                    }
+                    if going && ts > t0 && ts > he && fits(he, ts - 1) {
+                        ts -= 1
+                    }
+                }
+            }
+        }
+        while he > h0 && is_break(cs[he - 1]) {
+            he -= 1
+        }
+        while ts < t1 && is_break(cs[ts]) {
+            ts += 1
+        }
+        if ts < he {
+            ts = he
+        }
+        // the line's new items
+        var items: [Item] = []
+        var pen = 0.0
+        var prev = -1
+        for i in h0..he {
+            let g = self.cut_glyph(cs[i])
+            pen += self.kern_or_none(prev, g)
+            items.push(Item { off: offs[i], glyph: g, x: pen, stop: true })
+            pen += self.adv(g)
+            if g >= 0 {
+                prev = g
+            }
+        }
+        if he < ts {
+            items.push(Item { off: offs[he], glyph: -1, x: pen, stop: true })
+        }
+        for g in ell {
+            pen += self.kern_or_none(prev, g)
+            items.push(Item { off: offs[he], glyph: g, x: pen, stop: false })
+            pen += self.adv(g)
+            prev = g
+        }
+        for i in ts..t1 {
+            let g = self.cut_glyph(cs[i])
+            pen += self.kern_or_none(prev, g)
+            items.push(Item { off: offs[i], glyph: g, x: pen, stop: true })
+            pen += self.adv(g)
+            if g >= 0 {
+                prev = g
+            }
+        }
+        if newline {
+            items.push(Item { off: offs[t1], glyph: -1, x: pen, stop: true })
+        }
+        self.replace_line(k, items, drop_rest)
+        self.recs[k].end = end
+        self.recs[k].advance = pen
+        self.recs[k].width = pen
+    }
+
+    // Line `k`'s items replaced by `items`; with `drop_rest` the lines
+    // after it go too.
+    fun replace_line(var self, k: int, items: [Item], drop_rest: bool) {
+        let first = self.recs[k].first
+        let next = if k + 1 < self.recs.len() { self.recs[k + 1].first } else { self.items.len() }
+        var all = self.items[:first]
+        for it in items {
+            all.push(it)
+        }
+        if drop_rest {
+            self.recs = self.recs[:k + 1]
+        } else {
+            for i in next..self.items.len() {
+                all.push(self.items[i])
+            }
+            let delta = items.len() - (next - first)
+            for i in k + 1..self.recs.len() {
+                self.recs[i].first += delta
+            }
+        }
+        self.items = all
+    }
+
+    // Applies `max_lines` and the truncation to the finished lines of
+    // `cs` (a text of `total` bytes); whether anything was cut.
+    fun truncate(var self, opts: LayoutOptions, cs: [char], offs: [int], total: int) -> bool {
+        let n = cs.len()
+        var cut_line = -1
+        var cut_any = false
+        if opts.max_lines > 0 && self.recs.len() > opts.max_lines {
+            let k = opts.max_lines - 1
+            cut_any = true
+            if opts.truncation == Truncation.None {
+                let next = self.recs[k + 1]
+                var kept = self.items[:next.first]
+                kept.push(Item { off: next.start, glyph: -1, x: self.recs[k].advance, stop: true })
+                self.items = kept
+                self.recs = self.recs[:k + 1]
+                self.recs[k].end = total
+            } else {
+                let h0 = char_index(offs, self.recs[k].start)
+                if self.max_w > 0.0 {
+                    // the line's paragraph, and the text's last
+                    var h1 = h0
+                    while h1 < n && cs[h1] != '\n' {
+                        h1 += 1
+                    }
+                    var t0 = n
+                    while t0 > h0 && cs[t0 - 1] != '\n' {
+                        t0 -= 1
+                    }
+                    self.cut(k, opts.truncation, cs, offs, h0, h1, t0, n, self.max_w, total, false, true)
+                } else {
+                    // the line's own characters, and the text's last line
+                    let h1 = char_index(offs, self.recs[k].end)
+                    let t0 = char_index(offs, self.recs[^1].start)
+                    self.cut(k, opts.truncation, cs, offs, h0, h1, t0, n, 0.0, total, false, true)
+                }
+                cut_line = k
+            }
+        }
+        if opts.truncation != Truncation.None && self.max_w > 0.0 {
+            for k in 0..self.recs.len() {
+                let r = self.recs[k]
+                if k != cut_line && r.width > self.max_w {
+                    let h0 = char_index(offs, r.start)
+                    let h1 = char_index(offs, r.end)
+                    let newline = h1 < n && cs[h1] == '\n'
+                    self.cut(k, opts.truncation, cs, offs, h0, h1, h0, h1, self.max_w, r.end, newline, false)
+                    cut_any = true
+                }
+            }
+        }
+        return cut_any
     }
 
     // Placed items onto the current line, the pen then at `pen`.
@@ -1503,6 +1815,40 @@ fun is_space(c: char) -> bool {
     return c == ' ' || c == '\t'
 }
 
+// Whether a cut line drops `c` at its ends: a space, a tab, a line break.
+#test(' ')[true]
+#test('\n')[true]
+#test('A')[false]
+fun is_break(c: char) -> bool {
+    return c == ' ' || c == '\t' || c == '\n'
+}
+
+// The kerning of a pair as `ks` holds it, 0 for a pair it doesn't.
+#test([(1, 2): 0.5], 1, 2)[0.5]
+#test([(1, 2): 0.5], 2, 1)[0.0]
+fun kerned(ks: [(int, int): float64], a: int, b: int) -> float64 {
+    return ks.get((a, b)).unwrap_or(0.0)
+}
+
+// The index in `offs` (characters' byte offsets, ascending) of byte `at`,
+// the first at or after it.
+#test([0, 1, 3, 4], 3)[2]
+#test([0, 1, 3, 4], 2)[2]
+#test([0, 1, 3, 4], 9)[3]
+fun char_index(offs: [int], at: int) -> int {
+    var lo = 0
+    var hi = offs.len() - 1
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if offs[mid] < at {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    return lo
+}
+
 // How many bytes UTF-8 takes for `c`.
 #test('a')[1]
 #test('\u{E9}')[2]
@@ -1535,15 +1881,19 @@ fun char_offsets(cs: [char], total: int) -> [int] {
 // `line_height` times the font's line height apart, aligned within
 // `max_width` (or the widest line without one). Characters below U+0020
 // other than `\t` and `\n` are left out. The layout also says where each
-// character is: its lines, and a caret stop for every character.
-#test(tiny(), "AB A", 10.0f32, layout_options())[TextLayout { glyphs: [Placed { glyph: 2, x: 0.0f32, y: 8.0f32, offset: 0 }, Placed { glyph: 3, x: 9.5f32, y: 8.0f32, offset: 1 }, Placed { glyph: 2, x: 22.0f32, y: 8.0f32, offset: 3 }], width: 32.0f32, height: 10.0f32, lines: 1, px: 10.0f32, text_lines: [TextLine { start: 0, end: 4, baseline: 8.0f32, x: 0.0f32, advance: 32.0f32 }], stops: [CaretStop { offset: 0, x: 0.0f32, line: 0 }, CaretStop { offset: 1, x: 9.5f32, line: 0 }, CaretStop { offset: 2, x: 19.5f32, line: 0 }, CaretStop { offset: 3, x: 22.0f32, line: 0 }, CaretStop { offset: 4, x: 32.0f32, line: 0 }], ascent: 8.0f32, descent: 2.0f32 }] // kerned: A B is -50 units
-#test(tiny(), "AB A", 10.0f32, layout_options().with_max_width(25.0f32))[TextLayout { glyphs: [Placed { glyph: 2, x: 0.0f32, y: 8.0f32, offset: 0 }, Placed { glyph: 3, x: 9.5f32, y: 8.0f32, offset: 1 }, Placed { glyph: 2, x: 0.0f32, y: 19.0f32, offset: 3 }], width: 19.5f32, height: 21.0f32, lines: 2, px: 10.0f32, text_lines: [TextLine { start: 0, end: 3, baseline: 8.0f32, x: 0.0f32, advance: 22.0f32 }, TextLine { start: 3, end: 4, baseline: 19.0f32, x: 0.0f32, advance: 10.0f32 }], stops: [CaretStop { offset: 0, x: 0.0f32, line: 0 }, CaretStop { offset: 1, x: 9.5f32, line: 0 }, CaretStop { offset: 2, x: 19.5f32, line: 0 }, CaretStop { offset: 3, x: 0.0f32, line: 1 }, CaretStop { offset: 4, x: 10.0f32, line: 1 }], ascent: 8.0f32, descent: 2.0f32 }] // wrapped
+// character is: its lines, and a caret stop for every character. With
+// `break_words` a word wider than `max_width` is broken between
+// characters; with `max_lines` the lines past them go; with a truncation
+// the last line kept, and a line wider than `max_width`, are cut and show
+// an ellipsis.
+#test(tiny(), "AB A", 10.0f32, layout_options())[TextLayout { glyphs: [Placed { glyph: 2, x: 0.0f32, y: 8.0f32, offset: 0 }, Placed { glyph: 3, x: 9.5f32, y: 8.0f32, offset: 1 }, Placed { glyph: 2, x: 22.0f32, y: 8.0f32, offset: 3 }], width: 32.0f32, height: 10.0f32, lines: 1, px: 10.0f32, text_lines: [TextLine { start: 0, end: 4, baseline: 8.0f32, x: 0.0f32, advance: 32.0f32 }], stops: [CaretStop { offset: 0, x: 0.0f32, line: 0 }, CaretStop { offset: 1, x: 9.5f32, line: 0 }, CaretStop { offset: 2, x: 19.5f32, line: 0 }, CaretStop { offset: 3, x: 22.0f32, line: 0 }, CaretStop { offset: 4, x: 32.0f32, line: 0 }], ascent: 8.0f32, descent: 2.0f32, truncated: false }] // kerned: A B is -50 units
+#test(tiny(), "AB A", 10.0f32, layout_options().with_max_width(25.0f32))[TextLayout { glyphs: [Placed { glyph: 2, x: 0.0f32, y: 8.0f32, offset: 0 }, Placed { glyph: 3, x: 9.5f32, y: 8.0f32, offset: 1 }, Placed { glyph: 2, x: 0.0f32, y: 19.0f32, offset: 3 }], width: 19.5f32, height: 21.0f32, lines: 2, px: 10.0f32, text_lines: [TextLine { start: 0, end: 3, baseline: 8.0f32, x: 0.0f32, advance: 22.0f32 }, TextLine { start: 3, end: 4, baseline: 19.0f32, x: 0.0f32, advance: 10.0f32 }], stops: [CaretStop { offset: 0, x: 0.0f32, line: 0 }, CaretStop { offset: 1, x: 9.5f32, line: 0 }, CaretStop { offset: 2, x: 19.5f32, line: 0 }, CaretStop { offset: 3, x: 0.0f32, line: 1 }, CaretStop { offset: 4, x: 10.0f32, line: 1 }], ascent: 8.0f32, descent: 2.0f32, truncated: false }] // wrapped
 pub fun layout(f: Font, text: str, px: float32, opts: LayoutOptions = layout_options()) -> TextLayout {
     let s = (px as float64) / (f.units_per_em as float64)
     let space = f.glyph(' ')
     var l = Layouter { f: f, s: s, max_w: opts.max_width as float64,
-        tab_w: (opts.tab as float64) * (f.advance(space) as float64) * s, kerning: opts.kerning, space: space,
-        items: [], recs: [], first: 0, start: 0, pen: 0.0, prev: -1, line_end: 0.0, has_word: false }
+        tab_w: (opts.tab as float64) * (f.advance(space) as float64) * s, kerning: opts.kerning, break_words: opts.break_words,
+        space: space, items: [], recs: [], first: 0, start: 0, pen: 0.0, prev: -1, line_end: 0.0, has_word: false }
     let cs = text.chars()
     let n = cs.len()
     let offs = char_offsets(cs, text.len())
@@ -1572,10 +1922,11 @@ pub fun layout(f: Font, text: str, px: float32, opts: LayoutOptions = layout_opt
     if n > 0 {
         l.finish_line(offs[n], offs[n])
     }
-    return finish_layout(f, l, s, px, opts, offs[n])
+    let truncated = l.truncate(opts, cs, offs, offs[n])
+    return finish_layout(f, l, s, px, opts, offs[n], truncated)
 }
 
-fun finish_layout(f: Font, l: Layouter, s: float64, px: float32, opts: LayoutOptions, total: int) -> TextLayout {
+fun finish_layout(f: Font, l: Layouter, s: float64, px: float32, opts: LayoutOptions, total: int, truncated: bool) -> TextLayout {
     let lines = l.recs.len()
     var widest = 0.0
     for r in l.recs {
@@ -1613,7 +1964,7 @@ fun finish_layout(f: Font, l: Layouter, s: float64, px: float32, opts: LayoutOpt
     stops.push(CaretStop { offset: total, x: last.x + last.advance, line: text_lines.len() - 1 })
     let height = if lines == 0 { 0.0 } else { asc - desc + ((lines - 1) as float64) * line_px }
     return TextLayout { glyphs: out, width: widest as float32, height: height as float32, lines: lines, px: px,
-        text_lines: text_lines, stops: stops, ascent: asc as float32, descent: -desc as float32 }
+        text_lines: text_lines, stops: stops, ascent: asc as float32, descent: -desc as float32, truncated: truncated }
 }
 
 // Where a line `w` pixels wide starts within a box `box_w` wide.
@@ -2258,4 +2609,56 @@ fun carets_and_selections() {
     let c = layout(f, "AB A", 10.0, opts.with_max_width(25.0).with_align(Align.Center))
     assert(c.text_lines[0].x == 2.75f32 && c.text_lines[1].x == 7.5f32 && c.caret(0).0 == 2.75f32 && c.caret(4).0 == 17.5f32)
     assert(c.selection_rects(0, 2) == [TextRect { x: 2.75, y: 0.0, w: 19.5, h: 10.0 }])
+}
+
+// Truncation, a line limit and words broken inside (MYLA-977). The test
+// font has no '…' and no '.', so the ellipsis is three .notdef glyphs (6
+// pixels each at 10 px).
+#test
+fun truncated_layouts() {
+    let f = tiny()
+    let opts = layout_options().with_max_width(40.0)
+    // "AB A B" wraps after "AB A "; one line, cut at the end: "AB" and the ellipsis (trailing spaces trimmed)
+    let e = layout(f, "AB A B", 10.0, opts.with_max_lines(1).with_truncation(Truncation.End))
+    assert(e.truncated && e.lines == 1 && e.width == 37.5f32 && e.height == 10.0f32)
+    assert(e.glyphs == [Placed { glyph: 2, x: 0.0, y: 8.0, offset: 0 }, Placed { glyph: 3, x: 9.5, y: 8.0, offset: 1 },
+        Placed { glyph: 0, x: 19.5, y: 8.0, offset: 2 }, Placed { glyph: 0, x: 25.5, y: 8.0, offset: 2 },
+        Placed { glyph: 0, x: 31.5, y: 8.0, offset: 2 }])
+    assert(e.text_lines == [TextLine { start: 0, end: 6, baseline: 8.0, x: 0.0, advance: 37.5 }])
+    // the cut characters' carets stand before the ellipsis, the end after it
+    assert(e.caret(4) == (19.5f32, 0.0f32, 10.0f32) && e.caret(6) == (37.5f32, 0.0f32, 10.0f32))
+    assert(e.offset_at(24.0, 5.0) == 2 && e.offset_at(40.0, 5.0) == 6)
+    // at the start: the ellipsis, then as much of the end as fits
+    let s = layout(f, "AB A B", 10.0, opts.with_max_lines(1).with_truncation(Truncation.Start))
+    assert(s.glyphs == [Placed { glyph: 0, x: 0.0, y: 8.0, offset: 0 }, Placed { glyph: 0, x: 6.0, y: 8.0, offset: 0 },
+        Placed { glyph: 0, x: 12.0, y: 8.0, offset: 0 }, Placed { glyph: 3, x: 18.0, y: 8.0, offset: 5 }])
+    assert(s.caret(0).0 == 0.0f32 && s.caret(3).0 == 0.0f32 && s.caret(5).0 == 18.0f32 && s.width == 28.0f32)
+    // in the middle: the start and the end around the ellipsis
+    let m = layout(f, "AB A B", 10.0, opts.with_max_lines(1).with_truncation(Truncation.Middle))
+    assert(m.glyphs.len() == 5 && m.glyphs[0].glyph == 2 && m.glyphs[1] == Placed { glyph: 0, x: 10.0, y: 8.0, offset: 1 })
+    assert(m.glyphs[4] == Placed { glyph: 3, x: 28.0, y: 8.0, offset: 5 } && m.caret(3).0 == 10.0f32 && m.caret(6).0 == 38.0f32)
+    // without truncation the lines past the limit go, and nothing is added
+    let n = layout(f, "AB A B", 10.0, opts.with_max_lines(1))
+    assert(n.truncated && n.lines == 1 && n.glyphs.len() == 3 && n.text_lines[0].end == 6 && n.caret(5).0 == 34.5f32)
+    // a limit the text keeps to: nothing changes
+    let k = layout(f, "AB A B", 10.0, opts.with_max_lines(2).with_truncation(Truncation.End))
+    assert(!k.truncated && k.lines == 2 && k.glyphs.len() == 4)
+    assert(layout(f, "AB A B", 10.0, opts).truncated == false)
+    // without a width, the last line kept ends in the ellipsis
+    let w = layout(f, "A\nB\nC", 10.0, layout_options().with_max_lines(2).with_truncation(Truncation.End))
+    assert(w.lines == 2 && w.text_lines[1] == TextLine { start: 2, end: 5, baseline: 19.0, x: 0.0, advance: 28.0 })
+    assert(w.glyphs.len() == 5 && w.glyphs[1] == Placed { glyph: 3, x: 0.0, y: 19.0, offset: 2 } && w.glyphs[2].offset == 3)
+    // a word wider than the line is cut where it overflows
+    let o = layout(f, "AAAA", 10.0, layout_options().with_max_width(30.0).with_truncation(Truncation.End))
+    assert(o.truncated && o.glyphs.len() == 4 && o.glyphs[1] == Placed { glyph: 0, x: 10.0, y: 8.0, offset: 1 } && o.width == 28.0f32)
+    assert(o.caret(2).0 == 10.0f32 && o.caret(4).0 == 28.0f32)
+    // or broken inside, at characters, onto lines of its own
+    let b = layout(f, "AB AAAA", 10.0, layout_options().with_max_width(25.0).with_break_words(true))
+    assert(b.lines == 3 && !b.truncated && b.width == 20.0f32)
+    assert(b.text_lines[1] == TextLine { start: 3, end: 5, baseline: 19.0, x: 0.0, advance: 20.0 } && b.text_lines[2].start == 5)
+    assert(b.glyphs[4] == Placed { glyph: 2, x: 0.0, y: 30.0, offset: 5 } && b.caret(5) == (0.0f32, 22.0f32, 10.0f32))
+    assert(layout(f, "AB AAAA", 10.0, layout_options().with_max_width(25.0)).lines == 2)
+    // broken words with a limit and an ellipsis: "AA", then nothing of "AAAAA" fits beside it
+    let bt = layout(f, "AAAAAAA", 10.0, layout_options().with_max_width(25.0).with_break_words(true).with_max_lines(2).with_truncation(Truncation.End))
+    assert(bt.lines == 2 && bt.truncated && bt.text_lines[1].start == 2 && bt.glyphs.len() == 2 + 3)
 }

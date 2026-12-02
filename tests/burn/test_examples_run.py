@@ -288,6 +288,10 @@ EXPECTED = {
         '  ---%\n'
         '  ---%\n'
         '  :::*\n'
+        "end: 'The quick brown f…', 106.71 px, truncated: true\n"
+        "middle: 'The quick…lazy dog', 108.72 px, truncated: true\n"
+        "start: '…over the lazy dog', 103.39 px, truncated: true\n"
+        'broken: Donau / dampfs / chiff\n'
     ),
 }
 

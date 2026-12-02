@@ -90,21 +90,36 @@ pub fun render_glyph(f: Font, g: int, px: float32, dx: float32 = 0.0) -> Mask   
 ```myla fragment
 pub fun layout(f: Font, text: str, px: float32, opts: LayoutOptions = layout_options()) -> TextLayout
 pub fun measure(f: Font, text: str, px: float32) -> (float32, float32)
-pub struct LayoutOptions { max_width: float32, align: Align, line_height: float32, tab: int, kerning: bool }
-pub fun layout_options() -> LayoutOptions   // no wrapping, Align.Left, 1.0, 4, kerned
+pub struct LayoutOptions { max_width: float32, align: Align, line_height: float32, tab: int, kerning: bool,
+    max_lines: int, truncation: Truncation, break_words: bool }
+pub fun layout_options() -> LayoutOptions   // no wrapping, Align.Left, 1.0, 4, kerned, any lines, nothing cut, words whole
 pub enum Align { Left, Center, Right }
+pub enum Truncation { None, End, Middle, Start }
 pub struct TextLayout { glyphs: [Placed], width: float32, height: float32, lines: int, px: float32,
-    text_lines: [TextLine], stops: [CaretStop], ascent: float32, descent: float32 }
+    text_lines: [TextLine], stops: [CaretStop], ascent: float32, descent: float32, truncated: bool }
 pub struct Placed { glyph: int, x: float32, y: float32, offset: int }
 pub struct TextLine { start: int, end: int, baseline: float32, x: float32, advance: float32 }
 pub struct CaretStop { offset: int, x: float32, line: int }
 ```
 
-`layout` places each character's glyph at its pen position: the pen moves by the glyphs' advances and the `kern` table's pairs (with `kerning`), in pixels, unrounded. A line ends at `\n` and, with a `max_width` other than 0, before a word that would pass it; a word wider than `max_width` stays whole on its line. Spaces at a break are dropped; spaces that start a paragraph indent it. A tab moves the pen to the next multiple of `tab` spaces' width. Lines are `line_height` times the font's line height apart (ascender minus descender plus line gap), the first baseline the ascender below the top. They are aligned within `max_width`, or within the widest line without one. Characters below U+0020 other than `\t` and `\n` are left out, and a character the font lacks is its `.notdef` glyph.
+`layout` places each character's glyph at its pen position: the pen moves by the glyphs' advances and the `kern` table's pairs (with `kerning`), in pixels, unrounded. A line ends at `\n` and, with a `max_width` other than 0, before a word that would pass it; a word wider than `max_width` stays whole on its line. Spaces at a break are dropped; spaces that start a paragraph indent it. A tab moves the pen to the next multiple of `tab` spaces' width. Lines are `line_height` times the font's line height apart (ascender minus descender plus line gap), the first baseline the ascender below the top. They are aligned within `max_width`, or within the widest line without one. Characters below U+0020 other than `\t` and `\n` are left out, and a character the font lacks is its `.notdef` glyph. With `break_words`, a word wider than `max_width` is broken between characters instead: as many as fit on each line, at least one.
 
 The result holds the placed glyphs (not the spaces, tabs and breaks), each at its pen position on its line's baseline from the layout's top left corner, with the byte offset in the text of the character it shows; `width`, the widest line's advance (trailing spaces not counted); `height`, from the first line's ascender to the last line's descender; the number of lines (0 for an empty text, 2 for a text that ends in `\n`); and the size. `measure` is `layout` with the default options, as `(width, height)`.
 
-The `with_max_width`, `with_align`, `with_line_height`, `with_tab` and `with_kerning` methods give a changed copy of the options.
+The `with_max_width`, `with_align`, `with_line_height`, `with_tab`, `with_kerning`, `with_max_lines`, `with_truncation` and `with_break_words` methods give a changed copy of the options.
+
+### Truncation and a line limit
+
+A label that must fit can be cut instead of wrapped ([[MYLA-977]]). With `max_lines` other than 0 the lines past them are left out. With a `truncation` other than `None`, the last line kept is then cut and shows an ellipsis, `…` (U+2026), or three full stops when the font lacks it: `End` keeps as many characters of its paragraph (to the next `\n`) as fit `max_width` with the ellipsis after them, `Start` the ellipsis and as many of the text's last paragraph as fit, `Middle` the start and the end around it (a character of the start, then one of the end, while they fit). Spaces beside the ellipsis are dropped. Without a `max_width`, `End` keeps the line as it was and adds the ellipsis, `Start` shows the ellipsis and the text's last line, `Middle` both. A truncation also cuts a line wider than `max_width` (a word that didn't break) to fit it, at its end, middle or start. `truncated` is true when lines were left out or cut, so a view can offer the whole text in a tooltip.
+
+```myla fragment
+let opts = font.layout_options().with_max_width(110.0).with_max_lines(1)
+font.layout(f, label, 12.0, opts.with_truncation(Truncation.End))     // "The quick brown f…", truncated
+font.layout(f, label, 12.0, opts.with_truncation(Truncation.Middle))  // "The quick…lazy dog"
+font.layout(f, label, 12.0, opts.with_truncation(Truncation.Start))   // "…over the lazy dog"
+```
+
+A cut line's glyphs come from both sides of the text: each `Placed` keeps its character's offset, the ellipsis' glyphs have the offset of the first character hidden, and the hidden characters share one caret stop before the ellipsis, so `caret`, `offset_at` and `selection_rects` still work on the line, whose bytes run to the end of what it stands for (the text's end, for the last line kept). Lines left out without a truncation have one stop at the kept line's end.
 
 ## Where every character is
 
@@ -164,4 +179,4 @@ for line in ["first", "second"] {
 
 - `GPOS` pair kerning (the test font's `kern` table has the same pairs), `CFF` outlines (`.otf` fonts are `Unsupported`), WOFF 1, `GSUB` ligatures.
 - Complex shaping (Arabic, Indic), bidirectional text, hinting, colour and bitmap glyphs, subpixel (LCD) antialiasing, vertical metrics and WOFF 2 are out of scope.
-- Line breaking is at spaces and tabs only: a word longer than the width overflows its line, and there is no hyphenation or Unicode line breaking.
+- Line breaking is at spaces and tabs only (and inside a word with `break_words`, at any character): there is no hyphenation, and Unicode's line-break classes wait for std.unicode ([[MYLA-983]]).

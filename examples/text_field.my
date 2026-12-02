@@ -11,6 +11,7 @@ import std.fs as fs
 import std.png as png
 import std.process as process
 from std.draw import Canvas, Paint
+from std.font import Truncation
 
 // The character for a pixel's lightness (0 black to 255 white).
 #test(0)['@']
@@ -95,6 +96,36 @@ fun main() {
     for line in to_text(c) {
         print(line.trim_end())
     }
+
+    // a label that must fit 110 px on one line (MYLA-977): cut with an ellipsis at its end, middle or start
+    let label = "The quick brown fox jumps over the lazy dog"
+    let ell = f.glyph('\u{2026}')
+    for (name, t) in [("end", Truncation.End), ("middle", Truncation.Middle), ("start", Truncation.Start)] {
+        let opts = font.layout_options().with_max_width(110.0).with_max_lines(1).with_truncation(t)
+        let cut = font.layout(f, label, 12.0, opts)
+        var shown = StringBuilder()
+        var at = -1
+        for p in cut.glyphs {
+            if p.glyph == ell {
+                shown.append("\u{2026}")
+            } else {
+                // the spaces between the glyphs shown
+                if at >= 0 && p.offset > at + 1 && label[at + 1] == ' ' {
+                    shown.append(" ")
+                }
+                shown.append(label, p.offset, p.offset + 1)
+            }
+            at = p.offset
+        }
+        print(f"{name}: '{shown.build()}', {cut.width:.2} px, truncated: {cut.truncated}")
+    }
+    // a long word broken inside to fit 40 px
+    let broken = font.layout(f, "Donaudampfschiff", 12.0, font.layout_options().with_max_width(40.0).with_break_words(true))
+    var parts: [str] = []
+    for ln in broken.text_lines {
+        parts.push(part("Donaudampfschiff", ln.start, ln.end))
+    }
+    print(f"broken: {parts.join(" / ")}")
 
     let argv = process.args()
     if argv.len() > 1 {
