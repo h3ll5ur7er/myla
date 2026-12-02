@@ -8,14 +8,16 @@ The mode is chosen by the arguments, not by the directory: **file mode** when th
 
 | Command | Does |
 | --- | --- |
-| `myla run f.my [opts] [args…]` | load, check, interpret `main` (or the `#main` function). The program's argv is `[f.my, args…]`. Arguments after the file that aren't `--stdlib`/`--package`/`--root` go to the program, flags included; `--stdlib x` can't be passed to a program |
+| `myla run f.my [opts] [args…]` | build the program as `build --checked` does, into a cache (below), and run it: its argv is `[f.my, args…]`, the standard streams and the exit status are passed through. Arguments after the file that aren't `--stdlib`/`--package`/`--root` go to the program, flags included; `--stdlib x` can't be passed to a program. Without the machine's assembler or linker on `PATH`: `myla: 'as' was not found, so the program is interpreted (`myla interp`); building it needs …` on stderr, then as `interp` (MYLA-1180, the proposed D349) |
+| `myla interp f.my [opts] [args…]` | load, check, interpret `main` (or the `#main` function), as `myla run` did before MYLA-1180; argv and arguments as `run`'s |
 | `myla test f.my [--only t] [--list] [--native] [--target T] [--timeout s]` | the `#test` cases declared **in `f.my` itself** (not in modules it imports); `--timeout`: a case's time limit in seconds, 60 by default, 0 for none (D259: `FAIL  f: timed out after 60 s`) |
 | `myla build f.my [-o out] [-g] [--checked] [--target T]` | native binary (default `a.out`); writes `out.s`, `out.o`, runs the assembler and linker, removes both; prints nothing on success |
 | `myla check f.my [--target T]` | type-check; prints `ok` on stdout (warnings on stderr first), exit 0; `--target`: with that target's std.platform, std.path, … (MYLA-798) |
 | `myla repl` | interactive interpreter (below) |
 | `myla new [--lib] <name>` | creates `<name>/myla.toml`, `.gitignore` (`build/`, `.myla/`), `src/main.my` (a `greeting` function with a `#test` and a `main`) or with `--lib` `src/<name>.my` (a `pub fun greeting`). Name: ASCII letter then letters, digits, `_`; not a keyword, not `std`; directory must not exist |
 | `myla build [-g] [--checked] [--target T]` | project: `src/main.my` → `build/<name>` (`-o` is accepted and ignored) |
-| `myla run [args…]` | project: interprets `src/main.my` |
+| `myla run [args…]` | project: builds `src/main.my` (checked) into the project's cache, `build/run/`, and runs it |
+| `myla interp [args…]` | project: interprets `src/main.my` |
 | `myla test [--only t] [--list] [--native] [--target T] [--timeout s]` | project: every `.my` under `src/` (recursively, sorted, dot-names skipped), then `tests/` (below) |
 | `myla check` | project: checks every file under `src/`; prints **nothing** on success (no `ok`) |
 | `myla clean [--deps]` | removes `build/` (and `.myla/`); needs only the manifest |
@@ -29,6 +31,12 @@ Options valid with every command, before or after the file:
 
 `--target T` is `x86_64-linux`, `aarch64-linux`, `wasm32-wasi` or `x86_64-windows` (anything else: `myla: unknown target 'T' (…)`, exit 1; each target is a record in `selfhost/target.my`, `parse_target`, MYLA-700); the default is the machine's. `x86_64-windows` (MYLA-702) builds a static console PE32+ that imports only system DLLs (kernel32; bcrypt and the synch API set's DLL where it takes random bytes or parks, MYLA-722) (default output `a.exe`, a project's `build/<name>.exe`); it has the standard streams, the heap, the clocks, the arguments and the environment, files, directories and the working directory (MYLA-704: UTF-16 at the API, std.path on Windows' paths, `lib/std/path_windows.my`), tasks on `MYLA_THREADS` workers (threads, MYLA-703) and a stack overflow reported as on Linux, child processes (MYLA-705: `CreateProcessW`, the program found on `PATH` with `PATHEXT`, a batch file run by cmd, the exit code's 32 bits), random bytes (bcrypt, MYLA-722), sockets over Winsock with the poller on an I/O completion port (MYLA-706; a child's pipes named pipes, `write_async` suspending its task, MYLA-726), and the console as the terminal and its control events as signals (MYLA-707: Ctrl-C and Ctrl-Break SIGINT, the console's close SIGTERM). With `test` it implies `--native`. Tools per target, found on `PATH`: own Linux target `as --64`/`as` + `ld`; the other Linux target `clang --target=<triple>-linux-gnu -c` + `ld.lld -static`; wasm32 `clang --target=wasm32-wasi -mtail-call -mbulk-memory -mnontrapping-fptoint -msign-ext` + `wasm-ld --stack-first -z stack-size=8388608`; Windows (D211) `clang --target=x86_64-pc-windows-msvc -c`, `llvm-dlltool -m i386:x86-64 -d <out>.<dll>.def -l <out>.<dll>.lib` for each system DLL the program calls (the functions it calls of it; a function is kernel32's unless `windows_dlls` in `selfhost/codegen.my` names its DLL), all of them linked, `lld-link /nologo /subsystem:console /entry:_start /nodefaultlib /stack:125829120` (with `-g` also `/debug:dwarf /opt:ref`, MYLA-757). A missing tool: `myla: 'clang' was not found: building for aarch64-linux here needs clang and ld.lld`. `-g` is x86-64 Linux's and Windows' (DWARF in the `.exe`, for gdb and lldb, MYLA-757; elsewhere `myla: -g is not supported for aarch64-linux yet`). Run a wasm module with `node tools/wasm/run.mjs prog.wasm [args…]` (exit code passed on; a trap is `runtime error: …`, exit 1); an aarch64 binary on x86-64 with `qemu-aarch64 ./prog`; a Windows one under Wine (`WINEDEBUG=-all /usr/lib/wine/wine64 prog.exe`; `MYLA_EMULATOR` names it for `myla test --target x86_64-windows`, whose cases run as children of the harness, MYLA-705, which Wine starts itself).
 
+### `myla run`: built, from a cache (MYLA-1180, the proposed D349)
+
+- **What it means.** The program's output, exit status and runtime-error text and position are the interpreter's: it is built `--checked`, so integer overflow traps (D175). What differs from `myla interp`: a runtime error prints as a built program prints it, `runtime error: <msg>` and `  --> file:line:col`, without the source line and carets; recursion goes as deep as native code's 120 MiB stack, not the interpreter's 2,500 calls; tasks run in parallel on `MYLA_THREADS` workers; `MYLA_SCHED` is read by the program, `MYLA_TIME=virtual` isn't (interpret for it); the raw-memory primitives are refused as by `build`. A terminal's Ctrl-C reaches the program itself (myla waits, catching it), and a program ended by a signal ends myla with that signal (Linux); a terminate signal sent to myla alone isn't passed on (MYLA-1200).
+- **The cache.** A file's programs live under `$XDG_CACHE_HOME/myla/run/` (else `$HOME/.cache/myla/run/`; on Windows `%LOCALAPPDATA%\myla\run\`; without either, `<temp>/myla-cache/run/`), a project's under `build/run/` (`myla clean` removes them). An entry per program, `<name>-<16 hex>`, keyed by a hash of the working directory, the file, `--stdlib`, `--root`, `--package` as written and the target; it holds `program` and the manifest `deps`: the tool (its path, size and time: a rebuilt `myla` builds again), the key, and a hash of each file the program's modules were read from (the embedded library's are the tool's). A run whose manifest holds builds nothing, needs no assembler, and prints the warnings the build printed. A build compiles first (an error leaves the cache untouched), removes the old manifest and program, links in a scratch directory of the entry, renames the program in, writes the manifest last; a failed or killed build leaves nothing a later run takes. A cache root keeps its 32 newest entries (by their manifest's time), the others removed when a program is built.
+- `myla test` is unchanged (interpreted; `--native` builds); the REPL and the wasm playground interpret.
+
 ### Exit status and diagnostics
 
 | Status | When |
@@ -36,7 +44,7 @@ Options valid with every command, before or after the file:
 | 0 | success; `myla test` all passed, or no cases (`no #test cases found.`) |
 | 1 | any lex/parse/module/type error, a runtime error, a failed test case, `no #test cases match 'x'.`, a failed build step, a project error |
 | 2 | no command, unknown command (`myla: unknown command 'x'`), unknown option (`myla: unknown option '-x'`): message then usage on stderr |
-| n | `myla run`: the program's `exit(n)`; `myla repl`: an `exit(n)` typed in it |
+| n | `myla run`, `myla interp`: the program's `exit(n)`; `myla repl`: an `exit(n)` typed in it |
 
 Diagnostics go to stderr, Rust style (not `file:line:col: …`):
 
@@ -48,7 +56,7 @@ type error: cannot assign value of type 'str' to binding of type 'int32'
   |     ^^^^^^^^^^^^^^^^
 ```
 
-Kinds: `lex error`, `parse error`, `module error` (`cannot read module 'missing.my'`), `type error`, `runtime error`, `manifest error` / `lock file error` (with the `myla.toml` position), `warning[primitive]`, `warning[reentrancy]` (followed by `note:` and `help:` lines; silenced by `#allow(name)` on a function, method or `impl`). Several errors of one stage print a blank line apart, then `error: aborting due to N previous errors`. CLI-level problems are `myla: <message>`. A program without an entry point: `myla run`/`build` fail with `no entry point: define '#main' or a function named 'main'`, `myla check` accepts it. Warnings print on `check`, `run` and `build` alike.
+Kinds: `lex error`, `parse error`, `module error` (`cannot read module 'missing.my'`), `type error`, `runtime error`, `manifest error` / `lock file error` (with the `myla.toml` position), `warning[primitive]`, `warning[reentrancy]` (followed by `note:` and `help:` lines; silenced by `#allow(name)` on a function, method or `impl`). Several errors of one stage print a blank line apart, then `error: aborting due to N previous errors`. CLI-level problems are `myla: <message>`. A program without an entry point: `myla run`/`interp`/`build` fail with `no entry point: define '#main' or a function named 'main'`, `myla check` accepts it. Warnings print on `check`, `run`, `interp` and `build` alike (`run` prints a cached program's again).
 
 ## Testing
 
@@ -136,7 +144,7 @@ A **test program** is a file whose trailing `//` comment block contains a line `
 | `// exit: n` | exit status (0) |
 | `// stderr:` | stderr must **start** with these lines (not compared) |
 
-It runs through `myla run <file> --root src …` (or built, with `--native`). Failures: `FAIL  tests/x.my: output differs` with `expected:`/`got:` blocks, `exited with status 1, expected 0`, `stderr differs`, `killed by signal 9, …`.
+It runs through `myla interp <file> --root src …` (or built, with `--native`). Failures: `FAIL  tests/x.my: output differs` with `expected:`/`got:` blocks, `exited with status 1, expected 0`, `stderr differs`, `killed by signal 9, …`.
 
 ```myla fragment
 // tests/fails_cleanly.my
@@ -193,8 +201,8 @@ geo = { git = "https://example.org/geo.git", tag = "v1.2" }      # or branch = "
 | --- | --- | --- |
 | `MYLA_STDLIB` | all tools, LSP | directory holding `std/` (like `--stdlib`); a missing one is a module error |
 | `MYLA_THREADS` | native binaries | worker count; default the CPUs the process may use; clamped to 1..32; ignored on wasm32 and by the interpreter |
-| `MYLA_SCHED` | `myla run`, native binaries | ready-task order: default newest first; `fifo` oldest first; `seed:N` pseudo-random end per task; exact spelling (`Fifo` is the default). Not read by `myla test` |
-| `MYLA_TIME=virtual` | `myla run` only | the interpreter's monotonic clock jumps to the next deadline when no task is ready (sleeps cost nothing); wall clock unaffected |
+| `MYLA_SCHED` | `myla interp`, native binaries (`myla run`'s too) | ready-task order: default newest first; `fifo` oldest first; `seed:N` pseudo-random end per task; exact spelling (`Fifo` is the default). Not read by `myla test` |
+| `MYLA_TIME=virtual` | `myla interp` only (not a built program, so not `myla run`) | the interpreter's monotonic clock jumps to the next deadline when no task is ready (sleeps cost nothing); wall clock unaffected |
 | `MYLA_LOG` | `std.log` | `error`, `warn` (default, also for unknown values), `info`, `debug`, `off`; any case |
 | `MYLA_EMULATOR` | `myla test --target` | the command the harness and test programs run under (`node tools/wasm/run.mjs`) |
 | `MYLA_TEST_PROGRAM`, `MYLA_TEST_DIR`, `MYLA_TEST_EMULATOR`, `MYLA_TEST_TOOL`, `MYLA_TEST_TIMEOUT` | set by `myla test` for harnesses | `test.program()`, the scratch root, the emulator for child cases, a case's time limit in seconds (`--timeout`; none when unset), the harness's own path for the test tool (`__test_tool()`: the child std.process's cases start, `<harness> --test-tool <step>…`, interpreted `myla --test-tool …`, MYLA-727) |
@@ -210,7 +218,7 @@ geo = { git = "https://example.org/geo.git", tag = "v1.2" }      # or branch = "
 
 ## Runtime semantics a program author meets
 
-- **Interpreter vs native.** Same stdout and exit status (CI and the doc-block test compare them). Differences: a runtime error in the interpreter shows the source line and carets, natively only `runtime error: <msg>` and `  --> file:line:col`; the interpreter's call depth stops at **2500** calls (`runtime error: stack overflow`, no position) where native code has a 120 MiB main stack (100000-deep recursion is fine natively, `become` avoids the limit in both); overflow traps in `run`/`test`/`build --checked` and wraps in a plain `build`, where a too-large shift count is masked; native tasks run in parallel on several workers, the interpreter one at a time; raw-memory primitives are native-only (`'__load64' reads and writes raw memory, which only native code does`).
+- **Interpreter vs native.** Same stdout and exit status (CI and the doc-block test compare them). Differences: a runtime error in the interpreter shows the source line and carets, natively only `runtime error: <msg>` and `  --> file:line:col`; the interpreter's call depth stops at **2500** calls (`runtime error: stack overflow`, no position) where native code has a 120 MiB main stack (100000-deep recursion is fine natively, `become` avoids the limit in both); overflow traps in `interp`/`run`/`test`/`build --checked` and wraps in a plain `build`, where a too-large shift count is masked; native tasks run in parallel on several workers, the interpreter one at a time; raw-memory primitives are native-only (`'__load64' reads and writes raw memory, which only native code does`).
 - **Task order** (interpreter, and native on one worker, identical): `async let` doesn't start the child; children run when the parent suspends (`await`), newest ready first, depth first; `await task.yield()` goes behind the others. A failure in any task reports at once and ends the program (exit 1). All tasks blocked: `runtime error: every task waits for another one`.
 - **Runtime error texts** (the same natively, `[panic("…")]` matches them exactly):
 
@@ -233,7 +241,7 @@ geo = { git = "https://example.org/geo.git", tag = "v1.2" }      # or branch = "
 | `stack overflow` | deep recursion (no position) |
 | `use of a closed notifier` | a `task.notifier()` after `close()` |
 | `every task waits for another one` | deadlock |
-| `no entry point: define '#main' or a function named 'main'` | `run` without `main` |
+| `no entry point: define '#main' or a function named 'main'` | `run`/`interp` without `main` |
 
 A literal format spec in `format`/an f-string is checked at compile time (`type error: invalid format spec 'zz'`); only `x.format(spec)` with a computed spec fails at run time, at the call: `invalid format spec 'zz'`, or one that doesn't fit the type, `the format spec 'x' needs an integer, found 'float64'` (MYLA-792).
 
@@ -291,7 +299,7 @@ A pull request's newer push cancels its older run; a master commit's run is neve
 | `tools/embed/` | `embed <lib dir> <module> [--check]`: writes `selfhost/embedded_std.my` (library text plus pre-parsed declarations) | by `bootstrap.sh` |
 | `tools/grammar/` | `grammar canon <file>`, `grammar treesitter <ebnf> <highlights> <dir>`, `grammar sample <ebnf> <seed> <n> [parse]`, `grammar keywords <ebnf>`, `grammar textmate <ebnf> <template> <out>` | `build/myla build tools/grammar/main.my -o build/grammar` |
 | `tools/doc/` | `doc [-o out.json] <lib/std/m.my>...`: each module's public API (signatures from the LSP outline, doc comments, `#test` cases) as JSON, for the website's reference | `build/myla build tools/doc/main.my -o build/website/doc` (by `website/scripts/prepare.mjs`) |
-| `tools/wasm/` | `run.mjs` (Node WASI runner, `--argv0 NAME`), `wasi.mjs`, `node_fs.mjs`, `mem_fs.mjs`, `myla.mjs` (`loadMyla(...)` → `check`, `run`, `test` in a page), `page.html` | JavaScript, no build; `scripts/build-page.sh` |
+| `tools/wasm/` | `run.mjs` (Node WASI runner, `--argv0 NAME`), `wasi.mjs`, `node_fs.mjs`, `mem_fs.mjs`, `myla.mjs` (`loadMyla(...)` → `check`, `run` (interpreted: `play run`, `myla interp`'s entry; a page builds nothing), `test` in a page), `page.html` | JavaScript, no build; `scripts/build-page.sh` |
 
 `website/` is the Angular site (docs and reference generated from `docs/` and `lib/std`, the editor running `play.wasm` in a worker, the course from `learn/`: each exercise `NN-name.my` with a header of `// title:`, `// xp:`, `// hint:`, optional `// expect:` lines and `// boss: true`, and `NN-name.solution.my`; `docs/Architecture/Website.md`). There is **no formatter** and no `myla fmt`; the tree-sitter grammar is `editor/tree-sitter-myla`, the VS Code extension `vscode-extension/myla` (runs, tests, builds, debugs with gdb).
 
@@ -300,4 +308,4 @@ A pull request's newer push cancels its older run; a master commit's run is neve
 - Python `unittest`: `python3 -m unittest tests.burn.test_error_corpus -v` for one module; `scripts/test.sh fast|all`. The tests build their own tools from the seed into `build/test-tools/` (cached by a hash of `lib/std/*.my`, `selfhost/*.my`, `tools/**/*.my`, `bootstrap/seed.s`) and pass `--stdlib lib`: they test the working tree without a bootstrap, but `build/myla` needs `scripts/bootstrap.sh` to see changes.
 - **Examples** (`examples/*.my`): add the expected stdout to `EXPECTED` in `test_examples_run.py` and the name to `EXAMPLES` in `test_examples_compile.py` (both tests fail when the lists and the directory differ); every value-returning top-level function needs a `#test` (`test_examples_tests.py`), and all cases must pass.
 - **Error corpus** (`examples/errors/*.my`): one line `//~ <lex|parse|module|type|runtime> error: <substring>` anywhere in the file; optional `//~ span: <underlined text>`, `//~ errors: N` with `//~ next: <substring>` per later error, `//~ note: …`, `//~ help: …`, `//~ note span: …`. A runtime-error file also needs `//~ native: runtime error: <exact native line>` and, for an overflow, `//~ checked`. A file without a recording from the retired Python toolchain needs `<name>.stderr` beside it, the whole rendered diagnostic (`MYLA_PIN_DIAGNOSTICS=1` writes it; review it).
-- **Doc blocks** (`test_doc_blocks.py`): every ```` ```myla ```` block in `docs/**/*.md`, `README.md` and `.claude/skills/myla/**/*.md` is written to `main.my` in an empty temp dir and must `check`; with `fun main(` it must `run` with exit 0 (stdin empty) and build natively with the same stdout; an optional trailing `// output:` section gives the exact stdout (`//` alone = an empty line). ```` ```myla fragment ```` is skipped, ```` ```myla error ```` must fail to check. `.claude/skills/myla/` and `.agents/skills/myla/` must hold the same files.
+- **Doc blocks** (`test_doc_blocks.py`): every ```` ```myla ```` block in `docs/**/*.md`, `README.md` and `.claude/skills/myla/**/*.md` is written to `main.my` in an empty temp dir and must `check`; with `fun main(` it must `interp` with exit 0 (stdin empty) and build natively with the same stdout; an optional trailing `// output:` section gives the exact stdout (`//` alone = an empty line). ```` ```myla fragment ```` is skipped, ```` ```myla error ```` must fail to check. `.claude/skills/myla/` and `.agents/skills/myla/` must hold the same files.

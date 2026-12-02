@@ -108,7 +108,8 @@ You need Linux on x86-64 or aarch64 (a Raspberry Pi 4 or 5 with a 64-bit OS work
 
 ```bash
 scripts/bootstrap.sh
-build/myla run examples/hello.my               # interpret a program
+build/myla run examples/hello.my               # build a program (cached) and run it
+build/myla interp examples/hello.my            # interpret it
 build/myla test examples/structs.my            # run its #test cases
 build/myla check examples/structs.my           # type-check only
 build/myla build examples/hello.my -o hello && ./hello   # a native binary (-g: for gdb)
@@ -116,7 +117,7 @@ build/myla repl                                # the interactive interpreter
 build/myla new hello && cd hello && ../build/myla run   # a project with a myla.toml
 ```
 
-In a project, `build/myla` also has `build`, `test`, `check`, `fetch` (Git dependencies, with a lock file) and `clean`. Native programs with tasks run on one worker per CPU; `MYLA_THREADS` sets the number.
+In a project, `build/myla` also has `build`, `interp`, `test`, `check`, `fetch` (Git dependencies, with a lock file) and `clean`. Native programs with tasks run on one worker per CPU; `MYLA_THREADS` sets the number.
 
 More in [Getting started](docs/Getting-started.md), including an examples reading order: every file in `examples/` is a runnable program.
 
