@@ -1057,6 +1057,17 @@ impl Lower {
         return self.new_slot(name, t, size, -1, owns && cg.owns_heap(t))
     }
 
+    // `value_slot` for a temporary of the statement or match being lowered,
+    // which nothing uses once the scope open now ends: it lives in that
+    // scope, so the temporaries of two scopes never open at once share
+    // cells (MYLA-902: a function's every call result and `Err(…)` held a
+    // cell of its own, 21 KB of `infer_call`'s frame)
+    fun scoped_slot(var self, cg: CodeGen, name: str, t: Type, owns: bool) -> int32 {
+        let slot = self.value_slot(cg, name, t, owns)
+        self.f.slots[slot].scope = self.scope_ids[self.scope_ids.len() - 1]
+        return slot
+    }
+
     fun declare(var self, name: str, slot: int32) { self.declare_as(name, slot, false) }
 
     fun declare_as(var self, name: str, slot: int32, fixed: bool) {
@@ -1391,7 +1402,7 @@ impl Lower {
     #test(lower_on(), codegen_on("enum E { A, B(int) }"), 86, Type.TBool)[86]
     fun owned_value(var self, cg: CodeGen, v: int32, t: Type) -> int32 {
         if !cg.owns_heap(t) { return v }
-        let slot = self.value_slot(cg, "__temp", t, true)
+        let slot = self.scoped_slot(cg, "__temp", t, true)
         self.add(Inst.Store(slot, v))
         self.own_temp(slot)
         return v
@@ -3769,7 +3780,7 @@ impl Lower {
                 if !is_overloadable_op(op) || !is_struct_or_enum_t(lt) { return self.unsupported("that operator on aggregates") }
                 let pa = self.operand_addr(cg, l, [r])
                 let pb = self.addr(cg, r)
-                let slot = self.value_slot(cg, "__result", t, true)
+                let slot = self.scoped_slot(cg, "__result", t, true)
                 let res = self.slot_addr(slot)
                 // a generic impl's operator: its instance for the operands'
                 // type arguments (MYLA-367, M2)
@@ -3874,7 +3885,7 @@ impl Lower {
     #test(lower_on(), codegen_on("enum E { A, B(int) }"), "a", Type.TBool, 86)[86]
     fun build_slot(var self, cg: CodeGen, name: str, t: Type, into: int32) -> int32 {
         if into >= 0 { return into }
-        return self.value_slot(cg, name, t, true)
+        return self.scoped_slot(cg, name, t, true)
     }
 
     // The aggregate at `base`, in `slot`, is complete: a temporary of its own
@@ -4082,7 +4093,7 @@ impl Lower {
         match tfunc_ret(ft) {
             Some(rt) => {
                 if is_aggregate(rt) {
-                    let slot = self.value_slot(cg, "__result", rt, true)
+                    let slot = self.scoped_slot(cg, "__result", rt, true)
                     let res = self.slot_addr(slot)
                     self.add(Inst.CallIndSret(fv, res, vals))
                     self.own_temp(slot)
@@ -4500,7 +4511,7 @@ impl Lower {
                 self.placed[dst] = true
                 return dst
             }
-            let slot = self.value_slot(cg, "__result", ret_t, true)
+            let slot = self.scoped_slot(cg, "__result", ret_t, true)
             let res = self.slot_addr(slot)
             self.add(Inst.CallSret(target, res, vals))
             self.write_back(back)
@@ -5840,7 +5851,7 @@ impl Lower {
         // the copy owns references of its own when an arm may write the
         // variable, or when other calls of the actor may (MYLA-168's t13)
         let owns_copy = root_var != "" && cg.owns_heap(sst) && (arms_may_write(cg, arms, root_var) || self.shared_self(root_var))
-        let root = self.value_slot(cg, "__scrutinee", sst, owns_copy)
+        let root = self.scoped_slot(cg, "__scrutinee", sst, owns_copy)
         let base = self.slot_addr(root)
         if is_aggregate(sst) {
             let src = self.addr(cg, scrut)
