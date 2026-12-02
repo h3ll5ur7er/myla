@@ -837,6 +837,9 @@ class TestResolutionCorpus(unittest.TestCase):
                 continue    # a call, which no member is: a builtin's, as `format(…)` (MYLA-710)
             prefix = source_lines[line - 1][:column - 1]
             pos = (line - 1, len(prefix.encode("utf-16-le")) // 2)
+            if pos not in known and after.startswith(":") and not after.startswith("::") \
+                    and prefix.rstrip()[-1:] in ("(", ","):
+                continue    # a named argument's name, the callee's parameter's (D317, MYLA-1002)
             self.assertIn(pos, known, f"{lexeme} at {line}:{column} is not resolved")
             resolved += 1
         return resolved

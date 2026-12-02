@@ -47,3 +47,7 @@ Details chosen where the task left them open (the simplest consistent rule):
 - **Docs:** [[Language/Functions-and-closures]] "Named arguments" (a checked example), `Grammar.md`, the skill (`SKILL.md`, `reference/syntax.md`, both copies identical); `examples/calls.my` registered in `test_examples_run.py` and `test_examples_compile.py` (`test_examples_tests` OK). Not changed: the skill's `reference/stdlib.md` line 11 still says "there are no named arguments" (not a file of this lane's: for [[MYLA-582]]'s lane or the coordinator).
 - **Self-hosted tests:** `myla test selfhost/parser.my` 214/214, `myla test selfhost/checker.my` 1075/1075, `test_default_params` OK.
 - **Bootstrap:** `scripts/bootstrap.sh` "OK: byte-identical fixpoint reached"; `selfhost/embedded_std.my` unchanged.
+
+## Round 8's integration (2026-12-02)
+
+The language server's resolution corpus (`test_lsp.TestResolutionCorpus`) found `weight` in `examples/calls.my`'s `style("title", weight: .Bold, …)` unresolved: the resolver doesn't follow a named argument's name to its parameter. The test exempts such a name (an unresolved identifier followed by `:` right after `(` or `,`); resolving it is [[MYLA-1002]].
