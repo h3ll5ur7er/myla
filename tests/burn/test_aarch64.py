@@ -265,6 +265,9 @@ PROGRAMS["float_keys"] = test_float_keys.PROGRAM
 PROGRAMS["linalg"] = test_linalg.PROGRAM
 # std.http's router (D202): patterns, mounts, middleware, JSON endpoints
 PROGRAMS["router"] = test_router.PROGRAM
+# long statements over several lines without parentheses (D315, MYLA-589)
+from . import test_line_continuation  # noqa: E402 (kept beside its use, apart from the shared import line)
+PROGRAMS["long_statements"] = test_line_continuation.PROGRAM
 # counting loops at INT32_MAX: a `<` loop's step done on 64 bits, a `<=`
 # loop's still wrapping (MYLA-251)
 PROGRAMS["counting_at_the_limit"] = test_loop_overhead._LIMITS
