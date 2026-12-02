@@ -163,7 +163,7 @@ index_part  = bound | bound? ":" bound? ( ":" expression? )? ;   (* D142 *)
 bound       = "^" expression | expression ;   (* "^n": the n-th from the end *)
 
 primary     = INT | FLOAT | CHAR | STRING | fstring | "true" | "false"
-            | "self" | IDENT | IDENT trailing_block | generic_call | struct_literal | "(" NL* expression NL* ")"
+            | "self" | IDENT | block_call | generic_call | struct_literal | "(" NL* expression NL* ")"
             | "(" NL* ")" | tuple | list | map | match_expr | if_expr
             | prim_type "." member
             | "." IDENT ;
@@ -171,6 +171,7 @@ primary     = INT | FLOAT | CHAR | STRING | fstring | "true" | "false"
                  D172; .Name: a variant of the enum the context expects, D318,
                  never at the start of a line *)
 generic_call = IDENT type_args "(" call_args? ")" trailing_block? ;
+block_call = IDENT trailing_block ;
 trailing_block = block ;
               (* a call's last argument, on its line (D320): a lambda's body
                  where the last parameter has a function type; after a name

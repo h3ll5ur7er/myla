@@ -3369,6 +3369,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "named_argument"
+        },
+        {
+          "type": "SYMBOL",
           "name": "_expression"
         }
       ]
@@ -3462,6 +3466,15 @@
           "type": "ALIAS",
           "content": {
             "type": "SYMBOL",
+            "name": "_block_call"
+          },
+          "named": true,
+          "value": "call_expression"
+        },
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "SYMBOL",
             "name": "_generic_call"
           },
           "named": true,
@@ -3507,6 +3520,10 @@
           },
           "named": true,
           "value": "field_expression"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "implicit_variant"
         }
       ]
     },
@@ -3540,8 +3557,37 @@
         {
           "type": "STRING",
           "value": ")"
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "_trailing_block"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
         }
       ]
+    },
+    "_block_call": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "SYMBOL",
+          "name": "identifier"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_trailing_block"
+        }
+      ]
+    },
+    "_trailing_block": {
+      "type": "SYMBOL",
+      "name": "block"
     },
     "fstring": {
       "type": "SEQ",
@@ -4136,7 +4182,7 @@
               "members": [
                 {
                   "type": "SYMBOL",
-                  "name": "_expression"
+                  "name": "_list_element"
                 },
                 {
                   "type": "CHOICE",
@@ -4173,7 +4219,7 @@
                       },
                       {
                         "type": "SYMBOL",
-                        "name": "_expression"
+                        "name": "_list_element"
                       },
                       {
                         "type": "CHOICE",
@@ -4229,6 +4275,197 @@
         {
           "type": "STRING",
           "value": "]"
+        }
+      ]
+    },
+    "_list_element": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "SYMBOL",
+          "name": "_expression"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "list_if"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "list_for"
+        }
+      ]
+    },
+    "list_if": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "if"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_cond"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "element_block"
+        },
+        {
+          "type": "REPEAT",
+          "content": {
+            "type": "SEQ",
+            "members": [
+              {
+                "type": "CHOICE",
+                "members": [
+                  {
+                    "type": "SYMBOL",
+                    "name": "_nl_rep"
+                  },
+                  {
+                    "type": "BLANK"
+                  }
+                ]
+              },
+              {
+                "type": "STRING",
+                "value": "else"
+              },
+              {
+                "type": "STRING",
+                "value": "if"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "_cond"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "element_block"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "list_for": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "for"
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "identifier"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "bind_tuple"
+            }
+          ]
+        },
+        {
+          "type": "STRING",
+          "value": "in"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_cond"
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": ".."
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "_cond"
+                }
+              ]
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "SYMBOL",
+          "name": "element_block"
+        }
+      ]
+    },
+    "element_block": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "{"
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "_sep_rep"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "REPEAT",
+          "content": {
+            "type": "SEQ",
+            "members": [
+              {
+                "type": "SYMBOL",
+                "name": "_statement"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "_sep_rep"
+              }
+            ]
+          }
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "_expression"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "list_if"
+            }
+          ]
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "_sep_rep"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "STRING",
+          "value": "}"
         }
       ]
     },
@@ -5745,6 +5982,18 @@
           {
             "type": "STRING",
             "value": ")"
+          },
+          {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "SYMBOL",
+                "name": "_trailing_block"
+              },
+              {
+                "type": "BLANK"
+              }
+            ]
           }
         ]
       }
@@ -5839,6 +6088,23 @@
     "hole": {
       "type": "STRING",
       "value": "_"
+    },
+    "named_argument": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "SYMBOL",
+          "name": "identifier"
+        },
+        {
+          "type": "STRING",
+          "value": ":"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_expression"
+        }
+      ]
     },
     "slice": {
       "type": "SEQ",
@@ -6006,6 +6272,19 @@
         }
       ]
     },
+    "implicit_variant": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "."
+        },
+        {
+          "type": "SYMBOL",
+          "name": "identifier"
+        }
+      ]
+    },
     "_escape_sequence_21": {
       "type": "STRING",
       "value": "{{"
@@ -6120,6 +6399,22 @@
       "struct_literal"
     ],
     [
+      "_primary",
+      "struct_literal",
+      "_block_call"
+    ],
+    [
+      "_sep",
+      "struct_literal"
+    ],
+    [
+      "block",
+      "struct_literal"
+    ],
+    [
+      "_generic_call"
+    ],
+    [
       "_place",
       "_primary"
     ],
@@ -6151,6 +6446,21 @@
       "lambda"
     ],
     [
+      "list_if",
+      "if_expr"
+    ],
+    [
+      "list_if"
+    ],
+    [
+      "_statement",
+      "element_block"
+    ],
+    [
+      "block",
+      "element_block"
+    ],
+    [
       "from_import"
     ]
   ],
@@ -6159,6 +6469,7 @@
   "inline": [
     "_cond",
     "_expression",
+    "_trailing_block",
     "_guard"
   ],
   "supertypes": [],

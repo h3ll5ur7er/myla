@@ -186,7 +186,7 @@ index_part  = bound | bound? ":" bound? ( ":" expression? )? @slice ;   (* D142 
 bound       = "^" expression @from_end | expression ;   (* "^n": the n-th from the end *)
 
 primary     = INT | FLOAT | CHAR | STRING | fstring | "true" @boolean | "false" @boolean
-            | "self" @self | IDENT | IDENT trailing_block @call_expression | generic_call | struct_literal | "(" NL* expression NL* ")" @paren_expression
+            | "self" @self | IDENT | block_call | generic_call | struct_literal | "(" NL* expression NL* ")" @paren_expression
             | "(" NL* ")" @unit | tuple | list | map | match_expr | if_expr
             | prim_type "." member @field_expression
             | "." IDENT @implicit_variant ;
@@ -194,6 +194,7 @@ primary     = INT | FLOAT | CHAR | STRING | fstring | "true" @boolean | "false" 
                  D172; .Name: a variant of the enum the context expects, D318,
                  never at the start of a line *)
 generic_call @call_expression = IDENT type_args "(" call_args? ")" trailing_block? ;
+block_call @call_expression = IDENT trailing_block ;
 trailing_block = block ;
               (* a call's last argument, on its line (D320): a lambda's body
                  where the last parameter has a function type; after a name
@@ -250,6 +251,10 @@ field_pattern = IDENT ( ":" pattern )? ;
    or by scanning ahead (a lambda is a "(" … ")" followed by "=>"). *)
 @conflict primary lambda_param ;
 @conflict primary struct_literal ;
+@conflict primary struct_literal block_call ;   (* "name {": a name, a struct literal, or a call with only a trailing block (D320) *)
+@conflict SEP struct_literal ;                (* "name {" then a line break: a struct literal's fields, or a trailing block's statements *)
+@conflict block struct_literal ;              (* "name { }": an empty struct literal; the parser never takes it for a block (D320) *)
+@conflict generic_call ;   (* a trailing block after a call (D320) *)
 @conflict place primary ;
 @conflict place primary lambda_param ;
 @conflict tuple_type ;
