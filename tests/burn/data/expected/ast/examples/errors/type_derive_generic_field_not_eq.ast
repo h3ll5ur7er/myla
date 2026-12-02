@@ -1,0 +1,2 @@
+(struct "Index" [(field "by_name" (mtype (tref "str" []) (tref "T" [])))] [(attr "derive" [(name "Eq")] nil)] [(tp "T" [])] false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(int 1 nil false)]))]) [] [] nil false)

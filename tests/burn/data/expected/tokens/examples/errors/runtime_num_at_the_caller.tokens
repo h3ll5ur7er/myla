@@ -1,0 +1,27 @@
+IMPORT 6 1 "import" end=6:7
+IDENT 6 8 "std" end=6:11
+DOT 6 11 "." end=6:12
+IDENT 6 12 "num" end=6:15
+AS 6 16 "as" end=6:18
+IDENT 6 19 "num" end=6:22
+NEWLINE 7 1 "\\n" end=7:1
+FUN 8 1 "fun" end=8:4
+IDENT 8 5 "main" end=8:9
+LPAREN 8 9 "(" end=8:10
+RPAREN 8 10 ")" end=8:11
+LBRACE 8 12 "{" end=8:13
+NEWLINE 9 1 "\\n" end=9:1
+LET 9 5 "let" end=9:8
+IDENT 9 9 "s" end=9:10
+ASSIGN 9 11 "=" end=9:12
+IDENT 9 13 "num" end=9:16
+DOT 9 16 "." end=9:17
+IDENT 9 17 "to_radix" end=9:25
+LPAREN 9 25 "(" end=9:26
+INT 9 26 "255" int=255 end=9:29
+COMMA 9 29 "," end=9:30
+INT 9 31 "37" int=37 end=9:33
+RPAREN 9 33 ")" end=9:34
+NEWLINE 10 1 "\\n" end=10:1
+RBRACE 10 1 "}" end=10:2
+EOF 11 1 "" end=11:1

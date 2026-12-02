@@ -1,0 +1,5 @@
+type error: a collecting block can't use '?': it gives the list, not a function's result
+  --> examples/errors/type_collecting_block_question.my:17:15
+   |
+17 |         one(s)?
+   |         ^^^^^^^

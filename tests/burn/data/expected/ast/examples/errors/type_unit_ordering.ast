@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(vardecl "let" "b" nil (binary "<" (tuple []) (tuple [])))]) [] [] nil false)

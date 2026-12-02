@@ -22,7 +22,7 @@ fun main() {
         if f.lossless() {
             let file = imageio.encode(img, f)
             let back = imageio.decode(file).unwrap_or(img)
-            print(f"{f.name()}: {file.len()} bytes, read back the same: {back.convert(Layout.Rgba) == img}")
+            print(f"{f}: {file.len()} bytes, read back the same: {back.convert(Layout.Rgba) == img}")
         }
     }
     print(imageio.format_of("holiday/IMG_0042.JPG") == Some(Format.Jpeg))
@@ -76,7 +76,7 @@ A program that needs one format only imports its codec, and checks and builds fa
 pub enum Format { Png, Jpeg, Gif, Tiff, Bmp, Pnm, Qoi }
 ```
 
-`f.name()` is the format's name as `ImageInfo.format` gives it (`"png"`, `"jpeg"`, `"gif"`, `"tiff"`, `"bmp"`, `"pnm"`, `"qoi"`), `f.extension()` the usual extension of its files, without the dot (`jpg`, `tif`, the name for the rest), and `f.lossless()` whether `encode` keeps every pixel of any 8-bit image: true but for JPEG and GIF. `Format` is `Eq` and `Hash` (a map key), but has no `impl Format`, so print `f.name()`: a module that declares a type named like a prelude trait can't name that trait in an `impl` (the module's `Format` hides the prelude's when another module imports it), a toolchain bug noted on [[MYLA-966]].
+`f.name()` is the format's name as `ImageInfo.format` gives it (`"png"`, `"jpeg"`, `"gif"`, `"tiff"`, `"bmp"`, `"pnm"`, `"qoi"`), `f.extension()` the usual extension of its files, without the dot (`jpg`, `tif`, the name for the rest), and `f.lossless()` whether `encode` keeps every pixel of any 8-bit image: true but for JPEG and GIF. `Format` is `Eq` and `Hash` (a map key), and `Format` prints its name: `f"{f}"` is `f.name()` (the spec is ignored).
 
 ## Formats
 

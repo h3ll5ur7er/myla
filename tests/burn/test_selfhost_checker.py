@@ -443,8 +443,16 @@ SUPERSEDED: dict[str, str] = {
     "unit_test_164": "err 5 5 5:5-5:10 type: attribute '#main' can't be applied to a method (a method takes only '#test', '#allow' and '#track_caller')",
     # D163 (MYLA-313): map keys are the Eq + Hash types; tuples and lists are Eq (and Hash) when
     # their elements are; Hash is derivable
-    # (unit_test_76, a float key, was refused by D163; D198 (MYLA-586): floats are Hash)
-    "unit_test_76": "ok",
+    # (unit_test_76, a float key, was refused by D163; D198 (MYLA-586): floats are Hash, by
+    # std.hash's impl, which every program sees. This suite checks a source alone, as a
+    # module of the standard library is checked, where a float key without that impl is
+    # an error since MYLA-952: it used to check and then fail to link)
+    "unit_test_76": ("err 1 21 1:21-1:35 type: a float key is hashed by std.hash's impl, which a module of the "
+                     "standard library imports itself: 'import std.hash as hash_m'"),
+    # D319 (MYLA-991): the message has a help note
+    "variant_needs_arguments": ("err 4 14 4:13-4:16 type: variant 'E.A' takes 1 argument(s); call it like 'E.A(...)'\n"
+                                "help - - -: as a value it is the function that builds it where a function type is "
+                                "expected: an argument, an annotated 'let', a field (D319)"),
     "unit_test_144": "err 1 9 1:9-1:12 type: cannot derive 'Ord': only 'Eq', 'Hash', 'Json' and 'Toml' are derivable",
     "unit_test_156": "ok",
     # MYLA-379: a generic type derives `Eq` (its impl bounded by `T: Eq`)

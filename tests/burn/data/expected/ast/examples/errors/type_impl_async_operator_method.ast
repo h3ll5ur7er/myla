@@ -1,0 +1,4 @@
+(import (ipath 0 ["std" "task"]) nil "task" false)
+(struct "V" [(field "x" (tref "float" []))] [] [] false)
+(impl (tref "V" []) [(async-fun "add" [(param "k" (tref "V" []))] (tref "V" []) (block [(exprstmt (await (call (getfield (name "task") "sleep") [(int 1 nil false)]))) (return (structlit "V" [(finit "x" (binary "+" (getfield (name "self") "x") (getfield (name "k") "x")))]))]) [] [] "self" false)] [] "Add" [])
+(fun "main" [] nil (block [(vardecl "let" "v" nil (structlit "V" [(finit "x" (float nil))])) (exprstmt (call (name "print") [(getfield (binary "+" (name "v") (name "v")) "x")]))]) [] [] nil false)

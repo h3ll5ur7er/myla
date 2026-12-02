@@ -1,0 +1,24 @@
+//~ type error: a collecting block can't use '?'
+// A collecting block gives the list, so '?' has no function's result to
+// return from inside it (D321).
+fun rows(xs: [int]) -> [int] {
+    return xs
+}
+
+fun one(s: str) -> Option<int> {
+    if s == "1" {
+        return Some(1)
+    }
+    return None
+}
+
+fun first(s: str) -> Option<int> {
+    let r = rows() {
+        one(s)?
+    }
+    return Some(r[0])
+}
+
+fun main() {
+    print(first("1").unwrap_or(0))
+}

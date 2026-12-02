@@ -1,0 +1,3 @@
+(struct "Pair" [(field "a" (tref "A" [])) (field "b" (tref "B" []))] [(attr "derive" [(name "Eq")] nil)] [(tp "A" []) (tp "B" [])] false)
+(struct "Pos" [(field "x" (tref "int" []))] [] [] false)
+(fun "main" [] nil (block [(vardecl "let" "p" nil (structlit "Pair" [(finit "a" (int 1 nil false)) (finit "b" (structlit "Pos" [(finit "x" (int 2 nil false))]))])) (exprstmt (call (name "print") [(binary "==" (name "p") (name "p"))]))]) [] [] nil false)

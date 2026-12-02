@@ -88,6 +88,8 @@ pub const KIND_OTHER: int64 = 8
 // their step (MYLA-706).
 pub const PROCESSES: bool = true
 pub const SOCKETS: bool = true
+// A poller: an I/O completion port (MYLA-706)
+pub const POLLER: bool = true
 // Whether memory unmapped goes back to the system (VirtualFree).
 pub const RETURNS_MEMORY: bool = true
 // Whether `advise_huge_pages` can back memory with huge pages (large pages
@@ -521,7 +523,44 @@ pub fun read(fd: int64, buf: int64, n: int64) -> int64 {
         }
         return got - 1
     }
+    // a key at a time (std.term's cbreak mode), Enter is the CR alone: read
+    // as "\n", as Linux's terminal gives it there (ICRNL, MYLA-760); raw
+    // mode keeps the CR (std.term's Key.Enter)
+    if fd <= 2 && first_cr(buf, got) >= 0 && key_at_a_time(console_mode(h)) {
+        var i = first_cr(buf, got)
+        while i < got {
+            if __load8(buf + i) == 13u8 {
+                __store8(buf + i, 10)
+            }
+            i += 1
+        }
+    }
     return got
+}
+
+// Where the first CR of the `n` bytes at `buf` is, -1 for none.
+fun first_cr(buf: int64, n: int64) -> int64 {
+    var i: int64 = 0
+    while i < n {
+        if __load8(buf + i) == 13u8 {
+            return i
+        }
+        i += 1
+    }
+    return -1
+}
+
+// Whether the console mode `mode` (negative: no console) takes keys one at
+// a time with processed input, std.term's cbreak mode (D231): without
+// ENABLE_LINE_INPUT, with ENABLE_PROCESSED_INPUT (raw mode clears both).
+#test(-1)[false]
+#test(0)[false]
+#test(1)[true]
+#test(3)[false]
+#test(513)[true]
+#test(512)[false]
+fun key_at_a_time(mode: int64) -> bool {
+    return mode >= 0 && (mode & (ENABLE_LINE_INPUT | ENABLE_PROCESSED_INPUT)) == ENABLE_PROCESSED_INPUT
 }
 
 // The byte at `buf + i`, or -1 before `buf` (`i` negative).
@@ -1989,13 +2028,15 @@ const CHILD_RIGHTS: int64 = 1052673
 const DEFAULT_PATHEXT: str = ".COM;.EXE;.BAT;.CMD"
 
 // The kernel32 function at the import slot `f` called with `args` (up to
-// ten) through the runtime's `__win_call` (selfhost/runtime_x86.my), for
-// the functions `__syscall5` has too few arguments for.
+// twelve: user32's `CreateWindowExW` and gdi32's `SetDIBitsToDevice` have
+// as many, MYLA-1106) through the runtime's `__win_call`
+// (selfhost/runtime_x86.my), for the functions `__syscall5` has too few
+// arguments for. (A runtime of an older compiler reads ten of them.)
 fun win_call(f: int64, args: [int64]) -> int64 {
-    let b = __alloc(88)
+    let b = __alloc(104)
     __store64(b, f)
     var k: int64 = 0
-    while k < 10 {
+    while k < 12 {
         var v: int64 = 0
         if k < args.len() as int64 {
             v = args[k as int]
@@ -3949,6 +3990,10 @@ fun ws_later() {
 // 2: datagrams, UDP), blocking, not inherited, overlapped: its handle. A
 // datagram socket doesn't fail its next receive after an ICMP "port
 // unreachable" (SIO_UDP_CONNRESET off), as Linux's unconnected one doesn't.
+// A Unix-domain socket (`family` 1) is UNSUPPORTED (MYLA-984): Windows has
+// AF_UNIX streams since 10 1803, but ConnectEx and AcceptEx, which a
+// non-blocking socket on the port connects and accepts with, are made for
+// TCP, and no Windows runner was at hand to try them (MYLA-1040).
 pub fun sock_open(family: int64, kind: int64) -> int64 {
     var af: int64 = 2               // AF_INET
     if family == 6 {
@@ -5283,7 +5328,7 @@ pub fun poller_new() -> int64 {
 // events (0 when the time ran out, or for a wake-up). One worker waits at
 // a time (std.rt's `__exec_polling`); the others watch, forget and wake
 // meanwhile.
-pub fun poller_wait(p: int64, timeout_ms: int64) -> int64 {
+fun poller_wait(p: int64, timeout_ms: int64) -> int64 {
     let start = clock_ns()
     let entries = __load64(p + 8)
     let got = __alloc(8)
@@ -5634,16 +5679,32 @@ fun process_wait(ws: int64, h: int64) -> bool {
     return true
 }
 
+// Waiting in the poller `p` for at most `timeout_ms` milliseconds
+// (negative: no limit), or until `poller_wake`: how many events it gave,
+// each read with `poller_ready` (MYLA-885).
+pub fun poller_events(p: int64, timeout_ms: int64) -> int64 {
+    return poller_wait(p, timeout_ms)
+}
+
+// Event `i` (from 0, below `poller_events`' count) of the last wait, read
+// before the next one: its token (0 for the wake-up, which wakes no frame)
+// and what it is ready for (1, 2, 3). From the poller's own buffer: a wait
+// makes no list (a list a wait cost an allocation and its growth on every
+// glance, about 1,000 of aarch64's instructions a round trip).
+pub fun poller_ready(i: int64) -> (int64, int64) {
+    return (poller_event(i), poller_event_ready(i))
+}
+
 // The token of event `i` of the last `poller_wait` (of the program's
 // poller, std.rt's `__exec_poller`), read by the worker that waited.
-pub fun poller_event(i: int64) -> int64 {
+fun poller_event(i: int64) -> int64 {
     return __load64(__load64(__rt_get("__exec_poller") + 16) + 8 * i)
 }
 
 // What event `i` found its handle ready for: 1 to read (or its end, a
 // process's end), 2 to write, 3 both (an error or a hang-up counts as
 // either), as `poller_watch_socket`'s `events`.
-pub fun poller_event_ready(i: int64) -> int64 {
+fun poller_event_ready(i: int64) -> int64 {
     return __load64(__load64(__rt_get("__exec_poller") + 24) + 8 * i)
 }
 
@@ -5844,5 +5905,393 @@ fun workers_started() {
     while __load_acq64(threads + 8) < __load_acq64(threads) && naps < 1000 {
         let s = __syscall(__rt_get("__imp_Sleep"), 1, 0, 0)
         naps += 1
+    }
+}
+
+// --- windows (MYLA-1106, D343 proposed) ---------------------------------------------
+// A window of user32's belongs to the thread that made it: its messages
+// come to that thread alone, and a task may resume on any worker. So each
+// window has a thread of the runtime's (`__win_window_thread`, selfhost/
+// runtime_x86.my's `emit_windows_window`) that makes it and runs its
+// message loop, and its window procedure is the runtime's
+// (`__win_wndproc`): assembly with no state block, which never allocates.
+// The procedure puts the messages std.window reads in the record's ring
+// under its lock (an SRWLOCK), each `[message][wParam][lParam][extra]`
+// (`extra`: the modifiers held then, GetKeyState's, and for a key the
+// character its key makes, MapVirtualKeyW's, in the high half), and sets
+// the record's event, a manual-reset one, which a task waits for through
+// the poller as for a process (a handle of no file type, D236). It paints
+// the window from the record's picture, BGRX words that `window_show`
+// copies in under the lock. `window_close` posts WM_APP + 1, on which the
+// procedure destroys the window; the loop ends with it, then the thread.
+//
+// The record (its offsets are `emit_windows_window`'s too): the window
+// (0 until made, -1 when it couldn't be, its error in WB_LOST then), the
+// thread's state (1 running, 2 ended), the event, the lock, the ring and
+// its capacity (a power of two), the next record to take and the next to
+// put, how many were dropped while it was full, the picture and its size,
+// its BITMAPINFOHEADER (top-down), the class's name and the title (UTF-16),
+// the window's size with its frame, the module, the style, the thread.
+
+const WB_HWND: int64 = 0
+const WB_STATE: int64 = 8
+const WB_EVENT: int64 = 16
+const WB_LOCK: int64 = 24
+const WB_RING: int64 = 32
+const WB_CAP: int64 = 40
+const WB_HEAD: int64 = 48
+const WB_TAIL: int64 = 56
+const WB_LOST: int64 = 64
+const WB_PIXELS: int64 = 72
+const WB_WIDTH: int64 = 80
+const WB_HEIGHT: int64 = 88
+const WB_BMI: int64 = 96
+const WB_CLASS: int64 = 136
+const WB_TITLE: int64 = 144
+const WB_OUTER_W: int64 = 152
+const WB_OUTER_H: int64 = 160
+const WB_INSTANCE: int64 = 168
+const WB_STYLE: int64 = 176
+const WB_THREAD: int64 = 184
+const WB_SIZE: int64 = 192
+// a record's bytes, and the records a ring holds
+const WREC: int64 = 32
+const WRING: int64 = 1024
+// WS_OVERLAPPEDWINDOW | WS_VISIBLE
+const WINDOW_STYLE: int64 = 282001408
+// the message on which the window procedure destroys the window (WM_APP + 1)
+const WM_APP_DESTROY: int64 = 32769
+// ERROR_CLASS_ALREADY_EXISTS: the class a window before registered
+const CLASS_EXISTS: int64 = 1410
+// IDC_ARROW, WHITE_BRUSH, LOGPIXELSX, SRCCOPY
+const IDC_ARROW: int64 = 32512
+const WHITE_BRUSH: int64 = 0
+const LOGPIXELSX: int64 = 88
+const SRCCOPY: int64 = 13369376
+
+// The runtime's routines a window needs: its thread's and its window
+// procedure (selfhost/runtime_x86.my's `emit_windows_window`, MYLA-1106).
+fun window_routines() -> (int64, int64) {
+    return (__rt_addr("__win_window_thread"), __rt_addr("__win_wndproc"))
+}
+
+// The `n` bytes at `p` set to 255 (a picture, white).
+fun white_bytes(p: int64, n: int64) {
+    var i: int64 = 0
+    while i + 8 <= n {
+        __store64(p + i, -1)
+        i += 8
+    }
+    while i < n {
+        __store8(p + i, 255u8)
+        i += 1
+    }
+}
+
+// The signed 32-bit number at `p` (a RECT's).
+fun int32_at(p: int64) -> int64 {
+    let v = (__load32(p) as int64) & LOW32
+    return if v >= 2147483648i64 { v - 4294967296i64 } else { v }
+}
+
+// The BITMAPINFOHEADER at `p` of a top-down picture of `width` by `height`
+// BGRX words (32 bits a pixel, BI_RGB).
+fun bitmap_header(p: int64, width: int64, height: int64) {
+    zero_bytes(p, 40)
+    __store32(p, 40u32)
+    __store32(p + 4, (width & LOW32) as uint32)
+    __store32(p + 8, ((-height) & LOW32) as uint32)
+    __store32(p + 12, 2097153u32)        // planes 1, 32 bits a pixel
+}
+
+// The window record `b`'s picture made `width` by `height`, white, with
+// what fits of the one before (the lock held).
+fun window_picture(b: int64, width: int64, height: int64) {
+    let old = __load64(b + WB_PIXELS)
+    let ow = __load64(b + WB_WIDTH)
+    let oh = __load64(b + WB_HEIGHT)
+    let p = __alloc(width * height * 4)
+    white_bytes(p, width * height * 4)
+    if old != 0 {
+        var w = ow
+        if width < w {
+            w = width
+        }
+        var y: int64 = 0
+        while y < oh && y < height {
+            __copy_bytes(p + y * width * 4, old + y * ow * 4, w * 4)
+            y += 1
+        }
+        __free(old)
+    }
+    __store64(b + WB_PIXELS, p)
+    __store64(b + WB_WIDTH, width)
+    __store64(b + WB_HEIGHT, height)
+    bitmap_header(b + WB_BMI, width, height)
+}
+
+// The record `b` and what it holds freed (its event is the caller's).
+fun window_free(b: int64) {
+    for at in [WB_RING, WB_PIXELS, WB_CLASS, WB_TITLE] {
+        let p = __load64(b + at)
+        if p != 0 {
+            __free(p)
+        }
+    }
+    __free(b)
+}
+
+// The window class std.window's windows have, registered (once a process:
+// a second registration says it exists), its procedure `proc`: 0, or minus
+// the cause.
+fun window_class(name: int64, inst: int64, proc: int64) -> int64 {
+    let wc = __alloc(80)
+    zero_bytes(wc, 80)
+    __store32(wc, 80u32)
+    __store64(wc + 8, proc)
+    __store64(wc + 24, inst)
+    __store64(wc + 40, __syscall(__rt_get("__imp_LoadCursorW"), 0, IDC_ARROW, 0))
+    __store64(wc + 48, __syscall(__rt_get("__imp_GetStockObject"), WHITE_BRUSH, 0, 0))
+    __store64(wc + 64, name)
+    let atom = __syscall(__rt_get("__imp_RegisterClassExW"), wc, 0, 0) & 65535
+    let e = last_error()
+    __free(wc)
+    if atom == 0 && e != CLASS_EXISTS {
+        return -cause(e)
+    }
+    return 0
+}
+
+// A window titled `title` with a client area of `width` by `height`
+// pixels, shown, on a thread of its own: its record, or minus the cause.
+// The process is made DPI aware first (sizes are pixels, the scale is the
+// screen's, `window_dpi`).
+pub fun window_open(title: str, width: int64, height: int64) -> int64 {
+    let (thread_fn, proc_fn) = window_routines()
+    if thread_fn == 0 || proc_fn == 0 {
+        return -UNSUPPORTED
+    }
+    let aware = __syscall(__rt_get("__imp_SetProcessDPIAware"), 0, 0, 0)
+    let inst = __syscall(__rt_get("__imp_GetModuleHandleW"), 0, 0, 0)
+    let b = __alloc(WB_SIZE)
+    zero_bytes(b, WB_SIZE)
+    __store64(b + WB_CLASS, spawn_wide("MylaWindow"))
+    let reg = window_class(__load64(b + WB_CLASS), inst, proc_fn)
+    if reg < 0 {
+        window_free(b)
+        return reg
+    }
+    // the window's size with its frame, for a client area of the size asked
+    let rect = __alloc(16)
+    zero_bytes(rect, 16)
+    __store32(rect + 8, (width & LOW32) as uint32)
+    __store32(rect + 12, (height & LOW32) as uint32)
+    let adj = __syscall(__rt_get("__imp_AdjustWindowRectEx"), rect, WINDOW_STYLE, 0)
+    __store64(b + WB_OUTER_W, int32_at(rect + 8) - int32_at(rect))
+    __store64(b + WB_OUTER_H, int32_at(rect + 12) - int32_at(rect + 4))
+    __free(rect)
+    __store64(b + WB_INSTANCE, inst)
+    __store64(b + WB_STYLE, WINDOW_STYLE)
+    __store64(b + WB_TITLE, spawn_wide(title))
+    __store64(b + WB_RING, __alloc(WREC * WRING))
+    __store64(b + WB_CAP, WRING)
+    window_picture(b, width, height)
+    // a manual-reset event, not set
+    let ev = __syscall(__rt_get("__imp_CreateEventW"), 0, 1, 0)
+    if ev == 0 {
+        let f = failed()
+        window_free(b)
+        return f
+    }
+    __store64(b + WB_EVENT, ev)
+    // its thread: 1 MiB of stack reserved (STACK_SIZE_PARAM_IS_A_RESERVATION)
+    let th = win_call(__rt_get("__imp_CreateThread"), [0, 1048576, thread_fn, b, 65536, 0])
+    if th == 0 {
+        let f = failed()
+        let c = __syscall(__rt_get("__imp_CloseHandle"), ev, 0, 0)
+        window_free(b)
+        return f
+    }
+    __store64(b + WB_THREAD, th)
+    // until the thread has made the window, or couldn't, for at most ten
+    // seconds (not the event: the messages of the window's making, put
+    // before CreateWindowExW returns, set it)
+    var hwnd = __load_acq64(b + WB_HWND)
+    var naps = 0
+    while hwnd == 0 && naps < 10000 {
+        let s = __syscall(__rt_get("__imp_Sleep"), 1, 0, 0)
+        hwnd = __load_acq64(b + WB_HWND)
+        naps += 1
+    }
+    if hwnd == 0 {
+        // a thread that didn't answer keeps its record
+        return -TIMED_OUT
+    }
+    if hwnd == -1 {
+        let why = -cause(__load64(b + WB_LOST))
+        let d = __syscall(__rt_get("__imp_WaitForSingleObject"), th, 5000, 0)
+        let c = __syscall(__rt_get("__imp_CloseHandle"), th, 0, 0)
+        let ce = __syscall(__rt_get("__imp_CloseHandle"), ev, 0, 0)
+        window_free(b)
+        return why
+    }
+    return b
+}
+
+// What a task waits for until the window `w` has records: its event.
+pub fun window_fd(w: int64) -> int64 {
+    return __load64(w + WB_EVENT)
+}
+
+// The records of the window `w` waiting, four words each, taken: the
+// event reset first, so that a record put meanwhile sets it again.
+pub fun window_take(w: int64) -> [int64] {
+    let r = __syscall(__rt_get("__imp_ResetEvent"), __load64(w + WB_EVENT), 0, 0)
+    var out: [int64] = []
+    let lock = w + WB_LOCK
+    let s = __syscall(__rt_get("__imp_AcquireSRWLockExclusive"), lock, 0, 0)
+    let ring = __load64(w + WB_RING)
+    let mask = __load64(w + WB_CAP) - 1
+    var i = __load64(w + WB_HEAD)
+    let tail = __load64(w + WB_TAIL)
+    while i < tail {
+        let rec = ring + WREC * (i & mask)
+        out.push(__load64(rec))
+        out.push(__load64(rec + 8))
+        out.push(__load64(rec + 16))
+        out.push(__load64(rec + 24))
+        i += 1
+    }
+    __store64(w + WB_HEAD, tail)
+    let u = __syscall(__rt_get("__imp_ReleaseSRWLockExclusive"), lock, 0, 0)
+    return out
+}
+
+// The `rw` by `rh` BGRX words at `data` copied into the window `w`'s
+// picture at (`x`, `y`), the picture made `width` by `height` first if it
+// isn't (what fits kept), and invalidated (the whole window for a new
+// size), which the window's thread paints: 0, or minus the cause.
+pub fun window_show(w: int64, data: int64, x: int64, y: int64, rw: int64, rh: int64, width: int64, height: int64) -> int64 {
+    if x < 0 || y < 0 || rw < 0 || rh < 0 || x + rw > width || y + rh > height {
+        return -INVALID_INPUT
+    }
+    let lock = w + WB_LOCK
+    let s = __syscall(__rt_get("__imp_AcquireSRWLockExclusive"), lock, 0, 0)
+    let resized = width != __load64(w + WB_WIDTH) || height != __load64(w + WB_HEIGHT)
+    if resized {
+        window_picture(w, width, height)
+    }
+    let p = __load64(w + WB_PIXELS)
+    var row: int64 = 0
+    while row < rh {
+        __copy_bytes(p + ((y + row) * width + x) * 4, data + row * rw * 4, rw * 4)
+        row += 1
+    }
+    let u = __syscall(__rt_get("__imp_ReleaseSRWLockExclusive"), lock, 0, 0)
+    let hwnd = __load64(w + WB_HWND)
+    var r: int64 = 0
+    if resized {
+        r = __syscall(__rt_get("__imp_InvalidateRect"), hwnd, 0, 0)
+    } else {
+        let rect = __alloc(16)
+        __store32(rect, (x & LOW32) as uint32)
+        __store32(rect + 4, (y & LOW32) as uint32)
+        __store32(rect + 8, ((x + rw) & LOW32) as uint32)
+        __store32(rect + 12, ((y + rh) & LOW32) as uint32)
+        r = __syscall(__rt_get("__imp_InvalidateRect"), hwnd, rect, 0)
+        __free(rect)
+    }
+    if !ok(r) {
+        return failed()
+    }
+    return 0
+}
+
+// The window `w`'s title (a message sent to its thread): 0, or minus the
+// cause.
+pub fun window_set_title(w: int64, title: str) -> int64 {
+    let t = spawn_wide(title)
+    let r = __syscall(__rt_get("__imp_SetWindowTextW"), __load64(w + WB_HWND), t, 0)
+    __free(t)
+    if !ok(r) {
+        return failed()
+    }
+    return 0
+}
+
+// What the window `w` shows, `width` by `height` pixels from its client
+// area's top left, read back as BGRX words to `buf`: the window painted
+// first (UpdateWindow: a WM_PAINT due is sent to its thread and answered),
+// then BitBlt of its DC into a bitmap of a memory DC, GetDIBits of it. 0,
+// or minus the cause.
+pub fun window_grab(w: int64, buf: int64, width: int64, height: int64) -> int64 {
+    let hwnd = __load64(w + WB_HWND)
+    let up = __syscall(__rt_get("__imp_UpdateWindow"), hwnd, 0, 0)
+    let dc = __syscall(__rt_get("__imp_GetDC"), hwnd, 0, 0)
+    if dc == 0 {
+        return failed()
+    }
+    let mem = __syscall(__rt_get("__imp_CreateCompatibleDC"), dc, 0, 0)
+    let bmp = __syscall(__rt_get("__imp_CreateCompatibleBitmap"), dc, width, height)
+    var result: int64 = 0
+    if mem == 0 || bmp == 0 {
+        result = failed()
+    } else {
+        let old = __syscall(__rt_get("__imp_SelectObject"), mem, bmp, 0)
+        let blt = win_call(__rt_get("__imp_BitBlt"), [mem, 0, 0, width, height, dc, 0, 0, SRCCOPY])
+        if !ok(blt) {
+            result = failed()
+        }
+        let back = __syscall(__rt_get("__imp_SelectObject"), mem, old, 0)
+        let bmi = __alloc(44)
+        bitmap_header(bmi, width, height)
+        let lines = win_call(__rt_get("__imp_GetDIBits"), [mem, bmp, 0, height, buf, bmi, 0])
+        __free(bmi)
+        if result == 0 && (lines & LOW32) != (height & LOW32) {
+            result = failed()
+            if result == 0 {
+                result = -OTHER
+            }
+        }
+    }
+    if bmp != 0 {
+        let d = __syscall(__rt_get("__imp_DeleteObject"), bmp, 0, 0)
+    }
+    if mem != 0 {
+        let d = __syscall(__rt_get("__imp_DeleteDC"), mem, 0, 0)
+    }
+    let rel = __syscall(__rt_get("__imp_ReleaseDC"), hwnd, dc, 0)
+    return result
+}
+
+// The screen's dots per inch (LOGPIXELSX of the screen's DC), 0 when it
+// can't be read.
+pub fun window_dpi(w: int64) -> int64 {
+    let dc = __syscall(__rt_get("__imp_GetDC"), 0, 0, 0)
+    if dc == 0 {
+        return 0
+    }
+    let dpi = __syscall(__rt_get("__imp_GetDeviceCaps"), dc, LOGPIXELSX, 0) & LOW32
+    let r = __syscall(__rt_get("__imp_ReleaseDC"), 0, dc, 0)
+    return dpi
+}
+
+// The window `w`'s HWND.
+pub fun window_handle(w: int64) -> int64 {
+    return __load64(w + WB_HWND)
+}
+
+// The window `w` destroyed (WM_APP + 1 posted to its thread), the thread
+// waited for, and its record freed; a thread that doesn't end in five
+// seconds keeps its record. The event of `window_fd` is the caller's to
+// close.
+pub fun window_close(w: int64) {
+    let hwnd = __load64(w + WB_HWND)
+    let p = __syscall(__rt_get("__imp_PostMessageW"), hwnd, WM_APP_DESTROY, 0)
+    let th = __load64(w + WB_THREAD)
+    let r = __syscall(__rt_get("__imp_WaitForSingleObject"), th, 5000, 0) & LOW32
+    let c = __syscall(__rt_get("__imp_CloseHandle"), th, 0, 0)
+    if r == 0 {
+        window_free(w)
     }
 }

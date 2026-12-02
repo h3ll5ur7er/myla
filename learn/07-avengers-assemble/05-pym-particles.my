@@ -1,5 +1,7 @@
 // title: Pym Particles
 // xp: 30
+// hidden: giant #test(Size { cm: 2 }, 21)[Size { cm: 42 }]
+// hidden: ant #test(Size { cm: 1500 }, 3)[Size { cm: 500 }]
 // hint: `size * k` with an `int` on the right needs a multiplication trait whose type argument is the right operand's type.
 // hint: Implement `Mul<int>` and `Div<int>` for `Size`, each giving a new `Size`.
 //

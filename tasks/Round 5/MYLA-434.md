@@ -8,5 +8,7 @@ labels: [language, design, concurrency]
 ---
 Found by [[Project/Review-2026-11-10]] (question 3): a trait method can't be async, so there is no async `Read` or `Write`, and every async stream API is written per type (D180).
 
-- [ ] A proposal: what an async trait method means for monomorphisation and for the executor, and what std.io would gain
+Proposal: [[Project/Proposals/Async-trait-methods]] (2026-12-02).
+
+- [x] A proposal: what an async trait method means for monomorphisation and for the executor, and what std.io would gain
 - [ ] The owner's decision

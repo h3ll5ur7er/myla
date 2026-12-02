@@ -182,6 +182,29 @@ class ProjectModel(unittest.TestCase):
             '5 | util = { path = "../util2" }\n'
             "  | ^^^^\n"))
 
+    def test_git_repository_spelt_differently_is_one_version(self) -> None:
+        # a local Git URL is a directory: taken from the manifest's directory
+        # and normalised as a path dependency's is, so two spellings of one
+        # repository are one package, recorded once (MYLA-195); a file:// URL
+        # is normalised too, a remote one kept as written
+        files = {
+            **under("app", library("app", 'geo = { path = "../geo" }\nutil = { git = "../repos/./util/" }\n'
+                                   'far = { git = "file:///srv/x/../far.git" }\nnet = { git = "https://example.org/a/../net.git" }\n')),
+            **under("geo", library("geo", 'util = { git = "../repos/x/../util" }\n')),
+        }
+        out = self.project(files, args=("--fetch",))
+        self.assertIn("unlocked util git {root}/repos/util\n", out)
+        self.assertIn("unlocked far git file:///srv/far.git\n", out)
+        self.assertIn("unlocked net git https://example.org/a/../net.git\n", out)
+        # a lock entry written with another spelling is current
+        root = self.make(files)
+        with open(os.path.join(root, "app", "myla.lock"), "w", encoding="utf-8") as fh:
+            spelt = os.path.join(root, "repos", "..", "repos", "util").replace("\\", "/")
+            fh.write(LOCK_HEADER + f'\n[git.util]\nurl = "{spelt}"\ncommit = "{C1}"\n')
+        out, err, code = self.run_tool(root, args=("--fetch",))
+        self.assertEqual((err, code), ("", 0), out)
+        self.assertIn(f"missing util git {{root}}/repos/util {C1} {{root}}/app/.myla/deps/util-{C1}\n", out)
+
     def test_two_versions_of_the_root_package(self) -> None:
         files = {
             **under("app", library("app", 'geo = { path = "../geo" }\n')),

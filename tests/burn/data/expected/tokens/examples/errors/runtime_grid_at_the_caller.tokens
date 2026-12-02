@@ -1,0 +1,42 @@
+IMPORT 6 1 "import" end=6:7
+IDENT 6 8 "std" end=6:11
+DOT 6 11 "." end=6:12
+IDENT 6 12 "grid" end=6:16
+AS 6 17 "as" end=6:19
+IDENT 6 20 "grid" end=6:24
+NEWLINE 7 1 "\\n" end=7:1
+FUN 8 1 "fun" end=8:4
+IDENT 8 5 "main" end=8:9
+LPAREN 8 9 "(" end=8:10
+RPAREN 8 10 ")" end=8:11
+LBRACE 8 12 "{" end=8:13
+NEWLINE 9 1 "\\n" end=9:1
+VAR 9 5 "var" end=9:8
+IDENT 9 9 "g" end=9:10
+ASSIGN 9 11 "=" end=9:12
+IDENT 9 13 "grid" end=9:17
+DOT 9 17 "." end=9:18
+IDENT 9 18 "new" end=9:21
+LPAREN 9 21 "(" end=9:22
+INT 9 22 "2" int=2 end=9:23
+COMMA 9 23 "," end=9:24
+INT 9 25 "2" int=2 end=9:26
+COMMA 9 26 "," end=9:27
+INT 9 28 "0" int=0 end=9:29
+RPAREN 9 29 ")" end=9:30
+NEWLINE 10 1 "\\n" end=10:1
+IDENT 10 5 "g" end=10:6
+DOT 10 6 "." end=10:7
+IDENT 10 7 "set" end=10:10
+LPAREN 10 10 "(" end=10:11
+LPAREN 10 11 "(" end=10:12
+INT 10 12 "5" int=5 end=10:13
+COMMA 10 13 "," end=10:14
+INT 10 15 "1" int=1 end=10:16
+RPAREN 10 16 ")" end=10:17
+COMMA 10 17 "," end=10:18
+INT 10 19 "7" int=7 end=10:20
+RPAREN 10 20 ")" end=10:21
+NEWLINE 11 1 "\\n" end=11:1
+RBRACE 11 1 "}" end=11:2
+EOF 12 1 "" end=12:1

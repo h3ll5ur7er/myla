@@ -1,0 +1,3 @@
+(struct "V" [(field "x" (tref "float" []))] [] [] false)
+(impl (tref "V" []) [(fun "index" [(param "i" (tref "int" []))] (tref "float" []) (block [(return (getfield (name "self") "x"))]) [] [] "self" false)] [] "Index" [(tref "int" []) (tref "float" [])])
+(fun "main" [] nil (block [(vardecl "var" "v" nil (structlit "V" [(finit "x" (float nil))])) (assign (index (name "v") (int 0 nil false)) (float nil)) (exprstmt (call (name "print") [(index (name "v") (int 0 nil false))]))]) [] [] nil false)

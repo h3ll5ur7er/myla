@@ -60,9 +60,105 @@ fun main() {
 ```
 
 - Variants have no payload or a positional payload (D32); named-field variants don't exist.
-- Construct with the enum's name: `Expr.Num(1)`, `Color.Red`. Only the prelude's `Some`, `None`, `Ok` and `Err` work without it (D31).
+- Construct with the enum's name: `Expr.Num(1)`, `Color.Red`. Only the prelude's `Some`, `None`, `Ok` and `Err` work without it (D31), and [an implicit variant](#a-variant-by-its-name-alone) where the enum is expected.
 - A generic variant without a payload (`List.Nil`, `None`) needs the expected type from context.
 - **Recursive enums** are allowed: an enum that takes part in a cycle is *boxed*, stored as a pointer to a reference-counted heap cell wherever it appears inside another aggregate. This is invisible in the language; see [[Architecture/Native-backend]].
+
+### A variant by its name alone
+
+Where an expression starts and the context expects an enum, `.Name` and `.Name(args)` are that enum's variant (D318, [[MYLA-989]]): `Font.Title` is `.Title` as an argument for a `Font` parameter, in a `let` or `var` annotated `Font`, as a struct literal's `Font` field, after `return` in a function that returns a `Font`, assigned to a `Font` place, as an element of a `[Font]`, beside a `Font` on the other side of `==` or `!=`, and as a branch's value where another branch says the type.
+
+```myla
+#derive(Eq)
+enum Align {
+    Leading
+    Center
+    Trailing
+}
+
+enum Font {
+    Body
+    Sized(int)
+}
+
+struct Label {
+    text: str,
+    align: Align,
+}
+
+fun points(f: Font) -> int {
+    return match f {
+        .Body => 12
+        .Sized(n) => n
+    }
+}
+
+fun centered(t: str) -> Label {
+    return Label { text: t, align: .Center }
+}
+
+fun main() {
+    print(points(.Sized(18)))
+    var a: Align = .Leading
+    a = .Trailing
+    print(a == .Trailing)
+    print(centered("x").align != .Leading)
+    let sizes: [Font] = [.Body, .Sized(9)]
+    print(points(sizes[1]))
+    let o: Option<int> = .Some(3)
+    print(o.unwrap_or(0))
+}
+// output:
+// 18
+// true
+// true
+// 9
+// 3
+```
+
+- **It needs the expected enum:** `let x = .Title` is an error, `'.Title' is a variant of the enum its context expects, but none is expected here`, with the fix (`write 'Font.Title'`) when one enum alone has a variant of that name.
+- **Not at the start of a line:** a line that starts with `.` and a name continues the line before it (D315, [[MYLA-589]]), so `let f: Font =⏎ .Title` is one statement and `x⏎ .Title` is the field `x.Title`, never a variant. A block's first line has no line before it to continue (D315 keeps the line break after `{` and `;`), and a statement that starts there with `.` is the parse error `a statement can't start with '.'` (it would be a useless statement anyway). On one line, a block's value may be one: `if c { .Body } else { .Sized(2) }`. A match arm's line `.Red => …` is a pattern, as before.
+- A generic enum takes its type arguments from the expected type (`.Some(3)` where an `Option<int>` is expected). A trait's function without `self` isn't reached this way (`.zero()`).
+- **Implementation:** the parser builds `GetField(Name("%implicit"), Name)`; the checker renames the marker to the expected enum, which `fill_in` puts in place, so the interpreter and the backends see `E.Name`.
+
+### A variant as a function value
+
+Where a function type is expected, a variant with a payload named without arguments is the function that builds it (D319, [[MYLA-991]]): `Msg.Rename` where a `(str) -> Msg` is expected is `(s) => Msg.Rename(s)`. That holds for an argument, an annotated `let` or `var` and a struct literal's field, for the implicit form (`.Rename`, its enum the function type's result) and for the prelude's `Some`, `Ok` and `Err`, whose type arguments come from the function type.
+
+```myla
+enum Msg {
+    Rename(str)
+    Move(int, int)
+}
+
+fun shown(m: Msg) -> str {
+    return match m {
+        .Rename(s) => f"rename {s}"
+        .Move(x, y) => f"move {x},{y}"
+    }
+}
+
+fun send(make: (str) -> Msg, s: str) -> str {
+    return shown(make(s))
+}
+
+fun main() {
+    print(send(Msg.Rename, "a"))
+    print(send(.Rename, "b"))
+    let mv: (int, int) -> Msg = Msg.Move
+    print(shown(mv(3, 4)))
+    let wrap: (int) -> Option<int> = Some
+    print(wrap(5).unwrap_or(0))
+}
+// output:
+// rename a
+// rename b
+// move 3,4
+// 5
+```
+
+- Without an expected function type of as many parameters as the payload has values, it stays the error `variant 'Msg.Rename' takes 1 argument(s); call it like 'Msg.Rename(...)'`, with a help that says where it is a value.
+- **Implementation:** the checker puts the lambda `(%v0) => Msg.Rename(%v0)` in the variant's place (`variant_value`, through `fill_in`'s `rewrites`), so the runners see an ordinary lambda.
 
 ## match
 

@@ -1,0 +1,36 @@
+IMPORT 6 1 "import" end=6:7
+IDENT 6 8 "std" end=6:11
+DOT 6 11 "." end=6:12
+IDENT 6 12 "iter" end=6:16
+AS 6 17 "as" end=6:19
+IDENT 6 20 "iter" end=6:24
+NEWLINE 7 1 "\\n" end=7:1
+FUN 8 1 "fun" end=8:4
+IDENT 8 5 "main" end=8:9
+LPAREN 8 9 "(" end=8:10
+RPAREN 8 10 ")" end=8:11
+LBRACE 8 12 "{" end=8:13
+NEWLINE 9 1 "\\n" end=9:1
+LET 9 5 "let" end=9:8
+IDENT 9 9 "xs" end=9:11
+ASSIGN 9 12 "=" end=9:13
+LBRACKET 9 14 "[" end=9:15
+INT 9 15 "1" int=1 end=9:16
+COMMA 9 16 "," end=9:17
+INT 9 18 "2" int=2 end=9:19
+COMMA 9 19 "," end=9:20
+INT 9 21 "3" int=3 end=9:22
+RBRACKET 9 22 "]" end=9:23
+NEWLINE 10 1 "\\n" end=10:1
+IDENT 10 5 "print" end=10:10
+LPAREN 10 10 "(" end=10:11
+IDENT 10 11 "iter" end=10:15
+DOT 10 15 "." end=10:16
+IDENT 10 16 "count" end=10:21
+LPAREN 10 21 "(" end=10:22
+IDENT 10 22 "xs" end=10:24
+RPAREN 10 24 ")" end=10:25
+RPAREN 10 25 ")" end=10:26
+NEWLINE 11 1 "\\n" end=11:1
+RBRACE 11 1 "}" end=11:2
+EOF 12 1 "" end=12:1

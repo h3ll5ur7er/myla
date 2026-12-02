@@ -4,7 +4,7 @@
 // compiler's lexer means comments, strings and keywords never match.
 
 from ...selfhost.lexer import lex
-from ...selfhost.tokens import Token, TokenKind
+from ...selfhost.tokens import Token, TokenKind, keywords, soft_keywords
 from .symbols import Symbol, SymKind, Range
 from .text import lines_of, to_lsp, code_points, utf16_units, is_word, Pos
 
@@ -214,11 +214,21 @@ fun with_line(lines: [str], n: int32, text: str) -> str {
     return sb.build()
 }
 
-// The reserved words and built-in type names completion offers.
+// The words completion offers: the lexer's keywords and soft keywords (the
+// grammar's @keywords and @soft, MYLA-583), then the built-in type names
+// that are ordinary names.
+#test()[true]
+fun completion_keywords_cover_the_lexer() -> bool {
+    let words = completion_keywords()
+    for k in keywords() {
+        if !words.contains(k) { return false }
+    }
+    return words.contains("defer") && words.contains("float64")
+}
+
 pub fun completion_keywords() -> [str] {
-    return ["fun", "struct", "actor", "async", "await", "enum", "trait", "impl", "typealias", "const",
-            "import", "from", "as", "pub", "let", "var", "return", "become", "if", "else",
-            "match", "while", "for", "in", "break", "continue", "self", "true", "false",
-            "bool", "str", "char", "int", "int8", "int16", "int32", "int64",
-            "uint8", "uint16", "uint32", "uint64", "float", "float32", "float64"]
+    var out = keywords()
+    for w in soft_keywords() { out.push(w) }
+    for w in ["char", "int", "float", "float32", "float64"] { out.push(w) }
+    return out
 }

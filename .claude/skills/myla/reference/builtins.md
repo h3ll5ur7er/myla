@@ -15,7 +15,7 @@ Verified against `selfhost/checker.my`, `selfhost/loader.my` and `lib/std/` (Nov
 | `std.process.exit(code)` | not builtin (import `std.process`), but the checker treats `std$process$exit` as never returning (`is_diverging_builtin`) |
 | `__name(...)` primitives | a program may call them, with a `warning[primitive]` (silence it with `#allow(primitive)` or `#allow(primitive(__poll))`). The raw-memory ones (`__load64`, `__syscall`, …) are an error outside `std` (`raw_memory_call`) |
 
-`len push pop contains remove keys chars append append_byte append_char build` are methods only: `push(xs, v)` is the error `'push' is a method: call it as 'x.push(…)'` (`function_form`). None of the names `print assert panic unreachable len push pop contains remove keys format chars StringBuilder append append_byte append_char build` (nor `wrapping_*`) may be a top-level declaration: `cannot redefine builtin 'keys'` (`collect_globals`, `is_builtin_func`). A method may use these names, except on the receivers in the next table.
+`len push pop contains remove keys chars append append_byte append_char build` are methods only: `push(xs, v)` is the error `'push' is a method: call it as 'x.push(…)'` (`function_form`). None of the names `print assert panic unreachable len push pop contains remove keys format chars StringBuilder append append_byte append_char build` (nor `wrapping_*`) may be a top-level declaration: `cannot redefine builtin 'keys'` (`collect_globals`, `Checker.builtin_code`: the names of `builtin_codes` in `selfhost/builtins.my`). A method may use these names, except on the receivers in the next table.
 
 ## Methods on built-in types
 
@@ -74,7 +74,7 @@ trait Iterator<T> { fun next(var self) -> Option<T> }
 | `Eq` | `==` and `!=`, being a map key (with `Hash`), `xs.contains`/`index_of`/`dedup`, and a derived `Eq` of a type that holds it |
 | `Ord` | `< <= > >=` (by `cmp`'s sign) and the sorting/searching list methods. There is no `#derive(Ord)` |
 | `Hash` | being a map key (with `Eq`), `h.add(x)`, `t.hash(h)` |
-| `Format` | `print(x)`, an f-string hole `{x}` / `{x:spec}`, a `format` argument. Only for structs, enums and `T: Format`: `impl Format for [int]` is accepted, but a list still can't be printed |
+| `Format` | `print(x)`, an f-string hole `{x}` / `{x:spec}`, a `format` argument. Only for structs, enums and `T: Format`: `impl Format` on a list or a map is an error (D323, MYLA-1100) |
 | `Iterator<T>` | `for x in it` (which works on a copy), `I: Iterator<T>` bounds and the `std.iter` adapters. One impl per type, so one `T` per type |
 
 The built-in traits a primitive type has without an impl (`primitive_default_trait`):
@@ -174,7 +174,7 @@ Loops never count, `while true { return x }` included: add `unreachable()` after
 - A struct pattern may list only some fields (`P { x: 1 }`); the rest are ignored.
 - The alternatives of an or-pattern must bind the same names with the same types.
 - **A bare name in a pattern** that is a payload-less variant of the scrutinee's enum matches that variant (`Red => …`). Any other bare name binds anything, so a misspelt `Gren =>` catches all values silently.
-- In patterns a variant may be bare (`Circle(_, r)`) or qualified by its own enum (`C.Red`), and that works for an enum reached through `import m as m` too. In expressions only `Some`, `None`, `Ok` and `Err` may be bare.
+- In patterns a variant may be bare (`Circle(_, r)`) or qualified by its own enum (`C.Red`), and that works for an enum reached through `import m as m` too. In expressions only `Some`, `None`, `Ok` and `Err` may be bare, and `.V`/`.V(x)` names a variant of the enum the context expects (D318). A variant with a payload written without arguments where a function type is expected is the function that builds it (`Msg.Rename` as a `(str) -> Msg`, D319); elsewhere it is `variant 'Msg.Rename' takes 1 argument(s); call it like 'Msg.Rename(...)'`.
 - `if let` and `while let` need a refutable pattern (`the pattern of this 'if let' always matches: use 'let' instead`).
 - `let P = e else { … }` (let-else): the `else` must leave the block, with `return`, `become`, `break`, `continue`, `panic` or `unreachable`.
 
@@ -261,6 +261,8 @@ Loops never count, `while true { return x }` included: add `unreachable()` after
 | `unary '-' is not defined for 'V': it needs 'impl Neg for V'`, `type 'V' can't be indexed: it needs 'impl Index<int32, …> for V'`, `cannot assign to an index of 'V': it needs 'impl IndexSet<int32, float64> for V'` | implement the operator trait (D200) |
 | `operator '*' on a value of type parameter 'T' is not defined for 'int32': its bounds give 'T: Mul<float64>'` | the bound's right operand decides |
 | `a lambda can't change 'n', a variable it captures: it holds a copy of its own` | return the new value, or use an actor |
+| `a collecting block can't change 'n': it reads the variables around it`, `… can't use '?'`, `… can't 'await'`, `… can't 'break' out of a loop around it` | a block that collects (D321) gives the list: change `n` before or after the call, and handle failures outside it |
+| `a lambda can't 'break' out of a loop around it` | a lambda is a function of its own: return a value and `break` after the call |
 | `cannot infer the type of lambda parameter 'x'; annotate it (e.g. 'x: int')` | |
 | `type parameter 'T' has no method 'm': it has no bounds …` / `… requires the bound 'T: Ord'` | add the bound |
 | `type 'X' does not satisfy the bound 'T: Ord' required by 'f'` | implement the trait for `X` |

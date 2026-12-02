@@ -1,0 +1,18 @@
+//~ parse error: a statement can't start with '.'
+// A line that starts with `.` continues the line before it (D315), but a
+// block's first line has none to continue, so `.Title` there would be a
+// statement of its own: an implicit variant can't begin one (D318).
+enum Font {
+    Body
+    Title
+}
+
+fun pick(f: Font) {
+}
+
+fun main() {
+    if true {
+        .Title
+    }
+    pick(Font.Body)
+}

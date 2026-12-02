@@ -68,6 +68,13 @@ def named_by(path: str) -> dict[str, int]:
     return out
 
 
+# Names a back end only compares a call's name with, to recognise the call:
+# it writes no call of them, so the checker needn't mark them as called.
+# `std$list$filled` is how the lowering knows a `list.filled` it may turn
+# into `filled_bytes` (MYLA-949).
+COMPARED_ONLY = {"std$list$filled"}
+
+
 class BackEndNames(unittest.TestCase):
     def test_every_name_a_back_end_writes_is_listed(self) -> None:
         listed = listed_names()
@@ -76,6 +83,8 @@ class BackEndNames(unittest.TestCase):
         seen: set[str] = set()
         for f in BACK_END_FILES:
             for name, line in named_by(os.path.join(_SELFHOST, f)).items():
+                if name in COMPARED_ONLY:
+                    continue
                 seen.add(name)
                 if name not in listed:
                     missing.append(f"selfhost/{f}:{line}: {name}")

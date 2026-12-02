@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(vardecl "let" "m" nil (map [(pair (str "a") (int 1 nil false))])) (exprstmt (match (call (name "get") [(name "m") (str "a")]) [(arm (penum nil "Some" [(pbind "v")] true) nil (call (name "print") [(name "v")])) (arm (pbind "None") nil (call (name "print") [(int 0 nil false)]))]))]) [] [] nil false)

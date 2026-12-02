@@ -562,6 +562,25 @@ jobs:
           path: vscode-extension/myla/*.vsix
           if-no-files-found: error
 
+  board:
+    # the task board (MYLA-194): every task's front matter, states, types and
+    # priorities, ids against file names, and the [[…]] references, checked by
+    # scripts/check_tasks.py; its warnings (done with unticked items, review
+    # or done without '## Evidence') are printed, not failed. Python only
+    name: Task board (front matter, states, references)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: The validator's own tests
+        run: python3 -m unittest tests.burn.test_check_tasks -v
+      - name: The board
+        run: python3 scripts/check_tasks.py
+      - name: The Decisions page in its heading form (MYLA-193)
+        run: |
+          python3 -m unittest tests.burn.test_decisions_page -v
+          python3 scripts/decisions_to_headings.py --check
+
   website:
     # the website (D208, MYLA-159): play.wasm, the docs from the wiki, the
     # reference from lib/std (tools/doc) and the course from learn/, built
@@ -613,10 +632,11 @@ jobs:
 
   pages:
     # master only: the site of the website job, with the master build's tools
-    # and the VS Code extension under downloads/ (MYLA-635)
+    # (Linux's, and Windows' in a zip, MYLA-739) and the VS Code extension under
+    # downloads/ (MYLA-635)
     name: Deploy the website to GitHub Pages
     if: github.event_name == 'push'
-    needs: [website, bootstrap, bootstrap-arm64, vscode-extension]
+    needs: [website, bootstrap, bootstrap-arm64, windows, vscode-extension]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # master's runs aren't cancelled (above): one deploy at a time
@@ -639,6 +659,11 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           pattern: myla-*-linux-${{ github.sha }}
+          path: artifacts
+      # myla.exe and myla-lsp.exe, which downloads.mjs zips (MYLA-739)
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: myla-x86_64-windows-${{ github.sha }}
           path: artifacts
       - uses: actions/download-artifact@v7
         with:

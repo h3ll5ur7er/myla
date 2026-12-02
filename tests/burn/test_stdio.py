@@ -287,6 +287,31 @@ class BrokenPipe(unittest.TestCase):
                     # the message itself can't be written either: the status says it
                     self.assertEqual((p.stdout, p.returncode), ("one\ntwo\n", 1))
 
+    @linux_only("no /dev/full")
+    def test_the_tools_report_a_failed_write_of_their_output(self):
+        # MYLA-718: gen_main wrote its assembly with `write(1, asm)` and
+        # dropped the result, so a full disk gave an empty `.s` and status 0;
+        # `myla test`'s report (interpreted and `--native`) the same
+        if BUILD_TARGET != "x86_64-linux" and BUILD_TARGET != "aarch64-linux":
+            self.skipTest("the tools run on the machine")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_program(tmp, "#test(2)[4]\nfun twice(n: int) -> int {\n    return n * 2\n}\n\n"
+                                      "fun main() {\n    print(twice(1))\n}\n")
+            runs = {
+                "gen_main": ([selfhost_tool("gen_main"), path, STDLIB_ROOT], "gen_main: write failed: no space left on device\n"),
+                "gen_main --emit-ir": ([selfhost_tool("gen_main"), path, STDLIB_ROOT, "--emit-ir"],
+                                       "gen_main: write failed: no space left on device\n"),
+                "test": ([selfhost_tool("main"), "test", path, "--stdlib", STDLIB_ROOT],
+                         "myla: write failed: no space left on device\n"),
+                "test --native": ([selfhost_tool("main"), "test", "--native", path, "--stdlib", STDLIB_ROOT],
+                                  "myla: write failed: no space left on device\n"),
+            }
+            for name, (argv, want) in runs.items():
+                with self.subTest(run=name):
+                    with open("/dev/full", "w") as full:
+                        p = subprocess.run(argv, stdout=full, stderr=subprocess.PIPE, text=True, timeout=120)
+                    self.assertEqual((p.stderr, p.returncode), (want, 1))
+
 
 # MYLA-457: a write to a full non-blocking output waits for room (a poll)
 # instead of trying again at once: 2 MiB through `print`, `println` and an

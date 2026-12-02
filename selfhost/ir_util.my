@@ -3,9 +3,12 @@
 // to its width, and tests on lists and types.
 
 from .checker import Type
-from .ir import IrFunc, successors
+from .ir import IrFunc, IrBlock, Inst, Term, successors, ir_func_of  // ir_func_of: IR for #test cases (MYLA-184)
 
 // The blocks reachable from the entry.
+#test(ir_func_of([], [], []))[[]] // no blocks
+#test(ir_func_of([], [Type.TBool], [IrBlock { insts: [], term: Term.Br(0, 2, 3) }, IrBlock { insts: [], term: Term.Ret(-1) }, IrBlock { insts: [], term: Term.Jmp(0) }, IrBlock { insts: [], term: Term.Ret(-1) }]))[[true, false, true, true]] // L1 is the code after a return
+#test(ir_func_of([], [], [IrBlock { insts: [], term: Term.Suspend(1) }, IrBlock { insts: [], term: Term.Ret(-1) }]))[[true, true]] // a suspension resumes in L1
 pub fun reachable_blocks(f: IrFunc) -> [bool] {
     var reach: [bool] = []
     for b in f.blocks { reach.push(false) }

@@ -1,0 +1,5 @@
+(import (ipath 0 ["std" "deque"]) nil "deque" false)
+(import (ipath 0 ["std" "iter"]) nil "iter" false)
+(fun "total" [(param "xs" (ltype (tref "int" [])))] (tref "int" []) (block [(return (call (getfield (name "iter") "sum") [(call (getfield (name "xs") "iter") [])]))]) [] [] nil false)
+(fun "two" [] nil (block [(vardecl "let" "d" nil (call (getfield (name "deque") "of") [(list [(int 1 nil false)]) (int 2 nil false)]))]) [] [] nil false)
+(fun "main" [] nil (block [(vardecl "let" "d" (tref "deque.Deque" [(tref "int" [])]) (int 1 nil false))]) [] [] nil false)

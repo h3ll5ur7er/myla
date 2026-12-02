@@ -1,0 +1,1 @@
+(fun "f" [(param "a" (tref "int32" [])) (param "b" (tref "int64" []))] (tref "int64" []) (block [(return (binary "+" (name "a") (name "b")))]) [] [] nil false)

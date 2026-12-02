@@ -1,0 +1,76 @@
+// Building and slicing big lists (MYLA-949, MYLA-951): `list.filled` of
+// 64 MB of `uint8`, `float32` and `int64`, and a slice `a[1:]` of 36 MB of
+// `uint8` and `int64`, the shapes every image buffer and codec starts from.
+// `build/myla build benchmarks/lists_std.my -o /tmp/lists_std && /tmp/lists_std`
+// (natively; an argument sets the megabytes of the fills, 64 by default, and
+// the slices take 36/64 of that; `image.new` makes a 4096×4096 RGBA image,
+// 512×512 below 64 MB). Each line gives the best of 5 runs.
+import std.bench as bench
+import std.image as image
+import std.list as list
+import std.num as num
+import std.process as process
+from std.bench import Report
+
+// An RGBA image `side` pixels square, its pixel count.
+#test(2)[4]
+fun new_image(side: int) -> int {
+    let im = image.new(side, side, image.Layout.Rgba, 0u8)
+    return im.data.len() / 4
+}
+
+// A list of `n` bytes, filled, and one of its elements (so the fill isn't
+// unused).
+#test(3)[3]
+fun fill_u8(n: int) -> int {
+    let xs = list.filled(n, 1u8)
+    return xs.len() * (xs[n - 1] as int)
+}
+
+#test(3)[6]
+fun fill_f32(n: int) -> int {
+    let xs = list.filled(n, 2.0f32)
+    return xs.len() * (xs[n - 1] as int)
+}
+
+#test(3)[9]
+fun fill_i64(n: int) -> int {
+    let xs = list.filled(n, 3i64)
+    return xs.len() * (xs[n - 1] as int)
+}
+
+// `a[1:]`'s length and last element.
+#test([1u8, 2u8, 3u8])[5]
+fun slice_u8(a: [uint8]) -> int {
+    let b = a[1:]
+    return b.len() + (b[^1] as int)
+}
+
+#test([1i64, 2i64, 3i64])[5]
+fun slice_i64(a: [int64]) -> int {
+    let b = a[1:]
+    return b.len() + (b[^1] as int)
+}
+
+fun show(r: Report) {
+    print(r.line())
+}
+
+fun main() {
+    let args = process.args()
+    var mb = 64
+    if args.len() > 1 {
+        mb = num.parse_int(args[1]).unwrap_or(64i64) as int
+    }
+    let n = mb * 1024 * 1024
+    show(bench.run_n(f"filled {mb} MB of uint8", 5, () => fill_u8(n)))
+    show(bench.run_n(f"filled {mb} MB of float32", 5, () => fill_f32(n / 4)))
+    show(bench.run_n(f"filled {mb} MB of int64", 5, () => fill_i64(n / 8)))
+    let side = if mb >= 64 { 4096 } else { 512 }
+    show(bench.run_n(f"image.new {side}x{side} RGBA", 5, () => new_image(side)))
+    let m = n / 64 * 36
+    let a8 = list.filled(m, 7u8)
+    let a64 = list.filled(m / 8, 7i64)
+    show(bench.run_n(f"a[1:] of {m / 1048576} MB of uint8", 5, () => slice_u8(a8)))
+    show(bench.run_n(f"a[1:] of {m / 1048576} MB of int64", 5, () => slice_i64(a64)))
+}

@@ -3764,9 +3764,40 @@ pub fun exec_run() {
     var glanced: int64 = 0
     var unglanced: int64 = 0
     var gap: int64 = GLANCE_TURNS
+    // with timers armed: `__timer_seq` when this worker last looked at them
+    // under their lock, the earliest deadline it found then, and as for the
+    // glances, the turns since the clock was read for them, how many go
+    // between two reads and when it was read
+    var timers_seen: int64 = -1
+    var due_at: int64 = 0
+    var timer_turns: int64 = 0
+    var timer_every: int64 = 1
+    var timer_read_at: int64 = 0
     while true {
+        // the timers' lock taken only when they changed since this worker
+        // looked (a timer added, a sleeper cancelled: due at once, maybe)
+        // or when the earliest is due by the clock, read about every
+        // GLANCE_READ_NS (MYLA-296: every loop top read the clock and took
+        // the lock while any timer was armed, 15 % slower on 16 workers
+        // with 1,000 sleepers); a change seen late only delays a fire by a
+        // turn
         if __rt_get("__timer_count") != 0 {
-            timers_fire()
+            let seq = __rt_get("__timer_seq")
+            if seq != timers_seen {
+                timers_seen = seq
+                due_at = timers_fire_at(os.clock_ns())
+            } else {
+                timer_turns += 1
+                if timer_turns >= timer_every {
+                    let now = os.clock_ns()
+                    timer_every = glance_every(timer_every, now - timer_read_at)
+                    timer_turns = 0
+                    timer_read_at = now
+                    if now >= due_at {
+                        due_at = timers_fire_at(now)
+                    }
+                }
+            }
         }
         // descriptors watched: a glance at the poller once GLANCE_NS has
         // passed since this worker's last, or once `gap` turns have,
@@ -4243,6 +4274,10 @@ fun timer_add(at0: int64, fr: int64, cell: int64) -> int64 {
 // and a wait for a descriptor is a runtime error (`no_poller`). Taken
 // under the timers' lock, or before the workers start.
 fun poller() -> int64 {
+    if !os.POLLER {
+        // a target without one (MYLA-885): the timers kept by naps
+        return -os.UNSUPPORTED
+    }
     var p = __rt_get("__exec_poller")
     if p == 0 {
         p = os.poller_new()
@@ -4259,6 +4294,11 @@ fun poller() -> int64 {
 // cause can't reach the waiter as an `IoError`: its frame may go on on
 // another worker, whose cause is another.
 fun no_poller() {
+    if !os.POLLER {
+        let none = __addr_of("runtime error: this target has no poller to wait for input or output in\n")
+        os.write_all(2, none + 8, __load64(none))
+        exit_program(1)
+    }
     let msg = __addr_of("runtime error: no descriptor left to wait for input or output on (too many open files)\n")
     os.write_all(2, msg + 8, __load64(msg))
     exit_program(1)
@@ -4359,11 +4399,30 @@ fun timers_grown(cell: int64) -> int64 {
 // pushed latest first; with MYLA_SCHED=fifo, earliest first); a deadline
 // cancels its task, under the lock, and its sleepers' time comes at once.
 fun timers_fire() {
-    let now = os.clock_ns()
+    let next = timers_fire_at(os.clock_ns())
+}
+
+// `timers_fire` at the time `now`: the earliest deadline left (the largest
+// time when no timer is), which only an added timer (its `__timer_seq`
+// taken) or a cancelled sleeper (`cancel_wait`, which takes one too) makes
+// earlier.
+fun timers_fire_at(now: int64) -> int64 {
     let lock = __rt_addr("__timer_lock")
-    var due: [int64] = []
     __fetch_add64(__rt_addr("__exec_waking"), 1)
     take_lock(lock)
+    let first = __rt_get("__timers")
+    if first == 0 || __load64(first) == 0 || __load64(first + 16) > now {
+        // none due: no list made, so a worker that only looks allocates
+        // nothing and maps no heap chunk (MYLA-928)
+        var none: int64 = 9223372036854775807
+        if first != 0 && __load64(first) != 0 {
+            none = __load64(first + 16)
+        }
+        give_lock(lock)
+        __fetch_add64(__rt_addr("__exec_waking"), -1)
+        return none
+    }
+    var due: [int64] = []
     while true {
         let cell = __rt_get("__timers")
         if cell == 0 || __load64(cell) == 0 || __load64(cell + 16) > now {
@@ -4385,6 +4444,11 @@ fun timers_fire() {
             due.push(fr)
         }
     }
+    var next: int64 = 9223372036854775807
+    let left = __rt_get("__timers")
+    if left != 0 && __load64(left) != 0 {
+        next = __load64(left + 16)
+    }
     give_lock(lock)
     if __rt_get("__exec_sched") == 1 {
         for fr in due {
@@ -4398,6 +4462,7 @@ fun timers_fire() {
         }
     }
     __fetch_add64(__rt_addr("__exec_waking"), -1)
+    return next
 }
 
 // The task whose first frame is `t` asked to stop (its flags' 2), and the
@@ -4446,6 +4511,10 @@ fun cancel_wait(r: int64) {
         if cell != 0 && i >= 0 && i < __load64(cell) && __load64(cell + 32 + i * TIMER) == p {
             __store64(cell + 16 + i * TIMER, 0)
             let top = timer_sift_up(cell, i)
+            // (the earliest deadline is now: the workers' loops look again,
+            // `exec_run`; the order of one time's timers stays the order
+            // their counts were taken in)
+            __store64(__rt_addr("__timer_seq"), __rt_get("__timer_seq") + 1)
         }
     } else if kind == 2 {
         let wf = __load64(p)
@@ -4620,7 +4689,7 @@ fun exec_poll() {
             return
         }
         if timeout != 0 {
-            let woken = poll_events(os.poller_wait(__rt_get("__exec_poller"), timeout))
+            let woken = poll_events(os.poller_events(__rt_get("__exec_poller"), timeout))
             __store_rel64(__rt_addr("__exec_polling"), 0)
             push_woken(woken)
             timers_fire()
@@ -4640,7 +4709,7 @@ fun exec_glance() {
 // `exec_glance`: how many frames it woke (0 too when another worker polls).
 fun exec_glanced() -> int64 {
     if __rt_get("__exec_poller") > 0 && __xchg64(__rt_addr("__exec_polling"), 1) == 0 {
-        let woken = poll_events(os.poller_wait(__rt_get("__exec_poller"), 0))
+        let woken = poll_events(os.poller_events(__rt_get("__exec_poller"), 0))
         __store_rel64(__rt_addr("__exec_polling"), 0)
         push_woken(woken)
         return woken.len() as int64
@@ -4648,7 +4717,7 @@ fun exec_glanced() -> int64 {
     return 0
 }
 
-// The `n` events of the last wait (the poll held): for each descriptor
+// The `n` events of a wait (the poll held), each `os.poller_ready(i)`: for each descriptor
 // ready, the first frame waiting to receive (or read) on it queued if it is
 // ready for that, and the first waiting to send if it is ready for that,
 // each with its other watch taken off, unless a cancel took them already;
@@ -4671,9 +4740,9 @@ fun poll_events(n: int64) -> [int64] {
     }
     var i: int64 = 0
     while i < n {
-        let tok = os.poller_event(i)
+        let (tok, ready) = os.poller_ready(i)
+        i += 1
         if tok != 0 {
-            let ready = os.poller_event_ready(i)
             take_lock(lock)
             var a: int64 = 0
             var b: int64 = 0
@@ -4705,7 +4774,6 @@ fun poll_events(n: int64) -> [int64] {
                 woken.push(b)
             }
         }
-        i += 1
     }
     return woken
 }
@@ -5874,8 +5942,10 @@ pub fun fmod(xb: int64, yb: int64) -> int64 {
 }
 
 // `__float_to_str`: the float64 of the bits `bits` in the fewest significant
-// digits, up to `digits`, that read back as it (D155; `digits` is 9 for a
-// float32, whose digits read back as that float32), trailing zeros dropped:
+// digits, up to `digits`, that read back as it, the nearest of them (D155;
+// `digits` is 9 for a float32, whose digits read back as that float32 and
+// `float32_shortest` finds, 17 for a float64, whose std.num's
+// `shortest_digits` finds), trailing zeros dropped:
 // plain digits up to its units, then a point and the rest, or `0.` and zeros
 // before them for a magnitude below 1; below 1e-4 and from 1e16 on, its
 // digits with a point after the first and the exponent (`1.5e-7`, `1e300`).
@@ -5897,47 +5967,30 @@ pub fun float_to_str(bits: int64, digits: int64) -> str {
         }
         return "0"
     }
-    let x = f64_of(mag as uint64)
-    // its decimal exponent: the greatest power of ten not above it
-    var lo: int64 = 0
-    var hi: int64 = 631
+    var n: int64 = 1
+    var m: uint64 = 0
     var at: int64 = -1
-    while lo <= hi {
-        let mid = (lo + hi) >> 1
-        if x < pow10_hi(mid) {
-            hi = mid - 1
-        } else {
-            at = mid
-            lo = mid + 1
+    if digits == 17 {
+        // a float64's by Schubfach: the fewest digits, the nearest of them
+        // (MYLA-911)
+        let d = num.shortest_digits(mag as uint64)
+        m = d.0
+        var rest = m / 10u64
+        while rest > 0u64 {
+            n += 1
+            rest = rest / 10u64
         }
-    }
-    // the fewest digits that read back as it: more digits, correctly
-    // rounded, are never farther from it, so a binary search finds them
-    // (`digits` always do)
-    var lo_n: int64 = 1
-    var hi_n = digits
-    while lo_n < hi_n {
-        let mid = (lo_n + hi_n) >> 1
-        if digits_reading_back(x, at, mid, mag as uint64, digits == 9).0 != 0u64 {
-            hi_n = mid
-        } else {
-            lo_n = mid + 1
-        }
-    }
-    var n = lo_n
-    var dn = decimal_digits(x, at, n)
-    if n < digits {
-        dn = digits_reading_back(x, at, n, mag as uint64, digits == 9)
-    }
-    var m = dn.0
-    at = dn.1
-    while n > 1 {
-        let q = m / 10u64
-        if m != q * 10u64 {
-            break
-        }
-        m = q
-        n -= 1
+        at = (d.1 as int64) + n - 1 + 323
+    } else if digits == 9 {
+        let f = float32_shortest(mag)
+        m = f.0
+        n = f.1
+        at = f.2
+    } else {
+        let f = float32_digits(mag, digits)
+        m = f.0
+        n = f.1
+        at = f.2
     }
     let exp = at - 323
     var sign: int64 = 0
@@ -6001,6 +6054,143 @@ pub fun float_to_str(bits: int64, digits: int64) -> str {
         }
     }
     return __str_of(p)
+}
+
+// A float32's fewest digits that read back as it (D155: read as a float64
+// and rounded), of the float64 bits `mag` of a positive float32: the
+// digits without trailing zeros, their count and the index of their
+// exponent (`at`, 323 for 10^0). Schubfach's (std.num's
+// `shortest_digits32`, which rounds a decimal to the float32 directly),
+// unless the double rounding can change them: only a decimal that rounds
+// to a float32 midpoint around it as a float64 reads back otherwise, so
+// when no decimal of as few digits does (the shortest that read back as
+// each midpoint have more), they are D155's. Else (5 of the 2^31 float32s,
+// MYLA-1080; tests/burn/test_float_print.py prints them) the search that
+// reads candidates back.
+fun float32_shortest(mag: int64) -> (uint64, int64, int64) {
+    let b = mag as uint64
+    let e64 = ((b >> 52) & 2047u64) as int64
+    // the float32's exponent of its last bit: 2^q its gap above
+    var q = e64 - 1023 - 23
+    if q < -149 {
+        q = -149
+    }
+    let x = f64_of(b)
+    let half = f64_of(((q - 1 + 1023) as uint64) << 52)
+    // below a power of two past the least normal, the gap is half as wide
+    let below = if (b & 4503599627370495u64) == 0u64 && q > -149 { half * 0.5 } else { half }
+    let d = num.shortest_digits32(f32_bits(b))
+    var n: int64 = 1
+    var rest = d.0 / 10u64
+    while rest > 0u64 {
+        n += 1
+        rest = rest / 10u64
+    }
+    let lo = x - below
+    let hi = x + half
+    if (near_grid(lo, d.1 as int64) && fewest_digits(__f64_bits(lo)) <= n) ||
+        (near_grid(hi, d.1 as int64) && fewest_digits(__f64_bits(hi)) <= n) {
+        return float32_digits(mag, 9)
+    }
+    return (d.0, n, (d.1 as int64) + n - 1 + 323)
+}
+
+// Whether `v` (a float32 midpoint, positive) lies within 10^-4 of a
+// multiple of 10^(e - 1), in units of it: a decimal of the digits at
+// exponent `e`, or fewer, can lie within half a float64's gap of it only
+// then (the scaling by a power of ten is off by less than 10^-5 of a unit
+// at the 10^10 units a float32 has at most), so the exact check is left
+// for those (about one midpoint in 5,000).
+fun near_grid(v: float64, e: int64) -> bool {
+    let p = 1 - e
+    var y = v
+    if p >= 0 {
+        y = v * pow10_hi(323 + p)
+    } else {
+        y = v / pow10_hi(323 - p)
+    }
+    let f = y - ((y as int64) as float64)
+    return f < 0.0001 || f > 0.9999
+}
+
+// The float32 bits of a float32's float64 bits `b`.
+#test(4607182418800017408u64)[1065353216u32] // 1
+#test(3936146074321813504u64)[1u32] // the least subnormal
+fun f32_bits(b: uint64) -> uint32 {
+    let sign = ((b >> 63) as uint32) << 31u32
+    let e64 = ((b >> 52) & 2047u64) as int64
+    let frac = b & 4503599627370495u64
+    if e64 >= 897 {
+        return sign | (((e64 - 896) as uint32) << 23u32) | ((frac >> 29u64) as uint32)
+    }
+    if e64 == 0 {
+        return sign
+    }
+    return sign | (((frac | 4503599627370496u64) >> ((926 - e64) as uint64)) as uint32)
+}
+
+// How many digits the shortest decimal that reads back as the float64 of
+// the bits `b` has.
+#test(4607182418800017408u64)[1i64]
+#test(4591870180066957722u64)[1i64]
+fun fewest_digits(b: uint64) -> int64 {
+    var m = num.shortest_digits(b).0
+    var n: int64 = 1
+    while m >= 10u64 {
+        n += 1
+        m = m / 10u64
+    }
+    return n
+}
+
+// A float32's fewest digits, up to `digits`, that read back as it (D155:
+// read as a float64 and rounded), found by reading candidates back: the
+// digits without trailing zeros, their count and the index of their
+// exponent (`at`, 323 for 10^0).
+fun float32_digits(mag: int64, digits: int64) -> (uint64, int64, int64) {
+    let x = f64_of(mag as uint64)
+    // its decimal exponent: the greatest power of ten not above it
+    var lo: int64 = 0
+    var hi: int64 = 631
+    var at: int64 = -1
+    while lo <= hi {
+        let mid = (lo + hi) >> 1
+        if x < pow10_hi(mid) {
+            hi = mid - 1
+        } else {
+            at = mid
+            lo = mid + 1
+        }
+    }
+    // the fewest digits that read back as it: more digits, correctly
+    // rounded, are never farther from it, so a binary search finds them
+    // (`digits` always do)
+    var lo_n: int64 = 1
+    var hi_n = digits
+    while lo_n < hi_n {
+        let mid = (lo_n + hi_n) >> 1
+        if digits_reading_back(x, at, mid, mag as uint64, digits == 9).0 != 0u64 {
+            hi_n = mid
+        } else {
+            lo_n = mid + 1
+        }
+    }
+    var n = lo_n
+    var dn = decimal_digits(x, at, n)
+    if n < digits {
+        dn = digits_reading_back(x, at, n, mag as uint64, digits == 9)
+    }
+    var m = dn.0
+    at = dn.1
+    while n > 1 {
+        let q = m / 10u64
+        if m != q * 10u64 {
+            break
+        }
+        m = q
+        n -= 1
+    }
+    return (m, n, at)
 }
 
 // `x`'s `n` significant digits, rounded, as an integer, and the index of its

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# gen_treesitter.sh: regenerate editor/tree-sitter-myla from grammar/myla.ebnf
-# (MYLA-77). Builds the grammar tool (tools/grammar), writes grammar.js and
-# queries/highlights.scm, then runs `tree-sitter generate` for src/ when the
-# tree-sitter CLI is available (TREE_SITTER, the package's node_modules, or
-# PATH).
+# gen_treesitter.sh: regenerate the editor grammars from grammar/myla.ebnf
+# (MYLA-77, MYLA-154). Builds the grammar tool (tools/grammar), writes the VS
+# Code extension's TextMate grammar and editor/tree-sitter-myla's grammar.js
+# and queries/highlights.scm, then runs `tree-sitter generate` for src/ when
+# the tree-sitter CLI is available (TREE_SITTER, the package's node_modules,
+# or PATH).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -12,6 +13,8 @@ if [ ! -x build/myla ]; then
     exit 1
 fi
 build/myla build tools/grammar/main.my -o build/grammar >/dev/null
+build/grammar textmate grammar/myla.ebnf tools/grammar/myla.tmLanguage.json vscode-extension/myla/syntaxes/myla.tmLanguage.json
+echo "wrote vscode-extension/myla/syntaxes/myla.tmLanguage.json"
 build/grammar treesitter grammar/myla.ebnf tools/grammar/highlights.scm editor/tree-sitter-myla
 echo "wrote editor/tree-sitter-myla/grammar.js and queries/highlights.scm"
 

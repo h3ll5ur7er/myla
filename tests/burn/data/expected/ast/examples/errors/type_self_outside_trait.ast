@@ -1,0 +1,2 @@
+(fun "identity" [(param "x" (tref "Self" []))] (tref "Self" []) (block [(return (name "x"))]) [] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

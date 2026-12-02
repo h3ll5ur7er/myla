@@ -1,0 +1,2 @@
+(import (ipath 0 ["std" "set"]) nil "set" false)
+(fun "main" [] nil (block [(vardecl "let" "s" nil (call (getfield (name "set") "of") [(list [(int 1 nil false) (int 2 nil false)])])) (for "x" nil nil (block [(exprstmt (call (name "print") [(name "x")]))]) (name "s"))]) [] [] nil false)

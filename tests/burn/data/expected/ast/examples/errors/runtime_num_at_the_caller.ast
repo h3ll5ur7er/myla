@@ -1,0 +1,2 @@
+(import (ipath 0 ["std" "num"]) nil "num" false)
+(fun "main" [] nil (block [(vardecl "let" "s" nil (call (getfield (name "num") "to_radix") [(int 255 nil false) (int 37 nil false)]))]) [] [] nil false)

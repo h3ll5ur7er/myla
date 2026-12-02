@@ -36,6 +36,40 @@ fun main() {
 | `for x in xs` | Visits a snapshot of the elements |
 | `xs == ys`, `xs != ys` | The same length and equal elements in turn, each compared as `==` compares it; for lists whose elements are `Eq` (D163). Tuples compare the same way. A list is compared element by element even with itself, or with a copy that shares its storage: `[nan] == [nan]` and `xs == xs` with a NaN in it are `false`, and a type's own `eq` runs ([[MYLA-415]]) |
 
+### `if` and `for` as elements
+
+In a list literal an element may be an `if` without a final `else` or a `for` (D316, [[MYLA-988]]): the `if` gives its branch's value when a branch holds and no element when none does (`else if` arms included), the `for` gives its block's value once a turn. A block ends with its value, as a match arm's block does, after any statements; that value may itself be an `if` without a final `else`, which filters. A value is one element, never spread: a block can't end with a `for`. An `if` with a final `else` is the ordinary value it always was.
+
+```myla
+fun view(editing: bool, items: [str]) -> [str] {
+    return ["header", if editing { "toolbar" }, for item in items { "row " + item }, "footer"]
+}
+
+fun main() {
+    for line in view(true, ["a", "b"]) { print(line) }
+    let evens = [for x in [1, 2, 3, 4, 5, 6] {
+        let half = x / 2
+        if half * 2 == x { x }
+    }]
+    print(evens.len())
+    let big: int64 = 5000000000
+    let mixed = [1, if big > 0 { big }]     // an [int64], as [1, big] would be
+    print(mixed[1])
+}
+// output:
+// header
+// toolbar
+// row a
+// row b
+// footer
+// 3
+// 5000000000
+```
+
+- The literal is built by pushes in the function it stands in, so `?`, `await` and `return` inside an element act as they do around it: `[0, for w in words { parse(w)? }]` gives up on the first word that doesn't parse.
+- The element type is inferred from the elements as a literal's is (MYLA-401): each `if`'s values and each `for`'s values stand as elements, checked where they stand (so `?` and `await` in a `for`'s values work in a list of nothing else), and a type expected of the list reaches them as it reaches a literal's (`let b: [uint8] = [1, if c { 2 }]`, [[MYLA-996]]).
+- `if let`, `while` and `match` aren't such elements (`match` is an ordinary value); a map literal takes none of them.
+
 ## Slices and indexes from the end
 
 `^n` counts from the end, in an index and in a slice's bounds: `xs[^1]` is the last element (D142, [[MYLA-280]]). A slice `xs[a:b]` is a new list of the elements from `a` up to, not including, `b`; `xs[a:]`, `xs[:b]` and `xs[:]` leave a bound out, and `xs[a:b:step]` takes every `step`-th, backwards for a negative step.
@@ -171,7 +205,7 @@ How values are rendered:
 
 - integers in decimal, unsigned ones without a sign;
 - `bool` as `true`/`false`; `char` as its UTF-8 glyph;
-- floats in the fewest significant digits that read back as the same value, a `float32`'s as that `float32` (D155): `6.0` prints `6`, `0.5` prints `0.5`, `0.1` prints `0.1`, `0.1 + 0.2` prints `0.30000000000000004`, and `0.1f32 + 0.2f32` prints `0.3`. In plain positional decimal from 1e-4 up to 1e16, outside it the digits with a point after the first and the exponent: `1.5e-7`, `1e16`, `1e300`, `3.4028235e38`. Special values print `nan`, `inf`, `-inf` and `-0`.
+- floats in the fewest significant digits that read back as the same value, a `float32`'s as that `float32` (D155): `6.0` prints `6`, `0.5` prints `0.5`, `0.1` prints `0.1`, `0.1 + 0.2` prints `0.30000000000000004`, and `0.1f32 + 0.2f32` prints `0.3`; of the decimals with the fewest digits, the nearest, a `float32`'s too (D334, [[MYLA-1080]]). In plain positional decimal from 1e-4 up to 1e16, outside it the digits with a point after the first and the exponent: `1.5e-7`, `1e16`, `1e300`, `3.4028235e38`. Special values print `nan`, `inf`, `-inf` and `-0`.
 
 ### Format specs
 

@@ -36,6 +36,7 @@ fun main() {
 | You want to… | Read |
 | --- | --- |
 | Run your first program, build the compiler, run the tests | [[Getting started]] |
+| Learn the language step by step, and why it is as it is | [[Tutorial]], [[Why Myla]] |
 | Learn or look up the language | [[Language]] |
 | Understand how the toolchain works inside | [[Architecture]] |
 | Change the compiler: tests, bootstrap, conventions | [[Development]] |

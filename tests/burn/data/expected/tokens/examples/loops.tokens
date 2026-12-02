@@ -1,0 +1,65 @@
+FUN 3 1 "fun" end=3:4
+IDENT 3 5 "main" end=3:9
+LPAREN 3 9 "(" end=3:10
+RPAREN 3 10 ")" end=3:11
+LBRACE 3 12 "{" end=3:13
+NEWLINE 4 1 "\\n" end=4:1
+VAR 5 5 "var" end=5:8
+IDENT 5 9 "sum" end=5:12
+ASSIGN 5 13 "=" end=5:14
+INT 5 15 "0" int=0 end=5:16
+NEWLINE 6 1 "\\n" end=6:1
+FOR 6 5 "for" end=6:8
+IDENT 6 9 "i" end=6:10
+IN 6 11 "in" end=6:13
+INT 6 14 "0" int=0 end=6:15
+DOTDOT 6 15 ".." end=6:17
+INT 6 17 "5" int=5 end=6:18
+LBRACE 6 19 "{" end=6:20
+NEWLINE 7 1 "\\n" end=7:1
+IDENT 7 9 "sum" end=7:12
+ASSIGN 7 13 "=" end=7:14
+IDENT 7 15 "sum" end=7:18
+PLUS 7 19 "+" end=7:20
+IDENT 7 21 "i" end=7:22
+NEWLINE 8 1 "\\n" end=8:1
+RBRACE 8 5 "}" end=8:6
+NEWLINE 9 1 "\\n" end=9:1
+IDENT 9 5 "print" end=9:10
+LPAREN 9 10 "(" end=9:11
+IDENT 9 11 "sum" end=9:14
+RPAREN 9 14 ")" end=9:15
+NEWLINE 10 1 "\\n" end=10:1
+VAR 12 5 "var" end=12:8
+IDENT 12 9 "n" end=12:10
+ASSIGN 12 11 "=" end=12:12
+INT 12 13 "3" int=3 end=12:14
+NEWLINE 13 1 "\\n" end=13:1
+WHILE 13 5 "while" end=13:10
+IDENT 13 11 "n" end=13:12
+GT 13 13 ">" end=13:14
+INT 13 15 "0" int=0 end=13:16
+LBRACE 13 17 "{" end=13:18
+NEWLINE 14 1 "\\n" end=14:1
+IDENT 14 9 "print" end=14:14
+LPAREN 14 14 "(" end=14:15
+IDENT 14 15 "n" end=14:16
+RPAREN 14 16 ")" end=14:17
+NEWLINE 15 1 "\\n" end=15:1
+IDENT 15 9 "n" end=15:10
+ASSIGN 15 11 "=" end=15:12
+IDENT 15 13 "n" end=15:14
+MINUS 15 15 "-" end=15:16
+INT 15 17 "1" int=1 end=15:18
+NEWLINE 16 1 "\\n" end=16:1
+RBRACE 16 5 "}" end=16:6
+NEWLINE 17 1 "\\n" end=17:1
+IDENT 17 5 "print" end=17:10
+LPAREN 17 10 "(" end=17:11
+IDENT 17 11 "n" end=17:12
+EQ 17 13 "==" end=17:15
+INT 17 16 "0" int=0 end=17:17
+RPAREN 17 17 ")" end=17:18
+NEWLINE 18 1 "\\n" end=18:1
+RBRACE 18 1 "}" end=18:2
+EOF 19 1 "" end=19:1

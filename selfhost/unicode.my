@@ -50,6 +50,8 @@ fun in_table(table: str, c: int32) -> bool {
 }
 
 // The 6 hex digits of `table` from `at`.
+#test("0000410010FFFF", 2)[16640]
+#test("0000410010FFFF", 8)[1114111] // capital hex digits
 fun hex6(table: str, at: int32) -> int32 {
     var v = 0
     for i in at..at + 6 {

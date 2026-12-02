@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(if (bool true) (block [(continue)]) nil)]) [] [] nil false)

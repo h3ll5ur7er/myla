@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(vardecl "let" "a" nil (list [(int 4000000000 nil false) (int 3 "u8" false)])) (exprstmt (call (name "print") [(index (name "a") (int 1 nil false))]))]) [] [] nil false)

@@ -1,5 +1,7 @@
 # Getting started
 
+Build the toolchain and run a first program here; then learn the language in the [[Tutorial]] (eleven short chapters, from a first program to concurrency), and read [[Why Myla]] for what it is for.
+
 [TOC]
 
 ## Requirements
@@ -145,6 +147,8 @@ build/myla build point.my -o point && ./point
 Every value-returning function in the examples carries `#test` cases; see [[Development/Conventions]]. The language itself is described in [[Language]].
 
 ## The examples, in reading order
+
+The [[Tutorial]]'s chapters follow this order and name the examples to read beside each.
 
 Each file in `examples/` is a runnable program with `#test` cases on its functions (`build/myla run examples/<file>`, `build/myla test examples/<file>`):
 

@@ -2,7 +2,7 @@
 
 Statement checking is `Checker.check_stmt` in [[selfhost/checker.my]].
 
-Statements are separated by line breaks, or by `;` to put several on one line: `let t = a; let u = b` (D61, [[Language/Lexical-structure]]).
+Statements are separated by line breaks, or by `;` to put several on one line: `let t = a; let u = b` (D61, [[Language/Lexical-structure]]). A long statement goes on over several lines inside brackets, after a line that ends with a binary operator, `=`, `=>`, `->` or `,`, and before a line that starts with `.name` or a binary operator other than `-` (D104 (3), D315): [[Language/Lexical-structure]] has the rules.
 
 [TOC]
 

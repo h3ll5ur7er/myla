@@ -7,7 +7,9 @@ byte-for-byte identical to the Python oracle's (`myla parse --canonical`). That
 is the v0.6b structural-AST gate from docs/Development/Testing.md. For a source
 with syntax errors, both report every error the parser recovers from, in order
 (MYLA-65, D80). The oracle's dumps are the retired Python parser's, recorded
-(`tests/burn/_golden.py`, MYLA-219).
+(`tests/burn/_golden.py`, MYLA-219); for the examples and the error corpus
+they are carried forward as pinned files (`tests/burn/data/expected/ast/`,
+`tests/burn/_expected.py`, MYLA-288), which hold an edited or a new file too.
 
 As with the lexer gate, the Myla parser runs as a *native binary* built by the
 self-hosted compiler, so the test needs a host that can build one (the
@@ -24,6 +26,7 @@ import tempfile
 import time
 import unittest
 
+from ._expected import corpus as expectation_corpus, expected, missing_message, stray
 from ._golden import NoGolden, answer_for_file, golden, recorded, recorded_examples
 from ._native import CAN_BUILD_NATIVE, SKIP_REASON, shown
 from ._continuation import continues_a_line
@@ -262,10 +265,12 @@ def _oracle(path: str) -> str:
     return answer_for_file(path, lambda: _canonical(source))
 
 
-# Parses that line continuation (D104 (3), MYLA-224) changed from the retired
-# Python parser's recording: the line break the error used to point at no
-# longer makes a token, so the error names the next one.
+# Parses that line continuation (D104 (3), MYLA-224; a line that ends with
+# `=`, MYLA-589) changed from the retired Python parser's recording: the line
+# break the error used to point at no longer makes a token, so the error
+# names the next one.
 SUPERSEDED: dict[str, str] = {
+    "expected_expression": "err 3 1 3:1-3:2 parse: expected an expression, found '}'",
     "split_ge_then_missing_value": "err 3 1 3:1-3:2 parse: expected an expression, found '}'",
     "impl_members": "err 4 16 4:16-4:17 parse: expected an expression, found '='\n"
                     "err 6 5 6:5-6:8 parse: expected a method ('fun ...') in impl block, found 'let'\n"
@@ -283,6 +288,17 @@ _RECEIVER_ERROR = "a method's first parameter must be 'self' or 'var self'"
 
 def _receiverless(expected: str) -> bool:
     return _RECEIVER_ERROR in expected
+
+
+# A " {" the garbling put after a call (`print(x) {`) opens the call's
+# trailing block since D320 (MYLA-990), which runs to a later "}": the parse
+# reads other tokens than the recording's from there, and its errors can
+# differ. Where a garbled line ends so, the parse is held to erring as the
+# recording did.
+def _opens_a_trailing_block(source: str, garbled: str) -> bool:
+    before = source.split("\n")
+    after = garbled.split("\n")
+    return any(a != b and re.search(r"\)\s*\{\s*$", a) for a, b in zip(after, before))
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
@@ -310,23 +326,27 @@ class SelfHostedParserParity(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         return proc.stdout.rstrip("\n")
 
-    def test_corpus_ast_parity(self) -> None:
+    def test_corpus_ast(self) -> None:
+        # every example and error-corpus file against its pinned tree or
+        # errors (MYLA-288, tests/burn/_expected.py): an edited or a new file
+        # is held to a pin of its own, where the recordings had no answer
         checked = errors = 0
-        for path in _corpus():
-            # in the file's subtest: a file changed since the retirement skips
-            # only itself (the recorded copies sort after lib/ and selfhost/)
+        for path in expectation_corpus():
             with self.subTest(file=os.path.relpath(path, _REPO)):
-                try:
-                    expected = _oracle(path)
-                except NoGolden:
-                    continue    # a file added to the corpus since has no recording: test_error_corpus holds it to the self-hosted CLI
                 actual = self._myla_parse(path)
-                self.assertEqual(actual, expected)
+                want = expected("ast", path, actual)
+                if want is None:
+                    self.fail(missing_message("ast", path))
+                self.assertEqual(actual, want)
                 checked += 1
-                errors += expected.startswith("err ")
-        # Guard against the corpus silently going empty.
-        self.assertGreater(checked, 25)
+                errors += want.startswith("err ")
+        # the floor: every file of the corpus compared, none skipped
+        self.assertEqual(checked, len(expectation_corpus()))
+        self.assertGreater(checked, 400)
         self.assertGreater(errors, 15)
+
+    def test_no_stray_ast_pins(self) -> None:
+        self.assertEqual(stray("ast"), [])
 
     def test_bodies_read_later_are_the_same(self) -> None:
         # MYLA-359: a file read as an implicit module is (each function's
@@ -545,7 +565,10 @@ class SelfHostedParserParity(unittest.TestCase):
                 with self.subTest(file=os.path.basename(path), seed=seed):
                     expected = _canonical(garbled)
                     mine = self._myla_parse_source(garbled)
-                    if self._continued(garbled) or _receiverless(expected):
+                    if mine == expected:
+                        several += expected.count("\nerr ") > 0
+                        continue
+                    if self._continued(garbled) or _receiverless(expected) or _opens_a_trailing_block(source, garbled):
                         # a line break the lexer leaves out since D104 (3): the
                         # recording parsed other tokens; errors still, no crash
                         self.assertEqual(mine.startswith("err "), expected.startswith("err "), mine)

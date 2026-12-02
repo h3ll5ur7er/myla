@@ -5,7 +5,6 @@ async fun ponder() -> int {
     return 42
 }
 
-#main
 async fun main() {
     print("Thinking...")
     let answer = await ponder()

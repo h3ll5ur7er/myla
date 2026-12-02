@@ -2,7 +2,7 @@
 id: MYLA-932
 title: "The self-hosted interpreter tool (interp_main) loads Linux's std.path_style on Windows: `fs.canonical` fails there"
 type: bug
-status: in-progress
+status: review
 priority: high
 labels: [interpreter, loader, windows]
 ---
@@ -15,4 +15,6 @@ Reproduced under Wine with `build/myla build selfhost/interp_main.my --target x8
 The test is right.
 
 - [x] interp_main loads the program with `for_host(argv[1], opts)` (as the driver's `load_for_host` does); the other tools that interpret or check a program on the host checked for the same: the driver's loads go through `load_for_host`/`load_for_target`, the REPL's through `for_host`; `play_main` runs only as wasm (its host's library is WASI's, the default), so it stays
-- [ ] Evidence: under Wine interp_main.exe now gives the canonical path (`Z:\…\w\t\f.txt`, before `NotFound`); on Linux the bootstrap's fixed point, check-seed, test_fs, test_selfhost_interp, test_platform_interface, test_stdio, test_std_modules pass. Left: test_fs `DirectoryParity` passes on the `burn-windows` job; on Linux nothing changes (the bootstrap's fixed point, test_fs, test_selfhost_cases)
+- [x] Evidence: under Wine interp_main.exe now gives the canonical path (`Z:\…\w\t\f.txt`, before `NotFound`); on Linux the bootstrap's fixed point, check-seed, test_fs, test_selfhost_interp, test_platform_interface, test_stdio, test_std_modules pass. Left: test_fs `DirectoryParity` passes on the `burn-windows` job; on Linux nothing changes (the bootstrap's fixed point, test_fs, test_selfhost_cases)
+
+**Native run** (lane N, round 8 wave 2): CI's `burn-windows` job ("Burn suites on Windows (native, windows-latest)", job 143305374251) on `8b195805` (2026-12-02): `test_fs` OK (skipped=2: `test_current_dir_removed` and `test_a_device_s_kind`, both marked for Windows, so `DirectoryParity.test_where_links_lead` ran and passed), `test_selfhost_interp` OK. Done.

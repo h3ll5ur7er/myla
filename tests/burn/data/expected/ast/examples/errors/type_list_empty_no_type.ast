@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(vardecl "let" "xs" nil (list [])) (exprstmt (call (name "print") [(call (getfield (name "xs") "len") [])]))]) [(attr "main" [] nil)] [] nil false)

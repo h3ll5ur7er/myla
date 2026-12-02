@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(vardecl "let" "n" nil (int 3 nil false)) (vardecl "let" "label" nil (match (binary ">" (name "n") (int 0 nil false)) [(arm (plit (bool true)) nil (block [(exprstmt (name "n"))])) (arm (pbind "%else") nil (block [(exprstmt (str "none"))]))])) (exprstmt (call (name "print") [(name "label")]))]) [] [] nil false)

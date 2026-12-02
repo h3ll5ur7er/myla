@@ -1,0 +1,5 @@
+//~ type error: a block after a call is its last argument, a function or a list, which builtin 'print' doesn't take
+// A builtin takes no trailing block (D320).
+fun main() {
+    print(1) { 2 }
+}

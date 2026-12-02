@@ -1,0 +1,36 @@
+FUN 4 1 "fun" end=4:4
+IDENT 4 5 "show" end=4:9
+LT 4 9 "<" end=4:10
+IDENT 4 10 "T" end=4:11
+COLON 4 11 ":" end=4:12
+IDENT 4 13 "geo" end=4:16
+DOT 4 16 "." end=4:17
+IDENT 4 17 "Show" end=4:21
+GT 4 21 ">" end=4:22
+LPAREN 4 22 "(" end=4:23
+IDENT 4 23 "v" end=4:24
+COLON 4 24 ":" end=4:25
+IDENT 4 26 "T" end=4:27
+RPAREN 4 27 ")" end=4:28
+ARROW 4 29 "->" end=4:31
+IDENT 4 32 "int" end=4:35
+LBRACE 4 36 "{" end=4:37
+NEWLINE 5 1 "\\n" end=5:1
+RETURN 5 5 "return" end=5:11
+INT 5 12 "0" int=0 end=5:13
+NEWLINE 6 1 "\\n" end=6:1
+RBRACE 6 1 "}" end=6:2
+NEWLINE 7 1 "\\n" end=7:1
+FUN 8 1 "fun" end=8:4
+IDENT 8 5 "main" end=8:9
+LPAREN 8 9 "(" end=8:10
+RPAREN 8 10 ")" end=8:11
+LBRACE 8 12 "{" end=8:13
+NEWLINE 9 1 "\\n" end=9:1
+IDENT 9 5 "print" end=9:10
+LPAREN 9 10 "(" end=9:11
+INT 9 11 "0" int=0 end=9:12
+RPAREN 9 12 ")" end=9:13
+NEWLINE 10 1 "\\n" end=10:1
+RBRACE 10 1 "}" end=10:2
+EOF 11 1 "" end=11:1

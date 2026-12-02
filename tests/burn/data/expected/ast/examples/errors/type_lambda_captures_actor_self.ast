@@ -1,0 +1,3 @@
+(actor "Counter" [(field "count" (tref "int" []))] [] [] false)
+(impl (tref "Counter" []) [(fun "reader" [] (ftype [] (tref "int" [])) (block [(return (lambda [] nil (getfield (name "self") "count")))]) [] [] "self" false)] [] nil [])
+(fun "main" [] nil (block []) [] [] nil false)

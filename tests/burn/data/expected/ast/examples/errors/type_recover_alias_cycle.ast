@@ -1,0 +1,4 @@
+(typealias "A" (tref "B" []) [] false)
+(typealias "B" (ltype (tref "A" [])) [] false)
+(fun "count" [(param "a" (tref "A" []))] (tref "int" []) (block [(return (call (getfield (name "a") "len") []))]) [] [] nil false)
+(fun "main" [] nil (block [(vardecl "let" "x" (tref "B" []) (list [])) (vardecl "let" "y" (tref "int" []) (str "s"))]) [] [] nil false)

@@ -1,0 +1,3 @@
+(async-fun "fetch" [(param "n" (tref "int" []))] (tref "int" []) (block [(return (name "n"))]) [] [] nil false)
+(async-fun "forgot" [] (tref "int" []) (block [(return (call (name "fetch") [(int 1 nil false)]))]) [] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

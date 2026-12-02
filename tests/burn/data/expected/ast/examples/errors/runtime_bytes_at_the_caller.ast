@@ -1,0 +1,2 @@
+(import (ipath 0 ["std" "bytes"]) nil "bytes" false)
+(fun "main" [] nil (block [(vardecl "var" "w" nil (call (getfield (name "bytes") "msb_writer") [])) (exprstmt (call (getfield (name "w") "put_bits") [(int 1 "u32" false) (int 33 nil false)]))]) [] [] nil false)

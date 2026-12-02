@@ -1,0 +1,5 @@
+runtime error: insert: index 5 out of bounds for a list of 2
+  --> examples/errors/runtime_list_at_the_caller.my:8:14
+  |
+8 |     xs.insert(5, 3)
+  |     ^^^^^^^^^^^^^^^

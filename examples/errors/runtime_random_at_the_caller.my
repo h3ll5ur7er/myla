@@ -1,0 +1,11 @@
+//~ runtime error: int_in: the range 3..3 is empty
+//~ native: runtime error: int_in: the range 3..3 is empty
+//~ span: r.int_in(3, 3)
+// A mistake in the call of std.random points at the call, not into the
+// library (`#track_caller`, MYLA-628).
+import std.random as random
+
+fun main() {
+    var r = random.seeded(1u64)
+    let x = r.int_in(3, 3)
+}

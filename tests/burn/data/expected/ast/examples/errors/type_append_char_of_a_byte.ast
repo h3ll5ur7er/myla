@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(vardecl "var" "sb" nil (call (name "StringBuilder") [])) (vardecl "let" "b" (tref "uint8" []) (int 97 nil false)) (exprstmt (call (getfield (name "sb") "append_char") [(name "b")])) (exprstmt (call (name "print") [(call (getfield (name "sb") "build") [])]))]) [(attr "main" [] nil)] [] nil false)

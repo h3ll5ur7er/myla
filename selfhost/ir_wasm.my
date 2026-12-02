@@ -22,7 +22,7 @@
 
 from .checker import Type, subst_type
 from .codegen import CodeGen, is_aggregate, int_width_cg, is_tfloat32, is_aggregate_opt, is_cell_t, is_tfunc, tls_offset
-from .ir import IrFunc, IrBlock, Inst, Term, Slot, ENV_WORD, ends_in_call, Intrinsic, is_xchg, is_rc_dec, inst_uses, inst_defs, term_uses
+from .ir import IrFunc, IrBlock, Inst, Term, Slot, ENV_WORD, ends_in_call, Intrinsic, is_xchg, is_rc_dec, inst_uses, inst_defs, term_uses, ir_func_of, test_slot  // the last two: IR for #test cases (MYLA-184)
 from .ir_x86 import slots_at, cell_positions, frame_size, tail_call_at, drops_after_free, passes_frame_address, frame_addresses
 from .ir_util import int_in, is_char_type, is_float_type, reachable_blocks, wrapped
 
@@ -1452,6 +1452,8 @@ pub fun wasm_sig(n: int32) -> str {
 }
 
 // Whether `f` is a lambda's body, which takes its environment (D130).
+#test(ir_func_of([test_slot(Type.TInt(32, true), 8), Slot { name: "__env", ty: Type.TPtr, size: 8, word: -2, owns: false, inline: false, scope: -1 }], [], []))[true]
+#test(ir_func_of([Slot { name: "x", ty: Type.TInt(32, true), size: 8, word: 0, owns: false, inline: false, scope: -1 }], [], []))[false] // a parameter's slot
 fun has_env_slot(f: IrFunc) -> bool {
     for s in f.slots { if s.word == ENV_WORD { return true } }
     return false

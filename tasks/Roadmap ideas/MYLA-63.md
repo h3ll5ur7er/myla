@@ -11,7 +11,7 @@ A SwiftUI-like way to build user interfaces: views as values composed from small
 > [!NOTE]
 > **On hold** (2026-10-25) until the rest fits: correct toolchains, the IR, concurrency ([[MYLA-61]]) and a project tool ([[MYLA-64]]) come first.
 
-A design brainstorm (2026-11-18, brought up to date with master on 2026-11-27), nothing decided yet: [[Project/GUI-plan]].
+A design brainstorm (2026-11-18, brought up to date with master on 2026-11-27), nothing decided yet: [[Project/GUI-plan]]. Decided since: the window layer is `std.window` (D314). Its foundations are tasks of round 8 ([[Project/Follow-up-plan#round-8-2026-12-01]]): [[MYLA-976]] to [[MYLA-986]], the language changes [[MYLA-589]] and [[MYLA-987]] to [[MYLA-991]], and [[MYLA-992]].
 
 ## Graphics without libc
 

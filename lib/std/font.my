@@ -2,7 +2,9 @@
 // `.ttc` collections, glyph outlines as std.draw paths, glyph masks
 // rasterised unhinted at a quarter of a pixel, and a simple text layout:
 // characters to glyphs through `cmap`, advances, `kern` pairs, lines broken
-// at spaces within a width and at `\n`, left, centred or right aligned.
+// within a width at Unicode's line-break opportunities and at `\n`, carets
+// at grapheme clusters (std.unicode, MYLA-1050), left, centred or right
+// aligned.
 //
 // A font is untrusted input. `parse` checks the tables it keeps (their
 // places in the file and the lengths of their arrays); the glyphs are read
@@ -20,10 +22,17 @@ from std.draw import Path, Seg, Mask, Paint, Canvas, FillRule
 import std.image as image
 from std.image import Image, Layout, Rect
 from std.vector32 import Vec2, vec2
+from std.matrix32 import Mat3, translation2d, scaling2d
 import std.float as fl // floor, round, trunc, sqrt, is_finite, to_bits
 import std.list as list_m // filled
 import std.map as map_m // get
 import std.option as option_m // unwrap_or, expect in the tests
+import std.str as str_m // to_lower, ends_with
+import std.fs as fs
+import std.process as process // env
+from std.io import SeekFrom
+from std.platform import TARGET
+import std.unicode as unicode // grapheme_ranges, line_breaks
 
 // How deep composite glyphs may nest (a component of a component …).
 pub const MAX_DEPTH: int = 8
@@ -75,8 +84,9 @@ impl Format for FontError {
     }
 }
 
-// A parsed face. The first seven fields are its names and metrics (font
-// units); the others say where its tables are in `data` (the whole file).
+// A parsed face. The first nine fields are its names, metrics (font
+// units) and style; the others say where its tables are in `data` (the
+// whole file).
 pub struct Font {
     family: str,
     style: str,
@@ -87,6 +97,10 @@ pub struct Font {
     descender: int,
     line_gap: int,
     glyph_count: int,
+    // the weight class (100 thin to 900 black, 400 regular, 700 bold) and
+    // the slope: OS/2's, else head's macStyle
+    weight: int,
+    italic: bool,
     data: [uint8],
     loca: int,
     long_loca: bool,
@@ -270,11 +284,38 @@ pub fun parse(b: [uint8], index: int = 0) -> Result<Font, FontError> {
     let (name, name_len) = t.find("name")?
     let family = if name >= 0 { name_string(b, name, name + name_len, 1) } else { "" }
     let style = if name >= 0 { name_string(b, name, name + name_len, 2) } else { "" }
+    let (weight, italic) = face_style(b, os2, os2_len, u16at(b, head + 44))
 
     return Ok(Font { family: family, style: style, units_per_em: upem, ascender: ascender, descender: descender,
-        line_gap: line_gap, glyph_count: glyphs, data: b, loca: loca, long_loca: loca_format == 1, glyf: glyf,
+        line_gap: line_gap, glyph_count: glyphs, weight: weight, italic: italic, data: b, loca: loca, long_loca: loca_format == 1, glyf: glyf,
         glyf_end: glyf + glyf_len, hmtx: hmtx, hmtx_end: hmtx + hmtx_len, hmetrics: hmetrics, cmap: sub,
         cmap_end: cmap_off + cmap_len, cmap_format: format, kern: kern, kern_pairs: pairs })
+}
+
+// A face's weight class and slope: OS/2's `usWeightClass` (100 to 1000;
+// 1 to 9 as hundreds, as some old fonts have it) and its `fsSelection`
+// bits ITALIC and OBLIQUE, from the table at `os2` (-1 for none) `len`
+// bytes long, else head's `macStyle` bits (bold: 700, italic).
+#test([0u8, 0u8, 0u8, 0u8, 2u8, 188u8], 0, 6, 0)[(700, false)]
+#test([0u8, 0u8, 0u8, 0u8, 0u8, 7u8], 0, 6, 0)[(700, false)]
+#test([], -1, 0, 3)[(700, true)]
+#test([], -1, 0, 0)[(400, false)]
+fun face_style(b: [uint8], os2: int, len: int, mac: int) -> (int, bool) {
+    var weight = 0
+    var italic = (mac & 2) != 0
+    if os2 >= 0 && len >= 6 {
+        weight = u16at(b, os2 + 4)
+        if weight >= 1 && weight <= 9 {
+            weight *= 100
+        }
+    }
+    if os2 >= 0 && len >= 64 && (u16at(b, os2 + 62) & 0x201) != 0 {
+        italic = true
+    }
+    if weight < 1 || weight > 1000 {
+        weight = if (mac & 1) != 0 { 700 } else { 400 }
+    }
+    return (weight, italic)
 }
 
 // The number of faces in a font file: a collection's count, 1 for a font,
@@ -1126,10 +1167,22 @@ pub enum Align {
     Right
 }
 
+// Where a text that doesn't fit is cut, and an ellipsis put: not at all,
+// at its end, in its middle or at its start.
+#derive(Eq)
+pub enum Truncation {
+    Off
+    End
+    Middle
+    Start
+}
+
 // A layout's options: `max_width` in pixels (0 for no wrapping), the
 // alignment, the line height as a factor of the font's (ascender minus
-// descender plus line gap), a tab's width in spaces, and whether the
-// `kern` table's pairs apply.
+// descender plus line gap), a tab's width in spaces, whether the `kern`
+// table's pairs apply, the most lines (0 for any number), where a text
+// that doesn't fit is cut, and whether a word wider than `max_width` is
+// broken inside.
 #derive(Eq)
 pub struct LayoutOptions {
     max_width: float32,
@@ -1137,18 +1190,22 @@ pub struct LayoutOptions {
     line_height: float32,
     tab: int,
     kerning: bool,
+    max_lines: int,
+    truncation: Truncation,
+    break_words: bool,
 }
 
 // No wrapping, left aligned, the font's line height, tabs of 4 spaces,
-// kerned.
-#test()[LayoutOptions { max_width: 0.0f32, align: Align.Left, line_height: 1.0f32, tab: 4, kerning: true }]
+// kerned, any number of lines, nothing cut, words kept whole.
+#test()[LayoutOptions { max_width: 0.0f32, align: Align.Left, line_height: 1.0f32, tab: 4, kerning: true, max_lines: 0, truncation: Truncation.Off, break_words: false }]
 pub fun layout_options() -> LayoutOptions {
-    return LayoutOptions { max_width: 0.0, align: Align.Left, line_height: 1.0, tab: 4, kerning: true }
+    return LayoutOptions { max_width: 0.0, align: Align.Left, line_height: 1.0, tab: 4, kerning: true, max_lines: 0,
+        truncation: Truncation.Off, break_words: false }
 }
 
 impl LayoutOptions {
     // A copy wrapping at `w` pixels.
-    #test(layout_options(), 80.0f32)[LayoutOptions { max_width: 80.0f32, align: Align.Left, line_height: 1.0f32, tab: 4, kerning: true }]
+    #test(layout_options(), 80.0f32)[LayoutOptions { max_width: 80.0f32, align: Align.Left, line_height: 1.0f32, tab: 4, kerning: true, max_lines: 0, truncation: Truncation.Off, break_words: false }]
     fun with_max_width(self, w: float32) -> LayoutOptions {
         var o = self
         o.max_width = w
@@ -1156,7 +1213,7 @@ impl LayoutOptions {
     }
 
     // A copy aligned by `a`.
-    #test(layout_options(), Align.Right)[LayoutOptions { max_width: 0.0f32, align: Align.Right, line_height: 1.0f32, tab: 4, kerning: true }]
+    #test(layout_options(), Align.Right)[LayoutOptions { max_width: 0.0f32, align: Align.Right, line_height: 1.0f32, tab: 4, kerning: true, max_lines: 0, truncation: Truncation.Off, break_words: false }]
     fun with_align(self, a: Align) -> LayoutOptions {
         var o = self
         o.align = a
@@ -1164,7 +1221,7 @@ impl LayoutOptions {
     }
 
     // A copy with lines `k` times the font's line height apart.
-    #test(layout_options(), 1.5f32)[LayoutOptions { max_width: 0.0f32, align: Align.Left, line_height: 1.5f32, tab: 4, kerning: true }]
+    #test(layout_options(), 1.5f32)[LayoutOptions { max_width: 0.0f32, align: Align.Left, line_height: 1.5f32, tab: 4, kerning: true, max_lines: 0, truncation: Truncation.Off, break_words: false }]
     fun with_line_height(self, k: float32) -> LayoutOptions {
         var o = self
         o.line_height = k
@@ -1172,7 +1229,7 @@ impl LayoutOptions {
     }
 
     // A copy with tabs `n` spaces wide.
-    #test(layout_options(), 8)[LayoutOptions { max_width: 0.0f32, align: Align.Left, line_height: 1.0f32, tab: 8, kerning: true }]
+    #test(layout_options(), 8)[LayoutOptions { max_width: 0.0f32, align: Align.Left, line_height: 1.0f32, tab: 8, kerning: true, max_lines: 0, truncation: Truncation.Off, break_words: false }]
     fun with_tab(self, n: int) -> LayoutOptions {
         var o = self
         o.tab = n
@@ -1180,26 +1237,99 @@ impl LayoutOptions {
     }
 
     // A copy kerned or not.
-    #test(layout_options(), false)[LayoutOptions { max_width: 0.0f32, align: Align.Left, line_height: 1.0f32, tab: 4, kerning: false }]
+    #test(layout_options(), false)[LayoutOptions { max_width: 0.0f32, align: Align.Left, line_height: 1.0f32, tab: 4, kerning: false, max_lines: 0, truncation: Truncation.Off, break_words: false }]
     fun with_kerning(self, on: bool) -> LayoutOptions {
         var o = self
         o.kerning = on
         return o
     }
+
+    // A copy with at most `n` lines (0 for any number): the lines past
+    // them are left out, and with a truncation the last one kept ends in an
+    // ellipsis.
+    #test(layout_options(), 2)[LayoutOptions { max_width: 0.0f32, align: Align.Left, line_height: 1.0f32, tab: 4, kerning: true, max_lines: 2, truncation: Truncation.Off, break_words: false }]
+    fun with_max_lines(self, n: int) -> LayoutOptions {
+        var o = self
+        o.max_lines = n
+        return o
+    }
+
+    // A copy that cuts a text that doesn't fit where `t` says, with an
+    // ellipsis: the last line past `max_lines`, and a line wider than
+    // `max_width`.
+    #test(layout_options(), Truncation.Middle)[LayoutOptions { max_width: 0.0f32, align: Align.Left, line_height: 1.0f32, tab: 4, kerning: true, max_lines: 0, truncation: Truncation.Middle, break_words: false }]
+    fun with_truncation(self, t: Truncation) -> LayoutOptions {
+        var o = self
+        o.truncation = t
+        return o
+    }
+
+    // A copy that breaks a word wider than `max_width` inside, between
+    // characters, or keeps it whole.
+    #test(layout_options(), true)[LayoutOptions { max_width: 0.0f32, align: Align.Left, line_height: 1.0f32, tab: 4, kerning: true, max_lines: 0, truncation: Truncation.Off, break_words: true }]
+    fun with_break_words(self, on: bool) -> LayoutOptions {
+        var o = self
+        o.break_words = on
+        return o
+    }
 }
 
 // A glyph placed: its pen position on its line's baseline, in pixels from
-// the layout's top left corner.
+// the layout's top left corner, the byte offset in the text of the
+// character it shows, and the face it comes from (an index of a font
+// set's faces; 0 for a layout with one font).
 #derive(Eq)
 pub struct Placed {
     glyph: int,
     x: float32,
     y: float32,
+    offset: int,
+    face: int,
+}
+
+// A line of a layout: the bytes of the text it holds (`start` to `end`:
+// the spaces and tabs at its end included, the `\n` that ends it not), its
+// baseline from the layout's top, its left edge (where the alignment put
+// it) and its advance (the pen after its last character, trailing spaces
+// and tabs included), in pixels.
+#derive(Eq)
+pub struct TextLine {
+    start: int,
+    end: int,
+    baseline: float32,
+    x: float32,
+    advance: float32,
+}
+
+// Where a caret stands before the character at byte `offset` of the text:
+// `x` pixels from the layout's left, on the line `line` (an index of
+// `text_lines`).
+#derive(Eq)
+pub struct CaretStop {
+    offset: int,
+    x: float32,
+    line: int,
+}
+
+// A rectangle in pixels from the layout's top left corner (a selection's
+// part on one line).
+#derive(Eq)
+pub struct TextRect {
+    x: float32,
+    y: float32,
+    w: float32,
+    h: float32,
 }
 
 // Text laid out: its glyphs (not the spaces, tabs and line breaks), the
 // widest line's advance, the height from the first line's ascender to the
-// last line's descender, the number of lines, and the size.
+// last line's descender, the number of lines, and the size. Then where
+// every character is: the lines (one for an empty text too, where its
+// caret stands), a caret stop for every character and one for the text's
+// end, in the order of their offsets, and the font's ascent and descent in
+// pixels (both positive), a caret's extent above and below a baseline.
+// `truncated` says whether lines were left out (`max_lines`) or cut with an
+// ellipsis (the truncation).
 #derive(Eq)
 pub struct TextLayout {
     glyphs: [Placed],
@@ -1207,21 +1337,170 @@ pub struct TextLayout {
     height: float32,
     lines: int,
     px: float32,
+    text_lines: [TextLine],
+    stops: [CaretStop],
+    ascent: float32,
+    descent: float32,
+    truncated: bool,
 }
 
+impl TextLayout {
+    // The index of the last stop at or before byte `offset` (the first
+    // for an offset before the text).
+    fun stop_index(self, offset: int) -> int {
+        var lo = 0
+        var hi = self.stops.len() - 1
+        while lo < hi {
+            let mid = (lo + hi + 1) / 2
+            if self.stops[mid].offset <= offset {
+                lo = mid
+            } else {
+                hi = mid - 1
+            }
+        }
+        return lo
+    }
+
+    // Where the caret stands before the character at byte `offset`:
+    // `(x, y, height)`, its top `(x, y)` from the layout's top left corner,
+    // in pixels. An offset inside a character is that character's; one
+    // before the text its start, one past it its end. At a wrapped line's
+    // break the caret stands at the next line's start; at a `\n` it stands
+    // at its line's end, trailing spaces included.
+    #test(layout(tiny(), "AB A", 10.0f32, layout_options().with_max_width(25.0f32)), 3)[(0.0f32, 11.0f32, 10.0f32)] // the second line's start
+    #test(layout(tiny(), "AB A", 10.0f32, layout_options()), 4)[(32.0f32, 0.0f32, 10.0f32)] // the end
+    fun caret(self, offset: int) -> (float32, float32, float32) {
+        let st = self.stops[self.stop_index(offset)]
+        let ln = self.text_lines[st.line]
+        return (st.x, ln.baseline - self.ascent, self.ascent + self.descent)
+    }
+
+    // The byte offset nearest the point `(x, y)` (a click, in pixels from
+    // the layout's top left corner): on the line whose top is the last at
+    // or above `y` (the first line above it, the last below), the caret
+    // stop of that line nearest `x`, which is the nearer side of the
+    // character under it. A wrapped line's end is its last character's
+    // start, since the offset after it stands on the next line.
+    #test(layout(tiny(), "AB A", 10.0f32, layout_options()), 13.0f32, 5.0f32)[1]
+    #test(layout(tiny(), "AB A", 10.0f32, layout_options()), 15.0f32, 5.0f32)[2] // nearer B's end
+    #test(layout(tiny(), "AB A", 10.0f32, layout_options().with_max_width(25.0f32)), 40.0f32, 30.0f32)[4] // below the last line
+    fun offset_at(self, x: float32, y: float32) -> int {
+        var k = 0
+        for i in 1..self.text_lines.len() {
+            if self.text_lines[i].baseline - self.ascent <= y {
+                k = i
+            }
+        }
+        // the first stop of line k
+        var lo = 0
+        var hi = self.stops.len() - 1
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if self.stops[mid].line < k {
+                lo = mid + 1
+            } else {
+                hi = mid
+            }
+        }
+        var best = lo
+        var dist = (x - self.stops[lo].x).abs()
+        var i = lo + 1
+        while i < self.stops.len() && self.stops[i].line == k {
+            let d = (x - self.stops[i].x).abs()
+            if d < dist {
+                best = i
+                dist = d
+            }
+            i += 1
+        }
+        return self.stops[best].offset
+    }
+
+    // The caret's x on line `k` at byte `offset` within it, its end
+    // included.
+    fun x_on(self, k: int, offset: int) -> float32 {
+        let ln = self.text_lines[k]
+        if offset >= ln.end {
+            return ln.x + ln.advance
+        }
+        return self.stops[self.stop_index(offset)].x
+    }
+
+    // The rectangles that show the bytes `start` to `end` (either order)
+    // selected: one a line the range touches, from the caret at its first
+    // character to the caret after its last on that line, a caret's height
+    // tall. An empty range gives none.
+    #test(layout(tiny(), "AB A", 10.0f32, layout_options()), 1, 3)[[TextRect { x: 9.5f32, y: 0.0f32, w: 12.5f32, h: 10.0f32 }]]
+    #test(layout(tiny(), "AB A", 10.0f32, layout_options()), 2, 2)[[]]
+    fun selection_rects(self, start: int, end: int) -> [TextRect] {
+        let last = self.stops[^1].offset
+        var a = if start < end { start } else { end }
+        var b = if start < end { end } else { start }
+        a = if a < 0 { 0 } else if a > last { last } else { a }
+        b = if b < 0 { 0 } else if b > last { last } else { b }
+        var out: [TextRect] = []
+        for k in 0..self.text_lines.len() {
+            let ln = self.text_lines[k]
+            let lo = if a > ln.start { a } else { ln.start }
+            let hi = if b < ln.end { b } else { ln.end }
+            if lo < hi {
+                let x0 = self.x_on(k, lo)
+                let x1 = self.x_on(k, hi)
+                out.push(TextRect { x: x0, y: ln.baseline - self.ascent, w: x1 - x0, h: self.ascent + self.descent })
+            }
+        }
+        return out
+    }
+}
+
+// A character of the text as the layout keeps it: its byte offset, its
+// glyph (-1 for none: a space, a tab, a `\n`, a control character; in a
+// word not yet placed, `SPACE_ITEM` or `TAB_ITEM` for a space or a tab
+// inside it), its pen position from its line's start, and whether a caret
+// stops before it (a grapheme cluster starts there).
+struct Item {
+    off: int,
+    glyph: int,
+    x: float64,
+    stop: bool,
+}
+
+const SPACE_ITEM: int = -2
+const TAB_ITEM: int = -3
+
+// A finished line: its first item, its bytes, its advance (trailing
+// spaces included) and its width (without them).
+struct LineRec {
+    first: int,
+    start: int,
+    end: int,
+    advance: float64,
+    width: float64,
+}
+
+// Lays text out. A glyph is named by a code, `face << 16 | glyph`, so that
+// a font set's faces can share the layout (a face has at most 65535
+// glyphs); the code of the first face's glyph is the glyph.
 struct Layouter {
+    faces: [Font],
+    scales: [float64],
+    // the first face and its scale, the common case's
     f: Font,
     s: float64,
     max_w: float64,
     tab_w: float64,
     kerning: bool,
+    break_words: bool,
     space: int,
-    // the glyphs so far, x from their line's start, and each line's first
-    // glyph and width
-    gs: [int],
-    xs: [float64],
-    starts: [int],
-    widths: [float64],
+    // whether a grapheme cluster starts at each character of the text (and
+    // at its end): where carets stop and words and truncations may be cut
+    cluster: [bool],
+    // the items so far, each line's, and the current line's first item and
+    // first byte
+    items: [Item],
+    recs: [LineRec],
+    first: int,
+    start: int,
     // the current line
     pen: float64,
     prev: int,
@@ -1230,23 +1509,49 @@ struct Layouter {
 }
 
 impl Layouter {
-    // The kerning of a pair in pixels.
+    // The kerning of a pair of glyph codes in pixels: 0 across faces.
     fun kern(self, a: int, b: int) -> float64 {
-        return if self.kerning { (self.f.kerning(a, b) as float64) * self.s } else { 0.0 }
+        let fa = a >> 16
+        if !self.kerning || fa != b >> 16 {
+            return 0.0
+        }
+        if fa == 0 {
+            return (self.f.kerning(a, b) as float64) * self.s
+        }
+        return (self.faces[fa].kerning(a & 0xFFFF, b & 0xFFFF) as float64) * self.scales[fa]
     }
 
-    fun finish_line(var self) {
-        self.starts.push(self.gs.len())
-        self.widths.push(self.line_end)
+    // The code of `c`'s glyph in the first face that has it, else the
+    // first face's `.notdef` (0).
+    fun lookup(self, c: char) -> int {
+        let g0 = self.f.glyph(c)
+        if g0 != 0 || self.faces.len() == 1 {
+            return g0
+        }
+        for i in 1..self.faces.len() {
+            let g = self.faces[i].glyph(c)
+            if g != 0 {
+                return (i << 16) | g
+            }
+        }
+        return 0
+    }
+
+    // Ends the current line at byte `end`; the next starts at byte `next`.
+    fun finish_line(var self, end: int, next: int) {
+        self.recs.push(LineRec { first: self.first, start: self.start, end: end, advance: self.pen, width: self.line_end })
+        self.first = self.items.len()
+        self.start = next
         self.pen = 0.0
         self.prev = -1
         self.line_end = 0.0
         self.has_word = false
     }
 
-    // A run of spaces and tabs.
-    fun space_run(var self, cs: [char], i0: int, i1: int) {
+    // A run of spaces and tabs, at the bytes `offs`.
+    fun space_run(var self, cs: [char], offs: [int], i0: int, i1: int) {
         for i in i0..i1 {
+            self.items.push(Item { off: offs[i], glyph: -1, x: self.pen, stop: self.cluster[i] })
             if cs[i] == '\t' {
                 if self.tab_w > 0.0 {
                     self.pen = ((self.pen / self.tab_w).floor() + 1.0) * self.tab_w
@@ -1257,48 +1562,387 @@ impl Layouter {
                 if self.prev >= 0 {
                     self.pen += self.kern(self.prev, g)
                 }
-                self.pen += (self.f.advance(g) as float64) * self.s
+                self.pen += self.adv(g)
                 self.prev = g
             }
         }
     }
 
-    // A word's glyphs, from the current pen; a new line first if it would
-    // pass the width.
-    fun word(var self, gs: [int]) {
-        if gs.len() == 0 {
+    // A word's characters, from the current pen; a new line first if it
+    // would pass the width, and with `break_words` as many lines as a word
+    // wider than the width needs, the most characters that fit on each (at
+    // least one).
+    fun word(var self, w: [Item]) {
+        var glyphs = 0
+        for it in w {
+            if it.glyph >= 0 {
+                glyphs += 1
+            }
+        }
+        if glyphs == 0 {
+            // control characters only: carets stop there, the pen stays
+            for it in w {
+                self.items.push(Item { off: it.off, glyph: -1, x: self.pen, stop: it.stop })
+            }
             return
         }
-        var end = self.place(gs, self.pen, self.prev)
-        if self.max_w > 0.0 && self.has_word && end.0 > self.max_w {
-            self.finish_line()
-            end = self.place(gs, 0.0, -1)
+        var r = self.place(w, self.pen, self.prev)
+        if self.max_w > 0.0 && self.has_word && r.0 > self.max_w {
+            self.finish_line(w[0].off, w[0].off)
+            r = self.place(w, 0.0, -1)
         }
-        for i in 0..gs.len() {
-            self.gs.push(gs[i])
-            self.xs.push(end.1[i])
+        var rest = w
+        while self.break_words && self.max_w > 0.0 && r.0 > self.max_w && rest.len() > 1 {
+            let placed = r.1
+            var k = 1
+            while k < rest.len() && self.after(placed[k]) <= self.max_w {
+                k += 1
+            }
+            // whole clusters: back to the start of the one that doesn't
+            // fit, or on to the end of the first
+            while k > 0 && k < rest.len() && !rest[k].stop {
+                k -= 1
+            }
+            if k == 0 {
+                k = 1
+                while k < rest.len() && !rest[k].stop {
+                    k += 1
+                }
+                if k == rest.len() {
+                    break
+                }
+            }
+            self.push_placed(placed[:k], self.after(placed[k - 1]))
+            self.finish_line(rest[k].off, rest[k].off)
+            rest = rest[k:]
+            r = self.place(rest, 0.0, -1)
         }
-        self.pen = end.0
-        self.line_end = end.0
-        self.prev = gs[^1]
+        self.push_placed(r.1, r.0)
+    }
+
+    // The pen after a placed item.
+    fun after(self, it: Item) -> float64 {
+        return it.x + self.adv(it.glyph)
+    }
+
+    // A glyph's advance in pixels, 0 for none.
+    fun adv(self, g: int) -> float64 {
+        if g < 0 {
+            return 0.0
+        }
+        if g < 0x10000 {
+            return (self.f.advance(g) as float64) * self.s
+        }
+        let fa = g >> 16
+        return (self.faces[fa].advance(g & 0xFFFF) as float64) * self.scales[fa]
+    }
+
+    // The kerning of a pair in pixels, 0 when either is no glyph.
+    fun kern_or_none(self, a: int, b: int) -> float64 {
+        return if a < 0 || b < 0 { 0.0 } else { self.kern(a, b) }
+    }
+
+    // The glyph a character shows in a cut line: tabs and breaks as
+    // spaces, control characters none.
+    fun cut_glyph(self, c: char) -> int {
+        if c == '\t' || c == '\n' {
+            return self.space
+        }
+        return if (c as int) < 0x20 { -1 } else { self.lookup(c) }
+    }
+
+    // An ellipsis' glyphs: '…', or three full stops when the font lacks it.
+    fun ellipsis(self) -> [int] {
+        let g = self.lookup('\u{2026}')
+        if g != 0 {
+            return [g]
+        }
+        let d = self.lookup('.')
+        return [d, d, d]
+    }
+
+    // Cuts line `k` to fit `w` pixels (0: any width) with an ellipsis
+    // where `mode` says: it keeps the characters from `h0` (up to `h1` at
+    // the most) and those up to `t1` (from `t0` at the earliest), indexes
+    // of `cs`; those between are hidden behind the ellipsis, with one caret
+    // stop before it. The line then holds the bytes to `end`; with
+    // `newline` the `\n` at `t1` ends it; with `drop_rest` the items after
+    // it go.
+    fun cut(var self, k: int, mode: Truncation, cs: [char], offs: [int], h0: int, h1: int, t0: int, t1: int, w: float64,
+        end: int, newline: bool, drop_rest: bool) {
+        let ell = self.ellipsis()
+        var ew = 0.0
+        var ep = -1
+        for g in ell {
+            ew += self.kern_or_none(ep, g) + self.adv(g)
+            ep = g
+        }
+        // the head's pen after each of its characters, and its last glyph
+        var hp: [float64] = [0.0]
+        var hl: [int] = [-1]
+        for i in h0..h1 {
+            let g = self.cut_glyph(cs[i])
+            if g < 0 {
+                hp.push(hp[^1])
+                hl.push(hl[^1])
+            } else {
+                hp.push(hp[^1] + self.kern_or_none(hl[^1], g) + self.adv(g))
+                hl.push(g)
+            }
+        }
+        // the tail's width from each of its characters, and its first glyph
+        let tn = t1 - t0
+        var tw: [float64] = []
+        var tf: [int] = []
+        for i in 0..tn + 1 {
+            tw.push(0.0)
+            tf.push(-1)
+        }
+        var j = tn - 1
+        while j >= 0 {
+            let g = self.cut_glyph(cs[t0 + j])
+            if g < 0 {
+                tw[j] = tw[j + 1]
+                tf[j] = tf[j + 1]
+            } else {
+                tw[j] = self.adv(g) + self.kern_or_none(g, tf[j + 1]) + tw[j + 1]
+                tf[j] = g
+            }
+            j -= 1
+        }
+        // how many head characters, and from which the tail; `ks` the
+        // kerning a pair of glyphs the fit looks at needs
+        var ks: [(int, int): float64] = [:]
+        for a in [ell[0], ell[^1]] {
+            for b in hl {
+                ks[(b, a)] = self.kern_or_none(b, a)
+            }
+            for b in tf {
+                ks[(a, b)] = self.kern_or_none(a, b)
+            }
+        }
+        var he = h0
+        var ts = t1
+        if w <= 0.0 {
+            he = if mode == Truncation.Start { h0 } else { h1 }
+            ts = if mode == Truncation.End { t1 } else { t0 }
+        } else {
+            let fits = (a: int, b: int) => hp[a - h0] + kerned(ks, hl[a - h0], ell[0]) + ew + kerned(ks, ell[^1], tf[b - t0]) +
+                tw[b - t0] <= w
+            // the head grows and the tail shrinks by whole grapheme clusters
+            if mode == Truncation.End {
+                while he < h1 && fits(self.next_cluster(he, h1), ts) {
+                    he = self.next_cluster(he, h1)
+                }
+            } else if mode == Truncation.Start {
+                while ts > t0 && fits(he, self.prev_cluster(ts, t0)) {
+                    ts = self.prev_cluster(ts, t0)
+                }
+            } else {
+                var going = true
+                while going {
+                    going = false
+                    let nh = self.next_cluster(he, h1)
+                    if he < h1 && nh <= ts && fits(nh, ts) {
+                        he = nh
+                        going = true
+                    }
+                    let pt = self.prev_cluster(ts, t0)
+                    if going && ts > t0 && pt >= he && fits(he, pt) {
+                        ts = pt
+                    }
+                }
+            }
+        }
+        while he > h0 && is_break(cs[he - 1]) {
+            he -= 1
+        }
+        while ts < t1 && is_break(cs[ts]) {
+            ts += 1
+        }
+        if ts < he {
+            ts = he
+        }
+        // the line's new items
+        var items: [Item] = []
+        var pen = 0.0
+        var prev = -1
+        for i in h0..he {
+            let g = self.cut_glyph(cs[i])
+            pen += self.kern_or_none(prev, g)
+            items.push(Item { off: offs[i], glyph: g, x: pen, stop: i == h0 || self.cluster[i] })
+            pen += self.adv(g)
+            if g >= 0 {
+                prev = g
+            }
+        }
+        if he < ts {
+            items.push(Item { off: offs[he], glyph: -1, x: pen, stop: true })
+        }
+        for g in ell {
+            pen += self.kern_or_none(prev, g)
+            items.push(Item { off: offs[he], glyph: g, x: pen, stop: false })
+            pen += self.adv(g)
+            prev = g
+        }
+        for i in ts..t1 {
+            let g = self.cut_glyph(cs[i])
+            pen += self.kern_or_none(prev, g)
+            items.push(Item { off: offs[i], glyph: g, x: pen, stop: i == ts || self.cluster[i] })
+            pen += self.adv(g)
+            if g >= 0 {
+                prev = g
+            }
+        }
+        if newline {
+            items.push(Item { off: offs[t1], glyph: -1, x: pen, stop: self.cluster[t1] })
+        }
+        self.replace_line(k, items, drop_rest)
+        self.recs[k].end = end
+        self.recs[k].advance = pen
+        self.recs[k].width = pen
+    }
+
+    // The index of the first cluster's start after character `i`, `hi` at
+    // the most.
+    fun next_cluster(self, i: int, hi: int) -> int {
+        var j = i + 1
+        while j < hi && !self.cluster[j] {
+            j += 1
+        }
+        return if j < hi { j } else { hi }
+    }
+
+    // The index of the last cluster's start before character `i`, `lo` at
+    // the least.
+    fun prev_cluster(self, i: int, lo: int) -> int {
+        var j = i - 1
+        while j > lo && !self.cluster[j] {
+            j -= 1
+        }
+        return if j > lo { j } else { lo }
+    }
+
+    // Line `k`'s items replaced by `items`; with `drop_rest` the lines
+    // after it go too.
+    fun replace_line(var self, k: int, items: [Item], drop_rest: bool) {
+        let first = self.recs[k].first
+        let next = if k + 1 < self.recs.len() { self.recs[k + 1].first } else { self.items.len() }
+        var all = self.items[:first]
+        for it in items {
+            all.push(it)
+        }
+        if drop_rest {
+            self.recs = self.recs[:k + 1]
+        } else {
+            for i in next..self.items.len() {
+                all.push(self.items[i])
+            }
+            let delta = items.len() - (next - first)
+            for i in k + 1..self.recs.len() {
+                self.recs[i].first += delta
+            }
+        }
+        self.items = all
+    }
+
+    // Applies `max_lines` and the truncation to the finished lines of
+    // `cs` (a text of `total` bytes); whether anything was cut.
+    fun truncate(var self, opts: LayoutOptions, cs: [char], offs: [int], total: int) -> bool {
+        let n = cs.len()
+        var cut_line = -1
+        var cut_any = false
+        if opts.max_lines > 0 && self.recs.len() > opts.max_lines {
+            let k = opts.max_lines - 1
+            cut_any = true
+            if opts.truncation == Truncation.Off {
+                let next = self.recs[k + 1]
+                var kept = self.items[:next.first]
+                kept.push(Item { off: next.start, glyph: -1, x: self.recs[k].advance, stop: true })
+                self.items = kept
+                self.recs = self.recs[:k + 1]
+                self.recs[k].end = total
+            } else {
+                let h0 = char_index(offs, self.recs[k].start)
+                if self.max_w > 0.0 {
+                    // the line's paragraph, and the text's last
+                    var h1 = h0
+                    while h1 < n && cs[h1] != '\n' {
+                        h1 += 1
+                    }
+                    var t0 = n
+                    while t0 > h0 && cs[t0 - 1] != '\n' {
+                        t0 -= 1
+                    }
+                    self.cut(k, opts.truncation, cs, offs, h0, h1, t0, n, self.max_w, total, false, true)
+                } else {
+                    // the line's own characters, and the text's last line
+                    let h1 = char_index(offs, self.recs[k].end)
+                    let t0 = char_index(offs, self.recs[^1].start)
+                    self.cut(k, opts.truncation, cs, offs, h0, h1, t0, n, 0.0, total, false, true)
+                }
+                cut_line = k
+            }
+        }
+        if opts.truncation != Truncation.Off && self.max_w > 0.0 {
+            for k in 0..self.recs.len() {
+                let r = self.recs[k]
+                if k != cut_line && r.width > self.max_w {
+                    let h0 = char_index(offs, r.start)
+                    let h1 = char_index(offs, r.end)
+                    let newline = h1 < n && cs[h1] == '\n'
+                    self.cut(k, opts.truncation, cs, offs, h0, h1, h0, h1, self.max_w, r.end, newline, false)
+                    cut_any = true
+                }
+            }
+        }
+        return cut_any
+    }
+
+    // Placed items onto the current line, the pen then at `pen`.
+    fun push_placed(var self, placed: [Item], pen: float64) {
+        for it in placed {
+            self.items.push(it)
+            if it.glyph >= 0 {
+                self.prev = it.glyph
+            }
+        }
+        self.pen = pen
+        self.line_end = pen
         self.has_word = true
     }
 
-    // The pen positions of `gs` from `pen` after the glyph `prev` (-1 for
-    // none), and the pen after them.
-    fun place(self, gs: [int], pen0: float64, prev0: int) -> (float64, [float64]) {
-        var xs: [float64] = []
+    // The items `w` placed from `pen` after the glyph `prev` (-1 for none),
+    // and the pen after them.
+    fun place(self, w: [Item], pen0: float64, prev0: int) -> (float64, [Item]) {
+        var out: [Item] = []
         var pen = pen0
         var prev = prev0
-        for g in gs {
-            if prev >= 0 {
-                pen += self.kern(prev, g)
+        for it in w {
+            if it.glyph < 0 {
+                out.push(Item { off: it.off, glyph: -1, x: pen, stop: it.stop })
+                if it.glyph == TAB_ITEM {
+                    if self.tab_w > 0.0 {
+                        pen = ((pen / self.tab_w).floor() + 1.0) * self.tab_w
+                    }
+                    prev = -1
+                } else if it.glyph == SPACE_ITEM {
+                    if prev >= 0 {
+                        pen += self.kern(prev, self.space)
+                    }
+                    pen += self.adv(self.space)
+                    prev = self.space
+                }
+                continue
             }
-            xs.push(pen)
-            pen += (self.f.advance(g) as float64) * self.s
-            prev = g
+            if prev >= 0 {
+                pen += self.kern(prev, it.glyph)
+            }
+            out.push(Item { off: it.off, glyph: it.glyph, x: pen, stop: it.stop })
+            pen += self.adv(it.glyph)
+            prev = it.glyph
         }
-        return (pen, xs)
+        return (pen, out)
     }
 }
 
@@ -1307,28 +1951,170 @@ fun is_space(c: char) -> bool {
     return c == ' ' || c == '\t'
 }
 
+// Whether a cut line drops `c` at its ends: a space, a tab, a line break.
+#test(' ')[true]
+#test('\n')[true]
+#test('A')[false]
+fun is_break(c: char) -> bool {
+    return c == ' ' || c == '\t' || c == '\n'
+}
+
+// Whether a grapheme cluster starts at each character of `text` (whose
+// byte offsets, and the end's, are `offs`, `n + 1` of them) and at its end.
+// ASCII text has one at every character but a `\n` after a `\r`; other text
+// is std.unicode's (UAX #29's extended clusters).
+#test("ab", [0, 1, 2], 2)[[true, true, true]]
+#test("\r\n", [0, 1, 2], 2)[[true, false, true]]
+#test("e\u{301}x", [0, 1, 3, 4], 3)[[true, false, true, true]]
+fun cluster_starts(text: str, offs: [int], n: int) -> [bool] {
+    var out = list_m.filled(n + 1, true)
+    var ascii = true
+    for i in 0..text.len() {
+        if text[i] >= 0x80u8 {
+            ascii = false
+            break
+        }
+    }
+    if ascii {
+        for i in 1..n {
+            if text[i] == '\n' && text[i - 1] == '\r' {
+                out[i] = false
+            }
+        }
+        return out
+    }
+    for i in 0..n {
+        out[i] = false
+    }
+    for (a, _) in unicode.grapheme_ranges(text) {
+        out[char_index(offs, a)] = true
+    }
+    return out
+}
+
+// Whether a line may break before each character of `text` (byte offsets
+// as for `cluster_starts`) and at its end: std.unicode's line-break
+// opportunities (UAX #14), the required ones included.
+#test("ab cd", [0, 1, 2, 3, 4, 5], 5)[[false, false, false, true, false, true]]
+#test("a-b", [0, 1, 2, 3], 3)[[false, false, true, true]]
+#test("\u{4E00}\u{4E8C}", [0, 3, 6], 2)[[false, true, true]]
+fun break_points(text: str, offs: [int], n: int) -> [bool] {
+    var out = list_m.filled(n + 1, false)
+    var i = 0
+    for b in unicode.line_breaks(text) {
+        // the breaks ascend, at character boundaries
+        while i < n && offs[i] < b.at {
+            i += 1
+        }
+        out[i] = true
+    }
+    return out
+}
+
+// Breaks after spaces and tabs, for a layout that doesn't wrap: where a
+// word starts makes no difference to it then, so std.unicode's rules aren't
+// needed.
+#test(['a', ' ', 'b', '\t', '\t', 'c'])[[false, false, true, false, false, true, true]]
+fun space_breaks(cs: [char]) -> [bool] {
+    var out = list_m.filled(cs.len() + 1, true)
+    for i in 0..cs.len() {
+        out[i] = i > 0 && is_space(cs[i - 1]) && !is_space(cs[i])
+    }
+    return out
+}
+
+// The kerning of a pair as `ks` holds it, 0 for a pair it doesn't.
+#test([(1, 2): 0.5], 1, 2)[0.5]
+#test([(1, 2): 0.5], 2, 1)[0.0]
+fun kerned(ks: [(int, int): float64], a: int, b: int) -> float64 {
+    return ks.get((a, b)).unwrap_or(0.0)
+}
+
+// The index in `offs` (characters' byte offsets, ascending) of byte `at`,
+// the first at or after it.
+#test([0, 1, 3, 4], 3)[2]
+#test([0, 1, 3, 4], 2)[2]
+#test([0, 1, 3, 4], 9)[3]
+fun char_index(offs: [int], at: int) -> int {
+    var lo = 0
+    var hi = offs.len() - 1
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if offs[mid] < at {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    return lo
+}
+
+// How many bytes UTF-8 takes for `c`.
+#test('a')[1]
+#test('\u{E9}')[2]
+#test('\u{20AC}')[3]
+#test('\u{1F600}')[4]
+fun char_bytes(c: char) -> int {
+    let v = c as int
+    return if v < 0x80 { 1 } else if v < 0x800 { 2 } else if v < 0x10000 { 3 } else { 4 }
+}
+
+// The byte offset of each character of `cs`, a text of `total` bytes, and
+// of its end.
+#test(['a', '\u{E9}', 'b'], 4)[[0, 1, 3, 4]]
+fun char_offsets(cs: [char], total: int) -> [int] {
+    var offs: [int] = []
+    var at = 0
+    for c in cs {
+        offs.push(if at < total { at } else { total })
+        at += char_bytes(c)
+    }
+    offs.push(total)
+    return offs
+}
+
 // `text` laid out at `px` pixels to the em: each character's glyph (from
 // `cmap`) at its pen position, advanced by the glyphs' advances and kerned
 // by the `kern` table's pairs. A line ends at `\n` and, with a
 // `max_width`, before a word that would pass it (a word longer than the
-// width overflows its line). Spaces at a break are dropped. Lines are
+// width overflows its line); a word runs from one of UAX #14's break
+// opportunities to the next (std.unicode's `line_breaks`). Spaces at a break are dropped. Lines are
 // `line_height` times the font's line height apart, aligned within
 // `max_width` (or the widest line without one). Characters below U+0020
-// other than `\t` and `\n` are left out.
-#test(tiny(), "AB A", 10.0f32, layout_options())[TextLayout { glyphs: [Placed { glyph: 2, x: 0.0f32, y: 8.0f32 }, Placed { glyph: 3, x: 9.5f32, y: 8.0f32 }, Placed { glyph: 2, x: 22.0f32, y: 8.0f32 }], width: 32.0f32, height: 10.0f32, lines: 1, px: 10.0f32 }] // kerned: A B is -50 units
-#test(tiny(), "AB A", 10.0f32, layout_options().with_max_width(25.0f32))[TextLayout { glyphs: [Placed { glyph: 2, x: 0.0f32, y: 8.0f32 }, Placed { glyph: 3, x: 9.5f32, y: 8.0f32 }, Placed { glyph: 2, x: 0.0f32, y: 19.0f32 }], width: 19.5f32, height: 21.0f32, lines: 2, px: 10.0f32 }] // wrapped
+// other than `\t` and `\n` are left out. The layout also says where each
+// character is: its lines, and a caret stop for every grapheme cluster.
+// With `break_words` a word wider than `max_width` is broken between
+// clusters; with `max_lines` the lines past them go; with a truncation
+// the last line kept, and a line wider than `max_width`, are cut and show
+// an ellipsis.
+#test(tiny(), "AB A", 10.0f32, layout_options())[TextLayout { glyphs: [Placed { glyph: 2, x: 0.0f32, y: 8.0f32, offset: 0, face: 0 }, Placed { glyph: 3, x: 9.5f32, y: 8.0f32, offset: 1, face: 0 }, Placed { glyph: 2, x: 22.0f32, y: 8.0f32, offset: 3, face: 0 }], width: 32.0f32, height: 10.0f32, lines: 1, px: 10.0f32, text_lines: [TextLine { start: 0, end: 4, baseline: 8.0f32, x: 0.0f32, advance: 32.0f32 }], stops: [CaretStop { offset: 0, x: 0.0f32, line: 0 }, CaretStop { offset: 1, x: 9.5f32, line: 0 }, CaretStop { offset: 2, x: 19.5f32, line: 0 }, CaretStop { offset: 3, x: 22.0f32, line: 0 }, CaretStop { offset: 4, x: 32.0f32, line: 0 }], ascent: 8.0f32, descent: 2.0f32, truncated: false }] // kerned: A B is -50 units
+#test(tiny(), "AB A", 10.0f32, layout_options().with_max_width(25.0f32))[TextLayout { glyphs: [Placed { glyph: 2, x: 0.0f32, y: 8.0f32, offset: 0, face: 0 }, Placed { glyph: 3, x: 9.5f32, y: 8.0f32, offset: 1, face: 0 }, Placed { glyph: 2, x: 0.0f32, y: 19.0f32, offset: 3, face: 0 }], width: 19.5f32, height: 21.0f32, lines: 2, px: 10.0f32, text_lines: [TextLine { start: 0, end: 3, baseline: 8.0f32, x: 0.0f32, advance: 22.0f32 }, TextLine { start: 3, end: 4, baseline: 19.0f32, x: 0.0f32, advance: 10.0f32 }], stops: [CaretStop { offset: 0, x: 0.0f32, line: 0 }, CaretStop { offset: 1, x: 9.5f32, line: 0 }, CaretStop { offset: 2, x: 19.5f32, line: 0 }, CaretStop { offset: 3, x: 0.0f32, line: 1 }, CaretStop { offset: 4, x: 10.0f32, line: 1 }], ascent: 8.0f32, descent: 2.0f32, truncated: false }] // wrapped
 pub fun layout(f: Font, text: str, px: float32, opts: LayoutOptions = layout_options()) -> TextLayout {
-    let s = (px as float64) / (f.units_per_em as float64)
-    let space = f.glyph(' ')
-    var l = Layouter { f: f, s: s, max_w: opts.max_width as float64,
-        tab_w: (opts.tab as float64) * (f.advance(space) as float64) * s, kerning: opts.kerning, space: space, gs: [], xs: [],
-        starts: [], widths: [], pen: 0.0, prev: -1, line_end: 0.0, has_word: false }
+    return layout_faces([f], text, px, opts)
+}
+
+// `text` laid out with the faces of a font set: each character's glyph
+// from the first face that has it, the line metrics the first face's.
+fun layout_faces(faces: [Font], text: str, px: float32, opts: LayoutOptions) -> TextLayout {
+    var scales: [float64] = []
+    for f in faces {
+        scales.push((px as float64) / (f.units_per_em as float64))
+    }
+    var l = Layouter { faces: faces, scales: scales, f: faces[0], s: scales[0], max_w: opts.max_width as float64, tab_w: 0.0,
+        kerning: opts.kerning, break_words: opts.break_words, space: 0, cluster: [], items: [], recs: [], first: 0, start: 0,
+        pen: 0.0, prev: -1, line_end: 0.0, has_word: false }
+    l.space = l.lookup(' ')
+    l.tab_w = (opts.tab as float64) * l.adv(l.space)
     let cs = text.chars()
     let n = cs.len()
+    let offs = char_offsets(cs, text.len())
+    l.cluster = cluster_starts(text, offs, n)
+    let brk = if opts.max_width > 0.0f32 { break_points(text, offs, n) } else { space_breaks(cs) }
     var i = 0
     while i < n {
         if cs[i] == '\n' {
-            l.finish_line()
+            l.items.push(Item { off: offs[i], glyph: -1, x: l.pen, stop: l.cluster[i] })
+            l.finish_line(offs[i], offs[i + 1])
             i += 1
             continue
         }
@@ -1336,51 +2122,91 @@ pub fun layout(f: Font, text: str, px: float32, opts: LayoutOptions = layout_opt
         while j < n && is_space(cs[j]) {
             j += 1
         }
-        l.space_run(cs, i, j)
-        var word: [int] = []
-        while j < n && cs[j] != '\n' && !is_space(cs[j]) {
-            if (cs[j] as int) >= 0x20 {
-                word.push(f.glyph(cs[j]))
+        l.space_run(cs, offs, i, j)
+        // a word: the characters to the next break opportunity (or `\n`),
+        // without the spaces and tabs that end it; those inside it (before
+        // a closing mark, say) are part of it
+        var word: [Item] = []
+        while j < n && cs[j] != '\n' && (word.len() == 0 || !brk[j]) {
+            if is_space(cs[j]) {
+                var k = j
+                while k < n && is_space(cs[k]) {
+                    k += 1
+                }
+                if k == n || cs[k] == '\n' || brk[k] {
+                    break
+                }
+                for m in j..k {
+                    word.push(Item { off: offs[m], glyph: if cs[m] == '\t' { TAB_ITEM } else { SPACE_ITEM }, x: 0.0, stop: l.cluster[m] })
+                }
+                j = k
+                continue
             }
+            let g = if (cs[j] as int) >= 0x20 { l.lookup(cs[j]) } else { -1 }
+            word.push(Item { off: offs[j], glyph: g, x: 0.0, stop: l.cluster[j] })
             j += 1
         }
         l.word(word)
         i = j
     }
     if n > 0 {
-        l.finish_line()
+        l.finish_line(offs[n], offs[n])
     }
-    return finish_layout(f, l, s, px, opts)
+    let truncated = l.truncate(opts, cs, offs, offs[n])
+    return finish_layout(faces[0], l, scales[0], px, opts, offs[n], truncated)
 }
 
-fun finish_layout(f: Font, l: Layouter, s: float64, px: float32, opts: LayoutOptions) -> TextLayout {
-    let lines = l.widths.len()
+fun finish_layout(f: Font, l: Layouter, s: float64, px: float32, opts: LayoutOptions, total: int, truncated: bool) -> TextLayout {
+    let lines = l.recs.len()
     var widest = 0.0
-    for w in l.widths {
-        widest = widest.max(w)
+    for r in l.recs {
+        widest = widest.max(r.width)
     }
     let box_w = if opts.max_width > 0.0f32 { opts.max_width as float64 } else { widest }
     let asc = (f.ascender as float64) * s
     let desc = (f.descender as float64) * s
     let line_px = ((f.ascender - f.descender + f.line_gap) as float64) * s * (opts.line_height as float64)
     var out: [Placed] = []
-    var at = 0
+    var text_lines: [TextLine] = []
+    var stops: [CaretStop] = []
     for k in 0..lines {
-        let off = match opts.align {
-            Left => 0.0
-            Center => (box_w - l.widths[k]) * 0.5
-            Right => box_w - l.widths[k]
+        let r = l.recs[k]
+        let off = align_offset(opts.align, box_w, r.width)
+        let y = (asc + (k as float64) * line_px) as float32
+        // a line's items are those before the next line's first
+        let stop = if k + 1 < lines { l.recs[k + 1].first } else { l.items.len() }
+        for i in r.first..stop {
+            let it = l.items[i]
+            let x = (it.x + off) as float32
+            if it.glyph >= 0 {
+                out.push(Placed { glyph: it.glyph & 0xFFFF, x: x, y: y, offset: it.off, face: it.glyph >> 16 })
+            }
+            if it.stop {
+                stops.push(CaretStop { offset: it.off, x: x, line: k })
+            }
         }
-        let y = asc + (k as float64) * line_px
-        // a line's glyphs are those before the next line's first
-        let stop = l.starts[k]
-        for i in at..stop {
-            out.push(Placed { glyph: l.gs[i], x: (l.xs[i] + off) as float32, y: y as float32 })
-        }
-        at = stop
+        text_lines.push(TextLine { start: r.start, end: r.end, baseline: y, x: off as float32, advance: r.advance as float32 })
     }
+    if lines == 0 {
+        text_lines.push(TextLine { start: 0, end: 0, baseline: asc as float32, x: align_offset(opts.align, box_w, 0.0) as float32, advance: 0.0 })
+    }
+    let last = text_lines[^1]
+    stops.push(CaretStop { offset: total, x: last.x + last.advance, line: text_lines.len() - 1 })
     let height = if lines == 0 { 0.0 } else { asc - desc + ((lines - 1) as float64) * line_px }
-    return TextLayout { glyphs: out, width: widest as float32, height: height as float32, lines: lines, px: px }
+    return TextLayout { glyphs: out, width: widest as float32, height: height as float32, lines: lines, px: px,
+        text_lines: text_lines, stops: stops, ascent: asc as float32, descent: -desc as float32, truncated: truncated }
+}
+
+// Where a line `w` pixels wide starts within a box `box_w` wide.
+#test(Align.Left, 20.0, 5.0)[0.0]
+#test(Align.Center, 20.0, 5.0)[7.5]
+#test(Align.Right, 20.0, 5.0)[15.0]
+fun align_offset(a: Align, box_w: float64, w: float64) -> float64 {
+    return match a {
+        Left => 0.0
+        Center => (box_w - w) * 0.5
+        Right => box_w - w
+    }
 }
 
 // The size `layout` gives `text` with the default options: `(width,
@@ -1392,23 +2218,432 @@ pub fun measure(f: Font, text: str, px: float32) -> (float32, float32) {
     return (l.width, l.height)
 }
 
-// --- the glyph cache -----------------------------------------------------------
+// --- font sets, styles and the system's fonts -----------------------------------
 
-// Glyph masks rasterised once per glyph, size and quarter-pixel offset.
-pub struct GlyphCache {
-    font: Font,
-    cache: [(int, uint32, int): Mask],
+// Faces tried in turn: a layout takes each character's glyph from the first
+// face that has it, so that one text can mix scripts, symbols and emoji
+// that no single font covers. Each `Placed` glyph names its face (an index
+// of `faces`); the line metrics are the first face's.
+pub struct FontSet {
+    faces: [Font],
 }
 
-// An empty cache for `f`.
+// A set of `faces`, tried in this order.
+pub fun font_set(faces: [Font]) -> FontSet {
+    return FontSet { faces: faces }
+}
+
+impl FontSet {
+    // The index of the first face with a glyph for `c`; 0 (whose `.notdef`
+    // shows it) when none has.
+    fun face_for(self, c: char) -> int {
+        for i in 0..self.faces.len() {
+            if self.faces[i].glyph(c) != 0 {
+                return i
+            }
+        }
+        return 0
+    }
+
+    // `text` laid out as `layout` does it, each character's glyph from the
+    // first face that has it; kerning applies between glyphs of one face.
+    // A set without faces lays nothing out.
+    fun layout(self, text: str, px: float32, opts: LayoutOptions = layout_options()) -> TextLayout {
+        let faces = if self.faces.len() > 0 { self.faces } else { [empty_font()] }
+        return layout_faces(faces, text, px, opts)
+    }
+
+    // The size the set's `layout` gives `text` with the default options.
+    fun measure(self, text: str, px: float32) -> (float32, float32) {
+        let l = self.layout(text, px, layout_options())
+        return (l.width, l.height)
+    }
+}
+
+// A face of no glyphs, the stand-in for an empty set's first face.
+fun empty_font() -> Font {
+    return Font { family: "", style: "", units_per_em: 1000, ascender: 0, descender: 0, line_gap: 0, glyph_count: 0,
+        weight: 400, italic: false, data: [], loca: 0, long_loca: false, glyf: 0, glyf_end: 0, hmtx: 0, hmtx_end: 0,
+        hmetrics: 1, cmap: 0, cmap_end: 0, cmap_format: 4, kern: 0, kern_pairs: 0 }
+}
+
+// How far weight `w` is from the weight `want` asked for, as CSS chooses
+// (smaller is nearer): from 400 to 500, the weights up to 500 first, then
+// the lighter ones, then the heavier; below 400 the lighter first; above
+// 500 the heavier first.
+#test(400, 500)[100]
+#test(400, 300)[1100]
+#test(400, 600)[2200]
+#test(700, 400)[1300]
+fun weight_rank(want: int, w: int) -> int {
+    if want >= 400 && want <= 500 {
+        if w >= want && w <= 500 {
+            return w - want
+        }
+        return if w < want { 1000 + (want - w) } else { 2000 + (w - want) }
+    }
+    if want < 400 {
+        return if w <= want { want - w } else { 1000 + (w - want) }
+    }
+    return if w >= want { w - want } else { 1000 + (want - w) }
+}
+
+// The index of the style nearest `weight` and `italic` among `styles`
+// (weight, italic): the slope first (an italic face for italic, else an
+// upright one), then the weight by `weight_rank`, the first of equals; -1
+// for none.
+#test([(400, false), (700, false), (400, true)], 700, true)[2]
+#test([(400, false), (700, false)], 600, false)[1]
+#test([], 400, false)[-1]
+fun nearest_style(styles: [(int, bool)], weight: int, italic: bool) -> int {
+    var best = -1
+    var rank = 0
+    for i in 0..styles.len() {
+        let (w, it) = styles[i]
+        let r = weight_rank(weight, w) + (if it == italic { 0 } else { 100000 })
+        if best < 0 || r < rank {
+            best = i
+            rank = r
+        }
+    }
+    return best
+}
+
+// The face of a family's `faces` (regular, bold, italic, bold italic …)
+// nearest the weight (400 regular, 700 bold) and slope asked for, by
+// their OS/2 weight classes and slopes; `None` for no faces.
+#test([], 400, false)[None]
+pub fun choose(faces: [Font], weight: int, italic: bool) -> Option<Font> {
+    var styles: [(int, bool)] = []
+    for f in faces {
+        styles.push((f.weight, f.italic))
+    }
+    let i = nearest_style(styles, weight, italic)
+    return if i < 0 { None } else { Some(faces[i]) }
+}
+
+// A face of a font file the system has: its path, its index in a
+// collection (0 for a `.ttf`), its names and its style.
+#derive(Eq)
+pub struct FaceInfo {
+    path: str,
+    index: int,
+    family: str,
+    style: str,
+    weight: int,
+    italic: bool,
+}
+
+// Where the system keeps fonts, for `scan`: on Linux `/usr/share/fonts`,
+// `/usr/local/share/fonts`, `~/.fonts` and `~/.local/share/fonts` (or
+// `$XDG_DATA_HOME/fonts`); on Windows `%WINDIR%\Fonts` and the user's
+// (`%LOCALAPPDATA%\Microsoft\Windows\Fonts`); none on wasm32, which has no
+// system.
+pub fun system_dirs() -> [str] {
+    if TARGET == "wasm32-wasi" {
+        return []
+    }
+    if TARGET == "x86_64-windows" {
+        var dirs: [str] = []
+        let win = process.env("WINDIR").unwrap_or(process.env("SystemRoot").unwrap_or("C:\\Windows"))
+        dirs.push(f"{win}\\Fonts")
+        if let Some(local) = process.env("LOCALAPPDATA") {
+            dirs.push(f"{local}\\Microsoft\\Windows\\Fonts")
+        }
+        return dirs
+    }
+    var dirs = ["/usr/share/fonts", "/usr/local/share/fonts"]
+    let home = process.env("HOME").unwrap_or("")
+    if home.len() > 0 {
+        dirs.push(f"{home}/.fonts")
+    }
+    let data = process.env("XDG_DATA_HOME").unwrap_or("")
+    if data.len() > 0 {
+        dirs.push(f"{data}/fonts")
+    } else if home.len() > 0 {
+        dirs.push(f"{home}/.local/share/fonts")
+    }
+    return dirs
+}
+
+// The families tried, in order, for the system's sans serif: what Linux
+// desktops and Windows install; none on wasm32.
+pub fun default_families() -> [str] {
+    if TARGET == "wasm32-wasi" {
+        return []
+    }
+    if TARGET == "x86_64-windows" {
+        return ["Segoe UI", "Arial", "Tahoma", "Verdana"]
+    }
+    return ["DejaVu Sans", "Liberation Sans", "Noto Sans", "Cantarell", "Ubuntu", "FreeSans", "Arial"]
+}
+
+// A font file read a part at a time.
+struct FontFile {
+    f: fs.File,
+    size: int,
+}
+
+impl FontFile {
+    // `n` bytes from `at`; `None` past the end or on an error.
+    fun read_at(var self, at: int, n: int) -> Option<[uint8]> {
+        if at < 0 || n < 0 || at + n > self.size {
+            return None
+        }
+        match self.f.seek(SeekFrom.Start(at as int64)) {
+            Ok(_) => {}
+            Err(_) => { return None }
+        }
+        var out: [uint8] = []
+        while out.len() < n {
+            let Ok(part) = self.f.read(n - out.len()) else {
+                return None
+            }
+            if part.len() == 0 {
+                return None
+            }
+            for v in part {
+                out.push(v)
+            }
+        }
+        return Some(out)
+    }
+
+    // The face whose table directory is at `dir`: its names from `name`,
+    // its style from `OS/2` and `head`; only those tables are read. `None`
+    // for no TrueType face.
+    fun face(var self, dir: int, path: str, index: int) -> Option<FaceInfo> {
+        let hdr = self.read_at(dir, 12)?
+        if u32at(hdr, 0) != 0x00010000i64 && !tag_at(hdr, 0, "true") {
+            return None
+        }
+        let count = u16at(hdr, 4)
+        let recs = self.read_at(dir + 12, 16 * count)?
+        var family = ""
+        var style = ""
+        var os2: [uint8] = []
+        var mac = 0
+        for i in 0..count {
+            let r = 16 * i
+            let off = u32at(recs, r + 8) as int
+            let len = u32at(recs, r + 12) as int
+            if tag_at(recs, r, "name") && len <= 1048576 {
+                let b = self.read_at(off, len)?
+                family = name_string(b, 0, len, 16)
+                if family.len() == 0 {
+                    family = name_string(b, 0, len, 1)
+                }
+                style = name_string(b, 0, len, 17)
+                if style.len() == 0 {
+                    style = name_string(b, 0, len, 2)
+                }
+            } else if tag_at(recs, r, "OS/2") && len >= 6 {
+                os2 = self.read_at(off, if len > 64 { 64 } else { len })?
+            } else if tag_at(recs, r, "head") && len >= 54 {
+                let h = self.read_at(off + 44, 2)?
+                mac = u16at(h, 0)
+            }
+        }
+        let (weight, italic) = face_style(os2, if os2.len() > 0 { 0 } else { -1 }, os2.len(), mac)
+        return Some(FaceInfo { path: path, index: index, family: family, style: style, weight: weight, italic: italic })
+    }
+}
+
+// The faces of the font file at `path` (a `.ttf`, or each of a `.ttc`'s);
+// none for a file that isn't one or can't be read.
+fun scan_file(path: str) -> [FaceInfo] {
+    var out: [FaceInfo] = []
+    let Ok(md) = fs.metadata(path) else {
+        return out
+    }
+    let Ok(f) = fs.open(path) else {
+        return out
+    }
+    var file = FontFile { f: f, size: md.size as int }
+    if let Some(hdr) = file.read_at(0, 12) {
+        if tag_at(hdr, 0, "ttcf") {
+            let n = u32at(hdr, 8) as int
+            if n > 0 && n <= 256 {
+                if let Some(offs) = file.read_at(12, 4 * n) {
+                    for i in 0..n {
+                        if let Some(info) = file.face(u32at(offs, 4 * i) as int, path, i) {
+                            out.push(info)
+                        }
+                    }
+                }
+            }
+        } else if let Some(info) = file.face(0, path, 0) {
+            out.push(info)
+        }
+    }
+    let closed = file.f.close()
+    return out
+}
+
+// The faces of the `.ttf` and `.ttc` files in `dirs` and their
+// subdirectories (8 deep at most), in the order of their paths, each
+// file's faces in its order. Only each file's table directory and its
+// `name`, `OS/2` and `head` tables are read; directories that aren't there
+// and files that aren't fonts are passed over. The scan reads every file:
+// keep its result.
+pub fun scan(dirs: [str]) -> [FaceInfo] {
+    var out: [FaceInfo] = []
+    for d in dirs {
+        for info in scan_dir(d, 0) {
+            out.push(info)
+        }
+    }
+    return out
+}
+
+// The faces `scan` finds in `dir`, `depth` below a directory it was given.
+fun scan_dir(dir: str, depth: int) -> [FaceInfo] {
+    var out: [FaceInfo] = []
+    let Ok(names) = fs.list_dir(dir) else {
+        return out
+    }
+    let sep = if TARGET == "x86_64-windows" { "\\" } else { "/" }
+    for name in names {
+        let path = f"{dir}{sep}{name}"
+        if fs.is_dir(path) {
+            if depth < 8 {
+                for info in scan_dir(path, depth + 1) {
+                    out.push(info)
+                }
+            }
+            continue
+        }
+        let lower = name.to_lower()
+        if lower.ends_with(".ttf") || lower.ends_with(".ttc") {
+            for info in scan_file(path) {
+                out.push(info)
+            }
+        }
+    }
+    return out
+}
+
+// The face of `family` (by its name, ASCII letters of either case) in a
+// scan's `faces` nearest the weight and slope asked for (as `choose`
+// picks), the first of equals; for an empty family, that of the first of
+// `default_families()` there is. `None` when there is none.
+pub fun find_in(faces: [FaceInfo], family: str, weight: int, italic: bool) -> Option<FaceInfo> {
+    let wanted = if family.len() > 0 { [family] } else { default_families() }
+    for fam in wanted {
+        let key = fam.to_lower()
+        var of: [FaceInfo] = []
+        var styles: [(int, bool)] = []
+        for info in faces {
+            if info.family.to_lower() == key {
+                of.push(info)
+                styles.push((info.weight, info.italic))
+            }
+        }
+        let i = nearest_style(styles, weight, italic)
+        if i >= 0 {
+            return Some(of[i])
+        }
+    }
+    return None
+}
+
+// `find_in` over a scan of `system_dirs()`: the system's face of `family`
+// (or of its sans serif, for an empty family) nearest the weight and
+// slope. Each call scans the directories again: a program that looks for
+// several faces scans once and calls `find_in`. Load the face with
+// `parse(fs.read_bytes(info.path)?, info.index)`.
+pub fun find(family: str, weight: int, italic: bool) -> Option<FaceInfo> {
+    return find_in(scan(system_dirs()), family, weight, italic)
+}
+
+// --- the glyph cache -----------------------------------------------------------
+
+// Glyph masks rasterised once per face, glyph, size and quarter-pixel
+// offset. `font` is the first of `fonts`, the faces of a font set. With a
+// `limit` (bytes of mask samples, 0 for none) the least recently used
+// masks go when the masks pass it; `size` is their bytes, `used` when each
+// was last asked for (counted by `tick`, kept only with a limit).
+pub struct GlyphCache {
+    font: Font,
+    fonts: [Font],
+    cache: [(int, int, uint32, int): Mask],
+    limit: int,
+    size: int,
+    tick: int64,
+    used: [(int, int, uint32, int): int64],
+}
+
+// An empty cache for `f`, unbounded.
 pub fun glyph_cache(f: Font) -> GlyphCache {
-    return GlyphCache { font: f, cache: [:] }
+    return GlyphCache { font: f, fonts: [f], cache: [:], limit: 0, size: 0, tick: 0, used: [:] }
+}
+
+// An empty cache for the faces of a font set (its first face must be
+// there: a set without faces is a set of no glyphs, whose cache gives
+// none).
+pub fun glyph_cache_for(set: FontSet) -> GlyphCache {
+    let first = if set.faces.len() > 0 { set.faces[0] } else { empty_font() }
+    return GlyphCache { font: first, fonts: set.faces, cache: [:], limit: 0, size: 0, tick: 0, used: [:] }
 }
 
 impl GlyphCache {
+    // A copy that keeps at most about `bytes` bytes of masks (0 for no
+    // limit): past it, the least recently used masks go, down to three
+    // quarters of the limit so that it isn't sorted for every new mask;
+    // the newest stays even when it alone is larger.
+    fun with_limit(self, bytes: int) -> GlyphCache {
+        var c = self
+        c.limit = if bytes > 0 { bytes } else { 0 }
+        if c.limit == 0 {
+            c.used = [:]
+        } else {
+            // the masks already there count as used in no order
+            for k in c.cache.keys() {
+                if !c.used.contains(k) {
+                    c.tick += 1
+                    c.used[k] = c.tick
+                }
+            }
+            if c.size > c.limit {
+                c.evict((-1, -1, 0u32, -1))
+            }
+        }
+        return c
+    }
+
+    // The bytes of the masks the cache holds.
+    fun bytes(self) -> int {
+        return self.size
+    }
+
+    // Drops the least recently used masks but `keep` until the masks are
+    // within three quarters of the limit.
+    fun evict(var self, keep: (int, int, uint32, int)) {
+        let used = self.used
+        var keys = used.keys()
+        keys.sort_by((a, b) => used[a] < used[b])
+        let goal = self.limit - self.limit / 4
+        for k in keys {
+            if self.size <= goal {
+                break
+            }
+            if k == keep {
+                continue
+            }
+            self.size -= self.cache[k].image.data.len()
+            self.cache.remove(k)
+            self.used.remove(k)
+        }
+    }
+
     // The mask of glyph `g` at `px` with its pen at `(x, y)` (pixels, the
     // baseline): the pen's x rounded to a quarter pixel, its y to a pixel.
     fun mask(var self, g: int, px: float32, x: float32, y: float32) -> Mask {
+        return self.face_mask(0, g, px, x, y)
+    }
+
+    // `mask` for glyph `g` of face `face` (an index of `fonts`).
+    fun face_mask(var self, face: int, g: int, px: float32, x: float32, y: float32) -> Mask {
         let fx = (x as float64).floor()
         var ix = fx as int
         var q = (((x as float64) - fx) * 4.0 + 0.5).floor() as int
@@ -1417,13 +2652,22 @@ impl GlyphCache {
             ix += 1
         }
         let iy = ((y as float64) + 0.5).floor() as int
-        let key = (g, px.to_bits(), q)
+        let key = (face, g, px.to_bits(), q)
         let m = match self.cache.get(key) {
             Some(m) => m
             None => {
-                let r = render_glyph(self.font, g, px, (q as float32) * 0.25f32)
+                let f = self.face(face)
+                let r = render_glyph(f, g, px, (q as float32) * 0.25f32)
                 self.cache[key] = r
+                self.size += r.image.data.len()
                 r
+            }
+        }
+        if self.limit > 0 {
+            self.tick += 1
+            self.used[key] = self.tick
+            if self.size > self.limit {
+                self.evict(key)
             }
         }
         return Mask { image: m.image, x: m.x + ix, y: m.y + iy }
@@ -1434,7 +2678,7 @@ impl GlyphCache {
     fun masks(var self, l: TextLayout, x: float32, y: float32) -> [Mask] {
         var out: [Mask] = []
         for p in l.glyphs {
-            let m = self.mask(p.glyph, l.px, x + p.x, y + p.y)
+            let m = self.face_mask(p.face, p.glyph, l.px, x + p.x, y + p.y)
             if m.image.width > 0 {
                 out.push(m)
             }
@@ -1445,6 +2689,54 @@ impl GlyphCache {
     // How many masks the cache holds.
     fun count(self) -> int {
         return self.cache.len()
+    }
+
+    // Face `i` of the cache's faces (the first for an index past them).
+    fun face(self, i: int) -> Font {
+        return if i >= 0 && i < self.fonts.len() { self.fonts[i] } else { self.font }
+    }
+
+    // The masks of a layout's glyphs drawn on `c` with its top left corner
+    // at `(x, y)` in `c`'s user space, so that they follow its transform.
+    // Under a translation and a uniform scale `k` (the common case: a
+    // display's scale), the glyphs are this cache's masks at `px × k` at
+    // the transformed pen positions, which is the text laid out at `px × k`
+    // (advances scale exactly; the pens are rounded to quarter pixels as
+    // `masks` does). Under any other transform (a rotation, a skew, unequal
+    // scales, a flip) each glyph's outline is transformed and filled within
+    // `c`'s clip: exact, but rasterised anew every time and not cached:
+    // about 12 µs a glyph at 16 px natively, against 0.1 µs for a cached
+    // mask (2026-12-02).
+    fun masks_on(var self, c: Canvas, l: TextLayout, x: float32, y: float32) -> [Mask] {
+        let m = c.transform
+        let k = m.x_axis.x
+        if m.x_axis.y == 0.0f32 && m.y_axis.x == 0.0f32 && m.y_axis.y == k && k > 0.0f32 {
+            let tx = m.z_axis.x
+            let ty = m.z_axis.y
+            var out: [Mask] = []
+            for p in l.glyphs {
+                let r = self.face_mask(p.face, p.glyph, l.px * k, k * (x + p.x) + tx, k * (y + p.y) + ty)
+                if r.image.width > 0 {
+                    out.push(r)
+                }
+            }
+            return out
+        }
+        let clip = c.clip_bounds()
+        var out: [Mask] = []
+        for p in l.glyphs {
+            let f = self.face(p.face)
+            let Some(o) = f.outline(p.glyph) else {
+                continue
+            }
+            let s = f.scale(l.px)
+            let place = m * translation2d(vec2(x + p.x, y + p.y)) * scaling2d(vec2(s, -s))
+            let r = draw.rasterize_clipped(o.transformed(place), clip, FillRule.NonZero)
+            if r.image.width > 0 {
+                out.push(r)
+            }
+        }
+        return out
     }
 }
 
@@ -1457,12 +2749,13 @@ impl Canvas {
     }
 
     // Lays out `text` at `px` and draws it with its top left corner at
-    // `(x, y)`, each glyph rasterised for this call: a glyph cache's
-    // `masks` and `fill_masks` reuse them.
+    // `(x, y)` in user space, following the transform (as a glyph cache's
+    // `masks_on`), each glyph rasterised for this call: a glyph cache's
+    // `masks_on` and `fill_masks` reuse them.
     fun fill_text(var self, f: Font, text: str, x: float32, y: float32, px: float32, paint: Paint) {
         var cache = glyph_cache(f)
         let l = layout(f, text, px, layout_options())
-        for m in cache.masks(l, x, y) {
+        for m in cache.masks_on(self, l, x, y) {
             self.fill_mask(m, paint)
         }
     }
@@ -1815,7 +3108,7 @@ fun scaled_component_offsets() {
         glyf.u32(o)
     }
     let f = Font { family: "", style: "", units_per_em: 1000, ascender: 800, descender: -200, line_gap: 0,
-        glyph_count: 3, data: glyf.b, loca: end, long_loca: true, glyf: 0, glyf_end: end, hmtx: 0, hmtx_end: 0,
+        glyph_count: 3, weight: 400, italic: false, data: glyf.b, loca: end, long_loca: true, glyf: 0, glyf_end: end, hmtx: 0, hmtx_end: 0,
         hmetrics: 1, cmap: 0, cmap_end: 0, cmap_format: 4, kern: 0, kern_pairs: 0 }
     let r2 = 1.41421356f32
     let want = [(vec2(100.0 + 300.0 * r2, 100.0), vec2(1200.0 + 300.0 * r2, 800.0)),
@@ -1915,20 +3208,21 @@ fun layouts() {
     let opts = layout_options()
     // centred within the width: 19.5 and 10 pixels wide lines in 25
     let c = layout(f, "AB A", 10.0, opts.with_max_width(25.0).with_align(Align.Center))
-    assert(c.glyphs == [Placed { glyph: 2, x: 2.75, y: 8.0 }, Placed { glyph: 3, x: 12.25, y: 8.0 },
-        Placed { glyph: 2, x: 7.5, y: 19.0 }])
+    assert(c.glyphs == [Placed { glyph: 2, x: 2.75, y: 8.0, offset: 0, face: 0 }, Placed { glyph: 3, x: 12.25, y: 8.0, offset: 1, face: 0 },
+        Placed { glyph: 2, x: 7.5, y: 19.0, offset: 3, face: 0 }])
     let r = layout(f, "AB A", 10.0, opts.with_max_width(25.0).with_align(Align.Right))
     assert(r.glyphs[0].x == 5.5 && r.glyphs[2].x == 15.0)
     // a tab goes to the next stop, 4 spaces (10 pixels) apart; no kerning across it
     let t = layout(f, "A\tB", 10.0, opts)
-    assert(t.glyphs[1] == Placed { glyph: 3, x: 20.0, y: 8.0 } && t.width == 30.0f32)
+    assert(t.glyphs[1] == Placed { glyph: 3, x: 20.0, y: 8.0, offset: 2, face: 0 } && t.width == 30.0f32)
     // line breaks: a trailing one makes an empty line; nothing makes no line
     let n = layout(f, "A\n", 10.0, opts.with_line_height(2.0))
     assert(n.lines == 2 && n.height == 32.0f32 && n.width == 10.0f32)
-    assert(layout(f, "", 10.0, opts) == TextLayout { glyphs: [], width: 0.0, height: 0.0, lines: 0, px: 10.0 })
+    let empty = layout(f, "", 10.0, opts)
+    assert(empty.glyphs.len() == 0 && empty.width == 0.0f32 && empty.height == 0.0f32 && empty.lines == 0 && empty.px == 10.0f32)
     // spaces at a break are dropped, those that start a paragraph kept
     let s = layout(f, "  A   A", 10.0, opts.with_max_width(16.0))
-    assert(s.glyphs == [Placed { glyph: 2, x: 5.0, y: 8.0 }, Placed { glyph: 2, x: 0.0, y: 19.0 }])
+    assert(s.glyphs == [Placed { glyph: 2, x: 5.0, y: 8.0, offset: 2, face: 0 }, Placed { glyph: 2, x: 0.0, y: 19.0, offset: 6, face: 0 }])
     assert(s.width == 15.0f32)
     // a word longer than the width stays whole
     let w = layout(f, "AAA", 10.0, opts.with_max_width(5.0))
@@ -1938,7 +3232,7 @@ fun layouts() {
     assert(k.glyphs[1].x == 10.0f32)
     // control characters are left out, missing ones are .notdef
     let z = layout(f, "A\rZ", 10.0, opts)
-    assert(z.glyphs == [Placed { glyph: 2, x: 0.0, y: 8.0 }, Placed { glyph: 0, x: 10.0, y: 8.0 }])
+    assert(z.glyphs == [Placed { glyph: 2, x: 0.0, y: 8.0, offset: 0, face: 0 }, Placed { glyph: 0, x: 10.0, y: 8.0, offset: 2, face: 0 }])
 }
 
 #test
@@ -1971,4 +3265,319 @@ fun drawn_text() {
     var cache = glyph_cache(f)
     d.fill_masks(cache.masks(layout(f, "A", 10.0, layout_options()), 1.0, 0.0), Paint.Solid(image.rgb(0u8, 0u8, 0u8)))
     assert(d.image == c.image)
+}
+
+// Where every character is (MYLA-976): the glyphs' byte offsets, the
+// lines' byte ranges and edges, a caret for every offset, the offset under
+// a point, and a selection's rectangles.
+#test
+fun carets_and_selections() {
+    let f = tiny()
+    let opts = layout_options()
+    // "AB A" wrapped at 25: "AB " and "A"; the space stays on the first line
+    let w = layout(f, "AB A", 10.0, opts.with_max_width(25.0))
+    assert(w.glyphs[0].offset == 0 && w.glyphs[1].offset == 1 && w.glyphs[2].offset == 3)
+    assert(w.text_lines == [TextLine { start: 0, end: 3, baseline: 8.0, x: 0.0, advance: 22.0 },
+        TextLine { start: 3, end: 4, baseline: 19.0, x: 0.0, advance: 10.0 }])
+    assert(w.caret(0) == (0.0f32, 0.0f32, 10.0f32) && w.caret(2) == (19.5f32, 0.0f32, 10.0f32))
+    // a wrapped line's start is the next line's, the text's end after its last character
+    assert(w.caret(3) == (0.0f32, 11.0f32, 10.0f32) && w.caret(4) == (10.0f32, 11.0f32, 10.0f32))
+    assert(w.caret(99) == w.caret(4) && w.caret(-1) == w.caret(0))
+    // a click: the nearer side of the character under it; above and below clamp to a line
+    assert(w.offset_at(9.0, 2.0) == 1 && w.offset_at(4.0, 2.0) == 0 && w.offset_at(100.0, -5.0) == 2)
+    assert(w.offset_at(6.0, 50.0) == 4 && w.offset_at(-3.0, 12.0) == 3)
+    assert(w.selection_rects(1, 4) == [TextRect { x: 9.5, y: 0.0, w: 12.5, h: 10.0 }, TextRect { x: 0.0, y: 11.0, w: 10.0, h: 10.0 }])
+    assert(w.selection_rects(4, 1) == w.selection_rects(1, 4) && w.selection_rects(2, 2).len() == 0)
+    // a line ended by `\n`: the caret stands at its end, then at the next line's start
+    let n = layout(f, "A \n", 10.0, opts)
+    assert(n.text_lines == [TextLine { start: 0, end: 2, baseline: 8.0, x: 0.0, advance: 12.5 },
+        TextLine { start: 3, end: 3, baseline: 19.0, x: 0.0, advance: 0.0 }])
+    assert(n.caret(2) == (12.5f32, 0.0f32, 10.0f32) && n.caret(3) == (0.0f32, 11.0f32, 10.0f32))
+    assert(n.offset_at(50.0, 5.0) == 2 && n.offset_at(50.0, 15.0) == 3 && n.width == 10.0f32)
+    // an empty text still has a line for its caret, placed by the alignment
+    let e = layout(f, "", 10.0, opts.with_max_width(20.0).with_align(Align.Center))
+    assert(e.lines == 0 && e.caret(0) == (10.0f32, 0.0f32, 10.0f32) && e.offset_at(3.0, 3.0) == 0)
+    // offsets are bytes at character boundaries: 'é' (two bytes, .notdef here) and a tab
+    let u = layout(f, "A\u{E9}\tB", 10.0, opts)
+    assert(u.glyphs[1] == Placed { glyph: 0, x: 10.0, y: 8.0, offset: 1, face: 0 } && u.glyphs[2].offset == 4)
+    assert(u.caret(2) == u.caret(1) && u.caret(3) == (16.0f32, 0.0f32, 10.0f32) && u.caret(4) == (20.0f32, 0.0f32, 10.0f32))
+    assert(u.offset_at(17.0, 5.0) == 3 && u.offset_at(19.0, 5.0) == 4)
+    // centred lines: carets and rectangles move with them
+    let c = layout(f, "AB A", 10.0, opts.with_max_width(25.0).with_align(Align.Center))
+    assert(c.text_lines[0].x == 2.75f32 && c.text_lines[1].x == 7.5f32 && c.caret(0).0 == 2.75f32 && c.caret(4).0 == 17.5f32)
+    assert(c.selection_rects(0, 2) == [TextRect { x: 2.75, y: 0.0, w: 19.5, h: 10.0 }])
+}
+
+// Truncation, a line limit and words broken inside (MYLA-977). The test
+// font has no '…' and no '.', so the ellipsis is three .notdef glyphs (6
+// pixels each at 10 px).
+#test
+fun truncated_layouts() {
+    let f = tiny()
+    let opts = layout_options().with_max_width(40.0)
+    // "AB A B" wraps after "AB A "; one line, cut at the end: "AB" and the ellipsis (trailing spaces trimmed)
+    let e = layout(f, "AB A B", 10.0, opts.with_max_lines(1).with_truncation(Truncation.End))
+    assert(e.truncated && e.lines == 1 && e.width == 37.5f32 && e.height == 10.0f32)
+    assert(e.glyphs == [Placed { glyph: 2, x: 0.0, y: 8.0, offset: 0, face: 0 }, Placed { glyph: 3, x: 9.5, y: 8.0, offset: 1, face: 0 },
+        Placed { glyph: 0, x: 19.5, y: 8.0, offset: 2, face: 0 }, Placed { glyph: 0, x: 25.5, y: 8.0, offset: 2, face: 0 },
+        Placed { glyph: 0, x: 31.5, y: 8.0, offset: 2, face: 0 }])
+    assert(e.text_lines == [TextLine { start: 0, end: 6, baseline: 8.0, x: 0.0, advance: 37.5 }])
+    // the cut characters' carets stand before the ellipsis, the end after it
+    assert(e.caret(4) == (19.5f32, 0.0f32, 10.0f32) && e.caret(6) == (37.5f32, 0.0f32, 10.0f32))
+    assert(e.offset_at(24.0, 5.0) == 2 && e.offset_at(40.0, 5.0) == 6)
+    // at the start: the ellipsis, then as much of the end as fits
+    let s = layout(f, "AB A B", 10.0, opts.with_max_lines(1).with_truncation(Truncation.Start))
+    assert(s.glyphs == [Placed { glyph: 0, x: 0.0, y: 8.0, offset: 0, face: 0 }, Placed { glyph: 0, x: 6.0, y: 8.0, offset: 0, face: 0 },
+        Placed { glyph: 0, x: 12.0, y: 8.0, offset: 0, face: 0 }, Placed { glyph: 3, x: 18.0, y: 8.0, offset: 5, face: 0 }])
+    assert(s.caret(0).0 == 0.0f32 && s.caret(3).0 == 0.0f32 && s.caret(5).0 == 18.0f32 && s.width == 28.0f32)
+    // in the middle: the start and the end around the ellipsis
+    let m = layout(f, "AB A B", 10.0, opts.with_max_lines(1).with_truncation(Truncation.Middle))
+    assert(m.glyphs.len() == 5 && m.glyphs[0].glyph == 2 && m.glyphs[1] == Placed { glyph: 0, x: 10.0, y: 8.0, offset: 1, face: 0 })
+    assert(m.glyphs[4] == Placed { glyph: 3, x: 28.0, y: 8.0, offset: 5, face: 0 } && m.caret(3).0 == 10.0f32 && m.caret(6).0 == 38.0f32)
+    // without truncation the lines past the limit go, and nothing is added
+    let n = layout(f, "AB A B", 10.0, opts.with_max_lines(1))
+    assert(n.truncated && n.lines == 1 && n.glyphs.len() == 3 && n.text_lines[0].end == 6 && n.caret(5).0 == 34.5f32)
+    // a limit the text keeps to: nothing changes
+    let k = layout(f, "AB A B", 10.0, opts.with_max_lines(2).with_truncation(Truncation.End))
+    assert(!k.truncated && k.lines == 2 && k.glyphs.len() == 4)
+    assert(layout(f, "AB A B", 10.0, opts).truncated == false)
+    // without a width, the last line kept ends in the ellipsis
+    let w = layout(f, "A\nB\nC", 10.0, layout_options().with_max_lines(2).with_truncation(Truncation.End))
+    assert(w.lines == 2 && w.text_lines[1] == TextLine { start: 2, end: 5, baseline: 19.0, x: 0.0, advance: 28.0 })
+    assert(w.glyphs.len() == 5 && w.glyphs[1] == Placed { glyph: 3, x: 0.0, y: 19.0, offset: 2, face: 0 } && w.glyphs[2].offset == 3)
+    // a word wider than the line is cut where it overflows
+    let o = layout(f, "AAAA", 10.0, layout_options().with_max_width(30.0).with_truncation(Truncation.End))
+    assert(o.truncated && o.glyphs.len() == 4 && o.glyphs[1] == Placed { glyph: 0, x: 10.0, y: 8.0, offset: 1, face: 0 } && o.width == 28.0f32)
+    assert(o.caret(2).0 == 10.0f32 && o.caret(4).0 == 28.0f32)
+    // or broken inside, at characters, onto lines of its own
+    let b = layout(f, "AB AAAA", 10.0, layout_options().with_max_width(25.0).with_break_words(true))
+    assert(b.lines == 3 && !b.truncated && b.width == 20.0f32)
+    assert(b.text_lines[1] == TextLine { start: 3, end: 5, baseline: 19.0, x: 0.0, advance: 20.0 } && b.text_lines[2].start == 5)
+    assert(b.glyphs[4] == Placed { glyph: 2, x: 0.0, y: 30.0, offset: 5, face: 0 } && b.caret(5) == (0.0f32, 22.0f32, 10.0f32))
+    assert(layout(f, "AB AAAA", 10.0, layout_options().with_max_width(25.0)).lines == 2)
+    // broken words with a limit and an ellipsis: "AA", then nothing of "AAAAA" fits beside it
+    let bt = layout(f, "AAAAAAA", 10.0, layout_options().with_max_width(25.0).with_break_words(true).with_max_lines(2).with_truncation(Truncation.End))
+    assert(bt.lines == 2 && bt.truncated && bt.text_lines[1].start == 2 && bt.glyphs.len() == 2 + 3)
+}
+
+// Carets at grapheme clusters, lines broken at the break opportunities of
+// Unicode's line-break classes (MYLA-1050, std.unicode). The test font has
+// 'A', 'B' and the space; every other character is .notdef, 6 pixels wide
+// at 10 px.
+#test
+fun clusters_and_breaks() {
+    let f = tiny()
+    let opts = layout_options()
+    let offsets = (l: TextLayout) => l.stops.map<int>((s: CaretStop) => s.offset)
+    // a letter with a combining accent is one stop: the caret inside it stands at its start
+    let a = layout(f, "A\u{301}B", 10.0, opts)
+    assert(a.glyphs.len() == 3 && a.glyphs[1] == Placed { glyph: 0, x: 10.0, y: 8.0, offset: 1, face: 0 })
+    assert(offsets(a) == [0, 3, 4] && a.caret(1) == a.caret(0) && a.caret(2) == a.caret(0) && a.caret(3).0 == 16.0f32)
+    assert(a.offset_at(12.0, 5.0) == 3 && a.offset_at(5.0, 5.0) == 0)
+    // a flag, an emoji with a skin tone: one stop each
+    assert(offsets(layout(f, "\u{1F1EB}\u{1F1F7}A", 10.0, opts)) == [0, 8, 9])
+    assert(offsets(layout(f, "\u{1F44D}\u{1F3FD}", 10.0, opts)) == [0, 8])
+    // ideographs break anywhere, without spaces
+    let c = layout(f, "\u{4E00}\u{4E8C}\u{4E09}", 10.0, opts.with_max_width(13.0))
+    assert(c.lines == 2 && c.text_lines[1].start == 6 && c.glyphs[2] == Placed { glyph: 0, x: 0.0, y: 19.0, offset: 6, face: 0 })
+    // after a hyphen
+    let h = layout(f, "AA-AA", 10.0, opts.with_max_width(30.0))
+    assert(h.lines == 2 && h.text_lines[0].end == 3 && h.width == 26.0f32)
+    // not before a closing mark after a space: "AB !" stays together
+    let x = layout(f, "AB !A", 10.0, opts.with_max_width(25.0))
+    assert(x.lines == 2 && x.text_lines[0].end == 4 && x.text_lines[1].start == 4 && x.glyphs[2].x == 22.0f32)
+    // not at a no-break space
+    assert(layout(f, "A\u{A0}A", 10.0, opts.with_max_width(15.0)).lines == 1)
+    // a word broken inside is broken between clusters
+    let b = layout(f, "A\u{301}A\u{301}A\u{301}", 10.0, opts.with_max_width(12.0).with_break_words(true))
+    assert(b.lines == 3 && b.text_lines[1].start == 3 && b.text_lines[2].start == 6)
+    // and a truncation keeps whole clusters: "A" and its accent with the ellipsis don't fit 30 pixels
+    let t = layout(f, "A\u{301}A\u{301}A\u{301}", 10.0, opts.with_max_width(30.0).with_truncation(Truncation.End))
+    assert(t.truncated && t.glyphs.len() == 3 && t.glyphs[0].x == 0.0f32 && offsets(t) == [0, 9])
+}
+
+// The test font with its OS/2 weight class, fsSelection and head's
+// macStyle set to `weight`, `selection` and `mac`.
+fun restyled(b: [uint8], weight: int, selection: int, mac: int) -> [uint8] {
+    let t = Tables { b: b, dir: 0, count: u16at(b, 4) }
+    let (os2, _) = t.find("OS/2").expect("OS/2")
+    let (head, _) = t.find("head").expect("head")
+    var c = b
+    c[os2 + 4] = (weight >> 8) as uint8
+    c[os2 + 5] = (weight & 0xFF) as uint8
+    c[os2 + 62] = (selection >> 8) as uint8
+    c[os2 + 63] = (selection & 0xFF) as uint8
+    c[head + 44] = (mac >> 8) as uint8
+    c[head + 45] = (mac & 0xFF) as uint8
+    return c
+}
+
+// A font set takes each character's glyph from the first face that has it
+// (MYLA-978).
+#test
+fun font_sets() {
+    let f = tiny()
+    let g = tiny12()
+    let set = font_set([f, g])
+    assert(set.face_for('A') == 0 && set.face_for('\u{1F600}') == 1 && set.face_for('Z') == 0)
+    // 'A' and 'B' from the first face, kerned; U+1F600, which only the second has, from it, not kerned
+    let l = set.layout("AB\u{1F600}", 10.0)
+    assert(l.glyphs == [Placed { glyph: 2, x: 0.0, y: 8.0, offset: 0, face: 0 }, Placed { glyph: 3, x: 9.5, y: 8.0, offset: 1, face: 0 },
+        Placed { glyph: 4, x: 19.5, y: 8.0, offset: 2, face: 1 }])
+    // the line metrics are the first face's
+    assert(l.ascent == 8.0f32 && l.height == 10.0f32 && set.measure("AB\u{1F600}", 10.0) == (29.5f32, 10.0f32))
+    // the faces the other way round: 'A' and 'B' from the second face's format 12 cmap, its metrics, and
+    // the first face's space, which it lacks
+    let r = font_set([g, f]).layout("AB ", 10.0)
+    assert(r.glyphs[1] == Placed { glyph: 3, x: 9.5, y: 9.0, offset: 1, face: 0 } && r.stops[3].x == 22.0f32)
+    // a cache over the set draws each glyph from its face
+    var cache = glyph_cache_for(set)
+    let ms = cache.masks(l, 0.0, 0.0)
+    assert(ms.len() == 3 && ms[2].image == render_glyph(g, 4, 10.0, 0.5).image && ms[2].x == 19 && cache.count() == 3)
+    assert(layout(f, "AB", 10.0) == font_set([f]).layout("AB", 10.0))
+}
+
+// A family's faces chosen by weight and slope, from OS/2 and head.
+#test
+fun font_styles() {
+    let b = tiny_bytes()
+    let regular = tiny()
+    assert(regular.weight == 400 && !regular.italic)
+    let bold = parse(restyled(b, 700, 0x20, 1), 0).expect("bold")
+    let italic = parse(restyled(b, 400, 1, 2), 0).expect("italic")
+    let bold_italic = parse(restyled(b, 700, 0x21, 3), 0).expect("bold italic")
+    assert(bold.weight == 700 && !bold.italic && italic.italic && bold_italic.weight == 700 && bold_italic.italic)
+    // without a weight class (0) head's macStyle says bold; an oblique face (fsSelection bit 9) is italic
+    let mac = parse(restyled(b, 0, 0, 3), 0).expect("mac")
+    assert(mac.weight == 700 && mac.italic && parse(restyled(b, 0, 0x200, 0), 0).expect("oblique").italic)
+    let faces = [regular, bold, italic, bold_italic]
+    let pick = (w: int, it: bool) => {
+        let f = choose(faces, w, it).expect("a face")
+        return (f.weight, f.italic)
+    }
+    assert(pick(400, false) == (400, false) && pick(700, true) == (700, true) && pick(600, false) == (700, false))
+    assert(pick(300, false) == (400, false) && pick(500, true) == (400, true) && pick(900, true) == (700, true))
+    // no italic face: the upright ones; nothing to choose from: none
+    let upright = choose([regular, bold], 800, true).expect("upright")
+    assert(upright.weight == 700 && !upright.italic && choose([], 400, false).is_none())
+    // CSS's order between 400 and 500: up to 500 first, then lighter, then heavier
+    assert(weight_rank(400, 500) < weight_rank(400, 300) && weight_rank(400, 300) < weight_rank(400, 600))
+    assert(weight_rank(300, 200) < weight_rank(300, 400) && weight_rank(600, 700) < weight_rank(600, 500))
+}
+
+// The system's fonts: a scan that reads each file's name and OS/2 tables,
+// over a temporary directory.
+#test
+fun system_fonts() {
+    let dir = fs.make_temp_dir().expect("a temporary directory")
+    assert(fs.make_dir_all(f"{dir}/a/b").is_ok())
+    let b = tiny_bytes()
+    for (name, data) in [("a/regular.ttf", b), ("a/b/bold.TTF", restyled(b, 700, 0x20, 1)), ("italic.ttf", restyled(b, 400, 1, 2)),
+        ("pair.ttc", tiny_ttc()), ("broken.ttf", b[:30]), ("notes.txt", b)] {
+        assert(fs.write_bytes(f"{dir}/{name}", data).is_ok())
+    }
+    let infos = scan([dir, f"{dir}/missing"])
+    assert(infos.len() == 5)
+    // a found file's path is joined with the system's separator (Windows' `\`)
+    let sep = if TARGET == "x86_64-windows" { "\\" } else { "/" }
+    assert(infos[0] == FaceInfo { path: f"{dir}{sep}a{sep}b{sep}bold.TTF", index: 0, family: "Tiny Sans", style: "Regular", weight: 700, italic: false })
+    let find = (family: str, w: int, it: bool) => find_in(infos, family, w, it).map((i: FaceInfo) => f"{i.path[dir.len() + 1:].replace(sep, "/")}#{i.index}").unwrap_or("none")
+    assert(find("tiny sans", 400, false) == "a/regular.ttf#0" && find("Tiny Sans", 700, false) == "a/b/bold.TTF#0")
+    assert(find("TINY SANS", 400, true) == "italic.ttf#0" && find("Tiny Mac\u{E9}", 400, false) == "pair.ttc#1")
+    assert(find("Nothing", 400, false) == "none")
+    // an empty family: the first of the default families found (none here)
+    assert(find_in(infos, "", 400, false).is_none())
+    assert(fs.remove_dir_all(dir).is_ok())
+    // the places to look, per target
+    let dirs = system_dirs()
+    assert(if TARGET == "wasm32-wasi" { dirs.len() == 0 } else { dirs.len() >= 2 })
+    assert(if TARGET == "x86_64-linux" || TARGET == "aarch64-linux" { dirs[0] == "/usr/share/fonts" && default_families()[0] == "DejaVu Sans" } else { true })
+}
+
+// Text that follows a canvas's transform (MYLA-979): under a translation
+// and a uniform scale, the cache's masks at the scaled size and the moved
+// place; under any other transform, the outlines filled.
+#test
+fun scaled_text() {
+    let f = tiny()
+    let white = image.rgb(255u8, 255u8, 255u8)
+    let ink = Paint.Solid(image.rgb(0u8, 0u8, 0u8))
+    var cache = glyph_cache(f)
+    let l = layout(f, "AB", 10.0)
+    // the probe's view at scale 1 and 2: the text twice as large and at twice the offset
+    let one = draw.blank(60, 30, white)
+    assert(cache.masks_on(one, l, 3.0, 2.0) == cache.masks(l, 3.0, 2.0))
+    var two = draw.blank(120, 60, white)
+    two.scale(2.0, 2.0)
+    let ms = cache.masks_on(two, l, 3.0, 2.0)
+    let a = render_glyph(f, 2, 20.0, 0.0)
+    assert(ms[0] == Mask { image: a.image, x: a.x + 6, y: a.y + 20 } && ms[1].x == render_glyph(f, 3, 20.0, 0.0).x + 25)
+    // a translation before the scale moves the device position
+    var moved = draw.blank(120, 60, white)
+    moved.translate(10.0, 4.0)
+    moved.scale(2.0, 2.0)
+    assert(cache.masks_on(moved, l, 3.0, 2.0)[0] == Mask { image: a.image, x: a.x + 16, y: a.y + 24 })
+    // fill_text follows it, and draws what the masks at 20 px draw
+    two.fill_text(f, "A", 3.0, 2.0, 10.0, ink)
+    var want = draw.blank(120, 60, white)
+    want.fill_masks([Mask { image: a.image, x: a.x + 6, y: a.y + 20 }], ink)
+    assert(two.image == want.image)
+    // an unequal scale: the outline filled, not cached (.notdef, a rectangle from 1 to 5 px right and 7 up)
+    let n = cache.count()
+    var wide = draw.blank(40, 20, white)
+    wide.scale(2.0, 1.0)
+    let r = cache.masks_on(wide, layout(f, "Z", 10.0), 0.0, 0.0)
+    assert(r.len() == 1 && r[0].x == 2 && r[0].y == 1 && r[0].image.width == 8 && r[0].image.height == 7 && cache.count() == n)
+    for v in r[0].image.data {
+        assert(v == 255u8)
+    }
+    // a quarter turn: the rectangle stands 7 wide and 4 high
+    var turned = draw.blank(40, 20, white)
+    turned.translate(20.0, 0.0)
+    turned.rotate(1.5707963f32)
+    let q = cache.masks_on(turned, layout(f, "Z", 10.0), 0.0, 0.0)
+    var full = 0
+    for v in q[0].image.data {
+        if v >= 250u8 {
+            full += 1
+        }
+    }
+    assert(q.len() == 1 && full == 28)
+    turned.fill_text(f, "Z", 0.0, 0.0, 10.0, ink)
+    assert(turned.image.color_at(15, 3) == image.rgb(0u8, 0u8, 0u8) && turned.image.color_at(15, 7) == white)
+}
+
+// A glyph cache bounded in bytes drops its least recently used masks.
+#test
+fun bounded_caches() {
+    let f = tiny()
+    var sizes: [int] = []
+    for q in 0..4 {
+        sizes.push(render_glyph(f, 2, 10.0, (q as float32) * 0.25f32).image.data.len())
+    }
+    let limit = sizes[0] + sizes[1] + sizes[2]
+    var cache = glyph_cache(f).with_limit(limit)
+    assert(glyph_cache(f).limit == 0 && cache.limit == limit && cache.bytes() == 0)
+    for q in 0..3 {
+        let m = cache.mask(2, 10.0, (q as float32) * 0.25f32, 0.0)
+    }
+    assert(cache.count() == 3 && cache.bytes() == limit)
+    // the first used again, then a fourth: past the limit, the least recently used go down to 3/4 of it
+    let again = cache.mask(2, 10.0, 0.0, 0.0)
+    let fourth = cache.mask(2, 10.0, 0.75, 0.0)
+    assert(cache.count() == 2 && cache.bytes() == sizes[0] + sizes[3])
+    let hit = cache.mask(2, 10.0, 0.0, 5.0)
+    assert(cache.count() == 2)
+    let miss = cache.mask(2, 10.0, 0.25, 5.0)
+    assert(cache.count() == 3 && miss.image == render_glyph(f, 2, 10.0, 0.25).image)
+    // a mask larger than the limit stays until the next one comes
+    var tiny_cache = glyph_cache(f).with_limit(1)
+    let big = tiny_cache.mask(2, 10.0, 0.0, 0.0)
+    assert(tiny_cache.count() == 1 && tiny_cache.bytes() == sizes[0])
+    let next = tiny_cache.mask(3, 10.0, 0.0, 0.0)
+    assert(tiny_cache.count() == 1)
+    // an unbounded cache counts its bytes too
+    var all = glyph_cache(f)
+    let ms = all.masks(layout(f, "AB", 10.0), 0.0, 0.0)
+    assert(all.bytes() == ms[0].image.data.len() + ms[1].image.data.len())
 }

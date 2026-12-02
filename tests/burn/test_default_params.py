@@ -125,6 +125,22 @@ class DefaultParams(unittest.TestCase):
         proc = subprocess.run([self.myla, "run", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
         self.assertEqual((proc.stdout, proc.stderr, proc.returncode), ("-1\n4\n", "", 0))
 
+    def test_calls_in_test_cases_leave_out_defaults(self):
+        # MYLA-972: a call inside a `#test` argument or expected value that
+        # leaves out a defaulted parameter crashed the interpreted runner
+        # (`list index 1 out of bounds (len 1)` in `enter_func`)
+        src = ("struct Box {\n    v: int,\n}\n\nfun boxed(v: int, extra: int = 0) -> Box {\n    return Box { v: v + extra }\n}\n\n"
+               "impl Box {\n    #test(boxed(2))[2]\n    #test(boxed(2, 3))[boxed(5).get()]\n    fun get(self) -> int {\n"
+               "        return self.v\n    }\n}\n\n#test(boxed(3).v)[boxed(1, 2).get()]\n#test(1)[boxed(1).v]\n"
+               "fun same(n: int) -> int {\n    return n\n}\n\nfun main() {\n}\n")
+        path = self.write("cases.my", src)
+        want = "PASS  Box.get #1\nPASS  Box.get #2\nPASS  same #1\nPASS  same #2\n\n4/4 passed.\n"
+        for flags in ([], ["--native"]):
+            with self.subTest(flags=flags):
+                proc = subprocess.run([self.myla, "test", *flags, path, "--stdlib", STDLIB_ROOT], capture_output=True,
+                                      text=True, timeout=120)
+                self.assertEqual((proc.stdout, proc.stderr, proc.returncode), (want, "", 0))
+
     def test_errors(self):
         cases = {
             "too_few": ("fun f(a: int, b: int = 2) -> int {\n    return a + b\n}\n\nfun main() {\n    print(f())\n}\n",

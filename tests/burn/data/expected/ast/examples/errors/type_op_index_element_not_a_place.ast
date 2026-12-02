@@ -1,0 +1,5 @@
+(struct "P" [(field "a" (tref "int" []))] [] [] false)
+(struct "G" [(field "cells" (ltype (tref "P" [])))] [] [] false)
+(impl (tref "G" []) [(fun "index" [(param "i" (tref "int" []))] (tref "P" []) (block [(return (index (getfield (name "self") "cells") (name "i")))]) [] [] "self" false)] [] "Index" [(tref "int" []) (tref "P" [])])
+(impl (tref "G" []) [(fun "set_index" [(param "i" (tref "int" [])) (param "v" (tref "P" []))] nil (block [(assign (index (getfield (name "self") "cells") (name "i")) (name "v"))]) [] [] "var self" false)] [] "IndexSet" [(tref "int" []) (tref "P" [])])
+(fun "main" [] nil (block [(vardecl "var" "g" nil (structlit "G" [(finit "cells" (list [(structlit "P" [(finit "a" (int 1 nil false))])]))])) (assign (getfield (index (name "g") (int 0 nil false)) "a") (int 5 nil false)) (exprstmt (call (name "print") [(getfield (index (name "g") (int 0 nil false)) "a")]))]) [] [] nil false)

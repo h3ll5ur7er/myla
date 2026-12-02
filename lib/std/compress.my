@@ -1080,6 +1080,7 @@ fun decompress(b: [uint8], format: int32, max_output: int) -> Result<[uint8], Co
 const ALL: int = 0x7FFFFFFF
 
 // `max_output`, checked: below 0 it is a runtime error (D184).
+#track_caller
 fun limit(name: str, max_output: int) -> int {
     if max_output < 0 { panic(f"compress.{name}: max_output {max_output} is below 0") }
     return max_output
@@ -1124,6 +1125,7 @@ fun limit(name: str, max_output: int) -> int {
 #test(unhex("cb48cdc9c9"), 5)[Err(CompressError.Truncated)]
 #test(unhex("edc13101000000c2a0f54f6d0d0fa0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000805703"), 1000)[Err(CompressError.TooLarge)] // 100 KB of zeros
 #test(unhex("0300"), -1)[panic("compress.inflate: max_output -1 is below 0")]
+#track_caller
 pub fun inflate(b: [uint8], max_output: int = 0x7FFFFFFF) -> Result<[uint8], CompressError> {
     return decompress(b, RAW, limit("inflate", max_output))
 }
@@ -1154,6 +1156,7 @@ pub fun inflate(b: [uint8], max_output: int = 0x7FFFFFFF) -> Result<[uint8], Com
 #test(unhex("1f8b08000000000002ffcbcf4b5500004961ac23040000001f8b08000000000002ff2b29cf0700668aca1103000000"), 6)[Err(CompressError.TooLarge)]
 #test(unhex("1f8b08000000000002ffcb48cdc9c9e7020020303a3606000000"), 5)[Err(CompressError.TooLarge)]
 #test(unhex(""), -5)[panic("compress.gunzip: max_output -5 is below 0")]
+#track_caller
 pub fun gunzip(b: [uint8], max_output: int = 0x7FFFFFFF) -> Result<[uint8], CompressError> {
     return decompress(b, GZIP, limit("gunzip", max_output))
 }
@@ -1175,6 +1178,7 @@ pub fun gunzip(b: [uint8], max_output: int = 0x7FFFFFFF) -> Result<[uint8], Comp
 #test(unhex("7801cb48cdc9c9d751c840a200442806d5"), 19)[Ok(bytes_m.from_str("hello, hello, hello"))] // max_output
 #test(unhex("7801cb48cdc9c9d751c840a200442806d5"), 18)[Err(CompressError.TooLarge)]
 #test(unhex(""), -1)[panic("compress.zlib_decompress: max_output -1 is below 0")]
+#track_caller
 pub fun zlib_decompress(b: [uint8], max_output: int = 0x7FFFFFFF) -> Result<[uint8], CompressError> {
     return decompress(b, ZLIB, limit("zlib_decompress", max_output))
 }
@@ -2567,6 +2571,7 @@ fun lzw_decode(b: [uint8], min_code_size: int32, lsb: bool, early: int32, max_ou
 // code. Once the table has `full` entries a clear code starts it again;
 // with `full` past `LZW_CODES` it is never cleared and stops growing
 // instead (for the decoder's tests).
+#track_caller
 fun lzw_encode(b: [uint8], min_code_size: int32, lsb: bool, early: int32, full: int32) -> [uint8] {
     let clear = 1 << min_code_size
     let end = clear + 1
@@ -2625,6 +2630,7 @@ fun lzw_encode(b: [uint8], min_code_size: int32, lsb: bool, early: int32, full: 
 
 // A GIF minimum code size an encoder takes, checked: outside 2 to 8 it is a
 // runtime error.
+#track_caller
 fun gif_code_size(min_code_size: int) -> int32 {
     if min_code_size < 2 || min_code_size > 8 {
         panic(f"compress.lzw_encode_gif: min_code_size {min_code_size} is not 2 to 8")
@@ -2657,6 +2663,7 @@ fun gif_code_size(min_code_size: int) -> int32 {
 #test(unhex("00010410304020418305070e0808"), 8, 15)[Err(CompressError.TooLarge)]
 #test(unhex("8c0b"), 2, 2)[Err(CompressError.TooLarge)] // in an entry's string
 #test(unhex("2c"), 2, -1)[panic("compress.lzw_decode_gif: max_output -1 is below 0")]
+#track_caller
 pub fun lzw_decode_gif(b: [uint8], min_code_size: int, max_output: int = 0x7FFFFFFF) -> Result<[uint8], CompressError> {
     return lzw_decode(b, min_code_size, true, 0, limit("lzw_decode_gif", max_output))
 }
@@ -2672,6 +2679,7 @@ pub fun lzw_decode_gif(b: [uint8], min_code_size: int, max_output: int = 0x7FFFF
 #test(unhex("00010203000102030001020300010203"), 8)[unhex("00010410304020418305070e0808")] // as Pillow's
 #test(unhex("04"), 2)[panic("compress.lzw_encode_gif: byte 4 doesn't fit min_code_size 2")]
 #test(unhex(""), 1)[panic("compress.lzw_encode_gif: min_code_size 1 is not 2 to 8")]
+#track_caller
 pub fun lzw_encode_gif(b: [uint8], min_code_size: int) -> [uint8] {
     return lzw_encode(b, gif_code_size(min_code_size), true, 0, LZW_CODES)
 }
@@ -2691,6 +2699,7 @@ pub fun lzw_encode_gif(b: [uint8], min_code_size: int) -> [uint8] {
 #test(unhex("804080"), ALL)[Err(CompressError.BadCode)] // code 258 right after a clear
 #test(unhex("8000002020181205048340e0a00808"), 15)[Err(CompressError.TooLarge)]
 #test(unhex(""), -1)[panic("compress.lzw_decode_tiff: max_output -1 is below 0")]
+#track_caller
 pub fun lzw_decode_tiff(b: [uint8], max_output: int = 0x7FFFFFFF) -> Result<[uint8], CompressError> {
     let most = limit("lzw_decode_tiff", max_output)
     if b.len() >= 2 && b[0] == 0u8 && (b[1] & 1u8) == 1u8 { return lzw_decode(b, 8, true, 0, most) }
@@ -2702,6 +2711,7 @@ pub fun lzw_decode_tiff(b: [uint8], max_output: int = 0x7FFFFFFF) -> Result<[uin
 // 4094th entry (as libtiff), and the end code.
 #test(unhex(""))[unhex("804040")]
 #test(unhex("0102"))[unhex("8000405010")]
+#track_caller
 pub fun lzw_encode_tiff(b: [uint8]) -> [uint8] {
     return lzw_encode(b, 8, false, 1, 4094)
 }
@@ -2724,6 +2734,7 @@ pub fun lzw_encode_tiff(b: [uint8]) -> [uint8] {
 #test(unhex("81aa"), 127)[Err(CompressError.TooLarge)]
 #test(unhex("02616263"), 2)[Err(CompressError.TooLarge)]
 #test(unhex(""), -1)[panic("compress.packbits_decode: max_output -1 is below 0")]
+#track_caller
 pub fun packbits_decode(b: [uint8], max_output: int = 0x7FFFFFFF) -> Result<[uint8], CompressError> {
     let most = limit("packbits_decode", max_output)
     var out: [uint8] = []

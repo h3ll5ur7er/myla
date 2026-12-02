@@ -1,0 +1,4 @@
+(async-fun "total" [(param "xs" (ltype (tref "int" [])))] (tref "int" []) (block [(vardecl "var" "t" nil (int 0 nil false)) (for "x" nil nil (block [(assign (name "t") (binary "+" (name "t") (name "x")))]) (name "xs")) (return (name "t"))]) [] [] nil false)
+(actor "Store" [(field "xs" (ltype (tref "int" [])))] [] [] false)
+(impl (tref "Store" []) [(async-fun "peek" [] (tref "int" []) (block [(vardecl "async" "a" nil (call (name "total") [(getfield (name "self") "xs")])) (return (await (name "a")))]) [] [] "self" false)] [] nil [])
+(fun "main" [] nil (block []) [] [] nil false)

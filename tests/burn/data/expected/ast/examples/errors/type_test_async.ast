@@ -1,0 +1,3 @@
+(struct "Fetcher" [(field "n" (tref "int" []))] [] [] false)
+(impl (tref "Fetcher" []) [(async-fun "fetch" [] (tref "int" []) (block [(return (binary "*" (getfield (name "self") "n") (int 10 nil false)))]) [(attr "test" [(structlit "Fetcher" [(finit "n" (int 1 nil false))])] [(int 10 nil false)])] [] "self" false)] [] nil [])
+(fun "main" [] nil (block []) [] [] nil false)

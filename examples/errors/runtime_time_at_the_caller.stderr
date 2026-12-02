@@ -1,0 +1,5 @@
+runtime error: Duration.div_int: k is 0
+  --> examples/errors/runtime_time_at_the_caller.my:9:36
+  |
+9 |     let d = time.seconds(1).div_int(0)
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^

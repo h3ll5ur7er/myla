@@ -1,0 +1,5 @@
+runtime error: bigint.shl: a negative shift -1
+  --> examples/errors/runtime_bigint_at_the_caller.my:9:35
+  |
+9 |     let b = bigint.from_int(1).shl(-1)
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -1,0 +1,2 @@
+(enum "Msg" [(variant "Rename" [(tref "str" [])]) (variant "Quit" [])] [] [] false)
+(fun "main" [] nil (block [(vardecl "let" "f" nil (getfield (name "Msg") "Rename"))]) [] [] nil false)

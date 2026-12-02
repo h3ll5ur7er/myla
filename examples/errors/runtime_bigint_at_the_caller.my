@@ -1,0 +1,10 @@
+//~ runtime error: bigint.shl: a negative shift -1
+//~ native: runtime error: bigint.shl: a negative shift -1
+//~ span: bigint.from_int(1).shl(-1)
+// A mistake in the call of std.bigint points at the call, not into the
+// library (`#track_caller`, MYLA-628).
+import std.bigint as bigint
+
+fun main() {
+    let b = bigint.from_int(1).shl(-1)
+}

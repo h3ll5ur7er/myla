@@ -39,6 +39,11 @@ SUITES = [
     "tests.burn.test_slices",
     "tests.burn.test_builtin_impls",
     "tests.burn.test_default_params",
+    "tests.burn.test_named_args",
+    "tests.burn.test_implicit_variants",
+    "tests.burn.test_variant_values",
+    "tests.burn.test_trailing_blocks",
+    "tests.burn.test_collecting_blocks",
     "tests.burn.test_let_else",
     "tests.burn.test_operator_traits",
     "tests.burn.test_float_methods",
@@ -221,6 +226,9 @@ WINE_ONLY = {
     "test_reactor_scaling.BusyWorkers.test_round_trips_beside_tasks_that_only_yield",
     "test_stdio.TestArgsExample.test_native_matches_interpreter",
     "test_stdio.TestStdioParity.test_args_round_trip",
+    # on Windows itself the interpreter is Windows' (MYLA-780: every module's
+    # cases pass interpreted by a Windows-built myla.exe under Wine)
+    "test_std_modules.StdModuleCases.test_interpreted",
 }
 
 

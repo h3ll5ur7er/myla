@@ -1,0 +1,2 @@
+(struct "Box" [(field "value" (tref "int" []))] [] [] false)
+(fun "main" [] nil (block [(vardecl "var" "counter" nil (structlit "Box" [(finit "value" (int 0 nil false))])) (vardecl "let" "inc" nil (lambda [] nil (block [(assign (getfield (name "counter") "value") (binary "+" (getfield (name "counter") "value") (int 1 nil false))) (return (getfield (name "counter") "value"))]))) (exprstmt (call (name "print") [(call (name "inc") [])]))]) [] [] nil false)

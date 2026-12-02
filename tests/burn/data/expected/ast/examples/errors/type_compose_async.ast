@@ -1,0 +1,3 @@
+(async-fun "inc" [(param "n" (tref "int" []))] (tref "int" []) (block [(return (binary "+" (name "n") (int 1 nil false)))]) [] [] nil false)
+(fun "twice" [(param "n" (tref "int" []))] (tref "int" []) (block [(return (binary "*" (name "n") (int 2 nil false)))]) [] [] nil false)
+(fun "main" [] nil (block [(vardecl "let" "f" nil (binary ">>" (name "inc") (name "twice")))]) [] [] nil false)

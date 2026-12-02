@@ -1,0 +1,2 @@
+(impl (tref "Option" [(tref "T" [])]) [(fun "eq" [(param "other" (tref "Option" [(tref "T" [])]))] (tref "bool" []) (block [(return (bool true))]) [] [] "self" false)] [(tp "T" ["Eq"])] "Eq" [])
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(binary "==" (call (name "Some") [(int 1 nil false)]) (name "None"))]))]) [] [] nil false)

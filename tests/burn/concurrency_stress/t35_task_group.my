@@ -1,0 +1,249 @@
+// 35. Task groups (MYLA-992): tasks added to a group while it runs, by its
+// body and by its tasks, from many tasks at once, each with an id to cancel:
+// - 2,000 tasks spawned in bursts while earlier ones finish: every result
+//   comes out of `next` exactly once, with the id `spawn` gave it;
+// - every third task cancelled as soon as it is spawned, wherever it is
+//   (waiting for a slot, sleeping, yielding, finished): a cancel that says
+//   true reached a task that then saw `cancelled()`, every task still gives
+//   one result, and none sleeps its whole time;
+// - eight tasks of the group each spawning 50 more through copies of the
+//   handle, while the body spawns too: the group's end waits for them all;
+// - a limit of 4: never more than 4 run at once, every task runs;
+// - the group's own task cancelled with 500 tasks asleep in it, and its body
+//   spawning on: everything ends at once, every task cancelled;
+// - "the latest wins" by key: a stale task cancelled, a result whose id
+//   isn't the latest for its key dropped.
+import std.task as task
+import std.time as time
+from std.task import Group, TaskId
+
+// How many tasks run at once, the most there were, and how many ended.
+actor Gauge {
+    now: int,
+    most: int,
+    ended: int,
+}
+
+impl Gauge {
+    fun enter(var self) {
+        self.now += 1
+        if self.now > self.most {
+            self.most = self.now
+        }
+    }
+
+    fun leave(var self) {
+        self.now -= 1
+        self.ended += 1
+    }
+
+    fun seen(self) -> (int, int) {
+        return (self.most, self.ended)
+    }
+}
+
+// `v`, after a few turns or a short sleep; `-v` (once it looked) when asked
+// to stop.
+async fun job(v: int) -> int {
+    if v % 5 == 0 {
+        await task.sleep(1 + v % 3)
+    } else {
+        for i in 0..v % 4 {
+            await task.yield()
+        }
+    }
+    if task.cancelled() {
+        return -v
+    }
+    return v
+}
+
+async fun results_once() -> str {
+    let n = 2000
+    return await task.group(async (g: Group<int>) => {
+        var ids: [TaskId: int] = [:]
+        var seen: [int] = []
+        for i in 0..n {
+            seen.push(0)
+        }
+        var taken = 0
+        var odd = 0
+        for i in 0..n {
+            let id = await g.spawn(async () => await job(i))
+            ids[id] = i
+            // take what finished now and then, while spawning goes on
+            if i % 100 == 99 {
+                for k in 0..50 {
+                    if let Some(r) = await g.next() {
+                        if ids[r.0] != r.1 { odd += 1 }
+                        seen[r.1] += 1
+                        taken += 1
+                    }
+                }
+            }
+        }
+        while let Some(r) = await g.next() {
+            if ids[r.0] != r.1 { odd += 1 }
+            seen[r.1] += 1
+            taken += 1
+        }
+        var twice = 0
+        var missing = 0
+        for s in seen {
+            if s > 1 { twice += 1 }
+            if s == 0 { missing += 1 }
+        }
+        return f"{taken} results, {twice} twice, {missing} missing, {odd} with another id"
+    })
+}
+
+async fun sleeper(v: int) -> int {
+    await task.sleep(20000)
+    if task.cancelled() {
+        return -v
+    }
+    return v
+}
+
+async fun cancelled_as_spawned() -> str {
+    let t0 = time.now_ms()
+    return await task.group(async (g: Group<int>) => {
+        var asked: [TaskId: bool] = [:]
+        for i in 1..601 {
+            var id = TaskId { n: 0i64 }
+            if i % 3 == 0 {
+                id = await g.spawn(async () => await sleeper(i))
+                asked[id] = await g.cancel(id)
+            } else {
+                id = await g.spawn(async () => await job(i))
+            }
+        }
+        var results = 0
+        var wrong = 0
+        while let Some(r) = await g.next() {
+            results += 1
+            let v = r.1
+            if asked.contains(r.0) {
+                // a sleeper: cancelled before its sleep ended, so it saw it
+                if !asked[r.0] || v >= 0 { wrong += 1 }
+            } else if v <= 0 {
+                wrong += 1
+            }
+        }
+        let quick = time.now_ms() - t0 < 10000i64
+        return f"{results} results, {wrong} wrong, quick {quick}"
+    })
+}
+
+async fun spawned_by_tasks() -> str {
+    let gauge = Gauge { now: 0, most: 0, ended: 0 }
+    let n = await task.group(async (g: Group<int>) => {
+        for w in 0..8 {
+            let id = await g.spawn(async () => {
+                for k in 0..50 {
+                    let c = await g.spawn(async () => {
+                        await gauge.enter()
+                        let v = await job(k)
+                        await gauge.leave()
+                        return v
+                    })
+                }
+                return 0
+            })
+        }
+        for k in 0..100 {
+            let id = await g.spawn(async () => {
+                await gauge.enter()
+                let v = await job(k)
+                await gauge.leave()
+                return v
+            })
+        }
+        return 8
+    })
+    let s = await gauge.seen()
+    return f"{n} spawners, {s.1} ended by the group's end"
+}
+
+async fun limited() -> str {
+    let gauge = Gauge { now: 0, most: 0, ended: 0 }
+    await task.group_with(task.group_options().limit(4).discard(), async (g: Group<int>) => {
+        for k in 0..300 {
+            let id = await g.spawn(async () => {
+                await gauge.enter()
+                let v = await job(k)
+                await gauge.leave()
+                return v
+            })
+        }
+        await g.wait()
+        return 0
+    })
+    let s = await gauge.seen()
+    return f"at most 4 at once {s.0 <= 4}, {s.1} ran"
+}
+
+async fun cancelled_from_above() -> str {
+    let t0 = time.now_ms()
+    async let sum = task.group(async (g: Group<int>) => {
+        for i in 1..501 {
+            let id = await g.spawn(async () => await sleeper(i))
+        }
+        await task.sleep(20000)
+        for i in 501..511 {
+            let id = await g.spawn(async () => await sleeper(i))
+        }
+        var sum = 0
+        var n = 0
+        while let Some(r) = await g.next() {
+            sum += r.1
+            n += 1
+        }
+        return (n, sum)
+    })
+    await task.sleep(20)
+    task.cancel(sum)
+    let r = await sum
+    let quick = time.now_ms() - t0 < 10000i64
+    return f"{r.0} results, all cancelled {r.1 == -(510 * 511 / 2)}, quick {quick}"
+}
+
+// A search per keystroke, debounced: each sleeps first and gives up when
+// cancelled; a newer one for the key cancels the older.
+async fun search(q: str, ms: int) -> str {
+    await task.sleep(ms)
+    if task.cancelled() {
+        return ""
+    }
+    return f"results for {q}"
+}
+
+async fun latest_wins() -> str {
+    return await task.group(async (g: Group<str>) => {
+        var latest: [str: TaskId] = [:]
+        var shown: [str] = []
+        for q in ["c", "ca", "cat"] {
+            if latest.contains("search") {
+                let stale = await g.cancel(latest["search"])
+            }
+            latest["search"] = await g.spawn(async () => await search(q, 30))
+            await task.sleep(2)
+        }
+        while let Some(r) = await g.next() {
+            if latest["search"] == r.0 {
+                shown.push(r.1)
+            }
+        }
+        return shown.join(", ")
+    })
+}
+
+#main
+async fun main() {
+    print(await results_once())
+    print(await cancelled_as_spawned())
+    print(await spawned_by_tasks())
+    print(await limited())
+    print(await cancelled_from_above())
+    print(await latest_wins())
+}

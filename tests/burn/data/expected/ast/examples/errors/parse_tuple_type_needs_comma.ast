@@ -1,0 +1,1 @@
+err 3 15 3:15-3:16 parse: expected ',' in tuple type (use '(T,)' for a 1-tuple)

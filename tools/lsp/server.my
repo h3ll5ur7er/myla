@@ -8,30 +8,42 @@
 // document, and publishes the errors, if any, each for the file it is in
 // (MYLA-10, MYLA-65); files that showed an error from an earlier check of the
 // same document are cleared.
+//
+// The server is single-threaded (D67), so it reads every message that is
+// waiting before it handles the first: a `$/cancelRequest` for a request
+// still waiting answers it RequestCancelled at once (MYLA-188). Between a
+// check's loading and its type checking, and between the checks of several
+// documents, it answers the requests that are waiting, up to the first
+// notification (which could change a document).
 
 from std.io import stdin
-from std.json import Json, field
+from std.json import Json, field, to_string
 from std.fs import read_to_string
 from ...selfhost.loader import load_program_opts, for_host, normalize, type_errors, warning_reports, source_text, in_stdlib
 from ...selfhost.diag import Report, all_reports, caret_range, warning_name
 from ...selfhost.checker import build_checker_lazy
 from ...selfhost.tokens import SrcSpan
 from .protocol import Channel, Incoming, send, response, error_response, notification, str_field, field_or_null
-from .text import lines_of, to_lsp, word_end, uri_path, path_uri, drive_upper, Pos
+from .text import lines_of, to_lsp, word_end, uri_path, path_uri, drive_upper, is_word, Pos
 import std.path_style as style
 from .symbols import Symbol, SymKind, Range, document_symbols, outline, best_match, lsp_kind, start_key, is_member_kind, kind_eq
 from .features import Location, identifier_at, identifier_ranges, render, is_member_access, completion_keywords, lexes, completion_attempts
 from .workspace import Workspace, Entry, new_workspace
 from .semantic import semantic_tokens, token_types, token_modifiers
 from .resolve import Resolution, Outline, Completion, Def, DefKind, resolve, resolve_at, at_position, same_def, is_global, render_local
-from .projects import Context, context_of
+from .projects import Context, context_of, manifest_problems
 from .imports import import_spot, module_candidates, module_exports
+from .calls import CallSpot, call_spot, param_labels, param_name
 
 const DEBOUNCE_MS: int32 = 400
+
+// At most this many names of the workspace's other files in a completion.
+const WORKSPACE_PAGE: int32 = 100
 
 // JSON-RPC error codes.
 const PARSE_ERROR: int64 = -32700
 const METHOD_NOT_FOUND: int64 = -32601
+const REQUEST_CANCELLED: int64 = -32800
 
 pub struct Server {
     ch: Channel,
@@ -46,6 +58,8 @@ pub struct Server {
     resolved: [str: Resolved],     // uri -> its last resolution
     known: [str: Outline],         // module path -> its outline, for resolving imports
     stamp: int,                    // counts notifications: any may change what a name means
+    pending: [Json],               // messages read but not handled yet, in order
+    ended: bool,                   // the input ended (after the pending messages)
 }
 
 // A document's resolution, while its text and the stamp are the same.
@@ -57,7 +71,8 @@ struct Good { text: str, symbols: [Symbol] }
 pub fun new_server(stdlib: str) -> Server {
     // a drive spelled as the documents' (MYLA-938): an editor may write `c:\`
     return Server { ch: Channel { input: stdin() }, stdlib: drive_upper(stdlib, style.WINDOWS), docs: [:], dirty: [], urgent: false,
-                    elsewhere: [:], shut_down: false, ws: new_workspace(), good: [:], resolved: [:], known: [:], stamp: 0 }
+                    elsewhere: [:], shut_down: false, ws: new_workspace(), good: [:], resolved: [:], known: [:], stamp: 0,
+                    pending: [], ended: false }
 }
 
 impl Server {
@@ -67,22 +82,75 @@ impl Server {
             if self.dirty.len() > 0 {
                 var wait = DEBOUNCE_MS
                 if self.urgent { wait = 0 }
-                if !self.ch.ready(wait) { self.check_dirty() }
+                if !self.waiting(wait) { self.check_dirty() }
             }
-            if self.dirty.len() == 0 || self.ch.ready(0) {
-                match self.ch.next() {
-                    Incoming.Message(msg) => {
-                        if !self.handle(msg) {
-                            if self.shut_down { return 0 }
-                            return 1
-                        }
-                    },
-                    Incoming.Malformed => { send(error_response(Json.Null, PARSE_ERROR, "the message isn't JSON")) },
-                    Incoming.End => { return 0 },
+            if self.dirty.len() == 0 || self.waiting(0) {
+                self.drain()
+                if self.pending.len() > 0 {
+                    let msg = self.pending[0]
+                    self.pending = self.pending[1:]
+                    if !self.handle(msg) {
+                        if self.shut_down { return 0 }
+                        return 1
+                    }
+                } else if self.ended {
+                    return 0
+                } else {
+                    // nothing waiting: wait for the next message
+                    match self.ch.next() {
+                        Incoming.Message(msg) => { self.pending.push(msg) },
+                        Incoming.Malformed => { send(error_response(Json.Null, PARSE_ERROR, "the message isn't JSON")) },
+                        Incoming.End => { self.ended = true },
+                    }
                 }
             }
         }
         unreachable()
+    }
+
+    // Whether a message (or the end of the input) is there within
+    // `timeout_ms` milliseconds.
+    fun waiting(self, timeout_ms: int32) -> bool {
+        return self.pending.len() > 0 || self.ended || self.ch.ready(timeout_ms)
+    }
+
+    // Read every message that is waiting into `pending`. A cancellation of
+    // a request among them answers it RequestCancelled and drops it; one
+    // of a request already answered (or never sent) is ignored.
+    fun drain(var self) {
+        while !self.ended && self.ch.ready(0) {
+            match self.ch.next() {
+                Incoming.Message(msg) => {
+                    if str_field(msg, "method") == "$/cancelRequest" {
+                        let target = json_key(field(field_or_null(msg, "params"), "id"))
+                        var kept: [Json] = []
+                        for m in self.pending {
+                            if target != "" && json_key(field(m, "id")) == target {
+                                send(error_response(field_or_null(m, "id"), REQUEST_CANCELLED, "cancelled"))
+                            } else {
+                                kept.push(m)
+                            }
+                        }
+                        self.pending = kept
+                    } else {
+                        self.pending.push(msg)
+                    }
+                },
+                Incoming.Malformed => { send(error_response(Json.Null, PARSE_ERROR, "the message isn't JSON")) },
+                Incoming.End => { self.ended = true },
+            }
+        }
+    }
+
+    // Answer the requests that are waiting, up to the first notification
+    // (which could change a document): called while checks run (MYLA-188).
+    fun answer_waiting(var self) {
+        self.drain()
+        while self.pending.len() > 0 && reads_only(str_field(self.pending[0], "method")) && json_key(field(self.pending[0], "id")) != "" {
+            let msg = self.pending[0]
+            self.pending = self.pending[1:]
+            let more = self.handle(msg)
+        }
     }
 
     // Handle one message; false for `exit`.
@@ -150,6 +218,8 @@ impl Server {
             self.reply(id, self.references(params))
         } else if method == "textDocument/completion" {
             self.reply(id, self.completion(params))
+        } else if method == "textDocument/signatureHelp" {
+            self.reply(id, self.signature_help(params))
         } else if method == "textDocument/semanticTokens/full" {
             self.reply(id, self.semantic(params))
         } else if method == "myla/stdSource" {
@@ -185,7 +255,10 @@ impl Server {
         self.dirty = []
         self.urgent = false
         for uri in uris {
-            if self.docs.contains(uri) { self.check(uri) }
+            if self.docs.contains(uri) {
+                self.check(uri)
+                self.answer_waiting()
+            }
         }
     }
 
@@ -193,6 +266,10 @@ impl Server {
     fun check(var self, uri: str) {
         let path = uri_path(uri)
         if path == "" { return }
+        if is_manifest(uri) {
+            self.check_manifest(uri, normalize(path))
+            return
+        }
         let ctx = self.context(path)
         let overrides = ctx.opts.overrides
         var found: Option<Report> = None
@@ -202,6 +279,8 @@ impl Server {
         match load_program_opts(path, for_host(path, ctx.opts)) {
             Err(r) => { found = Some(r) },
             Ok(prog) => {
+                // the requests that came while it loaded (MYLA-188)
+                self.answer_waiting()
                 // a file of the standard library may use its primitives (D152)
                 match build_checker_lazy(prog.decls, prog.next_id, in_stdlib(path, ctx.opts.stdlib_root), prog.std_impls, prog.bodies) {
                     Ok(c) => { warned = warning_reports(prog, c.warnings) },
@@ -276,6 +355,24 @@ impl Server {
         }
     }
 
+    // Check the open manifest `uri` (MYLA-155): its errors as typed and, once
+    // saved, its project's, each published for its file.
+    fun check_manifest(var self, uri: str, path: str) {
+        var groups: [str: [Json]] = [:]
+        groups[uri] = []
+        for r in manifest_problems(path, self.docs[uri]) {
+            let target = self.uri_of(r.path, path, uri)
+            var group: [Json] = []
+            match groups.get(target) {
+                Some(g) => { group = g },
+                None => {},
+            }
+            group.push(diagnostic(r, file_text(r.path, self.overrides()), target))
+            groups[target] = group
+        }
+        for u in groups.keys() { publish(u, groups[u]) }
+    }
+
     // --- requests (MYLA-80 step 2) ---------------------------------------------
 
     // How to load the document at `path`: inside a project with its packages
@@ -300,6 +397,8 @@ impl Server {
     // features; positions after the edit may be off until it parses again).
     fun doc_of(var self, params: Json) -> Option<Doc> {
         let uri = str_field(field_or_null(params, "textDocument"), "uri")
+        // (an open manifest is no Myla document: no symbols, no names)
+        if is_manifest(uri) { return None }
         let text = match self.docs.get(uri) {
             Some(t) => t,
             None => { return None },
@@ -537,9 +636,10 @@ impl Server {
         var data: [Json] = []
         // the current text, even when it doesn't lex (none then): the last
         // good text's tokens would be in the wrong places
-        match self.docs.get(str_field(field_or_null(params, "textDocument"), "uri")) {
+        let uri = str_field(field_or_null(params, "textDocument"), "uri")
+        match self.docs.get(uri) {
             Some(text) => {
-                for n in semantic_tokens(text) { data.push(Json.Int(n)) }
+                if !is_manifest(uri) { for n in semantic_tokens(text) { data.push(Json.Int(n)) } }
             },
             None => {},
         }
@@ -577,6 +677,17 @@ impl Server {
                 return completion_list(items)
             }
         }
+        // in a call's argument list, where a name may start: its parameters'
+        // names not given yet, `name: ` (D317)
+        let spot = call_spot(text_before(current, pos))
+        if spot.found && spot.bare {
+            for label in param_labels(self.signature_of(d, spot.callee)) {
+                let name = param_name(label)
+                if !spot.named.contains(name) {
+                    items.push(Json.Object([("label", Json.Str(name + ":")), ("kind", Json.Int(5)), ("detail", Json.Str(label)), ("insertText", Json.Str(name + ": "))]))
+                }
+            }
+        }
         let ctx = self.completion_context(d, pos)
         var seen: [str: bool] = [:]
         if ctx.found && (ctx.known || !ctx.member) {
@@ -594,7 +705,29 @@ impl Server {
         for s in d.symbols {
             pool.push(Entry { name: s.name, kind: s.kind, detail: s.detail, path: d.path, range: s.selection })
         }
-        for e in self.ws.all_entries(self.overrides(), self.context(d.path).package_dirs) { pool.push(e) }
+        // of the workspace's declarations, only those that start as the word
+        // typed, a page at most; the client asks again as the word grows
+        // (MYLA-188: a bare completion listed thousands)
+        var prefix = ""
+        if pos.line >= 0 && pos.line < lines.len() { prefix = word_before(before_cursor(lines[pos.line], pos.character)) }
+        var incomplete = false
+        var taken: [str: bool] = [:]
+        for e in self.ws.all_entries(self.overrides(), self.context(d.path).package_dirs) {
+            if e.path != d.path && is_member_kind(e.kind) == member {
+                if prefix == "" || !starts_alike(e.name, prefix) {
+                    if prefix == "" { incomplete = true }
+                } else if !taken.contains(e.name) {
+                    if taken.len() >= WORKSPACE_PAGE {
+                        incomplete = true
+                    } else {
+                        taken[e.name] = true
+                        pool.push(e)
+                    }
+                } else {
+                    pool.push(e)
+                }
+            }
+        }
         if !member {
             for kw in completion_keywords() {
                 if !seen.contains("kw:" + kw) {
@@ -610,7 +743,49 @@ impl Server {
                 items.push(completion_item(e))
             }
         }
-        return completion_list(items)
+        return Json.Object([("isIncomplete", Json.Bool(incomplete)), ("items", Json.Array(items))])
+    }
+
+    // The signature of the call the cursor stands in (D317): the callee's
+    // parameters, the one the cursor's argument is for active (by its name
+    // when it is named, else by its position).
+    fun signature_help(var self, params: Json) -> Json {
+        let d = match self.doc_of(params) {
+            Some(x) => x,
+            None => { return Json.Null },
+        }
+        let current = match self.docs.get(d.uri) {
+            Some(t) => t,
+            None => d.text,
+        }
+        let spot = call_spot(text_before(current, position_of(params)))
+        if !spot.found { return Json.Null }
+        let sig = self.signature_of(d, spot.callee)
+        if sig == "" { return Json.Null }
+        let labels = param_labels(sig)
+        var active = spot.index
+        var ps: [Json] = []
+        var k = 0
+        while k < labels.len() {
+            ps.push(Json.Object([("label", Json.Str(labels[k]))]))
+            if spot.current != "" && param_name(labels[k]) == spot.current { active = k }
+            k += 1
+        }
+        let one = Json.Object([("label", Json.Str(sig)), ("parameters", Json.Array(ps))])
+        return Json.Object([("signatures", Json.Array([one])), ("activeSignature", Json.Int(0)), ("activeParameter", Json.Int(active as int64))])
+    }
+
+    // The signature of the function or method `name`, as the outline writes
+    // it: this document's declaration first, then the workspace's and the
+    // library's; "" when none is known.
+    fun signature_of(var self, d: Doc, name: str) -> str {
+        for s in d.symbols {
+            if s.name == name && s.detail.contains("fun ") { return s.detail }
+        }
+        for e in self.ws.lookup(name, self.overrides(), self.context(d.path).package_dirs) {
+            if e.detail.contains("fun ") { return e.detail }
+        }
+        return ""
     }
 
     // What completes at `pos` in the document's current text (see
@@ -654,6 +829,66 @@ impl Server {
         }
         return path_uri(f)
     }
+}
+
+// A request that changes nothing the checks use, which may be answered
+// while one runs.
+#test("textDocument/hover")[true]
+#test("textDocument/didChange")[false]
+#test("shutdown")[false]
+fun reads_only(method: str) -> bool {
+    return method == "textDocument/hover" || method == "textDocument/definition" || method == "textDocument/references"
+        || method == "textDocument/completion" || method == "textDocument/signatureHelp" || method == "textDocument/documentSymbol"
+        || method == "textDocument/semanticTokens/full" || method == "myla/stdSource"
+}
+
+// A request id as text, to compare ids ("" for none).
+#test(Some(Json.Int(7)))["7"]
+#test(Some(Json.Str("7")))["\"7\""]
+#test(None)[""]
+fun json_key(id: Option<Json>) -> str {
+    return match id {
+        Some(j) => to_string(j),
+        None => "",
+    }
+}
+
+// The text of a document up to the position `pos`.
+#test("a\nbc\nd", Pos { line: 1, character: 1 })["a\nb"]
+fun text_before(text: str, pos: Pos) -> str {
+    let lines = lines_of(text)
+    var sb = StringBuilder()
+    var i = 0
+    while i < pos.line && i < lines.len() {
+        sb.append(lines[i] + "\n")
+        i += 1
+    }
+    if pos.line < lines.len() { sb.append(before_cursor(lines[pos.line], pos.character)) }
+    return sb.build()
+}
+
+// The identifier that ends `text` ("" if none).
+#test("    let v = zz1")["zz1"]
+#test("print(größe")["größe"]
+#test("x.")[""]
+fun word_before(text: str) -> str {
+    let cs = text.chars()
+    var i = cs.len()
+    while i > 0 && is_word(cs[i - 1]) { i -= 1 }
+    var sb = StringBuilder()
+    while i < cs.len() {
+        sb.append_char(cs[i])
+        i += 1
+    }
+    return sb.build()
+}
+
+// Whether `name` starts with `prefix`, ASCII letters of any case alike.
+#test("Point", "po")[true]
+#test("zz10_0", "zz1")[true]
+#test("map", "mp")[false]
+fun starts_alike(name: str, prefix: str) -> bool {
+    return name.len() >= prefix.len() && name[:prefix.len()].to_lower() == prefix.to_lower()
 }
 
 // The start of `line` up to the LSP position `character` (UTF-16 code
@@ -708,6 +943,13 @@ fun project_changed(params: Json) -> bool {
         _ => {},
     }
     return false
+}
+
+// Whether the document `uri` is a project's manifest (MYLA-155).
+#test("file:///a/myla.toml")[true]
+#test("file:///a/src/main.my")[false]
+fun is_manifest(uri: str) -> bool {
+    return base_name(uri) == "myla.toml"
 }
 
 // The last component of a path or URI.
@@ -806,6 +1048,7 @@ fun initialize_result() -> Json {
                             ("save", Json.Object([("includeText", Json.Bool(false))]))])
     let caps = Json.Object([("positionEncoding", Json.Str("utf-16")), ("textDocumentSync", sync),
                             ("completionProvider", Json.Object([("triggerCharacters", strings(["."]))])), ("hoverProvider", Json.Bool(true)),
+                            ("signatureHelpProvider", Json.Object([("triggerCharacters", strings(["(", ","]))])),
                             ("definitionProvider", Json.Bool(true)), ("referencesProvider", Json.Bool(true)),
                             ("documentSymbolProvider", Json.Bool(true)), ("semanticTokensProvider", semantic_provider()),
                             ("workspace", Json.Object([("workspaceFolders", Json.Object([("supported", Json.Bool(true)), ("changeNotifications", Json.Bool(true))]))]))])

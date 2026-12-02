@@ -1,0 +1,17 @@
+//~ type error: a statement of a block collecting '[int32]' gives a 'str'
+// A collecting block adds each statement of its element type (or a list of
+// them) to the list; another value can't stand there (D321).
+fun total(xs: [int]) -> int {
+    var t = 0
+    for x in xs {
+        t += x
+    }
+    return t
+}
+
+fun main() {
+    print(total() {
+        1
+        "two"
+    })
+}

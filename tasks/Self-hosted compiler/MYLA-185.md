@@ -30,3 +30,9 @@ The locations above moved, and the problem grew with two more backends:
 So the first item becomes a layout module beside [[selfhost/ir.my]], target-neutral and used by the lowering and every backend, taking the word and pointer size from the target description ([[MYLA-262]], D122). That is a step before the next target, so its priority goes up.
 
 - [ ] A layout module: the frame header and slots, list, map and builder headers, function values, environments; named constants for the platform flags; every backend using it
+
+## Round 8, wave 2, lane K (2026-12-02): not started, and why
+
+Lane K took [[MYLA-181]] first (the one builtin table, D346 proposed) and stopped there. What this task asks lives mostly in files outside the lane: the frame header is `FRAME_HEADER` in [[selfhost/ir_x86.my]] (imported by `ir_a64.my` and `ir_wasm.my`) beside `FRAME_*` in [[selfhost/lower.my]], and the executors with their literal offsets and the unnamed `147490` are in [[selfhost/runtime_x86.my]] and [[selfhost/runtime_a64.my]] (checked at `7eb6e3fc`). A layout module used by the lowering and every backend needs a lane that owns those files.
+
+Related, done by MYLA-181: the lowering's runtime functions are no longer one list mixing builtins and helpers. A builtin's std.rt function comes from the table (`is_rt_function_code` in [[selfhost/builtins.my]]), and the lowering's own helpers are named in one function, `is_rt_helper` in [[selfhost/lower.my]]. That function is where a typed table of runtime helpers would start ([[MYLA-264]], [[MYLA-1150]]).

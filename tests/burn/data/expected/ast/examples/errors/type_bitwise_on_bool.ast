@@ -1,0 +1,2 @@
+(fun "bad" [] (tref "bool" []) (block [(return (binary "&" (bool true) (bool false)))]) [] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

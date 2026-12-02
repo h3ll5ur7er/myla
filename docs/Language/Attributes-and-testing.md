@@ -129,7 +129,7 @@ fun main() {}
 
 ### When a case fails
 
-A failure (a runtime error, `exit`, a failed expectation) ends the case as a `return` would have (D162, D141 amended): the deferred blocks of every block between the failure and the case's function run, innermost first, then the case is reported as failed. A deferred block that fails itself is noted with the case (`FAIL  t: runtime error: boom; deferred block: runtime error: bang`) and the unwinding goes on. A deferred block that fails as the case returns is the case's failure, as it is a program's: `[panic("in defer")]` passes for a case whose deferred block panics so, `[exit(5)]` for one whose block calls `exit(5)`, on every runner (the 2026-11-17 review's M12), and the blocks after it unwind from there. Outside `myla test` nothing changes: a failure ends the program at once and runs no deferred block (D97, D141).
+A failure (a runtime error, `exit`, a failed expectation) ends the case as a `return` would have (D162, D141 amended): the deferred blocks of every block between the failure and the case's function run, innermost first, then the case is reported as failed. The first failure is the case's verdict, on every runner (D338, [[MYLA-1103]]): a deferred block that fails while the case unwinds is noted beside a failing verdict (`FAIL  t: runtime error: boom; deferred block: runtime error: bang`), never instead of it, and the unwinding goes on; a case that expected the first failure (`[panic("boom")]`) passes, as natively, where that failure ends the case's child. A deferred block that fails as the case returns is the case's failure, as it is a program's: `[panic("in defer")]` passes for a case whose deferred block panics so, `[exit(5)]` for one whose block calls `exit(5)`, on every runner (the 2026-11-17 review's M12), and the blocks after it unwind from there. Outside `myla test` nothing changes: a failure ends the program at once and runs no deferred block (D97, D141).
 
 ### Async cases
 
@@ -249,7 +249,7 @@ There are no global variables.
 
 ## #track_caller
 
-A function under `#track_caller` reports its caller's position ([[MYLA-435]], as Rust's `#[track_caller]`): its `panic`, `assert` and `unreachable` fail at the call of the function, not at their own line, so a check that is the caller's mistake points at the caller. A call from one such function to another passes its own caller's position on, so the error lands in the first function that isn't one. std.option's `expect`s ([[Language/Standard-library/Option]]) and std.args' spec and name checks ([[Language/Standard-library/Args]]) are such functions:
+A function under `#track_caller` reports its caller's position ([[MYLA-435]], as Rust's `#[track_caller]`): its `panic`, `assert` and `unreachable` fail at the call of the function, not at their own line, so a check that is the caller's mistake points at the caller. A call from one such function to another passes its own caller's position on, so the error lands in the first function that isn't one. std.option's `expect`s ([[Language/Standard-library/Option]]) and std.args' spec and name checks ([[Language/Standard-library/Args]]) are such functions, and so is every function of the library whose `panic` names an argument of its call ([[MYLA-628]]): std.test's checks, `pad_start`, `pad_end` and `repeat` of std.str, `to_digit` and `from_digit` of std.char, std.int's `clamp`, `mulmod`, `powmod` and `modinv`, std.num's radix and width checks and `format_fixed`, the radixes and shifts of std.bigint, the sizes, indices and positions of std.bitset, std.deque, std.grid and std.unionfind, std.graph's weights and node numbers, std.random's ranges, std.bytes' `put_bits`, `text.wrap`, std.time's durations, std.uuid's `v7`, std.http's limits and routes, std.csv's delimiter, the `max_output` of std.compress and std.archive, the encoders of std.png, std.gif and std.imageio, the arguments of std.imgproc, and std.list's `insert`, `remove_at`, `chunks` and `windows`:
 
 ```myla
 #track_caller
@@ -285,7 +285,6 @@ runtime error: list index 3 out of bounds (len 3)
 8 |     print(xs[3])
   |             ^
 $ myla build examples/errors/runtime_list_index_oob.my -o oob && ./oob
-wrote oob
 runtime error: list index 3 out of bounds (len 3)
   --> examples/errors/runtime_list_index_oob.my:8:13
 ```

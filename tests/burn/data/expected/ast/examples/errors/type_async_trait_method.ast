@@ -1,0 +1,2 @@
+(trait "Source" [(async-fun "load" [] (tref "int" []) nil [] [] "self" false)] [] false)
+(fun "main" [] nil (block []) [] [] nil false)

@@ -1,0 +1,32 @@
+CONST 5 1 "const" end=5:6
+IDENT 5 7 "MAX" end=5:10
+COLON 5 10 ":" end=5:11
+INT32 5 12 "int32" end=5:17
+ASSIGN 5 18 "=" end=5:19
+INT 5 20 "2147483647" int=2147483647 end=5:30
+NEWLINE 6 1 "\\n" end=6:1
+CONST 6 1 "const" end=6:6
+IDENT 6 7 "PAST" end=6:11
+COLON 6 11 ":" end=6:12
+INT32 6 13 "int32" end=6:18
+ASSIGN 6 19 "=" end=6:20
+IDENT 6 21 "MAX" end=6:24
+PLUS 6 25 "+" end=6:26
+INT 6 27 "1" int=1 end=6:28
+NEWLINE 7 1 "\\n" end=7:1
+HASH 8 1 "#" end=8:2
+IDENT 8 2 "main" end=8:6
+NEWLINE 9 1 "\\n" end=9:1
+FUN 9 1 "fun" end=9:4
+IDENT 9 5 "main" end=9:9
+LPAREN 9 9 "(" end=9:10
+RPAREN 9 10 ")" end=9:11
+LBRACE 9 12 "{" end=9:13
+NEWLINE 10 1 "\\n" end=10:1
+IDENT 10 5 "print" end=10:10
+LPAREN 10 10 "(" end=10:11
+IDENT 10 11 "PAST" end=10:15
+RPAREN 10 15 ")" end=10:16
+NEWLINE 11 1 "\\n" end=11:1
+RBRACE 11 1 "}" end=11:2
+EOF 12 1 "" end=12:1

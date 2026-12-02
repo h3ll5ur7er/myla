@@ -76,6 +76,8 @@ pub const KIND_OTHER: int64 = 8
 // (and `reap` gives -1); without sockets every `sock_` function does.
 pub const PROCESSES: bool = false
 pub const SOCKETS: bool = false
+// A poller: poll_oneoff over the descriptors watched and the clock
+pub const POLLER: bool = true
 // Whether memory unmapped goes back to the system (the linear memory doesn't shrink).
 pub const RETURNS_MEMORY: bool = false
 // Whether `advise_huge_pages` can back memory with huge pages (the linear
@@ -1047,7 +1049,7 @@ pub fun poller_new() -> int64 {
     return 1
 }
 
-pub fun poller_wait(p: int64, timeout_ms: int64) -> int64 {
+fun poller_wait(p: int64, timeout_ms: int64) -> int64 {
     let w = __rt_addr("__wasi_watch")
     let n = __load64(w)
     let subs = __rt_addr("__wasi_subs")
@@ -1084,6 +1086,21 @@ pub fun poller_wait(p: int64, timeout_ms: int64) -> int64 {
     return k
 }
 
+// Waiting for at most `timeout_ms` milliseconds (negative: no limit): how
+// many descriptors are ready, each read with `poller_ready` (MYLA-885).
+pub fun poller_events(p: int64, timeout_ms: int64) -> int64 {
+    return poller_wait(p, timeout_ms)
+}
+
+// Event `i` (from 0, below `poller_events`' count) of the last wait, read
+// before the next one: its token (0 for the wake-up, which wakes no frame)
+// and what it is ready for (1, 2, 3). From the poller's own buffer: a wait
+// makes no list (a list a wait cost an allocation and its growth on every
+// glance, about 1,000 of aarch64's instructions a round trip).
+pub fun poller_ready(i: int64) -> (int64, int64) {
+    return (poller_event(i), poller_event_ready(i))
+}
+
 // The watch with the token `tok` taken off.
 fun forget_token(tok: int64) {
     let w = __rt_addr("__wasi_watch")
@@ -1100,12 +1117,12 @@ fun forget_token(tok: int64) {
     }
 }
 
-pub fun poller_event(i: int64) -> int64 {
+fun poller_event(i: int64) -> int64 {
     return __load64(__rt_addr("__wasi_ready") + 8 * i)
 }
 
 // Only reads are watched here: an event is a descriptor ready to read.
-pub fun poller_event_ready(i: int64) -> int64 {
+fun poller_event_ready(i: int64) -> int64 {
     return 1
 }
 
@@ -1142,6 +1159,63 @@ pub fun poller_watch_socket(p: int64, h: int64, events: int64, token: int64, aga
 }
 
 pub fun poller_forget_socket(p: int64, h: int64) {
+}
+
+// --- windows (MYLA-1106): none here ------------------------------------------------
+// A window of the system's own window layer: Windows' (`user32`, std/
+// platform_windows.my). WASI has no display (a page's canvas is
+// MYLA-1107's), so these are UNSUPPORTED and nothing.
+
+// A window titled `title` with a client area of `width` by `height`
+// pixels, shown: its record, or minus the cause.
+pub fun window_open(title: str, width: int64, height: int64) -> int64 {
+    return -UNSUPPORTED
+}
+
+// What a task waits for (`__wait_readable`) until the window `w` has
+// records to take.
+pub fun window_fd(w: int64) -> int64 {
+    return -1
+}
+
+// The records of the window `w` waiting (four words each, the system's
+// message, its two parameters and the modifiers held), taken.
+pub fun window_take(w: int64) -> [int64] {
+    return []
+}
+
+// The `rw` by `rh` BGRX words at `data` copied into the picture the window
+// `w` shows at (`x`, `y`), the picture `width` by `height` (kept as far as
+// it fits when its size changes), and painted: 0, or minus the cause.
+pub fun window_show(w: int64, data: int64, x: int64, y: int64, rw: int64, rh: int64, width: int64, height: int64) -> int64 {
+    return -UNSUPPORTED
+}
+
+// The window `w`'s title: 0, or minus the cause.
+pub fun window_set_title(w: int64, title: str) -> int64 {
+    return -UNSUPPORTED
+}
+
+// What the window `w` shows, `width` by `height` pixels from its client
+// area's top left, read back from the screen as BGRX words to `buf`: 0, or
+// minus the cause.
+pub fun window_grab(w: int64, buf: int64, width: int64, height: int64) -> int64 {
+    return -UNSUPPORTED
+}
+
+// The screen's dots per inch (96 at a scale of 1), 0 when it can't be read.
+pub fun window_dpi(w: int64) -> int64 {
+    return 0
+}
+
+// The system's id of the window `w`.
+pub fun window_handle(w: int64) -> int64 {
+    return 0
+}
+
+// The window `w` destroyed, its thread ended and its record freed (the
+// event of `window_fd` is the caller's to close).
+pub fun window_close(w: int64) {
 }
 
 // --- workers: one -------------------------------------------------------------------

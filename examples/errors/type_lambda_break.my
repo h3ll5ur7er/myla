@@ -1,0 +1,15 @@
+//~ type error: a lambda can't 'break' out of a loop around it
+// A lambda is a function of its own: a loop around it isn't one of its
+// body's, so it can't leave it (MYLA-1000; it was accepted, and the
+// interpreter went on with the loop).
+fun main() {
+    for i in 0..3 {
+        let f = () => {
+            if i == 1 {
+                break
+            }
+            print(i)
+        }
+        f()
+    }
+}

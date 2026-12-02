@@ -1,0 +1,3 @@
+(const "MESSAGE" (tref "str" []) (str "division by zero") [] false)
+(fun "div" [(param "a" (tref "int" [])) (param "b" (tref "int" []))] (tref "int" []) (block [(return (binary "/" (name "a") (name "b")))]) [(attr "test" [(int 1 nil false) (int 0 nil false)] [(call (name "panic") [(name "MESSAGE")])])] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

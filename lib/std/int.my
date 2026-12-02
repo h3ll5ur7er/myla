@@ -77,6 +77,7 @@ impl int8 {
     #test(0i8, 0, 0)[0]
     #test(127i8, -128, 3)[3]
     #test(7i8, 10, 3)[panic("clamp: the minimum 10 is above the maximum 3")]
+    #track_caller
     fun clamp(self, lo: int8, hi: int8) -> int8 {
         if lo > hi {
             panic(f"clamp: the minimum {lo} is above the maximum {hi}")
@@ -553,6 +554,7 @@ impl int8 {
     #test(3i8, 4, 1)[0]
     #test(3i8, 4, 0)[panic("mulmod: the modulus must be positive, not 0")]
     #test(3i8, 4, -5)[panic("mulmod: the modulus must be positive, not -5")]
+    #track_caller
     fun mulmod(self, other: int8, m: int8) -> int8 {
         if m <= 0 {
             panic(f"mulmod: the modulus must be positive, not {m}")
@@ -572,6 +574,7 @@ impl int8 {
     #test(5i8, 0, 127)[1] // 5, 0, MAX
     #test(2i8, 5, 0)[panic("powmod: the modulus must be positive, not 0")]
     #test(2i8, -1, 7)[panic("powmod: the exponent must not be negative, not -1")]
+    #track_caller
     fun powmod(self, exp: int8, m: int8) -> int8 {
         if m <= 0 {
             panic(f"powmod: the modulus must be positive, not {m}")
@@ -607,6 +610,7 @@ impl int8 {
     #test(2i8, 127)[Some(64)] // 2 mod MAX
     #test(3i8, 0)[panic("modinv: the modulus must be positive, not 0")]
     #test(3i8, -7)[panic("modinv: the modulus must be positive, not -7")]
+    #track_caller
     fun modinv(self, m: int8) -> Option<int8> {
         if m <= 0 {
             panic(f"modinv: the modulus must be positive, not {m}")
@@ -682,6 +686,7 @@ impl int16 {
     #test(0i16, 0, 0)[0]
     #test(32767i16, -32768, 3)[3]
     #test(7i16, 10, 3)[panic("clamp: the minimum 10 is above the maximum 3")]
+    #track_caller
     fun clamp(self, lo: int16, hi: int16) -> int16 {
         if lo > hi {
             panic(f"clamp: the minimum {lo} is above the maximum {hi}")
@@ -1163,6 +1168,7 @@ impl int16 {
     #test(3i16, 4, 1)[0]
     #test(3i16, 4, 0)[panic("mulmod: the modulus must be positive, not 0")]
     #test(3i16, 4, -5)[panic("mulmod: the modulus must be positive, not -5")]
+    #track_caller
     fun mulmod(self, other: int16, m: int16) -> int16 {
         if m <= 0 {
             panic(f"mulmod: the modulus must be positive, not {m}")
@@ -1183,6 +1189,7 @@ impl int16 {
     #test(5i16, 0, 32767)[1] // 5, 0, MAX
     #test(2i16, 5, 0)[panic("powmod: the modulus must be positive, not 0")]
     #test(2i16, -1, 7)[panic("powmod: the exponent must not be negative, not -1")]
+    #track_caller
     fun powmod(self, exp: int16, m: int16) -> int16 {
         if m <= 0 {
             panic(f"powmod: the modulus must be positive, not {m}")
@@ -1218,6 +1225,7 @@ impl int16 {
     #test(2i16, 32767)[Some(16384)] // 2 mod MAX
     #test(3i16, 0)[panic("modinv: the modulus must be positive, not 0")]
     #test(3i16, -7)[panic("modinv: the modulus must be positive, not -7")]
+    #track_caller
     fun modinv(self, m: int16) -> Option<int16> {
         if m <= 0 {
             panic(f"modinv: the modulus must be positive, not {m}")
@@ -1293,6 +1301,7 @@ impl int32 {
     #test(0i32, 0, 0)[0]
     #test(2147483647i32, -2147483648, 3)[3]
     #test(7i32, 10, 3)[panic("clamp: the minimum 10 is above the maximum 3")]
+    #track_caller
     fun clamp(self, lo: int32, hi: int32) -> int32 {
         if lo > hi {
             panic(f"clamp: the minimum {lo} is above the maximum {hi}")
@@ -1778,6 +1787,7 @@ impl int32 {
     #test(3i32, 4, 1)[0]
     #test(3i32, 4, 0)[panic("mulmod: the modulus must be positive, not 0")]
     #test(3i32, 4, -5)[panic("mulmod: the modulus must be positive, not -5")]
+    #track_caller
     fun mulmod(self, other: int32, m: int32) -> int32 {
         if m <= 0 {
             panic(f"mulmod: the modulus must be positive, not {m}")
@@ -1798,6 +1808,7 @@ impl int32 {
     #test(5i32, 0, 2147483647)[1] // 5, 0, MAX
     #test(2i32, 5, 0)[panic("powmod: the modulus must be positive, not 0")]
     #test(2i32, -1, 7)[panic("powmod: the exponent must not be negative, not -1")]
+    #track_caller
     fun powmod(self, exp: int32, m: int32) -> int32 {
         if m <= 0 {
             panic(f"powmod: the modulus must be positive, not {m}")
@@ -1833,6 +1844,7 @@ impl int32 {
     #test(2i32, 2147483647)[Some(1073741824)] // 2 mod MAX
     #test(3i32, 0)[panic("modinv: the modulus must be positive, not 0")]
     #test(3i32, -7)[panic("modinv: the modulus must be positive, not -7")]
+    #track_caller
     fun modinv(self, m: int32) -> Option<int32> {
         if m <= 0 {
             panic(f"modinv: the modulus must be positive, not {m}")
@@ -1908,6 +1920,7 @@ impl int64 {
     #test(0i64, 0, 0)[0]
     #test(9223372036854775807i64, -9223372036854775808, 3)[3]
     #test(7i64, 10, 3)[panic("clamp: the minimum 10 is above the maximum 3")]
+    #track_caller
     fun clamp(self, lo: int64, hi: int64) -> int64 {
         if lo > hi {
             panic(f"clamp: the minimum {lo} is above the maximum {hi}")
@@ -2397,6 +2410,7 @@ impl int64 {
     #test(3i64, 4, 1)[0]
     #test(3i64, 4, 0)[panic("mulmod: the modulus must be positive, not 0")]
     #test(3i64, 4, -5)[panic("mulmod: the modulus must be positive, not -5")]
+    #track_caller
     fun mulmod(self, other: int64, m: int64) -> int64 {
         if m <= 0 {
             panic(f"mulmod: the modulus must be positive, not {m}")
@@ -2431,6 +2445,7 @@ impl int64 {
     #test(5i64, 0, 9223372036854775807)[1] // 5, 0, MAX
     #test(2i64, 5, 0)[panic("powmod: the modulus must be positive, not 0")]
     #test(2i64, -1, 7)[panic("powmod: the exponent must not be negative, not -1")]
+    #track_caller
     fun powmod(self, exp: int64, m: int64) -> int64 {
         if m <= 0 {
             panic(f"powmod: the modulus must be positive, not {m}")
@@ -2466,6 +2481,7 @@ impl int64 {
     #test(2i64, 9223372036854775807)[Some(4611686018427387904)] // 2 mod MAX
     #test(3i64, 0)[panic("modinv: the modulus must be positive, not 0")]
     #test(3i64, -7)[panic("modinv: the modulus must be positive, not -7")]
+    #track_caller
     fun modinv(self, m: int64) -> Option<int64> {
         if m <= 0 {
             panic(f"modinv: the modulus must be positive, not {m}")
@@ -2515,6 +2531,7 @@ impl uint8 {
     #test(0u8, 0, 0)[0]
     #test(255u8, 0, 3)[3]
     #test(7u8, 10, 3)[panic("clamp: the minimum 10 is above the maximum 3")]
+    #track_caller
     fun clamp(self, lo: uint8, hi: uint8) -> uint8 {
         if lo > hi {
             panic(f"clamp: the minimum {lo} is above the maximum {hi}")
@@ -2893,6 +2910,7 @@ impl uint8 {
     #test(0u8, 0, 255)[0] // 0, 0, MAX
     #test(3u8, 4, 1)[0]
     #test(3u8, 4, 0)[panic("mulmod: the modulus must be positive, not 0")]
+    #track_caller
     fun mulmod(self, other: uint8, m: uint8) -> uint8 {
         if m == 0 {
             panic(f"mulmod: the modulus must be positive, not {m}")
@@ -2910,6 +2928,7 @@ impl uint8 {
     #test(254u8, 3, 255)[254] // MAX - 1, 3, MAX
     #test(5u8, 0, 255)[1] // 5, 0, MAX
     #test(2u8, 5, 0)[panic("powmod: the modulus must be positive, not 0")]
+    #track_caller
     fun powmod(self, exp: uint8, m: uint8) -> uint8 {
         if m == 0 {
             panic(f"powmod: the modulus must be positive, not {m}")
@@ -2940,6 +2959,7 @@ impl uint8 {
     #test(255u8, 251)[Some(63)] // MAX mod 251
     #test(2u8, 255)[Some(128)] // 2 mod MAX
     #test(3u8, 0)[panic("modinv: the modulus must be positive, not 0")]
+    #track_caller
     fun modinv(self, m: uint8) -> Option<uint8> {
         if m == 0 {
             panic(f"modinv: the modulus must be positive, not {m}")
@@ -2989,6 +3009,7 @@ impl uint16 {
     #test(0u16, 0, 0)[0]
     #test(65535u16, 0, 3)[3]
     #test(7u16, 10, 3)[panic("clamp: the minimum 10 is above the maximum 3")]
+    #track_caller
     fun clamp(self, lo: uint16, hi: uint16) -> uint16 {
         if lo > hi {
             panic(f"clamp: the minimum {lo} is above the maximum {hi}")
@@ -3372,6 +3393,7 @@ impl uint16 {
     #test(0u16, 3, 1000)[0]
     #test(3u16, 4, 1)[0]
     #test(3u16, 4, 0)[panic("mulmod: the modulus must be positive, not 0")]
+    #track_caller
     fun mulmod(self, other: uint16, m: uint16) -> uint16 {
         if m == 0 {
             panic(f"mulmod: the modulus must be positive, not {m}")
@@ -3390,6 +3412,7 @@ impl uint16 {
     #test(65534u16, 3, 65535)[65534] // MAX - 1, 3, MAX
     #test(5u16, 0, 65535)[1] // 5, 0, MAX
     #test(2u16, 5, 0)[panic("powmod: the modulus must be positive, not 0")]
+    #track_caller
     fun powmod(self, exp: uint16, m: uint16) -> uint16 {
         if m == 0 {
             panic(f"powmod: the modulus must be positive, not {m}")
@@ -3420,6 +3443,7 @@ impl uint16 {
     #test(65535u16, 65521)[Some(60841)] // MAX mod 65521
     #test(2u16, 65535)[Some(32768)] // 2 mod MAX
     #test(3u16, 0)[panic("modinv: the modulus must be positive, not 0")]
+    #track_caller
     fun modinv(self, m: uint16) -> Option<uint16> {
         if m == 0 {
             panic(f"modinv: the modulus must be positive, not {m}")
@@ -3469,6 +3493,7 @@ impl uint32 {
     #test(0u32, 0, 0)[0]
     #test(4294967295u32, 0, 3)[3]
     #test(7u32, 10, 3)[panic("clamp: the minimum 10 is above the maximum 3")]
+    #track_caller
     fun clamp(self, lo: uint32, hi: uint32) -> uint32 {
         if lo > hi {
             panic(f"clamp: the minimum {lo} is above the maximum {hi}")
@@ -3856,6 +3881,7 @@ impl uint32 {
     #test(0u32, 3, 1000)[0]
     #test(3u32, 4, 1)[0]
     #test(3u32, 4, 0)[panic("mulmod: the modulus must be positive, not 0")]
+    #track_caller
     fun mulmod(self, other: uint32, m: uint32) -> uint32 {
         if m == 0 {
             panic(f"mulmod: the modulus must be positive, not {m}")
@@ -3874,6 +3900,7 @@ impl uint32 {
     #test(4294967294u32, 3, 4294967295)[4294967294] // MAX - 1, 3, MAX
     #test(5u32, 0, 4294967295)[1] // 5, 0, MAX
     #test(2u32, 5, 0)[panic("powmod: the modulus must be positive, not 0")]
+    #track_caller
     fun powmod(self, exp: uint32, m: uint32) -> uint32 {
         if m == 0 {
             panic(f"powmod: the modulus must be positive, not {m}")
@@ -3904,6 +3931,7 @@ impl uint32 {
     #test(4294967295u32, 4294967291)[Some(1073741823)] // MAX mod 4294967291
     #test(2u32, 4294967295)[Some(2147483648)] // 2 mod MAX
     #test(3u32, 0)[panic("modinv: the modulus must be positive, not 0")]
+    #track_caller
     fun modinv(self, m: uint32) -> Option<uint32> {
         if m == 0 {
             panic(f"modinv: the modulus must be positive, not {m}")
@@ -3953,6 +3981,7 @@ impl uint64 {
     #test(0u64, 0, 0)[0]
     #test(18446744073709551615u64, 0, 3)[3]
     #test(7u64, 10, 3)[panic("clamp: the minimum 10 is above the maximum 3")]
+    #track_caller
     fun clamp(self, lo: uint64, hi: uint64) -> uint64 {
         if lo > hi {
             panic(f"clamp: the minimum {lo} is above the maximum {hi}")
@@ -4344,6 +4373,7 @@ impl uint64 {
     #test(0u64, 3, 1000)[0]
     #test(3u64, 4, 1)[0]
     #test(3u64, 4, 0)[panic("mulmod: the modulus must be positive, not 0")]
+    #track_caller
     fun mulmod(self, other: uint64, m: uint64) -> uint64 {
         if m == 0 {
             panic(f"mulmod: the modulus must be positive, not {m}")
@@ -4376,6 +4406,7 @@ impl uint64 {
     #test(18446744073709551614u64, 3, 18446744073709551615)[18446744073709551614] // MAX - 1, 3, MAX
     #test(5u64, 0, 18446744073709551615)[1] // 5, 0, MAX
     #test(2u64, 5, 0)[panic("powmod: the modulus must be positive, not 0")]
+    #track_caller
     fun powmod(self, exp: uint64, m: uint64) -> uint64 {
         if m == 0 {
             panic(f"powmod: the modulus must be positive, not {m}")
@@ -4406,6 +4437,7 @@ impl uint64 {
     #test(18446744073709551615u64, 18446744073709551557)[Some(1590236558078409617)] // MAX mod 18446744073709551557
     #test(2u64, 18446744073709551615)[Some(9223372036854775808)] // 2 mod MAX
     #test(3u64, 0)[panic("modinv: the modulus must be positive, not 0")]
+    #track_caller
     fun modinv(self, m: uint64) -> Option<uint64> {
         if m == 0 {
             panic(f"modinv: the modulus must be positive, not {m}")

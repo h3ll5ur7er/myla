@@ -1,0 +1,2 @@
+(import (ipath 0 ["std" "task"]) nil "task" false)
+(async-fun "main" [] nil (block [(defer (block [(exprstmt (await (call (getfield (name "task") "sleep") [(int 1 nil false)])))]))]) [(attr "main" [] nil)] [] nil false)

@@ -1,0 +1,3 @@
+(struct "V" [(field "x" (tref "float" []))] [] [] false)
+(impl (tref "V" []) [(fun "mul" [(param "k" (tref "float" []))] (tref "V" []) (block [(return (name "self"))]) [] [] "self" false)] [] "Mul" [(tref "Nope" [])])
+(impl (tref "V" []) [(fun "mul" [(param "k" (tref "float" []))] (tref "V" []) (block [(return (name "self"))]) [] [] "self" false)] [] "Mul" [(tref "Nope" [])])

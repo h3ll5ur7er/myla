@@ -619,6 +619,7 @@ fun mag_sqr(a: [uint32]) -> [uint32] {
 // --- text -----------------------------------------------------------------------
 
 // A radix outside 2 to 36 is a runtime error of the function `name`.
+#track_caller
 fun check_radix(name: str, radix: int) {
     if radix < 2 || radix > 36 {
         panic(f"bigint.{name}: radix {radix} is not between 2 and 36")
@@ -738,6 +739,7 @@ impl Format for ParseBigIntError {
 #test("+", 10)[Err(ParseBigIntError.Empty)]
 #test("12a", 10)[Err(ParseBigIntError.InvalidDigit(2))]
 #test("z", 37)[panic("bigint.parse_radix: radix 37 is not between 2 and 36")]
+#track_caller
 pub fun parse_radix(s: str, radix: int) -> Result<BigInt, ParseBigIntError> {
     check_radix("parse_radix", radix)
     var lo = 0
@@ -1015,6 +1017,7 @@ impl BigInt {
     #test(BigInt { negative: true, mag: [2u32] }, 33u32)[BigInt { negative: true, mag: [0u32, 2u32] }]
     #test(BigInt { negative: true, mag: [2u32] }, 2u32)[BigInt { negative: false, mag: [4u32] }]
     #test(BigInt { negative: false, mag: empty() }, 0u32)[BigInt { negative: false, mag: [1u32] }]
+    #track_caller
     fun pow(self, exp: uint32) -> BigInt {
         // at least (bits - 1) * exp + 1 bits
         let bits = mag_bitlen(self.mag)
@@ -1094,6 +1097,7 @@ impl BigInt {
     #test(BigInt { negative: true, mag: [3u32] }, 32)[BigInt { negative: true, mag: [0u32, 3u32] }]
     #test(BigInt { negative: false, mag: [5u32] }, 2147483646)[panic("bigint.shl: a shift of 2147483646 makes more than 2147483616 bits")] // the review's C13
     #test(BigInt { negative: false, mag: empty() }, 2147483647)[zero()]
+    #track_caller
     fun shl(self, n: int) -> BigInt {
         if n < 0 {
             panic(f"bigint.shl: a negative shift {n}")
@@ -1109,6 +1113,7 @@ impl BigInt {
     #test(BigInt { negative: false, mag: [0u32, 3u32] }, 33)[BigInt { negative: false, mag: [1u32] }]
     #test(BigInt { negative: true, mag: [5u32] }, 1)[BigInt { negative: true, mag: [3u32] }]
     #test(BigInt { negative: true, mag: [1u32] }, 100)[BigInt { negative: true, mag: [1u32] }]
+    #track_caller
     fun shr(self, n: int) -> BigInt {
         if n < 0 {
             panic(f"bigint.shr: a negative shift {n}")
@@ -1174,6 +1179,7 @@ impl BigInt {
     #test(BigInt { negative: true, mag: [255u32] }, 16)["-ff"]
     #test(BigInt { negative: false, mag: [0u32, 1u32] }, 36)["1z141z4"]
     #test(BigInt { negative: false, mag: empty() }, 2)["0"]
+    #track_caller
     fun to_str_radix(self, radix: int) -> str {
         check_radix("to_str_radix", radix)
         let digits = mag_text(self.mag, radix as uint32, false)

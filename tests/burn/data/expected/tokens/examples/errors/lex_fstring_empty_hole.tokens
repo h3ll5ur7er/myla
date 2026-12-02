@@ -1,0 +1,1 @@
+err 6 24 6:24-6:25 lex: empty '{}' hole in f-string (expected an expression)

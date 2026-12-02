@@ -1,0 +1,18 @@
+FUN 3 1 "fun" end=3:4
+IDENT 3 5 "main" end=3:9
+LPAREN 3 9 "(" end=3:10
+RPAREN 3 10 ")" end=3:11
+LBRACE 3 12 "{" end=3:13
+NEWLINE 4 1 "\\n" end=4:1
+LET 4 5 "let" end=4:8
+LPAREN 4 9 "(" end=4:10
+IDENT 4 10 "a" end=4:11
+RPAREN 4 11 ")" end=4:12
+ASSIGN 4 13 "=" end=4:14
+LPAREN 4 15 "(" end=4:16
+INT 4 16 "1" int=1 end=4:17
+COMMA 4 17 "," end=4:18
+RPAREN 4 18 ")" end=4:19
+NEWLINE 5 1 "\\n" end=5:1
+RBRACE 5 1 "}" end=5:2
+EOF 6 1 "" end=6:1

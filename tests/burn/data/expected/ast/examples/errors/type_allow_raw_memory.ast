@@ -1,0 +1,1 @@
+(fun "main" [] nil (block []) [(attr "allow" [(call (name "primitive") [(name "__load64")])] nil)] [] nil false)

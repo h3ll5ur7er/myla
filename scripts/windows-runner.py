@@ -55,7 +55,11 @@ LLVM_TOOLS = ["clang", "lld-link", "llvm-dlltool"]
 DEBUG_TOOLS = ["llvm-symbolizer"]
 # the repository's files an example reads, from the repository's root: a
 # case of it has each at the same path under its own directory (MYLA-956)
-EXAMPLE_DATA = {"font_text": ["tests/burn/data/images/fonts/MylaTestSans.ttf"]}
+EXAMPLE_DATA = {
+    "font_text": ["tests/burn/data/images/fonts/MylaTestSans.ttf"],
+    "text_field": ["tests/burn/data/images/fonts/MylaTestSans.ttf", "tests/burn/data/images/fonts/MylaTestSans.ttc"],
+    "window_counter": ["tests/burn/data/images/fonts/MylaTestSans.ttf"],
+}
 
 # --- the console cases ---------------------------------------------------------
 # Each: (name, source, steps), a step a dict of `Step`'s fields (see `step`).
@@ -1469,8 +1473,24 @@ def prepare_wine(wine: list[str]) -> None:
     server = shutil.which("wineserver") or os.path.join(os.path.dirname(wine[0]), "wineserver")
     if os.access(server, os.X_OK):
         subprocess.run([server, "-p60"], **quiet)
-    boot = ["wineboot"] if os.path.isdir(os.environ["WINEPREFIX"]) else ["wineboot", "--init"]
+    prefix = os.environ["WINEPREFIX"]
+    boot = ["wineboot"] if os.path.isdir(prefix) else ["wineboot", "--init"]
+    # (Wine makes the prefix's directory alone: its parent first)
+    os.makedirs(os.path.dirname(os.path.abspath(prefix)), exist_ok=True)
     subprocess.run([*wine, *boot], timeout=300, **quiet)
+    if not os.path.isfile(os.path.join(prefix, ".update-timestamp")):
+        sys.exit(f"windows-runner: Wine's prefix {prefix} wasn't set up (`{' '.join(wine)} wineboot --init` failed)")
+
+
+def behind_wine_run(wine: list[str]) -> list[str]:
+    """`wine` behind the checkout's tests/burn/_wine_run.py, which becomes
+    the program and ends its output with it, whatever Wine's services still
+    hold (MYLA-759, MYLA-888: a server started again meanwhile starts them
+    with a case's pipes); `wine` itself without it (none: Windows)."""
+    script = os.path.join(_REPO, "tests", "burn", "_wine_run.py")
+    if not wine or not os.path.isfile(script):
+        return wine
+    return [sys.executable, "-I", "-S", script, *wine]
 
 
 def run(bundle: str, wine: list[str], runs: int, only: list[str], listing: bool, tally: bool = False) -> int:
@@ -1485,7 +1505,7 @@ def run(bundle: str, wine: list[str], runs: int, only: list[str], listing: bool,
         return 0
     if wine:
         prepare_wine(wine)
-    runner = Runner(bundle, wine, runs, tally)
+    runner = Runner(bundle, behind_wine_run(wine), runs, tally)
     tally = {"ok": 0, "FAIL": 0, "skip": 0}
     lines = []
     start = time.monotonic()

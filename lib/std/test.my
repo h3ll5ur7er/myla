@@ -12,21 +12,25 @@
 import std.fs as fs
 
 // Fail the case unless `cond` holds.
+#track_caller
 pub fun expect(cond: bool, msg: str = "expectation failed") {
     if !cond { panic(msg) }
 }
 
 // Fail the case unless `got` is `want`, naming both.
+#track_caller
 pub fun expect_eq<T: Eq + Format>(got: T, want: T) {
     if !(got == want) { panic(f"expected {want}, got {got}") }
 }
 
 // Fail the case when `got` is `other`, naming it.
+#track_caller
 pub fun expect_ne<T: Eq + Format>(got: T, other: T) {
     if got == other { panic(f"expected two different values, both are {got}") }
 }
 
 // Fail the case with `msg`.
+#track_caller
 pub fun fail(msg: str) {
     panic(msg)
 }

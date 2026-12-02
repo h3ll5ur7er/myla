@@ -1,0 +1,1 @@
+err 4 1 4:1-4:4 parse: expected a declaration (struct/actor/fun/enum/typealias/const/trait/impl/import), found 'let'

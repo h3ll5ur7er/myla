@@ -1,0 +1,4 @@
+(struct "Point" [(field "x" (tref "int" [])) (field "y" (tref "int" []))] [] [] false)
+(fun "shifted" [(param "norm" (ftype [(tref "Point" [])] (tref "int" []))) (param "x" (tref "int" []))] (tref "int" []) (block [(vardecl "let" "p" nil (structlit "Point" [(finit "x" (binary "+" (name "x") (int 1 nil false))) (finit "y" (int 0 nil false))])) (become (call (name "norm") [(name "p")]))]) [] [] nil false)
+(fun "sum" [(param "p" (tref "Point" []))] (tref "int" []) (block [(return (binary "+" (getfield (name "p") "x") (getfield (name "p") "y")))]) [] [] nil false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (name "shifted") [(name "sum") (int 1 nil false)])]))]) [] [] nil false)

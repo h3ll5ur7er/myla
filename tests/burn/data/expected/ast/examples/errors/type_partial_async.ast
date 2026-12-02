@@ -1,0 +1,2 @@
+(async-fun "add" [(param "a" (tref "int" [])) (param "b" (tref "int" []))] (tref "int" []) (block [(return (binary "+" (name "a") (name "b")))]) [] [] nil false)
+(fun "main" [] nil (block [(vardecl "let" "f" nil (call (name "add") [(int 1 nil false) (hole)]))]) [] [] nil false)

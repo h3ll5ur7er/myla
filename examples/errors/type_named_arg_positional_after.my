@@ -1,0 +1,9 @@
+//~ type error: a positional argument can't follow a named one
+// Positional arguments come first, named ones after them (D317).
+fun connect(host: str, port: int = 80) -> str {
+    return f"{host}:{port}"
+}
+
+fun main() {
+    print(connect(port: 8080, "example.org"))
+}

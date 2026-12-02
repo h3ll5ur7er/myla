@@ -1,0 +1,26 @@
+IMPORT 6 1 "import" end=6:7
+IDENT 6 8 "std" end=6:11
+DOT 6 11 "." end=6:12
+IDENT 6 12 "bitset" end=6:18
+AS 6 19 "as" end=6:21
+IDENT 6 22 "bitset" end=6:28
+NEWLINE 7 1 "\\n" end=7:1
+FUN 8 1 "fun" end=8:4
+IDENT 8 5 "main" end=8:9
+LPAREN 8 9 "(" end=8:10
+RPAREN 8 10 ")" end=8:11
+LBRACE 8 12 "{" end=8:13
+NEWLINE 9 1 "\\n" end=9:1
+LET 9 5 "let" end=9:8
+IDENT 9 9 "b" end=9:10
+ASSIGN 9 11 "=" end=9:12
+IDENT 9 13 "bitset" end=9:19
+DOT 9 19 "." end=9:20
+IDENT 9 20 "fixed" end=9:25
+LPAREN 9 25 "(" end=9:26
+MINUS 9 26 "-" end=9:27
+INT 9 27 "1" int=1 end=9:28
+RPAREN 9 28 ")" end=9:29
+NEWLINE 10 1 "\\n" end=10:1
+RBRACE 10 1 "}" end=10:2
+EOF 11 1 "" end=11:1

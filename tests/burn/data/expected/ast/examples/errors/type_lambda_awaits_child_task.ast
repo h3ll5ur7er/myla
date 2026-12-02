@@ -1,0 +1,3 @@
+(async-fun "fetch" [(param "n" (tref "int" []))] (tref "int" []) (block [(return (name "n"))]) [] [] nil false)
+(async-fun "outer" [] (tref "int" []) (block [(vardecl "async" "a" nil (call (name "fetch") [(int 1 nil false)])) (vardecl "let" "f" nil (async (lambda [] nil (await (name "a"))))) (return (await (call (name "f") [])))]) [] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

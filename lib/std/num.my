@@ -737,14 +737,14 @@ pub fun decimal_bits(m: uint64, e: int32) -> uint64 {
     return big_literal_bits(f"{m}e{e}")
 }
 
-// Every entry of POW10_SIG, from big integers: each power of ten made from
+// Every entry of POW10_SIG and POW10_SIG_HIGH, from big integers: each power of ten made from
 // the one before (one multiplication by ten, not q of them: interpreted the
 // case took 15.8 s, MYLA-926), its 128 leading bits compared.
 #test
 fun pow10_sig_is_exact() {
     var p: [uint64] = [1]
     var q = 0
-    while q <= 308 {
+    while q <= 324 {
         pow10_sig_matches(q, p)
         p = big_mul_pow10(p, 1)
         q += 1
@@ -770,7 +770,7 @@ fun pow10_sig_matches(q: int, v0: [uint64]) {
     }
     let want_hi = big_to_u64(big_shr(v, 64))
     let want_lo = big_to_u64(v)
-    assert(pow10_sig(q, false) == want_hi && pow10_sig(q, true) == want_lo, f"10^{q}")
+    assert(pow10_sig_wide(q, false) == want_hi && pow10_sig_wide(q, true) == want_lo, f"10^{q}")
 }
 
 // f64_literal_bits in big integers: the digits a big integer, scaled by a
@@ -1098,6 +1098,207 @@ fun pow10_exact(k: int32) -> float64 {
     return r
 }
 
+// --- Shortest digits (Schubfach, MYLA-911) --------------------------------------
+
+// POW10_SIG's entries past it, 10^309 to 10^324, the same way: Schubfach
+// scales the least floats by them.
+const POW10_SIG_HIGH: str = (
+    "b201833b35d63f732cd2cc6551e513dade81e40a034bcf4ff8077f7ea65e58d18b112e86420f6191fb04afaf27faf782add57a27d29339f679c5db9af1f9b563" +
+    "d94ad8b1c738087418375281ae7822bc87cec76f1c8305488f2293910d0b15b5a9c2794ae3a3c69ab2eb3875504ddb22d433179d9c8cb8415fa60692a46151eb" +
+    "849feec281d7f328dbc7c41ba6bcd333a5c7ea73224deff312b9b522906c0800cf39e50feae16befd768226b34870a0081842f29f2cce375e6a1158300d46640" +
+    "a1e53af46f801c5360495ae3c1097fd0ca5e89b18b602368385bb19cb14bdfc4fcf62c1dee382c4246729e03dd9ed7b59e19db92b4e31ba96c07a2c26a8346d1"
+)
+
+const MASK_63: uint64 = 9223372036854775807
+
+// The high (`low` false) or low 64 bits of 10^q's significand, q from -342
+// to 324: POW10_SIG's, or POW10_SIG_HIGH's past 10^308.
+#test(324, false)[11392378155556871081u64]
+#test(308, true)[6273243709394548296u64]
+fun pow10_sig_wide(q: int32, low: bool) -> uint64 {
+    if q <= 308 {
+        return pow10_sig(q, low)
+    }
+    var at = (q - 309) * 32
+    if low {
+        at += 16
+    }
+    var v: uint64 = 0
+    let end = at + 16
+    while at < end {
+        let c = POW10_SIG_HIGH[at]
+        if c <= '9' {
+            v = (v << 4) | (c - '0') as uint64
+        } else {
+            v = (v << 4) | (c - 'a' + 10) as uint64
+        }
+        at += 1
+    }
+    return v
+}
+
+// The shortest decimal of a float64, `m` times 10 to the `e` without
+// trailing zeros in `m`, of the bits `bits` of a positive finite float
+// (`0` gives `(0, 0)`): of the decimals with the fewest digits that read
+// back as it, the nearest, the even one of two as near, as Python's repr
+// writes it. Giulietti's Schubfach (Java's `Double.toString` since 19, but
+// without its second digit for the least subnormals): the float's interval
+// of reading back, scaled by a power of ten rounded up to 126 bits with
+// sticky rounding, holds at most one decimal of one digit fewer than the
+// scaled float has, and else one or two of its digits (MYLA-911).
+#test(4607182418800017408u64)[(1u64, 0)] // 1
+#test(4591870180066957722u64)[(1u64, -1)] // 0.1
+#test(1u64)[(5u64, -324)] // the least subnormal
+#test(2u64)[(1u64, -323)]
+#test(9218868437227405311u64)[(17976931348623157u64, 292)] // the greatest float
+#test(769135236653079u64)[(3800032974362635u64, -324)] // MYLA-910: the nearest
+#test(198124887009477u64)[(978867002575613u64, -324)] // MYLA-910
+#test(4846369599423283200u64)[(1u64, 16)] // 1e16
+#test(4936209963552724370u64)[(1u64, 22)] // 1e22, exact
+#test(4950912855330343670u64)[(1u64, 23)] // the float nearest 1e23, below it
+#test(4607182418800017409u64)[(10000000000000002u64, -16)] // 1 + 2^-52
+#test(0u64)[(0u64, 0)]
+pub fun shortest_digits(bits: uint64) -> (uint64, int32) {
+    let t = bits & 4503599627370495u64           // the 52 bits of the fraction
+    let bq = ((bits >> 52) & 2047u64) as int32   // the biased exponent
+    if bq == 0 {
+        if t == 0 {
+            return (0u64, 0)
+        }
+        return shortest_of(t, -1074, false)
+    }
+    return shortest_of(t | 4503599627370496u64, bq - 1075, t == 0 && bq > 1)
+}
+
+// The shortest decimal of a float32, as `shortest_digits` gives a
+// float64's, of the bits `bits` of a positive finite float32: of the
+// decimals with the fewest digits that read back as it, rounded to a
+// float32 directly, the nearest, the even one of two as near (as Java's
+// `Float.toString`, Ryū's `f2s` and numpy's repr write it). Read as a
+// float64 and then rounded, as a literal is (D155), the same digits read
+// back: the double rounding moves no float32's shortest digits (all 2^31
+// bit patterns checked, MYLA-1080).
+#test(1065353216u32)[(1u64, 0)] // 1
+#test(1036831949u32)[(1u64, -1)] // 0.1f32
+#test(1u32)[(1u64, -45)] // the least subnormal, 1.4e-45
+#test(2139095039u32)[(34028235u64, 31)] // the greatest float32
+#test(1259902592u32)[(1u64, 7)] // 1e7
+#test(1343554297u32)[(1u64, 10)] // 1e10f32
+#test(8388608u32)[(11754944u64, -45)] // the least normal
+#test(0u32)[(0u64, 0)]
+pub fun shortest_digits32(bits: uint32) -> (uint64, int32) {
+    let t = (bits & 8388607u32) as uint64        // the 23 bits of the fraction
+    let bq = ((bits >> 23) & 255u32) as int32    // the biased exponent
+    if bq == 0 {
+        if t == 0 {
+            return (0u64, 0)
+        }
+        return shortest_of(t, -149, false)
+    }
+    return shortest_of(t | 8388608u64, bq - 150, t == 0 && bq > 1)
+}
+
+// Schubfach for the float `c` times 2 to the `q` (c below 2^53), whose gap
+// to the float below is half the gap above when `narrow_below` (a power of
+// two past the least exponent): the shortest decimal of its interval of
+// reading back, the nearest (MYLA-911; a float32's, MYLA-1080).
+fun shortest_of(c: uint64, q: int32, narrow_below: bool) -> (uint64, int32) {
+    // an integer below 2^53 is its own shortest decimal
+    if q < 0 && q > -53 {
+        let f = c >> ((-q) as uint64)
+        if (f << ((-q) as uint64)) == c {
+            return without_zeros(f, 0)
+        }
+    }
+    let out = c & 1u64
+    let cb = c << 2
+    let cbr = cb + 2u64
+    var cbl = cb - 2u64
+    var k: int32 = 0
+    if !narrow_below {
+        k = (((q as int64) * 661971961083i64) >> 41) as int32           // floor(log10(2^q))
+    } else {
+        // a power of two: the gap below is half the gap above
+        cbl = cb - 1u64
+        k = (((q as int64) * 661971961083i64 - 274743187321i64) >> 41) as int32  // floor(log10(3/4 2^q))
+    }
+    let h = q + ((((-k) as int64) * 913124641741i64) >> 38) as int32 + 2  // floor(log2(10^-k))
+    // g = 10^-k's 126 leading bits, plus one: g1 2^63 + g0
+    let hi = pow10_sig_wide(-k, false)
+    let lo = pow10_sig_wide(-k, true)
+    var b_lo = (lo >> 2) | (hi << 62)
+    var b_hi = hi >> 2
+    b_lo = b_lo + 1u64
+    if b_lo == 0u64 {
+        b_hi = b_hi + 1u64
+    }
+    let g1 = (b_hi << 1) | (b_lo >> 63)
+    let g0 = b_lo & MASK_63
+    let vb = scaled_odd(g1, g0, cb << (h as uint64))
+    let vbl = scaled_odd(g1, g0, cbl << (h as uint64))
+    let vbr = scaled_odd(g1, g0, cbr << (h as uint64))
+    let s = vb >> 2
+    // one digit fewer: at most one of its two decimals around the float
+    // reads back (the interval is narrower than their gap)
+    let sp10 = (s / 10u64) * 10u64
+    let tp10 = sp10 + 10u64
+    let upin = vbl + out <= (sp10 << 2) && sp10 != 0u64
+    let wpin = (tp10 << 2) + out <= vbr
+    if upin != wpin {
+        if upin {
+            return without_zeros(sp10, k)
+        }
+        return without_zeros(tp10, k)
+    }
+    let tt = s + 1u64
+    let uin = vbl + out <= (s << 2)
+    let win = (tt << 2) + out <= vbr
+    if uin != win {
+        if uin {
+            return without_zeros(s, k)
+        }
+        return without_zeros(tt, k)
+    }
+    // both read back: the nearer, the even one of two as near
+    let mid = (s + tt) << 1
+    if vb < mid || (vb == mid && (s & 1u64) == 0u64) {
+        return without_zeros(s, k)
+    }
+    return without_zeros(tt, k)
+}
+
+// `g * cp / 2^127` for g = g1 2^63 + g0, truncated, with the lowest bit set
+// when anything was cut off (Schubfach's rounding to odd, which keeps the
+// comparisons of the scaled bounds exact).
+#test(1u64, 0u64, 0u64)[0u64]
+#test(1u64, 0u64, 4u64)[1u64] // 2^-62: only the sticky bit
+#test(4611686018427387904u64, 0u64, 8u64)[2u64] // exact
+#test(4611686018427387904u64, 0u64, 9u64)[3u64] // 2.25
+fun scaled_odd(g1: uint64, g0: uint64, cp: uint64) -> uint64 {
+    let x1 = mul_128(g0, cp).0
+    let y = mul_128(g1, cp)
+    let z = (y.1 >> 1) + x1
+    let vbp = y.0 + (z >> 63)
+    return vbp | (((z & MASK_63) + MASK_63) >> 63)
+}
+
+// `(m, e)` with `m`'s trailing zeros moved into `e`.
+#test(1200u64, 3)[(12u64, 5)]
+#test(7u64, -2)[(7u64, -2)]
+fun without_zeros(m0: uint64, e0: int32) -> (uint64, int32) {
+    var m = m0
+    var e = e0
+    while m >= 10u64 {
+        let q = m / 10u64
+        if q * 10u64 != m {
+            break
+        }
+        m = q
+        e += 1
+    }
+    return (m, e)
+}
+
 // --- Floats to text -------------------------------------------------------------
 
 // a / d and a % d, for 0 < d < 2^32
@@ -1274,6 +1475,7 @@ fun exact_decimal(v: float64) -> Decimal {
 #test(-1.5, 1)["-1.5"]
 #test(1.5, -1)[panic("format_fixed: prec -1 is negative")]
 #test(5e-324, -2147483648)[panic("format_fixed: prec -2147483648 is negative")]
+#track_caller
 pub fun format_fixed(x: float64, prec: int32) -> str {
     if prec < 0 {
         panic(f"format_fixed: prec {prec} is negative")
@@ -1431,6 +1633,7 @@ fun digit_value(c: uint8) -> uint64 {
 }
 
 // A radix outside 2 to 36 is a runtime error of the function `name`.
+#track_caller
 fun check_radix(name: str, radix: int) {
     if radix < 2 || radix > 36 {
         panic(f"{name}: radix {radix} is not between 2 and 36")
@@ -1438,6 +1641,7 @@ fun check_radix(name: str, radix: int) {
 }
 
 // A negative width is a runtime error of the function `name`.
+#track_caller
 fun check_width(name: str, width: int) {
     if width < 0 {
         panic(f"{name}: width {width} is negative")
@@ -1564,6 +1768,7 @@ fun radix_digits(n: uint64, r: uint64, width: int, negative: bool) -> str {
 #test("99999999999999999999x", 10)[Err(ParseIntError.InvalidDigit(20))] // a bad digit before an overflow
 #test("1", 1)[panic("parse_int_radix: radix 1 is not between 2 and 36")]
 #test("1", 37)[panic("parse_int_radix: radix 37 is not between 2 and 36")]
+#track_caller
 pub fun parse_int_radix(s: str, radix: int) -> Result<int64, ParseIntError> {
     check_radix("parse_int_radix", radix)
     let mag = parse_magnitude(s, radix, 9223372036854775807u64, 9223372036854775808u64)?
@@ -1616,6 +1821,7 @@ pub fun parse_uint64(s: str) -> Result<uint64, ParseIntError> {
 #test("", 16)[Err(ParseIntError.Empty)]
 #test("0b1", 2)[Err(ParseIntError.InvalidDigit(1))]
 #test("1", 0)[panic("parse_uint64_radix: radix 0 is not between 2 and 36")]
+#track_caller
 pub fun parse_uint64_radix(s: str, radix: int) -> Result<uint64, ParseIntError> {
     check_radix("parse_uint64_radix", radix)
     return parse_magnitude(s, radix, 18446744073709551615u64, 0u64)
@@ -1640,6 +1846,7 @@ pub fun parse_uint64_radix(s: str, radix: int) -> Result<uint64, ParseIntError> 
 #test(-9223372036854775807i64 - 1i64, 36)["-1y2p0ij32e8e8"]
 #test(-1i64, 3)["-1"]
 #test(10i64, 37)[panic("to_radix: radix 37 is not between 2 and 36")]
+#track_caller
 pub fun to_radix(n: int64, radix: int) -> str {
     check_radix("to_radix", radix)
     if n < 0 { return radix_digits((n as uint64).wrapping_neg(), radix as uint64, 0, true) }
@@ -1656,6 +1863,7 @@ pub fun to_radix(n: int64, radix: int) -> str {
 #test(0u64, 7)["0"]
 #test(35u64, 36)["z"]
 #test(1u64, 1)[panic("to_radix_u64: radix 1 is not between 2 and 36")]
+#track_caller
 pub fun to_radix_u64(n: uint64, radix: int) -> str {
     check_radix("to_radix_u64", radix)
     return radix_digits(n, radix as uint64, 0, false)
@@ -1675,6 +1883,7 @@ pub fun to_radix_u64(n: uint64, radix: int) -> str {
 #test(18446744073709551615u64, 20)["0000ffffffffffffffff"]
 #test(3735928559u64, 16)["00000000deadbeef"]
 #test(255u64, 40)["00000000000000000000000000000000000000ff"] // in bulk past 16
+#track_caller
 pub fun to_hex(n: uint64, width: int = 0) -> str {
     check_width("to_hex", width)
     return radix_digits(n, 16, width, false)
@@ -1689,6 +1898,7 @@ pub fun to_hex(n: uint64, width: int = 0) -> str {
 #test(18446744073709551615u64, 0)["1111111111111111111111111111111111111111111111111111111111111111"]
 #test(9223372036854775808u64, 64)["1000000000000000000000000000000000000000000000000000000000000000"]
 #test(5u64, -2147483647)[panic("to_binary: width -2147483647 is negative")] // M18: a 2 GB string natively
+#track_caller
 pub fun to_binary(n: uint64, width: int = 0) -> str {
     check_width("to_binary", width)
     return radix_digits(n, 2, width, false)

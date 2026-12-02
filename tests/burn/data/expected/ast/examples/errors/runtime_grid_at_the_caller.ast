@@ -1,0 +1,2 @@
+(import (ipath 0 ["std" "grid"]) nil "grid" false)
+(fun "main" [] nil (block [(vardecl "var" "g" nil (call (getfield (name "grid") "new") [(int 2 nil false) (int 2 nil false) (int 0 nil false)])) (exprstmt (call (getfield (name "g") "set") [(tuple [(int 5 nil false) (int 1 nil false)]) (int 7 nil false)]))]) [] [] nil false)

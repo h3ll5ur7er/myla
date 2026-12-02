@@ -1,0 +1,12 @@
+//~ type error: the block is a function of 1 parameter(s): write them first, '{ (a) => … }'
+// A trailing block for a function that takes parameters names them as a
+// lambda does (D320).
+fun each(xs: [int], f: (int) -> ()) {
+    for x in xs {
+        f(x)
+    }
+}
+
+fun main() {
+    each([1, 2]) { print(1) }
+}

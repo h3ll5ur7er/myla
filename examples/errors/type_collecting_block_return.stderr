@@ -1,0 +1,5 @@
+type error: a collecting block can't 'return': it isn't a function's body, it gives the list
+  --> examples/errors/type_collecting_block_return.my:12:13
+   |
+12 |             return 0
+   |             ^^^^^^^^

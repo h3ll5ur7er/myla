@@ -31,7 +31,6 @@ async fun part(n: int) -> int {
     return 7
 }
 
-#main
 async fun main() {
     let parts = 6
     print(f"Deep Thought splits the question into {parts} parts...")

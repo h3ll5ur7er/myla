@@ -71,6 +71,7 @@ fun the_settings_sheet_looks_right() {
 
 - A missing or different picture fails and writes the new one beside a difference picture; `MYLA_PIN_PICTURES=1` accepts, as `MYLA_PIN_DIAGNOSTICS=1` does for pinned diagnostics.
 - Exact comparison by default, because the renderer is deterministic; a tolerance exists for pictures that include a system's text or a GPU renderer later. The codec suites work this way already: expected pixels made once with Pillow and committed under `tests/burn/data/`, compared exactly on every target (D313).
+- Picture tests run natively (`myla test --native`): painting the probe's 960×640 frame and encoding it takes 43 ms natively and about two minutes interpreted, with the same bytes from both ([[Project/GUI-plan/Rendering]], 2026-12-01). Under the interpreter a test compares trees, texts and layout boxes, which take milliseconds.
 - A single view can be pictured without an app: `ui.picture(card(item), 200, 80)`.
 
 ### 5. End to end

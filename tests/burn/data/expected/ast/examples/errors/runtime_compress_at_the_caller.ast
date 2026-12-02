@@ -1,0 +1,2 @@
+(import (ipath 0 ["std" "compress"]) nil "compress" false)
+(fun "main" [] nil (block [(vardecl "let" "r" nil (call (getfield (name "compress") "inflate") [(list []) (unary "-" (int 1 nil false))]))]) [] [] nil false)

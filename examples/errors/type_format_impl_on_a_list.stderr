@@ -1,0 +1,5 @@
+type error: a list can't implement 'Format': a list isn't printed through an impl; build its text from its elements
+  --> examples/errors/type_format_impl_on_a_list.my:5:1
+  |
+5 | impl Format for [int] {
+  | ^^^^^^^^^^^^^^^^^^^^^^^

@@ -14,6 +14,36 @@ pub fun filled<T>(n: int, v: T) -> [T] {
     return out
 }
 
+// What native code calls for `filled(n, v)` when `v` holds no heap cell
+// (MYLA-949): `stride` is an element's size in a list (not 0). One cell of
+// the final size, the first element stored by a one-element list, then
+// copied over the rest in runs that double up to about 4 KB (the source
+// stays in the cache), where pushing cost about 60 instructions an element.
+// The interpreter never calls it: it builds `filled`'s list itself.
+pub fun filled_bytes<T>(n: int, v: T, stride: int64) -> [T] {
+    if n <= 0 { return [] }
+    let one = [v]
+    let count = n as int64
+    let total = count * stride
+    let cell = __alloc(total + 16)
+    __store64(cell, count)
+    // the cell may hold more than was asked (its size class)
+    __store64(cell + 8, (__load64(cell - 16) - 16) / stride)
+    let at = cell + 16
+    __copy_bytes(at, __list_addr(one) + 16, stride)
+    var run = stride * (4096 / stride)
+    if run < stride { run = stride }
+    var done = stride
+    while done < total {
+        var k = done
+        if k > run { k = run }
+        if k > total - done { k = total - done }
+        __copy_bytes(at + done, at, k)
+        done += k
+    }
+    return __list_of(cell)
+}
+
 // ---------------------------------------------------------------------------
 // Building and higher-order operations, for any element type.
 
@@ -36,7 +66,9 @@ impl<T> [T] {
     }
 
     // Puts `v` at index `i`, moving the elements from `i` on one place up;
-    // `i` may be the length, which appends.
+    // `i` may be the length, which appends. A bad index fails at the call
+    // (`#track_caller`, MYLA-628).
+    #track_caller
     fun insert(var self, i: int, v: T) {
         let n = self.len()
         if i < 0 || i > n { panic(f"insert: index {i} out of bounds for a list of {n}") }
@@ -50,7 +82,8 @@ impl<T> [T] {
     }
 
     // Takes out the element at index `i` and returns it, moving the ones
-    // after it one place down.
+    // after it one place down; a bad index fails at the call.
+    #track_caller
     fun remove_at(var self, i: int) -> T {
         let n = self.len()
         if i < 0 || i >= n { panic(f"remove_at: index {i} out of bounds for a list of {n}") }
@@ -191,7 +224,8 @@ impl<T> [T] {
     }
 
     // The elements in lists of `n` (the last one shorter when they don't
-    // divide evenly); `n` must be positive.
+    // divide evenly); `n` must be positive (else it fails at the call).
+    #track_caller
     fun chunks(self, n: int) -> [[T]] {
         if n < 1 { panic(f"chunks: size {n} isn't positive") }
         var out: [[T]] = []
@@ -204,7 +238,8 @@ impl<T> [T] {
     }
 
     // Every run of `n` adjacent elements, overlapping, in order (none when
-    // the list is shorter); `n` must be positive.
+    // the list is shorter); `n` must be positive (else it fails at the call).
+    #track_caller
     fun windows(self, n: int) -> [[T]] {
         if n < 1 { panic(f"windows: size {n} isn't positive") }
         var out: [[T]] = []

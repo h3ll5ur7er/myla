@@ -19,6 +19,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 from ._golden import answered_or_recorded, golden, recorded_examples
@@ -214,6 +215,140 @@ class TestMylaLspRobustnessSelfHosted(TestMylaLspRobustness):
     @classmethod
     def setUpClass(cls) -> None:
         cls.binary = _self_hosted_build()
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+class TestMylaLspLimits(LspRequestHelpers, unittest.TestCase):
+    """Big workspaces, big and deep documents, many documents, cancelled
+    requests, each with a time bound (MYLA-188). The bounds are about ten
+    times what the server takes on the development machine (2026-12-02)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.binary = myla_tool("tools/lsp/main.my", "lsp")
+
+    def server_command(self) -> list[str]:
+        return [self.binary, "--stdlib", STDLIB_ROOT]
+
+    def timed(self, method, uri, line, character, bound, **params):
+        start = time.perf_counter()
+        result = self.at(method, uri, line, character, **params)
+        elapsed = time.perf_counter() - start
+        self.assertLess(elapsed, bound, f"{method} took {elapsed:.2f} s")
+        return result
+
+    def test_bare_completion_is_bounded(self):
+        # a workspace of 400 files with 5 functions each: a bare completion
+        # offers the document's names and the keywords, and of the
+        # workspace's only those that start as the word typed, at most a
+        # page of them, saying the list is incomplete
+        for i in range(400):
+            self.write(f"w{i}.my", "".join(f"pub fun zz{i}_{j}() -> int {{\n    return {j}\n}}\n" for j in range(5)))
+        uri = self.open("fun mine() -> int {\n    return 1\n}\n\nfun main() {\n    \n    let v = zz1\n}\n")
+        result = self.timed("textDocument/completion", uri, 5, 4, 10.0)
+        labels = [i["label"] for i in result["items"]]
+        self.assertTrue(result["isIncomplete"])
+        self.assertLess(len(labels), 300)
+        self.assertIn("mine", labels)
+        self.assertIn("typealias", labels)
+        self.assertFalse(any(l.startswith("zz") for l in labels), labels)
+        # the word typed narrows the workspace's names: `zz1` gives
+        # zz1_0 … zz1_4 and zz10_0 …, a page at most
+        result = self.timed("textDocument/completion", uri, 6, 15, 2.0)
+        labels = [i["label"] for i in result["items"]]
+        self.assertIn("zz1_3", labels)
+        self.assertIn("zz10_0", labels)
+        self.assertFalse(any(l.startswith("zz2") for l in labels))
+        self.assertLessEqual(sum(1 for l in labels if l.startswith("zz")), 100)
+
+    def test_a_cancelled_request_is_answered_as_cancelled(self):
+        # the request and its cancellation arrive together: the server sees
+        # the cancellation before it starts, and answers RequestCancelled
+        uri = self.open("fun main() {\n    print(1)\n}\n")
+        self.client.diagnostics(1)
+        rid = self.client.next_id
+        self.client.next_id += 1
+        request = {"jsonrpc": "2.0", "id": rid, "method": "textDocument/completion",
+                   "params": {"textDocument": {"uri": uri}, "position": {"line": 1, "character": 4}}}
+        cancel = {"jsonrpc": "2.0", "method": "$/cancelRequest", "params": {"id": rid}}
+        frames = b""
+        for msg in (request, cancel):
+            body = json.dumps(msg).encode()
+            frames += b"Content-Length: %d\r\n\r\n" % len(body) + body
+        self.client.proc.stdin.write(frames)
+        self.client.proc.stdin.flush()
+        reply = self.client.response(rid)
+        self.assertEqual(reply["error"]["code"], -32800)
+        # a cancellation of a request already answered changes nothing
+        self.client.send("$/cancelRequest", {"id": rid})
+        self.assertIn("mine", {i["label"] for i in self.at("textDocument/completion", self.open(
+            "fun mine() {\n}\n", "other.my"), 1, 0)["items"]})
+
+    def test_a_request_is_answered_while_a_check_runs(self):
+        # a document that imports a big module checks for long (about 1.3 s:
+        # 0.7 s loading, then the type check); a hover on another document,
+        # sent once the check has started, is answered after the loading,
+        # before the check's diagnostics (it waited for them until MYLA-188)
+        self.write("big.my", "".join(f"pub fun f{i}(x: int) -> int {{\n    let y = x * {i} + 1\n"
+                                     f"    if y > 10 {{ return y - 3 }}\n    return y\n}}\n\n" for i in range(40000)))
+        other = self.open("fun main() {\n    let v = 1\n    print(v)\n}\n", "b.my")
+        self.client.diagnostics(1)
+        self.at("textDocument/hover", other, 2, 10)
+        importer = self.open("from .big import f1\n\nfun main() {\n    print(f1(2))\n}\n", "a.my")
+        time.sleep(0.05)
+        rid = self.client.send("textDocument/hover", {"textDocument": {"uri": other},
+                                                      "position": {"line": 2, "character": 10}}, request=True)
+        order = []
+        while len(order) < 2:
+            msg = self.client.receive()
+            if msg.get("id") == rid:
+                order.append("hover")
+                self.assertIn("v", msg["result"]["contents"]["value"])
+            elif msg.get("method") == "textDocument/publishDiagnostics" and msg["params"]["uri"] == importer:
+                order.append("diagnostics")
+        self.assertEqual(order, ["hover", "diagnostics"])
+
+    def test_deep_nesting(self):
+        text = "fun main() {\n    let x = " + "(" * 5000 + "1" + ")" * 5000 + "\n    print(x)\n}\n"
+        start = time.perf_counter()
+        uri = self.open(text)
+        got = self.client.diagnostics(1)
+        self.assertLess(time.perf_counter() - start, 5.0)
+        self.assertIn("expression nested too deeply", list(got.values())[0])
+        self.timed("textDocument/hover", uri, 2, 10, 5.0)
+        self.timed("textDocument/completion", uri, 2, 4, 5.0)
+        self.assertEqual(self.request("textDocument/documentSymbol", uri), [])   # it never parsed
+
+    def test_a_big_document(self):
+        # 66,000 lines (1.1 MB): checked, and every request answered, in
+        # bounded time
+        n = 11000
+        text = "".join(f"fun f{i}(x: int) -> int {{\n    let y = x * {i} + 1\n    if y > 10 {{ return y - 3 }}\n"
+                       f"    return y\n}}\n\n" for i in range(n)) + "fun main() {\n    print(f0(1))\n}\n"
+        start = time.perf_counter()
+        uri = self.open(text)
+        self.assertEqual(list(self.client.diagnostics(1).values()), [[]])
+        self.assertLess(time.perf_counter() - start, 10.0)
+        last = 6 * n + 1
+        self.timed("textDocument/hover", uri, last, 10, 10.0)
+        self.timed("textDocument/definition", uri, last, 10, 10.0)
+        self.timed("textDocument/completion", uri, last, 4, 10.0)
+        start = time.perf_counter()
+        rid = self.client.send("textDocument/semanticTokens/full", {"textDocument": {"uri": uri}}, request=True)
+        self.assertGreater(len(self.client.response(rid)["result"]["data"]), 5 * n)
+        self.assertLess(time.perf_counter() - start, 10.0)
+
+    def test_many_open_documents(self):
+        count = 500
+        start = time.perf_counter()
+        for i in range(count):
+            self.open(f"pub fun g{i}(x: int) -> int {{\n    return x + {i}\n}}\n", f"m{i}.my")
+        got = self.client.diagnostics(count)
+        self.assertEqual(len(got), count)
+        self.assertLess(time.perf_counter() - start, 60.0)
+        uri = self.open("fun main() {\n    \n}\n")
+        result = self.timed("textDocument/completion", uri, 1, 4, 5.0)
+        self.assertLess(len(result["items"]), 300)
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
@@ -682,6 +817,24 @@ def _corpus() -> list[str]:
                   + glob.glob(os.path.join(_REPO, "lib", "std", "*.my")))
 
 
+def _named_argument_at(source_lines: list[str], pos: tuple[int, int]) -> bool:
+    """Whether the identifier at `pos` (0-based line, UTF-16 column) is a
+    named argument's name: after a `(` or `,`, before a `:` (D317)."""
+    line = source_lines[pos[0]]
+    units = 0
+    for col, ch in enumerate(line):
+        if units >= pos[1]:
+            break
+        units += len(ch.encode("utf-16-le")) // 2
+    else:
+        return False
+    m = re.match(r"\w+", line[col:])
+    if not m:
+        return False
+    after = line[col + m.end():].lstrip()
+    return after.startswith(":") and not after.startswith("::") and line[:col].rstrip()[-1:] in ("(", ",")
+
+
 def _identifiers(path: str) -> list[tuple[str, int, int, bool]]:
     """Each identifier token of the file `path` by the self-hosted lexer
     (`lex_main`'s canonical dump, which matched the Python lexer's byte for
@@ -801,6 +954,8 @@ class TestResolutionCorpus(unittest.TestCase):
         (MYLA-710). How many uses it checked."""
         self.assertNotIn("unparsed", lines)
         declared, members, defs, uses = set(), set(), set(), set()
+        with open(path, encoding="utf-8") as fh:
+            source_lines = fh.read().splitlines()
         for line in lines:
             parts = line.split()
             l, rest = parts[1].split(":")
@@ -811,16 +966,16 @@ class TestResolutionCorpus(unittest.TestCase):
             else:
                 self.assertNotIn(pos, uses, line)
                 uses.add(pos)
-                if parts[-1] not in ("global", "module", "field", "method", "variant"):
+                # a named argument's name is the callee's parameter, which a
+                # field's name is not, declared anywhere (D317, MYLA-1002)
+                named = parts[-1] == "param" and _named_argument_at(source_lines, pos)
+                if parts[-1] not in ("global", "module", "field", "method", "variant") and not named:
                     self.assertEqual(parts[4], shown(path), line)
                     dl, dc = parts[5].split(":")
                     # a bound may name a type parameter declared after
                     # it in the same list, `<I: Iterator<T>, T>` (D171)
                     if not (parts[-1] == "typeparam" and int(dl) == pos[0]):
                         self.assertLess((int(dl), int(dc)), pos, line)
-        with open(path, encoding="utf-8") as fh:
-            text = fh.read()
-        source_lines = text.splitlines()
         known = defs | uses
         resolved = 0
         for lexeme, line, column, member in _identifiers(path):
@@ -1155,6 +1310,84 @@ class TestExtensionStartsTheServer(unittest.TestCase):
             self.addCleanup(client.close)
             rid = client.send("initialize", {"processId": None, "rootUri": _uri(tmp), "capabilities": {}}, request=True)
             self.assertIn("completionProvider", client.response(rid)["result"]["capabilities"])
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+class TestMylaLspCalls(LspRequestHelpers, unittest.TestCase):
+    """Named arguments (D317, MYLA-987): signature help names the parameter
+    an argument is for, and a call's argument list completes the names of
+    the parameters not given yet."""
+
+    TEXT = ("fun slider(value: float, lo: float = 0.0, to: float = 1.0, step: float = 0.0) -> float {\n"
+            "    return value\n}\n\nfun main() {\n    let v = slider(0.5, step: 1.0, )\n}\n")
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.binary = myla_tool("tools/lsp/main.my", "lsp")
+
+    def server_command(self) -> list[str]:
+        return [self.binary, "--stdlib", STDLIB_ROOT]
+
+    def test_signature_help(self):
+        self.assertEqual(self.capabilities["signatureHelpProvider"]["triggerCharacters"], ["(", ","])
+        uri = self.open(self.TEXT)
+        line = self.TEXT.splitlines()[5]
+        help = self.at("textDocument/signatureHelp", uri, 5, len(line) - 1)
+        self.assertEqual(help["signatures"][0]["label"],
+                         "fun slider(value: float, lo: float, to: float, step: float) -> float")
+        self.assertEqual([p["label"] for p in help["signatures"][0]["parameters"]],
+                         ["value: float", "lo: float", "to: float", "step: float"])
+        self.assertEqual(help["activeParameter"], 2)
+        # a named argument is its parameter's
+        help = self.at("textDocument/signatureHelp", uri, 5, line.index("1.0"))
+        self.assertEqual(help["activeParameter"], 3)
+        self.assertIsNone(self.at("textDocument/signatureHelp", uri, 1, 8))
+
+    def test_a_named_argument_is_its_parameter(self):
+        # MYLA-1002: definition, hover and references go from a named
+        # argument's name to the callee's parameter, a function's, a
+        # method's, and one of an imported module's
+        self.write("widgets.my", "pub fun knob(at: int, size: int = 3) -> int {\n    return at + size\n}\n")
+        text = ("from .widgets import knob\n\nstruct P { x: int }\n\nimpl P {\n"
+                "    fun moved(self, dx: int = 0, dy: int = 0) -> P { return P { x: self.x + dx + dy } }\n}\n\n"
+                + self.TEXT.split("\n\nfun main() {")[0] + "\n\n"
+                "fun main() {\n    let v = slider(0.5, step: 1.0, to: 2.0)\n"
+                "    let p = P { x: 1 }.moved(dy: 2)\n    let k = knob(1, size: 4)\n}\n")
+        uri = self.open(text)
+        lines = text.splitlines()
+        call = lines.index("    let v = slider(0.5, step: 1.0, to: 2.0)")
+        decl = next(i for i, l in enumerate(lines) if l.startswith("fun slider"))
+        rng = lambda line, col, name: {"start": {"line": line, "character": col},
+                                       "end": {"line": line, "character": col + len(name)}}
+        step = lines[call].index("step")
+        self.assertEqual(self.at("textDocument/definition", uri, call, step),
+                         {"uri": uri, "range": rng(decl, lines[decl].index("step"), "step")})
+        hover = self.at("textDocument/hover", uri, call, step)
+        self.assertIn("step: float", hover["contents"]["value"])
+        refs = self.at("textDocument/references", uri, decl, lines[decl].index("step"),
+                       context={"includeDeclaration": False})
+        self.assertEqual(refs, [{"uri": uri, "range": rng(call, step, "step")}])
+        # a method's parameter
+        moved = lines.index("    let p = P { x: 1 }.moved(dy: 2)")
+        mdecl = next(i for i, l in enumerate(lines) if "fun moved" in l)
+        self.assertEqual(self.at("textDocument/definition", uri, moved, lines[moved].index("dy")),
+                         {"uri": uri, "range": rng(mdecl, lines[mdecl].index("dy:"), "dy")})
+        # an imported function's parameter
+        knob = lines.index("    let k = knob(1, size: 4)")
+        target = self.at("textDocument/definition", uri, knob, lines[knob].index("size"))
+        self.assertTrue(target["uri"].endswith("/widgets.my"), target)
+        self.assertEqual(target["range"], rng(0, len("pub fun knob(at: int, "), "size"))
+
+    def test_parameter_names_complete(self):
+        uri = self.open(self.TEXT)
+        line = self.TEXT.splitlines()[5]
+        items = self.at("textDocument/completion", uri, 5, len(line) - 1)["items"]
+        labels = [i["label"] for i in items]
+        self.assertEqual([x for x in labels if x.endswith(":")], ["value:", "lo:", "to:"])
+        self.assertEqual(items[labels.index("to:")]["insertText"], "to: ")
+        # inside an argument's value, no names
+        labels = [i["label"] for i in self.at("textDocument/completion", uri, 5, line.index("1.0") + 1)["items"]]
+        self.assertFalse([x for x in labels if x.endswith(":")])
 
 
 class TestOwnTests(unittest.TestCase):

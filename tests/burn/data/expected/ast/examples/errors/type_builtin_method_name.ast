@@ -1,0 +1,2 @@
+(impl (tref "str" []) [(fun "len" [] (tref "int" []) (block [(return (int 0 nil false))]) [] [] "self" false)] [] nil [])
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (getfield (str "abc") "len") [])]))]) [] [] nil false)

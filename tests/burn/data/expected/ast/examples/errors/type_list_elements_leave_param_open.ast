@@ -1,0 +1,2 @@
+(enum "Either" [(variant "Left" [(tref "L" [])]) (variant "Right" [(tref "R" [])])] [] [(tp "L" []) (tp "R" [])] false)
+(fun "main" [] nil (block [(vardecl "let" "es" nil (list [(call (getfield (name "Either") "Left") [(int 1 nil false)]) (call (getfield (name "Either") "Left") [(int 2 nil false)])])) (exprstmt (call (name "print") [(call (getfield (name "es") "len") [])]))]) [] [] nil false)

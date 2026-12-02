@@ -92,36 +92,116 @@ pub fun coverage(path: Path, width: int, height: int, rule: FillRule = FillRule.
 The rasteriser computes, for every pixel, the area of it inside the outline: for each edge, the trapezoid it cuts off each cell it crosses, accumulated with the sign of its direction, and summed along each row. That is the "cover" and "area" of FreeType's smooth renderer folded into one list, as font-rs keeps them. The sum is the integral of the winding number over the pixel: non-zero takes its magnitude, clamped to 1, and even-odd folds it so 1 is inside and 2 outside again. The result is scaled to 0..255 and rounded once. A pixel that one simple outline crosses gets exactly its covered area (the burn test checks every pixel of random polygons against areas clipped with Sutherland-Hodgman, to one level). Where an outline crosses itself inside a pixel, the pixel gets the magnitude of the integral, as FreeType's does, which can be more than the area actually covered.
 
 - `rasterize` gives a tight mask over the pixels the path reaches, anywhere, including negative coordinates. std.font caches glyph masks this way and draws them with `c.fill_mask`. A path whose box is more than 2^28 pixels is a failure: use `rasterize_clipped`.
-- `rasterize_clipped` gives a mask over the part within `clip`, and `coverage` gives a whole `width` by `height` Gray image at the origin.
+- `rasterize_clipped` gives a mask over the part within `clip`, and `coverage` gives a whole `width` by `height` Gray image at the origin. Either is a failure past what it can hold: `rasterize_clipped` a mask of more than 2^28 pixels (as `rasterize`), `coverage` an image `image.new` refuses (a negative size, more than 2147483647 samples), with `image.new`'s message. A clip may reach past the `int` range: its end is counted in `int64` ([[MYLA-1102]]).
 - Edges above or below the clip are dropped. Edges left of it are moved onto its left border, where they still cover the pixels to their right, and so are edges right of it, so a clipped shape is exact up to the border. Points that are not finite are skipped.
 - An empty result is a 0 by 0 mask at `(0, 0)`.
 
 ## Canvas
 
 ```myla fragment
-pub struct Canvas { image: Image8, transform: Mat3, clip: Rect, stack: [CanvasState], scratch: [float64] }
+pub struct Canvas { image: Image8, transform: Mat3, clip: Rect, stack: [CanvasState], scratch: [float64], clip_mask: Mask,
+    masked: bool, ox: int, oy: int, layers: [Layer], cleared: [uint8], cleared_color: Color }
 pub fun canvas(img: Image8) -> Canvas            // any layout, converted to RGBA
 pub fun blank(width: int, height: int, background: Color) -> Canvas
 ```
 
-`image` is always RGBA with straight (not premultiplied) alpha, as `Color` is. `transform` takes user space to pixels: paths, strokes and paints go through it. Pixel art, images and masks are placed in pixels without it. `clip` is the rectangle of pixels drawing may change. `scratch` is the rasteriser's, kept between fills so a fill doesn't build a list.
+`image` is always RGBA with straight (not premultiplied) alpha, as `Color` is. `transform` takes user space to pixels: paths, strokes and paints go through it. Pixel art, images and masks are placed in pixels without it. `clip` is the rectangle of pixels drawing may change. When `masked`, a clip path's coverage, `clip_mask`, lies over a rectangle that holds `clip` and multiplies whatever is drawn ([[#Clipping to a path]]). `scratch` is the rasteriser's, kept between fills so a fill doesn't build a list. Inside a layer, `image` is the layer's buffer, its top left pixel the canvas's `(ox, oy)` (both 0 otherwise), and `layers` holds the images under it ([[#Layers and shadows]]); every coordinate stays the canvas's. `cleared` keeps the last image `clear` made whole, of `cleared_color` ([[#What a window needs]]).
 
 | Method | What it does |
 | --- | --- |
-| `c.width()`, `c.height()` | The image's size |
+| `c.width()`, `c.height()` | The canvas's size (inside a layer too) |
 | `c.clip_bounds() -> Rect` | The clip within the image |
-| `c.save()`, `c.restore()` | Push and pop the transform and the clip; `restore` without a `save` does nothing |
+| `c.save()`, `c.restore()` | Push and pop the transform and the clip (a clip path's too); `restore` without a `save` does nothing, and inside a layer it doesn't pop past the layer's start |
 | `c.translate(dx, dy)`, `c.scale(sx, sy)`, `c.rotate(angle)`, `c.concat(m)`, `c.set_transform(m)` | Change user space: each applies before the current transform, as a canvas's do |
 | `c.clip_to(r: Rect)` | Narrows the clip to its overlap with `r` (pixels) |
-| `c.clear(color)` | Sets every pixel of the clip to `color`, alpha included |
+| `c.clip_path(path, rule = FillRule.NonZero)` | Narrows the clip to the path's coverage (user space), anti-aliased ([[#Clipping to a path]]) |
+| `c.clear(color)` | Sets every pixel of the clip to `color`, alpha included; where a clip path covers a pixel in part, the two are mixed by that share |
 | `c.fill(path, paint, rule = FillRule.NonZero)` | Fills a path |
 | `c.fill_rect(x, y, w, h, paint)` | Fills a rectangle of user space |
 | `c.stroke(path, style, paint)` | Strokes a path ([[#Strokes]]) |
 | `c.fill_mask(m: Mask, paint)` | Composites `paint` through a coverage mask at `(m.x, m.y)`: how text arrives |
+| `c.scroll(r: Rect, dx: int, dy: int)` | Moves the pixels of `r` (within the clip's rectangle) by `(dx, dy)` inside it; the strip it uncovers keeps its pixels for the caller to repaint ([[#What a window needs]]) |
 | `c.draw_image(src, x, y, opacity = 1.0)` | Draws an image of any layout with its top left pixel at `(x, y)` |
 | `c.draw_image_scaled(src, dst: Rect, filter = Filter.Bilinear)` | Draws an image scaled into `dst`, each pixel sampling `src` at its centre: `Filter.Nearest`, or `Filter.Bilinear` between the four nearest pixels (premultiplied, the edges repeated) |
+| `c.begin_layer(opacity = 1.0, bounds: Option<Rect> = None)`, `c.end_layer()` | Draw a group into a buffer of its own and composite it with one opacity ([[#Layers and shadows]]) |
+| `c.shadow(path, blur, dx, dy, color)` | The path's coverage moved by `(dx, dy)` pixels, blurred by a Gaussian of `blur` pixels and filled with `color` |
 
 Compositing is source-over. The coverage scales the paint's alpha first, `a = (alpha × coverage + 127) / 255` (256 levels), and then the result is rounded once from the exact value. Over an opaque pixel each channel becomes `(s × a + d × (255 − a) + 127) / 255`. Over a translucent pixel the alpha is `a + d_a (1 − a)`, and each channel is the premultiplied sum divided by it, so a colour drawn on a transparent canvas keeps its channels. A module test checks this against the exact result, within half a level, for every kind of destination.
+
+## Clipping to a path
+
+```myla
+import std.draw as draw
+import std.image as image
+from std.draw import Paint
+
+fun main() {
+    // a picture with rounded corners: everything drawn after `clip_path`
+    // is multiplied by the path's coverage, until `restore`
+    var c = draw.blank(12, 8, image.rgb(255u8, 255u8, 255u8))
+    c.save()
+    c.clip_path(draw.rounded_rect(0.0, 0.0, 12.0, 8.0, 4.0))
+    c.fill_rect(0.0, 0.0, 12.0, 8.0, Paint.Solid(image.rgb(0u8, 0u8, 0u8)))
+    c.restore()
+    print(f"{c.image.color_at(0, 0).r} {c.image.color_at(1, 1).r} {c.image.color_at(6, 4).r}")
+}
+// output:
+// 255 35 0
+```
+
+`c.clip_path(path, rule)` rasterises the path through the transform, within the current clip, into a coverage mask over the pixels it reaches (`clip_mask`), and the clip rectangle shrinks to those pixels. From then on every drawing call multiplies its coverage by the mask's, `(coverage × clip + 127) / 255`, before it composites: fills, strokes, masks and text, images, the pixel-art calls, and `clear` and `set_pixel`, which mix the colour with the pixel by the clip's share (premultiplied, alpha included) where it is partial. So an edge of the clip is anti-aliased with the exact area the path covers: filling the whole canvas through a clip gives each pixel the clip path's coverage, which the burn test compares with exact areas, and a clip over a clip multiplies them. `save` and `restore` keep the mask with the rectangle; a clip that misses the canvas leaves nothing to draw.
+
+A clip whose coverage is all whole pixels, such as a rectangle at whole numbers, keeps no mask: the clip stays a rectangle, which costs nothing per pixel. A mask costs a byte a pixel of its rectangle and one multiplication a drawn pixel. Measured natively at 1920 × 1080 (2026-12-02, shared 4-core x86-64, the best of 10): `clip_path` to a 1000 × 800 rounded rectangle takes 6.7 ms (rasterising it and multiplying it into the old clip), and filling the whole canvas through it 10.3 ms, where the same fill through a rectangle clip of that size takes 5.3 ms.
+
+## Layers and shadows
+
+```myla
+import std.draw as draw
+import std.image as image
+from std.draw import Paint
+
+fun main() {
+    let red = Paint.Solid(image.rgb(255u8, 0u8, 0u8))
+    let blue = Paint.Solid(image.rgb(0u8, 0u8, 255u8))
+    // two overlapping squares at half opacity, each on its own: the red
+    // shows through the blue where they overlap
+    var a = draw.blank(5, 2, image.rgb(255u8, 255u8, 255u8))
+    a.fill_rect(0.0, 0.0, 3.0, 2.0, Paint.Solid(image.rgba(255u8, 0u8, 0u8, 128u8)))
+    a.fill_rect(2.0, 0.0, 3.0, 2.0, Paint.Solid(image.rgba(0u8, 0u8, 255u8, 128u8)))
+    // as a group at half opacity: the blue covers the red, and the group
+    // is composited once
+    var b = draw.blank(5, 2, image.rgb(255u8, 255u8, 255u8))
+    b.begin_layer(0.5)
+    b.fill_rect(0.0, 0.0, 3.0, 2.0, red)
+    b.fill_rect(2.0, 0.0, 3.0, 2.0, blue)
+    b.end_layer()
+    let x = a.image.color_at(2, 0)
+    let y = b.image.color_at(2, 0)
+    print(f"alone {x.r} {x.g} {x.b}, grouped {y.r} {y.g} {y.b}")
+    // a card's shadow, blurred, under the card
+    var c = draw.blank(40, 30, image.rgb(255u8, 255u8, 255u8))
+    c.shadow(draw.rounded_rect(8.0, 6.0, 24.0, 16.0, 3.0), 2.0, 0.0, 2.0, image.rgba(0u8, 0u8, 0u8, 120u8))
+    c.fill(draw.rounded_rect(8.0, 6.0, 24.0, 16.0, 3.0), Paint.Solid(image.rgb(250u8, 250u8, 250u8)))
+    print(f"under the card's edge {c.image.color_at(20, 23).r}, far off {c.image.color_at(1, 1).r}")
+}
+// output:
+// alone 127 63 191, grouped 127 127 255
+// under the card's edge 183, far off 255
+```
+
+`c.begin_layer(opacity, bounds)` saves the state and gives the canvas a transparent buffer over the clip's rectangle, narrowed to `bounds` (canvas pixels) when given; what is drawn until `c.end_layer()` goes there, through the same transform and clip, at the same coordinates. `end_layer` composites the buffer onto what is under it, source-over, its alpha times `opacity` as `draw_image` does (`(alpha × opacity × 255 + 127) / 255` first), without the clip path again (the layer's pixels were clipped when drawn), and restores the transform and the clip of `begin_layer`, undoing the saves made inside the layer. So a layer at opacity `o` gives what drawing its contents on a transparent canvas of their own and drawing that with `draw_image(…, o)` gives, to the byte (a module test), and the burn test checks the result against the exact source-over of the contents. Layers nest; `restore` inside a layer doesn't pop the layer's own state, and `end_layer` without a layer does nothing. Reading `c.image` inside a layer reads the layer's buffer.
+
+`c.shadow(path, blur, dx, dy, color)` rasterises the path through the transform, moved by `(dx, dy)` pixels (offsets in pixels whatever the transform, as a canvas's `shadowOffsetX` is), only as far as the clip and the kernel reach. With `blur > 0` it blurs that coverage by a Gaussian of standard deviation `blur` pixels, the kernel `exp(−x² / 2 blur²)` sampled `ceil(3 blur)` pixels to each side and normalised, separably in `float64`, the outside counting as 0, rounded once; then it fills the result with `color` through the clip. Draw the shape after its shadow. A blur past 21845 pixels (a kernel of 65536 pixels a side) is a failure, and so is an area to rasterise (the clip grown by the kernel, within the path's box) of more than 2^28 pixels, as for `rasterize`; the blurred coverage is made only over the clip. The burn test compares it with the exact areas blurred by the same kernel in Python, within 1.5 levels.
+
+Costs, natively at 1920 × 1080 (2026-12-02, shared 4-core x86-64, the best of 10): a layer is a buffer of 4 bytes a pixel of its rectangle, made transparent, and one compositing pass over it. An empty layer over the whole canvas takes 11.6 ms, nearly all of it making the 8 MB buffer (`list.filled`, [[MYLA-949]]); the same layer with the whole canvas filled in it 37 to 40 ms; a 300 × 200 layer with a rounded rectangle in it 1.8 ms. A shadow of a 300 × 200 rounded rectangle blurred by 8 pixels takes 11 ms (two passes of 49 taps), without a blur 0.8 ms.
+
+## What a window needs
+
+A window repaints what changed and hands its pixels to the system. `c.scroll(r, dx, dy)` moves the pixels of the rectangle `r` (canvas pixels, narrowed to the clip's rectangle) by `(dx, dy)` within it, so a scrolled view paints only the strip that comes in: what lands outside `r` is dropped, the strip it uncovers keeps its old pixels, and overlapping moves are copied in the right order whichever way they go. It copies pixels as they are, without blending or a clip path. Moving a whole 1920 × 1080 canvas by 40 rows takes 6 to 8 ms natively. std.image's `to_bgra(img, r, opaque)` gives a rectangle of the canvas's RGBA as the BGRA (premultiplied) or BGRX bytes X11 and Windows show ([[Language/Standard-library/Image#Geometry and alpha]]); the browser's `putImageData` takes `c.image.data` as it is.
+
+Text is many small masks, so `fill_mask` with a solid paint and no clip path takes a path of its own: one clip test a mask, then a row at a time over the canvas's list taken out of it, the blend written out (the result is `blend`'s to the byte; a module test compares them over opaque, translucent and transparent pixels), and `clear` fills its rows the same way. A `clear` of the whole image also keeps the image it made (`cleared`, which costs a second buffer the canvas's size), and the next `clear` of the whole image to the same colour takes it back: the list is then copied once, at the next write, as one block (0.7 ms for 1920 × 1080) instead of written a pixel at a time.
+
+`benchmarks/text_page_std.my` lays out and paints a 1920 × 1080 page of text with std.font (`font.layout` wrapped at the page's width, `cache.masks`, `c.fill_masks`), 6,437 glyphs at 20 px in 46 lines with the suites' test font. Natively, 2026-12-02 on a 4-core 2.1 GHz Xeon shared with other work, the best of 30 frames, the programs before and after the change run in turn four times: the whole frame (clear, layout, masks from a warm cache, fill) went from 21.5 to 6.9 ms, 3.3 to 1.07 µs a glyph; `clear` from 9.7 ms to nothing, and `fill_masks` from 10.1 to 5.5 ms, 1.56 to 0.85 µs a glyph, the 0.7 ms copy of the cleared image included (4.8 ms, 0.75 µs a glyph, without it). Layout and masks, std.font's, take the other 1.5 ms.
 
 ## Paints
 
@@ -158,9 +238,9 @@ The canvas strokes in user space and flattens to a quarter pixel after the trans
 | --- | --- |
 | `c.set_pixel(x, y, color)` | Sets one pixel, alpha included, if it is in the clip |
 | `c.put_pixel(x, y, color)` | Blends `color` onto one pixel, if it is in the clip |
-| `c.line_aliased(x0, y0, x1, y1, color)` | A line of whole pixels, both ends included (Bresenham's), `color` blended onto each |
+| `c.line_aliased(x0, y0, x1, y1, color)` | A line of whole pixels, both ends included (Bresenham's), `color` blended onto each. Only the part within the clip's bounds is walked: the walk's pixel after k steps along the longer axis is in closed form, so a line from x = −2³¹ to 2³¹ − 1 costs the pixels it crosses on the canvas, and lights the same pixels as the whole walk ([[MYLA-1061]]). `text_bitmap` likewise counts its cells in `int64` and cuts each to the clip |
 | `c.text_bitmap(s, x, y, color, scale = 1)` | `s` in the built-in font, its first cell's top left corner at `(x, y)`, each font pixel `scale` by `scale`; `\n` starts a line below |
-| `text_size(s, scale = 1) -> (int, int)` | The size `text_bitmap` gives `s`: the longest line by `GLYPH_WIDTH` (6), the lines by `GLYPH_HEIGHT` (10) |
+| `text_size(s, scale = 1) -> (int, int)` | The size `text_bitmap` gives `s`: the longest line by `GLYPH_WIDTH` (6), the lines by `GLYPH_HEIGHT` (10); a failure for a size past the `int` range |
 
 The font was drawn for std.draw. It covers ASCII 32 to 126, and any other character is drawn as a box. Each glyph is 5 by 10 pixels in a 6 by 10 cell: capitals and digits on rows 1 to 7, lower case from row 3, descenders on rows 8 and 9. Its source is `tests/burn/data/draw/font.txt`, as pixel art, and `draw.my` keeps it as a string of 960 base-32 digits, a digit per row of a glyph. The burn test checks the two against each other and draws every glyph.
 
@@ -173,5 +253,4 @@ The font was drawn for std.draw. It covers ASCII 32 to 126, and any other charac
 ## Not yet
 
 - Hairlines thinner than a pixel get their exact area, which makes them faint, with no minimum width.
-- No conical (two-circle) gradients, no repeat or reflect spread, no transformed images (draw an image through `Paint.Pattern` for that), no clip paths (the clip is a rectangle of pixels), and no blend modes other than source-over.
-- `line_aliased` visits every pixel of its line, even outside the clip.
+- No conical (two-circle) gradients, no repeat or reflect spread, no transformed images (draw an image through `Paint.Pattern` for that), and no blend modes other than source-over.

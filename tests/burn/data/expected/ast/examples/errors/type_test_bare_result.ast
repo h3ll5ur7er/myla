@@ -1,0 +1,2 @@
+(fun "answer" [] (tref "int" []) (block [(return (int 42 nil false))]) [(attr "test" [] nil)] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

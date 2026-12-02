@@ -1,0 +1,35 @@
+IMPORT 6 1 "import" end=6:7
+IDENT 6 8 "std" end=6:11
+DOT 6 11 "." end=6:12
+IDENT 6 12 "unionfind" end=6:21
+AS 6 22 "as" end=6:24
+IDENT 6 25 "unionfind" end=6:34
+NEWLINE 7 1 "\\n" end=7:1
+FUN 8 1 "fun" end=8:4
+IDENT 8 5 "main" end=8:9
+LPAREN 8 9 "(" end=8:10
+RPAREN 8 10 ")" end=8:11
+LBRACE 8 12 "{" end=8:13
+NEWLINE 9 1 "\\n" end=9:1
+VAR 9 5 "var" end=9:8
+IDENT 9 9 "u" end=9:10
+ASSIGN 9 11 "=" end=9:12
+IDENT 9 13 "unionfind" end=9:22
+DOT 9 22 "." end=9:23
+IDENT 9 23 "new" end=9:26
+LPAREN 9 26 "(" end=9:27
+INT 9 27 "3" int=3 end=9:28
+RPAREN 9 28 ")" end=9:29
+NEWLINE 10 1 "\\n" end=10:1
+LET 10 5 "let" end=10:8
+IDENT 10 9 "r" end=10:10
+ASSIGN 10 11 "=" end=10:12
+IDENT 10 13 "u" end=10:14
+DOT 10 14 "." end=10:15
+IDENT 10 15 "find" end=10:19
+LPAREN 10 19 "(" end=10:20
+INT 10 20 "9" int=9 end=10:21
+RPAREN 10 21 ")" end=10:22
+NEWLINE 11 1 "\\n" end=11:1
+RBRACE 11 1 "}" end=11:2
+EOF 12 1 "" end=12:1

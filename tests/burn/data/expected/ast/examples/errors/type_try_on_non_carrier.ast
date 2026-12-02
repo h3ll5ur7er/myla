@@ -1,0 +1,2 @@
+(fun "bad" [] (tref "Result" [(tref "int" []) (tref "str" [])]) (block [(vardecl "let" "x" nil (try (int 5 nil false))) (return (call (name "Ok") [(name "x")]))]) [] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

@@ -1,0 +1,44 @@
+HASH 3 1 "#" end=3:2
+IDENT 3 2 "test" end=3:6
+LPAREN 3 6 "(" end=3:7
+INT 3 7 "1" int=1 end=3:8
+RPAREN 3 8 ")" end=3:9
+LBRACKET 3 9 "[" end=3:10
+INT 3 10 "1" int=1 end=3:11
+RBRACKET 3 11 "]" end=3:12
+NEWLINE 4 1 "\\n" end=4:1
+FUN 4 1 "fun" end=4:4
+IDENT 4 5 "id" end=4:7
+LT 4 7 "<" end=4:8
+IDENT 4 8 "T" end=4:9
+GT 4 9 ">" end=4:10
+LPAREN 4 10 "(" end=4:11
+IDENT 4 11 "x" end=4:12
+COLON 4 12 ":" end=4:13
+IDENT 4 14 "T" end=4:15
+RPAREN 4 15 ")" end=4:16
+ARROW 4 17 "->" end=4:19
+IDENT 4 20 "T" end=4:21
+LBRACE 4 22 "{" end=4:23
+NEWLINE 5 1 "\\n" end=5:1
+RETURN 5 5 "return" end=5:11
+IDENT 5 12 "x" end=5:13
+NEWLINE 6 1 "\\n" end=6:1
+RBRACE 6 1 "}" end=6:2
+NEWLINE 7 1 "\\n" end=7:1
+FUN 7 1 "fun" end=7:4
+IDENT 7 5 "main" end=7:9
+LPAREN 7 9 "(" end=7:10
+RPAREN 7 10 ")" end=7:11
+LBRACE 7 12 "{" end=7:13
+NEWLINE 8 1 "\\n" end=8:1
+IDENT 8 5 "print" end=8:10
+LPAREN 8 10 "(" end=8:11
+IDENT 8 11 "id" end=8:13
+LPAREN 8 13 "(" end=8:14
+INT 8 14 "1" int=1 end=8:15
+RPAREN 8 15 ")" end=8:16
+RPAREN 8 16 ")" end=8:17
+NEWLINE 9 1 "\\n" end=9:1
+RBRACE 9 1 "}" end=9:2
+EOF 10 1 "" end=10:1

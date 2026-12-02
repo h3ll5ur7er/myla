@@ -16,7 +16,7 @@ import {
 import { DecimalPipe } from '@angular/common';
 import { Router } from '@angular/router';
 import { ExampleKind } from '../core/content.types';
-import { CheckResult, Diagnostic, RunHandle, RunResult, testSummary, ToolchainService } from '../core/toolchain.service';
+import { CheckResult, Diagnostic, RunHandle, RunResult, stackNote, testSummary, ToolchainService } from '../core/toolchain.service';
 import { loadingLine, pick, TIMEOUT } from '../core/lore';
 import type { MylaView } from './codemirror';
 
@@ -41,6 +41,8 @@ export class EditorComponent {
   readonly code = input.required<string>();
   readonly kind = input<ExampleKind | 'test'>('run');
   readonly expected = input<string | null>(null);
+  // a `native` example: what the browser said when it ran it (MYLA-799)
+  readonly browser = input<string | null>(null);
   readonly label = input<string>('main.my');
   readonly height = input<'auto' | 'fill'>('auto');
   readonly stdin = input<string>('');
@@ -57,17 +59,24 @@ export class EditorComponent {
   readonly ready = signal(false);
   readonly busy = signal<string | null>(null);
   readonly shown = signal<Shown | null>(null);
+  // the output of the run that goes on
+  readonly live = signal<{ stdout: string; stderr: string } | null>(null);
   readonly copied = signal(false);
   readonly modified = computed(() => this.current() !== this.code());
   readonly hasTests = computed(() => /^\s*#test/m.test(this.current()));
   readonly hasMain = computed(() => /^\s*(async\s+)?fun\s+main\s*\(/m.test(this.current()));
   readonly lines = computed(() => this.code().replace(/\n$/, '').split('\n'));
+  // its main action is Check: an example meant to fail, one without `main`
+  // or tests, one that needs what a browser hasn't (MYLA-799)
+  readonly checkOnly = computed(() => this.kind() === 'error' || this.kind() === 'native' || (this.kind() === 'check' && !this.hasTests()));
   readonly badge = computed(() => {
     switch (this.kind()) {
       case 'fragment':
         return 'fragment';
       case 'error':
         return 'meant to fail';
+      case 'native':
+        return 'needs a machine';
       case 'check':
         return 'checks';
       case 'test':
@@ -78,6 +87,7 @@ export class EditorComponent {
   });
 
   readonly timeoutLine = pick(TIMEOUT);
+  readonly stackNote = stackNote;
 
   private view: MylaView | null = null;
   private handle: RunHandle | null = null;
@@ -163,7 +173,7 @@ export class EditorComponent {
   // Ctrl+Enter: what the editor is for.
   primary(): void {
     if (this.kind() === 'fragment') return;
-    if (this.kind() === 'error' || (this.kind() === 'check' && !this.hasTests())) void this.check();
+    if (this.checkOnly()) void this.check();
     else if (this.kind() === 'test' || (!this.hasMain() && this.hasTests())) this.test();
     else this.run();
   }
@@ -182,13 +192,21 @@ export class EditorComponent {
       return;
     }
     this.busy.set(this.toolchain.status() === 'ready' ? (op === 'run' ? 'Running…' : 'Testing…') : loadingLine());
-    const h = op === 'run' ? this.toolchain.run(this.current(), { stdin: this.stdin() }) : this.toolchain.test(this.current());
+    this.live.set(null);
+    // what it prints shows while it runs, in place of the last run's output
+    const onOutput = (o: { stdout: string; stderr: string }) => {
+      if (this.handle !== h) return;
+      this.shown.set(null);
+      this.live.set(o);
+    };
+    const h = op === 'run' ? this.toolchain.run(this.current(), { stdin: this.stdin(), onOutput }) : this.toolchain.test(this.current(), { onOutput });
     this.handle = h;
     h.result.then(
       (r) => {
         if (this.handle !== h) return;
         this.handle = null;
         this.busy.set(null);
+        this.live.set(null);
         if (op === 'run') {
           const exp = this.expected();
           const matches = exp !== null && !this.modified() && !r.timedOut && !r.stopped ? r.stdout === exp : null;
@@ -203,6 +221,7 @@ export class EditorComponent {
       (e: Error) => {
         this.handle = null;
         this.busy.set(null);
+        this.live.set(null);
         this.shown.set({ kind: 'error', message: `The toolchain couldn't start: ${e.message}` });
       },
     );
@@ -257,6 +276,12 @@ export class EditorComponent {
   firstLines(text: string, n = 60): string {
     const lines = text.split('\n');
     return lines.length > n ? lines.slice(0, n).join('\n') + `\n… (${lines.length - n} more lines)` : text;
+  }
+
+  // the end of what a running program has printed so far
+  lastLines(text: string, n = 60): string {
+    const lines = text.split('\n');
+    return lines.length > n + 1 ? `… (${lines.length - n - 1} lines before)\n` + lines.slice(-n - 1).join('\n') : text;
   }
 }
 

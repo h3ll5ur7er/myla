@@ -1,0 +1,5 @@
+(trait "Name" [(fun "name" [] (tref "str" []) nil [] [] "self" false)] [] false)
+(struct "A" [(field "n" (tref "int" []))] [] [] false)
+(struct "W" [(field "v" (tref "C" []))] [] [(tp "C" [])] false)
+(impl (tref "W" [(tref "C" [])]) [(fun "neg" [] (tref "str" []) (block [(return (call (getfield (getfield (name "self") "v") "name") []))]) [] [] "self" false)] [(tp "C" ["Name"])] "Neg" [(tref "str" [])])
+(fun "main" [] nil (block [(vardecl "let" "w" nil (structlit "W" [(finit "v" (structlit "A" [(finit "n" (int 1 nil false))]))])) (exprstmt (call (name "print") [(unary "-" (name "w"))]))]) [] [] nil false)

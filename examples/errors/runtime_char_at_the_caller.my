@@ -1,0 +1,8 @@
+//~ runtime error: to_digit: radix must be from 2 to 36, not 40
+//~ native: runtime error: to_digit: radix must be from 2 to 36, not 40
+//~ span: '7'.to_digit(40)
+// A mistake in the call of std.char points at the call, not into the
+// library (`#track_caller`, MYLA-628).
+fun main() {
+    let d = '7'.to_digit(40)
+}

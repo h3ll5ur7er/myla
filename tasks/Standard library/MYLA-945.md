@@ -12,3 +12,5 @@ Not measured yet: where the 1.5 s go on Windows. Candidates: the 300 closes in t
 
 - [ ] Measure on `windows-latest`: when the keeper closes each connection (the server's clock) against when the client reads its end
 - [ ] Fix the cause if it is Myla's (a close taking milliseconds, the sweep), or give the bound the Windows margin its cause justifies, with the reason
+
+**2026-12-02 (lane N, round 8 wave 2):** not measured. `test_http` passed on CI's `burn-windows` job on `8b195805` (388 s, skipped=1), `test_kept_connections_wait_parked` within its bound there; Wine's times aren't Windows' (D213), so the measurement still needs `windows-latest`.

@@ -809,6 +809,7 @@ impl Request {
     // (D184).
     #test(request("GET", "/"), -1, 5)[panic("with_limits: header_bytes -1 is negative")]
     #test(request("GET", "/"), 5, -2)[panic("with_limits: body_bytes -2 is negative")]
+    #track_caller
     fun with_limits(self, header_bytes: int, body_bytes: int) -> Request {
         if header_bytes < 0 {
             panic(f"with_limits: header_bytes {header_bytes} is negative")
@@ -2576,7 +2577,8 @@ pub async fun post_async(url: str, body: str) -> Result<Response, HttpError> {
 // (past it 503, MYLA-794), and so is one whose response its socket didn't
 // take at once, until it takes more (MYLA-833), the bytes so kept within
 // `workers` times `max_body_bytes` too (past it the worker sends the
-// response itself, within `write_ms`); a
+// response itself, within `write_ms`, but for the last worker that
+// doesn't, which parks it within twice that, MYLA-927); a
 // keeper task closes those whose time runs out (a request begun answered
 // 408). The handler's own time isn't limited.
 pub struct ServerOptions {
@@ -2807,7 +2809,7 @@ struct Lot {
 fun lot_made(o: ServerOptions, tally: Tally) -> Lot {
     let n = task.notifier()
     let pending = Pending { begun: [:], held: 0, room: body_room(o), order: [], first: 0, queued: [:] }
-    let sends = Sends { kept: [:], held: 0, room: send_room(o) }
+    let sends = Sends { kept: [:], held: 0, room: send_room(o), workers: worker_count(o), selves: 0 }
     return Lot { id: __sock_lot(n.id), ready: n, pending: pending, sends: sends, tally: tally }
 }
 
@@ -3390,13 +3392,19 @@ fun send_room(o: ServerOptions) -> int64 {
 // The responses of a server's parked connections that their sockets
 // didn't take at once (MYLA-833), by the connection's handle, which its
 // workers share; the bytes they hold (`held`, `send_bytes`) within `room`
-// (`send_room`), past which a worker sends a response itself, as before.
-// A response is gone on with here (`resume`), so that its bytes aren't
+// (`send_room`), past which a worker sends a response itself, as before,
+// and `selves` of the `workers` do. The last worker that doesn't never
+// does (MYLA-927): it parks its response within twice the room, so that a
+// parked response always has a worker to go on with it, though every
+// other one waits on a client that reads that parked one first. A
+// response is gone on with here (`resume`), so that its bytes aren't
 // copied out and back each time its socket takes more.
 actor Sends {
     kept: [int: Sending],
     held: int64,
     room: int64,
+    workers: int,
+    selves: int,
 }
 
 // What became of a parked response gone on with (`Sends.resume`).
@@ -3411,10 +3419,17 @@ enum Resent {
 
 impl Sends {
     // `s` kept for `h`: false, and not kept, when its bytes would take
-    // those kept past the room.
+    // those kept past the room, the caller then sending it itself and
+    // saying when it's done (`sent_itself`). The room is twice as large
+    // for the last worker not sending its own (MYLA-927).
     fun put(var self, h: int, s: Sending) -> bool {
         let size = send_bytes(s)
-        if self.held + size > self.room {
+        var room = self.room
+        if self.selves + 1 >= self.workers {
+            room = room * 2
+        }
+        if self.held + size > room {
+            self.selves += 1
             return false
         }
         self.held += size
@@ -3443,6 +3458,11 @@ impl Sends {
         }
         s.pieces = []
         return Resent.Ended(s, how == SENT_ALL)
+    }
+
+    // A worker that `put` turned away has sent its response itself.
+    fun sent_itself(var self) {
+        self.selves -= 1
     }
 
     // The response of `h`, no longer kept, its pieces dropped.
@@ -3861,6 +3881,7 @@ async fun serve_ready(h: int, l: TcpListener, o: ServerOptions, handler: async (
                         return (true, answered)
                     }
                     sent = await link.send_rest(snd, o.write_ms)
+                    await lot.sends.sent_itself()
                 } else if how == SENT_FAILED {
                     sent = Err(snd.err)
                 }
@@ -4174,6 +4195,7 @@ pub struct Router {
 // A router of the routes under `base` ("" or "/" for the root, "/api"),
 // which is literal: a brace in it (a parameter) is a runtime error.
 #test("/api/{v}")[panic("http.router: the base '/api/{v}' has a brace: a base is literal")]
+#track_caller
 pub fun router(base: str) -> Router {
     if base.contains("{") || base.contains("}") {
         panic(f"http.router: the base '{base}' has a brace: a base is literal")
@@ -4186,12 +4208,14 @@ impl Router {
     // router's base); one for the same method and pattern is replaced. A
     // malformed pattern is a runtime error (`pattern_problem`).
     #test(router(""), "GET", "/files/{p:path}/meta", (req: Request) => response(200, ""))[panic("http: the route pattern '/files/{p:path}/meta': {p:path} isn't the last segment, and a path parameter takes the rest of the path")]
+    #track_caller
     fun route(var self, method: str, path: str, handler: (Request) -> Response) {
         self.add_route(method, path, handler, false)
     }
 
     // `route`, `reserved` letting a parameter's name start with `%` (the
     // router's own: `static_files`' `{%file:path}`).
+    #track_caller
     fun add_route(var self, method: str, path: str, handler: (Request) -> Response, reserved: bool) {
         let problem = pattern_problem(path, reserved)
         if problem != "" {
@@ -4200,22 +4224,27 @@ impl Router {
         self.routes[method + " " + path] = Route { method: method, path: path, handler: handler, mount: false }
     }
 
+    #track_caller
     fun get(var self, path: str, handler: (Request) -> Response) {
         self.route("GET", path, handler)
     }
 
+    #track_caller
     fun post(var self, path: str, handler: (Request) -> Response) {
         self.route("POST", path, handler)
     }
 
+    #track_caller
     fun put(var self, path: str, handler: (Request) -> Response) {
         self.route("PUT", path, handler)
     }
 
+    #track_caller
     fun patch(var self, path: str, handler: (Request) -> Response) {
         self.route("PATCH", path, handler)
     }
 
+    #track_caller
     fun delete(var self, path: str, handler: (Request) -> Response) {
         self.route("DELETE", path, handler)
     }
@@ -4236,6 +4265,7 @@ impl Router {
     // device's name (`nul`, `con.txt`), a name ending in a dot or a space,
     // one with `:` and the like, or a short name's (`~1`);
     // `served_segments` has the rules.
+    #track_caller
     fun static_files(var self, prefix: str, dir: str, dot_files: bool = false) {
         let d = dir
         self.add_route("GET", prefix + "/{%file:path}", (req: Request) => file_response(d, req.param("%file"), dot_files), true)

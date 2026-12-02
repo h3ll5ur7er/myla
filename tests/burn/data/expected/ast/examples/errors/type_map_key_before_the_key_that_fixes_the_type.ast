@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(vardecl "let" "m" nil (map [(pair (int 1 nil false) (str "a")) (pair (int 300 nil false) (str "b")) (pair (int 3 "u8" false) (str "c"))])) (exprstmt (call (name "print") [(call (getfield (name "m") "len") [])]))]) [] [] nil false)

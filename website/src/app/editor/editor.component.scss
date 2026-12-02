@@ -217,6 +217,17 @@ pre.static {
   }
 }
 
+.native-note {
+  margin: 0;
+  padding: 8px 16px;
+  border-top: 1px solid var(--border);
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  code {
+    font-size: 0.82rem;
+  }
+}
+
 .output {
   border-top: 1px solid var(--border);
   background: var(--bg-sunken);
@@ -236,6 +247,12 @@ pre.static {
   .empty {
     color: var(--text-faint);
     font-style: italic;
+  }
+  .hint {
+    margin: 0;
+    padding: 0 16px 14px;
+    font-size: 0.85rem;
+    color: var(--text-muted);
   }
 }
 

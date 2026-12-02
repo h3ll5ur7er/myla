@@ -2,7 +2,7 @@
 id: MYLA-630
 title: "The website's app: shell, design system, landing, downloads, quickstart, search"
 type: feature
-status: todo
+status: review
 priority: high
 labels: [website, angular]
 ---
@@ -18,9 +18,11 @@ The Angular app in `website/` (D208): Angular 22, standalone components, signals
 
 ## Evidence
 
-- `website/`: Angular 22.2 (standalone, signals, zoneless, a lazy chunk per page). The first load is 313 kB raw, 86 kB transferred (`ng build`); CodeMirror is a lazy chunk of 66 kB raw (20 kB transferred) that loads with the first editor; `play.wasm` (6.4 MB, 1.65 MB gzipped) loads on the first run or edit.
+- `website/`: Angular 22.2 (standalone, signals, zoneless, a lazy chunk per page). The first load is 313 kB raw, 86 kB transferred (`ng build`); CodeMirror is one lazy chunk of 371 kB raw (103 kB transferred) that loads with the first editor (corrected by [[MYLA-799]]: it was 66 kB plus a shared chunk of 310 kB, which the static highlighter pulled into pages without an editor); `play.wasm` (6.4 MB, 1.65 MB gzipped) loads on the first run or edit.
 - The pages: landing (starfield hero with a live program printing 42, features, a taste in four runnable samples, the course's levels, the pipeline), quickstart (three steps, a runnable program, the wiki's Getting-started), download (the CI's tools by `downloads/manifest.json`, else building from source), docs, reference, learn, playground, a 404 with rotating quotes.
 - Shell: header (navigation, Ctrl+K search, level and streak once learning, theme, GitHub), footer, toasts. The theme is set before the first paint (index.html) and kept.
 - Unit tests (Vitest): 25 across gamification, search, the Myla mode, the highlighter and the samples' output trailer; `website/e2e/site.spec.ts` (Playwright): 24, every page rendering without a console error, no sideways scroll on a phone among them.
 
 Reopened by [[Project/Review-2026-11-17]]: section 2 names the blocker, and its round 7 package (section 5) the work.
+
+Reopened items, done in [[MYLA-799]] (round 8): the skip link stays on a deep route and moves the focus to the content (by keyboard, e2e); `/quickstart` fits a phone (every page is now in the phone test); CodeMirror's size is stated as measured, and pages without an editor no longer load it. `npm test` 23 + 43, `npm run e2e` 36/36.

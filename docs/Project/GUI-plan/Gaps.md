@@ -95,7 +95,7 @@ In a page the program must return to the browser between events. The scheduler w
 
 ### R4 Compiled std code under the interpreter
 
-The interpreter runs its primitives through the std compiled into the `myla` binary. The rest of std it interprets, std.draw and std.font included (a 3×3 blur runs at about 12,000 pixels a second interpreted, [[Project/Standard-library-roadmap/Images-vision-and-fonts#what-was-measured]]). The renderer would use the compiled std on purpose: `myla run` interprets the framework and calls the compiled renderer through one primitive that takes a display list ([[Project/GUI-plan/Architecture#under-the-interpreter]]). Nothing new in kind, but it makes the renderer part of every `myla` binary.
+The interpreter runs its primitives through the std compiled into the `myla` binary. The rest of std it interprets, std.draw and std.font included (a 3×3 blur runs at about 12,000 pixels a second interpreted, [[Project/Standard-library-roadmap/Images-vision-and-fonts#what-was-measured]]). The renderer would use the compiled std on purpose: `myla run` interprets the framework and calls the compiled renderer through one primitive that takes a display list ([[Project/GUI-plan/Architecture#under-the-interpreter]]). Nothing new in kind, but it makes the renderer part of every `myla` binary. Measured on 2026-12-01: a 960×640 frame paints in 3.2 ms natively and 9.3 s interpreted, so this gap now decides whether `myla run` can show a window at all; the four ways to close it are on [[Project/GUI-plan/Rendering#under-the-interpreter]].
 
 ## Platform
 
