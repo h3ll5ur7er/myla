@@ -6,7 +6,7 @@
 // it is read as text, not parsed.
 
 from std.fs import read_to_string, list_dir, is_dir
-from ...selfhost.loader import LoadOptions, normalize, source_text
+from ...selfhost.loader import LoadOptions, normalize, source_text, is_library_name
 from ...selfhost.parser import parse_source, parse_source_lazy
 from ...selfhost.ast import DeclKind, ImportItem
 from ...selfhost.stdroot import EMBEDDED_ROOT
@@ -179,9 +179,9 @@ fun dir_of(path: str) -> str {
 }
 
 // The directory a module path's complete segments name, from where the
-// loader looks (the resolver's rules): the project root and the standard
-// library for no dots (`std.*` only there, a package's name only in its
-// directory), the importing file's directory for one dot, one up for each
+// loader looks (the resolver's rules): the project root and the library
+// for no dots (`std.*` and `ui.*` only there, D350, a package's name only in
+// its directory), the importing file's directory for one dot, one up for each
 // further dot; "" when there is none.
 fun base_dir(spot: ImportSpot, file: str, opts: LoadOptions) -> str {
     var dir = ""
@@ -189,9 +189,9 @@ fun base_dir(spot: ImportSpot, file: str, opts: LoadOptions) -> str {
     if spot.dots == 0 {
         if spot.segments.len() == 0 { return "" }
         let head = spot.segments[0]
-        if head == "std" {
+        if is_library_name(head) {
             if opts.stdlib_root == "" { return "" }
-            dir = opts.stdlib_root + "/std"
+            dir = opts.stdlib_root + "/" + head
             first = 1
         } else {
             for pkg in opts.packages {
@@ -300,7 +300,13 @@ fun no_range() -> Range {
 pub fun module_candidates(spot: ImportSpot, file: str, opts: LoadOptions) -> [str] {
     if spot.dots == 0 && spot.segments.len() == 0 {
         var out: [str] = []
-        if opts.stdlib_root != "" { out = add_name(out, "std") }
+        if opts.stdlib_root != "" {
+            out = add_name(out, "std")
+            // the UI library, where the root has one (D350)
+            for n in children(opts.stdlib_root, "") {
+                if n == "ui" { out = add_name(out, n) }
+            }
+        }
         for pkg in opts.packages { out = add_name(out, pkg.0) }
         var root = dir_of(file)
         if opts.root != "" { root = opts.root }

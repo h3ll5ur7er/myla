@@ -596,21 +596,23 @@ pub fun same_dir(a: str, b: str) -> bool {
     return x.len() == 6 && y.len() == 6 && x[4] == y[4] && x[5] == y[5]
 }
 
-// With the library the tools carry, the root of the copy of the standard
-// library on disk that `path` is a module of (`in_std_tree`: under a
-// directory `std` that holds `rt.my`), written as `path` is, relative or
-// absolute; "" for none, or for a root not written in `path` (`yaml.my` in
-// `lib/std`). `myla test lib/std/yaml.my` loads the library from `lib`, as
-// `--stdlib lib` would: one copy of each module, where the file's `.json`
-// and the `std.json` of a module it imports were two.
+// With the library the tools carry, the root of the copy of the libraries
+// on disk that `path` is a module of (under its `std/`, which holds
+// `rt.my`, or the `ui/` beside it, D350), written as `path` is, relative
+// or absolute; "" for none, or for a root not written in `path` (`yaml.my`
+// in `lib/std`). `myla test lib/std/yaml.my` loads the library from `lib`,
+// as `--stdlib lib` would: one copy of each module, where the file's
+// `.json` and the `std.json` of a module it imports were two; and so does
+// `myla test lib/ui/app.my`, whose `.view` and a module's `ui.view` are one.
 #test("/nowhere/std/x.my")[""]
+#test("/nowhere/ui/x.my")[""]
 #test("x.my")[""]
 pub fun std_tree_root(path: str) -> str {
     let p = normalize(path)
     let segs = segments(p)
     var i = segs.len() - 2
     while i >= 0 {
-        if segs[i] == "std" {
+        if is_library_name(segs[i]) {
             var parts: [str] = []
             var k = 0
             while k < i {
@@ -660,6 +662,28 @@ fun is_builtin_type_word(n: str) -> bool {
 #test()[["str", "char", "int", "float", "list", "option", "map", "hash"]]
 pub fun implicit_modules() -> [str] {
     return ["str", "char", "int", "float", "list", "option", "map", "hash"]
+}
+
+// The libraries a library root holds, each in a folder of its own: `std`,
+// the standard library, and `ui`, the UI framework beside it (MYLA-1181,
+// D350). An import whose first segment names one resolves under the root
+// only (`--stdlib`, MYLA_STDLIB or the copy the tools carry), and a
+// program's own folder or file of that name at its root is refused (D255).
+// Only `std` has privileges (raw memory, bodies read once called, no
+// implicit modules): a module of `ui` is checked as a program's is.
+#test("ui")[true]
+#test("std")[true]
+#test("uix")[false]
+pub fun is_library_name(name: str) -> bool {
+    return name == "std" || name == "ui"
+}
+
+// What a library folder is, for messages.
+#test("ui")["the UI library"]
+#test("std")["the standard library"]
+fun library_words(name: str) -> str {
+    if name == "ui" { return "the UI library" }
+    return "the standard library"
 }
 
 // The names of std.float's methods (D199), the same at both widths
@@ -871,22 +895,32 @@ pub fun normalize(path: str) -> str {
     return joined
 }
 
-// Whether `path` is a file of the standard library at `root`: their raw
-// memory is the library's own (D152), so a check of one as the entry (`myla
-// test lib/std/rt.my`, an editor) allows it. Both relative to the working
-// directory when they aren't absolute; both made absolute when one is, or
-// climbs with a leading `..` (`option.my` under `..`, MYLA-545), which the
-// text alone can't compare.
+// Whether `path` is a file of the standard library at `root` (under its
+// `std/`): their raw memory is the library's own (D152), so a check of one
+// as the entry (`myla test lib/std/rt.my`, an editor) allows it; a module
+// of `ui` beside it has no such privilege (D350). Both relative to the
+// working directory when they aren't absolute; both made absolute when one
+// is, or climbs with a leading `..` (`option.my` under `..`, MYLA-545),
+// which the text alone can't compare.
 #test("lib/std/rt.my", "lib")[true]
 #test("./lib/std/rt.my", "lib/")[true]
 #test("lib2/std/rt.my", "lib")[false]
 #test("prog.my", "lib")[false]
 #test("../lib/std/rt.my", "../lib")[true]
 #test("../lib2/std/rt.my", "../lib")[false]
+#test("lib/ui/raw.my", "lib")[false] // the UI library's: no privilege
 pub fun in_stdlib(path: str, root: str) -> bool {
-    if root == EMBEDDED_ROOT { return in_std_tree(path) }
+    return is_std_module(path, root)
+}
+
+// Whether `path` is under the directory `dir`, compared as `in_stdlib`
+// says.
+#test("lib/std/rt.my", "lib/std")[true]
+#test("lib/std", "lib/std")[false]
+#test("lib/ui/a.my", "lib/std")[false]
+fun under_dir(path: str, dir: str) -> bool {
     var p = normalize(path)
-    var r = normalize(root)
+    var r = normalize(dir)
     let pa = is_absolute(p)
     let ra = is_absolute(r)
     if pa != ra || climbs(p) || climbs(r) {
@@ -913,12 +947,37 @@ fun climbs(p: str) -> bool {
 // Whether `path` is a module of the standard library rooted at `root`: a
 // file under its `std` directory, or with the embedded library under a copy
 // of it on disk (in_std_tree). Such an entry file gets no implicit modules
-// (MYLA-320); `in_stdlib` takes the whole root, for D152's primitives.
+// (MYLA-320), and may use D152's primitives (`in_stdlib`).
 #test("lib/std/json.my", "lib")[true]
 #test("lib/prog.my", "lib")[false]
+#test("lib/ui/app.my", "lib")[false]
 pub fun is_std_module(path: str, root: str) -> bool {
     if root == EMBEDDED_ROOT { return in_std_tree(path) }
-    return in_stdlib(path, join_path(root, "std"))
+    return under_dir(path, join_path(root, "std"))
+}
+
+// Whether `path` is a module of one of the libraries at `root` (std's or
+// ui's, `is_library_name`), or with the embedded library of a copy of them
+// on disk (`library_tree_root`): the driver loads such an entry file with
+// its own root, so that its relative imports and the absolute ones of the
+// modules it imports reach one copy of each module (D350).
+#test("lib/std/json.my", "lib")[true]
+#test("lib/ui/app.my", "lib")[true]
+#test("lib/prog.my", "lib")[false]
+pub fun is_library_module(path: str, root: str) -> bool {
+    if root == EMBEDDED_ROOT { return std_tree_root(path) != "" || std_tree_root(absolute_path(path)) != "" }
+    return under_dir(path, join_path(root, "std")) || under_dir(path, join_path(root, "ui"))
+}
+
+// `path` made absolute from the working directory, normalized.
+#test("/a/./b")["/a/b"]
+fun absolute_path(path: str) -> str {
+    let p = normalize(path)
+    if is_absolute(p) { return p }
+    return match current_dir() {
+        Ok(here) => normalize(here + "/" + p),
+        Err(e) => p,
+    }
 }
 
 // With the embedded library, whether `path` is in a copy of the standard
@@ -1339,6 +1398,7 @@ impl Loader {
     #test(loader_on(["/p/s/b.my"]), "/p/s/t/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 2, segments: ["b"] })[Ok("/p/s/b.my")] // two dots: one level up
     #test(loader_on(["/l/std/io.my"]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["std", "io"] })[Ok("/l/std/io.my")]
     #test(loader_on(["/p/std/io.my", "/l/std/io.my"]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["std", "io"] })[Ok("/l/std/io.my")] // `std` only from the library's root
+    #test(loader_on(["/p/ui/view.my", "/l/ui/view.my"]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["ui", "view"] })[Ok("/l/ui/view.my")] // `ui` only from the library's root (D350)
     #test(loader_on(["/d/dep.my"]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["dep"] })[Ok("/d/dep.my")]
     #test(loader_on([]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["std", "nowhere"] })[Err(at("/p/a.my", 1, 6, no_span(), "cannot resolve import 'std.nowhere': the standard library root '/l' (from --stdlib or MYLA_STDLIB) is not a directory"))]
     #test(loader_on([]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 1, segments: ["nowhere"] })[Err(at("/p/a.my", 1, 6, no_span(), "cannot resolve import '.nowhere'"))]
@@ -1350,7 +1410,8 @@ impl Loader {
                 Some(dir) => { return self.resolve_in_package(importer, p, dir) },
                 None => {},
             }
-            if first != "std" { bases.push(self.project_root) }
+            // `std` and `ui` only under the library root (D350)
+            if !is_library_name(first) { bases.push(self.project_root) }
             if self.stdlib_root != "" { bases.push(self.stdlib_root) }
         } else {
             var base = dirname(importer)
@@ -1367,12 +1428,13 @@ impl Loader {
                 None => {},
             }
         }
-        if p.dots == 0 && p.segments[0] == "std" && self.stdlib_root == "" {
+        let library = p.dots == 0 && is_library_name(p.segments[0])
+        if library && self.stdlib_root == "" {
             return Err(at(importer, p.line, p.col, p.sp, format("cannot resolve import '{}': no standard library root was given", dotted(p))))
         }
         // a root named by `--stdlib` or MYLA_STDLIB that isn't there says so
         // (the review of 2026-11-06)
-        if p.dots == 0 && p.segments[0] == "std" && self.stdlib_root != EMBEDDED_ROOT && !is_dir(self.stdlib_root) {
+        if library && self.stdlib_root != EMBEDDED_ROOT && !is_dir(self.stdlib_root) {
             return Err(at(importer, p.line, p.col, p.sp, format("cannot resolve import '{}': the standard library root '{}' (from --stdlib or MYLA_STDLIB) is not a directory", dotted(p), self.stdlib_root)))
         }
         return Err(at(importer, p.line, p.col, p.sp, format("cannot resolve import '{}'", dotted(p))))
@@ -1564,6 +1626,17 @@ impl Loader {
     #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/std/fs.my")[false]
     #test(Loader { stdlib_root: "/l", project_root: "/l/app", packages: [], entry: "/l/app/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/l/app/std/fs.my")[false]
     fun in_std_root(self, path: str) -> bool {
+        return self.in_library_dir(path, "std")
+    }
+
+    // Whether `path` is a file of the library folder `name` (`std`, `ui`)
+    // under the library root or in the copy the tools carry
+    // (`in_std_root`'s rule).
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/l/ui/app.my", "ui")[true]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "<myla>/ui/app.my", "ui")[true]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/l/ui/app.my", "std")[false]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/ui/app.my", "ui")[false]
+    fun in_library_dir(self, path: str, name: str) -> bool {
         var rest: [str] = []
         match rel_under(path, EMBEDDED_ROOT) {
             Some(r) => { rest = r },
@@ -1575,21 +1648,35 @@ impl Loader {
                 }
             },
         }
-        return rest.len() > 1 && rest[0] == "std"
+        return rest.len() > 1 && rest[0] == name
     }
 
-    // Whether `path` is a module of the program that would be named as
-    // the standard library's are, `std` or `std$…`: its own `std/` folder
-    // or `std.my` at its root, which is refused (D255), as the library's
-    // names would give it the library's privileges (MYLA-584).
-    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/std/process.my")[true]
-    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/std.my")[true]
-    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/sub/std/process.my")[false]
-    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/l/std/process.my")[false]
-    fun own_std(self, path: str) -> bool {
+    // The library (`std`, `ui`) a module of the program at `path` would
+    // be named as, `std$…` or `ui$…`: its own folder or file of that name
+    // at its root, which is refused (D255, D350), as the library's names
+    // would make it the library's module (and std's give it std's
+    // privileges, MYLA-584); "" for any other module.
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/std/process.my")["std"]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/std.my")["std"]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/ui/view.my")["ui"]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/ui.my")["ui"]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/uix.my")[""]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/sub/std/process.my")[""]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/l/std/process.my")[""]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/l/ui/view.my")[""]
+    fun own_library(self, path: str) -> str {
         let id = self.module_id(path)
-        if id != "std" && !starts_with_text(id, "std$") { return false }
-        return !self.in_std_root(path)
+        var name = id
+        var i = 0
+        while i < id.len() {
+            if id[i] == '$' {
+                name = id[:i]
+                break
+            }
+            i += 1
+        }
+        if !is_library_name(name) || self.in_library_dir(path, name) { return "" }
+        return name
     }
 
     // Load `path` and its imports (depth first) once each; its module index.
@@ -1629,7 +1716,8 @@ impl Loader {
             match imp.kind {
                 DeclKind.ImportDecl(p, items, alias, isp) => {
                     let target = self.resolve(path, p)?
-                    if self.own_std(target) { return Err(at(path, p.line, p.col, p.sp, format("cannot import '{}': a folder or file named 'std' at the program's root is refused, as 'std' is the standard library (rename it)", dotted(p)))) }
+                    let own = self.own_library(target)
+                    if own != "" { return Err(at(path, p.line, p.col, p.sp, format("cannot import '{}': a folder or file named '{}' at the program's root is refused, as '{}' is {} (rename it)", dotted(p), own, own, library_words(own)))) }
                     targets.push(self.load(target)?)
                 },
                 _ => {},
@@ -2567,7 +2655,7 @@ fun check_packages(packages: [(str, str)]) -> Result<[(str, str)], Report> {
     var names: [str] = []
     for pkg in packages {
         let (name, dir) = pkg
-        if name == "std" { return Err(list_error("a package cannot be named 'std': it is the standard library")) }
+        if is_library_name(name) { return Err(list_error(format("a package cannot be named '{}': it is {}", name, library_words(name)))) }
         if !valid_package_name(name) { return Err(list_error(format("invalid package name '{}'", name))) }
         if has(names, name) { return Err(list_error(format("package '{}' is given twice", name))) }
         if dir == "" { return Err(list_error(format("package '{}' has no directory", name))) }
