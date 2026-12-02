@@ -19,6 +19,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 from ._golden import answered_or_recorded, golden, recorded_examples
@@ -214,6 +215,116 @@ class TestMylaLspRobustnessSelfHosted(TestMylaLspRobustness):
     @classmethod
     def setUpClass(cls) -> None:
         cls.binary = _self_hosted_build()
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+class TestMylaLspLimits(LspRequestHelpers, unittest.TestCase):
+    """Big workspaces, big and deep documents, many documents, cancelled
+    requests, each with a time bound (MYLA-188). The bounds are about ten
+    times what the server takes on the development machine (2026-12-02)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.binary = myla_tool("tools/lsp/main.my", "lsp")
+
+    def server_command(self) -> list[str]:
+        return [self.binary, "--stdlib", STDLIB_ROOT]
+
+    def timed(self, method, uri, line, character, bound, **params):
+        start = time.perf_counter()
+        result = self.at(method, uri, line, character, **params)
+        elapsed = time.perf_counter() - start
+        self.assertLess(elapsed, bound, f"{method} took {elapsed:.2f} s")
+        return result
+
+    def test_bare_completion_is_bounded(self):
+        # a workspace of 400 files with 5 functions each: a bare completion
+        # offers the document's names and the keywords, and of the
+        # workspace's only those that start as the word typed, at most a
+        # page of them, saying the list is incomplete
+        for i in range(400):
+            self.write(f"w{i}.my", "".join(f"pub fun zz{i}_{j}() -> int {{\n    return {j}\n}}\n" for j in range(5)))
+        uri = self.open("fun mine() -> int {\n    return 1\n}\n\nfun main() {\n    \n    let v = zz1\n}\n")
+        result = self.timed("textDocument/completion", uri, 5, 4, 10.0)
+        labels = [i["label"] for i in result["items"]]
+        self.assertTrue(result["isIncomplete"])
+        self.assertLess(len(labels), 300)
+        self.assertIn("mine", labels)
+        self.assertIn("typealias", labels)
+        self.assertFalse(any(l.startswith("zz") for l in labels), labels)
+        # the word typed narrows the workspace's names: `zz1` gives
+        # zz1_0 … zz1_4 and zz10_0 …, a page at most
+        result = self.timed("textDocument/completion", uri, 6, 15, 2.0)
+        labels = [i["label"] for i in result["items"]]
+        self.assertIn("zz1_3", labels)
+        self.assertIn("zz10_0", labels)
+        self.assertFalse(any(l.startswith("zz2") for l in labels))
+        self.assertLessEqual(sum(1 for l in labels if l.startswith("zz")), 100)
+
+    def test_a_cancelled_request_is_answered_as_cancelled(self):
+        # the request and its cancellation arrive together: the server sees
+        # the cancellation before it starts, and answers RequestCancelled
+        uri = self.open("fun main() {\n    print(1)\n}\n")
+        self.client.diagnostics(1)
+        rid = self.client.next_id
+        self.client.next_id += 1
+        request = {"jsonrpc": "2.0", "id": rid, "method": "textDocument/completion",
+                   "params": {"textDocument": {"uri": uri}, "position": {"line": 1, "character": 4}}}
+        cancel = {"jsonrpc": "2.0", "method": "$/cancelRequest", "params": {"id": rid}}
+        frames = b""
+        for msg in (request, cancel):
+            body = json.dumps(msg).encode()
+            frames += b"Content-Length: %d\r\n\r\n" % len(body) + body
+        self.client.proc.stdin.write(frames)
+        self.client.proc.stdin.flush()
+        reply = self.client.response(rid)
+        self.assertEqual(reply["error"]["code"], -32800)
+        # a cancellation of a request already answered changes nothing
+        self.client.send("$/cancelRequest", {"id": rid})
+        self.assertIn("mine", {i["label"] for i in self.at("textDocument/completion", self.open(
+            "fun mine() {\n}\n", "other.my"), 1, 0)["items"]})
+
+    def test_deep_nesting(self):
+        text = "fun main() {\n    let x = " + "(" * 5000 + "1" + ")" * 5000 + "\n    print(x)\n}\n"
+        start = time.perf_counter()
+        uri = self.open(text)
+        got = self.client.diagnostics(1)
+        self.assertLess(time.perf_counter() - start, 5.0)
+        self.assertIn("expression nested too deeply", list(got.values())[0])
+        self.timed("textDocument/hover", uri, 2, 10, 5.0)
+        self.timed("textDocument/completion", uri, 2, 4, 5.0)
+        self.assertEqual(self.request("textDocument/documentSymbol", uri), [])   # it never parsed
+
+    def test_a_big_document(self):
+        # 66,000 lines (1.1 MB): checked, and every request answered, in
+        # bounded time
+        n = 11000
+        text = "".join(f"fun f{i}(x: int) -> int {{\n    let y = x * {i} + 1\n    if y > 10 {{ return y - 3 }}\n"
+                       f"    return y\n}}\n\n" for i in range(n)) + "fun main() {\n    print(f0(1))\n}\n"
+        start = time.perf_counter()
+        uri = self.open(text)
+        self.assertEqual(list(self.client.diagnostics(1).values()), [[]])
+        self.assertLess(time.perf_counter() - start, 10.0)
+        last = 6 * n + 1
+        self.timed("textDocument/hover", uri, last, 10, 10.0)
+        self.timed("textDocument/definition", uri, last, 10, 10.0)
+        self.timed("textDocument/completion", uri, last, 4, 10.0)
+        start = time.perf_counter()
+        rid = self.client.send("textDocument/semanticTokens/full", {"textDocument": {"uri": uri}}, request=True)
+        self.assertGreater(len(self.client.response(rid)["result"]["data"]), 5 * n)
+        self.assertLess(time.perf_counter() - start, 10.0)
+
+    def test_many_open_documents(self):
+        count = 500
+        start = time.perf_counter()
+        for i in range(count):
+            self.open(f"pub fun g{i}(x: int) -> int {{\n    return x + {i}\n}}\n", f"m{i}.my")
+        got = self.client.diagnostics(count)
+        self.assertEqual(len(got), count)
+        self.assertLess(time.perf_counter() - start, 60.0)
+        uri = self.open("fun main() {\n    \n}\n")
+        result = self.timed("textDocument/completion", uri, 1, 4, 5.0)
+        self.assertLess(len(result["items"]), 300)
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
