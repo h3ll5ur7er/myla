@@ -193,13 +193,36 @@ pub fun glyph_cache(f: Font) -> GlyphCache
 // cache.masks(var self, l: TextLayout, x: float32, y: float32) -> [Mask]
 // cache.mask(var self, g: int, px: float32, x: float32, y: float32) -> Mask
 // cache.count(self) -> int
+// cache.masks_on(var self, c: Canvas, l: TextLayout, x: float32, y: float32) -> [Mask]
+// cache.with_limit(self, bytes: int) -> GlyphCache
+// cache.bytes(self) -> int
 // c.fill_masks(var self, ms: [Mask], paint: Paint)                               (a Canvas method)
 // c.fill_text(var self, f: Font, text: str, x: float32, y: float32, px: float32, paint: Paint)
 ```
 
 A `GlyphCache` keeps the masks it has rasterised, one per glyph, size and quarter-pixel offset. `masks` gives a layout's glyphs placed with its top left corner at `(x, y)` (pixels): each pen position's x is rounded to a quarter of a pixel and its y to a pixel, and the cache's mask for that glyph and quarter is moved there. Glyphs without an outline are left out. `mask` is the same for one glyph with its pen at `(x, y)` on the baseline.
 
-The masks go onto a canvas with std.draw's `c.fill_mask(m, paint)`, or all at once with `c.fill_masks(ms, paint)`, which std.font adds to `Canvas`. `c.fill_text(f, text, x, y, px, paint)` lays out and draws in one call, with a cache of its own for that call. A cache is changed by `masks` (it is a `var self` method), and a canvas by its methods, so they stay two values: the cache gives the masks, the canvas draws them, and neither is copied.
+The masks go onto a canvas with std.draw's `c.fill_mask(m, paint)`, or all at once with `c.fill_masks(ms, paint)`, which std.font adds to `Canvas`. `c.fill_text(f, text, x, y, px, paint)` lays out and draws in one call, with a cache of its own for that call, following the canvas's transform as `masks_on` does.
+
+### Text under a canvas's transform
+
+Masks are placed in pixels, so `masks` ignores a canvas's transform: shapes drawn at scale 2 and text through `masks` don't line up. `cache.masks_on(c, l, x, y)` gives a layout's masks for the canvas `c`, with the layout's top left corner at `(x, y)` in `c`'s user space ([[MYLA-979]]). When `c`'s transform is a translation and a uniform scale `k` (a display's scale, a zoom), the masks are the cache's at `px × k`, placed at the transformed pens: the same as laying the text out at `px × k`, since advances are linear in the size, and as cheap as `masks` once cached (0.1 µs a glyph). Under any other transform (a rotation, a skew, unequal scales, a flip) each glyph's outline is transformed and filled within `c`'s clip: exact, but rasterised every time and not cached, about 12 µs a glyph at 16 px natively (2026-12-02), so animated or rotated text costs a rasteriser's pass a glyph a frame.
+
+```myla fragment
+c.scale(2.0, 2.0)                                       // a window at scale 2
+c.fill(draw.rounded_rect(0.0, 0.0, 80.0, 24.0, 5.0), blue)
+c.fill_masks(cache.masks_on(c, font.layout(f, "Button", 15.0), 10.0, 3.0), ink)   // 30 px glyphs at (20, 6)
+```
+
+The cache is a separate value from the canvas because a call can change only one value (its `var self`): `masks_on` changes the cache, `fill_masks` the canvas. A `c.fill_layout(cache, …)` would draw with a copy of the cache and lose the masks it made.
+
+### A bounded cache
+
+A cache keeps every mask it makes, one per face, glyph, size and quarter pixel, so a program that zooms text grows it without end. `cache.with_limit(bytes)` gives a copy that keeps about that many bytes of mask samples: when a new mask takes it past the limit, the least recently used masks go, down to three quarters of the limit (so that the cache isn't sorted for every new mask; the newest stays even if it alone is larger). `cache.bytes()` is what the masks hold now; without a limit (the default, `limit` 0) nothing goes.
+
+```myla fragment
+var cache = font.glyph_cache(f).with_limit(4 * 1024 * 1024)   // about 4 MB of masks
+``` A cache is changed by `masks` (it is a `var self` method), and a canvas by its methods, so they stay two values: the cache gives the masks, the canvas draws them, and neither is copied.
 
 ```myla fragment
 var cache = font.glyph_cache(f)

@@ -2560,8 +2560,9 @@ impl GlyphCache {
     // (advances scale exactly; the pens are rounded to quarter pixels as
     // `masks` does). Under any other transform (a rotation, a skew, unequal
     // scales, a flip) each glyph's outline is transformed and filled within
-    // `c`'s clip: exact, but rasterised anew every time and not cached, at
-    // the cost of a glyph rasterised (about 10 µs at 16 px) a glyph.
+    // `c`'s clip: exact, but rasterised anew every time and not cached:
+    // about 12 µs a glyph at 16 px natively, against 0.1 µs for a cached
+    // mask (2026-12-02).
     fun masks_on(var self, c: Canvas, l: TextLayout, x: float32, y: float32) -> [Mask] {
         let m = c.transform
         let k = m.x_axis.x
