@@ -1,0 +1,317 @@
+// builtins.my -- the one table of the builtins (MYLA-181, D346).
+//
+// Every builtin function, builtin method and runtime primitive (`__…`) is
+// named once, in `builtin_codes()`: its name maps to a code. A code names
+// one builtin (`B_…`) or a family of primitives that one function of each
+// runner takes (`G_…`). What kind of builtin a name is (a primitive of which
+// family, a method too, one only the standard library may call, one the
+// lowering hands to std.rt's function of its name) is a function of its
+// code below, so the checker, the interpreter and the lowering ask the same
+// table. The map is built once, by `new_checker` (`Checker.bcodes`), and
+// shared by `new_interp` and `new_codegen`: a lookup hashes the name once.
+//
+// What stays with each runner: a builtin's typing (the checker's branches,
+// whose messages the error corpus pins), the interpreter's implementation
+// and the lowering's, each reached by the code, or by the name within a
+// family's function.
+//
+// The interpreter's `Interp.eval_builtin_call` tests the codes in their
+// numeric order, so they follow the order of its cases (MYLA-605).
+
+pub const B_IO_ERRNO: int32 = 1
+// not a builtin: std.task's `cancel`, which the interpreter takes over
+// (`interp_codes`)
+pub const B_TASK_CANCEL: int32 = 2
+pub const B_CANCEL_AFTER: int32 = 3
+pub const B_DISARM: int32 = 4
+pub const B_TASK_CANCELLED: int32 = 5
+pub const G_NOTIFY: int32 = 6
+pub const B_YIELD: int32 = 7
+pub const B_SLEEP: int32 = 8
+pub const B_CLOCK_NS: int32 = 9
+pub const B_WALL_NS: int32 = 10
+pub const B_WAIT_READABLE: int32 = 11
+pub const B_WAIT_WRITABLE: int32 = 12
+pub const B_POLL_WRITE: int32 = 13
+pub const B_WAIT_SOCKET: int32 = 14
+pub const B_WAIT_EITHER: int32 = 15
+pub const B_SLEEP_NS: int32 = 16
+pub const B_PRINT: int32 = 17
+pub const B_WRITE: int32 = 18
+pub const B_EXIT: int32 = 19
+pub const B_READ_FILE: int32 = 20
+pub const B_READ: int32 = 21
+pub const B_READ_BYTES: int32 = 22
+pub const B_WRITE_BYTES: int32 = 23
+pub const B_POLL: int32 = 24
+pub const B_GETCWD: int32 = 25
+pub const B_TEST_DIR: int32 = 26
+pub const B_TEST_PROGRAM: int32 = 27
+pub const B_GETENV: int32 = 28
+pub const B_SQRT: int32 = 29
+pub const G_RAW_MEMORY: int32 = 30
+pub const B_F64_BITS: int32 = 31
+pub const B_F64_FROM_BITS: int32 = 32
+pub const B_WRITE_FILE: int32 = 33
+pub const B_LIST_DIR: int32 = 34
+pub const B_STAT: int32 = 35
+pub const B_MKDIR: int32 = 36
+pub const B_UNLINK: int32 = 37
+pub const B_RMDIR: int32 = 38
+pub const B_RENAME: int32 = 39
+pub const B_ARGS: int32 = 40
+pub const B_SPAWN: int32 = 41
+pub const B_RUN_WITH: int32 = 42
+pub const B_SPAWN_WITH: int32 = 43
+pub const B_REAP: int32 = 44
+pub const B_RANDOM_BYTES: int32 = 45
+pub const B_OPEN: int32 = 46
+pub const B_SEEK: int32 = 47
+pub const B_FSTAT: int32 = 48
+pub const B_STR_TO_BYTES: int32 = 49
+pub const B_BYTES_TO_STR: int32 = 50
+pub const B_PATH_STAT: int32 = 51
+pub const B_SPAWN_PIPED: int32 = 52
+pub const G_LOT: int32 = 53
+pub const G_NET: int32 = 54
+pub const G_TERM: int32 = 55
+pub const B_TRY_REAP: int32 = 56
+pub const B_CLOSE: int32 = 57
+pub const B_KILL: int32 = 58
+pub const B_RUN: int32 = 59
+pub const B_RUN_STDERR: int32 = 60
+pub const B_RUN_EXIT_CODE: int32 = 61
+pub const B_RUN_SIGNAL: int32 = 62
+pub const B_RUN_ERRNO: int32 = 63
+pub const B_ASSERT: int32 = 64
+pub const B_PANIC: int32 = 65
+pub const B_UNREACHABLE: int32 = 66
+pub const B_LEN: int32 = 67
+pub const G_WRAPPING: int32 = 68
+pub const B_PUSH: int32 = 69
+pub const B_POP: int32 = 70
+pub const B_CONTAINS: int32 = 71
+pub const B_REMOVE: int32 = 72
+pub const B_KEYS: int32 = 73
+pub const B_CHARS: int32 = 74
+pub const B_FORMAT: int32 = 75
+pub const B_STRINGBUILDER: int32 = 76
+pub const B_APPEND: int32 = 77
+pub const B_APPEND_CHAR: int32 = 78
+pub const B_APPEND_BYTE: int32 = 79
+pub const B_BUILD: int32 = 80
+pub const B_TASKS_WAITING: int32 = 81
+pub const B_TEST_TOOL: int32 = 82
+pub const B_READ_LINK: int32 = 83
+
+// Each builtin's name and its code: the one list of the builtins.
+pub fun builtin_codes() -> [str: int32] {
+    var m: [str: int32] = [:]
+    m["__io_errno"] = B_IO_ERRNO
+    m["__cancel_after"] = B_CANCEL_AFTER
+    m["__disarm"] = B_DISARM
+    m["__task_cancelled"] = B_TASK_CANCELLED
+    m["__tasks_waiting"] = B_TASKS_WAITING
+    m["__yield"] = B_YIELD
+    m["__sleep"] = B_SLEEP
+    m["__clock_ns"] = B_CLOCK_NS
+    m["__wall_ns"] = B_WALL_NS
+    m["__wait_readable"] = B_WAIT_READABLE
+    m["__wait_writable"] = B_WAIT_WRITABLE
+    m["__poll_write"] = B_POLL_WRITE
+    m["__wait_socket"] = B_WAIT_SOCKET
+    m["__wait_either"] = B_WAIT_EITHER
+    m["__sleep_ns"] = B_SLEEP_NS
+    m["print"] = B_PRINT
+    m["__write"] = B_WRITE
+    m["__exit"] = B_EXIT
+    m["__read_file"] = B_READ_FILE
+    m["__read"] = B_READ
+    m["__read_bytes"] = B_READ_BYTES
+    m["__write_bytes"] = B_WRITE_BYTES
+    m["__poll"] = B_POLL
+    m["__getcwd"] = B_GETCWD
+    m["__test_dir"] = B_TEST_DIR
+    m["__test_program"] = B_TEST_PROGRAM
+    m["__test_tool"] = B_TEST_TOOL
+    m["__getenv"] = B_GETENV
+    m["__sqrt"] = B_SQRT
+    m["__f64_bits"] = B_F64_BITS
+    m["__f64_from_bits"] = B_F64_FROM_BITS
+    m["__write_file"] = B_WRITE_FILE
+    m["__list_dir"] = B_LIST_DIR
+    m["__stat"] = B_STAT
+    m["__mkdir"] = B_MKDIR
+    m["__unlink"] = B_UNLINK
+    m["__rmdir"] = B_RMDIR
+    m["__rename"] = B_RENAME
+    m["__args"] = B_ARGS
+    m["__spawn"] = B_SPAWN
+    m["__run_with"] = B_RUN_WITH
+    m["__spawn_with"] = B_SPAWN_WITH
+    m["__reap"] = B_REAP
+    m["__random_bytes"] = B_RANDOM_BYTES
+    m["__open"] = B_OPEN
+    m["__seek"] = B_SEEK
+    m["__fstat"] = B_FSTAT
+    m["__str_to_bytes"] = B_STR_TO_BYTES
+    m["__bytes_to_str"] = B_BYTES_TO_STR
+    m["__path_stat"] = B_PATH_STAT
+    m["__read_link"] = B_READ_LINK
+    m["__spawn_piped"] = B_SPAWN_PIPED
+    m["__try_reap"] = B_TRY_REAP
+    m["__close"] = B_CLOSE
+    m["__kill"] = B_KILL
+    m["__run"] = B_RUN
+    m["__run_stderr"] = B_RUN_STDERR
+    m["__run_exit_code"] = B_RUN_EXIT_CODE
+    m["__run_signal"] = B_RUN_SIGNAL
+    m["__run_errno"] = B_RUN_ERRNO
+    m["assert"] = B_ASSERT
+    m["panic"] = B_PANIC
+    m["unreachable"] = B_UNREACHABLE
+    m["len"] = B_LEN
+    m["push"] = B_PUSH
+    m["pop"] = B_POP
+    m["contains"] = B_CONTAINS
+    m["remove"] = B_REMOVE
+    m["keys"] = B_KEYS
+    m["chars"] = B_CHARS
+    m["format"] = B_FORMAT
+    m["StringBuilder"] = B_STRINGBUILDER
+    m["append"] = B_APPEND
+    m["append_char"] = B_APPEND_CHAR
+    m["append_byte"] = B_APPEND_BYTE
+    m["build"] = B_BUILD
+    // MYLA-387: std.task's notifiers (a notifier, a wake of one or all of
+    // its waiters, its generation, a wait: `__waiter`, then `__park`,
+    // awaited, then `__woken`, and its close, D181)
+    for n in ["__notifier", "__notify", "__notify_gen", "__waiter", "__park", "__woken", "__notifier_close"] { m[n] = G_NOTIFY }
+    // raw memory, which the runtime written in Myla needs (MYLA-162, D117):
+    // addresses as `int64`, in native code only
+    for n in ["__load8", "__load64", "__store8", "__store64", "__alloc", "__addr_of", "__str_of", "__copy_bytes", "__equal_bytes", "__syscall", "__syscall5", "__set_io_errno", "__free", "__environ", "__set_run_status", "__set_run_stderr", "__argv", "__load32", "__store32", "__list_addr", "__list_of", "__rotl", "__rt_addr", "__rt_get", "__bsr64", "__trap_oom", "__rt_waddr", "__cas64", "__xchg64", "__fetch_add64", "__pause", "__run_frame", "__f64_round", "__load_acq64", "__store_rel64", "__call_code"] { m[n] = G_RAW_MEMORY }
+    // a lot's (MYLA-468, std.http's): sockets parked on the reactor with no task
+    for n in ["__sock_lot", "__sock_park", "__sock_ready", "__sock_expired", "__sock_tag", "__sock_lot_close"] { m[n] = G_LOT }
+    // the sockets of MYLA-346 (std.net's)
+    for n in ["__sock_open", "__sock_set_nonblocking", "__sock_bind", "__sock_listen", "__sock_accept", "__sock_connect", "__sock_error", "__sock_send", "__sock_recv", "__sock_send_to", "__sock_recv_from", "__sock_addr", "__sock_shutdown", "__sock_option", "__sock_poll", "__sock_close", "__net_config"] { m[n] = G_NET }
+    // the terminal and the signals of MYLA-350 (std.term's and std.signal's)
+    for n in ["__term_is_tty", "__term_size", "__term_get", "__term_set", "__term_raw", "__term_cbreak", "__term_vt", "__signal_listen", "__signal_take"] { m[n] = G_TERM }
+    // the integers' methods that wrap on purpose (D175, MYLA-395)
+    for n in ["wrapping_add", "wrapping_sub", "wrapping_mul", "wrapping_neg"] { m[n] = G_WRAPPING }
+    return m
+}
+
+// The code of the builtin `nm` in `codes` (a `builtin_codes()`), 0 for a
+// name that is no builtin's.
+#test(builtin_codes(), "len")[B_LEN]
+#test(builtin_codes(), "__sock_poll")[G_NET]
+#test(builtin_codes(), "fib")[0]
+#test(builtin_codes(), "std$task$cancel")[0]
+pub fun code_of(codes: [str: int32], nm: str) -> int32 {
+    return codes.get_or(nm, 0)
+}
+
+// Whether the builtin of code `c` is also a method (`xs.push(v)`, D103):
+// a list's, a map's, a string's or a builder's, or an integer's wrapping
+// arithmetic.
+#test(B_PUSH)[true]
+#test(G_WRAPPING)[true]
+#test(B_FORMAT)[false]
+#test(B_PRINT)[false]
+#test(0)[false]
+pub fun is_method_code(c: int32) -> bool {
+    return c == G_WRAPPING || (c >= B_LEN && c <= B_BUILD && c != B_FORMAT && c != B_STRINGBUILDER)
+}
+
+// Whether `c` is a raw-memory primitive's, which only the standard library
+// may call (MYLA-162, D117).
+#test(G_RAW_MEMORY)[true]
+#test(B_READ)[false]
+pub fun is_raw_memory_code(c: int32) -> bool {
+    return c == G_RAW_MEMORY
+}
+
+// Whether `c` is a platform primitive's (MYLA-336: entropy, descriptors,
+// children with pipes, MYLA-334's wall clock, MYLA-378's stat of a path,
+// MYLA-841's link read; and the sockets', the lots' and the terminal's),
+// each a function of std.rt over std.platform and in the interpreter the
+// host's own.
+#test(B_OPEN)[true]
+#test(B_WALL_NS)[true]
+#test(B_PATH_STAT)[true]
+#test(B_READ_LINK)[true]
+#test(G_NET)[true]
+#test(G_LOT)[true]
+#test(G_TERM)[true]
+#test(B_READ)[false]
+#test(G_NOTIFY)[false]
+pub fun is_platform_code(c: int32) -> bool {
+    return c == B_RANDOM_BYTES || c == B_OPEN || c == B_SEEK || c == B_FSTAT || c == B_PATH_STAT || c == B_READ_LINK || c == B_SPAWN_PIPED || c == B_TRY_REAP || c == B_WALL_NS || c == B_POLL_WRITE || c == G_NET || c == G_LOT || c == G_TERM
+}
+
+// Whether `c` is a socket primitive's (MYLA-346), a lot's included
+// (MYLA-468).
+#test(G_NET)[true]
+#test(G_LOT)[true]
+#test(B_WAIT_SOCKET)[false]
+pub fun is_net_code(c: int32) -> bool {
+    return c == G_NET || c == G_LOT
+}
+
+// Whether `c` is a lot's primitive's (MYLA-468).
+#test(G_LOT)[true]
+#test(G_NET)[false]
+pub fun is_lot_code(c: int32) -> bool {
+    return c == G_LOT
+}
+
+// Whether `c` is a terminal or signal primitive's (MYLA-350).
+#test(G_TERM)[true]
+#test(G_NET)[false]
+pub fun is_term_code(c: int32) -> bool {
+    return c == G_TERM
+}
+
+// Whether `c` is a notifier primitive's (MYLA-387).
+#test(G_NOTIFY)[true]
+#test(B_SLEEP)[false]
+pub fun is_notify_code(c: int32) -> bool {
+    return c == G_NOTIFY
+}
+
+// Whether `c` is one of the integers' wrapping methods' (D175, MYLA-395).
+#test(G_WRAPPING)[true]
+#test(B_LEN)[false]
+pub fun is_wrapping_code(c: int32) -> bool {
+    return c == G_WRAPPING
+}
+
+// The interpreter's codes: the builtins', and std.task's `cancel`, which it
+// takes over (`B_TASK_CANCEL`).
+#test()[true]
+fun interp_codes_take_cancel() -> bool {
+    return code_of(interp_codes(builtin_codes()), "std$task$cancel") == B_TASK_CANCEL
+}
+
+// `codes` with std.task's `cancel`, which the interpreter runs itself.
+pub fun interp_codes(codes: [str: int32]) -> [str: int32] {
+    var m = codes
+    m["std$task$cancel"] = B_TASK_CANCEL
+    return m
+}
+
+// The table has every code once at least, and a name of each family's
+// spelling: a primitive's name begins with `__`, a builtin function's or
+// method's doesn't.
+#test
+fun the_table_is_whole() {
+    var seen: [int32: bool] = [:]
+    for (nm, c) in builtin_codes().items() {
+        seen[c] = true
+        let prim = nm.len() > 2 && nm[0] == '_' && nm[1] == '_'
+        if prim == (c == B_PRINT || (c >= B_ASSERT && c <= B_BUILD)) { panic(f"{nm}: the spelling of code {c}") }
+    }
+    for c in 1..B_READ_LINK + 1 {
+        if c != B_TASK_CANCEL && !seen.contains(c) { panic(f"no builtin has the code {c}") }
+    }
+}
