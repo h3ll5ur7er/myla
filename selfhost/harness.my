@@ -332,6 +332,8 @@ impl Gen {
 
     // The body of a case that expects a failure: the call, and the detail
     // when it returns instead.
+    #test(gen_on("fun f() {}"), "f()", None, "a runtime error")["    f()\n    return Some(\"a runtime error, the call returned\")\n"]
+    #test(gen_on("fun f() {}"), "g()", Some(Type.TBool), "exit(3)")["    let __got = g()\n    return Some(\"exit(3)\" + \", got \" + __myla_repr_0(__got))\n"] // what it returned shown
     fun returned_text(var self, call: str, ret: Option<Type>, wanted: str) -> str {
         match ret {
             Some(t) => {
@@ -390,6 +392,7 @@ impl Gen {
     // does: a string as it is, a number, `char` or `bool` as `f"{e}"`
     // writes it (M8), a type with its own `format` through it, the rest in
     // their print form without module ids.
+    #test(gen_on("fun f() {}"), Type.TStr)["__myla_shown_0"]
     fun shown_fn(var self, t: Type) -> str {
         let n = self.type_index(t)
         let name = format("__myla_shown_{}", n)
@@ -604,6 +607,9 @@ impl Gen {
 
     // An enum's variants with their payload types for `args`: `Option`'s
     // and `Result`'s are built in.
+    #test(gen_on("enum E { A, B(int, str) }"), "E", [])[[("A", []), ("B", [Type.TInt(32, true), Type.TStr])]]
+    #test(gen_on("enum E { A }"), "Result", [Type.TBool, Type.TStr])[[("Ok", [Type.TBool]), ("Err", [Type.TStr])]] // built in
+    #test(gen_on("enum E { A }"), "F", [])[[]] // no such enum
     fun variants_of(self, en: str, args: [Type]) -> [(str, [Type])] {
         if en == "Option" { return [("Some", [args[0]]), ("None", [])] }
         if en == "Result" { return [("Ok", [args[0]]), ("Err", [args[1]])] }
@@ -619,6 +625,9 @@ impl Gen {
 
     // The enum's name in a pattern here: "" for `Option` and `Result`
     // (their variants stand alone), else the name or its alias.
+    #test(gen_on("enum E { A }"), "Option")[""] // its variants stand alone
+    #test(gen_on("enum E { A }"), "E")["E"]
+    #test(gen_on("enum E { A }"), "std$json$JsonErrorKind")["__myla_t1"]
     fun enum_path(var self, en: str) -> str {
         if en == "Option" || en == "Result" { return "" }
         if is_qualified(en) { return self.alias_of(en) }
