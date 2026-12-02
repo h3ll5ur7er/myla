@@ -279,6 +279,7 @@ A pull request's newer push cancels its older run; a master commit's run is neve
 | `windows-build`, `windows` | on Linux, `scripts/windows-runner.py build` (examples, stress programs, test_windows' programs, myla.exe, myla-lsp.exe for `x86_64-windows`); on `windows-latest`, `run` of them, and `myla.exe build` with the image's LLVM; on a push to master uploads `myla.exe`/`myla-lsp.exe` (MYLA-708) |
 | `vscode-extension` | typecheck, lint, tests (debugger against gdb), `.vsix` |
 | `website` | the website (`website/`, D208): `npm test`, `npm run build:pages` (play.wasm, content from the wiki, `lib/std` via `tools/doc` and `learn/`), `npm run check-course` (every exercise in play.wasm), `npm run e2e` (Playwright) |
+| `board` | the task board: `scripts/check_tasks.py` (front matter, states, types, priorities, ids against file names, `[[…]]` references; warnings for `done` with unticked items or without `## Evidence`) and its tests, `tests.burn.test_check_tasks` (MYLA-194) |
 | `pages` | master only: the site plus the tools and the `.vsix` under `downloads/`, deployed to GitHub Pages |
 
 ## `tools/`

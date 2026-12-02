@@ -285,7 +285,6 @@ runtime error: list index 3 out of bounds (len 3)
 8 |     print(xs[3])
   |             ^
 $ myla build examples/errors/runtime_list_index_oob.my -o oob && ./oob
-wrote oob
 runtime error: list index 3 out of bounds (len 3)
   --> examples/errors/runtime_list_index_oob.my:8:13
 ```

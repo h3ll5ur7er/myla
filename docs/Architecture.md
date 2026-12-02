@@ -14,9 +14,13 @@ flowchart LR
     loader -->|"each module:<br/>lexer.my → parser.my"| merged["linked declarations<br/>(names qualified as module$name)"]
     merged --> checker["Type checker<br/>checker.my"]
     checker -->|"checked declarations,<br/>types by node id"| interp["Interpreter<br/>interp.my"]
+    checker -->|"async bodies"| anf["anf.my<br/>(each await in a let)"]
+    anf --> interp
+    anf --> cg
     checker --> cg["Code generator<br/>codegen.my<br/>(monomorphizes as it goes)"]
     cg -->|"each function"| ir["IR<br/>lower.my → ir.my (verified)"]
-    ir --> own["ownership.my<br/>(counts made plain)"]
+    ir --> passes["inline.my → hoist.my → ranges.my<br/>(ssa.my with --ssa)"]
+    passes --> own["ownership.my<br/>(counts made plain)"]
     own --> x86["ir_x86.my"]
     own --> a64["ir_a64.my"]
     own --> wasm["ir_wasm.my"]
@@ -32,13 +36,14 @@ flowchart LR
 | Module | Role | Page |
 | --- | --- | --- |
 | `main.my`, `driver.my` | The CLI `build/myla`: commands `run`, `test`, `build`, `check`, `repl` and the project commands; what they do with one entry file | [[Getting started]] |
-| `tokens.my`, `lexer.my` | Source → tokens; f-strings lowered here | [[Architecture/Lexer-and-parser]] |
+| `tokens.my`, `lexer.my`, `util.my`, `unicode.my` | Source → tokens; f-strings lowered here; UTF-8 and character classes, the identifier ranges beyond ASCII (D72) | [[Architecture/Lexer-and-parser]] |
 | `ast.my`, `parser.my` | Tokens → AST; `|>` and `return a, b` lowered here | [[Architecture/Lexer-and-parser]] |
 | `loader.my` | Import graph → one program with qualified names | [[Architecture/Module-loader]] |
+| `stdroot.my`, `embedded_std.my`, `astcache.my` | Where `std` comes from: carried in the tools (generated from `lib/` by the bootstrap, D118) or `--stdlib`; each std module's parse kept as text | [[Architecture/Module-loader]] |
 | `checker.my` | Type representation, the checker, the types of every expression | [[Architecture/Type-checker]] |
 | `interp.my`, `anf.my` | Tree-walking interpreter and `#test` runner; async bodies normalized for its async evaluator | [[Architecture/Interpreter]] |
 | `codegen.my` | The code generator: the worklist of functions and their concrete copies, layouts, the module's text, debug information (still with x86-64 code in it, [[MYLA-262]]) | [[Architecture/Monomorphization]], [[Architecture/Native-backend]] |
-| `lower.my`, `ir.my`, `ownership.my`, `inline.my`, `ssa.my` | Every function through the IR: lowering, verifier, the ownership instructions made plain, inlining, slots promoted to values | [[Architecture/IR]] |
+| `lower.my`, `ir.my`, `ownership.my`, `inline.my`, `hoist.my`, `ranges.my`, `ssa.my`, `ir_util.my` | Every function through the IR: lowering, verifier, the ownership instructions made plain, inlining, a loop's copy-on-write check hoisted, a counter's step without re-extension, slots promoted to values; helpers the backends share | [[Architecture/IR]] |
 | `ir_x86.my`, `ir_a64.my`, `ir_wasm.my` | The backends: the IR to x86-64 (with register allocation), aarch64 and wasm32 | [[Architecture/Native-backend]] |
 | `runtime_x86.my`, `runtime_a64.my`, `runtime_wasm.my` | Each target's hand-written runtime: start, traps, system calls, threads, the jumps into frames | [[Architecture/Native-backend]] |
 | `play_main.my`, `tools/wasm/` | The checker and interpreter as wasm for a page, and the WASI shim that runs it | [[Architecture/Native-backend#the-page-api]] |
