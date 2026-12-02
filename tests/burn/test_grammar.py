@@ -40,6 +40,7 @@ With the tree-sitter CLI (`TREE_SITTER`, the package's `node_modules`, or
 from __future__ import annotations
 
 import glob
+import json
 import os
 import re
 import shutil
@@ -55,6 +56,8 @@ _GRAMMAR = os.path.join(_REPO, "grammar", "myla.ebnf")
 _WIKI = os.path.join(_REPO, "docs", "Language", "Grammar.md")
 _TEMPLATE = os.path.join(_REPO, "tools", "grammar", "highlights.scm")
 _PACKAGE = os.path.join(_REPO, "editor", "tree-sitter-myla")
+_TEXTMATE_TEMPLATE = os.path.join(_REPO, "tools", "grammar", "myla.tmLanguage.json")
+_TEXTMATE = os.path.join(_REPO, "vscode-extension", "myla", "syntaxes", "myla.tmLanguage.json")
 
 SAMPLE_SEEDS = (1, 2)            # coverage builds up within a run, so few long runs
 SAMPLES_PER_SEED = 5000
@@ -208,6 +211,29 @@ class GrammarDescription(unittest.TestCase):
                     with open(os.path.join(_PACKAGE, name), encoding="utf-8") as fh:
                         committed = fh.read()
                     self.assertEqual(committed, fresh, f"{name} is stale: run scripts/gen_treesitter.sh")
+
+    def test_the_textmate_grammar_is_current(self) -> None:
+        # MYLA-154: the VS Code grammar's keyword and operator lists come from
+        # the grammar description (tools/grammar/myla.tmLanguage.json is the
+        # hand-written rest)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "myla.tmLanguage.json")
+            proc = self.run_tool("textmate", _GRAMMAR, _TEXTMATE_TEMPLATE, out)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            with open(out, encoding="utf-8") as fh:
+                fresh = fh.read()
+        with open(_TEXTMATE, encoding="utf-8") as fh:
+            committed = fh.read()
+        self.assertEqual(committed, fresh, "the TextMate grammar is stale: run scripts/gen_treesitter.sh")
+        # every keyword is in a `\b(…|…)` group of some pattern
+        words = set()
+        for group in re.findall(r'"match": "\\\\b\(([\w|]+)\)', committed):
+            words.update(group.split("|"))
+        json.loads(committed)
+        proc = self.run_tool("keywords", _GRAMMAR)
+        for line in proc.stdout.splitlines():
+            with self.subTest(word=line):
+                self.assertIn(line.split()[1], words)
 
     def test_the_self_hosted_parser_accepts_samples(self) -> None:
         for seed in SAMPLE_SEEDS:

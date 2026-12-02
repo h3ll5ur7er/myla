@@ -215,7 +215,7 @@ fun js_string(t: str) -> str {
 // `t` as a regex matching it literally (inside /…/).
 #test("\\u{")["\\\\u\\{"]
 #test("/*")["\\/\\*"]
-fun regex_escape(t: str) -> str {
+pub fun regex_escape(t: str) -> str {
     var sb = StringBuilder()
     for c in t {
         if "\\^$.|?*+()[]{}/".contains(f"{c}") { sb.append("\\") }
@@ -572,7 +572,7 @@ fun word_labels(e: GExpr) -> [str] {
 
 #test("fun")[true]
 #test("->")[false]
-fun is_word(t: str) -> bool {
+pub fun is_word(t: str) -> bool {
     if t.len() == 0 { return false }
     let c = t[0]
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
@@ -765,17 +765,7 @@ fun check_terminals(g: Grammar, kinds: [str]) -> [str] {
     var errors: [str] = []
     let adjacent = directive_words(g, "adjacent")
     let soft = directive_words(g, "soft")
-    let lexical = directive_words(g, "lexical")
-    var terms: [str] = []
-    var k = 0
-    while k < g.rules.len() {
-        if kinds[k] == "syntax" && !list_has(lexical, g.rules[k].name) {
-            for t in all_terms(g.rules[k].body) {
-                if !list_has(terms, t) { terms.push(t) }
-            }
-        }
-        k = k + 1
-    }
+    let terms = syntax_terms(g, kinds)
     for t in terms {
         if !list_has(adjacent, t) {
             match lex(t) {
@@ -855,6 +845,23 @@ fun keyword_errors_against(declared: [str], soft: [str], lexer: [str], lexer_sof
         }
     }
     return errors
+}
+
+// The terminals of the syntactic rules, outside @lexical ones, without
+// repeats, in the order the rules use them.
+pub fun syntax_terms(g: Grammar, kinds: [str]) -> [str] {
+    let lexical = directive_words(g, "lexical")
+    var terms: [str] = []
+    var k = 0
+    while k < g.rules.len() {
+        if kinds[k] == "syntax" && !list_has(lexical, g.rules[k].name) {
+            for t in all_terms(g.rules[k].body) {
+                if !list_has(terms, t) { terms.push(t) }
+            }
+        }
+        k = k + 1
+    }
+    return terms
 }
 
 // Every terminal in `e`, labelled or not, with repeats.
