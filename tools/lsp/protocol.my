@@ -18,28 +18,6 @@ pub struct Channel {
     input: Reader,
 }
 
-// `s` in lower case (ASCII).
-#test("Content-Length")["content-length"]
-fun lower(s: str) -> str {
-    var sb = StringBuilder()
-    for i in 0..s.len() {
-        var c = s[i]
-        if c >= 'A' && c <= 'Z' { c = c + 32u8 }
-        sb.append_byte(c)
-    }
-    return sb.build()
-}
-
-// `s` without spaces, tabs and carriage returns around it.
-#test(" 12 ")["12"]
-fun trim(s: str) -> str {
-    var a = 0
-    var b = s.len()
-    while a < b && (s[a] == ' ' || s[a] == '\t' || s[a] == 13u8) { a = a + 1 }
-    while b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == 13u8) { b = b - 1 }
-    return part(s, a, b)
-}
-
 // The length a header line declares, -1 for another header, -2 for the
 // empty line that ends the headers.
 #test("Content-Length: 42")[42]
@@ -47,11 +25,11 @@ fun trim(s: str) -> str {
 #test("Content-Type: x")[-1]
 #test("")[-2]
 fun header_length(line: str) -> int32 {
-    let t = trim(line)
+    let t = line.trim()
     if t.len() == 0 { return -2 }
     let name = "content-length:"
-    if t.len() <= name.len() || lower(part(t, 0, name.len())) != name { return -1 }
-    return match parse_int(trim(part(t, name.len(), t.len()))) {
+    if t.len() <= name.len() || part(t, 0, name.len()).to_lower() != name { return -1 }
+    return match parse_int(part(t, name.len(), t.len()).trim()) {
         Some(n) => n as int32,
         None => -1,
     }
