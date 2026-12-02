@@ -23,7 +23,7 @@ The mode is chosen by the arguments, not by the directory: **file mode** when th
 
 Options valid with every command, before or after the file:
 
-- `--stdlib <dir>`: a directory holding `std/` (default `$MYLA_STDLIB`, else the library compiled into `myla`, whose files errors name `<myla>/std/option.my`). A module of a copy of the library on disk (`myla test lib/std/yaml.my`) is loaded with that copy automatically.
+- `--stdlib <dir>`: a directory holding `std/` and `ui/` (default `$MYLA_STDLIB`, else the library compiled into `myla`, whose files errors name `<myla>/std/option.my`, `<myla>/ui/app.my`). A module of a copy of the library on disk (`myla test lib/std/yaml.my`, `lib/ui/view.my`) is loaded with that copy automatically.
 - `--package name=dir` (repeatable): `import name…` resolves in `dir`. The project commands pass these themselves (`name=<dep>/src`).
 - `--root <dir>`: the root absolute imports (`from util.strs import f`) resolve in; default the file's directory, `src/` in a project.
 
