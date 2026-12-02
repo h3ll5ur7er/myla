@@ -13726,7 +13726,7 @@ fun fd_body(b: ExprOrBlock, t: Fills) -> ExprOrBlock {
     }
 }
 
-fun fd_expr(e: Expr, t: Fills) -> Expr {
+pub fun fd_expr(e: Expr, t: Fills) -> Expr {
     let k = match e.kind {
         ExprKind.Unary(op, a) => ExprKind.Unary(op, fd_expr(a, t)),
         ExprKind.Binary(op, a, b) => ExprKind.Binary(op, fd_expr(a, t), fd_expr(b, t)),

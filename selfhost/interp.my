@@ -11,6 +11,7 @@ from .ast import Expr, ExprKind, Stmt, StmtKind, Block, Decl, DeclKind, FunData,
 from .tokens import SrcSpan, no_span
 from .checker import is_notify_primitive, tracks_caller
 from .checker import OpImpl, find_op_impl, op_part, arith_trait
+from .checker import Fills, fd_expr
 from .checker import Checker, Type, Subst, subst_type, subst_get, unify_param, type_name, is_raw_memory_primitive, is_net_primitive, is_lot_primitive, is_term_primitive, checker_on, builtin_method, builtin_method_name, is_wrapping_method, add_overflows, sub_overflows, mul_overflows, int_min, int_neg_overflows, shift_out_of_range, is_slice_expr, from_end_of, slice_parts, is_hole_part
 from .anf import Norm, new_norm, stmt_suspends, body_suspends
 from .util import cp_utf8, format_specs, written_type_name
@@ -987,15 +988,18 @@ impl Interp {
     // None when it passed, else why it failed.
     fun run_case(var self, fi: int32, fd: FunData, attr: Attribute, is_fn: bool) -> Option<str> {
         self.push_scope()
+        // the calls in the attribute given the defaults they leave out, as
+        // `fill_in` gives the bodies' (D136, MYLA-972)
+        let fills = Fills { defaults: self.checker.call_defaults, fors: self.checker.for_iters, renames: self.checker.renames }
         var argv: [Value] = []
-        for a in attr.args { argv.push(self.eval(a)) }
+        for a in attr.args { argv.push(self.eval(fd_expr(a, fills))) }
         var expected = Value.VUnit
         var want = Expected.Value
         match attr.outputs {
             Some(outs) => {
                 if outs.len() > 0 {
                     want = expected_failure(outs[0])
-                    match want { Expected.Value => { expected = self.eval(outs[0]) }, _ => {} }
+                    match want { Expected.Value => { expected = self.eval(fd_expr(outs[0], fills)) }, _ => {} }
                 }
             },
             None => {},
