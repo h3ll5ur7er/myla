@@ -182,7 +182,7 @@ A block `{ … }` is not an expression (`let v = { 1 }` is an error).
 | Unary | `-x`, `!b`, `~bits`, `await f()` | |
 | Struct literal | `Point { x: 1, y: 2 }` | every field; no shorthand `P { x }`, no `..base`; the name must be a bare identifier: no `m.T { … }`, no `Box<int> { … }` (annotate the `let`) |
 | Tuple, unit | `(1, "a")`, `(1,)`, `()` | |
-| List, map | `[1, 2]`, `[]`, `["a": 1, "b": 2]`, `[:]` | |
+| List, map | `[1, 2]`, `[]`, `["a": 1, "b": 2]`, `[:]` | a list's element may be an `if` without `else` (no element when no branch holds) or a `for` (its block's value each turn): `["h", if c { "t" }, for x in xs { f(x) }]` (D316); not in maps |
 | Lambda | `(x: int) => x + 1`, `(a, b) => { return a + b }`, `() => 7`, `async () => await g()` | parentheses always; no return-type annotation; a block body needs `return` |
 | `if` value | `if c { 1 } else if d { 2 } else { 3 }` | `else` required; the block's last expression is the value |
 | `match` | `match x { 1 \| 2 => "a", n if n > 9 => "b", _ => "c" }` | see below |
