@@ -1100,7 +1100,10 @@ struct CanvasState {
 // path's coverage `clip_mask` (over a rectangle that holds `clip`)
 // multiplies every drawing's. Inside a layer `image` is the layer's
 // buffer, whose top left pixel is the canvas's `(ox, oy)`, and `layers`
-// holds the images under it; coordinates stay the canvas's.
+// holds the images under it; coordinates stay the canvas's. `cleared` is
+// the last image `clear` made whole, of `cleared_color`: the next clear of
+// the whole image to that colour takes it back (copied once, at the first
+// write after it) instead of writing every pixel.
 pub struct Canvas {
     image: Image8,
     transform: Mat3,
@@ -1112,6 +1115,8 @@ pub struct Canvas {
     ox: int,
     oy: int,
     layers: [Layer],
+    cleared: [uint8],
+    cleared_color: Color,
 }
 
 // A mask of no pixels, at the origin.
@@ -1123,7 +1128,8 @@ fun no_mask() -> Mask {
 pub fun canvas(img: Image8) -> Canvas {
     let rgba = img.convert(Layout.Rgba)
     return Canvas { image: rgba, transform: Mat3.identity(), clip: Rect { x: 0, y: 0, w: rgba.width, h: rgba.height },
-        stack: [], scratch: [], clip_mask: no_mask(), masked: false, ox: 0, oy: 0, layers: [] }
+        stack: [], scratch: [], clip_mask: no_mask(), masked: false, ox: 0, oy: 0, layers: [],
+        cleared: [], cleared_color: Color { r: 0u8, g: 0u8, b: 0u8, a: 0u8 } }
 }
 
 // A `width` by `height` canvas of `background`.
@@ -1282,6 +1288,11 @@ impl Canvas {
             }
             return
         }
+        let whole = r.w == self.image.width && r.h == self.image.height
+        if whole && self.cleared_color == color && self.cleared.len() == self.image.data.len() {
+            self.image.data = self.cleared
+            return
+        }
         // over the list taken out of the canvas, a row at a time (a write
         // through `self.image` costs more than the write)
         let cr = color.r
@@ -1303,6 +1314,10 @@ impl Canvas {
             }
         }
         self.image.data = d
+        if whole {
+            self.cleared = d
+            self.cleared_color = color
+        }
     }
 
     // Moves the pixels of the rectangle `r` (pixels, within the clip's
@@ -3093,6 +3108,30 @@ fun scrolling() {
     d.scroll(Rect { x: 0, y: 0, w: 4, h: 2 }, 1, 0)
     assert(px(d, 1, 0) == image.rgb(0u8, 0u8, 0u8) && px(d, 2, 1) == image.rgb(1u8, 1u8, 11u8))
     assert(px(d, 3, 0) == image.rgb(3u8, 0u8, 30u8))
+}
+
+// A clear of the whole canvas after drawing gives the cleared image again,
+// whatever was drawn in between, and another colour or a part of the
+// canvas is cleared pixel by pixel.
+#test
+fun clearing_again() {
+    let white = image.rgb(255u8, 255u8, 255u8)
+    let blank_white = blank(3, 2, white)
+    var c = blank(3, 2, white)
+    c.fill_rect(0.0f32, 0.0f32, 2.0f32, 1.0f32, Paint.Solid(image.rgb(1u8, 2u8, 3u8)))
+    let drawn = c.image
+    c.clear(white)
+    assert(c.image == blank_white.image && drawn != c.image)
+    c.set_pixel(2, 1, image.rgb(0u8, 0u8, 0u8))
+    c.clear(image.rgba(9u8, 8u8, 7u8, 6u8))
+    assert(c.image == blank(3, 2, image.rgba(9u8, 8u8, 7u8, 6u8)).image)
+    c.save()
+    c.clip_to(Rect { x: 0, y: 0, w: 1, h: 2 })
+    c.clear(white)
+    c.restore()
+    assert(px(c, 0, 1) == white && px(c, 1, 1) == image.rgba(9u8, 8u8, 7u8, 6u8))
+    c.clear(white)
+    assert(c.image == blank_white.image)
 }
 
 // The mask blend of `fill_mask` against `blend` pixel by pixel: solid
