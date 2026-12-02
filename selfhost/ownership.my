@@ -23,12 +23,15 @@ struct Plain {
 }
 
 impl Plain {
+    #test(Plain { insts: [], temps: [Type.TPtr, Type.TPtr], wants: [] }, Type.TStr)[2] // the next temporary
     fun temp(var self, t: Type) -> int32 {
         self.temps.push(t)
         return self.temps.len() - 1
     }
 
     // The address `off` bytes into the value at `p`.
+    #test(Plain { insts: [], temps: [Type.TPtr, Type.TPtr], wants: [] }, 1, 0)[1] // no offset: the address itself
+    #test(Plain { insts: [], temps: [Type.TPtr, Type.TPtr], wants: [] }, 1, 16)[2]
     fun at(var self, p: int32, off: int32) -> int32 {
         if off == 0 { return p }
         let d = self.temp(Type.TPtr)
@@ -97,6 +100,9 @@ impl Plain {
     // `offset` made just before, that offset's base and distance instead
     // (one load at the distance; the address, read by nothing else, is
     // then never computed).
+    #test(Plain { insts: [Inst.Offset(4, 1, 24)], temps: [], wants: [] }, 4)[(1, 24)] // the offset made just before
+    #test(Plain { insts: [Inst.Offset(4, 1, 24)], temps: [], wants: [] }, 5)[(5, 0)]
+    #test(Plain { insts: [], temps: [], wants: [] }, 5)[(5, 0)]
     fun base_of(self, p: int32) -> (int32, int32) {
         let n = self.insts.len()
         if n == 0 { return (p, 0) }
@@ -194,6 +200,8 @@ impl CodeGen {
 }
 
 // Whether `inst` is an ownership instruction.
+#test(Inst.Cow(1, Type.TList(Type.TStr), 0))[true]
+#test(Inst.Load(1, 0))[false]
 fun is_owner_inst(inst: Inst) -> bool {
     return match inst {
         Inst.RetainVal(t, v) => true,
