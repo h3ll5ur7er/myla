@@ -268,6 +268,9 @@ PROGRAMS["router"] = test_router.PROGRAM
 # long statements over several lines without parentheses (D315, MYLA-589)
 from . import test_line_continuation  # noqa: E402 (kept beside its use, apart from the shared import line)
 PROGRAMS["long_statements"] = test_line_continuation.PROGRAM
+# `if` and `for` as elements of a list literal (D316, MYLA-988)
+from . import test_list_elements  # noqa: E402
+PROGRAMS["list_elements"] = test_list_elements.PROGRAM
 # counting loops at INT32_MAX: a `<` loop's step done on 64 bits, a `<=`
 # loop's still wrapping (MYLA-251)
 PROGRAMS["counting_at_the_limit"] = test_loop_overhead._LIMITS

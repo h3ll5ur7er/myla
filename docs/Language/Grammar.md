@@ -179,7 +179,11 @@ field_init  = IDENT ":" expression ;
 tuple       = "(" NL* expression NL* "," NL* ( expression NL* ( "," NL* expression NL* )* ( "," NL* )? )? ")" ;
 lambda      = "async"? "(" NL* ( lambda_param NL* ( "," NL* lambda_param NL* )* ( "," NL* )? )? ")" "=>" NL* ( block | expression ) ;
 lambda_param = IDENT ( ":" type )? ;
-list        = "[" NL* ( expression NL* ( "," NL* expression NL* )* ( "," NL* )? )? "]" ;
+list        = "[" NL* ( list_element NL* ( "," NL* list_element NL* )* ( "," NL* )? )? "]" ;
+list_element = expression | list_if | list_for ;   (* if and for as elements: D316, MYLA-988 *)
+list_if     = "if" cond element_block ( NL* "else" "if" cond element_block )* ;   (* with a final else it is an if_expr *)
+list_for    = "for" ( IDENT | bind_tuple ) "in" cond ( ".." cond )? element_block ;
+element_block = "{" SEP* ( statement SEP+ )* ( expression | list_if ) SEP* "}" ;   (* its value is the element *)
 map         = "[" NL* ":" "]"
             | "[" NL* map_entry NL* ( "," NL* map_entry NL* )* ( "," NL* )? "]" ;
 map_entry   = expression ":" expression ;

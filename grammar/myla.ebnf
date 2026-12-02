@@ -202,7 +202,11 @@ field_init  = IDENT ":" expression ;
 tuple       = "(" NL* expression NL* "," NL* ( expression NL* ( "," NL* expression NL* )* ( "," NL* )? )? ")" ;
 lambda      = "async"? "(" NL* ( lambda_param NL* ( "," NL* lambda_param NL* )* ( "," NL* )? )? ")" "=>" NL* ( block | expression ) ;
 lambda_param = IDENT ( ":" type )? ;
-list        = "[" NL* ( expression NL* ( "," NL* expression NL* )* ( "," NL* )? )? "]" ;
+list        = "[" NL* ( list_element NL* ( "," NL* list_element NL* )* ( "," NL* )? )? "]" ;
+list_element = expression | list_if | list_for ;   (* if and for as elements: D316, MYLA-988 *)
+list_if     = "if" cond element_block ( NL* "else" "if" cond element_block )* ;   (* with a final else it is an if_expr *)
+list_for    = "for" ( IDENT | bind_tuple ) "in" cond ( ".." cond )? element_block ;
+element_block = "{" SEP* ( statement SEP+ )* ( expression | list_if ) SEP* "}" ;   (* its value is the element *)
 map         = "[" NL* ":" "]"
             | "[" NL* map_entry NL* ( "," NL* map_entry NL* )* ( "," NL* )? "]" ;
 map_entry   = expression ":" expression ;
@@ -244,11 +248,16 @@ field_pattern = IDENT ( ":" pattern )? ;
 @conflict member generic_call ;
 @conflict if_stmt if_expr ;
 @conflict unit lambda ;               (* "()" before "=>": a lambda without parameters *)
+@conflict list_if if_expr ;           (* an if in a list: a final else makes it a value (D316) *)
+@conflict list_if ;                   (* a line break, then "else", or the list's next line *)
+@conflict statement element_block ;   (* an expression, then a line break: a statement, or the block's value *)
+@conflict block element_block ;       (* "if c {": a list_if's block or an if_expr's *)
 @conflict from_import ;               (* a trailing "," then a line break: the next declaration, or the next name (MYLA-589) *)
 
 @restrict cond struct_literal lambda ;            (* a lambda's body would take the "{" *)
 @restrict guard struct_literal paren_expression unit tuple lambda ;   (* "(…) =>" would read as a lambda *)
 @restrict cast_expression named_type ;            (* "a as T < b": "<" opens type arguments *)
+@restrict element_block if_expr match_expr ;      (* "if … else { } + 1" at a block's start reads as a statement *)
 @restrict fstring NL ;                            (* f-strings are single-line *)
 
 @sample IDENT "x" "y" "count" "Point" "_t" "f" "größe" "π" ;
