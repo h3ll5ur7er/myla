@@ -4408,9 +4408,21 @@ fun timers_fire() {
 // earlier.
 fun timers_fire_at(now: int64) -> int64 {
     let lock = __rt_addr("__timer_lock")
-    var due: [int64] = []
     __fetch_add64(__rt_addr("__exec_waking"), 1)
     take_lock(lock)
+    let first = __rt_get("__timers")
+    if first == 0 || __load64(first) == 0 || __load64(first + 16) > now {
+        // none due: no list made, so a worker that only looks allocates
+        // nothing and maps no heap chunk (MYLA-928)
+        var none: int64 = 9223372036854775807
+        if first != 0 && __load64(first) != 0 {
+            none = __load64(first + 16)
+        }
+        give_lock(lock)
+        __fetch_add64(__rt_addr("__exec_waking"), -1)
+        return none
+    }
+    var due: [int64] = []
     while true {
         let cell = __rt_get("__timers")
         if cell == 0 || __load64(cell) == 0 || __load64(cell + 16) > now {
