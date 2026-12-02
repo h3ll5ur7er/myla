@@ -11510,7 +11510,7 @@ class TestCompilerParity(unittest.TestCase):
                                                           f"this call, {what}\n  --> {shown(path)}:{at}\n"), checked.stderr)
                 self.assertIn(f"note: {how} with a larger type at each step (polymorphic recursion), which native "
                               "code can't be built for\n", checked.stderr)
-                ran = subprocess.run([myla, "run", path], capture_output=True, text=True, timeout=60)
+                ran = subprocess.run([myla, "interp", path], capture_output=True, text=True, timeout=60)
                 self.assertEqual((ran.stdout, ran.stderr, ran.returncode), ("", checked.stderr, 1))
                 for target in ("x86_64-linux", "aarch64-linux", "wasm32-wasi"):
                     built = subprocess.run([myla, "build", path, "-o", os.path.join(tmp, "out"), "--target", target],
@@ -11538,7 +11538,7 @@ class TestCompilerParity(unittest.TestCase):
                 path = write_program(tmp, src)
                 checked = subprocess.run([myla, "check", path], capture_output=True, text=True, timeout=60)
                 self.assertEqual((checked.stdout, checked.returncode), ("ok\n", 0), checked.stderr)
-                ran = subprocess.run([myla, "run", path], capture_output=True, text=True, timeout=60)
+                ran = subprocess.run([myla, "interp", path], capture_output=True, text=True, timeout=60)
                 self.assertEqual((ran.stdout, ran.returncode), ("3\n", 0), ran.stderr)
                 for target in ("x86_64-linux", "aarch64-linux", "wasm32-wasi"):
                     built = subprocess.run([myla, "build", path, "-o", os.path.join(tmp, "out"), "--target", target],
@@ -11671,7 +11671,7 @@ class TestCompilerParity(unittest.TestCase):
         myla = selfhost_tool("main")
         with tempfile.TemporaryDirectory() as tmp:
             path = write_program(tmp, "fun f() -> int {\n    return 1\n}\n")
-            ran = subprocess.run([myla, "run", path], capture_output=True, text=True, timeout=60)
+            ran = subprocess.run([myla, "interp", path], capture_output=True, text=True, timeout=60)
             self.assertEqual((ran.returncode, ran.stderr),
                              (1, "runtime error: no entry point: define '#main' or a function named 'main'\n"))
             for flags in (["--target", "x86_64-linux"], ["--target", "x86_64-linux", "-g"], ["--checked"], ["--target", "aarch64-linux"],

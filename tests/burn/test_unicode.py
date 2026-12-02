@@ -109,7 +109,7 @@ class Runner:
         if self.binary is not None:
             argv, exe = run_argv(self.binary, args=[mode])
         else:
-            argv, exe = [selfhost_tool("main"), "run", DRIVER, mode, "--stdlib", STDLIB_ROOT], None
+            argv, exe = [selfhost_tool("main"), "interp", DRIVER, mode, "--stdlib", STDLIB_ROOT], None
         proc = subprocess.run(argv, executable=exe, input=data, capture_output=True, timeout=600)
         if proc.returncode != 0:
             raise AssertionError(f"driver {mode} failed ({proc.returncode}): {proc.stderr.decode('utf-8', 'replace')}")

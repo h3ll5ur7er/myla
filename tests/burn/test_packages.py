@@ -208,9 +208,9 @@ class PackageParity(_Layout):
         return proc.stdout, proc.stderr, proc.returncode
 
     def test_run(self):
-        my = self.myla_cmd("run", self.main, *self.flags)
+        my = self.myla_cmd("interp", self.main, *self.flags)
         self.assertEqual((my.stdout, my.stderr, my.returncode), (EXPECTED_RUN, "", 0))
-        my = self.myla_cmd("run", *self.flags, self.main)
+        my = self.myla_cmd("interp", *self.flags, self.main)
         self.assertEqual(my.stdout, EXPECTED_RUN)
         it = subprocess.run([self.interp, self.main, STDLIB_ROOT, *self.flags], capture_output=True, text=True)
         self.assertEqual((it.stdout, it.stderr, it.returncode), (EXPECTED_RUN, "", 0))

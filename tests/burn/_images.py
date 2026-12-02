@@ -551,7 +551,7 @@ def build_driver(source: str, out_dir: str, checked: bool = False) -> list[str]:
 
 def interpreter_argv(source: str) -> list[str]:
     """The command that runs `source` in the self-hosted interpreter."""
-    return [selfhost_tool("main"), "run", source, "--stdlib", STDLIB_ROOT]
+    return [selfhost_tool("main"), "interp", source, "--stdlib", STDLIB_ROOT]
 
 
 class DriverFailed(AssertionError):

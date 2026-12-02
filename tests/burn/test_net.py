@@ -1125,7 +1125,7 @@ class Tcp(unittest.TestCase):
             path = write_program(tmp, BACKLOG)
             binary = os.path.join(tmp, "prog")
             native_build(Program(path), binary)
-            runs = {"interpreted": ([selfhost_tool("main"), "run", path, "--stdlib", STDLIB_ROOT], None),
+            runs = {"interpreted": ([selfhost_tool("main"), "interp", path, "--stdlib", STDLIB_ROOT], None),
                     "built": run_argv(binary, binary)}
             for name, (argv, exe) in runs.items():
                 for backlog, want in (("default", range(128, 201) if ON_WINDOWS else 129), ("300", 200)):
@@ -1172,7 +1172,7 @@ class Tcp(unittest.TestCase):
             path = write_program(tmp, USED_UP)
             binary = os.path.join(tmp, "prog")
             native_build(Program(path), binary)
-            runs = {"interpreted": ([selfhost_tool("main"), "run", path, "--stdlib", STDLIB_ROOT], None),
+            runs = {"interpreted": ([selfhost_tool("main"), "interp", path, "--stdlib", STDLIB_ROOT], None),
                     "built": run_argv(binary, binary)}
             for name, (argv, exe) in runs.items():
                 for threads in ("1", "4"):
@@ -1214,7 +1214,7 @@ class Tcp(unittest.TestCase):
             path = write_program(tmp, HELD)
             binary = os.path.join(tmp, "prog")
             native_build(Program(path), binary)
-            runs = {"interpreted": ([selfhost_tool("main"), "run", path, "--stdlib", STDLIB_ROOT], None),
+            runs = {"interpreted": ([selfhost_tool("main"), "interp", path, "--stdlib", STDLIB_ROOT], None),
                     "built": run_argv(binary, binary)}
             for name, (argv, exe) in runs.items():
                 with self.subTest(run=name):
@@ -1250,7 +1250,7 @@ class Tcp(unittest.TestCase):
                 path = write_program(tmp, source)
                 binary = os.path.join(tmp, "prog")
                 native_build(Program(path), binary)
-                runs = {"interpreted": ([selfhost_tool("main"), "run", path, "--stdlib", STDLIB_ROOT], None),
+                runs = {"interpreted": ([selfhost_tool("main"), "interp", path, "--stdlib", STDLIB_ROOT], None),
                         "built": run_argv(binary, binary)}
                 for name, (argv, exe) in runs.items():
                     with self.subTest(kind, run=name):
@@ -1279,7 +1279,7 @@ class Tcp(unittest.TestCase):
             cbin = os.path.join(tmp, "client")
             native_build(Program(server), sbin)
             native_build(Program(client), cbin)
-            interp = [selfhost_tool("main"), "run"]
+            interp = [selfhost_tool("main"), "interp"]
             servers = {"interpreted": ([*interp, server, "--stdlib", STDLIB_ROOT], None),
                        "built": run_argv(sbin, sbin)}
             for sname, (sargv, sexe) in servers.items():

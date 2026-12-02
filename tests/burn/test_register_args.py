@@ -325,7 +325,7 @@ class RegisterArguments(unittest.TestCase):
     def same(self, name: str, text: str, expected: str) -> None:
         path = self.write(name, text)
         myla = selfhost_tool("main")
-        ran = subprocess.run([myla, "run", path], capture_output=True, text=True)
+        ran = subprocess.run([myla, "interp", path], capture_output=True, text=True)
         self.assertEqual((ran.stdout, ran.returncode), (expected, 0), ran.stderr)
         exe = os.path.join(self.tmp.name, name)
         built = subprocess.run([myla, "build", path, "-o", exe], capture_output=True, text=True)
@@ -391,7 +391,7 @@ class RegisterArguments(unittest.TestCase):
         # function with a type that fits builds, and the interpreter runs both
         path = self.write("generic_become", GENERIC_BECOME)
         myla = selfhost_tool("main")
-        ran = subprocess.run([myla, "run", path], capture_output=True, text=True)
+        ran = subprocess.run([myla, "interp", path], capture_output=True, text=True)
         self.assertEqual((ran.stdout, ran.returncode), ("5\n4\n", 0), ran.stderr)
         exe = os.path.join(self.tmp.name, "generic_become")
         for target in ("x86_64-linux", "aarch64-linux", "wasm32-wasi"):

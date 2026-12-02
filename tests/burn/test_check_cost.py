@@ -21,14 +21,14 @@ HELLO = 'fun main() {\n    print("hello")\n}\n'
 
 # The counts of 2026-11-18 on round 7's wave B (d1bf3f2: std.float loaded
 # only where a float method may be called, D258), with the library the tools
-# carry: `check` 21,358,782 and `run` 24,277,229 by callgrind,
+# carry: `check` 21,358,782 and `run` (now `interp`, MYLA-1180) 24,277,229 by callgrind,
 # MYLA_THREADS=1 (25,494,608 and 28,859,804 at e659342, before). `run`
 # 22,964,527 on 2026-11-18 with MYLA-817 (the interpreter left to the exit,
 # not released; 24,323,961 at 3add216, before). The bounds are 10 percent
 # over them (D283; an implicit module of std.float's size is about 18
 # percent); lower them when a change makes the start cheaper, so that they
 # keep guarding.
-BOUNDS = {"check": 23_500_000, "run": 25_300_000}
+BOUNDS = {"check": 23_500_000, "interp": 25_300_000}
 
 
 def counter() -> str:

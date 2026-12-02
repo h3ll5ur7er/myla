@@ -186,7 +186,7 @@ class Fixture(unittest.TestCase):
 class ImplicitModules(Fixture):
     def test_run_and_check(self) -> None:
         path = self.write("prog.my", PROGRAM)
-        proc = self.myla_cmd("run", path)
+        proc = self.myla_cmd("interp", path)
         self.assertEqual((proc.stdout, proc.stderr, proc.returncode), (OUTPUT, "", 0))
         proc = self.myla_cmd("check", path)
         self.assertEqual((proc.stderr, proc.returncode), ("", 0))
@@ -214,7 +214,7 @@ class ImplicitModules(Fixture):
 
     def test_their_cases_are_left_out(self) -> None:
         path = self.write("no_cases.my", "fun main() {\n    print('a'.is_vowel())\n}\n")
-        proc = self.myla_cmd("run", path)
+        proc = self.myla_cmd("interp", path)
         self.assertEqual((proc.stdout, proc.stderr, proc.returncode), ("true\n", "", 0))
         proc = self.myla_cmd("test", os.path.join(self.lib, "std", "char.my"))
         self.assertNotEqual(proc.returncode, 0)
@@ -242,7 +242,7 @@ class ImplicitModules(Fixture):
                          "    fun calls_broken(self) -> int {\n        return self.broken()\n    }\n}\n\n"
                          "pub fun broken_fn() -> int {\n    return \"no\"\n}\n")
         path = self.write("lazy_ok.my", "fun main() {\n    print(21.doubled())\n}\n")
-        proc = self.myla_cmd("run", path, lib=lib)
+        proc = self.myla_cmd("interp", path, lib=lib)
         self.assertEqual((proc.stdout, proc.stderr, proc.returncode), ("42\n", "", 0))
         int_my = os.path.join(lib, "std", "int.my")
         for n, body in enumerate(["print(1.broken())", "print(2.calls_broken())",
@@ -276,7 +276,7 @@ class ImplicitModules(Fixture):
             return f"{shown(int_my)}:{n}:{lines[n - 1].index(text) + 1}"
 
         path = self.write("unparsed_ok.my", "fun main() {\n    print(21.doubled())\n}\n")
-        for cmd in ("run", "check"):
+        for cmd in ("interp", "check"):
             proc = self.myla_cmd(cmd, path, lib=lib)
             self.assertEqual((proc.stderr, proc.returncode), ("", 0), cmd)
         for body, error, where in [
@@ -324,7 +324,7 @@ class ImplicitModules(Fixture):
             self.assertIn(where, eager.stderr, name)
             for call in ("q4_ok", "q4_after"):
                 path = self.write(f"{name}_{call}.my", f"fun main() {{\n    print(1.{call}())\n}}\n")
-                for cmd in ("check", "run"):
+                for cmd in ("check", "interp"):
                     proc = self.myla_cmd(cmd, path, lib=lib)
                     self.assertEqual(proc.returncode, 1, (name, call, cmd, proc.stdout))
                     self.assertIn(error + "\n  " + where, proc.stderr, (name, call, cmd))
@@ -349,7 +349,7 @@ class ImplicitModules(Fixture):
             self.assertTrue(eager.stderr.startswith("parse error: "), (name, eager.stderr))
             first = eager.stderr.split("\n")[:4]
             path = self.write(f"{name}.my", "fun main() {\n    print(1.q5_ok())\n}\n")
-            for cmd in ("check", "run"):
+            for cmd in ("check", "interp"):
                 proc = self.myla_cmd(cmd, path, lib=lib)
                 self.assertEqual(proc.returncode, 1, (name, cmd, proc.stdout))
                 lines = proc.stderr.split("\n")[:4]
@@ -368,7 +368,7 @@ class ImplicitModules(Fixture):
         self.assertEqual((line1.index("fun") + 1, line2.index("fun") + 1), (5000, 904))
         lib = self.lib_with("key_lib", "int", line1 + "\n" + line2 + "\n}\n")
         path = self.write("keys.my", "fun main() {\n    print(7.q_a())\n    print(7.q_b())\n}\n")
-        proc = self.myla_cmd("run", path, lib=lib)
+        proc = self.myla_cmd("interp", path, lib=lib)
         self.assertEqual((proc.stdout, proc.stderr, proc.returncode), ("1\n2\n", "", 0))
         if CAN_BUILD_NATIVE:
             exe = os.path.join(self.work, "keys_bin")
@@ -394,7 +394,7 @@ class ImplicitModules(Fixture):
             self.assertIn("lex error: unexpected character '@'\n  --> " + shown(m_my) + ":2:33\n", proc.stderr, target)
         lib = self.lib_with("case_lib", "int", "impl int {\n    fun with_case(self) -> int {\n        #test(1)[2]\n        return 5\n    }\n}\n")
         path = self.write("with_case.my", "fun main() {\n    print(1.with_case())\n}\n")
-        proc = self.myla_cmd("run", path, lib=lib)
+        proc = self.myla_cmd("interp", path, lib=lib)
         self.assertEqual((proc.stdout, proc.returncode), ("", 1))
         self.assertTrue(proc.stderr.startswith("parse error: expected an expression, found '#'\n  --> "), proc.stderr)
         self.assertIn("int.my:", proc.stderr.split("\n")[1])
@@ -406,13 +406,13 @@ class ImplicitModules(Fixture):
     def test_a_module_of_the_program_sees_them(self) -> None:
         self.write("pkg/helpers.my", "pub fun twice_loud(s: str) -> str {\n    return s.shout().shout()\n}\n")
         path = self.write("pkg/main.my", "from .helpers import twice_loud\n\nfun main() {\n    print(twice_loud(\"x\"))\n}\n")
-        proc = self.myla_cmd("run", path)
+        proc = self.myla_cmd("interp", path)
         self.assertEqual((proc.stdout, proc.stderr, proc.returncode), ("x!!\n", "", 0))
 
     def test_an_explicit_import_still_works(self) -> None:
         path = self.write("explicit.my", "import std.str as s\nfrom std.str import helper\nimport std.list as l\n\n"
                                          "fun main() {\n    print(s.helper() + helper())\n    print(\"a\".shout())\n}\n")
-        proc = self.myla_cmd("run", path)
+        proc = self.myla_cmd("interp", path)
         self.assertEqual((proc.stdout, proc.stderr, proc.returncode), ("14\na!\n", "", 0))
 
     def test_no_name_is_bound(self) -> None:
@@ -424,7 +424,7 @@ class ImplicitModules(Fixture):
         self.assertIn("unknown function 'helper'", proc.stderr)
         path = self.write("own.my", "fun helper() -> int {\n    return 1\n}\n\nfun first_or() -> int {\n    return 2\n}\n\n"
                                     "fun main() {\n    print(helper() + first_or())\n}\n")
-        proc = self.myla_cmd("run", path)
+        proc = self.myla_cmd("interp", path)
         self.assertEqual((proc.stdout, proc.stderr, proc.returncode), ("3\n", "", 0))
 
     def test_a_program_s_own_method_of_the_name_is_a_duplicate(self) -> None:
@@ -444,7 +444,7 @@ class ImplicitModules(Fixture):
     def test_a_library_without_them(self) -> None:
         # an old --stdlib directory: nothing is loaded, nothing is missing
         path = self.write("plain.my", "fun main() {\n    print(1)\n}\n")
-        proc = self.myla_cmd("run", path, lib=self.old)
+        proc = self.myla_cmd("interp", path, lib=self.old)
         self.assertEqual((proc.stdout, proc.stderr, proc.returncode), ("1\n", "", 0))
         path = self.write("needs.my", "fun main() {\n    print(\"a\".shout())\n}\n")
         proc = self.myla_cmd("check", path, lib=self.old)
@@ -478,7 +478,7 @@ class TypeKeywordSegments(Fixture):
             self.write(f"kw/{name}.my", f"pub fun tag() -> str {{\n    return \"{name}\"\n}}\n")
         path = self.write("kw/main.my", "import .bool as b\nfrom .int8 import tag\nimport .uint64 as u\n\n"
                                         "fun main() {\n    print(b.tag() + tag() + u.tag())\n}\n")
-        proc = self.myla_cmd("run", path, lib=self.old)
+        proc = self.myla_cmd("interp", path, lib=self.old)
         self.assertEqual((proc.stdout, proc.stderr, proc.returncode), ("boolint8uint64\n", "", 0))
 
     def test_an_alias_is_still_a_name(self) -> None:

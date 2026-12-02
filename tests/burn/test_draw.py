@@ -712,7 +712,7 @@ class DrawTest(unittest.TestCase):
         elif how == "checked":
             argv = [self.checked]
         else:
-            argv = [selfhost_tool("main"), "run", self.path, "--stdlib", STDLIB_ROOT]
+            argv = [selfhost_tool("main"), "interp", self.path, "--stdlib", STDLIB_ROOT]
         # (as bytes: a text-mode pipe ends each line with CRLF on Windows, and
         # the driver would read the `\r` into a command's last word, MYLA-926)
         proc = subprocess.run(argv, input=("\n".join(commands) + "\n").encode(), capture_output=True, timeout=900)

@@ -176,7 +176,7 @@ def run_all(path: str, count: int, runners: list[Runner], timeout: float = 120) 
     def one(r: Runner) -> list[str]:
         env = dict(os.environ, **r.env) if r.env else None
         if r.kind == "interpreted":
-            argv, exe = [selfhost_tool("main"), "run", path, "--stdlib", STDLIB_ROOT], None
+            argv, exe = [selfhost_tool("main"), "interp", path, "--stdlib", STDLIB_ROOT], None
         else:
             argv, exe = run_argv(binaries[r.kind], "prog")
         return run_cases(argv, exe, count, env, timeout)

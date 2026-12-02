@@ -423,7 +423,7 @@ class RegexDifferentialTest(unittest.TestCase):
         if native:
             argv = [self.native]
         else:
-            argv = [selfhost_tool("main"), "run", self.path, "--stdlib", STDLIB_ROOT]
+            argv = [selfhost_tool("main"), "interp", self.path, "--stdlib", STDLIB_ROOT]
         # the lines as bytes: in text mode Windows would end each with CRLF,
         # and the driver splits at LF (a `\r` left is no hex, MYLA-926)
         proc = subprocess.run(argv, input=("\n".join(lines) + "\n").encode(), capture_output=True, timeout=900)

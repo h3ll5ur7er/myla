@@ -417,7 +417,7 @@ class X11(unittest.TestCase):
             path = write_program(tmp, X11_PROGRAM)
             binary = os.path.join(tmp, "prog")
             native_build(Program(path), binary)
-            runs = {"interpreted": ([selfhost_tool("main"), "run", path, "--stdlib", STDLIB_ROOT], None),
+            runs = {"interpreted": ([selfhost_tool("main"), "interp", path, "--stdlib", STDLIB_ROOT], None),
                     "built": run_argv(binary, binary)}
             for name, (argv, exe) in runs.items():
                 with self.subTest(runner=name):

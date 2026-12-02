@@ -306,7 +306,7 @@ class Defer(unittest.TestCase):
             exe = os.path.join(tmp, "one")
             subprocess.run([myla, "build", path, "-o", exe, "--stdlib", STDLIB_ROOT, *target_flags()], check=True)
             env = dict(os.environ, MYLA_THREADS="1")
-            for runner, argv in (("run", [myla, "run", path, "--stdlib", STDLIB_ROOT]), ("native", run_argv(exe, exe)[0])):
+            for runner, argv in (("interp", [myla, "interp", path, "--stdlib", STDLIB_ROOT]), ("native", run_argv(exe, exe)[0])):
                 with self.subTest(argv=runner):
                     proc = subprocess.run(argv, capture_output=True, text=True, timeout=60, env=env)
                     self.assertEqual((proc.stdout, proc.stderr, proc.returncode), (ONE_WORKER_WANT, "", 0))
@@ -326,7 +326,7 @@ class Defer(unittest.TestCase):
                 fh.write(src)
             exe = os.path.join(tmp, "p")
             subprocess.run([myla, "build", path, "-o", exe, "--stdlib", STDLIB_ROOT, *target_flags()], check=True)
-            for runner, argv in (("run", [myla, "run", path, "--stdlib", STDLIB_ROOT]), ("native", run_argv(exe, exe)[0])):
+            for runner, argv in (("interp", [myla, "interp", path, "--stdlib", STDLIB_ROOT]), ("native", run_argv(exe, exe)[0])):
                 with self.subTest(argv=runner):
                     proc = subprocess.run(argv, capture_output=True, text=True, timeout=60)
                     self.assertEqual((proc.stdout, proc.returncode), ("", 1))

@@ -162,7 +162,7 @@ class FloatRegisters(unittest.TestCase):
         exe = os.path.join(self.tmp.name, "mandel")
         subprocess.run([myla, "build", path, "-o", exe, "--stdlib", STDLIB_ROOT], check=True)
         native = subprocess.run([exe], capture_output=True, text=True)
-        ran = subprocess.run([myla, "run", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
+        ran = subprocess.run([myla, "interp", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
         self.assertEqual((native.stdout, native.returncode), (ran.stdout, 0))
 
     def test_a_float32_element_loads_into_a_whole_register(self):
@@ -180,14 +180,14 @@ class FloatRegisters(unittest.TestCase):
         exe = os.path.join(self.tmp.name, "dot")
         subprocess.run([myla, "build", path, "-o", exe, "--stdlib", STDLIB_ROOT], check=True)
         native = subprocess.run([exe], capture_output=True, text=True)
-        ran = subprocess.run([myla, "run", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
+        ran = subprocess.run([myla, "interp", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
         self.assertEqual((native.stdout, native.returncode), (ran.stdout, 0))
         self.assertEqual(ran.stdout, "29.142857\n")
 
     def test_floats_print_the_same_natively_and_interpreted(self):
         path = self.write("floats.my", _PROGRAM)
         myla = selfhost_tool("main")
-        ran = subprocess.run([myla, "run", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
+        ran = subprocess.run([myla, "interp", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
         self.assertEqual(ran.returncode, 0, ran.stderr)
         exe = os.path.join(self.tmp.name, "floats")
         built = subprocess.run([myla, "build", path, "-o", exe, "--stdlib", STDLIB_ROOT], capture_output=True,

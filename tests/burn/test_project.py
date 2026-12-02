@@ -513,7 +513,7 @@ class ProjectModelParity(unittest.TestCase):
             assemble(sh_native + ".s", sh_native)     # for the machine (on Windows its linker's, MYLA-926)
             drivers = {
                 "native": [selfhost_tool("project_main")],
-                "self-hosted interpreter": [selfhost_tool("main"), "run", "--stdlib", STDLIB_ROOT, source],
+                "self-hosted interpreter": [selfhost_tool("main"), "interp", "--stdlib", STDLIB_ROOT, source],
                 "self-hosted native": [sh_native],
             }
             root = os.path.realpath(os.path.join(tmp, "p"))

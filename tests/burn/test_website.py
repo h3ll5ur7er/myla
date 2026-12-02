@@ -149,7 +149,7 @@ def solved(path: str, exercise: str) -> tuple[bool, str]:
     h = header(exercise)
     try:
         if h["expect"]:
-            p = subprocess.run([selfhost_tool("main"), "run", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True, timeout=LIMIT)
+            p = subprocess.run([selfhost_tool("main"), "interp", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True, timeout=LIMIT)
             return p.returncode == 0 and p.stdout == "\n".join(h["expect"]) + "\n", p.stdout + p.stderr
         with open(path, encoding="utf-8") as fh:
             code = fh.read()
@@ -226,7 +226,7 @@ class Samples(unittest.TestCase):
                     text = fh.read().rstrip().split("\n")
                 at = text.index("// output:")
                 want = "\n".join("" if l == "//" else l[3:] for l in text[at + 1:]) + "\n"
-                p = subprocess.run([selfhost_tool("main"), "run", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True, timeout=60)
+                p = subprocess.run([selfhost_tool("main"), "interp", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True, timeout=60)
                 self.assertEqual((p.stdout, p.stderr, p.returncode), (want, "", 0))
 
 

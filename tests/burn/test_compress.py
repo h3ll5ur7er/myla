@@ -307,7 +307,7 @@ class CompressTest(unittest.TestCase):
         if native:
             argv = [self.native, fmt, mode]
         else:
-            argv = [selfhost_tool("main"), "run", self.path, fmt, mode, "--stdlib", STDLIB_ROOT]
+            argv = [selfhost_tool("main"), "interp", self.path, fmt, mode, "--stdlib", STDLIB_ROOT]
         return subprocess.run(argv, input=data, capture_output=True, timeout=300)
 
     def check_cases(self, native: bool, cases, modes=MODES) -> None:

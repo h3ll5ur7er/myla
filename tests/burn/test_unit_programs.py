@@ -46,7 +46,7 @@ class TestUnitPrograms(unittest.TestCase):
                         fh.write(prog["source"])
                     args = prog["argv"][1:] if prog["argv"] else []
                     if interpreted:
-                        proc = subprocess.run([myla, "run", path, *args, "--stdlib", STDLIB_ROOT],
+                        proc = subprocess.run([myla, "interp", path, *args, "--stdlib", STDLIB_ROOT],
                                               capture_output=True, text=True, timeout=60)
                     else:
                         binary = os.path.join(tmp, f"p{n}")

@@ -2367,8 +2367,9 @@ class HostModules(unittest.TestCase):
                              cwd=cwd or self.tmp, timeout=600)
         return ran.stdout.decode(), ran.stderr.decode(), ran.returncode
 
-    def test_run(self):
-        self.assertEqual(self.myla("run", "p.my"), ("a\nx86_64-windows\ntrue\n", "", 0))
+    def test_interp(self):
+        # (`interp`: `run` builds, MYLA-1180, with LLVM's tools, which Wine has none of)
+        self.assertEqual(self.myla("interp", "p.my"), ("a\nx86_64-windows\ntrue\n", "", 0))
 
     def test_test_interpreted(self):
         self.assertEqual(self.myla("test", "t.my"), ("PASS  up #1\nPASS  under_temp #1\n\n2/2 passed.\n", "", 0))

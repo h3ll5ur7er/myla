@@ -110,7 +110,7 @@ class SsaPrototype(unittest.TestCase):
         path = os.path.join(self.tmp.name, name + ".my")
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(text)
-        ran = subprocess.run([selfhost_tool("main"), "run", path], capture_output=True, text=True)
+        ran = subprocess.run([selfhost_tool("main"), "interp", path], capture_output=True, text=True)
         self.assertEqual(ran.returncode, 0, ran.stderr)
         gen = subprocess.run([selfhost_tool("gen_main"), path, STDLIB_ROOT, "--ssa-stats"], capture_output=True,
                              text=True)

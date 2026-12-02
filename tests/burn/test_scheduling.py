@@ -77,7 +77,7 @@ class Scheduling(unittest.TestCase):
                 with self.subTest(sched=sched):
                     env = dict(os.environ, MYLA_SCHED=sched, MYLA_THREADS="1")
                     native = subprocess.run([exe], capture_output=True, text=True, env=env, timeout=60)
-                    interp = subprocess.run([myla, "run", _ORDER, "--stdlib", STDLIB_ROOT],
+                    interp = subprocess.run([myla, "interp", _ORDER, "--stdlib", STDLIB_ROOT],
                                             capture_output=True, text=True, env=env, timeout=60)
                     self.assertEqual((native.returncode, interp.returncode), (0, 0))
                     self.assertEqual(native.stdout, interp.stdout)

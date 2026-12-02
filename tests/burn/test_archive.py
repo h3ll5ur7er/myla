@@ -632,7 +632,7 @@ class ArchiveTest(unittest.TestCase):
         if native:
             argv = [self.native, *args]
         else:
-            argv = [selfhost_tool("main"), "run", self.path, *args, "--stdlib", STDLIB_ROOT]
+            argv = [selfhost_tool("main"), "interp", self.path, *args, "--stdlib", STDLIB_ROOT]
         proc = subprocess.run(argv, input=data, capture_output=True, timeout=600)
         self.assertEqual(proc.returncode, 0, proc.stderr.decode(errors="replace"))
         return proc.stdout
