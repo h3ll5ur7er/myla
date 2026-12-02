@@ -12,7 +12,7 @@
 // collected, up to MAX_ERRORS: the same errors in the same order as types.py
 // (MYLA-65, D80).
 
-from .parser import parse_source, parse_qualified, Parsed, expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of, is_let_else_marker, named_arg_name, IMPLICIT_ENUM
+from .parser import parse_source, parse_qualified, Parsed, expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of, is_let_else_marker, named_arg_name, IMPLICIT_ENUM, BLOCK_ARG
 from .ast import int_text, is_unread_body
 from .util import format_specs
 from std.fmt import parse_spec, spec_need
@@ -2052,7 +2052,11 @@ fun subst_then(first: [Subst], more: [Subst]) -> [Subst] {
 #test(expr_of("(x) => x"))[true]
 #test(expr_of("f(x)"))[false]
 fun is_lambda(e: Expr) -> bool {
-    return match e.kind { ExprKind.Lambda(ps, rt, body, asy) => true, _ => false }
+    return match e.kind {
+        ExprKind.Lambda(ps, rt, body, asy) => true,
+        ExprKind.Binary(op, l, r) => op == BLOCK_ARG,   // a trailing block (D320)
+        _ => false,
+    }
 }
 
 #test(Type.TStr)[false]
@@ -4673,6 +4677,8 @@ impl Checker {
             ExprKind.Unary(op, x) => Ok(Some(self.infer_unary(e, op, x, expected)?)),
             // a named argument the call's callee didn't take by name (D317)
             ExprKind.Binary(op, l, r) if op == "%named" => { by_position([e])?; Ok(None) },
+            // a call's trailing block, the lambda its parameter asks for (D320)
+            ExprKind.Binary(op, l, r) if op == BLOCK_ARG => Ok(Some(self.infer_block_arg(e, r, expected)?)),
             ExprKind.Binary(op, l, r) => Ok(Some(self.infer_binary(e, op, l, r, expected)?)),
             ExprKind.Call(c, args, targs) => {
                 self.call_kind_id = -1
@@ -4866,6 +4872,62 @@ impl Checker {
         self.rewrites[e.id] = lam
         self.fill_decls[self.cur_decl] = true
         return Ok(Some(t))
+    }
+
+    // A call's trailing block `e`, whose lambda is `lam` (D320, MYLA-990):
+    // where its parameter has a function type, the lambda it stands for,
+    // async for an async function type; a block that is one lambda gives
+    // its parameters (`{ (x) => … }`), one that is one expression is the
+    // lambda's value (`{ k + 1 }`), any other its body. Checked against the
+    // function type and put in the block's place (its id kept) by `fill_in`.
+    #test(checker_on("enum E { A, B(int) }"), expr_of("1"), expr_of("1"), None)[Err(CheckErr { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 2 }, msg: "a block after a call is its last argument, a function, but nothing is expected there", decl: -1, notes: [] })]
+    fun infer_block_arg(var self, e: Expr, lam: Expr, expected: Option<Type>) -> Result<Type, CheckErr> {
+        let ft = match expected { Some(t) => strip_async(t), None => Type.TError }
+        let is_async = match expected { Some(Type.TAsync(f)) => true, _ => false }
+        let nparams = match ft {
+            Type.TFunc(ps, r) => ps.len(),
+            _ => {
+                let what = match expected { Some(t) => format("'{}' is expected there", type_name(t)), None => "nothing is expected there" }
+                return Err(terr_at(e.line, e.col, e.sp, format("a block after a call is its last argument, a function, but {}", what)))
+            },
+        }
+        let b = match lam.kind { ExprKind.Lambda(ps, rt, ExprOrBlock.EB_Block(bl), asy) => bl, _ => Block { line: e.line, col: e.col, sp: e.sp, stmts: [] } }
+        var params: [Param] = []
+        var ret: Option<TypeExpr> = None
+        var body = ExprOrBlock.EB_Block(b)
+        var explicit = false
+        if b.stmts.len() == 1 {
+            match b.stmts[0].kind {
+                StmtKind.ExprStmt(x) => {
+                    match x.kind {
+                        ExprKind.Lambda(ps, rt, bd, asy) => {
+                            params = ps
+                            ret = rt
+                            body = bd
+                            explicit = true
+                        },
+                        _ => { body = ExprOrBlock.EB_Expr(x) },
+                    }
+                },
+                _ => {},
+            }
+        }
+        if !explicit && nparams > 0 {
+            let letters = ["a", "b", "c", "d", "e", "f"]
+            var names = ""
+            var i = 0
+            while i < nparams {
+                if i > 0 { names = names + ", " }
+                names = names + (if i < letters.len() { letters[i] } else { format("p{}", i) })
+                i += 1
+            }
+            return Err(terr_at(e.line, e.col, e.sp, format("the block is a function of {} parameter(s): write them first, '{{ ({}) => … }}'", nparams, names)))
+        }
+        let fun_lam = Expr { id: e.id, line: lam.line, col: lam.col, sp: lam.sp, kind: ExprKind.Lambda(params, ret, body, is_async) }
+        let t = self.expect_value(fun_lam, expected)?
+        self.rewrites[e.id] = fun_lam
+        self.fill_decls[self.cur_decl] = true
+        return Ok(t)
     }
 
     #test(checker_on("fun f(n: int) -> int { return n * 2 }"), expr_of("1 + 2 * 3"), "-", expr_of("1 + 2 * 3"), None)[Ok(Type.TInt(32, true))]
@@ -8264,8 +8326,12 @@ impl Checker {
     fun positional_args(var self, e: Expr, params: [Param], skip: int32, args: [Expr], what: str) -> Result<[Expr], CheckErr> {
         var named = false
         for a in args { if named_arg_name(a) != "" { named = true } }
-        if !named { return Ok(args) }
         let n = params.len() - skip
+        // a trailing block is the last parameter's, the defaults before it
+        // filled (D320)
+        let block = args.len() > 0 && is_block_arg(args[args.len() - 1])
+        if block && args.len() < n { named = true }
+        if !named { return Ok(args) }
         var slots: [Option<Expr>] = []
         var i = 0
         while i < n {
@@ -8274,7 +8340,15 @@ impl Checker {
         }
         var npos = 0
         var last = -1
+        var ai = 0
         for a in args {
+            ai += 1
+            if block && ai == args.len() && n > 0 {
+                match slots[n - 1] { Some(x) => { return Err(terr_at(a.line, a.col, a.sp, "a trailing block is the last parameter's, which another argument gives")) }, None => {} }
+                slots[n - 1] = Some(a)
+                last = n - 1
+                continue
+            }
             let name = named_arg_name(a)
             if name == "" {
                 if last >= 0 { return Err(terr_at(a.line, a.col, a.sp, "a positional argument can't follow a named one")) }
@@ -13967,6 +14041,15 @@ fun by_position(args: [Expr]) -> Result<bool, CheckErr> {
         if name != "" { return Err(terr_at(a.line, a.col, a.sp, format("named argument '{}': a function value, a variant or a builtin takes its arguments by position", name))) }
     }
     return Ok(true)
+}
+
+// Whether `e` is a call's trailing block (D320).
+#test(expr_of("x"))[false]
+fun is_block_arg(e: Expr) -> bool {
+    return match e.kind {
+        ExprKind.Binary(op, l, r) => op == BLOCK_ARG,
+        _ => false,
+    }
 }
 
 // The arguments of the call `e` (none for any other node).

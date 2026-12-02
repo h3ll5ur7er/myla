@@ -94,6 +94,10 @@ const PIPE_WEIGHT: int32 = 3
 // expects (D318); no program can spell it.
 pub const IMPLICIT_ENUM: str = "%implicit"
 
+// The operator of a call's trailing block, `Binary(BLOCK_ARG, Hole, lambda)`
+// (D320): its last argument until the checker knows what it is.
+pub const BLOCK_ARG: str = "%block"
+
 
 #test([])[Parser { toks: [], pos: 0, allow_struct_lit: true, next_id: 0, errs: [], pending: None, resume: 0, unwinding: false, stopped: false, depth: 0, stmt_match: false, skip_tests: false, sites: [], elems: false, chain: 0 }]
 pub fun new_parser(toks: [Token]) -> Parser {
@@ -2206,8 +2210,9 @@ impl Parser {
         while true {
             if self.check(TokenKind.LPAREN) {
                 let lp = self.advance()
-                let args = self.call_args()
+                var args = self.call_args()
                 self.expect(TokenKind.RPAREN, "')'")
+                if self.block_arg_ahead() { args.push(self.block_arg()) }
                 expr = self.mk_expr_at(st, lp.line, lp.column, ExprKind.Call(expr, args, []))
                 self.chained_by(lp, CALL_WEIGHT)
             } else if self.check(TokenKind.LBRACKET) {
@@ -2240,8 +2245,9 @@ impl Parser {
                 match self.explicit_type_args() {
                     Some(targs) => {
                         let lp = self.advance()
-                        let args = self.call_args()
+                        var args = self.call_args()
                         self.expect(TokenKind.RPAREN, "')'")
+                        if self.block_arg_ahead() { args.push(self.block_arg()) }
                         expr = self.mk_expr_at(st, lp.line, lp.column, ExprKind.Call(expr, args, targs))
                         self.chained_by(lp, CALL_WEIGHT)
                     },
@@ -2495,6 +2501,13 @@ impl Parser {
         if k == TokenKind.IDENT {
             self.skip()
             if self.allow_struct_lit && self.check(TokenKind.LBRACE) {
+                // `name { … }`: a call whose one argument is its block
+                // (D320), unless `{ }` or `{ field: …` makes a struct literal
+                if self.block_arg_ahead() {
+                    let callee = self.mk_expr(tok.line, tok.column, ExprKind.Name(tok.lexeme))
+                    let block = self.block_arg()
+                    return self.mk_expr(tok.line, tok.column, ExprKind.Call(callee, [block], []))
+                }
                 return self.struct_lit(tok)
             }
             return self.mk_expr(tok.line, tok.column, ExprKind.Name(tok.lexeme))
@@ -2884,6 +2897,40 @@ impl Parser {
         self.elems = in_elems
         self.expect(TokenKind.RPAREN, "')'")
         return self.mk_expr(lp.line, lp.column, ExprKind.TupleLit(elems))
+    }
+
+    // Whether a call's trailing block follows (D320, MYLA-990): a `{` on
+    // the line of what came before, where a struct literal could stand (not
+    // in the head of an `if`, `while`, `for` or `match`), that doesn't start
+    // a struct literal's fields (`{ }`, `{ name: …`).
+    #test(parser_on("{ 1 }"))[true]
+    #test(parser_on("{ }"))[false]
+    #test(parser_on("{\n    x: 1 }"))[false]
+    #test(parser_on("x"))[false]
+    fun block_arg_ahead(self) -> bool {
+        if !self.allow_struct_lit || !self.check(TokenKind.LBRACE) { return false }
+        var k = self.pos + 1
+        while k < self.toks.len() && self.toks[k].kind == TokenKind.NEWLINE { k += 1 }
+        if k >= self.toks.len() || self.toks[k].kind == TokenKind.RBRACE { return false }
+        if self.toks[k].kind != TokenKind.IDENT { return true }
+        k += 1
+        while k < self.toks.len() && self.toks[k].kind == TokenKind.NEWLINE { k += 1 }
+        return !(k < self.toks.len() && self.toks[k].kind == TokenKind.COLON)
+    }
+
+    // A call's trailing block (D320): `Binary("%block", Hole, Lambda([], …,
+    // block))`, its last argument, which the checker makes the lambda (or,
+    // for a list, the collection) its parameter's type asks for. Kept as a
+    // lambda so that every walker before the checker scopes its names.
+    fun block_arg(var self) -> Expr {
+        let lb = self.peek()
+        let elems = self.elems
+        self.elems = false
+        let body = self.block()
+        self.elems = elems
+        let hole = self.mk_expr(lb.line, lb.column, ExprKind.Hole)
+        let lam = self.mk_expr(lb.line, lb.column, ExprKind.Lambda([], None, ExprOrBlock.EB_Block(body), false))
+        return self.mk_expr(lb.line, lb.column, ExprKind.Binary(BLOCK_ARG, hole, lam))
     }
 
     #test(parser_on("[int]"), Token { kind: TokenKind.IDENT, lexeme: "Box", line: 70, column: 13, eline: 70, ecol: 16, ival: 0, suffix: "", big: "" })[Expr { id: 0, line: 70, col: 13, sp: SrcSpan { sline: 70, scol: 13, eline: 1, ecol: 6 }, kind: ExprKind.StructLit("Box", []) }]
