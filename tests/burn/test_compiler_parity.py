@@ -10157,6 +10157,60 @@ fun main() {
     print(indexed(w))
 }
 """,
+    # MYLA-1101 (R8-2): a type parameter only an operator bound fixes kept
+    # its own traits interpreted, but native code took it for an int:
+    # `Format` printed a pointer or a float's bits, `Eq`, `Ord` and `Hash`
+    # compared and hashed strings as words
+    "operator_bound_parameter_traits": r"""struct Dict {
+    k: str,
+    v: str,
+}
+
+impl Index<str, str> for Dict {
+    fun index(self, i: str) -> str {
+        return if i == self.k { self.v } else { "?" }
+    }
+}
+
+fun first<C: Index<int, T>, T: Format>(c: C) -> str {
+    return f"{c[0]}"
+}
+
+fun same<C: Index<int, T>, T: Eq>(c: C) -> bool {
+    return c[0] == c[1]
+}
+
+fun less<C: Index<int, T>, T: Ord>(c: C) -> bool {
+    return c[0] < c[1]
+}
+
+fun distinct<C: Index<int, T>, T: Eq + Hash>(c: C) -> int {
+    var m: [T: int] = [:]
+    m[c[0]] = 1
+    m[c[1]] = 2
+    return m.len()
+}
+
+fun looked<C: Index<str, T>, T: Format>(c: C) -> str {
+    return f"<{c["k"]}>"
+}
+
+fun scaled<A: Mul<float, O>, O: Format>(a: A) -> str {
+    return f"{a * 2.0}"
+}
+
+fun main() {
+    print(first(["x", "y"]))
+    print(first([1.5, 2.5]))
+    print(same(["ab", "a" + "b"]))
+    print(less(["b", "a"]))
+    print(distinct(["ab", "a" + "b"]))
+    print(looked(Dict { k: "k", v: "value" }))
+    print(scaled(1.5))
+    let m = ["one": 1.25]
+    print(f"{first([m["one"]])} {same([7, 7])} {less([2.5, 1.0])}")
+}
+""",
     "type_parameters_an_operator_bound_fixes": r"""// MYLA-802: a type parameter only an operator bound names is fixed by the
 // impl the argument's type has for the bound's trait and its known
 // arguments (D200), as `I: Iterator<T>` fixes `T` (D171)
@@ -12342,6 +12396,8 @@ PINNED = {
     "literals_left_of_operators_take_their_type": 'by b\n3\n4\n-1.5\n6\n-12\ntrue true true false true\nfalse false false false false\nfalse false false true true\n',
     "operator_impls_whose_bounds_hold": 'A7*2\n-A7\na7[3]\nA7:5=z\n3\nA7:5=za7\n6\nA7*3 -A7\na7[1] A7:4=q\n',
     # MYLA-802: new; `cannot infer type parameter(s) T for 'sum3'` before
+    # MYLA-1101: new; natively a pointer, `false`, `true`, 2, a pointer, a float's bits before
+    "operator_bound_parameter_traits": "x\n1.5\ntrue\nfalse\n1\n<value>\n3\n1.25 true false\n",
     "type_parameters_an_operator_bound_fixes": '6\n6\n2.75\n198\n2\nb\n15\n15\nV*2\n4.5\n42\n-4\n-2.5\n',
 }
 
