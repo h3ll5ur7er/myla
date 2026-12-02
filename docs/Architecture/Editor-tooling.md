@@ -135,7 +135,7 @@ Highlights: the hand-written structural part (`tools/grammar/highlights.scm`), t
 
 ### Checks
 
-Before generating, the tool rejects duplicate, undefined, unused and empty-matching rules, and ties every terminal to the compiler: each must lex, with the self-hosted lexer, as one token with the same text, a word must be a keyword (`keywords()` in [[selfhost/tokens.my]]), and every keyword must occur in the grammar. The exceptions are declared: `@adjacent` (`<<`, `>>`, two touching tokens, D44), `@soft` (`_`, an identifier the parser treats specially) and `@lexical` (`fstring`, lowered by the lexer).
+Before generating, the tool rejects duplicate, undefined, unused and empty-matching rules, and ties every terminal to the compiler: each must lex, with the self-hosted lexer, as one token with the same text, a word must be a keyword, in the grammar's `@keywords`, and every word of `@keywords` must occur in the grammar. `@keywords` is the language's keyword list ([[MYLA-583]], D337): `keywords()` and `keyword_kind` in [[selfhost/tokens.my]] must name the same words, and `soft_keywords()` the words of `@soft`; `grammar keywords <grammar>` prints them, and `test_grammar` also compares them with `TokenKind`'s variants. The language server's completion takes its keywords from those lists. The exceptions are declared: `@adjacent` (`<<`, `>>`, two touching tokens, D44), `@soft` (`_`, an identifier the parser treats specially) and `@lexical` (`fstring`, lowered by the lexer).
 
 ### Sampling
 

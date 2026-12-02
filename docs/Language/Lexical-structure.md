@@ -98,6 +98,10 @@ import from const break continue if else while for in true false
 bool str int8 int16 int32 int64 uint8 uint16 uint32 uint64
 ```
 
+`defer` is a *soft* keyword: an identifier the parser takes as the keyword only before a statement's block (D135), so `let defer = 1` is still a name.
+
+The list is the grammar description's `@keywords` ([[grammar/myla.ebnf]]), which the lexer's lists in [[selfhost/tokens.my]] follow, checked both ways by the grammar tool and `test_grammar` ([[MYLA-583]], D337). A new hard keyword is added there on purpose, with what it costs: every program that uses the word as a name stops parsing, so the repository's own uses are renamed first; a word that can't take that cost is soft (`@soft`, `soft_keywords()`). The steps are in `tests/burn/test_grammar.py`'s docstring.
+
 These are **not** keywords but built-in names, resolved by the checker: `int`, `float`, `float32`, `float64`, `char`, `StringBuilder`, `Self`, `Option`, `Result`, `Some`, `None`, `Ok`, `Err` and the built-in functions ([[Language/Standard-library]]). A bare `_` is the wildcard in patterns and bindings, and the hole of a partial application.
 
 ## Integer literals
