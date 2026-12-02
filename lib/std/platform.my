@@ -1932,8 +1932,14 @@ pub fun sleep_ns(n: int64) {
 // --- the poller (D124) -----------------------------------------------------------
 // What an idle worker waits in when tasks sleep (or, later, wait for
 // descriptors): epoll, with an eventfd another worker writes to wake it.
-// One worker polls at a time, so its buffers are the process's
-// (`__poll_buf`); a wake-up only writes the constant 1 there.
+// One worker polls at a time, so its buffers are the process's: the words
+// of `__poll_buf`, the first of which holds the cell of the last wait's
+// events, room for `POLL_EVENTS` (MYLA-531: room for four made a reactor
+// with many descriptors ready at once wait once for each four); a wake-up
+// only writes the constant 1 there.
+
+// How many events one wait of the poller takes at most.
+const POLL_EVENTS: int64 = 64
 
 // A new poller with its wake-up descriptor watched: the poller's
 // descriptor in the low 32 bits, the wake-up one's in the high ones; or
@@ -1948,6 +1954,9 @@ pub fun poller_new() -> int64 {
         sys(SYS_CLOSE, ep, 0, 0)
         return ev
     }
+    if __load64(__rt_addr("__poll_buf")) == 0 {
+        __store64(__rt_addr("__poll_buf"), __alloc(POLL_EVENTS * EVENT_SIZE))
+    }
     let e = __rt_addr("__poll_buf") + 32
     __store32(e, 1u32)  // EPOLLIN
     __store64(e + EVENT_DATA, 0)  // the token: 0, the wake-up
@@ -1960,8 +1969,8 @@ pub fun poller_new() -> int64 {
 // events (0 when the time ran out, or after an interruption). A wake-up is
 // taken (its count read back to 0).
 pub fun poller_wait(p: int64, timeout_ms: int64) -> int64 {
-    let events = __rt_addr("__poll_buf") + 48
-    let n = sys5(SYS_EPOLL_PWAIT, p & LOW32, events, 4, timeout_ms, 0)
+    let events = __load64(__rt_addr("__poll_buf"))
+    let n = sys5(SYS_EPOLL_PWAIT, p & LOW32, events, POLL_EVENTS, timeout_ms, 0)
     if n > 0 {
         sys(SYS_READ, p >> 32, __rt_addr("__poll_buf") + 112, 8)
     }
@@ -1973,14 +1982,14 @@ pub fun poller_wait(p: int64, timeout_ms: int64) -> int64 {
 
 // The token of event `i` of the last `poller_wait` (0: the wake-up).
 pub fun poller_event(i: int64) -> int64 {
-    return __load64(__rt_addr("__poll_buf") + 48 + i * EVENT_SIZE + EVENT_DATA)
+    return __load64(__load64(__rt_addr("__poll_buf")) + i * EVENT_SIZE + EVENT_DATA)
 }
 
 // What event `i` of the last `poller_wait` found its descriptor ready for:
 // 1 to receive (or its input ended), 2 to send, 3 both (an error or a
 // hang-up counts as either), as `poller_watch_socket`'s `events` (MYLA-518).
 pub fun poller_event_ready(i: int64) -> int64 {
-    let ev = __load32(__rt_addr("__poll_buf") + 48 + i * EVENT_SIZE) as int64
+    let ev = __load32(__load64(__rt_addr("__poll_buf")) + i * EVENT_SIZE) as int64
     var r: int64 = 0
     if (ev & 8219) != 0 { r |= 1 }  // EPOLLIN | EPOLLPRI | EPOLLERR | EPOLLHUP | EPOLLRDHUP
     if (ev & 28) != 0 { r |= 2 }    // EPOLLOUT | EPOLLERR | EPOLLHUP

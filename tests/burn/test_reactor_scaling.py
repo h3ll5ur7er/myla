@@ -26,6 +26,12 @@ woken and all but one watched again.
 - `Readers`: 500 tasks read one pipe to its end (`read_to_end_async`), each
   woken in turn as the input comes and ends; every byte is read once and
   every task ends (on every target: wasm32's poller too).
+- `PollerTakesMany`: one wait of the Linux poller takes every descriptor
+  ready, up to 64 (MYLA-531: it took four, so 64 connections ready at once
+  needed 16 waits); a case appended to a copy of `lib/std/platform.my`, run
+  natively (it reads raw memory, which the interpreter doesn't). Before: `one
+  wait: 4 events`. A server of 64 connections echoing 400 round trips each
+  on one worker made 12,785 `epoll_pwait` calls before, 1,627 after.
 - `BusyWorkers`: as many tasks as workers, each running frames of 20 ms, the
   first writing a byte after 200 ms to a socket a task waits on: the reader
   is woken within 200 ms on 1 and 2 workers (MYLA-755: a busy worker
@@ -38,11 +44,12 @@ woken and all but one watched again.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
 
-from ._native import (CAN_BUILD_NATIVE, ON_WINDOWS, SKIP_REASON, Program, native_build, run_argv, selfhost_run,
+from ._native import (CAN_BUILD_NATIVE, ON_WINDOWS, SKIP_REASON, Program, linux_only, native_build, run_argv, selfhost_run,
                       write_program)
 
 # A lot's primitives (MYLA-468, std.http's parked connections) on both
@@ -608,6 +615,72 @@ class Readers(_Built):
                 if fd >= 0:
                     os.close(fd)
         self.assertEqual((err.decode(), p.returncode, out.decode().strip()), ("", 0, str(len(data))))
+
+
+# MYLA-531: appended to a copy of Linux's std.platform (it uses its private
+# names), run with `myla test --native`
+POLLER_TAKES_MANY = """
+// One wait takes every descriptor ready, up to `POLL_EVENTS` (MYLA-531: it
+// took four, and the rest waited for the next waits): 40 pipes with a byte
+// each, then the wake-up, each given once.
+#test
+fun poller_takes_many() {
+    let p = poller_new()
+    assert(p >= 0, "a poller")
+    let pipes = __alloc(8 * 40)
+    let byte = __alloc(8)
+    __store64(byte, 7)
+    var k: int64 = 0
+    while k < 40 {
+        assert(sys(SYS_PIPE2, pipes + 8 * k, 524288, 0) == 0, "a pipe")
+        let r = __load32(pipes + 8 * k) as int64
+        let w = __load32(pipes + 8 * k + 4) as int64
+        sys(SYS_WRITE, w, byte, 1)
+        assert(poller_watch(p, r, k + 1, false) == 0, "watched")
+        k += 1
+    }
+    poller_wake(p)
+    let n = poller_wait(p, 0)
+    var seen: [bool] = []
+    while seen.len() <= 40 {
+        seen.push(false)
+    }
+    var distinct = 0
+    var i: int64 = 0
+    while i < n {
+        let tok = poller_event(i)
+        if tok >= 0 && tok <= 40 && !seen[tok as int] && poller_event_ready(i) == 1 {
+            seen[tok as int] = true
+            distinct += 1
+        }
+        i += 1
+    }
+    assert(n == 41 && distinct == 41, f"one wait: {n} events, {distinct} distinct")
+    assert(poller_wait(p, 0) == 0, "each once")
+    k = 0
+    while k < 80 {
+        sys(SYS_CLOSE, __load32(pipes + 4 * k) as int64, 0, 0)
+        k += 1
+    }
+    sys(SYS_CLOSE, p & LOW32, 0, 0)
+    sys(SYS_CLOSE, p >> 32, 0, 0)
+}
+"""
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+@linux_only("Linux's poller, epoll")
+class PollerTakesMany(unittest.TestCase):
+    def test_one_wait_takes_every_ready_descriptor(self):
+        from ._tools import STDLIB_ROOT, selfhost_tool
+        with tempfile.TemporaryDirectory() as tmp:
+            shutil.copytree(os.path.join(STDLIB_ROOT, "std"), os.path.join(tmp, "std"))
+            module = os.path.join(tmp, "std", "platform.my")
+            with open(module, "a", encoding="utf-8") as fh:
+                fh.write(POLLER_TAKES_MANY)
+            ran = subprocess.run([selfhost_tool("main"), "test", module, "--native", "--stdlib", tmp,
+                                  "--only", "poller_takes_many"], capture_output=True, text=True, timeout=600)
+        self.assertEqual((ran.stdout, ran.stderr, ran.returncode), ("PASS  poller_takes_many\n\n1/1 passed.\n", "", 0))
 
 
 del _Built
