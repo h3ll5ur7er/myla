@@ -99,18 +99,19 @@ The rasteriser computes, for every pixel, the area of it inside the outline: for
 ## Canvas
 
 ```myla fragment
-pub struct Canvas { image: Image8, transform: Mat3, clip: Rect, stack: [CanvasState], scratch: [float64], clip_mask: Mask, masked: bool }
+pub struct Canvas { image: Image8, transform: Mat3, clip: Rect, stack: [CanvasState], scratch: [float64], clip_mask: Mask,
+    masked: bool, ox: int, oy: int, layers: [Layer] }
 pub fun canvas(img: Image8) -> Canvas            // any layout, converted to RGBA
 pub fun blank(width: int, height: int, background: Color) -> Canvas
 ```
 
-`image` is always RGBA with straight (not premultiplied) alpha, as `Color` is. `transform` takes user space to pixels: paths, strokes and paints go through it. Pixel art, images and masks are placed in pixels without it. `clip` is the rectangle of pixels drawing may change. When `masked`, a clip path's coverage, `clip_mask`, lies over a rectangle that holds `clip` and multiplies whatever is drawn ([[#Clipping to a path]]). `scratch` is the rasteriser's, kept between fills so a fill doesn't build a list.
+`image` is always RGBA with straight (not premultiplied) alpha, as `Color` is. `transform` takes user space to pixels: paths, strokes and paints go through it. Pixel art, images and masks are placed in pixels without it. `clip` is the rectangle of pixels drawing may change. When `masked`, a clip path's coverage, `clip_mask`, lies over a rectangle that holds `clip` and multiplies whatever is drawn ([[#Clipping to a path]]). `scratch` is the rasteriser's, kept between fills so a fill doesn't build a list. Inside a layer, `image` is the layer's buffer, its top left pixel the canvas's `(ox, oy)` (both 0 otherwise), and `layers` holds the images under it ([[#Layers and shadows]]); every coordinate stays the canvas's.
 
 | Method | What it does |
 | --- | --- |
-| `c.width()`, `c.height()` | The image's size |
+| `c.width()`, `c.height()` | The canvas's size (inside a layer too) |
 | `c.clip_bounds() -> Rect` | The clip within the image |
-| `c.save()`, `c.restore()` | Push and pop the transform and the clip (a clip path's too); `restore` without a `save` does nothing |
+| `c.save()`, `c.restore()` | Push and pop the transform and the clip (a clip path's too); `restore` without a `save` does nothing, and inside a layer it doesn't pop past the layer's start |
 | `c.translate(dx, dy)`, `c.scale(sx, sy)`, `c.rotate(angle)`, `c.concat(m)`, `c.set_transform(m)` | Change user space: each applies before the current transform, as a canvas's do |
 | `c.clip_to(r: Rect)` | Narrows the clip to its overlap with `r` (pixels) |
 | `c.clip_path(path, rule = FillRule.NonZero)` | Narrows the clip to the path's coverage (user space), anti-aliased ([[#Clipping to a path]]) |
@@ -121,6 +122,8 @@ pub fun blank(width: int, height: int, background: Color) -> Canvas
 | `c.fill_mask(m: Mask, paint)` | Composites `paint` through a coverage mask at `(m.x, m.y)`: how text arrives |
 | `c.draw_image(src, x, y, opacity = 1.0)` | Draws an image of any layout with its top left pixel at `(x, y)` |
 | `c.draw_image_scaled(src, dst: Rect, filter = Filter.Bilinear)` | Draws an image scaled into `dst`, each pixel sampling `src` at its centre: `Filter.Nearest`, or `Filter.Bilinear` between the four nearest pixels (premultiplied, the edges repeated) |
+| `c.begin_layer(opacity = 1.0, bounds: Option<Rect> = None)`, `c.end_layer()` | Draw a group into a buffer of its own and composite it with one opacity ([[#Layers and shadows]]) |
+| `c.shadow(path, blur, dx, dy, color)` | The path's coverage moved by `(dx, dy)` pixels, blurred by a Gaussian of `blur` pixels and filled with `color` |
 
 Compositing is source-over. The coverage scales the paint's alpha first, `a = (alpha × coverage + 127) / 255` (256 levels), and then the result is rounded once from the exact value. Over an opaque pixel each channel becomes `(s × a + d × (255 − a) + 127) / 255`. Over a translucent pixel the alpha is `a + d_a (1 − a)`, and each channel is the premultiplied sum divided by it, so a colour drawn on a transparent canvas keeps its channels. A module test checks this against the exact result, within half a level, for every kind of destination.
 
@@ -148,6 +151,48 @@ fun main() {
 `c.clip_path(path, rule)` rasterises the path through the transform, within the current clip, into a coverage mask over the pixels it reaches (`clip_mask`), and the clip rectangle shrinks to those pixels. From then on every drawing call multiplies its coverage by the mask's, `(coverage × clip + 127) / 255`, before it composites: fills, strokes, masks and text, images, the pixel-art calls, and `clear` and `set_pixel`, which mix the colour with the pixel by the clip's share (premultiplied, alpha included) where it is partial. So an edge of the clip is anti-aliased with the exact area the path covers: filling the whole canvas through a clip gives each pixel the clip path's coverage, which the burn test compares with exact areas, and a clip over a clip multiplies them. `save` and `restore` keep the mask with the rectangle; a clip that misses the canvas leaves nothing to draw.
 
 A clip whose coverage is all whole pixels, such as a rectangle at whole numbers, keeps no mask: the clip stays a rectangle, which costs nothing per pixel. A mask costs a byte a pixel of its rectangle and one multiplication a drawn pixel. Measured natively at 1920 × 1080 (2026-12-02, shared 4-core x86-64, the best of 10): `clip_path` to a 1000 × 800 rounded rectangle takes 6.7 ms (rasterising it and multiplying it into the old clip), and filling the whole canvas through it 10.3 ms, where the same fill through a rectangle clip of that size takes 5.3 ms.
+
+## Layers and shadows
+
+```myla
+import std.draw as draw
+import std.image as image
+from std.draw import Paint
+
+fun main() {
+    let red = Paint.Solid(image.rgb(255u8, 0u8, 0u8))
+    let blue = Paint.Solid(image.rgb(0u8, 0u8, 255u8))
+    // two overlapping squares at half opacity, each on its own: the red
+    // shows through the blue where they overlap
+    var a = draw.blank(5, 2, image.rgb(255u8, 255u8, 255u8))
+    a.fill_rect(0.0, 0.0, 3.0, 2.0, Paint.Solid(image.rgba(255u8, 0u8, 0u8, 128u8)))
+    a.fill_rect(2.0, 0.0, 3.0, 2.0, Paint.Solid(image.rgba(0u8, 0u8, 255u8, 128u8)))
+    // as a group at half opacity: the blue covers the red, and the group
+    // is composited once
+    var b = draw.blank(5, 2, image.rgb(255u8, 255u8, 255u8))
+    b.begin_layer(0.5)
+    b.fill_rect(0.0, 0.0, 3.0, 2.0, red)
+    b.fill_rect(2.0, 0.0, 3.0, 2.0, blue)
+    b.end_layer()
+    let x = a.image.color_at(2, 0)
+    let y = b.image.color_at(2, 0)
+    print(f"alone {x.r} {x.g} {x.b}, grouped {y.r} {y.g} {y.b}")
+    // a card's shadow, blurred, under the card
+    var c = draw.blank(40, 30, image.rgb(255u8, 255u8, 255u8))
+    c.shadow(draw.rounded_rect(8.0, 6.0, 24.0, 16.0, 3.0), 2.0, 0.0, 2.0, image.rgba(0u8, 0u8, 0u8, 120u8))
+    c.fill(draw.rounded_rect(8.0, 6.0, 24.0, 16.0, 3.0), Paint.Solid(image.rgb(250u8, 250u8, 250u8)))
+    print(f"under the card's edge {c.image.color_at(20, 23).r}, far off {c.image.color_at(1, 1).r}")
+}
+// output:
+// alone 127 63 191, grouped 127 127 255
+// under the card's edge 183, far off 255
+```
+
+`c.begin_layer(opacity, bounds)` saves the state and gives the canvas a transparent buffer over the clip's rectangle, narrowed to `bounds` (canvas pixels) when given; what is drawn until `c.end_layer()` goes there, through the same transform and clip, at the same coordinates. `end_layer` composites the buffer onto what is under it, source-over, its alpha times `opacity` as `draw_image` does (`(alpha × opacity × 255 + 127) / 255` first), without the clip path again (the layer's pixels were clipped when drawn), and restores the transform and the clip of `begin_layer`, undoing the saves made inside the layer. So a layer at opacity `o` gives what drawing its contents on a transparent canvas of their own and drawing that with `draw_image(…, o)` gives, to the byte (a module test), and the burn test checks the result against the exact source-over of the contents. Layers nest; `restore` inside a layer doesn't pop the layer's own state, and `end_layer` without a layer does nothing. Reading `c.image` inside a layer reads the layer's buffer.
+
+`c.shadow(path, blur, dx, dy, color)` rasterises the path through the transform, moved by `(dx, dy)` pixels (offsets in pixels whatever the transform, as a canvas's `shadowOffsetX` is), only as far as the clip and the kernel reach. With `blur > 0` it blurs that coverage by a Gaussian of standard deviation `blur` pixels, the kernel `exp(−x² / 2 blur²)` sampled `ceil(3 blur)` pixels to each side and normalised, separably in `float64`, the outside counting as 0, rounded once; then it fills the result with `color` through the clip. Draw the shape after its shadow. The burn test compares it with the exact areas blurred by the same kernel in Python, within 1.5 levels.
+
+Costs, natively at 1920 × 1080 (2026-12-02, shared 4-core x86-64, the best of 10): a layer is a buffer of 4 bytes a pixel of its rectangle, made transparent, and one compositing pass over it. An empty layer over the whole canvas takes 11.6 ms, nearly all of it making the 8 MB buffer; a 300 × 200 layer with a rounded rectangle in it 1.8 ms. A shadow of a 300 × 200 rounded rectangle blurred by 8 pixels takes 11.3 ms (two passes of 49 taps), without a blur 1.1 ms.
 
 ## Paints
 

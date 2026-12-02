@@ -228,6 +228,52 @@ fun answer(line: str) -> str {
         c.fill_rect(0.0, 0.0, w as float32, h as float32, Paint.Solid(image.rgb(255u8, 255u8, 255u8)))
         return encoding.hex_encode(reds(c))
     }
+    if cmd == "layer" {
+        // layer <opacity> <w> <h> <background rgba hex> then r g b a <path>
+        // per shape, `;` between them: the shapes in a layer over the
+        // background, and alone on a transparent canvas (RGBA, both)
+        let opacity = t.f()
+        let w = t.i()
+        let h = t.i()
+        let bg = encoding.hex_decode(t.next()).unwrap_or([])
+        let base = image.from_data<uint8>(w, h, Layout.Rgba, bg).unwrap_or(image.new(w, h, Layout.Rgba, 0u8))
+        var c = draw.canvas(base)
+        var alone = draw.blank(w, h, image.rgba(0u8, 0u8, 0u8, 0u8))
+        c.begin_layer(opacity)
+        var rest = t.t[t.at:]
+        var shape: [str] = []
+        rest.push(";")
+        for tok in rest {
+            if tok == ";" {
+                if shape.len() > 4 {
+                    var st = Tokens { t: shape, at: 0 }
+                    let r = st.i() as uint8
+                    let g = st.i() as uint8
+                    let b = st.i() as uint8
+                    let a = st.i() as uint8
+                    let p = st.path()
+                    c.fill(p, Paint.Solid(image.rgba(r, g, b, a)))
+                    alone.fill(p, Paint.Solid(image.rgba(r, g, b, a)))
+                }
+                shape = []
+            } else {
+                shape.push(tok)
+            }
+        }
+        c.end_layer()
+        return encoding.hex_encode(c.image.data) + " " + encoding.hex_encode(alone.image.data)
+    }
+    if cmd == "shadow" {
+        // shadow <blur> <dx> <dy> <w> <h> <path>: a white shadow on black
+        let blur = t.f()
+        let dx = t.f()
+        let dy = t.f()
+        let w = t.i()
+        let h = t.i()
+        var c = draw.blank(w, h, image.rgb(0u8, 0u8, 0u8))
+        c.shadow(t.path(), blur, dx, dy, image.rgb(255u8, 255u8, 255u8))
+        return encoding.hex_encode(reds(c))
+    }
     if cmd == "lines" {
         // lines <w> <h> then x0 y0 x1 y1 ..., white on black
         let w = t.i()
@@ -715,6 +761,88 @@ class DrawTest(unittest.TestCase):
         for how in self.hows():
             self.check_exact(how, 60, [(16, 16), (23, 11), (9, 30)], clip=True)
         self.check_exact("interpreted", 3, [(8, 8), (11, 6)], clip=True)
+
+    # --- layers and shadows (MYLA-981) -----------------------------------------
+
+    def test_layers(self) -> None:
+        # translucent shapes drawn in a layer over a translucent background:
+        # the result is the exact source-over of the shapes drawn alone
+        # (their alpha times the opacity, rounded to 256 levels first) onto
+        # the background, within half a level and rounding
+        rng = random.Random(981)
+        cases = []
+        for k in range(12):
+            w, h = 12, 9
+            bg = bytes(rng.randrange(256) if i % 4 != 3 or k % 3 else 255 for i in range(w * h * 4))
+            opacity = rng.choice([0.25, 0.5, 0.7, 1.0, rng.random()])
+            shapes = []
+            for _ in range(rng.randint(1, 3)):
+                col = [rng.randrange(256) for _ in range(3)] + [rng.randrange(40, 256)]
+                shapes.append((col, random_polygons(rng, w, h)))
+            cases.append((w, h, bg, opacity, shapes))
+        def command(w, h, bg, opacity, shapes):
+            parts = []
+            for col, polys in shapes:
+                ops = " ".join(f"M {p[0][0]!r} {p[0][1]!r} " + " ".join(f"L {x!r} {y!r}" for x, y in p[1:]) + " Z" for p in polys)
+                parts.append(" ".join(map(str, col)) + " " + ops)
+            return f"layer {opacity!r} {w} {h} {bg.hex()} " + " ; ".join(parts)
+        for how in self.hows()[:1] + ["interpreted"] if self.native else ["interpreted"]:
+            todo = cases if how != "interpreted" else cases[:2]
+            out = self.run_driver(how, [command(*c) for c in todo])
+            for (w, h, bg, opacity, _), line in zip(todo, out):
+                got_hex, alone_hex = line.split(" ")
+                got, alone = _unhex(got_hex), _unhex(alone_hex)
+                cov = int(opacity * 255 + 0.5)
+                for i in range(w * h):
+                    s = alone[i * 4:i * 4 + 4]
+                    d = bg[i * 4:i * 4 + 4]
+                    a = math.floor(s[3] * cov / 255 + 0.5) / 255
+                    da = d[3] / 255
+                    oa = a + da * (1 - a)
+                    with self.subTest(how=how, pixel=i):
+                        self.assertLessEqual(abs(got[i * 4 + 3] - oa * 255), 0.5 + 1e-9)
+                        if got[i * 4 + 3] > 0 and oa > 0:
+                            for ch in range(3):
+                                want = (s[ch] * a + d[ch] * da * (1 - a)) / oa
+                                self.assertLessEqual(abs(got[i * 4 + ch] - want), 0.5 + 1e-6)
+
+    def test_shadows(self) -> None:
+        # a shadow is the exact coverage of the moved polygons, blurred by
+        # the sampled Gaussian (ceil(3 sigma) to each side, zero outside):
+        # within a level of that computed here in float64
+        rng = random.Random(9810)
+        cases = []
+        for k in range(10):
+            w, h = 16, 14
+            polys = random_polygons(rng, w, h)
+            sigma = rng.choice([0.0, 0.6, 1.0, 1.7, 2.5])
+            dx, dy = _q(rng.uniform(-3, 3)), _q(rng.uniform(-3, 3))
+            cases.append((w, h, polys, sigma, dx, dy))
+        def command(w, h, polys, sigma, dx, dy):
+            ops = " ".join(f"M {p[0][0]!r} {p[0][1]!r} " + " ".join(f"L {x!r} {y!r}" for x, y in p[1:]) + " Z" for p in polys)
+            return f"shadow {sigma!r} {dx!r} {dy!r} {w} {h} {ops}"
+        for how in self.hows()[:1] + ["interpreted"] if self.native else ["interpreted"]:
+            todo = cases if how != "interpreted" else cases[:2]
+            out = self.run_driver(how, [command(*c) for c in todo])
+            for (w, h, polys, sigma, dx, dy), line in zip(todo, out):
+                got = _unhex(line)
+                r = math.ceil(sigma * 3) if sigma > 0 else 0
+                moved = [[(x + dx + r, y + dy + r) for x, y in p] for p in polys]
+                cw, ch = w + 2 * r, h + 2 * r
+                cov = exact_coverage(moved, cw, ch, False)
+                if r == 0:
+                    want = [float(v) for v in cov]
+                else:
+                    k = [math.exp(-(i - r) ** 2 / (2 * sigma * sigma)) for i in range(2 * r + 1)]
+                    total = sum(k)
+                    k = [v / total for v in k]
+                    across = [[sum(cov[y * cw + x + i - r] * k[i] for i in range(2 * r + 1) if 0 <= x + i - r < cw)
+                               for x in range(cw)] for y in range(ch)]
+                    want = [sum(across[y + i - r][x] * k[i] for i in range(2 * r + 1) if 0 <= y + i - r < ch)
+                            for y in range(r, r + h) for x in range(r, r + w)]
+                diff = max(abs(a - b) for a, b in zip(got, want))
+                with self.subTest(how=how, sigma=sigma, polys=polys):
+                    self.assertLessEqual(diff, 1.5)
 
     # --- supersampled references ---------------------------------------------
 
