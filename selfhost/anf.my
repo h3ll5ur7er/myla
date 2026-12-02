@@ -85,6 +85,9 @@ fun arms_await(arms: [MatchArm]) -> bool {
     return false
 }
 
+#test(ExprOrBlock.EB_Expr(expr_of("1 + await f()")))[true]
+#test(ExprOrBlock.EB_Expr(expr_of("g(async () => await f())")))[false] // a lambda's await is the lambda's
+#test(ExprOrBlock.EB_Block(block_of("{ async let a = f() }")))[true]
 pub fun body_suspends(b: ExprOrBlock) -> bool {
     return match b {
         ExprOrBlock.EB_Expr(e) => has_await(e),
@@ -192,6 +195,7 @@ fun with_index_values(i: Expr, vs: [Expr], at: int32) -> (Expr, int32) {
     return (vs[at], at + 1)
 }
 
+#test(expr_of("a"), ExprKind.Name("b"))[Expr { id: expr_of("a").id, line: 1, col: 1, sp: expr_of("a").sp, kind: ExprKind.Name("b") }] // the id and the position kept
 fun with_kind(like: Expr, kind: ExprKind) -> Expr {
     return Expr { id: like.id, line: like.line, col: like.col, sp: like.sp, kind: kind }
 }
@@ -380,6 +384,7 @@ impl Norm {
     // something evaluated after it has an `await` (a later index, or the
     // call's arguments: `later`). Its variable and fields stay as they are,
     // so that what is written is the place, not a copy of it (H5).
+    #test(new_norm(500), expr_of("a.b[i]"), false)[expr_of("a.b[i]")]
     fun place(var self, t: Expr, later: bool) -> Expr {
         return match t.kind {
             ExprKind.GetField(x, f) => with_kind(t, ExprKind.GetField(self.place(x, later), f)),
@@ -398,6 +403,7 @@ impl Norm {
     }
 
     // `e` without an `await`: the statements it needs go to `out` first.
+    #test(new_norm(500), expr_of("f(1) + 2"))[expr_of("f(1) + 2")] // nothing awaits: as it is
     fun expr(var self, e: Expr) -> Expr {
         if !has_await(e) { return e }
         return match e.kind {
@@ -649,6 +655,7 @@ impl Norm {
         return Stmt { id: self.id(), line: like.line, col: like.col, sp: like.sp, kind: kind }
     }
 
+    #test(new_norm(500), expr_of("a"), ExprKind.Name("b"))[Expr { id: 500, line: 1, col: 1, sp: expr_of("a").sp, kind: ExprKind.Name("b") }] // a new id
     fun fresh(var self, like: Expr, kind: ExprKind) -> Expr {
         return Expr { id: self.id(), line: like.line, col: like.col, sp: like.sp, kind: kind }
     }
@@ -667,6 +674,7 @@ impl Norm {
     }
 
     // `let t = e` (or `var`), and the name `t`, with `e`'s type, in its place.
+    #test(new_norm(500), expr_of("f()"), "let")[Expr { id: 501, line: 1, col: expr_of("f()").col, sp: expr_of("f()").sp, kind: ExprKind.Name("%aw1") }] // the let took 500
     fun bind(var self, e: Expr, kind: str) -> Expr {
         let name = self.temp_name()
         self.out.push(Stmt { id: self.id(), line: e.line, col: e.col, sp: e.sp, kind: StmtKind.VarDecl(kind, name, None, e) })
@@ -676,6 +684,8 @@ impl Norm {
     }
 
     // `e` in a temporary, unless reading it later can't differ.
+    #test(new_norm(500), expr_of("x"))[expr_of("x")] // a name reads the same later
+    #test(new_norm(500), expr_of("f()"))[Expr { id: 501, line: 1, col: expr_of("f()").col, sp: expr_of("f()").sp, kind: ExprKind.Name("%aw1") }]
     fun hoist(var self, e: Expr) -> Expr {
         if is_simple(e) { return e }
         return self.bind(e, "let")
