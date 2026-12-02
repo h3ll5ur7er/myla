@@ -1235,6 +1235,7 @@ fun assemble(w: int, h: int, depth: int, ctype: int, plte: [uint8], trns: [uint8
 // gray if every pixel is gray, without alpha if every pixel is opaque. An
 // image of no pixels, or whose samples don't fill it, is a failure.
 #test(Image { width: 1, height: 1, layout: Layout.Rgba, data: [9u8, 9u8, 9u8, 255u8] }, 6, Filter.NoFilter)[unhex("89504e470d0a1a0a0000000d49484452000000010000000108000000003a7e9b550000000a49444154789c63e00400000b000ac32bee920000000049454e44ae426082")] // opaque gray: colour type 0
+#track_caller
 pub fun encode(img: Image8, level: int = 6, filter: Filter = Filter.Adaptive) -> [uint8] {
     if let Some(why) = encode_problem(img.width, img.height, img.layout.channels(), img.data.len()) {
         panic(f"png.encode: {why}")
@@ -1246,6 +1247,7 @@ pub fun encode(img: Image8, level: int = 6, filter: Filter = Filter.Adaptive) ->
 
 // The PNG of `img` with 16-bit samples, as `encode` writes it.
 #test(Image { width: 1, height: 1, layout: Layout.Rgb, data: [1u16, 258u16, 65535u16] }, 6, Filter.NoFilter)[unhex("89504e470d0a1a0a0000000d4948445200000001000000011002000000c0e78f9d0000000f49444154789c6360606464faff1f000313020383c42a210000000049454e44ae426082")]
+#track_caller
 pub fun encode16(img: Image16, level: int = 6, filter: Filter = Filter.Adaptive) -> [uint8] {
     if let Some(why) = encode_problem(img.width, img.height, img.layout.channels(), img.data.len()) {
         panic(f"png.encode16: {why}")
@@ -1288,6 +1290,7 @@ fun index_depth(colors: int) -> int {
 // 256 colours, an image of no pixels or indices that don't fill it is a
 // failure.
 #test(Indexed { width: 3, height: 1, palette: [image.rgb(255u8, 0u8, 0u8), image.rgba(0u8, 0u8, 255u8, 128u8)], indices: [0u8, 1u8, 0u8] }, 6)[unhex("89504e470d0a1a0a0000000d4948445200000003000000010103000000212e86f700000006504c5445ff00000000ff6ca1fd8e0000000274524e53ff80080fb36a0000000a49444154789c63700000004200412937f4ef0000000049454e44ae426082")]
+#track_caller
 pub fun encode_indexed(ix: Indexed, level: int = 6) -> [uint8] {
     if let Some(why) = encode_problem(ix.width, ix.height, 1, ix.indices.len()) {
         panic(f"png.encode_indexed: {why}")

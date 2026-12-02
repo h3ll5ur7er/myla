@@ -38,6 +38,7 @@ const MOST: int = 1073741824
 // An empty deque whose first push makes room for `n` elements, so that it
 // doesn't grow again before it holds more. A negative `n` or one past 2^30
 // is a runtime error (D184).
+#track_caller
 pub fun with_capacity<T>(n: int) -> Deque<T> {
     if n < 0 {
         panic(f"deque.with_capacity: capacity {n} is negative")
@@ -150,6 +151,7 @@ impl<T> Deque<T> {
 
     // Sets the element `i` places from the front to `v`; an `i` out of
     // bounds is a failure, as it is for a list.
+    #track_caller
     fun set(var self, i: int, v: T) {
         if i < 0 || i >= self.n {
             panic(f"deque index {i} out of bounds for length {self.n}")

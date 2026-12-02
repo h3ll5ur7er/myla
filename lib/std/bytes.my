@@ -1069,6 +1069,7 @@ pub fun jpeg_writer() -> MsbBitWriter {
 
 impl MsbBitWriter {
     // The low `k` bits of `v` (`k` from 0 to 32), the highest first.
+    #track_caller
     fun put_bits(var self, v: uint32, k: int) {
         if k < 0 || k > 32 { panic(f"put_bits: {k} bits is outside 0 to 32") }
         self.acc = (self.acc << (k as uint64)) | ((v as uint64) & ((1u64 << (k as uint64)) - 1u64))
@@ -1135,6 +1136,7 @@ pub fun lsb_writer() -> LsbBitWriter {
 
 impl LsbBitWriter {
     // The low `k` bits of `v` (`k` from 0 to 32), the lowest first.
+    #track_caller
     fun put_bits(var self, v: uint32, k: int) {
         if k < 0 || k > 32 { panic(f"put_bits: {k} bits is outside 0 to 32") }
         self.acc = self.acc | (((v as uint64) & ((1u64 << (k as uint64)) - 1u64)) << (self.n as uint64))

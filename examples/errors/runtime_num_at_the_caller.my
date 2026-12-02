@@ -1,0 +1,10 @@
+//~ runtime error: to_radix: radix 37 is not between 2 and 36
+//~ native: runtime error: to_radix: radix 37 is not between 2 and 36
+//~ span: num.to_radix(255, 37)
+// A mistake in the call of std.num points at the call, not into the
+// library (`#track_caller`, MYLA-628).
+import std.num as num
+
+fun main() {
+    let s = num.to_radix(255, 37)
+}

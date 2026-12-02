@@ -1,0 +1,5 @@
+runtime error: to_digit: radix must be from 2 to 36, not 40
+  --> examples/errors/runtime_char_at_the_caller.my:7:25
+  |
+7 |     let d = '7'.to_digit(40)
+  |             ^^^^^^^^^^^^^^^^

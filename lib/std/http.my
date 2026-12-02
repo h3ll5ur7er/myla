@@ -809,6 +809,7 @@ impl Request {
     // (D184).
     #test(request("GET", "/"), -1, 5)[panic("with_limits: header_bytes -1 is negative")]
     #test(request("GET", "/"), 5, -2)[panic("with_limits: body_bytes -2 is negative")]
+    #track_caller
     fun with_limits(self, header_bytes: int, body_bytes: int) -> Request {
         if header_bytes < 0 {
             panic(f"with_limits: header_bytes {header_bytes} is negative")
@@ -4174,6 +4175,7 @@ pub struct Router {
 // A router of the routes under `base` ("" or "/" for the root, "/api"),
 // which is literal: a brace in it (a parameter) is a runtime error.
 #test("/api/{v}")[panic("http.router: the base '/api/{v}' has a brace: a base is literal")]
+#track_caller
 pub fun router(base: str) -> Router {
     if base.contains("{") || base.contains("}") {
         panic(f"http.router: the base '{base}' has a brace: a base is literal")
@@ -4186,12 +4188,14 @@ impl Router {
     // router's base); one for the same method and pattern is replaced. A
     // malformed pattern is a runtime error (`pattern_problem`).
     #test(router(""), "GET", "/files/{p:path}/meta", (req: Request) => response(200, ""))[panic("http: the route pattern '/files/{p:path}/meta': {p:path} isn't the last segment, and a path parameter takes the rest of the path")]
+    #track_caller
     fun route(var self, method: str, path: str, handler: (Request) -> Response) {
         self.add_route(method, path, handler, false)
     }
 
     // `route`, `reserved` letting a parameter's name start with `%` (the
     // router's own: `static_files`' `{%file:path}`).
+    #track_caller
     fun add_route(var self, method: str, path: str, handler: (Request) -> Response, reserved: bool) {
         let problem = pattern_problem(path, reserved)
         if problem != "" {
@@ -4200,22 +4204,27 @@ impl Router {
         self.routes[method + " " + path] = Route { method: method, path: path, handler: handler, mount: false }
     }
 
+    #track_caller
     fun get(var self, path: str, handler: (Request) -> Response) {
         self.route("GET", path, handler)
     }
 
+    #track_caller
     fun post(var self, path: str, handler: (Request) -> Response) {
         self.route("POST", path, handler)
     }
 
+    #track_caller
     fun put(var self, path: str, handler: (Request) -> Response) {
         self.route("PUT", path, handler)
     }
 
+    #track_caller
     fun patch(var self, path: str, handler: (Request) -> Response) {
         self.route("PATCH", path, handler)
     }
 
+    #track_caller
     fun delete(var self, path: str, handler: (Request) -> Response) {
         self.route("DELETE", path, handler)
     }
@@ -4236,6 +4245,7 @@ impl Router {
     // device's name (`nul`, `con.txt`), a name ending in a dot or a space,
     // one with `:` and the like, or a short name's (`~1`);
     // `served_segments` has the rules.
+    #track_caller
     fun static_files(var self, prefix: str, dir: str, dot_files: bool = false) {
         let d = dir
         self.add_route("GET", prefix + "/{%file:path}", (req: Request) => file_response(d, req.param("%file"), dot_files), true)

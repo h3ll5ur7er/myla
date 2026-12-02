@@ -116,6 +116,7 @@ pub fun nanos(n: int64) -> Duration {
 #test(9223372036854775i64)[Duration { ns: 9223372036854775000i64 }]
 #test(9223372036854776i64)[panic("time.micros: 9223372036854776 is past a Duration's range (about 292 years)")]
 #test(-9223372036854776i64)[panic("time.micros: -9223372036854776 is past a Duration's range (about 292 years)")]
+#track_caller
 pub fun micros(n: int64) -> Duration {
     return scaled(n, NS_PER_US, "time.micros")
 }
@@ -123,6 +124,7 @@ pub fun micros(n: int64) -> Duration {
 // `n` milliseconds.
 #test(250i64)[Duration { ns: 250000000i64 }]
 #test(9223372036855i64)[panic("time.millis: 9223372036855 is past a Duration's range (about 292 years)")]
+#track_caller
 pub fun millis(n: int64) -> Duration {
     return scaled(n, NS_PER_MS, "time.millis")
 }
@@ -131,6 +133,7 @@ pub fun millis(n: int64) -> Duration {
 #test(-2i64)[Duration { ns: -2000000000i64 }]
 #test(-9223372036i64)[Duration { ns: -9223372036000000000i64 }]
 #test(-9223372037i64)[panic("time.seconds: -9223372037 is past a Duration's range (about 292 years)")]
+#track_caller
 pub fun seconds(n: int64) -> Duration {
     return scaled(n, NS_PER_S, "time.seconds")
 }
@@ -138,6 +141,7 @@ pub fun seconds(n: int64) -> Duration {
 // `n` minutes.
 #test(2i64)[Duration { ns: 120000000000i64 }]
 #test(153722868i64)[panic("time.minutes: 153722868 is past a Duration's range (about 292 years)")]
+#track_caller
 pub fun minutes(n: int64) -> Duration {
     return scaled(n, NS_PER_MIN, "time.minutes")
 }
@@ -146,12 +150,14 @@ pub fun minutes(n: int64) -> Duration {
 #test(1i64)[Duration { ns: 3600000000000i64 }]
 #test(2562047i64)[Duration { ns: 9223369200000000000i64 }]
 #test(3000000i64)[panic("time.hours: 3000000 is past a Duration's range (about 292 years)")] // M18: wrapped
+#track_caller
 pub fun hours(n: int64) -> Duration {
     return scaled(n, NS_PER_H, "time.hours")
 }
 
 // `n` units of `unit` nanoseconds, or a runtime error of the function `name`
 // past a Duration's range (D184).
+#track_caller
 fun scaled(n: int64, unit: int64, name: str) -> Duration {
     return match n.checked_mul(unit) {
         Some(ns) => Duration { ns: ns }
@@ -161,6 +167,7 @@ fun scaled(n: int64, unit: int64, name: str) -> Duration {
 
 // The nanoseconds of a result, or a runtime error that `what` is past a
 // Duration's range (D184).
+#track_caller
 fun in_range(r: Option<int64>, what: str) -> int64 {
     return match r {
         Some(ns) => ns
@@ -223,6 +230,7 @@ impl Duration {
     #test(Duration { ns: 9223372036854775807i64 }, 2i64)[panic("Duration.mul_int: the product is past a Duration's range (about 292 years)")]
     #test(Duration { ns: -9223372036854775807i64 - 1 }, -1i64)[panic("Duration.mul_int: the product is past a Duration's range (about 292 years)")]
     #test(Duration { ns: -9223372036854775807i64 - 1 }, 1i64)[Duration { ns: -9223372036854775807i64 - 1 }]
+    #track_caller
     fun mul_int(self, k: int64) -> Duration {
         return Duration { ns: in_range(self.ns.checked_mul(k), "Duration.mul_int: the product") }
     }
@@ -231,6 +239,7 @@ impl Duration {
     #test(Duration { ns: -9223372036854775807i64 - 1 }, -1i64)[panic("Duration.div_int: the quotient is past a Duration's range (about 292 years)")]
     #test(Duration { ns: 5i64 }, 0i64)[panic("Duration.div_int: k is 0")]
     #test(Duration { ns: 9223372036854775807i64 }, -1i64)[Duration { ns: -9223372036854775807i64 }]
+    #track_caller
     fun div_int(self, k: int64) -> Duration {
         if k == 0 {
             panic("Duration.div_int: k is 0")
@@ -412,6 +421,7 @@ impl Instant {
     // The time from `earlier` to this reading (negative if `earlier` is later).
     #test(Instant { ns: 5i64 }, Instant { ns: 2i64 })[Duration { ns: 3i64 }]
     #test(Instant { ns: 9223372036854775807i64 }, Instant { ns: -1i64 })[panic("Instant.since: the time is past a Duration's range (about 292 years)")]
+    #track_caller
     fun since(self, earlier: Instant) -> Duration {
         return Duration { ns: in_range(self.ns.checked_sub(earlier.ns), "Instant.since: the time") }
     }

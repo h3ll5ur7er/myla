@@ -1,0 +1,10 @@
+//~ runtime error: a 2x2 kernel needs 4 weights, not 1
+//~ native: runtime error: a 2x2 kernel needs 4 weights, not 1
+//~ span: imgproc.kernel(2, 2, [1.0f32])
+// A mistake in the call of std.imgproc points at the call, not into the
+// library (`#track_caller`, MYLA-628).
+import std.imgproc as imgproc
+
+fun main() {
+    let k = imgproc.kernel(2, 2, [1.0f32])
+}

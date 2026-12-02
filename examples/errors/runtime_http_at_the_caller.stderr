@@ -1,0 +1,5 @@
+runtime error: with_limits: header_bytes -1 is negative
+  --> examples/errors/runtime_http_at_the_caller.my:9:65
+  |
+9 |     let r = http.request("GET", "http://localhost/").with_limits(-1, 0)
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

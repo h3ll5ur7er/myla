@@ -1,0 +1,5 @@
+runtime error: std.str.pad_start: width = 2147483647 makes more than a str holds
+  --> examples/errors/runtime_str_at_the_caller.my:7:27
+  |
+7 |     let s = "ab".pad_start(2147483647, 'é')
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

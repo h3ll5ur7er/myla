@@ -1,0 +1,11 @@
+//~ runtime error: unionfind.find: element 9 is out of range for 3 elements
+//~ native: runtime error: unionfind.find: element 9 is out of range for 3 elements
+//~ span: u.find(9)
+// A mistake in the call of std.unionfind points at the call, not into the
+// library (`#track_caller`, MYLA-628).
+import std.unionfind as unionfind
+
+fun main() {
+    var u = unionfind.new(3)
+    let r = u.find(9)
+}

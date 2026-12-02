@@ -384,6 +384,7 @@ fun encoded(img: Image8, f: Format, quality: int) -> Result<[uint8], ImageError>
 // is a failure; `save` gives `Unsupported` for it instead.
 #test(Image { width: 2, height: 1, layout: Layout.Gray, data: [7u8, 200u8] }, Format.Pnm, 90)[[80u8, 53u8, 10u8, 50u8, 32u8, 49u8, 10u8, 50u8, 53u8, 53u8, 10u8, 7u8, 200u8]]
 #test(Image { width: 1, height: 1, layout: Layout.Rgb, data: [1u8, 2u8, 3u8] }, Format.Qoi, 90)[[113u8, 111u8, 105u8, 102u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 1u8, 3u8, 0u8, 162u8, 121u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8]] // a luma difference from black
+#track_caller
 pub fun encode(img: Image8, f: Format, quality: int = 90) -> [uint8] {
     return match encoded(img, f, quality) {
         Ok(b) => b
@@ -406,6 +407,7 @@ fun encoded16(img: Image16, f: Format, quality: int) -> Result<[uint8], ImageErr
 // (`img.to_u8()`) and written by `encode`.
 #test(Image { width: 2, height: 1, layout: Layout.Gray, data: [258u16, 65535u16] }, Format.Pnm, 90)[[80u8, 53u8, 10u8, 50u8, 32u8, 49u8, 10u8, 54u8, 53u8, 53u8, 51u8, 53u8, 10u8, 1u8, 2u8, 255u8, 255u8]]
 #test(Image { width: 1, height: 1, layout: Layout.Rgb, data: [257u16, 514u16, 65535u16] }, Format.Qoi, 90)[[113u8, 111u8, 105u8, 102u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 1u8, 3u8, 0u8, 162u8, 117u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8]] // rounded to (1, 2, 255), a luma difference
+#track_caller
 pub fun encode16(img: Image16, f: Format, quality: int = 90) -> [uint8] {
     return match encoded16(img, f, quality) {
         Ok(b) => b

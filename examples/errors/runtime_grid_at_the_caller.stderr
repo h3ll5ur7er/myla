@@ -1,0 +1,5 @@
+runtime error: grid position (5, 1) out of bounds for 2 by 2
+  --> examples/errors/runtime_grid_at_the_caller.my:10:10
+   |
+10 |     g.set((5, 1), 7)
+   |     ^^^^^^^^^^^^^^^^

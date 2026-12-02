@@ -1,0 +1,5 @@
+runtime error: bit set size -1 is negative
+  --> examples/errors/runtime_bitset_at_the_caller.my:9:25
+  |
+9 |     let b = bitset.fixed(-1)
+  |             ^^^^^^^^^^^^^^^^

@@ -982,6 +982,7 @@ pub fun zip_list(b: [uint8]) -> Result<[ZipFile], ArchiveError> {
 // bytes is `TooLarge`, before its data is read; a deflate entry is
 // decompressed up to its size and no further, so its data can't take more
 // memory than its size says.
+#track_caller
 pub fun zip_data(b: [uint8], f: ZipFile, max_output: int = 0x7FFFFFFF) -> Result<[uint8], ArchiveError> {
     if max_output < 0 { panic(f"archive.zip_data: max_output {max_output} is below 0") }
     if (f.flags & 1) != 0 { return Err(ArchiveError.Encrypted) }
@@ -1044,6 +1045,7 @@ pub fun zip_data(b: [uint8], f: ZipFile, max_output: int = 0x7FFFFFFF) -> Result
     "52e3513d8d0a00000017000000070000000000000000000000a48122000000642f622e747874504b0506000000000200" +
     "020065000000510000000000"), 23)[Ok([zip_dir("d", 1609459200), zip_entry("d/b.txt", bytes_m.from_str("hello hello hello hello"), 1609459200)])]
 #test(bytes_m.from_str("PK"), -1)[panic("archive.zip_read: max_output -1 is below 0")]
+#track_caller
 pub fun zip_read(b: [uint8], max_output: int = 0x7FFFFFFF) -> Result<[Entry], ArchiveError> {
     if max_output < 0 { panic(f"archive.zip_read: max_output {max_output} is below 0") }
     let files = zip_list(b)?

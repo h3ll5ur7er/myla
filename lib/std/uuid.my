@@ -126,6 +126,7 @@ pub fun v7() -> Uuid {
     return v7_of(ms, a, b)
 }
 
+#track_caller
 fun check_ms(ms: int64) {
     if ms < 0 || ms > MAX_MS {
         panic(f"v7: the time {ms} ms is outside 0 to {MAX_MS}")
@@ -158,6 +159,7 @@ impl Generator {
     #test(generator(random.seeded(1)), 1645557742000i64)[Uuid { hi: 0x017f22e279b070c5u64, lo: 0x853b559647364ceau64 }]
     #test(generator(random.seeded(1)), -1i64)[panic("v7: the time -1 ms is outside 0 to 281474976710655")]
     #test(generator(random.seeded(1)), 281474976710656i64)[panic("v7: the time 281474976710656 ms is outside 0 to 281474976710655")]
+    #track_caller
     fun v7(var self, unix_ms: int64) -> Uuid {
         check_ms(unix_ms)
         let a = self.rng.next_u64()

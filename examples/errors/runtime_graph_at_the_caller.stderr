@@ -1,0 +1,5 @@
+runtime error: bfs_dense: start 5 is out of range for 3 nodes
+  --> examples/errors/runtime_graph_at_the_caller.my:9:28
+  |
+9 |     let d = graph.bfs_dense(3, 5, (u: int) => [u])
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

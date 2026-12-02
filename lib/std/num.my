@@ -1274,6 +1274,7 @@ fun exact_decimal(v: float64) -> Decimal {
 #test(-1.5, 1)["-1.5"]
 #test(1.5, -1)[panic("format_fixed: prec -1 is negative")]
 #test(5e-324, -2147483648)[panic("format_fixed: prec -2147483648 is negative")]
+#track_caller
 pub fun format_fixed(x: float64, prec: int32) -> str {
     if prec < 0 {
         panic(f"format_fixed: prec {prec} is negative")
@@ -1431,6 +1432,7 @@ fun digit_value(c: uint8) -> uint64 {
 }
 
 // A radix outside 2 to 36 is a runtime error of the function `name`.
+#track_caller
 fun check_radix(name: str, radix: int) {
     if radix < 2 || radix > 36 {
         panic(f"{name}: radix {radix} is not between 2 and 36")
@@ -1438,6 +1440,7 @@ fun check_radix(name: str, radix: int) {
 }
 
 // A negative width is a runtime error of the function `name`.
+#track_caller
 fun check_width(name: str, width: int) {
     if width < 0 {
         panic(f"{name}: width {width} is negative")
@@ -1564,6 +1567,7 @@ fun radix_digits(n: uint64, r: uint64, width: int, negative: bool) -> str {
 #test("99999999999999999999x", 10)[Err(ParseIntError.InvalidDigit(20))] // a bad digit before an overflow
 #test("1", 1)[panic("parse_int_radix: radix 1 is not between 2 and 36")]
 #test("1", 37)[panic("parse_int_radix: radix 37 is not between 2 and 36")]
+#track_caller
 pub fun parse_int_radix(s: str, radix: int) -> Result<int64, ParseIntError> {
     check_radix("parse_int_radix", radix)
     let mag = parse_magnitude(s, radix, 9223372036854775807u64, 9223372036854775808u64)?
@@ -1616,6 +1620,7 @@ pub fun parse_uint64(s: str) -> Result<uint64, ParseIntError> {
 #test("", 16)[Err(ParseIntError.Empty)]
 #test("0b1", 2)[Err(ParseIntError.InvalidDigit(1))]
 #test("1", 0)[panic("parse_uint64_radix: radix 0 is not between 2 and 36")]
+#track_caller
 pub fun parse_uint64_radix(s: str, radix: int) -> Result<uint64, ParseIntError> {
     check_radix("parse_uint64_radix", radix)
     return parse_magnitude(s, radix, 18446744073709551615u64, 0u64)
@@ -1640,6 +1645,7 @@ pub fun parse_uint64_radix(s: str, radix: int) -> Result<uint64, ParseIntError> 
 #test(-9223372036854775807i64 - 1i64, 36)["-1y2p0ij32e8e8"]
 #test(-1i64, 3)["-1"]
 #test(10i64, 37)[panic("to_radix: radix 37 is not between 2 and 36")]
+#track_caller
 pub fun to_radix(n: int64, radix: int) -> str {
     check_radix("to_radix", radix)
     if n < 0 { return radix_digits((n as uint64).wrapping_neg(), radix as uint64, 0, true) }
@@ -1656,6 +1662,7 @@ pub fun to_radix(n: int64, radix: int) -> str {
 #test(0u64, 7)["0"]
 #test(35u64, 36)["z"]
 #test(1u64, 1)[panic("to_radix_u64: radix 1 is not between 2 and 36")]
+#track_caller
 pub fun to_radix_u64(n: uint64, radix: int) -> str {
     check_radix("to_radix_u64", radix)
     return radix_digits(n, radix as uint64, 0, false)
@@ -1675,6 +1682,7 @@ pub fun to_radix_u64(n: uint64, radix: int) -> str {
 #test(18446744073709551615u64, 20)["0000ffffffffffffffff"]
 #test(3735928559u64, 16)["00000000deadbeef"]
 #test(255u64, 40)["00000000000000000000000000000000000000ff"] // in bulk past 16
+#track_caller
 pub fun to_hex(n: uint64, width: int = 0) -> str {
     check_width("to_hex", width)
     return radix_digits(n, 16, width, false)
@@ -1689,6 +1697,7 @@ pub fun to_hex(n: uint64, width: int = 0) -> str {
 #test(18446744073709551615u64, 0)["1111111111111111111111111111111111111111111111111111111111111111"]
 #test(9223372036854775808u64, 64)["1000000000000000000000000000000000000000000000000000000000000000"]
 #test(5u64, -2147483647)[panic("to_binary: width -2147483647 is negative")] // M18: a 2 GB string natively
+#track_caller
 pub fun to_binary(n: uint64, width: int = 0) -> str {
     check_width("to_binary", width)
     return radix_digits(n, 2, width, false)

@@ -1,0 +1,5 @@
+runtime error: archive.zip_read: max_output -1 is below 0
+  --> examples/errors/runtime_archive_at_the_caller.my:9:29
+  |
+9 |     let r = archive.zip_read([], -1)
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^
