@@ -517,6 +517,8 @@ class LspRequestScenarios(LspRequestHelpers):
         labels = self.labels(uri, 6, 4)
         self.assertLessEqual({"fun", "match", "float64", "char", "P", "E", "get", "main"}, labels)
         self.assertNotIn("x", labels)
+        # every keyword of the lexer, the soft ones too (MYLA-583)
+        self.assertLessEqual({"typealias", "become", "uint64", "defer"}, labels)
 
     def test_member_access_after_astral_characters(self):
         uri = self.open('fun main() {\n    let s = "😀" + p.\n    let t = "😀" + q\n}\n')

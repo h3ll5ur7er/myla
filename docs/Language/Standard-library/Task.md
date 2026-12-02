@@ -87,6 +87,27 @@ async fun main() {
 | `group<T, R>(body: async (Group<T>) -> R) -> R` (async) | Runs `body` with a [task group](#task-groups): tasks started, cancelled and collected one by one while it runs; the group's tasks are waited for when it ends |
 | `group_with<T, R>(o: GroupOptions, body: async (Group<T>) -> R) -> R` (async) | `group` with options: `group_options().limit(n)`, `.discard()` |
 
+The function `timeout` and the others take can be written as a block after the call (D320): one expression is the function's result, more statements its body.
+
+```myla
+import std.task as task
+
+async fun slow() -> int {
+    await task.sleep(1000)
+    return 1
+}
+
+async fun main() {
+    let quick = await task.timeout(500) { 2 + 3 }
+    let late = await task.timeout(10) { await slow() }
+    print(quick.unwrap_or(0))
+    print(late == None)
+}
+// output:
+// 5
+// true
+```
+
 `all` is written in Myla with `async let` alone, halving the list until one function is left, so the tasks nest about log2(len(fs)) deep. Cancelling is cooperative: the child decides where to stop ([[Language/Concurrency]]).
 
 ## Notifiers

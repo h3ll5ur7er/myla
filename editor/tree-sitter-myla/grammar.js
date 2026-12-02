@@ -4,7 +4,8 @@
 module.exports = grammar({
   name: 'myla',
   word: $ => $.identifier,
-  extras: $ => [/[ \t\r]/, $.comment],
+  externals: $ => [$._nl, $._cont_nl],
+  extras: $ => [/[ \t\r]/, $.comment, $._cont_nl],
   inline: $ => [$._cond, $._expression, $._trailing_block, $._guard],
   conflicts: $ => [
     [$._primary, $.lambda_param],
@@ -38,7 +39,6 @@ module.exports = grammar({
     string_content: $ => token.immediate(prec(1, /(?:(?:(?:[^"{}\\\n])|(?:\\(?:n|t|r|0|\\|"|'|u\{(?:(?:[0-9a-fA-F]))+\}))))+/)),
     format_spec: $ => token(/:(?:(?:[^"{}\\\n]))*/),
     comment: $ => token(/(?:\/\/(?:(?:[^\n]))*|\/\*(?:(?:[^*]))*(?:(?:\*)+(?:[^*\/])(?:(?:[^*]))*)*(?:\*)+\/)/),
-    _nl: $ => token(/\n/),
     _sep: $ => choice($._nl, ';'),
     declaration: $ => choice(seq(optional($._attribute_rep), choice(seq(optional('pub'), $._item_decl), $.impl_decl)), $.import_decl, seq('pub', $.pub_import)),
     _item_decl: $ => choice($.struct_decl, $.enum_decl, $.fun_decl, $.trait_decl, $.typealias_decl, $.const_decl),
