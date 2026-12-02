@@ -12,3 +12,5 @@ To reproduce: build `test_windows.HELPER` for x86_64-windows, run `sleep 3000` u
 
 - [ ] `poller_wait` and the poll's path take no cell of the heap (the thread's own words, a list kept by the poller)
 - [ ] A count of the chunks an idle 16-worker program reserves, before and after
+
+**2026-12-02 (lane N, round 8 wave 2):** not started. The platform's half (`poller_wait`'s `got` word and `win_call`'s argument block kept in the poller's block, `poller_drain`'s list of handles kept by the poller) is in `lib/std/platform_windows.my`, but std.rt's `poll_events`, which builds the list of frames woken, is std.rt's, which another lane was editing this round; and the measurement (the chunks an idle 16-worker program reserves) needs the count before and after. Left for a round where both files can change together.

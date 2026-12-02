@@ -13,7 +13,9 @@ must be exactly what it prints:
 
 (`//` alone stands for an empty line). Blocks that are deliberately pieces of
 a program are marked `myla fragment` and only kept apart; blocks that are
-deliberately wrong are marked `myla error` and must fail to check. The
+deliberately wrong are marked `myla error` and must fail to check. A block
+using what the host lacks (`_HOST_LACKS`: Unix-domain sockets on Windows) is
+checked there but not run. The
 convention is on the wiki page Development/Conventions. The skill's two copies
 (`.claude/skills/myla/` and `.agents/skills/myla/`) must be identical."""
 import filecmp
@@ -33,6 +35,10 @@ _FENCE = re.compile(r"^(\s*)```(\S*)[ \t]*(.*)$")
 _MAIN = re.compile(r"^(async )?fun main\(", re.M)
 _SKILL = os.path.join(_REPO, ".claude", "skills", "myla")
 _SKILL_MIRROR = os.path.join(_REPO, ".agents", "skills", "myla")
+# What a block may use that the host hasn't, and why: such a block is checked
+# there but not run (Unix-domain sockets are `Unsupported` on Windows, MYLA-1040)
+_HOST_LACKS = [(re.compile(r"\bunix_(listen|connect)"), os.name == "nt",
+                "Windows has no Unix-domain sockets in std.net (MYLA-1040)")]
 
 
 def skill_files(root: str) -> list[str]:
@@ -112,6 +118,8 @@ class DocBlocks(unittest.TestCase):
                 want = expected_output(source)
                 if not _MAIN.search(source):
                     self.assertIsNone(want, "an output section without a main")
+                    continue
+                if any(lacking and uses.search(source) for uses, lacking, _ in _HOST_LACKS):
                     continue
                 ran = self.run_myla("run", file, cwd=tmp)
                 self.assertEqual(ran.returncode, 0, ran.stderr)

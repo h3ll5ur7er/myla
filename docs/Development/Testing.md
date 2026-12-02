@@ -24,6 +24,8 @@ python3 scripts/test-target.py wasm32-wasi test_slices   # one suite, built for 
 python3 scripts/test-target.py x86_64-windows            # the suites built for Windows, run under Wine (MYLA-702)
 ```
 
+Wine on a machine of your own (2026-12-02, Ubuntu 24.04's Wine 9.0): as root in a container without a login session, make `/run/user/0` (mode 0700) first, or every Wine program dies with `free(): invalid pointer` as it starts its server (Wine 9.0's fallback for a missing runtime directory). Unset `TMPDIR` (and `TEMP`, `TMP`) where the environment sets them to a Unix path: Wine passes them to its programs, and std.fs's `temp_root` takes `%TMPDIR%` first on Windows, so the temporary-directory cases of test_windows fail with `/tmp\…`. CI's runners set neither.
+
 The suites can't show what Wine isn't (D213): `scripts/windows-runner.py` builds on Linux the programs CI's `windows` job runs on Windows itself, with what each must print and exit with, and runs them there; with `--wine` it runs them here, Wine standing in, the cases Wine can't show skipped with their reason ([[MYLA-708]]). On 4 cores at a load of about 6 (2026-11-16, `c16e080` with MYLA-708's terminal cases) the build took 10 s and the run with `--runs 3`, as CI runs it, 56 s:
 
 ```bash

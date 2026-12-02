@@ -2,7 +2,7 @@
 id: MYLA-760
 title: "A key at a time on Windows' console: Enter is a CR, where Linux gives a LF"
 type: bug
-status: todo
+status: review
 priority: low
 labels: [platforms, windows]
 ---
@@ -32,4 +32,12 @@ fun main() {
 `hi` and Enter typed after `ready`: Linux prints ` 104 105 10`; Windows' console is expected to give ` 104 105 13` (to be confirmed on [[MYLA-708]]'s runner).
 
 - [ ] What Windows' console gives in this mode, on the runner (a case of `RUNNER_CASES`)
-- [ ] If it is the CR: std.platform's `read` of the console with processed input and without line input gives a CR as `\n`, as `ICRNL` does (raw mode, which clears processed input too, keeps it: std.term's `Key.Enter`)
+- [x] If it is the CR: std.platform's `read` of the console with processed input and without line input gives a CR as `\n`, as `ICRNL` does (raw mode, which clears processed input too, keeps it: std.term's `Key.Enter`)
+
+## Evidence
+
+(lane N, round 8 wave 2, 2026-12-02)
+
+- **Fix** (`lib/std/platform_windows.my`, `read`): a read of a standard stream that is the console in a key-at-a-time mode (`key_at_a_time`: ENABLE_PROCESSED_INPUT without ENABLE_LINE_INPUT, std.term's cbreak mode) gives each CR as `\n`, as Linux's ICRNL; raw mode (no processed input) keeps the CR for `Key.Enter`; the CR is looked for first (`first_cr`), so the console's mode is asked only for a read that holds one. `key_at_a_time`'s cases: `myla test lib/std/platform_windows.my --stdlib lib --target x86_64-windows --only key_at_a_time` 6/6.
+- **Under Wine, made to show the console's CR**: the task's note holds (the pseudo-terminal's ICRNL makes Enter a LF before Wine's console sees it), but with ICRNL cleared on the pty after the program is in cbreak mode, Wine's console hands the program the CR. `test_windows.Console.test_enter_a_key_at_a_time` does that: before the fix it read `read 104 105 13`, after `read 104 105 10`. The whole `test_windows` suite passes under Wine (`scripts/test-target.py x86_64-windows test_windows`, 169 s).
+- **Windows itself**: a runner case, `terminal/13-cbreak` (RUNNER_CASES: `h`, `i`, Enter typed into a real console with WriteConsoleInputW), expects `cbreak line 0 processed 1` / `read 104 105 10`. Under Wine the runner skips its console cases (they need Windows' Python); it runs on CI's `windows` job. The first box (what Windows' console gives without the fix) is answered by Wine's console with the pty's ICRNL off (the CR); the runner case confirms the fixed behaviour on Windows on its first run.
