@@ -57,11 +57,11 @@ c.fill_masks(cache.masks(l, 4.0, 2.0), Paint.Solid(image.rgb(0u8, 0u8, 0u8)))
 pub fun parse(b: [uint8], index: int = 0) -> Result<Font, FontError>   // index: a face of a .ttc collection
 pub fun face_count(b: [uint8]) -> int                                 // a collection's faces, 1 for a font, 0 for neither
 pub struct Font { family: str, style: str, units_per_em: int, ascender: int, descender: int, line_gap: int,
-    glyph_count: int, … }
+    glyph_count: int, weight: int, italic: bool, … }
 pub enum FontError { Truncated, BadSignature, MissingTable(str), Unsupported(str), Corrupt(str), NoFace(int) }
 ```
 
-`parse` reads the tables `head`, `hhea`, `hmtx`, `maxp`, `cmap`, `loca` and `glyf`, which a font must have, and `kern`, `name` and `OS/2` when it has them. It checks where each table is and that the arrays it uses fit, and keeps the file's bytes: the glyphs are read when they are asked for, so parsing takes a few microseconds whatever the font's size. `family` and `style` are the names 1 and 2 of the `name` table: a Windows Unicode record (UTF-16, English first), else a Unicode one, else a Mac Roman one; `""` without a `name` table. `ascender`, `descender` (negative) and `line_gap` are `hhea`'s, or `OS/2`'s typographic metrics when its `USE_TYPO_METRICS` bit says so. Every value is in font units, `units_per_em` to the em, y up from the baseline.
+`parse` reads the tables `head`, `hhea`, `hmtx`, `maxp`, `cmap`, `loca` and `glyf`, which a font must have, and `kern`, `name` and `OS/2` when it has them. It checks where each table is and that the arrays it uses fit, and keeps the file's bytes: the glyphs are read when they are asked for, so parsing takes a few microseconds whatever the font's size. `family` and `style` are the names 1 and 2 of the `name` table: a Windows Unicode record (UTF-16, English first), else a Unicode one, else a Mac Roman one; `""` without a `name` table. `ascender`, `descender` (negative) and `line_gap` are `hhea`'s, or `OS/2`'s typographic metrics when its `USE_TYPO_METRICS` bit says so. Every value is in font units, `units_per_em` to the em, y up from the baseline. `weight` is the face's weight class (100 thin to 900 black: 400 regular, 700 bold), `OS/2`'s `usWeightClass` (1 to 9 read as hundreds), else 700 or 400 by `head`'s `macStyle` bold bit; `italic` is `OS/2`'s `fsSelection` bit ITALIC or OBLIQUE, or `macStyle`'s italic bit.
 
 `FontError` is a bare enum with `message()` and `Format` (D168), separate from std.image's `ImageError`: a font is no image, and its errors name tables and faces. `Truncated` is a file that ends inside its header, its table directory or a table; `BadSignature` one that is no TrueType font; `MissingTable("glyf")` a table the font needs; `Unsupported` CFF outlines (an OpenType `OTTO` font) or a font without a Unicode `cmap` of format 4 or 12; `Corrupt` numbers out of their range (units per em outside 16 to 16384, a `loca` format other than 0 or 1, more horizontal metrics than glyphs); `NoFace(i)` a face index past the file's faces.
 
@@ -90,18 +90,101 @@ pub fun render_glyph(f: Font, g: int, px: float32, dx: float32 = 0.0) -> Mask   
 ```myla fragment
 pub fun layout(f: Font, text: str, px: float32, opts: LayoutOptions = layout_options()) -> TextLayout
 pub fun measure(f: Font, text: str, px: float32) -> (float32, float32)
-pub struct LayoutOptions { max_width: float32, align: Align, line_height: float32, tab: int, kerning: bool }
-pub fun layout_options() -> LayoutOptions   // no wrapping, Align.Left, 1.0, 4, kerned
+pub struct LayoutOptions { max_width: float32, align: Align, line_height: float32, tab: int, kerning: bool,
+    max_lines: int, truncation: Truncation, break_words: bool }
+pub fun layout_options() -> LayoutOptions   // no wrapping, Align.Left, 1.0, 4, kerned, any lines, nothing cut, words whole
 pub enum Align { Left, Center, Right }
-pub struct TextLayout { glyphs: [Placed], width: float32, height: float32, lines: int, px: float32 }
-pub struct Placed { glyph: int, x: float32, y: float32 }
+pub enum Truncation { None, End, Middle, Start }
+pub struct TextLayout { glyphs: [Placed], width: float32, height: float32, lines: int, px: float32,
+    text_lines: [TextLine], stops: [CaretStop], ascent: float32, descent: float32, truncated: bool }
+pub struct Placed { glyph: int, x: float32, y: float32, offset: int, face: int }
+pub struct TextLine { start: int, end: int, baseline: float32, x: float32, advance: float32 }
+pub struct CaretStop { offset: int, x: float32, line: int }
 ```
 
-`layout` places each character's glyph at its pen position: the pen moves by the glyphs' advances and the `kern` table's pairs (with `kerning`), in pixels, unrounded. A line ends at `\n` and, with a `max_width` other than 0, before a word that would pass it; a word wider than `max_width` stays whole on its line. Spaces at a break are dropped; spaces that start a paragraph indent it. A tab moves the pen to the next multiple of `tab` spaces' width. Lines are `line_height` times the font's line height apart (ascender minus descender plus line gap), the first baseline the ascender below the top. They are aligned within `max_width`, or within the widest line without one. Characters below U+0020 other than `\t` and `\n` are left out, and a character the font lacks is its `.notdef` glyph.
+`layout` places each character's glyph at its pen position: the pen moves by the glyphs' advances and the `kern` table's pairs (with `kerning`), in pixels, unrounded. A line ends at `\n` and, with a `max_width` other than 0, before a word that would pass it; a word wider than `max_width` stays whole on its line. Spaces at a break are dropped; spaces that start a paragraph indent it. A tab moves the pen to the next multiple of `tab` spaces' width. Lines are `line_height` times the font's line height apart (ascender minus descender plus line gap), the first baseline the ascender below the top. They are aligned within `max_width`, or within the widest line without one. Characters below U+0020 other than `\t` and `\n` are left out, and a character the font lacks is its `.notdef` glyph. With `break_words`, a word wider than `max_width` is broken between characters instead: as many as fit on each line, at least one.
 
-The result holds the placed glyphs (not the spaces, tabs and breaks), each at its pen position on its line's baseline from the layout's top left corner; `width`, the widest line's advance (trailing spaces not counted); `height`, from the first line's ascender to the last line's descender; the number of lines (0 for an empty text, 2 for a text that ends in `\n`); and the size. `measure` is `layout` with the default options, as `(width, height)`.
+The result holds the placed glyphs (not the spaces, tabs and breaks), each at its pen position on its line's baseline from the layout's top left corner, with the byte offset in the text of the character it shows and its face (0, or an index of a font set's faces); `width`, the widest line's advance (trailing spaces not counted); `height`, from the first line's ascender to the last line's descender; the number of lines (0 for an empty text, 2 for a text that ends in `\n`); and the size. `measure` is `layout` with the default options, as `(width, height)`.
 
-The `with_max_width`, `with_align`, `with_line_height`, `with_tab` and `with_kerning` methods give a changed copy of the options.
+The `with_max_width`, `with_align`, `with_line_height`, `with_tab`, `with_kerning`, `with_max_lines`, `with_truncation` and `with_break_words` methods give a changed copy of the options.
+
+### Truncation and a line limit
+
+A label that must fit can be cut instead of wrapped ([[MYLA-977]]). With `max_lines` other than 0 the lines past them are left out. With a `truncation` other than `None`, the last line kept is then cut and shows an ellipsis, `…` (U+2026), or three full stops when the font lacks it: `End` keeps as many characters of its paragraph (to the next `\n`) as fit `max_width` with the ellipsis after them, `Start` the ellipsis and as many of the text's last paragraph as fit, `Middle` the start and the end around it (a character of the start, then one of the end, while they fit). Spaces beside the ellipsis are dropped. Without a `max_width`, `End` keeps the line as it was and adds the ellipsis, `Start` shows the ellipsis and the text's last line, `Middle` both. A truncation also cuts a line wider than `max_width` (a word that didn't break) to fit it, at its end, middle or start. `truncated` is true when lines were left out or cut, so a view can offer the whole text in a tooltip.
+
+```myla fragment
+let opts = font.layout_options().with_max_width(110.0).with_max_lines(1)
+font.layout(f, label, 12.0, opts.with_truncation(Truncation.End))     // "The quick brown f…", truncated
+font.layout(f, label, 12.0, opts.with_truncation(Truncation.Middle))  // "The quick…lazy dog"
+font.layout(f, label, 12.0, opts.with_truncation(Truncation.Start))   // "…over the lazy dog"
+```
+
+A cut line's glyphs come from both sides of the text: each `Placed` keeps its character's offset, the ellipsis' glyphs have the offset of the first character hidden, and the hidden characters share one caret stop before the ellipsis, so `caret`, `offset_at` and `selection_rects` still work on the line, whose bytes run to the end of what it stands for (the text's end, for the last line kept). Lines left out without a truncation have one stop at the kept line's end.
+
+## Where every character is
+
+```myla fragment
+// l.caret(offset: int) -> (float32, float32, float32)         (x, y, height): the caret before byte `offset`
+// l.offset_at(x: float32, y: float32) -> int                  the byte offset a click at (x, y) lands on
+// l.selection_rects(start: int, end: int) -> [TextRect]       a rectangle a line for a selected range
+pub struct TextRect { x: float32, y: float32, w: float32, h: float32 }
+```
+
+A text field needs three things a layout's glyphs alone don't give: where its caret stands, which offset a click lands on, and what a selection covers ([[MYLA-976]]). So a layout also keeps every character, spaces, tabs and `\n` included. Each `Placed` glyph has the byte `offset` of its character. `text_lines` are the lines: each line's bytes (`start` to `end`, the spaces and tabs at its end included, the `\n` that ends it not), its `baseline` from the layout's top, its left edge `x` where the alignment put it, and its `advance`, the pen after its last character, trailing spaces included, so that a caret can stand after a trailing space. An empty text has one line too (and `lines` 0), so that its caret has a place. `stops` holds a caret stop for every character and one for the text's end, in the order of their offsets: where the caret stands before it, on which line. `ascent` and `descent` are the font's, in pixels, both positive: a caret reaches that far above and below its baseline.
+
+`l.caret(offset)` is `(x, y, height)`, the caret's top `(x, y)` from the layout's top left corner and its height (`ascent + descent`). Every offset from 0 to the text's length has one: an offset inside a character is that character's start, one before the text 0, one past it the end. At a line that was wrapped the offset after its last character is the next line's first, and the caret stands at that line's start; at a `\n` the caret stands at its line's end, after its trailing spaces. `l.offset_at(x, y)` is the offset a click lands on: the line whose top is the last at or above `y` (above the first line, the first; below the last, the last), and on it the caret stop nearest `x`, the nearer side of the character under the point. On a wrapped line, a click past its end is its last character's start, since the offset after it stands on the next line. `l.selection_rects(start, end)` gives a `TextRect` a line for the bytes from `start` to `end` (either order, clamped to the text): from the caret at the range's first character on that line to the caret after its last, a caret's height tall; an empty range gives none. The rectangles are in floating-point pixels, so they aren't std.image's `Rect`: draw one with `c.fill_rect(x + r.x, y + r.y, r.w, r.h, paint)`.
+
+```myla fragment
+let text = "Caf\u{E9} au lait"
+let l = font.layout(f, text, 14.0, font.layout_options().with_max_width(60.0))  // "Café au " and "lait"
+let (x, y, h) = l.caret(9)          // 0.0, 16.10, 15.64: the second line's start
+let at = l.offset_at(25.0, 5.0)     // 3: before 'é', the nearer side of it
+for r in l.selection_rects(3, 10) { // "é au " on the first line, "l" on the second
+    c.fill_rect(2.0 + r.x, 1.0 + r.y, r.w, r.h, Paint.Solid(image.rgb(150u8, 190u8, 255u8)))
+}
+```
+
+`examples/text_field.my` draws a selection and a caret this way. Offsets stand at characters (Unicode scalar values, UTF-8 boundaries): a letter with a combining accent is two stops, and a cursor that moves by user-perceived characters waits for std.unicode's grapheme clusters ([[MYLA-983]]).
+
+## Font sets, styles and the system's fonts
+
+```myla fragment
+pub struct FontSet { faces: [Font] }
+pub fun font_set(faces: [Font]) -> FontSet
+// set.layout(text: str, px: float32, opts: LayoutOptions = layout_options()) -> TextLayout
+// set.measure(text: str, px: float32) -> (float32, float32)
+// set.face_for(c: char) -> int
+pub fun choose(faces: [Font], weight: int, italic: bool) -> Option<Font>
+pub struct FaceInfo { path: str, index: int, family: str, style: str, weight: int, italic: bool }
+pub fun system_dirs() -> [str]
+pub fun default_families() -> [str]
+pub fun scan(dirs: [str]) -> [FaceInfo]
+pub fun find_in(faces: [FaceInfo], family: str, weight: int, italic: bool) -> Option<FaceInfo>
+pub fun find(family: str, weight: int, italic: bool) -> Option<FaceInfo>
+pub fun glyph_cache_for(set: FontSet) -> GlyphCache
+```
+
+One font rarely covers a whole text: a symbol, another script or an emoji is another font's ([[MYLA-978]]). A `FontSet` holds faces tried in turn: `set.layout` takes each character's glyph from the first face that has one (`set.face_for(c)` says which; a character none has is the first face's `.notdef`), and each `Placed` glyph names its `face`, an index of `faces`. Each glyph is advanced by its own face's metrics at the size, kerning applies between two glyphs of one face, and the line metrics (ascent, descent, line gap) are the first face's. `font_set([f]).layout(…)` is `layout(f, …)`. `glyph_cache_for(set)` makes a cache that renders each glyph from its face.
+
+Bold and italic are other faces of a family, other files or other faces of a collection. `choose(faces, weight, italic)` picks the face of `faces` nearest a request as CSS does: the slope first (an italic face for italic, else an upright one, and the other way round when there is none), then the weight: from 400 to 500 the weights up to 500 first, then the lighter ones, then the heavier; below 400 the lighter first, above 500 the heavier first.
+
+`scan(dirs)` lists the faces of the `.ttf` and `.ttc` files in directories and their subdirectories (8 deep), reading only each file's table directory and its `name`, `OS/2` and `head` tables: their family (the typographic family, name 16, else name 1), style, weight and slope, with the file's path and the face's index in a collection. `system_dirs()` are the places a system keeps fonts: on Linux `/usr/share/fonts`, `/usr/local/share/fonts`, `~/.fonts` and `~/.local/share/fonts` (or `$XDG_DATA_HOME/fonts`); on Windows `%WINDIR%\Fonts` and the user's `%LOCALAPPDATA%\Microsoft\Windows\Fonts`; none on wasm32. `find_in(faces, family, weight, italic)` is the face of a family (its name in either case) nearest a weight and slope; an empty family stands for the system's sans serif, the first of `default_families()` found (DejaVu Sans, Liberation Sans, Noto Sans, Cantarell, Ubuntu, FreeSans, Arial on Linux; Segoe UI, Arial, Tahoma, Verdana on Windows). `find(family, weight, italic)` scans `system_dirs()` each time it is called (36 ms for 64 faces on a Linux machine, 2026-12-02), so a program that looks for several faces scans once and keeps the result.
+
+```myla fragment
+let faces = font.scan(font.system_dirs())
+let body = font.find_in(faces, "", 400, false)        // e.g. DejaVuSans.ttf, face 0
+let bold = font.find_in(faces, "", 700, false)        // DejaVuSans-Bold.ttf
+let cjk = font.find_in(faces, "IPAGothic", 400, false)
+var loaded: [Font] = []
+for info in [body, cjk] {
+    if let Some(i) = info {
+        loaded.push(font.parse(fs.read_bytes(i.path)?, i.index)?)
+    }
+}
+let set = font.font_set(loaded)                       // Latin from DejaVu Sans, the rest from IPAGothic
+```
+
+No font is built into std.font: that waits for a way to embed a file in a program ([[Project/GUI-plan/Gaps#l6-smaller-ones]]).
 
 ## The glyph cache and drawing
 
@@ -110,13 +193,36 @@ pub fun glyph_cache(f: Font) -> GlyphCache
 // cache.masks(var self, l: TextLayout, x: float32, y: float32) -> [Mask]
 // cache.mask(var self, g: int, px: float32, x: float32, y: float32) -> Mask
 // cache.count(self) -> int
+// cache.masks_on(var self, c: Canvas, l: TextLayout, x: float32, y: float32) -> [Mask]
+// cache.with_limit(self, bytes: int) -> GlyphCache
+// cache.bytes(self) -> int
 // c.fill_masks(var self, ms: [Mask], paint: Paint)                               (a Canvas method)
 // c.fill_text(var self, f: Font, text: str, x: float32, y: float32, px: float32, paint: Paint)
 ```
 
 A `GlyphCache` keeps the masks it has rasterised, one per glyph, size and quarter-pixel offset. `masks` gives a layout's glyphs placed with its top left corner at `(x, y)` (pixels): each pen position's x is rounded to a quarter of a pixel and its y to a pixel, and the cache's mask for that glyph and quarter is moved there. Glyphs without an outline are left out. `mask` is the same for one glyph with its pen at `(x, y)` on the baseline.
 
-The masks go onto a canvas with std.draw's `c.fill_mask(m, paint)`, or all at once with `c.fill_masks(ms, paint)`, which std.font adds to `Canvas`. `c.fill_text(f, text, x, y, px, paint)` lays out and draws in one call, with a cache of its own for that call. A cache is changed by `masks` (it is a `var self` method), and a canvas by its methods, so they stay two values: the cache gives the masks, the canvas draws them, and neither is copied.
+The masks go onto a canvas with std.draw's `c.fill_mask(m, paint)`, or all at once with `c.fill_masks(ms, paint)`, which std.font adds to `Canvas`. `c.fill_text(f, text, x, y, px, paint)` lays out and draws in one call, with a cache of its own for that call, following the canvas's transform as `masks_on` does.
+
+### Text under a canvas's transform
+
+Masks are placed in pixels, so `masks` ignores a canvas's transform: shapes drawn at scale 2 and text through `masks` don't line up. `cache.masks_on(c, l, x, y)` gives a layout's masks for the canvas `c`, with the layout's top left corner at `(x, y)` in `c`'s user space ([[MYLA-979]]). When `c`'s transform is a translation and a uniform scale `k` (a display's scale, a zoom), the masks are the cache's at `px × k`, placed at the transformed pens: the same as laying the text out at `px × k`, since advances are linear in the size, and as cheap as `masks` once cached (0.1 µs a glyph). Under any other transform (a rotation, a skew, unequal scales, a flip) each glyph's outline is transformed and filled within `c`'s clip: exact, but rasterised every time and not cached, about 12 µs a glyph at 16 px natively (2026-12-02), so animated or rotated text costs a rasteriser's pass a glyph a frame.
+
+```myla fragment
+c.scale(2.0, 2.0)                                       // a window at scale 2
+c.fill(draw.rounded_rect(0.0, 0.0, 80.0, 24.0, 5.0), blue)
+c.fill_masks(cache.masks_on(c, font.layout(f, "Button", 15.0), 10.0, 3.0), ink)   // 30 px glyphs at (20, 6)
+```
+
+The cache is a separate value from the canvas because a call can change only one value (its `var self`): `masks_on` changes the cache, `fill_masks` the canvas. A `c.fill_layout(cache, …)` would draw with a copy of the cache and lose the masks it made.
+
+### A bounded cache
+
+A cache keeps every mask it makes, one per face, glyph, size and quarter pixel, so a program that zooms text grows it without end. `cache.with_limit(bytes)` gives a copy that keeps about that many bytes of mask samples: when a new mask takes it past the limit, the least recently used masks go, down to three quarters of the limit (so that the cache isn't sorted for every new mask; the newest stays even if it alone is larger). `cache.bytes()` is what the masks hold now; without a limit (the default, `limit` 0) nothing goes.
+
+```myla fragment
+var cache = font.glyph_cache(f).with_limit(4 * 1024 * 1024)   // about 4 MB of masks
+``` A cache is changed by `masks` (it is a `var self` method), and a canvas by its methods, so they stay two values: the cache gives the masks, the canvas draws them, and neither is copied.
 
 ```myla fragment
 var cache = font.glyph_cache(f)
@@ -136,4 +242,5 @@ for line in ["first", "second"] {
 
 - `GPOS` pair kerning (the test font's `kern` table has the same pairs), `CFF` outlines (`.otf` fonts are `Unsupported`), WOFF 1, `GSUB` ligatures.
 - Complex shaping (Arabic, Indic), bidirectional text, hinting, colour and bitmap glyphs, subpixel (LCD) antialiasing, vertical metrics and WOFF 2 are out of scope.
-- Line breaking is at spaces and tabs only: a word longer than the width overflows its line, and there is no hyphenation or Unicode line breaking.
+- A font set's line metrics are its first face's: a fallback face with taller glyphs may reach past a line's ascent.
+- Line breaking is at spaces and tabs only (and inside a word with `break_words`, at any character): there is no hyphenation, and Unicode's line-break classes wait for std.unicode ([[MYLA-983]]).
