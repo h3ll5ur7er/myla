@@ -265,6 +265,23 @@ fun moved(i: Inst, to: int32, so: int32, sub: [int32]) -> Inst {
     }
 }
 
+// The slot whose address the temporary `t` of `f` holds (`addr`), or -1.
+fun addr_slot(f: IrFunc, t: int32) -> int32 {
+    for b in f.blocks {
+        for i in b.insts {
+            match i {
+                Inst.Addr(d, s) => {
+                    if d == t {
+                        return s
+                    }
+                },
+                _ => {},
+            }
+        }
+    }
+    return -1
+}
+
 // `f` with each call to one of `names` (whose lowered bodies are `bodies`,
 // each inlinable) replaced by a copy of the body.
 pub fun inline_calls(f: IrFunc, names: [str], bodies: [IrFunc]) -> IrFunc {
@@ -325,6 +342,7 @@ pub fun inline_calls(f: IrFunc, names: [str], bodies: [IrFunc]) -> IrFunc {
         }
         let callee = bodies[which]
         var d = -1
+        var sret = -1
         var args: [int32] = []
         match g.blocks[bi].insts[at] {
             Inst.Call(dd, name, aa) => {
@@ -337,6 +355,7 @@ pub fun inline_calls(f: IrFunc, names: [str], bodies: [IrFunc]) -> IrFunc {
                 for a in aa {
                     args.push(a)
                 }
+                sret = r
             },
             _ => {},
         }
@@ -367,6 +386,14 @@ pub fun inline_calls(f: IrFunc, names: [str], bodies: [IrFunc]) -> IrFunc {
         // what followed the call, in a block after the copy's
         let cont = bo + callee.blocks.len()
         var rest: [Inst] = []
+        // a result through an address: the slot it names holds a value
+        // once the copy has run, as after the call (the ownership verifier)
+        if sret >= 0 {
+            let k = addr_slot(g, sret)
+            if k >= 0 {
+                rest.push(Inst.Init(k))
+            }
+        }
         var r = at + 1
         while r < g.blocks[bi].insts.len() {
             rest.push(g.blocks[bi].insts[r])
