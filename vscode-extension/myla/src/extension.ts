@@ -124,6 +124,9 @@ async function startServer(): Promise<void> {
       { scheme: "file", language: "myla" },
       { scheme: "untitled", language: "myla" },
       { scheme: "myla-std", language: "myla" },
+      // a project's manifest, whatever language it is shown in: the server
+      // checks it itself and answers nothing else for it (MYLA-155)
+      { scheme: "file", pattern: "**/myla.toml" },
     ],
     outputChannel: output,
     synchronize: { fileEvents: watcher },

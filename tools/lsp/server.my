@@ -24,7 +24,7 @@ from .features import Location, identifier_at, identifier_ranges, render, is_mem
 from .workspace import Workspace, Entry, new_workspace
 from .semantic import semantic_tokens, token_types, token_modifiers
 from .resolve import Resolution, Outline, Completion, Def, DefKind, resolve, resolve_at, at_position, same_def, is_global, render_local
-from .projects import Context, context_of
+from .projects import Context, context_of, manifest_problems
 from .imports import import_spot, module_candidates, module_exports
 
 const DEBOUNCE_MS: int32 = 400
@@ -193,6 +193,10 @@ impl Server {
     fun check(var self, uri: str) {
         let path = uri_path(uri)
         if path == "" { return }
+        if is_manifest(uri) {
+            self.check_manifest(uri, normalize(path))
+            return
+        }
         let ctx = self.context(path)
         let overrides = ctx.opts.overrides
         var found: Option<Report> = None
@@ -276,6 +280,24 @@ impl Server {
         }
     }
 
+    // Check the open manifest `uri` (MYLA-155): its errors as typed and, once
+    // saved, its project's, each published for its file.
+    fun check_manifest(var self, uri: str, path: str) {
+        var groups: [str: [Json]] = [:]
+        groups[uri] = []
+        for r in manifest_problems(path, self.docs[uri]) {
+            let target = self.uri_of(r.path, path, uri)
+            var group: [Json] = []
+            match groups.get(target) {
+                Some(g) => { group = g },
+                None => {},
+            }
+            group.push(diagnostic(r, file_text(r.path, self.overrides()), target))
+            groups[target] = group
+        }
+        for u in groups.keys() { publish(u, groups[u]) }
+    }
+
     // --- requests (MYLA-80 step 2) ---------------------------------------------
 
     // How to load the document at `path`: inside a project with its packages
@@ -300,6 +322,8 @@ impl Server {
     // features; positions after the edit may be off until it parses again).
     fun doc_of(var self, params: Json) -> Option<Doc> {
         let uri = str_field(field_or_null(params, "textDocument"), "uri")
+        // (an open manifest is no Myla document: no symbols, no names)
+        if is_manifest(uri) { return None }
         let text = match self.docs.get(uri) {
             Some(t) => t,
             None => { return None },
@@ -537,9 +561,10 @@ impl Server {
         var data: [Json] = []
         // the current text, even when it doesn't lex (none then): the last
         // good text's tokens would be in the wrong places
-        match self.docs.get(str_field(field_or_null(params, "textDocument"), "uri")) {
+        let uri = str_field(field_or_null(params, "textDocument"), "uri")
+        match self.docs.get(uri) {
             Some(text) => {
-                for n in semantic_tokens(text) { data.push(Json.Int(n)) }
+                if !is_manifest(uri) { for n in semantic_tokens(text) { data.push(Json.Int(n)) } }
             },
             None => {},
         }
@@ -708,6 +733,13 @@ fun project_changed(params: Json) -> bool {
         _ => {},
     }
     return false
+}
+
+// Whether the document `uri` is a project's manifest (MYLA-155).
+#test("file:///a/myla.toml")[true]
+#test("file:///a/src/main.my")[false]
+fun is_manifest(uri: str) -> bool {
+    return base_name(uri) == "myla.toml"
 }
 
 // The last component of a path or URI.
