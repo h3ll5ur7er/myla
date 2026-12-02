@@ -1,0 +1,26 @@
+FUN 6 1 "fun" end=6:4
+IDENT 6 5 "main" end=6:9
+LPAREN 6 9 "(" end=6:10
+RPAREN 6 10 ")" end=6:11
+LBRACE 6 12 "{" end=6:13
+NEWLINE 7 1 "\\n" end=7:1
+VAR 7 5 "var" end=7:8
+IDENT 7 9 "xs" end=7:11
+ASSIGN 7 12 "=" end=7:13
+LBRACKET 7 14 "[" end=7:15
+INT 7 15 "1" int=1 end=7:16
+COMMA 7 16 "," end=7:17
+INT 7 18 "2" int=2 end=7:19
+RBRACKET 7 19 "]" end=7:20
+NEWLINE 8 1 "\\n" end=8:1
+IDENT 8 5 "xs" end=8:7
+DOT 8 7 "." end=8:8
+IDENT 8 8 "insert" end=8:14
+LPAREN 8 14 "(" end=8:15
+INT 8 15 "5" int=5 end=8:16
+COMMA 8 16 "," end=8:17
+INT 8 18 "3" int=3 end=8:19
+RPAREN 8 19 ")" end=8:20
+NEWLINE 9 1 "\\n" end=9:1
+RBRACE 9 1 "}" end=9:2
+EOF 10 1 "" end=10:1
