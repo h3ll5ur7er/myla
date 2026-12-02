@@ -1218,7 +1218,9 @@ pub fun kill(pid: int64, sig: int64) -> int64 {
 // on it, not read or written, and it is closed with `sock_close`. An
 // address crosses this layer as a portable record, never as a `sockaddr`:
 // the family (4 or 6), the port (big-endian, 2 bytes), then the address's 4
-// or 16 bytes, 7 or 19 bytes in all (`sockaddr_of`, `record_into`). Each
+// or 16 bytes, 7 or 19 bytes in all; or the family 1 (a Unix-domain
+// socket, MYLA-984) and its path's bytes, Linux's abstract names with a
+// leading NUL (`sockaddr_of`, `record_into`). Each
 // function gives what the system gives: 0 or more, or minus a cause code.
 // A port to another system gives these functions again over its own
 // interface and maps its error codes onto the same causes (Winsock's
@@ -1226,13 +1228,15 @@ pub fun kill(pid: int64, sig: int64) -> int64 {
 // or onto IN_PROGRESS for a connect), so std.rt and std.net stay as they
 // are.
 
-// A new socket of the family `family` (4: IPv4, 6: IPv6) and the kind
-// `kind` (1: a stream, TCP; 2: datagrams, UDP), blocking, closed on exec:
-// its handle.
+// A new socket of the family `family` (4: IPv4, 6: IPv6, 1: Unix-domain)
+// and the kind `kind` (1: a stream, TCP; 2: datagrams, UDP), blocking,
+// closed on exec: its handle.
 pub fun sock_open(family: int64, kind: int64) -> int64 {
     var af: int64 = 2               // AF_INET
     if family == 6 {
         af = 10                     // AF_INET6
+    } else if family == 1 {
+        af = 1                      // AF_UNIX
     } else if family != 4 {
         return -UNSUPPORTED
     }
@@ -1253,17 +1257,34 @@ pub fun sock_nonblocking(h: int64, on: int64) -> int64 {
     return r
 }
 
-// The address record `rec` as a `sockaddr_in` or `sockaddr_in6` in a new
-// block of 32 bytes, which the caller frees, its length stored at `len`;
-// 0 for a record that is neither.
+// The address record `rec` as a `sockaddr_in`, `sockaddr_in6` or
+// `sockaddr_un` in a new block of SOCKADDR_ROOM bytes, which the caller
+// frees, its length stored at `len`; 0 for a record that is none of them
+// (a path that is empty or doesn't fit `sun_path`'s 108 bytes with its
+// NUL, an abstract name past 108 bytes with its leading NUL).
 fun sockaddr_of(rec: str, len: int64) -> int64 {
     let p = __addr_of(rec)
     let n = __load64(p)
-    let sa = __alloc(32)
-    __store64(sa, 0)
-    __store64(sa + 8, 0)
-    __store64(sa + 16, 0)
-    __store64(sa + 24, 0)
+    let sa = __alloc(SOCKADDR_ROOM)
+    var i: int64 = 0
+    while i < SOCKADDR_ROOM {
+        __store64(sa + i, 0)
+        i += 8
+    }
+    if n >= 2 && __load8(p + 8) == 1u8 {
+        let path = n - 1
+        let abstract = __load8(p + 9) == 0u8
+        if path <= 108 && (abstract || path <= 107) {
+            __store8(sa, 1u8)                   // AF_UNIX
+            __copy_bytes(sa + 2, p + 9, path)   // a path's NUL is already there
+            if abstract {
+                __store64(len, 2 + path)
+            } else {
+                __store64(len, 3 + path)
+            }
+            return sa
+        }
+    }
     if n == 7 && __load8(p + 8) == 4u8 {
         __store8(sa, 2u8)                       // AF_INET (little-endian)
         __store8(sa + 2, __load8(p + 9))        // the port, big-endian
@@ -1285,10 +1306,16 @@ fun sockaddr_of(rec: str, len: int64) -> int64 {
 }
 
 // The address record of the `sockaddr` at `sa` written at `at` (room for
-// 19 bytes): its length, 7 or 19; 0 for another family.
+// 19 bytes): its length, 7 or 19; 1 for a Unix-domain socket, whose path
+// isn't given (it doesn't fit the room, and std.net knows the paths it
+// made); 0 for another family.
 fun record_into(sa: int64, at: int64) -> int64 {
     let fam = (__load8(sa) as int64) | ((__load8(sa + 1) as int64) << 8)
     var n: int64 = 0
+    if fam == 1 {
+        __store8(at, 1u8)
+        return 1
+    }
     if fam == 2 {
         __store8(at, 4u8)
         __copy_bytes(at + 3, sa + 4, 4)
@@ -1304,6 +1331,9 @@ fun record_into(sa: int64, at: int64) -> int64 {
     }
     return n
 }
+
+// The room `sockaddr_of` makes: a `sockaddr_un`'s 110 bytes, rounded up.
+const SOCKADDR_ROOM: int64 = 112
 
 // A call on a socket and an address record: bind(2) or connect(2).
 fun on_addr(nr: int64, h: int64, rec: str) -> int64 {
