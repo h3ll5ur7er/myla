@@ -16,11 +16,11 @@ from std.num import f64_literal_bits, f32_round_bits
 from std.fs import current_dir
 from .loader import Span
 from .checker import CheckErr, Checker, Type, is_builtin_value, is_raw_memory_primitive, is_platform_primitive, FuncSig, StructInfo, EnumInfo, FieldT, VariantT, Subst, subst_type, subst_get, opt_subst_type, CV, type_name, checker_on, ImplArgs, impl_trait_args, builtin_method
-from .checker import is_notify_primitive
+from .checker import is_notify_primitive, tracks_caller
 from .checker import OpImpl, find_op_impl, arith_trait
 from .ir import render_func, verify, moves, IrFunc, Inst
 from .ssa import SsaStats, no_ssa_stats
-from .inline import inlinable, inline_calls, may_inline, merge_blocks
+from .inline import inlinable, inline_calls, may_inline, merge_blocks, reports_no_position
 from .hoist import hoist_cows
 from .ranges import widen_counters
 from .anf import Norm, new_norm
@@ -2924,22 +2924,19 @@ impl CodeGen {
         var bodies: [IrFunc] = []
         for b in f.blocks {
             for i in b.insts {
-                match i {
-                    Inst.Call(d, name, args) => {
-                        if name != f.name && !list_has_str(names, name) {
-                            let id = self.decl_of(name)
-                            if id >= 0 && self.module_of(id) == home {
-                                match self.inline_body(name) {
-                                    Some(body) => {
-                                        names.push(name)
-                                        bodies.push(body)
-                                    },
-                                    None => {},
-                                }
-                            }
-                        }
-                    },
-                    _ => {},
+                let callee = match i {
+                    Inst.Call(d, name, args) => name,
+                    Inst.CallSret(name, r, args) => name,
+                    _ => "",
+                }
+                if callee != "" && !list_has_str(names, callee) {
+                    match self.inline_pick(f, home, callee) {
+                        Some(body) => {
+                            names.push(callee)
+                            bodies.push(body)
+                        },
+                        None => {},
+                    }
                 }
             }
         }
@@ -2947,6 +2944,30 @@ impl CodeGen {
             return f
         }
         return inline_calls(f, names, bodies)
+    }
+
+    // The body of `name`, called by `f` (of the module `home`), when it may
+    // be copied there: a function or method of the same module, or a small
+    // method of another module whose copy reports no position (MYLA-947:
+    // std.bytes's readers, a call each for a few loads and stores through
+    // `self`).
+    fun inline_pick(var self, f: IrFunc, home: int32, name: str) -> Option<IrFunc> {
+        if name == f.name { return None }
+        let id = self.decl_of(name)
+        if id < 0 { return None }
+        let here = self.module_of(id) == home
+        if !here && !self.is_method_fn(name) { return None }
+        match self.inline_body(name) {
+            Some(body) => { if here || reports_no_position(body, self.checked) { return Some(body) } },
+            None => {},
+        }
+        return None
+    }
+
+    // Whether the function `name` is a method (has a receiver).
+    fun is_method_fn(self, name: str) -> bool {
+        if !self.has_func(name) { return false }
+        return match self.sig_of(name).decl.receiver { Some(r) => true, None => false }
     }
 
     // The lowered body of the function `name` when it may be copied into its
@@ -2970,7 +2991,7 @@ impl CodeGen {
             match lowered {
                 Ok(l) => {
                     let body = moves(l.f)
-                    if l.lams.len() == 0 && l.partials.len() == 0 && l.fnvals.len() == 0 && inlinable(body) {
+                    if l.refused.len() == 0 && l.lams.len() == 0 && l.partials.len() == 0 && l.fnvals.len() == 0 && inlinable(body, self.is_method_fn(name)) {
                         self.inl_names.push(name)
                         self.inl_bodies.push(body)
                         return Some(body)
@@ -2984,11 +3005,21 @@ impl CodeGen {
     }
 
     // Whether the function of `sig` is worth lowering to see if it is
-    // inlinable: non-generic, not async, not a method, short, scalars only.
+    // inlinable: non-generic, not async, short; a function takes and gives
+    // scalars only, a method (MYLA-947) anything its lowered body passes by
+    // address (`inlinable`), but not an actor's nor a `#track_caller` one.
     fun inline_candidate(self, sig: FuncSig) -> bool {
         let fd = sig.decl
-        let method = match fd.receiver { Some(r) => true, None => false }
-        return sig.type_params.len() == 0 && !fd.is_async && !method && may_inline(sig.params, sig.ret, fd.sp.eline - fd.sp.sline)
+        let lines = fd.sp.eline - fd.sp.sline
+        if sig.type_params.len() > 0 || fd.is_async { return false }
+        match fd.receiver {
+            Some(r) => {
+                if tracks_caller(fd) || sig.params.len() == 0 { return false }
+                return match sig.params[0] { Type.TActor(n, a) => false, _ => may_inline([], None, lines) }
+            },
+            None => {},
+        }
+        return may_inline(sig.params, sig.ret, lines)
     }
 
     // Queue the non-generic function `name` (a generic instance is named by
