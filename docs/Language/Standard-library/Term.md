@@ -54,7 +54,7 @@ while let Ok(Some(k)) = keys.next() {
 | `Style`: `sgr() -> str`, `paint(text) -> str`, `is_plain()` | Its escape sequence (SGR, `""` for the plain style); `text` between it and the reset |
 | `colored(text, c)`, `reset()` | `style().fg(c).paint(text)`; the sequence back to the plain style |
 | `strip(s) -> str` | `s` without its escape sequences: CSI (styles, cursor moves), OSC (titles, links), the two-byte ones |
-| `width(s) -> int`, `char_width(c) -> int` | The columns a text takes, escapes left out: two for a wide (East Asian) character or an emoji, none for a combining mark or a control character |
+| `width(s) -> int`, `char_width(c) -> int` | The columns a text takes, escapes left out: two for a wide (East Asian) character or an emoji, none for a combining mark or a control character. A hand list of ranges, which differs from the Unicode data on some characters (Hangul vowels and final consonants, combining marks outside U+0300 to U+036F, emoji outside U+1F300 to U+1F64F): `std.unicode`'s `width` and `char_width` follow the data ([[Language/Standard-library/Unicode]], D348) |
 
 Write styles only where `colors(stream)` says so; `paint` doesn't ask.
 

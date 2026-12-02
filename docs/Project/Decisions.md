@@ -1,17 +1,18 @@
 # Decisions
 
-The locked design decisions, newest first: the first ones while the language was designed (June 2026), the later ones as it grew (to D346 in December 2026). They are the "why" behind the rules on the [[Language]] pages. A decision is settled: changing one means adding a new numbered decision that supersedes it, not editing the old entry, which gets an italic note naming the new one. An entry may gain a dated clause when a later task applies its decision to a case it left out, as D170 did for bounds.
+The locked design decisions, newest first: the first ones while the language was designed (June 2026), the later ones as it grew (to D348 in December 2026). They are the "why" behind the rules on the [[Language]] pages. A decision is settled: changing one means adding a new numbered decision that supersedes it, not editing the old entry, which gets an italic note naming the new one. An entry may gain a dated clause when a later task applies its decision to a case it left out, as D170 did for bounds.
 
 Links in the early entries point at the design documents in [[Archive]], where those decisions are discussed in detail; the later entries link their tasks.
 
 ## Adding a decision
 
-Add a row at the top with the next number (D348, …; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D349, …; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
 | # | Date | Decision | Changed by |
 | --- | --- | --- | --- |
+| [D348](#d348) | 2026-12-02 | std.term keeps its own character widths until strings are Unicode throughout |  |
 | [D346](#d346) | 2026-12-02 | The builtins are one table |  |
 | [D345](#d345) | 2026-12-02 | The page's loop: the browsers' promise integration first, a host-driven export once wasm modules have exports, a worker on a shared buffer only with cross-origin isolation |  |
 | [D344](#d344) | 2026-12-02 | std.window in a page talks to its host through imports of a module of its own, `myla_window` |  |
@@ -349,6 +350,15 @@ Add a row at the top with the next number (D348, …; round 8 gave out D315 to D
 | [D1](#d1) | 2026-06-26 | v0.0 is statically typed, statement-oriented, value-semantics structs, … |  |
 
 ## December 2026
+
+<a id="d348"></a>
+### D348: std.term keeps its own character widths until strings are Unicode throughout
+
+*2026-12-02*
+
+**Decision.** ([[MYLA-1070]], [[MYLA-983]]): `std.term.char_width` and `width` stay the hand list of ranges they are, and `std.unicode.char_width` and `width` are the ones that follow the Unicode data; a program that needs the right width of every character calls std.unicode's
+
+**Rationale.** The owner's decision (2026-12-02): Myla will at some point move away from byte-based strings to Unicode characters everywhere, and std.term's widths are settled with that, not before. The two agree except on 11,054 scalars (Hangul vowels and final consonants, combining marks outside U+0300 to U+036F, emoji outside U+1F300 to U+1F64F), where std.unicode is right; making std.term right now would cost every program that imports it 41 KB and half its speed per character (importing std.unicode) or a second generated table (6 KB, slower on mixed text), measured on [[MYLA-1070]]
 
 <a id="d346"></a>
 ### D346: The builtins are one table
