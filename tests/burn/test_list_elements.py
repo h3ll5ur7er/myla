@@ -44,7 +44,7 @@ fun grade(n: int) -> [str] {
 }
 
 fun parsed(words: [str]) -> Option<[int]> {
-    return Some([for w in words {
+    return Some([0, for w in words {
         let v = digit(w)?
         v * 10
     }])
@@ -92,7 +92,7 @@ async fun main() {
         s
     }]))
     match parsed(["1", "2"]) {
-        Some(vs) => println(f"{vs[0]} {vs[1]}"),
+        Some(vs) => println(f"{vs[1]} {vs[2]}"),
         None => println("none"),
     }
     match parsed(["1", "x"]) {
@@ -158,9 +158,13 @@ class ListElements(unittest.TestCase):
              "parse error: an 'if' used as a value needs an 'else'", "3:15"),
             ("fun main() {\n    let xs = [while true { 1 }]\n}\n",
              "parse error: expected an expression, found 'while'", "2:15"),
+            # a list of only `for`s whose values a lambda can't give the
+            # type of (`?`, `await`): no witness (MYLA-996)
+            ("fun f(xs: [str]) -> Option<[int]> {\n    return Some([for x in xs { x.find(\"a\")? }])\n}\n",
+             "type error: cannot infer the element type of an empty list", "2:17"),
             # a block that gives no value
             ("fun main() {\n    let xs = [for x in [1] { let y = x }]\n}\n",
-             "parse error: a 'for' element's block ends with the element's value", "2:28"),
+             "parse error: a 'for' element's block ends with the element's value", "2:30"),
             # a nested `for` is no value: elements aren't spread
             ("fun main() {\n    let xs = [for x in [1] { for y in [2] { y } }]\n}\n",
              "parse error: a 'for' element's block ends with the element's value", "2:30"),
