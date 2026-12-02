@@ -2,12 +2,13 @@
 the native binary's output matches the interpreter (and exit codes for traps)."""
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
 
 from tests.burn._targets import program_excuse
-from tests.burn._tools import peak_memory, selfhost_tool
+from tests.burn._tools import STDLIB_ROOT, peak_memory, selfhost_tool
 from tests.burn._native import (CAN_BUILD_NATIVE, SKIP_REASON, TEST_TARGET, Program, build_and_run, build_and_run_full, interpret,
                                 native_build, run_argv, run_file_both_now, selfhost_run, shown, write_program)
 
@@ -11538,6 +11539,49 @@ class TestCompilerParity(unittest.TestCase):
             ran = subprocess.run([selfhost_tool("main"), "test", path], capture_output=True, text=True, timeout=60)
             self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
             self.assertIn("2/2 passed.", ran.stdout)
+
+    def test_names_outside_ascii_assemble_for_every_target(self):
+        # MYLA-775: a function's symbol was `myla_<name>` byte for byte, which
+        # GNU `as` takes and clang's assemblers (aarch64, wasm32, Windows)
+        # don't (`unexpected token in argument list`); a recursive function
+        # isn't inlined, nor a generic one's instance, a lambda in one or a
+        # method of a type named outside ASCII
+        src = ("struct Größe {\n    n: int,\n}\n\nimpl Größe {\n    fun maß(self) -> int {\n        return größe(self.n)\n    }\n}\n\n"
+               "fun größe(n: int) -> int {\n    if n <= 0 { return 0 }\n    return n + größe(n - 1)\n}\n\n"
+               "fun zähle<T>(xs: [T], f: (T) -> int) -> int {\n    var s = 0\n    for x in xs { s += f(x) }\n    return s\n}\n\n"
+               "fun main() {\n    print(größe(10))\n    let π = 3\n    let mal = (k: int) => k * π\n"
+               "    print(zähle([1, 2], mal))\n    print(Größe { n: 4 }.maß())\n    print(\"größe\")\n}\n")
+        want = "55\n9\n10\ngröße\n"
+        myla = selfhost_tool("main")
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, os.pardir)
+        runners = {"x86_64-linux": [], "aarch64-linux": ["qemu-aarch64"],
+                   "wasm32-wasi": ["node", os.path.join(root, "tools", "wasm", "run.mjs")], "x86_64-windows": ["wine"]}
+        tools = {"x86_64-linux": ["as", "ld"], "aarch64-linux": ["clang", "ld.lld"], "wasm32-wasi": ["clang", "wasm-ld"],
+                 "x86_64-windows": ["clang", "llvm-dlltool", "lld-link"]}
+        unicode = os.path.join(root, "examples", "unicode.my")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_program(tmp, src)
+            for target, runner in runners.items():
+                if not all(shutil.which(t) for t in tools[target]):
+                    continue
+                for entry, flags in ((path, []), (unicode, ["-g"])):
+                    if flags and target != "x86_64-windows":
+                        continue
+                    with self.subTest(target=target, flags=flags):
+                        out = os.path.join(tmp, "uni-" + target + ("-g" if flags else ""))
+                        built = subprocess.run([myla, "build", entry, "-o", out, "--target", target, *flags],
+                                               capture_output=True, text=True, timeout=120)
+                        self.assertEqual((built.returncode, built.stderr), (0, ""))
+                        if entry == path and (not runner or shutil.which(runner[0])):
+                            ran = subprocess.run([*runner, out], capture_output=True, text=True, timeout=120)
+                            self.assertEqual((ran.stdout, ran.returncode), (want, 0))
+            # every target's assembly writes the bytes outside ASCII as `$xx`,
+            # x86-64 Linux's too: what a build gives doesn't depend on the
+            # assembler of the host (clang's for x86-64 on an aarch64 host)
+            asm = subprocess.run([selfhost_tool("gen_main"), path, STDLIB_ROOT], capture_output=True, text=True, timeout=120)
+            self.assertEqual(asm.returncode, 0, asm.stderr)
+            self.assertTrue("\nmyla_gr$c3$b6$c3$9fe:\n" in asm.stdout and "\nmyla_main:\n" in asm.stdout)
+            self.assertFalse(any(ord(c) > 127 for line in asm.stdout.splitlines() if '"' not in line for c in line))
 
     def test_a_file_without_main_is_a_clean_error_for_build(self):
         # MYLA-415 (Z3): `CodeGen.sig_of` fell back on the first function, so

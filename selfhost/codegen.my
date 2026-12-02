@@ -2304,8 +2304,8 @@ impl CodeGen {
         if self.fn_seen.contains("std$rt$float_to_str") { self.raw("\t.set __float_to_str, myla_std$rt$float_to_str") }
         // nothing to assemble for a refused program (MYLA-272)
         if self.refused.len() > 0 { return "" }
-        if self.wasm { return self.wasm_module(self.assemble_source()) }
-        return self.assemble_source()
+        if self.wasm { return ascii_symbols(self.wasm_module(self.assemble_source())) }
+        return ascii_symbols(self.assemble_source())
     }
 
     // Register an instantiation (or non-generic function) and return its emitted
@@ -5441,6 +5441,53 @@ pub fun cmp_set(op: str, signed: bool) -> str {
     }
     if signed { return "setge" }
     return "setae"
+}
+
+// The assembly `text` with every byte outside ASCII that isn't inside a
+// quoted string written `$xx`, its value in hex (MYLA-775): a symbol is
+// `myla_<name>` and a name may use any script (D72), but the assemblers of
+// clang (aarch64, wasm32, Windows, and x86-64 on an aarch64 host) don't take
+// UTF-8 in a symbol. Every target alike, so that a build doesn't depend on
+// the host; a program of ASCII names comes back as it was.
+#test("\tcall myla_größe\n\t.string \"größe\"\nmyla_größe:")["\tcall myla_gr$c3$b6$c3$9fe\n\t.string \"größe\"\nmyla_gr$c3$b6$c3$9fe:"]
+#test("\t.ascii \"a\\\"é\" # é")["\t.ascii \"a\\\"é\" # $c3$a9"]
+#test("\tret\n")["\tret\n"]
+pub fun ascii_symbols(text: str) -> str {
+    var i = 0
+    let n = text.len()
+    while i < n && text[i] < 128u8 { i += 1 }
+    if i == n { return text }
+    // copied again from the start, its quotes tracked line by line
+    var sb = StringBuilder(n + 64)
+    var quoted = false
+    var j = 0
+    while j < n {
+        let c = text[j]
+        if c >= 128u8 && !quoted {
+            sb.append_byte('$')
+            sb.append_byte(hex_nibble(c >> 4))
+            sb.append_byte(hex_nibble(c & 15u8))
+        } else {
+            if c == '"' { quoted = !quoted } else if c == '\\' && quoted && j + 1 < n {
+                sb.append_byte(c)
+                j += 1
+                sb.append_byte(text[j])
+                j += 1
+                continue
+            } else if c == '\n' { quoted = false }
+            sb.append_byte(c)
+        }
+        j += 1
+    }
+    return sb.build()
+}
+
+// The lower-case hex nibble of `d` (0 to 15).
+#test(11u8)['b']
+#test(3u8)['3']
+fun hex_nibble(d: uint8) -> uint8 {
+    if d < 10u8 { return '0' + d }
+    return 'a' + d - 10u8
 }
 
 // `s` as the body of an assembler string literal (a `.file` path).
