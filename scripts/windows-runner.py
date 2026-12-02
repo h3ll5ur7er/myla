@@ -1477,6 +1477,17 @@ def prepare_wine(wine: list[str]) -> None:
     subprocess.run([*wine, *boot], timeout=300, **quiet)
 
 
+def behind_wine_run(wine: list[str]) -> list[str]:
+    """`wine` behind the checkout's tests/burn/_wine_run.py, which becomes
+    the program and ends its output with it, whatever Wine's services still
+    hold (MYLA-759, MYLA-888: a server started again meanwhile starts them
+    with a case's pipes); `wine` itself without it (none: Windows)."""
+    script = os.path.join(_REPO, "tests", "burn", "_wine_run.py")
+    if not wine or not os.path.isfile(script):
+        return wine
+    return [sys.executable, "-I", "-S", script, *wine]
+
+
 def run(bundle: str, wine: list[str], runs: int, only: list[str], listing: bool, tally: bool = False) -> int:
     with open(os.path.join(bundle, "cases.json"), encoding="utf-8") as fh:
         data = json.load(fh)
@@ -1489,7 +1500,7 @@ def run(bundle: str, wine: list[str], runs: int, only: list[str], listing: bool,
         return 0
     if wine:
         prepare_wine(wine)
-    runner = Runner(bundle, wine, runs, tally)
+    runner = Runner(bundle, behind_wine_run(wine), runs, tally)
     tally = {"ok": 0, "FAIL": 0, "skip": 0}
     lines = []
     start = time.monotonic()

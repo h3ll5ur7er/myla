@@ -523,7 +523,44 @@ pub fun read(fd: int64, buf: int64, n: int64) -> int64 {
         }
         return got - 1
     }
+    // a key at a time (std.term's cbreak mode), Enter is the CR alone: read
+    // as "\n", as Linux's terminal gives it there (ICRNL, MYLA-760); raw
+    // mode keeps the CR (std.term's Key.Enter)
+    if fd <= 2 && first_cr(buf, got) >= 0 && key_at_a_time(console_mode(h)) {
+        var i = first_cr(buf, got)
+        while i < got {
+            if __load8(buf + i) == 13u8 {
+                __store8(buf + i, 10)
+            }
+            i += 1
+        }
+    }
     return got
+}
+
+// Where the first CR of the `n` bytes at `buf` is, -1 for none.
+fun first_cr(buf: int64, n: int64) -> int64 {
+    var i: int64 = 0
+    while i < n {
+        if __load8(buf + i) == 13u8 {
+            return i
+        }
+        i += 1
+    }
+    return -1
+}
+
+// Whether the console mode `mode` (negative: no console) takes keys one at
+// a time with processed input, std.term's cbreak mode (D231): without
+// ENABLE_LINE_INPUT, with ENABLE_PROCESSED_INPUT (raw mode clears both).
+#test(-1)[false]
+#test(0)[false]
+#test(1)[true]
+#test(3)[false]
+#test(513)[true]
+#test(512)[false]
+fun key_at_a_time(mode: int64) -> bool {
+    return mode >= 0 && (mode & (ENABLE_LINE_INPUT | ENABLE_PROCESSED_INPUT)) == ENABLE_PROCESSED_INPUT
 }
 
 // The byte at `buf + i`, or -1 before `buf` (`i` negative).

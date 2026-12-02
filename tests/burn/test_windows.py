@@ -28,7 +28,7 @@ stage by `myla build --target x86_64-windows`'s command lines.
 
 Skipped where clang, llvm-dlltool, lld-link or Wine is missing (CI installs
 them, and MYLA_REQUIRE_TARGETS makes a missing one fail there). On Windows
-itself (MYLA-926 step 2) `wine()` is [] and `[*wine(), exe]` runs the
+itself (MYLA-926 step 2) `wine_run()` is [] and `[*wine_run(), exe]` runs the
 program directly: the classes that only need a Windows program to run run
 there too; what is Wine's (its prefix, its console on a Unix pty, /proc,
 pgrep) is Linux's (`linux_only`).
@@ -207,7 +207,7 @@ class HelloWorld(unittest.TestCase):
         return subprocess.run(argv, capture_output=True, text=True, cwd=self.tmp, timeout=300)
 
     def run_exe(self, *args: str, exe: str = "prog.exe", stdin: bytes = b"") -> subprocess.CompletedProcess:
-        return subprocess.run([*wine(), os.path.join(self.tmp, exe), *args], input=stdin,
+        return subprocess.run([*wine_run(), os.path.join(self.tmp, exe), *args], input=stdin,
                               capture_output=True, cwd=self.tmp, timeout=120)
 
     def build_and_run(self, source: str, *args: str) -> subprocess.CompletedProcess:
@@ -860,7 +860,7 @@ class Children(unittest.TestCase):
             env = dict(os.environ, PATH=self.tmp + os.pathsep + os.environ.get("PATH", ""), MYLA_B="kept")
         else:
             env = dict(os.environ, WINEPATH="Z:" + self.tmp.replace("/", "\\"), MYLA_B="kept")
-        ran = subprocess.run([*wine(), os.path.join(self.tmp, "prog.exe")], capture_output=True, cwd=self.tmp,
+        ran = subprocess.run([*wine_run(), os.path.join(self.tmp, "prog.exe")], capture_output=True, cwd=self.tmp,
                              timeout=300, env=env)
         self.maxDiff = None
         self.assertEqual((ran.stdout.decode(), ran.stderr.decode(), ran.returncode), (CHILDREN_OUT, "", 0))
@@ -873,7 +873,7 @@ class Children(unittest.TestCase):
         self.build("helper", HELPER)
         self.build("prog", MANY_CHILDREN)
         for threads in ["4", "4", "4", "4", "16"]:
-            ran = subprocess.run([*wine(), os.path.join(self.tmp, "prog.exe")], capture_output=True, cwd=self.tmp,
+            ran = subprocess.run([*wine_run(), os.path.join(self.tmp, "prog.exe")], capture_output=True, cwd=self.tmp,
                                  timeout=300, env=dict(os.environ, MYLA_THREADS=threads))
             self.assertEqual((ran.stdout, ran.returncode), (b"400\n", 0), f"{threads} workers: {ran.stderr[:300]!r}")
 
@@ -1545,7 +1545,7 @@ class Sockets(unittest.TestCase):
     build = Children.build
 
     def run_exe(self, *args: str, threads: str, timeout: float = 120) -> subprocess.CompletedProcess:
-        return subprocess.run([*wine(), os.path.join(self.tmp, "prog.exe"), *args], capture_output=True,
+        return subprocess.run([*wine_run(), os.path.join(self.tmp, "prog.exe"), *args], capture_output=True,
                               cwd=self.tmp, timeout=timeout, env=dict(os.environ, MYLA_THREADS=threads))
 
     def test_many_sockets_and_children_at_once(self):
@@ -1626,7 +1626,7 @@ class Errors(unittest.TestCase):
 
     def test_windows_own_codes_and_words(self):
         self.build("prog", ERRORS)
-        ran = subprocess.run([*wine(), os.path.join(self.tmp, "prog.exe")], capture_output=True, cwd=self.tmp,
+        ran = subprocess.run([*wine_run(), os.path.join(self.tmp, "prog.exe")], capture_output=True, cwd=self.tmp,
                              timeout=120)
         self.assertEqual((ran.stdout.decode(), ran.stderr.decode(), ran.returncode), (ERRORS_OUT, "", 0))
 
@@ -1783,7 +1783,7 @@ class PlatformFollowUps(unittest.TestCase):
     build = Children.build
 
     def run_exe(self, *args: str, env: dict | None = None, threads: str = "1") -> subprocess.CompletedProcess:
-        return subprocess.run([*wine(), os.path.join(self.tmp, "prog.exe"), *args], capture_output=True,
+        return subprocess.run([*wine_run(), os.path.join(self.tmp, "prog.exe"), *args], capture_output=True,
                               cwd=self.tmp, timeout=120, env=dict(os.environ, MYLA_THREADS=threads, **(env or {})))
 
     def test_an_environment_variable_in_any_case(self):
@@ -1834,7 +1834,7 @@ class PlatformFollowUps(unittest.TestCase):
                            '    let a = fs.make_dir(rel)\n    let b = fs.remove_dir(rel)\n'
                            '    let c = fs.make_dir("short")\n    let d = fs.remove_dir("short")\n'
                            '    print(f"{a.is_ok()} {b.is_ok()} {c.is_ok()} {d.is_ok()}")\n}\n')
-        ran = subprocess.run([*wine(), os.path.join(self.tmp, "prog.exe")], capture_output=True, cwd=self.tmp,
+        ran = subprocess.run([*wine_run(), os.path.join(self.tmp, "prog.exe")], capture_output=True, cwd=self.tmp,
                              timeout=120, env=dict(os.environ, WINEDEBUG="+file"))
         self.assertEqual(ran.stdout, b"true true true true\n")
         if ON_WINDOWS:
@@ -1854,7 +1854,7 @@ class PlatformFollowUps(unittest.TestCase):
         # maps reserved memory with no access: `---p`); at BASE the largest
         # such mapping was 12 MiB
         self.build("prog", HELPER)
-        proc = subprocess.Popen([*wine(), os.path.join(self.tmp, "prog.exe"), "sleep", "3000"], cwd=self.tmp,
+        proc = subprocess.Popen([*wine_run(), os.path.join(self.tmp, "prog.exe"), "sleep", "3000"], cwd=self.tmp,
                                 env=dict(os.environ, MYLA_THREADS="16"))
         try:
             time.sleep(2)
@@ -1879,7 +1879,7 @@ class PlatformFollowUps(unittest.TestCase):
         # cells reach it (Wine maps what is committed `rw-p`). At BASE 8 to
         # 13 such mappings of 16 MiB, 2026-11-18
         self.build("prog", HELPER)
-        proc = subprocess.Popen([*wine(), os.path.join(self.tmp, "prog.exe"), "sleep", "3000"], cwd=self.tmp,
+        proc = subprocess.Popen([*wine_run(), os.path.join(self.tmp, "prog.exe"), "sleep", "3000"], cwd=self.tmp,
                                 env=dict(os.environ, MYLA_THREADS="16"))
         try:
             time.sleep(2)
@@ -1942,7 +1942,7 @@ class Workers(unittest.TestCase):
 
     def run_exe(self, *args: str, threads: str = "", timeout: float = 120) -> subprocess.CompletedProcess:
         env = dict(os.environ, MYLA_THREADS=threads) if threads else dict(os.environ)
-        return subprocess.run([*wine(), os.path.join(self.tmp, "prog.exe"), *args], capture_output=True,
+        return subprocess.run([*wine_run(), os.path.join(self.tmp, "prog.exe"), *args], capture_output=True,
                               cwd=self.tmp, timeout=timeout, env=env)
 
     def test_a_stack_overflow_is_reported_as_on_linux(self):
@@ -1997,7 +1997,7 @@ class Workers(unittest.TestCase):
                '}\n')
         built = self.build(src)
         self.assertEqual((built.stderr, built.returncode), ("", 0))
-        proc = subprocess.Popen([*wine(), os.path.join(self.tmp, "prog.exe")], stdin=subprocess.PIPE,
+        proc = subprocess.Popen([*wine_run(), os.path.join(self.tmp, "prog.exe")], stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, cwd=self.tmp)
         try:
             self.assertEqual(proc.stdout.readline(), b"10\n")
@@ -2261,7 +2261,7 @@ class BootstrapLink(unittest.TestCase):
         self.assertEqual(defs_host, defs_myla)
         self.assertEqual(list(defs_host), ["prog.exe.api-ms-win-core-synch-l1-2-0.def", "prog.exe.bcrypt.def",
                                            "prog.exe.kernel32.def"])
-        ran = subprocess.run([*wine(), os.path.join(booted, "prog.exe")], capture_output=True, timeout=120)
+        ran = subprocess.run([*wine_run(), os.path.join(booted, "prog.exe")], capture_output=True, timeout=120)
         self.assertEqual((ran.stdout, ran.stderr, ran.returncode), (b"42 true\n", b"", 0))
 
 
@@ -2359,7 +2359,7 @@ class HostModules(unittest.TestCase):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
     def myla(self, *args: str, stdin: bytes = b"", cwd: str | None = None, exe: str = "myla.exe"):
-        ran = subprocess.run([*wine(), os.path.join(self.tmp, exe), *args], input=stdin, capture_output=True,
+        ran = subprocess.run([*wine_run(), os.path.join(self.tmp, exe), *args], input=stdin, capture_output=True,
                              cwd=cwd or self.tmp, timeout=600)
         return ran.stdout.decode(), ran.stderr.decode(), ran.returncode
 
@@ -2378,7 +2378,7 @@ class HostModules(unittest.TestCase):
         # driver.my's `test_in_own_job`), so killed it takes what it
         # started along, here a case's child, as PR_SET_PDEATHSIG and
         # std.test's watcher do on Linux. Without the job the child stayed.
-        proc = subprocess.Popen([*wine(), os.path.join(self.tmp, "myla.exe"), "test", "k.my", "--timeout", "0"],
+        proc = subprocess.Popen([*wine_run(), os.path.join(self.tmp, "myla.exe"), "test", "k.my", "--timeout", "0"],
                                 cwd=self.tmp, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             started = ""
@@ -2828,6 +2828,39 @@ fun pieces() {
     }
 }
 
+// a key at a time (cbreak mode): the bytes read up to Enter's, each as a
+// number (MYLA-760: Enter is "\\n" as on Linux, not the console's CR)
+fun cbreak() {
+    let m = match term.cbreak_mode() {
+        Ok(m) => m
+        Err(e) => panic(f"cbreak_mode: {e}")
+    }
+    print(f"cbreak line {mode(0) & 2} processed {mode(0) & 1}")
+    var input = io.fd_stream(0)
+    var shown = ""
+    var more = true
+    while more {
+        match input.read(16) {
+            Ok(b) => {
+                for c in b {
+                    shown = shown + f" {c}"
+                    if c == 10u8 || c == 13u8 { more = false }
+                }
+                if b.len() == 0 { more = false }
+            }
+            Err(e) => {
+                shown = shown + f" error {e}"
+                more = false
+            }
+        }
+    }
+    print(f"read{shown}")
+    match m.restore() {
+        Ok(()) => print("restored")
+        Err(e) => print(f"restore: {e}")
+    }
+}
+
 // the first signal written to the file `path` after "ready", then the exit
 // with 7: what a program does with the time Windows gives it once its
 // console is closed
@@ -2853,6 +2886,7 @@ async fun main() {
     if case == "interrupted" { await interrupted() }
     if case == "readline" { await read_line_listening() }
     if case == "pieces" { pieces() }
+    if case == "cbreak" { cbreak() }
     if case == "close" { await on_close(args[2]) }
     if case == "end" { await end(args[2]) }
     if case == "ends" { ends() }
@@ -3171,6 +3205,24 @@ class Console(unittest.TestCase):
         self.assertEqual(got, ["1: [h][e][l][l][o][\\n]", "3: [hel][lo][\\n]", "64: [hello\\n]"])
         self.assertEqual(p.finish(), ([], 0))
 
+    def test_enter_a_key_at_a_time(self):
+        # MYLA-760: in cbreak mode Enter is "\n", as Linux's ICRNL gives it,
+        # where Windows' console gives the CR alone (Windows itself:
+        # terminal/13-cbreak, the runner's). Under Wine the pseudo-terminal's
+        # own ICRNL would make it a LF before Wine's console saw it: cleared
+        # here, the program reads the CR (`read 104 105 13` before the fix)
+        import termios
+        p = self.start("cbreak")
+        self.assertEqual(p.line(), "cbreak line 0 processed 1")
+        attrs = termios.tcgetattr(p.slave)
+        attrs[0] &= ~termios.ICRNL
+        termios.tcsetattr(p.slave, termios.TCSANOW, attrs)
+        time.sleep(0.2)
+        p.send(b"hi\r")
+        self.assertEqual(p.line(), "read 104 105 10")
+        self.assertEqual(p.line(), "restored")
+        self.assertEqual(p.finish(), ([], 0))
+
     def test_the_time_a_signal_leaves(self):
         # `close`'s program with a Ctrl-C: Wine's console can't be closed
         # under a program (MYLA-708's runner closes Windows' own)
@@ -3400,6 +3452,10 @@ RUNNER_CASES = [
                {"wait": "ready 64\n"}, {"keys": ["h", "e", "l", "l", "o", "Enter"]}],
      "out": "ready 1\n1: [h][e][l][l][o][\\n]\nready 3\n3: [hel][lo][\\n]\nready 64\n64: [hello\\n]\n",
      "exit": 0, "seconds": 30},
+    {"name": "MYLA-760: a key at a time (cbreak mode), Enter is read as \"\\n\" as on Linux (ICRNL), not the CR",
+     "args": ["cbreak"],
+     "steps": [{"wait": "cbreak line 0 processed 1\n"}, {"keys": ["h", "i", "Enter"]}],
+     "out": "cbreak line 0 processed 1\nread 104 105 10\nrestored\n", "exit": 0, "seconds": 30},
 ]
 
 
