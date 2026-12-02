@@ -16,7 +16,7 @@
 // help line on its own.
 
 from std.fs import read_to_string
-from .tokens import Diag, Note, SrcSpan
+from .tokens import Diag, Note, SrcSpan, no_span
 
 // An error with the file it is in (`line` 0: no position; `sp` with `eline` 0:
 // no range, one caret), the errors the same stage found after it (only the
@@ -24,6 +24,8 @@ from .tokens import Diag, Note, SrcSpan
 pub struct Report { kind: str, msg: str, path: str, line: int32, col: int32, sp: SrcSpan, more: [Report], notes: [Note] }
 
 // The first of `rs` (not empty), with the others as its `more`.
+#test([type_report(1, 1, no_span(), "a", "f.my")])[type_report(1, 1, no_span(), "a", "f.my")]
+#test([type_report(1, 1, no_span(), "a", "f.my"), type_report(2, 1, no_span(), "b", "f.my"), type_report(3, 1, no_span(), "c", "f.my")])[Report { kind: "type error", msg: "a", path: "f.my", line: 1, col: 1, sp: no_span(), more: [type_report(2, 1, no_span(), "b", "f.my"), type_report(3, 1, no_span(), "c", "f.my")], notes: [] }] // in order
 pub fun chain(rs: [Report]) -> Report {
     var first = rs[0]
     var i = 1
@@ -35,6 +37,8 @@ pub fun chain(rs: [Report]) -> Report {
 }
 
 // `r` and its `more`, in order.
+#test(type_report(1, 1, no_span(), "a", "f.my"))[[type_report(1, 1, no_span(), "a", "f.my")]]
+#test(chain([type_report(1, 1, no_span(), "a", "f.my"), type_report(2, 1, no_span(), "b", "f.my")]))[[chain([type_report(1, 1, no_span(), "a", "f.my"), type_report(2, 1, no_span(), "b", "f.my")]), type_report(2, 1, no_span(), "b", "f.my")]] // the first keeps its `more`
 pub fun all_reports(r: Report) -> [Report] {
     var out = [r]
     for m in r.more { out.push(m) }
@@ -44,6 +48,8 @@ pub fun all_reports(r: Report) -> [Report] {
 // `d` as `err <line> <col> <span> <kind>: <message>`, the line the differential
 // test drivers print (the Python side builds it from its exception with
 // canon.canonical_error).
+#test(Diag { kind: "parse error", line: 2, col: 4, sp: SrcSpan { sline: 2, scol: 4, eline: 2, ecol: 5 }, msg: "expected ')'" })["err 2 4 2:4-2:5 parse: expected ')'"]
+#test(Diag { kind: "lex error", line: 1, col: 1, sp: no_span(), msg: "bad" })["err 1 1 - lex: bad"]
 pub fun canonical_err(d: Diag) -> str {
     return canonical(d.line, d.col, d.sp, split_kind(d.kind), d.msg)
 }
@@ -79,15 +85,18 @@ fun split_kind(kind: str) -> str {
     return sb.build()
 }
 
+#test(3, 7, no_span(), "m", "a.my")[Report { kind: "type error", msg: "m", path: "a.my", line: 3, col: 7, sp: no_span(), more: [], notes: [] }]
 pub fun type_report(line: int32, col: int32, sp: SrcSpan, msg: str, path: str) -> Report {
     return Report { kind: "type error", msg: msg, path: path, line: line, col: col, sp: sp, more: [], notes: [] }
 }
 
+#test(Diag { kind: "lex error", line: 1, col: 2, sp: no_span(), msg: "m" }, "a.my")[Report { kind: "lex error", msg: "m", path: "a.my", line: 1, col: 2, sp: no_span(), more: [], notes: [] }]
 pub fun report(d: Diag, path: str) -> Report {
     return Report { kind: d.kind, msg: d.msg, path: path, line: d.line, col: d.col, sp: d.sp, more: [], notes: [] }
 }
 
 // Lex or parse errors `ds` (not empty) in the file `path`, as one report.
+#test([Diag { kind: "parse error", line: 1, col: 1, sp: no_span(), msg: "a" }, Diag { kind: "parse error", line: 5, col: 1, sp: no_span(), msg: "b" }], "p.my")[Report { kind: "parse error", msg: "a", path: "p.my", line: 1, col: 1, sp: no_span(), more: [Report { kind: "parse error", msg: "b", path: "p.my", line: 5, col: 1, sp: no_span(), more: [], notes: [] }], notes: [] }]
 pub fun reports(ds: [Diag], path: str) -> Report {
     var rs: [Report] = []
     for d in ds { rs.push(report(d, path)) }
@@ -186,6 +195,8 @@ pub fun render(r: Report) -> str {
 }
 
 // One error, with the line it points at, then its notes.
+#test(Report { kind: "warning", msg: "'f' is a primitive of the standard library, not meant to be called from a program", path: "", line: 0, col: 0, sp: no_span(), more: [], notes: [Note { label: "help", msg: "use g", line: 0, col: 0, sp: no_span() }] })["warning[primitive]: 'f' is a primitive of the standard library, not meant to be called from a program\nhelp: use g"]
+#test(type_report(3, 2, no_span(), "m", "/nonexistent/x.my"))["type error: m\n  --> /nonexistent/x.my:3:2"] // an unreadable file: the place without its line
 pub fun render_one(r: Report) -> str {
     var src: Option<str> = None
     if r.line > 0 {
@@ -204,6 +215,10 @@ pub fun render_one(r: Report) -> str {
 
 // `header`, then the place in `path` (`line` 0: none) and the line of `src`
 // it points at with its carets.
+#test("h", "p.my", 0, 0, no_span(), Some("x"))["h"] // no position
+#test("h", "p.my", 2, 5, no_span(), Some("a\nlet x = 1\n"))["h\n  --> p.my:2:5\n  |\n2 | let x = 1\n  |     ^"]
+#test("h", "p.my", 10, 1, SrcSpan { sline: 10, scol: 1, eline: 10, ecol: 3 }, Some("\n\n\n\n\n\n\n\n\nab\n"))["h\n  --> p.my:10:1\n   |\n10 | ab\n   | ^^"] // the gutter as wide as the number
+#test("h", "p.my", 4, 1, no_span(), Some("a\n"))["h\n  --> p.my:4:1"] // past the end: no line
 fun located(header: str, path: str, line: int32, col: int32, sp: SrcSpan, src: Option<str>) -> str {
     var sb = StringBuilder()
     sb.append(header)

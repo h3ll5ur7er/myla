@@ -20,7 +20,7 @@ from .driver import cmd_build, cmd_interp, own_tests, native_tests, emulator, lo
 from .interp import TestOptions, selected
 from .stdroot import EMBEDDED_ROOT
 from .test_programs import test_program_of, test_program_report
-from .project import find_manifest, loader_packages, relative_path, parent_dir, name_error, Project
+from .project import find_manifest, loader_packages, relative_path, parent_dir, name_error, Project, Package, Source
 from .fetch import checked_out_project, fetch
 
 // The project found from the working directory `cwd`.
@@ -66,6 +66,8 @@ pub fun project_fetch(update: bool) -> int32 {
 }
 
 // `path` (absolute) as the commands show it.
+#test(Here { cwd: "/w/app", project: Project { manifest: "/w/app/myla.toml", root: Package { name: "app", version: "1", dir: "/w/app", has_program: true, has_library: false, source: Source.Root }, deps: [], missing: [], unlocked: [] } }, "/w/app/src/main.my")["src/main.my"] // from the working directory
+#test(Here { cwd: "/w/app/src", project: Project { manifest: "/w/app/myla.toml", root: Package { name: "app", version: "1", dir: "/w/app", has_program: true, has_library: false, source: Source.Root }, deps: [], missing: [], unlocked: [] } }, "/w/geo/src/geo.my")["../../geo/src/geo.my"]
 fun shown(h: Here, path: str) -> str {
     return relative_path(h.cwd, path)
 }
@@ -73,6 +75,7 @@ fun shown(h: Here, path: str) -> str {
 // The load options of a build of the project: those of the command line (the
 // standard library, extra `--package` flags) with the project's packages
 // first and `src/` as the project root.
+#test(Here { cwd: "/w/app", project: Project { manifest: "/w/app/myla.toml", root: Package { name: "app", version: "1", dir: "/w/app", has_program: true, has_library: false, source: Source.Root }, deps: [Package { name: "geo", version: "1", dir: "/w/geo", has_program: false, has_library: true, source: Source.Path("/w/geo") }], missing: [], unlocked: [] } }, LoadOptions { stdlib_root: "/l", packages: [("x", "/x")], root: "", overrides: [:], runtime: false })[LoadOptions { stdlib_root: "/l", packages: [("geo", "/w/geo/src"), ("x", "/x")], root: "src", overrides: [:], runtime: false }] // the project's packages first, `src/` the root
 fun options(h: Here, base: LoadOptions) -> LoadOptions {
     var opts = base
     var packages = loader_packages(h.project)

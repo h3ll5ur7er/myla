@@ -65,3 +65,65 @@ The harvester: the Python interpreter runs the self-hosted compiler (`selfhost/g
 - [ ] A decision: a ratchet on the count (CI fails when the number of tested functions drops), or the harvester's recording hook ported to `interp.my` so cases regenerate after a refactor
 - [ ] Generated cases marked (`// generated`) so a refactor may drop and regenerate them
 - [ ] [[Development/Testing]] and this task say 70 percent until it is 80
+
+## Round 8, wave 2: lane H1 (the front end's files)
+
+Lane H1 raises the share in the front end's and the drivers' files (lane H2 has the back end's). Measured with `scripts/test_coverage.py` at `2543b8a9`; overall then 1,568 of 2,610 (60 %), of which `embedded_std.my`'s 183 functions (the generated copy of `lib/std`, none with cases) are 7 points.
+
+Before (H1's files):
+
+| Module | Tested | Of | Share |
+| --- | --- | --- | --- |
+| lexer.my | 44 | 53 | 83 % |
+| tokens.my | 9 | 9 | 100 % |
+| parser.my | 137 | 178 | 77 % |
+| ast.my | 25 | 44 | 57 % |
+| astcache.my | 12 | 55 | 22 % |
+| loader.my | 75 | 136 | 55 % |
+| checker.my | 441 | 610 | 72 % |
+| builtins.my | 15 | 17 | 88 % |
+| diag.my | 11 | 19 | 58 % |
+| unicode.my | 3 | 4 | 75 % |
+| util.my | 10 | 10 | 100 % |
+| stdroot.my | 5 | 7 | 71 % |
+| project.my | 34 | 50 | 68 % |
+| project_cmd.my | 4 | 19 | 21 % |
+| fetch.my | 5 | 14 | 36 % |
+| repl.my | 18 | 24 | 75 % |
+| driver.my | 15 | 38 | 39 % |
+| main.my and the `*_main.my` drivers | 8 | 19 | 42 % |
+| **H1 together** | **871** | **1,306** | **67 %** |
+
+After (lane H1, 426 cases added, 8 of them on the 8 factories the cases needed, each with a case of its own: `parser.decl_of`, `astcache.written` and `reader_on`, `loader.tokens_of`, `loader_on`, `module_exporting` and `renamer_on`, `project.doc_of`):
+
+| Module | Before | After |
+| --- | --- | --- |
+| lexer.my | 44 of 53 (83 %) | 53 of 53 (100 %) |
+| tokens.my | 9 of 9 (100 %) | 9 of 9 (100 %) |
+| parser.my | 137 of 178 (77 %) | 147 of 179 (82 %) |
+| ast.my | 25 of 44 (57 %) | 43 of 44 (98 %) |
+| astcache.my | 12 of 55 (22 %) | 53 of 57 (93 %) |
+| loader.my | 75 of 136 (55 %) | 108 of 140 (77 %) |
+| checker.my | 441 of 610 (72 %) | 494 of 610 (81 %) |
+| builtins.my | 15 of 17 (88 %) | 16 of 17 (94 %) |
+| diag.my | 11 of 19 (58 %) | 19 of 19 (100 %) |
+| unicode.my | 3 of 4 (75 %) | 4 of 4 (100 %) |
+| util.my | 10 of 10 (100 %) | 10 of 10 (100 %) |
+| stdroot.my | 5 of 7 (71 %) | 6 of 7 (86 %) |
+| project.my | 34 of 50 (68 %) | 44 of 51 (86 %) |
+| project_cmd.my | 4 of 19 (21 %) | 6 of 19 (32 %) |
+| fetch.my | 5 of 14 (36 %) | 7 of 14 (50 %) |
+| repl.my | 18 of 24 (75 %) | 21 of 24 (88 %) |
+| driver.my | 15 of 38 (39 %) | 20 of 38 (53 %) |
+| main.my and the `*_main.my` drivers | 8 of 19 (42 %) | 8 of 19 (42 %) |
+| **H1 together** | **871 of 1,306 (67 %)** | **1,068 of 1,314 (81 %)** |
+
+Overall (H2's files as at `2543b8a9`): 1,765 of 2,618 (67 %; 72 % without `embedded_std.my`'s 183). What the cases pin: the AST dumps and name walks; the reports and the source line under them; the lexer's escapes, f-string holes and lazy lexing; every reader of the parse cache, each as a round trip of what the parser made; the loader's import resolution, module ids, D186 reading notes and renaming, on a loader whose files are editors' buffers (no disk); the checker's map keys, derives, slices, `#allow`, `#track_caller` and `#test` checks with their error messages; the harness report, build and import commands; dependencies, lock entries and project descriptions. No case showed a bug. Each touched file's `myla test` passes (checker.my, the slowest: 1,194 cases in 11.6 s interpreted, 1,070 in 8.6 s before); the bootstrap reaches its byte-identical fixed point (38,452,002 bytes), `scripts/check-seed.sh` says the committed seed bootstraps the sources, and `tests.burn.test_check_cost` with `tests.burn.test_lazy_std` pass (12 tests).
+
+What remains without cases in H1's files, and why:
+
+- **I/O and processes**: the commands (`cmd_build`, `cmd_test*`, `cmd_interp`, `native_tests`, `project_build`/`run`/`test`/`check`/`clean`/`new`, `fetch`, `check_out`, `remote_commit`, `write_lock`, `repl`), the loaders of a whole program (`load_program*`, `load_and_check`, `load_for_*`, `compile_asm`, `load_project`, `resolve_project`, `load_lock`, `find_manifest`) and the `*_main.my` entry points.
+- **The machine the tools run on**: `slashed`, `has_drive`, `scratch_sep`, `plain_platform_target`, `default_stdlib_root`, `absolute_path`: a case would pin one host's answer.
+- **A whole program's state**: the checker's inference (`infer_*`, the collecting block's and the list literal's columns, `check_exhaustive`, `check_redundant`, the derives' writers, `resolve_impl`), `check_program` and `build_checker_*` (the prelude each case would check again is too slow interpreted), the loader's `Loader.load`, `build_bindings`, `parse_module` and the lazy bodies' table.
+- **Constant lists and one-liners** whose case would only restate them (`builtin_codes`, `backend_std_functions`, `float_method_names`, `copied_modules`, `json_serial`, `hole`, `max_int`), the parser's node constructors (`mk_*`) and the desugarings that take a token (`if_let_stmt`, `let_else`, `compound_assign`, …), whose case would be a whole tree restated.
+- **Generic functions**, which can't carry cases (`join_map`, `list_tail`, `list_concat`).

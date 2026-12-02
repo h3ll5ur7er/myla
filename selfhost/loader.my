@@ -31,7 +31,7 @@ import std.path_style as style   // `WINDOWS`: the machine the tools run on (MYL
 from .stdroot import is_embedded, embedded_text, embedded_parse, EMBEDDED_ROOT
 from .target import Target, host
 from .astcache import decode, body_part, cached_body, no_bodies, Cached, Bodies
-from .parser import parse_source_with, parse_source_lazy, parse_body, BodySite, LazyParsed, expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of
+from .parser import parse_source_with, parse_source_lazy, parse_body, BodySite, LazyParsed, expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of, decl_of
 from .diag import Report, reports, type_report, chain
 from .checker import CheckErr, DeclOrigin, LazyBodies, body_key, no_lazy_bodies, unread_key, primitive_type_names
 from .tokens import SrcSpan, no_span, keywords, TokenKind, Diag, Token, Note
@@ -80,6 +80,9 @@ pub struct Span { first_id: int32, path: str }
 
 // The file of node `id` (a declaration a type error names); the entry file for
 // an unknown one (-1).
+#test(Loaded { decls: [], next_id: 0, spans: [Span { first_id: 0, path: "m.my" }, Span { first_id: 100, path: "io.my" }], std_impls: [:], bodies: no_lazy_bodies() }, 99)["m.my"]
+#test(Loaded { decls: [], next_id: 0, spans: [Span { first_id: 0, path: "m.my" }, Span { first_id: 100, path: "io.my" }], std_impls: [:], bodies: no_lazy_bodies() }, 100)["io.my"] // a module's first id is its
+#test(Loaded { decls: [], next_id: 0, spans: [Span { first_id: 0, path: "m.my" }, Span { first_id: 100, path: "io.my" }], std_impls: [:], bodies: no_lazy_bodies() }, -1)["m.my"] // unknown: the entry file
 pub fun file_of(prog: Loaded, id: int32) -> str {
     var path = prog.spans[0].path
     for sp in prog.spans {
@@ -90,6 +93,7 @@ pub fun file_of(prog: Loaded, id: int32) -> str {
 
 // The type errors `errs` (not empty) of the linked program `prog`, each in its
 // declaration's file, as one report (MYLA-65, D80).
+#test(Loaded { decls: [], next_id: 0, spans: [Span { first_id: 0, path: "" }, Span { first_id: 100, path: "" }], std_impls: [:], bodies: no_lazy_bodies() }, [CheckErr { line: 0, col: 0, sp: no_span(), msg: "x", decl: 5, notes: [] }, CheckErr { line: 0, col: 0, sp: no_span(), msg: "module error: y", decl: 100, notes: [] }])[Report { kind: "type error", msg: "x", path: "", line: 0, col: 0, sp: no_span(), more: [at("", 0, 0, no_span(), "y")], notes: [] }] // a kind in the message is the report's
 pub fun type_errors(prog: Loaded, errs: [CheckErr]) -> Report {
     var rs: [Report] = []
     for e in errs {
@@ -109,6 +113,8 @@ pub fun type_errors(prog: Loaded, errs: [CheckErr]) -> Report {
 // two comparisons, so the error is about something else (`unknown module
 // 'p'` for `a < p.x, c > (d)`). Found in the tokens of the error's file,
 // read again: only on an error's way, so a program that checks pays nothing.
+#test(type_report(2, 20, SrcSpan { sline: 2, scol: 20, eline: 2, ecol: 23 }, "unknown module 'p'", "/v/m.my"), ["/v/m.my": "fun main() {\n    print(both(a < p.x, c > (d)))\n}"])[Report { kind: "type error", msg: "unknown module 'p'", path: "/v/m.my", line: 2, col: 20, sp: SrcSpan { sline: 2, scol: 20, eline: 2, ecol: 23 }, more: [], notes: [Note { label: "note", msg: "in a call's arguments `a < p.x, c > (d)` is a call of 'a' with the type arguments `p.x, c` (D186); for two comparisons, write `(a < p.x), c > (d)`", line: 2, col: 16, sp: SrcSpan { sline: 2, scol: 16, eline: 2, ecol: 32 } }] }]
+#test(type_report(1, 1, no_span(), "m", "/nonexistent/m.my"), [:])[type_report(1, 1, no_span(), "m", "/nonexistent/m.my")] // a file that doesn't read: no note
 pub fun with_reading_notes(r: Report, overrides: [str: str]) -> Report {
     var all = [r]
     for m in r.more { all.push(m) }
@@ -139,6 +145,9 @@ pub fun with_reading_notes(r: Report, overrides: [str: str]) -> Report {
 
 // The text of `path` (an editor's buffer, the carried library's or the
 // disk's) and its tokens; none where it doesn't read or lex.
+#test("/v/m.my", ["/v/m.my": "x"])[("x", tokens_of("x"))] // an editor's buffer first
+#test("/v/m.my", ["/v/m.my": "\"x"])[("\"x", [])] // a text that doesn't lex: no tokens
+#test("/nonexistent/m.my", [:])[("", [])]
 fun lexed_file(path: str, overrides: [str: str]) -> (str, [Token]) {
     var src = ""
     match source_text(path, overrides) {
@@ -231,6 +240,10 @@ fun note_at(src: str, toks: [Token], line: int32, col: int32, sp: SrcSpan) -> Op
 }
 
 // Whether the place `al`, `ac` is before `bl`, `bc`.
+#test(1, 5, 1, 6)[true]
+#test(1, 5, 1, 5)[false] // strictly before
+#test(1, 9, 2, 1)[true]
+#test(2, 1, 1, 9)[false]
 fun place_before(al: int32, ac: int32, bl: int32, bc: int32) -> bool {
     return al < bl || (al == bl && ac < bc)
 }
@@ -240,6 +253,10 @@ fun place_before(al: int32, ac: int32, bl: int32, bc: int32) -> bool {
 // the call after it, when the tokens can be such type arguments (as the
 // parser's scan, `type_args_then`, takes them in a call's arguments) and
 // there are two or more.
+#test(tokens_of("f(a < b, c > (d))"), 2)[Some((5, 7, 10))] // the comma, the `>`, the call's `)`
+#test(tokens_of("f(a < b > (d))"), 2)[None] // one type argument
+#test(tokens_of("f(a < b, c > d)"), 2)[None] // no call after it
+#test(tokens_of("f(a < b + 1, c > (d))"), 2)[None] // no type
 fun type_args_form(toks: [Token], k: int32) -> Option<(int32, int32, int32)> {
     var angles = 0
     var brackets = 0
@@ -288,6 +305,11 @@ fun type_args_form(toks: [Token], k: int32) -> Option<(int32, int32, int32)> {
 // directly in: "call" in a call's arguments, "literal" in an element of a
 // list, map or tuple literal (or parentheses), "" elsewhere (an index, a
 // block, a struct literal's fields, a statement).
+#test(tokens_of("f(a < b, c > (d))"), 2)["call"]
+#test(tokens_of("[a < b, c > (d)]"), 1)["literal"]
+#test(tokens_of("(a < b, c > (d))"), 1)["literal"]
+#test(tokens_of("xs[a < b, c > (d)]"), 2)[""] // an index
+#test(tokens_of("{ a < b }"), 1)[""] // a block
 fun reading_of(toks: [Token], k: int32) -> str {
     var depth = 0
     var i = k - 1
@@ -313,6 +335,9 @@ fun reading_of(toks: [Token], k: int32) -> str {
 
 // The text of `toks[a]` to `toks[b]` as written, from the lines of their
 // file; with the tokens on more than one line, their lexemes.
+#test(["f(a  <  b)"], tokens_of("f(a  <  b)"), 2, 4)["a  <  b"] // as written
+#test(["f(a <", "b)"], tokens_of("f(a <\nb)"), 2, 4)["a < b"] // over two lines: the lexemes
+#test(["f(a)"], tokens_of("f(a)"), 3, 2)[""]
 fun text_between(lines: [str], toks: [Token], a: int32, b: int32) -> str {
     if b < a { return "" }
     let first = toks[a]
@@ -340,6 +365,7 @@ fun text_between(lines: [str], toks: [Token], a: int32, b: int32) -> str {
 
 // The warnings `ws` of the linked program `prog` (D95), each in its
 // declaration's file, as reports of their own.
+#test(Loaded { decls: [], next_id: 0, spans: [Span { first_id: 0, path: "m.my" }], std_impls: [:], bodies: no_lazy_bodies() }, [CheckErr { line: 3, col: 1, sp: no_span(), msg: "w", decl: 0, notes: [] }])[[Report { kind: "warning", msg: "w", path: "m.my", line: 3, col: 1, sp: no_span(), more: [], notes: [] }]]
 pub fun warning_reports(prog: Loaded, ws: [CheckErr]) -> [Report] {
     var rs: [Report] = []
     for w in ws {
@@ -490,6 +516,7 @@ fun same_file(a: str, b: str) -> bool {
 // one takes theirs); as it was where neither has one, or where `opts` gives
 // the module a text of its own (a test harness built of it: `myla test
 // lib/std/path.my --target x86_64-windows` runs that module's cases).
+#test(load_options("/x"), LoadOptions { stdlib_root: "/x", packages: [], root: "", overrides: ["/x/std/./path.my": "t"], runtime: false }, "path", "path_windows.my")[load_options("/x")] // the module has a text of its own: kept
 fun own_copy(o: LoadOptions, opts: LoadOptions, name: str, file: str) -> LoadOptions {
     let own = normalize(opts.stdlib_root + "/std/" + name + ".my")
     for k in opts.overrides.keys() {
@@ -929,6 +956,9 @@ fun ends_with_std(dir: str) -> bool {
     return n >= 4 && dir[n - 4] == '/' && dir[n - 3] == 's' && dir[n - 2] == 't' && dir[n - 1] == 'd'
 }
 
+#test("abc", "ab")[true]
+#test("ab", "abc")[false]
+#test("abc", "")[true]
 fun starts_with_text(s: str, prefix: str) -> bool {
     if prefix.len() > s.len() { return false }
     var i = 0
@@ -1074,6 +1104,10 @@ fun qualify(mid: str, name: str) -> str {
 // and imports).
 struct NamedDecl { name: str, is_pub: bool }
 
+#test(decl_of("pub struct P { }"))[Some(NamedDecl { name: "P", is_pub: true })]
+#test(decl_of("fun f() { }"))[Some(NamedDecl { name: "f", is_pub: false })]
+#test(decl_of("impl P { }"))[None]
+#test(decl_of("import std.io"))[None]
 fun named(d: Decl) -> Option<NamedDecl> {
     return match d.kind {
         DeclKind.StructDecl(n, f, a, t, p, act) => Some(NamedDecl { name: n, is_pub: p }),
@@ -1116,6 +1150,8 @@ fun with_article(kind: str) -> str {
     return "a " + kind
 }
 
+#test(decl_of("impl Eq for P { }"))[true]
+#test(decl_of("trait T { }"))[false]
 fun is_impl(d: Decl) -> bool {
     return match d.kind {
         DeclKind.ImplDecl(t, ms, tps, tn, ta, attrs) => true,
@@ -1123,6 +1159,8 @@ fun is_impl(d: Decl) -> bool {
     }
 }
 
+#test(decl_of("fun f() { }"))[true]
+#test(decl_of("impl P { fun f() { } }"))[false]
 fun is_fun(d: Decl) -> bool {
     return match d.kind {
         DeclKind.FunDecl(fd) => true,
@@ -1160,19 +1198,65 @@ fun dotted_id(id: str) -> str {
     return sb.build()
 }
 
+#test(Binding { is_module: true, value: "m" }, Binding { is_module: true, value: "m" })[true]
+#test(Binding { is_module: true, value: "m" }, Binding { is_module: false, value: "m" })[false] // a module and a declaration of one name
 fun same_binding(a: Binding, b: Binding) -> bool {
     return a.is_module == b.is_module && a.value == b.value
 }
 
+#test("m.my", 2, 3, no_span(), "x")[Report { kind: "module error", msg: "x", path: "m.my", line: 2, col: 3, sp: no_span(), more: [], notes: [] }]
 fun at(path: str, line: int32, col: int32, sp: SrcSpan, msg: str) -> Report {
     return Report { kind: "module error", msg: msg, path: path, line: line, col: col, sp: sp, more: [], notes: [] }
 }
 
+// The receivers and arguments of cases (MYLA-184): the tokens of `src`
+// (none where it doesn't lex); a loader of the entry `/p/a.my` in the
+// project `/p`, the library `/l` and the package `dep` in `/d`, with
+// `files` given as editors' buffers, so nothing is read from the disk; a
+// module `id` that exports the functions `names`; a renamer with the
+// modules `aliases` and their `exports`.
+#test("\"")[[]]
+#test("a")[[Token { kind: TokenKind.IDENT, lexeme: "a", line: 1, column: 1, eline: 1, ecol: 2, ival: 0, suffix: "", big: "" }, Token { kind: TokenKind.EOF, lexeme: "", line: 1, column: 2, eline: 1, ecol: 2, ival: 0, suffix: "", big: "" }]]
+fun tokens_of(src: str) -> [Token] {
+    return match lex(src) {
+        Ok(toks) => toks,
+        Err(d) => [],
+    }
+}
+
+#test(["/p/b.my"])[Loader { stdlib_root: "/l", project_root: "/p", packages: [("dep", "/d")], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: ["/p/b.my": ""], lazy: [:] }]
+fun loader_on(files: [str]) -> Loader {
+    var overrides: [str: str] = [:]
+    for f in files { overrides[f] = "" }
+    return Loader { stdlib_root: "/l", project_root: "/p", packages: [("dep", "/d")], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: overrides, lazy: [:] }
+}
+
+#test("m", ["f"])[Module { id: "m", path: "", imports: [], targets: [], decls: [], exports: ["f": Binding { is_module: false, value: "m$f" }], bindings: [:], sites: [], cps: [], src: "", bytes: [], bodies: no_bodies() }]
+fun module_exporting(id: str, names: [str]) -> Module {
+    var exports: [str: Binding] = [:]
+    for n in names { exports[n] = Binding { is_module: false, value: qualify(id, n) } }
+    return Module { id: id, path: "", imports: [], targets: [], decls: [], exports: exports, bindings: [:], sites: [], cps: [], src: "", bytes: [], bodies: no_bodies() }
+}
+
+#test([:], [:])[Renamer { env: [:], aliases: [:], exports: [:], vals: [], tys: [], path: "m.my", err: None, kinds: [:] }]
+fun renamer_on(aliases: [str: str], exports: [str: [str: Binding]]) -> Renamer {
+    return Renamer { env: [:], aliases: aliases, exports: exports, vals: [], tys: [], path: "m.my", err: None, kinds: [:] }
+}
+
 impl Loader {
+    #test(loader_on(["/p/b.my"]), "/p/b.my")[true] // an editor's buffer
+    #test(loader_on(["/p/b.my"]), "<myla>/std/io.my")[true] // the library the tools carry
+    #test(loader_on(["/p/b.my"]), "/p/z.my")[false]
     fun readable(self, path: str) -> bool {
         return self.overrides.contains(path) || is_embedded(path) || readable(path)
     }
 
+    #test(loader_on([]), "/p/a.my")[""] // the entry
+    #test(loader_on([]), "/l/std/io.my")["std$io"]
+    #test(loader_on([]), "<myla>/std/text/scan.my")["std$text$scan"]
+    #test(loader_on([]), "/d/x/y.my")["dep$x$y"] // a package's, as if in the project root
+    #test(loader_on([]), "/p/c/c.my")["c$c"]
+    #test(loader_on([]), "/q/z.my")["up$q$z"] // above the project root
     fun module_id(self, path: str) -> str {
         if path == self.entry { return "" }
         // the standard library the tools carry (the runtime's fallback)
@@ -1231,6 +1315,8 @@ impl Loader {
     }
 
     // The directory of package `name`, if there is one.
+    #test(loader_on([]), "dep")[Some("/d")]
+    #test(loader_on([]), "std")[None]
     fun package_dir(self, name: str) -> Option<str> {
         for pkg in self.packages {
             if pkg.0 == name { return Some(pkg.1) }
@@ -1238,6 +1324,8 @@ impl Loader {
         return None
     }
 
+    #test(loader_on(["/p/b.my"]), "/p/b.my")[true]
+    #test(loader_on(["/p/b.my"]), "/p/q.my")[false]
     fun exists(self, path: str) -> bool {
         return self.overrides.contains(path) || is_embedded(path) || exists(path)
     }
@@ -1246,6 +1334,14 @@ impl Loader {
     // root `x/x.my`. No dots: the project root, then the stdlib root (`std.*`
     // only the stdlib root, a package's name only its directory); one dot:
     // the importer's directory; more dots climb one level each.
+    #test(loader_on(["/p/b.my"]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["b"] })[Ok("/p/b.my")]
+    #test(loader_on(["/p/c/c.my"]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["c"] })[Ok("/p/c/c.my")] // a package root
+    #test(loader_on(["/p/s/b.my"]), "/p/s/t/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 2, segments: ["b"] })[Ok("/p/s/b.my")] // two dots: one level up
+    #test(loader_on(["/l/std/io.my"]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["std", "io"] })[Ok("/l/std/io.my")]
+    #test(loader_on(["/p/std/io.my", "/l/std/io.my"]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["std", "io"] })[Ok("/l/std/io.my")] // `std` only from the library's root
+    #test(loader_on(["/d/dep.my"]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["dep"] })[Ok("/d/dep.my")]
+    #test(loader_on([]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["std", "nowhere"] })[Err(at("/p/a.my", 1, 6, no_span(), "cannot resolve import 'std.nowhere': the standard library root '/l' (from --stdlib or MYLA_STDLIB) is not a directory"))]
+    #test(loader_on([]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 1, segments: ["nowhere"] })[Err(at("/p/a.my", 1, 6, no_span(), "cannot resolve import '.nowhere'"))]
     fun resolve(self, importer: str, p: ImportPath) -> Result<str, Report> {
         var bases: [str] = []
         if p.dots == 0 {
@@ -1286,6 +1382,9 @@ impl Loader {
     // directory `<name>/` in the project root, which therefore may not have
     // one (MYLA-92): `name` is `dir/name.my`, `name.b.c` is `dir/b/c.my` or
     // `dir/b/c/c.my`.
+    #test(loader_on(["/d/x/y.my"]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["dep", "x", "y"] }, "/d")[Ok("/d/x/y.my")]
+    #test(loader_on(["/d/dep.my", "/p/dep.my"]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["dep"] }, "/d")[Err(at("/p/a.my", 1, 6, no_span(), "'dep' is a dependency and cannot be shadowed by a project file or directory"))]
+    #test(loader_on([]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["dep"] }, "/d")[Err(at("/p/a.my", 1, 6, no_span(), "package 'dep' has no root module 'dep.my' in /d"))]
     fun resolve_in_package(self, importer: str, p: ImportPath, dir: str) -> Result<str, Report> {
         let name = p.segments[0]
         if self.exists(join_path(self.project_root, name)) || self.exists(join_path(self.project_root, name + ".my")) {
@@ -1305,6 +1404,9 @@ impl Loader {
     // The module `base/seg/…/last` for the segments of `p` from index
     // `first`: the file `last.my` or the package root `last/last.my`, None if
     // neither exists; both is an error.
+    #test(loader_on(["/p/m/n.my"]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["m", "n"] }, "/p", 0)[Ok(Some("/p/m/n.my"))]
+    #test(loader_on([]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["m"] }, "/p", 0)[Ok(None)]
+    #test(loader_on(["/p/e.my", "/p/e/e.my"]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["e"] }, "/p", 0)[Err(at("/p/a.my", 1, 6, no_span(), "ambiguous import 'e': both 'e.my' and a package 'e/' exist in /p"))]
     fun descend(self, importer: str, p: ImportPath, base: str, first: int32) -> Result<Option<str>, Report> {
         var dir = base
         var i = first
@@ -1671,6 +1773,9 @@ struct NameBinding { name: str, binding: Binding, missing: bool }
 
 // What `pub from src import items` / `pub import src as alias` re-exports
 // (names `src` doesn't export yet are skipped: they may settle later).
+#test(module_exporting("m", ["f"]), None, Some("mm"))[[NameBinding { name: "mm", binding: Binding { is_module: true, value: "m" }, missing: false }]]
+#test(module_exporting("m", ["f"]), None, None)[[]] // `pub import m` alone re-exports nothing
+#test(module_exporting("m", ["f"]), Some([ImportItem { line: 1, col: 1, sp: no_span(), name: "f", alias: Some("g") }, ImportItem { line: 1, col: 1, sp: no_span(), name: "h", alias: None }]), None)[[NameBinding { name: "g", binding: Binding { is_module: false, value: "m$f" }, missing: false }]] // a name not exported yet is skipped
 fun reexports(src: Module, items: Option<[ImportItem]>, alias: Option<str>) -> [NameBinding] {
     var out: [NameBinding] = []
     match items {
@@ -1691,6 +1796,8 @@ fun reexports(src: Module, items: Option<[ImportItem]>, alias: Option<str>) -> [
 }
 
 // What an import binds in the importing module.
+#test(module_exporting("std$io", []), ImportPath { line: 1, col: 1, sp: no_span(), dots: 0, segments: ["std", "io"] }, None, None)[[NameBinding { name: "std.io", binding: Binding { is_module: true, value: "std$io" }, missing: false }]] // the full path without `as`
+#test(module_exporting("m", ["f"]), ImportPath { line: 1, col: 1, sp: no_span(), dots: 0, segments: ["m"] }, Some([ImportItem { line: 1, col: 1, sp: no_span(), name: "h", alias: None }]), None)[[NameBinding { name: "h", binding: Binding { is_module: false, value: "" }, missing: true }]]
 fun import_bindings(src: Module, p: ImportPath, items: Option<[ImportItem]>, alias: Option<str>) -> [NameBinding] {
     var out: [NameBinding] = []
     match items {
@@ -1900,6 +2007,7 @@ impl Renamer {
     }
 
     // a trait method: only its signature has names to rename
+    #test(renamer_on([:], [:]), fun_of("fun m<T>(self, x: T) -> Self"))[fun_of("fun m<T>(self, x: T) -> Self")] // its own type parameters and `Self` stay
     fun signature(var self, m: FunData) -> FunData {
         let saved = self.tys
         self.tys = tp_names(m.type_params)
@@ -2004,6 +2112,9 @@ impl Renamer {
     // `import std.deque`); a segment after it may be a module the one before
     // re-exports (`shapes.dq.Deque`). With `want_type` false, a trait (the
     // trait of `impl m.Show for P`).
+    #test(Renamer { env: [:], aliases: ["dq": "std$deque"], exports: ["std$deque": ["Deque": Binding { is_module: false, value: "std$deque$Deque" }]], vals: [], tys: [], path: "m.my", err: None, kinds: ["std$deque$Deque": "struct"] }, "dq.Deque", type_expr_of("dq.Deque"), true)["std$deque$Deque"]
+#test(renamer_on(["dq": "std$deque"], ["std$deque": ["Deque": Binding { is_module: false, value: "std$deque$Deque" }]]), "dq.Deque", type_expr_of("dq.Deque"), true)["dq.Deque"] // not known to be a type: an error, the name kept
+    #test(renamer_on(["dq": "std$deque"], ["std$deque": [:]]), "dq.Nope", type_expr_of("dq.Nope"), true)["dq.Nope"] // not exported
     fun module_type(var self, n: str, t: TypeExpr, want_type: bool) -> str {
         let parts = split_on(n, '.')
         var k = parts.len() - 1
@@ -2142,6 +2253,7 @@ impl Renamer {
         }
     }
 
+    #test(renamer_on([:], [:]), ExprOrBlock.EB_Block(block_of("{ }")))[ExprOrBlock.EB_Block(block_of("{ }"))]
     fun body(var self, b: ExprOrBlock) -> ExprOrBlock {
         return match b {
             ExprOrBlock.EB_Expr(x) => ExprOrBlock.EB_Expr(self.expr(x)),
@@ -2167,6 +2279,8 @@ impl Renamer {
         return match e { Some(x) => Some(self.expr(x)), None => None }
     }
 
+    #test(renamer_on(["io": "std$io"], ["std$io": ["println": Binding { is_module: false, value: "std$io$println" }]]), expr_of("io.println"))[Expr { id: 1, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 11 }, kind: ExprKind.Name("std$io$println") }] // a module's member: its qualified name
+    #test(renamer_on([:], [:]), expr_of("(x: int) => x"))[expr_of("(x: int) => x")] // nothing to rename
     fun expr(var self, e: Expr) -> Expr {
         match e.kind {
             ExprKind.Name(n) => {

@@ -125,6 +125,18 @@ fun error_plain(msg: str) -> ProjectError {
     return error_at("", no_pos(), msg)
 }
 
+// The document `text` parses to, the empty one where it doesn't: the
+// argument of cases (MYLA-184).
+#test("x = ")[doc_of("")]
+fun doc_of(text: str) -> TomlDoc {
+    return match parse_doc(text) {
+        Ok(d) => d
+        Err(e) => doc_of("")
+    }
+}
+
+#test(doc_of("[dependencies]\ngeo = { path = \"../geo\" }\n"), ["dependencies", "geo"])[TomlPos { line: 2, col: 1, end_line: 2, end_col: 4 }]
+#test(doc_of("[dependencies]\n"), ["dependencies", "geo"])[no_pos()] // none: no position
 fun key_at(doc: TomlDoc, path: [str]) -> TomlPos {
     return match key_pos(doc, path) {
         Some(p) => p
@@ -132,6 +144,8 @@ fun key_at(doc: TomlDoc, path: [str]) -> TomlPos {
     }
 }
 
+#test(doc_of("[dependencies]\ngeo = 1\n"), ["dependencies", "geo"])[TomlPos { line: 2, col: 7, end_line: 2, end_col: 8 }]
+#test(doc_of(""), ["x"])[no_pos()]
 fun value_at(doc: TomlDoc, path: [str]) -> TomlPos {
     return match value_pos(doc, path) {
         Some(p) => p
@@ -491,6 +505,10 @@ pub fun parse_manifest(text: str, path: str) -> Result<Manifest, ProjectError> {
 }
 
 // The dependency `name = spec` of the manifest `doc` (the file `path`).
+#test(doc_of("[dependencies]\ngeo = { path = \"../geo\" }\n"), "m.toml", "geo", Toml.Table([("path", Toml.Str("../geo"))]))[Ok(Dependency { name: "geo", origin: DepSource.FromPath("../geo"), pos: TomlPos { line: 2, col: 1, end_line: 2, end_col: 4 } })]
+#test(doc_of("[dependencies]\ngeo = { git = \"u\", tag = \"v1\" }\n"), "m.toml", "geo", Toml.Table([("git", Toml.Str("u")), ("tag", Toml.Str("v1"))]))[Ok(Dependency { name: "geo", origin: DepSource.FromGit("u", GitRef.Tag("v1")), pos: TomlPos { line: 2, col: 1, end_line: 2, end_col: 4 } })]
+#test(doc_of("[dependencies]\ngeo = { }\n"), "m.toml", "geo", Toml.Table([]))[Err(error_at("m.toml", TomlPos { line: 2, col: 1, end_line: 2, end_col: 4 }, "dependency 'geo' needs 'path' or 'git'"))]
+#test(doc_of("[dependencies]\ngeo = { path = \"a\", git = \"u\" }\n"), "m.toml", "geo", Toml.Table([("path", Toml.Str("a")), ("git", Toml.Str("u"))]))[Err(error_at("m.toml", TomlPos { line: 2, col: 1, end_line: 2, end_col: 4 }, "dependency 'geo' has both 'path' and 'git'"))]
 fun parse_dependency(doc: TomlDoc, path: str, name: str, spec: Toml) -> Result<Dependency, ProjectError> {
     let at = ["dependencies", name]
     let pos = key_at(doc, at)
@@ -704,6 +722,9 @@ pub fun parse_lock(text: str, path: str) -> Result<Lock, ProjectError> {
     return Ok(Lock { entries: entries })
 }
 
+#test(doc_of("[git.geo]\nurl = \"u\"\ncommit = \"0123456789012345678901234567890123456789\"\nbranch = \"main\"\n"), "myla.lock", "geo", Toml.Table([("url", Toml.Str("u")), ("commit", Toml.Str("0123456789012345678901234567890123456789")), ("branch", Toml.Str("main"))]))[Ok(LockEntry { name: "geo", git: GitSource { url: "u", reference: GitRef.Branch("main"), commit: "0123456789012345678901234567890123456789" } })]
+#test(doc_of("[git.geo]\nurl = \"u\"\n"), "myla.lock", "geo", Toml.Table([("url", Toml.Str("u"))]))[Err(ProjectError { msg: "missing 'commit' in [git.geo]", path: "myla.lock", line: 1, col: 1, end_line: 1, end_col: 10 })] // at the table's header
+#test(doc_of("[git.geo]\nurl = \"u\"\ncommit = \"abc\"\n"), "myla.lock", "geo", Toml.Table([("url", Toml.Str("u")), ("commit", Toml.Str("abc"))]))[Err(error_at("myla.lock", TomlPos { line: 3, col: 10, end_line: 3, end_col: 15 }, "'commit' of [git.geo] must be 40 hexadecimal digits"))]
 fun parse_lock_entry(doc: TomlDoc, path: str, name: str, t: Toml) -> Result<LockEntry, ProjectError> {
     let at = ["git", name]
     let problem = name_error(name)
@@ -804,6 +825,8 @@ pub fun lock_round_trips(text: str) -> bool {
 }
 
 // The lock entry for the package `name`, if `lock` has one.
+#test(Lock { entries: [LockEntry { name: "a", git: GitSource { url: "u", reference: GitRef.DefaultBranch, commit: "c" } }] }, "a")[Some(LockEntry { name: "a", git: GitSource { url: "u", reference: GitRef.DefaultBranch, commit: "c" } })]
+#test(Lock { entries: [LockEntry { name: "a", git: GitSource { url: "u", reference: GitRef.DefaultBranch, commit: "c" } }] }, "b")[None]
 fun lock_entry(lock: Lock, name: str) -> Option<LockEntry> {
     for e in lock.entries {
         if e.name == name { return Some(e) }
@@ -814,6 +837,7 @@ fun lock_entry(lock: Lock, name: str) -> Option<LockEntry> {
 // The lock file of the project `p`: an entry for each Git package it reads or
 // has yet to check out (the current entries; `myla fetch` adds the ones it
 // resolves for `p.unlocked`).
+#test(Project { manifest: "/w/app/myla.toml", root: Package { name: "app", version: "0.1.0", dir: "/w/app", has_program: true, has_library: false, source: Source.Root }, deps: [Package { name: "geo", version: "1", dir: "/w/geo", has_program: false, has_library: true, source: Source.Path("/w/geo") }, Package { name: "zed", version: "2", dir: "/w/g/zed", has_program: false, has_library: true, source: Source.Git(GitSource { url: "https://x/zed.git", reference: GitRef.Tag("v2"), commit: "c" }) }], missing: [GitPackage { name: "abc", git: GitSource { url: "https://x/abc.git", reference: GitRef.DefaultBranch, commit: "a" }, dir: "/w/g/abc" }], unlocked: [GitPackage { name: "new", git: GitSource { url: "https://x/new.git", reference: GitRef.Branch("main"), commit: "" }, dir: "" }] })[Lock { entries: [LockEntry { name: "abc", git: GitSource { url: "https://x/abc.git", reference: GitRef.DefaultBranch, commit: "a" } }, LockEntry { name: "zed", git: GitSource { url: "https://x/zed.git", reference: GitRef.Tag("v2"), commit: "c" } }] }] // the Git packages read or missing, by name; not the unlocked
 pub fun lock_of(p: Project) -> Lock {
     var entries: [LockEntry] = []
     for d in p.deps {
@@ -955,6 +979,7 @@ pub fun resolve_project(manifest: str, lock: Lock, allow_unlocked: bool) -> Resu
 }
 
 // An error about the dependency `d` of `parent`, at its key.
+#test(Pending { name: "app", manifest: "/w/app/myla.toml", deps: [], dir: "/w/app", checkout: "" }, Dependency { name: "geo", origin: DepSource.FromPath("../geo"), pos: TomlPos { line: 5, col: 1, end_line: 5, end_col: 4 } }, "m")[ProjectError { msg: "m", path: "/w/app/myla.toml", line: 5, col: 1, end_line: 5, end_col: 4 }] // at the dependency's key in its parent's manifest
 fun dep_error(parent: Pending, d: Dependency, msg: str) -> ProjectError {
     return error_at(parent.manifest, d.pos, msg)
 }
@@ -976,6 +1001,7 @@ fun read_manifest(path: str) -> Result<Manifest, ProjectError> {
 
 // The `--package` list for the loader: `(name, dir/src)` for each dependency
 // (not the root package, whose `src/` is the project root).
+#test(Project { manifest: "/w/app/myla.toml", root: Package { name: "app", version: "0.1.0", dir: "/w/app", has_program: true, has_library: false, source: Source.Root }, deps: [Package { name: "geo", version: "1", dir: "/w/geo", has_program: false, has_library: true, source: Source.Path("/w/geo") }], missing: [], unlocked: [] })[[("geo", "/w/geo/src")]] // the dependencies' `src/`, not the root's
 pub fun loader_packages(p: Project) -> [(str, str)] {
     var out: [(str, str)] = []
     for d in p.deps { out.push((d.name, d.dir + "/src")) }
@@ -1049,6 +1075,7 @@ fun sorted_entries(xs: [LockEntry]) -> [LockEntry] {
 
 // `p` in lines, for tests and debugging: the manifest, the root package, each
 // dependency, each missing or unlocked Git package, and the loader's list.
+#test(Project { manifest: "/w/app/myla.toml", root: Package { name: "app", version: "0.1.0", dir: "/w/app", has_program: true, has_library: false, source: Source.Root }, deps: [Package { name: "geo", version: "1", dir: "/w/geo", has_program: false, has_library: true, source: Source.Path("/w/geo") }, Package { name: "zed", version: "2", dir: "/w/g/zed", has_program: false, has_library: true, source: Source.Git(GitSource { url: "https://x/zed.git", reference: GitRef.Tag("v2"), commit: "c" }) }], missing: [GitPackage { name: "abc", git: GitSource { url: "https://x/abc.git", reference: GitRef.DefaultBranch, commit: "a" }, dir: "/w/g/abc" }], unlocked: [GitPackage { name: "new", git: GitSource { url: "https://x/new.git", reference: GitRef.Branch("main"), commit: "" }, dir: "" }] })["manifest /w/app/myla.toml\nroot app 0.1.0 root /w/app program\ndep geo 1 path /w/geo library\ndep zed 2 git https://x/zed.git tag v2 c /w/g/zed library\nmissing abc git https://x/abc.git a /w/g/abc\nunlocked new git https://x/new.git branch main\n--package geo=/w/geo/src\n--package zed=/w/g/zed/src\n"]
 pub fun describe_project(p: Project) -> str {
     var sb = StringBuilder()
     sb.append(format("manifest {}\n", p.manifest))

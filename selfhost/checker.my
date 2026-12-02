@@ -12,7 +12,7 @@
 // collected, up to MAX_ERRORS: the same errors in the same order as types.py
 // (MYLA-65, D80).
 
-from .parser import parse_source, parse_qualified, Parsed, expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of, is_let_else_marker, named_arg_name, IMPLICIT_ENUM, BLOCK_ARG, COLLECT
+from .parser import parse_source, parse_qualified, Parsed, expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of, decl_of, is_let_else_marker, named_arg_name, IMPLICIT_ENUM, BLOCK_ARG, COLLECT
 from .ast import int_text, is_unread_body
 from .util import format_specs
 from std.fmt import parse_spec, spec_need
@@ -166,6 +166,7 @@ fun terr(line: int32, col: int32, msg: str) -> CheckErr { return terr_at(line, c
 fun terr_at(line: int32, col: int32, sp: SrcSpan, msg: str) -> CheckErr { return CheckErr { line: line, col: col, sp: sp, msg: msg, decl: -1, notes: [] } }
 
 // `e` with the notes `ns` (MYLA-65).
+#test(with_notes(terr_at(1, 2, no_span(), "m"), [Note { label: "help", msg: "a", line: 0, col: 0, sp: no_span() }]), [Note { label: "help", msg: "b", line: 0, col: 0, sp: no_span() }])[CheckErr { line: 1, col: 2, sp: no_span(), msg: "m", decl: -1, notes: [Note { label: "help", msg: "b", line: 0, col: 0, sp: no_span() }] }] // replaced, not added to
 fun with_notes(e: CheckErr, ns: [Note]) -> CheckErr {
     var r = e
     r.notes = ns
@@ -313,6 +314,8 @@ pub fun from_end_of(e: Expr) -> Option<Expr> {
 // `^n` for one counted from the end), and its step (a `Hole` for none).
 pub struct SliceParts { start: Expr, stop: Expr, step: Expr }
 
+#test(Expr { id: 9, line: 1, col: 4, sp: no_span(), kind: ExprKind.Binary(":", expr_of("a"), expr_of("b")) })[SliceParts { start: expr_of("a"), stop: expr_of("b"), step: Expr { id: -1, line: 1, col: 4, sp: no_span(), kind: ExprKind.Hole } }] // no step: a hole at the slice
+#test(Expr { id: 9, line: 1, col: 4, sp: no_span(), kind: ExprKind.Binary(":", Expr { id: 8, line: 1, col: 4, sp: no_span(), kind: ExprKind.Binary(":", expr_of("a"), expr_of("b")) }, expr_of("c")) })[SliceParts { start: expr_of("a"), stop: expr_of("b"), step: expr_of("c") }]
 pub fun slice_parts(e: Expr) -> SliceParts {
     match e.kind {
         ExprKind.Binary(op, l, r) => {
@@ -328,6 +331,8 @@ pub fun slice_parts(e: Expr) -> SliceParts {
 }
 
 // Whether `e` is a part left out (a `Hole`).
+#test(Expr { id: -1, line: 1, col: 1, sp: no_span(), kind: ExprKind.Hole })[true]
+#test(expr_of("a"))[false]
 pub fun is_hole_part(e: Expr) -> bool {
     return match e.kind { ExprKind.Hole => true, _ => false }
 }
@@ -733,6 +738,8 @@ fun is_aggregate_type(t: Type) -> bool {
 }
 
 // The substitution of `args` for the type parameters `params`.
+#test(["T", "U"], [Type.TStr, Type.TBool])[[Subst { name: "T", ty: Type.TStr }, Subst { name: "U", ty: Type.TBool }]]
+#test(["T", "U"], [Type.TStr])[[Subst { name: "T", ty: Type.TStr }]] // as far as both go
 fun subst_of(params: [str], args: [Type]) -> [Subst] {
     var sub: [Subst] = []
     var i = 0
@@ -759,6 +766,9 @@ fun is_tfunc_type(t: Type) -> bool {
     }
 }
 
+#test(FuncSig { name: "m", params: [], ret: None, type_params: [], own_type_params: 0, bounds: [], decl: FunData { line: 1, col: 1, sp: no_span(), name: "m", params: [], ret_type: None, body: None, attributes: [], type_params: [], receiver: Some("var self"), is_pub: false, is_async: false }, has_decl: true, decl_id: 0 })[true]
+#test(FuncSig { name: "m", params: [], ret: None, type_params: [], own_type_params: 0, bounds: [], decl: FunData { line: 1, col: 1, sp: no_span(), name: "m", params: [], ret_type: None, body: None, attributes: [], type_params: [], receiver: Some("self"), is_pub: false, is_async: false }, has_decl: true, decl_id: 0 })[false]
+#test(FuncSig { name: "m", params: [], ret: None, type_params: [], own_type_params: 0, bounds: [], decl: FunData { line: 1, col: 1, sp: no_span(), name: "m", params: [], ret_type: None, body: None, attributes: [], type_params: [], receiver: Some("var self"), is_pub: false, is_async: false }, has_decl: false, decl_id: 0 })[false] // no declaration: a builtin's
 fun sig_mutates(sig: FuncSig) -> bool {
     return sig.has_decl && match sig.decl.receiver { Some(r) => r == "var self", None => false }
 }
@@ -858,6 +868,8 @@ fun holds_float(t: Type) -> bool {
     }
 }
 
+#test([Type.TStr, Type.TList(Type.TFloat(32))])[true]
+#test([])[false]
 fun any_holds_float(ts: [Type]) -> bool {
     for t in ts {
         if holds_float(t) { return true }
@@ -1091,6 +1103,7 @@ pub fun type_token(t: Type) -> str {
     }
 }
 
+#test([Type.TInt(32, true), Type.TStruct("P", [Type.TStr]), Type.TMap(Type.TChar, Type.TList(Type.TBool))])["int32_P_str_map_char_list_bool"]
 fun type_tokens(ts: [Type]) -> str {
     var out: [str] = []
     for t in ts { out.push(type_token(t)) }
@@ -1167,6 +1180,9 @@ fun literal_kind(x: Expr) -> str {
 
 // The type `h` an operand `x` is read with, but none for an integer literal
 // when `h` is a float: an integer literal never becomes a float (D200).
+#test(Some(Type.TFloat(64)), expr_of("2"))[None] // an integer literal never becomes a float (D200)
+#test(Some(Type.TFloat(64)), expr_of("2.0"))[Some(Type.TFloat(64))]
+#test(Some(Type.TInt(64, true)), expr_of("2"))[Some(Type.TInt(64, true))]
 fun no_float_for_int(h: Option<Type>, x: Expr) -> Option<Type> {
     return match (h, x.kind) {
         (Some(t), ExprKind.IntLit(v, suf, isc, big)) => if is_float(t) { None } else { h },
@@ -1176,6 +1192,9 @@ fun no_float_for_int(h: Option<Type>, x: Expr) -> Option<Type> {
 
 // A note naming the impls of the operator trait `tr` that the type `lt`
 // has (D200), beside an error that none fits.
+#test([OpImpl { tr: "Mul", key: "V", target: Type.TStruct("V", []), r: Type.TFloat(64), r_self: false, o: Type.TStruct("V", []), method: "V.mul$float64", decl: 0 }], Type.TStruct("V", []), true, "Mul")[[Note { label: "note", msg: "'V' implements Mul, Mul<float64, V>", line: 0, col: 0, sp: no_span() }]]
+#test([OpImpl { tr: "Neg", key: "V", target: Type.TStruct("V", []), r: Type.TStruct("V", []), r_self: true, o: Type.TBool, method: "V.neg", decl: 0 }], Type.TStruct("V", []), false, "Neg")[[Note { label: "note", msg: "'V' implements Neg<bool>", line: 0, col: 0, sp: no_span() }]]
+#test([], Type.TInt(32, true), false, "Mul")[[]] // none: no note
 fun op_have_note(cands: [OpImpl], lt: Type, classic: bool, tr: str) -> [Note] {
     var have: [str] = []
     if classic { have.push(tr) }
@@ -1257,6 +1276,7 @@ pub fun op_part(oi: OpImpl) -> str {
 // The error of a second impl of the operator trait `tn` for the type `key`
 // with the right operand (or index) `r` (D200), whose `decl` is the impl
 // `first` it repeats, for `dup_impl` to name (D257).
+#test(3, 1, no_span(), "Mul", Type.TFloat(64), "V", 7)[CheckErr { line: 3, col: 1, sp: no_span(), msg: "duplicate impl of trait 'Mul<float64, …>' for type 'V' (one per type of the right operand or index)", decl: 7, notes: [] }] // the first impl's declaration, for `dup_impl` (D257)
 fun op_dup(ln: int32, cl: int32, sp: SrcSpan, tn: str, r: Type, key: str, first: int32) -> CheckErr {
     var e = terr_at(ln, cl, sp, format("duplicate impl of trait '{}<{}, …>' for type '{}' (one per type of the right operand or index)", tn, type_name(r), key))
     e.decl = first
@@ -1322,6 +1342,7 @@ fun net_primitive_sig(name: str) -> (str, [Type], Type) {
 }
 
 // The error for a program's call of the raw-memory primitive `name`.
+#test(expr_of("p"), "__load64")[CheckErr { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 2 }, msg: "'__load64' reads or writes raw memory: only the standard library may call it", decl: -1, notes: [Note { label: "help", msg: "the standard library's types and functions do what it does, safely", line: 0, col: 0, sp: no_span() }] }]
 fun raw_memory_call(at: Expr, name: str) -> CheckErr {
     return CheckErr { line: at.line, col: at.col, sp: at.sp, msg: format("'{}' reads or writes raw memory: only the standard library may call it", name), decl: -1, notes: [Note { label: "help", msg: "the standard library's types and functions do what it does, safely", line: 0, col: 0, sp: no_span() }] }
 }
@@ -1590,6 +1611,8 @@ fun holds_prelude_enum(t: Type) -> bool {
     }
 }
 
+#test([Type.TStr, Type.TList(Type.TEnum("Result", [Type.TStr, Type.TBool]))])[true]
+#test([Type.TEnum("Shape", [])])[false]
 fun holds_prelude_enum_in(ts: [Type]) -> bool {
     for t in ts { if holds_prelude_enum(t) { return true } }
     return false
@@ -1808,12 +1831,18 @@ fun negated_misfit(x: Expr) -> str {
 }
 
 
+#test(decl_of("impl Eq for P { }"))[Some("P")]
+#test(decl_of("impl Hash for P { }"))[None]
 fun impl_eq_target_name(d: Decl) -> Option<str> {
     return impl_target_name(d, "Eq")
 }
 
 // The type an `impl <trnm> for T` declaration `d` is for, by name; none for
 // another declaration.
+#test(decl_of("impl Hash for Box<int> { }"), "Hash")[Some("Box")] // by name, without its arguments
+#test(decl_of("impl Eq for (int, int) { }"), "Eq")[None]
+#test(decl_of("impl P { }"), "Eq")[None] // an inherent impl
+#test(decl_of("fun f() { }"), "Eq")[None]
 fun impl_target_name(d: Decl, trnm: str) -> Option<str> {
     match d.kind {
         DeclKind.ImplDecl(tg, m, tp, tn, ta, dattrs) => {
@@ -1992,6 +2021,7 @@ fun type_params_named(t: Type) -> [str] {
 
 // The range of a call's explicit type arguments (not empty), which an error
 // about them underlines.
+#test([type_expr_of("int"), TypeExpr { id: 1, line: 1, col: 8, sp: SrcSpan { sline: 1, scol: 8, eline: 2, ecol: 3 }, kind: TypeKind.TRef("str", []) }])[SrcSpan { sline: 1, scol: 1, eline: 2, ecol: 3 }]
 fun targs_span(targs: [TypeExpr]) -> SrcSpan {
     let a = targs[0].sp
     let b = targs[targs.len() - 1].sp
@@ -2012,6 +2042,7 @@ fun callee_words(c: Expr) -> str {
 
 // Explicit type arguments on the call `e` of something that has no type
 // parameters of its own (D169).
+#test(expr_of("f<int, str>(x)"), "'f'")[terr_at(1, 3, SrcSpan { sline: 1, scol: 3, eline: 1, ecol: 11 }, "'f' is not generic (it takes no type arguments)")] // under the type arguments
 fun not_generic(e: Expr, what: str) -> CheckErr {
     let targs = call_targs(e)
     return terr_at(targs[0].line, targs[0].col, targs_span(targs), format("{} is not generic (it takes no type arguments)", what))
@@ -2101,6 +2132,9 @@ fun contains_type_param(t: Type) -> bool {
 
 // The names of the parameters from `start` on, when every one of them has
 // a default (the defaults a `#test` case leaves out); else none.
+#test(fun_of("fun f(a: int, b: int = 1, c: str = \"x\") { }").params, 1)[["b", "c"]]
+#test(fun_of("fun f(a: int, b: int = 1, c: str = \"x\") { }").params, 0)[[]] // one without: none
+#test(fun_of("fun f(a: int) { }").params, 1)[[]]
 fun defaulted_from(params: [Param], start: int32) -> [str] {
     var out: [str] = []
     var i = start
@@ -2136,6 +2170,9 @@ fun is_none_type(t: Option<Type>) -> bool {
 }
 
 // Whether an arm's body never gives a value (it returns, panics, ...).
+#test(ExprOrBlock.EB_Expr(expr_of("panic(\"x\")")))[true]
+#test(ExprOrBlock.EB_Block(block_of("{\n    return 1\n}")))[true]
+#test(ExprOrBlock.EB_Expr(expr_of("1")))[false]
 fun arm_diverges(body: ExprOrBlock) -> bool {
     return match body {
         ExprOrBlock.EB_Expr(x) => is_diverging(x),
@@ -2188,6 +2225,8 @@ fun list_params_known(xs: [Type], subst: [Subst]) -> bool {
     return true
 }
 
+#test([Type.TStr, Type.TList(Type.TParam("T"))], "T")[true]
+#test([Type.TParam("U")], "T")[false]
 fun list_mentions(xs: [Type], p: str) -> bool {
     for x in xs { if mentions_param(x, p) { return true } }
     return false
@@ -3330,6 +3369,9 @@ fun tp_names(tps: [TypeParam]) -> [str] {
     return out
 }
 
+#test(decl_of("typealias A = int"))["A"]
+#test(decl_of("fun f() { }"))["f"]
+#test(decl_of("impl P { }"))[""] // an impl has no name
 fun decl_kind_name(d: Decl) -> str {
     return match d.kind {
         DeclKind.StructDecl(n, f, a, t, p, act) => n,
@@ -4232,6 +4274,7 @@ impl Checker {
     // The note that names the impl `other` at `line`, `col`, `sp` beside a
     // repeat of it (D257): there, in the error's file; else by its module
     // or file, as a note's place is in the error's file.
+    #test(checker_on(""), 3, 2, 1, no_span())[Note { label: "note", msg: "the other impl is here", line: 2, col: 1, sp: no_span() }] // in the error's file: there
     fun other_impl_note(self, other: int32, line: int32, col: int32, sp: SrcSpan) -> Note {
         match self.std_impls.get(other) {
             Some(o) => { return note_at(format("the other impl is {}'s, at {}:{}:{}", o.module, o.path, line, col), 0, 0, no_span()) },
@@ -4244,6 +4287,8 @@ impl Checker {
 
     // The place of the declaration `id`: an impl's, a type's (a derive's);
     // none for another.
+    #test(checker_on("struct P { }"), 999)[(0, 0, no_span())] // none
+    #test(checker_on("\nstruct P { }"), 0)[(2, 1, SrcSpan { sline: 2, scol: 1, eline: 2, ecol: 13 })] // a type's (a derive's)
     fun decl_place(self, id: int32) -> (int32, int32, SrcSpan) {
         for d in self.impl_decls { if d.id == id { return (d.line, d.col, d.sp) } }
         for d in self.decls { if d.id == id { return (d.line, d.col, d.sp) } }
@@ -4252,6 +4297,7 @@ impl Checker {
 
     // The file of the declaration `id`, as the loader read it ("" for a
     // program it didn't load).
+    #test(checker_on(""), 5)[""] // a program the loader didn't read
     fun decl_file(self, id: int32) -> str {
         var path = ""
         for f in self.lazy_bodies.files { if f.0 <= id { path = f.1 } }
@@ -5185,6 +5231,9 @@ impl Checker {
     }
 
     // A slice's bounds and step: integers, a bound possibly `^n` (D142).
+    #test(checker_on(""), Expr { id: 90, line: 1, col: 1, sp: no_span(), kind: ExprKind.Binary(":", expr_of("1"), Expr { id: 92, line: 1, col: 1, sp: no_span(), kind: ExprKind.Unary("^", expr_of("2")) }) })[Ok(0)] // a bound from the end (D142)
+    #test(checker_on(""), Expr { id: 90, line: 1, col: 1, sp: no_span(), kind: ExprKind.Binary(":", expr_of("1"), expr_of("\"a\"")) })[Err(terr_at(1, 1, SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 4 }, "a slice's bounds and step are integers, found 'str'"))]
+    #test(checker_on(""), Expr { id: 90, line: 1, col: 1, sp: no_span(), kind: ExprKind.Binary(":", Expr { id: 91, line: 1, col: 1, sp: no_span(), kind: ExprKind.Binary(":", expr_of("1"), expr_of("2")) }, Expr { id: 92, line: 1, col: 1, sp: no_span(), kind: ExprKind.Unary("^", expr_of("1")) }) })[Err(terr_at(1, 1, no_span(), "a slice's step is a plain integer: '^' counts from the end only in a bound"))]
     fun check_slice(var self, ix: Expr) -> Result<int32, CheckErr> {
         let p = slice_parts(ix)
         for b in [p.start, p.stop] {
@@ -5366,6 +5415,9 @@ impl Checker {
 
     // Whether `t` is indexed by an `Index` impl (D200): a struct or enum
     // with one, or a type parameter.
+    #test(checker_on(""), Type.TParam("T"))[true]
+    #test(checker_on("struct V { }"), Type.TStruct("V", []))[false] // no Index impl
+    #test(checker_on(""), Type.TStr)[false]
     fun indexes_by_impl(self, t: Type) -> bool {
         if is_type_param(t) { return true }
         if !is_struct_or_enum(t) { return false }
@@ -5590,6 +5642,8 @@ impl Checker {
 
     // `-x` with `x` of the struct, enum or type parameter `t`: by its `Neg`
     // (D200).
+    #test(checker_on("struct P { }"), expr_of("-p"), Type.TStruct("P", []))[Err(terr_at(1, 1, SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 3 }, "unary '-' is not defined for 'P': it needs 'impl Neg for P'"))]
+    #test(checker_on(""), expr_of("-t"), Type.TParam("T"))[Err(terr_at(1, 1, SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 3 }, "unary '-' on a value of type parameter 'T' requires the bound 'T: Neg'"))]
     fun infer_neg(var self, e: Expr, t: Type) -> Result<Type, CheckErr> {
         match t {
             Type.TParam(pn) => {
@@ -5793,6 +5847,9 @@ impl Checker {
     }
 
     // `check_key` once the impls are known.
+    #test(checker_on(""), Type.TTuple([Type.TStr, Type.TList(Type.TChar)]), 1, 1, no_span())[Ok(0)]
+    #test(checker_on("struct P { x: int }"), Type.TStruct("P", []), 1, 1, no_span())[Err(terr_at(1, 1, no_span(), "map key type must be Eq and Hash, found 'P': 'P' isn't Eq (it needs 'impl Eq for P' or '#derive(Eq)')"))]
+    #test(checker_on(""), Type.TFloat(64), 1, 1, no_span())[Err(terr_at(1, 1, no_span(), FLOAT_KEY_UNHASHED))] // a module of std on its own, without std.hash (MYLA-952)
     fun key_ok(self, kt: Type, ln: int32, cl: int32, sp: SrcSpan) -> Result<int32, CheckErr> {
         if is_map_key(kt) || has_error(kt) { return Ok(0) }
         if contains_type_param(kt) {
@@ -5811,11 +5868,16 @@ impl Checker {
     // the standard library checked or tested on its own doesn't have
     // unless it imports it, as it gets no implicit module (MYLA-320,
     // MYLA-952: `myla test --native` of one failed to link).
+    #test(checker_on(""), Type.TList(Type.TFloat(64)))[true]
+    #test(checker_on(""), Type.TStr)[false]
     fun float_key_unhashed(self, kt: Type) -> bool {
         return holds_float(kt) && !self.trait_implements_pair("float64", "Hash")
     }
 
     // Why `kt` can't be a map's key ("" when it can).
+    #test(checker_on("struct P { }"), Type.TTuple([Type.TInt(32, true), Type.TStruct("P", [])]))[Ok("'P' isn't Eq (it needs 'impl Eq for P' or '#derive(Eq)')")]
+    #test(checker_on(""), Type.TParam("K"))[Ok("it needs the bound 'K: Eq + Hash'")]
+    #test(checker_on(""), Type.TStr)[Ok("")]
     fun key_why(self, kt: Type) -> Result<str, CheckErr> {
         if !self.type_implements(kt, "Eq")? {
             match kt {
@@ -5885,6 +5947,9 @@ impl Checker {
     }
 
     // Why the tuple or list type `t` isn't `trnm` (`Eq` or `Hash`).
+    #test(checker_on("struct P { }"), Type.TList(Type.TStruct("P", [])), "Hash")["'P' isn't Hash (it needs 'impl Hash for P' or '#derive(Hash)')"]
+    #test(checker_on(""), Type.TTuple([Type.TStr, Type.TParam("T")]), "Eq")["'T' isn't Eq (it needs the bound 'T: Eq')"]
+    #test(checker_on(""), Type.TList(Type.TMap(Type.TStr, Type.TStr)), "Eq")["'[str: str]' isn't Eq"]
     fun not_trait_why(self, t: Type, trnm: str) -> str {
         // a generic trait's bound, `Iterator<str>` (MYLA-538)
         let base = trait_head(trnm)
@@ -7544,6 +7609,8 @@ fun head_has_key(rows: [[NPat]], key: str) -> bool {
     return false
 }
 
+#test(Type.TBool, 3)[[Type.TBool, Type.TBool, Type.TBool]]
+#test(Type.TBool, 0)[[]]
 fun repeat_type(t: Type, n: int) -> [Type] {
     var out: [Type] = []
     var i = 0
@@ -8825,6 +8892,9 @@ fun is_hash_type(t: Type, hash_names: [str]) -> bool {
     }
 }
 
+#test([Type.TInt(8, false), Type.TFloat(64), Type.TStruct("P", [])], ["P"])[true] // floats too (D198)
+#test([Type.TList(Type.TStruct("Q", []))], ["P"])[false]
+#test([Type.TMap(Type.TStr, Type.TStr)], [])[false] // a map is no key
 fun all_hash_types(ts: [Type], hash_names: [str]) -> bool {
     for t in ts {
         if !is_hash_type(t, hash_names) { return false }
@@ -8853,6 +8923,9 @@ fun holds_generic_type(t: Type) -> bool {
 }
 
 // Whether the derive attributes among `attrs` name the trait `trnm`.
+#test([Attribute { line: 1, col: 1, sp: no_span(), name: "derive", args: [expr_of("Eq"), expr_of("Hash")], outputs: None, label: "" }], "Hash")[true]
+#test([Attribute { line: 1, col: 1, sp: no_span(), name: "derive", args: [expr_of("Eq")], outputs: None, label: "" }], "Json")[false]
+#test([Attribute { line: 1, col: 1, sp: no_span(), name: "allow", args: [expr_of("Hash")], outputs: None, label: "" }], "Hash")[false]
 fun derives(attrs: [Attribute], trnm: str) -> bool {
     for a in attrs {
         if a.name == "derive" {
@@ -8868,6 +8941,9 @@ fun derives(attrs: [Attribute], trnm: str) -> bool {
 }
 
 // Whether `d` is an inherent `impl <name> { … }`.
+#test(decl_of("impl P { }"), "P")[true]
+#test(decl_of("impl Eq for P { }"), "P")[false] // a trait's
+#test(decl_of("impl Q { }"), "P")[false]
 fun impl_of_type(d: Decl, name: str) -> bool {
     return match d.kind {
         DeclKind.ImplDecl(tg, m, tp, tn, ta, dattrs) => match tn {
@@ -9186,6 +9262,10 @@ fun is_serial_type(f: Serial, t: Type, names: [str]) -> bool {
     }
 }
 
+#test(json_serial(), [Type.TStr, Type.TMap(Type.TStr, Type.TList(Type.TInt(32, true))), Type.TEnum("Option", [Type.TBool])], [])[true]
+#test(toml_serial(), [Type.TEnum("Option", [Type.TBool])], [])[false] // TOML has no null
+#test(json_serial(), [Type.TMap(Type.TInt(32, true), Type.TStr)], [])[false] // keys are strings
+#test(json_serial(), [Type.TStruct("P", [])], ["P"])[true]
 fun all_serial_types(f: Serial, ts: [Type], names: [str]) -> bool {
     for t in ts {
         if !is_serial_type(f, t, names) { return false }
@@ -9235,6 +9315,8 @@ fun holds_option(t: Type) -> bool {
     }
 }
 
+#test([Type.TStr, Type.TMap(Type.TStr, Type.TEnum("Option", [Type.TInt(32, true)]))])[true]
+#test([Type.TEnum("Result", [Type.TStr, Type.TStr])])[false]
 fun any_holds_option(ts: [Type]) -> bool {
     for t in ts {
         if holds_option(t) { return true }
@@ -9243,6 +9325,8 @@ fun any_holds_option(ts: [Type]) -> bool {
 }
 
 // The impl `d` (`impl Hash for Derived`), for the type `name` instead.
+#test(decl_of("impl Hash for D { }"), "P")[decl_of("impl Hash for P { }")]
+#test(decl_of("fun f() { }"), "P")[decl_of("fun f() { }")] // not an impl: as it is
 fun impl_for(d: Decl, name: str) -> Decl {
     return match d.kind {
         DeclKind.ImplDecl(tg, m, tp, tn, ta, dattrs) => Decl { id: d.id, line: d.line, col: d.col, sp: d.sp, kind: DeclKind.ImplDecl(TypeExpr { id: tg.id, line: tg.line, col: tg.col, sp: tg.sp, kind: TypeKind.TRef(name, []) }, m, tp, tn, ta, dattrs) },
@@ -9933,6 +10017,9 @@ impl Checker {
         return out
     }
 
+    #test(checker_on("struct P { m: [str: int] }"), decl_of("struct P { m: [str: int] }"), "P", ["P"])[Err(terr_at(1, 1, SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 27 }, "cannot derive Hash for struct 'P': field 'm' has type '[str: int32]', which isn't Hash"))]
+    #test(checker_on("enum E { A(int), B(int, Q) }\nstruct Q { }"), decl_of("enum E { A(int), B(int, Q) }"), "E", ["E"])[Err(terr_at(1, 1, SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 29 }, "cannot derive Hash for enum 'E': payload #1 of variant 'B' has type 'Q', which isn't Hash"))]
+    #test(checker_on("struct P { x: float, q: Q }\nstruct Q { }"), decl_of("struct P { x: float, q: Q }"), "P", ["P", "Q"])[Ok(0)] // floats too (D198)
     fun check_derivable_hash(self, decl: Decl, name: str, hash_names: [str]) -> Result<int32, CheckErr> {
         let si = self.struct_idx(name)
         if si >= 0 {
@@ -9954,6 +10041,7 @@ impl Checker {
         return Ok(0)
     }
 
+    #test(checker_on(""), decl_of("fun f() { }"), Attribute { line: 1, col: 1, sp: no_span(), name: "derive", args: [expr_of("Eq")], outputs: None, label: "" })[Err(terr_at(1, 1, no_span(), "'#derive' may only be applied to a struct or enum"))]
     fun check_derive_attr(self, decl: Decl, attr: Attribute) -> Result<int32, CheckErr> {
         let is_se = match decl.kind { DeclKind.StructDecl(n, f, a, t, p, act) => true, DeclKind.EnumDecl(n, v, a, t, p) => true, _ => false }
         if !is_se { return Err(terr_at(attr.line, attr.col, attr.sp, "'#derive' may only be applied to a struct or enum")) }
@@ -9981,6 +10069,8 @@ impl Checker {
         return Ok(0)
     }
 
+    #test(checker_on("struct P { f: (int) -> int }"), decl_of("struct P { f: (int) -> int }"), "P", ["P"])[Err(terr_at(1, 1, SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 29 }, "cannot derive Eq for struct 'P': field 'f' has type '(int32) -> int32', which is not Eq"))]
+    #test(checker_on("struct P { xs: [(int, str)] }"), decl_of("struct P { xs: [(int, str)] }"), "P", ["P"])[Ok(0)]
     fun check_derivable_eq(self, decl: Decl, name: str, eq_names: [str]) -> Result<int32, CheckErr> {
         let si = self.struct_idx(name)
         if si >= 0 {
@@ -10048,6 +10138,7 @@ fun is_warning_name(n: str) -> bool {
 }
 
 // The `#allow` attributes among `attrs`.
+#test([Attribute { line: 1, col: 1, sp: no_span(), name: "derive", args: [], outputs: None, label: "" }, Attribute { line: 2, col: 1, sp: no_span(), name: "allow", args: [], outputs: None, label: "" }])[[Attribute { line: 2, col: 1, sp: no_span(), name: "allow", args: [], outputs: None, label: "" }]]
 fun allow_attrs(attrs: [Attribute]) -> [Attribute] {
     var out: [Attribute] = []
     for a in attrs { if a.name == "allow" { out.push(a) } }
@@ -10055,6 +10146,8 @@ fun allow_attrs(attrs: [Attribute]) -> [Attribute] {
 }
 
 // The `#track_caller` attribute among `attrs`, if any (MYLA-435).
+#test([Attribute { line: 1, col: 1, sp: no_span(), name: "track_caller", args: [], outputs: None, label: "" }])[Some(Attribute { line: 1, col: 1, sp: no_span(), name: "track_caller", args: [], outputs: None, label: "" })]
+#test([Attribute { line: 1, col: 1, sp: no_span(), name: "test", args: [], outputs: None, label: "" }])[None]
 fun track_attr(attrs: [Attribute]) -> Option<Attribute> {
     for a in attrs { if a.name == "track_caller" { return Some(a) } }
     return None
@@ -10072,6 +10165,7 @@ pub fun tracks_caller(fd: FunData) -> bool {
 
 // The error for a `#track_caller` function `name` used as a value at `e`:
 // a function value has no place for its caller's position (MYLA-435).
+#test(expr_of("f"), "f")[CheckErr { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 2 }, msg: "'f' reports its caller's position ('#track_caller'): it can only be called", decl: -1, notes: [Note { label: "help", msg: "call it in a lambda: '(…) => f(…)'", line: 0, col: 0, sp: no_span() }] }]
 fun tracked_as_value(e: Expr, name: str) -> CheckErr {
     return with_notes(terr_at(e.line, e.col, e.sp, format("'{}' reports its caller's position ('#track_caller'): it can only be called", name)), [Note { label: "help", msg: format("call it in a lambda: '(…) => {}(…)'", name), line: 0, col: 0, sp: no_span() }])
 }
@@ -10084,6 +10178,8 @@ fun concat_attrs(a: [Attribute], b: [Attribute]) -> [Attribute] {
 
 // What the `#allow`s among `attrs` silence: a warning's name, or
 // `primitive:__name` for one primitive.
+#test([Attribute { line: 1, col: 1, sp: no_span(), name: "allow", args: [expr_of("reentrancy"), expr_of("primitive(__poll, __wait)")], outputs: None, label: "" }])[["reentrancy", "primitive:__poll", "primitive:__wait"]] // a warning's name, or one primitive's
+#test([Attribute { line: 1, col: 1, sp: no_span(), name: "derive", args: [expr_of("Eq")], outputs: None, label: "" }])[[]]
 fun allowed_warnings(attrs: [Attribute]) -> [str] {
     var out: [str] = []
     for attr in allow_attrs(attrs) {
@@ -10102,6 +10198,8 @@ fun allowed_warnings(attrs: [Attribute]) -> [str] {
     return out
 }
 
+#test(decl_of("import std.io"))[[]]
+#test(decl_of("#allow(primitive)\nimpl P { }"))[[Attribute { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 18 }, name: "allow", args: [Expr { id: 0, line: 1, col: 8, sp: SrcSpan { sline: 1, scol: 8, eline: 1, ecol: 17 }, kind: ExprKind.Name("primitive") }], outputs: None, label: "" }]] // an impl's too (D161)
 fun decl_attrs(d: Decl) -> [Attribute] {
     return match d.kind {
         DeclKind.StructDecl(n, f, a, t, p, act) => a,
@@ -10502,6 +10600,10 @@ fun cv_bool(v: CV) -> bool {
     return match v { CV.CVBool(b) => b, _ => false }
 }
 
+#test(CV.CVInt(1), CV.CVInt(1))[Some(true)]
+#test(CV.CVStr("a"), CV.CVStr("b"))[Some(false)]
+#test(CV.CVInt(1), CV.CVBool(true))[None] // different kinds: unknown
+#test(CV.CVFloat, CV.CVFloat)[None] // floats aren't folded
 fun cv_equal(a: CV, b: CV) -> Option<bool> {
     return match (a, b) {
         (CV.CVInt(x), CV.CVInt(y)) => Some(x == y),
@@ -10649,6 +10751,11 @@ impl Checker {
     // `key`, "" for a function): no arguments, and only where each call can
     // pass the caller's position (a trait's method, called through a bound,
     // is refused where its impl is read).
+    #test(checker_on(""), fun_of("#track_caller\nfun f() { }"), Attribute { line: 1, col: 1, sp: no_span(), name: "track_caller", args: [], outputs: None, label: "" }, "")[Ok(0)]
+    #test(checker_on(""), fun_of("#track_caller\nasync fun f() { }"), Attribute { line: 1, col: 1, sp: no_span(), name: "track_caller", args: [], outputs: None, label: "" }, "")[Err(terr_at(1, 1, no_span(), "'#track_caller' can't stand on an async function"))]
+    #test(checker_on(""), fun_of("fun f() { }"), Attribute { line: 1, col: 1, sp: no_span(), name: "track_caller", args: [expr_of("x")], outputs: None, label: "" }, "")[Err(terr_at(1, 1, no_span(), "'#track_caller' takes no arguments"))]
+    #test(checker_on("#track_caller\n#track_caller\nfun f() { }"), fun_of("#track_caller\n#track_caller\nfun f() { }"), Attribute { line: 2, col: 1, sp: no_span(), name: "track_caller", args: [], outputs: None, label: "" }, "")[Err(terr_at(2, 1, no_span(), "'#track_caller' is given twice: it stands on a function once"))]
+    #test(checker_on("actor A { n: int }"), fun_of("#track_caller\nfun f(self) { }"), Attribute { line: 1, col: 1, sp: no_span(), name: "track_caller", args: [], outputs: None, label: "" }, "A")[Err(terr_at(1, 1, no_span(), "'#track_caller' can't stand on an actor's method"))]
     fun check_track_caller(var self, fd: FunData, attr: Attribute, key: str) -> Result<int32, CheckErr> {
         let none = match attr.outputs { Some(x) => false, None => true }
         if attr.args.len() > 0 || !none { return Err(terr_at(attr.line, attr.col, attr.sp, "'#track_caller' takes no arguments")) }
@@ -10665,6 +10772,11 @@ impl Checker {
     // `primitive(__a, __b)` for some primitives only. A name no warning has
     // is a warning itself; an error can't be allowed, so a raw-memory
     // primitive (D152) in the list is one.
+    #test(checker_on(""), Attribute { line: 1, col: 1, sp: no_span(), name: "allow", args: [expr_of("primitive(__poll)")], outputs: None, label: "" })[Ok(0)]
+    #test(checker_on(""), Attribute { line: 1, col: 1, sp: no_span(), name: "allow", args: [expr_of("unused")], outputs: None, label: "" })[Ok(0)] // an unknown name is a warning
+    #test(checker_on(""), Attribute { line: 1, col: 1, sp: no_span(), name: "allow", args: [], outputs: None, label: "" })[Err(terr_at(1, 1, no_span(), "'#allow' names the warnings it silences, as in '#allow(primitive)'"))]
+    #test(checker_on(""), Attribute { line: 1, col: 1, sp: no_span(), name: "allow", args: [expr_of("primitive(__load64)")], outputs: None, label: "" })[Err(terr_at(1, 11, SrcSpan { sline: 1, scol: 11, eline: 1, ecol: 19 }, "'__load64' reads or writes raw memory, which is an error outside the standard library: '#allow' silences warnings only"))] // D152
+    #test(checker_on(""), Attribute { line: 1, col: 1, sp: no_span(), name: "allow", args: [expr_of("reentrancy(x)")], outputs: None, label: "" })[Err(CheckErr { line: 1, col: 11, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 14 }, msg: "only 'primitive' takes a list, of the primitives it silences: '#allow(primitive(__poll, __spawn))'", decl: -1, notes: [] })]
     fun check_allow(var self, attr: Attribute) -> Result<int32, CheckErr> {
         if attr.args.len() == 0 { return Err(terr_at(attr.line, attr.col, attr.sp, "'#allow' names the warnings it silences, as in '#allow(primitive)'")) }
         match attr.outputs { Some(x) => { return Err(terr_at(attr.line, attr.col, attr.sp, "'#allow' takes no expected values in [...]")) }, None => {} }
@@ -10695,6 +10807,11 @@ impl Checker {
     // `#test` (D162): a function without parameters, with no result or a
     // `Result<(), E>`. An expected value may be `panic("message")` or
     // `exit(n)`, the failure the call must end in.
+    #test(checker_on("fun f(a: int) -> int { return a }"), fun_of("fun f(a: int) -> int { return a }"), Attribute { line: 1, col: 1, sp: no_span(), name: "test", args: [expr_of("1")], outputs: Some([expr_of("1")]), label: "" })[Ok(0)]
+    #test(checker_on("fun f(a: int, b: int = 2) -> int { return a }"), fun_of("fun f(a: int, b: int = 2) -> int { return a }"), Attribute { line: 1, col: 1, sp: no_span(), name: "test", args: [expr_of("1")], outputs: Some([expr_of("1")]), label: "" })[Err(terr_at(1, 1, no_span(), "'#test' expects 2 argument(s), got 1: a case gives every argument, the defaults of 'b' too"))] // MYLA-293
+    #test(checker_on("fun f(a: int) -> int { return a }"), fun_of("fun f(a: int) -> int { return a }"), Attribute { line: 1, col: 1, sp: no_span(), name: "test", args: [expr_of("\"s\"")], outputs: Some([expr_of("1")]), label: "" })[Err(terr_at(1, 1, SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 4 }, "'#test' argument type mismatch: expected 'int32', found 'str'"))]
+    #test(checker_on("fun f(a: int) -> int { return a }"), fun_of("fun f(a: int) -> int { return a }"), Attribute { line: 1, col: 1, sp: no_span(), name: "test", args: [], outputs: None, label: "" })[Err(terr_at(1, 1, no_span(), "a bare '#test' marks a test function, which takes no parameters; a case of 'f' is '#test(args)[expected]'"))]
+    #test(checker_on("fun f() -> int { return 1 }"), fun_of("fun f() -> int { return 1 }"), Attribute { line: 1, col: 1, sp: no_span(), name: "test", args: [], outputs: None, label: "" })[Err(terr_at(1, 1, no_span(), "a test function has no result or a 'Result<(), E>'; a case of 'f' is '#test()[expected]'"))]
     fun check_test_attr(var self, fd: FunData, attr: Attribute) -> Result<int32, CheckErr> {
         let idx = self.func_idx(fd.name)
         let sig = self.functions[idx]
@@ -12171,6 +12288,9 @@ impl Checker {
 
     // Whether a value of type `t` has its own form: a type of the program's
     // implementing `Format`, or a type parameter bound by it (D139, D159).
+    #test(checker_on("struct P { }"), Type.TStruct("P", []))[Ok(false)]
+    #test(checker_on(""), Type.TParam("T"))[Ok(false)] // without the bound
+    #test(checker_on(""), Type.TInt(32, true))[Ok(false)] // a builtin's form isn't its own
     fun has_format(self, t: Type) -> Result<bool, CheckErr> {
         if is_struct_or_enum(t) { return self.type_implements(t, "Format") }
         return match t {
@@ -12560,6 +12680,7 @@ impl Checker {
     // The trait `tr` as a message names it: bare (`FromJson`, not
     // `std$json$FromJson`), unless another trait has that name, when its
     // module says which (`b.Show`, `unmangled` writes it; L6, MYLA-398).
+    #test(checker_on("trait Show { }"), "m$Show")["Show"]
     fun trait_text(self, tr: str) -> str {
         let bare = unqualified(tr)
         var n = 0
@@ -13185,6 +13306,7 @@ impl Checker {
     // The error of a `break` or `continue` (`what`) outside a loop of its
     // own function: a loop around a lambda or a collecting block it stands
     // in is named (MYLA-1000).
+    #test(checker_on(""), stmt_of("break"), "break")[terr_at(1, 1, SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 6 }, "'break' outside of a loop")]
     fun no_loop(self, s: Stmt, what: str) -> CheckErr {
         if self.lams.len() > 0 && self.lams[self.lams.len() - 1].loop_depth > 0 {
             let who = if_str(self.in_collecting(), "a collecting block", "a lambda")
@@ -13695,6 +13817,8 @@ impl Reads {
 
 // A builtin that is a method called as a function (`push(xs, v)`): its
 // function form went (D103, MYLA-221); the error names the method.
+#test(expr_of("push"), "push")[CheckErr { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 5 }, msg: "'push' is a method: call it as 'x.push(…)'", decl: -1, notes: [Note { label: "help", msg: "`scripts/to_methods.py FILE` rewrites a file's calls", line: 0, col: 0, sp: no_span() }] }]
+#test(expr_of("len"), "len")[CheckErr { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 4 }, msg: "'len' is a method: call it as 'x.len()'", decl: -1, notes: [Note { label: "help", msg: "`scripts/to_methods.py FILE` rewrites a file's calls", line: 0, col: 0, sp: no_span() }] }] // a method of the receiver alone
 fun function_form(at: Expr, name: str) -> CheckErr {
     var msg = format("'{}' is a method: call it as 'x.{}(…)'", name, name)
     if is_receiver_only_method(name) { msg = format("'{}' is a method: call it as 'x.{}()'", name, name) }
