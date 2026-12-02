@@ -4274,6 +4274,7 @@ impl Checker {
     // The note that names the impl `other` at `line`, `col`, `sp` beside a
     // repeat of it (D257): there, in the error's file; else by its module
     // or file, as a note's place is in the error's file.
+    #test(checker_on(""), 3, 2, 1, no_span())[Note { label: "note", msg: "the other impl is here", line: 2, col: 1, sp: no_span() }] // in the error's file: there
     fun other_impl_note(self, other: int32, line: int32, col: int32, sp: SrcSpan) -> Note {
         match self.std_impls.get(other) {
             Some(o) => { return note_at(format("the other impl is {}'s, at {}:{}:{}", o.module, o.path, line, col), 0, 0, no_span()) },
@@ -4286,6 +4287,8 @@ impl Checker {
 
     // The place of the declaration `id`: an impl's, a type's (a derive's);
     // none for another.
+    #test(checker_on("struct P { }"), 999)[(0, 0, no_span())] // none
+    #test(checker_on("\nstruct P { }"), 0)[(2, 1, SrcSpan { sline: 2, scol: 1, eline: 2, ecol: 13 })] // a type's (a derive's)
     fun decl_place(self, id: int32) -> (int32, int32, SrcSpan) {
         for d in self.impl_decls { if d.id == id { return (d.line, d.col, d.sp) } }
         for d in self.decls { if d.id == id { return (d.line, d.col, d.sp) } }
@@ -4294,6 +4297,7 @@ impl Checker {
 
     // The file of the declaration `id`, as the loader read it ("" for a
     // program it didn't load).
+    #test(checker_on(""), 5)[""] // a program the loader didn't read
     fun decl_file(self, id: int32) -> str {
         var path = ""
         for f in self.lazy_bodies.files { if f.0 <= id { path = f.1 } }
@@ -5227,6 +5231,9 @@ impl Checker {
     }
 
     // A slice's bounds and step: integers, a bound possibly `^n` (D142).
+    #test(checker_on(""), Expr { id: 90, line: 1, col: 1, sp: no_span(), kind: ExprKind.Binary(":", expr_of("1"), Expr { id: 92, line: 1, col: 1, sp: no_span(), kind: ExprKind.Unary("^", expr_of("2")) }) })[Ok(0)] // a bound from the end (D142)
+    #test(checker_on(""), Expr { id: 90, line: 1, col: 1, sp: no_span(), kind: ExprKind.Binary(":", expr_of("1"), expr_of("\"a\"")) })[Err(terr_at(1, 1, SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 4 }, "a slice's bounds and step are integers, found 'str'"))]
+    #test(checker_on(""), Expr { id: 90, line: 1, col: 1, sp: no_span(), kind: ExprKind.Binary(":", Expr { id: 91, line: 1, col: 1, sp: no_span(), kind: ExprKind.Binary(":", expr_of("1"), expr_of("2")) }, Expr { id: 92, line: 1, col: 1, sp: no_span(), kind: ExprKind.Unary("^", expr_of("1")) }) })[Err(terr_at(1, 1, no_span(), "a slice's step is a plain integer: '^' counts from the end only in a bound"))]
     fun check_slice(var self, ix: Expr) -> Result<int32, CheckErr> {
         let p = slice_parts(ix)
         for b in [p.start, p.stop] {
@@ -5408,6 +5415,9 @@ impl Checker {
 
     // Whether `t` is indexed by an `Index` impl (D200): a struct or enum
     // with one, or a type parameter.
+    #test(checker_on(""), Type.TParam("T"))[true]
+    #test(checker_on("struct V { }"), Type.TStruct("V", []))[false] // no Index impl
+    #test(checker_on(""), Type.TStr)[false]
     fun indexes_by_impl(self, t: Type) -> bool {
         if is_type_param(t) { return true }
         if !is_struct_or_enum(t) { return false }
@@ -5632,6 +5642,8 @@ impl Checker {
 
     // `-x` with `x` of the struct, enum or type parameter `t`: by its `Neg`
     // (D200).
+    #test(checker_on("struct P { }"), expr_of("-p"), Type.TStruct("P", []))[Err(terr_at(1, 1, SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 3 }, "unary '-' is not defined for 'P': it needs 'impl Neg for P'"))]
+    #test(checker_on(""), expr_of("-t"), Type.TParam("T"))[Err(terr_at(1, 1, SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 3 }, "unary '-' on a value of type parameter 'T' requires the bound 'T: Neg'"))]
     fun infer_neg(var self, e: Expr, t: Type) -> Result<Type, CheckErr> {
         match t {
             Type.TParam(pn) => {
@@ -5835,6 +5847,9 @@ impl Checker {
     }
 
     // `check_key` once the impls are known.
+    #test(checker_on(""), Type.TTuple([Type.TStr, Type.TList(Type.TChar)]), 1, 1, no_span())[Ok(0)]
+    #test(checker_on("struct P { x: int }"), Type.TStruct("P", []), 1, 1, no_span())[Err(terr_at(1, 1, no_span(), "map key type must be Eq and Hash, found 'P': 'P' isn't Eq (it needs 'impl Eq for P' or '#derive(Eq)')"))]
+    #test(checker_on(""), Type.TFloat(64), 1, 1, no_span())[Err(terr_at(1, 1, no_span(), FLOAT_KEY_UNHASHED))] // a module of std on its own, without std.hash (MYLA-952)
     fun key_ok(self, kt: Type, ln: int32, cl: int32, sp: SrcSpan) -> Result<int32, CheckErr> {
         if is_map_key(kt) || has_error(kt) { return Ok(0) }
         if contains_type_param(kt) {
@@ -5853,11 +5868,16 @@ impl Checker {
     // the standard library checked or tested on its own doesn't have
     // unless it imports it, as it gets no implicit module (MYLA-320,
     // MYLA-952: `myla test --native` of one failed to link).
+    #test(checker_on(""), Type.TList(Type.TFloat(64)))[true]
+    #test(checker_on(""), Type.TStr)[false]
     fun float_key_unhashed(self, kt: Type) -> bool {
         return holds_float(kt) && !self.trait_implements_pair("float64", "Hash")
     }
 
     // Why `kt` can't be a map's key ("" when it can).
+    #test(checker_on("struct P { }"), Type.TTuple([Type.TInt(32, true), Type.TStruct("P", [])]))[Ok("'P' isn't Eq (it needs 'impl Eq for P' or '#derive(Eq)')")]
+    #test(checker_on(""), Type.TParam("K"))[Ok("it needs the bound 'K: Eq + Hash'")]
+    #test(checker_on(""), Type.TStr)[Ok("")]
     fun key_why(self, kt: Type) -> Result<str, CheckErr> {
         if !self.type_implements(kt, "Eq")? {
             match kt {
@@ -5927,6 +5947,9 @@ impl Checker {
     }
 
     // Why the tuple or list type `t` isn't `trnm` (`Eq` or `Hash`).
+    #test(checker_on("struct P { }"), Type.TList(Type.TStruct("P", [])), "Hash")["'P' isn't Hash (it needs 'impl Hash for P' or '#derive(Hash)')"]
+    #test(checker_on(""), Type.TTuple([Type.TStr, Type.TParam("T")]), "Eq")["'T' isn't Eq (it needs the bound 'T: Eq')"]
+    #test(checker_on(""), Type.TList(Type.TMap(Type.TStr, Type.TStr)), "Eq")["'[str: str]' isn't Eq"]
     fun not_trait_why(self, t: Type, trnm: str) -> str {
         // a generic trait's bound, `Iterator<str>` (MYLA-538)
         let base = trait_head(trnm)
@@ -9994,6 +10017,9 @@ impl Checker {
         return out
     }
 
+    #test(checker_on("struct P { m: [str: int] }"), decl_of("struct P { m: [str: int] }"), "P", ["P"])[Err(terr_at(1, 1, SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 27 }, "cannot derive Hash for struct 'P': field 'm' has type '[str: int32]', which isn't Hash"))]
+    #test(checker_on("enum E { A(int), B(int, Q) }\nstruct Q { }"), decl_of("enum E { A(int), B(int, Q) }"), "E", ["E"])[Err(terr_at(1, 1, SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 29 }, "cannot derive Hash for enum 'E': payload #1 of variant 'B' has type 'Q', which isn't Hash"))]
+    #test(checker_on("struct P { x: float, q: Q }\nstruct Q { }"), decl_of("struct P { x: float, q: Q }"), "P", ["P", "Q"])[Ok(0)] // floats too (D198)
     fun check_derivable_hash(self, decl: Decl, name: str, hash_names: [str]) -> Result<int32, CheckErr> {
         let si = self.struct_idx(name)
         if si >= 0 {
@@ -10015,6 +10041,7 @@ impl Checker {
         return Ok(0)
     }
 
+    #test(checker_on(""), decl_of("fun f() { }"), Attribute { line: 1, col: 1, sp: no_span(), name: "derive", args: [expr_of("Eq")], outputs: None, label: "" })[Err(terr_at(1, 1, no_span(), "'#derive' may only be applied to a struct or enum"))]
     fun check_derive_attr(self, decl: Decl, attr: Attribute) -> Result<int32, CheckErr> {
         let is_se = match decl.kind { DeclKind.StructDecl(n, f, a, t, p, act) => true, DeclKind.EnumDecl(n, v, a, t, p) => true, _ => false }
         if !is_se { return Err(terr_at(attr.line, attr.col, attr.sp, "'#derive' may only be applied to a struct or enum")) }
@@ -10042,6 +10069,8 @@ impl Checker {
         return Ok(0)
     }
 
+    #test(checker_on("struct P { f: (int) -> int }"), decl_of("struct P { f: (int) -> int }"), "P", ["P"])[Err(terr_at(1, 1, SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 29 }, "cannot derive Eq for struct 'P': field 'f' has type '(int32) -> int32', which is not Eq"))]
+    #test(checker_on("struct P { xs: [(int, str)] }"), decl_of("struct P { xs: [(int, str)] }"), "P", ["P"])[Ok(0)]
     fun check_derivable_eq(self, decl: Decl, name: str, eq_names: [str]) -> Result<int32, CheckErr> {
         let si = self.struct_idx(name)
         if si >= 0 {
@@ -10722,6 +10751,11 @@ impl Checker {
     // `key`, "" for a function): no arguments, and only where each call can
     // pass the caller's position (a trait's method, called through a bound,
     // is refused where its impl is read).
+    #test(checker_on(""), fun_of("#track_caller\nfun f() { }"), Attribute { line: 1, col: 1, sp: no_span(), name: "track_caller", args: [], outputs: None, label: "" }, "")[Ok(0)]
+    #test(checker_on(""), fun_of("#track_caller\nasync fun f() { }"), Attribute { line: 1, col: 1, sp: no_span(), name: "track_caller", args: [], outputs: None, label: "" }, "")[Err(terr_at(1, 1, no_span(), "'#track_caller' can't stand on an async function"))]
+    #test(checker_on(""), fun_of("fun f() { }"), Attribute { line: 1, col: 1, sp: no_span(), name: "track_caller", args: [expr_of("x")], outputs: None, label: "" }, "")[Err(terr_at(1, 1, no_span(), "'#track_caller' takes no arguments"))]
+    #test(checker_on("#track_caller\n#track_caller\nfun f() { }"), fun_of("#track_caller\n#track_caller\nfun f() { }"), Attribute { line: 2, col: 1, sp: no_span(), name: "track_caller", args: [], outputs: None, label: "" }, "")[Err(terr_at(2, 1, no_span(), "'#track_caller' is given twice: it stands on a function once"))]
+    #test(checker_on("actor A { n: int }"), fun_of("#track_caller\nfun f(self) { }"), Attribute { line: 1, col: 1, sp: no_span(), name: "track_caller", args: [], outputs: None, label: "" }, "A")[Err(terr_at(1, 1, no_span(), "'#track_caller' can't stand on an actor's method"))]
     fun check_track_caller(var self, fd: FunData, attr: Attribute, key: str) -> Result<int32, CheckErr> {
         let none = match attr.outputs { Some(x) => false, None => true }
         if attr.args.len() > 0 || !none { return Err(terr_at(attr.line, attr.col, attr.sp, "'#track_caller' takes no arguments")) }
@@ -10738,6 +10772,11 @@ impl Checker {
     // `primitive(__a, __b)` for some primitives only. A name no warning has
     // is a warning itself; an error can't be allowed, so a raw-memory
     // primitive (D152) in the list is one.
+    #test(checker_on(""), Attribute { line: 1, col: 1, sp: no_span(), name: "allow", args: [expr_of("primitive(__poll)")], outputs: None, label: "" })[Ok(0)]
+    #test(checker_on(""), Attribute { line: 1, col: 1, sp: no_span(), name: "allow", args: [expr_of("unused")], outputs: None, label: "" })[Ok(0)] // an unknown name is a warning
+    #test(checker_on(""), Attribute { line: 1, col: 1, sp: no_span(), name: "allow", args: [], outputs: None, label: "" })[Err(terr_at(1, 1, no_span(), "'#allow' names the warnings it silences, as in '#allow(primitive)'"))]
+    #test(checker_on(""), Attribute { line: 1, col: 1, sp: no_span(), name: "allow", args: [expr_of("primitive(__load64)")], outputs: None, label: "" })[Err(terr_at(1, 11, SrcSpan { sline: 1, scol: 11, eline: 1, ecol: 19 }, "'__load64' reads or writes raw memory, which is an error outside the standard library: '#allow' silences warnings only"))] // D152
+    #test(checker_on(""), Attribute { line: 1, col: 1, sp: no_span(), name: "allow", args: [expr_of("reentrancy(x)")], outputs: None, label: "" })[Err(CheckErr { line: 1, col: 11, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 14 }, msg: "only 'primitive' takes a list, of the primitives it silences: '#allow(primitive(__poll, __spawn))'", decl: -1, notes: [] })]
     fun check_allow(var self, attr: Attribute) -> Result<int32, CheckErr> {
         if attr.args.len() == 0 { return Err(terr_at(attr.line, attr.col, attr.sp, "'#allow' names the warnings it silences, as in '#allow(primitive)'")) }
         match attr.outputs { Some(x) => { return Err(terr_at(attr.line, attr.col, attr.sp, "'#allow' takes no expected values in [...]")) }, None => {} }
@@ -10768,6 +10807,11 @@ impl Checker {
     // `#test` (D162): a function without parameters, with no result or a
     // `Result<(), E>`. An expected value may be `panic("message")` or
     // `exit(n)`, the failure the call must end in.
+    #test(checker_on("fun f(a: int) -> int { return a }"), fun_of("fun f(a: int) -> int { return a }"), Attribute { line: 1, col: 1, sp: no_span(), name: "test", args: [expr_of("1")], outputs: Some([expr_of("1")]), label: "" })[Ok(0)]
+    #test(checker_on("fun f(a: int, b: int = 2) -> int { return a }"), fun_of("fun f(a: int, b: int = 2) -> int { return a }"), Attribute { line: 1, col: 1, sp: no_span(), name: "test", args: [expr_of("1")], outputs: Some([expr_of("1")]), label: "" })[Err(terr_at(1, 1, no_span(), "'#test' expects 2 argument(s), got 1: a case gives every argument, the defaults of 'b' too"))] // MYLA-293
+    #test(checker_on("fun f(a: int) -> int { return a }"), fun_of("fun f(a: int) -> int { return a }"), Attribute { line: 1, col: 1, sp: no_span(), name: "test", args: [expr_of("\"s\"")], outputs: Some([expr_of("1")]), label: "" })[Err(terr_at(1, 1, SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 4 }, "'#test' argument type mismatch: expected 'int32', found 'str'"))]
+    #test(checker_on("fun f(a: int) -> int { return a }"), fun_of("fun f(a: int) -> int { return a }"), Attribute { line: 1, col: 1, sp: no_span(), name: "test", args: [], outputs: None, label: "" })[Err(terr_at(1, 1, no_span(), "a bare '#test' marks a test function, which takes no parameters; a case of 'f' is '#test(args)[expected]'"))]
+    #test(checker_on("fun f() -> int { return 1 }"), fun_of("fun f() -> int { return 1 }"), Attribute { line: 1, col: 1, sp: no_span(), name: "test", args: [], outputs: None, label: "" })[Err(terr_at(1, 1, no_span(), "a test function has no result or a 'Result<(), E>'; a case of 'f' is '#test()[expected]'"))]
     fun check_test_attr(var self, fd: FunData, attr: Attribute) -> Result<int32, CheckErr> {
         let idx = self.func_idx(fd.name)
         let sig = self.functions[idx]
@@ -12244,6 +12288,9 @@ impl Checker {
 
     // Whether a value of type `t` has its own form: a type of the program's
     // implementing `Format`, or a type parameter bound by it (D139, D159).
+    #test(checker_on("struct P { }"), Type.TStruct("P", []))[Ok(false)]
+    #test(checker_on(""), Type.TParam("T"))[Ok(false)] // without the bound
+    #test(checker_on(""), Type.TInt(32, true))[Ok(false)] // a builtin's form isn't its own
     fun has_format(self, t: Type) -> Result<bool, CheckErr> {
         if is_struct_or_enum(t) { return self.type_implements(t, "Format") }
         return match t {
@@ -12633,6 +12680,7 @@ impl Checker {
     // The trait `tr` as a message names it: bare (`FromJson`, not
     // `std$json$FromJson`), unless another trait has that name, when its
     // module says which (`b.Show`, `unmangled` writes it; L6, MYLA-398).
+    #test(checker_on("trait Show { }"), "m$Show")["Show"]
     fun trait_text(self, tr: str) -> str {
         let bare = unqualified(tr)
         var n = 0
@@ -13258,6 +13306,7 @@ impl Checker {
     // The error of a `break` or `continue` (`what`) outside a loop of its
     // own function: a loop around a lambda or a collecting block it stands
     // in is named (MYLA-1000).
+    #test(checker_on(""), stmt_of("break"), "break")[terr_at(1, 1, SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 6 }, "'break' outside of a loop")]
     fun no_loop(self, s: Stmt, what: str) -> CheckErr {
         if self.lams.len() > 0 && self.lams[self.lams.len() - 1].loop_depth > 0 {
             let who = if_str(self.in_collecting(), "a collecting block", "a lambda")
