@@ -250,6 +250,13 @@ pub fun fun_of(src: str) -> FunData {
     }
 }
 
+// The declaration `src` begins with.
+#test("const N: int = 1")[Decl { id: 2, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 17 }, kind: DeclKind.ConstDecl("N", TypeExpr { id: 0, line: 1, col: 10, sp: SrcSpan { sline: 1, scol: 10, eline: 1, ecol: 13 }, kind: TypeKind.TRef("int", []) }, Expr { id: 1, line: 1, col: 16, sp: SrcSpan { sline: 1, scol: 16, eline: 1, ecol: 17 }, kind: ExprKind.IntLit(1, None, false, "") }, [], false) }]
+pub fun decl_of(src: str) -> Decl {
+    var p = parser_on(src)
+    return p.declaration()
+}
+
 // What `sync` skips to: the next statement of a block, the next member of an
 // impl or trait body, the next top-level declaration.
 const SYNC_STMT: int32 = 0

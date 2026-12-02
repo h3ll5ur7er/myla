@@ -65,3 +65,31 @@ The harvester: the Python interpreter runs the self-hosted compiler (`selfhost/g
 - [ ] A decision: a ratchet on the count (CI fails when the number of tested functions drops), or the harvester's recording hook ported to `interp.my` so cases regenerate after a refactor
 - [ ] Generated cases marked (`// generated`) so a refactor may drop and regenerate them
 - [ ] [[Development/Testing]] and this task say 70 percent until it is 80
+
+## Round 8, wave 2: lane H1 (the front end's files)
+
+Lane H1 raises the share in the front end's and the drivers' files (lane H2 has the back end's). Measured with `scripts/test_coverage.py` at `2543b8a9`; overall then 1,568 of 2,610 (60 %), of which `embedded_std.my`'s 183 functions (the generated copy of `lib/std`, none with cases) are 7 points.
+
+Before (H1's files):
+
+| Module | Tested | Of | Share |
+| --- | --- | --- | --- |
+| lexer.my | 44 | 53 | 83 % |
+| tokens.my | 9 | 9 | 100 % |
+| parser.my | 137 | 178 | 77 % |
+| ast.my | 25 | 44 | 57 % |
+| astcache.my | 12 | 55 | 22 % |
+| loader.my | 75 | 136 | 55 % |
+| checker.my | 441 | 610 | 72 % |
+| builtins.my | 15 | 17 | 88 % |
+| diag.my | 11 | 19 | 58 % |
+| unicode.my | 3 | 4 | 75 % |
+| util.my | 10 | 10 | 100 % |
+| stdroot.my | 5 | 7 | 71 % |
+| project.my | 34 | 50 | 68 % |
+| project_cmd.my | 4 | 19 | 21 % |
+| fetch.my | 5 | 14 | 36 % |
+| repl.my | 18 | 24 | 75 % |
+| driver.my | 15 | 38 | 39 % |
+| main.my and the `*_main.my` drivers | 8 | 19 | 42 % |
+| **H1 together** | **871** | **1,306** | **67 %** |
