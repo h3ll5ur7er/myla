@@ -5680,20 +5680,19 @@ fun process_wait(ws: int64, h: int64) -> bool {
 }
 
 // Waiting in the poller `p` for at most `timeout_ms` milliseconds
-// (negative: no limit), or until `poller_wake`: the token of each handle
-// ready and what for (1 to read, 2 to write, 3 both), MYLA-885.
-pub fun poller_events(p: int64, timeout_ms: int64) -> [(int64, int64)] {
-    let n = poller_wait(p, timeout_ms)
-    var out: [(int64, int64)] = []
-    var i: int64 = 0
-    while i < n {
-        let tok = poller_event(i)
-        if tok != 0 {
-            out.push((tok, poller_event_ready(i)))
-        }
-        i += 1
-    }
-    return out
+// (negative: no limit), or until `poller_wake`: how many events it gave,
+// each read with `poller_ready` (MYLA-885).
+pub fun poller_events(p: int64, timeout_ms: int64) -> int64 {
+    return poller_wait(p, timeout_ms)
+}
+
+// Event `i` (from 0, below `poller_events`' count) of the last wait, read
+// before the next one: its token (0 for the wake-up, which wakes no frame)
+// and what it is ready for (1, 2, 3). From the poller's own buffer: a wait
+// makes no list (a list a wait cost an allocation and its growth on every
+// glance, about 1,000 of aarch64's instructions a round trip).
+pub fun poller_ready(i: int64) -> (int64, int64) {
+    return (poller_event(i), poller_event_ready(i))
 }
 
 // The token of event `i` of the last `poller_wait` (of the program's
