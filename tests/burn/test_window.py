@@ -11,8 +11,11 @@
 std.window's own `#test` cases cover the text form of events, the key
 conversions and the pixel conversion."""
 import os
+import shutil
+import socket
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -22,9 +25,12 @@ from ._native import (
     TEST_TARGET,
     Program,
     build_and_run_full,
+    native_build,
+    run_argv,
     selfhost_run,
     write_program,
 )
+from ._tools import STDLIB_ROOT, selfhost_tool
 
 HEADLESS = """import std.window as window
 from std.window import Window, Event, Key, Modifiers, Button
@@ -171,6 +177,284 @@ class Headless(unittest.TestCase):
         with mock.patch.dict(os.environ, env, clear=True):
             out = run_both(OPENED, {})
         self.assertEqual(out, ("no display: DISPLAY is not set\n", "", 0))
+
+
+# --- X11 under Xvfb (MYLA-986) ----------------------------------------------------
+
+# A window opened on the display, a picture presented, read back with
+# GetImage and compared with the same picture presented to a headless
+# window; then its events printed until the close.
+X11_PROGRAM = """import std.window as window
+from std.window import Window
+import std.draw as draw
+import std.image as image
+
+fun picture(w: int, h: int) -> image.Image8 {
+    var c = draw.blank(w, h, image.rgb(250u8, 250u8, 250u8))
+    c.fill(draw.rounded_rect(2.0, 2.0, 40.0, 20.0, 5.0), draw.Paint.Solid(image.rgb(10u8, 132u8, 255u8)))
+    c.text_bitmap("Hi", 8, 6, image.rgb(255u8, 255u8, 255u8))
+    c.fill_rect(50.0, 4.0, 9.0, 9.0, draw.Paint.Solid(image.rgba(200u8, 30u8, 40u8, 128u8)))
+    return c.image
+}
+
+#main
+async fun main() {
+    var w = match window.open("std.window under Xvfb", 64, 32) {
+        Ok(w) => w
+        Err(e) => {
+            print(f"{e}")
+            return
+        }
+    }
+    let p = picture(64, 32)
+    match w.present(p, []) {
+        Ok(()) => {}
+        Err(e) => print(f"present: {e}")
+    }
+    // a second picture over a damaged rectangle only
+    var q = p
+    for i in 0..q.data.len() {
+        if i % 4 != 3 { q.data[i] = 0u8 }
+    }
+    let r = w.present(q, [image.rect(60, 28, 10, 10)])
+    var h = window.headless(64, 32, 1.0)
+    let hp = h.present(p, [])
+    let hq = h.present(q, [image.rect(60, 28, 10, 10)])
+    match w.screenshot() {
+        Ok(shot) => print(f"screenshot matches headless: {shot.data == h.picture().data}")
+        Err(e) => print(f"screenshot: {e}")
+    }
+    w.set_title("events")
+    print(f"ready {w.id()}")
+    while let Some(e) = await w.next_event() {
+        print(f"{e}")
+        match e {
+            Close => { w.close() }
+            _ => {}
+        }
+    }
+    print(f"closed, {w.presented()} pictures")
+}
+"""
+X11_OUT = """screenshot matches headless: true
+ready {wid}
+resize 64 32 1
+key shift+a down
+text A
+key a up
+button left down 5 6
+scroll 0 -1
+move 7 8
+focus in
+close
+closed, 2 pictures
+"""
+
+
+FIRST_EVENT = """import std.window as window
+
+#main
+async fun main() {
+    var w = match window.open("first", 64, 32) {
+        Ok(w) => w
+        Err(e) => {
+            print(f"{e}")
+            return
+        }
+    }
+    if let Some(e) = await w.next_event() {
+        print(f"{e}")
+    }
+    w.close()
+}
+"""
+
+
+class _X:
+    """A tiny X11 client in Python, to send the program's window events
+    (SendEvent) as a user would cause them."""
+
+    def __init__(self, display: int):
+        import struct
+        self.struct = struct
+        self.s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.s.connect(f"/tmp/.X11-unix/X{display}")
+        self.s.sendall(struct.pack("<BxHHHHxx", 0x6C, 11, 0, 0, 0))
+        head = self.recv(8)
+        assert head[0] == 1, head
+        body = self.recv(struct.unpack_from("<H", head, 6)[0] * 4)
+        self.setup = head + body
+        vendor_len, = struct.unpack_from("<H", self.setup, 24)
+        formats = self.setup[29]
+        at = 40 + vendor_len + (-vendor_len % 4) + formats * 8
+        self.root, = struct.unpack_from("<I", self.setup, at)
+        self.min_code, self.max_code = self.setup[34], self.setup[35]
+        self.seq = 0
+
+    def recv(self, n: int) -> bytes:
+        out = b""
+        while len(out) < n:
+            chunk = self.s.recv(n - len(out))
+            assert chunk, "the X server closed the connection"
+            out += chunk
+        return out
+
+    def request(self, data: bytes) -> None:
+        data += b"\0" * (-len(data) % 4)
+        data = data[:2] + self.struct.pack("<H", len(data) // 4) + data[4:]
+        self.s.sendall(data)
+        self.seq += 1
+
+    def reply(self) -> bytes:
+        while True:
+            p = self.recv(32)
+            if p[0] == 1:
+                return p + self.recv(self.struct.unpack_from("<I", p, 4)[0] * 4)
+            assert p[0] != 0, f"X error {p[1]}"
+
+    def atom(self, name: str) -> int:
+        self.request(self.struct.pack("<BBHHxx", 16, 0, 0, len(name)) + name.encode())
+        return self.struct.unpack_from("<I", self.reply(), 8)[0]
+
+    def keycode(self, keysym: int) -> int:
+        count = self.max_code - self.min_code + 1
+        self.request(self.struct.pack("<BBHBBxx", 101, 0, 0, self.min_code, count))
+        r = self.reply()
+        per = r[1]
+        syms = self.struct.unpack_from(f"<{count * per}I", r, 32)
+        for i in range(count):
+            if keysym in syms[i * per:(i + 1) * per]:
+                return self.min_code + i
+        raise AssertionError(f"no key code for {keysym:#x}")
+
+    def send(self, wid: int, mask: int, event: bytes) -> None:
+        assert len(event) == 32
+        self.request(self.struct.pack("<BBHII", 25, 0, 0, wid, mask) + event)
+
+    def input_event(self, kind: int, detail: int, wid: int, x: int, y: int, state: int) -> bytes:
+        return self.struct.pack("<BBHIIIIhhhhHBx", kind, detail, 0, 0, self.root, wid, 0, x, y, x, y, state, 1)
+
+    def sync(self) -> None:
+        self.request(self.struct.pack("<BxH", 43, 0))   # GetInputFocus: a round trip
+        self.reply()
+
+
+def xvfb_display():
+    """A free display number."""
+    for n in range(91, 140):
+        if not os.path.exists(f"/tmp/.X11-unix/X{n}") and not os.path.exists(f"/tmp/.X{n}-lock"):
+            return n
+    raise unittest.SkipTest("no free display number")
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+@unittest.skipUnless(shutil.which("Xvfb"), "Xvfb isn't installed: the end-to-end test of X11 needs it")
+@unittest.skipIf(TEST_TARGET in ("wasm32-wasi", "x86_64-windows"), "Linux's X11")
+class X11(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.display = xvfb_display()
+        cls.xvfb = subprocess.Popen(["Xvfb", f":{cls.display}", "-screen", "0", "320x240x24", "-nolisten", "tcp", "-noreset"],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(200):
+            if os.path.exists(f"/tmp/.X11-unix/X{cls.display}"):
+                break
+            time.sleep(0.05)
+        else:
+            cls.xvfb.kill()
+            raise unittest.SkipTest("Xvfb didn't start")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.xvfb.terminate()
+        cls.xvfb.wait(10)
+
+    def drive(self, argv: list[str], exe: str | None) -> tuple[str, str, int, int]:
+        env = dict(os.environ, DISPLAY=f":{self.display}", XAUTHORITY="/nonexistent")
+        env.pop("MYLA_WINDOW", None)
+        proc = subprocess.Popen(argv, executable=exe, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                env=env)
+        try:
+            first = proc.stdout.readline()
+            ready = proc.stdout.readline()
+            if not ready.startswith("ready "):
+                proc.kill()
+                self.fail(first + ready + proc.stdout.read() + proc.stderr.read())
+            wid = int(ready.split()[1])
+            x = _X(self.display)
+            code_a = x.keycode(0x61)
+            x.send(wid, 1, x.input_event(2, code_a, wid, 1, 1, 1))            # KeyPress, shift
+            x.send(wid, 2, x.input_event(3, code_a, wid, 1, 1, 0))            # KeyRelease
+            x.send(wid, 4, x.input_event(4, 1, wid, 5, 6, 0))                 # ButtonPress 1
+            x.send(wid, 4, x.input_event(4, 4, wid, 5, 6, 0))                 # the wheel, up
+            x.sync()
+            time.sleep(0.2)
+            x.send(wid, 64, x.input_event(6, 0, wid, 7, 8, 0))                # MotionNotify
+            x.sync()
+            time.sleep(0.2)
+            x.send(wid, 2097152, x.struct.pack("<BBHIB23x", 9, 0, 0, wid, 0))  # FocusIn
+            protocols, delete = x.atom("WM_PROTOCOLS"), x.atom("WM_DELETE_WINDOW")
+            x.send(wid, 0, x.struct.pack("<BBHII5I", 33, 32, 0, wid, protocols, delete, 0, 0, 0, 0))
+            x.sync()
+            x.s.close()
+            rest, err = proc.communicate(timeout=60)
+        finally:
+            proc.kill()
+        return first + ready + rest, err, proc.returncode, wid
+
+    def test_a_window_its_picture_read_back_and_its_events(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_program(tmp, X11_PROGRAM)
+            binary = os.path.join(tmp, "prog")
+            native_build(Program(path), binary)
+            runs = {"interpreted": ([selfhost_tool("main"), "run", path, "--stdlib", STDLIB_ROOT], None),
+                    "built": run_argv(binary, binary)}
+            for name, (argv, exe) in runs.items():
+                with self.subTest(runner=name):
+                    out, err, code, wid = self.drive(argv, exe)
+                    self.assertEqual((out, err, code), (X11_OUT.format(wid=wid), "", 0))
+
+    def first_event(self, display: str) -> tuple[str, str, int]:
+        env = dict(os.environ, DISPLAY=display, XAUTHORITY="/nonexistent")
+        env.pop("MYLA_WINDOW", None)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env, clear=True):
+            path = write_program(tmp, FIRST_EVENT)
+            interp = selfhost_run(path)
+            native = build_and_run_full(Program(path), argv0=path)
+        self.assertEqual(interp, native)
+        return interp
+
+    def test_the_scale_from_xft_dpi(self):
+        x = _X(self.display)
+        value = b"Xft.antialias:\t1\nXft.dpi:\t192\n"
+        x.request(x.struct.pack("<BBHIIIBxxxI", 18, 0, 0, x.root, 23, 31, 8, len(value)) + value)
+        x.sync()
+        try:
+            self.assertEqual(self.first_event(f":{self.display}"), ("resize 64 32 2\n", "", 0))
+        finally:
+            x.request(x.struct.pack("<BxHII", 19, 0, x.root, 23))   # DeleteProperty
+            x.sync()
+            x.s.close()
+        self.assertEqual(self.first_event(f":{self.display}.0"), ("resize 64 32 1\n", "", 0))
+
+    def test_a_display_over_tcp_and_one_that_isnt_there(self):
+        n = xvfb_display()
+        if n == self.display:
+            n += 1
+        server = subprocess.Popen(["Xvfb", f":{n}", "-screen", "0", "320x240x24", "-listen", "tcp", "-noreset"],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            for _ in range(200):
+                if os.path.exists(f"/tmp/.X11-unix/X{n}"):
+                    break
+                time.sleep(0.05)
+            self.assertEqual(self.first_event(f"localhost:{n}"), ("resize 64 32 1\n", "", 0))
+        finally:
+            server.terminate()
+            server.wait(10)
+        out, err, code = self.first_event(":139")
+        self.assertEqual((out.startswith("no display: display :139: "), err, code), (True, "", 0))
+        self.assertEqual(self.first_event("nonsense"), ("no display: DISPLAY is 'nonsense'\n", "", 0))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,1264 @@
+// std.window_x11 — the X11 core protocol, in Myla (MYLA-986): what
+// std.window's Linux backend says to an X server and how it reads the
+// answers. No primitive: the connection is std.net's Unix-domain socket
+// (MYLA-984), or TCP for a remote display.
+//
+// - `parse_display` reads `DISPLAY` (`:0`, `:1.0`, `unix:0`, `host:0`);
+//   `parse_xauthority` and `pick_cookie` find its MIT-MAGIC-COOKIE-1.
+// - `connect` opens the connection and reads the setup (the root window,
+//   its visual and depth, the image byte order, the largest request), and
+//   turns BIG-REQUESTS on when the server offers it.
+// - The requests are encoded by functions giving their bytes (`create_window`,
+//   `put_image`, …) and sent with `Conn.send`; the replies, events and
+//   errors are the 32-byte packets `Conn.packet` cuts from what was read.
+//   `decode_event` turns an event's packet into an `XEvent`.
+// - The client speaks little-endian (it says `l` in its setup), so every
+//   number here is little-endian; the image's pixels follow the server's
+//   image byte order.
+//
+// Not here (their own tasks): the shared-memory extension (MYLA-1041),
+// the clipboard (MYLA-1042), cursor shapes (MYLA-1043), input methods
+// (MYLA-1044).
+
+from .net import UnixStream, TcpStream
+import .net as net
+from .ioerror import IoError
+import .fs as fs
+import .bytes as bytes_m // from_str, to_str
+import .str as str_m // find, split, trim, starts_with
+import .option as option_m // unwrap_or
+import .num as num
+
+// Why talking to the X server failed: std.window turns it into a
+// `WindowError`.
+#derive(Eq)
+pub enum XError {
+    NoDisplay(str)
+    Refused(str)
+    Protocol(str)
+    Unsupported(str)
+    Io(IoError)
+}
+
+impl XError {
+    fun message(self) -> str {
+        return match self {
+            NoDisplay(s) => f"no display: {s}"
+            Refused(s) => f"refused: {s}"
+            Protocol(s) => f"protocol error: {s}"
+            Unsupported(s) => f"unsupported: {s}"
+            Io(e) => f"{e}"
+        }
+    }
+}
+
+impl Format for XError {
+    fun format(self, spec: str) -> str {
+        return self.message()
+    }
+}
+
+// --- bytes -----------------------------------------------------------------------
+
+// The little-endian 16-bit number at `at`.
+#test([1u8, 2u8], 0)[513]
+fun u16_at(b: [uint8], at: int) -> int {
+    return (b[at] as int) | ((b[at + 1] as int) << 8)
+}
+
+// The little-endian signed 16-bit number at `at`.
+#test([254u8, 255u8], 0)[-2]
+fun i16_at(b: [uint8], at: int) -> int {
+    let v = u16_at(b, at)
+    return if v >= 32768 { v - 65536 } else { v }
+}
+
+// The little-endian 32-bit number at `at`.
+#test([1u8, 0u8, 0u8, 128u8], 0)[2147483649i64]
+fun u32_at(b: [uint8], at: int) -> int64 {
+    return (b[at] as int64) | ((b[at + 1] as int64) << 8) | ((b[at + 2] as int64) << 16) | ((b[at + 3] as int64) << 24)
+}
+
+// The bytes of a request (or a setup) being built, little-endian.
+struct Out {
+    b: [uint8],
+}
+
+impl Out {
+    fun u8(var self, v: int64) {
+        self.b.push((v & 255) as uint8)
+    }
+
+    fun u16(var self, v: int64) {
+        self.b.push((v & 255) as uint8)
+        self.b.push(((v >> 8) & 255) as uint8)
+    }
+
+    fun u32(var self, v: int64) {
+        self.b.push((v & 255) as uint8)
+        self.b.push(((v >> 8) & 255) as uint8)
+        self.b.push(((v >> 16) & 255) as uint8)
+        self.b.push(((v >> 24) & 255) as uint8)
+    }
+
+    fun bytes(var self, data: [uint8]) {
+        for x in data {
+            self.b.push(x)
+        }
+    }
+
+    // zeros up to a multiple of four bytes
+    fun pad(var self) {
+        while self.b.len() % 4 != 0 {
+            self.b.push(0u8)
+        }
+    }
+
+    // The request: its length in four-byte units written at bytes 2 and 3.
+    fun done(var self) -> [uint8] {
+        self.pad()
+        let units = self.b.len() / 4
+        self.b[2] = (units & 255) as uint8
+        self.b[3] = ((units >> 8) & 255) as uint8
+        return self.b
+    }
+}
+
+// A request's start: its opcode, the byte after it, and room for its length.
+fun request(opcode: int, data: int) -> Out {
+    return Out { b: [opcode as uint8, data as uint8, 0u8, 0u8] }
+}
+
+// The bytes as hex, for the cases.
+#test([0u8, 171u8, 16u8])["00ab10"]
+fun hex(b: [uint8]) -> str {
+    let digits = "0123456789abcdef"
+    var sb = StringBuilder()
+    for x in b {
+        sb.append(digits[(x >> 4) as int:((x >> 4) as int) + 1])
+        sb.append(digits[(x & 15u8) as int:((x & 15u8) as int) + 1])
+    }
+    return sb.build()
+}
+
+// --- the display and its authority ----------------------------------------------
+
+// Where a display is: `host` "" for this machine (a Unix socket), its
+// number and screen.
+#derive(Eq)
+pub struct Display {
+    host: str,
+    number: int,
+    screen: int,
+}
+
+// `DISPLAY`'s text read: `[host]:number[.screen]`, `unix` as the host
+// meaning this machine.
+pub fun parse_display(s: str) -> Option<Display> {
+    let colon = s.find(":").unwrap_or(-1)
+    if colon < 0 {
+        return None
+    }
+    var host = s[0:colon]
+    if host == "unix" {
+        host = ""
+    }
+    let rest = s[colon + 1:]
+    let dot = rest.find(".").unwrap_or(-1)
+    let ntext = if dot < 0 { rest } else { rest[0:dot] }
+    let n = num.parse_int(ntext)?
+    var screen: int64 = 0
+    if dot >= 0 {
+        screen = num.parse_int(rest[dot + 1:])?
+    }
+    if n < 0 || n > 65535 - 6000 || screen < 0 {
+        return None
+    }
+    return Some(Display { host: host, number: n as int, screen: screen as int })
+}
+
+// A display as text, for the cases.
+#test(":0")["local 0.0"]
+#test(":12.1")["local 12.1"]
+#test("unix:3")["local 3.0"]
+#test("box.lan:1")["box.lan 1.0"]
+#test("0")["none"]
+#test(":x")["none"]
+fun display_text(s: str) -> str {
+    return match parse_display(s) {
+        Some(d) => {
+            let h = if d.host.len() == 0 { "local" } else { d.host }
+            f"{h} {d.number}.{d.screen}"
+        }
+        None => "none"
+    }
+}
+
+// The socket paths of a local display, in the order they are tried: the
+// file, then Linux's abstract name of the same path.
+#test(2)[["/tmp/.X11-unix/X2", "\0/tmp/.X11-unix/X2"]]
+pub fun socket_paths(number: int) -> [str] {
+    let p = f"/tmp/.X11-unix/X{number}"
+    return [p, "\0" + p]
+}
+
+// An entry of an X authority file.
+#derive(Eq)
+pub struct AuthEntry {
+    family: int,
+    address: str,
+    number: str,
+    name: str,
+    data: [uint8],
+}
+
+// The entries of an X authority file (`~/.Xauthority`): each a family
+// (2 bytes, big-endian), then the address, the display's number, the
+// authorization's name and its data, each a big-endian 16-bit length and
+// that many bytes. A truncated entry ends the list.
+pub fun parse_xauthority(b: [uint8]) -> [AuthEntry] {
+    var out: [AuthEntry] = []
+    var at = 0
+    while at + 2 <= b.len() {
+        let family = ((b[at] as int) << 8) | (b[at + 1] as int)
+        at += 2
+        var fields: [[uint8]] = []
+        var ok = true
+        for i in 0..4 {
+            if at + 2 > b.len() {
+                ok = false
+                break
+            }
+            let n = ((b[at] as int) << 8) | (b[at + 1] as int)
+            at += 2
+            if at + n > b.len() {
+                ok = false
+                break
+            }
+            fields.push(b[at:at + n])
+            at += n
+        }
+        if !ok {
+            break
+        }
+        out.push(AuthEntry { family: family, address: bytes_m.to_str(fields[0]), number: bytes_m.to_str(fields[1]),
+                             name: bytes_m.to_str(fields[2]), data: fields[3] })
+    }
+    return out
+}
+
+// The family of an authority entry for this machine's sockets (FamilyLocal),
+// and of one for any address (FamilyWild).
+const FAMILY_LOCAL: int = 256
+const FAMILY_WILD: int = 65535
+
+// The MIT-MAGIC-COOKIE-1 entry for the display `number` on the machine
+// `hostname`: a local one of that host name, or a wild one; for a remote
+// display (`local` false), any entry of that number.
+pub fun pick_cookie(entries: [AuthEntry], hostname: str, number: int, local: bool) -> Option<AuthEntry> {
+    let n = f"{number}"
+    for e in entries {
+        if e.name != "MIT-MAGIC-COOKIE-1" || (e.number != n && e.number.len() > 0) {
+            continue
+        }
+        if !local || e.family == FAMILY_WILD || (e.family == FAMILY_LOCAL && e.address == hostname) {
+            return Some(e)
+        }
+    }
+    return None
+}
+
+// An authority file of two entries, the cookie picked, for the cases.
+#test("vm", 0, true)["0102"]
+#test("vm", 1, true)["0304"]
+#test("other", 0, true)["none"]
+#test("other", 0, false)["0102"]
+fun picked(hostname: str, number: int, local: bool) -> str {
+    var f = Out { b: [] }
+    for (num_s, cookie) in [("0", [1u8, 2u8]), ("1", [3u8, 4u8])] {
+        f.u8(1)
+        f.u8(0)   // FamilyLocal, big-endian
+        for field in [bytes_m.from_str("vm"), bytes_m.from_str(num_s), bytes_m.from_str("MIT-MAGIC-COOKIE-1"), cookie] {
+            f.u8(0)
+            f.u8(field.len() as int64)
+            f.bytes(field)
+        }
+    }
+    return match pick_cookie(parse_xauthority(f.b), hostname, number, local) {
+        Some(e) => hex(e.data)
+        None => "none"
+    }
+}
+
+// This machine's host name, as the authority file names it.
+fun hostname() -> str {
+    for p in ["/proc/sys/kernel/hostname", "/etc/hostname"] {
+        if let Ok(t) = fs.read_to_string(p) {
+            return t.trim()
+        }
+    }
+    return ""
+}
+
+// The environment variable `name`, "" when it isn't set.
+fun env_var(name: str) -> str {
+    let v = __getenv(name)
+    if __io_errno() != 0 {
+        return ""
+    }
+    return v
+}
+
+// The authorization to send for the display `d`: its name and data, both
+// empty when there is none (the server may allow the connection anyway).
+fun authorization(d: Display) -> (str, [uint8]) {
+    var path = env_var("XAUTHORITY")
+    if path.len() == 0 {
+        let home = env_var("HOME")
+        if home.len() == 0 {
+            return ("", [])
+        }
+        path = home + "/.Xauthority"
+    }
+    let Ok(b) = fs.read_bytes(path) else {
+        return ("", [])
+    }
+    let local = d.host.len() == 0 || d.host == "localhost"
+    return match pick_cookie(parse_xauthority(b), hostname(), d.number, local) {
+        Some(e) => (e.name, e.data)
+        None => ("", [])
+    }
+}
+
+// --- the setup ------------------------------------------------------------------
+
+// The connection's first bytes: little-endian (`l`), protocol 11.0, the
+// authorization's name and data.
+#test("MIT-MAGIC-COOKIE-1", [1u8, 2u8])["6c000b0000001200020000004d49542d4d414749432d434f4f4b49452d310000 01020000"]
+fun setup_hex(name: str, data: [uint8]) -> str {
+    let b = setup_request(name, data)
+    return hex(b[0:32]) + " " + hex(b[32:])
+}
+
+pub fun setup_request(name: str, data: [uint8]) -> [uint8] {
+    var o = Out { b: [] }
+    o.u8(108)        // 'l'
+    o.u8(0)
+    o.u16(11)
+    o.u16(0)
+    o.u16(name.len() as int64)
+    o.u16(data.len() as int64)
+    o.u16(0)
+    o.bytes(bytes_m.from_str(name))
+    o.pad()
+    o.bytes(data)
+    o.pad()
+    return o.b
+}
+
+// What the server's setup reply says that this module uses.
+#derive(Eq)
+pub struct Setup {
+    id_base: int64,
+    id_mask: int64,
+    // the largest request, in four-byte units
+    max_request: int64,
+    // whether images are least significant byte first (LSBFirst)
+    image_lsb: bool,
+    min_keycode: int,
+    max_keycode: int,
+    root: int64,
+    root_visual: int64,
+    root_depth: int,
+    root_width: int,
+    root_height: int,
+    white: int64,
+    // the root visual's masks and a pixel's bits at its depth
+    red_mask: int64,
+    green_mask: int64,
+    blue_mask: int64,
+    bits_per_pixel: int,
+}
+
+// The setup reply `b` (its 8-byte header included) read: the first
+// screen's root window and visual. A failed setup is `Refused` with the
+// server's reason.
+pub fun parse_setup(b: [uint8]) -> Result<Setup, XError> {
+    if b.len() < 8 {
+        return Err(XError.Protocol("a setup reply of fewer than 8 bytes"))
+    }
+    if b[0] != 1u8 {
+        let n = b[1] as int
+        let reason = if b.len() >= 8 + n { bytes_m.to_str(b[8:8 + n]) } else { "" }
+        if b[0] == 2u8 {
+            return Err(XError.Refused(f"the server asks for more authentication: {bytes_m.to_str(b[8:])}".trim()))
+        }
+        return Err(XError.Refused(reason))
+    }
+    if b.len() < 40 {
+        return Err(XError.Protocol("a setup reply cut short"))
+    }
+    let vendor_len = u16_at(b, 24)
+    let screens = b[28] as int
+    let formats = b[29] as int
+    var at = 40 + vendor_len
+    while at % 4 != 0 {
+        at += 1
+    }
+    let formats_at = at
+    at += formats * 8
+    if screens < 1 || b.len() < at + 40 {
+        return Err(XError.Protocol("a setup reply without a screen"))
+    }
+    var s = Setup { id_base: u32_at(b, 12), id_mask: u32_at(b, 16), max_request: u16_at(b, 26) as int64,
+                    image_lsb: b[30] == 0u8, min_keycode: b[34] as int, max_keycode: b[35] as int,
+                    root: u32_at(b, at), root_visual: u32_at(b, at + 32), root_depth: b[at + 38] as int,
+                    root_width: u16_at(b, at + 20), root_height: u16_at(b, at + 22), white: u32_at(b, at + 8),
+                    red_mask: 0, green_mask: 0, blue_mask: 0, bits_per_pixel: 0 }
+    // the pixmap format of the root's depth
+    for i in 0..formats {
+        let f = formats_at + i * 8
+        if b[f] as int == s.root_depth {
+            s.bits_per_pixel = b[f + 1] as int
+        }
+    }
+    // the root visual, in the first screen's depths
+    let depths = b[at + 39] as int
+    var d = at + 40
+    for i in 0..depths {
+        if d + 8 > b.len() {
+            return Err(XError.Protocol("a setup reply cut short in its depths"))
+        }
+        let visuals = u16_at(b, d + 2)
+        var v = d + 8
+        for j in 0..visuals {
+            if v + 24 <= b.len() && u32_at(b, v) == s.root_visual {
+                s.red_mask = u32_at(b, v + 8)
+                s.green_mask = u32_at(b, v + 12)
+                s.blue_mask = u32_at(b, v + 16)
+            }
+            v += 24
+        }
+        d = v
+    }
+    return Ok(s)
+}
+
+// --- requests ------------------------------------------------------------------
+
+// The events a window of std.window selects: key press and release,
+// button press and release, pointer motion, exposure, structure (its size)
+// and focus.
+pub const EVENT_MASK: int64 = 2261071
+
+// CreateWindow (1): `wid` a child of `parent`, `w` by `h` at (0, 0), its
+// background pixel `back` and the events `events`, of the parent's depth
+// and visual.
+#test(1i64, 2i64, 3, 4)["01000a0001000000020000000000000003000400000001000000000002080000ffffff004f802200"]
+fun create_window_hex(wid: int64, parent: int64, w: int, h: int) -> str {
+    return hex(create_window(wid, parent, w, h, 16777215, EVENT_MASK))
+}
+
+pub fun create_window(wid: int64, parent: int64, w: int, h: int, back: int64, events: int64) -> [uint8] {
+    var o = request(1, 0)       // depth: CopyFromParent
+    o.u32(wid)
+    o.u32(parent)
+    o.u16(0)
+    o.u16(0)
+    o.u16(w as int64)
+    o.u16(h as int64)
+    o.u16(0)                    // border width
+    o.u16(1)                    // InputOutput
+    o.u32(0)                    // visual: CopyFromParent
+    o.u32(2050)                 // BackPixel | EventMask
+    o.u32(back)
+    o.u32(events)
+    return o.done()
+}
+
+// MapWindow (8) and DestroyWindow (4).
+pub fun map_window(wid: int64) -> [uint8] {
+    var o = request(8, 0)
+    o.u32(wid)
+    return o.done()
+}
+
+pub fun destroy_window(wid: int64) -> [uint8] {
+    var o = request(4, 0)
+    o.u32(wid)
+    return o.done()
+}
+
+// InternAtom (16): the atom of `name`, made if it doesn't exist.
+#test("WM_PROTOCOLS")["10000500" + "0c000000574d5f50524f544f434f4c53"]
+fun intern_atom_hex(name: str) -> str {
+    return hex(intern_atom(name))
+}
+
+pub fun intern_atom(name: str) -> [uint8] {
+    var o = request(16, 0)      // only-if-exists: false
+    o.u16(name.len() as int64)
+    o.u16(0)
+    o.bytes(bytes_m.from_str(name))
+    return o.done()
+}
+
+// ChangeProperty (18), mode Replace: `property` of `wid` set to `data`,
+// of the type `type_atom` and the format `format` (8, 16 or 32 bits an item).
+pub fun change_property(wid: int64, property: int64, type_atom: int64, format: int, data: [uint8]) -> [uint8] {
+    var o = request(18, 0)
+    o.u32(wid)
+    o.u32(property)
+    o.u32(type_atom)
+    o.u8(format as int64)
+    o.u8(0)
+    o.u16(0)
+    o.u32((data.len() / (format / 8)) as int64)
+    o.bytes(data)
+    return o.done()
+}
+
+// A list of 32-bit items as a property's data.
+fun words(xs: [int64]) -> [uint8] {
+    var o = Out { b: [] }
+    for x in xs {
+        o.u32(x)
+    }
+    return o.b
+}
+
+// GetProperty (20): up to `long_length` four-byte units of `property` of
+// `wid`, of any type, not deleted.
+pub fun get_property(wid: int64, property: int64, long_length: int64) -> [uint8] {
+    var o = request(20, 0)
+    o.u32(wid)
+    o.u32(property)
+    o.u32(0)                    // AnyPropertyType
+    o.u32(0)
+    o.u32(long_length)
+    return o.done()
+}
+
+// CreateGC (55): a graphics context `gc` for `drawable`, no values.
+pub fun create_gc(gc: int64, drawable: int64) -> [uint8] {
+    var o = request(55, 0)
+    o.u32(gc)
+    o.u32(drawable)
+    o.u32(0)
+    return o.done()
+}
+
+// PutImage (72), ZPixmap: `w` by `h` pixels of `data` at (`x`, `y`) of
+// `drawable`, at the depth `depth`. With `big` (BIG-REQUESTS on), the
+// length is the extended form: 0, then 32 bits.
+pub fun put_image(drawable: int64, gc: int64, w: int, h: int, x: int, y: int, depth: int, data: [uint8], big: bool) -> [uint8] {
+    var o = request(72, 2)
+    if big {
+        o.u32(0)                // the extended length comes later
+    }
+    o.u32(drawable)
+    o.u32(gc)
+    o.u16(w as int64)
+    o.u16(h as int64)
+    o.u16((x & 65535) as int64)
+    o.u16((y & 65535) as int64)
+    o.u8(0)                     // left-pad
+    o.u8(depth as int64)
+    o.u16(0)
+    o.bytes(data)
+    if !big {
+        return o.done()
+    }
+    o.pad()
+    let units = (o.b.len() / 4) as int64
+    var b = o.b
+    b[2] = 0u8
+    b[3] = 0u8
+    b[4] = (units & 255) as uint8
+    b[5] = ((units >> 8) & 255) as uint8
+    b[6] = ((units >> 16) & 255) as uint8
+    b[7] = ((units >> 24) & 255) as uint8
+    return b
+}
+
+#test(false)["480207000100000002000000010001000300040000180000aabbccdd"]
+#test(true)["48020000080000000100000002000000010001000300040000180000aabbccdd"]
+fun put_image_hex(big: bool) -> str {
+    return hex(put_image(1, 2, 1, 1, 3, 4, 24, [170u8, 187u8, 204u8, 221u8], big))
+}
+
+// GetImage (73), ZPixmap, every plane: `w` by `h` pixels of `drawable`
+// at (`x`, `y`).
+pub fun get_image(drawable: int64, x: int, y: int, w: int, h: int) -> [uint8] {
+    var o = request(73, 2)
+    o.u32(drawable)
+    o.u16(x as int64)
+    o.u16(y as int64)
+    o.u16(w as int64)
+    o.u16(h as int64)
+    o.u32(4294967295i64)
+    return o.done()
+}
+
+// GetKeyboardMapping (101): the key symbols of `count` key codes from `first`.
+pub fun get_keyboard_mapping(first: int, count: int) -> [uint8] {
+    var o = request(101, 0)
+    o.u8(first as int64)
+    o.u8(count as int64)
+    o.u16(0)
+    return o.done()
+}
+
+// QueryExtension (98): whether the server has the extension `name`.
+pub fun query_extension(name: str) -> [uint8] {
+    var o = request(98, 0)
+    o.u16(name.len() as int64)
+    o.u16(0)
+    o.bytes(bytes_m.from_str(name))
+    return o.done()
+}
+
+// BIG-REQUESTS' Enable (its opcode `major`, minor 0).
+pub fun big_requests_enable(major: int) -> [uint8] {
+    var o = request(major, 0)
+    return o.done()
+}
+
+// SendEvent (25): the 32-byte event `event` sent to `wid` for the clients
+// that select `mask` on it.
+pub fun send_event(wid: int64, mask: int64, event: [uint8]) -> [uint8] {
+    var o = request(25, 0)      // propagate: false
+    o.u32(wid)
+    o.u32(mask)
+    o.bytes(event)
+    return o.done()
+}
+
+// --- pixels ----------------------------------------------------------------------
+
+// The rectangle (`x`, `y`, `w`, `h`) of the RGBA samples `rgba` (rows of
+// `stride` pixels) as X11 ZPixmap words of 32 bits, 0x00RRGGBB, in the
+// server's byte order: B, G, R, 0 for LSBFirst, 0, R, G, B for MSBFirst.
+// This is the private conversion of round 8's lane W; std.image's
+// `to_bgra` (MYLA-982) replaces it.
+#test([1u8, 2u8, 3u8, 255u8, 4u8, 5u8, 6u8, 128u8], 2, 1, 0, 1, 1, true)["06050400"]
+#test([1u8, 2u8, 3u8, 255u8, 4u8, 5u8, 6u8, 128u8], 2, 0, 0, 2, 1, false)["0001020300040506"]
+fun bgrx_hex(rgba: [uint8], stride: int, x: int, y: int, w: int, h: int, lsb: bool) -> str {
+    return hex(rgba_to_bgrx(rgba, stride, x, y, w, h, lsb))
+}
+
+pub fun rgba_to_bgrx(rgba: [uint8], stride: int, x: int, y: int, w: int, h: int, lsb: bool) -> [uint8] {
+    var out: [uint8] = []
+    for row in y..y + h {
+        var p = (row * stride + x) * 4
+        for i in 0..w {
+            if lsb {
+                out.push(rgba[p + 2])
+                out.push(rgba[p + 1])
+                out.push(rgba[p])
+                out.push(0u8)
+            } else {
+                out.push(0u8)
+                out.push(rgba[p])
+                out.push(rgba[p + 1])
+                out.push(rgba[p + 2])
+            }
+            p += 4
+        }
+    }
+    return out
+}
+
+// X11 ZPixmap words of 32 bits (`w` by `h`, in the server's byte order) as
+// opaque RGBA samples.
+#test([3u8, 2u8, 1u8, 0u8], 1, 1, true)["010203ff"]
+fun rgba_hex(words: [uint8], w: int, h: int, lsb: bool) -> str {
+    return hex(bgrx_to_rgba(words, w, h, lsb))
+}
+
+pub fun bgrx_to_rgba(words: [uint8], w: int, h: int, lsb: bool) -> [uint8] {
+    var out: [uint8] = []
+    var p = 0
+    for i in 0..w * h {
+        if lsb {
+            out.push(words[p + 2])
+            out.push(words[p + 1])
+            out.push(words[p])
+        } else {
+            out.push(words[p + 1])
+            out.push(words[p + 2])
+            out.push(words[p + 3])
+        }
+        out.push(255u8)
+        p += 4
+    }
+    return out
+}
+
+// --- events ----------------------------------------------------------------------
+
+// An event from the server, decoded.
+#derive(Eq)
+pub enum XEvent {
+    // a key's code, the modifier state, pressed (true) or released
+    Key(int, int, bool)
+    // a button's number, pressed or released, where (x, y), the state
+    Button(int, bool, int, int, int)
+    Motion(int, int)
+    Focus(bool)
+    // a rectangle to paint again, and how many Expose events follow
+    Expose(int, int, int, int, int)
+    // the window's size
+    Configure(int, int)
+    // a client message: its type atom and first 32-bit word
+    Message(int64, int64)
+    // the keyboard's mapping changed
+    MappingChanged
+    // an event of a kind not used here
+    Other(int)
+}
+
+// The event of a 32-byte packet (its send-event bit ignored).
+pub fun decode_event(p: [uint8]) -> XEvent {
+    let kind = (p[0] & 127u8) as int
+    return match kind {
+        2 => XEvent.Key(p[1] as int, u16_at(p, 28), true)
+        3 => XEvent.Key(p[1] as int, u16_at(p, 28), false)
+        4 => XEvent.Button(p[1] as int, true, i16_at(p, 24), i16_at(p, 26), u16_at(p, 28))
+        5 => XEvent.Button(p[1] as int, false, i16_at(p, 24), i16_at(p, 26), u16_at(p, 28))
+        6 => XEvent.Motion(i16_at(p, 24), i16_at(p, 26))
+        9 => XEvent.Focus(true)
+        10 => XEvent.Focus(false)
+        12 => XEvent.Expose(u16_at(p, 8), u16_at(p, 10), u16_at(p, 12), u16_at(p, 14), u16_at(p, 16))
+        22 => XEvent.Configure(u16_at(p, 20), u16_at(p, 22))
+        33 => XEvent.Message(u32_at(p, 8), u32_at(p, 12))
+        34 => XEvent.MappingChanged
+        _ => XEvent.Other(kind)
+    }
+}
+
+// A packet of 32 bytes: its first byte `kind`, then `fill` at the given
+// offsets, for the cases.
+fun packet_of(kind: int, fields: [(int, int)]) -> [uint8] {
+    var p: [uint8] = []
+    for i in 0..32 {
+        p.push(0u8)
+    }
+    p[0] = kind as uint8
+    for (at, v) in fields {
+        p[at] = (v & 255) as uint8
+        p[at + 1] = ((v >> 8) & 255) as uint8
+    }
+    return p
+}
+
+#test(2, 38, 1)["key 38 1 true"]
+#test(131, 24, 4)["key 24 4 false"]
+#test(4, 1, 0)["button 1 true 5 -2"]
+#test(22, 0, 0)["configure 300 200"]
+#test(12, 0, 0)["expose 1 2 3 4 0"]
+#test(77, 0, 0)["other 77"]
+fun decoded(kind: int, detail: int, state: int) -> str {
+    var p = packet_of(kind, [(24, 5), (26, 65534), (28, state), (20, 300), (22, 200)])
+    if kind == 12 {
+        p = packet_of(kind, [(8, 1), (10, 2), (12, 3), (14, 4)])
+    }
+    p[1] = detail as uint8
+    return match decode_event(p) {
+        Key(code, st, down) => f"key {code} {st} {down}"
+        Button(b, down, x, y, st) => f"button {b} {down} {x} {y}"
+        Configure(w, h) => f"configure {w} {h}"
+        Expose(x, y, w, h, n) => f"expose {x} {y} {w} {h} {n}"
+        Other(k) => f"other {k}"
+        _ => "another"
+    }
+}
+
+// --- key symbols ---------------------------------------------------------------
+
+// The character a key symbol types, if any: Latin-1's (0x20 to 0x7e, 0xa0
+// to 0xff) as themselves, and the Unicode range (0x1000000 + the scalar).
+#test(97i64)[Some('a')]
+#test(233i64)[Some('é')]
+#test(16785580i64)[Some('€')]
+#test(65293i64)[None]
+pub fun keysym_char(sym: int64) -> Option<char> {
+    if (sym >= 32 && sym <= 126) || (sym >= 160 && sym <= 255) {
+        return Some((sym as int32) as char)
+    }
+    if sym >= 16777216 + 256 && sym <= 16777216 + 1114111 {
+        let u = (sym - 16777216) as int32
+        if u >= 55296 && u <= 57343 {
+            return None
+        }
+        return Some(u as char)
+    }
+    return None
+}
+
+// --- the connection ------------------------------------------------------------
+
+// The stream to the server.
+enum Stream {
+    Unix(UnixStream)
+    Tcp(TcpStream)
+}
+
+// What one blocking read of the stream gives: bytes, `[]` at its end.
+fun stream_read(s: Stream) -> Result<[uint8], IoError> {
+    return match s {
+        Unix(u) => {
+            var c = u
+            c.read(65536)
+        }
+        Tcp(t) => {
+            var c = t
+            c.read(65536)
+        }
+    }
+}
+
+// What is there to read now, without waiting: `[]` when nothing is;
+// `Err(BrokenPipe)` at the stream's end.
+fun stream_poll(s: Stream) -> Result<[uint8], IoError> {
+    let r = match s {
+        Unix(u) => {
+            var c = u
+            c.set_read_timeout(0)
+            c.read(65536)
+        }
+        Tcp(t) => {
+            var c = t
+            c.set_read_timeout(0)
+            c.read(65536)
+        }
+    }
+    return match r {
+        Ok(b) => if b.len() == 0 { Err(IoError.BrokenPipe) } else { Ok(b) }
+        Err(IoError.TimedOut) => Ok([])
+        Err(e) => Err(e)
+    }
+}
+
+// One read, the task waiting for the bytes: `Err(BrokenPipe)` at the end.
+async fun stream_wait(s: Stream) -> Result<[uint8], IoError> {
+    let r = match s {
+        Unix(u) => {
+            var c = u
+            await c.read_async(65536)
+        }
+        Tcp(t) => {
+            var c = t
+            await c.read_async(65536)
+        }
+    }
+    return match r {
+        Ok(b) => if b.len() == 0 { Err(IoError.BrokenPipe) } else { Ok(b) }
+        Err(e) => Err(e)
+    }
+}
+
+fun stream_write(s: Stream, b: [uint8]) -> Result<int, IoError> {
+    return match s {
+        Unix(u) => {
+            var c = u
+            c.write(b)
+        }
+        Tcp(t) => {
+            var c = t
+            c.write(b)
+        }
+    }
+}
+
+fun stream_close(s: Stream) {
+    match s {
+        Unix(u) => {
+            var c = u
+            let r = c.close()
+        }
+        Tcp(t) => {
+            var c = t
+            let r = c.close()
+        }
+    }
+}
+
+// A connection to an X server and the one window std.window made on it.
+pub struct Conn {
+    stream: Stream,
+    setup: Setup,
+    // bytes read and not yet cut into packets
+    buf: [uint8],
+    // where the next packet starts in `buf`
+    pos: int,
+    // events read while a reply was awaited, in order
+    held: [[uint8]],
+    // the sequence number of the last request sent
+    seq: int,
+    next_id: int64,
+    // the largest request in four-byte units, and whether BIG-REQUESTS is on
+    max_units: int64,
+    big: bool,
+    // the key symbols of each key code from the setup's least, `per` a code
+    keysyms: [int64],
+    per: int,
+    // the window, its graphics context and the atoms it uses
+    window: int64,
+    gc: int64,
+    wm_delete: int64,
+    wm_protocols: int64,
+    net_wm_name: int64,
+    utf8_string: int64,
+}
+
+// The stream to the display `d`: its Unix socket (the file, then the
+// abstract name), or TCP for a remote host.
+fun open_stream(d: Display) -> Result<Stream, XError> {
+    if d.host.len() > 0 {
+        return match net.connect_host(d.host, 6000 + d.number) {
+            Ok(t) => Ok(Stream.Tcp(t))
+            Err(e) => Err(XError.NoDisplay(f"{d.host}:{d.number}: {e}"))
+        }
+    }
+    var last = IoError.NotFound
+    for p in socket_paths(d.number) {
+        match net.unix_connect(p) {
+            Ok(u) => { return Ok(Stream.Unix(u)) }
+            Err(e) => { last = e }
+        }
+    }
+    return Err(XError.NoDisplay(f"display :{d.number}: {last}"))
+}
+
+// A connection to the display named `display` (`DISPLAY`'s text), its
+// setup read, BIG-REQUESTS on when offered, and the keyboard's mapping read.
+pub fun connect(display: str) -> Result<Conn, XError> {
+    let Some(d) = parse_display(display) else {
+        return Err(XError.NoDisplay(f"DISPLAY is '{display}'"))
+    }
+    let stream = open_stream(d)?
+    let (name, data) = authorization(d)
+    var c = Conn { stream: stream, setup: Setup { id_base: 0, id_mask: 0, max_request: 0, image_lsb: true,
+                   min_keycode: 0, max_keycode: 0, root: 0, root_visual: 0, root_depth: 0, root_width: 0,
+                   root_height: 0, white: 0, red_mask: 0, green_mask: 0, blue_mask: 0, bits_per_pixel: 0 },
+                   buf: [], pos: 0, held: [], seq: 0, next_id: 0, max_units: 0, big: false, keysyms: [], per: 0,
+                   window: 0, gc: 0, wm_delete: 0, wm_protocols: 0, net_wm_name: 0, utf8_string: 0 }
+    match c.handshake(name, data) {
+        Ok(()) => {}
+        Err(e) => {
+            stream_close(c.stream)
+            return Err(e)
+        }
+    }
+    return Ok(c)
+}
+
+impl Conn {
+    // The setup sent and read, then BIG-REQUESTS and the keyboard's mapping.
+    fun handshake(var self, name: str, data: [uint8]) -> Result<(), XError> {
+        self.write(setup_request(name, data))?
+        self.fill(8)?
+        let extra = u16_at(self.buf, 6) * 4
+        self.fill(8 + extra)?
+        let reply = self.buf[0:8 + extra]
+        self.pos = 8 + extra
+        self.setup = parse_setup(reply)?
+        let s = self.setup
+        if s.bits_per_pixel != 32 || s.red_mask != 16711680 || s.green_mask != 65280 || s.blue_mask != 255 {
+            return Err(XError.Unsupported(f"a root visual of depth {s.root_depth}, {s.bits_per_pixel} bits a pixel"))
+        }
+        self.max_units = s.max_request
+        let q = self.reply(query_extension("BIG-REQUESTS"))?
+        if q[8] == 1u8 {
+            let big = self.reply(big_requests_enable(q[9] as int))?
+            self.max_units = u32_at(big, 8)
+            self.big = true
+        }
+        self.load_keymap()?
+        return Ok(())
+    }
+
+    // The keyboard's mapping read again (at the start, and when it changed).
+    fun load_keymap(var self) -> Result<(), XError> {
+        let first = self.setup.min_keycode
+        let count = self.setup.max_keycode - first + 1
+        let k = self.reply(get_keyboard_mapping(first, count))?
+        self.per = k[1] as int
+        var syms: [int64] = []
+        var at = 32
+        while at + 4 <= k.len() {
+            syms.push(u32_at(k, at))
+            at += 4
+        }
+        self.keysyms = syms
+        return Ok(())
+    }
+
+    // The key symbol of the key code `code` in the column `col` (0
+    // unshifted, 1 shifted; a column with none takes the first), 0 for none.
+    fun keysym(self, code: int, col: int) -> int64 {
+        if self.per == 0 || code < self.setup.min_keycode {
+            return 0
+        }
+        let base = (code - self.setup.min_keycode) * self.per
+        if base + self.per > self.keysyms.len() {
+            return 0
+        }
+        var c = col
+        if c >= self.per || self.keysyms[base + c] == 0 {
+            c = 0
+        }
+        return self.keysyms[base + c]
+    }
+
+    // A new resource id.
+    fun new_id(var self) -> int64 {
+        self.next_id += 1
+        return self.setup.id_base | (self.next_id & self.setup.id_mask)
+    }
+
+    fun write(var self, b: [uint8]) -> Result<(), XError> {
+        match stream_write(self.stream, b) {
+            Ok(_) => { return Ok(()) }
+            Err(e) => { return Err(XError.Io(e)) }
+        }
+    }
+
+    // The request sent: its sequence number.
+    fun send(var self, req: [uint8]) -> Result<int, XError> {
+        self.write(req)?
+        self.seq = (self.seq + 1) & 65535
+        return Ok(self.seq)
+    }
+
+    // Bytes read, blocking, until `buf` holds `n` past `pos`.
+    fun fill(var self, n: int) -> Result<(), XError> {
+        while self.buf.len() - self.pos < n {
+            match stream_read(self.stream) {
+                Ok(b) => {
+                    if b.len() == 0 {
+                        return Err(XError.Io(IoError.BrokenPipe))
+                    }
+                    self.took(b)
+                }
+                Err(e) => { return Err(XError.Io(e)) }
+            }
+        }
+        return Ok(())
+    }
+
+    // The bytes `b` read added; those cut already dropped once they are
+    // half the buffer.
+    fun took(var self, b: [uint8]) {
+        if self.pos > 0 && self.pos * 2 >= self.buf.len() {
+            self.buf = self.buf[self.pos:]
+            self.pos = 0
+        }
+        for x in b {
+            self.buf.push(x)
+        }
+    }
+
+    // The next whole packet in `buf`, if there is one: 32 bytes, more for
+    // a reply (1) or a generic event (35).
+    fun packet(var self) -> Option<[uint8]> {
+        let have = self.buf.len() - self.pos
+        if have < 32 {
+            return None
+        }
+        let kind = self.buf[self.pos] & 127u8
+        var n = 32
+        if kind == 1u8 || kind == 35u8 {
+            n = 32 + (u32_at(self.buf, self.pos + 4) as int) * 4
+        }
+        if have < n {
+            return None
+        }
+        let p = self.buf[self.pos:self.pos + n]
+        self.pos += n
+        return Some(p)
+    }
+
+    // The request sent and its reply awaited, blocking; the events read
+    // meanwhile kept for later. An error for it is `Protocol`.
+    fun reply(var self, req: [uint8]) -> Result<[uint8], XError> {
+        let seq = self.send(req)?
+        while true {
+            while let Some(p) = self.packet() {
+                let got = u16_at(p, 2)
+                if p[0] == 0u8 {
+                    if got == seq {
+                        return Err(XError.Protocol(f"error {p[1]} for request {req[0]}"))
+                    }
+                } else if p[0] == 1u8 {
+                    if got == seq {
+                        return Ok(p)
+                    }
+                } else {
+                    self.held.push(p)
+                }
+            }
+            self.fill(self.buf.len() - self.pos + 32)?
+        }
+        unreachable()
+    }
+
+    // The next event read, if one is: those held first. Replies and
+    // errors nobody waits for are dropped.
+    fun next_packet(var self) -> Option<[uint8]> {
+        if self.held.len() > 0 {
+            let p = self.held[0]
+            self.held = self.held[1:]
+            return Some(p)
+        }
+        while let Some(p) = self.packet() {
+            if p[0] > 1u8 {
+                return Some(p)
+            }
+        }
+        return None
+    }
+
+    // One read, the task waiting for the bytes (the other tasks run).
+    async fun wait(var self) -> Result<(), XError> {
+        let r = await stream_wait(self.stream)
+        match r {
+            Ok(b) => {
+                self.took(b)
+                return Ok(())
+            }
+            Err(e) => { return Err(XError.Io(e)) }
+        }
+    }
+
+    // What the server sent meanwhile, read without waiting.
+    fun poll(var self) -> Result<(), XError> {
+        while true {
+            match stream_poll(self.stream) {
+                Ok(b) => {
+                    if b.len() == 0 {
+                        return Ok(())
+                    }
+                    self.took(b)
+                }
+                Err(e) => { return Err(XError.Io(e)) }
+            }
+        }
+        unreachable()
+    }
+
+    // The atom of `name`.
+    fun atom(var self, name: str) -> Result<int64, XError> {
+        let r = self.reply(intern_atom(name))?
+        return Ok(u32_at(r, 8))
+    }
+
+    // The window made and mapped, titled `title`, `w` by `h`: its close
+    // button sends WM_DELETE_WINDOW.
+    fun make_window(var self, title: str, w: int, h: int) -> Result<(), XError> {
+        self.window = self.new_id()
+        self.gc = self.new_id()
+        let wid = self.window
+        let s = self.send(create_window(wid, self.setup.root, w, h, self.setup.white, EVENT_MASK))?
+        let g = self.send(create_gc(self.gc, wid))?
+        self.wm_protocols = self.atom("WM_PROTOCOLS")?
+        self.wm_delete = self.atom("WM_DELETE_WINDOW")?
+        self.net_wm_name = self.atom("_NET_WM_NAME")?
+        self.utf8_string = self.atom("UTF8_STRING")?
+        let p = self.send(change_property(wid, self.wm_protocols, 4, 32, words([self.wm_delete])))?
+        self.set_title(title)?
+        let m = self.send(map_window(wid))?
+        return Ok(())
+    }
+
+    // The window's title: WM_NAME (Latin-1's ASCII part) and _NET_WM_NAME
+    // (UTF-8).
+    fun set_title(var self, title: str) -> Result<(), XError> {
+        let b = bytes_m.from_str(title)
+        var ascii: [uint8] = []
+        for x in b {
+            if x < 128u8 {
+                ascii.push(x)
+            }
+        }
+        let a = self.send(change_property(self.window, 39, 31, 8, ascii))?        // WM_NAME, STRING
+        let u = self.send(change_property(self.window, self.net_wm_name, self.utf8_string, 8, b))?
+        return Ok(())
+    }
+
+    // The RGBA samples `rgba` (rows of `stride` pixels) shown in the
+    // rectangle (`x`, `y`, `w`, `h`) of the window: PutImage, split by rows
+    // to fit the largest request.
+    fun put(var self, rgba: [uint8], stride: int, x: int, y: int, w: int, h: int) -> Result<(), XError> {
+        if w <= 0 || h <= 0 {
+            return Ok(())
+        }
+        var head: int64 = 6
+        if self.big {
+            head = 7
+        }
+        var rows = ((self.max_units - head) / (w as int64)) as int
+        if rows < 1 {
+            return Err(XError.Unsupported(f"a row of {w} pixels past the server's largest request"))
+        }
+        var row = y
+        while row < y + h {
+            let n = if row + rows > y + h { y + h - row } else { rows }
+            let data = rgba_to_bgrx(rgba, stride, x, row, w, n, self.setup.image_lsb)
+            let s = self.send(put_image(self.window, self.gc, w, n, x, row, self.setup.root_depth, data, self.big))?
+            row += n
+        }
+        return Ok(())
+    }
+
+    // The window's pixels at (`x`, `y`), `w` by `h`, as opaque RGBA samples:
+    // GetImage.
+    fun grab(var self, x: int, y: int, w: int, h: int) -> Result<[uint8], XError> {
+        let r = self.reply(get_image(self.window, x, y, w, h))?
+        if r.len() < 32 + w * h * 4 {
+            return Err(XError.Protocol("GetImage gave fewer pixels than asked"))
+        }
+        return Ok(bgrx_to_rgba(r[32:32 + w * h * 4], w, h, self.setup.image_lsb))
+    }
+
+    // The display's scale from the resource manager's `Xft.dpi` (96 is 1),
+    // else 1.
+    fun scale(var self) -> float {
+        let r = match self.reply(get_property(self.setup.root, 23, 16384)) {   // RESOURCE_MANAGER
+            Ok(r) => r
+            Err(_) => { return 1.0 }
+        }
+        let n = u32_at(r, 16) as int
+        if r[1] != 8u8 || r.len() < 32 + n {
+            return 1.0
+        }
+        return scale_of_resources(bytes_m.to_str(r[32:32 + n]))
+    }
+
+    // The window gone and the connection closed.
+    fun close(var self) {
+        if self.window != 0 {
+            let d = self.send(destroy_window(self.window))
+        }
+        stream_close(self.stream)
+    }
+}
+
+// The display scale the resources' `Xft.dpi` says (dpi / 96), else 1.
+#test("Xft.antialias:\t1\nXft.dpi:\t192\n")[2.0]
+#test("Xft.dpi: 144")[1.5]
+#test("*background: grey")[1.0]
+#test("Xft.dpi: lots")[1.0]
+pub fun scale_of_resources(text: str) -> float {
+    for line in text.split("\n") {
+        if line.starts_with("Xft.dpi:") {
+            if let Some(dpi) = num.parse_float(line[8:].trim()) {
+                if dpi > 0.0 {
+                    return dpi / 96.0
+                }
+            }
+        }
+    }
+    return 1.0
+}

@@ -28,6 +28,9 @@ import .num as num
 import .str as str_m // find, split, trim, starts_with, ends_with
 import .option as option_m // unwrap_or
 from .platform import TARGET
+from .window_x11 import Conn, XError
+import .window_x11 as x11
+import .task as task
 
 // --- events ----------------------------------------------------------------------
 
@@ -549,9 +552,24 @@ struct Headless {
     presented: int,
 }
 
+// An X11 window (MYLA-986): the connection, the events decoded and not
+// yet given, the picture shown (for the server's Expose), the size the
+// server last said, when the next frame is due.
+struct X11Window {
+    conn: Conn,
+    pending: [Event],
+    shown: Image8,
+    width: int,
+    height: int,
+    scale: float,
+    next_frame: int64,
+    presented: int,
+}
+
 // Which backend a window has.
 enum Backend {
     InMemory(Headless)
+    X11(X11Window)
 }
 
 // A window: made by `open` or `headless`, owned by the program. A copy
@@ -593,7 +611,7 @@ pub fun headless(width: int, height: int, scale: float) -> Window {
 // `parse_events`' form). `NoDisplay` when there is no display,
 // `Unsupported` on a target without windows.
 pub fun open(title: str, width: int, height: int) -> Result<Window, WindowError> {
-    if width < 1 || height < 1 {
+    if width < 1 || height < 1 || width > 32767 || height > 32767 {
         return Err(WindowError.Mismatch(f"a window of {width}x{height}"))
     }
     if env_var("MYLA_WINDOW") == "headless" {
@@ -602,10 +620,37 @@ pub fun open(title: str, width: int, height: int) -> Result<Window, WindowError>
     if TARGET != "x86_64-linux" && TARGET != "aarch64-linux" {
         return Err(WindowError.Unsupported(f"windows on {TARGET}"))
     }
-    if env_var("DISPLAY").len() == 0 {
+    let display = env_var("DISPLAY")
+    if display.len() == 0 {
         return Err(WindowError.NoDisplay("DISPLAY is not set"))
     }
-    return Err(WindowError.Unsupported("X11 (MYLA-986)"))
+    var conn = match x11.connect(display) {
+        Ok(c) => c
+        Err(e) => { return Err(window_error(e)) }
+    }
+    match conn.make_window(title, width, height) {
+        Ok(()) => {}
+        Err(e) => {
+            conn.close()
+            return Err(window_error(e))
+        }
+    }
+    let scale = conn.scale()
+    let xw = X11Window { conn: conn, pending: [Event.Resize(width, height, scale)], shown: blank_picture(width, height),
+                         width: width, height: height, scale: scale, next_frame: 0, presented: 0 }
+    return Ok(Window { backend: Backend.X11(xw), width: width, height: height, scale: scale, title: title,
+                       frame_wanted: false, clock: Clock.System, closed: false })
+}
+
+// std.window_x11's error as a window's.
+fun window_error(e: XError) -> WindowError {
+    return match e {
+        NoDisplay(s) => WindowError.NoDisplay(s)
+        Refused(s) => WindowError.Refused(s)
+        Protocol(s) => WindowError.Protocol(s)
+        Unsupported(s) => WindowError.Unsupported(s)
+        Io(io) => WindowError.Io(io)
+    }
 }
 
 // The environment variable `name`, "" when it isn't set.
@@ -647,10 +692,195 @@ fun open_headless(title: str, width: int, height: int) -> Result<Window, WindowE
     return Ok(w)
 }
 
+// --- X11's events as std.window's ------------------------------------------------
+
+// The key of an X11 key symbol (its unshifted one): a character's key is
+// that character, lower case; else the named keys.
+#test(97i64)[Key.Char('a')]
+#test(65i64)[Key.Char('a')]
+#test(32i64)[Key.Char(' ')]
+#test(65293i64)[Key.Enter]
+#test(65421i64)[Key.Enter]
+#test(65474i64)[Key.F(5)]
+#test(65515i64)[Key.Meta]
+#test(269025042i64)[Key.Unknown(269025042)]
+pub fun key_of_keysym(sym: int64) -> Key {
+    if let Some(c) = x11.keysym_char(sym) {
+        if c >= 'A' && c <= 'Z' {
+            return Key.Char(c + 32)
+        }
+        return Key.Char(c)
+    }
+    if sym >= 65470 && sym <= 65504 {
+        return Key.F((sym - 65469) as int)                // F1 to F35
+    }
+    return match sym {
+        65293 => Key.Enter
+        65421 => Key.Enter                                   // KP_Enter
+        65289 => Key.Tab
+        65056 => Key.Tab                                     // ISO_Left_Tab (shift+tab)
+        65288 => Key.Backspace
+        65307 => Key.Escape
+        65361 => Key.Left
+        65362 => Key.Up
+        65363 => Key.Right
+        65364 => Key.Down
+        65360 => Key.Home
+        65367 => Key.End
+        65365 => Key.PageUp
+        65366 => Key.PageDown
+        65379 => Key.Insert
+        65535 => Key.Delete
+        65505 => Key.Shift
+        65506 => Key.Shift
+        65507 => Key.Control
+        65508 => Key.Control
+        65513 => Key.Alt
+        65514 => Key.Alt
+        65027 => Key.Alt                                     // ISO_Level3_Shift (AltGr)
+        65511 => Key.Meta
+        65512 => Key.Meta
+        65515 => Key.Meta                                    // Super_L
+        65516 => Key.Meta
+        65509 => Key.CapsLock
+        _ => Key.Unknown(sym as int)
+    }
+}
+
+// The modifiers of an X11 event's state: Shift, Control, Mod1 (alt) and
+// Mod4 (the logo key).
+#test(5)["ctrl+shift+"]
+#test(72)["alt+meta+"]
+#test(2)[""]
+fun state_text(state: int) -> str {
+    return modifiers_prefix(modifiers_of_state(state))
+}
+
+fun modifiers_of_state(state: int) -> Modifiers {
+    return modifiers((state & 1) != 0, (state & 4) != 0, (state & 8) != 0, (state & 64) != 0)
+}
+
+// The text a key press types: the key symbol of its column (shifted when
+// shift, or caps lock on a letter, says so) as a character; none with
+// control, alt or the logo key held.
+fun typed(conn: Conn, code: int, state: int) -> Option<str> {
+    if (state & (4 | 8 | 64)) != 0 {
+        return None
+    }
+    let base = x11.keysym_char(conn.keysym(code, 0))
+    var shifted = (state & 1) != 0
+    if (state & 2) != 0 {
+        if let Some(c) = base {
+            if c >= 'a' && c <= 'z' {
+                shifted = !shifted
+            }
+        }
+    }
+    let col = if shifted { 1 } else { 0 }
+    let c = x11.keysym_char(conn.keysym(code, col))?
+    return Some(f"{c}")
+}
+
+// A wheel's button as a scroll: up, down, left, right.
+#test(4)[Some((0.0, -1.0))]
+#test(7)[Some((1.0, 0.0))]
+#test(1)[None]
+fun scroll_of_button(b: int) -> Option<(float, float)> {
+    return match b {
+        4 => Some((0.0, -1.0))
+        5 => Some((0.0, 1.0))
+        6 => Some((-1.0, 0.0))
+        7 => Some((1.0, 0.0))
+        _ => None
+    }
+}
+
+// The button of an X11 button number.
+fun button_of_number(b: int) -> Button {
+    return match b {
+        1 => Button.Left
+        2 => Button.Middle
+        3 => Button.Right
+        8 => Button.Back
+        9 => Button.Forward
+        _ => Button.Other(b)
+    }
+}
+
+impl X11Window {
+    // The event in the packet `p` taken: its events added to `pending`
+    // (a pointer's motion coalesced with the one before it), an Expose
+    // answered from the picture shown.
+    fun absorb(var self, p: [uint8]) {
+        match x11.decode_event(p) {
+            Key(code, state, pressed) => {
+                let k = key_of_keysym(self.conn.keysym(code, 0))
+                self.pending.push(Event.Key(k, modifiers_of_state(state), pressed))
+                if pressed {
+                    if let Some(t) = typed(self.conn, code, state) {
+                        self.pending.push(Event.Text(t))
+                    }
+                }
+            }
+            Button(b, pressed, x, y, state) => {
+                match scroll_of_button(b) {
+                    Some((dx, dy)) => {
+                        if pressed {
+                            self.pending.push(Event.Scroll(dx, dy))
+                        }
+                    }
+                    None => {
+                        self.pending.push(Event.PointerButton(button_of_number(b), pressed, x as float, y as float))
+                    }
+                }
+            }
+            Motion(x, y) => {
+                let e = Event.PointerMove(x as float, y as float)
+                let n = self.pending.len()
+                if n > 0 {
+                    match self.pending[n - 1] {
+                        PointerMove(_, _) => {
+                            self.pending[n - 1] = e
+                            return
+                        }
+                        _ => {}
+                    }
+                }
+                self.pending.push(e)
+            }
+            Focus(on) => { self.pending.push(Event.Focus(on)) }
+            Expose(x, y, w, h, count) => {
+                let cut = image.rect(x, y, w, h).intersect(image.rect(0, 0, self.shown.width, self.shown.height))
+                if !cut.is_empty() {
+                    let r = self.conn.put(self.shown.data, self.shown.width, cut.x, cut.y, cut.w, cut.h)
+                }
+            }
+            Configure(w, h) => {
+                if (w != self.width || h != self.height) && w > 0 && h > 0 {
+                    self.width = w
+                    self.height = h
+                    self.pending.push(Event.Resize(w, h, self.scale))
+                }
+            }
+            Message(kind, data) => {
+                if kind == self.conn.wm_protocols && data == self.conn.wm_delete {
+                    self.pending.push(Event.Close)
+                }
+            }
+            MappingChanged => {
+                let r = self.conn.load_keymap()
+            }
+            Other(_) => {}
+        }
+    }
+}
+
 impl Window {
     // The next event, the task waiting for it: `None` once the window is
     // closed. A headless window gives its injected events in order, then
-    // a frame if one was asked for; `None` when neither is left.
+    // a frame if one was asked for; `None` when neither is left. An X11
+    // window's task waits on its socket, the other tasks running; `None`
+    // too when the server went away.
     async fun next_event(var self) -> Option<Event> {
         if self.closed {
             return None
@@ -658,10 +888,8 @@ impl Window {
         match self.backend {
             InMemory(h) => {
                 if h.queue.len() > 0 {
-                    var q = h.queue
-                    let e = q[0]
-                    var rest = q[1:]
-                    self.backend = Backend.InMemory(Headless { queue: rest, picture: h.picture, presented: h.presented })
+                    let e = h.queue[0]
+                    self.backend = Backend.InMemory(Headless { queue: h.queue[1:], picture: h.picture, presented: h.presented })
                     self.took(e)
                     return Some(e)
                 }
@@ -670,7 +898,61 @@ impl Window {
                 }
                 return None
             }
+            X11(xw) => {
+                let e = await self.next_x11(xw)
+                return e
+            }
         }
+    }
+
+    // `next_event` of the X11 window `xw`, the window's backend again when
+    // it returns.
+    async fun next_x11(var self, xw: X11Window) -> Option<Event> {
+        var st = xw
+        while true {
+            while let Some(p) = st.conn.next_packet() {
+                st.absorb(p)
+            }
+            if st.pending.len() > 0 {
+                let e = st.pending[0]
+                st.pending = st.pending[1:]
+                self.backend = Backend.X11(st)
+                self.took(e)
+                return Some(e)
+            }
+            var gone = false
+            if self.frame_wanted {
+                let now = self.now()
+                if now >= st.next_frame {
+                    st.next_frame = now + FRAME_NS
+                    self.backend = Backend.X11(st)
+                    self.frame_wanted = false
+                    return Some(Event.Frame(now))
+                }
+                // input that came meanwhile, else a sleep until the frame
+                let before = st.conn.buf.len()
+                match st.conn.poll() {
+                    Ok(()) => {
+                        if st.conn.buf.len() == before {
+                            await task.sleep(((st.next_frame - now) / 1000000 + 1) as int)
+                        }
+                    }
+                    Err(_) => { gone = true }
+                }
+            } else {
+                match await st.conn.wait() {
+                    Ok(()) => {}
+                    Err(_) => { gone = true }
+                }
+            }
+            if gone {
+                st.conn.close()
+                self.backend = Backend.X11(st)
+                self.closed = true
+                return None
+            }
+        }
+        unreachable()
     }
 
     // The window's state after giving the event `e`.
@@ -686,6 +968,7 @@ impl Window {
                         p.paste(hl.picture, 0, 0)
                         self.backend = Backend.InMemory(Headless { queue: hl.queue, picture: p, presented: hl.presented })
                     }
+                    X11(_) => {}
                 }
             }
             _ => {}
@@ -718,18 +1001,42 @@ impl Window {
         if src.layout != Layout.Rgba {
             src = src.convert(Layout.Rgba)
         }
-        let all = [image.rect(0, 0, self.width, self.height)]
-        let rects = if damage.len() == 0 { all } else { damage }
+        let all = image.rect(0, 0, self.width, self.height)
+        var rects: [Rect] = []
+        for r in (if damage.len() == 0 { [all] } else { damage }) {
+            let cut = r.intersect(all)
+            if !cut.is_empty() {
+                rects.push(cut)
+            }
+        }
         match self.backend {
             InMemory(h) => {
                 var p = h.picture
-                for r in rects {
-                    let cut = r.intersect(all[0])
-                    if !cut.is_empty() {
-                        p.paste(src.crop(cut), cut.x, cut.y)
-                    }
+                for cut in rects {
+                    p.paste(src.crop(cut), cut.x, cut.y)
                 }
                 self.backend = Backend.InMemory(Headless { queue: h.queue, picture: p, presented: h.presented + 1 })
+            }
+            X11(xw) => {
+                var st = xw
+                if st.shown.width != self.width || st.shown.height != self.height {
+                    var p = blank_picture(self.width, self.height)
+                    p.paste(st.shown, 0, 0)
+                    st.shown = p
+                }
+                var failed: Option<XError> = None
+                for cut in rects {
+                    st.shown.paste(src.crop(cut), cut.x, cut.y)
+                    match st.conn.put(src.data, src.width, cut.x, cut.y, cut.w, cut.h) {
+                        Ok(()) => {}
+                        Err(e) => { failed = Some(e) }
+                    }
+                }
+                st.presented += 1
+                self.backend = Backend.X11(st)
+                if let Some(e) = failed {
+                    return Err(window_error(e))
+                }
             }
         }
         return Ok(())
@@ -743,11 +1050,30 @@ impl Window {
     // The title the window manager shows.
     fun set_title(var self, title: str) {
         self.title = title
+        match self.backend {
+            X11(xw) => {
+                var st = xw
+                let r = st.conn.set_title(title)
+                self.backend = Backend.X11(st)
+            }
+            InMemory(_) => {}
+        }
     }
 
     // The window closed: `next_event` gives `None` from now on.
     fun close(var self) {
+        if self.closed {
+            return
+        }
         self.closed = true
+        match self.backend {
+            X11(xw) => {
+                var st = xw
+                st.conn.close()
+                self.backend = Backend.X11(st)
+            }
+            InMemory(_) => {}
+        }
     }
 
     // Its size in pixels, as the last `Resize` said.
@@ -768,6 +1094,39 @@ impl Window {
     fun is_headless(self) -> bool {
         return match self.backend {
             InMemory(_) => true
+            X11(_) => false
+        }
+    }
+
+    // The system's id of the window (an X11 window's XID); 0 for a
+    // headless one.
+    fun id(self) -> int64 {
+        return match self.backend {
+            InMemory(_) => 0
+            X11(xw) => xw.conn.window
+        }
+    }
+
+    // What the window shows, read back from the system (X11's GetImage),
+    // RGBA: a headless window's picture.
+    fun screenshot(var self) -> Result<Image8, WindowError> {
+        if self.closed {
+            return Err(WindowError.Closed)
+        }
+        match self.backend {
+            InMemory(h) => { return Ok(h.picture) }
+            X11(xw) => {
+                var st = xw
+                let r = st.conn.grab(0, 0, self.width, self.height)
+                self.backend = Backend.X11(st)
+                return match r {
+                    Ok(data) => match image.from_data<uint8>(self.width, self.height, Layout.Rgba, data) {
+                        Ok(img) => Ok(img)
+                        Err(e) => Err(WindowError.Protocol(f"{e}"))
+                    }
+                    Err(e) => Err(window_error(e))
+                }
+            }
         }
     }
 
@@ -802,6 +1161,7 @@ impl Window {
                 q.push(e)
                 self.backend = Backend.InMemory(Headless { queue: q, picture: h.picture, presented: h.presented })
             }
+            X11(_) => {}
         }
     }
 
@@ -809,6 +1169,7 @@ impl Window {
     fun picture(self) -> Image8 {
         return match self.backend {
             InMemory(h) => h.picture
+            X11(xw) => xw.shown
         }
     }
 
@@ -816,6 +1177,7 @@ impl Window {
     fun presented(self) -> int {
         return match self.backend {
             InMemory(h) => h.presented
+            X11(xw) => xw.presented
         }
     }
 }
