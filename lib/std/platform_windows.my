@@ -3949,6 +3949,10 @@ fun ws_later() {
 // 2: datagrams, UDP), blocking, not inherited, overlapped: its handle. A
 // datagram socket doesn't fail its next receive after an ICMP "port
 // unreachable" (SIO_UDP_CONNRESET off), as Linux's unconnected one doesn't.
+// A Unix-domain socket (`family` 1) is UNSUPPORTED (MYLA-984): Windows has
+// AF_UNIX streams since 10 1803, but ConnectEx and AcceptEx, which a
+// non-blocking socket on the port connects and accepts with, are made for
+// TCP, and no Windows runner was at hand to try them (MYLA-1040).
 pub fun sock_open(family: int64, kind: int64) -> int64 {
     var af: int64 = 2               // AF_INET
     if family == 6 {
