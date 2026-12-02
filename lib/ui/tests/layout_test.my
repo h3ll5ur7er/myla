@@ -4,6 +4,8 @@
 // 20 points a character, so the numbers are easy to check by hand.
 
 import std.test as test
+import std.fs as fs
+import std.font as font
 from ..view import View, Env, text, vstack, hstack, zstack, spacer, divider, rectangle, button, no_action, env, empty
 from ..geometry import Alignment, INFINITY
 from ..theme import light, Font
@@ -128,4 +130,23 @@ fun a_button_is_its_label_padded() {
 #test
 fun empty_is_nothing() {
     same(lay(vstack(spacing: 4) { empty(); text("a") }, 12, 24), ["vstack 0,0 12x24", "empty 6,0 0x0", "text 0,4 12x20"])
+}
+
+fun with_font() -> Env {
+    let bytes = fs.read_bytes("tests/burn/data/images/fonts/MylaTestSans.ttf").expect("the test font (run from the repository's root)")
+    return env(light(), 1.0, Some(font.parse(bytes, 0).expect("a font")))
+}
+
+#test
+fun truetype_text_wraps_and_truncates() {
+    let e = with_font()
+    let one = layout_of(text("Hello world"), 400, 100, e)[0].rect
+    let two = layout_of(text("Hello world").frame(width: 60, alignment: .TopLeading), 60, 100, e)[0].rect
+    let cut = layout_of(text("Hello world").line_limit(1).frame(width: 60, alignment: .TopLeading), 60, 100, e)[0].rect
+    test.expect(one.width > 60.0)
+    test.expect_eq(one.height, 17.0)
+    // wrapped: two lines; limited to one: one line
+    test.expect_eq(two.height, 35.0)
+    test.expect_eq(cut.height, one.height)
+    same(boxes(layout_of(text("Hello world"), 400, 100, e)), ["text 163,42 75x17"])
 }
