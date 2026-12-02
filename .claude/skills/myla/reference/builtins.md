@@ -74,7 +74,7 @@ trait Iterator<T> { fun next(var self) -> Option<T> }
 | `Eq` | `==` and `!=`, being a map key (with `Hash`), `xs.contains`/`index_of`/`dedup`, and a derived `Eq` of a type that holds it |
 | `Ord` | `< <= > >=` (by `cmp`'s sign) and the sorting/searching list methods. There is no `#derive(Ord)` |
 | `Hash` | being a map key (with `Eq`), `h.add(x)`, `t.hash(h)` |
-| `Format` | `print(x)`, an f-string hole `{x}` / `{x:spec}`, a `format` argument. Only for structs, enums and `T: Format`: `impl Format for [int]` is accepted, but a list still can't be printed |
+| `Format` | `print(x)`, an f-string hole `{x}` / `{x:spec}`, a `format` argument. Only for structs, enums and `T: Format`: `impl Format` on a list or a map is an error (D323, MYLA-1100) |
 | `Iterator<T>` | `for x in it` (which works on a copy), `I: Iterator<T>` bounds and the `std.iter` adapters. One impl per type, so one `T` per type |
 
 The built-in traits a primitive type has without an impl (`primitive_default_trait`):

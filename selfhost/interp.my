@@ -11,6 +11,7 @@ from .ast import Expr, ExprKind, Stmt, StmtKind, Block, Decl, DeclKind, FunData,
 from .tokens import SrcSpan, no_span
 from .checker import is_notify_primitive, tracks_caller
 from .checker import OpImpl, find_op_impl, op_part, arith_trait
+from .checker import Fills, fd_expr
 from .checker import Checker, Type, Subst, subst_type, subst_get, unify_param, type_name, is_raw_memory_primitive, is_net_primitive, is_lot_primitive, is_term_primitive, checker_on, builtin_method, builtin_method_name, is_wrapping_method, add_overflows, sub_overflows, mul_overflows, int_min, int_neg_overflows, shift_out_of_range, is_slice_expr, from_end_of, slice_parts, is_hole_part
 from .anf import Norm, new_norm, stmt_suspends, body_suspends
 from .util import cp_utf8, format_specs, written_type_name
@@ -371,6 +372,10 @@ pub struct Interp {
     defer_errs: [str],
     captured: [str],
     captured_io: bool,
+    // the cause `__io_errno` reads after a `print`: what the last primitive
+    // before it left, as std.rt's print leaves it natively, or -1 when a
+    // primitive has run since (MYLA-724)
+    print_errno: int32,
     test_root: str,
     test_program: str,
     // the checked program: the report's names of methods on built-in types
@@ -665,7 +670,7 @@ pub fun new_interp(c: Checker, argv: [str]) -> Interp {
         on_failure: (r: RtError) => false, fail_reported: false,
         depth: 0,
         sleepers: [], deadlines: [], fired: [], fd_waits: [], fds_seen: 0, fds_gap: LOOK_GAP_MIN, notifs: [], free_notifs: [], notif_seq: 0, pwaits: [], free_waits: [], parked_waits: [], lots: [], sock_tags: [:], parked_socks: 0, lots_seen: 0, lots_gap: LOOK_GAP_MIN, fi_find_from: -1, fi_extend: -1, bcodes: builtin_codes(), sleep_seq: 0, virtual_time: false, vclock: 0,
-        testing: false, test_timeout: 0, case_deadline: 0, timed_out: false, case_ticks: 0, case_children: [], run_stderr: None, defer_errs: [], captured: [], captured_io: false, test_root: "", test_program: "", checker: c,
+        testing: false, test_timeout: 0, case_deadline: 0, timed_out: false, case_ticks: 0, case_children: [], run_stderr: None, defer_errs: [], captured: [], captured_io: false, print_errno: -1, test_root: "", test_program: "", checker: c,
         static_calls: c.static_calls, op_sites: c.op_sites, op_sets: c.op_sets, op_impls: c.op_impls, impl_selfs: c.static_selfs, call_types: c.call_types,
         tparams: [], envs: [], env_memo: [:], type_env_memo: [:], env_next: -1, env_fi: -1, env_tail: -1, env_tail_fi: -1,
         writes: 0, fused: -1, fused_val: Value.VUnit, leaf_wanted: false, leaf: Value.VUnit,
@@ -915,15 +920,15 @@ impl Interp {
         let r = self.run_test_cases(sel)
         if r.total == 0 {
             if sel.only != "" {
-                write(1, format("no #test cases match '{}'.\n", sel.only))
+                write_report(format("no #test cases match '{}'.\n", sel.only))
                 return 1
             }
-            write(1, "no #test cases found.\n")
+            if !write_report("no #test cases found.\n") { return 1 }
             return 0
         }
-        for line in r.report { write(1, line) }
+        for line in r.report { if !write_report(line) { return 1 } }
         if sel.list { return 0 }
-        write(1, format("\n{}/{} passed.\n", r.passed, r.total))
+        if !write_report(format("\n{}/{} passed.\n", r.passed, r.total)) { return 1 }
         if r.passed == r.total { return 0 }
         return 1
     }
@@ -987,15 +992,18 @@ impl Interp {
     // None when it passed, else why it failed.
     fun run_case(var self, fi: int32, fd: FunData, attr: Attribute, is_fn: bool) -> Option<str> {
         self.push_scope()
+        // the calls in the attribute given the defaults they leave out, as
+        // `fill_in` gives the bodies' (D136, MYLA-972)
+        let fills = Fills { defaults: self.checker.call_defaults, fors: self.checker.for_iters, renames: self.checker.renames, rewrites: self.checker.rewrites }
         var argv: [Value] = []
-        for a in attr.args { argv.push(self.eval(a)) }
+        for a in attr.args { argv.push(self.eval(fd_expr(a, fills))) }
         var expected = Value.VUnit
         var want = Expected.Value
         match attr.outputs {
             Some(outs) => {
                 if outs.len() > 0 {
                     want = expected_failure(outs[0])
-                    match want { Expected.Value => { expected = self.eval(outs[0]) }, _ => {} }
+                    match want { Expected.Value => { expected = self.eval(fd_expr(outs[0], fills)) }, _ => {} }
                 }
             },
             None => {},
@@ -5436,6 +5444,8 @@ impl Interp {
         // a captured write leaves no errno of its own: `__io_errno` right
         // after it reads 0, not what an earlier primitive left (M5)
         if self.captured_io && c != B_IO_ERRNO { self.captured_io = false }
+        // a primitive (`__seek`, `__write`) leaves its own cause
+        if self.print_errno >= 0 && c != B_IO_ERRNO && nm.len() > 2 && nm[0] == '_' && nm[1] == '_' { self.print_errno = -1 }
         if c == B_TASK_CANCEL {
             match self.eval(args[0]) {
                 Value.VTask(id) => { self.request_cancel(id) },
@@ -5642,6 +5652,7 @@ impl Interp {
                 self.captured_io = false
                 return Value.VInt(0)
             }
+            if self.print_errno >= 0 { return Value.VInt(self.print_errno as int64) }
             return Value.VInt(__io_errno() as int64)
         }
         if c == B_GETCWD { return Value.VStr(__getcwd()) }
@@ -6146,6 +6157,8 @@ impl Interp {
             self.captured.push(s)
             return
         }
+        // the write's own cause isn't the program's (MYLA-724)
+        if self.print_errno < 0 { self.print_errno = __io_errno() }
         match write(1, s) {
             Ok(()) => {},
             Err(e) => {
@@ -8059,6 +8072,20 @@ fun hex2(v: int32) -> str {
     sb.append_byte(digits[(v / 16) % 16])
     sb.append_byte(digits[v % 16])
     return sb.build()
+}
+
+// `s` written to stdout, or why not said on stderr and false (MYLA-718: a
+// full disk mustn't pass for a report).
+#allow(primitive)
+fun write_report(s: str) -> bool {
+    return match write(1, s) {
+        Ok(_) => true,
+        Err(e) => {
+            // the cause in the words a program's `print` uses (D153)
+            eprint(format("myla: write failed: {}\n", errno_text(__io_errno())))
+            false
+        },
+    }
 }
 
 // The lines a case printed (`captured`, the pieces as they were written),

@@ -843,6 +843,32 @@ fun is_sb(t: Type) -> bool { return match t { Type.TSB => true, _ => false } }
 #test(Type.TInt(32, true))[32]
 fun int_width(t: Type) -> int32 { return match t { Type.TInt(w, s) => w, _ => 0 } }
 
+// The message of a float key that nothing hashes (`float_key_unhashed`).
+const FLOAT_KEY_UNHASHED: str = "a float key is hashed by std.hash's impl, which a module of the standard library imports itself: 'import std.hash as hash_m'"
+
+// Whether `t` holds a float where a key's hash reaches it: itself, or an
+// element of a tuple or a list, or a type argument (`Option<float>`).
+#test(Type.TTuple([Type.TInt(32, true), Type.TFloat(32)]))[true]
+#test(Type.TEnum("Option", [Type.TFloat(64)]))[true]
+#test(Type.TList(Type.TStr))[false]
+fun holds_float(t: Type) -> bool {
+    return match t {
+        Type.TFloat(w) => true,
+        Type.TTuple(es) => any_holds_float(es),
+        Type.TList(e) => holds_float(e),
+        Type.TEnum(n, args) => any_holds_float(args),
+        Type.TStruct(n, args) => any_holds_float(args),
+        _ => false,
+    }
+}
+
+fun any_holds_float(ts: [Type]) -> bool {
+    for t in ts {
+        if holds_float(t) { return true }
+    }
+    return false
+}
+
 #test(Type.TStr)[true]
 #test(Type.TChar)[true]
 #test(Type.TParam("K"))[false]
@@ -1179,6 +1205,37 @@ fun builtin_index(c: Type, i: Type) -> Option<Type> {
     }
 }
 
+// The (expanded) arguments of the operator trait `tr` as the concrete type
+// `c`, whose type key is `key`, implements it with the right operand (or
+// index) `r`: an impl among `impls`, a number's own operators, a list's,
+// map's or string's indexing, a signed number's or float's `-`; None when
+// it doesn't. What the code generator fixes a type parameter by that only
+// such a bound names, `T` of `C: Index<int, T>`, as the checker does
+// (`op_trait_args_of`, MYLA-802, MYLA-1101).
+#test([], "", Type.TList(Type.TStr), "Index", Type.TInt(32, true))[Some([Type.TInt(32, true), Type.TStr])]
+#test([], "", Type.TFloat(64), "Mul", Type.TFloat(64))[Some([Type.TFloat(64), Type.TFloat(64)])]
+#test([], "", Type.TStr, "IndexSet", Type.TInt(32, true))[None]
+#test([], "", Type.TInt(64, true), "Neg", Type.TInt(64, true))[Some([Type.TInt(64, true)])]
+pub fun concrete_op_args(impls: [OpImpl], key: str, c: Type, tr: str, r: Type) -> Option<[Type]> {
+    match find_op_impl(impls, tr, key, c, r) {
+        Some(oi) => {
+            let o = subst_type(oi.o, unify_param(oi.target, c, []).subst)
+            if tr == "Neg" { return Some([o]) }
+            return Some([r, o])
+        },
+        None => {},
+    }
+    if is_arith_trait(tr) && type_eq(r, c) && primitive_default_trait(c, tr) { return Some([c, c]) }
+    if tr == "Index" || tr == "IndexSet" {
+        match builtin_index(c, r) {
+            Some(el) => { if tr == "Index" || !is_str(c) { return Some([r, el]) } },
+            None => {},
+        }
+    }
+    if tr == "Neg" && (is_signed_int(c) || is_float(c)) { return Some([c]) }
+    return None
+}
+
 // The bound of the operator trait `tr` with the (expanded) arguments `args`
 // on the type parameter `self_t` as it would be written: `Mul`,
 // `Mul<float64>`, `Mul<float64, float64>`, `Neg`, `Index<int32, str>`.
@@ -1377,8 +1434,28 @@ fun is_test_result(r: Option<Type>) -> bool {
 #test("sum")[false]
 #test("panic")[true]
 #test("push")[false]
-fun is_diverging_builtin(name: str) -> bool {
+pub fun is_diverging_builtin(name: str) -> bool {
     return name == "panic" || name == "unreachable" || name == "__exit" || name == "std$process$exit"
+}
+
+// Whether the call of `format` is an f-string's (MYLA-954): the lexer puts
+// its callee and its format string at the f-string's own position, which no
+// written call can do, so a variable named `format` doesn't shadow it.
+#test(expr_of("format"), [expr_of("\"{}\""), expr_of("1")])[true] // the lexer's positions
+#test(expr_of("format"), [expr_of("  \"{}\""), expr_of("1")])[false] // a written call
+#test(expr_of("show"), [expr_of("\"{}\"")])[false]
+#test(expr_of("format"), [])[false]
+fun is_fstring_call(callee: Expr, args: [Expr]) -> bool {
+    match callee.kind {
+        ExprKind.Name(nm) => { if nm != "format" { return false } },
+        _ => { return false },
+    }
+    if args.len() == 0 { return false }
+    let fs = args[0]
+    return match fs.kind {
+        ExprKind.StrLit(v) => fs.line == callee.line && fs.col == callee.col,
+        _ => false,
+    }
 }
 
 #test("y")[None]
@@ -3935,6 +4012,15 @@ impl Checker {
                 self.lose_impl(methods, trait_name)
                 return Ok(0)
             }
+            // a list or a map is never printed nor put in a hole, so its
+            // `Format` would be ignored; through a `T: Format` bound it
+            // reached the runners, which couldn't call it (MYLA-1100, D323)
+            let kind = match target { Type.TList(e) => "list", Type.TMap(k, v) => "map", _ => "" }
+            if kind != "" && trait_name == Some("Format") {
+                self.record(terr_at(ln, cl, sp, format("a {} can't implement 'Format': a {} isn't printed through an impl; build its text from its {}", kind, kind, if kind == "list" { "elements" } else { "entries" })))?
+                self.lose_impl(methods, trait_name)
+                return Ok(0)
+            }
         }
         if target_ok {
             // a builtin method's name is the builtin's on its kind: a program
@@ -5752,9 +5838,19 @@ impl Checker {
             // `validate_bounds`)
             if !self.key_ctx { return Ok(0) }
         }
+        if self.float_key_unhashed(kt) { return Err(terr_at(ln, cl, sp, FLOAT_KEY_UNHASHED)) }
         let why = self.key_why(kt)?
         if why == "" { return Ok(0) }
         return Err(terr_at(ln, cl, sp, format("map key type must be Eq and Hash, found '{}': {}", type_name(kt), why)))
+    }
+
+    // Whether the key type `kt` holds a float that nothing can hash: the
+    // lowering hashes a float by std.hash's impl (D198), which a module of
+    // the standard library checked or tested on its own doesn't have
+    // unless it imports it, as it gets no implicit module (MYLA-320,
+    // MYLA-952: `myla test --native` of one failed to link).
+    fun float_key_unhashed(self, kt: Type) -> bool {
+        return holds_float(kt) && !self.trait_implements_pair("float64", "Hash")
     }
 
     // Why `kt` can't be a map's key ("" when it can).
@@ -5806,6 +5902,10 @@ impl Checker {
         self.pending_keys = []
         for p in pending {
             self.cur_decl = p.decl
+            if self.float_key_unhashed(p.t) {
+                self.record(terr_at(p.line, p.col, p.sp, FLOAT_KEY_UNHASHED))?
+                continue
+            }
             match self.key_why(p.t) {
                 Ok(why) => {
                     if why != "" { self.record(terr_at(p.line, p.col, p.sp, format("map key type must be Eq and Hash, found '{}': {}", type_name(p.t), why)))? }
@@ -11173,7 +11273,8 @@ fun derived_error_at(src: str) -> (int32, int32, str, bool) {
 #test("struct P { x: int }\nfun main() { print((1, P { x: 1 }) == (1, P { x: 1 })) }")[["cannot compare values of type '(int32, P)': 'P' isn't Eq (it needs 'impl Eq for P' or '#derive(Eq)')"]]
 #test("fun main() { var m: [(int, int): int] = [:]\nm[(1, 2)] = 3\nvar n: [[str]: bool] = [[\"a\"]: true] }")[[]]
 #test("#derive(Eq)\nstruct P { x: int }\nfun main() { var m: [P: int] = [:] }")[["map key type must be Eq and Hash, found 'P': 'P' isn't Hash (it needs 'impl Hash for P' or '#derive(Hash)')"]]
-#test("struct Q { m: [(int, float): int] }")[[]]
+#test("struct Q { m: [(int, float): int] }")[["a float key is hashed by std.hash's impl, which a module of the standard library imports itself: 'import std.hash as hash_m'"]] // no std.hash here (MYLA-952)
+#test("struct H { s: int }\ntrait Hash { fun hash(self, h: H) -> H }\nimpl Hash for float64 { fun hash(self, h: H) -> H { return h } }\nstruct Q { m: [(int, float): int] }")[[]]
 #test("fun f<T>(x: T) -> [T: int] { return [x: 1] }")[["map key type must be Eq and Hash, found 'T': it needs the bound 'T: Eq + Hash'"]]
 #test("#derive(Eq, Hash)\nstruct P { x: float }")[[]]
 #test("#derive(Hash)\nstruct P { x: int }")[["cannot derive Hash for 'P': it isn't Eq; derive both, '#derive(Eq, Hash)', or write 'impl Eq for P'"]]
@@ -11401,7 +11502,7 @@ impl Checker {
         self.builtin_as_method = false
         match callee.kind {
             ExprKind.Name(nm) => {
-                let shadowed = match self.lookup(nm) { Some(b) => !as_method, None => false }
+                let shadowed = match self.lookup(nm) { Some(b) => !as_method && !is_fstring_call(callee, args), None => false }
                 if shadowed { return self.infer_indirect_call(e, callee, args) }
             },
             _ => {},
@@ -14112,7 +14213,7 @@ fun fd_body(b: ExprOrBlock, t: Fills) -> ExprOrBlock {
     }
 }
 
-fun fd_expr(e: Expr, t: Fills) -> Expr {
+pub fun fd_expr(e: Expr, t: Fills) -> Expr {
     // a node the checker replaced, its id kept (D317)
     let e = if t.rewrites.contains(e.id) { t.rewrites[e.id] } else { e }
     let k = match e.kind {

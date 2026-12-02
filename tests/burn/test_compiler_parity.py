@@ -2,12 +2,13 @@
 the native binary's output matches the interpreter (and exit codes for traps)."""
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
 
 from tests.burn._targets import program_excuse
-from tests.burn._tools import peak_memory, selfhost_tool
+from tests.burn._tools import STDLIB_ROOT, peak_memory, selfhost_tool
 from tests.burn._native import (CAN_BUILD_NATIVE, SKIP_REASON, TEST_TARGET, Program, build_and_run, build_and_run_full, interpret,
                                 native_build, run_argv, run_file_both_now, selfhost_run, shown, write_program)
 
@@ -7243,6 +7244,54 @@ fun main() {
         "    var s = Stack { items: xs }\n    print(show(s.take()))\n"
         "    print(s.items.len())\n    print(xs.len())\n}\n"
     ),
+    # MYLA-948: an arm of a match used as a value that ends in
+    # `process.exit` (or `exit` imported by name) has no value to store;
+    # `myla build` stopped with an internal error ("a call without a value
+    # used as one"). The last match takes such an arm and ends the program.
+    "match_arm_ends_in_exit": r"""import std.process as process
+from std.process import exit
+
+fun get(n: int) -> Result<int, str> {
+    if n > 2 { return Ok(n) }
+    return Err("small")
+}
+
+fun name(n: int) -> str {
+    let s = match get(n) {
+        Ok(b) => f"big {b}"
+        Err(e) => {
+            print(e)
+            exit(3)
+        }
+    }
+    return s
+}
+
+fun main() {
+    let v = match get(3) {
+        Ok(b) => b
+        Err(_) => {
+            print("error")
+            process.exit(1)
+        }
+    }
+    print(v)
+    print(name(4))
+    let xs: [str] = match get(5) {
+        Ok(b) => [f"{b}", "x"]
+        Err(_) => process.exit(2)
+    }
+    print(xs.len())
+    let w = match get(1) {
+        Ok(b) => b
+        Err(e) => {
+            print(f"{e}, done")
+            process.exit(0)
+        }
+    }
+    print(w)
+}
+""",
     # MYLA-386: generic actors. A `Cell<T>` with `int`, `str`, `[int]` and
     # `float64` from several tasks, a bound on a second impl
     "generic_actor_cell": """// MYLA-386: a generic actor, `Cell<T>`, made with `int`, `str` and `[int]`
@@ -10108,6 +10157,60 @@ fun main() {
     print(indexed(w))
 }
 """,
+    # MYLA-1101 (R8-2): a type parameter only an operator bound fixes kept
+    # its own traits interpreted, but native code took it for an int:
+    # `Format` printed a pointer or a float's bits, `Eq`, `Ord` and `Hash`
+    # compared and hashed strings as words
+    "operator_bound_parameter_traits": r"""struct Dict {
+    k: str,
+    v: str,
+}
+
+impl Index<str, str> for Dict {
+    fun index(self, i: str) -> str {
+        return if i == self.k { self.v } else { "?" }
+    }
+}
+
+fun first<C: Index<int, T>, T: Format>(c: C) -> str {
+    return f"{c[0]}"
+}
+
+fun same<C: Index<int, T>, T: Eq>(c: C) -> bool {
+    return c[0] == c[1]
+}
+
+fun less<C: Index<int, T>, T: Ord>(c: C) -> bool {
+    return c[0] < c[1]
+}
+
+fun distinct<C: Index<int, T>, T: Eq + Hash>(c: C) -> int {
+    var m: [T: int] = [:]
+    m[c[0]] = 1
+    m[c[1]] = 2
+    return m.len()
+}
+
+fun looked<C: Index<str, T>, T: Format>(c: C) -> str {
+    return f"<{c["k"]}>"
+}
+
+fun scaled<A: Mul<float, O>, O: Format>(a: A) -> str {
+    return f"{a * 2.0}"
+}
+
+fun main() {
+    print(first(["x", "y"]))
+    print(first([1.5, 2.5]))
+    print(same(["ab", "a" + "b"]))
+    print(less(["b", "a"]))
+    print(distinct(["ab", "a" + "b"]))
+    print(looked(Dict { k: "k", v: "value" }))
+    print(scaled(1.5))
+    let m = ["one": 1.25]
+    print(f"{first([m["one"]])} {same([7, 7])} {less([2.5, 1.0])}")
+}
+""",
     "type_parameters_an_operator_bound_fixes": r"""// MYLA-802: a type parameter only an operator bound names is fixed by the
 // impl the argument's type has for the bound's trait and its known
 // arguments (D200), as `I: Iterator<T>` fixes `T` (D171)
@@ -11472,6 +11575,27 @@ class TestCompilerParity(unittest.TestCase):
                                              timeout=60)
                     self.assertEqual((checked.stdout, checked.stderr, checked.returncode), ("ok\n", "", 0))
 
+    def test_a_deep_type_wrapped_by_generic_calls_is_no_recursion(self):
+        # MYLA-624: a written type 64 or 100 deep wrapped once more, or twice,
+        # by generic calls (`wrap([x])`, a lambda's, a method's) was refused
+        # as polymorphic recursion ("the instances of 'wrap' nest without
+        # end"); only a call of an instance that led to the asking one is a
+        # recursion
+        for depth in (64, 100):
+            t, v = "int", "5"
+            for _ in range(depth):
+                t, v = f"[{t}]", f"[{v}]"
+            src = ("struct Box<T> {\n    v: T,\n}\n\nimpl<T> Box<T> {\n    fun boxed(self) -> Box<[T]> {\n        return Box { v: [self.v] }\n    }\n}\n\n"
+                   "fun wrap<U>(x: U) -> [U] {\n    return [x]\n}\n"
+                   "fun outer<T>(x: T) -> int {\n    return wrap([x]).len() + wrap(wrap([x])).len()\n}\n"
+                   "fun twice<T>(x: T) -> int {\n    let f = (y: T) => wrap(wrap(y)).len()\n    return f(x) + outer([x])\n}\n"
+                   f"fun main() {{\n    let x: {t} = {v}\n    print(outer(x))\n    print(twice(x))\n"
+                   "    print(Box { v: x }.boxed().boxed().v.len())\n}\n")
+            with self.subTest(depth=depth):
+                interp, native = _both(src)
+                self.assertEqual(native, interp)
+                self.assertEqual(native, ("2\n3\n1\n", "", 0))
+
     def test_an_invalid_spec_of_a_builtin_format_is_a_runtime_error(self):
         # MYLA-544 (C8): a spec known only when it runs, invalid, is the
         # program's runtime error on both runners, and a case's under
@@ -11490,6 +11614,49 @@ class TestCompilerParity(unittest.TestCase):
             ran = subprocess.run([selfhost_tool("main"), "test", path], capture_output=True, text=True, timeout=60)
             self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
             self.assertIn("2/2 passed.", ran.stdout)
+
+    def test_names_outside_ascii_assemble_for_every_target(self):
+        # MYLA-775: a function's symbol was `myla_<name>` byte for byte, which
+        # GNU `as` takes and clang's assemblers (aarch64, wasm32, Windows)
+        # don't (`unexpected token in argument list`); a recursive function
+        # isn't inlined, nor a generic one's instance, a lambda in one or a
+        # method of a type named outside ASCII
+        src = ("struct Größe {\n    n: int,\n}\n\nimpl Größe {\n    fun maß(self) -> int {\n        return größe(self.n)\n    }\n}\n\n"
+               "fun größe(n: int) -> int {\n    if n <= 0 { return 0 }\n    return n + größe(n - 1)\n}\n\n"
+               "fun zähle<T>(xs: [T], f: (T) -> int) -> int {\n    var s = 0\n    for x in xs { s += f(x) }\n    return s\n}\n\n"
+               "fun main() {\n    print(größe(10))\n    let π = 3\n    let mal = (k: int) => k * π\n"
+               "    print(zähle([1, 2], mal))\n    print(Größe { n: 4 }.maß())\n    print(\"größe\")\n}\n")
+        want = "55\n9\n10\ngröße\n"
+        myla = selfhost_tool("main")
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, os.pardir)
+        runners = {"x86_64-linux": [], "aarch64-linux": ["qemu-aarch64"],
+                   "wasm32-wasi": ["node", os.path.join(root, "tools", "wasm", "run.mjs")], "x86_64-windows": ["wine"]}
+        tools = {"x86_64-linux": ["as", "ld"], "aarch64-linux": ["clang", "ld.lld"], "wasm32-wasi": ["clang", "wasm-ld"],
+                 "x86_64-windows": ["clang", "llvm-dlltool", "lld-link"]}
+        unicode = os.path.join(root, "examples", "unicode.my")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_program(tmp, src)
+            for target, runner in runners.items():
+                if not all(shutil.which(t) for t in tools[target]):
+                    continue
+                for entry, flags in ((path, []), (unicode, ["-g"])):
+                    if flags and target != "x86_64-windows":
+                        continue
+                    with self.subTest(target=target, flags=flags):
+                        out = os.path.join(tmp, "uni-" + target + ("-g" if flags else ""))
+                        built = subprocess.run([myla, "build", entry, "-o", out, "--target", target, *flags],
+                                               capture_output=True, text=True, timeout=120)
+                        self.assertEqual((built.returncode, built.stderr), (0, ""))
+                        if entry == path and (not runner or shutil.which(runner[0])):
+                            ran = subprocess.run([*runner, out], capture_output=True, text=True, timeout=120)
+                            self.assertEqual((ran.stdout, ran.returncode), (want, 0))
+            # every target's assembly writes the bytes outside ASCII as `$xx`,
+            # x86-64 Linux's too: what a build gives doesn't depend on the
+            # assembler of the host (clang's for x86-64 on an aarch64 host)
+            asm = subprocess.run([selfhost_tool("gen_main"), path, STDLIB_ROOT], capture_output=True, text=True, timeout=120)
+            self.assertEqual(asm.returncode, 0, asm.stderr)
+            self.assertTrue("\nmyla_gr$c3$b6$c3$9fe:\n" in asm.stdout and "\nmyla_main:\n" in asm.stdout)
+            self.assertFalse(any(ord(c) > 127 for line in asm.stdout.splitlines() if '"' not in line for c in line))
 
     def test_a_file_without_main_is_a_clean_error_for_build(self):
         # MYLA-415 (Z3): `CodeGen.sig_of` fell back on the first function, so
@@ -12007,6 +12174,8 @@ class TestCompilerParity(unittest.TestCase):
 # longer holds (a later decision changed its meaning) or there is none (a
 # program added or changed since): its output, pinned here.
 PINNED = {
+    # MYLA-948: new; `myla build` stopped with an internal error before
+    "match_arm_ends_in_exit": "3\nbig 4\n2\nsmall, done\n",
     # H13: interpreted 5 5 1 0 0 0 before the change
     "consts_of_another_module": "5\n5\n35\n-34\n40\nlate!\n",
     # H6: interpreted `true`, `-1`, `true`, `-1` and `-2 -2` before the change
@@ -12227,6 +12396,8 @@ PINNED = {
     "literals_left_of_operators_take_their_type": 'by b\n3\n4\n-1.5\n6\n-12\ntrue true true false true\nfalse false false false false\nfalse false false true true\n',
     "operator_impls_whose_bounds_hold": 'A7*2\n-A7\na7[3]\nA7:5=z\n3\nA7:5=za7\n6\nA7*3 -A7\na7[1] A7:4=q\n',
     # MYLA-802: new; `cannot infer type parameter(s) T for 'sum3'` before
+    # MYLA-1101: new; natively a pointer, `false`, `true`, 2, a pointer, a float's bits before
+    "operator_bound_parameter_traits": "x\n1.5\ntrue\nfalse\n1\n<value>\n3\n1.25 true false\n",
     "type_parameters_an_operator_bound_fixes": '6\n6\n2.75\n198\n2\nb\n15\n15\nV*2\n4.5\n42\n-4\n-2.5\n',
 }
 

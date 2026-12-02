@@ -1,0 +1,17 @@
+//~ type error: a list can't implement 'Format': a list isn't printed through an impl; build its text from its elements
+//~ span: impl Format for [int] {
+// Through a `T: Format` bound the impl reached the runners, which ignored it:
+// interpreted `ERR: VList()`, natively an internal error.
+impl Format for [int] {
+    fun format(self, spec: str) -> str {
+        return "a list"
+    }
+}
+
+fun show<T: Format>(x: T) -> str {
+    return f"{x}"
+}
+
+fun main() {
+    print(show([1, 2, 3]))
+}

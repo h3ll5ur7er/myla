@@ -154,6 +154,23 @@ class TestImplsAcrossModules(unittest.TestCase):
             path = write_program(tmp, IMPLS_MAIN)
             self.assertEqual(run_file_both_now(path), ("6\n2a\n-2\n", "", 0))
 
+    @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+    def test_a_type_named_like_a_prelude_trait_implements_it(self):
+        # MYLA-953: `impl Format for Format` (std.imageio's enum) and a bound
+        # `T: Format` in that module named the module's enum, not the
+        # prelude's trait, once the module was imported: `unknown trait
+        # 'kinds.Format'`
+        kinds = ('pub enum Format {\n    A\n    B\n}\n\nimpl Format for Format {\n'
+                 '    fun format(self, spec: str) -> str {\n        return match self {\n'
+                 '            A => "a"\n            B => "b"\n        }\n    }\n}\n\n'
+                 'pub fun show<T: Format>(x: T) -> str {\n    return f"<{x}>"\n}\n')
+        main = ('import .kinds as kinds\nfrom .kinds import Format, show\n\n'
+                'fun main() {\n    print(Format.A)\n    print(show(kinds.Format.B))\n    print(show(3))\n}\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            write_program(tmp, kinds, "kinds.my")
+            path = write_program(tmp, main)
+            self.assertEqual(run_file_both_now(path), ("a\n<b>\n<3>\n", "", 0))
+
     def test_two_impls_with_the_same_arguments_are_both_named(self):
         # wherever they are: the error at one, a note naming the other, by
         # its file when it is another's, by its module when it is the

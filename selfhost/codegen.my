@@ -18,6 +18,7 @@ from .loader import Span
 from .checker import CheckErr, Checker, Type, is_builtin_value, is_raw_memory_primitive, is_platform_primitive, FuncSig, StructInfo, EnumInfo, FieldT, VariantT, Subst, subst_type, subst_get, opt_subst_type, CV, type_name, checker_on, ImplArgs, impl_trait_args, builtin_method
 from .checker import is_notify_primitive
 from .checker import OpImpl, find_op_impl, arith_trait
+from .checker import concrete_op_args, is_op_trait
 from .ir import render_func, verify, moves, IrFunc, Inst
 from .ssa import SsaStats, no_ssa_stats
 from .inline import inlinable, inline_calls, may_inline, merge_blocks
@@ -109,6 +110,12 @@ pub struct CodeGen {
     fn_seen: [str: bool],            // queued or emitted, by mangled name
     lam_jobs: [LamJob],
     lam_seen: [str: bool],
+    // the functions whose instances led to each instance and lambda queued
+    // (by its mangled or lifted name), and to the one being lowered: a call
+    // past the instance limit is a recursion only if it calls one of them
+    // (MYLA-624)
+    chains: [str: [str]],
+    cur_chain: [str],
     partial_jobs: [PartialJob],
     fnval_set: [str],
     uses_float: bool,
@@ -418,7 +425,7 @@ pub fun new_codegen(c: Checker) -> CodeGen {
         label_n: 0, label_fn: "", label_fn_n: 0, pos_fn_n: 0, str_names: [:],
         str_texts: [], str_labels: [],
         subst: [], fn_worklist: [], fn_seen: [:],
-        lam_jobs: [], lam_seen: [:], partial_jobs: [], fnval_set: [],
+        lam_jobs: [], lam_seen: [:], chains: [:], cur_chain: [], partial_jobs: [], fnval_set: [],
         uses_float: false,
         epilogue: "", cold_traps: [], cold_keys: [:], cold_from: 0, ret_type: None,
         need_drop: [], type_jobs: [], type_jobs_seen: [:], drop_emitted: [], drop_kinds: [], need_clone: [], clone_emitted: [],
@@ -2264,6 +2271,7 @@ impl CodeGen {
                 if self.fn_worklist.len() > 0 {
                     let job = self.fn_worklist.pop()
                     self.subst = job.subst
+                    self.cur_chain = match self.chains.get(job.mangled) { Some(c) => c, None => [job.orig] }
                     self.gen_any_function(self.sig_of(job.orig).decl, job.mangled)
                     self.subst = []
                 } else if self.type_jobs.len() > 0 {
@@ -2274,6 +2282,7 @@ impl CodeGen {
                     let lj = self.lam_jobs.pop()
                     if self.lam_seen.contains(lj.lifted) { continue }
                     self.lam_seen[lj.lifted] = true
+                    self.cur_chain = self.chains.get_or(lj.lifted, [])
                     self.gen_any_lambda(lj)
                 }
             }
@@ -2304,8 +2313,8 @@ impl CodeGen {
         if self.fn_seen.contains("std$rt$float_to_str") { self.raw("\t.set __float_to_str, myla_std$rt$float_to_str") }
         // nothing to assemble for a refused program (MYLA-272)
         if self.refused.len() > 0 { return "" }
-        if self.wasm { return self.wasm_module(self.assemble_source()) }
-        return self.assemble_source()
+        if self.wasm { return ascii_symbols(self.wasm_module(self.assemble_source())) }
+        return ascii_symbols(self.assemble_source())
     }
 
     // Register an instantiation (or non-generic function) and return its emitted
@@ -2378,7 +2387,24 @@ impl CodeGen {
                 Some(t) => {
                     var j = 0
                     while j < b.traits.len() {
-                        if b.args[j].len() > 0 {
+                        if is_op_trait(b.traits[j]) && b.args[j].len() > 0 {
+                            // an operator's by the impl its right operand
+                            // (or index) picks, as the checker solved it
+                            // (MYLA-802, MYLA-1101)
+                            let r = if b.traits[j] == "Neg" { t } else { subst_type(b.args[j][0], sub) }
+                            if !mentions_a_param(r) {
+                                match concrete_op_args(self.op_impls, self.type_key(t), t, b.traits[j], r) {
+                                    Some(have) => {
+                                        var k = 0
+                                        while k < have.len() && k < b.args[j].len() {
+                                            for x in unify_into(b.args[j][k], have[k]) { sub.push(x) }
+                                            k += 1
+                                        }
+                                    },
+                                    None => {},
+                                }
+                            }
+                        } else if b.args[j].len() > 0 {
                             match impl_trait_args(self.impl_args, self.type_key(t), b.traits[j], t) {
                                 Some(have) => {
                                     var k = 0
@@ -2889,7 +2915,14 @@ impl CodeGen {
         // with `--ssa`, the text shows each function after promotion instead
         if self.keep_ir && !self.ssa { self.ir_texts.push(render_func(f)) }
         if problem != "" { panic(format("internal error: {}: IR verifier: {}", mangled, problem)) }
-        for inst in l.f.instances { let m = self.request_fn(inst.orig, inst.targs) }
+        for inst in l.f.instances {
+            let m = self.request_fn(inst.orig, inst.targs)
+            if !self.chains.contains(m) {
+                var c = self.cur_chain
+                c.push(inst.orig)
+                self.chains[m] = c
+            }
+        }
         for b in f.blocks {
             for inst in b.insts {
                 match inst {
@@ -2903,7 +2936,10 @@ impl CodeGen {
         for w in l.wants {
             if w.kind >= 7 { self.request_wants([w]) }
         }
-        for lj in l.lams { self.lam_jobs.push(lj) }
+        for lj in l.lams {
+            self.lam_jobs.push(lj)
+            if !self.chains.contains(lj.lifted) { self.chains[lj.lifted] = self.cur_chain }
+        }
         for pj in l.partials {
             self.partial_jobs.push(pj)
             if pj.target != "" { self.request_plain(pj.target) }
@@ -4994,6 +5030,28 @@ fun func_parts(ps: [Type], r: Option<Type>) -> [Type] {
     return out
 }
 
+// Whether `t` still holds a type parameter.
+#test(Type.TList(Type.TParam("T")))[true]
+#test(Type.TInt(32, true))[false]
+fun mentions_a_param(t: Type) -> bool {
+    return match t {
+        Type.TParam(n) => true,
+        Type.TList(e) => mentions_a_param(e),
+        Type.TMap(k, v) => mentions_a_param(k) || mentions_a_param(v),
+        Type.TTuple(es) => any_mentions_a_param(es),
+        Type.TStruct(n, args) => any_mentions_a_param(args),
+        Type.TEnum(n, args) => any_mentions_a_param(args),
+        _ => false,
+    }
+}
+
+fun any_mentions_a_param(ts: [Type]) -> bool {
+    for t in ts {
+        if mentions_a_param(t) { return true }
+    }
+    return false
+}
+
 // Solve type-parameter bindings by structurally unifying a declared (possibly
 // type-parametric) type against a concrete type.
 #test(Type.TInt(32, true), Type.TInt(32, true))[[]]
@@ -5449,6 +5507,53 @@ pub fun cmp_set(op: str, signed: bool) -> str {
     }
     if signed { return "setge" }
     return "setae"
+}
+
+// The assembly `text` with every byte outside ASCII that isn't inside a
+// quoted string written `$xx`, its value in hex (MYLA-775): a symbol is
+// `myla_<name>` and a name may use any script (D72), but the assemblers of
+// clang (aarch64, wasm32, Windows, and x86-64 on an aarch64 host) don't take
+// UTF-8 in a symbol. Every target alike, so that a build doesn't depend on
+// the host; a program of ASCII names comes back as it was.
+#test("\tcall myla_größe\n\t.string \"größe\"\nmyla_größe:")["\tcall myla_gr$c3$b6$c3$9fe\n\t.string \"größe\"\nmyla_gr$c3$b6$c3$9fe:"]
+#test("\t.ascii \"a\\\"é\" # é")["\t.ascii \"a\\\"é\" # $c3$a9"]
+#test("\tret\n")["\tret\n"]
+pub fun ascii_symbols(text: str) -> str {
+    var i = 0
+    let n = text.len()
+    while i < n && text[i] < 128u8 { i += 1 }
+    if i == n { return text }
+    // copied again from the start, its quotes tracked line by line
+    var sb = StringBuilder(n + 64)
+    var quoted = false
+    var j = 0
+    while j < n {
+        let c = text[j]
+        if c >= 128u8 && !quoted {
+            sb.append_byte('$')
+            sb.append_byte(hex_nibble(c >> 4))
+            sb.append_byte(hex_nibble(c & 15u8))
+        } else {
+            if c == '"' { quoted = !quoted } else if c == '\\' && quoted && j + 1 < n {
+                sb.append_byte(c)
+                j += 1
+                sb.append_byte(text[j])
+                j += 1
+                continue
+            } else if c == '\n' { quoted = false }
+            sb.append_byte(c)
+        }
+        j += 1
+    }
+    return sb.build()
+}
+
+// The lower-case hex nibble of `d` (0 to 15).
+#test(11u8)['b']
+#test(3u8)['3']
+fun hex_nibble(d: uint8) -> uint8 {
+    if d < 10u8 { return '0' + d }
+    return 'a' + d - 10u8
 }
 
 // `s` as the body of an assembler string literal (a `.file` path).
