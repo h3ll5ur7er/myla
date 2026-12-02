@@ -277,7 +277,15 @@ class Corpus(unittest.TestCase):
     def test_pillow_decodes_to_the_expected_pixels(self) -> None:
         # as `--vendor` checked them: Pillow's 8 bits of a 16-bit file its
         # high bytes or rounded, PNG's gray or RGB tRNS kept aside by Pillow
+        # The expected pixels are those of the Pillow the manifest names
+        # (`--vendor` writes it). Another Pillow may read a file otherwise
+        # (12.3 reads bmp/rle4.bmp otherwise than 13.0, MYLA-1105): such a
+        # file is skipped with both versions named,
+        # not failed, since no Myla code runs here; with the manifest's
+        # Pillow every file must match.
+        from PIL import Image
         from tests.burn import _images_vendor as v
+        made_with, installed = im.manifest()["pillow"], Image.__version__
         checked = 0
         for e in im.entries(expect="ok"):
             if "Pillow can't read" in e["notes"] or "Pillow misreads" in e["notes"] or "cmyk_sha256" in e:
@@ -285,12 +293,18 @@ class Corpus(unittest.TestCase):
             with self.subTest(e["path"]):
                 with open(im.path_of(e), "rb") as fh:
                     data = fh.read()
-                if e["format"] == "gif":
-                    self.assertEqual(v.gif_frames(data).sha256(), e["sha256"])
-                elif e["pam"]:
-                    self.assertNotEqual(v.same_as_pillow(data, im.expected(e), e["path"]), "Pillow can't read it")
-                else:
-                    self.assertEqual(v.pillow_reads(data).sha256(), e["sha256"])
+                try:
+                    if e["format"] == "gif":
+                        self.assertEqual(v.gif_frames(data).sha256(), e["sha256"])
+                    elif e["pam"]:
+                        self.assertNotEqual(v.same_as_pillow(data, im.expected(e), e["path"]), "Pillow can't read it")
+                    else:
+                        self.assertEqual(v.pillow_reads(data).sha256(), e["sha256"])
+                except AssertionError as err:
+                    if installed == made_with:
+                        raise
+                    self.skipTest(f"Pillow {installed} reads it otherwise than Pillow {made_with}, "
+                                  f"whose pixels the corpus holds: {err}")
                 checked += 1
         self.assertGreater(checked, 250)
 
