@@ -1122,9 +1122,12 @@ impl Interp {
                 }
             },
         }
-        // the deferred blocks that failed while the case unwound (D162)
-        for d in self.defer_errs { parts.push("deferred block: runtime error: " + d) }
+        // the first failure is the verdict, as natively, where it ends the
+        // case's child (D338, MYLA-1103): a case that expected it passes,
+        // and the deferred blocks that failed while the case unwound
+        // (D162) are named beside a failing verdict, never instead of it
         if parts.len() == 0 && !failed { return None }
+        for d in self.defer_errs { parts.push("deferred block: runtime error: " + d) }
         return Some(join_parts(parts))
     }
 
