@@ -342,8 +342,8 @@ fun border_at(i: int, n: int, b: Border) -> int {
 
 // `resize` of a 1x1 gray image to `w` by `h` with `filter`: the result's width.
 #test(3, 2, Filter.Nearest)[3]
-#test(65536, 65536, Filter.Nearest)[panic("resize: 65536 by 65536 pixels of 1 samples each are more than 2147483647 samples")]
-#test(100000, 100000, Filter.Bilinear)[panic("resize: 100000 by 100000 pixels of 1 samples each are more than 2147483647 samples")]
+#test(65536, 65536, Filter.Nearest)[panic("resize: 65536 by 65536 pixels of 1 channels are more than 2147483647 samples")]
+#test(100000, 100000, Filter.Bilinear)[panic("resize: 100000 by 100000 pixels of 1 channels are more than 2147483647 samples")]
 #test(2147483647, 1, Filter.Bilinear)[panic("resize to 2147483647 pixels: 6442450941 filter weights are more than 2147483647")]
 fun resized_width(w: int, h: int, filter: Filter) -> int {
     let a: Image8 = image.new(1, 1, Layout.Gray, 0u8)
@@ -352,7 +352,7 @@ fun resized_width(w: int, h: int, filter: Filter) -> int {
 
 // `warp_affine` and `warp_perspective` to `w` by `h`: the result's width.
 #test(4, 3)[4]
-#test(65536, 65536)[panic("warp: 65536 by 65536 pixels of 3 samples each are more than 2147483647 samples")]
+#test(65536, 65536)[panic("warp: 65536 by 65536 pixels of 3 channels are more than 2147483647 samples")]
 fun warped_width(w: int, h: int) -> int {
     let a: Image8 = image.new(2, 2, Layout.Rgb, 0u8)
     let m = Mat3.identity()
@@ -362,7 +362,7 @@ fun warped_width(w: int, h: int) -> int {
 
 // `pad` of a 2x2 RGB image by `n` on every side: the result's width.
 #test(1)[4]
-#test(50000)[panic("pad: 100002 by 100002 pixels of 3 samples each are more than 2147483647 samples")]
+#test(50000)[panic("pad: 100002 by 100002 pixels of 3 channels are more than 2147483647 samples")]
 #test(1073741824)[panic("pad: a side of 2147483650 pixels")]
 fun padded_width(n: int) -> int {
     let a: Image8 = image.new(2, 2, Layout.Rgb, 0u8)
@@ -393,11 +393,11 @@ fun side(n: int64, what: str) -> int {
 // The samples of a `w` by `h` result of `c` channels, counted in int64: a
 // failure past `image.MAX_SAMPLES`, as `image.new` (a list holds no more).
 #test(3, 2, 4, "pad")[24]
-#test(65536, 32768, 1, "pad")[panic("pad: 65536 by 32768 pixels of 1 samples each are more than 2147483647 samples")]
+#test(65536, 32768, 1, "pad")[panic("pad: 65536 by 32768 pixels of 1 channels are more than 2147483647 samples")]
 fun samples(w: int, h: int, c: int, what: str) -> int {
     let n = (w as int64) * (h as int64) * (c as int64)
     if n > image.MAX_SAMPLES {
-        panic(f"{what}: {w} by {h} pixels of {c} samples each are more than 2147483647 samples")
+        panic(f"{what}: {w} by {h} pixels of {c} channels are more than 2147483647 samples")
     }
     return n as int
 }
