@@ -75,8 +75,13 @@ def _corpus() -> list[str]:
 # the parsers, not a rule of the grammar (MYLA-182: 256 levels of nesting), or
 # a rule that depends on where the form stands (D186: in a literal's
 # parentheses a comma ends `name<A, B>(…)`'s type arguments, which the
-# grammar, without that context, reads as a call; MYLA-545)
-_PARSER_LIMITS = {"parse_nested_too_deeply.my", "parse_d186_call_read_as_comparisons.my"}
+# grammar, without that context, reads as a call; MYLA-545). Two more depend
+# on where a `.Name` stands (D318): a block's first line can't start a
+# statement with it, a rule of lines the grammar doesn't see, and after
+# `Box<int>` the grammar reads `.zero()` as an implicit variant on the right
+# of a comparison where the parser refuses a generic type's function (D172)
+_PARSER_LIMITS = {"parse_nested_too_deeply.my", "parse_d186_call_read_as_comparisons.my",
+                  "parse_implicit_variant_statement.my", "parse_generic_type_function.my"}
 
 
 def _syntax_errors() -> list[str]:

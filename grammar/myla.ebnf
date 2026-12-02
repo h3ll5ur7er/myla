@@ -269,8 +269,8 @@ field_pattern = IDENT ( ":" pattern )? ;
 @conflict block element_block ;       (* "if c {": a list_if's block or an if_expr's *)
 @conflict from_import ;               (* a trailing "," then a line break: the next declaration, or the next name (MYLA-589) *)
 
-@restrict cond struct_literal lambda trailing_block ;            (* a lambda's body would take the "{" *)
-@restrict guard struct_literal paren_expression unit tuple lambda trailing_block ;   (* "(…) =>" would read as a lambda *)
+@restrict cond struct_literal lambda trailing_block block_call ;          (* a lambda's body would take the "{" *)
+@restrict guard struct_literal paren_expression unit tuple lambda trailing_block block_call ;   (* "(…) =>" would read as a lambda *)
 @restrict cast_expression named_type ;            (* "a as T < b": "<" opens type arguments *)
 @restrict element_block if_expr match_expr ;      (* "if … else { } + 1" at a block's start reads as a statement *)
 @restrict tuple generic_call ;                    (* in a literal's element a comma ends type arguments (D186) *)
