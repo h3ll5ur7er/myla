@@ -99,21 +99,22 @@ The rasteriser computes, for every pixel, the area of it inside the outline: for
 ## Canvas
 
 ```myla fragment
-pub struct Canvas { image: Image8, transform: Mat3, clip: Rect, stack: [CanvasState], scratch: [float64] }
+pub struct Canvas { image: Image8, transform: Mat3, clip: Rect, stack: [CanvasState], scratch: [float64], clip_mask: Mask, masked: bool }
 pub fun canvas(img: Image8) -> Canvas            // any layout, converted to RGBA
 pub fun blank(width: int, height: int, background: Color) -> Canvas
 ```
 
-`image` is always RGBA with straight (not premultiplied) alpha, as `Color` is. `transform` takes user space to pixels: paths, strokes and paints go through it. Pixel art, images and masks are placed in pixels without it. `clip` is the rectangle of pixels drawing may change. `scratch` is the rasteriser's, kept between fills so a fill doesn't build a list.
+`image` is always RGBA with straight (not premultiplied) alpha, as `Color` is. `transform` takes user space to pixels: paths, strokes and paints go through it. Pixel art, images and masks are placed in pixels without it. `clip` is the rectangle of pixels drawing may change. When `masked`, a clip path's coverage, `clip_mask`, lies over a rectangle that holds `clip` and multiplies whatever is drawn ([[#Clipping to a path]]). `scratch` is the rasteriser's, kept between fills so a fill doesn't build a list.
 
 | Method | What it does |
 | --- | --- |
 | `c.width()`, `c.height()` | The image's size |
 | `c.clip_bounds() -> Rect` | The clip within the image |
-| `c.save()`, `c.restore()` | Push and pop the transform and the clip; `restore` without a `save` does nothing |
+| `c.save()`, `c.restore()` | Push and pop the transform and the clip (a clip path's too); `restore` without a `save` does nothing |
 | `c.translate(dx, dy)`, `c.scale(sx, sy)`, `c.rotate(angle)`, `c.concat(m)`, `c.set_transform(m)` | Change user space: each applies before the current transform, as a canvas's do |
 | `c.clip_to(r: Rect)` | Narrows the clip to its overlap with `r` (pixels) |
-| `c.clear(color)` | Sets every pixel of the clip to `color`, alpha included |
+| `c.clip_path(path, rule = FillRule.NonZero)` | Narrows the clip to the path's coverage (user space), anti-aliased ([[#Clipping to a path]]) |
+| `c.clear(color)` | Sets every pixel of the clip to `color`, alpha included; where a clip path covers a pixel in part, the two are mixed by that share |
 | `c.fill(path, paint, rule = FillRule.NonZero)` | Fills a path |
 | `c.fill_rect(x, y, w, h, paint)` | Fills a rectangle of user space |
 | `c.stroke(path, style, paint)` | Strokes a path ([[#Strokes]]) |
@@ -122,6 +123,31 @@ pub fun blank(width: int, height: int, background: Color) -> Canvas
 | `c.draw_image_scaled(src, dst: Rect, filter = Filter.Bilinear)` | Draws an image scaled into `dst`, each pixel sampling `src` at its centre: `Filter.Nearest`, or `Filter.Bilinear` between the four nearest pixels (premultiplied, the edges repeated) |
 
 Compositing is source-over. The coverage scales the paint's alpha first, `a = (alpha × coverage + 127) / 255` (256 levels), and then the result is rounded once from the exact value. Over an opaque pixel each channel becomes `(s × a + d × (255 − a) + 127) / 255`. Over a translucent pixel the alpha is `a + d_a (1 − a)`, and each channel is the premultiplied sum divided by it, so a colour drawn on a transparent canvas keeps its channels. A module test checks this against the exact result, within half a level, for every kind of destination.
+
+## Clipping to a path
+
+```myla
+import std.draw as draw
+import std.image as image
+from std.draw import Paint
+
+fun main() {
+    // a picture with rounded corners: everything drawn after `clip_path`
+    // is multiplied by the path's coverage, until `restore`
+    var c = draw.blank(12, 8, image.rgb(255u8, 255u8, 255u8))
+    c.save()
+    c.clip_path(draw.rounded_rect(0.0, 0.0, 12.0, 8.0, 4.0))
+    c.fill_rect(0.0, 0.0, 12.0, 8.0, Paint.Solid(image.rgb(0u8, 0u8, 0u8)))
+    c.restore()
+    print(f"{c.image.color_at(0, 0).r} {c.image.color_at(1, 1).r} {c.image.color_at(6, 4).r}")
+}
+// output:
+// 255 35 0
+```
+
+`c.clip_path(path, rule)` rasterises the path through the transform, within the current clip, into a coverage mask over the pixels it reaches (`clip_mask`), and the clip rectangle shrinks to those pixels. From then on every drawing call multiplies its coverage by the mask's, `(coverage × clip + 127) / 255`, before it composites: fills, strokes, masks and text, images, the pixel-art calls, and `clear` and `set_pixel`, which mix the colour with the pixel by the clip's share (premultiplied, alpha included) where it is partial. So an edge of the clip is anti-aliased with the exact area the path covers: filling the whole canvas through a clip gives each pixel the clip path's coverage, which the burn test compares with exact areas, and a clip over a clip multiplies them. `save` and `restore` keep the mask with the rectangle; a clip that misses the canvas leaves nothing to draw.
+
+A clip whose coverage is all whole pixels, such as a rectangle at whole numbers, keeps no mask: the clip stays a rectangle, which costs nothing per pixel. A mask costs a byte a pixel of its rectangle and one multiplication a drawn pixel. Measured natively at 1920 × 1080 (2026-12-02, shared 4-core x86-64, the best of 10): `clip_path` to a 1000 × 800 rounded rectangle takes 6.7 ms (rasterising it and multiplying it into the old clip), and filling the whole canvas through it 10.3 ms, where the same fill through a rectangle clip of that size takes 5.3 ms.
 
 ## Paints
 
@@ -173,5 +199,5 @@ The font was drawn for std.draw. It covers ASCII 32 to 126, and any other charac
 ## Not yet
 
 - Hairlines thinner than a pixel get their exact area, which makes them faint, with no minimum width.
-- No conical (two-circle) gradients, no repeat or reflect spread, no transformed images (draw an image through `Paint.Pattern` for that), no clip paths (the clip is a rectangle of pixels), and no blend modes other than source-over.
+- No conical (two-circle) gradients, no repeat or reflect spread, no transformed images (draw an image through `Paint.Pattern` for that), and no blend modes other than source-over.
 - `line_aliased` visits every pixel of its line, even outside the clip.

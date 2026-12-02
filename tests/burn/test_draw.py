@@ -216,6 +216,18 @@ fun answer(line: str) -> str {
         let img = draw.coverage(t.path().stroked(st, tol), w, h, FillRule.NonZero, tol)
         return encoding.hex_encode(img.data)
     }
+    if cmd == "clip" {
+        // clip <nonzero|evenodd> <w> <h> <tolerance> <path>: white filled
+        // over black through a clip to the path (the canvas's tolerance)
+        let rule = if t.next() == "evenodd" { FillRule.EvenOdd } else { FillRule.NonZero }
+        let w = t.i()
+        let h = t.i()
+        let _ = t.f()
+        var c = draw.blank(w, h, image.rgb(0u8, 0u8, 0u8))
+        c.clip_path(t.path(), rule)
+        c.fill_rect(0.0, 0.0, w as float32, h as float32, Paint.Solid(image.rgb(255u8, 255u8, 255u8)))
+        return encoding.hex_encode(reds(c))
+    }
     if cmd == "lines" {
         // lines <w> <h> then x0 y0 x1 y1 ..., white on black
         let w = t.i()
@@ -386,14 +398,14 @@ def random_polygons(rng: random.Random, w: int, h: int):
     return polys
 
 
-def fill_command(polys, w: int, h: int, even_odd: bool) -> str:
+def fill_command(polys, w: int, h: int, even_odd: bool, cmd: str = "fill") -> str:
     ops = []
     for p in polys:
         ops.append(f"M {p[0][0]!r} {p[0][1]!r}")
         ops.extend(f"L {x!r} {y!r}" for x, y in p[1:])
         ops.append("Z")
     rule = "evenodd" if even_odd else "nonzero"
-    return f"fill {rule} {w} {h} 0.25 " + " ".join(ops)
+    return f"{cmd} {rule} {w} {h} 0.25 " + " ".join(ops)
 
 
 # --- the supersampled scenes ------------------------------------------------
@@ -670,7 +682,7 @@ class DrawTest(unittest.TestCase):
 
     # --- exact areas ---------------------------------------------------------
 
-    def check_exact(self, how: str, count: int, sizes) -> None:
+    def check_exact(self, how: str, count: int, sizes, clip: bool = False) -> None:
         rng = random.Random(942)
         cases = []
         for k in range(count):
@@ -678,7 +690,8 @@ class DrawTest(unittest.TestCase):
             polys = random_polygons(rng, w, h)
             even_odd = k % 3 == 2
             cases.append((polys, w, h, even_odd))
-        out = self.run_driver(how, [fill_command(p, w, h, eo) for p, w, h, eo in cases])
+        cmd = "clip" if clip else "fill"
+        out = self.run_driver(how, [fill_command(p, w, h, eo, cmd) for p, w, h, eo in cases])
         worst = 0
         for (polys, w, h, eo), line in zip(cases, out):
             got = _unhex(line)
@@ -695,6 +708,13 @@ class DrawTest(unittest.TestCase):
 
     def test_exact_area_interpreted(self) -> None:
         self.check_exact("interpreted", 6, [(8, 8), (11, 6)])
+
+    def test_clip_path_exact_area(self) -> None:
+        # a canvas filled through a clip to the polygons (MYLA-980): each
+        # pixel the polygons' exact area, as a fill of them
+        for how in self.hows():
+            self.check_exact(how, 60, [(16, 16), (23, 11), (9, 30)], clip=True)
+        self.check_exact("interpreted", 3, [(8, 8), (11, 6)], clip=True)
 
     # --- supersampled references ---------------------------------------------
 
