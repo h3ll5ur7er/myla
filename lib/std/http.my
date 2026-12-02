@@ -2577,7 +2577,8 @@ pub async fun post_async(url: str, body: str) -> Result<Response, HttpError> {
 // (past it 503, MYLA-794), and so is one whose response its socket didn't
 // take at once, until it takes more (MYLA-833), the bytes so kept within
 // `workers` times `max_body_bytes` too (past it the worker sends the
-// response itself, within `write_ms`); a
+// response itself, within `write_ms`, but for the last worker that
+// doesn't, which parks it within twice that, MYLA-927); a
 // keeper task closes those whose time runs out (a request begun answered
 // 408). The handler's own time isn't limited.
 pub struct ServerOptions {
