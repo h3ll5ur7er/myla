@@ -916,15 +916,15 @@ impl Interp {
         let r = self.run_test_cases(sel)
         if r.total == 0 {
             if sel.only != "" {
-                write(1, format("no #test cases match '{}'.\n", sel.only))
+                write_report(format("no #test cases match '{}'.\n", sel.only))
                 return 1
             }
-            write(1, "no #test cases found.\n")
+            if !write_report("no #test cases found.\n") { return 1 }
             return 0
         }
-        for line in r.report { write(1, line) }
+        for line in r.report { if !write_report(line) { return 1 } }
         if sel.list { return 0 }
-        write(1, format("\n{}/{} passed.\n", r.passed, r.total))
+        if !write_report(format("\n{}/{} passed.\n", r.passed, r.total)) { return 1 }
         if r.passed == r.total { return 0 }
         return 1
     }
@@ -8063,6 +8063,20 @@ fun hex2(v: int32) -> str {
     sb.append_byte(digits[(v / 16) % 16])
     sb.append_byte(digits[v % 16])
     return sb.build()
+}
+
+// `s` written to stdout, or why not said on stderr and false (MYLA-718: a
+// full disk mustn't pass for a report).
+#allow(primitive)
+fun write_report(s: str) -> bool {
+    return match write(1, s) {
+        Ok(_) => true,
+        Err(e) => {
+            // the cause in the words a program's `print` uses (D153)
+            eprint(format("myla: write failed: {}\n", errno_text(__io_errno())))
+            false
+        },
+    }
 }
 
 // The lines a case printed (`captured`, the pieces as they were written),
