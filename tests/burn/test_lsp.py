@@ -284,6 +284,30 @@ class TestMylaLspLimits(LspRequestHelpers, unittest.TestCase):
         self.assertIn("mine", {i["label"] for i in self.at("textDocument/completion", self.open(
             "fun mine() {\n}\n", "other.my"), 1, 0)["items"]})
 
+    def test_a_request_is_answered_while_a_check_runs(self):
+        # a document that imports a big module checks for long (about 1.3 s:
+        # 0.7 s loading, then the type check); a hover on another document,
+        # sent once the check has started, is answered after the loading,
+        # before the check's diagnostics (it waited for them until MYLA-188)
+        self.write("big.my", "".join(f"pub fun f{i}(x: int) -> int {{\n    let y = x * {i} + 1\n"
+                                     f"    if y > 10 {{ return y - 3 }}\n    return y\n}}\n\n" for i in range(40000)))
+        other = self.open("fun main() {\n    let v = 1\n    print(v)\n}\n", "b.my")
+        self.client.diagnostics(1)
+        self.at("textDocument/hover", other, 2, 10)
+        importer = self.open("from .big import f1\n\nfun main() {\n    print(f1(2))\n}\n", "a.my")
+        time.sleep(0.05)
+        rid = self.client.send("textDocument/hover", {"textDocument": {"uri": other},
+                                                      "position": {"line": 2, "character": 10}}, request=True)
+        order = []
+        while len(order) < 2:
+            msg = self.client.receive()
+            if msg.get("id") == rid:
+                order.append("hover")
+                self.assertIn("v", msg["result"]["contents"]["value"])
+            elif msg.get("method") == "textDocument/publishDiagnostics" and msg["params"]["uri"] == importer:
+                order.append("diagnostics")
+        self.assertEqual(order, ["hover", "diagnostics"])
+
     def test_deep_nesting(self):
         text = "fun main() {\n    let x = " + "(" * 5000 + "1" + ")" * 5000 + "\n    print(x)\n}\n"
         start = time.perf_counter()
