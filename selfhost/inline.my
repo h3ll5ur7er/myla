@@ -17,7 +17,7 @@
 // frame they schedule.
 
 from .checker import Type
-from .ir import IrFunc, IrBlock, Inst, Term, Slot, ENV_WORD, successors
+from .ir import IrFunc, IrBlock, Inst, Term, Slot, ENV_WORD, successors, Pos, ir_func_of, test_slot  // the last three: IR for #test cases (MYLA-184)
 
 // The most instructions (debug ones aside) and blocks a body may have, of
 // those its entry reaches (a `return` leaves an unreachable block behind).
@@ -64,6 +64,9 @@ pub fun may_inline(params: [Type], ret: Option<Type>, lines: int32) -> bool {
 
 // Whether `i` may be in a body copied into a caller: it names only
 // temporaries and slots (no function, no string, nothing owned).
+#test(Inst.Bin(2, "+", Type.TInt(64, true), Type.TInt(64, true), 0, 1, Pos { line: 0, col: 0 }))[true]
+#test(Inst.Str(0, "x"))[false] // a string's cell
+#test(Inst.Call(0, "f", []))[false] // a function's name
 fun copyable(i: Inst) -> bool {
     return match i {
         Inst.Const(d, t, v) => true,
@@ -90,6 +93,8 @@ fun copyable(i: Inst) -> bool {
 }
 
 // Whether `i` is debug information only (left out of a copy).
+#test(Inst.Bind("x", 0))[true]
+#test(Inst.Const(0, Type.TBool, 1))[false]
 fun debug_only(i: Inst) -> bool {
     return match i {
         Inst.Loc(p) => true,
@@ -104,6 +109,11 @@ fun debug_only(i: Inst) -> bool {
 // result, by address (a parameter word holding a pointer: its slot is 8
 // bytes, not the value inline) and call other functions; a function takes
 // and gives scalars and calls nothing.
+#test(ir_func_of([Slot { name: "a", ty: Type.TInt(64, true), size: 8, word: 0, owns: false, inline: false, scope: -1 }], [Type.TInt(64, true), Type.TInt(64, true)], [IrBlock { insts: [Inst.Load(0, 0), Inst.Bin(1, "+", Type.TInt(64, true), Type.TInt(64, true), 0, 0, Pos { line: 0, col: 0 })], term: Term.Ret(1) }]), false)[true]
+#test(ir_func_of([], [Type.TInt(64, true)], [IrBlock { insts: [Inst.Call(0, "g", [])], term: Term.Ret(0) }]), false)[false] // a function calls nothing
+#test(ir_func_of([], [Type.TInt(64, true)], [IrBlock { insts: [Inst.Call(0, "g", [])], term: Term.Ret(0) }]), true)[true] // a method may (MYLA-947)
+#test(ir_func_of([Slot { name: "s", ty: Type.TStr, size: 8, word: 0, owns: true, inline: false, scope: -1 }], [], [IrBlock { insts: [], term: Term.Ret(-1) }]), true)[false] // a slot that owns
+#test(ir_func_of([], [], [IrBlock { insts: [], term: Term.Become }]), false)[false]
 pub fun inlinable(f: IrFunc, method: bool) -> bool {
     if f.frame || f.instances.len() > 0 || f.order.len() == 0 {
         return false
@@ -174,6 +184,9 @@ pub fun inlinable(f: IrFunc, method: bool) -> bool {
 
 // Whether `f` gives its result through an address its caller passes (an
 // aggregate's: the slot `__sret`, argument word 0).
+#test(ir_func_of([Slot { name: "__sret", ty: Type.TPtr, size: 8, word: 0, owns: false, inline: false, scope: -1 }], [], []))[true]
+#test(ir_func_of([Slot { name: "p", ty: Type.TPtr, size: 8, word: 0, owns: false, inline: false, scope: -1 }], [], []))[false]
+#test(ir_func_of([], [], []))[false]
 fun sret_slot(f: IrFunc) -> bool {
     return f.slots.len() > 0 && f.slots[0].word == 0 && f.slots[0].name == "__sret"
 }
@@ -182,6 +195,10 @@ fun sret_slot(f: IrFunc) -> bool {
 // check, trap, division (by zero) or arithmetic checked for overflow
 // (`checked`). A copy in another module's function would report its own
 // file with the callee's line (MYLA-947).
+#test(ir_func_of([], [Type.TInt(64, true)], [IrBlock { insts: [Inst.Bin(0, "+", Type.TInt(64, true), Type.TInt(64, true), 0, 0, Pos { line: 3, col: 1 })], term: Term.Ret(0) }]), false)[true]
+#test(ir_func_of([], [Type.TInt(64, true)], [IrBlock { insts: [Inst.Bin(0, "+", Type.TInt(64, true), Type.TInt(64, true), 0, 0, Pos { line: 3, col: 1 })], term: Term.Ret(0) }]), true)[false] // checked for overflow
+#test(ir_func_of([], [Type.TInt(64, true)], [IrBlock { insts: [Inst.Bin(0, "/", Type.TInt(64, true), Type.TInt(64, true), 0, 0, Pos { line: 3, col: 1 })], term: Term.Ret(0) }]), false)[false] // a division by zero
+#test(ir_func_of([], [], [IrBlock { insts: [], term: Term.Trap("match", Pos { line: 3, col: 1 }) }]), false)[false]
 pub fun reports_no_position(f: IrFunc, checked: bool) -> bool {
     for b in f.blocks {
         for i in b.insts {
@@ -203,6 +220,9 @@ pub fun reports_no_position(f: IrFunc, checked: bool) -> bool {
 
 // A temporary of the callee as the caller's (-1, none, stays): the
 // argument it reads when `sub` names one, else moved by `off`.
+#test(-1, 10, [])[-1] // no temporary stays none
+#test(2, 10, [-1, -1, 7])[7] // the argument read
+#test(1, 10, [-1, -1, 7])[11]
 fun tmp(t: int32, off: int32, sub: [int32]) -> int32 {
     if t < 0 {
         return t
@@ -213,6 +233,7 @@ fun tmp(t: int32, off: int32, sub: [int32]) -> int32 {
     return t + off
 }
 
+#test([0, 1], 5, [3, -1])[[3, 6]]
 fun tmps(ts: [int32], off: int32, sub: [int32]) -> [int32] {
     var out: [int32] = []
     for t in ts {
@@ -223,6 +244,7 @@ fun tmps(ts: [int32], off: int32, sub: [int32]) -> [int32] {
 
 // The parameters of `f` it only reads: by slot, the argument word read (-1:
 // a local, or a parameter stored to or whose address is taken).
+#test(ir_func_of([Slot { name: "a", ty: Type.TInt(64, true), size: 8, word: 0, owns: false, inline: false, scope: -1 }, Slot { name: "b", ty: Type.TInt(64, true), size: 8, word: 1, owns: false, inline: false, scope: -1 }, Slot { name: "c", ty: Type.TInt(64, true), size: 8, word: 2, owns: false, inline: false, scope: -1 }, test_slot(Type.TInt(64, true), 8)], [Type.TInt(64, true), Type.TPtr], [IrBlock { insts: [Inst.Load(0, 0), Inst.Store(1, 0), Inst.Addr(1, 2)], term: Term.Ret(-1) }]))[[0, -1, -1, -1]] // b is stored to, c's address taken, the last a local
 fun read_only_params(f: IrFunc) -> [int32] {
     var ro: [int32] = []
     for s in f.slots {
@@ -242,6 +264,8 @@ fun read_only_params(f: IrFunc) -> [int32] {
 
 // The callee's instruction `i` (copyable, not debug only) as the caller's:
 // temporaries moved by `to` (or replaced, `sub`), slots by `so`.
+#test(Inst.Store(1, 0), 10, 3, [-1])[Inst.Store(4, 10)]
+#test(Inst.Cmp(2, "<", Type.TInt(64, true), 0, 1), 10, 3, [5, -1, -1])[Inst.Cmp(12, "<", Type.TInt(64, true), 5, 11)] // %t0 read the argument %t5
 fun moved(i: Inst, to: int32, so: int32, sub: [int32]) -> Inst {
     return match i {
         Inst.Const(d, t, v) => Inst.Const(tmp(d, to, sub), t, v),
@@ -266,6 +290,8 @@ fun moved(i: Inst, to: int32, so: int32, sub: [int32]) -> Inst {
 }
 
 // The slot whose address the temporary `t` of `f` holds (`addr`), or -1.
+#test(ir_func_of([test_slot(Type.TInt(64, true), 8), test_slot(Type.TInt(64, true), 8)], [Type.TPtr, Type.TPtr, Type.TPtr], [IrBlock { insts: [Inst.Addr(2, 1)], term: Term.Ret(-1) }]), 2)[1]
+#test(ir_func_of([test_slot(Type.TInt(64, true), 8), test_slot(Type.TInt(64, true), 8)], [Type.TPtr, Type.TPtr, Type.TPtr], [IrBlock { insts: [Inst.Addr(2, 1)], term: Term.Ret(-1) }]), 1)[-1]
 fun addr_slot(f: IrFunc, t: int32) -> int32 {
     for b in f.blocks {
         for i in b.insts {
@@ -284,6 +310,8 @@ fun addr_slot(f: IrFunc, t: int32) -> int32 {
 
 // `f` with each call to one of `names` (whose lowered bodies are `bodies`,
 // each inlinable) replaced by a copy of the body.
+#test(ir_func_of([], [Type.TInt(64, true), Type.TInt(64, true)], [IrBlock { insts: [Inst.Const(0, Type.TInt(64, true), 4), Inst.Call(1, "inc", [0])], term: Term.Ret(1) }]), ["inc"], [ir_func_of([Slot { name: "a", ty: Type.TInt(64, true), size: 8, word: 0, owns: false, inline: false, scope: -1 }], [Type.TInt(64, true), Type.TInt(64, true), Type.TInt(64, true)], [IrBlock { insts: [Inst.Load(0, 0), Inst.Const(1, Type.TInt(64, true), 1), Inst.Bin(2, "+", Type.TInt(64, true), Type.TInt(64, true), 0, 1, Pos { line: 0, col: 0 })], term: Term.Ret(2) }])])[ir_func_of([Slot { name: "a", ty: Type.TInt(64, true), size: 8, word: -1, owns: false, inline: false, scope: -1 }], [Type.TInt(64, true), Type.TInt(64, true), Type.TInt(64, true), Type.TInt(64, true), Type.TInt(64, true)], [IrBlock { insts: [Inst.Const(0, Type.TInt(64, true), 4)], term: Term.Jmp(1) }, IrBlock { insts: [Inst.Const(3, Type.TInt(64, true), 1), Inst.Bin(4, "+", Type.TInt(64, true), Type.TInt(64, true), 0, 3, Pos { line: 0, col: 0 }), Inst.Mov(1, 4)], term: Term.Jmp(2) }, IrBlock { insts: [], term: Term.Ret(1) }])] // the read-only parameter is the argument itself
+#test(ir_func_of([], [Type.TInt(64, true)], [IrBlock { insts: [Inst.Call(0, "inc", [])], term: Term.Become }]), ["inc"], [ir_func_of([], [], [IrBlock { insts: [], term: Term.Ret(-1) }])])[ir_func_of([], [Type.TInt(64, true)], [IrBlock { insts: [Inst.Call(0, "inc", [])], term: Term.Become }])] // a become's call stays (MYLA-263)
 pub fun inline_calls(f: IrFunc, names: [str], bodies: [IrFunc]) -> IrFunc {
     var g = f
     var order: [int32] = []
@@ -456,6 +484,8 @@ pub fun inline_calls(f: IrFunc, names: [str], bodies: [IrFunc]) -> IrFunc {
 // and the lowering leave such chains, which split what the backend does
 // within a block). Not for a frame function, whose resume points the
 // dispatch reaches too.
+#test(ir_func_of([], [Type.TBool], [IrBlock { insts: [], term: Term.Jmp(1) }, IrBlock { insts: [Inst.Const(0, Type.TBool, 1)], term: Term.Ret(0) }]))[IrFunc { name: "f", ret: None, slots: [], temps: [Type.TBool], blocks: [IrBlock { insts: [Inst.Const(0, Type.TBool, 1)], term: Term.Ret(0) }, IrBlock { insts: [], term: Term.Ret(-1) }], order: [0], instances: [], frame: false, scope_parent: [-1] }]
+#test(ir_func_of([], [Type.TBool], [IrBlock { insts: [Inst.Const(0, Type.TBool, 1)], term: Term.Br(0, 1, 2) }, IrBlock { insts: [], term: Term.Jmp(2) }, IrBlock { insts: [], term: Term.Ret(-1) }]))[IrFunc { name: "f", ret: None, slots: [], temps: [Type.TBool], blocks: [IrBlock { insts: [Inst.Const(0, Type.TBool, 1)], term: Term.Br(0, 1, 2) }, IrBlock { insts: [], term: Term.Jmp(2) }, IrBlock { insts: [], term: Term.Ret(-1) }], order: [0, 1, 2], instances: [], frame: false, scope_parent: [-1] }] // L2 has two predecessors
 pub fun merge_blocks(f: IrFunc) -> IrFunc {
     if f.frame || f.order.len() == 0 {
         return f

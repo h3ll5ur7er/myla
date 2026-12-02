@@ -127,3 +127,68 @@ What remains without cases in H1's files, and why:
 - **A whole program's state**: the checker's inference (`infer_*`, the collecting block's and the list literal's columns, `check_exhaustive`, `check_redundant`, the derives' writers, `resolve_impl`), `check_program` and `build_checker_*` (the prelude each case would check again is too slow interpreted), the loader's `Loader.load`, `build_bindings`, `parse_module` and the lazy bodies' table.
 - **Constant lists and one-liners** whose case would only restate them (`builtin_codes`, `backend_std_functions`, `float_method_names`, `copied_modules`, `json_serial`, `hole`, `max_int`), the parser's node constructors (`mk_*`) and the desugarings that take a token (`if_let_stmt`, `let_else`, `compound_assign`, …), whose case would be a whole tree restated.
 - **Generic functions**, which can't carry cases (`join_map`, `list_tail`, `list_concat`).
+## Back end (round 8, wave 2, lane H2)
+
+The share of value-returning functions with `#test` cases in the back end's files, by `scripts/test_coverage.py` on `2543b8a9`.
+
+Before:
+
+| Module | Tested | Of | Share |
+| --- | ---: | ---: | ---: |
+| `anf.my` | 18 | 35 | 51 % |
+| `codegen.my` | 199 | 244 | 82 % |
+| `dwarf.my` | 15 | 16 | 94 % |
+| `harness.my` | 15 | 32 | 47 % |
+| `hoist.my` | 3 | 10 | 30 % |
+| `inline.my` | 2 | 14 | 14 % |
+| `interp.my` | 224 | 311 | 72 % |
+| `ir.my` | 42 | 57 | 74 % |
+| `ir_a64.my` | 9 | 16 | 56 % |
+| `ir_util.my` | 4 | 5 | 80 % |
+| `ir_wasm.my` | 5 | 6 | 83 % |
+| `ir_x86.my` | 28 | 85 | 33 % |
+| `lower.my` | 105 | 208 | 50 % |
+| `ownership.my` | 0 | 5 | 0 % |
+| `ranges.my` | 4 | 9 | 44 % |
+| `runtime_a64.my` | 0 | 0 | - |
+| `runtime_wasm.my` | 9 | 20 | 45 % |
+| `runtime_x86.my` | 0 | 2 | 0 % |
+| `ssa.my` | 1 | 25 | 4 % |
+| `test_programs.my` | 10 | 10 | 100 % |
+| **back end** | **693** | **1,110** | **62 %** |
+
+After (387 new cases; the denominator grew by the seven fixtures the cases build their values with, six of which have a case of their own):
+
+| Module | Tested | Of | Share |
+| --- | ---: | ---: | ---: |
+| `anf.my` | 25 | 35 | 71 % |
+| `codegen.my` | 216 | 244 | 89 % |
+| `dwarf.my` | 15 | 16 | 94 % |
+| `harness.my` | 29 | 33 | 88 % |
+| `hoist.my` | 11 | 11 | 100 % |
+| `inline.my` | 14 | 14 | 100 % |
+| `interp.my` | 243 | 311 | 78 % |
+| `ir.my` | 59 | 59 | 100 % |
+| `ir_a64.my` | 10 | 16 | 62 % |
+| `ir_util.my` | 5 | 5 | 100 % |
+| `ir_wasm.my` | 6 | 6 | 100 % |
+| `ir_x86.my` | 49 | 85 | 58 % |
+| `lower.my` | 123 | 209 | 59 % |
+| `ownership.my` | 4 | 5 | 80 % |
+| `ranges.my` | 10 | 10 | 100 % |
+| `runtime_a64.my` | 0 | 0 | - |
+| `runtime_wasm.my` | 17 | 20 | 85 % |
+| `runtime_x86.my` | 0 | 2 | 0 % |
+| `ssa.my` | 24 | 26 | 92 % |
+| `test_programs.my` | 10 | 10 | 100 % |
+| **back end** | **870** | **1,117** | **78 %** |
+
+How the IR is written in a case: `ir.my`'s `ir_func_of(slots, temps, blocks)` and `test_slot(ty, size)`, and per file a fixture of the shape the pass looks for (`hoist.my`'s `loop_fixture`, `ranges.my`'s `counting_loop`, `ssa.my`'s `test_builder`, `lower.my`'s `lower_with`, `harness.my`'s `gen_on`). Every case was read against the function's contract; none needed a wrong value pinned. Several pin a boundary or a past bug: the constant folding's int32 overflow (wrapped in a plain build, left to trap in a checked one, D175) and its shifts past the width, the scopes that share frame cells (MYLA-183), a stack parameter's offset above `%rbp` (D119), a become's call that stays a call (MYLA-263), `-0.0` and `0.0` as one map key (D198), a column counted in characters but an offset in bytes.
+
+What is left, and why:
+
+- **Methods of `impl CodeGen` outside `codegen.my`** (`ir_x86.my` 35, `ir_a64.my` 6, `runtime_x86.my` 2, `ownership.my`'s `expand_ownership`): a case on a method of another module's type is silently never run ([[MYLA-1165]]), so a case there would only count as coverage. Most of them emit assembly text into the generator's state as well.
+- **`lower.my`'s methods that lower an expression** (`call_target`, `match_expr`, `operand_addr`, `format_call`, …): they read the checker's types by expression id, which a snippet from `expr_of` doesn't share with `codegen_on`'s checker; a case needs the whole program's state. `ir_x86.my`'s `live_ranges` takes ten tables only `alloc_regs` builds. Likewise `lower.my`'s per-type routines (`walk_ir`, `clone_ir`, `map_put_ir`, …): their result is a long IR text.
+- **`interp.my`'s evaluation and scheduling** (`eval_match`, `run_case`, `wake_parked`, `next_ready`, …): they need a running program's state; the I/O ones (`fd_wait_over`, `write_report`, `sched_from_env`) read the host.
+- **`ssa.my`'s `fill_join` and `trivial`**: they need joins made by the builder first, which a case's arguments can't do.
+- **Long text**: `dwarf.my`'s `abbrev_section`, `runtime_x86.my`'s float tables, `runtime_wasm.my`'s `wasm_module`, `wasi_calls` (a table a case would only restate).

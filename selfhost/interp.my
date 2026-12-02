@@ -457,6 +457,7 @@ pub struct TestOptions { only: str, list: bool, program: str, timeout: int32 }
 // A case's time limit when `myla test` names none (D259), in seconds.
 pub const DEFAULT_TIMEOUT: int32 = 60
 
+#test()[TestOptions { only: "", list: false, program: "", timeout: 60 }] // every case, D259's time limit
 pub fun all_tests() -> TestOptions {
     return TestOptions { only: "", list: false, program: "", timeout: DEFAULT_TIMEOUT }
 }
@@ -498,6 +499,9 @@ pub fun case_func_name(ch: Checker, name: str) -> str {
 }
 
 // The checked result type of the function `name`, None for none.
+#test(checker_on("fun f() -> int { return 1 }\nfun g() {}"), "f")[Some(Type.TInt(32, true))]
+#test(checker_on("fun f() -> int { return 1 }\nfun g() {}"), "g")[None]
+#test(checker_on("fun f() -> int { return 1 }\nfun g() {}"), "h")[None] // no such function
 fun case_ret(ch: Checker, name: str) -> Option<Type> {
     let fi = ch.func_idx(name)
     if fi < 0 { return None }
@@ -4994,6 +4998,8 @@ impl Interp {
 
     // Whether `a` and `b` are as long and equal element by element
     // (`values_equal`).
+    #test(interp_on("[int]"), [Value.VInt(1), Value.VStr("a")], [Value.VInt(1), Value.VStr("a")])[true]
+    #test(interp_on("[int]"), [Value.VInt(1)], [Value.VInt(1), Value.VInt(2)])[false] // a prefix isn't equal
     fun all_equal(var self, a: [Value], b: [Value]) -> bool {
         if a.len() != b.len() { return false }
         var i = 0
@@ -5039,6 +5045,8 @@ impl Interp {
     }
 
     // `all_equal`, the members of the types `ts` (`member_type`).
+    #test(interp_on("[int]"), [Value.VInt(1)], [Value.VInt(2)], [Type.TInt(32, true)])[false]
+    #test(interp_on("[int]"), [Value.VList([Value.VInt(97)])], [Value.VBytes("a")], [])[true] // a list and its packed bytes
     fun all_typed_equal(var self, a: [Value], b: [Value], ts: [Type]) -> bool {
         if a.len() != b.len() { return false }
         var i = 0
@@ -5091,6 +5099,8 @@ impl Interp {
     // equal hash equal as long as a written `hash` keeps D163's promise. In
     // a program with a generic `eq` or `hash` written, as `typed_hash` gives
     // it, by `v`'s type `t` (MYLA-436).
+    #test(interp_on("[int]"), Value.VBytes("ab"), None)[mix_key(mix_key(mix_key(4, 2), value_hash(Value.VInt(97))), value_hash(Value.VInt(98)))] // packed bytes hash as their list
+    #test(interp_on("[int]"), Value.VList([Value.VInt(97), Value.VInt(98)]), None)[mix_key(mix_key(mix_key(4, 2), value_hash(Value.VInt(97))), value_hash(Value.VInt(98)))]
     fun key_hash(var self, v: Value, t: Option<Type>) -> int64 {
         if self.typed_keys { return self.typed_hash(v, t) }
         return match v {
@@ -5111,6 +5121,7 @@ impl Interp {
     }
 
     // `key_hash` of each of `xs` mixed into `h` in turn.
+    #test(interp_on("[int]"), 3, [])[3]
     fun keys_hash(var self, h: int64, xs: [Value]) -> int64 {
         var g = h
         for x in xs { g = mix_key(g, self.key_hash(x, None)) }
@@ -5154,6 +5165,8 @@ impl Interp {
     // A float key's hash (D198): a NaN's is the runtime error std.hash's
     // own `hash` raises, called here as native code calls it; any other's by
     // its bits, -0.0's as 0.0's (`value_hash`).
+    #test(interp_on("[int]"), Value.VFloat(-0.0))[value_hash(Value.VFloat(0.0))] // -0.0 and 0.0 are one key (D198)
+    #test(interp_on("[int]"), Value.VFloat(0.0))[value_hash(Value.VFloat(0.0))]
     fun float_key_hash(var self, v: Value) -> int64 {
         let f = as_float(v)
         if f != f { return self.written_hash("float64", v, None) }
@@ -5184,6 +5197,8 @@ impl Interp {
         }
     }
 
+    #test(interp_on("[int]"), [Value.VInt(1), Value.VFloat(0.0 / 0.0)])[true]
+    #test(interp_on("[int]"), [])[false]
     fun any_nan_key(self, vs: [Value]) -> bool {
         for v in vs {
             if self.nan_key(v) { return true }
@@ -5202,6 +5217,8 @@ impl Interp {
     // The place of the key `k`, of type `kt`, in the map `m`, or -1, and its
     // hash (0 for a number or a string): a compound key's among those of its
     // hash, by `==` (`values_equal`).
+    #test(interp_on("[int]"), mapv_of([Value.VStr("a"), Value.VStr("b")], [Value.VUnit, Value.VUnit]), Value.VStr("b"), None)[(1, 0)] // a string is indexed by itself: no hash
+    #test(interp_on("[int]"), mapv_of([Value.VStr("a")], [Value.VUnit]), Value.VInt(3), None)[(-1, 0)]
     fun key_place(var self, m: MapV, k: Value, kt: Option<Type>) -> (int32, int64) {
         if is_plain_key(k) { return (m.place(k), 0) }
         let h = self.key_hash(k, kt)
@@ -5214,6 +5231,7 @@ impl Interp {
     }
 
     // `key_place` in the map value `c`: (-1, 0) for a value that isn't a map.
+    #test(interp_on("[int]"), Value.VInt(3), Value.VStr("a"), None)[(-1, 0)] // not a map
     fun key_place_in(var self, c: Value, k: Value, kt: Option<Type>) -> (int32, int64) {
         return match c {
             Value.VMap(m) => self.key_place(m, k, kt),
@@ -5223,6 +5241,8 @@ impl Interp {
 
     // The place of `k`, of type `kt`, in the map value `c` (`key_place`), -1
     // for none or for a value that isn't a map.
+    #test(interp_on("[int]"), Value.VMap(mapv_of([Value.VStr("a"), Value.VStr("b")], [Value.VUnit, Value.VUnit])), Value.VStr("b"), None)[1]
+    #test(interp_on("[int]"), Value.VUnit, Value.VStr("b"), None)[-1]
     fun place_in(var self, c: Value, k: Value, kt: Option<Type>) -> int32 {
         return match c {
             Value.VMap(m) => self.key_place(m, k, kt).0,
@@ -5232,6 +5252,7 @@ impl Interp {
 
     // The key type of the map `e` is, as `key_place` reads it: None but in a
     // program with a generic `eq` or `hash` written (`typed_keys`).
+    #test(interp_on("[int]"), expr_of("m"))[None] // no generic eq or hash written
     fun hashed_key_type(self, e: Expr) -> Option<Type> {
         if !self.typed_keys { return None }
         return map_key_type(self.full_type_of(e.id))
@@ -5299,6 +5320,10 @@ impl Interp {
     // One hole's text (D139): a value of a type with its own `format`
     // through it, the spec passed as it is; else the print form, formatted by
     // the spec with std.fmt as native code does.
+    #test(interp_on("[int]"), Value.VInt(5), Some(Type.TInt(32, true)), ">3")["  5"]
+    #test(interp_on("[int]"), Value.VInt(255), Some(Type.TInt(32, true)), "#x")["0xff"]
+    #test(interp_on("[int]"), Value.VStr("ab"), Some(Type.TStr), "-<4")["ab--"]
+    #test(interp_on("[int]"), Value.VInt(7), Some(Type.TInt(32, true)), "")["7"]
     fun format_spec_value(var self, v: Value, t: Option<Type>, spec: str) -> str {
         match v {
             Value.VStruct(n, fns, fvs) => { return self.user_format(v, spec, t) },
@@ -5318,6 +5343,10 @@ impl Interp {
     // else in its print form, a struct's or enum's, a list's, a tuple's and
     // a map's as the report's (D162; a test function's `Err` of a list
     // printed `ERR: VList()`, the 2026-11-09 review's M8).
+    #test(interp_on("[int]"), Value.VUnit, None)["()"]
+    #test(interp_on("[int]"), Value.VList([Value.VInt(1), Value.VInt(2)]), Some(Type.TList(Type.TInt(32, true))))["[1, 2]"]
+    #test(interp_on("[int]"), sb_holding("x"), None)["<StringBuilder>"]
+    #test(interp_on("[int]"), Value.VStr("a"), Some(Type.TStr))["a"] // its print form
     fun shown(var self, v: Value, t: Option<Type>) -> str {
         match v {
             Value.VStruct(n, fns, fvs) => { if self.func_idx(format("{}.format", value_key(v))) < 0 { return without_module_ids(typed_repr(self.checker, v, t)) } },
@@ -6851,6 +6880,7 @@ fun as_written(v: Value) -> Value {
 }
 
 // `as_written` of each of `vs`.
+#test([Value.VStruct("m3$P", ["x"], [Value.VInt(1)]), Value.VInt(2)])[[Value.VStruct("m3.P", ["x"], [Value.VInt(1)]), Value.VInt(2)]] // a qualified name as the source writes it
 fun all_as_written(vs: [Value]) -> [Value] {
     var out: [Value] = []
     for x in vs { out.push(as_written(x)) }
@@ -7023,6 +7053,9 @@ pub fun mapv_of(ks: [Value], vs: [Value]) -> MapV {
 }
 
 // Whether the attributes `attrs` derive the trait `trnm` (`#derive(...)`).
+#test([Attribute { line: 1, col: 1, sp: no_span(), name: "derive", args: [expr_of("Eq"), expr_of("Hash")], outputs: None, label: "" }], "Hash")[true]
+#test([Attribute { line: 1, col: 1, sp: no_span(), name: "derive", args: [expr_of("Eq")], outputs: None, label: "" }], "Hash")[false]
+#test([Attribute { line: 1, col: 1, sp: no_span(), name: "allow", args: [expr_of("Hash")], outputs: None, label: "" }], "Hash")[false] // not a derive
 fun derives_trait(attrs: [Attribute], trnm: str) -> bool {
     for a in attrs {
         if a.name == "derive" {
@@ -7090,6 +7123,8 @@ impl MapV {
     }
 
     // The first place of a compound key whose hash is `h`, or -1.
+    #test(mapv_of([Value.VTuple([Value.VInt(1)])], [Value.VUnit]), value_hash(Value.VTuple([Value.VInt(1)])))[0]
+    #test(mapv_of([Value.VTuple([Value.VInt(1)])], [Value.VUnit]), 12345)[-1]
     fun first_of(self, h: int64) -> int32 {
         return match self.heads.get(h) {
             Some(j) => j,
@@ -7119,6 +7154,8 @@ impl MapV {
 
     // A new entry for the key `k` (whose hash, a compound key's, is `h`) at
     // the end, its value `()`: its place.
+    #test(new_mapv(), Value.VStr("a"), 0)[0]
+    #test(mapv_of([Value.VInt(5)], [Value.VUnit]), Value.VInt(6), 0)[1] // at the end
     fun add_key(var self, k: Value, h: int64) -> int32 {
         let j = self.ks.len()
         self.ks.push(k)
@@ -7622,6 +7659,8 @@ fun map_key_type(t: Option<Type>) -> Option<Type> {
     return match t { Some(Type.TMap(k, v)) => Some(k), _ => None }
 }
 
+#test(checker_on("fun f() {}"), [Value.VInt(1), Value.VStr("a")], [Type.TInt(32, true), Type.TStr])["1, 'a'"] // as the report shows values
+#test(checker_on("fun f() {}"), [], [])[""]
 fun typed_reprs(ch: Checker, vs: [Value], ts: [Type]) -> str {
     var sb = StringBuilder()
     var i = 0

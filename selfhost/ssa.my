@@ -17,18 +17,20 @@
 // before any store reads 0.
 
 from .checker import Type
-from .ir import IrFunc, IrBlock, Inst, Term, ENV_WORD, successors, inst_defs
+from .ir import IrFunc, IrBlock, Inst, Term, ENV_WORD, successors, inst_defs, Slot, Pos, ir_func_of, test_slot  // the last four: IR for #test cases (MYLA-184)
 
 // What promoting a function did: its slots, those promoted, the loads and
 // stores that went, the join values made and the copies into them; the
 // `w…` counts weighted by 10 per loop level around them.
 pub struct SsaStats { slots: int32, promoted: int32, loads: int32, stores: int32, joins: int32, copies: int32, wloads: int64, wstores: int64, wcopies: int64 }
 
+#test()[SsaStats { slots: 0, promoted: 0, loads: 0, stores: 0, joins: 0, copies: 0, wloads: 0, wstores: 0, wcopies: 0 }]
 pub fun no_ssa_stats() -> SsaStats {
     return SsaStats { slots: 0, promoted: 0, loads: 0, stores: 0, joins: 0, copies: 0, wloads: 0, wstores: 0, wcopies: 0 }
 }
 
 // The sum of two functions' statistics.
+#test(SsaStats { slots: 1, promoted: 2, loads: 3, stores: 4, joins: 5, copies: 6, wloads: 7, wstores: 8, wcopies: 9 }, SsaStats { slots: 10, promoted: 20, loads: 30, stores: 40, joins: 50, copies: 60, wloads: 70, wstores: 80, wcopies: 90 })[SsaStats { slots: 11, promoted: 22, loads: 33, stores: 44, joins: 55, copies: 66, wloads: 77, wstores: 88, wcopies: 99 }] // each field its own sum
 pub fun add_ssa_stats(a: SsaStats, b: SsaStats) -> SsaStats {
     return SsaStats { slots: a.slots + b.slots, promoted: a.promoted + b.promoted, loads: a.loads + b.loads, stores: a.stores + b.stores, joins: a.joins + b.joins, copies: a.copies + b.copies, wloads: a.wloads + b.wloads, wstores: a.wstores + b.wstores, wcopies: a.wcopies + b.wcopies }
 }
@@ -59,21 +61,48 @@ struct Builder {
     entry_insts: [Inst],
 }
 
+// A builder over a function of one local `int32` slot and six temporaries
+// whose blocks have the predecessors `preds`, every block sealed, with the
+// slot's values `cur` at the ends of blocks (by `key`): the receiver of the
+// builder's `#test` cases (MYLA-184).
+#test([[]], [:])[Builder { f: ir_func_of([test_slot(Type.TInt(32, true), 8)], [Type.TInt(32, true), Type.TInt(32, true), Type.TInt(32, true), Type.TInt(32, true), Type.TInt(32, true), Type.TInt(32, true)], [IrBlock { insts: [], term: Term.Ret(-1) }]), nb: 1, preds: [[]], sealed: [true], filled: [false], cur: [:], jblock: [], jslot: [], jops: [], jrepl: [], jusers: [], incomplete: [[]], entry_val: [-1], entry_insts: [] }]
+fun test_builder(preds: [[int32]], cur: [int32: int32]) -> Builder {
+    var blocks: [IrBlock] = []
+    var sealed: [bool] = []
+    var filled: [bool] = []
+    var incomplete: [[int32]] = []
+    for p in preds {
+        blocks.push(IrBlock { insts: [], term: Term.Ret(-1) })
+        sealed.push(true)
+        filled.push(false)
+        incomplete.push([])
+    }
+    let int = Type.TInt(32, true)
+    let f = ir_func_of([test_slot(int, 8)], [int, int, int, int, int, int], blocks)
+    return Builder { f: f, nb: preds.len(), preds: preds, sealed: sealed, filled: filled, cur: cur, jblock: [], jslot: [], jops: [], jrepl: [], jusers: [], incomplete: incomplete, entry_val: [-1], entry_insts: [] }
+}
+
 // A value: a temporary (>= 0) or a join value (-2 - k).
+#test(0)[-2] // below NO_VALUE (-1) and every temporary
+#test(3)[-5]
 fun join_value(k: int32) -> int32 {
     return -2 - k
 }
 
+#test(-2)[0]
+#test(-5)[3]
 fun join_index(v: int32) -> int32 {
     return -2 - v
 }
 
 impl Builder {
+    #test(test_builder([[], [0], [0], [1, 2]], [:]), 2, 1)[9]
     fun key(self, s: int32, b: int32) -> int32 {
         return s * self.nb + b
     }
 
     // `v` with the joins found trivial replaced by what they stand for.
+    #test(test_builder([[], [0], [0], [1, 2]], [:]), 4)[4] // a temporary stands for itself
     fun resolve(self, v: int32) -> int32 {
         var x = v
         while x <= -2 && self.jrepl[join_index(x)] != -1 {
@@ -86,6 +115,10 @@ impl Builder {
         self.cur[self.key(s, b)] = v
     }
 
+    #test(test_builder([[], [0], [0], [1, 2]], [1: 5]), 0, 1)[5] // stored in the block
+    #test(test_builder([[], [0], [0], [1, 2]], [1: 5]), 0, 3)[-2] // paths disagree: a join
+    #test(test_builder([[], [0], [0], [1, 2]], [1: 5, 2: 5]), 0, 3)[5] // they agree: no join
+    #test(test_builder([[], [0], [0], [1, 2]], [:]), 0, 3)[6] // never stored: the entry's value, one for both paths
     fun read(var self, s: int32, b: int32) -> int32 {
         let k = self.key(s, b)
         if self.cur.contains(k) { return self.resolve(self.cur[k]) }
@@ -93,6 +126,8 @@ impl Builder {
     }
 
     // Slot `s`'s value on entry to block `b`.
+    #test(test_builder([[], [0], [0], [1, 2]], [:]), 0, 0)[6] // the entry: a new temporary
+    #test(test_builder([[], [0], [0], [1, 2]], [0: 5]), 0, 1)[5] // one predecessor: its value
     fun read_before(var self, s: int32, b: int32) -> int32 {
         var v = NO_VALUE
         if !self.sealed[b] {
@@ -111,6 +146,7 @@ impl Builder {
         return v
     }
 
+    #test(test_builder([[], [0], [0], [1, 2]], [:]), 0, 3)[-2]
     fun new_join(var self, s: int32, b: int32) -> int32 {
         self.jblock.push(b)
         self.jslot.push(s)
@@ -164,6 +200,7 @@ impl Builder {
 
     // The value of slot `s` at the entry: a parameter's read from its slot
     // once, else 0.
+    #test(test_builder([[], [0], [0], [1, 2]], [:]), 0)[6] // the next temporary
     fun entry_value(var self, s: int32) -> int32 {
         if self.entry_val[s] >= 0 { return self.entry_val[s] }
         let slot = self.f.slots[s]
@@ -178,6 +215,8 @@ impl Builder {
 
 // Which slots of `f` can be promoted: 8 bytes, owning nothing, not passed by
 // value, and never the operand of `addr`, `drop`, `init` or `moved`.
+#test(ir_func_of([test_slot(Type.TInt(32, true), 8), test_slot(Type.TInt(32, true), 8), test_slot(Type.TStr, 16)], [Type.TPtr], [IrBlock { insts: [Inst.Addr(0, 1)], term: Term.Ret(-1) }]))[[true, false, false]] // $1's address is taken, $2 is 16 bytes
+#test(ir_func_of([Slot { name: "s", ty: Type.TStr, size: 8, word: -1, owns: true, inline: false, scope: -1 }], [], []))[[false]] // an owner
 fun promotable(f: IrFunc) -> [bool] {
     var ok: [bool] = []
     for s in f.slots { ok.push(s.size == 8 && !s.owns && !s.inline) }
@@ -196,6 +235,8 @@ fun promotable(f: IrFunc) -> [bool] {
 }
 
 // The blocks of `f` reachable from its entry, in reverse postorder.
+#test(ir_func_of([], [Type.TBool], [IrBlock { insts: [], term: Term.Br(0, 1, 2) }, IrBlock { insts: [], term: Term.Jmp(3) }, IrBlock { insts: [], term: Term.Jmp(3) }, IrBlock { insts: [], term: Term.Ret(-1) }]))[[0, 2, 1, 3]] // the join after both arms
+#test(ir_func_of([], [], [IrBlock { insts: [], term: Term.Jmp(2) }, IrBlock { insts: [], term: Term.Ret(-1) }, IrBlock { insts: [], term: Term.Jmp(0) }]))[[0, 2]] // L1 unreachable, the back edge ignored
 fun rpo(f: IrFunc) -> [int32] {
     let n = f.blocks.len()
     var seen: [bool] = []
@@ -234,6 +275,9 @@ fun rpo(f: IrFunc) -> [int32] {
 
 // `f` with its promotable slots promoted, and what that did; `depth[b]` is
 // block b's loop depth, for the weighted counts.
+#test(ir_func_of([test_slot(Type.TInt(32, true), 8)], [Type.TInt(32, true), Type.TInt(32, true)], [IrBlock { insts: [Inst.Const(0, Type.TInt(32, true), 5), Inst.Store(0, 0), Inst.Load(1, 0)], term: Term.Ret(1) }]), [0])[(ir_func_of([test_slot(Type.TInt(32, true), 8)], [Type.TInt(32, true), Type.TInt(32, true)], [IrBlock { insts: [Inst.Const(0, Type.TInt(32, true), 5)], term: Term.Ret(0) }]), SsaStats { slots: 1, promoted: 1, loads: 1, stores: 1, joins: 0, copies: 0, wloads: 1, wstores: 1, wcopies: 0 })] // the load reads the stored temporary
+#test(ir_func_of([test_slot(Type.TInt(32, true), 8)], [Type.TBool, Type.TInt(32, true), Type.TInt(32, true), Type.TInt(32, true)], [IrBlock { insts: [Inst.Const(0, Type.TBool, 1)], term: Term.Br(0, 1, 2) }, IrBlock { insts: [Inst.Const(1, Type.TInt(32, true), 10), Inst.Store(0, 1)], term: Term.Jmp(3) }, IrBlock { insts: [Inst.Const(2, Type.TInt(32, true), 20), Inst.Store(0, 2)], term: Term.Jmp(3) }, IrBlock { insts: [Inst.Load(3, 0)], term: Term.Ret(3) }]), [0, 1, 1, 0])[(ir_func_of([test_slot(Type.TInt(32, true), 8)], [Type.TBool, Type.TInt(32, true), Type.TInt(32, true), Type.TInt(32, true), Type.TInt(32, true)], [IrBlock { insts: [Inst.Const(0, Type.TBool, 1)], term: Term.Br(0, 1, 2) }, IrBlock { insts: [Inst.Const(1, Type.TInt(32, true), 10), Inst.Mov(4, 1)], term: Term.Jmp(3) }, IrBlock { insts: [Inst.Const(2, Type.TInt(32, true), 20), Inst.Mov(4, 2)], term: Term.Jmp(3) }, IrBlock { insts: [], term: Term.Ret(4) }]), SsaStats { slots: 1, promoted: 1, loads: 1, stores: 2, joins: 1, copies: 2, wloads: 1, wstores: 20, wcopies: 20 })] // a join copied into on both arms (in a loop: weighted 10)
+#test(ir_func_of([test_slot(Type.TInt(32, true), 8)], [Type.TPtr], [IrBlock { insts: [Inst.Addr(0, 0)], term: Term.Ret(-1) }]), [0])[(ir_func_of([test_slot(Type.TInt(32, true), 8)], [Type.TPtr], [IrBlock { insts: [Inst.Addr(0, 0)], term: Term.Ret(-1) }]), SsaStats { slots: 1, promoted: 0, loads: 0, stores: 0, joins: 0, copies: 0, wloads: 0, wstores: 0, wcopies: 0 })] // nothing to promote
 pub fun promote(f0: IrFunc, depth: [int32]) -> (IrFunc, SsaStats) {
     var stats = no_ssa_stats()
     stats.slots = f0.slots.len()
@@ -451,6 +495,7 @@ pub fun promote(f0: IrFunc, depth: [int32]) -> (IrFunc, SsaStats) {
 }
 
 // The temporary standing for the value `v`: itself, or its join's.
+#test(test_builder([[], [0], [0], [1, 2]], [:]), [9], 4)[4]
 fun value_temp(bd: Builder, jtemp: [int32], v: int32) -> int32 {
     let r = bd.resolve(v)
     if r >= 0 { return r }
@@ -459,6 +504,9 @@ fun value_temp(bd: Builder, jtemp: [int32], v: int32) -> int32 {
 
 // The weight of block `b` for the weighted counts: 10 per loop level, up
 // to three.
+#test([0, 1, 2], 2)[100]
+#test([5], 0)[1000] // at most three levels
+#test([], 4)[1] // a block without a depth
 fun weight(depth: [int32], b: int32) -> int64 {
     var w: int64 = 1
     var d = 0
@@ -472,6 +520,9 @@ fun weight(depth: [int32], b: int32) -> int64 {
 // `insts` with `copies` (into the joins `dst`) before its end: before the
 // comparison or negation a branch on it reads last, unless that reads one of
 // `dst`, else at the end.
+#test([Inst.Const(1, Type.TInt(32, true), 0), Inst.Cmp(2, "<", Type.TInt(32, true), 0, 1)], Term.Br(2, 1, 2), [Inst.Mov(5, 3)], [5])[[Inst.Const(1, Type.TInt(32, true), 0), Inst.Mov(5, 3), Inst.Cmp(2, "<", Type.TInt(32, true), 0, 1)]] // before the comparison the branch fuses with
+#test([Inst.Cmp(2, "<", Type.TInt(32, true), 5, 1)], Term.Br(2, 1, 2), [Inst.Mov(5, 3)], [5])[[Inst.Cmp(2, "<", Type.TInt(32, true), 5, 1), Inst.Mov(5, 3)]] // the comparison reads the join: after it
+#test([Inst.Const(1, Type.TInt(32, true), 0)], Term.Jmp(3), [Inst.Mov(5, 1)], [5])[[Inst.Const(1, Type.TInt(32, true), 0), Inst.Mov(5, 1)]]
 fun with_copies(insts: [Inst], term: Term, copies: [Inst], dst: [int32]) -> [Inst] {
     var at = insts.len()
     match term {
@@ -502,12 +553,17 @@ fun with_copies(insts: [Inst], term: Term, copies: [Inst], dst: [int32]) -> [Ins
     return out
 }
 
+#test([4, 7], 7)[true]
+#test([], 0)[false]
 fun has_temp(xs: [int32], x: int32) -> bool {
     for y in xs { if y == x { return true } }
     return false
 }
 
 // The temporaries the terminator `t` reads.
+#test(Term.Ret(-1))[[]]
+#test(Term.Br(3, 1, 2))[[3]]
+#test(Term.PanicAt(4, 5))[[4, 5]]
 fun term_reads(t: Term) -> [int32] {
     return match t {
         Term.Br(c, a, b) => [c]
@@ -523,6 +579,8 @@ fun term_reads(t: Term) -> [int32] {
 
 
 // Whether one of `insts` is a load of a slot into `d`.
+#test([Inst.Load(3, 0)], 3)[true]
+#test([Inst.Load(3, 0)], 0)[false] // the slot's number is no temporary
 fun load_dst(insts: [Inst], d: int32) -> bool {
     for inst in insts {
         match inst {
@@ -542,6 +600,7 @@ fun rn(t: int32, to: [int32]) -> int32 {
     return x
 }
 
+#test([0, 1, 2], [-1, 2, 0])[[0, 0, 0]] // followed through 1 -> 2 -> 0
 fun rn_all(xs: [int32], to: [int32]) -> [int32] {
     var out: [int32] = []
     for x in xs { out.push(rn(x, to)) }
@@ -551,6 +610,9 @@ fun rn_all(xs: [int32], to: [int32]) -> [int32] {
 // `inst` with each temporary it reads renamed by `to` (`rn`); what it
 // writes keeps its name. Every instruction that reads one is here, as in
 // `inst_uses`.
+#test(Inst.Bin(1, "+", Type.TInt(32, true), Type.TInt(32, true), 1, 2, Pos { line: 0, col: 0 }), [-1, 0, 0])[Inst.Bin(1, "+", Type.TInt(32, true), Type.TInt(32, true), 0, 0, Pos { line: 0, col: 0 })] // the destination keeps its name
+#test(Inst.Copy(1, 2, 16), [-1, 3, 4, -1, -1])[Inst.Copy(3, 4, 16)] // a copy's destination is read: its address
+#test(Inst.Load(1, 2), [-1, 0, 0])[Inst.Load(1, 2)]
 pub fun rename_uses(inst: Inst, to: [int32]) -> Inst {
     return match inst {
         Inst.Store(s, v) => Inst.Store(s, rn(v, to))
@@ -592,6 +654,9 @@ pub fun rename_uses(inst: Inst, to: [int32]) -> Inst {
 }
 
 // `t` with each temporary it reads renamed by `to`.
+#test(Term.Br(1, 4, 5), [-1, 0])[Term.Br(0, 4, 5)] // the blocks are no temporaries
+#test(Term.Ret(-1), [0])[Term.Ret(-1)]
+#test(Term.PanicAt(0, 1), [1, -1])[Term.PanicAt(1, 1)]
 pub fun rename_term(t: Term, to: [int32]) -> Term {
     return match t {
         Term.Br(c, a, b) => Term.Br(rn(c, to), a, b)

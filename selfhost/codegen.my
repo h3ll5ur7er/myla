@@ -587,6 +587,7 @@ impl CodeGen {
 
     // The label of the record of position `line:col` in the current file,
     // made the first time (shared by the backends).
+    #test(codegen_on("fun main() {}"), 3, 9)[".Lpos0"] // the first position's record
     fun position_label(var self, line: int32, col: int32) -> str {
         let key = format("{}:{}:{}", self.cur_path, line, col)
         var lab = ""
@@ -1892,6 +1893,10 @@ impl CodeGen {
 
     // Whether the list or map type `t` holds nothing that owns heap values
     // (its clone and drop are the builder's, MYLA-162).
+    #test(codegen_on("fun main() {}"), Type.TList(Type.TInt(32, true)))[true]
+    #test(codegen_on("fun main() {}"), Type.TList(Type.TStr))[false] // its strings own heap values
+    #test(codegen_on("fun main() {}"), Type.TMap(Type.TStr, Type.TInt(32, true)))[false]
+    #test(codegen_on("fun main() {}"), Type.TStr)[false] // not a list or map
     fun holds_nothing(self, t: Type) -> bool {
         return match t {
             Type.TList(e) => !self.owns_heap(e) && !self.is_boxed(e),
@@ -2243,6 +2248,7 @@ impl CodeGen {
     // -- top-level --------------------------------------------------------
 
     // std.rt's allocator functions, without tasks or with them.
+    #test(codegen_on("fun main() {}"))[("std$rt$alloc", "std$rt$free")] // without tasks
     fun rt_alloc_names(self) -> (str, str) {
         if self.frames { return ("std$rt$alloc_tasks", "std$rt$free_tasks") }
         return ("std$rt$alloc", "std$rt$free")
@@ -2748,6 +2754,9 @@ impl CodeGen {
     }
 
     // The name of the deep copy routine of a cell of type `t` (no request).
+    #test(codegen_on("fun main() {}"), Type.TStr, false)["__deep_str"]
+    #test(codegen_on("fun main() {}"), Type.TSB, true)["__dclone_sb"]
+    #test(codegen_on("fun main() {}"), Type.TEnum("L", []), false)["__deepb_L"] // a boxed enum's cell
     fun deep_cell_label(self, t: Type, clone: bool) -> str {
         var pre = "__deep"
         if clone { pre = "__dclone" }
@@ -2760,6 +2769,8 @@ impl CodeGen {
     }
 
     // The name of `t`'s release (or `retain`) walk (no request).
+    #test(codegen_on("fun main() {}"), Type.TStruct("P", []), true)["__walkr_P"]
+    #test(codegen_on("fun main() {}"), Type.TStruct("P", []), false)["__walkd_P"]
     fun walk_label(self, t: Type, retain: bool) -> str {
         if retain { return "__walkr_" + mono_token(t) }
         return "__walkd_" + mono_token(t)
@@ -2767,6 +2778,8 @@ impl CodeGen {
 
     // The name of the deep walk of an inline `t` (`inline`: of a boxed
     // enum's cell contents) (no request).
+    #test(codegen_on("fun main() {}"), Type.TStruct("P", []), true, true)["__dclonei_P"] // a boxed enum's cell contents
+    #test(codegen_on("fun main() {}"), Type.TStruct("P", []), false, false)["__deepw_P"]
     fun deep_walk_label(self, t: Type, clone: bool, inline: bool) -> str {
         var pre = "__deep"
         if clone { pre = "__dclone" }
@@ -3038,6 +3051,9 @@ impl CodeGen {
     }
 
     // Whether the function `name` is a method (has a receiver).
+    #test(codegen_on("struct P { x: int }\nimpl P {\n    fun get(self) -> int { return self.x }\n}\nfun f() {}"), "P.get")[true]
+    #test(codegen_on("struct P { x: int }\nimpl P {\n    fun get(self) -> int { return self.x }\n}\nfun f() {}"), "f")[false]
+    #test(codegen_on("struct P { x: int }\nimpl P {\n    fun get(self) -> int { return self.x }\n}\nfun f() {}"), "g")[false] // no such function
     fun is_method_fn(self, name: str) -> bool {
         if !self.has_func(name) { return false }
         return match self.sig_of(name).decl.receiver { Some(r) => true, None => false }
@@ -3505,6 +3521,7 @@ impl CodeGen {
     // `__trap_<kind>`, the routine reporting that runtime error with its
     // values (D183), asked for; "" where std.rt has no text for it (a
     // program built without it), the error then reported without them.
+    #test(codegen_on("fun main() {}"), "lindex")[""] // no std.rt to word it: reported without the values
     fun want_trap(var self, kind: str) -> str {
         if !self.has_func(trap_text_fn(kind)) { return "" }
         if !list_has_str(self.trap_vals, kind) { self.trap_vals.push(kind) }
@@ -3514,6 +3531,7 @@ impl CodeGen {
     // The routine an element's bounds check of a list or string (`is_str`)
     // reports through, the index of type `it`: a `uint64`'s written
     // unsigned (`luindex`, `suindex`; MYLA-546).
+    #test(codegen_on("fun main() {}"), true, Type.TInt(64, false))[""]
     fun want_index_trap(var self, is_str: bool, it: Type) -> str {
         let u = match it { Type.TInt(w, sg) => w == 64 && !sg, _ => false }
         if is_str { return self.want_trap(if u { "suindex" } else { "sindex" }) }
@@ -3817,6 +3835,8 @@ impl CodeGen {
         self.emit_fnval_adapter(n)
     }
 
+    #test(codegen_on("fun main() {}"), ExprOrBlock.EB_Expr(expr_of("a + b")), ["a"])[["b"]]
+    #test(codegen_on("fun main() {}"), ExprOrBlock.EB_Block(block_of("{ let x = 1\n y = x + w }")), [])[["y", "w"]] // `x` is bound by the let
     fun free_eb(self, body: ExprOrBlock, bound: [str]) -> [str] {
         return match body {
             ExprOrBlock.EB_Expr(ex) => self.free_expr(ex, bound),
@@ -3876,6 +3896,7 @@ impl CodeGen {
         }
     }
 
+    #test(codegen_on("fun main() {}"), ElseTail.ElseBlock(block_of("{ z = 1 }")), [])[["z"]]
     fun free_else(self, et: ElseTail, bound: [str]) -> [str] {
         return match et {
             ElseTail.ElseBlock(b) => self.free_block(b, bound),
@@ -3883,6 +3904,8 @@ impl CodeGen {
         }
     }
 
+    #test(codegen_on("fun main() {}"), None, [])[[]]
+    #test(codegen_on("fun main() {}"), Some(expr_of("k")), ["k"])[[]]
     fun free_opt(self, oe: Option<Expr>, bound: [str]) -> [str] {
         return match oe {
             Some(e) => self.free_expr(e, bound),
@@ -4536,6 +4559,8 @@ pub fun arms_may_write(cg: CodeGen, arms: [MatchArm], name: str) -> bool {
     return false
 }
 
+#test(codegen_on("[int]"), ExprOrBlock.EB_Expr(expr_of("push(xs, 1)")), "xs")[true]
+#test(codegen_on("[int]"), ExprOrBlock.EB_Block(block_of("{ push(xs, 1) }")), "ys")[false]
 fun may_write_body(cg: CodeGen, b: ExprOrBlock, name: str) -> bool {
     return match b {
         ExprOrBlock.EB_Expr(e) => may_write_expr(cg, e, name),
@@ -4787,6 +4812,7 @@ pub fun args_have_hole(args: [Expr]) -> bool {
     return false
 }
 
+#test(BindElem.BTuple([BindElem.BName("a", 1, 2, no_span()), BindElem.BWild, BindElem.BTuple([BindElem.BName("b", 1, 9, no_span())], 1, 8, no_span())], 1, 1, no_span()))[["a", "b"]]
 fun bind_elem_names(be: BindElem) -> [str] {
     var out: [str] = []
     match be {
@@ -4840,6 +4866,8 @@ fun attrs_have_derive_eq(attrs: [Attribute]) -> bool {
 }
 
 // Whether `attrs` derive the trait `trnm`.
+#test([Attribute { line: 1, col: 1, sp: no_span(), name: "derive", args: [expr_of("Eq"), expr_of("Hash")], outputs: None, label: "" }], "Hash")[true]
+#test([Attribute { line: 1, col: 1, sp: no_span(), name: "test", args: [expr_of("Hash")], outputs: None, label: "" }], "Hash")[false]
 fun attrs_derive(attrs: [Attribute], trnm: str) -> bool {
     for a in attrs {
         if a.name == "derive" {
@@ -5088,6 +5116,9 @@ fun mentions_a_param(t: Type) -> bool {
     }
 }
 
+#test([Type.TInt(32, true), Type.TList(Type.TParam("T"))])[true]
+#test([Type.TInt(32, true)])[false]
+#test([])[false]
 fun any_mentions_a_param(ts: [Type]) -> bool {
     for t in ts {
         if mentions_a_param(t) { return true }
@@ -5385,6 +5416,10 @@ pub fun fold_load_for_reader(line: str, reg: str) -> str {
 
 // `fold_load` (`own_src`: the source must not read %rax) and
 // `fold_load_for_reader`.
+#test("\tmovl 8(%rbx), %eax", "%r12", false)["\tmovl 8(%rbx), %r12d"] // a zero-extending load into the 32-bit register
+#test("\tmovq (%rax), %rax", "%r12", true)[""] // its source reads %rax
+#test("\tmovq (%rax), %rax", "%r12", false)["\tmovq (%rax), %r12"]
+#test("\tmovslq 4(%rbx), %rax", "%xmm0", false)[""] // only a general register
 fun retarget_load(line: str, reg: str, own_src: bool) -> str {
     let full = text_at(line, 0, "\tmovq ") || text_at(line, 0, "\tleaq ")
     let sext = text_at(line, 0, "\tmovslq ") || text_at(line, 0, "\tmovswq ") || text_at(line, 0, "\tmovsbq ")
