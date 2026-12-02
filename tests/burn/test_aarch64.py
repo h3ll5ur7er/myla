@@ -21,7 +21,7 @@ import unittest
 from ._hang import run_watched
 from ._native import CAN_BUILD_NATIVE, SKIP_REASON, assemble, linux_only
 from ._tools import STDLIB_ROOT, native_compiler
-from . import test_builtin_impls, test_named_args, test_implicit_variants, test_variant_values, test_trailing_blocks, test_defer, test_format_specs, test_float_keys, test_float_methods, test_linalg, test_loop_overhead, test_operator_traits, test_register_args, test_router, test_slices, test_time, test_unit_type
+from . import test_builtin_impls, test_named_args, test_implicit_variants, test_variant_values, test_trailing_blocks, test_collecting_blocks, test_defer, test_format_specs, test_float_keys, test_float_methods, test_linalg, test_loop_overhead, test_operator_traits, test_register_args, test_router, test_slices, test_time, test_unit_type
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir, os.pardir))
 
@@ -264,6 +264,8 @@ PROGRAMS["implicit_variants"] = test_implicit_variants.PROGRAM
 PROGRAMS["variant_values"] = test_variant_values.PROGRAM
 # a call's trailing block as its last argument, a lambda (D320)
 PROGRAMS["trailing_blocks"] = test_trailing_blocks.PROGRAM
+# a trailing block that collects into a list (D321)
+PROGRAMS["collecting_blocks"] = test_collecting_blocks.PROGRAM
 # operators between different types, `Neg`, `Index`, `IndexSet` (D200)
 PROGRAMS["operator_traits"] = test_operator_traits.PROGRAM
 # floats' methods (D199) and floats as map keys (D198)

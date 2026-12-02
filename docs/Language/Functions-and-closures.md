@@ -130,7 +130,7 @@ fun main() {
 
 - **Where it isn't one:** in the head of an `if`, `while`, `for` or `match` and in a guard, where `{` starts the body, as for a struct literal: wrap the call in parentheses, `if (twice { 1 }) == 2 { … }`. After a name alone, `{ }` and `{ name: …` start a struct literal (`Point { x: 1, y: 2 }`); after an argument list any block is the trailing one.
 - **The last parameter's:** with defaults before it, the block still goes to the last parameter and the defaults are filled (`later("t") { "made" }` with `fun later(tag: str, sep: str = ": ", make: () -> str = nothing)`).
-- **Errors:** a block whose parameter isn't a function (`a block after a call is its last argument, a function, but 'int32' is expected there`), a block for a function type with parameters that doesn't name them (`the block is a function of 1 parameter(s): write them first, '{ (a) => … }'`), a block after a builtin.
+- **Errors:** a block whose parameter isn't a function (`a block after a call is its last argument, a function or a list, but 'int32' is expected there`), a block for a function type with parameters that doesn't name them (`the block is a function of 1 parameter(s): write them first, '{ (a) => … }'`), a block after a builtin.
 - A block's lambda captures as any lambda does (by value, D93): it can't assign the caller's variables.
 - **Implementation:** the parser keeps the block as the argument `Binary("%block", _, lambda)`; the checker, which knows the parameter's type, makes it the lambda (`infer_block_arg`) and `fill_in` puts it in place, so the interpreter and the backends see an ordinary call with a lambda.
 

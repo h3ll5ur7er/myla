@@ -107,7 +107,7 @@ class TrailingBlocks(unittest.TestCase):
         f = "fun g(n: int) -> int {\n    return n\n}\n\nfun each(xs: [int], f: (int) -> ()) {\n}\n\n"
         cases = {
             "not_a_function": (f + "fun main() {\n    print(g() { 1 })\n}\n",
-                               "a block after a call is its last argument, a function, but 'int32' is expected there"),
+                               "a block after a call is its last argument, a function or a list, but 'int32' is expected there"),
             "parameters_missing": (f + "fun main() {\n    each([1]) { print(1) }\n}\n",
                                    "the block is a function of 1 parameter(s): write them first, '{ (a) => … }'"),
             "in_a_head": (f + "fun main() {\n    if g(1) { 1 } == 1 {\n    }\n}\n", "parse error"),
