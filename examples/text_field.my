@@ -1,0 +1,106 @@
+// What a text field needs from std.font (MYLA-976): where the caret stands
+// at a byte offset, which offset a click lands on, and the rectangles of a
+// selection, drawn on a canvas and printed one character a pixel. Run it
+// from the repository's root, where the test font is; with a file name it
+// also writes the picture as a PNG.
+
+import std.font as font
+import std.draw as draw
+import std.image as image
+import std.fs as fs
+import std.png as png
+import std.process as process
+from std.draw import Canvas, Paint
+
+// The character for a pixel's lightness (0 black to 255 white).
+#test(0)['@']
+#test(255)[' ']
+#test(128)['=']
+fun shade(lightness: int) -> char {
+    let ramp = "@%#*+=-:. "
+    let k = (255 - lightness) * 9 / 255
+    return ramp.chars()[9 - k]
+}
+
+// The canvas as text: a line a row, a character a pixel (its red sample).
+#test(draw.blank(3, 2, image.rgb(255u8, 255u8, 255u8)))[["   ", "   "]]
+fun to_text(c: Canvas) -> [str] {
+    var lines: [str] = []
+    for y in 0..c.image.height {
+        var sb = StringBuilder()
+        for x in 0..c.image.width {
+            sb.append_char(shade(c.image.data[(y * c.image.width + x) * 4] as int))
+        }
+        lines.push(sb.build())
+    }
+    return lines
+}
+
+// The text from byte `start` to byte `end`.
+#test("a text", 2, 6)["text"]
+fun part(s: str, start: int, end: int) -> str {
+    var sb = StringBuilder()
+    sb.append(s, start, end)
+    return sb.build()
+}
+
+fun main() {
+    let path = "tests/burn/data/images/fonts/MylaTestSans.ttf"
+    let Ok(bytes) = fs.read_bytes(path) else {
+        print(f"{path} not found: run this from the repository's root")
+        return
+    }
+    let f = match font.parse(bytes, 0) {
+        Ok(f) => f
+        Err(e) => {
+            print(f"{path}: {e}")
+            return
+        }
+    }
+
+    // two words wrapped at 60 px: each line's bytes, baseline and advance
+    let text = "Caf\u{E9} au lait"
+    let l = font.layout(f, text, 14.0, font.layout_options().with_max_width(60.0))
+    for ln in l.text_lines {
+        print(f"line '{part(text, ln.start, ln.end)}': bytes {ln.start} to {ln.end}, baseline {ln.baseline:.2}, advance {ln.advance:.2}")
+    }
+
+    // a caret at every character boundary: 'é' takes two bytes, so offset 4 is inside it
+    var sb = StringBuilder()
+    for k in 0..text.len() + 1 {
+        let (cx, cy, _) = l.caret(k)
+        sb.append(f" {k}:{cx:.1}/{cy:.0}")
+    }
+    print(f"carets{sb.build()}")
+
+    // clicks: the nearer side of the character under the point
+    for (x, y) in [(2.0f32, 5.0f32), (25.0f32, 5.0f32), (100.0f32, 5.0f32), (8.0f32, 30.0f32)] {
+        print(f"a click at ({x}, {y}) is offset {l.offset_at(x, y)}")
+    }
+
+    // "é au l" selected: a rectangle on each line, and the caret at the selection's end
+    let sel = l.selection_rects(3, 10)
+    for r in sel {
+        print(f"selected: x {r.x:.2}, y {r.y:.2}, {r.w:.2} by {r.h:.2}")
+    }
+    // the field's picture: the selection behind the text, the caret before byte 10
+    var c = draw.blank(64, 33, image.rgb(255u8, 255u8, 255u8))
+    for r in sel {
+        c.fill_rect(2.0 + r.x, 1.0 + r.y, r.w, r.h, Paint.Solid(image.rgb(150u8, 190u8, 255u8)))
+    }
+    var cache = font.glyph_cache(f)
+    c.fill_masks(cache.masks(l, 2.0, 1.0), Paint.Solid(image.rgb(0u8, 0u8, 0u8)))
+    let (cx, cy, ch) = l.caret(10)
+    c.fill_rect(2.0 + cx, 1.0 + cy, 1.0, ch, Paint.Solid(image.rgb(0u8, 0u8, 0u8)))
+    for line in to_text(c) {
+        print(line.trim_end())
+    }
+
+    let argv = process.args()
+    if argv.len() > 1 {
+        match fs.write_bytes(argv[1], png.encode(c.image)) {
+            Ok(()) => print(f"wrote {argv[1]}")
+            Err(e) => print(f"{argv[1]}: {e}")
+        }
+    }
+}

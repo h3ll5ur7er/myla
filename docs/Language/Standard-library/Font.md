@@ -93,15 +93,43 @@ pub fun measure(f: Font, text: str, px: float32) -> (float32, float32)
 pub struct LayoutOptions { max_width: float32, align: Align, line_height: float32, tab: int, kerning: bool }
 pub fun layout_options() -> LayoutOptions   // no wrapping, Align.Left, 1.0, 4, kerned
 pub enum Align { Left, Center, Right }
-pub struct TextLayout { glyphs: [Placed], width: float32, height: float32, lines: int, px: float32 }
-pub struct Placed { glyph: int, x: float32, y: float32 }
+pub struct TextLayout { glyphs: [Placed], width: float32, height: float32, lines: int, px: float32,
+    text_lines: [TextLine], stops: [CaretStop], ascent: float32, descent: float32 }
+pub struct Placed { glyph: int, x: float32, y: float32, offset: int }
+pub struct TextLine { start: int, end: int, baseline: float32, x: float32, advance: float32 }
+pub struct CaretStop { offset: int, x: float32, line: int }
 ```
 
 `layout` places each character's glyph at its pen position: the pen moves by the glyphs' advances and the `kern` table's pairs (with `kerning`), in pixels, unrounded. A line ends at `\n` and, with a `max_width` other than 0, before a word that would pass it; a word wider than `max_width` stays whole on its line. Spaces at a break are dropped; spaces that start a paragraph indent it. A tab moves the pen to the next multiple of `tab` spaces' width. Lines are `line_height` times the font's line height apart (ascender minus descender plus line gap), the first baseline the ascender below the top. They are aligned within `max_width`, or within the widest line without one. Characters below U+0020 other than `\t` and `\n` are left out, and a character the font lacks is its `.notdef` glyph.
 
-The result holds the placed glyphs (not the spaces, tabs and breaks), each at its pen position on its line's baseline from the layout's top left corner; `width`, the widest line's advance (trailing spaces not counted); `height`, from the first line's ascender to the last line's descender; the number of lines (0 for an empty text, 2 for a text that ends in `\n`); and the size. `measure` is `layout` with the default options, as `(width, height)`.
+The result holds the placed glyphs (not the spaces, tabs and breaks), each at its pen position on its line's baseline from the layout's top left corner, with the byte offset in the text of the character it shows; `width`, the widest line's advance (trailing spaces not counted); `height`, from the first line's ascender to the last line's descender; the number of lines (0 for an empty text, 2 for a text that ends in `\n`); and the size. `measure` is `layout` with the default options, as `(width, height)`.
 
 The `with_max_width`, `with_align`, `with_line_height`, `with_tab` and `with_kerning` methods give a changed copy of the options.
+
+## Where every character is
+
+```myla fragment
+// l.caret(offset: int) -> (float32, float32, float32)         (x, y, height): the caret before byte `offset`
+// l.offset_at(x: float32, y: float32) -> int                  the byte offset a click at (x, y) lands on
+// l.selection_rects(start: int, end: int) -> [TextRect]       a rectangle a line for a selected range
+pub struct TextRect { x: float32, y: float32, w: float32, h: float32 }
+```
+
+A text field needs three things a layout's glyphs alone don't give: where its caret stands, which offset a click lands on, and what a selection covers ([[MYLA-976]]). So a layout also keeps every character, spaces, tabs and `\n` included. Each `Placed` glyph has the byte `offset` of its character. `text_lines` are the lines: each line's bytes (`start` to `end`, the spaces and tabs at its end included, the `\n` that ends it not), its `baseline` from the layout's top, its left edge `x` where the alignment put it, and its `advance`, the pen after its last character, trailing spaces included, so that a caret can stand after a trailing space. An empty text has one line too (and `lines` 0), so that its caret has a place. `stops` holds a caret stop for every character and one for the text's end, in the order of their offsets: where the caret stands before it, on which line. `ascent` and `descent` are the font's, in pixels, both positive: a caret reaches that far above and below its baseline.
+
+`l.caret(offset)` is `(x, y, height)`, the caret's top `(x, y)` from the layout's top left corner and its height (`ascent + descent`). Every offset from 0 to the text's length has one: an offset inside a character is that character's start, one before the text 0, one past it the end. At a line that was wrapped the offset after its last character is the next line's first, and the caret stands at that line's start; at a `\n` the caret stands at its line's end, after its trailing spaces. `l.offset_at(x, y)` is the offset a click lands on: the line whose top is the last at or above `y` (above the first line, the first; below the last, the last), and on it the caret stop nearest `x`, the nearer side of the character under the point. On a wrapped line, a click past its end is its last character's start, since the offset after it stands on the next line. `l.selection_rects(start, end)` gives a `TextRect` a line for the bytes from `start` to `end` (either order, clamped to the text): from the caret at the range's first character on that line to the caret after its last, a caret's height tall; an empty range gives none. The rectangles are in floating-point pixels, so they aren't std.image's `Rect`: draw one with `c.fill_rect(x + r.x, y + r.y, r.w, r.h, paint)`.
+
+```myla fragment
+let text = "Caf\u{E9} au lait"
+let l = font.layout(f, text, 14.0, font.layout_options().with_max_width(60.0))  // "Café au " and "lait"
+let (x, y, h) = l.caret(9)          // 0.0, 16.10, 15.64: the second line's start
+let at = l.offset_at(25.0, 5.0)     // 3: before 'é', the nearer side of it
+for r in l.selection_rects(3, 10) { // "é au " on the first line, "l" on the second
+    c.fill_rect(2.0 + r.x, 1.0 + r.y, r.w, r.h, Paint.Solid(image.rgb(150u8, 190u8, 255u8)))
+}
+```
+
+`examples/text_field.my` draws a selection and a caret this way. Offsets stand at characters (Unicode scalar values, UTF-8 boundaries): a letter with a combining accent is two stops, and a cursor that moves by user-perceived characters waits for std.unicode's grapheme clusters ([[MYLA-983]]).
 
 ## The glyph cache and drawing
 
