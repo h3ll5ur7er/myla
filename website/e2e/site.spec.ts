@@ -240,6 +240,16 @@ test('highlighted code without an editor near loads no CodeMirror', async ({ pag
   expect(bodies.filter((b) => b.includes('cm-scroller')).length).toBe(0);
 });
 
+test('the download page offers the Windows tools (MYLA-739)', async ({ page }) => {
+  const file = (name: string, platform: string) => ({ name, platform, size: 2_000_000, sha256: 'ab'.repeat(32) });
+  await page.route('**/downloads/manifest.json', (r) =>
+    r.fulfill({ json: { commit: 'abcdef1234567', date: '2026-12-02', files: [file('myla-x86_64-linux.tar.gz', 'x86_64-linux'), file('myla-x86_64-windows.zip', 'x86_64-windows')] } }),
+  );
+  await page.goto('download');
+  await expect(page.getByRole('link', { name: 'Download myla-x86_64-windows.zip' })).toHaveAttribute('href', 'downloads/myla-x86_64-windows.zip');
+  await expect(page.getByRole('heading', { name: 'Windows x86-64' })).toBeVisible();
+});
+
 test('Import refuses a damaged progress file', async ({ page }) => {
   await page.goto('learn/profile');
   await page.locator('input[type=file]').setInputFiles({ name: 'progress.json', mimeType: 'application/json', buffer: Buffer.from('{"version":1,"solved":null}') });
