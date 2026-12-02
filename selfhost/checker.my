@@ -21,6 +21,7 @@ from .ast import Attribute, TypeExpr, TypeKind, Expr, ExprKind, FieldInit, MapEn
 from .ast import Stmt, StmtKind, Block, ElseTail, BindElem, ExprOrBlock
 from .ast import Pattern, PatternKind, FieldPat, MatchArm, Expected, failure_callee, expected_failure, call_targs
 from .tokens import Note, SrcSpan, no_span, MAX_ERRORS
+from .builtins import B_PRINT, G_NET, B_LEN, B_PUSH, B_POP, B_CONTAINS, B_REMOVE, B_KEYS, B_CHARS, B_APPEND, B_APPEND_BYTE, B_APPEND_CHAR, B_BUILD, G_WRAPPING, is_mutating_method, is_receiver_only_method, suggested_builtins, builtin_codes, code_of, is_method_code, is_raw_memory_code, is_platform_code, is_net_code, is_term_code, is_notify_code, is_wrapping_code
 
 // =========================================================================
 // Types
@@ -283,13 +284,6 @@ fun unknown_function_notes(name: str, cands: [str]) -> [Note] {
 #test()[["bool", "str", "StringBuilder", "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64", "float32", "float64", "char"]]
 pub fun primitive_type_names() -> [str] {
     return ["bool", "str", "StringBuilder", "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64", "float32", "float64", "char"]
-}
-
-// The names of the built-in functions (types.py: _BUILTIN_FUNCS, without the
-// `__` primitives, which are never suggested).
-#test()[["print", "assert", "panic", "unreachable", "len", "push", "pop", "contains", "remove", "keys", "format", "chars", "StringBuilder", "append", "append_byte", "append_char", "build"]]
-fun builtin_func_names() -> [str] {
-    return ["print", "assert", "panic", "unreachable", "len", "push", "pop", "contains", "remove", "keys", "format", "chars", "StringBuilder", "append", "append_byte", "append_char", "build"]
 }
 
 #test([FieldT { name: "x", ty: Type.TInt(32, true) }, FieldT { name: "y", ty: Type.TInt(32, true) }])[["x", "y"]]
@@ -1284,60 +1278,6 @@ pub fun find_op_impl(impls: [OpImpl], tr: str, key: str, lt: Type, rt: Type) -> 
     return None
 }
 
-#test("A")[false]
-#test("B")[false]
-#test("len")[true]
-fun is_builtin_func(name: str) -> bool {
-    return name == "print" || name == "assert" || name == "panic" || name == "unreachable" || name == "len" || name == "push" || name == "pop" || name == "contains" || name == "remove" || name == "keys" || name == "format" || name == "chars" || name == "StringBuilder" || name == "append" || name == "append_byte" || name == "append_char" || name == "build" || name == "__write" || name == "__exit" || name == "__args" || name == "__read_file" || name == "__io_errno" || name == "__run" || name == "__run_stderr" || name == "__run_exit_code" || name == "__run_signal" || name == "__run_errno" || name == "__write_file" || name == "__read" || name == "__poll" || name == "__list_dir" || name == "__mkdir" || name == "__stat" || name == "__getcwd" || name == "__getenv" || name == "__test_dir" || name == "__test_program" || name == "__test_tool" || name == "__sqrt" || name == "__f64_bits" || name == "__f64_from_bits" || name == "__unlink" || name == "__rmdir" || name == "__rename" || name == "__task_cancelled" || name == "__tasks_waiting" || name == "__yield" || name == "__sleep" || name == "__clock_ns" || name == "__sleep_ns" || name == "__cancel_after" || name == "__disarm" || name == "__wait_readable" || name == "__wait_writable" || name == "__wait_either" || name == "__wait_socket" || name == "__spawn" || name == "__run_with" || name == "__spawn_with" || name == "__reap" || name == "__kill" || name == "__close" || name == "__str_to_bytes" || name == "__bytes_to_str" || name == "__read_bytes" || name == "__write_bytes" || is_platform_primitive(name) || is_raw_memory_primitive(name) || is_notify_primitive(name) || is_wrapping_method(name)
-}
-
-// Whether `name` is one of the integers' builtin methods that wrap on purpose
-// (D175, MYLA-395): `wrapping_add`, `wrapping_sub`, `wrapping_mul` and
-// `wrapping_neg`, one instruction natively and never checked for overflow.
-#test("wrapping_add")[true]
-#test("wrapping_neg")[true]
-#test("wrapping_pow")[false]
-pub fun is_wrapping_method(name: str) -> bool {
-    return name == "wrapping_add" || name == "wrapping_sub" || name == "wrapping_mul" || name == "wrapping_neg"
-}
-
-// The primitives of std.task's notifiers (MYLA-387): a notifier, a wake of
-// one or all of its waiters, its generation, a wait (`__waiter`, then
-// `__park`, awaited, then `__woken`) and its close (D181), each a function
-// of std.rt and in the interpreter its scheduler's.
-#test("__park")[true]
-#test("__notify")[true]
-#test("__sleep")[false]
-pub fun is_notify_primitive(name: str) -> bool {
-    return name == "__notifier" || name == "__notify" || name == "__notify_gen" || name == "__waiter" || name == "__park" || name == "__woken" || name == "__notifier_close"
-}
-
-// The platform primitives of MYLA-336: entropy, file descriptors and
-// children with pipes, MYLA-334's wall clock, MYLA-378's stat of a path and
-// MYLA-841's link read, each a function of std.rt (`__open` is `std.rt.open`) over std.platform,
-// and in the interpreter the host's own.
-#test("__open")[true]
-#test("__wall_ns")[true]
-#test("__path_stat")[true]
-#test("__read_link")[true]
-#test("__read")[false]
-pub fun is_platform_primitive(name: str) -> bool {
-    return name == "__random_bytes" || name == "__open" || name == "__seek" || name == "__fstat" || name == "__path_stat" || name == "__read_link" || name == "__spawn_piped" || name == "__try_reap" || name == "__wall_ns" || name == "__poll_write" || is_net_primitive(name) || is_term_primitive(name)
-}
-
-// The terminal and signal primitives of MYLA-350 (std.term's and
-// std.signal's), platform primitives too: each a function of std.rt over
-// std.platform's, and in the interpreter the host's own.
-#test("__term_raw")[true]
-#test("__signal_take")[true]
-#test("__term_vt")[true]
-#test("__term_cbreak")[true]
-#test("__terminal")[false]
-pub fun is_term_primitive(name: str) -> bool {
-    if name.len() < 9 || name[0] != '_' || name[1] != '_' { return false }
-    return name == "__term_is_tty" || name == "__term_size" || name == "__term_get" || name == "__term_set" || name == "__term_raw" || name == "__term_cbreak" || name == "__term_vt" || name == "__signal_listen" || name == "__signal_take"
-}
-
 // A terminal or signal primitive's parameters, as its messages show them
 // and as types, and its result type.
 #test("__term_get")[("fd: int", [Type.TInt(32, true)], Type.TStr)]
@@ -1349,30 +1289,6 @@ fun term_primitive_sig(name: str) -> (str, [Type], Type) {
     if name == "__signal_listen" { return ("on: int", [i], i) }
     if name == "__signal_take" { return ("h: int", [i], i) }
     return ("fd: int", [i], i)
-}
-
-// The socket primitives of MYLA-346 (std.net's), platform primitives too:
-// each a function of std.rt over std.platform's socket functions, and in
-// the interpreter the host's own. The reactor's wait for a socket,
-// `__wait_socket`, is awaited, as `__wait_readable` is. A lot's (MYLA-468,
-// std.http's): sockets parked on the reactor with no task, natively
-// std.rt's, interpreted the interpreter's own.
-#test("__sock_open")[true]
-#test("__net_config")[true]
-#test("__sock_park")[true]
-#test("__wait_socket")[false]
-pub fun is_net_primitive(name: str) -> bool {
-    if name.len() < 7 || name[0] != '_' || name[1] != '_' { return false }
-    return name == "__sock_open" || name == "__sock_set_nonblocking" || name == "__sock_bind" || name == "__sock_listen" || name == "__sock_accept" || name == "__sock_connect" || name == "__sock_error" || name == "__sock_send" || name == "__sock_recv" || name == "__sock_send_to" || name == "__sock_recv_from" || name == "__sock_addr" || name == "__sock_shutdown" || name == "__sock_option" || name == "__sock_poll" || name == "__sock_close" || name == "__net_config" || is_lot_primitive(name)
-}
-
-// A lot's primitives (MYLA-468): `__sock_lot(n)`, `__sock_park(lot, h,
-// deadline, tag, events)` (MYLA-833: 1 until readable, 2 until writable), `__sock_ready(lot)`, `__sock_expired(lot, now)`,
-// `__sock_tag(h)`, `__sock_lot_close(lot)`.
-#test("__sock_lot_close")[true]
-#test("__sock_poll")[false]
-pub fun is_lot_primitive(name: str) -> bool {
-    return name == "__sock_lot" || name == "__sock_park" || name == "__sock_ready" || name == "__sock_expired" || name == "__sock_tag" || name == "__sock_lot_close"
 }
 
 // A socket primitive's parameters, as its messages show them and as types,
@@ -1403,14 +1319,6 @@ fun net_primitive_sig(name: str) -> (str, [Type], Type) {
     if name == "__sock_expired" { return ("lot: int, now: int64", [i, w], i) }
     if name == "__sock_tag" { return ("h: int", [i], w) }
     return ("which: int", [i], s)
-}
-
-// The raw-memory primitives the runtime written in Myla needs (MYLA-162's
-// prototype, D117): addresses as `int64`, in native code only.
-#test("__load8")[true]
-#test("__load")[false]
-pub fun is_raw_memory_primitive(name: str) -> bool {
-    return name == "__load8" || name == "__load64" || name == "__store8" || name == "__store64" || name == "__alloc" || name == "__addr_of" || name == "__str_of" || name == "__copy_bytes" || name == "__equal_bytes" || name == "__syscall" || name == "__syscall5" || name == "__set_io_errno" || name == "__free" || name == "__environ" || name == "__set_run_status" || name == "__set_run_stderr" || name == "__argv" || name == "__load32" || name == "__store32" || name == "__list_addr" || name == "__list_of" || name == "__rotl" || name == "__rt_addr" || name == "__rt_get" || name == "__bsr64" || name == "__trap_oom" || name == "__rt_waddr" || name == "__cas64" || name == "__xchg64" || name == "__fetch_add64" || name == "__pause" || name == "__run_frame" || name == "__f64_round" || name == "__load_acq64" || name == "__store_rel64" || name == "__call_code"
 }
 
 // The error for a program's call of the raw-memory primitive `name`.
@@ -2806,6 +2714,9 @@ pub struct Checker {
     task_col: int32,
     task_sp: SrcSpan,
     task_node: int32,
+    // each builtin's code (`builtins.builtin_codes`, D346): built here once,
+    // shared by the interpreter and the code generator
+    bcodes: [str: int32],
 }
 
 fun new_checker(decls: [Decl]) -> Checker {
@@ -2827,7 +2738,7 @@ fun new_checker(decls: [Decl]) -> Checker {
         call_kind: "", call_kind_id: -1, targs_taken: -1, open_at: -1, col_open: [], col_lits: [], builders: [], tp_fields: [:], tp_fields_ready: false, prelude_needed: false, lazy_prelude: [:], call_target: "", call_mutates: false, fun_name: "", handovers: [:], become_words: [], passed_on: [],
         actors: [:], conc_line: 0, conc_col: 0, conc_sp: no_span(), conc_node: -1, in_async: false, self_assignable: false, actor_self: "", builtin_as_method: false, cur_key: "",
         lams: [], awaited: [:], call_key: "", call_async: false, suspended: -1, task_init: false, in_guard: false, neg_lit: -1,
-        task_line: 0, task_col: 0, task_sp: no_span(), task_node: -1, fill_decls: [:], renames: [:], mutating_calls: [:],
+        task_line: 0, task_col: 0, task_sp: no_span(), task_node: -1, bcodes: builtin_codes(), fill_decls: [:], renames: [:], mutating_calls: [:],
     }
 }
 
@@ -3342,12 +3253,19 @@ impl Checker {
     fun callable_names(self) -> [str] {
         var out: [str] = []
         for f in self.functions { out.push(f.name) }
-        for b in builtin_func_names() {
-            if !builtin_method_name(b) { out.push(b) }
-        }
+        for b in suggested_builtins(self.bcodes) { out.push(b) }
         for nm in self.scope_names() { out.push(nm) }
         return out
     }
+    // The code of the builtin `name` in the one table (`builtins.my`, D346),
+    // 0 for a name that is no builtin's.
+    #test(checker_on("[int]"), "print")[B_PRINT]
+    #test(checker_on("[int]"), "__sock_send")[G_NET]
+    #test(checker_on("[int]"), "main")[0]
+    fun builtin_code(self, name: str) -> int32 {
+        return code_of(self.bcodes, name)
+    }
+
     // The names a type can be (types.py: _type_names).
     #test(checker_on("[int]"))[["bool", "str", "StringBuilder", "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64", "float32", "float64", "char", "int", "float"]]
     fun type_names(self) -> [str] {
@@ -3561,7 +3479,7 @@ impl Checker {
             }
             if !handled {
                 let name = decl_kind_name(decl)
-                if is_builtin_func(name) {
+                if self.builtin_code(name) != 0 {
                     self.redefined[name] = true
                     fail = Some(terr_at(ln, cl, sp, format("cannot redefine builtin '{}'", name)))
                 } else if seen.contains(name) {
@@ -4070,7 +3988,7 @@ impl Checker {
             // review of 2026-11-06, R3: the program's `len` was called by the
             // standard library's own code, natively)
             for m in methods {
-                if builtin_method(target, m.name) {
+                if builtin_method(target, self.builtin_code(m.name)) {
                     self.record(terr_at(m.line, m.col, m.sp, format("'{}' is a builtin method of '{}': an impl can't define it", m.name, type_name(target))))?
                     self.lose_impl(methods, trait_name)
                     return Ok(0)
@@ -4947,7 +4865,7 @@ impl Checker {
             return self.infer_fun_value(e, ident)
         }
         if self.redefined.contains(ident) { return Err(poisoned()) }
-        if is_builtin_func(ident) { return Err(terr_at(e.line, e.col, e.sp, format("'{}' cannot be used as a value here", ident))) }
+        if self.builtin_code(ident) != 0 { return Err(terr_at(e.line, e.col, e.sp, format("'{}' cannot be used as a value here", ident))) }
         return Err(with_notes(terr_at(e.line, e.col, e.sp, format("unknown name '{}'", ident)), did_you_mean(ident, self.value_names())))
     }
 
@@ -10762,8 +10680,9 @@ impl Checker {
                     if !ok || prims.len() == 0 { return Err(terr_at(a.line, a.col, a.sp, "only 'primitive' takes a list, of the primitives it silences: '#allow(primitive(__poll, __spawn))'")) }
                     for p in prims {
                         let pname = match p.kind { ExprKind.Name(n) => n, _ => "" }
-                        if pname == "" || !is_builtin_func(pname) || !starts_with_dunder(pname) { return Err(terr_at(p.line, p.col, p.sp, "'#allow(primitive(…))' lists primitives, such as '__poll'")) }
-                        if is_raw_memory_primitive(pname) { return Err(terr_at(p.line, p.col, p.sp, format("'{}' reads or writes raw memory, which is an error outside the standard library: '#allow' silences warnings only", pname))) }
+                        let pc = self.builtin_code(pname)
+                        if pname == "" || pc == 0 || !starts_with_dunder(pname) { return Err(terr_at(p.line, p.col, p.sp, "'#allow(primitive(…))' lists primitives, such as '__poll'")) }
+                        if is_raw_memory_code(pc) { return Err(terr_at(p.line, p.col, p.sp, format("'{}' reads or writes raw memory, which is an error outside the standard library: '#allow' silences warnings only", pname))) }
                     }
                 },
                 _ => { return Err(terr_at(a.line, a.col, a.sp, "'#allow' takes warning names, as in '#allow(primitive)' or '#allow(primitive(__poll))'")) },
@@ -11705,10 +11624,10 @@ impl Checker {
                 // a builtin function called as a method of its first argument
                 // (`xs.push(v)` is `push(xs, v)`, D103, MYLA-221), unless the
                 // type has a method of that name of its own
-                if builtin_method_name(field) {
+                if is_method_code(self.builtin_code(field)) {
                     let rt = self.expect_value(target, None)?
                     let own = match self.type_key(rt) { Some(k) => match self.method_sig(k, field) { Some(sg) => true, None => false }, None => false }
-                    if builtin_method(rt, field) && !own {
+                    if builtin_method(rt, self.builtin_code(field)) && !own {
                         var all = [target]
                         for a in args { all.push(a) }
                         self.builtin_as_method = true
@@ -11723,19 +11642,68 @@ impl Checker {
         if name == "" { return self.infer_indirect_call(e, callee, args) }
         if name == COLLECT && self.collects.contains(e.id) { return self.infer_collect(e, args) }
         if self.redefined.contains(name) { return Err(poisoned()) }   // written against the left-out redefinition (MYLA-110)
-        if starts_with_dunder(name) && is_builtin_func(name) {
+        let bc = self.builtin_code(name)
+        if starts_with_dunder(name) && bc != 0 {
             // raw memory outside the standard library: an error (the review
             // of 2026-11-06, R4: natively a bare crash); the others warn (D100)
-            if is_raw_memory_primitive(name) && !self.primitives && !self.in_std() { return Err(raw_memory_call(callee, name)) }
+            if is_raw_memory_code(bc) && !self.primitives && !self.in_std() { return Err(raw_memory_call(callee, name)) }
             self.warn_primitive(callee, name)
         }
-        if !as_method && builtin_method_name(name) { return Err(function_form(callee, name)) }
-        if is_builtin_func(name) && self.func_idx(name) < 0 {
+        if !as_method && is_method_code(bc) { return Err(function_form(callee, name)) }
+        if bc != 0 && self.func_idx(name) < 0 {
             by_position(args)?
             // a builtin takes no trailing block (D320)
             for a in args { if is_block_arg(a) { return Err(terr_at(a.line, a.col, a.sp, format("a block after a call is its last argument, a function or a list, which builtin '{}' doesn't take", name))) } }
         }
 
+        if self.is_task_cancel(name) {
+            // what the back ends know it by, inside std.task too (MYLA-388)
+            if name != "std$task$cancel" {
+                self.renames[callee.id] = "std$task$cancel"
+                self.fill_decls[self.cur_decl] = true
+            }
+            return self.infer_task_cancel(e, args)
+        }
+        if bc != 0 { return self.infer_builtin_call(e, name, bc, args, expected) }
+
+        let fi = self.func_idx(name)
+        self.called[name] = true
+        if fi < 0 {
+            match prelude_variant_enum(name) {
+                Some(en) => {
+                    let shadowed = match self.lookup(name) { Some(b) => true, None => false }
+                    if !shadowed { return Ok(Some(self.infer_variant_ctor(e, en, name, args, expected)?)) }
+                },
+                None => {},
+            }
+            return Err(with_notes(terr_at(e.line, e.col, e.sp, format("unknown function '{}'", name)), unknown_function_notes(name, self.callable_names())))
+        }
+        let sig = self.functions[fi]
+        if sig.type_params.len() > 0 {
+            let gr = self.infer_generic_call(e, name, sig, args, expected)?
+            self.mark_call(e, "function", name, sig_mutates(sig), "", sig.decl.is_async)
+            return Ok(gr)
+        }
+        if call_targs(e).len() > 0 { return Err(not_generic(e, format("function '{}'", name))) }
+        let args = self.positional_args(e, sig.decl.params, 0, args, format("function '{}'", name))?
+        self.call_arity(e, sig, 0, args.len(), format("function '{}'", name))?
+        var i = 0
+        while i < args.len() {
+            if !has_error(sig.params[i]) {   // else the parameter's type failed (MYLA-110)
+                let at = self.expect_value(args[i], Some(sig.params[i]))?
+                if !type_eq(at, sig.params[i]) { return Err(terr_at(args[i].line, args[i].col, args[i].sp, format("argument type mismatch in call to '{}': expected '{}', found '{}'", name, type_name(sig.params[i]), type_name(at)))) }
+            }
+            i = i + 1
+        }
+        self.mark_call(e, "function", name, sig_mutates(sig), "", sig.decl.is_async)
+        return Ok(sig.ret)
+    }
+
+    // The call of the builtin `name`, whose code `bc` (the one table,
+    // D346) isn't 0: its typing, a branch per builtin or family (MYLA-181:
+    // `infer_call` compared every name it met with each builtin's).
+    #test(checker_on("[int]"), expr_of("print(1)"), "print", B_PRINT, [expr_of("1")], None)[Ok(None)]
+    fun infer_builtin_call(var self, e: Expr, name: str, bc: int32, args: [Expr], expected: Option<Type>) -> Result<Option<Type>, CheckErr> {
         if name == "print" {
             if args.len() != 1 { return Err(terr_at(e.line, e.col, e.sp, "print() takes exactly one argument")) }
             let at = self.expect_value(args[0], None)?
@@ -11864,7 +11832,7 @@ impl Checker {
         // `__store_rel64(p, v)` (the 8 bytes at `p` read with acquire, written
         // with release ordering: nothing after the read is seen before it,
         // nothing before the write after it; MYLA-267)
-        if is_raw_memory_primitive(name) {
+        if is_raw_memory_code(bc) {
             let i64 = Type.TInt(64, true)
             if name == "__rt_addr" || name == "__rt_get" || name == "__rt_waddr" {
                 var want_n = 1
@@ -12052,8 +12020,8 @@ impl Checker {
             if name == "__reap" { return Ok(Some(t_int())) }
             return Ok(None)
         }
-        if is_platform_primitive(name) { return self.infer_platform_primitive(e, name, args) }
-        if is_notify_primitive(name) { return self.infer_notify_primitive(e, name, args) }
+        if is_platform_code(bc) { return self.infer_platform_primitive(e, name, args) }
+        if is_notify_code(bc) { return self.infer_notify_primitive(e, name, args) }
         if name == "__run_stderr" {
             if args.len() > 0 { return Err(terr_at(e.line, e.col, e.sp, "__run_stderr() takes no arguments")) }
             return Ok(Some(Type.TList(t_byte())))
@@ -12135,14 +12103,6 @@ impl Checker {
             if !is_str(at) { return Err(terr_at(e.line, e.col, e.sp, format("chars() requires a string, found '{}'", type_name(at)))) }
             return Ok(Some(Type.TList(Type.TChar)))
         }
-        if self.is_task_cancel(name) {
-            // what the back ends know it by, inside std.task too (MYLA-388)
-            if name != "std$task$cancel" {
-                self.renames[callee.id] = "std$task$cancel"
-                self.fill_decls[self.cur_decl] = true
-            }
-            return self.infer_task_cancel(e, args)
-        }
         // `__cancel_after(a, ms)` (D124, `task.timeout`): the child of the
         // `async let` named `a` cancelled after `ms` milliseconds; the cell
         // `__disarm(cell)` reads (whether that hadn't happened yet)
@@ -12164,40 +12124,8 @@ impl Checker {
         if name == "contains" || name == "remove" || name == "keys" { return self.infer_map_builtin(e, name, args) }
         if name == "format" { return Ok(Some(self.infer_format(e, args)?)) }
         if name == "StringBuilder" || name == "append" || name == "append_byte" || name == "append_char" || name == "build" { return self.infer_string_builder(e, name, args) }
-        if is_wrapping_method(name) { return self.infer_wrapping(e, name, args) }
-        if is_builtin_func(name) { return self.infer_intrinsic(e, name, args) }
-
-        let fi = self.func_idx(name)
-        self.called[name] = true
-        if fi < 0 {
-            match prelude_variant_enum(name) {
-                Some(en) => {
-                    let shadowed = match self.lookup(name) { Some(b) => true, None => false }
-                    if !shadowed { return Ok(Some(self.infer_variant_ctor(e, en, name, args, expected)?)) }
-                },
-                None => {},
-            }
-            return Err(with_notes(terr_at(e.line, e.col, e.sp, format("unknown function '{}'", name)), unknown_function_notes(name, self.callable_names())))
-        }
-        let sig = self.functions[fi]
-        if sig.type_params.len() > 0 {
-            let gr = self.infer_generic_call(e, name, sig, args, expected)?
-            self.mark_call(e, "function", name, sig_mutates(sig), "", sig.decl.is_async)
-            return Ok(gr)
-        }
-        if call_targs(e).len() > 0 { return Err(not_generic(e, format("function '{}'", name))) }
-        let args = self.positional_args(e, sig.decl.params, 0, args, format("function '{}'", name))?
-        self.call_arity(e, sig, 0, args.len(), format("function '{}'", name))?
-        var i = 0
-        while i < args.len() {
-            if !has_error(sig.params[i]) {   // else the parameter's type failed (MYLA-110)
-                let at = self.expect_value(args[i], Some(sig.params[i]))?
-                if !type_eq(at, sig.params[i]) { return Err(terr_at(args[i].line, args[i].col, args[i].sp, format("argument type mismatch in call to '{}': expected '{}', found '{}'", name, type_name(sig.params[i]), type_name(at)))) }
-            }
-            i = i + 1
-        }
-        self.mark_call(e, "function", name, sig_mutates(sig), "", sig.decl.is_async)
-        return Ok(sig.ret)
+        if is_wrapping_code(bc) { return self.infer_wrapping(e, name, args) }
+        return self.infer_intrinsic(e, name, args)
     }
 
     #test(checker_on("enum E { A, B(int) }"), expr_of("a.b[0]"), "pop", [Expr { id: 5, line: 7, col: 17, sp: SrcSpan { sline: 7, scol: 17, eline: 7, ecol: 19 }, kind: ExprKind.Name("xs") }])[Err(CheckErr { line: 7, col: 17, sp: SrcSpan { sline: 7, scol: 17, eline: 7, ecol: 19 }, msg: "unknown name 'xs'", decl: -1, notes: [] })]
@@ -12339,7 +12267,7 @@ impl Checker {
         return Ok(None)
     }
 
-    // MYLA-336's primitives (`is_platform_primitive`): `__random_bytes(n)`,
+    // MYLA-336's primitives (`is_platform_code`): `__random_bytes(n)`,
     // `__open(path, flags, mode)`, `__seek(fd, offset, whence)`,
     // `__fstat(fd)`, `__spawn_piped(program, argv, opts)`, `__try_reap(pid)`,
     // MYLA-334's `__wall_ns()`, MYLA-378's `__path_stat(path, follow)` and
@@ -12350,12 +12278,13 @@ impl Checker {
         var want: [Type] = [t_int()]
         var shape = "n: int"
         var result = Type.TList(t_byte())
-        if is_net_primitive(name) {
+        let bc = self.builtin_code(name)
+        if is_net_code(bc) {
             let sig = net_primitive_sig(name)
             shape = sig.0
             want = sig.1
             result = sig.2
-        } else if is_term_primitive(name) {
+        } else if is_term_code(bc) {
             let sig = term_primitive_sig(name)
             shape = sig.0
             want = sig.1
@@ -12405,7 +12334,7 @@ impl Checker {
         return Ok(Some(result))
     }
 
-    // MYLA-387's primitives (`is_notify_primitive`): `__notifier()`,
+    // MYLA-387's primitives (`G_NOTIFY`): `__notifier()`,
     // `__notify(n, all)` (whether `n` is open, D181), `__notify_gen(n)`,
     // `__waiter(n, since, ms)`, `await __park(w)` (it suspends),
     // `__woken(w)` and `__notifier_close(n)`
@@ -13584,7 +13513,7 @@ impl Effects {
                 match c.kind {
                     ExprKind.GetField(recv, bm) => {
                         let root = self_field(recv)
-                        if root != "" && (mutating_builtin(bm) || self.mutators.contains(e.id)) { self.changes = add_name(self.changes, root) }
+                        if root != "" && (is_mutating_method(bm) || self.mutators.contains(e.id)) { self.changes = add_name(self.changes, root) }
                     },
                     _ => {},
                 }
@@ -13764,20 +13693,11 @@ impl Reads {
     }
 }
 
-// Whether the builtin method `m` changes its receiver (`push`, `pop`,
-// `remove`, `append`, `append_byte`, `append_char`).
-#test("push")[true]
-#test("len")[false]
-#test("append_char")[true]
-pub fun mutating_builtin(m: str) -> bool {
-    return m == "push" || m == "pop" || m == "remove" || m == "append" || m == "append_byte" || m == "append_char"
-}
-
 // A builtin that is a method called as a function (`push(xs, v)`): its
 // function form went (D103, MYLA-221); the error names the method.
 fun function_form(at: Expr, name: str) -> CheckErr {
     var msg = format("'{}' is a method: call it as 'x.{}(…)'", name, name)
-    if receiver_only(name) { msg = format("'{}' is a method: call it as 'x.{}()'", name, name) }
+    if is_receiver_only_method(name) { msg = format("'{}' is a method: call it as 'x.{}()'", name, name) }
     return with_notes(terr_at(at.line, at.col, at.sp, msg), [Note { label: "help", msg: "`scripts/to_methods.py FILE` rewrites a file's calls", line: 0, col: 0, sp: no_span() }])
 }
 
@@ -13791,39 +13711,25 @@ fun method_arity(name: str, n: int32) -> str {
     return format("{}() takes {} arguments", name, n)
 }
 
-// Whether the builtin method `m` takes nothing but its receiver.
-#test("len")[true]
-#test("push")[false]
-fun receiver_only(m: str) -> bool {
-    return m == "len" || m == "pop" || m == "keys" || m == "chars" || m == "build" || m == "wrapping_neg"
-}
-
-// Whether `m` names a builtin function that is also a method (D103,
-// MYLA-221).
-#test("push")[true]
-#test("print")[false]
-pub fun builtin_method_name(m: str) -> bool {
-    return m == "len" || m == "push" || m == "pop" || m == "contains" || m == "remove" || m == "keys" || m == "chars" || m == "append" || m == "append_byte" || m == "append_char" || m == "build" || is_wrapping_method(m)
-}
-
-// Whether the builtin function `m` is a method of a receiver of type `t`:
+// Whether the builtin of code `c` is a method of a receiver of type `t`:
 // `len` of lists, maps, strings and builders, `push` and `pop` of lists,
 // `contains`, `remove` and `keys` of maps, `chars` of strings, `append`,
 // `append_byte`, `append_char` and `build` of builders (D103, MYLA-221,
 // MYLA-390), `wrapping_add`, `wrapping_sub`, `wrapping_mul` and
 // `wrapping_neg` of integers (D175).
-#test(Type.TList(Type.TStr), "push")[true]
-#test(Type.TStr, "push")[false]
-#test(Type.TSB, "len")[true]
-#test(Type.TInt(8, false), "wrapping_mul")[true]
-#test(Type.TChar, "wrapping_add")[false]
-pub fun builtin_method(t: Type, m: str) -> bool {
+#test(Type.TList(Type.TStr), B_PUSH)[true]
+#test(Type.TStr, B_PUSH)[false]
+#test(Type.TSB, B_LEN)[true]
+#test(Type.TInt(8, false), G_WRAPPING)[true]
+#test(Type.TChar, G_WRAPPING)[false]
+#test(Type.TList(Type.TStr), 0)[false]
+pub fun builtin_method(t: Type, c: int32) -> bool {
     return match t {
-        Type.TInt(w, s) => is_wrapping_method(m),
-        Type.TList(el) => m == "len" || m == "push" || m == "pop",
-        Type.TMap(k, v) => m == "len" || m == "contains" || m == "remove" || m == "keys",
-        Type.TStr => m == "len" || m == "chars",
-        Type.TSB => m == "len" || m == "append" || m == "append_byte" || m == "append_char" || m == "build",
+        Type.TInt(w, s) => c == G_WRAPPING,
+        Type.TList(el) => c == B_LEN || c == B_PUSH || c == B_POP,
+        Type.TMap(k, v) => c == B_LEN || c == B_CONTAINS || c == B_REMOVE || c == B_KEYS,
+        Type.TStr => c == B_LEN || c == B_CHARS,
+        Type.TSB => c == B_LEN || c == B_APPEND || c == B_APPEND_BYTE || c == B_APPEND_CHAR || c == B_BUILD,
         _ => false,
     }
 }
@@ -14065,7 +13971,7 @@ impl Reentrancy {
                 match callee.kind {
                     ExprKind.GetField(recv, m) => {
                         let root = self_field(recv)
-                        if root != "" && (mutating_builtin(m) || self.mutators.contains(c.id)) { return [root] }
+                        if root != "" && (is_mutating_method(m) || self.mutators.contains(c.id)) { return [root] }
                     },
                     _ => {},
                 }
