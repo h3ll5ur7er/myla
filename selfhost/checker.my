@@ -21,7 +21,7 @@ from .ast import Attribute, TypeExpr, TypeKind, Expr, ExprKind, FieldInit, MapEn
 from .ast import Stmt, StmtKind, Block, ElseTail, BindElem, ExprOrBlock
 from .ast import Pattern, PatternKind, FieldPat, MatchArm, Expected, failure_callee, expected_failure, call_targs
 from .tokens import Note, SrcSpan, no_span, MAX_ERRORS
-from .builtins import B_PRINT, G_NET, B_LEN, B_PUSH, B_POP, B_CONTAINS, B_REMOVE, B_KEYS, B_CHARS, B_APPEND, B_APPEND_BYTE, B_APPEND_CHAR, B_BUILD, G_WRAPPING, is_mutating_method, is_receiver_only_method, builtin_codes, code_of, is_method_code, is_raw_memory_code, is_platform_code, is_net_code, is_term_code, is_notify_code, is_wrapping_code
+from .builtins import B_PRINT, G_NET, B_LEN, B_PUSH, B_POP, B_CONTAINS, B_REMOVE, B_KEYS, B_CHARS, B_APPEND, B_APPEND_BYTE, B_APPEND_CHAR, B_BUILD, G_WRAPPING, is_mutating_method, is_receiver_only_method, suggested_builtins, builtin_codes, code_of, is_method_code, is_raw_memory_code, is_platform_code, is_net_code, is_term_code, is_notify_code, is_wrapping_code
 
 // =========================================================================
 // Types
@@ -284,13 +284,6 @@ fun unknown_function_notes(name: str, cands: [str]) -> [Note] {
 #test()[["bool", "str", "StringBuilder", "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64", "float32", "float64", "char"]]
 pub fun primitive_type_names() -> [str] {
     return ["bool", "str", "StringBuilder", "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64", "float32", "float64", "char"]
-}
-
-// The names of the built-in functions (types.py: _BUILTIN_FUNCS, without the
-// `__` primitives, which are never suggested).
-#test()[["print", "assert", "panic", "unreachable", "len", "push", "pop", "contains", "remove", "keys", "format", "chars", "StringBuilder", "append", "append_byte", "append_char", "build"]]
-fun builtin_func_names() -> [str] {
-    return ["print", "assert", "panic", "unreachable", "len", "push", "pop", "contains", "remove", "keys", "format", "chars", "StringBuilder", "append", "append_byte", "append_char", "build"]
 }
 
 #test([FieldT { name: "x", ty: Type.TInt(32, true) }, FieldT { name: "y", ty: Type.TInt(32, true) }])[["x", "y"]]
@@ -3260,9 +3253,7 @@ impl Checker {
     fun callable_names(self) -> [str] {
         var out: [str] = []
         for f in self.functions { out.push(f.name) }
-        for b in builtin_func_names() {
-            if !is_method_code(self.builtin_code(b)) { out.push(b) }
-        }
+        for b in suggested_builtins(self.bcodes) { out.push(b) }
         for nm in self.scope_names() { out.push(nm) }
         return out
     }

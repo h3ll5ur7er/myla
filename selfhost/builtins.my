@@ -223,6 +223,30 @@ pub fun is_method_code(c: int32) -> bool {
     return c == G_WRAPPING || (c >= B_LEN && c <= B_BUILD && c != B_FORMAT && c != B_STRINGBUILDER)
 }
 
+// The builtin functions an unknown function's message may suggest: those
+// that are neither primitives nor methods, in the order of their codes.
+#test(builtin_codes())[["print", "assert", "panic", "unreachable", "format", "StringBuilder"]]
+#test([:])[[]]
+pub fun suggested_builtins(codes: [str: int32]) -> [str] {
+    var names: [str] = []
+    var order: [int32] = []
+    for (nm, c) in codes.items() {
+        if is_method_code(c) || (nm.len() > 2 && nm[0] == '_' && nm[1] == '_') { continue }
+        // insert in the order of the codes
+        var i = names.len()
+        names.push(nm)
+        order.push(c)
+        while i > 0 && order[i - 1] > c {
+            names[i] = names[i - 1]
+            order[i] = order[i - 1]
+            i -= 1
+        }
+        names[i] = nm
+        order[i] = c
+    }
+    return names
+}
+
 // Whether the builtin method `m` changes its receiver (`push`, `pop`,
 // `remove`, `append`, `append_byte`, `append_char`): by name, since the
 // checker's and the back end's walks that ask have no table at hand.
