@@ -2808,7 +2808,7 @@ struct Lot {
 fun lot_made(o: ServerOptions, tally: Tally) -> Lot {
     let n = task.notifier()
     let pending = Pending { begun: [:], held: 0, room: body_room(o), order: [], first: 0, queued: [:] }
-    let sends = Sends { kept: [:], held: 0, room: send_room(o) }
+    let sends = Sends { kept: [:], held: 0, room: send_room(o), workers: worker_count(o), selves: 0 }
     return Lot { id: __sock_lot(n.id), ready: n, pending: pending, sends: sends, tally: tally }
 }
 
@@ -3391,13 +3391,19 @@ fun send_room(o: ServerOptions) -> int64 {
 // The responses of a server's parked connections that their sockets
 // didn't take at once (MYLA-833), by the connection's handle, which its
 // workers share; the bytes they hold (`held`, `send_bytes`) within `room`
-// (`send_room`), past which a worker sends a response itself, as before.
-// A response is gone on with here (`resume`), so that its bytes aren't
+// (`send_room`), past which a worker sends a response itself, as before,
+// and `selves` of the `workers` do. The last worker that doesn't never
+// does (MYLA-927): it parks its response within twice the room, so that a
+// parked response always has a worker to go on with it, though every
+// other one waits on a client that reads that parked one first. A
+// response is gone on with here (`resume`), so that its bytes aren't
 // copied out and back each time its socket takes more.
 actor Sends {
     kept: [int: Sending],
     held: int64,
     room: int64,
+    workers: int,
+    selves: int,
 }
 
 // What became of a parked response gone on with (`Sends.resume`).
@@ -3412,10 +3418,17 @@ enum Resent {
 
 impl Sends {
     // `s` kept for `h`: false, and not kept, when its bytes would take
-    // those kept past the room.
+    // those kept past the room, the caller then sending it itself and
+    // saying when it's done (`sent_itself`). The room is twice as large
+    // for the last worker not sending its own (MYLA-927).
     fun put(var self, h: int, s: Sending) -> bool {
         let size = send_bytes(s)
-        if self.held + size > self.room {
+        var room = self.room
+        if self.selves + 1 >= self.workers {
+            room = room * 2
+        }
+        if self.held + size > room {
+            self.selves += 1
             return false
         }
         self.held += size
@@ -3444,6 +3457,11 @@ impl Sends {
         }
         s.pieces = []
         return Resent.Ended(s, how == SENT_ALL)
+    }
+
+    // A worker that `put` turned away has sent its response itself.
+    fun sent_itself(var self) {
+        self.selves -= 1
     }
 
     // The response of `h`, no longer kept, its pieces dropped.
@@ -3862,6 +3880,7 @@ async fun serve_ready(h: int, l: TcpListener, o: ServerOptions, handler: async (
                         return (true, answered)
                     }
                     sent = await link.send_rest(snd, o.write_ms)
+                    await lot.sends.sent_itself()
                 } else if how == SENT_FAILED {
                     sent = Err(snd.err)
                 }

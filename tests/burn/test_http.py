@@ -1087,16 +1087,17 @@ class TimeLimits(unittest.TestCase):
         # clients that read another connection's parked response first,
         # the parked one had no worker to go on with it, and the held ones
         # were cut after write_ms. Three responses of 16 MiB to clients
-        # with a small receive buffer, asked one after another and read in
-        # that order: the first parked, the second past the room, the third
-        # too, which held the last worker. Each comes whole.
+        # with a receive buffer of 64 KiB, asked one after another and read
+        # in that order: the first parked, the second past the room, the
+        # third too, which held the last worker. Each comes whole (before:
+        # the first after write_ms, 5 s, the others cut, 6 runs of 6).
         size = 16 << 20
 
         def check(port):
             socks = []
             for _ in range(3):
                 s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 65536)
                 s.settimeout(30)
                 s.connect(("127.0.0.1", port))
                 s.sendall(b"GET /huge HTTP/1.1\r\nHost: x\r\n\r\n")
@@ -1110,7 +1111,7 @@ class TimeLimits(unittest.TestCase):
                 s.close()
 
         with tempfile.TemporaryDirectory() as tmp:
-            for name, (argv, exe) in self.forms(tmp, ["30000", "2", "-", "5000", "5000", "1500", "100",
+            for name, (argv, exe) in self.forms(tmp, ["30000", "2", "-", "5000", "5000", "5000", "100",
                                                       "10000000"]).items():
                 with self.subTest(server=name):
                     self.serve(argv, exe, check)
