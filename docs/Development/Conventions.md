@@ -59,7 +59,7 @@ The language is defined by its reference documentation, [[Language]] and [[Proje
 
 ## Decisions
 
-Language and design decisions are numbered (D1 onwards) and recorded with date, decision and reason on [[Project/Decisions]]. Revisiting one is a new decision, not an edit.
+Language and design decisions are numbered (D1 onwards) and recorded with date, decision and reason on [[Project/Decisions]]. Revisiting one is a new decision, not an edit. The page has one heading per decision under an index, by month ([[MYLA-193]]); a new one may be written as a table row `| D<n> | <date> | <decision> | <rationale> |` anywhere on the page, and `python3 scripts/decisions_to_headings.py` puts it in place (CI's `board` job runs it with `--check`).
 
 ## Style
 

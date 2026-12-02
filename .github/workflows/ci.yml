@@ -576,6 +576,10 @@ jobs:
         run: python3 -m unittest tests.burn.test_check_tasks -v
       - name: The board
         run: python3 scripts/check_tasks.py
+      - name: The Decisions page in its heading form (MYLA-193)
+        run: |
+          python3 -m unittest tests.burn.test_decisions_page -v
+          python3 scripts/decisions_to_headings.py --check
 
   website:
     # the website (D208, MYLA-159): play.wasm, the docs from the wiki, the
