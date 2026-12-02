@@ -5030,11 +5030,6 @@ fun func_parts(ps: [Type], r: Option<Type>) -> [Type] {
     return out
 }
 
-// Solve type-parameter bindings by structurally unifying a declared (possibly
-// type-parametric) type against a concrete type.
-#test(Type.TInt(32, true), Type.TInt(32, true))[[]]
-#test(Type.TParam("T"), Type.TInt(32, true))[[Subst { name: "T", ty: Type.TInt(32, true) }]]
-#test(Type.TTuple([Type.TParam("T"), Type.TParam("T")]), Type.TTuple([Type.TInt(32, true), Type.TInt(32, true)]))[[Subst { name: "T", ty: Type.TInt(32, true) }, Subst { name: "T", ty: Type.TInt(32, true) }]]
 // Whether `t` still holds a type parameter.
 #test(Type.TList(Type.TParam("T")))[true]
 #test(Type.TInt(32, true))[false]
@@ -5057,6 +5052,11 @@ fun any_mentions_a_param(ts: [Type]) -> bool {
     return false
 }
 
+// Solve type-parameter bindings by structurally unifying a declared (possibly
+// type-parametric) type against a concrete type.
+#test(Type.TInt(32, true), Type.TInt(32, true))[[]]
+#test(Type.TParam("T"), Type.TInt(32, true))[[Subst { name: "T", ty: Type.TInt(32, true) }]]
+#test(Type.TTuple([Type.TParam("T"), Type.TParam("T")]), Type.TTuple([Type.TInt(32, true), Type.TInt(32, true)]))[[Subst { name: "T", ty: Type.TInt(32, true) }, Subst { name: "T", ty: Type.TInt(32, true) }]]
 fun unify_into(declared: Type, concrete: Type) -> [Subst] {
     var out: [Subst] = []
     match declared {
