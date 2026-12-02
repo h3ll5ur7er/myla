@@ -12,7 +12,7 @@
       <button class="tool open" type="button" (click)="open()" title="Open in the playground">Playground ↗</button>
     }
     @if (showRun() && kind() !== 'fragment') {
-      @if (kind() === 'error' || (kind() === 'check' && !hasTests())) {
+      @if (checkOnly()) {
         <button class="run" type="button" (click)="check()" [disabled]="!!busy()" title="Check (Ctrl+Enter)">
           <span aria-hidden="true">✓</span> Check
         </button>
@@ -38,8 +38,24 @@
     <pre class="static" aria-label="Myla code">@for (line of lines(); track $index) {<span class="ln">{{ $index + 1 }}</span>{{ line }}
 }</pre>
   </div>
+  @if (kind() === 'native') {
+    <p class="native-note">
+      This one needs what a browser doesn't give a program (here it says <q>{{ browser() || 'it can’t run' }}</q>): it checks here and runs with
+      <code>myla run</code> on your machine.
+    </p>
+  }
   @if (busy(); as b) {
     <div class="status" role="status"><span class="spinner" aria-hidden="true"></span>{{ b }}</div>
+  }
+  @if (live(); as o) {
+    <div class="output live" role="region" aria-label="Output so far">
+      @if (o.stdout) {
+        <pre class="stdout">{{ lastLines(o.stdout) }}</pre>
+      }
+      @if (o.stderr) {
+        <pre class="stderr">{{ lastLines(o.stderr) }}</pre>
+      }
+    </div>
   }
   @if (shown(); as s) {
     <div class="output" role="region" aria-label="Output">
@@ -64,6 +80,8 @@
           @case ('test') {
             @if (s.result.timedOut) {
               <span class="badge bad">⏱ Stopped after 10 s</span>
+            } @else if (s.result.stopped) {
+              <span class="badge">■ Stopped</span>
             } @else if (s.total > 0 && s.passed === s.total) {
               <span class="badge good">✓ {{ s.passed }}/{{ s.total }} tests passed</span>
             } @else {
@@ -96,6 +114,9 @@
           }
           @if (s.result.stderr) {
             <pre class="stderr">{{ firstLines(s.result.stderr) }}</pre>
+            @if (stackNote(s.result.stderr); as n) {
+              <p class="hint">{{ n }}</p>
+            }
           }
           @if (!s.result.stdout && !s.result.stderr && !s.result.timedOut && !s.result.stopped) {
             <pre class="empty">(no output)</pre>
@@ -108,6 +129,9 @@
           <pre class="stdout">{{ firstLines(s.result.stdout) }}</pre>
           @if (s.result.stderr) {
             <pre class="stderr">{{ firstLines(s.result.stderr) }}</pre>
+          }
+          @if (stackNote(s.result.stdout + s.result.stderr); as n) {
+            <p class="hint">{{ n }}</p>
           }
         }
         @case ('check') {

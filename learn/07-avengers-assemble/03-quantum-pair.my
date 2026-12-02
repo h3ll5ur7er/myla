@@ -1,5 +1,7 @@
 // title: Quantum Pair
 // xp: 25
+// hidden: swap_ints #test(7, -3)[(-3, 7)]
+// hidden: swap_names #test("Ant", "Wasp")[("Wasp", "Ant")]
 // hint: `Pair` only holds `int`s, and the tests swap strings too.
 // hint: Give the struct a type parameter, use it for both fields, and make the `impl` generic the same way.
 //

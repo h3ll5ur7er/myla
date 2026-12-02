@@ -1,11 +1,13 @@
 // The shapes of the JSON scripts/content.mjs writes (MYLA-631, D208).
 
-export type ExampleKind = 'run' | 'check' | 'fragment' | 'error';
+export type ExampleKind = 'run' | 'check' | 'fragment' | 'error' | 'native';
 
 export interface Example {
   source: string;
   output: string | null;
   kind: ExampleKind;
+  // a `native` example: why it doesn't run in a browser (MYLA-799)
+  browser?: string;
 }
 
 export interface TocEntry {

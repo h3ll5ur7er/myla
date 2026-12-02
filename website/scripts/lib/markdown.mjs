@@ -13,14 +13,16 @@ export const REPO = "https://github.com/h3ll5ur7er/myla";
 export const BLOB = `${REPO}/blob/master`;
 
 // The site's route of a wiki page (its path below docs/, without .md), or
-// null when the page isn't on the site.
-export function routeOf(page) {
+// null when the page isn't on the site. A module's page is on it when
+// `modules` (the modules the site documents) isn't given or has it: the
+// internal ones, std.rt and std.slice, have no page (MYLA-799).
+export function routeOf(page, modules = null) {
   const p = page.replace(/\.md$/, "");
   if (p === "Language") return "/docs";
   if (p === "Language/Standard-library") return "/reference";
   if (p === "Getting-started") return "/quickstart";
   let m = /^Language\/Standard-library\/([A-Za-z0-9-]+)$/.exec(p);
-  if (m) return `/reference/${m[1].toLowerCase()}`;
+  if (m) return !modules || modules.has(m[1].toLowerCase()) ? `/reference/${m[1].toLowerCase()}` : null;
   m = /^Language\/([A-Za-z0-9-]+)$/.exec(p);
   if (m) return `/docs/${m[1].toLowerCase()}`;
   return null;
@@ -37,7 +39,7 @@ export function wikiHref(target, pages) {
   // a page by its path, or by its title (the last segment)
   const page = pages.byPath.has(path) ? path : pages.byTitle.get(path.toLowerCase());
   if (page) {
-    const route = routeOf(page);
+    const route = routeOf(page, pages.modules);
     if (route) return route + hash;
     return `${BLOB}/docs/${encodePath(page)}.md${hash}`;
   }
@@ -61,8 +63,8 @@ export function slugify(text) {
   return text
     .toLowerCase()
     .replace(/<[^>]+>/g, "")
-    .replace(/[`*_~]/g, "")
-    .replace(/[^\p{L}\p{N}\s-]/gu, "")
+    .replace(/[`*~]/g, "")
+    .replace(/[^\p{L}\p{N}\s_-]/gu, "")
     .trim()
     .replace(/\s+/g, "-");
 }

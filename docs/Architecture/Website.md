@@ -22,8 +22,9 @@ The Myla website (D208, [[MYLA-159]]): an Angular app in `website/`, static, dep
 
 1. `scripts/prepare.mjs`, with the toolchain of `scripts/bootstrap.sh` (`build/myla`, or `$MYLA`):
    - `play.wasm` built from `selfhost/play_main.my`, and `tools/wasm/{myla,wasi,mem_fs}.mjs` and `src/worker/myla.worker.mjs` copied, into `public/play/`;
-   - `tools/doc/main.my` built natively and run over the standard library (but `rt`, `platform*` and `slice`, which are internal): `build/website/api.json`;
-   - `scripts/content.mjs` writing `public/content/`: `site.json` (the navigation), `search.json` (the search index), `docs/<slug>.json`, `reference/<module>.json`, `quickstart.json`, `playground.json` (the repository's single-file examples) and `learn.json`.
+   - `tools/doc/main.my` built natively and run over the standard library (but `rt`, `platform*`, `linux_calls*` and `slice`, which are internal, and `path_style`, `path_style_windows` and `system_error_windows`, the copies the loader takes on Windows, which have their twin's API; `path_windows` stays, as any program may import it): `build/website/api.json`;
+   - `scripts/content.mjs` writing `public/content/`: `site.json` (the navigation), `search.json` (the search index), `docs/<slug>.json`, `reference/<module>.json`, `quickstart.json`, `playground.json` (the repository's single-file examples) and `learn.json`. A signature's default values, which the parser's outline leaves out, come back from the declaration in the source (`scripts/lib/signature.mjs`, [[MYLA-799]]). Then every link in the generated HTML is checked (`scripts/lib/links.mjs`): a route the site doesn't have, an anchor its page doesn't have, or a file of the repository that doesn't exist fails the build, with the list;
+   - every `run` example of the docs and the reference run through `play.wasm` as the site's worker runs it (`scripts/lib/browser-examples.mjs`): one that ends without printing its expected output becomes `native` (below). One still running at the time limit stays runnable, as on a busy machine that says nothing. The answers are kept in `build/website/browser-examples.json` by `play.wasm`'s hash and the example, so a rebuild runs only what changed (160 examples, about 40 s on a loaded machine the first time).
 2. `ng build`, into `dist/`.
 3. `scripts/postbuild.mjs`: `dist/404.html`, a copy of the app, so GitHub Pages answers a deep link (`/myla/docs/types`) with the app, which routes it.
 
@@ -33,9 +34,9 @@ The Myla website (D208, [[MYLA-159]]): an Angular app in `website/`, static, dep
 
 `scripts/lib/markdown.mjs` turns a page into `{ title, html, examples, toc }`:
 
-- The first `#` heading is the title. The `##` and `###` headings get GitHub's anchors and make the table of contents.
-- `[[…]]` links become links to the site's routes: [[Language]] is `/docs`, a `Language/…` page `/docs/<name>`, [[Language/Standard-library]] `/reference`, a module's page `/reference/<module>`, [[Getting-started]] `/quickstart`. Other pages, tasks and files link to the repository on GitHub. Links inside code are left alone.
-- A `myla` block becomes `<div class="myla-example" data-i="N">` and the N-th example: its source, its expected output (its trailing `// output:` comment) and its kind. The kinds are `run` (it has a `main`), `check`, `fragment` (`myla fragment`, shown only) and `error` (`myla error`, meant to fail the checker).
+- The first `#` heading is the title. The `##` and `###` headings get GitHub's anchors (an underscore kept: `#track_caller`) and make the table of contents.
+- `[[…]]` links become links to the site's routes: [[Language]] is `/docs`, a `Language/…` page `/docs/<name>`, [[Language/Standard-library]] `/reference`, a module's page `/reference/<module>` when the site documents the module (std.rt's and std.slice's pages link to GitHub), [[Getting-started]] `/quickstart`. Other pages, tasks and files link to the repository on GitHub. Links inside code are left alone.
+- A `myla` block becomes `<div class="myla-example" data-i="N">` and the N-th example: its source, its expected output (its trailing `// output:` comment) and its kind. The kinds are `run` (it has a `main`), `check`, `fragment` (`myla fragment`, shown only) and `error` (`myla error`, meant to fail the checker); the build adds `native` for a `run` example a browser can't run (a socket to listen on, a child process, a signal), with what the browser said (`browser`): the editor offers Check, not Run, and says it runs with `myla run`.
 - Tables are wrapped to scroll on their own on a narrow screen. Genbeya's `[TOC]` and `[SUBPAGES]` markers are dropped: the site has its own contents.
 
 The app's `DocContentComponent` sets the HTML and mounts an editor on each example's placeholder. It routes the page's links in the app, and rewrites them under the base path, so they open in a new tab too.
@@ -44,15 +45,16 @@ The app's `DocContentComponent` sets the HTML and mounts an editor on each examp
 
 `<myla-editor>` (`editor/editor.component.ts`) is used everywhere: in converted pages, on the landing page, in the playground and in the exercises.
 
-- **Loading:** it shows its code as plain text first. CodeMirror 6 (`editor/codemirror.ts`, a lazy chunk of about 20 kB) loads when the editor comes within 400 px of the screen, so a reference page with dozens of examples stays light.
+- **Loading:** it shows its code as plain text first. CodeMirror 6 (`editor/codemirror.ts`, one lazy chunk of 371 kB, 103 kB transferred) loads when the editor comes within 400 px of the screen, so a reference page with dozens of examples stays light, and a page with highlighted code and no editor near doesn't load it at all.
 - **The toolchain:** it loads on the first edit or run, not with the page.
-- **Syntax:** the Myla mode (`editor/myla-language.ts`) is a CodeMirror stream language over `docs/Language/Lexical-structure.md`'s tokens. It handles f-strings with their nested expressions, numbers with suffixes, chars, attributes, and block comments that don't nest. `editor/highlight.ts` uses the same tokenizer to colour code shown without an editor (signatures, `#test` examples).
+- **Syntax:** the tokenizer (`editor/myla-tokens.ts`) follows `docs/Language/Lexical-structure.md`. It handles f-strings with their nested expressions, numbers with suffixes, chars, attributes, and block comments that don't nest. The Myla mode (`editor/myla-language.ts`) makes it a CodeMirror stream language; `editor/highlight.ts` uses it to colour code shown without an editor (signatures, `#test` examples) with nothing of CodeMirror's but its 5 kB `StringStream` (`@codemirror/streamparser`), so those pages don't load CodeMirror ([[MYLA-799]]).
 - **Actions:** Run, Test (when the code has `#test` cases), Check (for `check` and `error` examples), Reset, Copy, and Open in the playground, which carries the code in the URL. Ctrl+Enter does the editor's main action. Diagnostics from `play check` show as you type.
-- **Output:** compared with the example's expected output when it has one.
+- **Output:** shown while the program runs (the worker posts each write to stdout and stderr), and kept when a Stop or the time limit ends it; compared with the example's expected output when it has one. A stack overflow says that a browser goes about 200 calls deep (a Web Worker's stack), `myla run` about 2,400 and a built program far more.
 
 `ToolchainService` fetches and compiles `play.wasm` once and shares the compiled module with Web Workers (`public/play/worker.mjs`).
 - **Checks** go to one worker that lives on.
-- **Runs and tests** each get a worker of their own. A Stop, or the time limit of 10 seconds, terminates it, so a program that never ends doesn't hang the page.
+- **Runs and tests** each get a worker of their own. A Stop, or the time limit of 10 seconds, terminates it, so a program that never ends doesn't hang the page. What it printed until then came to the page as it was written (`{id, stream, bytes}` messages; `Printed` in `toolchain.service.ts`), at a cost of about a third more time for a program that prints 20,000 lines.
+- **Files:** a program's files are in memory (`mem_fs.mjs`), with a `/tmp` (the worker adds it), so std.fs's `make_temp_dir` works.
 
 ## The course
 
@@ -67,7 +69,7 @@ The rules are pure functions in `core/gamification.ts`, tested in `gamification.
 - **Achievements:** 28, from Don't Panic to Expecto Patronum (back after a week away) and Wasted (ten failed checks on one exercise).
 - **Unlocks:** a chapter opens at 60 % of the one before; a boss once the rest of its chapter is solved. "sudo mode" opens everything.
 
-`ProgressService` keeps the progress in `localStorage` (`myla.progress.v1`): the site has no backend. The profile page exports and imports it as a file.
+`ProgressService` keeps the progress in `localStorage` (`myla.progress.v1`): the site has no backend. The profile page exports and imports it as a file. Both are read by `readProgress` (`gamification.ts`): a stored value keeps what is well formed (`{"version":1,"solved":null}` reads as no solves, not as a learn area that throws), and an imported file is taken only when all of it is.
 
 ## Running it locally
 
@@ -87,12 +89,12 @@ npm run check-course                 # every exercise through play.wasm
 
 | Where | What |
 | --- | --- |
-| `website/scripts/test/*.test.mjs` | The content pipeline: routes, wiki links (not inside code), anchors, examples with their output and kind, tables; the course's format |
-| `website/src/**/*.spec.ts` | The gamification (levels, rewards, streaks across months, unlocks, every achievement), the search's ranking, the Myla mode's tokens, the static highlighter, the sample's output trailer |
-| `website/e2e/site.spec.ts` | Every page renders without an error; the hero's program and a docs example run and match their output; an exercise is solved, earns XP and stays solved; a wrong answer isn't accepted; the search finds a method; the theme is kept; a shared playground link runs; no page scrolls sideways on a phone |
-| `website/scripts/check-course.mjs` | Every exercise in `play.wasm`: unsolved as given, solved by its solution |
+| `website/scripts/test/*.test.mjs` | The content pipeline: routes, wiki links (not inside code), anchors, examples with their output and kind, tables; the dead-link check; the signatures' default values; the downloads and the Windows zip; the course's format |
+| `website/src/**/*.spec.ts` | The gamification (levels, rewards, streaks across months, unlocks, every achievement, a damaged stored progress), the search's ranking, the Myla mode's tokens, the static highlighter, the sample's output trailer, the streamed output, the stack overflow's note |
+| `website/e2e/site.spec.ts` | Every page renders without an error; the hero's program and a docs example run and match their output; an exercise is solved, earns XP and stays solved; a wrong answer isn't accepted; the search finds a method; the theme is kept; a shared playground link runs; no page scrolls sideways on a phone; the skip link by keyboard on a deep route; output kept at a Stop and at the time limit; a damaged progress and its import; an example a browser can't run; std.fs's example; a default value and no Windows twins in the reference; no CodeMirror without an editor; the Windows download |
+| `website/scripts/check-course.mjs` | Every exercise in `play.wasm`: unsolved as given, solved by its solution; and four wrong answers that once passed, refused |
 | `tests/burn/test_website.py` | The same with the native toolchain; the course's files well formed (one boss a chapter, at least 42 exercises); the landing page's samples print their output; `tools/doc` documents every module |
 
 ## Deploying
 
-CI's `website` job builds the site for `/myla/`, runs all of the above, and on a push to master uploads it. The `pages` job then adds the master build's tools and the VS Code extension under `downloads/`, with `manifest.json` for the download page (`scripts/downloads.mjs`), and deploys to GitHub Pages. The repository's Pages source must be set to GitHub Actions (Settings, Pages).
+CI's `website` job builds the site for `/myla/`, runs all of the above, and on a push to master uploads it. The `pages` job then adds the master build's tools (the Linux tarballs, and the windows job's myla.exe and myla-lsp.exe as `myla-x86_64-windows.zip`, [[MYLA-739]]) and the VS Code extension under `downloads/`, with `manifest.json` for the download page (`scripts/downloads.mjs`), and deploys to GitHub Pages. The repository's Pages source must be set to GitHub Actions (Settings, Pages).

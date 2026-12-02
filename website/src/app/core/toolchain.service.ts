@@ -48,11 +48,21 @@ interface Pending {
 
 export const DEFAULT_TIMEOUT_MS = 10_000;
 
-// What a worker answers.
+export interface RunOptions {
+  stdin?: string;
+  timeoutMs?: number;
+  // what the program has printed so far, while it runs
+  onOutput?: (o: { stdout: string; stderr: string }) => void;
+}
+
+// What a worker answers: a result or an error, or, while a run goes on, a
+// piece of its output.
 interface Reply {
   id: number;
   result?: unknown;
   error?: string;
+  stream?: 1 | 2;
+  bytes?: Uint8Array;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -131,24 +141,29 @@ export class ToolchainService {
     this.pending.clear();
   }
 
-  run(source: string, opts: { stdin?: string; timeoutMs?: number } = {}): RunHandle {
+  run(source: string, opts: RunOptions = {}): RunHandle {
     return this.exec('run', source, opts);
   }
 
   // The #test cases, as `myla test` runs them.
-  test(source: string, opts: { timeoutMs?: number } = {}): RunHandle {
+  test(source: string, opts: Omit<RunOptions, 'stdin'> = {}): RunHandle {
     return this.exec('test', source, opts);
   }
 
-  private exec(op: Op, source: string, opts: { stdin?: string; timeoutMs?: number }): RunHandle {
+  private exec(op: Op, source: string, opts: RunOptions): RunHandle {
     let worker: Worker | null = null;
     let finish: ((r: RunResult) => void) | null = null;
     let done = false;
     const t0 = performance.now();
+    // what the program printed so far, as the worker streams it: a Stop or
+    // the time limit keeps it (MYLA-799)
+    const printed = new Printed(opts.onOutput);
+    const cut = (how: 'timedOut' | 'stopped') => ({ ...printed.text(), exitCode: -1, ms: performance.now() - t0, [how]: true });
     const end = (r: RunResult) => {
       if (done) return;
       done = true;
       worker?.terminate();
+      printed.close();
       finish?.(r);
     };
     const result = new Promise<RunResult>((resolve, reject) => {
@@ -160,15 +175,17 @@ export class ToolchainService {
             return;
           }
           worker = w;
-          const timer = setTimeout(
-            () => end({ stdout: '', stderr: '', exitCode: -1, ms: performance.now() - t0, timedOut: true }),
-            opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-          );
+          const timer = setTimeout(() => end(cut('timedOut')), opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
           w.onmessage = (e: MessageEvent<Reply>) => {
+            if (e.data.stream !== undefined) {
+              printed.add(e.data.stream, e.data.bytes!);
+              return;
+            }
             clearTimeout(timer);
             if (e.data.error !== undefined) {
               done = true;
               w.terminate();
+              printed.close();
               reject(new Error(e.data.error));
             } else {
               end({ ...(e.data.result as Omit<RunResult, 'ms'>), ms: performance.now() - t0 });
@@ -178,6 +195,7 @@ export class ToolchainService {
             clearTimeout(timer);
             done = true;
             w.terminate();
+            printed.close();
             reject(new Error(e.message || 'the program could not start'));
           };
           w.postMessage({ id: 1, op, source, stdin: opts.stdin ?? '' });
@@ -190,9 +208,58 @@ export class ToolchainService {
     });
     return {
       result,
-      stop: () => end({ stdout: '', stderr: '', exitCode: -1, ms: performance.now() - t0, stopped: true }),
+      stop: () => end(cut('stopped')),
     };
   }
+}
+
+// The output a running program has printed, from the worker's stream: the
+// text of each stream, and a report of it to `onOutput` at most every 100 ms
+// while the program runs.
+export class Printed {
+  private readonly chunks: [Uint8Array[], Uint8Array[]] = [[], []];
+  private timer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(private readonly onOutput?: (o: { stdout: string; stderr: string }) => void) {}
+
+  add(stream: 1 | 2, bytes: Uint8Array): void {
+    this.chunks[stream - 1].push(bytes);
+    if (this.onOutput && this.timer === null) {
+      this.timer = setTimeout(() => {
+        this.timer = null;
+        this.onOutput!(this.text());
+      }, 100);
+    }
+  }
+
+  text(): { stdout: string; stderr: string } {
+    return { stdout: decode(this.chunks[0]), stderr: decode(this.chunks[1]) };
+  }
+
+  // no more reports: the program has ended
+  close(): void {
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.timer = null;
+  }
+}
+
+function decode(chunks: Uint8Array[]): string {
+  const all = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+  let at = 0;
+  for (const c of chunks) {
+    all.set(c, at);
+    at += c.length;
+  }
+  return new TextDecoder().decode(all);
+}
+
+// What a stack overflow means here (MYLA-799): the interpreter runs on a Web
+// Worker's stack, which holds about 200 nested Myla calls (`myla run` holds
+// about 2,400, a native build far more); null for any other output.
+export function stackNote(stderr: string): string | null {
+  return /runtime error: stack overflow/.test(stderr)
+    ? 'In the browser a program recurses only about 200 calls deep: the interpreter runs on a Web Worker’s small stack. On your machine myla run goes about ten times deeper, and a program built with myla build deeper still.'
+    : null;
 }
 
 // The counts of a `myla test` summary line, `5/6 passed.`; null without one.

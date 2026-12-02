@@ -14,6 +14,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { buildContent, REPO_ROOT } from "./content.mjs";
+import { markNativeExamples } from "./lib/browser-examples.mjs";
 
 const SITE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MYLA = process.env.MYLA ?? path.join(REPO_ROOT, "build", "myla");
@@ -44,7 +45,22 @@ fs.copyFileSync(path.join(SITE, "src", "worker", "myla.worker.mjs"), path.join(p
 // --- the API reference ------------------------------------------------------------------
 const doc = path.join(BUILD, "doc");
 myla(["build", "tools/doc/main.my", "-o", doc]);
-const internal = new Set(["rt", "platform", "linux_calls", "linux_calls_aarch64", "platform_wasm", "platform_windows", "slice"]);
+// Not modules for programs: the runtime, the platform layers, and the
+// copies the loader takes for a module on Windows (`for_target`), which
+// have their twin's API (MYLA-799). std.path_windows stays: a program on any
+// target may import it to read Windows' paths.
+const internal = new Set([
+  "rt",
+  "platform",
+  "linux_calls",
+  "linux_calls_aarch64",
+  "platform_wasm",
+  "platform_windows",
+  "slice",
+  "path_style",
+  "path_style_windows",
+  "system_error_windows",
+]);
 const modules = fs
   .readdirSync(path.join(REPO_ROOT, "lib", "std"))
   .filter((f) => f.endsWith(".my") && !internal.has(f.replace(/\.my$/, "")))
@@ -57,4 +73,9 @@ execFileSync(doc, ["-o", api, ...modules], { cwd: REPO_ROOT, stdio: ["ignore", "
 const out = path.join(SITE, "public", "content");
 fs.rmSync(out, { recursive: true, force: true });
 const stats = buildContent(api, out);
+// the examples a browser can't run: no Run button (MYLA-799)
+const probed = await markNativeExamples(out, play, { cacheFile: path.join(BUILD, "browser-examples.json") });
+console.log(`prepare: ${probed.ran} examples run through play.wasm (${probed.cached} known); ${probed.native.length} need a machine:`);
+for (const n of probed.native) console.log(`  ${n.file} #${n.i}: ${n.why}`);
+if (probed.slow.length) console.log(`prepare: still running after 10 s, so kept runnable: ${probed.slow.map((s) => `${s.file} #${s.i}`).join(", ")}`);
 console.log(`prepare: ${stats.docs} docs pages, ${stats.modules} modules, ${stats.chapters} chapters (${stats.exercises} exercises), ${stats.search} search entries, in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
