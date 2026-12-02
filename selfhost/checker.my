@@ -11665,6 +11665,54 @@ impl Checker {
             for a in args { if is_block_arg(a) { return Err(terr_at(a.line, a.col, a.sp, format("a block after a call is its last argument, a function or a list, which builtin '{}' doesn't take", name))) } }
         }
 
+        if self.is_task_cancel(name) {
+            // what the back ends know it by, inside std.task too (MYLA-388)
+            if name != "std$task$cancel" {
+                self.renames[callee.id] = "std$task$cancel"
+                self.fill_decls[self.cur_decl] = true
+            }
+            return self.infer_task_cancel(e, args)
+        }
+        if bc != 0 { return self.infer_builtin_call(e, name, bc, args, expected) }
+
+        let fi = self.func_idx(name)
+        self.called[name] = true
+        if fi < 0 {
+            match prelude_variant_enum(name) {
+                Some(en) => {
+                    let shadowed = match self.lookup(name) { Some(b) => true, None => false }
+                    if !shadowed { return Ok(Some(self.infer_variant_ctor(e, en, name, args, expected)?)) }
+                },
+                None => {},
+            }
+            return Err(with_notes(terr_at(e.line, e.col, e.sp, format("unknown function '{}'", name)), unknown_function_notes(name, self.callable_names())))
+        }
+        let sig = self.functions[fi]
+        if sig.type_params.len() > 0 {
+            let gr = self.infer_generic_call(e, name, sig, args, expected)?
+            self.mark_call(e, "function", name, sig_mutates(sig), "", sig.decl.is_async)
+            return Ok(gr)
+        }
+        if call_targs(e).len() > 0 { return Err(not_generic(e, format("function '{}'", name))) }
+        let args = self.positional_args(e, sig.decl.params, 0, args, format("function '{}'", name))?
+        self.call_arity(e, sig, 0, args.len(), format("function '{}'", name))?
+        var i = 0
+        while i < args.len() {
+            if !has_error(sig.params[i]) {   // else the parameter's type failed (MYLA-110)
+                let at = self.expect_value(args[i], Some(sig.params[i]))?
+                if !type_eq(at, sig.params[i]) { return Err(terr_at(args[i].line, args[i].col, args[i].sp, format("argument type mismatch in call to '{}': expected '{}', found '{}'", name, type_name(sig.params[i]), type_name(at)))) }
+            }
+            i = i + 1
+        }
+        self.mark_call(e, "function", name, sig_mutates(sig), "", sig.decl.is_async)
+        return Ok(sig.ret)
+    }
+
+    // The call of the builtin `name`, whose code `bc` (the one table,
+    // D346) isn't 0: its typing, a branch per builtin or family (MYLA-181:
+    // `infer_call` compared every name it met with each builtin's).
+    #test(checker_on("[int]"), expr_of("print(1)"), "print", B_PRINT, [expr_of("1")], None)[Ok(None)]
+    fun infer_builtin_call(var self, e: Expr, name: str, bc: int32, args: [Expr], expected: Option<Type>) -> Result<Option<Type>, CheckErr> {
         if name == "print" {
             if args.len() != 1 { return Err(terr_at(e.line, e.col, e.sp, "print() takes exactly one argument")) }
             let at = self.expect_value(args[0], None)?
@@ -12064,14 +12112,6 @@ impl Checker {
             if !is_str(at) { return Err(terr_at(e.line, e.col, e.sp, format("chars() requires a string, found '{}'", type_name(at)))) }
             return Ok(Some(Type.TList(Type.TChar)))
         }
-        if self.is_task_cancel(name) {
-            // what the back ends know it by, inside std.task too (MYLA-388)
-            if name != "std$task$cancel" {
-                self.renames[callee.id] = "std$task$cancel"
-                self.fill_decls[self.cur_decl] = true
-            }
-            return self.infer_task_cancel(e, args)
-        }
         // `__cancel_after(a, ms)` (D124, `task.timeout`): the child of the
         // `async let` named `a` cancelled after `ms` milliseconds; the cell
         // `__disarm(cell)` reads (whether that hadn't happened yet)
@@ -12094,39 +12134,7 @@ impl Checker {
         if name == "format" { return Ok(Some(self.infer_format(e, args)?)) }
         if name == "StringBuilder" || name == "append" || name == "append_byte" || name == "append_char" || name == "build" { return self.infer_string_builder(e, name, args) }
         if is_wrapping_code(bc) { return self.infer_wrapping(e, name, args) }
-        if bc != 0 { return self.infer_intrinsic(e, name, args) }
-
-        let fi = self.func_idx(name)
-        self.called[name] = true
-        if fi < 0 {
-            match prelude_variant_enum(name) {
-                Some(en) => {
-                    let shadowed = match self.lookup(name) { Some(b) => true, None => false }
-                    if !shadowed { return Ok(Some(self.infer_variant_ctor(e, en, name, args, expected)?)) }
-                },
-                None => {},
-            }
-            return Err(with_notes(terr_at(e.line, e.col, e.sp, format("unknown function '{}'", name)), unknown_function_notes(name, self.callable_names())))
-        }
-        let sig = self.functions[fi]
-        if sig.type_params.len() > 0 {
-            let gr = self.infer_generic_call(e, name, sig, args, expected)?
-            self.mark_call(e, "function", name, sig_mutates(sig), "", sig.decl.is_async)
-            return Ok(gr)
-        }
-        if call_targs(e).len() > 0 { return Err(not_generic(e, format("function '{}'", name))) }
-        let args = self.positional_args(e, sig.decl.params, 0, args, format("function '{}'", name))?
-        self.call_arity(e, sig, 0, args.len(), format("function '{}'", name))?
-        var i = 0
-        while i < args.len() {
-            if !has_error(sig.params[i]) {   // else the parameter's type failed (MYLA-110)
-                let at = self.expect_value(args[i], Some(sig.params[i]))?
-                if !type_eq(at, sig.params[i]) { return Err(terr_at(args[i].line, args[i].col, args[i].sp, format("argument type mismatch in call to '{}': expected '{}', found '{}'", name, type_name(sig.params[i]), type_name(at)))) }
-            }
-            i = i + 1
-        }
-        self.mark_call(e, "function", name, sig_mutates(sig), "", sig.decl.is_async)
-        return Ok(sig.ret)
+        return self.infer_intrinsic(e, name, args)
     }
 
     #test(checker_on("enum E { A, B(int) }"), expr_of("a.b[0]"), "pop", [Expr { id: 5, line: 7, col: 17, sp: SrcSpan { sline: 7, scol: 17, eline: 7, ecol: 19 }, kind: ExprKind.Name("xs") }])[Err(CheckErr { line: 7, col: 17, sp: SrcSpan { sline: 7, scol: 17, eline: 7, ecol: 19 }, msg: "unknown name 'xs'", decl: -1, notes: [] })]
