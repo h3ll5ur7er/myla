@@ -18,7 +18,7 @@
 from std.fs import read_to_string, write_to_file
 from std.io import println, eprintln
 from std.process import args, exit
-from .ebnf import Grammar, parse_grammar, ebnf_blocks, canon_rule, ends_with
+from .ebnf import Grammar, parse_grammar, ebnf_blocks, canon_rule
 from .treesitter import grammar_js, highlights, check_grammar
 from .sample import samples, check_samples
 
@@ -47,7 +47,7 @@ fun write_or_exit(path: str, text: str) {
 // error.
 fun load(path: str) -> Grammar {
     var src = read_or_exit(path)
-    if ends_with(path, ".md") { src = ebnf_blocks(src) }
+    if path.ends_with(".md") { src = ebnf_blocks(src) }
     match parse_grammar(src) {
         Ok(g) => { return g },
         Err(msg) => {
