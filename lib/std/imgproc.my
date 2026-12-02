@@ -378,6 +378,121 @@ fun median_width(r: int) -> int {
     return median(a, r).width
 }
 
+// The 4x4 gray image the radius cases below filter: (i * 37) % 251.
+fun radius_image() -> Image8 {
+    var a: Image8 = image.new(4, 4, Layout.Gray, 0u8)
+    for i in 0..16 {
+        a.data[i] = ((i * 37) % 251) as uint8
+    }
+    return a
+}
+
+// `box_blur` of `radius_image()` with radius `r`, its samples: a radius
+// wider than the image sums its windows in closed form (MYLA-1060). The
+// expected samples are exact means (a script's, in rationals), rounded.
+#test(1, Border.Reflect101)[[123u8, 136u8, 117u8, 129u8, 89u8, 101u8, 110u8, 123u8, 153u8, 138u8, 119u8, 103u8, 119u8, 103u8, 113u8, 97u8]]
+#test(10, Border.Reflect101)[[115u8, 116u8, 116u8, 117u8, 118u8, 118u8, 119u8, 120u8, 115u8, 115u8, 116u8, 116u8, 118u8, 118u8, 119u8, 119u8]]
+#test(10, Border.Replicate)[[85u8, 85u8, 85u8, 85u8, 89u8, 88u8, 88u8, 88u8, 93u8, 92u8, 91u8, 90u8, 97u8, 95u8, 94u8, 92u8]]
+#test(10, Border.Constant(7.0f32))[[11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8]]
+#test(7, Border.Wrap)[[109u8, 106u8, 108u8, 110u8, 103u8, 101u8, 103u8, 104u8, 106u8, 103u8, 105u8, 107u8, 105u8, 102u8, 103u8, 105u8]]
+#test(6, Border.Reflect)[[107u8, 108u8, 110u8, 114u8, 104u8, 104u8, 106u8, 111u8, 101u8, 100u8, 100u8, 103u8, 104u8, 101u8, 101u8, 104u8]]
+#test(1073741824, Border.Reflect101)[[117u8, 117u8, 117u8, 117u8, 117u8, 117u8, 117u8, 117u8, 117u8, 117u8, 117u8, 117u8, 117u8, 117u8, 117u8, 117u8]]
+#test(2147483647, Border.Replicate)[[89u8, 89u8, 89u8, 89u8, 89u8, 89u8, 89u8, 89u8, 89u8, 89u8, 89u8, 89u8, 89u8, 89u8, 89u8, 89u8]]
+#test(2147483647, Border.Constant(7.0f32))[[7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8]]
+fun box_blurred(r: int, b: Border) -> [uint8] {
+    return box_blur(radius_image(), r, b).data
+}
+
+// The closed forms agree with the running sums and the folded kernels with
+// the whole ones where both apply (a radius up to the image's side): box
+// sums exactly, for every border and sample type; Gaussian weights within
+// a float's rounding.
+#test
+fun wide_paths_agree() {
+    let a = radius_image()
+    var a16: Image<uint16> = image.new(4, 4, Layout.Gray, 0u16)
+    var af: ImageF = image.new(4, 4, Layout.Gray, 0.0f32)
+    for i in 0..16 {
+        a16.data[i] = (a.data[i] as uint16) * 251u16
+        af.data[i] = (a.data[i] as float32) / 255.0f32
+    }
+    for b in [Border.Reflect101, Border.Reflect, Border.Replicate, Border.Wrap, Border.Constant(7.0f32), Border.Constant(2.5f32)] {
+        for r in 1..5 {
+            assert(box_wide(a, r, b) == box_blur(a, r, b))
+            assert(box_wide(a16, r, b) == box_blur(a16, r, b))
+            let wf = box_wide(af, r, b)
+            let nf = box_blur(af, r, b)
+            for i in 0..16 {
+                assert((wf.data[i] - nf.data[i]).abs() < 1.0e-6f32)
+            }
+            for n in [1, 3, 4] {
+                let whole = gaussian_kernel(1.5, r)
+                let folded = folded_gaussian(1.5, r, n, b)
+                let x = [0.25, 1.0, 0.5, 0.75]
+                // one line filtered both ways: the sum of each kernel's weights at the samples it falls on
+                for at in 0..n {
+                    var s1 = 0.0
+                    for t in -r..r + 1 {
+                        let j = border_at(at + t, n, b)
+                        s1 += whole[t + r] * (if j < 0 { 7.0 } else { x[j] })
+                    }
+                    var s2 = 0.0
+                    let half = folded.len() / 2
+                    for t in -half..half + 1 {
+                        let j = border_at(at + t, n, b)
+                        s2 += folded[t + half] * (if j < 0 { 7.0 } else { x[j] })
+                    }
+                    assert((s1 - s2).abs() < 1.0e-12)
+                }
+            }
+        }
+    }
+}
+
+// `adaptive_threshold` of `radius_image()` with a block of `block`: a
+// block wider than the image sums in closed form too.
+#test(11, 2.0f32)[[0u8, 0u8, 0u8, 255u8, 255u8, 255u8, 255u8, 0u8, 0u8, 0u8, 255u8, 255u8, 255u8, 255u8, 0u8, 0u8]]
+#test(11, -30.0f32)[[0u8, 0u8, 0u8, 0u8, 255u8, 255u8, 255u8, 0u8, 0u8, 0u8, 0u8, 255u8, 255u8, 255u8, 0u8, 0u8]]
+#test(1000000001, 2.0f32)[[0u8, 0u8, 0u8, 255u8, 255u8, 255u8, 255u8, 0u8, 0u8, 0u8, 255u8, 255u8, 255u8, 255u8, 0u8, 0u8]]
+#test(2147483647, 2.0f32)[[0u8, 0u8, 0u8, 255u8, 255u8, 255u8, 255u8, 0u8, 0u8, 0u8, 255u8, 255u8, 255u8, 255u8, 0u8, 0u8]]
+fun thresholded(block: int, c: float32) -> [uint8] {
+    return adaptive_threshold(radius_image(), block, c).data
+}
+
+// `gaussian_blur` of `radius_image()` with `sigma`: the largest distance
+// of a sample from the mean of its border's period, which a wide Gaussian
+// tends to (Reflect101: the samples of the edges once, the rest twice).
+#test(1.0e4f32)[0]
+#test(4.0e8f32)[panic("gaussian_blur: a sigma of 400000000 needs 2400000001 weights, more than 2147483647")]
+#test(1.0e9f32)[panic("gaussian_blur: a sigma of 1000000000 needs 6000000001 weights, more than 2147483647")]
+fun gaussian_spread(sigma: float32) -> int {
+    let a = radius_image()
+    let g = gaussian_blur(a, sigma)
+    var s = 0
+    for y in 0..4 {
+        for x in 0..4 {
+            let kx = if x == 0 || x == 3 { 1 } else { 2 }
+            let ky = if y == 0 || y == 3 { 1 } else { 2 }
+            s += kx * ky * (a.data[y * 4 + x] as int)
+        }
+    }
+    var most = 0
+    for v in g.data {
+        let d0 = (v as int) * 36 - s
+        let d = if d0 < 0 { -d0 } else { d0 }
+        most = if d > most { d } else { most }
+    }
+    return (most + 18) / 36
+}
+
+// `bilateral` of `radius_image()` with the diameter `d`.
+#test(5)[4]
+#test(1000000000)[panic("bilateral: a radius of 500000000 needs 1000000002000000001 weights a sample and 1000000008000000016 padded samples, more than 2147483647")]
+#test(-1)[4] // a radius from sigma_space
+fun bilateral_width(d: int) -> int {
+    return bilateral(radius_image(), d, 10.0f32, 10.0f32).width
+}
+
 // A side of a result, `n` pixels: a failure if it doesn't fit an int
 // (a side of an image without pixels can be 2^31 - 1, which
 // `image.check_size` lets through).
@@ -1284,12 +1399,34 @@ pub fun adaptive_threshold(img: Image8, block: int, c: float32, method: Adaptive
     let r = block / 2
     let cc = c as float64
     var out = list_m.filled(src.len(), 0u8)
+    // a block wider than the image: the sums in closed form, the Gaussian
+    // folded onto the image (MYLA-1060)
+    let wide = src.len() > 0 && (r > g.width || r > g.height)
     match method {
         Mean => {
             // exact integer sums: v + c > sum / n² is (v + c) * n² > sum
-            let ones = list_m.filled(block, 1.0)
-            let sums = sep_f(src, g.width, g.height, 1, ones, ones, Border.Replicate)
-            let nn = (block * block) as float64
+            // (exact while the sums fit a float64, a block below 2^22)
+            var sums: [float64] = []
+            if wide {
+                var rows = list_m.filled(src.len(), 0.0)
+                for y in 0..g.height {
+                    let line = line_window_sums(src, y * g.width, 1, g.width, r as int64, Border.Replicate, 0.0)
+                    for x in 0..g.width {
+                        rows[y * g.width + x] = line[x]
+                    }
+                }
+                sums = list_m.filled(src.len(), 0.0)
+                for x in 0..g.width {
+                    let line = line_window_sums(rows, x, g.width, g.height, r as int64, Border.Replicate, 0.0)
+                    for y in 0..g.height {
+                        sums[y * g.width + x] = line[y]
+                    }
+                }
+            } else {
+                let ones = list_m.filled(block, 1.0)
+                sums = sep_f(src, g.width, g.height, 1, ones, ones, Border.Replicate)
+            }
+            let nn = (block as float64) * (block as float64)
             for i in 0..src.len() {
                 if (src[i] + cc) * nn > sums[i] {
                     out[i] = 255u8
@@ -1297,8 +1434,11 @@ pub fun adaptive_threshold(img: Image8, block: int, c: float32, method: Adaptive
             }
         }
         Gaussian => {
-            let k = gaussian_kernel(0.3 * ((block - 1) as float64 * 0.5 - 1.0) + 0.8, r)
-            let means = sep_f(src, g.width, g.height, 1, k, k, Border.Replicate)
+            let sigma = 0.3 * ((block - 1) as float64 * 0.5 - 1.0) + 0.8
+            let k = if wide { [1.0] } else { gaussian_kernel(sigma, r) }
+            let kx = if r > g.width { folded_gaussian(sigma, r, g.width, Border.Replicate) } else { k }
+            let ky = if r <= g.height { k } else if g.height == g.width { kx } else { folded_gaussian(sigma, r, g.height, Border.Replicate) }
+            let means = sep_f(src, g.width, g.height, 1, kx, ky, Border.Replicate)
             for i in 0..src.len() {
                 if src[i] > means[i] - cc {
                     out[i] = 255u8
@@ -2380,13 +2520,17 @@ pub fun convolve_sep<S: Sample>(img: Image<S>, kx: [float32], ky: [float32], bor
 }
 
 // The mean of each (2r + 1) by (2r + 1) square, by running sums: the same
-// work for any `r`.
+// work for any `r` (a square wider than the image by sums in closed form,
+// MYLA-1060).
 pub fun box_blur<S: Sample>(img: Image<S>, r: int, border: Border = Border.Reflect101) -> Image<S> {
     if r <= 0 || img.width == 0 || img.height == 0 {
         return img
     }
     let w = img.width
     let h = img.height
+    if r > w || r > h {
+        return box_wide(img, r, border)
+    }
     let c = img.layout.channels()
     let n = 2 * r + 1
     let rw = w * c
@@ -2446,6 +2590,182 @@ pub fun box_blur<S: Sample>(img: Image<S>, r: int, border: Border = Border.Refle
         }
     }
     return from_f64(out, w, h, img.layout)
+}
+
+// `box_blur` for a radius past the image's width or height, where padding
+// by `r` would cost more than the image (or more than a list holds): each
+// window's sum in closed form along the rows, then along the columns of
+// those sums (`line_window_sums`), O(w h) for any `r`. Integer samples get the
+// running sums' exact results while the sums fit a float64 exactly (a
+// window of up to 2^53 / max samples), and their float means past that.
+fun box_wide<S: Sample>(img: Image<S>, r: int, border: Border) -> Image<S> {
+    let w = img.width
+    let h = img.height
+    let c = img.layout.channels()
+    let n = 2 * (r as int64) + 1
+    let ints = integer_samples<S>()
+    let src = to_f64(img)
+    // a constant border as the running sums have it: rounded for integers
+    let cv = if ints { round_even(border_value(border)) as float64 } else { border_value(border) }
+    var rows = list_m.filled(src.len(), 0.0)
+    for y in 0..h {
+        for ch in 0..c {
+            let line = line_window_sums(src, y * w * c + ch, c, w, r as int64, border, cv)
+            for x in 0..w {
+                rows[(y * w + x) * c + ch] = line[x]
+            }
+        }
+    }
+    var sums = list_m.filled(src.len(), 0.0)
+    for x in 0..w {
+        for ch in 0..c {
+            let line = line_window_sums(rows, x * c + ch, w * c, h, r as int64, border, cv * (n as float64))
+            for y in 0..h {
+                sums[(y * w + x) * c + ch] = line[y]
+            }
+        }
+    }
+    let nn = (n as float64) * (n as float64)
+    if ints {
+        let mx = S.max_value().to_f32() as float64
+        if nn * mx < 9007199254740992.0 {
+            var exact = list_m.filled(sums.len(), 0i64)
+            for i in 0..sums.len() {
+                exact[i] = sums[i] as int64
+            }
+            return from_i32(div_round_i(exact, n * n, mx as int), w, h, img.layout)
+        }
+    }
+    var out = list_m.filled(sums.len(), 0.0)
+    for i in 0..sums.len() {
+        out[i] = sums[i] / nn
+    }
+    return from_f64(out, w, h, img.layout)
+}
+
+// The sum of every window of `2r + 1` samples along a line of `n`
+// samples, `xs[at + i * step]`, extended past its ends by the border `b`
+// (`cv` for a constant one), in closed form: the difference of two
+// cumulative sums of the extended line, which a periodic border (its
+// period's sum a whole number of times) and a constant or replicated one
+// (a straight line past the ends) give for any `r`.
+#test([1.0, 2.0, 3.0], 0, 1, 3, 1i64, Border.Replicate, 0.0)[[4.0, 6.0, 8.0]]
+#test([1.0, 2.0, 3.0], 0, 1, 3, 1i64, Border.Constant(0.0f32), 5.0)[[8.0, 6.0, 10.0]]
+#test([1.0, 2.0, 3.0], 0, 1, 3, 1i64, Border.Reflect101, 0.0)[[5.0, 6.0, 7.0]]
+#test([1.0, 2.0, 3.0], 0, 1, 3, 3i64, Border.Wrap, 0.0)[[13.0, 14.0, 15.0]]
+#test([1.0, 9.0, 2.0, 9.0], 0, 2, 2, 2i64, Border.Reflect, 0.0)[[8.0, 7.0]]
+fun line_window_sums(xs: [float64], at: int, step: int, n: int, r: int64, b: Border, cv: float64) -> [float64] {
+    var out = list_m.filled(n, 0.0)
+    if n == 0 {
+        return out
+    }
+    let p = border_period(n, b)
+    if p == 0 {
+        // constant or replicated: the cumulative sum within the line, a
+        // straight line past it
+        var pre = list_m.filled(n + 1, 0.0)
+        for i in 0..n {
+            pre[i + 1] = pre[i] + xs[at + i * step]
+        }
+        let lo = match b {
+            Replicate => xs[at]
+            _ => cv
+        }
+        let hi = match b {
+            Replicate => xs[at + (n - 1) * step]
+            _ => cv
+        }
+        let n64 = n as int64
+        let cum = (t: int64) => if t <= 0 { (t as float64) * lo } else if t >= n64 { pre[n] + ((t - n64) as float64) * hi } else { pre[t as int] }
+        for x in 0..n {
+            out[x] = cum((x as int64) + r + 1) - cum((x as int64) - r)
+        }
+        return out
+    }
+    // periodic: the extended line's cumulative sum is (t div p) periods
+    // and the part of one up to t mod p
+    var pre = list_m.filled(p + 1, 0.0)
+    for j in 0..p {
+        pre[j + 1] = pre[j] + xs[at + border_at(j, n, b) * step]
+    }
+    let p64 = p as int64
+    for x in 0..n {
+        let a = (x as int64) - r
+        let e = (x as int64) + r + 1
+        let qa = floor_div64(a, p64)
+        let qe = floor_div64(e, p64)
+        out[x] = ((qe - qa) as float64) * pre[p] + (pre[(e - qe * p64) as int] - pre[(a - qa * p64) as int])
+    }
+    return out
+}
+
+// The period of a line of `n` samples extended by `b`, 0 for a border that
+// isn't periodic (constant, replicated).
+#test(4, Border.Reflect101)[6]
+#test(1, Border.Reflect101)[1]
+#test(4, Border.Reflect)[8]
+#test(4, Border.Wrap)[4]
+#test(4, Border.Replicate)[0]
+fun border_period(n: int, b: Border) -> int {
+    return match b {
+        Reflect => 2 * n
+        Reflect101 => if n == 1 { 1 } else { 2 * n - 2 }
+        Wrap => n
+        _ => 0
+    }
+}
+
+// `a` divided by `b` (positive), rounded down.
+#test(-1i64, 6i64)[-1i64]
+#test(-6i64, 6i64)[-1i64]
+#test(7i64, 6i64)[1i64]
+fun floor_div64(a: int64, b: int64) -> int64 {
+    let q = a / b
+    return if q * b > a { q - 1 } else { q }
+}
+
+// The weights of a Gaussian of `sigma` from -r to r, normalised, folded
+// onto a line of `n` samples extended by `b`: a centred kernel of at most
+// 2n + 1 weights that filters the line as the whole kernel does, since
+// each weight it gathers falls on the sample the ones folded onto it fall
+// on (a periodic border's are a period apart; a constant or replicated
+// border's past the line all fall on its end). The 2r + 1 weights are
+// computed, not kept: O(r) time, O(n) memory (MYLA-1060).
+#test(1.0, 3, 1, Border.Wrap)[[1.0]]
+fun folded_gaussian(sigma: float64, r: int, n: int, b: Border) -> [float64] {
+    let p = border_period(n, b)
+    let half = if p > 0 { p / 2 } else { n }
+    var k = list_m.filled(2 * half + 1, 0.0)
+    let d = 2.0 * sigma * sigma
+    var s = 0.0
+    for t in 0..r + 1 {
+        let x = t as float64
+        let v = (-(x * x) / d).exp()
+        let sides = if t == 0 { 1 } else { 2 }
+        for side in 0..sides {
+            let u = if side == 0 { t } else { -t }
+            var j = u
+            if p > 0 {
+                j = u % p
+                if j < 0 {
+                    j += p
+                }
+                if j > half {
+                    j -= p
+                }
+            } else if j > n {
+                j = n
+            } else if j < -n {
+                j = -n
+            }
+            k[j + half] += v
+            s += v
+        }
+    }
+    for i in 0..k.len() {
+        k[i] = k[i] / s
+    }
+    return k
 }
 
 // The sums of each (2r + 1) by (2r + 1) square of integer samples, by
@@ -2513,20 +2833,36 @@ fun gaussian_radius(sigma: float32) -> int {
 
 // The image blurred by a Gaussian of `sigma` pixels, separably, its
 // kernel ceil(3 sigma) pixels to each side. Integer samples are filtered
-// in fixed point (weights of 1/4096 a pass, rounded once at the end).
+// in fixed point (weights of 1/4096 a pass, rounded once at the end). A
+// kernel wider than the image is folded onto it (`folded_gaussian`): its
+// 6 sigma + 1 weights are computed once, and the filtering costs what the
+// image's size needs; a kernel of more weights than a list holds (sigma
+// past about 3.6e8) is refused (MYLA-1060).
+#track_caller
 pub fun gaussian_blur<S: Sample>(img: Image<S>, sigma: float32, border: Border = Border.Reflect101) -> Image<S> {
     if !(sigma > 0.0f32) {
         return img
     }
-    let k = gaussian_kernel(sigma as float64, gaussian_radius(sigma))
-    if integer_samples<S>() {
-        let q = quantize(k, 4096)
-        let acc = sep_i(to_i32(img), img.width, img.height, img.layout.channels(), q, q, border)
-        let mx = S.max_value().to_f32() as int
-        return from_i32(div_round_i(acc, 16777216i64, mx), img.width, img.height, img.layout)
+    let taps = 2.0 * ((sigma as float64) * 3.0).ceil() + 1.0
+    if taps > (image.MAX_SAMPLES as float64) {
+        panic(f"gaussian_blur: a sigma of {sigma} needs {taps as int64} weights, more than 2147483647")
     }
-    let f = sep_f(to_f64(img), img.width, img.height, img.layout.channels(), k, k, border)
-    return from_f64(f, img.width, img.height, img.layout)
+    let r = gaussian_radius(sigma)
+    let w = img.width
+    let h = img.height
+    if w == 0 || h == 0 {
+        return img
+    }
+    let k = if r > w && r > h { [1.0] } else { gaussian_kernel(sigma as float64, r) }
+    let kx = if r > w { folded_gaussian(sigma as float64, r, w, border) } else { k }
+    let ky = if r <= h { k } else if h == w { kx } else { folded_gaussian(sigma as float64, r, h, border) }
+    if integer_samples<S>() {
+        let acc = sep_i(to_i32(img), w, h, img.layout.channels(), quantize(kx, 4096), quantize(ky, 4096), border)
+        let mx = S.max_value().to_f32() as int
+        return from_i32(div_round_i(acc, 16777216i64, mx), w, h, img.layout)
+    }
+    let f = sep_f(to_f64(img), w, h, img.layout.channels(), kx, ky, border)
+    return from_f64(f, w, h, img.layout)
 }
 
 // The median of each (2r + 1) by (2r + 1) square, every channel by itself,
@@ -6396,7 +6732,11 @@ fun motion() {
 // exp(-c² / 2σc²) for its colour difference c (the sum of the colour
 // channels' absolute differences), so edges stay sharp. Every channel is
 // filtered with the colour channels' weights; the border is `Reflect101`.
+// It costs about 3.14 r² weights a sample, a radius past the image's size
+// too; a disc or a padded image of more than a list holds is refused
+// (MYLA-1060).
 #test(Image { width: 3, height: 1, layout: Layout.Gray, data: [10u8, 20u8, 200u8] }, 3, 30.0f32, 5.0f32)[Image { width: 3, height: 1, layout: Layout.Gray, data: [14u8, 18u8, 200u8] }]
+#track_caller
 pub fun bilateral(img: Image8, d: int, sigma_color: float32, sigma_space: float32) -> Image8 {
     let w = img.width
     let h = img.height
@@ -6410,6 +6750,12 @@ pub fun bilateral(img: Image8, d: int, sigma_color: float32, sigma_space: float3
     var radius = if d <= 0 { round_even(ss * 1.5) } else { d / 2 }
     if radius < 1 {
         radius = 1
+    }
+    let r64 = radius as int64
+    let taps = (2 * r64 + 1) * (2 * r64 + 1)
+    let padded = ((w as int64) + 2 * r64) * ((h as int64) + 2 * r64) * (c as int64)
+    if taps > image.MAX_SAMPLES || padded > image.MAX_SAMPLES {
+        panic(f"bilateral: a radius of {radius} needs {taps} weights a sample and {padded} padded samples, more than 2147483647")
     }
     let gc = -0.5 / (sc * sc)
     let gs = -0.5 / (ss * ss)
