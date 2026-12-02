@@ -82,6 +82,8 @@ pub fun backend_std_functions() -> [str] {
         // f-strings' holes and slices (`lower.my`), `task.cancel` (D96)
         "std$fmt$fmt_text", "std$fmt$fmt_int", "std$fmt$fmt_float", "std$fmt$spec_misfit",
         "std$slice$take", "std$slice$take_str", "std$slice$str_whole",
+        // plain elements' fills and slices copied (`lower.my`, MYLA-949, MYLA-951)
+        "std$list$filled_bytes", "std$slice$take_bytes",
         "std$task$cancel",
         // the wasm32 start and its memory (`runtime_wasm.my`), Windows'
         // start (`runtime_x86.my`, MYLA-702); the handler of a signal while

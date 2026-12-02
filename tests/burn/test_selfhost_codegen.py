@@ -1231,6 +1231,48 @@ class SelfHostedCodegenParity(unittest.TestCase):
             self.assertNotIn("myla_pkg$m$bump", body, body)
         self.assertNotIn("myla_pkg$m$ratio", self._whole_function_asm(asm, "__list.per_first"))
 
+    def test_plain_fills_and_slices_copy_blocks(self) -> None:
+        # MYLA-949, MYLA-951: `list.filled` and a slice of elements that hold
+        # no heap cell are one cell and block copies (std.list's
+        # `filled_bytes`, std.slice's `take_bytes`), not a push an element;
+        # elements that hold cells keep the generic loop; the lists are the
+        # same either way
+        src = (
+            "import std.list as list\n"
+            "struct P { x: int, y: float32 }\n"
+            "fun main() {\n"
+            "    let a = list.filled(5000, 3u8)\n"
+            "    let b = list.filled(3, P { x: 1, y: 2.5f32 })\n"
+            "    let c = list.filled(2, \"s\")\n"
+            "    let z = list.filled(0, 1i64)\n"
+            "    let n = list.filled(-3, 1i64)\n"
+            "    let w = list.filled(1000, 7i64)\n"
+            "    var d = a[1:]\n"
+            "    d.push(9u8)\n"
+            "    let e = b[1:2]\n"
+            "    let f = c[::-1]\n"
+            "    let g = w[^3:]\n"
+            "    let h = w[10:2]\n"
+            "    let k = w[::-300]\n"
+            "    print(a.len() + b.len() + c.len() + z.len() + n.len() + d.len() + e.len() + f.len() + g.len() + h.len() + k.len())\n"
+            "    print(a[4999] as int + b[2].x + d[4999] as int + g[2] as int + k[3] as int)\n"
+            "    print(e[0].y)\n"
+            "    print(f[0] + c[1])\n"
+            "}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "main.my")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            asm = self._emit_asm(path, STDLIB_ROOT)
+            self.assertEqual(self._build_and_run(asm), ("10015\n27\n2.5\nss\n", 0))
+        self._x86_only()
+        body = self._whole_function_asm(asm, "main")
+        for name in ("std$list$filled_bytes__3.u8", "std$list$filled_bytes__1P", "std$list$filled_bytes__4.i64",
+                     "std$slice$take_bytes__3.u8", "std$slice$take_bytes__1P", "std$slice$take_bytes__4.i64"):
+            self.assertIn(f"myla_{name}", body)
+        self.assertIn("myla_std$list$filled__4.str", body)
+        self.assertIn("myla_std$slice$take__4.str", body)
+
     def _whole_function_asm(self, asm: str, name: str) -> str:
         """The lines of `myla_<name>`, up to the next function's label (its
         tail calls too, which `_function_asm`, stopping at a `ret`, can miss)."""
