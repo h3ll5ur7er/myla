@@ -535,21 +535,43 @@ fun fill_holes(slots: [Value], holes: [bool], argv: [Value]) -> [Value] {
     return full
 }
 
-// Whether the loader qualified `name` with a module id (`geo$area`,
-// `geo$Point.eq`): it isn't declared in the entry module.
-#test("area")[false]
-#test("Point.eq")[false]
-#test("geo$area")[true]
-#test("util$strings$Point.eq")[true]
-#test("V.mul$float64")[false]
-fun is_qualified(name: str) -> bool {
-    // (before a method's dot: an operator method's own name may hold a `$`,
-    // `V.mul$float64`, D200)
-    for c in name.chars() {
-        if c == '.' { return false }
-        if c == '$' { return true }
+// A case's function `name` as the entry file writes it: a method of an
+// imported type, which the loader names by the type's module
+// (`geo$Point.sum`, `[util$geo$P].w`), by the type alone (`Point.sum`,
+// `[P].w`, MYLA-1165); an operator method's own `$` stays (`V.mul$float64`,
+// D200).
+#test("area")["area"]
+#test("Point.eq")["Point.eq"]
+#test("geo$Point.sum")["Point.sum"]
+#test("util$strings$Point.eq")["Point.eq"]
+#test("V.mul$float64")["V.mul$float64"]
+#test("geo$V.mul$float64")["V.mul$float64"]
+#test("[util$geo$P: geo$Q].w")["[P: Q].w"]
+pub fun case_shown_name(name: str) -> str {
+    // the type's part ends at the method's dot, the last one
+    var dot = -1
+    var i = 0
+    while i < name.len() {
+        if name[i] == '.' { dot = i }
+        i += 1
     }
-    return false
+    if dot < 0 { return name }
+    var sb = StringBuilder()
+    var word = 0      // where the name being read starts
+    i = 0
+    while i < dot {
+        let c = name[i]
+        if c == '$' {
+            // the module before it goes
+            word = i + 1
+        } else if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c >= 128) {
+            sb.append(name, word, i + 1)
+            word = i + 1
+        }
+        i += 1
+    }
+    sb.append(name, word, name.len())
+    return sb.build()
 }
 
 // A step of an assignable place: a struct field, or an index (evaluated once)
@@ -956,10 +978,13 @@ impl Interp {
         while i < self.func_decls.len() {
             let fd = self.func_decls[i]
             // a method's is `T.m` (D116), one on a list or map by its type
-            let name = case_func_name(self.checker, self.func_names[i])
+            // (the loader keeps only the entry file's cases, MYLA-360: a
+            // method of an imported type's too, named as the file writes
+            // it, MYLA-1165)
+            let name = case_shown_name(case_func_name(self.checker, self.func_names[i]))
             var idx = 0
             for attr in fd.attributes {
-                if attr.name == "test" && !is_qualified(self.func_names[i]) && selected(name, sel.only) {
+                if attr.name == "test" && selected(name, sel.only) {
                     idx = idx + 1
                     // a test function (a bare `#test`, D162) is named by its
                     // name, a case by its number, both by a comment after
