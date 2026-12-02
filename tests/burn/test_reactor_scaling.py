@@ -46,6 +46,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -510,6 +511,11 @@ class RoundTrips(_Built):
         # (MYLA-745: 45,470 µs beside the frames, 25,423 µs alone before
         # them, on aarch64 under qemu in CI)
         base = max(alone, again)
+        # the three times in the log whether it passes or not, so a runner's
+        # margin can be compared between commits (a failure on the native
+        # aarch64 runner had no passing run's numbers to compare with)
+        sys.stderr.write(f"\nRoundTrips: {alone} µs alone, {crowded} µs beside 50,000 waiting frames, "
+                         f"{again} µs alone again; limit {1.5 * base + 5000:.0f} µs\n")
         self.assertLess(crowded, 1.5 * base + 5000,
                         f"{crowded} µs beside 50,000 waiting frames, {alone} µs alone before, {again} µs after")
 

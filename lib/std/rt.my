@@ -4717,7 +4717,7 @@ fun exec_glanced() -> int64 {
     return 0
 }
 
-// The events of a wait (the poll held), `(token, ready)`: for each descriptor
+// The `n` events of a wait (the poll held), each `os.poller_ready(i)`: for each descriptor
 // ready, the first frame waiting to receive (or read) on it queued if it is
 // ready for that, and the first waiting to send if it is ready for that,
 // each with its other watch taken off, unless a cancel took them already;
@@ -4730,7 +4730,7 @@ fun exec_glanced() -> int64 {
 // `push_woken` queues once the poll is given back (a push while it is held
 // would write to the poller to wake its holder: this worker);
 // `__exec_waking` counts them until then.
-fun poll_events(ready_ones: [(int64, int64)]) -> [int64] {
+fun poll_events(n: int64) -> [int64] {
     let lock = __rt_addr("__timer_lock")
     __fetch_add64(__rt_addr("__exec_waking"), 1)
     var woken: [int64] = []
@@ -4738,7 +4738,10 @@ fun poll_events(ready_ones: [(int64, int64)]) -> [int64] {
     if t != 0 && __load64(t + 8) != 0 {
         woken = woken_later(woken)
     }
-    for (tok, ready) in ready_ones {
+    var i: int64 = 0
+    while i < n {
+        let (tok, ready) = os.poller_ready(i)
+        i += 1
         if tok != 0 {
             take_lock(lock)
             var a: int64 = 0

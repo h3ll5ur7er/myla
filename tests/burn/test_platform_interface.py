@@ -63,7 +63,7 @@ def build_tools(target: str) -> list[str]:
     BUILD_TOOLS'."""
     return ["as", "ld"] if target == HOST_TARGET and target.endswith("-linux") else BUILD_TOOLS[target]
 
-_FUN = re.compile(r"^pub fun ([a-z_0-9]+)\((.*)\)(?: -> (.+?))? \{$")
+_FUN = re.compile(r"^pub fun ([a-z_0-9]+)\((.*?)\)(?: -> (.+?))? \{$")
 _CONST = re.compile(r"^pub const ([A-Z_0-9]+): ([a-z0-9]+) = (.+?)(?:\s*//.*)?$")
 
 
@@ -145,13 +145,16 @@ class Declarations(unittest.TestCase):
             self.assertFalse(re.search(r"from_errno\(|const E[A-Z]+: int", _read(name)), name)
 
     def test_the_poller_in_myla_terms(self):
-        # MYLA-885: a wait gives the (token, ready) pairs of what is ready,
-        # not a count to read an epoll-shaped buffer by; and a target says
-        # whether it has a poller at all
+        # MYLA-885: a wait gives how many events it found, and each is a
+        # (token, ready) pair read from the poller's own buffer, not an
+        # epoll-shaped record read by offsets (nor a list made every wait,
+        # whose allocation cost each round trip); and a target says whether
+        # it has a poller at all
         for target, name in MODULES.items():
             funs, consts = interface(name)
             with self.subTest(target=target):
-                self.assertEqual(funs.get("poller_events"), (("int64", "int64"), "[(int64, int64)]"))
+                self.assertEqual(funs.get("poller_events"), (("int64", "int64"), "int64"))
+                self.assertEqual(funs.get("poller_ready"), (("int64",), "(int64, int64)"))
                 for gone in ("poller_wait", "poller_event", "poller_event_ready"):
                     self.assertNotIn(gone, funs)
                 self.assertEqual(consts.get("POLLER"), ("bool", "true"))
