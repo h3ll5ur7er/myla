@@ -32,6 +32,7 @@ from .ast import Expr, ExprKind, Stmt, StmtKind, Block, FunData, ElseTail, ExprO
 from .checker import CheckErr, REG_ARG_WORDS, type_name, Type, is_unit, is_slice_expr, from_end_of, slice_parts, is_hole_part, is_raw_memory_primitive, is_platform_primitive, Subst, FuncSig, opt_subst_type, subst_type, builtin_method, is_wrapping_method, int_op_overflows, int_min
 from .checker import is_notify_primitive, tracks_caller
 from .checker import arith_trait
+from .checker import is_diverging_builtin
 from .codegen import codegen_on, type_job_name, recv_by_address, may_write_expr, is_mutating_builtin, list_has_str, contains_int, is_actor_t, is_sb_t, is_async_t, CodeGen, LamJob, PartialJob, Cap, DropEntry, tfunc_params, tfunc_ret, is_hole_expr, mangle_fn, is_builtin_call_name, is_aggregate, tuple_elems, is_struct_or_enum_t, is_tfunc, is_overloadable_op, arith_method_cg, enum_name_of, is_tstr, is_cmp, place_root, is_aggregate_opt, arms_may_write, is_cell_t, list_elem, is_list_t, is_map_t, is_str_t, map_key, map_val, format_segments, args_have_hole, success_variant, failure_variant
 from .util import format_specs, written_type_name
 from .tokens import Note, no_span
@@ -5907,6 +5908,7 @@ impl Lower {
                 self.begin_temps()
                 if result >= 0 && !diverges(ex) { self.store_result(cg, ex, result, rt) } else { self.discard(cg, ex) }
                 self.end_temps()
+                if result >= 0 { self.end_diverged(ex) }
             },
             ExprOrBlock.EB_Block(b) => {
                 self.open_scope()
@@ -5934,11 +5936,36 @@ impl Lower {
                         }
                     }
                     if !last_value { self.stmt(cg, s) }
+                    if i == n - 1 && result >= 0 {
+                        match s.kind {
+                            StmtKind.ExprStmt(ex) => { self.end_diverged(ex) },
+                            _ => {},
+                        }
+                    }
                     i = i + 1
                 }
                 self.close_scope()
             },
         }
+    }
+
+    // After an arm's last call that never returns but isn't lowered as an
+    // end of its own (`std.process.exit`, `__exit`, unlike `panic` and
+    // `unreachable`): the path ends there, as the checker has it, so the
+    // match's result is never read on it (MYLA-948).
+    fun end_diverged(var self, ex: Expr) {
+        let nm = match ex.kind {
+            ExprKind.Call(callee, args, _) => match callee.kind {
+                ExprKind.Name(n) => n
+                _ => ""
+            }
+            _ => ""
+        }
+        if !is_diverging_builtin(nm) || nm == "panic" || nm == "unreachable" { return }
+        let m = self.temp(Type.TStr)
+        self.add(Inst.Str(m, "reached unreachable code"))
+        let t = self.panic_term(m, Pos { line: ex.line, col: ex.col })
+        self.leave(t)
     }
 
     fun store_result(var self, cg: CodeGen, ex: Expr, result: int32, rt: Type) {
@@ -6081,13 +6108,15 @@ impl Lower {
     }
 }
 
-// Whether `e` is a call that never returns (`panic`, `unreachable`): an
-// arm ending in one has no value to store.
+// Whether `e` is a call that never returns (`panic`, `unreachable`,
+// `std.process.exit`, as the checker counts them): an arm ending in one has
+// no value to store (MYLA-948).
 #test(expr_of("-n * 2"))[false]
+#test(expr_of("panic(\"x\")"))[true]
 fun diverges(e: Expr) -> bool {
     return match e.kind {
         ExprKind.Call(callee, args, _) => match callee.kind {
-            ExprKind.Name(nm) => nm == "panic" || nm == "unreachable"
+            ExprKind.Name(nm) => is_diverging_builtin(nm)
             _ => false
         }
         _ => false

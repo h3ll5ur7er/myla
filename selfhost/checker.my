@@ -1377,7 +1377,7 @@ fun is_test_result(r: Option<Type>) -> bool {
 #test("sum")[false]
 #test("panic")[true]
 #test("push")[false]
-fun is_diverging_builtin(name: str) -> bool {
+pub fun is_diverging_builtin(name: str) -> bool {
     return name == "panic" || name == "unreachable" || name == "__exit" || name == "std$process$exit"
 }
 

@@ -7243,6 +7243,54 @@ fun main() {
         "    var s = Stack { items: xs }\n    print(show(s.take()))\n"
         "    print(s.items.len())\n    print(xs.len())\n}\n"
     ),
+    # MYLA-948: an arm of a match used as a value that ends in
+    # `process.exit` (or `exit` imported by name) has no value to store;
+    # `myla build` stopped with an internal error ("a call without a value
+    # used as one"). The last match takes such an arm and ends the program.
+    "match_arm_ends_in_exit": r"""import std.process as process
+from std.process import exit
+
+fun get(n: int) -> Result<int, str> {
+    if n > 2 { return Ok(n) }
+    return Err("small")
+}
+
+fun name(n: int) -> str {
+    let s = match get(n) {
+        Ok(b) => f"big {b}"
+        Err(e) => {
+            print(e)
+            exit(3)
+        }
+    }
+    return s
+}
+
+fun main() {
+    let v = match get(3) {
+        Ok(b) => b
+        Err(_) => {
+            print("error")
+            process.exit(1)
+        }
+    }
+    print(v)
+    print(name(4))
+    let xs: [str] = match get(5) {
+        Ok(b) => [f"{b}", "x"]
+        Err(_) => process.exit(2)
+    }
+    print(xs.len())
+    let w = match get(1) {
+        Ok(b) => b
+        Err(e) => {
+            print(f"{e}, done")
+            process.exit(0)
+        }
+    }
+    print(w)
+}
+""",
     # MYLA-386: generic actors. A `Cell<T>` with `int`, `str`, `[int]` and
     # `float64` from several tasks, a bound on a second impl
     "generic_actor_cell": """// MYLA-386: a generic actor, `Cell<T>`, made with `int`, `str` and `[int]`
@@ -12007,6 +12055,8 @@ class TestCompilerParity(unittest.TestCase):
 # longer holds (a later decision changed its meaning) or there is none (a
 # program added or changed since): its output, pinned here.
 PINNED = {
+    # MYLA-948: new; `myla build` stopped with an internal error before
+    "match_arm_ends_in_exit": "3\nbig 4\n2\nsmall, done\n",
     # H13: interpreted 5 5 1 0 0 0 before the change
     "consts_of_another_module": "5\n5\n35\n-34\n40\nlate!\n",
     # H6: interpreted `true`, `-1`, `true`, `-1` and `-2 -2` before the change
