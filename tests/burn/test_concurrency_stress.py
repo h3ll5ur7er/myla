@@ -142,6 +142,17 @@ EXPECTED = {
     # (its stderr isn't in EXPECTED_STDERR: on several workers more than one
     # idle worker may report "every task waits for another one", see MYLA-387)
     "t34_channels_nobody_left": ("4950\n1 1\n", 1),
+    # 35. task groups (MYLA-992): tasks added while the group runs, by its
+    # body and by its tasks, each result once; cancels that reach the task
+    # they name, wherever it is; a limit kept; the group's own task
+    # cancelled ends everything at once; "the latest wins" by key
+    "t35_task_group": (
+        "2000 results, 0 twice, 0 missing, 0 with another id\n"
+        "600 results, 0 wrong, quick true\n"
+        "8 spawners, 500 ended by the group's end\n"
+        "at most 4 at once true, 300 ran\n"
+        "510 results, all cancelled true, quick true\n"
+        "results for cat\n", 0),
 }
 
 # program -> what it writes to standard error (the others write nothing
