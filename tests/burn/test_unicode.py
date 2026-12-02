@@ -1,0 +1,200 @@
+"""Burn tests: `std.unicode` (MYLA-983) against the Unicode conformance files
+and Python's `unicodedata`.
+
+The conformance files of Unicode 15.1.0, the version of std.unicode's tables,
+are vendored in `tests/burn/data/unicode/` with Unicode's licence
+(`LICENSE.txt`): `GraphemeBreakTest.txt` (UAX #29, 1,187 cases) and
+`LineBreakTest.txt` (UAX #14, 10,274 cases). The driver is
+`tests/burn/drivers/unicode_driver.my`.
+
+- **Grapheme clusters**: every case's boundaries, as byte offsets, by
+  `next_grapheme` forward, by `prev_grapheme` backward from the end and by
+  `grapheme_ranges`.
+- **Line breaks**: every case's break opportunities by `line_breaks`, the
+  end of the text required.
+- **Characters**: for every Unicode scalar, `category`, the full case
+  mappings (`char_to_upper`, `char_to_lower`, `char_to_title`, `char_fold`)
+  against Python's (`unicodedata.category`, `str.upper`, `str.lower`,
+  `str.title`, `str.casefold`, which are the UCD's full mappings), the width
+  against the rule `char_width` documents (from the category, the East Asian
+  width and the Hangul jamo's names) and `is_numeric` against the category.
+  It runs only when Python's `unicodedata` is of version 15.1.0.
+
+All of it runs natively, and the conformance files in the self-hosted
+interpreter too (about 8 s); the interpreter checks some ranges of
+characters, not all 1,112,064 scalars.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import tempfile
+import unicodedata
+import unittest
+
+from ._native import CAN_BUILD_NATIVE, SKIP_REASON, check_file, native_build, run_argv
+from ._tools import STDLIB_ROOT, selfhost_tool
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DATA = os.path.join(HERE, "data", "unicode")
+DRIVER = os.path.join(HERE, "drivers", "unicode_driver.my")
+VERSION = "15.1.0"
+
+
+def cases(name: str) -> list[tuple[list[int], list[int]]]:
+    """The cases of a conformance file: the code points and the boundaries
+    after the start, as indices of code points."""
+    out = []
+    with open(os.path.join(DATA, name), encoding="utf-8") as fh:
+        for line in fh:
+            line = line.split("#")[0].strip()
+            if not line:
+                continue
+            cps: list[int] = []
+            breaks: list[int] = []
+            for tok in line.split():
+                if tok == "÷":
+                    if cps:
+                        breaks.append(len(cps))
+                elif tok != "×":
+                    cps.append(int(tok, 16))
+            out.append((cps, breaks))
+    return out
+
+
+def byte_offsets(cps: list[int]) -> list[int]:
+    """The byte offset of each code point index of `cps`, and of the end."""
+    out = [0]
+    for c in cps:
+        out.append(out[-1] + len(chr(c).encode("utf-8")))
+    return out
+
+
+def driver_input(cs: list[tuple[list[int], list[int]]]) -> str:
+    return "".join(" ".join(f"{c:04X}" for c in cps) + "\n" for cps, _ in cs)
+
+
+def expected_width(c: int) -> int:
+    ch = chr(c)
+    cat = unicodedata.category(ch)
+    if cat in ("Cc", "Mn", "Me", "Zl", "Zp") or (cat == "Cf" and c != 0xAD):
+        return 0
+    name = unicodedata.name(ch, "")
+    if name.startswith("HANGUL JUNGSEONG") or name.startswith("HANGUL JONGSEONG"):
+        return 0
+    return 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+
+
+def char_answer(c: int) -> str:
+    ch = chr(c)
+
+    def m(s: str) -> str:
+        return "=" if s == ch else s
+
+    numeric = "1" if unicodedata.category(ch)[0] == "N" else "0"
+    return "\t".join([unicodedata.category(ch), m(ch.upper()), m(ch.lower()), m(ch.title()), m(ch.casefold()),
+                      str(expected_width(c)), numeric])
+
+
+class Runner:
+    """Runs the driver natively (`binary`) or in the self-hosted interpreter."""
+
+    def __init__(self, binary: str | None):
+        self.binary = binary
+
+    def run(self, mode: str, text: str) -> list[str]:
+        if self.binary is not None:
+            argv, exe = run_argv(self.binary, args=[mode])
+        else:
+            argv, exe = [selfhost_tool("main"), "run", DRIVER, mode, "--stdlib", STDLIB_ROOT], None
+        proc = subprocess.run(argv, executable=exe, input=text.encode("utf-8"), capture_output=True, timeout=600)
+        if proc.returncode != 0:
+            raise AssertionError(f"driver {mode} failed ({proc.returncode}): {proc.stderr.decode('utf-8', 'replace')}")
+        return proc.stdout.decode("utf-8").split("\n")[:-1]
+
+
+class UnicodeConformance:
+    runner: Runner
+
+    def check_graphemes(self) -> int:
+        cs = cases("GraphemeBreakTest.txt")
+        got = self.runner.run("graphemes", driver_input(cs))
+        self.assertEqual(len(got), len(cs))
+        bad = []
+        for (cps, breaks), line in zip(cs, got):
+            offs = byte_offsets(cps)
+            want = " ".join(str(offs[b]) for b in breaks)
+            if line != f"{want}|{want}|{want}":
+                bad.append(f"{' '.join(f'{c:04X}' for c in cps)}: want {want}, got {line}")
+        self.assertEqual(bad, [], f"{len(bad)} of {len(cs)} grapheme cases fail")
+        return len(cs)
+
+    def check_lines(self) -> int:
+        cs = cases("LineBreakTest.txt")
+        got = self.runner.run("lines", driver_input(cs))
+        self.assertEqual(len(got), len(cs))
+        bad = []
+        for (cps, breaks), line in zip(cs, got):
+            offs = byte_offsets(cps)
+            want = " ".join(str(offs[b]) for b in breaks)
+            have = line.replace("!", "")
+            if have != want or not line.endswith("!"):
+                bad.append(f"{' '.join(f'{c:04X}' for c in cps)}: want {want}, got {line}")
+        self.assertEqual(bad, [], f"{len(bad)} of {len(cs)} line break cases fail")
+        return len(cs)
+
+    def check_chars(self, ranges: list[tuple[int, int]]) -> None:
+        if unicodedata.unidata_version != VERSION:
+            self.skipTest(f"Python's unicodedata is {unicodedata.unidata_version}, not {VERSION}")
+        text = "".join(f"{a:X} {b:X}\n" for a, b in ranges)
+        got = self.runner.run("chars", text)
+        cps = [c for a, b in ranges for c in range(a, b + 1) if not 0xD800 <= c <= 0xDFFF]
+        self.assertEqual(len(got), len(cps))
+        bad = []
+        for c, line in zip(cps, got):
+            fields = line.split("\t")
+            mine = "\t".join(fields[:6] + [fields[6][1]])
+            want = char_answer(c)
+            if mine != want:
+                bad.append(f"U+{c:04X}: want {want!r}, got {mine!r}")
+        self.assertEqual(bad[:20], [], f"{len(bad)} of {len(cps)} characters differ")
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+class TestUnicodeNative(UnicodeConformance, unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tmp = tempfile.TemporaryDirectory()
+        binary = os.path.join(cls.tmp.name, "unicode_driver")
+        native_build(check_file(DRIVER), binary)
+        cls.runner = Runner(binary)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.tmp.cleanup()
+
+    def test_grapheme_break_test(self) -> None:
+        self.assertEqual(self.check_graphemes(), 1187)
+
+    def test_line_break_test(self) -> None:
+        self.assertEqual(self.check_lines(), 10274)
+
+    def test_every_scalar(self) -> None:
+        self.check_chars([(0, 0x10FFFF)])
+
+
+class TestUnicodeInterpreted(UnicodeConformance, unittest.TestCase):
+    runner = Runner(None)
+
+    def test_grapheme_break_test(self) -> None:
+        self.assertEqual(self.check_graphemes(), 1187)
+
+    def test_line_break_test(self) -> None:
+        self.assertEqual(self.check_lines(), 10274)
+
+    def test_some_scalars(self) -> None:
+        self.check_chars([(0, 0x24F), (0x370, 0x3FF), (0x1E00, 0x1FFF), (0xFB00, 0xFB4F), (0x1F600, 0x1F64F)])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -2,7 +2,7 @@
 id: MYLA-983
 title: "std.unicode: grapheme clusters, line-break classes, case mapping"
 type: feature
-status: todo
+status: in-progress
 priority: medium
 labels: [stdlib, unicode, text]
 ---

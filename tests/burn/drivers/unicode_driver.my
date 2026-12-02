@@ -1,0 +1,152 @@
+// std.unicode against the conformance files and Python's unicodedata
+// (MYLA-983), for tests/burn/test_unicode.py. The first argument is the
+// mode; each line of stdin is a case, each line of stdout its answer.
+//
+// - `graphemes`: a line of hex code points; the answer is the boundaries
+//   after the start as byte offsets, three times, `|` between them: by
+//   `next_grapheme`, by `prev_grapheme` from the end, and by
+//   `grapheme_ranges`.
+// - `lines`: a line of hex code points; the answer is `line_breaks`, each
+//   offset with a `!` when the break is required.
+// - `chars`: a line `first last` of hex code points; the answer is a line
+//   for each scalar between them: the category, the upper, lower, title and
+//   folded case (`=` for the character itself), the width and the flags
+//   alphabetic, numeric and white space, by tabs.
+import std.unicode as unicode
+import std.process as process
+from std.io import stdin, println
+
+fun hex(s: str) -> int {
+    var v = 0
+    for i in 0..s.len() {
+        let d = s[i] as int
+        if d >= 48 && d <= 57 {
+            v = v * 16 + d - 48
+        } else if d >= 65 && d <= 70 {
+            v = v * 16 + d - 55
+        } else if d >= 97 && d <= 102 {
+            v = v * 16 + d - 87
+        }
+    }
+    return v
+}
+
+fun text_of(line: str) -> str {
+    var sb = StringBuilder()
+    var start = 0
+    for i in 0..line.len() + 1 {
+        if i == line.len() || line[i] == ' ' {
+            if i > start {
+                sb.append_char(hex(line[start:i]) as char)
+            }
+            start = i + 1
+        }
+    }
+    return sb.build()
+}
+
+fun join(xs: [int]) -> str {
+    var sb = StringBuilder()
+    for i in 0..xs.len() {
+        if i > 0 {
+            sb.append(" ")
+        }
+        sb.append(f"{xs[i]}")
+    }
+    return sb.build()
+}
+
+fun graphemes(s: str) -> str {
+    var fwd: [int] = []
+    var at = 0
+    while at < s.len() {
+        at = unicode.next_grapheme(s, at)
+        fwd.push(at)
+    }
+    var back: [int] = []
+    var end = s.len()
+    while end > 0 {
+        back.push(end)
+        end = unicode.prev_grapheme(s, end)
+    }
+    var rev: [int] = []
+    var i = back.len()
+    while i > 0 {
+        i -= 1
+        rev.push(back[i])
+    }
+    var ranges: [int] = []
+    var last = 0
+    for (a, b) in unicode.grapheme_ranges(s) {
+        if a != last {
+            ranges.push(-1)
+        }
+        ranges.push(b)
+        last = b
+    }
+    return join(fwd) + "|" + join(rev) + "|" + join(ranges)
+}
+
+fun lines(s: str) -> str {
+    var sb = StringBuilder()
+    for b in unicode.line_breaks(s) {
+        if sb.len() > 0 {
+            sb.append(" ")
+        }
+        sb.append(f"{b}")
+    }
+    return sb.build()
+}
+
+fun mapped(c: char, m: str) -> str {
+    return if m == f"{c}" { "=" } else { m }
+}
+
+fun flag(b: bool) -> str {
+    return if b { "1" } else { "0" }
+}
+
+fun char_lines(line: str) -> str {
+    var k = 0
+    while line[k] != ' ' {
+        k += 1
+    }
+    let first = hex(line[0:k])
+    let last = hex(line[k + 1:])
+    var sb = StringBuilder()
+    for cp in first..last + 1 {
+        if cp >= 0xD800 && cp <= 0xDFFF {
+            continue
+        }
+        let c = cp as char
+        if sb.len() > 0 {
+            sb.append("\n")
+        }
+        sb.append(f"{unicode.category(c)}\t{mapped(c, unicode.char_to_upper(c))}\t{mapped(c, unicode.char_to_lower(c))}\t")
+        sb.append(f"{mapped(c, unicode.char_to_title(c))}\t{mapped(c, unicode.char_fold(c))}\t{unicode.char_width(c)}\t")
+        sb.append(flag(unicode.is_alphabetic(c)) + flag(unicode.is_numeric(c)) + flag(unicode.is_whitespace(c)))
+    }
+    return sb.build()
+}
+
+fun main() {
+    let args = process.args()
+    let mode = if args.len() > 1 { args[1] } else { "graphemes" }
+    var r = stdin()
+    while true {
+        let line = match r.read_line() {
+            Ok(Some(l)) => l,
+            _ => "",
+        }
+        if line.len() == 0 {
+            break
+        }
+        if mode == "graphemes" {
+            println(graphemes(text_of(line)))
+        } else if mode == "lines" {
+            println(lines(text_of(line)))
+        } else {
+            println(char_lines(line))
+        }
+    }
+}
