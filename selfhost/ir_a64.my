@@ -18,7 +18,7 @@
 
 from .checker import Type, subst_type
 from .codegen import CodeGen, is_aggregate, int_signed, int_width_cg, is_tfloat32, is_aggregate_opt, is_cell_t, is_tfunc, is_actor_t, tls_offset, TLS_SIZE
-from .ir import IrFunc, Inst, Term, Slot, ENV_WORD, ends_in_call, Intrinsic, is_xchg, is_rc_dec, is_rc_atomic, Pos, touches, use_counts, inst_uses, inst_defs, term_uses
+from .ir import IrFunc, Inst, Term, Slot, ENV_WORD, ends_in_call, Intrinsic, is_xchg, is_rc_dec, is_rc_atomic, Pos, touches, use_counts, inst_uses, inst_defs, term_uses, IrBlock, ir_func_of  // the last two: IR for #test cases (MYLA-184)
 from .ir_x86 import slots_at, cell_positions, frame_size, tail_call_at, drops_after_free, passes_frame_address, frame_addresses
 from .ir_wasm import wasm_locals
 from .ir_util import int_in, is_char_type, is_float_type, reachable_blocks, wrapped
@@ -44,6 +44,9 @@ struct A64Frame { toff: [int32], soff: [int32], scratch: int32, size: int32, fra
 // the terminator, right after a definition of it in a block `reach` marks:
 // every path to that use then passes that definition just before, so its
 // frame cell is read only there (`A64Frame.once`).
+#test(ir_func_of([], [Type.TInt(64, true), Type.TInt(64, true), Type.TInt(64, true)], [IrBlock { insts: [Inst.Const(0, Type.TInt(64, true), 1), Inst.Mov(1, 0), Inst.Const(2, Type.TInt(64, true), 2)], term: Term.Ret(2) }]), [true], [1, 0, 1])[[true, false, true]] // read right after: by the next instruction, or the terminator
+#test(ir_func_of([], [Type.TInt(64, true), Type.TInt(64, true), Type.TInt(64, true)], [IrBlock { insts: [Inst.Const(0, Type.TInt(64, true), 1), Inst.Mov(1, 0), Inst.Mov(2, 0)], term: Term.Ret(2) }]), [true], [2, 0, 1])[[false, false, true]] // %t0 is read twice
+#test(ir_func_of([], [Type.TInt(64, true)], [IrBlock { insts: [Inst.Const(0, Type.TInt(64, true), 1)], term: Term.Ret(0) }]), [false], [1])[[false]] // a block no path reaches
 fun a64_once(f: IrFunc, reach: [bool], uses: [int32]) -> [bool] {
     var once: [bool] = []
     for t in f.temps { once.push(false) }
