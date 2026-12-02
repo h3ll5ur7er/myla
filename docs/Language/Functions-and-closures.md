@@ -90,6 +90,50 @@ fun main() {
 - **Errors:** a name the callee has no parameter of (`function 'f' has no parameter 'd'`, with a near name suggested), an argument given twice (by position and by name, or named twice), a positional argument after a named one, and a parameter without a default that no argument gives (`function 'f' needs an argument for parameter 'a'`).
 - **Implementation:** the parser keeps a named argument as `Binary("%named", name, value)`; the checker, which knows the callee, records the call in its parameters' order (`positional_args`) and `fill_in` puts that call in its place, so the interpreter and the backends never see a name.
 
+### A trailing block
+
+A block on the call's line after its argument list is the call's last argument (D320, [[MYLA-990]]). Where the last parameter has a function type, `f(args) { body }` is `f(args, () => body)`: a block that is one expression is the lambda's value, any other block its body (with `return` for a value), and an async function type makes it an async lambda. A function type with parameters takes a block that is one lambda, which names them: `each(xs) { (x) => print(x) }`. Without other arguments the parentheses may be left out, `twice { 3 }`.
+
+```myla
+fun twice(f: () -> int) -> int {
+    return f() + f()
+}
+
+fun section(title: str, body: () -> ()) {
+    print(f"[{title}]")
+    body()
+}
+
+fun fold(xs: [int], start: int, step: (int, int) -> int) -> int {
+    var acc = start
+    for x in xs {
+        acc = step(acc, x)
+    }
+    return acc
+}
+
+fun main() {
+    let k = 20
+    print(twice() { k + 1 })
+    print(twice { 3 })
+    section("totals") {
+        let n = fold([1, 2, 3], 0) { (acc, x) => acc + x }
+        print(n)
+    }
+}
+// output:
+// 42
+// 6
+// [totals]
+// 6
+```
+
+- **Where it isn't one:** in the head of an `if`, `while`, `for` or `match` and in a guard, where `{` starts the body, as for a struct literal: wrap the call in parentheses, `if (twice { 1 }) == 2 { … }`. After a name alone, `{ }` and `{ name: …` start a struct literal (`Point { x: 1, y: 2 }`); after an argument list any block is the trailing one.
+- **The last parameter's:** with defaults before it, the block still goes to the last parameter and the defaults are filled (`later("t") { "made" }` with `fun later(tag: str, sep: str = ": ", make: () -> str = nothing)`).
+- **Errors:** a block whose parameter isn't a function (`a block after a call is its last argument, a function, but 'int32' is expected there`), a block for a function type with parameters that doesn't name them (`the block is a function of 1 parameter(s): write them first, '{ (a) => … }'`), a block after a builtin.
+- A block's lambda captures as any lambda does (by value, D93): it can't assign the caller's variables.
+- **Implementation:** the parser keeps the block as the argument `Binary("%block", _, lambda)`; the checker, which knows the parameter's type, makes it the lambda (`infer_block_arg`) and `fill_in` puts it in place, so the interpreter and the backends see an ordinary call with a lambda.
+
 ## Function values
 
 ```myla

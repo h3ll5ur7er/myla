@@ -1,0 +1,5 @@
+type error: a block after a call is its last argument, a function, but 'int32' is expected there
+  --> examples/errors/type_trailing_block_not_a_function.my:12:20
+   |
+12 |     print(clamp(5) { 3 })
+   |                    ^^^^^

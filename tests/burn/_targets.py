@@ -42,6 +42,7 @@ SUITES = [
     "tests.burn.test_named_args",
     "tests.burn.test_implicit_variants",
     "tests.burn.test_variant_values",
+    "tests.burn.test_trailing_blocks",
     "tests.burn.test_let_else",
     "tests.burn.test_operator_traits",
     "tests.burn.test_float_methods",

@@ -1,4 +1,5 @@
-// Calls: named arguments (D317) and variants by their name alone (D318).
+// Calls: named arguments (D317), variants by their name alone (D318),
+// variants as function values (D319) and trailing blocks (D320).
 from std.io import println
 
 enum Weight {
@@ -29,8 +30,29 @@ fun shown(s: Style) -> str {
     return f"{s.size}pt{weight} {s.color}"
 }
 
+// A trailing block is the last argument: here the lambda that makes the
+// line's text.
+#test("x", (s: str) => s)["[x]"]
+fun framed(tag: str, make: (str) -> str) -> str {
+    return "[" + make(tag) + "]"
+}
+
+enum Event {
+    Typed(str)
+}
+
+#test(Event.Typed("a"))["typed a"]
+fun event_text(e: Event) -> str {
+    return match e {
+        .Typed(s) => f"typed {s}"
+    }
+}
+
 fun main() {
     println(shown(style("title", weight: .Bold, color: "red")))
     println(shown(style("note", color: "gray", size: 9)))
     println(shown(style(name: "body")))
+    println(framed("note") { (t) => t + "!" })
+    let make: (str) -> Event = Event.Typed
+    println(event_text(make("q")))
 }

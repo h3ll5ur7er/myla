@@ -172,6 +172,7 @@ A block `{ … }` is not an expression (`let v = { 1 }` is an error).
 | Names, `self` | `x`, `self.n` | `int.zero()`, `int64.zero()`: a type's function |
 | Call | `f(a, b,)`, `f(a, y: 3)` | trailing comma ok; named arguments after the positional ones, the parameter's name, evaluated in parameter order (D317); no spread |
 | Explicit type args | `f<int>(x)`, `m.f<str>()`, `xs.conv<str>(g)` | after a name or `.name` only, see below |
+| Trailing block | `twice() { k + 1 }`, `twice { 3 }`, `each(xs) { (x) => print(x) }`, `await task.timeout(500) { await g() }` | the last argument, on the call's line, where the last parameter has a function type (D320): one expression is the lambda's value, other blocks its body, an async function type an async lambda; not in a head (`if (f { 1 }) == 2`); after a name alone `{ }` and `{ x: …` are a struct literal |
 | Partial application | `f(_, 2)`, `f(1, _, _)` | `_` must be a whole argument, one per open position |
 | Implicit variant | `f(.Title)`, `let a: Align = .Leading`, `.Sized(3)` | a variant of the enum the context expects (D318); an error without one (`'.Title' is a variant of the enum its context expects, but none is expected here`); never at the start of a line |
 | Field, tuple index | `p.x`, `t.0`, `t.0.1` | a number right after `.` is always a tuple index, never a float (`t.0.1` is `(t.0).1`, MYLA-545) |

@@ -1,0 +1,13 @@
+//~ type error: a block after a call is its last argument, a function, but 'int32' is expected there
+// A trailing block is a lambda only for a parameter of a function type
+// (D320); `limit` takes an integer.
+fun clamp(x: int, limit: int) -> int {
+    if x > limit {
+        return limit
+    }
+    return x
+}
+
+fun main() {
+    print(clamp(5) { 3 })
+}
