@@ -63,7 +63,7 @@ def build_tools(target: str) -> list[str]:
     BUILD_TOOLS'."""
     return ["as", "ld"] if target == HOST_TARGET and target.endswith("-linux") else BUILD_TOOLS[target]
 
-_FUN = re.compile(r"^pub fun ([a-z_0-9]+)\((.*)\)(?: -> (.+?))? \{$")
+_FUN = re.compile(r"^pub fun ([a-z_0-9]+)\((.*?)\)(?: -> (.+?))? \{$")
 _CONST = re.compile(r"^pub const ([A-Z_0-9]+): ([a-z0-9]+) = (.+?)(?:\s*//.*)?$")
 
 
