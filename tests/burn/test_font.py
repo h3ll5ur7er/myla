@@ -29,8 +29,10 @@ command a line (its header lists them).
   curves into lines can lose.
 - **Layout**: positions, widths, heights and line counts against a layout
   computed here by the rules of the module's documentation (advances,
-  kerning, breaks at spaces within `max_width`, `\\n`, tabs, alignment,
-  line height), on fixed texts and 200 random ones.
+  kerning, breaks at UAX #14's opportunities within `max_width`, `\\n`,
+  tabs, alignment, line height), on fixed texts and 200 random ones. The
+  opportunities are worked out here for the texts' alphabet (`can_break`:
+  letters, `,.!?`, spaces and tabs), not taken from std.unicode (MYLA-1050).
 - **Fuzzing**: every truncation of both files up to 512 bytes, and every
   17th length after that, and 10,000 seeded mutations of them
   (`_images.fuzz`), natively, plain and `--checked`: each is `ok` or `err`,
@@ -169,6 +171,17 @@ class Sfnt:
 
 # -- the layout rules, in Python ------------------------------------------------
 
+def can_break(prev: str, cur: str) -> bool:
+    """Whether UAX #14 lets a line break between `prev` and `cur`, for the
+    layout cases' alphabet only: letters (AL), `,` and `.` (IS), `!` and `?`
+    (EX), the space (SP) and the tab (BA)."""
+    for c in (prev, cur):
+        assert c.isalpha() or c in ",.!? \t", f"can_break doesn't know {c!r}"
+    if cur in " \t,.!?":
+        return False                  # LB7 × SP, LB21 × BA, LB13 × IS, × EX
+    return prev in " \t!?"            # LB18 SP ÷, LB31 after BA and EX; LB28 AL × AL, LB29 IS × AL
+
+
 def py_layout(f: Sfnt, text: str, px: float, max_width: float = 0.0, align: str = "left",
               line_height: float = 1.0, tab: int = 4):
     """(glyphs as (glyph, x, y), width, height, lines), as the module's
@@ -182,14 +195,26 @@ def py_layout(f: Sfnt, text: str, px: float, max_width: float = 0.0, align: str 
     def kern(a: int, b: int) -> float:
         return f.kern.get((a, b), 0) * s if a >= 0 else 0.0
 
-    def place(gs, pen, prev):
-        xs = []
-        for g in gs:
-            pen += kern(prev, g)
-            xs.append(pen)
-            pen += f.advances[g] * s
-            prev = g
-        return pen, xs
+    def place(cs, pen, prev):
+        """A word's glyphs as (glyph, x), its spaces and tabs (before a
+        closing mark: no break there) advancing the pen, the pen after it
+        and its last glyph."""
+        out = []
+        for c in cs:
+            if c == "\t":
+                if tab_w > 0:
+                    pen = (math.floor(pen / tab_w) + 1) * tab_w
+                prev = -1
+            elif c == " ":
+                pen += kern(prev, space) + f.advances[space] * s
+                prev = space
+            elif ord(c) >= 0x20:
+                g = f.glyph(c)
+                pen += kern(prev, g)
+                out.append((g, pen))
+                pen += f.advances[g] * s
+                prev = g
+        return pen, out, prev
 
     for para_i, para in enumerate(text.split("\n")):
         if para_i > 0:
@@ -206,21 +231,27 @@ def py_layout(f: Sfnt, text: str, px: float, max_width: float = 0.0, align: str 
                     pen += kern(prev, space) + f.advances[space] * s
                     prev = space
                 i += 1
-            word = []
-            while i < len(para) and para[i] not in " \t":
-                if ord(para[i]) >= 0x20:
-                    word.append(f.glyph(para[i]))
-                i += 1
-            if not word:
+            # the word: to the next break opportunity, without the spaces
+            # and tabs that end it
+            if i == len(para):
+                break
+            k = i + 1
+            while k < len(para) and not can_break(para[k - 1], para[k]):
+                k += 1
+            e = k
+            while para[e - 1] in " \t":
+                e -= 1
+            word, i = para[i:e], e
+            if not any(ord(c) >= 0x20 and c not in " \t" for c in word):
                 continue
-            end, xs = place(word, pen, prev)
+            end, placed, last = place(word, pen, prev)
             if max_width > 0 and has_word and end > max_width:
                 lines.append((cur, line_end))
                 cur = []
-                end, xs = place(word, 0.0, -1)
-            cur += list(zip(word, xs))
+                end, placed, last = place(word, 0.0, -1)
+            cur += placed
             pen = line_end = end
-            prev = word[-1]
+            prev = last
             has_word = True
     if text:
         lines.append((cur, line_end))

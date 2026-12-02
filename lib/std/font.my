@@ -30,6 +30,7 @@ import std.fs as fs
 import std.process as process // env
 from std.io import SeekFrom
 from std.platform import TARGET
+import std.unicode as unicode // grapheme_ranges, line_breaks
 
 // How deep composite glyphs may nest (a component of a component …).
 pub const MAX_DEPTH: int = 8
@@ -1451,14 +1452,19 @@ impl TextLayout {
 }
 
 // A character of the text as the layout keeps it: its byte offset, its
-// glyph (-1 for none: a space, a tab, a `\n`, a control character), its
-// pen position from its line's start, and whether a caret stops before it.
+// glyph (-1 for none: a space, a tab, a `\n`, a control character; in a
+// word not yet placed, `SPACE_ITEM` or `TAB_ITEM` for a space or a tab
+// inside it), its pen position from its line's start, and whether a caret
+// stops before it (a grapheme cluster starts there).
 struct Item {
     off: int,
     glyph: int,
     x: float64,
     stop: bool,
 }
+
+const SPACE_ITEM: int = -2
+const TAB_ITEM: int = -3
 
 // A finished line: its first item, its bytes, its advance (trailing
 // spaces included) and its width (without them).
@@ -1484,6 +1490,9 @@ struct Layouter {
     kerning: bool,
     break_words: bool,
     space: int,
+    // whether a grapheme cluster starts at each character of the text (and
+    // at its end): where carets stop and words and truncations may be cut
+    cluster: [bool],
     // the items so far, each line's, and the current line's first item and
     // first byte
     items: [Item],
@@ -1540,7 +1549,7 @@ impl Layouter {
     // A run of spaces and tabs, at the bytes `offs`.
     fun space_run(var self, cs: [char], offs: [int], i0: int, i1: int) {
         for i in i0..i1 {
-            self.items.push(Item { off: offs[i], glyph: -1, x: self.pen, stop: true })
+            self.items.push(Item { off: offs[i], glyph: -1, x: self.pen, stop: self.cluster[i] })
             if cs[i] == '\t' {
                 if self.tab_w > 0.0 {
                     self.pen = ((self.pen / self.tab_w).floor() + 1.0) * self.tab_w
@@ -1571,7 +1580,7 @@ impl Layouter {
         if glyphs == 0 {
             // control characters only: carets stop there, the pen stays
             for it in w {
-                self.items.push(Item { off: it.off, glyph: -1, x: self.pen, stop: true })
+                self.items.push(Item { off: it.off, glyph: -1, x: self.pen, stop: it.stop })
             }
             return
         }
@@ -1586,6 +1595,20 @@ impl Layouter {
             var k = 1
             while k < rest.len() && self.after(placed[k]) <= self.max_w {
                 k += 1
+            }
+            // whole clusters: back to the start of the one that doesn't
+            // fit, or on to the end of the first
+            while k > 0 && k < rest.len() && !rest[k].stop {
+                k -= 1
+            }
+            if k == 0 {
+                k = 1
+                while k < rest.len() && !rest[k].stop {
+                    k += 1
+                }
+                if k == rest.len() {
+                    break
+                }
             }
             self.push_placed(placed[:k], self.after(placed[k - 1]))
             self.finish_line(rest[k].off, rest[k].off)
@@ -1704,24 +1727,27 @@ impl Layouter {
         } else {
             let fits = (a: int, b: int) => hp[a - h0] + kerned(ks, hl[a - h0], ell[0]) + ew + kerned(ks, ell[^1], tf[b - t0]) +
                 tw[b - t0] <= w
+            // the head grows and the tail shrinks by whole grapheme clusters
             if mode == Truncation.End {
-                while he < h1 && fits(he + 1, ts) {
-                    he += 1
+                while he < h1 && fits(self.next_cluster(he, h1), ts) {
+                    he = self.next_cluster(he, h1)
                 }
             } else if mode == Truncation.Start {
-                while ts > t0 && fits(he, ts - 1) {
-                    ts -= 1
+                while ts > t0 && fits(he, self.prev_cluster(ts, t0)) {
+                    ts = self.prev_cluster(ts, t0)
                 }
             } else {
                 var going = true
                 while going {
                     going = false
-                    if he < h1 && he < ts && fits(he + 1, ts) {
-                        he += 1
+                    let nh = self.next_cluster(he, h1)
+                    if he < h1 && nh <= ts && fits(nh, ts) {
+                        he = nh
                         going = true
                     }
-                    if going && ts > t0 && ts > he && fits(he, ts - 1) {
-                        ts -= 1
+                    let pt = self.prev_cluster(ts, t0)
+                    if going && ts > t0 && pt >= he && fits(he, pt) {
+                        ts = pt
                     }
                 }
             }
@@ -1742,7 +1768,7 @@ impl Layouter {
         for i in h0..he {
             let g = self.cut_glyph(cs[i])
             pen += self.kern_or_none(prev, g)
-            items.push(Item { off: offs[i], glyph: g, x: pen, stop: true })
+            items.push(Item { off: offs[i], glyph: g, x: pen, stop: i == h0 || self.cluster[i] })
             pen += self.adv(g)
             if g >= 0 {
                 prev = g
@@ -1760,19 +1786,39 @@ impl Layouter {
         for i in ts..t1 {
             let g = self.cut_glyph(cs[i])
             pen += self.kern_or_none(prev, g)
-            items.push(Item { off: offs[i], glyph: g, x: pen, stop: true })
+            items.push(Item { off: offs[i], glyph: g, x: pen, stop: i == ts || self.cluster[i] })
             pen += self.adv(g)
             if g >= 0 {
                 prev = g
             }
         }
         if newline {
-            items.push(Item { off: offs[t1], glyph: -1, x: pen, stop: true })
+            items.push(Item { off: offs[t1], glyph: -1, x: pen, stop: self.cluster[t1] })
         }
         self.replace_line(k, items, drop_rest)
         self.recs[k].end = end
         self.recs[k].advance = pen
         self.recs[k].width = pen
+    }
+
+    // The index of the first cluster's start after character `i`, `hi` at
+    // the most.
+    fun next_cluster(self, i: int, hi: int) -> int {
+        var j = i + 1
+        while j < hi && !self.cluster[j] {
+            j += 1
+        }
+        return if j < hi { j } else { hi }
+    }
+
+    // The index of the last cluster's start before character `i`, `lo` at
+    // the least.
+    fun prev_cluster(self, i: int, lo: int) -> int {
+        var j = i - 1
+        while j > lo && !self.cluster[j] {
+            j -= 1
+        }
+        return if j > lo { j } else { lo }
     }
 
     // Line `k`'s items replaced by `items`; with `drop_rest` the lines
@@ -1872,13 +1918,25 @@ impl Layouter {
         var prev = prev0
         for it in w {
             if it.glyph < 0 {
-                out.push(Item { off: it.off, glyph: -1, x: pen, stop: true })
+                out.push(Item { off: it.off, glyph: -1, x: pen, stop: it.stop })
+                if it.glyph == TAB_ITEM {
+                    if self.tab_w > 0.0 {
+                        pen = ((pen / self.tab_w).floor() + 1.0) * self.tab_w
+                    }
+                    prev = -1
+                } else if it.glyph == SPACE_ITEM {
+                    if prev >= 0 {
+                        pen += self.kern(prev, self.space)
+                    }
+                    pen += self.adv(self.space)
+                    prev = self.space
+                }
                 continue
             }
             if prev >= 0 {
                 pen += self.kern(prev, it.glyph)
             }
-            out.push(Item { off: it.off, glyph: it.glyph, x: pen, stop: true })
+            out.push(Item { off: it.off, glyph: it.glyph, x: pen, stop: it.stop })
             pen += self.adv(it.glyph)
             prev = it.glyph
         }
@@ -1897,6 +1955,52 @@ fun is_space(c: char) -> bool {
 #test('A')[false]
 fun is_break(c: char) -> bool {
     return c == ' ' || c == '\t' || c == '\n'
+}
+
+// Whether a grapheme cluster starts at each character of `text` (whose
+// byte offsets, and the end's, are `offs`, `n + 1` of them) and at its end.
+// ASCII text has one at every character but a `\n` after a `\r`; other text
+// is std.unicode's (UAX #29's extended clusters).
+#test("ab", [0, 1, 2], 2)[[true, true, true]]
+#test("\r\n", [0, 1, 2], 2)[[true, false, true]]
+#test("e\u{301}x", [0, 1, 3, 4], 3)[[true, false, true, true]]
+fun cluster_starts(text: str, offs: [int], n: int) -> [bool] {
+    var out = list_m.filled(n + 1, true)
+    var ascii = true
+    for i in 0..text.len() {
+        if text[i] >= 0x80u8 {
+            ascii = false
+            break
+        }
+    }
+    if ascii {
+        for i in 1..n {
+            if text[i] == '\n' && text[i - 1] == '\r' {
+                out[i] = false
+            }
+        }
+        return out
+    }
+    for i in 0..n {
+        out[i] = false
+    }
+    for (a, _) in unicode.grapheme_ranges(text) {
+        out[char_index(offs, a)] = true
+    }
+    return out
+}
+
+// Whether a line may break before each character of `text` (byte offsets
+// as for `cluster_starts`) and at its end: std.unicode's line-break
+// opportunities (UAX #14), the required ones included.
+#test("ab cd", [0, 1, 2, 3, 4, 5], 5)[[false, false, false, true, false, true]]
+#test("a-b", [0, 1, 2, 3], 3)[[false, false, true, true]]
+fun break_points(text: str, offs: [int], n: int) -> [bool] {
+    var out = list_m.filled(n + 1, false)
+    for b in unicode.line_breaks(text) {
+        out[char_index(offs, b.at)] = true
+    }
+    return out
 }
 
 // The kerning of a pair as `ks` holds it, 0 for a pair it doesn't.
@@ -1976,17 +2080,19 @@ fun layout_faces(faces: [Font], text: str, px: float32, opts: LayoutOptions) -> 
         scales.push((px as float64) / (f.units_per_em as float64))
     }
     var l = Layouter { faces: faces, scales: scales, f: faces[0], s: scales[0], max_w: opts.max_width as float64, tab_w: 0.0,
-        kerning: opts.kerning, break_words: opts.break_words, space: 0, items: [], recs: [], first: 0, start: 0,
+        kerning: opts.kerning, break_words: opts.break_words, space: 0, cluster: [], items: [], recs: [], first: 0, start: 0,
         pen: 0.0, prev: -1, line_end: 0.0, has_word: false }
     l.space = l.lookup(' ')
     l.tab_w = (opts.tab as float64) * l.adv(l.space)
     let cs = text.chars()
     let n = cs.len()
     let offs = char_offsets(cs, text.len())
+    l.cluster = cluster_starts(text, offs, n)
+    let brk = break_points(text, offs, n)
     var i = 0
     while i < n {
         if cs[i] == '\n' {
-            l.items.push(Item { off: offs[i], glyph: -1, x: l.pen, stop: true })
+            l.items.push(Item { off: offs[i], glyph: -1, x: l.pen, stop: l.cluster[i] })
             l.finish_line(offs[i], offs[i + 1])
             i += 1
             continue
@@ -1996,10 +2102,27 @@ fun layout_faces(faces: [Font], text: str, px: float32, opts: LayoutOptions) -> 
             j += 1
         }
         l.space_run(cs, offs, i, j)
+        // a word: the characters to the next break opportunity (or `\n`),
+        // without the spaces and tabs that end it; those inside it (before
+        // a closing mark, say) are part of it
         var word: [Item] = []
-        while j < n && cs[j] != '\n' && !is_space(cs[j]) {
+        while j < n && cs[j] != '\n' && (word.len() == 0 || !brk[j]) {
+            if is_space(cs[j]) {
+                var k = j
+                while k < n && is_space(cs[k]) {
+                    k += 1
+                }
+                if k == n || cs[k] == '\n' || brk[k] {
+                    break
+                }
+                for m in j..k {
+                    word.push(Item { off: offs[m], glyph: if cs[m] == '\t' { TAB_ITEM } else { SPACE_ITEM }, x: 0.0, stop: l.cluster[m] })
+                }
+                j = k
+                continue
+            }
             let g = if (cs[j] as int) >= 0x20 { l.lookup(cs[j]) } else { -1 }
-            word.push(Item { off: offs[j], glyph: g, x: 0.0, stop: true })
+            word.push(Item { off: offs[j], glyph: g, x: 0.0, stop: l.cluster[j] })
             j += 1
         }
         l.word(word)
@@ -3214,6 +3337,42 @@ fun truncated_layouts() {
     // broken words with a limit and an ellipsis: "AA", then nothing of "AAAAA" fits beside it
     let bt = layout(f, "AAAAAAA", 10.0, layout_options().with_max_width(25.0).with_break_words(true).with_max_lines(2).with_truncation(Truncation.End))
     assert(bt.lines == 2 && bt.truncated && bt.text_lines[1].start == 2 && bt.glyphs.len() == 2 + 3)
+}
+
+// Carets at grapheme clusters, lines broken at the break opportunities of
+// Unicode's line-break classes (MYLA-1050, std.unicode). The test font has
+// 'A', 'B' and the space; every other character is .notdef, 6 pixels wide
+// at 10 px.
+#test
+fun clusters_and_breaks() {
+    let f = tiny()
+    let opts = layout_options()
+    let offsets = (l: TextLayout) => l.stops.map<int>((s: CaretStop) => s.offset)
+    // a letter with a combining accent is one stop: the caret inside it stands at its start
+    let a = layout(f, "A\u{301}B", 10.0, opts)
+    assert(a.glyphs.len() == 3 && a.glyphs[1] == Placed { glyph: 0, x: 10.0, y: 8.0, offset: 1, face: 0 })
+    assert(offsets(a) == [0, 3, 4] && a.caret(1) == a.caret(0) && a.caret(2) == a.caret(0) && a.caret(3).0 == 16.0f32)
+    assert(a.offset_at(12.0, 5.0) == 3 && a.offset_at(5.0, 5.0) == 0)
+    // a flag, an emoji with a skin tone: one stop each
+    assert(offsets(layout(f, "\u{1F1EB}\u{1F1F7}A", 10.0, opts)) == [0, 8, 9])
+    assert(offsets(layout(f, "\u{1F44D}\u{1F3FD}", 10.0, opts)) == [0, 8])
+    // ideographs break anywhere, without spaces
+    let c = layout(f, "\u{4E00}\u{4E8C}\u{4E09}", 10.0, opts.with_max_width(13.0))
+    assert(c.lines == 2 && c.text_lines[1].start == 6 && c.glyphs[2] == Placed { glyph: 0, x: 0.0, y: 19.0, offset: 6, face: 0 })
+    // after a hyphen
+    let h = layout(f, "AA-AA", 10.0, opts.with_max_width(30.0))
+    assert(h.lines == 2 && h.text_lines[0].end == 3 && h.width == 26.0f32)
+    // not before a closing mark after a space: "AB !" stays together
+    let x = layout(f, "AB !A", 10.0, opts.with_max_width(25.0))
+    assert(x.lines == 2 && x.text_lines[0].end == 4 && x.text_lines[1].start == 4 && x.glyphs[2].x == 22.0f32)
+    // not at a no-break space
+    assert(layout(f, "A\u{A0}A", 10.0, opts.with_max_width(15.0)).lines == 1)
+    // a word broken inside is broken between clusters
+    let b = layout(f, "A\u{301}A\u{301}A\u{301}", 10.0, opts.with_max_width(12.0).with_break_words(true))
+    assert(b.lines == 3 && b.text_lines[1].start == 3 && b.text_lines[2].start == 6)
+    // and a truncation keeps whole clusters: "A" and its accent with the ellipsis don't fit 30 pixels
+    let t = layout(f, "A\u{301}A\u{301}A\u{301}", 10.0, opts.with_max_width(30.0).with_truncation(Truncation.End))
+    assert(t.truncated && t.glyphs.len() == 3 && t.glyphs[0].x == 0.0f32 && offsets(t) == [0, 9])
 }
 
 // The test font with its OS/2 weight class, fsSelection and head's
