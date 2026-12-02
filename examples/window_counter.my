@@ -38,7 +38,7 @@ impl Counter {
     }
 
     // The counter painted at `w` by `h` pixels and the display scale `scale`:
-    // a blue rounded panel, the count in it, a bar per key pressed (at most
+    // a blue rounded panel, the count in its middle, a bar per key pressed (at most
     // ten) under it.
     fun paint(self, w: int, h: int, scale: float) -> Canvas {
         let k = scale as float32
@@ -49,10 +49,11 @@ impl Counter {
         let label = f"{self.count}"
         match self.face {
             Some(f) => {
-                let l = font.layout(f, label, 20.0f32 * k)
+                let l = font.layout(f, label, (h as float32) * 0.5f32)
                 var cache = font.glyph_cache(f)
                 let x = ((w as float32) - l.width) / 2.0f32
-                cv.fill_masks(cache.masks(l, x, pad), Paint.Solid(image.rgb(255u8, 255u8, 255u8)))
+                let y = ((h as float32) - l.height) / 2.0f32
+                cv.fill_masks(cache.masks(l, x, y), Paint.Solid(image.rgb(255u8, 255u8, 255u8)))
             }
             None => {
                 let (tw, th) = draw.text_size(label, 2)
@@ -155,7 +156,7 @@ async fun main() {
     }
     let (n, done) = await run(w, counter)
     print(f"{n} keys, title '{done.title()}', {done.presented()} picture")
-    for line in as_text(done.picture(), 2) {
+    for line in as_text(done.picture(), 1) {
         print(f"|{line}|")
     }
     print(f"crc {checksum.crc32_bytes(done.picture().data)}")
