@@ -18,7 +18,7 @@
 
 from .checker import Type, subst_type
 from .codegen import CodeGen, is_aggregate, int_signed, int_width_cg, is_tfloat32, is_aggregate_opt, is_cell_t, is_tfunc, is_actor_t, tls_offset, TLS_SIZE
-from .ir import IrFunc, Inst, Term, Slot, ENV_WORD, ends_in_call, Intrinsic, is_xchg, is_rc_dec, is_rc_atomic, Pos, touches, use_counts
+from .ir import IrFunc, Inst, Term, Slot, ENV_WORD, ends_in_call, Intrinsic, is_xchg, is_rc_dec, is_rc_atomic, Pos, touches, use_counts, inst_uses, inst_defs, term_uses
 from .ir_x86 import slots_at, cell_positions, frame_size, tail_call_at, drops_after_free, passes_frame_address, frame_addresses
 from .ir_wasm import wasm_locals
 from .ir_util import int_in, is_char_type, is_float_type, reachable_blocks, wrapped
@@ -35,7 +35,137 @@ const A64_ISLAND_LINES: int32 = 200000
 // x28 holds (`soff` from there, after the frame's header), x28 itself saved
 // in the cell `save28`, and the blocks its states resume at (`resumes`,
 // state k + 1 the k-th).
-struct A64Frame { toff: [int32], soff: [int32], scratch: int32, size: int32, frame: bool, save28: int32, resumes: [int32] }
+// `once`: by temporary, whether its one use is the instruction (or the
+// terminator) right after a definition of it, so that a store of it that the
+// next line's load forwards is dead (`a64_forward`, MYLA-929).
+struct A64Frame { toff: [int32], soff: [int32], scratch: int32, size: int32, frame: bool, save28: int32, resumes: [int32], once: [bool] }
+
+// By temporary of `f`, whether its one use (`uses`) is the instruction, or
+// the terminator, right after a definition of it in a block `reach` marks:
+// every path to that use then passes that definition just before, so its
+// frame cell is read only there (`A64Frame.once`).
+fun a64_once(f: IrFunc, reach: [bool], uses: [int32]) -> [bool] {
+    var once: [bool] = []
+    for t in f.temps { once.push(false) }
+    var bi = 0
+    while bi < f.blocks.len() {
+        if reach[bi] {
+            let insts = f.blocks[bi].insts
+            var k = 0
+            while k < insts.len() {
+                let next = if k + 1 < insts.len() { inst_uses(insts[k + 1]) } else { term_uses(f.blocks[bi].term) }
+                for d in inst_defs(insts[k]) {
+                    if d >= 0 && uses[d] == 1 && int_in(next, d) { once[d] = true }
+                }
+                k += 1
+            }
+        }
+        bi += 1
+    }
+    return once
+}
+
+// The marker `a64_st` puts after the store of a temporary whose one use is
+// the next instruction (`A64Frame.once`); `a64_forward` takes it off.
+const ONCE_MARK: str = "\t// once"
+
+// The register and the frame cell of `line` when it is `<op> xN, [sp…]`
+// (a temporary's load or store, `ONCE_MARK` after a store allowed), and
+// whether the marker is there; ("", "", false) otherwise.
+#test("\tstr x12, [sp, #24]", "str")[("x12", "[sp, #24]", false)]
+#test("\tstr x12, [sp, #24]\t// once", "str")[("x12", "[sp, #24]", true)]
+#test("\tldr x0, [sp]", "ldr")[("x0", "[sp]", false)]
+#test("\tldr x0, [x11]", "ldr")[("", "", false)]
+#test("\tstr w10, [sp, #8]", "str")[("", "", false)]
+fun a64_cell_access(line: str, op: str) -> (str, str, bool) {
+    let none = ("", "", false)
+    if !line.starts_with("\t" + op + " x") { return none }
+    var text = line
+    var once = false
+    if line.ends_with(ONCE_MARK) {
+        text = line[0:line.len() - ONCE_MARK.len()]
+        once = true
+    }
+    let rest = text[op.len() + 2:]
+    let comma = match rest.find(", ") {
+        Some(k) => k,
+        None => { return none },
+    }
+    let mem = rest[comma + 2:]
+    if !mem.starts_with("[sp") || !mem.ends_with("]") { return none }
+    return (rest[0:comma], mem, once)
+}
+
+// `lines` (a function's assembly) with each load of a frame cell that comes
+// right after a store into it (only loads of other cells into other
+// registers between) turned into a register move, or dropped when it loads
+// the register stored; the store goes too when it carries `ONCE_MARK`: its
+// temporary's one use is that load (MYLA-929). Every temporary has a frame
+// cell on aarch64, so most instructions' operands were the previous one's
+// result, stored and loaded back.
+#test(["\tmov x10, #1", "\tstr x10, [sp, #8]\t// once", "\tldr x0, [sp, #8]", "\tbl f"])[["\tmov x10, #1", "\tmov x0, x10", "\tbl f"]]
+#test(["\tstr x12, [sp, #24]", "\tldr x11, [sp, #16]", "\tldr x12, [sp, #24]", "\tcmp x11, x12"])[["\tstr x12, [sp, #24]", "\tldr x11, [sp, #16]", "\tcmp x11, x12"]]
+#test(["\tstr x12, [sp, #24]\t// once", "\tldr x12, [sp, #16]", "\tldr x10, [sp, #24]"])[["\tstr x12, [sp, #24]", "\tldr x12, [sp, #16]", "\tldr x10, [sp, #24]"]]
+#test(["\tstr x12, [sp, #24]\t// once", ".L1:", "\tldr x10, [sp, #24]"])[["\tstr x12, [sp, #24]", ".L1:", "\tldr x10, [sp, #24]"]]
+#test(["\tstr x12, [sp, #24]\t// once", "\tldr x10, [sp, #24]", "\tldr x11, [sp, #24]"])[["\tstr x12, [sp, #24]", "\tmov x10, x12", "\tldr x11, [sp, #24]"]]
+pub fun a64_forward(lines: [str]) -> [str] {
+    var out: [str] = []
+    var gone: [bool] = []
+    for l in lines { gone.push(false) }
+    var moves: [int32: str] = [:]
+    // by line, for a load of a cell: whether a later line loads the cell
+    // before one stores into it (a marked store is kept then: what the next
+    // instruction reads is not all its code reads)
+    var again: [bool] = []
+    for l in lines { again.push(false) }
+    var loaded: [str: bool] = [:]
+    var i = lines.len() - 1
+    while i >= 0 {
+        let (sr, sm, so) = a64_cell_access(lines[i], "str")
+        if sr != "" { loaded[sm] = false }
+        let (lr, lm, lo) = a64_cell_access(lines[i], "ldr")
+        if lr != "" {
+            again[i] = loaded.get_or(lm, false)
+            loaded[lm] = true
+        }
+        i -= 1
+    }
+    i = 0
+    while i < lines.len() {
+        let (a, mem, once) = a64_cell_access(lines[i], "str")
+        if a != "" {
+            var j = i + 1
+            var found = -1
+            while j < lines.len() && j <= i + 3 && found < 0 {
+                let (b, m2, o2) = a64_cell_access(lines[j], "ldr")
+                if b == "" { break }
+                if m2 == mem { found = j }
+                else if b == a { break }
+                j += 1
+            }
+            if found >= 0 {
+                let (b, m2, o2) = a64_cell_access(lines[found], "ldr")
+                if b == a { gone[found] = true } else { moves[found] = format("\tmov {}, {}", b, a) }
+                if once && !again[found] { gone[i] = true }
+            }
+        }
+        i += 1
+    }
+    i = 0
+    while i < lines.len() {
+        if !gone[i] {
+            match moves.get(i) {
+                Some(m) => { out.push(m) },
+                None => {
+                    let l = lines[i]
+                    if l.ends_with(ONCE_MARK) { out.push(l[0:l.len() - ONCE_MARK.len()]) } else { out.push(l) }
+                },
+            }
+        }
+        i += 1
+    }
+    return out
+}
 
 impl CodeGen {
     // `f` as `myla_<mangled>` for aarch64.
@@ -89,7 +219,8 @@ impl CodeGen {
                 bi = bi + 1
             }
         }
-        let fr = A64Frame { toff: toff, soff: soff, scratch: scratch, size: size, frame: f.frame, save28: save28, resumes: resumes }
+        let fr = A64Frame { toff: toff, soff: soff, scratch: scratch, size: size, frame: f.frame, save28: save28, resumes: resumes, once: a64_once(f, reach, self.temp_uses) }
+        let start = self.text.len()
         self.arg_words = 0
         if words > A64_WORDS { self.arg_words = words - A64_WORDS }
         self.epilogue = self.epilogue_label(mangled)
@@ -205,6 +336,17 @@ impl CodeGen {
         for line in self.cold_traps { self.emit(line) }
         self.cold_traps = []
         self.cold_keys = [:]
+        // the stores and loads of temporaries that follow each other, as
+        // register moves (MYLA-929)
+        var body: [str] = []
+        while self.text.len() > start { body.push(self.text.pop()) }
+        var lines: [str] = []
+        var bi = body.len() - 1
+        while bi >= 0 {
+            lines.push(body[bi])
+            bi -= 1
+        }
+        for line in a64_forward(lines) { self.text.push(line) }
         if f.frame { self.emit_frame_new_ir(f, mangled) }
     }
 
@@ -267,7 +409,8 @@ impl CodeGen {
 
     fun a64_st(var self, r: str, fr: A64Frame, t: int32) {
         if t < 0 { return }
-        self.emit(format("str {}, {}", r, self.a64_cell(fr.toff[t])))
+        if fr.once[t] { self.emit(format("str {}, {}{}", r, self.a64_cell(fr.toff[t]), ONCE_MARK)) }
+        else { self.emit(format("str {}, {}", r, self.a64_cell(fr.toff[t]))) }
     }
 
     // The 64-bit value `v` into register `r`.
