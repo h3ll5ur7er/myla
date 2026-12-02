@@ -3975,6 +3975,15 @@ impl Checker {
                 self.lose_impl(methods, trait_name)
                 return Ok(0)
             }
+            // a list or a map is never printed nor put in a hole, so its
+            // `Format` would be ignored; through a `T: Format` bound it
+            // reached the runners, which couldn't call it (MYLA-1100, D323)
+            let kind = match target { Type.TList(e) => "list", Type.TMap(k, v) => "map", _ => "" }
+            if kind != "" && trait_name == Some("Format") {
+                self.record(terr_at(ln, cl, sp, format("a {} can't implement 'Format': a {} isn't printed through an impl; build its text from its {}", kind, kind, if kind == "list" { "elements" } else { "entries" })))?
+                self.lose_impl(methods, trait_name)
+                return Ok(0)
+            }
         }
         if target_ok {
             // a builtin method's name is the builtin's on its kind: a program
