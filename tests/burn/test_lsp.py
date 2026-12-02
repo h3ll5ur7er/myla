@@ -682,6 +682,24 @@ def _corpus() -> list[str]:
                   + glob.glob(os.path.join(_REPO, "lib", "std", "*.my")))
 
 
+def _named_argument_at(source_lines: list[str], pos: tuple[int, int]) -> bool:
+    """Whether the identifier at `pos` (0-based line, UTF-16 column) is a
+    named argument's name: after a `(` or `,`, before a `:` (D317)."""
+    line = source_lines[pos[0]]
+    units = 0
+    for col, ch in enumerate(line):
+        if units >= pos[1]:
+            break
+        units += len(ch.encode("utf-16-le")) // 2
+    else:
+        return False
+    m = re.match(r"\w+", line[col:])
+    if not m:
+        return False
+    after = line[col + m.end():].lstrip()
+    return after.startswith(":") and not after.startswith("::") and line[:col].rstrip()[-1:] in ("(", ",")
+
+
 def _identifiers(path: str) -> list[tuple[str, int, int, bool]]:
     """Each identifier token of the file `path` by the self-hosted lexer
     (`lex_main`'s canonical dump, which matched the Python lexer's byte for
@@ -801,6 +819,8 @@ class TestResolutionCorpus(unittest.TestCase):
         (MYLA-710). How many uses it checked."""
         self.assertNotIn("unparsed", lines)
         declared, members, defs, uses = set(), set(), set(), set()
+        with open(path, encoding="utf-8") as fh:
+            source_lines = fh.read().splitlines()
         for line in lines:
             parts = line.split()
             l, rest = parts[1].split(":")
@@ -811,16 +831,16 @@ class TestResolutionCorpus(unittest.TestCase):
             else:
                 self.assertNotIn(pos, uses, line)
                 uses.add(pos)
-                if parts[-1] not in ("global", "module", "field", "method", "variant"):
+                # a named argument's name is the callee's parameter, which a
+                # field's name is not, declared anywhere (D317, MYLA-1002)
+                named = parts[-1] == "param" and _named_argument_at(source_lines, pos)
+                if parts[-1] not in ("global", "module", "field", "method", "variant") and not named:
                     self.assertEqual(parts[4], shown(path), line)
                     dl, dc = parts[5].split(":")
                     # a bound may name a type parameter declared after
                     # it in the same list, `<I: Iterator<T>, T>` (D171)
                     if not (parts[-1] == "typeparam" and int(dl) == pos[0]):
                         self.assertLess((int(dl), int(dc)), pos, line)
-        with open(path, encoding="utf-8") as fh:
-            text = fh.read()
-        source_lines = text.splitlines()
         known = defs | uses
         resolved = 0
         for lexeme, line, column, member in _identifiers(path):
@@ -837,9 +857,6 @@ class TestResolutionCorpus(unittest.TestCase):
                 continue    # a call, which no member is: a builtin's, as `format(…)` (MYLA-710)
             prefix = source_lines[line - 1][:column - 1]
             pos = (line - 1, len(prefix.encode("utf-16-le")) // 2)
-            if pos not in known and after.startswith(":") and not after.startswith("::") \
-                    and prefix.rstrip()[-1:] in ("(", ","):
-                continue    # a named argument's name, the callee's parameter's (D317, MYLA-1002)
             self.assertIn(pos, known, f"{lexeme} at {line}:{column} is not resolved")
             resolved += 1
         return resolved
@@ -1190,6 +1207,41 @@ class TestMylaLspCalls(LspRequestHelpers, unittest.TestCase):
         help = self.at("textDocument/signatureHelp", uri, 5, line.index("1.0"))
         self.assertEqual(help["activeParameter"], 3)
         self.assertIsNone(self.at("textDocument/signatureHelp", uri, 1, 8))
+
+    def test_a_named_argument_is_its_parameter(self):
+        # MYLA-1002: definition, hover and references go from a named
+        # argument's name to the callee's parameter, a function's, a
+        # method's, and one of an imported module's
+        self.write("widgets.my", "pub fun knob(at: int, size: int = 3) -> int {\n    return at + size\n}\n")
+        text = ("from .widgets import knob\n\nstruct P { x: int }\n\nimpl P {\n"
+                "    fun moved(self, dx: int = 0, dy: int = 0) -> P { return P { x: self.x + dx + dy } }\n}\n\n"
+                + self.TEXT.split("\n\nfun main() {")[0] + "\n\n"
+                "fun main() {\n    let v = slider(0.5, step: 1.0, to: 2.0)\n"
+                "    let p = P { x: 1 }.moved(dy: 2)\n    let k = knob(1, size: 4)\n}\n")
+        uri = self.open(text)
+        lines = text.splitlines()
+        call = lines.index("    let v = slider(0.5, step: 1.0, to: 2.0)")
+        decl = next(i for i, l in enumerate(lines) if l.startswith("fun slider"))
+        rng = lambda line, col, name: {"start": {"line": line, "character": col},
+                                       "end": {"line": line, "character": col + len(name)}}
+        step = lines[call].index("step")
+        self.assertEqual(self.at("textDocument/definition", uri, call, step),
+                         {"uri": uri, "range": rng(decl, lines[decl].index("step"), "step")})
+        hover = self.at("textDocument/hover", uri, call, step)
+        self.assertIn("step: float", hover["contents"]["value"])
+        refs = self.at("textDocument/references", uri, decl, lines[decl].index("step"),
+                       context={"includeDeclaration": False})
+        self.assertEqual(refs, [{"uri": uri, "range": rng(call, step, "step")}])
+        # a method's parameter
+        moved = lines.index("    let p = P { x: 1 }.moved(dy: 2)")
+        mdecl = next(i for i, l in enumerate(lines) if "fun moved" in l)
+        self.assertEqual(self.at("textDocument/definition", uri, moved, lines[moved].index("dy")),
+                         {"uri": uri, "range": rng(mdecl, lines[mdecl].index("dy:"), "dy")})
+        # an imported function's parameter
+        knob = lines.index("    let k = knob(1, size: 4)")
+        target = self.at("textDocument/definition", uri, knob, lines[knob].index("size"))
+        self.assertTrue(target["uri"].endswith("/widgets.my"), target)
+        self.assertEqual(target["range"], rng(0, len("pub fun knob(at: int, "), "size"))
 
     def test_parameter_names_complete(self):
         uri = self.open(self.TEXT)
