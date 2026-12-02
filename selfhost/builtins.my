@@ -286,6 +286,40 @@ pub fun is_wrapping_code(c: int32) -> bool {
     return c == G_WRAPPING
 }
 
+// Whether the lowering takes the builtin of code `c` in `Lower.io_call`:
+// every builtin but the waits a task suspends in (`__yield`, `__sleep`,
+// `__wait_*`, lowered where they are awaited), `__cancel_after`, which
+// `Lower.call` takes, and the wrapping methods (`Lower.wrapping`).
+#test(B_PRINT)[true]
+#test(B_STAT)[true]
+#test(G_RAW_MEMORY)[true]
+#test(G_NET)[true]
+#test(G_NOTIFY)[true]
+#test(B_SLEEP)[false]
+#test(B_WAIT_EITHER)[false]
+#test(B_CANCEL_AFTER)[false]
+#test(G_WRAPPING)[false]
+#test(0)[false]
+pub fun is_io_call_code(c: int32) -> bool {
+    return c != 0 && c != B_CANCEL_AFTER && c != B_YIELD && c != B_SLEEP && c != B_WAIT_READABLE && c != B_WAIT_WRITABLE && c != B_WAIT_SOCKET && c != B_WAIT_EITHER && c != G_WRAPPING && c != B_TASK_CANCEL
+}
+
+// Whether the lowering calls std.rt's function of the builtin's name
+// (`__stat` -> `std$rt$stat`, MYLA-162) for the builtin of code `c`: the
+// files', the processes', the clock's, the platform's and the notifiers'
+// primitives.
+#test(B_STAT)[true]
+#test(B_TASKS_WAITING)[true]
+#test(G_TERM)[true]
+#test(G_NOTIFY)[true]
+#test(B_EXIT)[false]
+#test(G_RAW_MEMORY)[false]
+#test(B_PRINT)[false]
+pub fun is_rt_function_code(c: int32) -> bool {
+    if is_platform_code(c) || c == G_NOTIFY { return true }
+    return c == B_STAT || c == B_MKDIR || c == B_UNLINK || c == B_RMDIR || c == B_RENAME || c == B_GETCWD || c == B_READ_FILE || c == B_WRITE_FILE || c == B_LIST_DIR || c == B_GETENV || c == B_RUN || c == B_READ || c == B_POLL || c == B_ARGS || c == B_WRITE || c == B_CLOCK_NS || c == B_SLEEP_NS || c == B_DISARM || c == B_SPAWN || c == B_RUN_WITH || c == B_SPAWN_WITH || c == B_REAP || c == B_KILL || c == B_CLOSE || c == B_STR_TO_BYTES || c == B_BYTES_TO_STR || c == B_READ_BYTES || c == B_WRITE_BYTES || c == B_TASKS_WAITING
+}
+
 // The interpreter's codes: the builtins', and std.task's `cancel`, which it
 // takes over (`B_TASK_CANCEL`).
 #test()[true]

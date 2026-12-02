@@ -15,8 +15,9 @@ from .tokens import no_span
 from std.num import f64_literal_bits, f32_round_bits
 from std.fs import current_dir
 from .loader import Span
-from .checker import CheckErr, Checker, Type, is_builtin_value, is_raw_memory_primitive, is_platform_primitive, FuncSig, StructInfo, EnumInfo, FieldT, VariantT, Subst, subst_type, subst_get, opt_subst_type, CV, type_name, checker_on, ImplArgs, impl_trait_args, builtin_method
-from .checker import is_notify_primitive, tracks_caller
+from .checker import CheckErr, Checker, Type, is_builtin_value, FuncSig, StructInfo, EnumInfo, FieldT, VariantT, Subst, subst_type, subst_get, opt_subst_type, CV, type_name, checker_on, ImplArgs, impl_trait_args, builtin_method
+from .checker import tracks_caller
+from .builtins import code_of, B_PRINT
 from .checker import OpImpl, find_op_impl, arith_trait
 from .checker import concrete_op_args, is_op_trait
 from .ir import render_func, verify, moves, IrFunc, Inst
@@ -25,7 +26,7 @@ from .inline import inlinable, inline_calls, may_inline, merge_blocks, reports_n
 from .hoist import hoist_cows
 from .ranges import widen_counters
 from .anf import Norm, new_norm
-from .lower import async_fnval_ir, lower_function, lower_lambda, blocked_types, Lowered, myla_runtime_function, derived_eq_ir, compound_eq_ir, tuple_hash_ir, key_hash_ir, key_eq_ir, map_find_ir, map_put_ir, map_keys_ir, key_repr_ir, walk_ir, drop_entry_ir, dropb_slow_ir, list_drop_slow_ir, map_drop_slow_ir, drop_drain_ir, trap_value_ir, trap_text_fn, clone_ir, deep_walk_ir, deep_cell_ir, deep_members_ir, deep_cell_has_members, env_deep_members_ir, Routine, Want, env_drop_ir, env_deep_ir, partial_ir, frame_new_ir
+from .lower import async_fnval_ir, lower_function, lower_lambda, blocked_types, Lowered, derived_eq_ir, compound_eq_ir, tuple_hash_ir, key_hash_ir, key_eq_ir, map_find_ir, map_put_ir, map_keys_ir, key_repr_ir, walk_ir, drop_entry_ir, dropb_slow_ir, list_drop_slow_ir, map_drop_slow_ir, drop_drain_ir, trap_value_ir, trap_text_fn, clone_ir, deep_walk_ir, deep_cell_ir, deep_members_ir, deep_cell_has_members, env_deep_members_ir, Routine, Want, env_drop_ir, env_deep_ir, partial_ir, frame_new_ir
 import .ir_x86 as ir_x86
 import .ownership as ownership
 import .runtime_x86 as runtime_x86
@@ -79,6 +80,7 @@ pub struct MonoFn { orig: str, mangled: str, subst: [Subst] }
 
 pub struct CodeGen {
     decls: [Decl],
+    bcodes: [str: int32],            // each builtin's code, the checker's (`builtins.my`, D346)
     const_strs: [str: str],          // a str const's folded value (MYLA-84)
     resolved: [int32: Type],
     structs: [StructInfo],
@@ -425,6 +427,7 @@ pub fun new_codegen(c: Checker) -> CodeGen {
         func_ix: func_ix, struct_ix: struct_ix, enum_ix: enum_ix, enum_names: enum_names,
         variant_names: variant_names, nullary_names: nullary_names, str_ix: [:],
         decls: c.decls,
+        bcodes: c.bcodes,
         const_strs: const_strs,
         resolved: c.resolved,
         structs: c.structs,
@@ -455,6 +458,14 @@ pub fun new_codegen(c: Checker) -> CodeGen {
 }
 
 impl CodeGen {
+    // The code of the builtin `nm` in the one table (`builtins.my`, D346),
+    // 0 for a name that is no builtin's.
+    #test(codegen_on("enum E { A }"), "print")[B_PRINT]
+    #test(codegen_on("enum E { A }"), "id")[0]
+    fun builtin_code(self, nm: str) -> int32 {
+        return code_of(self.bcodes, nm)
+    }
+
     // Generate for the target `t` (MYLA-700): its architecture chooses the
     // backend. A target the compiler doesn't build for yet is refused
     // before (`target.unsupported`).
@@ -4828,31 +4839,6 @@ pub fun tfunc_params(t: Type) -> [Type] {
 pub fun tfunc_ret(t: Type) -> Option<Type> {
     match unasync(t) { Type.TFunc(p, r) => { return r }, _ => {} }
     return None
-}
-
-// Names that are builtins, not calls of a function or function value.
-#test("id")[false]
-#test("abs")[false]
-#test("add")[false]
-pub fun is_builtin_call_name(nm: str) -> bool {
-    if nm == "print" || nm == "assert" || nm == "panic" || nm == "unreachable" { return true }
-    if nm == "len" || nm == "push" || nm == "pop" || nm == "chars" || nm == "format" { return true }
-    if nm == "StringBuilder" || nm == "append" || nm == "append_byte" || nm == "append_char" || nm == "build" { return true }
-    if nm == "contains" || nm == "remove" || nm == "keys" { return true }
-    if nm == "__write" || nm == "__exit" || nm == "__args" || nm == "__read_file" || nm == "__io_errno" { return true }
-    if nm == "__write_file" || nm == "__run" || nm == "__run_stderr" || nm == "__run_exit_code" || nm == "__read" || nm == "__poll" { return true }
-    if nm == "__run_signal" || nm == "__run_errno" { return true }
-    if nm == "__list_dir" || nm == "__mkdir" || nm == "__stat" || nm == "__getcwd" || nm == "__getenv" { return true }
-    if nm == "__test_dir" || nm == "__test_program" || nm == "__test_tool" { return true }
-    if nm == "__sqrt" || nm == "__f64_bits" || nm == "__f64_from_bits" { return true }
-    if nm == "__unlink" || nm == "__rmdir" || nm == "__rename" { return true }
-    if nm == "__task_cancelled" || nm == "__tasks_waiting" || nm == "__clock_ns" || nm == "__sleep_ns" || nm == "__disarm" { return true }
-    if nm == "__spawn" || nm == "__reap" || nm == "__kill" || nm == "__close" { return true }
-    if nm == "__run_with" || nm == "__spawn_with" { return true }
-    if nm == "__str_to_bytes" || nm == "__bytes_to_str" || nm == "__read_bytes" || nm == "__write_bytes" { return true }
-    if is_platform_primitive(nm) || is_raw_memory_primitive(nm) { return true }
-    if is_notify_primitive(nm) { return true }
-    return false
 }
 
 #test([])[false]

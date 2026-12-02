@@ -1295,43 +1295,6 @@ pub fun is_wrapping_method(name: str) -> bool {
     return name == "wrapping_add" || name == "wrapping_sub" || name == "wrapping_mul" || name == "wrapping_neg"
 }
 
-// The primitives of std.task's notifiers (MYLA-387): a notifier, a wake of
-// one or all of its waiters, its generation, a wait (`__waiter`, then
-// `__park`, awaited, then `__woken`) and its close (D181), each a function
-// of std.rt and in the interpreter its scheduler's.
-#test("__park")[true]
-#test("__notify")[true]
-#test("__sleep")[false]
-pub fun is_notify_primitive(name: str) -> bool {
-    return name == "__notifier" || name == "__notify" || name == "__notify_gen" || name == "__waiter" || name == "__park" || name == "__woken" || name == "__notifier_close"
-}
-
-// The platform primitives of MYLA-336: entropy, file descriptors and
-// children with pipes, MYLA-334's wall clock, MYLA-378's stat of a path and
-// MYLA-841's link read, each a function of std.rt (`__open` is `std.rt.open`) over std.platform,
-// and in the interpreter the host's own.
-#test("__open")[true]
-#test("__wall_ns")[true]
-#test("__path_stat")[true]
-#test("__read_link")[true]
-#test("__read")[false]
-pub fun is_platform_primitive(name: str) -> bool {
-    return name == "__random_bytes" || name == "__open" || name == "__seek" || name == "__fstat" || name == "__path_stat" || name == "__read_link" || name == "__spawn_piped" || name == "__try_reap" || name == "__wall_ns" || name == "__poll_write" || is_net_primitive(name) || is_term_primitive(name)
-}
-
-// The terminal and signal primitives of MYLA-350 (std.term's and
-// std.signal's), platform primitives too: each a function of std.rt over
-// std.platform's, and in the interpreter the host's own.
-#test("__term_raw")[true]
-#test("__signal_take")[true]
-#test("__term_vt")[true]
-#test("__term_cbreak")[true]
-#test("__terminal")[false]
-pub fun is_term_primitive(name: str) -> bool {
-    if name.len() < 9 || name[0] != '_' || name[1] != '_' { return false }
-    return name == "__term_is_tty" || name == "__term_size" || name == "__term_get" || name == "__term_set" || name == "__term_raw" || name == "__term_cbreak" || name == "__term_vt" || name == "__signal_listen" || name == "__signal_take"
-}
-
 // A terminal or signal primitive's parameters, as its messages show them
 // and as types, and its result type.
 #test("__term_get")[("fd: int", [Type.TInt(32, true)], Type.TStr)]
@@ -1343,30 +1306,6 @@ fun term_primitive_sig(name: str) -> (str, [Type], Type) {
     if name == "__signal_listen" { return ("on: int", [i], i) }
     if name == "__signal_take" { return ("h: int", [i], i) }
     return ("fd: int", [i], i)
-}
-
-// The socket primitives of MYLA-346 (std.net's), platform primitives too:
-// each a function of std.rt over std.platform's socket functions, and in
-// the interpreter the host's own. The reactor's wait for a socket,
-// `__wait_socket`, is awaited, as `__wait_readable` is. A lot's (MYLA-468,
-// std.http's): sockets parked on the reactor with no task, natively
-// std.rt's, interpreted the interpreter's own.
-#test("__sock_open")[true]
-#test("__net_config")[true]
-#test("__sock_park")[true]
-#test("__wait_socket")[false]
-pub fun is_net_primitive(name: str) -> bool {
-    if name.len() < 7 || name[0] != '_' || name[1] != '_' { return false }
-    return name == "__sock_open" || name == "__sock_set_nonblocking" || name == "__sock_bind" || name == "__sock_listen" || name == "__sock_accept" || name == "__sock_connect" || name == "__sock_error" || name == "__sock_send" || name == "__sock_recv" || name == "__sock_send_to" || name == "__sock_recv_from" || name == "__sock_addr" || name == "__sock_shutdown" || name == "__sock_option" || name == "__sock_poll" || name == "__sock_close" || name == "__net_config" || is_lot_primitive(name)
-}
-
-// A lot's primitives (MYLA-468): `__sock_lot(n)`, `__sock_park(lot, h,
-// deadline, tag, events)` (MYLA-833: 1 until readable, 2 until writable), `__sock_ready(lot)`, `__sock_expired(lot, now)`,
-// `__sock_tag(h)`, `__sock_lot_close(lot)`.
-#test("__sock_lot_close")[true]
-#test("__sock_poll")[false]
-pub fun is_lot_primitive(name: str) -> bool {
-    return name == "__sock_lot" || name == "__sock_park" || name == "__sock_ready" || name == "__sock_expired" || name == "__sock_tag" || name == "__sock_lot_close"
 }
 
 // A socket primitive's parameters, as its messages show them and as types,
@@ -1397,14 +1336,6 @@ fun net_primitive_sig(name: str) -> (str, [Type], Type) {
     if name == "__sock_expired" { return ("lot: int, now: int64", [i, w], i) }
     if name == "__sock_tag" { return ("h: int", [i], w) }
     return ("which: int", [i], s)
-}
-
-// The raw-memory primitives the runtime written in Myla needs (MYLA-162's
-// prototype, D117): addresses as `int64`, in native code only.
-#test("__load8")[true]
-#test("__load")[false]
-pub fun is_raw_memory_primitive(name: str) -> bool {
-    return name == "__load8" || name == "__load64" || name == "__store8" || name == "__store64" || name == "__alloc" || name == "__addr_of" || name == "__str_of" || name == "__copy_bytes" || name == "__equal_bytes" || name == "__syscall" || name == "__syscall5" || name == "__set_io_errno" || name == "__free" || name == "__environ" || name == "__set_run_status" || name == "__set_run_stderr" || name == "__argv" || name == "__load32" || name == "__store32" || name == "__list_addr" || name == "__list_of" || name == "__rotl" || name == "__rt_addr" || name == "__rt_get" || name == "__bsr64" || name == "__trap_oom" || name == "__rt_waddr" || name == "__cas64" || name == "__xchg64" || name == "__fetch_add64" || name == "__pause" || name == "__run_frame" || name == "__f64_round" || name == "__load_acq64" || name == "__store_rel64" || name == "__call_code"
 }
 
 // The error for a program's call of the raw-memory primitive `name`.
@@ -13805,14 +13736,6 @@ fun method_arity(name: str, n: int32) -> str {
 #test("push")[false]
 fun receiver_only(m: str) -> bool {
     return m == "len" || m == "pop" || m == "keys" || m == "chars" || m == "build" || m == "wrapping_neg"
-}
-
-// Whether `m` names a builtin function that is also a method (D103,
-// MYLA-221).
-#test("push")[true]
-#test("print")[false]
-pub fun builtin_method_name(m: str) -> bool {
-    return m == "len" || m == "push" || m == "pop" || m == "contains" || m == "remove" || m == "keys" || m == "chars" || m == "append" || m == "append_byte" || m == "append_char" || m == "build" || is_wrapping_method(m)
 }
 
 // Whether the builtin function `m` is a method of a receiver of type `t`:
