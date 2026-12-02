@@ -736,7 +736,10 @@ class ProjectScenarios(LspRequestHelpers):
         # once saved, the project's errors too: a dependency that isn't there,
         # said under its key
         saved = '[package]\nname = "app"\nversion = "0.1.0"\n\n[dependencies]\nnope = { path = "../nope" }\n'
-        self.write("myla.toml", saved)
+        # the file holds the editor's text byte for byte (no CRLF on Windows:
+        # the server compares the two to know it is saved)
+        with open(self.manifest, "w", encoding="utf-8", newline="") as fh:
+            fh.write(saved)
         self.client.send("textDocument/didChange", {"textDocument": {"uri": uri, "version": 3}, "contentChanges": [
             {"text": saved}]})
         [d] = self.client.diagnostics(1, full=True)[uri]
