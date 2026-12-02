@@ -5939,8 +5939,10 @@ pub fun fmod(xb: int64, yb: int64) -> int64 {
 }
 
 // `__float_to_str`: the float64 of the bits `bits` in the fewest significant
-// digits, up to `digits`, that read back as it (D155; `digits` is 9 for a
-// float32, whose digits read back as that float32), trailing zeros dropped:
+// digits, up to `digits`, that read back as it, the nearest of them (D155;
+// `digits` is 9 for a float32, whose digits read back as that float32, 17
+// for a float64, whose std.num's `shortest_digits` finds), trailing zeros
+// dropped:
 // plain digits up to its units, then a point and the rest, or `0.` and zeros
 // before them for a magnitude below 1; below 1e-4 and from 1e16 on, its
 // digits with a point after the first and the exponent (`1.5e-7`, `1e300`).
@@ -5962,47 +5964,25 @@ pub fun float_to_str(bits: int64, digits: int64) -> str {
         }
         return "0"
     }
-    let x = f64_of(mag as uint64)
-    // its decimal exponent: the greatest power of ten not above it
-    var lo: int64 = 0
-    var hi: int64 = 631
+    var n: int64 = 1
+    var m: uint64 = 0
     var at: int64 = -1
-    while lo <= hi {
-        let mid = (lo + hi) >> 1
-        if x < pow10_hi(mid) {
-            hi = mid - 1
-        } else {
-            at = mid
-            lo = mid + 1
+    if digits == 17 {
+        // a float64's by Schubfach: the fewest digits, the nearest of them
+        // (MYLA-911)
+        let d = num.shortest_digits(mag as uint64)
+        m = d.0
+        var rest = m / 10u64
+        while rest > 0u64 {
+            n += 1
+            rest = rest / 10u64
         }
-    }
-    // the fewest digits that read back as it: more digits, correctly
-    // rounded, are never farther from it, so a binary search finds them
-    // (`digits` always do)
-    var lo_n: int64 = 1
-    var hi_n = digits
-    while lo_n < hi_n {
-        let mid = (lo_n + hi_n) >> 1
-        if digits_reading_back(x, at, mid, mag as uint64, digits == 9).0 != 0u64 {
-            hi_n = mid
-        } else {
-            lo_n = mid + 1
-        }
-    }
-    var n = lo_n
-    var dn = decimal_digits(x, at, n)
-    if n < digits {
-        dn = digits_reading_back(x, at, n, mag as uint64, digits == 9)
-    }
-    var m = dn.0
-    at = dn.1
-    while n > 1 {
-        let q = m / 10u64
-        if m != q * 10u64 {
-            break
-        }
-        m = q
-        n -= 1
+        at = (d.1 as int64) + n - 1 + 323
+    } else {
+        let f = float32_digits(mag, digits)
+        m = f.0
+        n = f.1
+        at = f.2
     }
     let exp = at - 323
     var sign: int64 = 0
@@ -6066,6 +6046,56 @@ pub fun float_to_str(bits: int64, digits: int64) -> str {
         }
     }
     return __str_of(p)
+}
+
+// A float32's fewest digits, up to `digits`, that read back as it (D155:
+// read as a float64 and rounded), found by reading candidates back: the
+// digits without trailing zeros, their count and the index of their
+// exponent (`at`, 323 for 10^0).
+fun float32_digits(mag: int64, digits: int64) -> (uint64, int64, int64) {
+    let x = f64_of(mag as uint64)
+    // its decimal exponent: the greatest power of ten not above it
+    var lo: int64 = 0
+    var hi: int64 = 631
+    var at: int64 = -1
+    while lo <= hi {
+        let mid = (lo + hi) >> 1
+        if x < pow10_hi(mid) {
+            hi = mid - 1
+        } else {
+            at = mid
+            lo = mid + 1
+        }
+    }
+    // the fewest digits that read back as it: more digits, correctly
+    // rounded, are never farther from it, so a binary search finds them
+    // (`digits` always do)
+    var lo_n: int64 = 1
+    var hi_n = digits
+    while lo_n < hi_n {
+        let mid = (lo_n + hi_n) >> 1
+        if digits_reading_back(x, at, mid, mag as uint64, digits == 9).0 != 0u64 {
+            hi_n = mid
+        } else {
+            lo_n = mid + 1
+        }
+    }
+    var n = lo_n
+    var dn = decimal_digits(x, at, n)
+    if n < digits {
+        dn = digits_reading_back(x, at, n, mag as uint64, digits == 9)
+    }
+    var m = dn.0
+    at = dn.1
+    while n > 1 {
+        let q = m / 10u64
+        if m != q * 10u64 {
+            break
+        }
+        m = q
+        n -= 1
+    }
+    return (m, n, at)
 }
 
 // `x`'s `n` significant digits, rounded, as an integer, and the index of its
