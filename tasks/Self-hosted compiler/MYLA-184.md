@@ -126,8 +126,8 @@ How the IR is written in a case: `ir.my`'s `ir_func_of(slots, temps, blocks)` an
 
 What is left, and why:
 
-- **Methods of `impl CodeGen` outside `codegen.my`** (`ir_x86.my` 36, `ir_a64.my` 6, `runtime_x86.my` 2, `ownership.my`'s `expand_ownership`): a case on a method of another module's type is silently never run ([[MYLA-1165]]), so a case there would only count as coverage. Most of them emit assembly text into the generator's state as well.
-- **`lower.my`'s methods that lower an expression** (`call_target`, `match_expr`, `operand_addr`, `format_call`, …): they read the checker's types by expression id, which a snippet from `expr_of` doesn't share with `codegen_on`'s checker; a case needs the whole program's state. Likewise the per-type routines (`walk_ir`, `clone_ir`, `map_put_ir`, …): their result is a long IR text.
+- **Methods of `impl CodeGen` outside `codegen.my`** (`ir_x86.my` 35, `ir_a64.my` 6, `runtime_x86.my` 2, `ownership.my`'s `expand_ownership`): a case on a method of another module's type is silently never run ([[MYLA-1165]]), so a case there would only count as coverage. Most of them emit assembly text into the generator's state as well.
+- **`lower.my`'s methods that lower an expression** (`call_target`, `match_expr`, `operand_addr`, `format_call`, …): they read the checker's types by expression id, which a snippet from `expr_of` doesn't share with `codegen_on`'s checker; a case needs the whole program's state. `ir_x86.my`'s `live_ranges` takes ten tables only `alloc_regs` builds. Likewise `lower.my`'s per-type routines (`walk_ir`, `clone_ir`, `map_put_ir`, …): their result is a long IR text.
 - **`interp.my`'s evaluation and scheduling** (`eval_match`, `run_case`, `wake_parked`, `next_ready`, …): they need a running program's state; the I/O ones (`fd_wait_over`, `write_report`, `sched_from_env`) read the host.
 - **`ssa.my`'s `fill_join` and `trivial`**: they need joins made by the builder first, which a case's arguments can't do.
 - **Long text**: `dwarf.my`'s `abbrev_section`, `runtime_x86.my`'s float tables, `runtime_wasm.my`'s `wasm_module`, `wasi_calls` (a table a case would only restate).
