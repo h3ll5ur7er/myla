@@ -2550,6 +2550,12 @@ impl CodeGen {
         // the poller's events and words (std.platform, D124)
         out.push("__poll_buf:")
         out.push("\t.skip 128")
+        // where std.platform reads the clock into and sleeps from (a
+        // timespec): with tasks each thread's own, in its block
+        // (`tls_offset`), so a worker that reads the clock allocates
+        // nothing and maps no heap chunk (MYLA-887)
+        out.push("__clock_ts:")
+        out.push("\t.skip 16")
         // the timers (std.rt's `sleep_frame`, D124): their heap's cell, its
         // count, its lock, the order they were set in; the poller and
         // whether a worker waits in it; how many times a worker left
@@ -4595,6 +4601,7 @@ const SCHED_ADD: int64 = 1442695040888963407
 #test("__exec_task")[104]
 #test("__run_stderr_val")[48]
 #test("__win_io")[4792]
+#test("__clock_ts")[4800]
 pub fun tls_offset(sym: str) -> int32 {
     if sym == "__heap_ptr" { return 8 }
     if sym == "__heap_end" { return 16 }
@@ -4613,10 +4620,11 @@ pub fun tls_offset(sym: str) -> int32 {
     if sym == "__free_buckets" { return 128 }
     if sym == "__win_memory_info" { return 4744 }
     if sym == "__win_io" { return 4792 }
+    if sym == "__clock_ts" { return 4800 }
     return 0
 }
 
-pub const TLS_SIZE: int32 = 4800
+pub const TLS_SIZE: int32 = 4816
 
 // On Windows (MYLA-703) a thread's block is the value of its TLS slot, a
 // word of its TEB (`%gs`, the slots from 0x1480 on; the slot's offset is
