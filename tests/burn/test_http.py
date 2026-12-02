@@ -771,6 +771,14 @@ fun handle(r: Request) -> Response {
         }
         return http.response(200, s)
     }
+    if r.path() == "/huge" {
+        // 16 MiB (MYLA-927)
+        var s = "y"
+        while s.len() < 16777216 {
+            s = s + s
+        }
+        return http.response(200, s)
+    }
     if r.path() == "/echo" {
         return http.response(200, r.body)
     }
@@ -1071,6 +1079,41 @@ class TimeLimits(unittest.TestCase):
             for name, (argv, exe) in self.forms(tmp, ["10000", "4", "-", "5000", "5000", "5000"]).items():
                 with self.subTest(server=name):
                     self.serve(argv, exe, lambda port: check(port, big_file))
+
+    def test_parked_responses_get_a_worker_past_their_room(self):
+        # MYLA-927: past the room for parked responses (`workers` times
+        # `max_body_bytes`, here 2 times 10 MB) a worker sent its response
+        # itself, waiting on its socket; with both workers so held by
+        # clients that read another connection's parked response first,
+        # the parked one had no worker to go on with it, and the held ones
+        # were cut after write_ms. Three responses of 16 MiB to clients
+        # with a small receive buffer, asked one after another and read in
+        # that order: the first parked, the second past the room, the third
+        # too, which held the last worker. Each comes whole.
+        size = 16 << 20
+
+        def check(port):
+            socks = []
+            for _ in range(3):
+                s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+                s.settimeout(30)
+                s.connect(("127.0.0.1", port))
+                s.sendall(b"GET /huge HTTP/1.1\r\nHost: x\r\n\r\n")
+                socks.append(s)
+                time.sleep(0.4)
+            for i, s in enumerate(socks):
+                r = recv_response(s)
+                head, _, body = r.partition(b"\r\n\r\n")
+                self.assertTrue(head.startswith(b"HTTP/1.1 200 OK\r\n"), (i, head[:200]))
+                self.assertEqual(len(body), size, f"response {i} cut after {len(body)} bytes")
+                s.close()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, (argv, exe) in self.forms(tmp, ["30000", "2", "-", "5000", "5000", "1500", "100",
+                                                      "10000000"]).items():
+                with self.subTest(server=name):
+                    self.serve(argv, exe, check)
 
     def test_what_the_server_opens_is_what_it_checks(self):
         # MYLA-842: a response's file was looked at by `static_files` and
