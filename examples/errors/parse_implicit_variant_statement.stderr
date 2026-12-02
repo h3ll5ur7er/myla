@@ -1,5 +1,5 @@
-parse error: a statement can't start with '.': '.Name' at the start of a line is no implicit variant (D318); write 'E.Name'
-  --> examples/errors/parse_implicit_variant_statement.my:14:5
+parse error: a statement can't start with '.': a line that starts with '.' continues the line before it (D315), and a block's first line has none to continue; write 'E.Name' for a variant (D318)
+  --> examples/errors/parse_implicit_variant_statement.my:15:9
    |
-14 |     .Title
-   |     ^
+15 |         .Title
+   |         ^

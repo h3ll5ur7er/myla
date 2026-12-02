@@ -287,6 +287,17 @@ def _receiverless(expected: str) -> bool:
     return _RECEIVER_ERROR in expected
 
 
+# A " {" the garbling put after a call (`print(x) {`) opens the call's
+# trailing block since D320 (MYLA-990), which runs to a later "}": the parse
+# reads other tokens than the recording's from there, and its errors can
+# differ. Where a garbled line ends so, the parse is held to erring as the
+# recording did.
+def _opens_a_trailing_block(source: str, garbled: str) -> bool:
+    before = source.split("\n")
+    after = garbled.split("\n")
+    return any(a != b and re.search(r"\)\s*\{\s*$", a) for a, b in zip(after, before))
+
+
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
 class SelfHostedParserParity(unittest.TestCase):
     _binary: str | None = None
@@ -550,7 +561,7 @@ class SelfHostedParserParity(unittest.TestCase):
                     if mine == expected:
                         several += expected.count("\nerr ") > 0
                         continue
-                    if self._continued(garbled) or _receiverless(expected):
+                    if self._continued(garbled) or _receiverless(expected) or _opens_a_trailing_block(source, garbled):
                         # a line break the lexer leaves out since D104 (3): the
                         # recording parsed other tokens; errors still, no crash
                         self.assertEqual(mine.startswith("err "), expected.startswith("err "), mine)

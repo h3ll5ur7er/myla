@@ -117,7 +117,7 @@ fun main() {
 ```
 
 - **It needs the expected enum:** `let x = .Title` is an error, `'.Title' is a variant of the enum its context expects, but none is expected here`, with the fix (`write 'Font.Title'`) when one enum alone has a variant of that name.
-- **Not at the start of a line:** a line that starts with `.` continues the line before it ([[MYLA-589]]), so a statement can't start with an implicit variant (one would be a useless statement anyway). On one line, a block's value may be one: `if c { .Body } else { .Sized(2) }`.
+- **Not at the start of a line:** a line that starts with `.` and a name continues the line before it (D315, [[MYLA-589]]), so `let f: Font =⏎ .Title` is one statement and `x⏎ .Title` is the field `x.Title`, never a variant. A block's first line has no line before it to continue (D315 keeps the line break after `{` and `;`), and a statement that starts there with `.` is the parse error `a statement can't start with '.'` (it would be a useless statement anyway). On one line, a block's value may be one: `if c { .Body } else { .Sized(2) }`. A match arm's line `.Red => …` is a pattern, as before.
 - A generic enum takes its type arguments from the expected type (`.Some(3)` where an `Option<int>` is expected). A trait's function without `self` isn't reached this way (`.zero()`).
 - **Implementation:** the parser builds `GetField(Name("%implicit"), Name)`; the checker renames the marker to the expected enum, which `fill_in` puts in place, so the interpreter and the backends see `E.Name`.
 
