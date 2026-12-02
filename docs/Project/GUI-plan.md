@@ -114,7 +114,7 @@ In the order they block work. Each has a recommendation on the page that discuss
 | 5 | **Grammar**: none, tier 1, tier 2 or tier 3 | Tier 1 before the framework's API is published (named arguments change every signature); tiers 2 and 3 after the framework has been used without them |
 | 6 | **Names**: `vstack` and `text` (Myla's convention for functions) or `VStack` and `Text` (SwiftUI's look) | Lower-case for functions; capitalised only where a `view` declaration makes them types (tier 3) |
 | 7 | **The first targets** | A headless target that draws into a `Canvas` (and the terminal, off the critical path), then X11 on Linux, Windows, the browser, then Wayland and macOS |
-| 8 | **How `myla run` runs a GUI program**: std.draw is pure Myla (D313), so interpreted it paints a frame in 9 s. Build and run natively, compiled std modules under the interpreter, a display-list primitive, or wait for a faster interpreter ([[Project/GUI-plan/Rendering#under-the-interpreter]]) | A display-list primitive for the framework, and `myla run` building natively (0.4 s for the probe) until it exists |
+| 8 | **How `myla run` runs a GUI program**: std.draw is pure Myla (D313), so interpreted it paints a frame in 9 s. Build and run natively, compiled std modules under the interpreter, a display-list primitive, or wait for a faster interpreter ([[Project/GUI-plan/Rendering#under-the-interpreter]]) | A display-list primitive for the framework, and `myla run` building natively (0.4 s for the probe) until it exists. The owner chose `myla run` building for every program (2026-12-02): [[MYLA-1180]], `myla interp` the interpreter |
 
 ## Proposed phases
 
