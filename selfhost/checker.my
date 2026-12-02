@@ -1205,6 +1205,37 @@ fun builtin_index(c: Type, i: Type) -> Option<Type> {
     }
 }
 
+// The (expanded) arguments of the operator trait `tr` as the concrete type
+// `c`, whose type key is `key`, implements it with the right operand (or
+// index) `r`: an impl among `impls`, a number's own operators, a list's,
+// map's or string's indexing, a signed number's or float's `-`; None when
+// it doesn't. What the code generator fixes a type parameter by that only
+// such a bound names, `T` of `C: Index<int, T>`, as the checker does
+// (`op_trait_args_of`, MYLA-802, MYLA-1101).
+#test([], "", Type.TList(Type.TStr), "Index", Type.TInt(32, true))[Some([Type.TInt(32, true), Type.TStr])]
+#test([], "", Type.TFloat(64), "Mul", Type.TFloat(64))[Some([Type.TFloat(64), Type.TFloat(64)])]
+#test([], "", Type.TStr, "IndexSet", Type.TInt(32, true))[None]
+#test([], "", Type.TInt(64, true), "Neg", Type.TInt(64, true))[Some([Type.TInt(64, true)])]
+pub fun concrete_op_args(impls: [OpImpl], key: str, c: Type, tr: str, r: Type) -> Option<[Type]> {
+    match find_op_impl(impls, tr, key, c, r) {
+        Some(oi) => {
+            let o = subst_type(oi.o, unify_param(oi.target, c, []).subst)
+            if tr == "Neg" { return Some([o]) }
+            return Some([r, o])
+        },
+        None => {},
+    }
+    if is_arith_trait(tr) && type_eq(r, c) && primitive_default_trait(c, tr) { return Some([c, c]) }
+    if tr == "Index" || tr == "IndexSet" {
+        match builtin_index(c, r) {
+            Some(el) => { if tr == "Index" || !is_str(c) { return Some([r, el]) } },
+            None => {},
+        }
+    }
+    if tr == "Neg" && (is_signed_int(c) || is_float(c)) { return Some([c]) }
+    return None
+}
+
 // The bound of the operator trait `tr` with the (expanded) arguments `args`
 // on the type parameter `self_t` as it would be written: `Mul`,
 // `Mul<float64>`, `Mul<float64, float64>`, `Neg`, `Index<int32, str>`.

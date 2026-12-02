@@ -18,6 +18,7 @@ from .loader import Span
 from .checker import CheckErr, Checker, Type, is_builtin_value, is_raw_memory_primitive, is_platform_primitive, FuncSig, StructInfo, EnumInfo, FieldT, VariantT, Subst, subst_type, subst_get, opt_subst_type, CV, type_name, checker_on, ImplArgs, impl_trait_args, builtin_method
 from .checker import is_notify_primitive
 from .checker import OpImpl, find_op_impl, arith_trait
+from .checker import concrete_op_args, is_op_trait
 from .ir import render_func, verify, moves, IrFunc, Inst
 from .ssa import SsaStats, no_ssa_stats
 from .inline import inlinable, inline_calls, may_inline, merge_blocks
@@ -2386,7 +2387,24 @@ impl CodeGen {
                 Some(t) => {
                     var j = 0
                     while j < b.traits.len() {
-                        if b.args[j].len() > 0 {
+                        if is_op_trait(b.traits[j]) && b.args[j].len() > 0 {
+                            // an operator's by the impl its right operand
+                            // (or index) picks, as the checker solved it
+                            // (MYLA-802, MYLA-1101)
+                            let r = if b.traits[j] == "Neg" { t } else { subst_type(b.args[j][0], sub) }
+                            if !mentions_a_param(r) {
+                                match concrete_op_args(self.op_impls, self.type_key(t), t, b.traits[j], r) {
+                                    Some(have) => {
+                                        var k = 0
+                                        while k < have.len() && k < b.args[j].len() {
+                                            for x in unify_into(b.args[j][k], have[k]) { sub.push(x) }
+                                            k += 1
+                                        }
+                                    },
+                                    None => {},
+                                }
+                            }
+                        } else if b.args[j].len() > 0 {
                             match impl_trait_args(self.impl_args, self.type_key(t), b.traits[j], t) {
                                 Some(have) => {
                                     var k = 0
@@ -5017,6 +5035,28 @@ fun func_parts(ps: [Type], r: Option<Type>) -> [Type] {
 #test(Type.TInt(32, true), Type.TInt(32, true))[[]]
 #test(Type.TParam("T"), Type.TInt(32, true))[[Subst { name: "T", ty: Type.TInt(32, true) }]]
 #test(Type.TTuple([Type.TParam("T"), Type.TParam("T")]), Type.TTuple([Type.TInt(32, true), Type.TInt(32, true)]))[[Subst { name: "T", ty: Type.TInt(32, true) }, Subst { name: "T", ty: Type.TInt(32, true) }]]
+// Whether `t` still holds a type parameter.
+#test(Type.TList(Type.TParam("T")))[true]
+#test(Type.TInt(32, true))[false]
+fun mentions_a_param(t: Type) -> bool {
+    return match t {
+        Type.TParam(n) => true,
+        Type.TList(e) => mentions_a_param(e),
+        Type.TMap(k, v) => mentions_a_param(k) || mentions_a_param(v),
+        Type.TTuple(es) => any_mentions_a_param(es),
+        Type.TStruct(n, args) => any_mentions_a_param(args),
+        Type.TEnum(n, args) => any_mentions_a_param(args),
+        _ => false,
+    }
+}
+
+fun any_mentions_a_param(ts: [Type]) -> bool {
+    for t in ts {
+        if mentions_a_param(t) { return true }
+    }
+    return false
+}
+
 fun unify_into(declared: Type, concrete: Type) -> [Subst] {
     var out: [Subst] = []
     match declared {
