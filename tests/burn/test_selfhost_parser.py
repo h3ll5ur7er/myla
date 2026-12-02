@@ -262,10 +262,12 @@ def _oracle(path: str) -> str:
     return answer_for_file(path, lambda: _canonical(source))
 
 
-# Parses that line continuation (D104 (3), MYLA-224) changed from the retired
-# Python parser's recording: the line break the error used to point at no
-# longer makes a token, so the error names the next one.
+# Parses that line continuation (D104 (3), MYLA-224; a line that ends with
+# `=`, MYLA-589) changed from the retired Python parser's recording: the line
+# break the error used to point at no longer makes a token, so the error
+# names the next one.
 SUPERSEDED: dict[str, str] = {
+    "expected_expression": "err 3 1 3:1-3:2 parse: expected an expression, found '}'",
     "split_ge_then_missing_value": "err 3 1 3:1-3:2 parse: expected an expression, found '}'",
     "impl_members": "err 4 16 4:16-4:17 parse: expected an expression, found '='\n"
                     "err 6 5 6:5-6:8 parse: expected a method ('fun ...') in impl block, found 'let'\n"
@@ -545,6 +547,9 @@ class SelfHostedParserParity(unittest.TestCase):
                 with self.subTest(file=os.path.basename(path), seed=seed):
                     expected = _canonical(garbled)
                     mine = self._myla_parse_source(garbled)
+                    if mine == expected:
+                        several += expected.count("\nerr ") > 0
+                        continue
                     if self._continued(garbled) or _receiverless(expected):
                         # a line break the lexer leaves out since D104 (3): the
                         # recording parsed other tokens; errors still, no crash

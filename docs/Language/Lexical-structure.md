@@ -31,33 +31,55 @@ fun main() {
 - A statement goes on across a line break (D104 (3), [[MYLA-224]]):
   - inside `( )` and `[ ]`: call arguments, parameters, parenthesised expressions, tuples, indexes, list and map literals (but a `{ }` block inside them has statements again, so a lambda's body or a `match` inside an argument list works as everywhere else);
   - after a binary operator that ends the line (`+`, `&&`, `|>`, …), except `>`, which also closes a generic type (`let x: Option<int>` ends its line), and `as`, whose type goes on its line (`x as` at a line's end is an error: expected a type);
-  - inside struct literals, struct and enum bodies, `impl`/`trait` bodies and between match arms, as before.
-- A line that starts with an operator still starts a new statement, so a chain puts the operator at the end of the line. A line inside brackets that starts with a word only a statement or declaration starts (`let`, `return`, `fun`, `while`, `for`, …) ends the bracket that was never closed, so a missing `)` gives one error and the parser goes on.
+  - inside struct literals, struct and enum bodies, `impl`/`trait` bodies and between match arms, as before;
+  - after a line that ends with `=`, `=>`, `->` or a `,` outside brackets, none of which can end a statement (D315, [[MYLA-589]]): `let x =⏎ long()`, `(x) =>⏎ body`, `.Red =>⏎ 1`, `fun f() ->⏎ int`, `return a,⏎ b`, `from m import a,⏎ b`;
+  - before a line that starts with `.` and a name or a tuple's index (a method chain: `xs⏎ .map(f)⏎ .len()`), or with a binary operator that can't begin an expression: `+ * / % && || == != < <= << > >= >> & | ^ |>` or `as` (D315, [[MYLA-589]]). Blank lines and comments may stand between the two lines.
+- A line that starts with `.Name` and goes on as a match arm does (`.Red => 1`, `.Rect(w, h) => …`, `.A | .B => …`, `.Some(x) if x > 0 => …`) is the next arm's pattern, not a continuation: the name, maybe a payload in parentheses, then `=>`, or a `|` or `if` with a `=>` later on that line.
+- A line that starts with `-`, `!`, `(`, `[`, `..` or a compound assignment (`+=`) still starts a new statement: `- 2` is an expression of its own, so **`let x = 1⏎ - 2` leaves `x == 1`**; put a `-` at the end of the line. A line after `{` or `;` starts a statement whatever it starts with. A line inside brackets that starts with a word only a statement or declaration starts (`let`, `return`, `fun`, `while`, `for`, …) ends the bracket that was never closed, so a missing `)` gives one error and the parser goes on; so does a line held open by any of the rules above, and after a trailing `,` also a line that starts with `async` or an attribute (`from m import a,⏎ async fun main()`).
 
 ```myla
+enum Size {
+    Small,
+    Large,
+}
+
 fun main() {
     let total = add(
         1,
         2
     )
-    let ok = total > 2 &&
-        total < 10
-    let scaled = (total
+    let ok = total > 2
+        && total < 10
+    let scaled = total
         * 10
-        + 1)
+        + 1
+    let words = ["a", "bb", "ccc"]
+        .filter((w: str) => w.len() > 1)
+        // a comment between the lines
+        .len()
+    let size =
+        if words > 1 { Size.Large } else { Size.Small }
+    let name = match size {
+        .Small => "small"
+        .Large =>
+            "large"
+    }
     print(scaled)
     print(ok)
+    print(name)
 }
 
 fun add(
     a: int,
     b: int
-) -> int {
+) ->
+    int {
     return a + b
 }
 // output:
 // 31
 // true
+// large
 ```
 
 - A trailing comma may follow the last element of every comma-separated list (D104 (4), [[MYLA-225]]): call and attribute arguments, the parameters of functions, methods and lambdas, list, map and tuple literals, struct fields and literals, enum variants and their payloads, generic arguments and parameters, tuple and function types, patterns and import lists. A one-element tuple needs its comma: `(1,)` is a tuple, `(1)` the number in parentheses, and `()` the unit value ([[Language/Types]], D138).
