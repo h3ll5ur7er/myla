@@ -7,7 +7,9 @@ byte-for-byte identical to the Python oracle's (`myla parse --canonical`). That
 is the v0.6b structural-AST gate from docs/Development/Testing.md. For a source
 with syntax errors, both report every error the parser recovers from, in order
 (MYLA-65, D80). The oracle's dumps are the retired Python parser's, recorded
-(`tests/burn/_golden.py`, MYLA-219).
+(`tests/burn/_golden.py`, MYLA-219); for the examples and the error corpus
+they are carried forward as pinned files (`tests/burn/data/expected/ast/`,
+`tests/burn/_expected.py`, MYLA-288), which hold an edited or a new file too.
 
 As with the lexer gate, the Myla parser runs as a *native binary* built by the
 self-hosted compiler, so the test needs a host that can build one (the
@@ -24,6 +26,7 @@ import tempfile
 import time
 import unittest
 
+from ._expected import corpus as expectation_corpus, expected, missing_message, stray
 from ._golden import NoGolden, answer_for_file, golden, recorded, recorded_examples
 from ._native import CAN_BUILD_NATIVE, SKIP_REASON, shown
 from ._continuation import continues_a_line
@@ -323,23 +326,27 @@ class SelfHostedParserParity(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         return proc.stdout.rstrip("\n")
 
-    def test_corpus_ast_parity(self) -> None:
+    def test_corpus_ast(self) -> None:
+        # every example and error-corpus file against its pinned tree or
+        # errors (MYLA-288, tests/burn/_expected.py): an edited or a new file
+        # is held to a pin of its own, where the recordings had no answer
         checked = errors = 0
-        for path in _corpus():
-            # in the file's subtest: a file changed since the retirement skips
-            # only itself (the recorded copies sort after lib/ and selfhost/)
+        for path in expectation_corpus():
             with self.subTest(file=os.path.relpath(path, _REPO)):
-                try:
-                    expected = _oracle(path)
-                except NoGolden:
-                    continue    # a file added to the corpus since has no recording: test_error_corpus holds it to the self-hosted CLI
                 actual = self._myla_parse(path)
-                self.assertEqual(actual, expected)
+                want = expected("ast", path, actual)
+                if want is None:
+                    self.fail(missing_message("ast", path))
+                self.assertEqual(actual, want)
                 checked += 1
-                errors += expected.startswith("err ")
-        # Guard against the corpus silently going empty.
-        self.assertGreater(checked, 25)
+                errors += want.startswith("err ")
+        # the floor: every file of the corpus compared, none skipped
+        self.assertEqual(checked, len(expectation_corpus()))
+        self.assertGreater(checked, 400)
         self.assertGreater(errors, 15)
+
+    def test_no_stray_ast_pins(self) -> None:
+        self.assertEqual(stray("ast"), [])
 
     def test_bodies_read_later_are_the_same(self) -> None:
         # MYLA-359: a file read as an implicit module is (each function's

@@ -1,0 +1,2 @@
+(fun "next" [(param "n" (tref "int" []))] (tref "int" []) (block [(become (binary "+" (name "n") (int 1 nil false)))]) [] [] nil false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (name "next") [(int 1 nil false)])]))]) [] [] nil false)

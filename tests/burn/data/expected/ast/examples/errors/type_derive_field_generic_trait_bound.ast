@@ -1,0 +1,4 @@
+(struct "W" [(field "v" (tref "I" []))] [] [(tp "I" [])] false)
+(impl (tref "W" [(tref "I" [])]) [(fun "eq" [(param "other" (tref "W" [(tref "I" [])]))] (tref "bool" []) (block [(return (bool true))]) [] [] "self" false)] [(tp "I" [(bound "Iterator" [(tref "str" [])])])] "Eq" [])
+(struct "P" [(field "w" (tref "W" [(tref "I" [])]))] [(attr "derive" [(name "Eq")] nil)] [(tp "I" [])] false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(binary "==" (structlit "P" [(finit "w" (structlit "W" [(finit "v" (call (getfield (list [(str "a")]) "iter") []))]))]) (structlit "P" [(finit "w" (structlit "W" [(finit "v" (call (getfield (list [(str "b")]) "iter") []))]))]))]))]) [] [] nil false)

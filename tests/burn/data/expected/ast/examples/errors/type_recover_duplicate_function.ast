@@ -1,0 +1,3 @@
+(fun "area" [(param "w" (tref "int" [])) (param "h" (tref "int" []))] (tref "int" []) (block [(return (binary "*" (name "w") (name "h")))]) [] [] nil false)
+(fun "area" [(param "r" (tref "int" []))] (tref "int" []) (block [(return (binary "+" (binary "*" (binary "*" (name "r") (name "r")) (int 3 nil false)) (bool true)))]) [] [] nil false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (name "area") [(int 2 nil false) (int 3 nil false)])])) (exprstmt (call (name "print") [(name "nope")]))]) [] [] nil false)

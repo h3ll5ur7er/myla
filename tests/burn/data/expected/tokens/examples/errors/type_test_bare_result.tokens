@@ -1,0 +1,23 @@
+HASH 5 1 "#" end=5:2
+IDENT 5 2 "test" end=5:6
+NEWLINE 6 1 "\\n" end=6:1
+FUN 6 1 "fun" end=6:4
+IDENT 6 5 "answer" end=6:11
+LPAREN 6 11 "(" end=6:12
+RPAREN 6 12 ")" end=6:13
+ARROW 6 14 "->" end=6:16
+IDENT 6 17 "int" end=6:20
+LBRACE 6 21 "{" end=6:22
+NEWLINE 7 1 "\\n" end=7:1
+RETURN 7 5 "return" end=7:11
+INT 7 12 "42" int=42 end=7:14
+NEWLINE 8 1 "\\n" end=8:1
+RBRACE 8 1 "}" end=8:2
+NEWLINE 9 1 "\\n" end=9:1
+FUN 9 1 "fun" end=9:4
+IDENT 9 5 "main" end=9:9
+LPAREN 9 9 "(" end=9:10
+RPAREN 9 10 ")" end=9:11
+LBRACE 9 12 "{" end=9:13
+RBRACE 9 13 "}" end=9:14
+EOF 10 1 "" end=10:1

@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(vardecl "var" "total" nil (int 1 nil false)) (vardecl "let" "total" nil (int 2 nil false)) (exprstmt (call (name "print") [(name "total")]))]) [] [] nil false)

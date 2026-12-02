@@ -1,0 +1,5 @@
+LET 4 1 "let" end=4:4
+IDENT 4 5 "x" end=4:6
+ASSIGN 4 7 "=" end=4:8
+INT 4 9 "1" int=1 end=4:10
+EOF 5 1 "" end=5:1

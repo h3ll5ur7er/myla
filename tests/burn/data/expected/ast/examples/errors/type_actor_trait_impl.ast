@@ -1,0 +1,4 @@
+(trait "Show" [(fun "show" [] (tref "str" []) nil [] [] "self" false)] [] false)
+(actor "Counter" [(field "count" (tref "int" []))] [] [] false)
+(impl (tref "Counter" []) [(fun "show" [] (tref "str" []) (block [(return (str "counter"))]) [] [] "self" false)] [] "Show" [])
+(fun "main" [] nil (block []) [] [] nil false)

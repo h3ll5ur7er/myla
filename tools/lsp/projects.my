@@ -6,12 +6,14 @@
 // checked out in `.myla/deps/`: the server never fetches. A manifest that
 // doesn't load is reported on the manifest, and the document is loaded
 // alone, as outside a project; a locked dependency that isn't checked out is
-// reported there too, and the document keeps the other packages.
+// reported there too, and the document keeps the other packages. A file
+// of a Git checkout is loaded with the project that fetched it, and an open
+// `myla.toml` is checked itself (MYLA-155).
 
-from std.fs import read_to_string
+from std.fs import read_to_string, is_file
 from std.toml import TomlPos
 from ...selfhost.loader import LoadOptions, load_options
-from ...selfhost.project import find_manifest, load_project, loader_packages, parse_manifest, is_inside, parent_dir, ProjectError
+from ...selfhost.project import find_manifest, load_project, loader_packages, parse_manifest, is_inside, parent_dir, ProjectError, Project
 from ...selfhost.diag import Report
 from ...selfhost.tokens import SrcSpan
 
@@ -25,7 +27,7 @@ pub fun context_of(path: str, stdlib: str, overrides: [str: str]) -> Context {
     var opts = load_options(stdlib)
     opts.overrides = overrides
     var dirs: [str] = []
-    let manifest = match find_manifest(parent_dir(path)) {
+    let manifest = match project_manifest(path) {
         Some(m) => m,
         None => { return Context { opts: opts, package_dirs: dirs, problem: None } },
     }
@@ -37,16 +39,77 @@ pub fun context_of(path: str, stdlib: str, overrides: [str: str]) -> Context {
     for pkg in opts.packages { dirs.push(pkg.1) }
     let src = p.root.dir + "/src"
     if is_inside(src, path) { opts.root = src }
-    // a locked Git dependency that isn't checked out: its imports fail, and
-    // the manifest says why
-    var problem: Option<Report> = None
-    if p.missing.len() > 0 {
-        let name = p.missing[0].name
-        let pos = dependency_pos(manifest, name)
-        let e = ProjectError { msg: format("dependency '{}' is not checked out: run `myla fetch`", name), path: manifest, line: pos.line, col: pos.col, end_line: pos.end_line, end_col: pos.end_col }
-        problem = Some(project_report(e, manifest))
+    // a file of a dependency's checkout: its package's src/ is the root
+    for pkg in p.deps {
+        if is_inside(pkg.dir + "/src", path) { opts.root = pkg.dir + "/src" }
     }
-    return Context { opts: opts, package_dirs: dirs, problem: problem }
+    return Context { opts: opts, package_dirs: dirs, problem: missing_problem(p, manifest) }
+}
+
+// A locked Git dependency of `p` that isn't checked out, as a problem on its
+// manifest: its imports fail, and the manifest says why.
+fun missing_problem(p: Project, manifest: str) -> Option<Report> {
+    if p.missing.len() == 0 { return None }
+    let name = p.missing[0].name
+    let pos = dependency_pos(manifest, name)
+    let e = ProjectError { msg: format("dependency '{}' is not checked out: run `myla fetch`", name), path: manifest, line: pos.line, col: pos.col, end_line: pos.end_line, end_col: pos.end_col }
+    return Some(project_report(e, manifest))
+}
+
+// The manifest of the project the file at `path` is loaded with (MYLA-155):
+// a file of a Git checkout, `<root>/.myla/deps/<name>-<commit>/...`, is
+// loaded with the project whose `.myla` holds it, as that project's build
+// resolved it (the checkout's own dependencies are checked out beside it,
+// not inside it); any other file with the nearest `myla.toml` above it.
+pub fun project_manifest(path: str) -> Option<str> {
+    match checkout_root(path) {
+        Some(root) => {
+            let m = root + "/myla.toml"
+            if is_file(m) { return Some(m) }
+        },
+        None => {},
+    }
+    return find_manifest(parent_dir(path))
+}
+
+// The directory whose `.myla/deps/` holds the file at `path`, if one does.
+#test("/w/app/.myla/deps/color-0b1c/src/color.my")[Some("/w/app")]
+#test("/w/app/src/main.my")[None]
+#test("/w/app/.myla/deps")[None]
+fun checkout_root(path: str) -> Option<str> {
+    return match path.find("/.myla/deps/") {
+        Some(i) => Some(path[0:i])
+        None => None
+    }
+}
+
+// What an open `myla.toml` with the text `text` is told (MYLA-155): its own
+// errors as typed; once it is saved (`text` is what the file holds), the
+// project's errors and a dependency that isn't checked out too.
+pub fun manifest_problems(manifest: str, text: str) -> [Report] {
+    var out: [Report] = []
+    match parse_manifest(text, manifest) {
+        Ok(m) => {},
+        Err(e) => {
+            out.push(project_report(e, manifest))
+            return out
+        },
+    }
+    let saved = match read_to_string(manifest) {
+        Ok(t) => t,
+        Err(e) => "",
+    }
+    if saved != text { return out }
+    match load_project(manifest) {
+        Ok(p) => {
+            match missing_problem(p, manifest) {
+                Some(r) => { out.push(r) },
+                None => {},
+            }
+        },
+        Err(e) => { out.push(project_report(e, manifest)) },
+    }
+    return out
 }
 
 // Where the manifest at `manifest` declares the dependency `name` (line 0

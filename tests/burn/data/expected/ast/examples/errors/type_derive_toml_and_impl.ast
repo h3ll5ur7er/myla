@@ -1,0 +1,5 @@
+(import (ipath 0 ["std" "toml"]) nil "toml" false)
+(import (ipath 0 ["std" "toml"]) [(iitem "Toml" nil) (iitem "TomlError" nil) (iitem "FromToml" nil)] nil false)
+(struct "Point" [(field "x" (tref "int" [])) (field "y" (tref "int" []))] [(attr "derive" [(name "Toml")] nil)] [] false)
+(impl (tref "Point" []) [(fun "from_toml" [(param "t" (tref "Toml" []))] (tref "Result" [(tref "Point" []) (tref "TomlError" [])]) (block [(return (call (name "Ok") [(structlit "Point" [(finit "x" (int 0 nil false)) (finit "y" (int 0 nil false))])]))]) [] [] nil false)] [] "FromToml" [])
+(fun "main" [] nil (block [(exprstmt (match (call (getfield (name "toml") "decode") [(str "x = 1\ny = 2")] [(tref "Point" [])]) [(arm (penum nil "Ok" [(pbind "p")] true) nil (call (name "print") [(getfield (name "p") "x")])) (arm (penum nil "Err" [(pbind "e")] true) nil (call (name "print") [(call (name "format") [(str "{}") (name "e")])]))]))]) [] [] nil false)

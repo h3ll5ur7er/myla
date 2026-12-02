@@ -1,0 +1,4 @@
+(fun "relay" [(param "s" (tref "str" [])) (param "g" (ftype [(tref "str" [])] (tref "int" [])))] (tref "int" []) (block [(become (call (name "g") [(name "s")]))]) [] [] nil false)
+(fun "start" [(param "s0" (tref "str" [])) (param "g" (ftype [(tref "str" [])] (tref "int" [])))] (tref "int" []) (block [(become (call (name "relay") [(binary "+" (str "a") (name "s0")) (name "g")]))]) [] [] nil false)
+(fun "size" [(param "s" (tref "str" []))] (tref "int" []) (block [(return (call (getfield (name "s") "len") []))]) [] [] nil false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (name "start") [(str "b") (name "size")])]))]) [] [] nil false)

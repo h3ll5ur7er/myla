@@ -1,0 +1,3 @@
+(fun "fetch" [] (tref "Result" [(tref "int" []) (tref "str" [])]) (block [(return (call (name "Ok") [(int 1 nil false)]))]) [] [] nil false)
+(fun "bad" [] (tref "Result" [(tref "int" []) (tref "bool" [])]) (block [(vardecl "let" "x" nil (try (call (name "fetch") []))) (return (call (name "Ok") [(name "x")]))]) [] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

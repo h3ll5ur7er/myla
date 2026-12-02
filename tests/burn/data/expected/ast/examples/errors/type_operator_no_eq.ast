@@ -1,0 +1,2 @@
+(struct "P" [(field "x" (tref "int" []))] [] [] false)
+(fun "main" [] nil (block [(vardecl "let" "a" nil (structlit "P" [(finit "x" (int 1 nil false))])) (vardecl "let" "b" nil (structlit "P" [(finit "x" (int 2 nil false))])) (exprstmt (call (name "print") [(binary "==" (name "a") (name "b"))]))]) [] [] nil false)

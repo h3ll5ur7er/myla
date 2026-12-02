@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(exprstmt (call (name "unreachable") [(str "oops")]))]) [(attr "main" [] nil)] [] nil false)

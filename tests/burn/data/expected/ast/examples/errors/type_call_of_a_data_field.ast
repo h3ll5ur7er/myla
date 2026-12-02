@@ -1,0 +1,2 @@
+(struct "Lru" [(field "keys" (ltype (tref "int" [])))] [] [] false)
+(fun "main" [] nil (block [(vardecl "let" "c" nil (structlit "Lru" [(finit "keys" (list [(int 1 nil false)]))])) (exprstmt (call (name "print") [(call (getfield (call (getfield (name "c") "keys") []) "len") [])]))]) [] [] nil false)

@@ -1,0 +1,4 @@
+(fun "f" [(param "a" (tref "Gone" []))] nil (block []) [] [] nil false)
+(typealias "T" (tref "Nope" []) [] false)
+(struct "Loop" [(field "next" (tref "Loop" []))] [] [] false)
+(fun "main" [] nil (block [(vardecl "let" "x" (tref "int" []) (bool true))]) [] [] nil false)

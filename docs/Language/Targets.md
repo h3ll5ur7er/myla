@@ -15,7 +15,7 @@ What a Myla program can count on wherever it runs, and what depends on the targe
 
 The language means the same everywhere, and the interpreter and every target print the same for a program that doesn't depend on what this page lists as differing:
 
-- **Integers** wrap at their width; `MIN / -1` is `MIN` and `MIN % -1` is 0; shift amounts are masked at run time ([[Language/Expressions-and-operators]]).
+- **Integers**: an overflow and a shift count past the width are runtime errors (`integer overflow`, `shift amount out of range`) under `myla run`, `myla test` and `myla build --checked` on every target; only a plain `myla build` wraps at the width (`MIN / -1` is `MIN`, `MIN % -1` is 0) and masks shift amounts, the same on every target (D175, [[Language/Expressions-and-operators]]).
 - **Floats** follow IEEE 754 and print the same digits everywhere: the formatting is Myla code (`std.num`). A NaN prints as `nan`. Its sign and payload, which processors set differently, can't be seen: `std.math.to_bits` reads every NaN as `0x7FF8000000000000`, and `copysign` reads a NaN's sign as positive (D128).
 - **`std.math`** gives bit-identical results everywhere: its functions are Myla code over the processor's correctly rounded `sqrt`.
 - **Maps** iterate in insertion order (D105).

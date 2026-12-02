@@ -1,0 +1,4 @@
+(import (ipath 0 ["std" "task"]) nil "task" false)
+(async-fun "fetch" [(param "n" (tref "int" []))] (tref "int" []) (block [(return (name "n"))]) [] [] nil false)
+(async-fun "outer" [] (tref "int" []) (block [(vardecl "async" "a" nil (call (name "fetch") [(int 1 nil false)])) (vardecl "let" "stop" nil (getfield (name "task") "cancel")) (return (await (name "a")))]) [] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

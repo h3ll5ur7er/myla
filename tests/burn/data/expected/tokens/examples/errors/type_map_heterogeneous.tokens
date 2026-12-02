@@ -1,0 +1,33 @@
+HASH 3 1 "#" end=3:2
+IDENT 3 2 "main" end=3:6
+NEWLINE 4 1 "\\n" end=4:1
+FUN 4 1 "fun" end=4:4
+IDENT 4 5 "main" end=4:9
+LPAREN 4 9 "(" end=4:10
+RPAREN 4 10 ")" end=4:11
+LBRACE 4 12 "{" end=4:13
+NEWLINE 5 1 "\\n" end=5:1
+LET 5 5 "let" end=5:8
+IDENT 5 9 "m" end=5:10
+ASSIGN 5 11 "=" end=5:12
+LBRACKET 5 13 "[" end=5:14
+INT 5 14 "1" int=1 end=5:15
+COLON 5 15 ":" end=5:16
+INT 5 17 "2" int=2 end=5:18
+COMMA 5 18 "," end=5:19
+INT 5 20 "3" int=3 end=5:21
+COLON 5 21 ":" end=5:22
+STRING 5 23 "x" end=5:26
+RBRACKET 5 26 "]" end=5:27
+NEWLINE 6 1 "\\n" end=6:1
+IDENT 6 5 "print" end=6:10
+LPAREN 6 10 "(" end=6:11
+IDENT 6 11 "m" end=6:12
+DOT 6 12 "." end=6:13
+IDENT 6 13 "len" end=6:16
+LPAREN 6 16 "(" end=6:17
+RPAREN 6 17 ")" end=6:18
+RPAREN 6 18 ")" end=6:19
+NEWLINE 7 1 "\\n" end=7:1
+RBRACE 7 1 "}" end=7:2
+EOF 8 1 "" end=8:1

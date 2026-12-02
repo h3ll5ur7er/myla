@@ -1,0 +1,4 @@
+(struct "Heap" [(field "items" (ltype (tref "T" [])))] [] [(tp "T" [])] false)
+(struct "P" [(field "x" (tref "int" []))] [] [] false)
+(fun "new_heap" [] (tref "Heap" [(tref "T" [])]) (block [(return (structlit "Heap" [(finit "items" (list []))]))]) [] [(tp "T" ["Ord"])] nil false)
+(fun "main" [] nil (block [(vardecl "let" "h" (tref "Heap" [(tref "P" [])]) (call (name "new_heap") [])) (exprstmt (call (name "print") [(int 0 nil false)]))]) [] [] nil false)

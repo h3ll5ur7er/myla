@@ -1,0 +1,3 @@
+(struct "V" [(field "x" (tref "float" []))] [] [] false)
+(impl (tref "V" []) [(fun "mul" [(param "k" (tref "float" []))] (tref "V" []) (block [(return (structlit "V" [(finit "x" (binary "*" (getfield (name "self") "x") (name "k")))]))]) [] [] "self" false)] [] "Mul" [(tref "float" [])])
+(fun "main" [] nil (block [(vardecl "let" "v" nil (structlit "V" [(finit "x" (float nil))])) (vardecl "let" "w" nil (binary "*" (name "v") (int 2 nil false))) (exprstmt (call (name "print") [(getfield (name "w") "x")]))]) [] [] nil false)

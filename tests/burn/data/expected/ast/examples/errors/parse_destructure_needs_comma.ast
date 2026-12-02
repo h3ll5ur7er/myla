@@ -1,0 +1,1 @@
+err 4 11 4:11-4:12 parse: expected ',' in destructuring binding (use '(x,)' for a 1-tuple)

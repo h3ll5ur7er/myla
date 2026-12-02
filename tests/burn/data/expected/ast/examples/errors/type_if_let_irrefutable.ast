@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(vardecl "let" "pair" nil (tuple [(int 1 nil false) (int 2 nil false)])) (exprstmt (match (name "pair") [(arm (ptuple [(pbind "a") (pbind "b")]) nil (block [(exprstmt (call (name "print") [(binary "+" (name "a") (name "b"))]))])) (arm (pbind "%iflet") nil (block []))]))]) [] [] nil false)

@@ -1,0 +1,16 @@
+HASH 3 1 "#" end=3:2
+IDENT 3 2 "main" end=3:6
+NEWLINE 4 1 "\\n" end=4:1
+FUN 4 1 "fun" end=4:4
+IDENT 4 5 "main" end=4:9
+LPAREN 4 9 "(" end=4:10
+RPAREN 4 10 ")" end=4:11
+LBRACE 4 12 "{" end=4:13
+NEWLINE 5 1 "\\n" end=5:1
+IDENT 5 5 "panic" end=5:10
+LPAREN 5 10 "(" end=5:11
+INT 5 11 "42" int=42 end=5:13
+RPAREN 5 13 ")" end=5:14
+NEWLINE 6 1 "\\n" end=6:1
+RBRACE 6 1 "}" end=6:2
+EOF 7 1 "" end=7:1

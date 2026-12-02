@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(vardecl "let" "a" nil (tuple [(int 1 nil false) (int 2 nil false)])) (exprstmt (call (name "print") [(tindex (name "a") 2)]))]) [] [] nil false)

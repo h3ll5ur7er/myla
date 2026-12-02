@@ -1,0 +1,5 @@
+(trait "Name" [(fun "name" [] (tref "str" []) nil [] [] "self" false)] [] false)
+(struct "A" [(field "n" (tref "int" []))] [] [] false)
+(struct "W" [(field "v" (tref "C" [])) (field "s" (tref "str" []))] [] [(tp "C" [])] false)
+(impl (tref "W" [(tref "C" [])]) [(fun "set_index" [(param "i" (tref "int" [])) (param "x" (tref "str" []))] nil (block [(assign (getfield (name "self") "s") (binary "+" (call (getfield (getfield (name "self") "v") "name") []) (name "x")))]) [] [] "var self" false)] [(tp "C" ["Name"])] "IndexSet" [(tref "int" []) (tref "str" [])])
+(fun "main" [] nil (block [(vardecl "var" "w" nil (structlit "W" [(finit "v" (structlit "A" [(finit "n" (int 1 nil false))])) (finit "s" (str ""))])) (assign (index (name "w") (int 0 nil false)) (str "x")) (exprstmt (call (name "print") [(getfield (name "w") "s")]))]) [] [] nil false)

@@ -1,0 +1,4 @@
+(trait "Paint" [(fun "Red" [] (tref "Self" []) nil [] [] nil false)] [] false)
+(enum "Color" [(variant "Red" []) (variant "Blue" [])] [] [] false)
+(impl (tref "Color" []) [(fun "Red" [] (tref "Color" []) (block [(return (getfield (name "Color") "Blue"))]) [] [] nil false)] [] "Paint" [])
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(int 1 nil false)]))]) [] [] nil false)

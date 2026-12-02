@@ -1,0 +1,3 @@
+(typealias "A" (tref "B" []) [] false)
+(typealias "B" (tref "A" []) [] false)
+(fun "main" [] nil (block []) [] [] nil false)

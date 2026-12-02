@@ -1,0 +1,2 @@
+(import (ipath 0 ["std" "deque"]) nil "deque" false)
+(fun "main" [] nil (block [(vardecl "let" "d" nil (call (getfield (name "deque") "Nope") []))]) [] [] nil false)

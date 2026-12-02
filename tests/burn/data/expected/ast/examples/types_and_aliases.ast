@@ -1,0 +1,5 @@
+(typealias "Byte" (tref "uint8" []) [] false)
+(fun "inc" [(param "b" (tref "Byte" []))] (tref "Byte" []) (block [(return (call (getfield (name "b") "wrapping_add") [(int 1 "u8" false)]))]) [(attr "test" [(int 255 "u8" false)] [(int 0 "u8" false)]) (attr "test" [(int 0 "u8" false)] [(int 1 "u8" false)])] [] nil false)
+(fun "add_mixed" [(param "a" (tref "int" [])) (param "b" (tref "int32" []))] (tref "int" []) (block [(return (binary "+" (name "a") (name "b")))]) [(attr "test" [(int 2 nil false) (int 40 nil false)] [(int 42 nil false)])] [] nil false)
+(fun "square" [(param "n" (tref "int64" []))] (tref "int64" []) (block [(return (binary "*" (name "n") (name "n")))]) [(attr "test" [(int 3 nil false)] [(int 9 nil false)])] [] nil false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (name "inc") [(int 255 "u8" false)])])) (exprstmt (call (name "print") [(call (name "add_mixed") [(int 2 nil false) (int 40 nil false)])])) (exprstmt (call (name "print") [(call (name "square") [(int 3 nil false)])]))]) [] [] nil false)

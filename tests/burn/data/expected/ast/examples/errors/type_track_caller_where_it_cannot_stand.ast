@@ -1,0 +1,8 @@
+(async-fun "later" [(param "x" (tref "int" []))] (tref "int" []) (block [(return (name "x"))]) [(attr "track_caller" [] nil)] [] nil false)
+(fun "twice" [(param "x" (tref "int" []))] (tref "int" []) (block [(return (binary "*" (int 2 nil false) (name "x")))]) [(attr "track_caller" [(int 1 nil false)] nil)] [] nil false)
+(struct "P" [(field "x" (tref "int" []))] [] [] false)
+(impl (tref "P" []) [(fun "eq" [(param "other" (tref "P" []))] (tref "bool" []) (block [(return (binary "==" (getfield (name "self") "x") (getfield (name "other") "x")))]) [(attr "track_caller" [] nil)] [] "self" false)] [] "Eq" [])
+(actor "Counter" [(field "n" (tref "int" []))] [] [] false)
+(impl (tref "Counter" []) [(fun "add" [(param "k" (tref "int" []))] (tref "int" []) (block [(assign (getfield (name "self") "n") (binary "+" (getfield (name "self") "n") (name "k"))) (return (getfield (name "self") "n"))]) [(attr "track_caller" [] nil)] [] "var self" false)] [] nil [])
+(struct "Q" [(field "y" (tref "int" []))] [(attr "track_caller" [] nil)] [] false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (name "twice") [(int 2 nil false)])]))]) [] [] nil false)

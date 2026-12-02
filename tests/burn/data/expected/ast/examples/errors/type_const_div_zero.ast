@@ -1,0 +1,2 @@
+(const "BAD" (tref "int32" []) (binary "/" (int 100 nil false) (binary "-" (int 5 nil false) (int 5 nil false))) [] false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(name "BAD")]))]) [(attr "main" [] nil)] [] nil false)

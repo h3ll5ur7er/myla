@@ -26,9 +26,11 @@ EXAMPLES = [
     "slices_and_formats.my", "branches_and_defaults.my", "time_and_math.my", "iterators.my", "trait_functions.my", "transforms.my",
     "book_api.my", "binary_data.my", "lzw_and_packbits.my", "images.my", "draw_chart.my", "edges.my", "gif_animation.my", "image_files.my", "png_badge.my", "tiff_files.my", "font_text.my", "text_field.my", "page_scan.my", "jpeg_decode.my", "image_formats.my", "jpeg_encode.my", "window_counter.my", "text_wrap_unicode.my",
     "calls.my",
+    "concurrency.my",
 ]
-# Examples the compiler doesn't build yet: concurrency (D89, MYLA-137).
-NOT_YET = {"concurrency.my"}
+# Examples the compiler doesn't build yet (concurrency.my builds since
+# MYLA-137 and prints what the interpreter prints on any number of workers).
+NOT_YET: set[str] = set()
 
 
 class TestExamplesCompileCoverage(unittest.TestCase):

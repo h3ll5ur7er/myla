@@ -8,7 +8,8 @@ This repository uses [Genbeya](https://github.com/genbeya/genbeya): the board is
 
 - One file per task, named after its ID (`MYLA-12.md`), in the epic folder of its component: `Python toolchain` (history: the toolchain retired by D101), `Self-hosted compiler`, `IR`, `Concurrency`, `Backends and platforms`, `Editor tooling`, `Tooling in Myla`, `Project tool`, `Documentation and repository`, `Rust edition` (history), and `Roadmap ideas` for larger directions.
 - Workflow: `backlog` → `todo` → `in-progress` → `review` → `done`. Confirmed bugs that should be fixed next are in `todo`, everything else waits in `backlog`. An agent moves a task it has finished to `review`; only the owner moves tasks to `done`, or asks for it explicitly.
-- A finished task records what proves it under one heading, `## Evidence`.
+- A finished task records what proves it under one heading, `## Evidence`. Other headings that held it once (`## Outcome`, `## Results`) are warned about.
+- `scripts/check_tasks.py` validates the board (MYLA-194; CI's `board` job): front matter with `id`, `title` and `status`, the id against the file's name and unique, a `status`, `type` and `priority` that `.genbeya.yml` (or Genbeya's defaults: `bug`, `feature`, `improvement`, `chore`) allows, and every `[[…]]` reference outside code, all errors; a `done` task with unticked items, a `review` or `done` task without `## Evidence`, and a reference to a file that has gone since are warnings (`--strict` fails on them too). Its summary counts the states and the unused numbers: numbers are given out in blocks (a round's lanes each get one), so gaps are normal, and 90, 91, 112–115, 117 and 118 were never used.
 - One pull request per theme (an epic step or a review round), named after its tasks.
 - The seeds are updated only when they can no longer bootstrap the sources (D207, [[Development/Bootstrap]]): a commit of the compiler's side, a `Stage:` commit with `scripts/update-seed.sh`'s seeds, then the use of what the seed didn't know. A change to `lib/std/` commits `selfhost/embedded_std.my`, which the bootstrap writes. CI checks the pull request's tip.
 - After changing a module of `lib/std/`, run `build/myla test lib/std/<module>.my --stdlib lib`: a program reads the bodies of the modules of `std` it imports, the implicit ones (`std.str`, `std.char`, `std.int`, `std.list`, `std.option`, `std.map`, `std.hash`) too, only once it calls them (D179, [[MYLA-413]]; all but std.rt), so a broken body nothing calls passes every other run, the bootstrap included; `tests.burn.test_std_modules` checks each module whole as its entry. `scripts/update-seed.sh` checks every module of `lib/std` whole and stops on one that doesn't ([[MYLA-416]], [[MYLA-552]]).
@@ -53,11 +54,12 @@ The language is defined by its reference documentation, [[Language]] and [[Proje
 
 - **Native code and the other targets:** the self-hosted interpreter's output for the same program, and, for the examples, a hard expectation both are held to (`test_examples_run.EXPECTED`).
 - **Diagnostics:** hard expectations: the error corpus's `//~` directives and, for a file the recordings don't cover, its whole rendered diagnostic in a sibling `.stderr` file (`TestPinnedDiagnostics`); a test's own `assertIn` of a message.
+- **Tokens and syntax trees:** each example's and error-corpus file's pinned token dump and tree (`tests/burn/data/expected/`, [[MYLA-288]]), carried forward from the recordings where they answered; a new or edited file writes its pins with `MYLA_PIN_EXPECTATIONS=1` (`all` rewrites changed ones), read before committing.
 - **The recorded answers** of the retired toolchain ([[Development/Testing#recorded-answers]]) still check the files they cover, the examples as they were at the retirement (`RECORDED_EXAMPLES`) and the recorded snippets; nothing new is held to them, and they shrink as those files change.
 
 ## Decisions
 
-Language and design decisions are numbered (D1 onwards) and recorded with date, decision and reason on [[Project/Decisions]]. Revisiting one is a new decision, not an edit.
+Language and design decisions are numbered (D1 onwards) and recorded with date, decision and reason on [[Project/Decisions]]. Revisiting one is a new decision, not an edit. The page has one heading per decision under an index, by month ([[MYLA-193]]); a new one may be written as a table row `| D<n> | <date> | <decision> | <rationale> |` anywhere on the page, and `python3 scripts/decisions_to_headings.py` puts it in place (CI's `board` job runs it with `--check`).
 
 ## Style
 

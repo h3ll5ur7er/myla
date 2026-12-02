@@ -1,0 +1,56 @@
+IMPORT 7 1 "import" end=7:7
+IDENT 7 8 "std" end=7:11
+DOT 7 11 "." end=7:12
+IDENT 7 12 "iter" end=7:16
+AS 7 17 "as" end=7:19
+IDENT 7 20 "iter" end=7:24
+NEWLINE 8 1 "\\n" end=8:1
+FUN 9 1 "fun" end=9:4
+IDENT 9 5 "main" end=9:9
+LPAREN 9 9 "(" end=9:10
+RPAREN 9 10 ")" end=9:11
+LBRACE 9 12 "{" end=9:13
+NEWLINE 10 1 "\\n" end=10:1
+LET 10 5 "let" end=10:8
+IDENT 10 9 "xs" end=10:11
+ASSIGN 10 12 "=" end=10:13
+LBRACKET 10 14 "[" end=10:15
+INT 10 15 "1" int=1 end=10:16
+COMMA 10 16 "," end=10:17
+INT 10 18 "2" int=2 end=10:19
+COMMA 10 19 "," end=10:20
+INT 10 21 "3" int=3 end=10:22
+RBRACKET 10 22 "]" end=10:23
+NEWLINE 11 1 "\\n" end=11:1
+LET 11 5 "let" end=11:8
+IDENT 11 9 "total" end=11:14
+ASSIGN 11 15 "=" end=11:16
+IDENT 11 17 "xs" end=11:19
+PIPEGT 11 20 "|>" end=11:22
+IDENT 11 23 "iter" end=11:27
+DOT 11 27 "." end=11:28
+IDENT 11 28 "map" end=11:31
+LPAREN 11 31 "(" end=11:32
+LPAREN 11 32 "(" end=11:33
+IDENT 11 33 "x" end=11:34
+RPAREN 11 34 ")" end=11:35
+FATARROW 11 36 "=>" end=11:38
+IDENT 11 39 "x" end=11:40
+STAR 11 41 "*" end=11:42
+INT 11 43 "3" int=3 end=11:44
+RPAREN 11 44 ")" end=11:45
+PIPEGT 11 46 "|>" end=11:48
+IDENT 11 49 "iter" end=11:53
+DOT 11 53 "." end=11:54
+IDENT 11 54 "sum" end=11:57
+LPAREN 11 57 "(" end=11:58
+INT 11 58 "0" int=0 end=11:59
+RPAREN 11 59 ")" end=11:60
+NEWLINE 12 1 "\\n" end=12:1
+IDENT 12 5 "print" end=12:10
+LPAREN 12 10 "(" end=12:11
+IDENT 12 11 "total" end=12:16
+RPAREN 12 16 ")" end=12:17
+NEWLINE 13 1 "\\n" end=13:1
+RBRACE 13 1 "}" end=13:2
+EOF 14 1 "" end=14:1

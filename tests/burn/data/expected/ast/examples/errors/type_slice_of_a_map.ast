@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(vardecl "let" "m" (mtype (tref "str" []) (tref "int" [])) (map [(pair (str "a") (int 1 nil false))])) (vardecl "let" "s" nil (index (name "m") (binary ":" (int 0 nil false) (int 1 nil false))))]) [] [] nil false)

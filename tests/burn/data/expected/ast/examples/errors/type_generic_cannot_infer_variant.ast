@@ -1,0 +1,2 @@
+(enum "Maybe" [(variant "Just" [(tref "T" [])]) (variant "Nothing" [])] [] [(tp "T" [])] false)
+(fun "main" [] nil (block [(vardecl "let" "n" nil (getfield (name "Maybe") "Nothing")) (exprstmt (call (name "print") [(int 0 nil false)]))]) [] [] nil false)

@@ -1,0 +1,2 @@
+(fun "wrap" [(param "n" (tref "int" []))] (tref "Option" [(tref "int" [])]) (block [(become (call (name "Some") [(name "n")]))]) [] [] nil false)
+(fun "main" [] nil (block [(vardecl "let" "w" nil (call (name "wrap") [(int 1 nil false)]))]) [] [] nil false)

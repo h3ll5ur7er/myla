@@ -1,0 +1,2 @@
+(fun "bad" [] (tref "Option" [(tref "int" [])]) (block [(return (name "Some"))]) [] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

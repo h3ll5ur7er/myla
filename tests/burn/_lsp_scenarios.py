@@ -693,6 +693,56 @@ class ProjectScenarios(LspRequestHelpers):
         self.client.send("workspace/didChangeWatchedFiles", {"changes": [{"uri": _uri(self.manifest), "type": 2}]})
         self.assertEqual(self.client.diagnostics(2), {uri: [], _uri(self.manifest): []})
 
+    def test_a_file_of_a_git_checkout_resolves_with_the_project_that_fetched_it(self):
+        # MYLA-155: a Git dependency's own Git dependencies are checked out
+        # under the root package's .myla/deps/; a file of a checkout is
+        # loaded with the project whose .myla holds it, not with the
+        # checkout's own myla.toml (whose dependencies aren't checked out
+        # beside it)
+        c1, c2 = "0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c", "4f3c2a1e9b0d5c6a7e8f9a0b1c2d3e4f5a6b7c8d"
+        color = os.path.join(self.root, ".myla", "deps", "color-" + c1)
+        shade = os.path.join(self.root, ".myla", "deps", "shade-" + c2)
+        self.write_in(color, "myla.toml", '[package]\nname = "color"\nversion = "1.0.0"\n\n[dependencies]\n'
+                                          'shade = { git = "https://example.org/shade.git" }\n')
+        self.write_in(shade, "myla.toml", '[package]\nname = "shade"\nversion = "1.0.0"\n')
+        dark = self.write_in(shade, "src/shade.my", "pub fun dark() -> int {\n    return 2\n}\n")
+        self.write("myla.toml", '[package]\nname = "app"\nversion = "0.1.0"\n\n[dependencies]\n'
+                                'color = { git = "https://example.org/color.git" }\n')
+        self.write("myla.lock", 'version = 1\n\n[git.color]\nurl = "https://example.org/color.git"\ncommit = "%s"\n'
+                                '\n[git.shade]\nurl = "https://example.org/shade.git"\ncommit = "%s"\n' % (c1, c2))
+        text = "import shade\npub fun red() -> int {\n    return shade.dark() - 1\n}\n"
+        path = self.write_in(color, "src/color.my", text)
+        self.client.send("textDocument/didOpen", {"textDocument": {
+            "uri": _uri(path), "languageId": "myla", "version": 1, "text": text}})
+        self.assertEqual(self.client.diagnostics(1), {_uri(path): []})
+        self.assertEqual(self.at("textDocument/definition", _uri(path), 2, 18),
+                         {"uri": _uri(dark), "range": rng(0, 8, 12)})
+
+    def test_an_open_manifest_is_checked_itself(self):
+        # MYLA-155: a myla.toml the editor opens is checked as it is typed,
+        # its errors published for it (the extension syncs it too)
+        uri = _uri(self.manifest)
+        self.client.send("textDocument/didOpen", {"textDocument": {
+            "uri": uri, "languageId": "toml", "version": 1, "text": '[package]\nname = "app"\n'}})
+        got = self.client.diagnostics(1, full=True)
+        [d] = got[uri]
+        self.assertEqual((d["message"], d["code"]), ("missing 'version' in [package]", "manifest"))
+        self.assertEqual(d["range"], rng(0, 0, 9))
+        # fixed in the editor, before it is saved
+        self.client.send("textDocument/didChange", {"textDocument": {"uri": uri, "version": 2}, "contentChanges": [
+            {"text": '[package]\nname = "app"\nversion = "0.1.0"\n\n[dependencies]\n'
+                     'geo = { path = "%s" }\n' % self.geo_path()}]})
+        self.assertEqual(self.client.diagnostics(1), {uri: []})
+        # once saved, the project's errors too: a dependency that isn't there,
+        # said under its key
+        saved = '[package]\nname = "app"\nversion = "0.1.0"\n\n[dependencies]\nnope = { path = "../nope" }\n'
+        self.write("myla.toml", saved)
+        self.client.send("textDocument/didChange", {"textDocument": {"uri": uri, "version": 3}, "contentChanges": [
+            {"text": saved}]})
+        [d] = self.client.diagnostics(1, full=True)[uri]
+        self.assertIn("nope", d["message"])
+        self.assertEqual(d["range"]["start"]["line"], 5)
+
 
 class WorkspaceScanScenarios(LspRequestHelpers):
     """The workspace's files are listed with std.fs (MYLA-97), skipping the

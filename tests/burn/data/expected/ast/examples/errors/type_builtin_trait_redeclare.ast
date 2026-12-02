@@ -1,0 +1,2 @@
+(trait "Add" [(fun "add" [(param "other" (tref "Self" []))] (tref "Self" []) nil [] [] "self" false)] [] false)
+(fun "main" [] nil (block []) [] [] nil false)

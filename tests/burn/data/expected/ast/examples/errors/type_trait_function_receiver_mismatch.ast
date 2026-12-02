@@ -1,0 +1,4 @@
+(trait "Zero" [(fun "zero" [] (tref "Self" []) nil [] [] nil false)] [] false)
+(struct "Money" [(field "cents" (tref "int" []))] [] [] false)
+(impl (tref "Money" []) [(fun "zero" [] (tref "Money" []) (block [(return (structlit "Money" [(finit "cents" (int 0 nil false))]))]) [] [] "self" false)] [] "Zero" [])
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(int 1 nil false)]))]) [] [] nil false)

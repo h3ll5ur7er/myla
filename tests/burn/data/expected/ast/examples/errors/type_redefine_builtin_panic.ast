@@ -1,0 +1,2 @@
+(fun "panic" [] (tref "int32" []) (block [(return (int 0 nil false))]) [] [] nil false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (name "panic") [])]))]) [(attr "main" [] nil)] [] nil false)

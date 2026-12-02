@@ -1,0 +1,4 @@
+(actor "Counter" [(field "count" (tref "int" []))] [] [] false)
+(impl (tref "Counter" []) [(fun "get" [] (tref "int" []) (block [(return (getfield (name "self") "count"))]) [] [] "self" false)] [] nil [])
+(async-fun "bump" [(param "c" (tref "Counter" []))] (tref "int" []) (block [(return (call (getfield (name "c") "get") []))]) [] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

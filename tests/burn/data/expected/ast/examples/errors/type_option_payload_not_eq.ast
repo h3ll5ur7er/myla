@@ -1,0 +1,2 @@
+(struct "Pos" [(field "x" (tref "int" []))] [] [] false)
+(fun "main" [] nil (block [(vardecl "let" "a" nil (call (name "Some") [(structlit "Pos" [(finit "x" (int 1 nil false))])])) (exprstmt (call (name "print") [(binary "==" (name "a") (name "None"))]))]) [] [] nil false)

@@ -1,0 +1,2 @@
+(fun "pick" [(param "a" (tref "T" [])) (param "b" (tref "T" []))] (tref "T" []) (block [(return (name "a"))]) [] [(tp "T" ["Nope"])] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

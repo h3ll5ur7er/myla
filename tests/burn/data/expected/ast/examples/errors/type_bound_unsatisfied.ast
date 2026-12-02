@@ -1,0 +1,3 @@
+(struct "P" [(field "x" (tref "int" []))] [] [] false)
+(fun "twice" [(param "v" (tref "T" []))] (tref "T" []) (block [(return (binary "+" (name "v") (name "v")))]) [] [(tp "T" ["Add"])] nil false)
+(fun "main" [] nil (block [(vardecl "let" "p" nil (call (name "twice") [(structlit "P" [(finit "x" (int 1 nil false))])]))]) [] [] nil false)

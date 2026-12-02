@@ -1,0 +1,4 @@
+(struct "W" [(field "v" (tref "T" []))] [] [(tp "T" [])] false)
+(impl (tref "W" [(tref "T" [])]) [(fun "eq" [(param "other" (tref "W" [(tref "T" [])]))] (tref "bool" []) (block [(return (binary "&&" (unary "!" (binary "<" (getfield (name "self") "v") (getfield (name "other") "v"))) (unary "!" (binary "<" (getfield (name "other") "v") (getfield (name "self") "v")))))]) [] [] "self" false)] [(tp "T" ["Ord"])] "Eq" [])
+(struct "P" [(field "w" (tref "W" [(tref "T" [])]))] [(attr "derive" [(name "Eq")] nil)] [(tp "T" [])] false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(binary "==" (structlit "P" [(finit "w" (structlit "W" [(finit "v" (int 1 nil false))]))]) (structlit "P" [(finit "w" (structlit "W" [(finit "v" (int 2 nil false))]))]))]))]) [] [] nil false)

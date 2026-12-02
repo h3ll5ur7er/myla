@@ -1,0 +1,2 @@
+(struct "Bare" [(field "v" (tref "int" []))] [] [] false)
+(fun "main" [] nil (block [(vardecl "let" "a" nil (tuple [(int 1 nil false) (structlit "Bare" [(finit "v" (int 2 nil false))])])) (exprstmt (call (name "print") [(binary "==" (name "a") (tuple [(int 1 nil false) (structlit "Bare" [(finit "v" (int 2 nil false))])]))]))]) [(attr "main" [] nil)] [] nil false)

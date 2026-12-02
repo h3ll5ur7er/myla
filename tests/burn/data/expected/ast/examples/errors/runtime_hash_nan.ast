@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(vardecl "var" "m" (mtype (tref "float" []) (tref "int" [])) (map [])) (assign (index (name "m") (binary "/" (float nil) (float nil))) (int 1 nil false))]) [] [] nil false)

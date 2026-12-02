@@ -1,0 +1,2 @@
+(struct "Pos" [(field "x" (tref "int" [])) (field "y" (tref "int" []))] [(attr "derive" [(name "Eq")] nil)] [] false)
+(fun "main" [] nil (block [(vardecl "var" "seen" (mtype (tref "Pos" []) (tref "bool" [])) (map [])) (assign (index (name "seen") (structlit "Pos" [(finit "x" (int 0 nil false)) (finit "y" (int 0 nil false))])) (bool true))]) [(attr "main" [] nil)] [] nil false)

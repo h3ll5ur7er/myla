@@ -1,0 +1,3 @@
+(struct "Acc" [(field "items" (ltype (tref "T" [])))] [] [(tp "T" [])] false)
+(fun "lst" [] (ltype (tref "T" [])) (block [(return (list []))]) [] [(tp "T" [])] nil false)
+(fun "main" [] nil (block [(vardecl "var" "acc" (tref "Acc" [(tref "int" [])]) (structlit "Acc" [(finit "items" (list [(int 1 nil false)]))])) (assign (getfield (name "acc") "items") (binary "+" (getfield (name "acc") "items") (call (name "lst") []))) (exprstmt (call (name "print") [(call (getfield (getfield (name "acc") "items") "len") [])]))]) [] [] nil false)

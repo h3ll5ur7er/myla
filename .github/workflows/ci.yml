@@ -562,6 +562,25 @@ jobs:
           path: vscode-extension/myla/*.vsix
           if-no-files-found: error
 
+  board:
+    # the task board (MYLA-194): every task's front matter, states, types and
+    # priorities, ids against file names, and the [[…]] references, checked by
+    # scripts/check_tasks.py; its warnings (done with unticked items, review
+    # or done without '## Evidence') are printed, not failed. Python only
+    name: Task board (front matter, states, references)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: The validator's own tests
+        run: python3 -m unittest tests.burn.test_check_tasks -v
+      - name: The board
+        run: python3 scripts/check_tasks.py
+      - name: The Decisions page in its heading form (MYLA-193)
+        run: |
+          python3 -m unittest tests.burn.test_decisions_page -v
+          python3 scripts/decisions_to_headings.py --check
+
   website:
     # the website (D208, MYLA-159): play.wasm, the docs from the wiki, the
     # reference from lib/std (tools/doc) and the course from learn/, built
