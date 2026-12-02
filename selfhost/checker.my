@@ -5039,7 +5039,10 @@ impl Checker {
         let target = Expr { id: self.fresh_id(), line: x.line, col: x.col, sp: x.sp, kind: ExprKind.Name(c.list) }
         let callee = Expr { id: self.fresh_id(), line: x.line, col: x.col, sp: x.sp, kind: ExprKind.GetField(target, method) }
         let add = Expr { id: e.id, line: e.line, col: e.col, sp: e.sp, kind: ExprKind.Call(callee, [x], []) }
-        self.infer_node(add, None)?
+        // the builtin `push` of a known `var` of a known list type records
+        // only its receiver's type: checked again, `x` (a nested collecting
+        // block among them) would be checked twice at each level
+        if method == "push" { self.record_type(target.id, Some(lt)) } else { self.infer_node(add, None)? }
         self.rewrites[e.id] = add
         return Ok(None)
     }
