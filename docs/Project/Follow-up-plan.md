@@ -281,3 +281,28 @@ What a lane couldn't check: nothing ran on Windows or on aarch64 hardware (CI's 
 Rendering, measured before and after on the GUI plan's probe ([[Project/GUI-plan/Rendering#after-round-8]]): a 960×640 frame 3.2 ms → 0.85 ms, a 1080p page of 5,680 glyphs 16–17 ms → 5.1 ms, the picture the same bytes.
 
 Left for wave 2 beside its table above: [[MYLA-1103]], [[MYLA-1104]] (the review's two unassigned bugs), `#track_caller` on four of std.list's methods ([[MYLA-628]]'s open box), and the follow-ups the lanes filed (MYLA-993 to 996, 1000 to 1002, 1010, 1020, 1021, 1030, 1040 to 1045, 1050, 1060, 1061, 1070, 1071, 1080 to 1082, 1090, 1095).
+
+### Wave 2, as started (2026-12-02)
+
+Wave 1 is pull request #91. Wave 2 goes on from its tip, at most six lanes at a time (fourteen at once ran the machine out of memory), with the same rules for a lane. The packages as cut now, the table of wave 2 above refined by what wave 1 left:
+
+| Package | Tasks | Files | When |
+| --- | --- | --- | --- |
+| **G** Grammar tooling | [[MYLA-583]] (Myla's own keyword list), [[MYLA-154]] (the TextMate grammar from the EBNF), [[MYLA-993]] (tree-sitter's external scanner for continued lines), [[MYLA-1002]] (a named argument resolved to its parameter), [[MYLA-188]] (completion, cancellation), [[MYLA-196]] (snippets), [[MYLA-1001]] | `grammar/`, `tools/grammar/`, `tools/lsp/`, `editor/`, `vscode-extension/` | now |
+| **C2** Compiler follow-ups | [[MYLA-1103]] (a deferred block's verdict), [[MYLA-1104]] (module ids), [[MYLA-996]] (the checker types a list with `if` and `for` elements), [[MYLA-1000]] (messages in a collecting block), [[MYLA-994]] (a warning for a lone `- x` line), [[MYLA-1010]] (a dropped `Result` warns, D322) | `selfhost/checker.my`, `loader.my`, `harness.my`, `interp.my`, `parser.my` | now |
+| **L3** Library follow-ups | [[MYLA-628]]'s open box (`#track_caller` on four of std.list's methods), [[MYLA-1050]] (carets at grapheme clusters, breaks by line-break class), [[MYLA-1060]], [[MYLA-1061]] (unbounded radii and lines in std.imgproc and std.draw), [[MYLA-1080]] (a float32's shortest digits), [[MYLA-1070]] (std.term's widths: the options measured for the owner), [[MYLA-1105]] (the Pillow-dependent test) | `lib/std/list.my`, `font.my`, `imgproc.my`, `draw.my`, `num.my`, `rt.my`'s float32 printing, the image tests | now |
+| **V** Windows and the browser | [[MYLA-1106]] (std.window on Windows), then [[MYLA-1107]]'s design and prototypes | `lib/std/window_windows.my`, `platform_windows.my`'s window functions, the import table, the runtime's window procedure; `tools/wasm/` | now |
+| **N** Windows on Windows | the tasks under [[MYLA-926]] and [[MYLA-165]] listed in wave 2's first table | by pull request #91's Windows jobs | once #91's first run says what fails there |
+| **K** One table for builtins | [[MYLA-181]], [[MYLA-185]] | the dispatch of builtins in `checker.my`, `interp.my`, `lower.my` | after C2 is merged, alone in those files |
+| **H** The `#test` convention | [[MYLA-184]] | every file of `selfhost/` | last, split by file |
+
+| Package | Decision numbers | Task IDs for follow-ups |
+| --- | --- | --- |
+| G | D337 | MYLA-1110 to 1119 |
+| C2 | D338 to D340 | MYLA-1120 to 1129 |
+| L3 | D341, D342 | MYLA-1130 to 1139 |
+| V | D343 to D345 | MYLA-1140 to 1149 |
+| K | D346 | MYLA-1150 to 1159 |
+| H | – | MYLA-1160 to 1169 |
+
+New in wave 2: `lib/std/` and `selfhost/` may use round 8's syntax, since the seeds know it; a lane that does says so on its task. Each lane commits after every step and runs one heavy thing at a time.
