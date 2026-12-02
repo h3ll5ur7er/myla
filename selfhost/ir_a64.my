@@ -69,6 +69,24 @@ fun a64_once(f: IrFunc, reach: [bool], uses: [int32]) -> [bool] {
 // the next instruction (`A64Frame.once`); `a64_forward` takes it off.
 const ONCE_MARK: str = "\t// once"
 
+// The instructions that add the offset `n` (0 to 2^24 - 1) to the register
+// `r`: one `add` up to 4095, else the high 12 bits shifted and the low ones
+// (MYLA-887: a thread block's offsets pass 4095).
+#test("x10", 8)[["add x10, x10, #8"]]
+#test("x10", 4095)[["add x10, x10, #4095"]]
+#test("x10", 4096)[["add x10, x10, #1, lsl #12"]]
+#test("x9", 4800)[["add x9, x9, #1, lsl #12", "add x9, x9, #704"]]
+fun add_offset_lines(r: str, n: int) -> [str] {
+    if n <= 4095 {
+        return [format("add {}, {}, #{}", r, r, n)]
+    }
+    var out = [format("add {}, {}, #{}, lsl #12", r, r, n >> 12)]
+    if n & 4095 != 0 {
+        out.push(format("add {}, {}, #{}", r, r, n & 4095))
+    }
+    return out
+}
+
 // The register and the frame cell of `line` when it is `<op> xN, [sp…]`
 // (a temporary's load or store, `ONCE_MARK` after a store allowed), and
 // whether the marker is there; ("", "", false) otherwise.
@@ -457,12 +475,21 @@ impl CodeGen {
         self.emit("sub sp, sp, x16")
     }
 
+    // `r` plus the offset `n` of a thread's block, in `r` (MYLA-887): an
+    // `add`'s immediate holds 12 bits, and a block is longer than 4095
+    // bytes since `__clock_ts` at 4800.
+    fun a64_add_offset(var self, r: str, n: int) {
+        for line in add_offset_lines(r, n) {
+            self.emit(line)
+        }
+    }
+
     // The address of a runtime variable `sym` into `r`: its symbol, or the
     // running worker's state block with tasks.
     fun a64_rt_var(var self, r: str, sym: str) {
         if self.frames && tls_offset(sym) != 0 {
             self.emit(format("mrs {}, tpidr_el0", r))
-            self.emit(format("add {}, {}, #{}", r, r, tls_offset(sym)))
+            self.a64_add_offset(r, tls_offset(sym))
             return
         }
         self.a64_adr(r, sym)
@@ -1196,7 +1223,7 @@ impl CodeGen {
                 self.a64_adr("x10", "__tls_blocks")
                 self.a64_imm("x12", TLS_SIZE as int64)
                 self.emit("madd x10, x11, x12, x10")
-                self.emit(format("add x10, x10, #{}", tls_offset(sym)))
+                self.a64_add_offset("x10", tls_offset(sym))
                 self.a64_st("x10", fr, d)
             },
             Intrinsic.Rotl => {
