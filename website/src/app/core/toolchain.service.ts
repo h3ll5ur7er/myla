@@ -254,11 +254,11 @@ function decode(chunks: Uint8Array[]): string {
 }
 
 // What a stack overflow means here (MYLA-799): the interpreter runs on a Web
-// Worker's stack, which holds about 200 nested Myla calls (`myla run` holds
+// Worker's stack, which holds about 200 nested Myla calls (`myla interp` holds
 // about 2,400, a native build far more); null for any other output.
 export function stackNote(stderr: string): string | null {
   return /runtime error: stack overflow/.test(stderr)
-    ? 'In the browser a program recurses only about 200 calls deep: the interpreter runs on a Web Worker’s small stack. On your machine myla run goes about ten times deeper, and a program built with myla build deeper still.'
+    ? 'In the browser a program recurses only about 200 calls deep: the interpreter runs on a Web Worker’s small stack. On your machine myla interp goes about ten times deeper, and myla run, which builds the program, deeper still.'
     : null;
 }
 

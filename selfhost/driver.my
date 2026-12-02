@@ -653,7 +653,8 @@ fun report_lines(text: str) -> [str] {
     return out
 }
 
-// `myla run <file> [args]`: interpret the program with argv
+// `myla interp <file> [args]` (`myla run` before MYLA-1180, and where `myla
+// run` finds no assembler): interpret the program with argv
 // `[file, args...]`, and end the process with its status; 1, the status
 // to end with, when it doesn't load. The interpreter, the checker and the
 // program are left to the exit, which gives their memory back at once:
