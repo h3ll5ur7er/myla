@@ -12,6 +12,15 @@
 // frame (clear, layout, masks from the warm cache, fill) and of each of its
 // phases over 30 frames, and the fill's time a glyph. `--png out.png`
 // writes the page.
+//
+// 2026-12-02, natively on a shared 4-core 2.1 GHz Xeon, the best of 30
+// frames (docs/Language/Standard-library/Draw.md, MYLA-982):
+//
+//     frame (clear, layout, masks, fill)   21.5 ms before, 6.9 ms after
+//     clear                                 9.7 ms before, 0 after (the
+//                                           cleared image taken back; its
+//                                           copy lands in the fill)
+//     fill_masks, 6,437 glyphs             10.1 ms before, 5.5 ms after
 
 import std.draw as draw
 from std.draw import Paint
