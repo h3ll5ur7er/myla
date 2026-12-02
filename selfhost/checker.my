@@ -843,6 +843,32 @@ fun is_sb(t: Type) -> bool { return match t { Type.TSB => true, _ => false } }
 #test(Type.TInt(32, true))[32]
 fun int_width(t: Type) -> int32 { return match t { Type.TInt(w, s) => w, _ => 0 } }
 
+// The message of a float key that nothing hashes (`float_key_unhashed`).
+const FLOAT_KEY_UNHASHED: str = "a float key is hashed by std.hash's impl, which a module of the standard library imports itself: 'import std.hash as hash_m'"
+
+// Whether `t` holds a float where a key's hash reaches it: itself, or an
+// element of a tuple or a list, or a type argument (`Option<float>`).
+#test(Type.TTuple([Type.TInt(32, true), Type.TFloat(32)]))[true]
+#test(Type.TEnum("Option", [Type.TFloat(64)]))[true]
+#test(Type.TList(Type.TStr))[false]
+fun holds_float(t: Type) -> bool {
+    return match t {
+        Type.TFloat(w) => true,
+        Type.TTuple(es) => any_holds_float(es),
+        Type.TList(e) => holds_float(e),
+        Type.TEnum(n, args) => any_holds_float(args),
+        Type.TStruct(n, args) => any_holds_float(args),
+        _ => false,
+    }
+}
+
+fun any_holds_float(ts: [Type]) -> bool {
+    for t in ts {
+        if holds_float(t) { return true }
+    }
+    return false
+}
+
 #test(Type.TStr)[true]
 #test(Type.TChar)[true]
 #test(Type.TParam("K"))[false]
@@ -5507,9 +5533,19 @@ impl Checker {
             // `validate_bounds`)
             if !self.key_ctx { return Ok(0) }
         }
+        if self.float_key_unhashed(kt) { return Err(terr_at(ln, cl, sp, FLOAT_KEY_UNHASHED)) }
         let why = self.key_why(kt)?
         if why == "" { return Ok(0) }
         return Err(terr_at(ln, cl, sp, format("map key type must be Eq and Hash, found '{}': {}", type_name(kt), why)))
+    }
+
+    // Whether the key type `kt` holds a float that nothing can hash: the
+    // lowering hashes a float by std.hash's impl (D198), which a module of
+    // the standard library checked or tested on its own doesn't have
+    // unless it imports it, as it gets no implicit module (MYLA-320,
+    // MYLA-952: `myla test --native` of one failed to link).
+    fun float_key_unhashed(self, kt: Type) -> bool {
+        return holds_float(kt) && !self.trait_implements_pair("float64", "Hash")
     }
 
     // Why `kt` can't be a map's key ("" when it can).
@@ -5561,6 +5597,10 @@ impl Checker {
         self.pending_keys = []
         for p in pending {
             self.cur_decl = p.decl
+            if self.float_key_unhashed(p.t) {
+                self.record(terr_at(p.line, p.col, p.sp, FLOAT_KEY_UNHASHED))?
+                continue
+            }
             match self.key_why(p.t) {
                 Ok(why) => {
                     if why != "" { self.record(terr_at(p.line, p.col, p.sp, format("map key type must be Eq and Hash, found '{}': {}", type_name(p.t), why)))? }
@@ -10810,7 +10850,8 @@ fun derived_error_at(src: str) -> (int32, int32, str, bool) {
 #test("struct P { x: int }\nfun main() { print((1, P { x: 1 }) == (1, P { x: 1 })) }")[["cannot compare values of type '(int32, P)': 'P' isn't Eq (it needs 'impl Eq for P' or '#derive(Eq)')"]]
 #test("fun main() { var m: [(int, int): int] = [:]\nm[(1, 2)] = 3\nvar n: [[str]: bool] = [[\"a\"]: true] }")[[]]
 #test("#derive(Eq)\nstruct P { x: int }\nfun main() { var m: [P: int] = [:] }")[["map key type must be Eq and Hash, found 'P': 'P' isn't Hash (it needs 'impl Hash for P' or '#derive(Hash)')"]]
-#test("struct Q { m: [(int, float): int] }")[[]]
+#test("struct Q { m: [(int, float): int] }")[["a float key is hashed by std.hash's impl, which a module of the standard library imports itself: 'import std.hash as hash_m'"]] // no std.hash here (MYLA-952)
+#test("struct H { s: int }\ntrait Hash { fun hash(self, h: H) -> H }\nimpl Hash for float64 { fun hash(self, h: H) -> H { return h } }\nstruct Q { m: [(int, float): int] }")[[]]
 #test("fun f<T>(x: T) -> [T: int] { return [x: 1] }")[["map key type must be Eq and Hash, found 'T': it needs the bound 'T: Eq + Hash'"]]
 #test("#derive(Eq, Hash)\nstruct P { x: float }")[[]]
 #test("#derive(Hash)\nstruct P { x: int }")[["cannot derive Hash for 'P': it isn't Eq; derive both, '#derive(Eq, Hash)', or write 'impl Eq for P'"]]

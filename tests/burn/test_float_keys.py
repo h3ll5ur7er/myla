@@ -139,5 +139,42 @@ class FloatKeys(unittest.TestCase):
                                           f"  --> {shown(path)}:{row}:{line.index(at) + 3}"])
                 self.assertEqual(interp[1].split("\n")[:2], native[1].split("\n")[:2])
 
+    def test_a_std_module_s_float_keys(self) -> None:
+        # MYLA-952: a module of the standard library gets no implicit module
+        # (MYLA-320), so without `import std.hash` its float keys had no
+        # `hash`: `myla test --native` of it failed to link
+        # (`undefined reference to myla_float64.hash`). Now the checker says
+        # so, and with the import both runners pass.
+        import os
+        import shutil
+        import subprocess
+        from tests.burn._tools import STDLIB_ROOT, selfhost_tool
+        body = ("// a cache keyed by a tuple holding a float32 (std.font's was)\n"
+                "#test(2.5f32)[7]\npub fun lookup(px: float32) -> int {\n"
+                "    var m: [(int, float32, int): int] = [:]\n    m[(1, px, 3)] = 7\n    return m[(1, px, 3)]\n}\n\n"
+                "#test(1.5)[2]\npub fun count(x: float) -> int {\n    var m: [float: int] = [:]\n"
+                "    m[x] = 1\n    m[-x] = 1\n    return m.len()\n}\n")
+        myla = selfhost_tool("main")
+        with tempfile.TemporaryDirectory() as tmp:
+            lib = os.path.join(tmp, "lib")
+            shutil.copytree(STDLIB_ROOT, lib)
+            without = os.path.join(lib, "std", "fkey.my")
+            with open(without, "w", encoding="utf-8") as fh:
+                fh.write(body)
+            proc = subprocess.run([myla, "check", without, "--stdlib", lib], capture_output=True, text=True, timeout=120)
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self.assertIn("type error: a float key is hashed by std.hash's impl, which a module of the standard library "
+                          "imports itself: 'import std.hash as hash_m'", proc.stderr)
+            self.assertIn("fkey.my:4:12", proc.stderr)
+            with_import = os.path.join(lib, "std", "fkey2.my")
+            with open(with_import, "w", encoding="utf-8") as fh:
+                fh.write("import std.hash as hash_m // a float key's `hash`\n\n" + body)
+            for flags in ([], ["--native"]):
+                with self.subTest(flags=flags):
+                    proc = subprocess.run([myla, "test", *flags, with_import, "--stdlib", lib], capture_output=True,
+                                          text=True, timeout=300)
+                    self.assertEqual((proc.stdout, proc.stderr, proc.returncode),
+                                     ("PASS  lookup #1\nPASS  count #1\n\n2/2 passed.\n", "", 0))
+
 if __name__ == "__main__":
     unittest.main()
