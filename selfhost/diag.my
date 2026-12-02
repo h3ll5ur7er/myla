@@ -258,10 +258,12 @@ pub fun kind_shown(kind: str, msg: str) -> str {
 #test("'__poll' is a primitive of the standard library, not meant to be called from a program")["primitive"]
 #test("'self.n' was checked before an 'await' and is changed after it: another call to this actor may have changed it meanwhile")["reentrancy"]
 #test("'self.n' is set from a value read before an 'await': another call to this actor may have changed it meanwhile")["reentrancy"]
-#test("'unused' is no warning's name: '#allow' takes 'primitive' and 'reentrancy'")[""]
+#test("this 'Result' is dropped: an error would go unnoticed")["unused_result"]
+#test("'unused' is no warning's name: '#allow' takes 'primitive', 'reentrancy' and 'unused_result'")[""]
 pub fun warning_name(msg: str) -> str {
     if has_text(msg, "is a primitive of the standard library") { return "primitive" }
     if has_text(msg, "another call to this actor may have changed it meanwhile") { return "reentrancy" }
+    if msg == "this 'Result' is dropped: an error would go unnoticed" { return "unused_result" }
     return ""
 }
 
