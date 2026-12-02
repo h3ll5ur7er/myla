@@ -1,0 +1,1 @@
+err 18 16 18:16-18:17 parse: a function of a generic type is called on the type's name alone, 'Box.zero()': its arguments or the expected type give the type arguments

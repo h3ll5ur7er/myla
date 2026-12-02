@@ -1,0 +1,2 @@
+(fun "f" [] nil (block [(return (int 1 nil false))]) [] [] nil false)
+(fun "main" [] nil (block [(exprstmt (call (name "f") []))]) [] [] nil false)

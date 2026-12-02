@@ -1,0 +1,3 @@
+(actor "Total" [(field "sum" (tref "T" []))] [] [(tp "T" [])] false)
+(impl (tref "Total" [(tref "T" [])]) [(fun "add" [(param "x" (tref "T" []))] (tref "T" []) (block [(assign (getfield (name "self") "sum") (binary "+" (getfield (name "self") "sum") (name "x"))) (return (getfield (name "self") "sum"))]) [] [] "var self" false)] [(tp "T" ["Add"])] nil [])
+(async-fun "main" [] nil (block [(vardecl "let" "t" nil (structlit "Total" [(finit "sum" (bool true))])) (vardecl "let" "s" nil (await (call (getfield (name "t") "add") [(bool false)])))]) [(attr "main" [] nil)] [] nil false)

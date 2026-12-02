@@ -1,0 +1,2 @@
+(fun "same" [(param "b" (tref "uint8" []))] (tref "bool" []) (block [(return (binary "==" (call (name "Some") [(int 300 nil false)]) (call (name "Some") [(name "b")])))]) [] [] nil false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (name "same") [(int 1 nil false)])]))]) [] [] nil false)

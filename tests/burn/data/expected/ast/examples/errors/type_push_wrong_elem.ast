@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(vardecl "var" "xs" nil (list [(int 1 nil false) (int 2 nil false) (int 3 nil false)])) (exprstmt (call (getfield (name "xs") "push") [(str "four")]))]) [(attr "main" [] nil)] [] nil false)

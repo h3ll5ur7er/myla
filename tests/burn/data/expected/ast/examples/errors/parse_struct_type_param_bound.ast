@@ -1,0 +1,1 @@
+err 3 21 3:21-3:22 parse: type-parameter bounds are not supported on a struct

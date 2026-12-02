@@ -1,0 +1,114 @@
+HASH 5 1 "#" end=5:2
+IDENT 5 2 "test" end=5:6
+LPAREN 5 6 "(" end=5:7
+INT 5 7 "1" int=1 end=5:8
+COMMA 5 8 "," end=5:9
+INT 5 10 "2" int=2 end=5:11
+RPAREN 5 11 ")" end=5:12
+LBRACKET 5 12 "[" end=5:13
+INT 5 13 "3" int=3 end=5:14
+RBRACKET 5 14 "]" end=5:15
+NEWLINE 6 1 "\\n" end=6:1
+HASH 6 1 "#" end=6:2
+IDENT 6 2 "test" end=6:6
+LPAREN 6 6 "(" end=6:7
+INT 6 7 "4" int=4 end=6:8
+COMMA 6 8 "," end=6:9
+INT 6 10 "2" int=2 end=6:11
+RPAREN 6 11 ")" end=6:12
+LBRACKET 6 12 "[" end=6:13
+INT 6 13 "6" int=6 end=6:14
+RBRACKET 6 14 "]" end=6:15
+NEWLINE 7 1 "\\n" end=7:1
+HASH 7 1 "#" end=7:2
+IDENT 7 2 "test" end=7:6
+LPAREN 7 6 "(" end=7:7
+INT 7 7 "0" int=0 end=7:8
+COMMA 7 8 "," end=7:9
+INT 7 10 "0" int=0 end=7:11
+RPAREN 7 11 ")" end=7:12
+LBRACKET 7 12 "[" end=7:13
+INT 7 13 "0" int=0 end=7:14
+RBRACKET 7 14 "]" end=7:15
+NEWLINE 8 1 "\\n" end=8:1
+FUN 8 1 "fun" end=8:4
+IDENT 8 5 "add" end=8:8
+LPAREN 8 8 "(" end=8:9
+IDENT 8 9 "a" end=8:10
+COLON 8 10 ":" end=8:11
+IDENT 8 12 "int" end=8:15
+COMMA 8 15 "," end=8:16
+IDENT 8 17 "b" end=8:18
+COLON 8 18 ":" end=8:19
+IDENT 8 20 "int" end=8:23
+RPAREN 8 23 ")" end=8:24
+ARROW 8 25 "->" end=8:27
+IDENT 8 28 "int" end=8:31
+LBRACE 8 32 "{" end=8:33
+NEWLINE 9 1 "\\n" end=9:1
+RETURN 9 5 "return" end=9:11
+IDENT 9 12 "a" end=9:13
+PLUS 9 14 "+" end=9:15
+IDENT 9 16 "b" end=9:17
+NEWLINE 10 1 "\\n" end=10:1
+RBRACE 10 1 "}" end=10:2
+NEWLINE 11 1 "\\n" end=11:1
+HASH 13 1 "#" end=13:2
+IDENT 13 2 "test" end=13:6
+LPAREN 13 6 "(" end=13:7
+INT 13 7 "255u8" int=255 suf=u8 end=13:12
+RPAREN 13 12 ")" end=13:13
+LBRACKET 13 13 "[" end=13:14
+INT 13 14 "0u8" int=0 suf=u8 end=13:17
+RBRACKET 13 17 "]" end=13:18
+NEWLINE 14 1 "\\n" end=14:1
+FUN 14 1 "fun" end=14:4
+IDENT 14 5 "inc_byte" end=14:13
+LPAREN 14 13 "(" end=14:14
+IDENT 14 14 "b" end=14:15
+COLON 14 15 ":" end=14:16
+UINT8 14 17 "uint8" end=14:22
+RPAREN 14 22 ")" end=14:23
+ARROW 14 24 "->" end=14:26
+UINT8 14 27 "uint8" end=14:32
+LBRACE 14 33 "{" end=14:34
+NEWLINE 15 1 "\\n" end=15:1
+RETURN 15 5 "return" end=15:11
+IDENT 15 12 "b" end=15:13
+DOT 15 13 "." end=15:14
+IDENT 15 14 "wrapping_add" end=15:26
+LPAREN 15 26 "(" end=15:27
+INT 15 27 "1u8" int=1 suf=u8 end=15:30
+RPAREN 15 30 ")" end=15:31
+NEWLINE 16 1 "\\n" end=16:1
+RBRACE 16 1 "}" end=16:2
+NEWLINE 17 1 "\\n" end=17:1
+HASH 19 1 "#" end=19:2
+IDENT 19 2 "main" end=19:6
+NEWLINE 20 1 "\\n" end=20:1
+FUN 20 1 "fun" end=20:4
+IDENT 20 5 "run" end=20:8
+LPAREN 20 8 "(" end=20:9
+RPAREN 20 9 ")" end=20:10
+LBRACE 20 11 "{" end=20:12
+NEWLINE 21 1 "\\n" end=21:1
+IDENT 21 5 "print" end=21:10
+LPAREN 21 10 "(" end=21:11
+IDENT 21 11 "add" end=21:14
+LPAREN 21 14 "(" end=21:15
+INT 21 15 "2" int=2 end=21:16
+COMMA 21 16 "," end=21:17
+INT 21 18 "3" int=3 end=21:19
+RPAREN 21 19 ")" end=21:20
+RPAREN 21 20 ")" end=21:21
+NEWLINE 22 1 "\\n" end=22:1
+IDENT 22 5 "print" end=22:10
+LPAREN 22 10 "(" end=22:11
+IDENT 22 11 "inc_byte" end=22:19
+LPAREN 22 19 "(" end=22:20
+INT 22 20 "255u8" int=255 suf=u8 end=22:25
+RPAREN 22 25 ")" end=22:26
+RPAREN 22 26 ")" end=22:27
+NEWLINE 23 1 "\\n" end=23:1
+RBRACE 23 1 "}" end=23:2
+EOF 24 1 "" end=24:1

@@ -1,0 +1,1 @@
+err 6 14 6:14-6:15 parse: a destructuring 'let' binds names, not patterns: for a tuple of patterns write 'match' or 'if let' (a let-else takes one variant pattern, such as 'Some(x)')

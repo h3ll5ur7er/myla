@@ -1,0 +1,6 @@
+(struct "W" [(field "v" (tref "T" []))] [] [(tp "T" [])] false)
+(impl (tref "W" [(tref "T" [])]) [(fun "eq" [(param "other" (tref "W" [(tref "T" [])]))] (tref "bool" []) (block [(return (binary "==" (getfield (name "self") "v") (getfield (name "other") "v")))]) [] [] "self" false)] [(tp "T" ["Eq"])] "Eq" [])
+(impl (tref "W" [(tref "T" [])]) [(fun "hash" [(param "h" (tref "Hasher" []))] (tref "Hasher" []) (block [(return (call (getfield (name "h") "add") [(getfield (name "self") "v")]))]) [] [] "self" false)] [(tp "T" ["Hash" "Ord"])] "Hash" [])
+(impl (tref "Key" [(tref "T" [])]) [(fun "eq" [(param "other" (tref "Key" [(tref "T" [])]))] (tref "bool" []) (block [(return (bool true))]) [] [] "self" false)] [(tp "T" ["Eq"])] "Eq" [])
+(enum "Key" [(variant "One" [(ltype (tref "W" [(tref "T" [])]))]) (variant "Other" [])] [(attr "derive" [(name "Hash")] nil)] [(tp "T" [])] false)
+(fun "main" [] nil (block [(vardecl "var" "seen" (mtype (tref "Key" [(tref "int" [])]) (tref "bool" [])) (map [])) (assign (index (name "seen") (getfield (name "Key") "Other")) (bool true)) (exprstmt (call (name "print") [(call (getfield (name "seen") "len") [])]))]) [] [] nil false)

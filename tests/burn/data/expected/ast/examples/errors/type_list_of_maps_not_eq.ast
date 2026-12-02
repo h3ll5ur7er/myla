@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(vardecl "let" "a" (ltype (mtype (tref "str" []) (tref "int" []))) (list [(map [(pair (str "x") (int 1 nil false))])])) (exprstmt (call (name "print") [(binary "==" (name "a") (name "a"))]))]) [(attr "main" [] nil)] [] nil false)

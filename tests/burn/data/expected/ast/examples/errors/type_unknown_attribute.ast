@@ -1,0 +1,1 @@
+(fun "main" [] nil (block []) [(attr "bogus" [] nil)] [] nil false)

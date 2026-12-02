@@ -1,0 +1,2 @@
+(fun "k" [(param "a" (tref "int" []))] (tref "int" []) (block [(return (name "a"))]) [(attr "test" [(int 2 nil false)] [(bool true)])] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

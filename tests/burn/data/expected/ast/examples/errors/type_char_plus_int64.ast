@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(vardecl "let" "c" nil (int 97 nil true)) (vardecl "let" "n" (tref "int64" []) (int 2 nil false)) (exprstmt (call (name "print") [(binary "+" (name "c") (name "n"))]))]) [] [] nil false)

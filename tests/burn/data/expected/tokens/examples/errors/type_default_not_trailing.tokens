@@ -1,0 +1,42 @@
+FUN 5 1 "fun" end=5:4
+IDENT 5 5 "f" end=5:6
+LPAREN 5 6 "(" end=5:7
+IDENT 5 7 "a" end=5:8
+COLON 5 8 ":" end=5:9
+IDENT 5 10 "int" end=5:13
+ASSIGN 5 14 "=" end=5:15
+INT 5 16 "1" int=1 end=5:17
+COMMA 5 17 "," end=5:18
+IDENT 5 19 "b" end=5:20
+COLON 5 20 ":" end=5:21
+IDENT 5 22 "int" end=5:25
+RPAREN 5 25 ")" end=5:26
+ARROW 5 27 "->" end=5:29
+IDENT 5 30 "int" end=5:33
+LBRACE 5 34 "{" end=5:35
+NEWLINE 6 1 "\\n" end=6:1
+RETURN 6 5 "return" end=6:11
+IDENT 6 12 "a" end=6:13
+PLUS 6 14 "+" end=6:15
+IDENT 6 16 "b" end=6:17
+NEWLINE 7 1 "\\n" end=7:1
+RBRACE 7 1 "}" end=7:2
+NEWLINE 8 1 "\\n" end=8:1
+FUN 9 1 "fun" end=9:4
+IDENT 9 5 "main" end=9:9
+LPAREN 9 9 "(" end=9:10
+RPAREN 9 10 ")" end=9:11
+LBRACE 9 12 "{" end=9:13
+NEWLINE 10 1 "\\n" end=10:1
+IDENT 10 5 "print" end=10:10
+LPAREN 10 10 "(" end=10:11
+IDENT 10 11 "f" end=10:12
+LPAREN 10 12 "(" end=10:13
+INT 10 13 "1" int=1 end=10:14
+COMMA 10 14 "," end=10:15
+INT 10 16 "2" int=2 end=10:17
+RPAREN 10 17 ")" end=10:18
+RPAREN 10 18 ")" end=10:19
+NEWLINE 11 1 "\\n" end=11:1
+RBRACE 11 1 "}" end=11:2
+EOF 12 1 "" end=12:1

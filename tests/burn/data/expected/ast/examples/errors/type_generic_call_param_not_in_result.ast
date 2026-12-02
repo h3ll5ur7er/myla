@@ -1,0 +1,2 @@
+(fun "count" [] (tref "int" []) (block [(return (int 0 nil false))]) [] [(tp "T" [])] nil false)
+(fun "main" [] nil (block [(vardecl "let" "n" (tref "int" []) (call (name "count") [])) (exprstmt (call (name "print") [(name "n")]))]) [] [] nil false)

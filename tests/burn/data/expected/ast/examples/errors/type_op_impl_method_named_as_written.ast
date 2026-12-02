@@ -1,0 +1,2 @@
+(struct "G" [(field "c" (ltype (tref "int" [])))] [] [] false)
+(impl (tref "G" []) [(fun "set_index" [(param "i" (tref "int" [])) (param "v" (tref "str" []))] nil (block []) [] [] "var self" false)] [] "IndexSet" [(tref "int" []) (tref "int" [])])

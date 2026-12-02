@@ -1,0 +1,2 @@
+(import (ipath 0 ["nowhere" "thing"]) nil nil false)
+(fun "main" [] nil (block []) [] [] nil false)

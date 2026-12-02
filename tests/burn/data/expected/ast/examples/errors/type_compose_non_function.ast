@@ -1,0 +1,2 @@
+(fun "double" [(param "n" (tref "int" []))] (tref "int" []) (block [(return (binary "*" (name "n") (int 2 nil false)))]) [] [] nil false)
+(fun "main" [] nil (block [(vardecl "let" "p" nil (binary ">>" (name "double") (int 5 nil false))) (exprstmt (call (name "print") [(call (name "p") [(int 1 nil false)])]))]) [] [] nil false)

@@ -1,0 +1,2 @@
+(actor "Pair" [(field "a" (tref "T" [])) (field "b" (tref "T" []))] [] [(tp "T" [])] false)
+(async-fun "main" [] nil (block [(vardecl "let" "p" nil (structlit "Pair" [(finit "a" (int 1 nil false)) (finit "b" (str "two"))]))]) [(attr "main" [] nil)] [] nil false)

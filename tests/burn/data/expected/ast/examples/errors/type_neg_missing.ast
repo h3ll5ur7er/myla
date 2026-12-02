@@ -1,0 +1,2 @@
+(struct "V" [(field "x" (tref "float" []))] [] [] false)
+(fun "main" [] nil (block [(vardecl "let" "v" nil (structlit "V" [(finit "x" (float nil))])) (vardecl "let" "w" nil (unary "-" (name "v"))) (exprstmt (call (name "print") [(getfield (name "w") "x")]))]) [] [] nil false)

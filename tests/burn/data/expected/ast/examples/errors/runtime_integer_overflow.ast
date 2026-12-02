@@ -1,0 +1,2 @@
+(fun "total" [(param "xs" (ltype (tref "int" [])))] (tref "int" []) (block [(vardecl "var" "sum" nil (int 0 nil false)) (for "x" nil nil (block [(assign (name "sum") (binary "+" (name "sum") (name "x")))]) (name "xs")) (return (name "sum"))]) [] [] nil false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (name "total") [(list [(int 2000000000 nil false) (int 2000000000 nil false)])])]))]) [] [] nil false)

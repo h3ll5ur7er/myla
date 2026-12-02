@@ -1,0 +1,3 @@
+(fun "count" [(param "n" (tref "int" []))] (tref "int" []) (block [(return (name "n"))]) [] [] nil false)
+(fun "wide" [(param "n" (tref "int" []))] (tref "int64" []) (block [(become (call (name "count") [(binary "-" (name "n") (int 1 nil false))]))]) [] [] nil false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (name "wide") [(int 3 nil false)])]))]) [] [] nil false)

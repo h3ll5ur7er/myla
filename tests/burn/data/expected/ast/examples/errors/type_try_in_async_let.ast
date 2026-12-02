@@ -1,0 +1,3 @@
+(async-fun "f" [] (tref "Option" [(tref "int" [])]) (block [(return (name "None"))]) [] [] nil false)
+(async-fun "g" [] (tref "Option" [(tref "int" [])]) (block [(vardecl "async" "a" nil (try (await (call (name "f") [])))) (return (call (name "Some") [(await (name "a"))]))]) [] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

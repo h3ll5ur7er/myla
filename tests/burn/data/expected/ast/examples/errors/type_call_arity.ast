@@ -1,0 +1,2 @@
+(fun "add" [(param "a" (tref "int" [])) (param "b" (tref "int" []))] (tref "int" []) (block [(return (binary "+" (name "a") (name "b")))]) [] [] nil false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (name "add") [(int 1 nil false)])]))]) [] [] nil false)

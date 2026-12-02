@@ -1,0 +1,4 @@
+(struct "Pair" [(field "a" (tref "A" [])) (field "b" (tref "B" []))] [] [(tp "A" []) (tp "B" [])] false)
+(fun "pair" [(param "a" (tref "A" [])) (param "b" (tref "B" []))] (tref "Pair" [(tref "A" []) (tref "B" [])]) (block [(return (structlit "Pair" [(finit "a" (name "a")) (finit "b" (name "b"))]))]) [] [(tp "A" []) (tp "B" [])] nil false)
+(fun "first" [(param "p" (tref "Pair" [(tref "int" []) (tref "str" [])]))] (tref "int" []) (block [(return (getfield (name "p") "a"))]) [] [] nil false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (name "first") [(call (name "pair") [(int 1 nil false) (int 2 nil false)] [(tref "int" []) (tref "str" [])])])]))]) [] [] nil false)

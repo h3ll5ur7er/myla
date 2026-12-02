@@ -1,0 +1,22 @@
+IMPORT 4 1 "import" end=4:7
+IDENT 4 8 "std" end=4:11
+DOT 4 11 "." end=4:12
+IDENT 4 12 "deque" end=4:17
+AS 4 18 "as" end=4:20
+IDENT 4 21 "deque" end=4:26
+NEWLINE 5 1 "\\n" end=5:1
+FUN 6 1 "fun" end=6:4
+IDENT 6 5 "main" end=6:9
+LPAREN 6 9 "(" end=6:10
+RPAREN 6 10 ")" end=6:11
+LBRACE 6 12 "{" end=6:13
+NEWLINE 7 1 "\\n" end=7:1
+LET 7 5 "let" end=7:8
+IDENT 7 9 "x" end=7:10
+COLON 7 10 ":" end=7:11
+IDENT 7 12 "deque" end=7:17
+ASSIGN 7 18 "=" end=7:19
+INT 7 20 "1" int=1 end=7:21
+NEWLINE 8 1 "\\n" end=8:1
+RBRACE 8 1 "}" end=8:2
+EOF 9 1 "" end=9:1

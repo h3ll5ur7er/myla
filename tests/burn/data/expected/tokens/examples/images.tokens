@@ -1,0 +1,826 @@
+IMPORT 6 1 "import" end=6:7
+IDENT 6 8 "std" end=6:11
+DOT 6 11 "." end=6:12
+IDENT 6 12 "image" end=6:17
+AS 6 18 "as" end=6:20
+IDENT 6 21 "image" end=6:26
+NEWLINE 7 1 "\\n" end=7:1
+FROM 7 1 "from" end=7:5
+IDENT 7 6 "std" end=7:9
+DOT 7 9 "." end=7:10
+IDENT 7 10 "image" end=7:15
+IMPORT 7 16 "import" end=7:22
+IDENT 7 23 "Image8" end=7:29
+COMMA 7 29 "," end=7:30
+IDENT 7 31 "Layout" end=7:37
+COMMA 7 37 "," end=7:38
+IDENT 7 39 "Color" end=7:44
+NEWLINE 8 1 "\\n" end=8:1
+IMPORT 8 1 "import" end=8:7
+IDENT 8 8 "std" end=8:11
+DOT 8 11 "." end=8:12
+IDENT 8 12 "process" end=8:19
+AS 8 20 "as" end=8:22
+IDENT 8 23 "process" end=8:30
+NEWLINE 9 1 "\\n" end=9:1
+HASH 12 1 "#" end=12:2
+IDENT 12 2 "test" end=12:6
+LPAREN 12 6 "(" end=12:7
+INT 12 7 "0" int=0 end=12:8
+COMMA 12 8 "," end=12:9
+INT 12 10 "0" int=0 end=12:11
+COMMA 12 11 "," end=12:12
+INT 12 13 "16" int=16 end=12:15
+RPAREN 12 15 ")" end=12:16
+LBRACKET 12 16 "[" end=12:17
+IDENT 12 17 "Color" end=12:22
+LBRACE 12 23 "{" end=12:24
+IDENT 12 25 "r" end=12:26
+COLON 12 26 ":" end=12:27
+INT 12 28 "30u8" int=30 suf=u8 end=12:32
+COMMA 12 32 "," end=12:33
+IDENT 12 34 "g" end=12:35
+COLON 12 35 ":" end=12:36
+INT 12 37 "60u8" int=60 suf=u8 end=12:41
+COMMA 12 41 "," end=12:42
+IDENT 12 43 "b" end=12:44
+COLON 12 44 ":" end=12:45
+INT 12 46 "170u8" int=170 suf=u8 end=12:51
+COMMA 12 51 "," end=12:52
+IDENT 12 53 "a" end=12:54
+COLON 12 54 ":" end=12:55
+INT 12 56 "255u8" int=255 suf=u8 end=12:61
+RBRACE 12 62 "}" end=12:63
+RBRACKET 12 63 "]" end=12:64
+NEWLINE 13 1 "\\n" end=13:1
+HASH 13 1 "#" end=13:2
+IDENT 13 2 "test" end=13:6
+LPAREN 13 6 "(" end=13:7
+INT 13 7 "11" int=11 end=13:9
+COMMA 13 9 "," end=13:10
+INT 13 11 "4" int=4 end=13:12
+COMMA 13 12 "," end=13:13
+INT 13 14 "16" int=16 end=13:16
+RPAREN 13 16 ")" end=13:17
+LBRACKET 13 17 "[" end=13:18
+IDENT 13 18 "Color" end=13:23
+LBRACE 13 24 "{" end=13:25
+IDENT 13 26 "r" end=13:27
+COLON 13 27 ":" end=13:28
+INT 13 29 "255u8" int=255 suf=u8 end=13:34
+COMMA 13 34 "," end=13:35
+IDENT 13 36 "g" end=13:37
+COLON 13 37 ":" end=13:38
+INT 13 39 "220u8" int=220 suf=u8 end=13:44
+COMMA 13 44 "," end=13:45
+IDENT 13 46 "b" end=13:47
+COLON 13 47 ":" end=13:48
+INT 13 49 "90u8" int=90 suf=u8 end=13:53
+COMMA 13 53 "," end=13:54
+IDENT 13 55 "a" end=13:56
+COLON 13 56 ":" end=13:57
+INT 13 58 "255u8" int=255 suf=u8 end=13:63
+RBRACE 13 64 "}" end=13:65
+RBRACKET 13 65 "]" end=13:66
+NEWLINE 14 1 "\\n" end=14:1
+HASH 14 1 "#" end=14:2
+IDENT 14 2 "test" end=14:6
+LPAREN 14 6 "(" end=14:7
+INT 14 7 "0" int=0 end=14:8
+COMMA 14 8 "," end=14:9
+INT 14 10 "15" int=15 end=14:12
+COMMA 14 12 "," end=14:13
+INT 14 14 "16" int=16 end=14:16
+RPAREN 14 16 ")" end=14:17
+LBRACKET 14 17 "[" end=14:18
+IDENT 14 18 "Color" end=14:23
+LBRACE 14 24 "{" end=14:25
+IDENT 14 26 "r" end=14:27
+COLON 14 27 ":" end=14:28
+INT 14 29 "10u8" int=10 suf=u8 end=14:33
+COMMA 14 33 "," end=14:34
+IDENT 14 35 "g" end=14:36
+COLON 14 36 ":" end=14:37
+INT 14 38 "40u8" int=40 suf=u8 end=14:42
+COMMA 14 42 "," end=14:43
+IDENT 14 44 "b" end=14:45
+COLON 14 45 ":" end=14:46
+INT 14 47 "90u8" int=90 suf=u8 end=14:51
+COMMA 14 51 "," end=14:52
+IDENT 14 53 "a" end=14:54
+COLON 14 54 ":" end=14:55
+INT 14 56 "255u8" int=255 suf=u8 end=14:61
+RBRACE 14 62 "}" end=14:63
+RBRACKET 14 63 "]" end=14:64
+NEWLINE 15 1 "\\n" end=15:1
+FUN 15 1 "fun" end=15:4
+IDENT 15 5 "scene_color" end=15:16
+LPAREN 15 16 "(" end=15:17
+IDENT 15 17 "x" end=15:18
+COLON 15 18 ":" end=15:19
+IDENT 15 20 "int" end=15:23
+COMMA 15 23 "," end=15:24
+IDENT 15 25 "y" end=15:26
+COLON 15 26 ":" end=15:27
+IDENT 15 28 "int" end=15:31
+COMMA 15 31 "," end=15:32
+IDENT 15 33 "size" end=15:37
+COLON 15 37 ":" end=15:38
+IDENT 15 39 "int" end=15:42
+RPAREN 15 42 ")" end=15:43
+ARROW 15 44 "->" end=15:46
+IDENT 15 47 "Color" end=15:52
+LBRACE 15 53 "{" end=15:54
+NEWLINE 16 1 "\\n" end=16:1
+LET 16 5 "let" end=16:8
+IDENT 16 9 "horizon" end=16:16
+ASSIGN 16 17 "=" end=16:18
+IDENT 16 19 "size" end=16:23
+STAR 16 24 "*" end=16:25
+INT 16 26 "5" int=5 end=16:27
+SLASH 16 28 "/" end=16:29
+INT 16 30 "8" int=8 end=16:31
+NEWLINE 17 1 "\\n" end=17:1
+IF 17 5 "if" end=17:7
+IDENT 17 8 "y" end=17:9
+GE 17 10 ">=" end=17:12
+IDENT 17 13 "horizon" end=17:20
+LBRACE 17 21 "{" end=17:22
+NEWLINE 18 1 "\\n" end=18:1
+RETURN 18 9 "return" end=18:15
+IDENT 18 16 "image" end=18:21
+DOT 18 21 "." end=18:22
+IDENT 18 22 "rgb" end=18:25
+LPAREN 18 25 "(" end=18:26
+INT 18 26 "10u8" int=10 suf=u8 end=18:30
+COMMA 18 30 "," end=18:31
+INT 18 32 "40u8" int=40 suf=u8 end=18:36
+COMMA 18 36 "," end=18:37
+INT 18 38 "90u8" int=90 suf=u8 end=18:42
+RPAREN 18 42 ")" end=18:43
+NEWLINE 19 1 "\\n" end=19:1
+RBRACE 19 5 "}" end=19:6
+NEWLINE 20 1 "\\n" end=20:1
+LET 20 5 "let" end=20:8
+IDENT 20 9 "dx" end=20:11
+ASSIGN 20 12 "=" end=20:13
+IDENT 20 14 "x" end=20:15
+MINUS 20 16 "-" end=20:17
+IDENT 20 18 "size" end=20:22
+STAR 20 23 "*" end=20:24
+INT 20 25 "11" int=11 end=20:27
+SLASH 20 28 "/" end=20:29
+INT 20 30 "16" int=16 end=20:32
+NEWLINE 21 1 "\\n" end=21:1
+LET 21 5 "let" end=21:8
+IDENT 21 9 "dy" end=21:11
+ASSIGN 21 12 "=" end=21:13
+IDENT 21 14 "y" end=21:15
+MINUS 21 16 "-" end=21:17
+IDENT 21 18 "size" end=21:22
+SLASH 21 23 "/" end=21:24
+INT 21 25 "4" int=4 end=21:26
+NEWLINE 22 1 "\\n" end=22:1
+IF 22 5 "if" end=22:7
+IDENT 22 8 "dx" end=22:10
+STAR 22 11 "*" end=22:12
+IDENT 22 13 "dx" end=22:15
+PLUS 22 16 "+" end=22:17
+IDENT 22 18 "dy" end=22:20
+STAR 22 21 "*" end=22:22
+IDENT 22 23 "dy" end=22:25
+LE 22 26 "<=" end=22:28
+IDENT 22 29 "size" end=22:33
+STAR 22 34 "*" end=22:35
+IDENT 22 36 "size" end=22:40
+SLASH 22 41 "/" end=22:42
+INT 22 43 "32" int=32 end=22:45
+LBRACE 22 46 "{" end=22:47
+NEWLINE 23 1 "\\n" end=23:1
+RETURN 23 9 "return" end=23:15
+IDENT 23 16 "image" end=23:21
+DOT 23 21 "." end=23:22
+IDENT 23 22 "rgb" end=23:25
+LPAREN 23 25 "(" end=23:26
+INT 23 26 "255u8" int=255 suf=u8 end=23:31
+COMMA 23 31 "," end=23:32
+INT 23 33 "220u8" int=220 suf=u8 end=23:38
+COMMA 23 38 "," end=23:39
+INT 23 40 "90u8" int=90 suf=u8 end=23:44
+RPAREN 23 44 ")" end=23:45
+NEWLINE 24 1 "\\n" end=24:1
+RBRACE 24 5 "}" end=24:6
+NEWLINE 25 1 "\\n" end=25:1
+LET 25 5 "let" end=25:8
+IDENT 25 9 "t" end=25:10
+ASSIGN 25 11 "=" end=25:12
+LPAREN 25 13 "(" end=25:14
+IDENT 25 14 "y" end=25:15
+AS 25 16 "as" end=25:18
+IDENT 25 19 "float32" end=25:26
+RPAREN 25 26 ")" end=25:27
+SLASH 25 28 "/" end=25:29
+LPAREN 25 30 "(" end=25:31
+IDENT 25 31 "horizon" end=25:38
+AS 25 39 "as" end=25:41
+IDENT 25 42 "float32" end=25:49
+RPAREN 25 49 ")" end=25:50
+NEWLINE 26 1 "\\n" end=26:1
+RETURN 26 5 "return" end=26:11
+IDENT 26 12 "image" end=26:17
+DOT 26 17 "." end=26:18
+IDENT 26 18 "rgb" end=26:21
+LPAREN 26 21 "(" end=26:22
+INT 26 22 "30u8" int=30 suf=u8 end=26:26
+COMMA 26 26 "," end=26:27
+INT 26 28 "60u8" int=60 suf=u8 end=26:32
+COMMA 26 32 "," end=26:33
+INT 26 34 "170u8" int=170 suf=u8 end=26:39
+RPAREN 26 39 ")" end=26:40
+DOT 26 40 "." end=26:41
+IDENT 26 41 "lerp" end=26:45
+LPAREN 26 45 "(" end=26:46
+IDENT 26 46 "image" end=26:51
+DOT 26 51 "." end=26:52
+IDENT 26 52 "rgb" end=26:55
+LPAREN 26 55 "(" end=26:56
+INT 26 56 "250u8" int=250 suf=u8 end=26:61
+COMMA 26 61 "," end=26:62
+INT 26 63 "190u8" int=190 suf=u8 end=26:68
+COMMA 26 68 "," end=26:69
+INT 26 70 "150u8" int=150 suf=u8 end=26:75
+RPAREN 26 75 ")" end=26:76
+COMMA 26 76 "," end=26:77
+IDENT 26 78 "t" end=26:79
+RPAREN 26 79 ")" end=26:80
+NEWLINE 27 1 "\\n" end=27:1
+RBRACE 27 1 "}" end=27:2
+NEWLINE 28 1 "\\n" end=28:1
+HASH 30 1 "#" end=30:2
+IDENT 30 2 "test" end=30:6
+LPAREN 30 6 "(" end=30:7
+INT 30 7 "2" int=2 end=30:8
+RPAREN 30 8 ")" end=30:9
+LBRACKET 30 9 "[" end=30:10
+IDENT 30 10 "image" end=30:15
+DOT 30 15 "." end=30:16
+IDENT 30 16 "from_data" end=30:25
+LT 30 25 "<" end=30:26
+UINT8 30 26 "uint8" end=30:31
+GT 30 31 ">" end=30:32
+LPAREN 30 32 "(" end=30:33
+INT 30 33 "2" int=2 end=30:34
+COMMA 30 34 "," end=30:35
+INT 30 36 "2" int=2 end=30:37
+COMMA 30 37 "," end=30:38
+IDENT 30 39 "Layout" end=30:45
+DOT 30 45 "." end=30:46
+IDENT 30 46 "Rgb" end=30:49
+COMMA 30 49 "," end=30:50
+LBRACKET 30 51 "[" end=30:52
+INT 30 52 "30u8" int=30 suf=u8 end=30:56
+COMMA 30 56 "," end=30:57
+INT 30 58 "60u8" int=60 suf=u8 end=30:62
+COMMA 30 62 "," end=30:63
+INT 30 64 "170u8" int=170 suf=u8 end=30:69
+COMMA 30 69 "," end=30:70
+INT 30 71 "255u8" int=255 suf=u8 end=30:76
+COMMA 30 76 "," end=30:77
+INT 30 78 "220u8" int=220 suf=u8 end=30:83
+COMMA 30 83 "," end=30:84
+INT 30 85 "90u8" int=90 suf=u8 end=30:89
+COMMA 30 89 "," end=30:90
+INT 30 91 "10u8" int=10 suf=u8 end=30:95
+COMMA 30 95 "," end=30:96
+INT 30 97 "40u8" int=40 suf=u8 end=30:101
+COMMA 30 101 "," end=30:102
+INT 30 103 "90u8" int=90 suf=u8 end=30:107
+COMMA 30 107 "," end=30:108
+INT 30 109 "10u8" int=10 suf=u8 end=30:113
+COMMA 30 113 "," end=30:114
+INT 30 115 "40u8" int=40 suf=u8 end=30:119
+COMMA 30 119 "," end=30:120
+INT 30 121 "90u8" int=90 suf=u8 end=30:125
+RBRACKET 30 125 "]" end=30:126
+RPAREN 30 126 ")" end=30:127
+DOT 30 127 "." end=30:128
+IDENT 30 128 "expect" end=30:134
+LPAREN 30 134 "(" end=30:135
+STRING 30 135 "" end=30:137
+RPAREN 30 137 ")" end=30:138
+RBRACKET 30 138 "]" end=30:139
+NEWLINE 31 1 "\\n" end=31:1
+FUN 31 1 "fun" end=31:4
+IDENT 31 5 "scene" end=31:10
+LPAREN 31 10 "(" end=31:11
+IDENT 31 11 "size" end=31:15
+COLON 31 15 ":" end=31:16
+IDENT 31 17 "int" end=31:20
+RPAREN 31 20 ")" end=31:21
+ARROW 31 22 "->" end=31:24
+IDENT 31 25 "Image8" end=31:31
+LBRACE 31 32 "{" end=31:33
+NEWLINE 32 1 "\\n" end=32:1
+VAR 32 5 "var" end=32:8
+IDENT 32 9 "img" end=32:12
+COLON 32 12 ":" end=32:13
+IDENT 32 14 "Image8" end=32:20
+ASSIGN 32 21 "=" end=32:22
+IDENT 32 23 "image" end=32:28
+DOT 32 28 "." end=32:29
+IDENT 32 29 "new" end=32:32
+LPAREN 32 32 "(" end=32:33
+IDENT 32 33 "size" end=32:37
+COMMA 32 37 "," end=32:38
+IDENT 32 39 "size" end=32:43
+COMMA 32 43 "," end=32:44
+IDENT 32 45 "Layout" end=32:51
+DOT 32 51 "." end=32:52
+IDENT 32 52 "Rgb" end=32:55
+COMMA 32 55 "," end=32:56
+INT 32 57 "0u8" int=0 suf=u8 end=32:60
+RPAREN 32 60 ")" end=32:61
+NEWLINE 33 1 "\\n" end=33:1
+FOR 33 5 "for" end=33:8
+IDENT 33 9 "y" end=33:10
+IN 33 11 "in" end=33:13
+INT 33 14 "0" int=0 end=33:15
+DOTDOT 33 15 ".." end=33:17
+IDENT 33 17 "size" end=33:21
+LBRACE 33 22 "{" end=33:23
+NEWLINE 34 1 "\\n" end=34:1
+FOR 34 9 "for" end=34:12
+IDENT 34 13 "x" end=34:14
+IN 34 15 "in" end=34:17
+INT 34 18 "0" int=0 end=34:19
+DOTDOT 34 19 ".." end=34:21
+IDENT 34 21 "size" end=34:25
+LBRACE 34 26 "{" end=34:27
+NEWLINE 35 1 "\\n" end=35:1
+IDENT 35 13 "img" end=35:16
+DOT 35 16 "." end=35:17
+IDENT 35 17 "set_color" end=35:26
+LPAREN 35 26 "(" end=35:27
+IDENT 35 27 "x" end=35:28
+COMMA 35 28 "," end=35:29
+IDENT 35 30 "y" end=35:31
+COMMA 35 31 "," end=35:32
+IDENT 35 33 "scene_color" end=35:44
+LPAREN 35 44 "(" end=35:45
+IDENT 35 45 "x" end=35:46
+COMMA 35 46 "," end=35:47
+IDENT 35 48 "y" end=35:49
+COMMA 35 49 "," end=35:50
+IDENT 35 51 "size" end=35:55
+RPAREN 35 55 ")" end=35:56
+RPAREN 35 56 ")" end=35:57
+NEWLINE 36 1 "\\n" end=36:1
+RBRACE 36 9 "}" end=36:10
+NEWLINE 37 1 "\\n" end=37:1
+RBRACE 37 5 "}" end=37:6
+NEWLINE 38 1 "\\n" end=38:1
+RETURN 38 5 "return" end=38:11
+IDENT 38 12 "img" end=38:15
+NEWLINE 39 1 "\\n" end=39:1
+RBRACE 39 1 "}" end=39:2
+NEWLINE 40 1 "\\n" end=40:1
+HASH 42 1 "#" end=42:2
+IDENT 42 2 "test" end=42:6
+LPAREN 42 6 "(" end=42:7
+INT 42 7 "0u8" int=0 suf=u8 end=42:10
+RPAREN 42 10 ")" end=42:11
+LBRACKET 42 11 "[" end=42:12
+STRING 42 12 " " end=42:15
+RBRACKET 42 15 "]" end=42:16
+NEWLINE 43 1 "\\n" end=43:1
+HASH 43 1 "#" end=43:2
+IDENT 43 2 "test" end=43:6
+LPAREN 43 6 "(" end=43:7
+INT 43 7 "128u8" int=128 suf=u8 end=43:12
+RPAREN 43 12 ")" end=43:13
+LBRACKET 43 13 "[" end=43:14
+STRING 43 14 "+" end=43:17
+RBRACKET 43 17 "]" end=43:18
+NEWLINE 44 1 "\\n" end=44:1
+HASH 44 1 "#" end=44:2
+IDENT 44 2 "test" end=44:6
+LPAREN 44 6 "(" end=44:7
+INT 44 7 "255u8" int=255 suf=u8 end=44:12
+RPAREN 44 12 ")" end=44:13
+LBRACKET 44 13 "[" end=44:14
+STRING 44 14 "@" end=44:17
+RBRACKET 44 17 "]" end=44:18
+NEWLINE 45 1 "\\n" end=45:1
+FUN 45 1 "fun" end=45:4
+IDENT 45 5 "shade" end=45:10
+LPAREN 45 10 "(" end=45:11
+IDENT 45 11 "v" end=45:12
+COLON 45 12 ":" end=45:13
+UINT8 45 14 "uint8" end=45:19
+RPAREN 45 19 ")" end=45:20
+ARROW 45 21 "->" end=45:23
+STR 45 24 "str" end=45:27
+LBRACE 45 28 "{" end=45:29
+NEWLINE 46 1 "\\n" end=46:1
+LET 46 5 "let" end=46:8
+IDENT 46 9 "ramp" end=46:13
+ASSIGN 46 14 "=" end=46:15
+STRING 46 16 " .:-=+*#%@" end=46:28
+NEWLINE 47 1 "\\n" end=47:1
+LET 47 5 "let" end=47:8
+IDENT 47 9 "i" end=47:10
+ASSIGN 47 11 "=" end=47:12
+LPAREN 47 13 "(" end=47:14
+IDENT 47 14 "v" end=47:15
+AS 47 16 "as" end=47:18
+IDENT 47 19 "int" end=47:22
+RPAREN 47 22 ")" end=47:23
+STAR 47 24 "*" end=47:25
+IDENT 47 26 "ramp" end=47:30
+DOT 47 30 "." end=47:31
+IDENT 47 31 "len" end=47:34
+LPAREN 47 34 "(" end=47:35
+RPAREN 47 35 ")" end=47:36
+SLASH 47 37 "/" end=47:38
+INT 47 39 "256" int=256 end=47:42
+NEWLINE 48 1 "\\n" end=48:1
+RETURN 48 5 "return" end=48:11
+IDENT 48 12 "ramp" end=48:16
+LBRACKET 48 16 "[" end=48:17
+IDENT 48 17 "i" end=48:18
+COLON 48 18 ":" end=48:19
+IDENT 48 19 "i" end=48:20
+PLUS 48 21 "+" end=48:22
+INT 48 23 "1" int=1 end=48:24
+RBRACKET 48 24 "]" end=48:25
+NEWLINE 49 1 "\\n" end=49:1
+RBRACE 49 1 "}" end=49:2
+NEWLINE 50 1 "\\n" end=50:1
+HASH 52 1 "#" end=52:2
+IDENT 52 2 "test" end=52:6
+LPAREN 52 6 "(" end=52:7
+IDENT 52 7 "image" end=52:12
+DOT 52 12 "." end=52:13
+IDENT 52 13 "from_data" end=52:22
+LT 52 22 "<" end=52:23
+UINT8 52 23 "uint8" end=52:28
+GT 52 28 ">" end=52:29
+LPAREN 52 29 "(" end=52:30
+INT 52 30 "2" int=2 end=52:31
+COMMA 52 31 "," end=52:32
+INT 52 33 "1" int=1 end=52:34
+COMMA 52 34 "," end=52:35
+IDENT 52 36 "Layout" end=52:42
+DOT 52 42 "." end=52:43
+IDENT 52 43 "Gray" end=52:47
+COMMA 52 47 "," end=52:48
+LBRACKET 52 49 "[" end=52:50
+INT 52 50 "0u8" int=0 suf=u8 end=52:53
+COMMA 52 53 "," end=52:54
+INT 52 55 "255u8" int=255 suf=u8 end=52:60
+RBRACKET 52 60 "]" end=52:61
+RPAREN 52 61 ")" end=52:62
+DOT 52 62 "." end=52:63
+IDENT 52 63 "expect" end=52:69
+LPAREN 52 69 "(" end=52:70
+STRING 52 70 "" end=52:72
+RPAREN 52 72 ")" end=52:73
+RPAREN 52 73 ")" end=52:74
+LBRACKET 52 74 "[" end=52:75
+LBRACKET 52 75 "[" end=52:76
+STRING 52 76 " @" end=52:80
+RBRACKET 52 80 "]" end=52:81
+RBRACKET 52 81 "]" end=52:82
+NEWLINE 53 1 "\\n" end=53:1
+FUN 53 1 "fun" end=53:4
+IDENT 53 5 "text_lines" end=53:15
+LPAREN 53 15 "(" end=53:16
+IDENT 53 16 "img" end=53:19
+COLON 53 19 ":" end=53:20
+IDENT 53 21 "Image8" end=53:27
+RPAREN 53 27 ")" end=53:28
+ARROW 53 29 "->" end=53:31
+LBRACKET 53 32 "[" end=53:33
+STR 53 33 "str" end=53:36
+RBRACKET 53 36 "]" end=53:37
+LBRACE 53 38 "{" end=53:39
+NEWLINE 54 1 "\\n" end=54:1
+VAR 54 5 "var" end=54:8
+IDENT 54 9 "out" end=54:12
+COLON 54 12 ":" end=54:13
+LBRACKET 54 14 "[" end=54:15
+STR 54 15 "str" end=54:18
+RBRACKET 54 18 "]" end=54:19
+ASSIGN 54 20 "=" end=54:21
+LBRACKET 54 22 "[" end=54:23
+RBRACKET 54 23 "]" end=54:24
+NEWLINE 55 1 "\\n" end=55:1
+FOR 55 5 "for" end=55:8
+IDENT 55 9 "y" end=55:10
+IN 55 11 "in" end=55:13
+INT 55 14 "0" int=0 end=55:15
+DOTDOT 55 15 ".." end=55:17
+IDENT 55 17 "img" end=55:20
+DOT 55 20 "." end=55:21
+IDENT 55 21 "height" end=55:27
+LBRACE 55 28 "{" end=55:29
+NEWLINE 56 1 "\\n" end=56:1
+VAR 56 9 "var" end=56:12
+IDENT 56 13 "line" end=56:17
+ASSIGN 56 18 "=" end=56:19
+STRING 56 20 "" end=56:22
+NEWLINE 57 1 "\\n" end=57:1
+FOR 57 9 "for" end=57:12
+IDENT 57 13 "v" end=57:14
+IN 57 15 "in" end=57:17
+IDENT 57 18 "img" end=57:21
+DOT 57 21 "." end=57:22
+IDENT 57 22 "row" end=57:25
+LPAREN 57 25 "(" end=57:26
+IDENT 57 26 "y" end=57:27
+RPAREN 57 27 ")" end=57:28
+LBRACE 57 29 "{" end=57:30
+NEWLINE 58 1 "\\n" end=58:1
+IDENT 58 13 "line" end=58:17
+ASSIGN 58 18 "=" end=58:19
+IDENT 58 20 "line" end=58:24
+PLUS 58 25 "+" end=58:26
+IDENT 58 27 "shade" end=58:32
+LPAREN 58 32 "(" end=58:33
+IDENT 58 33 "v" end=58:34
+RPAREN 58 34 ")" end=58:35
+NEWLINE 59 1 "\\n" end=59:1
+RBRACE 59 9 "}" end=59:10
+NEWLINE 60 1 "\\n" end=60:1
+IDENT 60 9 "out" end=60:12
+DOT 60 12 "." end=60:13
+IDENT 60 13 "push" end=60:17
+LPAREN 60 17 "(" end=60:18
+IDENT 60 18 "line" end=60:22
+RPAREN 60 22 ")" end=60:23
+NEWLINE 61 1 "\\n" end=61:1
+RBRACE 61 5 "}" end=61:6
+NEWLINE 62 1 "\\n" end=62:1
+RETURN 62 5 "return" end=62:11
+IDENT 62 12 "out" end=62:15
+NEWLINE 63 1 "\\n" end=63:1
+RBRACE 63 1 "}" end=63:2
+NEWLINE 64 1 "\\n" end=64:1
+FUN 65 1 "fun" end=65:4
+IDENT 65 5 "main" end=65:9
+LPAREN 65 9 "(" end=65:10
+RPAREN 65 10 ")" end=65:11
+LBRACE 65 12 "{" end=65:13
+NEWLINE 66 1 "\\n" end=66:1
+LET 66 5 "let" end=66:8
+IDENT 66 9 "img" end=66:12
+ASSIGN 66 13 "=" end=66:14
+IDENT 66 15 "scene" end=66:20
+LPAREN 66 20 "(" end=66:21
+INT 66 21 "16" int=16 end=66:23
+RPAREN 66 23 ")" end=66:24
+NEWLINE 67 1 "\\n" end=67:1
+FOR 67 5 "for" end=67:8
+IDENT 67 9 "line" end=67:13
+IN 67 14 "in" end=67:16
+IDENT 67 17 "text_lines" end=67:27
+LPAREN 67 27 "(" end=67:28
+IDENT 67 28 "img" end=67:31
+DOT 67 31 "." end=67:32
+IDENT 67 32 "convert" end=67:39
+LPAREN 67 39 "(" end=67:40
+IDENT 67 40 "Layout" end=67:46
+DOT 67 46 "." end=67:47
+IDENT 67 47 "Gray" end=67:51
+RPAREN 67 51 ")" end=67:52
+RPAREN 67 52 ")" end=67:53
+LBRACE 67 54 "{" end=67:55
+NEWLINE 68 1 "\\n" end=68:1
+IDENT 68 9 "print" end=68:14
+LPAREN 68 14 "(" end=68:15
+IDENT 68 15 "line" end=68:19
+RPAREN 68 19 ")" end=68:20
+NEWLINE 69 1 "\\n" end=69:1
+RBRACE 69 5 "}" end=69:6
+NEWLINE 70 1 "\\n" end=70:1
+LET 72 5 "let" end=72:8
+IDENT 72 9 "corner" end=72:15
+ASSIGN 72 16 "=" end=72:17
+IDENT 72 18 "img" end=72:21
+DOT 72 21 "." end=72:22
+IDENT 72 22 "crop" end=72:26
+LPAREN 72 26 "(" end=72:27
+IDENT 72 27 "image" end=72:32
+DOT 72 32 "." end=72:33
+IDENT 72 33 "rect" end=72:37
+LPAREN 72 37 "(" end=72:38
+INT 72 38 "8" int=8 end=72:39
+COMMA 72 39 "," end=72:40
+INT 72 41 "0" int=0 end=72:42
+COMMA 72 42 "," end=72:43
+INT 72 44 "8" int=8 end=72:45
+COMMA 72 45 "," end=72:46
+INT 72 47 "8" int=8 end=72:48
+RPAREN 72 48 ")" end=72:49
+RPAREN 72 49 ")" end=72:50
+DOT 72 50 "." end=72:51
+IDENT 72 51 "rotate90" end=72:59
+LPAREN 72 59 "(" end=72:60
+RPAREN 72 60 ")" end=72:61
+NEWLINE 73 1 "\\n" end=73:1
+IDENT 73 5 "print" end=73:10
+LPAREN 73 10 "(" end=73:11
+IDENT 73 11 "format" end=73:85
+LPAREN 73 11 "(" end=73:85
+STRING 73 11 "corner {}x{}, top left {}" end=73:85
+COMMA 73 11 "," end=73:85
+IDENT 73 21 "corner" end=73:27
+DOT 73 27 "." end=73:28
+IDENT 73 28 "width" end=73:33
+COMMA 73 11 "," end=73:85
+IDENT 73 36 "corner" end=73:42
+DOT 73 42 "." end=73:43
+IDENT 73 43 "height" end=73:49
+COMMA 73 11 "," end=73:85
+IDENT 73 62 "corner" end=73:68
+DOT 73 68 "." end=73:69
+IDENT 73 69 "color_at" end=73:77
+LPAREN 73 77 "(" end=73:78
+INT 73 78 "0" int=0 end=73:79
+COMMA 73 79 "," end=73:80
+INT 73 81 "0" int=0 end=73:82
+RPAREN 73 82 ")" end=73:83
+RPAREN 73 11 ")" end=73:85
+RPAREN 73 85 ")" end=73:86
+NEWLINE 74 1 "\\n" end=74:1
+LET 76 5 "let" end=76:8
+IDENT 76 9 "q" end=76:10
+ASSIGN 76 11 "=" end=76:12
+IDENT 76 13 "image" end=76:18
+DOT 76 18 "." end=76:19
+IDENT 76 19 "quantize" end=76:27
+LPAREN 76 27 "(" end=76:28
+IDENT 76 28 "img" end=76:31
+COMMA 76 31 "," end=76:32
+INT 76 33 "4" int=4 end=76:34
+RPAREN 76 34 ")" end=76:35
+NEWLINE 77 1 "\\n" end=77:1
+VAR 77 5 "var" end=77:8
+IDENT 77 9 "names" end=77:14
+COLON 77 14 ":" end=77:15
+LBRACKET 77 16 "[" end=77:17
+STR 77 17 "str" end=77:20
+RBRACKET 77 20 "]" end=77:21
+ASSIGN 77 22 "=" end=77:23
+LBRACKET 77 24 "[" end=77:25
+RBRACKET 77 25 "]" end=77:26
+NEWLINE 78 1 "\\n" end=78:1
+FOR 78 5 "for" end=78:8
+IDENT 78 9 "c" end=78:10
+IN 78 11 "in" end=78:13
+IDENT 78 14 "q" end=78:15
+DOT 78 15 "." end=78:16
+IDENT 78 16 "palette" end=78:23
+LBRACE 78 24 "{" end=78:25
+NEWLINE 79 1 "\\n" end=79:1
+IDENT 79 9 "names" end=79:14
+DOT 79 14 "." end=79:15
+IDENT 79 15 "push" end=79:19
+LPAREN 79 19 "(" end=79:20
+IDENT 79 20 "format" end=79:26
+LPAREN 79 20 "(" end=79:26
+STRING 79 20 "{}" end=79:26
+COMMA 79 20 "," end=79:26
+IDENT 79 23 "c" end=79:24
+RPAREN 79 20 ")" end=79:26
+RPAREN 79 26 ")" end=79:27
+NEWLINE 80 1 "\\n" end=80:1
+RBRACE 80 5 "}" end=80:6
+NEWLINE 81 1 "\\n" end=81:1
+IDENT 81 5 "print" end=81:10
+LPAREN 81 10 "(" end=81:11
+IDENT 81 11 "format" end=81:39
+LPAREN 81 11 "(" end=81:39
+STRING 81 11 "palette {}" end=81:39
+COMMA 81 11 "," end=81:39
+IDENT 81 22 "names" end=81:27
+DOT 81 27 "." end=81:28
+IDENT 81 28 "join" end=81:32
+LPAREN 81 32 "(" end=81:33
+STRING 81 33 " " end=81:36
+RPAREN 81 36 ")" end=81:37
+RPAREN 81 11 ")" end=81:39
+RPAREN 81 39 ")" end=81:40
+NEWLINE 82 1 "\\n" end=82:1
+FOR 82 5 "for" end=82:8
+IDENT 82 9 "y" end=82:10
+IN 82 11 "in" end=82:13
+INT 82 14 "0" int=0 end=82:15
+DOTDOT 82 15 ".." end=82:17
+IDENT 82 17 "q" end=82:18
+DOT 82 18 "." end=82:19
+IDENT 82 19 "height" end=82:25
+LBRACE 82 26 "{" end=82:27
+NEWLINE 83 1 "\\n" end=83:1
+VAR 83 9 "var" end=83:12
+IDENT 83 13 "line" end=83:17
+ASSIGN 83 18 "=" end=83:19
+STRING 83 20 "" end=83:22
+NEWLINE 84 1 "\\n" end=84:1
+FOR 84 9 "for" end=84:12
+IDENT 84 13 "x" end=84:14
+IN 84 15 "in" end=84:17
+INT 84 18 "0" int=0 end=84:19
+DOTDOT 84 19 ".." end=84:21
+IDENT 84 21 "q" end=84:22
+DOT 84 22 "." end=84:23
+IDENT 84 23 "width" end=84:28
+LBRACE 84 29 "{" end=84:30
+NEWLINE 85 1 "\\n" end=85:1
+IDENT 85 13 "line" end=85:17
+ASSIGN 85 18 "=" end=85:19
+IDENT 85 20 "line" end=85:24
+PLUS 85 25 "+" end=85:26
+IDENT 85 27 "format" end=85:58
+LPAREN 85 27 "(" end=85:58
+STRING 85 27 "{}" end=85:58
+COMMA 85 27 "," end=85:58
+IDENT 85 30 "q" end=85:31
+DOT 85 31 "." end=85:32
+IDENT 85 32 "indices" end=85:39
+LBRACKET 85 39 "[" end=85:40
+IDENT 85 40 "y" end=85:41
+STAR 85 42 "*" end=85:43
+IDENT 85 44 "q" end=85:45
+DOT 85 45 "." end=85:46
+IDENT 85 46 "width" end=85:51
+PLUS 85 52 "+" end=85:53
+IDENT 85 54 "x" end=85:55
+RBRACKET 85 55 "]" end=85:56
+RPAREN 85 27 ")" end=85:58
+NEWLINE 86 1 "\\n" end=86:1
+RBRACE 86 9 "}" end=86:10
+NEWLINE 87 1 "\\n" end=87:1
+IDENT 87 9 "print" end=87:14
+LPAREN 87 14 "(" end=87:15
+IDENT 87 15 "line" end=87:19
+RPAREN 87 19 ")" end=87:20
+NEWLINE 88 1 "\\n" end=88:1
+RBRACE 88 5 "}" end=88:6
+NEWLINE 89 1 "\\n" end=89:1
+LET 91 5 "let" end=91:8
+IDENT 91 9 "preview" end=91:16
+ASSIGN 91 17 "=" end=91:18
+IDENT 91 19 "image" end=91:24
+DOT 91 24 "." end=91:25
+IDENT 91 25 "ansi" end=91:29
+LPAREN 91 29 "(" end=91:30
+IDENT 91 30 "img" end=91:33
+COMMA 91 33 "," end=91:34
+INT 91 35 "16" int=16 end=91:37
+RPAREN 91 37 ")" end=91:38
+NEWLINE 92 1 "\\n" end=92:1
+IDENT 92 5 "print" end=92:10
+LPAREN 92 10 "(" end=92:11
+IDENT 92 11 "format" end=92:72
+LPAREN 92 11 "(" end=92:72
+STRING 92 11 "preview: {} lines of 16 cells" end=92:72
+COMMA 92 11 "," end=92:72
+IDENT 92 23 "preview" end=92:30
+DOT 92 30 "." end=92:31
+IDENT 92 31 "split" end=92:36
+LPAREN 92 36 "(" end=92:37
+STRING 92 37 "\n" end=92:41
+RPAREN 92 41 ")" end=92:42
+DOT 92 42 "." end=92:43
+IDENT 92 43 "len" end=92:46
+LPAREN 92 46 "(" end=92:47
+RPAREN 92 47 ")" end=92:48
+MINUS 92 49 "-" end=92:50
+INT 92 51 "1" int=1 end=92:52
+RPAREN 92 11 ")" end=92:72
+RPAREN 92 72 ")" end=92:73
+NEWLINE 93 1 "\\n" end=93:1
+IF 93 5 "if" end=93:7
+IDENT 93 8 "process" end=93:15
+DOT 93 15 "." end=93:16
+IDENT 93 16 "args" end=93:20
+LPAREN 93 20 "(" end=93:21
+RPAREN 93 21 ")" end=93:22
+DOT 93 22 "." end=93:23
+IDENT 93 23 "len" end=93:26
+LPAREN 93 26 "(" end=93:27
+RPAREN 93 27 ")" end=93:28
+GT 93 29 ">" end=93:30
+INT 93 31 "1" int=1 end=93:32
+LBRACE 93 33 "{" end=93:34
+NEWLINE 94 1 "\\n" end=94:1
+IDENT 94 9 "print" end=94:14
+LPAREN 94 14 "(" end=94:15
+IDENT 94 15 "preview" end=94:22
+RPAREN 94 22 ")" end=94:23
+NEWLINE 95 1 "\\n" end=95:1
+RBRACE 95 5 "}" end=95:6
+NEWLINE 96 1 "\\n" end=96:1
+RBRACE 96 1 "}" end=96:2
+EOF 97 1 "" end=97:1

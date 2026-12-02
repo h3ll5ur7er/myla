@@ -1,0 +1,4 @@
+(struct "W" [(field "v" (tref "I" []))] [] [(tp "I" [])] false)
+(impl (tref "W" [(tref "I" [])]) [(fun "eq" [(param "other" (tref "W" [(tref "I" [])]))] (tref "bool" []) (block [(vardecl "var" "a" nil (getfield (name "self") "v")) (return (binary "==" (call (getfield (name "a") "next") []) (name "None")))]) [] [] "self" false)] [(tp "I" [(bound "Iterator" [(tref "int" [])])])] "Eq" [])
+(fun "same" [(param "a" (tref "T" [])) (param "b" (tref "T" []))] (tref "bool" []) (block [(return (binary "==" (name "a") (name "b")))]) [] [(tp "T" ["Eq"])] nil false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (name "same") [(structlit "W" [(finit "v" (int 1 nil false))]) (structlit "W" [(finit "v" (int 2 nil false))])])]))]) [] [] nil false)

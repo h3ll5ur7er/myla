@@ -1,0 +1,2 @@
+(actor "Log" [(field "count" (tref "int" []))] [] [(tp "T" [])] false)
+(async-fun "main" [] nil (block [(vardecl "let" "l" nil (structlit "Log" [(finit "count" (int 0 nil false))]))]) [(attr "main" [] nil)] [] nil false)

@@ -54,6 +54,7 @@ The language is defined by its reference documentation, [[Language]] and [[Proje
 
 - **Native code and the other targets:** the self-hosted interpreter's output for the same program, and, for the examples, a hard expectation both are held to (`test_examples_run.EXPECTED`).
 - **Diagnostics:** hard expectations: the error corpus's `//~` directives and, for a file the recordings don't cover, its whole rendered diagnostic in a sibling `.stderr` file (`TestPinnedDiagnostics`); a test's own `assertIn` of a message.
+- **Tokens and syntax trees:** each example's and error-corpus file's pinned token dump and tree (`tests/burn/data/expected/`, [[MYLA-288]]), carried forward from the recordings where they answered; a new or edited file writes its pins with `MYLA_PIN_EXPECTATIONS=1` (`all` rewrites changed ones), read before committing.
 - **The recorded answers** of the retired toolchain ([[Development/Testing#recorded-answers]]) still check the files they cover, the examples as they were at the retirement (`RECORDED_EXAMPLES`) and the recorded snippets; nothing new is held to them, and they shrink as those files change.
 
 ## Decisions

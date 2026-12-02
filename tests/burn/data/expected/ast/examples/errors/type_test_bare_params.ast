@@ -1,0 +1,2 @@
+(fun "double" [(param "n" (tref "int" []))] (tref "int" []) (block [(return (binary "*" (name "n") (int 2 nil false)))]) [(attr "test" [] nil)] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

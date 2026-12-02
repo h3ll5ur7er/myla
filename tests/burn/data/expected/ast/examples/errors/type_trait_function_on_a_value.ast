@@ -1,0 +1,3 @@
+(trait "Zero" [(fun "zero" [] (tref "Self" []) nil [] [] nil false)] [] false)
+(impl (tref "int" []) [(fun "zero" [] (tref "int" []) (block [(return (int 0 nil false))]) [] [] nil false)] [] "Zero" [])
+(fun "main" [] nil (block [(vardecl "let" "n" nil (int 5 nil false)) (exprstmt (call (name "print") [(call (getfield (name "n") "zero") [])]))]) [] [] nil false)

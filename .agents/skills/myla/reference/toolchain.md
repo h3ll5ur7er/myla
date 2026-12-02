@@ -205,6 +205,7 @@ geo = { git = "https://example.org/geo.git", tag = "v1.2" }      # or branch = "
 | `MYLA_REQUIRE_TARGETS=1`, `MYLA_REQUIRE_BROWSER=1` | burn tests | fail instead of skip when clang/lld/llvm-dlltool/qemu/Wine or Playwright are missing (CI sets them) |
 | `MYLA_TEST_TARGET` | burn tests | the target `scripts/test-target.py` runs a suite for |
 | `MYLA_PIN_DIAGNOSTICS=1` | `test_error_corpus` | writes missing `examples/errors/*.stderr` pins |
+| `MYLA_PIN_EXPECTATIONS=1` / `all` | `test_selfhost_lexer`, `test_selfhost_parser` | writes missing token and tree pins of the examples and the error corpus, `tests/burn/data/expected/` (MYLA-288); `all` rewrites changed ones |
 | `MYLA_GENERATED=full`, `MYLA_GENERATED_SEED` | generated burn suites | all cases / another sample than seed 555's; a failure names both (D262) |
 
 ## Runtime semantics a program author meets

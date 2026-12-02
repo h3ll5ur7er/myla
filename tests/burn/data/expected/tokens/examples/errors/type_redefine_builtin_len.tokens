@@ -1,0 +1,18 @@
+FUN 3 1 "fun" end=3:4
+IDENT 3 5 "len" end=3:8
+LPAREN 3 8 "(" end=3:9
+IDENT 3 9 "xs" end=3:11
+COLON 3 11 ":" end=3:12
+LBRACKET 3 13 "[" end=3:14
+IDENT 3 14 "int" end=3:17
+RBRACKET 3 17 "]" end=3:18
+RPAREN 3 18 ")" end=3:19
+ARROW 3 20 "->" end=3:22
+IDENT 3 23 "int" end=3:26
+LBRACE 3 27 "{" end=3:28
+NEWLINE 4 1 "\\n" end=4:1
+RETURN 4 5 "return" end=4:11
+INT 4 12 "0" int=0 end=4:13
+NEWLINE 5 1 "\\n" end=5:1
+RBRACE 5 1 "}" end=5:2
+EOF 6 1 "" end=6:1

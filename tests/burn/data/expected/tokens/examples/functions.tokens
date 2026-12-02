@@ -1,0 +1,314 @@
+HASH 6 1 "#" end=6:2
+IDENT 6 2 "test" end=6:6
+LPAREN 6 6 "(" end=6:7
+INT 6 7 "2" int=2 end=6:8
+COMMA 6 8 "," end=6:9
+INT 6 10 "3" int=3 end=6:11
+RPAREN 6 11 ")" end=6:12
+LBRACKET 6 12 "[" end=6:13
+INT 6 13 "5" int=5 end=6:14
+RBRACKET 6 14 "]" end=6:15
+NEWLINE 7 1 "\\n" end=7:1
+HASH 7 1 "#" end=7:2
+IDENT 7 2 "test" end=7:6
+LPAREN 7 6 "(" end=7:7
+INT 7 7 "0" int=0 end=7:8
+COMMA 7 8 "," end=7:9
+INT 7 10 "0" int=0 end=7:11
+RPAREN 7 11 ")" end=7:12
+LBRACKET 7 12 "[" end=7:13
+INT 7 13 "0" int=0 end=7:14
+RBRACKET 7 14 "]" end=7:15
+NEWLINE 8 1 "\\n" end=8:1
+HASH 8 1 "#" end=8:2
+IDENT 8 2 "test" end=8:6
+LPAREN 8 6 "(" end=8:7
+MINUS 8 7 "-" end=8:8
+INT 8 8 "1" int=1 end=8:9
+COMMA 8 9 "," end=8:10
+INT 8 11 "1" int=1 end=8:12
+RPAREN 8 12 ")" end=8:13
+LBRACKET 8 13 "[" end=8:14
+INT 8 14 "0" int=0 end=8:15
+RBRACKET 8 15 "]" end=8:16
+NEWLINE 9 1 "\\n" end=9:1
+FUN 9 1 "fun" end=9:4
+IDENT 9 5 "add" end=9:8
+LPAREN 9 8 "(" end=9:9
+IDENT 9 9 "a" end=9:10
+COLON 9 10 ":" end=9:11
+IDENT 9 12 "int" end=9:15
+COMMA 9 15 "," end=9:16
+IDENT 9 17 "b" end=9:18
+COLON 9 18 ":" end=9:19
+IDENT 9 20 "int" end=9:23
+RPAREN 9 23 ")" end=9:24
+ARROW 9 25 "->" end=9:27
+IDENT 9 28 "int" end=9:31
+LBRACE 9 32 "{" end=9:33
+NEWLINE 10 1 "\\n" end=10:1
+RETURN 10 5 "return" end=10:11
+IDENT 10 12 "a" end=10:13
+PLUS 10 14 "+" end=10:15
+IDENT 10 16 "b" end=10:17
+NEWLINE 11 1 "\\n" end=11:1
+RBRACE 11 1 "}" end=11:2
+NEWLINE 12 1 "\\n" end=12:1
+HASH 13 1 "#" end=13:2
+IDENT 13 2 "test" end=13:6
+LPAREN 13 6 "(" end=13:7
+INT 13 7 "0" int=0 end=13:8
+RPAREN 13 8 ")" end=13:9
+LBRACKET 13 9 "[" end=13:10
+INT 13 10 "1" int=1 end=13:11
+RBRACKET 13 11 "]" end=13:12
+NEWLINE 14 1 "\\n" end=14:1
+HASH 14 1 "#" end=14:2
+IDENT 14 2 "test" end=14:6
+LPAREN 14 6 "(" end=14:7
+INT 14 7 "1" int=1 end=14:8
+RPAREN 14 8 ")" end=14:9
+LBRACKET 14 9 "[" end=14:10
+INT 14 10 "1" int=1 end=14:11
+RBRACKET 14 11 "]" end=14:12
+NEWLINE 15 1 "\\n" end=15:1
+HASH 15 1 "#" end=15:2
+IDENT 15 2 "test" end=15:6
+LPAREN 15 6 "(" end=15:7
+INT 15 7 "5" int=5 end=15:8
+RPAREN 15 8 ")" end=15:9
+LBRACKET 15 9 "[" end=15:10
+INT 15 10 "120" int=120 end=15:13
+RBRACKET 15 13 "]" end=15:14
+NEWLINE 16 1 "\\n" end=16:1
+FUN 16 1 "fun" end=16:4
+IDENT 16 5 "factorial" end=16:14
+LPAREN 16 14 "(" end=16:15
+IDENT 16 15 "n" end=16:16
+COLON 16 16 ":" end=16:17
+IDENT 16 18 "int" end=16:21
+RPAREN 16 21 ")" end=16:22
+ARROW 16 23 "->" end=16:25
+IDENT 16 26 "int" end=16:29
+LBRACE 16 30 "{" end=16:31
+NEWLINE 17 1 "\\n" end=17:1
+IF 17 5 "if" end=17:7
+IDENT 17 8 "n" end=17:9
+LE 17 10 "<=" end=17:12
+INT 17 13 "1" int=1 end=17:14
+LBRACE 17 15 "{" end=17:16
+NEWLINE 18 1 "\\n" end=18:1
+RETURN 18 9 "return" end=18:15
+INT 18 16 "1" int=1 end=18:17
+NEWLINE 19 1 "\\n" end=19:1
+RBRACE 19 5 "}" end=19:6
+NEWLINE 20 1 "\\n" end=20:1
+RETURN 20 5 "return" end=20:11
+IDENT 20 12 "n" end=20:13
+STAR 20 14 "*" end=20:15
+IDENT 20 16 "factorial" end=20:25
+LPAREN 20 25 "(" end=20:26
+IDENT 20 26 "n" end=20:27
+MINUS 20 28 "-" end=20:29
+INT 20 30 "1" int=1 end=20:31
+RPAREN 20 31 ")" end=20:32
+NEWLINE 21 1 "\\n" end=21:1
+RBRACE 21 1 "}" end=21:2
+NEWLINE 22 1 "\\n" end=22:1
+HASH 25 1 "#" end=25:2
+IDENT 25 2 "test" end=25:6
+LPAREN 25 6 "(" end=25:7
+INT 25 7 "0" int=0 end=25:8
+COMMA 25 8 "," end=25:9
+INT 25 10 "1" int=1 end=25:11
+RPAREN 25 11 ")" end=25:12
+LBRACKET 25 12 "[" end=25:13
+INT 25 13 "1" int=1 end=25:14
+RBRACKET 25 14 "]" end=25:15
+NEWLINE 26 1 "\\n" end=26:1
+HASH 26 1 "#" end=26:2
+IDENT 26 2 "test" end=26:6
+LPAREN 26 6 "(" end=26:7
+INT 26 7 "5" int=5 end=26:8
+COMMA 26 8 "," end=26:9
+INT 26 10 "1" int=1 end=26:11
+RPAREN 26 11 ")" end=26:12
+LBRACKET 26 12 "[" end=26:13
+INT 26 13 "120" int=120 end=26:16
+RBRACKET 26 16 "]" end=26:17
+NEWLINE 27 1 "\\n" end=27:1
+FUN 27 1 "fun" end=27:4
+IDENT 27 5 "factorial_acc" end=27:18
+LPAREN 27 18 "(" end=27:19
+IDENT 27 19 "n" end=27:20
+COLON 27 20 ":" end=27:21
+IDENT 27 22 "int" end=27:25
+COMMA 27 25 "," end=27:26
+IDENT 27 27 "acc" end=27:30
+COLON 27 30 ":" end=27:31
+IDENT 27 32 "int" end=27:35
+RPAREN 27 35 ")" end=27:36
+ARROW 27 37 "->" end=27:39
+IDENT 27 40 "int" end=27:43
+LBRACE 27 44 "{" end=27:45
+NEWLINE 28 1 "\\n" end=28:1
+IF 28 5 "if" end=28:7
+IDENT 28 8 "n" end=28:9
+LE 28 10 "<=" end=28:12
+INT 28 13 "1" int=1 end=28:14
+LBRACE 28 15 "{" end=28:16
+NEWLINE 29 1 "\\n" end=29:1
+RETURN 29 9 "return" end=29:15
+IDENT 29 16 "acc" end=29:19
+NEWLINE 30 1 "\\n" end=30:1
+RBRACE 30 5 "}" end=30:6
+NEWLINE 31 1 "\\n" end=31:1
+BECOME 31 5 "become" end=31:11
+IDENT 31 12 "factorial_acc" end=31:25
+LPAREN 31 25 "(" end=31:26
+IDENT 31 26 "n" end=31:27
+MINUS 31 28 "-" end=31:29
+INT 31 30 "1" int=1 end=31:31
+COMMA 31 31 "," end=31:32
+IDENT 31 33 "acc" end=31:36
+STAR 31 37 "*" end=31:38
+IDENT 31 39 "n" end=31:40
+RPAREN 31 40 ")" end=31:41
+NEWLINE 32 1 "\\n" end=32:1
+RBRACE 32 1 "}" end=32:2
+NEWLINE 33 1 "\\n" end=33:1
+HASH 34 1 "#" end=34:2
+IDENT 34 2 "test" end=34:6
+LPAREN 34 6 "(" end=34:7
+INT 34 7 "10" int=10 end=34:9
+RPAREN 34 9 ")" end=34:10
+LBRACKET 34 10 "[" end=34:11
+TRUE 34 11 "true" end=34:15
+RBRACKET 34 15 "]" end=34:16
+NEWLINE 35 1 "\\n" end=35:1
+HASH 35 1 "#" end=35:2
+IDENT 35 2 "test" end=35:6
+LPAREN 35 6 "(" end=35:7
+INT 35 7 "7" int=7 end=35:8
+RPAREN 35 8 ")" end=35:9
+LBRACKET 35 9 "[" end=35:10
+FALSE 35 10 "false" end=35:15
+RBRACKET 35 15 "]" end=35:16
+NEWLINE 36 1 "\\n" end=36:1
+FUN 36 1 "fun" end=36:4
+IDENT 36 5 "is_even" end=36:12
+LPAREN 36 12 "(" end=36:13
+IDENT 36 13 "n" end=36:14
+COLON 36 14 ":" end=36:15
+IDENT 36 16 "int" end=36:19
+RPAREN 36 19 ")" end=36:20
+ARROW 36 21 "->" end=36:23
+BOOL 36 24 "bool" end=36:28
+LBRACE 36 29 "{" end=36:30
+NEWLINE 37 1 "\\n" end=37:1
+IF 37 5 "if" end=37:7
+IDENT 37 8 "n" end=37:9
+EQ 37 10 "==" end=37:12
+INT 37 13 "0" int=0 end=37:14
+LBRACE 37 15 "{" end=37:16
+NEWLINE 38 1 "\\n" end=38:1
+RETURN 38 9 "return" end=38:15
+TRUE 38 16 "true" end=38:20
+NEWLINE 39 1 "\\n" end=39:1
+RBRACE 39 5 "}" end=39:6
+NEWLINE 40 1 "\\n" end=40:1
+BECOME 40 5 "become" end=40:11
+IDENT 40 12 "is_odd" end=40:18
+LPAREN 40 18 "(" end=40:19
+IDENT 40 19 "n" end=40:20
+MINUS 40 21 "-" end=40:22
+INT 40 23 "1" int=1 end=40:24
+RPAREN 40 24 ")" end=40:25
+NEWLINE 41 1 "\\n" end=41:1
+RBRACE 41 1 "}" end=41:2
+NEWLINE 42 1 "\\n" end=42:1
+HASH 43 1 "#" end=43:2
+IDENT 43 2 "test" end=43:6
+LPAREN 43 6 "(" end=43:7
+INT 43 7 "7" int=7 end=43:8
+RPAREN 43 8 ")" end=43:9
+LBRACKET 43 9 "[" end=43:10
+TRUE 43 10 "true" end=43:14
+RBRACKET 43 14 "]" end=43:15
+NEWLINE 44 1 "\\n" end=44:1
+FUN 44 1 "fun" end=44:4
+IDENT 44 5 "is_odd" end=44:11
+LPAREN 44 11 "(" end=44:12
+IDENT 44 12 "n" end=44:13
+COLON 44 13 ":" end=44:14
+IDENT 44 15 "int" end=44:18
+RPAREN 44 18 ")" end=44:19
+ARROW 44 20 "->" end=44:22
+BOOL 44 23 "bool" end=44:27
+LBRACE 44 28 "{" end=44:29
+NEWLINE 45 1 "\\n" end=45:1
+IF 45 5 "if" end=45:7
+IDENT 45 8 "n" end=45:9
+EQ 45 10 "==" end=45:12
+INT 45 13 "0" int=0 end=45:14
+LBRACE 45 15 "{" end=45:16
+NEWLINE 46 1 "\\n" end=46:1
+RETURN 46 9 "return" end=46:15
+FALSE 46 16 "false" end=46:21
+NEWLINE 47 1 "\\n" end=47:1
+RBRACE 47 5 "}" end=47:6
+NEWLINE 48 1 "\\n" end=48:1
+BECOME 48 5 "become" end=48:11
+IDENT 48 12 "is_even" end=48:19
+LPAREN 48 19 "(" end=48:20
+IDENT 48 20 "n" end=48:21
+MINUS 48 22 "-" end=48:23
+INT 48 24 "1" int=1 end=48:25
+RPAREN 48 25 ")" end=48:26
+NEWLINE 49 1 "\\n" end=49:1
+RBRACE 49 1 "}" end=49:2
+NEWLINE 50 1 "\\n" end=50:1
+FUN 51 1 "fun" end=51:4
+IDENT 51 5 "main" end=51:9
+LPAREN 51 9 "(" end=51:10
+RPAREN 51 10 ")" end=51:11
+LBRACE 51 12 "{" end=51:13
+NEWLINE 52 1 "\\n" end=52:1
+IDENT 52 5 "print" end=52:10
+LPAREN 52 10 "(" end=52:11
+IDENT 52 11 "add" end=52:14
+LPAREN 52 14 "(" end=52:15
+INT 52 15 "2" int=2 end=52:16
+COMMA 52 16 "," end=52:17
+INT 52 18 "3" int=3 end=52:19
+RPAREN 52 19 ")" end=52:20
+RPAREN 52 20 ")" end=52:21
+NEWLINE 53 1 "\\n" end=53:1
+IDENT 53 5 "print" end=53:10
+LPAREN 53 10 "(" end=53:11
+IDENT 53 11 "factorial" end=53:20
+LPAREN 53 20 "(" end=53:21
+INT 53 21 "5" int=5 end=53:22
+RPAREN 53 22 ")" end=53:23
+RPAREN 53 23 ")" end=53:24
+NEWLINE 54 1 "\\n" end=54:1
+IDENT 54 5 "print" end=54:10
+LPAREN 54 10 "(" end=54:11
+IDENT 54 11 "factorial_acc" end=54:24
+LPAREN 54 24 "(" end=54:25
+INT 54 25 "5" int=5 end=54:26
+COMMA 54 26 "," end=54:27
+INT 54 28 "1" int=1 end=54:29
+RPAREN 54 29 ")" end=54:30
+RPAREN 54 30 ")" end=54:31
+NEWLINE 55 1 "\\n" end=55:1
+IDENT 55 5 "print" end=55:10
+LPAREN 55 10 "(" end=55:11
+IDENT 55 11 "is_even" end=55:18
+LPAREN 55 18 "(" end=55:19
+INT 55 19 "100000" int=100000 end=55:25
+RPAREN 55 25 ")" end=55:26
+RPAREN 55 26 ")" end=55:27
+NEWLINE 56 1 "\\n" end=56:1
+RBRACE 56 1 "}" end=56:2
+EOF 57 1 "" end=57:1

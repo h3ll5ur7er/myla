@@ -1,0 +1,2 @@
+(fun "show" [(param "v" (tref "T" []))] (tref "int" []) (block [(return (int 0 nil false))]) [] [(tp "T" ["geo.Show"])] nil false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(int 0 nil false)]))]) [] [] nil false)

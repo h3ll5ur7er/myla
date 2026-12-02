@@ -1,0 +1,5 @@
+(import (ipath 0 ["std" "json"]) nil "json" false)
+(import (ipath 0 ["std" "json"]) [(iitem "Json" nil) (iitem "ToJson" nil)] nil false)
+(struct "Point" [(field "x" (tref "int" [])) (field "y" (tref "int" []))] [(attr "derive" [(name "Json")] nil)] [] false)
+(impl (tref "Point" []) [(fun "to_json" [] (tref "Json" []) (block [(return (call (getfield (name "Json") "Array") [(list [(call (getfield (getfield (name "self") "x") "to_json") []) (call (getfield (getfield (name "self") "y") "to_json") [])])]))]) [] [] "self" false)] [] "ToJson" [])
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (getfield (name "json") "encode") [(structlit "Point" [(finit "x" (int 1 nil false)) (finit "y" (int 2 nil false))])])]))]) [] [] nil false)

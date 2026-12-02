@@ -1,0 +1,14 @@
+FROM 4 1 "from" end=4:5
+IDENT 4 6 "std" end=4:9
+DOT 4 9 "." end=4:10
+IDENT 4 10 "process" end=4:17
+IMPORT 4 18 "import" end=4:24
+IDENT 4 25 "collect" end=4:32
+NEWLINE 5 1 "\\n" end=5:1
+FUN 6 1 "fun" end=6:4
+IDENT 6 5 "main" end=6:9
+LPAREN 6 9 "(" end=6:10
+RPAREN 6 10 ")" end=6:11
+LBRACE 6 12 "{" end=6:13
+RBRACE 6 13 "}" end=6:14
+EOF 7 1 "" end=7:1

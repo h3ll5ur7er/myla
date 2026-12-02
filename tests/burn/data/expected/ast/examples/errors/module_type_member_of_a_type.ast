@@ -1,0 +1,2 @@
+(import (ipath 0 ["std" "deque"]) nil "deque" false)
+(fun "main" [] nil (block [(vardecl "let" "x" (tref "deque.Deque.Item" []) (int 1 nil false)) (exprstmt (call (name "print") [(name "x")]))]) [] [] nil false)

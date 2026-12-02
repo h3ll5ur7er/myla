@@ -1,0 +1,2 @@
+(import (ipath 0 ["std" "set"]) nil "set" false)
+(fun "main" [] nil (block [(vardecl "var" "s" (tref "set.Set" [(ttype [(tref "int" []) (tref "float" [])])]) (call (getfield (name "set") "new") [])) (vardecl "let" "z" nil (float nil)) (vardecl "let" "added" nil (call (getfield (name "s") "insert") [(tuple [(int 1 nil false) (binary "/" (name "z") (name "z"))])]))]) [] [] nil false)

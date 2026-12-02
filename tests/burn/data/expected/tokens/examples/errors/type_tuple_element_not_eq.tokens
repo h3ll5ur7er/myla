@@ -1,0 +1,52 @@
+STRUCT 4 1 "struct" end=4:7
+IDENT 4 8 "Bare" end=4:12
+LBRACE 4 13 "{" end=4:14
+NEWLINE 5 1 "\\n" end=5:1
+IDENT 5 5 "v" end=5:6
+COLON 5 6 ":" end=5:7
+IDENT 5 8 "int" end=5:11
+COMMA 5 11 "," end=5:12
+NEWLINE 6 1 "\\n" end=6:1
+RBRACE 6 1 "}" end=6:2
+NEWLINE 7 1 "\\n" end=7:1
+HASH 8 1 "#" end=8:2
+IDENT 8 2 "main" end=8:6
+NEWLINE 9 1 "\\n" end=9:1
+FUN 9 1 "fun" end=9:4
+IDENT 9 5 "main" end=9:9
+LPAREN 9 9 "(" end=9:10
+RPAREN 9 10 ")" end=9:11
+LBRACE 9 12 "{" end=9:13
+NEWLINE 10 1 "\\n" end=10:1
+LET 10 5 "let" end=10:8
+IDENT 10 9 "a" end=10:10
+ASSIGN 10 11 "=" end=10:12
+LPAREN 10 13 "(" end=10:14
+INT 10 14 "1" int=1 end=10:15
+COMMA 10 15 "," end=10:16
+IDENT 10 17 "Bare" end=10:21
+LBRACE 10 22 "{" end=10:23
+IDENT 10 24 "v" end=10:25
+COLON 10 25 ":" end=10:26
+INT 10 27 "2" int=2 end=10:28
+RBRACE 10 29 "}" end=10:30
+RPAREN 10 30 ")" end=10:31
+NEWLINE 11 1 "\\n" end=11:1
+IDENT 11 5 "print" end=11:10
+LPAREN 11 10 "(" end=11:11
+IDENT 11 11 "a" end=11:12
+EQ 11 13 "==" end=11:15
+LPAREN 11 16 "(" end=11:17
+INT 11 17 "1" int=1 end=11:18
+COMMA 11 18 "," end=11:19
+IDENT 11 20 "Bare" end=11:24
+LBRACE 11 25 "{" end=11:26
+IDENT 11 27 "v" end=11:28
+COLON 11 28 ":" end=11:29
+INT 11 30 "2" int=2 end=11:31
+RBRACE 11 32 "}" end=11:33
+RPAREN 11 33 ")" end=11:34
+RPAREN 11 34 ")" end=11:35
+NEWLINE 12 1 "\\n" end=12:1
+RBRACE 12 1 "}" end=12:2
+EOF 13 1 "" end=13:1

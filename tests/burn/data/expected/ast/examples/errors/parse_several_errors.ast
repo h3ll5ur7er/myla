@@ -1,0 +1,5 @@
+err 15 9 15:9-15:10 parse: expected variable name, found '='
+err 18 18 18:18-18:19 parse: expected an expression, found ')'
+err 21 11 21:11-21:14 parse: expected ':', found 'int'
+err 26 5 26:5-26:8 parse: expected a method ('fun ...') in impl block, found 'let'
+err 36 1 36:1-36:4 parse: expected an expression, found 'fun'

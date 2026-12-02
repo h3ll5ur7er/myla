@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(vardecl "let" "sb" nil (call (name "StringBuilder") [(str "text")]))]) [(attr "main" [] nil)] [] nil false)

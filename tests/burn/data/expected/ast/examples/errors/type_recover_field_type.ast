@@ -1,0 +1,4 @@
+(struct "Pixel" [(field "x" (tref "int" [])) (field "c" (tref "Colour" []))] [] [] false)
+(fun "brightness" [(param "p" (tref "Pixel" []))] (tref "int" []) (block [(return (getfield (getfield (name "p") "c") "level"))]) [] [] nil false)
+(fun "width" [(param "p" (tref "Pixel" []))] (tref "str" []) (block [(return (getfield (name "p") "x"))]) [] [] nil false)
+(fun "main" [] nil (block [(vardecl "let" "p" nil (structlit "Pixel" [(finit "x" (int 1 nil false)) (finit "c" (int 7 nil false))])) (exprstmt (call (name "print") [(call (name "brightness") [(name "p")])]))]) [] [] nil false)

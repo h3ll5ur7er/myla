@@ -1,0 +1,2 @@
+(struct "Node" [(field "value" (tref "int" [])) (field "next" (tref "Node" []))] [] [] false)
+(fun "main" [] nil (block []) [] [] nil false)

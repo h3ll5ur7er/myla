@@ -1,0 +1,2 @@
+(struct "Box" [(field "value" (tref "T" []))] [] [(tp "T" [])] false)
+(fun "main" [] nil (block [(vardecl "let" "b" (tref "Box" [(tref "int" [])]) (structlit "Box" [(finit "value" (str "nope"))])) (exprstmt (call (name "print") [(int 0 nil false)]))]) [] [] nil false)

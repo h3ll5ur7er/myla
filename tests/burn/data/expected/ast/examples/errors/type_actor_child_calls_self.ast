@@ -1,0 +1,4 @@
+(async-fun "twice" [(param "n" (tref "int" []))] (tref "int" []) (block [(return (binary "*" (name "n") (int 2 nil false)))]) [] [] nil false)
+(actor "Store" [(field "xs" (ltype (tref "int" [])))] [] [] false)
+(impl (tref "Store" []) [(fun "size" [] (tref "int" []) (block [(return (call (getfield (getfield (name "self") "xs") "len") []))]) [] [] "self" false) (async-fun "peek" [] (tref "int" []) (block [(vardecl "async" "a" nil (call (name "twice") [(call (getfield (name "self") "size") [])])) (return (await (name "a")))]) [] [] "self" false)] [] nil [])
+(fun "main" [] nil (block []) [] [] nil false)

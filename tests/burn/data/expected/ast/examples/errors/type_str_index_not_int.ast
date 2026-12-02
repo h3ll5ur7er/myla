@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(vardecl "let" "s" nil (str "ab")) (exprstmt (call (name "print") [(cast (index (name "s") (str "x")) (tref "int" []))]))]) [(attr "main" [] nil)] [] nil false)

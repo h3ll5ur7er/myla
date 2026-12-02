@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(for "%for0" (int 0 nil false) (int 3 nil false) (block [(destruct "let" (btuple [(bname "i") (bname "j")]) nil (name "%for0")) (exprstmt (call (name "print") [(binary "+" (name "i") (name "j"))]))]) nil)]) [(attr "main" [] nil)] [] nil false)

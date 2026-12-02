@@ -1,0 +1,3 @@
+(actor "Cell" [(field "value" (tref "T" []))] [] [(tp "T" [])] false)
+(impl (tref "Cell" [(tref "T" [])]) [(fun "set" [(param "v" (tref "T" []))] nil (block [(assign (getfield (name "self") "value") (name "v"))]) [] [] "var self" false)] [(tp "T" [])] nil [])
+(async-fun "main" [] nil (block [(vardecl "let" "c" nil (structlit "Cell" [(finit "value" (int 1 nil false))])) (exprstmt (await (call (getfield (name "c") "set") [(str "one")])))]) [(attr "main" [] nil)] [] nil false)

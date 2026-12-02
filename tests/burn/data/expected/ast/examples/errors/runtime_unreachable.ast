@@ -1,0 +1,2 @@
+(fun "sign" [(param "x" (tref "int" []))] (tref "int" []) (block [(if (binary ">" (name "x") (int 0 nil false)) (block [(return (int 1 nil false))]) nil) (if (binary "<" (name "x") (int 0 nil false)) (block [(return (unary "-" (int 1 nil false)))]) nil) (exprstmt (call (name "unreachable") []))]) [] [] nil false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (name "sign") [(int 0 nil false)])]))]) [] [] nil false)
