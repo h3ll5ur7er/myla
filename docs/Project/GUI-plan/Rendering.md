@@ -57,6 +57,19 @@ What the numbers say:
 - **The same picture from both runners**, to the byte. Golden pictures work as planned ([[Project/GUI-plan/Testing-and-automation]]), but they have to run natively (`myla test --native`): encoding one PNG takes two minutes interpreted.
 - **aarch64 runs Myla code about 5 times slower** than x86-64 on comparable machines ([[MYLA-929]]), so the frame above is 16 ms on a Raspberry Pi class machine until that is found. `float32` arithmetic goes through `float64` on every operation ([[MYLA-950]]), and std.draw's coordinates are `float32`.
 
+## After round 8
+
+Measured again on 2026-12-02, on the round's merged tree (lanes D, F, W, U, T, C, M and the language lanes; the speed lane not yet merged), the same probe and machine, best of two runs:
+
+| Work | 1 December | After round 8 |
+| --- | --- | --- |
+| A whole frame, glyphs cached, 960×640 | 3.2 ms | 0.9 to 1.1 ms |
+| Only the title changed | 0.15 ms | 0.12 to 0.13 ms |
+| A 1920×1080 page of 5,680 glyphs | 16 to 17 ms | 5.3 ms |
+| The probe's picture | | the same bytes |
+
+The gain is std.draw's ([[MYLA-982]]): a solid paint through no path clip blends row by row on the pixel list, with one clip test a mask, and a whole-canvas `clear` keeps its buffer. Every finding of the table below has been built since ([[MYLA-976]] to [[MYLA-982]]), std.window exists with a headless backend and X11 ([[MYLA-985]], [[MYLA-986]]), and std.unicode ([[MYLA-983]]); carets at grapheme clusters are [[MYLA-1050]].
+
 ## What fits as it is
 
 | The GUI needs | std has |
