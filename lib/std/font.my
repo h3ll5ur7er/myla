@@ -1475,6 +1475,9 @@ struct LineRec {
 struct Layouter {
     faces: [Font],
     scales: [float64],
+    // the first face and its scale, the common case's
+    f: Font,
+    s: float64,
     max_w: float64,
     tab_w: float64,
     kerning: bool,
@@ -1500,13 +1503,20 @@ impl Layouter {
         if !self.kerning || fa != b >> 16 {
             return 0.0
         }
+        if fa == 0 {
+            return (self.f.kerning(a, b) as float64) * self.s
+        }
         return (self.faces[fa].kerning(a & 0xFFFF, b & 0xFFFF) as float64) * self.scales[fa]
     }
 
     // The code of `c`'s glyph in the first face that has it, else the
     // first face's `.notdef` (0).
     fun lookup(self, c: char) -> int {
-        for i in 0..self.faces.len() {
+        let g0 = self.f.glyph(c)
+        if g0 != 0 || self.faces.len() == 1 {
+            return g0
+        }
+        for i in 1..self.faces.len() {
             let g = self.faces[i].glyph(c)
             if g != 0 {
                 return (i << 16) | g
@@ -1593,6 +1603,9 @@ impl Layouter {
     fun adv(self, g: int) -> float64 {
         if g < 0 {
             return 0.0
+        }
+        if g < 0x10000 {
+            return (self.f.advance(g) as float64) * self.s
         }
         let fa = g >> 16
         return (self.faces[fa].advance(g & 0xFFFF) as float64) * self.scales[fa]
@@ -1961,7 +1974,7 @@ fun layout_faces(faces: [Font], text: str, px: float32, opts: LayoutOptions) -> 
     for f in faces {
         scales.push((px as float64) / (f.units_per_em as float64))
     }
-    var l = Layouter { faces: faces, scales: scales, max_w: opts.max_width as float64, tab_w: 0.0,
+    var l = Layouter { faces: faces, scales: scales, f: faces[0], s: scales[0], max_w: opts.max_width as float64, tab_w: 0.0,
         kerning: opts.kerning, break_words: opts.break_words, space: 0, items: [], recs: [], first: 0, start: 0,
         pen: 0.0, prev: -1, line_end: 0.0, has_word: false }
     l.space = l.lookup(' ')
