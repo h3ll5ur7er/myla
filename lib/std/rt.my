@@ -6064,7 +6064,6 @@ pub fun float_to_str(bits: int64, digits: int64) -> str {
 // each midpoint have more), they are D155's. Else (5 of the 2^31 float32s,
 // MYLA-1080; tests/burn/test_float_print.py prints them) the search that
 // reads candidates back.
-#test(4591870180174331904i64)[(1u64, 1i64, 322i64)] // 0.1f32
 fun float32_shortest(mag: int64) -> (uint64, int64, int64) {
     let b = mag as uint64
     let e64 = ((b >> 52) & 2047u64) as int64

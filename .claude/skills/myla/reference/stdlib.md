@@ -738,7 +738,7 @@ Import: `import std.num as num`.
   - `pub fun parse_int32(s: str) -> Result<int32, ParseIntError>`, `pub fun parse_int_radix(s: str, radix: int) -> Result<int64, ParseIntError>`
   - `pub fun parse_uint64(s: str) -> Result<uint64, ParseIntError>`, `pub fun parse_uint64_radix(s: str, radix: int) -> Result<uint64, ParseIntError>`
 - Formatting:
-  - `pub fun format_float(x: float64) -> str` (Python repr), `pub fun format_fixed(x: float64, prec: int32) -> str`
+  - `pub fun format_float(x: float64) -> str` (Python repr), `pub fun format_fixed(x: float64, prec: int32) -> str`; `shortest_digits(bits: uint64) -> (uint64, int32)` and `shortest_digits32(bits: uint32)` (Schubfach: the fewest digits that read back, the nearest; `(m, e)` = m × 10^e, MYLA-911, MYLA-1080)
   - `pub fun to_radix(n: int64, radix: int) -> str`, `pub fun to_radix_u64(n: uint64, radix: int) -> str`
   - `pub fun to_hex(n: uint64, width: int = 0) -> str`, `pub fun to_binary(n: uint64, width: int = 0) -> str`
 - Internal (literals): `f64_literal_bits(lexeme: str) -> uint64`, `decimal_bits(m: uint64, e: int32) -> uint64` (std.rt reads printed digits back by it), `f32_round_bits(bits: uint64) -> uint64`, `float_from_bits(bits: uint64) -> float64`, `pow2(k: int32) -> float64`
