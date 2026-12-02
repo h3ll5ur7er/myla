@@ -17,7 +17,7 @@ from std.fs import current_dir
 from .loader import Span
 from .checker import CheckErr, Checker, Type, is_builtin_value, FuncSig, StructInfo, EnumInfo, FieldT, VariantT, Subst, subst_type, subst_get, opt_subst_type, CV, type_name, checker_on, ImplArgs, impl_trait_args, builtin_method
 from .checker import tracks_caller
-from .builtins import code_of, B_PRINT
+from .builtins import code_of, is_mutating_method, B_PRINT
 from .checker import OpImpl, find_op_impl, arith_trait
 from .checker import concrete_op_args, is_op_trait
 from .ir import render_func, verify, moves, IrFunc, Inst
@@ -1747,7 +1747,7 @@ impl CodeGen {
             },
             None => {},
         }
-        if builtin_method(rt, m) { return is_mutating_builtin(m) }
+        if builtin_method(rt, self.builtin_code(m)) { return is_mutating_method(m) }
         return true
     }
 
@@ -4521,13 +4521,6 @@ fun method_part(name: str) -> str {
     return name
 }
 
-#test("sum")[false]
-#test("total")[false]
-#test("length")[false]
-pub fun is_mutating_builtin(n: str) -> bool {
-    return n == "push" || n == "pop" || n == "remove" || n == "append" || n == "append_byte" || n == "append_char"
-}
-
 // Whether running an arm (guard and body) may write to variable `name`,
 // conservatively: an assignment to or into it, a mutating builtin on it, or a
 // method call on it that takes `var self` (`CodeGen.method_may_write`). Myla
@@ -4604,7 +4597,7 @@ pub fun may_write_expr(cg: CodeGen, e: Expr, name: str) -> bool {
         ExprKind.Call(c, args, _) => {
             let writes = match c.kind {
                 ExprKind.GetField(recv, m) => place_root(recv) == name && cg.method_may_write(recv, m),
-                ExprKind.Name(f) => is_mutating_builtin(f) && args.len() > 0 && place_root(args[0]) == name,
+                ExprKind.Name(f) => is_mutating_method(f) && args.len() > 0 && place_root(args[0]) == name,
                 _ => false,
             }
             return writes || may_write_expr(cg, c, name) || may_write_exprs(cg, args, name)

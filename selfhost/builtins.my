@@ -223,6 +223,27 @@ pub fun is_method_code(c: int32) -> bool {
     return c == G_WRAPPING || (c >= B_LEN && c <= B_BUILD && c != B_FORMAT && c != B_STRINGBUILDER)
 }
 
+// Whether the builtin method `m` changes its receiver (`push`, `pop`,
+// `remove`, `append`, `append_byte`, `append_char`): by name, since the
+// checker's and the back end's walks that ask have no table at hand.
+#test("push")[true]
+#test("append_char")[true]
+#test("len")[false]
+#test("sum")[false]
+pub fun is_mutating_method(m: str) -> bool {
+    return m == "push" || m == "pop" || m == "remove" || m == "append" || m == "append_byte" || m == "append_char"
+}
+
+// Whether the builtin method `m` takes nothing but its receiver (its
+// message says `x.m()`).
+#test("len")[true]
+#test("wrapping_neg")[true]
+#test("push")[false]
+#test("wrapping_add")[false]
+pub fun is_receiver_only_method(m: str) -> bool {
+    return m == "len" || m == "pop" || m == "keys" || m == "chars" || m == "build" || m == "wrapping_neg"
+}
+
 // Whether `c` is a raw-memory primitive's, which only the standard library
 // may call (MYLA-162, D117).
 #test(G_RAW_MEMORY)[true]

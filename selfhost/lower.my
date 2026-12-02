@@ -31,10 +31,10 @@ from std.num import f64_literal_bits, f32_round_bits
 from .ast import Expr, ExprKind, Stmt, StmtKind, Block, FunData, ElseTail, ExprOrBlock, MatchArm, Pattern, PatternKind, FieldInit, MapEntry, BindElem, bind_elems, Param, call_targs, is_unread_body, unread_fun
 from .checker import CheckErr, REG_ARG_WORDS, type_name, Type, is_unit, is_slice_expr, from_end_of, slice_parts, is_hole_part, Subst, FuncSig, opt_subst_type, subst_type, builtin_method, int_op_overflows, int_min
 from .checker import tracks_caller
-from .builtins import is_wrapping_code, is_io_call_code, is_raw_memory_code, is_platform_code, is_notify_code, is_rt_function_code, B_STAT, B_EXIT, B_TASKS_WAITING, G_NET, G_RAW_MEMORY
+from .builtins import is_mutating_method, is_wrapping_code, is_io_call_code, is_raw_memory_code, is_platform_code, is_notify_code, is_rt_function_code, B_STAT, B_EXIT, B_TASKS_WAITING, G_NET, G_RAW_MEMORY
 from .checker import arith_trait
 from .checker import is_diverging_builtin
-from .codegen import codegen_on, type_job_name, recv_by_address, may_write_expr, is_mutating_builtin, list_has_str, contains_int, is_actor_t, is_sb_t, is_async_t, CodeGen, LamJob, PartialJob, Cap, DropEntry, tfunc_params, tfunc_ret, is_hole_expr, mangle_fn, is_aggregate, tuple_elems, is_struct_or_enum_t, is_tfunc, is_overloadable_op, arith_method_cg, enum_name_of, is_tstr, is_cmp, place_root, is_aggregate_opt, arms_may_write, is_cell_t, list_elem, is_list_t, is_map_t, is_str_t, map_key, map_val, format_segments, args_have_hole, success_variant, failure_variant
+from .codegen import codegen_on, type_job_name, recv_by_address, may_write_expr, list_has_str, contains_int, is_actor_t, is_sb_t, is_async_t, CodeGen, LamJob, PartialJob, Cap, DropEntry, tfunc_params, tfunc_ret, is_hole_expr, mangle_fn, is_aggregate, tuple_elems, is_struct_or_enum_t, is_tfunc, is_overloadable_op, arith_method_cg, enum_name_of, is_tstr, is_cmp, place_root, is_aggregate_opt, arms_may_write, is_cell_t, list_elem, is_list_t, is_map_t, is_str_t, map_key, map_val, format_segments, args_have_hole, success_variant, failure_variant
 from .util import format_specs, written_type_name
 from .tokens import Note, no_span
 from .ir_x86 import slots_at, frame_size
@@ -4026,7 +4026,7 @@ impl Lower {
                 let mname = format("{}.{}", key, field)
                 // a builtin function called as a method of its first argument
                 // (`xs.push(v)` is `push(xs, v)`, D103, MYLA-221)
-                if !cg.has_func(mname) && builtin_method(cg.type_of(recv.id), field) {
+                if !cg.has_func(mname) && builtin_method(cg.type_of(recv.id), cg.builtin_code(field)) {
                     var all: [Expr] = [recv]
                     for a in args { all.push(a) }
                     return self.call(cg, e, Expr { id: callee.id, line: callee.line, col: callee.col, sp: callee.sp, kind: ExprKind.Name(field) }, all, into)
@@ -8400,7 +8400,7 @@ fun resized_in_expr(e: Expr, acc: [str]) -> [str] {
                     }
                 },
                 ExprKind.Name(f) => {
-                    if is_mutating_builtin(f) && args.len() > 0 {
+                    if is_mutating_method(f) && args.len() > 0 {
                         match args[0].kind {
                             ExprKind.Name(n) => { out.push(n) },
                             _ => {},

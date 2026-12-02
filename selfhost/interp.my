@@ -4146,7 +4146,7 @@ impl Interp {
                 // a builtin function called as a method of its first argument
                 // (`xs.push(v)` is `push(xs, v)`, D103, MYLA-221)
                 if is_method_code(bc) {
-                    let is_builtin = match self.resolved_of(tgt.id) { Some(t) => builtin_method(t, field), None => false }
+                    let is_builtin = match self.resolved_of(tgt.id) { Some(t) => builtin_method(t, bc), None => false }
                     if is_builtin && self.func_idx(format("{}.{}", self.recv_key(tgt), field)) < 0 {
                         var all: [Expr] = [tgt]
                         for a in args { all.push(a) }
