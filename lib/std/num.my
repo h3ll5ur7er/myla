@@ -1161,27 +1161,61 @@ fun pow10_sig_wide(q: int32, low: bool) -> uint64 {
 pub fun shortest_digits(bits: uint64) -> (uint64, int32) {
     let t = bits & 4503599627370495u64           // the 52 bits of the fraction
     let bq = ((bits >> 52) & 2047u64) as int32   // the biased exponent
-    var q: int32 = -1074
-    var c = t
-    if bq != 0 {
-        q = bq - 1075
-        c = t | 4503599627370496u64
-        // an integer below 2^53 is its own shortest decimal
-        if q < 0 && q > -53 {
-            let f = c >> ((-q) as uint64)
-            if (f << ((-q) as uint64)) == c {
-                return without_zeros(f, 0)
-            }
+    if bq == 0 {
+        if t == 0 {
+            return (0u64, 0)
         }
-    } else if t == 0 {
-        return (0u64, 0)
+        return shortest_of(t, -1074, false)
+    }
+    return shortest_of(t | 4503599627370496u64, bq - 1075, t == 0 && bq > 1)
+}
+
+// The shortest decimal of a float32, as `shortest_digits` gives a
+// float64's, of the bits `bits` of a positive finite float32: of the
+// decimals with the fewest digits that read back as it, rounded to a
+// float32 directly, the nearest, the even one of two as near (as Java's
+// `Float.toString`, Ryū's `f2s` and numpy's repr write it). Read as a
+// float64 and then rounded, as a literal is (D155), the same digits read
+// back: the double rounding moves no float32's shortest digits (all 2^31
+// bit patterns checked, MYLA-1080).
+#test(1065353216u32)[(1u64, 0)] // 1
+#test(1036831949u32)[(1u64, -1)] // 0.1f32
+#test(1u32)[(1u64, -45)] // the least subnormal, 1.4e-45
+#test(2139095039u32)[(34028235u64, 31)] // the greatest float32
+#test(1259902592u32)[(1u64, 7)] // 1e7
+#test(1343554297u32)[(1u64, 10)] // 1e10f32
+#test(8388608u32)[(11754944u64, -45)] // the least normal
+#test(0u32)[(0u64, 0)]
+pub fun shortest_digits32(bits: uint32) -> (uint64, int32) {
+    let t = (bits & 8388607u32) as uint64        // the 23 bits of the fraction
+    let bq = ((bits >> 23) & 255u32) as int32    // the biased exponent
+    if bq == 0 {
+        if t == 0 {
+            return (0u64, 0)
+        }
+        return shortest_of(t, -149, false)
+    }
+    return shortest_of(t | 8388608u64, bq - 150, t == 0 && bq > 1)
+}
+
+// Schubfach for the float `c` times 2 to the `q` (c below 2^53), whose gap
+// to the float below is half the gap above when `narrow_below` (a power of
+// two past the least exponent): the shortest decimal of its interval of
+// reading back, the nearest (MYLA-911; a float32's, MYLA-1080).
+fun shortest_of(c: uint64, q: int32, narrow_below: bool) -> (uint64, int32) {
+    // an integer below 2^53 is its own shortest decimal
+    if q < 0 && q > -53 {
+        let f = c >> ((-q) as uint64)
+        if (f << ((-q) as uint64)) == c {
+            return without_zeros(f, 0)
+        }
     }
     let out = c & 1u64
     let cb = c << 2
     let cbr = cb + 2u64
     var cbl = cb - 2u64
     var k: int32 = 0
-    if c != 4503599627370496u64 || q == -1074 {
+    if !narrow_below {
         k = (((q as int64) * 661971961083i64) >> 41) as int32           // floor(log10(2^q))
     } else {
         // a power of two: the gap below is half the gap above

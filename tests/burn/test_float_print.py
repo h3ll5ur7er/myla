@@ -68,6 +68,12 @@ _DOUBLES = [x for x in _DOUBLES if x == x and abs(x) != float("inf")]
 _SINGLES = [_f32(x) for x in (0.1, 0.2, 0.3, 1.0, 3.4028234663852886e38, 1.401298464324817e-45, 16777216.0, 1e-5,
                               3.14159, 123456.789, 1e10, 0.001)]
 _SINGLES += [_f32(_rng.uniform(0, 100)) for _ in range(60)]
+# the five float32s of all 2^31 whose digits the search that read candidates
+# back and Schubfach (rounding to the float32 directly) gave otherwise
+# (MYLA-1080): `7.038531e-26` reads back as the second only once read as a
+# float64 first (D155), so the first is `7.0385307e-26`; the search wrote
+# `1.01946066e-16`, `6.2038204e30` and `6.2038204e31`, a unit off the nearest
+_SINGLES += [struct.unpack("f", struct.pack("I", b))[0] for b in (363742205, 363742206, 619385430, 1922865984, 1950597648)]
 
 
 def _program() -> str:
@@ -128,6 +134,13 @@ _RANDOM_BITS = [b for b in (_rng849.getrandbits(64) for _ in range(220)) if (b >
 # finds the digits without reading any back, 611,769 (callgrind, 2026-12-02,
 # the program without the floats 486; MYLA-911): about twice that
 PRINT_BOUND = 1_200_000
+# 200 float32s of random bits (MYLA-1080): their search read candidates back,
+# 1,419,734 instructions natively (callgrind, 2026-12-02 on a4defa7b; the
+# program without the printing 12,317); Schubfach's digits, checked against the
+# float32 midpoints around them, 559,124 since: about twice that
+_rng1080 = random.Random(1080)
+_RANDOM_BITS32 = [b for b in (_rng1080.getrandbits(31) for _ in range(220)) if (b >> 23) & 255 != 255][:200]
+PRINT_BOUND32 = 1_200_000
 _EDGE_BITS = [c for e in range(0, 2047, 3) for c in ((e << 52) - 1, e << 52, (e << 52) + 1) if 0 < c < (2047 << 52)]
 # Subnormals (MYLA-910): two whose shortest digits that read back were
 # printed a unit off the nearest ones, 3.800032974362634e-309 for repr's
@@ -137,6 +150,13 @@ _SUBNORMAL_BITS = ([769135236653079, 198124887009477] + [_rng910.getrandbits(52)
                    [struct.unpack("<Q", struct.pack("<d", float(f"{_rng910.randint(1, 10 ** 16)}e{_rng910.randint(-340, -309)}")))[0]
                     for _ in range(150)])
 _SUBNORMAL_BITS = [b for b in _SUBNORMAL_BITS if 0 < b < (1 << 52)]
+
+
+def _bits32_program(bits: list[int]) -> str:
+    """A program printing the float32 of each of `bits`."""
+    rows = ",\n".join("        " + ", ".join(f"{b}u32" for b in bits[i:i + 4]) for i in range(0, len(bits), 4))
+    return ("import std.float as float\n\nfun main() {\n    let bits: [uint32] = [\n" + rows +
+            ",\n    ]\n    for b in bits {\n        print(float.from_bits32(b))\n    }\n}\n")
 
 
 def _bits_program(bits: list[int], format_float: bool) -> str:
@@ -182,6 +202,21 @@ class FloatPrint(unittest.TestCase):
             self.assertEqual(out, "".join(_print_form(_f64(b)) + "\n" for b in _RANDOM_BITS))
             n = instructions([binary], tmp)
             self.assertLessEqual(n, PRINT_BOUND, f"printing 200 floats ran {n:,} instructions (by {COUNTER})")
+
+    def test_random_float32s_in_both_runners(self):
+        # the fewest digits that read back as each float32 (D155), the
+        # nearest of them (MYLA-1080)
+        want = "".join(_shown(struct.unpack("<f", struct.pack("<I", b))[0], True) + "\n" for b in _RANDOM_BITS32)
+        self.assertEqual(run_source_both_now(_bits32_program(_RANDOM_BITS32)), (want, "", 0))
+
+    @unittest.skipUnless(COUNTER, "no instruction counter (valgrind or perf) here")
+    def test_random_float32s_print_in_few_instructions(self):
+        # 200 float32s of random bits, natively (MYLA-1080)
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = os.path.join(tmp, "prog")
+            native_build(Program(write_program(tmp, _bits32_program(_RANDOM_BITS32))), binary)
+            n = instructions([binary], tmp)
+            self.assertLessEqual(n, PRINT_BOUND32, f"printing 200 float32s ran {n:,} instructions (by {COUNTER})")
 
 
 if __name__ == "__main__":

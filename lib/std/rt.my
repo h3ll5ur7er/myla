@@ -5940,9 +5940,9 @@ pub fun fmod(xb: int64, yb: int64) -> int64 {
 
 // `__float_to_str`: the float64 of the bits `bits` in the fewest significant
 // digits, up to `digits`, that read back as it, the nearest of them (D155;
-// `digits` is 9 for a float32, whose digits read back as that float32, 17
-// for a float64, whose std.num's `shortest_digits` finds), trailing zeros
-// dropped:
+// `digits` is 9 for a float32, whose digits read back as that float32 and
+// `float32_shortest` finds, 17 for a float64, whose std.num's
+// `shortest_digits` finds), trailing zeros dropped:
 // plain digits up to its units, then a point and the rest, or `0.` and zeros
 // before them for a magnitude below 1; below 1e-4 and from 1e16 on, its
 // digits with a point after the first and the exponent (`1.5e-7`, `1e300`).
@@ -5978,6 +5978,11 @@ pub fun float_to_str(bits: int64, digits: int64) -> str {
             rest = rest / 10u64
         }
         at = (d.1 as int64) + n - 1 + 323
+    } else if digits == 9 {
+        let f = float32_shortest(mag)
+        m = f.0
+        n = f.1
+        at = f.2
     } else {
         let f = float32_digits(mag, digits)
         m = f.0
@@ -6046,6 +6051,93 @@ pub fun float_to_str(bits: int64, digits: int64) -> str {
         }
     }
     return __str_of(p)
+}
+
+// A float32's fewest digits that read back as it (D155: read as a float64
+// and rounded), of the float64 bits `mag` of a positive float32: the
+// digits without trailing zeros, their count and the index of their
+// exponent (`at`, 323 for 10^0). Schubfach's (std.num's
+// `shortest_digits32`, which rounds a decimal to the float32 directly),
+// unless the double rounding can change them: only a decimal that rounds
+// to a float32 midpoint around it as a float64 reads back otherwise, so
+// when no decimal of as few digits does (the shortest that read back as
+// each midpoint have more), they are D155's. Else (5 of the 2^31 float32s,
+// MYLA-1080; tests/burn/test_float_print.py prints them) the search that
+// reads candidates back.
+fun float32_shortest(mag: int64) -> (uint64, int64, int64) {
+    let b = mag as uint64
+    let e64 = ((b >> 52) & 2047u64) as int64
+    // the float32's exponent of its last bit: 2^q its gap above
+    var q = e64 - 1023 - 23
+    if q < -149 {
+        q = -149
+    }
+    let x = f64_of(b)
+    let half = f64_of(((q - 1 + 1023) as uint64) << 52)
+    // below a power of two past the least normal, the gap is half as wide
+    let below = if (b & 4503599627370495u64) == 0u64 && q > -149 { half * 0.5 } else { half }
+    let d = num.shortest_digits32(f32_bits(b))
+    var n: int64 = 1
+    var rest = d.0 / 10u64
+    while rest > 0u64 {
+        n += 1
+        rest = rest / 10u64
+    }
+    let lo = x - below
+    let hi = x + half
+    if (near_grid(lo, d.1 as int64) && fewest_digits(__f64_bits(lo)) <= n) ||
+        (near_grid(hi, d.1 as int64) && fewest_digits(__f64_bits(hi)) <= n) {
+        return float32_digits(mag, 9)
+    }
+    return (d.0, n, (d.1 as int64) + n - 1 + 323)
+}
+
+// Whether `v` (a float32 midpoint, positive) lies within 10^-4 of a
+// multiple of 10^(e - 1), in units of it: a decimal of the digits at
+// exponent `e`, or fewer, can lie within half a float64's gap of it only
+// then (the scaling by a power of ten is off by less than 10^-5 of a unit
+// at the 10^10 units a float32 has at most), so the exact check is left
+// for those (about one midpoint in 5,000).
+fun near_grid(v: float64, e: int64) -> bool {
+    let p = 1 - e
+    var y = v
+    if p >= 0 {
+        y = v * pow10_hi(323 + p)
+    } else {
+        y = v / pow10_hi(323 - p)
+    }
+    let f = y - ((y as int64) as float64)
+    return f < 0.0001 || f > 0.9999
+}
+
+// The float32 bits of a float32's float64 bits `b`.
+#test(4607182418800017408u64)[1065353216u32] // 1
+#test(3936146074321813504u64)[1u32] // the least subnormal
+fun f32_bits(b: uint64) -> uint32 {
+    let sign = ((b >> 63) as uint32) << 31u32
+    let e64 = ((b >> 52) & 2047u64) as int64
+    let frac = b & 4503599627370495u64
+    if e64 >= 897 {
+        return sign | (((e64 - 896) as uint32) << 23u32) | ((frac >> 29u64) as uint32)
+    }
+    if e64 == 0 {
+        return sign
+    }
+    return sign | (((frac | 4503599627370496u64) >> ((926 - e64) as uint64)) as uint32)
+}
+
+// How many digits the shortest decimal that reads back as the float64 of
+// the bits `b` has.
+#test(4607182418800017408u64)[1i64]
+#test(4591870180066957722u64)[1i64]
+fun fewest_digits(b: uint64) -> int64 {
+    var m = num.shortest_digits(b).0
+    var n: int64 = 1
+    while m >= 10u64 {
+        n += 1
+        m = m / 10u64
+    }
+    return n
 }
 
 // A float32's fewest digits, up to `digits`, that read back as it (D155:

@@ -2376,6 +2376,44 @@ pub fun text_size(s: str, scale: int = 1) -> (int, int) {
     return (w as int, h as int)
 }
 
+// The steps `k0` to `k1` (an empty range when `k1 < k0`) of a walk from
+// `p0` by `dir` (1 or -1), `n` steps long, that stand within the `len`
+// pixels from `lo` (a clip's side).
+#test(0i64, 1i64, 10i64, 2, 3)[(2i64, 4i64)]
+#test(0i64, -1i64, 10i64, -4, 3)[(2i64, 4i64)]
+#test(-2000000000i64, 1i64, 4000000000i64, 0, 8)[(2000000000i64, 2000000007i64)]
+#test(5i64, 1i64, 10i64, 0, 3)[(0i64, -3i64)]
+fun steps_within(p0: int64, dir: int64, n: int64, lo: int, len: int) -> (int64, int64) {
+    let a = lo as int64
+    let b = a + (len as int64) - 1
+    var k0 = if dir > 0 { a - p0 } else { p0 - b }
+    var k1 = if dir > 0 { b - p0 } else { p0 - a }
+    if k0 < 0 {
+        k0 = 0
+    }
+    if k1 > n {
+        k1 = n
+    }
+    return (k0, k1)
+}
+
+// `b * k` divided by `d` as a quotient and a remainder, without overflow
+// for `b <= d < 2^33` and `0 <= k < 2^33`: `k` in two parts, each product
+// within 2^53.
+#test(3i64, 5i64, 4i64)[(3i64, 3i64)]
+#test(4294967295i64, 4294967295i64, 4294967295i64)[(4294967295i64, 0i64)]
+#test(14i64, 2147483647i64, 4294967295i64)[(6i64, 4294967288i64)]
+#test(1i64, 2000000000i64, 4000000000i64)[(0i64, 2000000000i64)]
+fun mul_div(b: int64, k: int64, d: int64) -> (int64, int64) {
+    let hi = k >> 20
+    let lo = k & 0xFFFFF
+    let t = b * hi
+    let q1 = t / d
+    let r1 = t % d
+    let u = (r1 << 20) + b * lo
+    return (q1 * 1048576 + u / d, u % d)
+}
+
 impl Canvas {
     // Sets the pixel `(x, y)` to `color`, alpha included (no blending);
     // nothing outside the clip, and mixed as `clear` mixes where a clip
@@ -2416,29 +2454,45 @@ impl Canvas {
     }
 
     // A line of whole pixels from `(x0, y0)` to `(x1, y1)`, both ends
-    // included (Bresenham's), `color` blended onto each.
+    // included (Bresenham's), `color` blended onto each. Only the part
+    // within the clip's bounds is walked (MYLA-1061): the walk's pixel
+    // after k steps along the longer axis (of length `a`, the shorter's `b`)
+    // is k and floor((2bk + a) / 2a), so the walk starts at the clip's edge
+    // with that quotient and its remainder, and stops at the other.
     fun line_aliased(var self, x0: int, y0: int, x1: int, y1: int, color: Color) {
-        // the distances and the error in int64: ends far apart don't overflow
+        // the distances in int64: ends far apart don't overflow
         let dx = if x1 > x0 { (x1 as int64) - (x0 as int64) } else { (x0 as int64) - (x1 as int64) }
-        let dy = if y1 > y0 { (y0 as int64) - (y1 as int64) } else { (y1 as int64) - (y0 as int64) }
-        let sx = if x0 < x1 { 1 } else { -1 }
-        let sy = if y0 < y1 { 1 } else { -1 }
-        var err = dx + dy
-        var x = x0
-        var y = y0
-        while true {
-            self.put_pixel(x, y, color)
-            if x == x1 && y == y1 {
-                break
+        let dy = if y1 > y0 { (y1 as int64) - (y0 as int64) } else { (y0 as int64) - (y1 as int64) }
+        let sx = if x0 < x1 { 1i64 } else { -1i64 }
+        let sy = if y0 < y1 { 1i64 } else { -1i64 }
+        let r = self.clip_bounds()
+        if dx >= dy {
+            if dx == 0 {
+                self.put_pixel(x0, y0, color)
+                return
             }
-            let e2 = 2 * err
-            if e2 >= dy {
-                err += dy
-                x += sx
+            let (k0, k1) = steps_within(x0 as int64, sx, dx, r.x, r.w)
+            var (q, rem) = mul_div(dy, k0, dx)
+            for k in k0..k1 + 1 {
+                let up = if 2 * rem >= dx { 1i64 } else { 0i64 }
+                self.put_pixel(((x0 as int64) + sx * k) as int, ((y0 as int64) + sy * (q + up)) as int, color)
+                rem += dy
+                if rem >= dx {
+                    rem -= dx
+                    q += 1
+                }
             }
-            if e2 <= dx {
-                err += dx
-                y += sy
+        } else {
+            let (k0, k1) = steps_within(y0 as int64, sy, dy, r.y, r.h)
+            var (q, rem) = mul_div(dx, k0, dy)
+            for k in k0..k1 + 1 {
+                let up = if 2 * rem >= dy { 1i64 } else { 0i64 }
+                self.put_pixel(((x0 as int64) + sx * (q + up)) as int, ((y0 as int64) + sy * k) as int, color)
+                rem += dx
+                if rem >= dy {
+                    rem -= dy
+                    q += 1
+                }
             }
         }
     }
@@ -2831,6 +2885,109 @@ fun pixel_art() {
     var big = blank(12, 20, black)
     big.text_bitmap("A", 0, 0, white, 2)
     assert(px(big, 2, 2) == white && px(big, 3, 3) == white && px(big, 0, 2) == black)
+}
+
+// The pixels lit (not black) on a canvas, row by row.
+fun lit_pixels(c: Canvas) -> [(int, int)] {
+    var out: [(int, int)] = []
+    for y in 0..c.image.height {
+        for x in 0..c.image.width {
+            if c.image.data[(y * c.image.width + x) * 4] != 0u8 {
+                out.push((x, y))
+            }
+        }
+    }
+    return out
+}
+
+// The pixels Bresenham's walk from `(x0, y0)` to `(x1, y1)` lights within a
+// `w` by `h` canvas, row by row: `line_aliased` as it was before it
+// started at the clip (MYLA-1061), the reference of the cases below.
+fun walked_line(x0: int, y0: int, x1: int, y1: int, w: int, h: int) -> [(int, int)] {
+    var on: [bool] = []
+    for i in 0..w * h {
+        on.push(false)
+    }
+    let dx = if x1 > x0 { x1 - x0 } else { x0 - x1 }
+    let dy = if y1 > y0 { y0 - y1 } else { y1 - y0 }
+    let sx = if x0 < x1 { 1 } else { -1 }
+    let sy = if y0 < y1 { 1 } else { -1 }
+    var err = dx + dy
+    var x = x0
+    var y = y0
+    while true {
+        if x >= 0 && y >= 0 && x < w && y < h {
+            on[y * w + x] = true
+        }
+        if x == x1 && y == y1 {
+            break
+        }
+        let e2 = 2 * err
+        if e2 >= dy {
+            err += dy
+            x += sx
+        }
+        if e2 <= dx {
+            err += dx
+            y += sy
+        }
+    }
+    var out: [(int, int)] = []
+    for i in 0..w * h {
+        if on[i] {
+            out.push((i % w, i / w))
+        }
+    }
+    return out
+}
+
+// `line_aliased` walks only the part of its line inside the clip, and
+// lights the pixels the whole walk lights there (MYLA-1061).
+#test
+fun clipped_lines() {
+    let black = image.rgb(0u8, 0u8, 0u8)
+    let white = image.rgb(255u8, 255u8, 255u8)
+    // ends in and around a 9 by 7 canvas, every direction and slope
+    var seed = 12345
+    for i in 0..300 {
+        var e: [int] = []
+        for k in 0..4 {
+            seed = seed.wrapping_mul(1103515245).wrapping_add(12345) & 0x7FFFFFFF
+            e.push((seed >> 8) % 31 - 11)
+        }
+        var c = blank(9, 7, black)
+        c.line_aliased(e[0], e[1], e[2], e[3], white)
+        assert(lit_pixels(c) == walked_line(e[0], e[1], e[2], e[3], 9, 7))
+    }
+    // a clip inside the canvas
+    var k = blank(9, 7, black)
+    k.clip = Rect { x: 2, y: 1, w: 4, h: 4 }
+    k.line_aliased(-3, 6, 11, 0, white)
+    var want: [(int, int)] = []
+    for p in walked_line(-3, 6, 11, 0, 9, 7) {
+        if p.0 >= 2 && p.0 < 6 && p.1 >= 1 && p.1 < 5 {
+            want.push(p)
+        }
+    }
+    assert(want.len() > 0 && lit_pixels(k) == want)
+    // ends two to four billion pixels apart: the pixels on the canvas, at once
+    var c = blank(8, 8, black)
+    c.line_aliased(-2000000000, 3, 2000000000, 4, white)
+    assert(lit_pixels(c) == [(0, 4), (1, 4), (2, 4), (3, 4), (4, 4), (5, 4), (6, 4), (7, 4)])
+    c = blank(8, 8, black)
+    c.line_aliased(5, 2147483647, 2, -2147483648, white)
+    assert(lit_pixels(c) == [(4, 0), (4, 1), (4, 2), (4, 3), (4, 4), (4, 5), (4, 6), (4, 7)])
+    c = blank(8, 8, black)
+    c.line_aliased(-2147483648, -2147483648, 2147483647, 2147483647, white)
+    assert(lit_pixels(c) == [(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (6, 6), (7, 7)])
+    c = blank(8, 8, black)
+    c.line_aliased(2147483647, -5, -2147483648, 9, white)
+    assert(lit_pixels(c) == [(0, 2), (1, 2), (2, 2), (3, 2), (4, 2), (5, 2), (6, 2), (7, 2)])
+    // a point, and a line that misses the canvas
+    c = blank(8, 8, black)
+    c.line_aliased(3, 3, 3, 3, white)
+    c.line_aliased(-5, -5, 2147483647, -1, white)
+    assert(lit_pixels(c) == [(3, 3)])
 }
 
 // Points that are not finite, huge or far outside: drawing them ends

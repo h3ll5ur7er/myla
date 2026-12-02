@@ -100,6 +100,8 @@ The full mappings of the UCD, without a language's tailoring: `to_upper("ß")` i
 
 `char_width` is not [[Language/Standard-library/Term]]'s `char_width`, which is a short list of ranges: the two differ on 11,054 scalars (10,964 of them assigned), so std.term keeps its own until a decision says otherwise ([[MYLA-1070]]).
 
+[[Language/Standard-library/Font]]'s layouts use `grapheme_ranges` for their caret stops and `line_breaks` for where a wrapped line may end ([[MYLA-1050]]).
+
 ## The tables
 
 Myla's constants hold scalars and strings, so every table is a `str` constant of base-95 digits, a printable byte each, read with `s[i]`:
