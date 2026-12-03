@@ -1,10 +1,13 @@
 # Everything is left out except what the extension runs: the bundles in out/
-# (esbuild inlines vscode-languageclient, so no node_modules), the manifest,
+# (esbuild inlines vscode-languageclient, so no node_modules; preview.js is
+# the preview page's script, media/preview.css its style), the manifest,
 # grammar, snippets, language configuration, icon, README, CHANGELOG and LICENSE.
 **
 !package.json
 !out/extension.js
 !out/debugAdapter.js
+!out/preview.js
+!media/preview.css
 !syntaxes/myla.tmLanguage.json
 !snippets/myla.code-snippets
 !language-configuration.json
