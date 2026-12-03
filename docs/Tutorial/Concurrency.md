@@ -90,4 +90,4 @@ async fun main() {
 
 A channel carries values from tasks to tasks; `recv` gives `None` once it is closed and drained. `std.task` also has `task.all`, `task.pool`, timeouts and cancellation ([[Language/Concurrency]]).
 
-That is the end of the tutorial. From here: the language reference ([[Language]]), the standard library ([[Language/Standard-library]]), and the examples in `examples/`.
+The last chapter, [[Tutorial/Building-a-user-interface]], puts tasks to work behind a window. From here: the language reference ([[Language]]), the standard library ([[Language/Standard-library]]), and the examples in `examples/`.
