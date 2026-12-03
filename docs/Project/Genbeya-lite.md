@@ -68,3 +68,24 @@ The framework lanes share `lib/ui`'s `view.my`, `element.my`, `events.my`, `layo
 | T | D370, D371 | MYLA-1330 to 1339 |
 | O | D372, D373 | MYLA-1340 to 1349 |
 | D | D374, D375 | MYLA-1350 to 1359 |
+
+## Outcome (2026-12-03)
+
+Both waves were built in one day, by eight lanes (four in each wave: APP, T, O, D; then A and B on the app, the framework lanes integrating themselves), reviewed and merged by the coordinator, while the owner followed by pictures. The bootstrap's fixed point holds; the suites the work touches pass on the merged tree (`test_ui` on both runners, `test_genbeya_lite` with 16 tests of which the end-to-end class drives the built program, `test_examples_run`, `test_doc_blocks`, `test_website`, `test_preview`).
+
+| | Before | After |
+| --- | --- | --- |
+| `lib/ui` | about 7,000 lines | about 15,000 |
+| `examples/genbeya_lite` | | 55 files, about 8,600 lines of Myla; 264 test cases natively |
+
+**What the program does.** A board of the workflow's columns over this repository's own tasks (about 800), filtered by epic, label, type, priority and text; cards dragged between columns under the workflow's rules (review needs evidence; done with unticked boxes asks), several moved at once, a move undone; a task's fields as controls that each write one line of its file; its body rendered from Markdown with links that navigate and boxes that tick; its source edited beside the rendering, with an unsaved mark, a guard on every way of leaving, and a banner when the file changed on disk; the wiki as a tree with pages rendered and edited the same way; search over tasks and pages as a job; a command palette, shortcuts and a menu from one list of commands; back and forward; split panes; light and dark; new tasks and pages from a dialog.
+
+**What the framework gained** ([[Architecture/UI]]): a multi-line editor that lays out only what shows, styled text and Markdown, the overlay layer (popovers, dialogs, sheets, alerts, menus, tooltips), shortcuts and commands with a palette, drag and drop with reorderable lists, split panes, tabs and a tree, `Context.map` for components, a window title, and two painting fixes found by the board (columns never moved their pixels when scrolled; regions under an opaque fill were painted three times).
+
+**What the example showed about scale** (the first users' notes are in [[MYLA-1301]], [[MYLA-1307]] and [[MYLA-1309]]):
+
+- *Components work, with friction.* A component is a model whose parent wraps its messages (D368); the app nests three deep. But a child can't tell its parent anything except through variants the parent matches (D369, D376, [[MYLA-1324]]), the parent writes the child's data in, nothing can move the focus from the model ([[MYLA-1365]], [[MYLA-1370]]), and shortcuts belong to the window rather than to what has the focus ([[MYLA-1364]]). This is the evidence for state local to a view and private fields.
+- *Speed is the framework's, not the app's.* The app's `body` takes 0.1 to 0.4 ms a frame. A wheel's notch in the 626-card column went from 43–68 ms to 12–24 ms and a selection from 67–180 ms to 29–65 ms, against a target of 8: what is left is the layout rebuilding every node each frame ([[MYLA-1379]], [[MYLA-1229]]) and std.draw copying bytes one at a time ([[MYLA-1225]]). A keystroke in a 515-line task rebuilds in 9–21 ms and paints in 30–68 ms ([[MYLA-1367]]).
+- *Fonts.* One face only: bold is struck twice, italic sheared, code is the same face on a background, and box-drawing characters have no glyph ([[MYLA-1331]], [[MYLA-1283]]).
+
+**Not done**: the clipboard, so nothing can be copied ([[MYLA-1215]]); pane positions remembered between runs ([[MYLA-1377]]); a drag carrying several cards ([[MYLA-1371]]); anchors scrolled to ([[MYLA-1363]]); a new task can reuse an archived id ([[MYLA-1368]]); new files on disk noticed; a real window, Windows and aarch64 (every run here was headless); the agent panel ([[MYLA-1311]]). D368 to D377 are on [[Project/Decisions]] as proposed.
