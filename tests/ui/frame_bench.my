@@ -10,7 +10,7 @@ import std.font as font
 import std.fs as fs
 from ui.app import Runtime, runtime
 from ui.theme import light
-from .todo_model import Todo, Msg, todo
+from ...examples.ui_todo import Todo, Msg, todo
 
 fun best(xs: [int64]) -> int64 {
     var b = xs[0]

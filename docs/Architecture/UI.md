@@ -83,7 +83,7 @@ impl<M, D> Context<M, D> {
 }
 ```
 
-A variant with a payload is the function that builds it (D319), but a generic method's type argument isn't inferred from one: `cx.sender<int>(Msg.Progress)`, while `cx.bind(self.name, Msg.Rename)` works as the value fixes `T`.
+A variant with a payload is the function that builds it (D319), and it fixes a generic call's type parameters (D363, [[MYLA-1192]]): `cx.sender(Msg.Progress)` is a `Sender<int>`, as `cx.bind(self.name, Msg.Rename)` is a `Binding<str>`.
 
 `cx.send(msg)` captures the message and the inbox, a `task.Channel` (a handle whose copies reach one queue); firing it posts the message. The closure is async because a channel's `send` is ([[Project/GUI-plan/Concurrency#gaps-this-shows]]); only the UI task fires actions, from its loop. Every message meets the model as it is when it arrives, never as it was when the view was built.
 

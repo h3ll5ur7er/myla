@@ -77,7 +77,7 @@ To open a window: `match await ui.run_with(model, deps, ui.options().title("T").
 | Wrapping modifiers (in order written) | `.padding(8)`, `.padding(h: 12, v: 4)`, `.frame(width: 120, height: 40, max_width: INFINITY, alignment: .Leading)`, `.fill(alignment: .TopLeading)`, `.fill_width()`, `.background(.Surface)`, `.border(.Border, width: 1)`, `.corner_radius(8)`, `.shadow()`, `.opacity(0.5)`, `.clipped()`, `.offset(x: 2)`, `.hidden()` |
 | Inherited modifiers | `.font(.Title)` (`LargeTitle Title Headline Body Callout Caption`, `Font.Size(n)`), `.foreground(.Danger)` (`Window Surface Control Text SecondaryText Accent OnAccent Border Separator Danger Success Shadow Clear`, `Color.Rgb(r, g, b)`), `.disabled(cond)`, `.line_limit(n)`, `.button_style(plain)` (or a `fun f(s: ButtonState) -> View`), `.theme(dark())`, `.environment(name, value)` |
 | Attributes | `.id("save")` (for `by.id`), `.key(k)`, `.on_tap(action)`, `.layout_priority(n)` |
-| Context | `cx.send(m)` an `Action`; `cx.bind(value, Msg.Variant)` a `Binding`; `cx.sender<T>(Msg.V)` a `Sender` (`await s.post(x)`; name `T`); `cx.perform(async () => await f(), Msg.Done)` a job posting its result; `job(f)`, `keyed_job(key, f)`; `cx.deps` the dependencies |
+| Context | `cx.send(m)` an `Action`; `cx.bind(value, Msg.Variant)` a `Binding`; `cx.sender(Msg.V)` a `Sender` (`await s.post(x)`; `T` from the variant); `cx.perform(async () => await f(), Msg.Done)` a job posting its result; `job(f)`, `keyed_job(key, f)`; `cx.deps` the dependencies |
 
 Sizes are whole points (`int`). `.background(.Surface).corner_radius(8)` rounds the background; `.padding(8).background(…)` puts it behind the padding.
 

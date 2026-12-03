@@ -378,7 +378,7 @@ async fun main() {
 - The job is an async closure; it captures what it needs as values (`n`), never the model. Every message meets the model as it is when it arrives.
 - Under the test driver jobs run only in `settle()`, which runs them and applies the messages they post until none is left (D355). In a window they start as soon as `update` returns, and the window stays responsive meanwhile.
 - `job(f)` is a job without a result; `keyed_job(key, f)` first cancels the running job with the same key, so the latest wins (a search as the user types, a timer's next tick). Jobs are cancelled when the window closes.
-- A job, a task or an actor that reports more than once uses a `Sender`: `let s = cx.sender<int>(Msg.Progress)` in `update`, then `await s.post(n)` from anywhere. The type argument is needed: it isn't inferred from a variant. `examples/ui_notes.my` saves through an actor that reports its progress this way.
+- A job, a task or an actor that reports more than once uses a `Sender`: `let s = cx.sender(Msg.Progress)` in `update` (a `Sender<int>`: the variant's payload gives the type), then `await s.post(n)` from anywhere. `examples/ui_notes.my` saves through an actor that reports its progress this way.
 
 A job that posts a message whose `update` asks for another job (a ticking clock) keeps `settle()` going for as long as it ticks; `examples/ui_timer.my` counts down so that its test ends ([[MYLA-1241]]).
 

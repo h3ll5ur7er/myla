@@ -232,7 +232,7 @@ Points are `float` inside the framework and whole at the API.
 | `trait Model<M, D> { fun update(var self, msg: M, cx: Context<M, D>) -> [Job]; fun body(self, cx: Context<M, D>) -> View }` | A program's model: `update` applies a message and may ask for jobs (it never waits); `body` describes the window. `M` is the message type, `D` the dependencies |
 | `struct Context<M, D> { inbox, deps: D }` | What `update` and `body` are given; `deps` the program's dependencies, `inbox` internal |
 | `cx.send(m: M) -> Action` | An action that posts `m` |
-| `cx.sender<T>(f: (T) -> M) -> Sender<T>` | A way back for a job, a task or an actor: posts `f(x)`. Name `T`: `cx.sender<int>(Msg.Progress)` |
+| `cx.sender<T>(f: (T) -> M) -> Sender<T>` | A way back for a job, a task or an actor: posts `f(x)`: `cx.sender(Msg.Progress)` (`T` from the variant's payload) |
 | `cx.bind<T>(value: T, to: (T) -> M) -> Binding<T>` | The value and, for a new one, the action posting `to(new)`: `cx.bind(self.name, Msg.Rename)` |
 | `cx.perform<T>(f: async () -> T, to: (T) -> M) -> Job` | A job that runs `f` and posts `to(result)` |
 | `struct Sender<T> { post: async (T) -> () }` | `await s.post(x)` posts the message made of `x` |
