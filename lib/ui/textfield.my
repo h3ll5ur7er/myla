@@ -1,0 +1,462 @@
+// The text field (MYLA-1186, docs/Architecture/UI.md): one line of text
+// with a caret that blinks on the frame clock, a selection made with the
+// pointer (a click places the caret, a drag selects, shift and a click
+// extend) or with the keys (arrows, Home and End, with shift to select and
+// ctrl to go by word; ctrl+a selects all), editing by grapheme cluster
+// (Backspace, Delete) or by word (with ctrl), typed text replacing the
+// selection, scrolling sideways to keep the caret in view, a placeholder,
+// and a secure variant showing a dot for each character. Positions come
+// from std.font's layout: its caret stops (grapheme clusters, MYLA-1050),
+// `caret`, `offset_at` and `selection_rects` (MYLA-976).
+//
+// Its state is kept by element (`FieldState`, in ui/layout.my): the core's
+// events call `Interaction.field_*` here, its layout `Engine.place_field`
+// and `Engine.editor_ops`.
+//
+// Not yet: the clipboard (std.window has none, MYLA-1215), double and
+// triple clicks (MYLA-1216), input methods (MYLA-1044, MYLA-1142).
+
+import std.draw as draw
+import std.font as font
+import std.image as image
+import std.unicode as unicode
+from std.window import Key, Modifiers
+from .geometry import Rect, rect
+from .theme import Color
+from .view import View, Kind, Env, Action, Role, view_of
+from .layout import Engine, Node, Handler, FieldState, Op, Outline, TextRun, bitmap_scale
+from .events import Interaction
+from .controls import Ctl, Part, part
+
+// Half a blink: the caret shows for this long, then hides for as long, ns.
+pub const BLINK_NS: int64 = 530000000
+
+const NEVER: int64 = 9223372036854775807
+
+// A field's state for the text `t`, with the caret at its end.
+pub fun new_field_state(t: str) -> FieldState {
+    return FieldState { text: t, caret: t.len(), value: t, anchor: t.len(), scroll: 0.0, since: 0i64, origin: 0.0,
+                        layout: None, scale: 1.0, dot: 0.0, bitmap: 0 }
+}
+
+// The editable text of the field `field` (an element number), for its
+// style to place: a leaf of this module.
+pub fun editor_view(field: int, placeholder: str, secure: bool) -> View {
+    return view_of(Kind.Control(Ctl.Editor(field, placeholder, secure), []))
+}
+
+// What a secure field shows for the text `t`: a dot a grapheme cluster.
+#test("ab")["••"]
+#test("e\u{301}")["•"]
+pub fun dots(t: str) -> str {
+    return "•".repeat(unicode.grapheme_count(t))
+}
+
+// ---- positions ---------------------------------------------------------
+
+// The byte offsets where the text's grapheme clusters start, and its end.
+#test("ab")[[0, 1, 2]]
+#test("e\u{301}x")[[0, 3, 4]]
+#test("")[[0]]
+pub fun stops_of(t: str) -> [int] {
+    var out: [int] = []
+    for (a, _) in unicode.grapheme_ranges(t) {
+        out.push(a)
+    }
+    out.push(t.len())
+    return out
+}
+
+fun index_of_stop(stops: [int], offset: int) -> int {
+    var i = 0
+    while i + 1 < stops.len() && stops[i + 1] <= offset {
+        i += 1
+    }
+    return i
+}
+
+// Whether the cluster starting at `at` is part of a word: a letter, a
+// digit or `_`.
+fun wordy(t: str, at: int) -> bool {
+    if at >= t.len() {
+        return false
+    }
+    let end = unicode.next_grapheme(t, at)
+    let cs = t[at:end].chars()
+    if cs.len() == 0 {
+        return false
+    }
+    let c = cs[0]
+    return unicode.is_alphabetic(c) || unicode.is_numeric(c) || c == '_'
+}
+
+// The offset a move one word back from `at` lands on: over the separators
+// before it, then over the word.
+#test("one two, three", 14)[9]
+#test("one two, three", 9)[4]
+#test("one two, three", 4)[0]
+#test("one", 0)[0]
+pub fun word_before(t: str, at: int) -> int {
+    var i = at.clamp(0, t.len())
+    while i > 0 && !wordy(t, unicode.prev_grapheme(t, i)) {
+        i = unicode.prev_grapheme(t, i)
+    }
+    while i > 0 && wordy(t, unicode.prev_grapheme(t, i)) {
+        i = unicode.prev_grapheme(t, i)
+    }
+    return i
+}
+
+// The offset a move one word on from `at` lands on: over the separators,
+// then to the word's end.
+#test("one two, three", 4)[7]
+#test("one two, three", 7)[14]
+#test("one two, three", 0)[3]
+#test("one", 3)[3]
+pub fun word_after(t: str, at: int) -> int {
+    var i = at.clamp(0, t.len())
+    while i < t.len() && !wordy(t, i) {
+        i = unicode.next_grapheme(t, i)
+    }
+    while i < t.len() && wordy(t, i) {
+        i = unicode.next_grapheme(t, i)
+    }
+    return i
+}
+
+// The text without control characters (a field has one line).
+#test("a\tb\nc\u{7f}")["abc"]
+#test("é")["é"]
+pub fun printable(s: str) -> str {
+    var sb = StringBuilder()
+    for c in s {
+        if (c as int) >= 32 && c != '\u{7f}' {
+            sb.append_char(c)
+        }
+    }
+    return sb.build()
+}
+
+#test('a')[1]
+#test('é')[2]
+#test('\u{1F1E9}')[4]
+fun utf8_len(c: char) -> int {
+    let n = c as int
+    return if n < 128 { 1 } else if n < 2048 { 2 } else if n < 65536 { 3 } else { 4 }
+}
+
+// Where the caret before byte `offset` stands, in points from the text's
+// start, by the field's last layout.
+pub fun caret_x(st: FieldState, offset: int) -> float {
+    let o = offset.clamp(0, st.text.len())
+    if st.dot > 0.0 {
+        return (index_of_stop(stops_of(st.text), o) as float) * st.dot
+    }
+    match st.layout {
+        Some(l) => {
+            let (x, _, _) = l.caret(o)
+            return (x as float) / st.scale
+        }
+        None => {
+            let (w, _) = draw.text_size(st.text[:o], st.bitmap.max(1))
+            return (w as float) / st.scale
+        }
+    }
+}
+
+// The offset a click at `x` points (in the window) lands on: the nearer
+// side of the character under it.
+pub fun offset_at(st: FieldState, x: float) -> int {
+    let rel = x - st.origin
+    if st.dot > 0.0 {
+        let stops = stops_of(st.text)
+        let i = (rel / st.dot).round() as int
+        return stops[i.clamp(0, stops.len() - 1)]
+    }
+    match st.layout {
+        Some(l) => { return l.offset_at((rel * st.scale) as float32, 1.0f32) }
+        None => {
+            // the bitmap font: the nearest boundary of a character
+            var best = 0
+            var best_d = 1000000000.0
+            var at = 0
+            for c in st.text {
+                let d = (caret_x(st, at) - rel).abs()
+                if d < best_d {
+                    best = at
+                    best_d = d
+                }
+                at += utf8_len(c)
+            }
+            if (caret_x(st, at) - rel).abs() < best_d {
+                best = at
+            }
+            return best
+        }
+    }
+}
+
+// ---- editing (the core's events call these) ------------------------------
+
+impl Interaction {
+    // The state of the field `n`.
+    fun field_state(self, n: Node) -> FieldState {
+        if let Some(st) = self.fields.get(n.eid) {
+            return st
+        }
+        return match n.handler {
+            Edit(t, _) => new_field_state(t)
+            _ => new_field_state("")
+        }
+    }
+
+    // The field `n` given the state `st` (the caret shown at once): the
+    // action its binding gives for a changed text.
+    fun put_field(var self, n: Node, given: FieldState) -> [Action] {
+        let old = self.field_state(n)
+        var st = given
+        st.since = self.now
+        self.fields[n.eid] = st
+        self.changed = true
+        if st.text == old.text {
+            return []
+        }
+        return match n.handler {
+            Edit(_, f) => [f(st.text)]
+            _ => []
+        }
+    }
+
+    // The field's text from `a` to `b` replaced by `s`, the caret after it.
+    fun field_replace(var self, n: Node, a: int, b: int, s: str) -> [Action] {
+        var st = self.field_state(n)
+        let t = st.text
+        let lo = a.min(b).clamp(0, t.len())
+        let hi = a.max(b).clamp(0, t.len())
+        st.text = t[:lo] + s + t[hi:]
+        st.caret = lo + s.len()
+        st.anchor = st.caret
+        return self.put_field(n, st)
+    }
+
+    // The caret moved to `to`; with `extend` the selection's other end kept.
+    fun field_move(var self, n: Node, to: int, extend: bool) -> [Action] {
+        var st = self.field_state(n)
+        st.caret = to.clamp(0, st.text.len())
+        if !extend {
+            st.anchor = st.caret
+        }
+        return self.put_field(n, st)
+    }
+
+    // A press at `x` points on the field `n`: the caret there (with shift
+    // held, the selection extended to it).
+    fun field_press(var self, n: Node, x: float) -> [Action] {
+        let st = self.field_state(n)
+        return self.field_move(n, offset_at(st, x), self.shift)
+    }
+
+    // The pointer moved to `x` while pressed on the field: the selection
+    // drawn out to it.
+    fun field_drag(var self, n: Node, x: float) -> [Action] {
+        let st = self.field_state(n)
+        let to = offset_at(st, x)
+        if to == st.caret {
+            return []
+        }
+        return self.field_move(n, to, true)
+    }
+
+    // Text typed into the field: it replaces the selection.
+    fun field_text(var self, n: Node, s: str) -> [Action] {
+        let typed = printable(s)
+        if typed.len() == 0 {
+            return []
+        }
+        let st = self.field_state(n)
+        return self.field_replace(n, st.anchor, st.caret, typed)
+    }
+
+    // A key pressed while the field `n` has the focus.
+    fun field_key(var self, n: Node, key: Key, m: Modifiers) -> [Action] {
+        let st = self.field_state(n)
+        let t = st.text
+        let c = st.caret.clamp(0, t.len())
+        let a = st.anchor.clamp(0, t.len())
+        let lo = a.min(c)
+        let hi = a.max(c)
+        let selected = lo != hi
+        // a secure field doesn't tell its words apart: a word is all of it
+        let secure = st.dot > 0.0
+        let back = (at: int) => if m.ctrl { if secure { 0 } else { word_before(t, at) } } else if at > 0 { unicode.prev_grapheme(t, at) } else { 0 }
+        let on = (at: int) => if m.ctrl { if secure { t.len() } else { word_after(t, at) } } else if at < t.len() { unicode.next_grapheme(t, at) } else { t.len() }
+        match key {
+            Left => {
+                if selected && !m.shift {
+                    return self.field_move(n, lo, false)
+                }
+                return self.field_move(n, back(c), m.shift)
+            }
+            Right => {
+                if selected && !m.shift {
+                    return self.field_move(n, hi, false)
+                }
+                return self.field_move(n, on(c), m.shift)
+            }
+            Home | Up => { return self.field_move(n, 0, m.shift) }
+            End | Down => { return self.field_move(n, t.len(), m.shift) }
+            Backspace => {
+                if selected {
+                    return self.field_replace(n, lo, hi, "")
+                }
+                if c > 0 {
+                    return self.field_replace(n, back(c), c, "")
+                }
+            }
+            Delete => {
+                if selected {
+                    return self.field_replace(n, lo, hi, "")
+                }
+                if c < t.len() {
+                    return self.field_replace(n, c, on(c), "")
+                }
+            }
+            Char(ch) => {
+                if m.ctrl && ch == 'a' {
+                    var all = st
+                    all.anchor = 0
+                    all.caret = t.len()
+                    return self.put_field(n, all)
+                }
+            }
+            _ => {}
+        }
+        return []
+    }
+}
+
+// ---- layout (the core's layout calls these) ----------------------------
+
+impl Engine {
+    // The field `eid` placed in `r`: its state brought up to the program's
+    // value `given`, its look placed.
+    fun place_field(var self, eid: int, placeholder: str, given: str, f: (str) -> Action, secure: bool, look: [View],
+                    e: Env, r: Rect, index: int, depth: int, clip: Rect) -> Part {
+        var st = self.fields.get(eid).unwrap_or(new_field_state(given))
+        if st.value != given {
+            if st.text != given {
+                // the program changed the value: it replaces what was typed
+                let keep = st.scroll
+                st = new_field_state(given)
+                st.scroll = keep
+            }
+            st.value = given
+        }
+        if eid > 0 {
+            self.fields[eid] = st
+        }
+        for kid in look {
+            self.place(kid, e, r, index, depth, clip)
+        }
+        return part(Role.TextField, placeholder, if secure { dots(st.text) } else { st.text }, Handler.Edit(st.text, f), true)
+    }
+
+    // The drawing of the field `field`'s text in `r`: the selection, the
+    // text (or the placeholder, or a secure field's dots), the caret while
+    // the field has the focus and the blink shows it. Scrolls the text to
+    // keep the caret in view, and keeps where it was drawn for the events.
+    fun editor_ops(var self, field: int, placeholder: str, secure: bool, r: Rect, e: Env) -> [Op] {
+        let t = e.theme
+        let k = e.scale
+        var st = self.fields.get(field).unwrap_or(new_field_state(""))
+        let px = t.size_of(e.font) as float
+        let line = self.text_size("Mg", e, None)
+        let ty = (((r.y + ((r.height - line.height) / 2.0).max(0.0)) * k).round()) / k
+        st.scale = k
+        st.layout = None
+        st.dot = 0.0
+        st.bitmap = 0
+        if secure {
+            st.dot = (px * 0.62).round()
+        } else {
+            match e.face {
+                Some(face) => {
+                    let opts = font.layout_options().with_line_height((t.text.line_height as float32) / 100.0f32)
+                    st.layout = Some(font.layout(face, st.text, (px * k) as float32, opts))
+                }
+                None => { st.bitmap = bitmap_scale(px, k) }
+            }
+        }
+        let focused = field == self.focused && !e.disabled
+        let width = caret_x(st, st.text.len())
+        let cx = caret_x(st, st.caret)
+        // scroll sideways: the caret in view, no room left empty at the end
+        if focused {
+            if cx - st.scroll > r.width - 1.0 {
+                st.scroll = cx - r.width + 1.0
+            }
+            if cx < st.scroll {
+                st.scroll = cx
+            }
+        }
+        st.scroll = st.scroll.min((width + 1.0 - r.width).max(0.0)).max(0.0)
+        st.origin = ((r.x - st.scroll) * k).round() / k
+        let x0 = st.origin
+        var ops = [Op.PushClip(Outline { rect: r, radius: 0.0, oval: false })]
+        // the selection
+        if st.anchor != st.caret {
+            let accent = t.color(Color.Accent)
+            let col = if focused { image.rgba(accent.r, accent.g, accent.b, 80u8) } else { t.color(Color.Control) }
+            let lo = st.anchor.min(st.caret)
+            let hi = st.anchor.max(st.caret)
+            match st.layout {
+                Some(l) => {
+                    for tr in l.selection_rects(lo, hi) {
+                        ops.push(Op.Fill(Outline { rect: rect(x0 + (tr.x as float) / k, ty + (tr.y as float) / k, (tr.w as float) / k, (tr.h as float) / k), radius: 0.0, oval: false }, col))
+                    }
+                }
+                None => {
+                    let a = caret_x(st, lo)
+                    ops.push(Op.Fill(Outline { rect: rect(x0 + a, ty, caret_x(st, hi) - a, line.height), radius: 0.0, oval: false }, col))
+                }
+            }
+        }
+        // the text
+        let ink = t.color(if e.disabled { Color.SecondaryText } else { Color.Text })
+        if st.text.len() == 0 {
+            if placeholder.len() > 0 {
+                let ps = self.text_size(placeholder, e, None)
+                ops.push(Op.Text(TextRun { text: placeholder, px: px, rect: rect(x0, ty, ps.width, ps.height), color: t.color(Color.SecondaryText), wrap: 1000000000.0, lines: 1 }))
+            }
+        } else if secure {
+            let d = (st.dot * 0.58).round()
+            let n = stops_of(st.text).len() - 1
+            for i in 0..n {
+                let dx = x0 + (i as float) * st.dot + (st.dot - d) / 2.0
+                ops.push(Op.Fill(Outline { rect: rect(dx, ty + (line.height - d) / 2.0, d, d), radius: d / 2.0, oval: true }, ink))
+            }
+        } else {
+            ops.push(Op.Text(TextRun { text: st.text, px: px, rect: rect(x0, ty, width, line.height), color: ink, wrap: 1000000000.0, lines: 1 }))
+        }
+        // the caret, blinking from the last edit
+        if focused && st.anchor == st.caret {
+            let since = if e.now >= st.since { e.now - st.since } else { 0i64 }
+            let turn = since / BLINK_NS
+            self.wake = self.wake.min(st.since + (turn + 1i64) * BLINK_NS)
+            if turn % 2i64 == 0i64 {
+                var top = 0.0
+                var h = line.height
+                if let Some(l) = st.layout {
+                    let (_, cy, ch) = l.caret(st.caret)
+                    top = (cy as float) / k
+                    h = (ch as float) / k
+                }
+                let x = ((x0 + cx) * k).round() / k
+                ops.push(Op.Fill(Outline { rect: rect(x, ty + top, 1.0, h), radius: 0.0, oval: false }, t.color(Color.Accent)))
+            }
+        }
+        ops.push(Op.PopClip)
+        self.fields[field] = st
+        return ops
+    }
+}
