@@ -471,7 +471,7 @@ impl ScrollWorld {
                 }
                 let page = (if vertical { st.view.height } else { st.view.width } - (LINE as float)).max(LINE as float)
                 let toward = if vertical { if self.py < thumb.y { -page } else { page } } else { if self.px < thumb.x { -page } else { page } }
-                let m = if vertical { self.move_by(eid, 0.0, toward, k) } else { self.move_by(eid, toward, 0.0, k) }
+                if vertical { self.move_by(eid, 0.0, toward, k) } else { self.move_by(eid, toward, 0.0, k) }
                 return true
             }
         }

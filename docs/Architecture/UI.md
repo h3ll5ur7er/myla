@@ -1,10 +1,10 @@
 # UI
 
-The declarative GUI framework in `lib/ui/`, pure Myla over [[Language/Standard-library/Window]], [[Language/Standard-library/Draw]] and [[Language/Standard-library/Font]] (round 9, [[MYLA-1182]] to [[MYLA-1185]]). A program describes its window as a value of one type, `View`, built by functions of its model; the framework keeps a retained tree beside it, lays it out, paints what changed and turns events into the program's messages. The plan it comes from is [[Project/GUI-plan]]; this page is what was built, and says where it stops.
+The declarative GUI framework in `lib/ui/`, pure Myla over [[Language/Standard-library/Window]], [[Language/Standard-library/Draw]] and [[Language/Standard-library/Font]] (round 9, [[MYLA-1182]] to [[MYLA-1185]], scrolling and lists [[MYLA-1187]]). A program describes its window as a value of one type, `View`, built by functions of its model; the framework keeps a retained tree beside it, lays it out, paints what changed and turns events into the program's messages. The plan it comes from is [[Project/GUI-plan]]; this page is what was built, and says where it stops.
 
 The owner's choices of 2026-12-02 hold: a model with messages (state local to a view comes later, with the type-erased storage it needs), the framework in `lib/ui` beside `lib/std`, functions in lower case, no primitive and no raw memory. Myla has no private fields yet ([[MYLA-433]]): every struct's fields can be read, and the ones marked *internal* below are not API and will become private.
 
-`ui` is a library root beside `std` ([[MYLA-1181]]): a program writes `import ui` (the facade, `lib/ui/ui.my`) or `import ui.app as app`, and in a checkout passes `--stdlib lib` until a bootstrap has embedded the library. The framework's modules import each other relatively. Its tests are `tests/ui/*.my` (run by `tests/burn/test_ui.py` on both runners) and the `#test` cases of its modules; its examples are `examples/ui_counter.my` and `examples/ui_todo.my`. The program under [[#testing]] is a tested one; the other blocks on this page are fragments of a program.
+`ui` is a library root beside `std` ([[MYLA-1181]]): a program writes `import ui` (the facade, `lib/ui/ui.my`) or `import ui.app as app`, and in a checkout passes `--stdlib lib` until a bootstrap has embedded the library. The framework's modules import each other relatively. Its tests are `tests/ui/*.my` (run by `tests/burn/test_ui.py` on both runners) and the `#test` cases of its modules; its examples are `examples/ui_counter.my` and `examples/ui_todo.my`. The programs under [[#scrolling]], [[#lists-and-grids]] and [[#testing]] are tested ones; the other blocks on this page are fragments of a program.
 
 [TOC]
 
@@ -21,6 +21,8 @@ The owner's choices of 2026-12-02 hold: a model with messages (state local to a 
 | `ui/events.my` | Hit testing, pressed and hover, focus and Tab, keys, the semantic tree | `Semantic`, `tree_text`; `Interaction` internal |
 | `ui/app.my` | `Model<M, D>`, `Context<M, D>`, `Job`, `Sender<T>`, `run`, `run_with`, `run_on`, `Options`, `context_for_tests` | all but `Runtime` and `Input` |
 | `ui/binding.my` | `Binding<T>`, `map`, `constant` | all |
+| `ui/scroll.my` | `scroll_view`, `ScrollAxes`, `.scroll_to(id)`; the offsets (`ScrollWorld`), the scroll bars, the blit's damage | the functions and methods; the rest internal |
+| `ui/list.my` | `list(items, key, row)` and its modifiers, `grid` | the functions and methods; the rest internal |
 | `ui/controls.my` | `toggle`, `text_field`, `slider`: the controls that take a binding | all |
 | `ui/test.my`, `ui/by.my` | The test driver and its queries | all |
 | `ui/ui.my` | The facade: re-exports the public names, so a program needs one import | all |
@@ -90,7 +92,7 @@ Each frame `body` gives a new tree of views. The framework matches it with the l
 - A child without a key is the element of the last frame's unkeyed child at the same position among the unkeyed siblings, if that was the same kind.
 - Otherwise it is a new element with a new number (`eid`), and the old one is gone with what it kept.
 
-What an element keeps across rebuilds lives in the tree's state, by `eid`: its box (the last layout), whether it is pressed, hovered or focused, a text field's text and caret, and later scroll offsets. A view's kind is its *tag*: `text`, `vstack`, `button`… Inserting a row at the top of an unkeyed list gives every row below the element of the row above it (its focus and caret move with the position); with keys they stay with the item. A test shows both.
+What an element keeps across rebuilds lives in the tree's state, by `eid`: its box (the last layout), whether it is pressed, hovered or focused, a text field's text and caret. A scroll view's offset is kept the same way, by `eid`, in the interaction's `ScrollWorld` ([[#scrolling]]). A view's kind is its *tag*: `text`, `vstack`, `button`… Inserting a row at the top of an unkeyed list gives every row below the element of the row above it (its focus and caret move with the position); with keys they stay with the item. A test shows both.
 
 ## Layout
 
@@ -116,7 +118,146 @@ The window's events go to the element tree, not to views:
 
 - **Pointer**: the topmost node under the pointer that takes input (not hidden, not disabled, inside its clips) is hit. A press on a button marks it pressed and captures the pointer; the release over it fires its action. Moving marks the hovered element.
 - **Focus**: buttons, toggles, text fields and sliders take focus, in the order they are drawn; Tab and shift+Tab move it, a click gives it. Enter and space fire the focused button or flip the toggle; `Text` events and the editing keys go to the focused text field, which fires its binding's action with the new text.
-- **The semantic tree**: each node's role (`Button`, `Text`, `TextField`, `Toggle`, `Slider`, `Image`, `Group`), label, value, states (disabled, focused, pressed, hovered, on) and box. Tests query it; accessibility will read it later.
+- **The semantic tree**: each node's role (`Button`, `Text`, `TextField`, `Toggle`, `Slider`, `Image`, `Group`, `ScrollView`, `List`, `Row`), label, value, states (disabled, focused, pressed, hovered, on) and box. Tests query it; accessibility will read it later.
+
+## Scrolling
+
+`scroll_view(axes: .Vertical, bars: true, spacing: 8) { … }` stacks its children (a `vstack`, an `hstack` for `.Horizontal`) and shows a window onto them ([[MYLA-1187]]). The content is offered the view's width and as much height as it wants (both, for `.Both`), so it takes its ideal size along the axes that scroll; it is clipped to the view.
+
+```myla
+import ui
+from std.window import modifiers
+from ui import by, Model, Context, Job, View, text, button, scroll_view
+
+enum Msg { Top }
+
+struct Notes {
+    lines: int,
+}
+
+impl Model<Msg, ()> for Notes {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return scroll_view(spacing: 0) {
+            for i in 0..self.lines {
+                text(f"Line {i}").frame(height: 30)
+            }
+            button("Last", cx.send(.Top)).id("last")
+        }
+        .id("notes")
+        .frame(width: 200, height: 120)
+    }
+}
+
+#main
+async fun main() {
+    var app = ui.test(Notes { lines: 20 }, ()).size(200, 120)
+    // a wheel's notch is 40 points; the offset is the view's value
+    await app.scroll(by.id("notes"), 0.0, 1.0)
+    print(app.find(by.id("notes")).value)
+    // the view takes focus first (its keys scroll it); the next Tab
+    // focuses the button below the fold, and the view brings it in
+    await app.key(.Tab)
+    await app.key(.Tab)
+    print(app.find(by.id("notes")).value)
+    // back to the view: Home scrolls to the top
+    await app.key(.Tab, modifiers(true, false, false, false))
+    await app.key(.Home)
+    print(app.find(by.id("notes")).value)
+}
+// output:
+// 0,40
+// 0,515
+// 0,0
+```
+
+- **The offset** is kept by element (D359, proposed): `ScrollWorld`, beside the interaction state, holds a `ScrollState` per scroll view's `eid` (the offset, the content's and the view's size, the pointer's place and a drag). The events move it; the matcher and the layout borrow it each rebuild and give it back. Offsets are clamped to `0 … content - view` and rounded to the device's pixels, so content never lands between pixels.
+- **Input.** The wheel (`Scroll` events, 40 points a notch, each axis on its own) scrolls the innermost view under the pointer that can still move that way: a nested view takes the wheel until it reaches its end, then its parent does. A focused view takes the arrows (40 points), PgUp/PgDn and Space/shift+Space (a view's height less 40), Home and End. A scroll bar's thumb can be dragged; a press on its track jumps a page towards the pointer.
+- **Bars** are drawn over the content while the pointer is over the view, its thumb is held or it has the focus: a thumb 6 points wide, 2 from the view's edge, as long as the part shown is of the content (at least 24 points), placed by the offset. `bars: false` leaves them out.
+- **Into view.** `.scroll_to(id)` on a scroll view brings the descendant with that `.id` into view when the id changes (the program sets it from its model); a descendant that takes focus (Tab, a click) is brought into view the same way, as little as needed.
+- **The semantic tree**: a `ScrollView` node whose value is the offset in points, `"x,y"`; tests read it.
+
+**Moving pixels.** When the only change in a frame is that a scroll view's offset moved by whole device pixels, and what is beneath it is a plain fill, the frame doesn't repaint the view: `scroll_damage` gives a `Blit` (`Canvas.scroll` of the view's pixels, [[MYLA-982]]) and damages only the strip that comes in, the nodes inside whose operations changed after the move (a row that just got built, the bar), and what is drawn over the view. A scroll view whose bars alone appeared or went damages only the bars' column. Anything else (a scale that isn't whole, a background that isn't a plain fill, a move larger than the view) is painted as before. `tests/ui/scroll_pictures_test.my` checks, natively at scales 1 and 2 and at steps of 1, ½, 3, -2, 100 and -¼ notches, that the moved picture is the one a full repaint gives and that only the strip and the bar's column were painted.
+
+## Lists and grids
+
+`list(items, key, row)` is a scroll view of rows that builds only the rows it shows (D360, proposed). It keeps the items and two closures, `key_at(i)` and `row_at(i)`, not views: the matcher asks the list's scroll state where the view is and builds the rows from the first shown to the last, plus two each way (`rows_shown`), each a row view keyed by `f"{key(item)}"`. A row keeps its element (focus, hover, a toggle's state) by key while it is built, wherever it moves; a row scrolled out of the margin is gone, and comes back as a new element. The layout places row `i` at `i * height - offset` and reports the content as `count * height`, so the scroll bar is the whole list's. When a scroll moves further than the rows built, the layout asks for a second pass and the matcher builds the rows now shown (at most two passes a frame).
+
+```myla
+import ui
+from ui import by, Model, Context, Job, View, Role, text, list
+
+struct Inbox {
+    count: int,
+    selected: str,
+}
+
+impl Model<str, ()> for Inbox {
+    fun update(var self, msg: str, cx: Context<str, ()>) -> [Job] {
+        self.selected = msg
+        return []
+    }
+
+    fun body(self, cx: Context<str, ()>) -> View {
+        var ids: [int] = []
+        for i in 0..self.count {
+            ids.push(i)
+        }
+        return list(ids, (i) => i) { (i) => text(f"Message {i}").padding(h: 8, v: 0) }
+            .row_height(30)
+            .separators()
+            .selection(cx.bind(self.selected, (s) => s))
+            .id("inbox")
+            .frame(width: 200, height: 150)
+    }
+}
+
+#main
+async fun main() {
+    // 100,000 items, 150 points of 30-point rows: five shown, two more each way
+    var app = ui.test(Inbox { count: 100000, selected: "" }, ()).size(200, 150)
+    print(app.count(by.role(Role.Row)))
+    await app.press(by.text("Message 2"))
+    await app.key(.End)
+    print(app.model().selected)
+    print(app.find(by.id("inbox")).value)
+    print(app.count(by.role(Role.Row)))
+}
+// output:
+// 7
+// 99999
+// 0,2999850
+// 7
+```
+
+- `.row_height(h)` (32 points by default): rows have one height; rows measured one by one and sections with headers are [[MYLA-1226]].
+- `.separators()` draws a line of one device pixel under each row but the last, from 8 points in.
+- **Selection** is by key text, through a binding: `.selection(Binding<str>)` for one row, `.selections(Binding<[str]>)` for several. A press selects a row (shift: the range from the last row picked; control or command: one more or one less). A focused list takes Up, Down, PgUp, PgDn, Home and End to move the selection (shift extends it), and keeps the selected row in view, also when the program changes the selection. A selected row is drawn with the accent's tint and reads `selected` in the semantic tree.
+- **The semantic tree**: a `List` node (its value the offset, like a scroll view's) with a `Row` node per row built.
+
+`grid(columns: 2, spacing: 8) { … }` lays its children out in rows of `columns` cells of equal width (the width less the spacing, shared), each row as high as its tallest cell, the last row filled with empty cells. It is built of stacks and is not virtual: a long grid goes in a `scroll_view` and builds all its cells ([[MYLA-1230]]).
+
+## Measurements
+
+Natively, the test font, at scale 2 (`tests/ui/frame_bench.my`, `scroll_bench.my`, `list_bench.my`; a run's spread in brackets):
+
+| What | Time |
+| --- | --- |
+| A toggle flipped in the settings form (rebuild, layout, paint of what changed), 800 by 600 points | 0.83–0.89 ms before [[MYLA-1187]], 0.58–0.68 ms after |
+| A wheel's notch in a scroll view of 200 rows, 800 by 600: rebuild (all the content is laid out) | 4.0–4.7 ms |
+| … its pixels moved and the strip painted (64,700 pixels) | 1.9–2.3 ms |
+| … the view painted whole | 2.9–3.4 ms |
+| A list of 100,000 items, 400 by 300 points: the first frame | 5.2–5.7 ms |
+| … a wheel's notch | median 2.1 ms, mean 2.2–2.4 ms |
+
+The toggle's frame copied the window's canvas (1.9 MB at this size) every frame: `frame()` took the painter out of the runtime to paint, and the copy shared its pixel buffer, so the first pixel written cloned it (30% of the frame's instructions under callgrind). It paints in place now. What is left is the layout's cache of answers (hashing proposals of optional floats, allocating maps) and std.draw's rasterising of small rounded shapes.
+
+Moving pixels is about a third cheaper than painting the view whole, not more, because `Canvas.scroll` itself costs about 1.5 ms at 1600 by 1200 pixels (a pixel at a time in std.draw, [[MYLA-1225]]).
+
+The list of 100,000 keeps about 81 elements alive, the same as a list of 1,000 (`only_the_visible_rows_are_built` and `scrolling_builds_the_rows_that_come_in` in `tests/ui/list_test.my` assert it); its memory is the items (about 10 MB for 100,000 structs of an int, a string and a bool), 2.3 MB for the window and its first frame, and about 1 MB more after 200 notches.
 
 ## The app loop
 
@@ -205,4 +346,4 @@ async fun main() {
 
 ## What it doesn't do yet
 
-State local to a view, scroll views and lists ([[MYLA-1187]]), most controls ([[MYLA-1186]]), animation, a waker for the inbox ([[MYLA-1190]]), the automation server, input methods, right-to-left text. See the tasks for what each step left.
+State local to a view, list rows of measured heights, sections and sticky headers ([[MYLA-1226]]), most controls ([[MYLA-1186]]), animation, a waker for the inbox ([[MYLA-1190]]), the automation server, input methods, right-to-left text. See the tasks for what each step left.

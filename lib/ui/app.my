@@ -17,7 +17,7 @@ from .theme import Theme, Color, light
 from .view import View, Action, Env, env, empty
 from .element import Element, matcher, no_element
 from .layout import Node, Engine, engine, lay_out
-from .paint import Painter, painter, damage
+from .paint import Painter, painter
 from .events import Interaction, interaction
 from .binding import Binding
 from .scroll import Blit, scroll_damage
