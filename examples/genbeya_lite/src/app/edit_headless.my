@@ -17,6 +17,10 @@ import ui
 from ui import TestApp, by, Role
 from app.model import App, Msg
 from app.headless import driver, spread
+from app.watch import look
+from app.commands import Do
+import views.wiki_tree as wiki_tree
+import views.editor as editor
 
 fun ctrl() -> window.Modifiers {
     return modifiers(false, true, false, false)
@@ -39,7 +43,8 @@ fun write(t: TestApp<App, Msg, ()>, out: str) -> Result<(), str> {
     }
 }
 
-// The four pictures of editing the task `open` at `root`, written to the
+// The nine pictures of editing the task `open` at `root` (whose file gets
+// a line, as someone else would write it: give it a copy), written to the
 // folder `dir` as `edit-<n>-<what>.png`; the files written.
 pub async fun edit_pictures(root: str, open: str, dir: str) -> Result<[str], str> {
     var names: [str] = []
@@ -65,6 +70,42 @@ pub async fun edit_pictures(root: str, open: str, dir: str) -> Result<[str], str
     let asking = path.join(dir, "edit-4-leaving-asks.png")
     write(t, asking)?
     names.push(asking)
+    await t.key(.Escape)
+    // the pane as wide as Both makes it, the editor scrolled to its top
+    await t.press(by.role(Role.TextArea))
+    await t.key(.Home, ctrl())
+    names.push(path.join(dir, "edit-5-both-wide.png"))
+    write(t, names[^1])?
+    // someone else's line written to the file (this is a copy): the app's
+    // look finds it under the unsaved edits
+    let m = t.model()
+    let rel = m.open
+    let theirs = fs.read_to_string(path.join(root, rel)).unwrap_or("") + "A line someone else wrote.\n"
+    if let Err(e) = fs.write_to_file(path.join(root, rel), theirs) {
+        return Err(f"{rel}: {e}")
+    }
+    t.rt.apply(Msg.Looked(look(root, m.files, m.stamps)))
+    await t.press(by.id("compare"))
+    names.push(path.join(dir, "edit-6-conflict-banner.png"))
+    write(t, names[^1])?
+    await t.press(by.id("theirs"))
+    await t.key(.Char('n'), ctrl())
+    await t.type_into(by.id("new-title"), "Fold the wiki's tree by default")
+    names.push(path.join(dir, "edit-7-new-task-dialog.png"))
+    write(t, names[^1])?
+    await t.press(by.id("new-cancel"))
+    t.rt.apply(Msg.Tree(wiki_tree.Msg.Open("Architecture/UI")))
+    await t.settle()
+    names.push(path.join(dir, "edit-8-wiki-tree-and-page.png"))
+    write(t, names[^1])?
+    t.rt.apply(Msg.Do(Do.ShowBoard))
+    t.rt.apply(Msg.Do(Do.Dark))
+    t.rt.apply(Msg.Do(Do.ShowAs(editor.Mode.Source)))
+    await t.press(by.role(Role.TextArea))
+    await t.key(.End, ctrl())
+    await t.send(Event.Text("Typed in the dark."))
+    names.push(path.join(dir, "edit-9-dark.png"))
+    write(t, names[^1])?
     return Ok(names)
 }
 
