@@ -19,6 +19,10 @@ Myla has no private fields or functions yet ([[MYLA-433]]), so the modules' `pub
 | `ui.textfield` | `caret_x`, `offset_at`, `BLINK_NS` |
 | `ui.scroll` | `scroll_view`, `ScrollAxes` |
 | `ui.list` | `list`, `grid` |
+| `ui.overlay` | `Placement`, `ButtonRole`, `AlertButton`, `alert_button`, `TOOLTIP_NS` |
+| `ui.menu` | `item`, `separator`, `submenu`, `menu_button`, `menu_picker`, `glyph`, `GlyphShape` |
+| `ui.shortcuts` | `Chord`, `Command`, `command`, `menu_from`, `parse_chord`, `chord_text` |
+| `ui.palette` | `fuzzy_score` |
 | `ui.binding` | `Binding`, `constant` |
 | `ui.app` | `Model`, `Context`, `Job`, `Sender`, `Options`, `job`, `keyed_job`, `options`, `run`, `run_with`, `run_on`, `context_for_tests` |
 | `ui.paint` | `picture` |
@@ -178,6 +182,37 @@ Not yet: the clipboard ([[MYLA-1215]]), double clicks ([[MYLA-1216]]), an action
 | `grid(columns: int = 2, spacing: int = 8, children: [View] = []) -> View` | Its children in rows of `columns` cells of equal width, each row as high as its tallest cell; not virtual ([[MYLA-1230]]) |
 
 `TestApp.scroll(q, dx, dy)` sends a wheel's steps over an element; `by.role(Role.Row)` finds a list's rows built.
+
+## Overlays, menus and shortcuts: `ui.overlay`, `ui.menu`, `ui.shortcuts`, `ui.palette`
+
+Views above the window's content ([[MYLA-1303]], D372 and D373, proposed; [[Architecture/UI#overlays]]). A modifier on the view an overlay belongs to presents it while a binding is true (the framework sets it to false on Escape, a press outside a non-modal one, an alert's button); a menu opened by a button or a secondary click and a tooltip are the framework's own state. Their content is laid out above everything, at the anchor (flipped and shifted to stay inside the window) or the window's centre; the top one takes the keys and the pointer first, focus moves into it and back.
+
+| Item | Does |
+| --- | --- |
+| `popover(is_presented: Binding<bool>, placement: Placement = .Below, content: [View] = [])` | A method of `View`: `content` in a panel beside the view while the binding is true; not modal (a press outside closes it and is used up; the wheel reaches what is under it, and the popover follows its anchor) |
+| `enum Placement { Below, Above, Leading, Trailing, Center, Top }` | Where a popover goes: beside its anchor, flipped where it doesn't fit; or the window's centre, or its top |
+| `dialog(is_presented: Binding<bool>, content: [View] = [])`, `sheet(is_presented: Binding<bool>, content: [View] = [])` | Methods of `View`: `content` in a panel at the window's centre (a sheet: at its top), modal: the window behind is dimmed and takes no input, Tab stays inside, Escape closes it |
+| `alert(title: str, message: str, is_presented: Binding<bool>, buttons: [AlertButton] = [])` | A method of `View`: a modal alert, its buttons in a row (none: an OK); each closes it after its action; Enter presses the default one (the one so marked, else the last that doesn't cancel), Escape the cancel one. Role `Dialog` |
+| `alert_button(title: str, action: Action, role: ButtonRole = .Normal) -> AlertButton`, `struct AlertButton { title, action, role }` | An alert's button |
+| `enum ButtonRole { Normal, Default, Cancel, Destructive }` | The default button is drawn prominent and pressed by Enter, the cancel one by Escape, a destructive one is in the danger colour |
+| `menu_button(label: str, items: [View] = []) -> View` | A button with a chevron that opens a menu of `items` below it (the arrows, Home, End, Enter, Space, letters typed, Escape; the pointer). Roles `Menu` and `MenuItem` |
+| `context_menu(items: [View] = [])` | A method of `View`: a menu opened at the pointer by a secondary click on the view, or by the menu key or shift+F10 while the focus is inside it |
+| `item(title: str, action: Action) -> View` | A menu item; firing one closes every menu |
+| `checked(yes: bool = true)` | A method of `View`, on an item: a check mark before its title (its value `checked` in the tree) |
+| `separator() -> View` | A line between items |
+| `submenu(title: str, items: [View] = []) -> View` | An item that opens a menu beside it (the pointer resting on it, Right, Enter; Left closes it) |
+| `menu_picker(s: PickerState) -> View` | A picker's style (`.picker_style(menu_picker)`): a button showing the chosen title that opens a menu of the choices, the chosen one checked; Enter or Space opens it, the arrows still choose |
+| `glyph(shape: GlyphShape) -> View`, `enum GlyphShape { ChevronDown, ChevronRight, Check }` | A small shape drawn with lines in the foreground colour |
+| `tooltip(text: str)` | A method of `View`: `text` below the pointer once it has rested on the view `TOOLTIP_NS` (600 ms on the frame clock; tests `advance` it); gone when it moves or a button is pressed; it takes no input. Role `Tooltip` |
+| `shortcut(chord: str, action: Action = no_action())` | A method of `View`: the keys fire `action` while the view is placed and enabled, unless the focused control takes them itself (a field's typing, arrows and ctrl+a; a slider's arrows; a button's Enter); the deepest view's wins, only a modal layer's count while one is open. On a menu item: its keys, shown at its right and firing it while its menu is closed (a context menu's only while the focus is inside its view) |
+| `commands(list: [Command])` | A method of `View`: the enabled commands' shortcuts, a window's table on its root |
+| `command(id: str, title: str, action: Action) -> Command`, `struct Command { id, title, action, chord, enabled }` | A command, for the table, a menu and the palette; its methods `shortcut(chord: str)` and `enabled(yes: bool)` |
+| `menu_from(list: [Command]) -> [View]` | The commands as menu items, with their keys, disabled where they are |
+| `command_palette(is_presented: Binding<bool>, commands: [Command] = [])` | A method of `View`: while the binding is true, a field (`#palette-query`) over the enabled commands matching what is typed, the best first, ten rows around the one picked, each with its keys; Up and Down pick, Enter or a click fires and closes, Escape or a press outside closes. The commands' shortcuts are active all along |
+| `fuzzy_score(query: str, text: str) -> int` | -1 when `query`'s letters aren't in `text` in order (ignoring case), else higher the better: letters together and at a word's start count more, a late start and a long text less |
+| `parse_chord(text: str) -> Option<Chord>`, `chord_text(c: Chord) -> str`, `struct Chord { key: Key, mods: Modifiers }` | A chord in std.window's text form (`ctrl+shift+p`, `f2`, `alt+enter`, `ctrl++`; `cmd+` and `primary+` the platform's primary modifier, ctrl on Linux and Windows) and as a menu shows it (`Ctrl+Shift+P`) |
+
+The driver adds `secondary_press(q: Query)` (`async`: a press and release of the secondary button at the element's centre) and `shortcut_conflicts() -> [str]` (texts that aren't chords, and one chord given twice at one level among the shortcuts now active). Roles `Menu`, `MenuItem`, `Dialog` (popovers, dialogs, sheets, alerts, the palette) and `Tooltip` are `Role`'s.
 
 ## Bindings: `ui.binding`
 
@@ -344,3 +379,7 @@ An `Env` for them comes from `env(theme, scale, face)` in `ui.view` (not in the 
 - `ui.textfield`: `new_field_state`, `editor_view`, `dots`, `stops_of`, `word_before`, `word_after`, `printable`; `Interaction.field_state`, `put_field`, `field_replace`, `field_move`, `field_press`, `field_drag`, `field_text`, `field_key`; `Engine.place_field`, `editor_ops`.
 - `ui.scroll`: `ScrollSpec` (a scroll view's settings), `ScrollState`, `ScrollWorld` and `scroll_world` (the offsets by element, D359), `ScrollInfo` (a scroll node's handler), `Placed`, `Blit` (pixels to move), `LINE` (a notch, 40 points), `fresh_state`, `clamped`, `revealed`, `bar` (a bar's track and thumb), `scroll_damage` (the damage and the blits between two frames); `Engine.scroll_size`, `rect_where`, `place_scroll`, `bars`; `ScrollWorld.track`, `move_to`, `move_by`, `wheel`, `drag_to`, `press_bar`; `Interaction.scroll_event`.
 - `ui.list`: `ListSpec` (a list's items as closures, D360), `ListInfo`, `RowInfo`; `Matcher.list_rows` (the rows shown built), `Engine.list_size`, `place_list`; `Interaction.pick_row`, `list_press`, `list_key`.
+- `ui.overlay`: `LayerSpec` (a layer view's settings, `Kind.Layer`), `LayerKind`, `Presented`, `LayerInfo` (a layer as the last layout placed it), `Pending`, `Floating`, `OverlayWorld` and `overlay_world` (the layers' state, lent to the matcher and the layout), its `float` and `clear_floating` (a view painted above everything at a point, taking no input: lane D's dragged picture), `then` (one action, then another), `panel`, `presented`, `kind_name`, `layer_tag`, `layer_text`, `placed` (where a layer goes), `TOOLTIP_NS`; `Matcher.layer_view`, `tip_view`; `Engine.layer_size`, `place_layer_view`, `queue_layer`, `place_layers`, `node_of`, `first_focus`, `place_floating`; `Interaction.take_overlay`, `top_layer`, `chain_bottom`, `layer_with`, `dismiss`, `focus_in`, `tip_shown`, `rest_on`, `reenter`, `overlay_event`, `menu_opening`, `menu_event`.
+- `ui.menu`: `MenuSpec`, `ItemSpec`, `Opened`, `TYPE_AHEAD_NS`, `is_menu_key`, `type_ahead`; `Matcher.menu_view`; `Engine.place_menu`, `glyph_size`; `Interaction.open_menu`, `close_menus`, `close_menus_above`.
+- `ui.shortcuts`: `Shortcut`, `KeyEntry`, `primary_is_meta`, `shortcut_title`, `is_chord`, `takes_own` (whether a focused control takes a key itself), `shortcuts_of`, `chosen`, `conflicts`; `Engine.register_keys`; `Interaction.shortcut_for`.
+- `ui.palette`: `PaletteSpec`, `filtered`; `Matcher.palette_view`; `Engine.place_palette`; `Interaction.palette_event`.

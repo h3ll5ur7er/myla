@@ -1,0 +1,72 @@
+// Golden pictures of the command palette (MYLA-1303): a query typed, the
+// rows that match with their shortcuts, the one picked lit; light and
+// dark, scales 1 and 2. A damaged repaint gives the picture a whole one
+// gives. Natively, from the repository's root: `build/myla test
+// tests/ui/palette_pictures_test.my --stdlib lib --native`
+// (MYLA_PIN_PICTURES=1 writes the pictures).
+
+import std.test as t
+from std.window import Key, Event, modifiers
+import ui
+from ui import by, Model, Context, Job, View, TestApp, Command, vstack, hstack, text, button, text_field, command, light, dark
+
+#derive(Eq)
+enum Msg { Did(str), Palette(bool), Title(str) }
+
+struct Editor {
+    palette: bool,
+    title: str,
+}
+
+impl Model<Msg, ()> for Editor {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Did(_) => {}
+            Palette(b) => { self.palette = b }
+            Title(s) => { self.title = s }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        let cmds = [
+            command("open", "Open file…", cx.send(.Did("open"))).shortcut("ctrl+o"),
+            command("save", "Save", cx.send(.Did("save"))).shortcut("ctrl+s"),
+            command("save-all", "Save all", cx.send(.Did("save all"))).shortcut("ctrl+alt+s"),
+            command("theme", "Toggle dark theme", cx.send(.Did("theme"))),
+            command("split", "Split the editor", cx.send(.Did("split"))).shortcut("ctrl+backspace"),
+            command("palette", "Show all commands", cx.send(.Palette(true))).shortcut("ctrl+shift+p"),
+        ]
+        return vstack(spacing: 10, alignment: .Leading) {
+            text("Untitled").font(.Title)
+            text_field("Title", cx.bind(self.title, Msg.Title))
+            text("Press ctrl+shift+p for the commands.").foreground(.SecondaryText)
+        }
+        .padding(16)
+        .frame(max_width: ui.INFINITY, max_height: ui.INFINITY, alignment: .TopLeading)
+        .command_palette(is_presented: cx.bind(self.palette, Msg.Palette), commands: cmds)
+    }
+}
+
+// The picture painted again whole equals the one the damage gave.
+fun same_as_whole(a: TestApp<Editor, Msg, ()>) -> bool {
+    var b = a
+    let damaged = b.picture()
+    b.rt.full = true
+    return b.picture() == damaged
+}
+
+#test
+async fun a_query_and_a_row_picked() {
+    for (name, k) in [("light", 1.0), ("light", 2.0), ("dark", 1.0), ("dark", 2.0)] {
+        var a = ui.test(Editor { palette: false, title: "" }, ()).size(480, 300).scale(k).theme(if name == "dark" { dark() } else { light() })
+        let first = a.picture()
+        await a.key(.Char('p'), modifiers(true, true, false, false))
+        await a.send(Event.Text("sa"))
+        await a.key(.Down)
+        t.expect(same_as_whole(a))
+        a.expect_picture(f"tests/ui/pictures/palette-{name}-{k as int}x.png")
+        await a.key(.Escape)
+        t.expect(same_as_whole(a))
+    }
+}
