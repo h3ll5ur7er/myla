@@ -523,7 +523,7 @@ class ScopeScenarios(LspRequestHelpers):
         self.assertEqual(self.defn(uri, 9, 16), {"uri": uri, "range": rng(2, 11, 12)})    # P's x, not Q's
         self.assertEqual(self.defn(uri, 15, 17), {"uri": uri, "range": rng(2, 11, 12)})   # in a struct pattern
         self.assertEqual(self.defn(uri, 15, 34), {"uri": uri, "range": rng(15, 20, 21)})  # the match binding
-        self.assertEqual(self.hover(uri, 15, 34), "let n")
+        self.assertEqual(self.hover(uri, 15, 34), "let n: int")       # typed by the pattern (MYLA-1260)
         self.assertEqual(self.defn(uri, 4, 18), {"uri": uri, "range": rng(4, 10, 11)})    # a type parameter
         self.assertEqual(self.hover(uri, 4, 18), "type parameter T")
         self.assertEqual(self.defn(uri, 11, 52), {"uri": uri, "range": rng(11, 41, 42)})  # a lambda parameter
