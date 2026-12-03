@@ -151,3 +151,22 @@ fun truetype_text_wraps_and_truncates() {
     test.expect_eq(cut.height, one.height)
     same(boxes(layout_of(text("Hello world"), 400, 100, e)), ["text 163,42 75x17"])
 }
+
+#test
+fun a_word_wider_than_the_width_offered_breaks_inside() {
+    // a stack is as wide as its widest child: a word that didn't break made
+    // a column of text wider than its pane, and every line in it was cut at
+    // the pane's edge (genbeya_lite's task pane, MYLA-1307)
+    let e = with_font()
+    let word = "test_website.Reference.test_the_ui_library_s_page_names_every_public_item"
+    let v = vstack(spacing: 0, alignment: .Leading) {
+        text("A short line.")
+        text(word)
+    }
+    .frame(width: 120, alignment: .TopLeading)
+    let rs = layout_of(v, 120, 400, e)
+    for r in rs {
+        test.expect(r.rect.width <= 120.0)
+    }
+    test.expect(rs[^1].rect.height > 17.0 * 3.0)
+}

@@ -185,7 +185,7 @@ impl Painter {
         if let Some(l) = self.layouts.get(key) {
             return l
         }
-        var opts = font.layout_options().with_max_width(wrap)
+        var opts = font.layout_options().with_max_width(wrap).with_break_words(true)
         if run.lines > 0 {
             opts = opts.with_max_lines(run.lines).with_truncation(font.Truncation.End)
         }

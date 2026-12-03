@@ -226,7 +226,10 @@ impl Engine {
             Some(f) => {
                 var opts = font.layout_options().with_line_height((e.theme.text.line_height as float32) / 100.0f32)
                 if let Some(width) = w {
-                    opts = opts.with_max_width((width * k + 0.01) as float32)
+                    // a word wider than the width breaks inside it, as the
+                    // painter breaks it: a text never asks for more width
+                    // than it was offered, so a stack of texts fits its pane
+                    opts = opts.with_max_width((width * k + 0.01) as float32).with_break_words(true)
                 }
                 if e.line_limit > 0 {
                     opts = opts.with_max_lines(e.line_limit).with_truncation(font.Truncation.End)
