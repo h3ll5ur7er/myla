@@ -13,6 +13,9 @@
 // - The headless backend keeps what was presented (`picture()`), takes
 //   its events from the program (`inject`) and runs a virtual frame clock
 //   (`now`, `advance`); `set_clock` injects a clock on any backend.
+// - `w.waker()` gives a `Waker`, a handle any task may keep: its `wake()`
+//   makes the window's waiting or next `next_event` give `Event.Wake`
+//   (MYLA-1190), so a task can wait for "a window event or a message".
 // - Events have a text form, one a line (`key ctrl+q down`, `text hi`,
 //   `button left down 3 4`), which their `Format` writes and
 //   `parse_events` reads: `MYLA_WINDOW_EVENTS` names a file of them for a
@@ -63,6 +66,9 @@ pub enum Event {
     Scroll(float, float)
     // the keyboard's focus gained (true) or lost
     Focus(bool)
+    // the window's `Waker` was woken (MYLA-1190): one or more `wake()`s
+    // since the last `Wake`
+    Wake
 }
 
 // A key, by its meaning: a character's key is that character, lower-case
@@ -302,6 +308,7 @@ impl Format for Event {
             PointerButton(b, pressed, x, y) => f"button {button_name(b)} {down_up(pressed)} {x} {y}"
             Scroll(dx, dy) => f"scroll {dx} {dy}"
             Focus(on) => if on { "focus in" } else { "focus out" }
+            Wake => "wake"
         }
     }
 }
@@ -386,6 +393,7 @@ pub fun parse_event(line: str) -> Result<Event, str> {
     }
     let want = match word {
         "close" => 0
+        "wake" => 0
         "resize" => 3
         "frame" => 1
         "key" => 2
@@ -420,6 +428,7 @@ pub fun parse_event(line: str) -> Result<Event, str> {
     }
     return match word {
         "close" => Ok(Event.Close)
+        "wake" => Ok(Event.Wake)
         "resize" => match (parse_whole(args[0]), parse_whole(args[1])) {
             (Some(w), Some(h)) => Ok(Event.Resize(w, h, nums[2]))
             _ => Err("a size is whole pixels")
@@ -587,6 +596,31 @@ struct Win32Window {
     high: int,
 }
 
+// A window's wakes (MYLA-1190): the notifier its wakers notify (all), and
+// the listener taken when the window last looked, whose generation says
+// whether a wake came since.
+struct Wakes {
+    n: task.Notifier,
+    seen: task.Listener,
+}
+
+// A handle that ends a window's wait (MYLA-1190): `wake()` from any task or
+// actor makes the window's waiting or next `next_event` give `Event.Wake`.
+// Copies reach the same window; wakes before the window looks coalesce
+// into one `Wake`, and none is lost.
+pub struct Waker {
+    n: task.Notifier,
+}
+
+impl Waker {
+    // The window's waiting `next_event` ended with `Event.Wake`, or its next
+    // one made to give it without waiting. Never waits; harmless after the
+    // window's close.
+    fun wake(self) {
+        self.n.notify_all()
+    }
+}
+
 // Which backend a window has.
 enum Backend {
     InMemory(Headless)
@@ -605,6 +639,7 @@ pub struct Window {
     frame_wanted: bool,
     clock: Clock,
     closed: bool,
+    wakes: Option<Wakes>,
 }
 
 // A picture of `w` by `h` RGBA pixels, white.
@@ -623,7 +658,7 @@ pub fun headless(width: int, height: int, scale: float) -> Window {
     }
     let h = Headless { queue: [Event.Resize(width, height, scale)], picture: blank_picture(width, height), presented: 0 }
     return Window { backend: Backend.InMemory(h), width: width, height: height, scale: scale, title: "",
-                    frame_wanted: false, clock: Clock.Virtual(0), closed: false }
+                    frame_wanted: false, clock: Clock.Virtual(0), closed: false, wakes: None }
 }
 
 // A window titled `title`, of `width` by `height` pixels: the system's
@@ -664,7 +699,7 @@ pub fun open(title: str, width: int, height: int) -> Result<Window, WindowError>
     let xw = X11Window { conn: conn, pending: [Event.Resize(width, height, scale)], shown: blank_picture(width, height),
                          width: width, height: height, scale: scale, next_frame: 0, presented: 0 }
     return Ok(Window { backend: Backend.X11(xw), width: width, height: height, scale: scale, title: title,
-                       frame_wanted: false, clock: Clock.System, closed: false })
+                       frame_wanted: false, clock: Clock.System, closed: false, wakes: None })
 }
 
 // A window of Windows' own (std.window_windows over std.platform):
@@ -684,7 +719,7 @@ fun open_win32(title: str, width: int, height: int) -> Result<Window, WindowErro
     let ww = Win32Window { win: w, pending: [Event.Resize(width, height, scale)], shown: blank_picture(width, height),
                            width: width, height: height, scale: scale, next_frame: 0, presented: 0, high: 0 }
     return Ok(Window { backend: Backend.Win32(ww), width: width, height: height, scale: scale, title: title,
-                       frame_wanted: false, clock: Clock.System, closed: false })
+                       frame_wanted: false, clock: Clock.System, closed: false, wakes: None })
 }
 
 // std.window_x11's error as a window's.
@@ -735,6 +770,17 @@ fun open_headless(title: str, width: int, height: int) -> Result<Window, WindowE
         }
     }
     return Ok(w)
+}
+
+// Windows' window `w` waited for, then `n` notified (`notify_one`): the
+// window's wait as a task of its own, so that the window's task can wait on
+// its waker's notifier for both (MYLA-1190). A wait the cancel ended
+// notifies no one (as `x11.read_then_notify`).
+async fun win32_ready(w: Win, n: task.Notifier) {
+    await w.wait()
+    if !task.cancelled() {
+        n.notify_one()
+    }
 }
 
 // --- X11's events as std.window's ------------------------------------------------
@@ -1086,11 +1132,54 @@ impl X11Window {
 }
 
 impl Window {
+    // The window's waker (MYLA-1190), made at the first call: a handle any
+    // task may keep, whose `wake()` makes this window's waiting or next
+    // `next_event` give `Event.Wake`. Every call gives the same one.
+    fun waker(var self) -> Waker {
+        match self.wakes {
+            Some(k) => { return Waker { n: k.n } }
+            None => {
+                let n = task.notifier()
+                self.wakes = Some(Wakes { n: n, seen: n.listen() })
+                return Waker { n: n }
+            }
+        }
+    }
+
+    // Whether a wake came since the window last gave `Wake` (MYLA-1190):
+    // then the window looks afresh from now on. Wakes that come between the
+    // look and the new listener are in this one `Wake` (they happened
+    // before it is given, so their messages are there to be read).
+    fun woken(var self) -> bool {
+        match self.wakes {
+            Some(k) => {
+                if k.seen.notified() {
+                    self.wakes = Some(Wakes { n: k.n, seen: k.n.listen() })
+                    return true
+                }
+                return false
+            }
+            None => { return false }
+        }
+    }
+
+    // The waker's notifier and a listener of it taken now, before the
+    // window looks for its events: a wake after this ends the wait that
+    // follows at once (the lost wake-up). `None` without a waker.
+    fun bell(self) -> Option<Wakes> {
+        return match self.wakes {
+            Some(k) => Some(Wakes { n: k.n, seen: k.n.listen() })
+            None => None
+        }
+    }
+
     // The next event, the task waiting for it: `None` once the window is
     // closed. A headless window gives its injected events in order, then
-    // a frame if one was asked for; `None` when neither is left. An X11
-    // window's task waits on its socket, the other tasks running; `None`
-    // too when the server went away.
+    // a frame if one was asked for, then a `Wake` if its waker was woken;
+    // `None` when none is left (it never waits). An X11 or a Windows
+    // window's task waits on its socket or event, the other tasks running,
+    // until an event, a frame due or a wake; `None` too when the server
+    // went away.
     async fun next_event(var self) -> Option<Event> {
         if self.closed {
             return None
@@ -1105,6 +1194,9 @@ impl Window {
                 }
                 if self.frame_wanted {
                     return Some(self.frame())
+                }
+                if self.woken() {
+                    return Some(Event.Wake)
                 }
                 return None
             }
@@ -1126,6 +1218,7 @@ impl Window {
     async fun next_win32(var self, ww: Win32Window) -> Option<Event> {
         var st = ww
         while true {
+            let bell = self.bell()
             let gone = st.absorb()
             if st.pending.len() > 0 {
                 let e = st.pending[0]
@@ -1148,9 +1241,36 @@ impl Window {
                     self.frame_wanted = false
                     return Some(Event.Frame(now))
                 }
-                await task.sleep(((st.next_frame - now) / 1000000 + 1) as int)
+            }
+            if self.woken() {
+                self.backend = Backend.Win32(st)
+                return Some(Event.Wake)
+            }
+            if self.frame_wanted {
+                let ms = ((st.next_frame - self.now()) / 1000000 + 1) as int
+                match bell {
+                    Some(b) => { let rang = await b.seen.wait_timeout(ms) }
+                    None => { await task.sleep(ms) }
+                }
             } else {
-                await st.win.wait()
+                match bell {
+                    Some(b) => {
+                        // the event waited for by a task of its own, which
+                        // rings the bell too: the wait ends at either
+                        async let ready = win32_ready(st.win, b.n)
+                        let rang = await b.seen.wait()
+                        task.cancel(ready)
+                        await ready
+                        if task.cancelled() {
+                            // (as X11's window has it: a stopped task's window ends)
+                            st.win.close()
+                            self.backend = Backend.Win32(st)
+                            self.closed = true
+                            return None
+                        }
+                    }
+                    None => { await st.win.wait() }
+                }
             }
         }
         unreachable()
@@ -1161,6 +1281,7 @@ impl Window {
     async fun next_x11(var self, xw: X11Window) -> Option<Event> {
         var st = xw
         while true {
+            let bell = self.bell()
             while let Some(p) = st.conn.next_packet() {
                 st.absorb(p)
             }
@@ -1180,20 +1301,51 @@ impl Window {
                     self.frame_wanted = false
                     return Some(Event.Frame(now))
                 }
+            }
+            if self.woken() {
+                self.backend = Backend.X11(st)
+                return Some(Event.Wake)
+            }
+            if self.frame_wanted {
                 // input that came meanwhile, else a sleep until the frame
+                // (or a wake)
                 let before = st.conn.buf.len()
                 match st.conn.poll() {
                     Ok(()) => {
                         if st.conn.buf.len() == before {
-                            await task.sleep(((st.next_frame - now) / 1000000 + 1) as int)
+                            let ms = ((st.next_frame - self.now()) / 1000000 + 1) as int
+                            match bell {
+                                Some(b) => { let rang = await b.seen.wait_timeout(ms) }
+                                None => { await task.sleep(ms) }
+                            }
                         }
                     }
                     Err(_) => { gone = true }
                 }
             } else {
-                match await st.conn.wait() {
-                    Ok(()) => {}
-                    Err(_) => { gone = true }
+                match bell {
+                    Some(b) => {
+                        // the socket read by a task of its own, which rings
+                        // the bell too: the wait ends at either; what it
+                        // read is kept, also when it is cancelled after
+                        async let read = x11.read_then_notify(st.conn.stream, b.n)
+                        let rang = await b.seen.wait()
+                        task.cancel(read)
+                        let r = await read
+                        match st.conn.took_read(r) {
+                            Ok(()) => {}
+                            Err(_) => { gone = true }
+                        }
+                        if task.cancelled() {
+                            gone = true
+                        }
+                    }
+                    None => {
+                        match await st.conn.wait() {
+                            Ok(()) => {}
+                            Err(_) => { gone = true }
+                        }
+                    }
                 }
             }
             if gone {
