@@ -3,16 +3,16 @@
 // on Windows); without, it runs in a headless window fed a few key
 // presses (Tab to the "+" button, Enter twice) and prints the count.
 //
-//     build/myla run lib/ui/examples/counter.my --stdlib lib [show]
+//     build/myla run examples/ui_counter.my --stdlib lib [show]
 
 import std.process as process
 import std.fs as fs
 import std.png as png
 import std.window as window
 from std.window import Event, Key
-from ..app import Model, Context, Job, run_on, run_with, options, context_for_tests
-from ..view import View, text, vstack, hstack, button
-from ..theme import Font, Color
+from ui.app import Model, Context, Job, run_on, run_with, options, context_for_tests
+from ui.view import View, text, vstack, hstack, button
+from ui.theme import Font, Color
 
 #derive(Eq)
 enum Msg { Increment, Decrement, Reset }

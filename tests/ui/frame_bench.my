@@ -3,13 +3,13 @@
 // frame is the model's body, matching, layout and a full paint; a changed
 // row is the same after one toggle, painting only the damage. Natively:
 //
-//     build/myla build lib/ui/examples/frame_bench.my --stdlib lib -o /tmp/fb && /tmp/fb
+//     build/myla build tests/ui/frame_bench.my --stdlib lib -o /tmp/fb && /tmp/fb
 
 import std.time as time
 import std.font as font
 import std.fs as fs
-from ..app import Runtime, runtime
-from ..theme import light
+from ui.app import Runtime, runtime
+from ui.theme import light
 from .todo_model import Todo, Msg, todo
 
 fun best(xs: [int64]) -> int64 {

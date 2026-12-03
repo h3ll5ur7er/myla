@@ -1,10 +1,10 @@
 // The to-do list's model, messages and view (MYLA-1184), shared by
-// lib/ui/examples/todo.my and frame_bench.my.
+// tests/ui/driver_test.my and frame_bench.my (examples/ui_todo.my has its own copy).
 
-from ..app import Model, Context, Job, context_for_tests
-from ..view import View, text, vstack, hstack, button, spacer, divider, for_each
-from ..controls import toggle, text_field
-from ..theme import Font, Color
+from ui.app import Model, Context, Job, context_for_tests
+from ui.view import View, text, vstack, hstack, button, spacer, divider, for_each
+from ui.controls import toggle, text_field
+from ui.theme import Font, Color
 
 #derive(Eq)
 pub struct Item {

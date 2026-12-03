@@ -1,13 +1,13 @@
 // Golden pictures (MYLA-1185): the framework's own controls pictured at
 // two scales and in both themes with the test font, compared with the PNGs
-// in lib/ui/tests/pictures/ (MYLA_PIN_PICTURES=1 writes them). Run from the
-// repository's root, natively: `build/myla test lib/ui/tests/pictures_test.my
+// in tests/ui/pictures/ (MYLA_PIN_PICTURES=1 writes them). Run from the
+// repository's root, natively: `build/myla test tests/ui/pictures_test.my
 // --stdlib lib --native` (interpreted they take about a minute).
 
 import std.test as t
 import std.task as task
-import ..ui as ui
-from ..ui import by, Model, Context, Job, View, Theme, vstack, hstack, text, button, divider, spacer, toggle, text_field, slider, circle, light, dark
+import ui
+from ui import by, Model, Context, Job, View, Theme, vstack, hstack, text, button, divider, spacer, toggle, text_field, slider, circle, light, dark
 
 #derive(Eq)
 enum GMsg { Dark(bool), Name(str), Volume(float), Press, Load, Loaded(int) }
@@ -68,7 +68,7 @@ fun gallery() -> Gallery {
 
 fun shot(th: Theme, k: float, name: str) {
     var app = ui.test(gallery(), ()).size(312, 250).scale(k).theme(th)
-    app.expect_picture(f"lib/ui/tests/pictures/{name}.png")
+    app.expect_picture(f"tests/ui/pictures/{name}.png")
 }
 
 #test
@@ -97,7 +97,7 @@ async fun focused_and_typed_2x() {
     await app.type_into(by.label("Your name"), "Ada")
     await app.press(by.label("Press"))
     await app.key(ui_tab())
-    app.expect_picture("lib/ui/tests/pictures/gallery-typed-2x.png")
+    app.expect_picture("tests/ui/pictures/gallery-typed-2x.png")
 }
 
 fun ui_tab() -> std_window.Key {

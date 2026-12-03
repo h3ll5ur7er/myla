@@ -6,11 +6,11 @@ import std.test as test
 import std.fs as fs
 import std.font as font
 import std.image as image
-from ..view import View, Env, text, env, vstack, hstack, rectangle, button, no_action
-from ..theme import light, Color
-from ..geometry import Rect
-from ..layout import Node, layout_of
-from ..paint import painter, damage, picture, merged
+from ui.view import View, Env, text, env, vstack, hstack, rectangle, button, no_action
+from ui.theme import light, Color
+from ui.geometry import Rect
+from ui.layout import Node, layout_of
+from ui.paint import painter, damage, picture, merged
 
 fun at(k: float) -> Env {
     return env(light(), k, None)

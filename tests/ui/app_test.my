@@ -6,8 +6,8 @@
 import std.task as task
 import std.test as test
 import std.window as window
-from ..app import Model, Context, Job, Sender, job, keyed_job, run_on, options
-from ..view import View, text, vstack, button
+from ui.app import Model, Context, Job, Sender, job, keyed_job, run_on, options
+from ui.view import View, text, vstack, button
 
 actor Library {
     books: [str],

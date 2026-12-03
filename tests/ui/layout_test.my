@@ -6,10 +6,10 @@
 import std.test as test
 import std.fs as fs
 import std.font as font
-from ..view import View, Env, text, vstack, hstack, zstack, spacer, divider, rectangle, button, no_action, env, empty
-from ..geometry import Alignment, INFINITY
-from ..theme import light, Font
-from ..layout import layout_of, boxes
+from ui.view import View, Env, text, vstack, hstack, zstack, spacer, divider, rectangle, button, no_action, env, empty
+from ui.geometry import Alignment, INFINITY
+from ui.theme import light, Font
+from ui.layout import layout_of, boxes
 
 fun at1() -> Env {
     return env(light(), 1.0, None)
