@@ -159,6 +159,11 @@ async fun a_style_is_a_function_of_the_state() {
     expect_shows(a, "slider 30% focused")
     await a.key(Key.Right)
     expect_shows(a, "slider 35% focused")
+    await a.key(Key.End)
+    t.expect(a.model().level == 10.0)
+    await a.key(Key.Home)
+    t.expect(a.model().level == 0.0)
+    expect_shows(a, "slider 0% focused")
     await a.type_into(by.id("name"), "x")
     expect_shows(a, "(full)")
 }

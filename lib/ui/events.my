@@ -227,6 +227,9 @@ impl Interaction {
                 if key == Key.Right || key == Key.Up {
                     return [f((x + step).min(hi))]
                 }
+                if key == Key.Home || key == Key.End {
+                    return [f(if key == Key.Home { lo } else { hi })]
+                }
             }
             Edit(_, _) => { return self.field_key(n, key, mods) }
             Inert => {}
