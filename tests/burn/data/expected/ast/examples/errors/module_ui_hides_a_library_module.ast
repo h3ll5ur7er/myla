@@ -1,0 +1,2 @@
+(import (ipath 0 ["ui" "theme"]) [(iitem "Colors" nil)] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

@@ -1,0 +1,10 @@
+//~ module error: module 'ui.theme' does not export 'Colors'
+//~ span: from ui.theme import Colors
+//~ note: 'ui.theme' here is this program's ui/theme.my; the UI library's 'ui.theme', which has 'Colors', can't be reached under this name: rename ui/theme.my
+// A program's own `ui/theme.my` (in this folder) is what `ui.theme` names,
+// before the UI library's module of that name, which no other module of
+// the library re-exports `Colors` from: the note says to rename the file
+// (the owner's decision of 2026-12-03, MYLA-1181).
+from ui.theme import Colors
+
+fun main() {}

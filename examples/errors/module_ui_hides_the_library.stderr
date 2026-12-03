@@ -1,0 +1,6 @@
+module error: module 'ui' does not export 'text' (declarations are private unless marked 'pub')
+  --> examples/errors/module_ui_hides_the_library.my:11:13
+   |
+11 |     let v = ui.text("x")
+   |             ^^
+note: 'ui' here is this program's ui/ui.my; the UI library's 'text' is in 'ui.view'

@@ -1,0 +1,12 @@
+//~ module error: module 'ui' does not export 'text'
+//~ span: ui
+//~ note: 'ui' here is this program's ui/ui.my; the UI library's 'text' is in 'ui.view'
+// `ui` is an ordinary name: a program's own `ui/ui.my` (in this folder) is
+// what `import ui` names, before the UI library's facade. An error that
+// follows from it says so, and where the library has the name (the owner's
+// decision of 2026-12-03, MYLA-1181).
+import ui
+
+fun main() {
+    let v = ui.text("x")
+}

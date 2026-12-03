@@ -733,13 +733,15 @@ pub fun is_qualified(name: str) -> bool {
 #test("std$fs$IoError")[("std.fs", "IoError")]
 #test("util$strings$Shout")[("util.strings", "Shout")]
 #test("up$up$selfhost$diag$Note")[("...selfhost.diag", "Note")]
+#test("ui$$view$View")[("ui.view", "View")]
 fun split_qualified(q: str) -> (str, str) {
     var parts: [str] = []
     var word = StringBuilder()
     var i = 0
     while i < q.len() {
         if q[i] == '$' {
-            parts.push(word.build())
+            // (`ui$$view`, a program's own module of `ui`, is `ui.view`)
+            if i == 0 || q[i - 1] != '$' { parts.push(word.build()) }
             word = StringBuilder()
         } else { word.append_byte(word_byte(q, i)) }
         i = i + 1

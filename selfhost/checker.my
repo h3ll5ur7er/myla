@@ -14394,6 +14394,7 @@ fun starts_with_dunder(name: str) -> bool {
 #test("'std$deque$Deque.push_back', 'geo$area'")["'deque.Deque.push_back', 'geo.area'"]
 #test("a 'b' of $5 and x$ and $y")["a 'b' of $5 and x$ and $y"]
 #test("größe$wert")["größe.wert"]
+#test("type 'ui$$view$View'")["type 'view.View'"]
 fun unmangled(msg: str) -> str {
     return unmangled_in(msg, [:], true)
 }
@@ -14433,7 +14434,10 @@ fun unmangled_in(msg: str, known: [str: bool], all: bool) -> str {
             i = j
             continue
         }
-        let segs = run.split("$")
+        var segs = run.split("$")
+        // a program's own module of `ui` is `ui$$view` beside the library's
+        // `ui$view` (the loader's `own_tag`)
+        if segs.len() >= 3 && segs[0].len() > 0 && segs[1] == "" { segs.remove_at(1) }
         var ok = segs.len() >= 2 && (all || known.contains(run))
         for g in segs { if g.len() == 0 || (g[0] >= '0' && g[0] <= '9') { ok = false } }
         if ok { sb.append(segs[segs.len() - 2] + "." + segs[segs.len() - 1]) } else { sb.append(run) }
