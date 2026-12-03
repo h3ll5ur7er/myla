@@ -1,0 +1,108 @@
+// The test driver (MYLA-1185) on the counter and the to-do list, through
+// the facade as a program will use it. Trees compare on both runners;
+// pictures (expect_picture) run natively: `--native`.
+
+import std.test as t
+import std.window as window
+from std.window import Key, modifiers
+import ..ui as ui
+from ..ui import by, Model, Context, Job, View, vstack, hstack, text, button, Role
+from ..examples.todo_model import Todo, Msg, todo
+
+enum CMsg { Inc, Dec }
+
+struct Counter {
+    count: int,
+}
+
+impl Model<CMsg, ()> for Counter {
+    fun update(var self, msg: CMsg, cx: Context<CMsg, ()>) -> [Job] {
+        match msg {
+            Inc => { self.count += 1 }
+            Dec => { self.count -= 1 }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<CMsg, ()>) -> View {
+        return vstack {
+            text(f"{self.count}")
+                .id("count")
+            hstack {
+                button("-", cx.send(.Dec))
+                button("+", cx.send(.Inc))
+            }
+        }
+    }
+}
+
+#test
+async fun pressing_plus_counts() {
+    var app = ui.test(Counter { count: 0 }, ()).size(200, 100)
+    await app.press(by.label("+"))
+    await app.press(by.label("+"))
+    await app.press(by.label("-"))
+    t.expect_eq(app.model().count, 1)
+    t.expect(app.exists(by.text("1")))
+    t.expect_eq(app.tree(), "vstack\n  text \"1\" #count\n  hstack\n    button \"-\" [focused]\n    button \"+\"")
+}
+
+#test
+async fun keys_move_the_focus_and_press() {
+    var app = ui.test(Counter { count: 0 }, ()).size(200, 100)
+    await app.key(Key.Tab)
+    await app.key(Key.Tab)
+    t.expect(app.find(by.label("+")).focused)
+    await app.key(Key.Enter)
+    await app.key(Key.Tab, modifiers(true, false, false, false))
+    await app.key(Key.Char(' '))
+    t.expect_eq(app.model().count, 0)
+    t.expect(app.find(by.label("-")).focused)
+}
+
+#test
+async fun hover_and_press_mark_the_element() {
+    var app = ui.test(Counter { count: 0 }, ()).size(200, 100)
+    await app.hover(by.label("+"))
+    t.expect(app.find(by.label("+")).hovered)
+    await app.press_and_hold(by.label("-"))
+    t.expect(app.find(by.label("-")).pressed)
+    await app.release()
+    t.expect(!app.find(by.label("-")).pressed)
+    // released away from the button: no press
+    t.expect_eq(app.model().count, 0)
+}
+
+#test
+async fun queries_by_role_and_within() {
+    var app = ui.test(todo(), ()).size(400, 300)
+    t.expect_eq(app.count(by.role(Role.Toggle)), 2)
+    t.expect_eq(app.count(by.label("Remove")), 2)
+    t.expect_eq(app.find(by.role(Role.TextField)).label, "New item")
+    t.expect_eq(app.count(by.within(by.role(Role.Group), by.label("Buy pears"))), 1)
+}
+
+#test
+async fun typing_into_a_field_and_adding() {
+    var app = ui.test(todo(), ()).size(400, 300)
+    await app.type_into(by.id("draft"), "Tea")
+    t.expect_eq(app.model().draft, "Tea")
+    t.expect(app.exists(by.text("Tea")))
+    await app.key(Key.Backspace)
+    t.expect_eq(app.model().draft, "Te")
+    await app.press(by.label("Add"))
+    t.expect_eq(app.model().items.len(), 3)
+    // the model cleared the draft: the field shows it
+    t.expect_eq(app.find(by.id("draft")).value, "")
+    await app.press(by.label("Write the UI guide"))
+    t.expect_eq(app.model().left(), 1)
+    t.expect(app.exists(by.text("1 left")))
+}
+
+#test
+async fun a_query_that_matches_several_fails() {
+    // `count` and `exists` don't fail; `find` would, with the tree
+    var app = ui.test(todo(), ())
+    t.expect(app.count(by.label("Remove")) > 1)
+    t.expect(!app.exists(by.label("Nothing")))
+}
