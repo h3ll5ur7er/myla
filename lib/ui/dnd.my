@@ -22,16 +22,16 @@
 // placing (ui/list.my). What it keeps is `DragWorld`, lent with the scroll
 // views' state (`ScrollWorld.dnd`) to the matcher and the layout.
 
-from std.window import Event, Key, Button, Modifiers
+from std.window import Event, Key, Button
 from .geometry import Rect, Size, Proposal, rect, size
 from .theme import Color
 from .view import View, Kind, Env, Role, Action, view_of
-from .layout import Engine, Node, Handler, Op, NEVER
+from .layout import Engine, Node, Handler
 from .element import Matcher, matcher, no_marks, no_element
 from .events import Interaction, hit, find
 from .controls import Part, part
 from .scroll import ScrollState, ScrollAxes, fresh_state, clamped
-from .list import ListSpec, ListInfo
+from .list import ListSpec
 from .app import Model
 from .test import TestApp
 from .by import Query
@@ -292,7 +292,7 @@ impl DragWorld {
 
 impl Matcher {
     // A source's or a target's look, from the drag's state.
-    fun dnd_look(var self, v: View, eid: int, e: Env) -> View {
+    fun dnd_look(self, v: View, eid: int, e: Env) -> View {
         let w = self.scroll.dnd
         match v.kind {
             Dnd(d, _) => {

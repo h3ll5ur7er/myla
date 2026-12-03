@@ -53,7 +53,8 @@ pub struct ScrollState {
 // pointer, innermost first. A list's settings are in `lists` and the row
 // picked last and the anchor of a range in `picks`, by element; `mods` are
 // the modifier keys held; `again` asks for a second layout when a list's
-// rows don't cover what it shows.
+// rows don't cover what it shows. `dnd` is a drag's state (ui/dnd.my),
+// `panes` the splits' and trees' (ui/containers.my): lent with the rest.
 pub struct ScrollWorld {
     states: [int: ScrollState],
     px: float,

@@ -33,7 +33,7 @@
 // list asks `Matcher.tree_spec` and `Engine.note_tree`. What it keeps is
 // `PaneWorld`, lent with the scroll views' state (`ScrollWorld.panes`).
 
-from std.window import Event, Key, Button, Modifiers
+from std.window import Event, Key, Modifiers
 from .geometry import Rect, Point, Size, Proposal, INFINITY, rect, size, num
 from .theme import Color
 from .view import View, Kind, Env, Role, Action, Axis, view_of, vstack, hstack, text, rectangle, empty, divider, spacer
@@ -42,7 +42,7 @@ from .layout import Engine, Node, Handler, Op, Outline
 from .element import Matcher, flatten
 from .events import Interaction, find
 from .controls import Part, part
-from .list import ListSpec, ListInfo
+from .list import ListSpec
 
 // ---- what a program sees ------------------------------------------------
 
@@ -415,7 +415,7 @@ pub fun value_of(keep: SplitKeep, first: float, avail: float) -> float {
 impl Matcher {
     // A split's panes clipped and its divider; a tab bar's tabs; a tab's
     // look from its state.
-    fun pane_look(var self, v: View, eid: int, e: Env) -> View {
+    fun pane_look(self, v: View, eid: int, e: Env) -> View {
         match v.kind {
             Pane(p, kids) => {
                 match p {
@@ -546,8 +546,10 @@ impl Engine {
                 let value = if s.bound { s.value } else { self.scroll.panes.splits.get(v.eid).unwrap_or(s.at) }
                 // the least each pane takes: its size for a proposal of none
                 let zero = if horizontal { Proposal { width: Some(0.0), height: Some(r.height) } } else { Proposal { width: Some(r.width), height: Some(0.0) } }
-                let min_a = main_of(rect(0.0, 0.0, self.size_of(kids[0], e, zero).width, self.size_of(kids[0], e, zero).height), s.axis)
-                let min_b = main_of(rect(0.0, 0.0, self.size_of(kids[1], e, zero).width, self.size_of(kids[1], e, zero).height), s.axis)
+                let za = self.size_of(kids[0], e, zero)
+                let zb = self.size_of(kids[1], e, zero)
+                let min_a = if horizontal { za.width } else { za.height }
+                let min_b = if horizontal { zb.width } else { zb.height }
                 let hi = (avail - min_b).max(min_a)
                 let first = (first_of(s.keep, value, avail).round()).clamp(min_a.min(hi), hi)
                 let a = if horizontal { rect(r.x, r.y, first, r.height) } else { rect(r.x, r.y, r.width, first) }
@@ -558,7 +560,6 @@ impl Engine {
                 self.place(kids[1], e, b, index, depth, clip)
                 var grip = kids[2]
                 grip.kind = Kind.Pane(PaneKind.Grip(s.axis, first), [])
-                let gi = self.nodes.len()
                 self.place(grip, e, zone, index, depth, clip)
                 let set: Option<(float) -> Action> = if s.bound { Some(s.set) } else { None }
                 self.scroll.panes.next_grips[grip.eid] = GripInfo { split: v.eid, axis: s.axis, keep: s.keep, initial: s.at, avail: avail,
