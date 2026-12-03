@@ -185,17 +185,15 @@ pub fun tabs<T: Eq>(selection: Binding<T>, children: [TabItem<T>]) -> View {
 // a line in the accent colour while selected (the border colour while the
 // pointer is over it); ringed while the bar has the focus.
 pub fun underlined_tab(s: TabState) -> View {
-    let title = text(s.title)
-        .foreground(if s.selected { Color.Text } else { Color.SecondaryText })
-        .padding(h: 12, v: 6)
     let line = rectangle()
         .foreground(if s.selected { Color.Accent } else if s.hovered { Color.Border } else { Color.Clear })
         .frame(height: 2)
-    let v = vstack(spacing: 0) {
-        title
-        line
-    }
-    return v.border(if s.focused && s.selected { Color.Accent } else { Color.Clear }, width: 1)
+    // the line under the title, as wide as it: a tab takes its own width
+    return text(s.title)
+        .foreground(if s.selected { Color.Text } else { Color.SecondaryText })
+        .padding(h: 12, v: 8)
+        .overlay(alignment: .Bottom) { line }
+        .border(if s.focused && s.selected { Color.Accent } else { Color.Clear }, width: 1)
 }
 
 // The roots of a tree and, under each node expanded, its children
@@ -436,6 +434,7 @@ impl Matcher {
                             items.push(view_of(Kind.Pane(PaneKind.Tab(TabSpec { title: b.titles[i], selected: i == b.selected, focused: focused,
                                                                                  action: b.choose[i], style: b.style }), [])))
                         }
+                        items.push(spacer())
                         let row = hstack(spacing: 0, alignment: .Bottom, children: items)
                         return v.with_children([vstack(spacing: 0, alignment: .Leading) {
                             row
