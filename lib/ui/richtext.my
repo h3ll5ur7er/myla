@@ -566,7 +566,7 @@ impl Engine {
                     let desc = (l.descent as float) / k
                     let x = r.x + p.x
                     if let Some(bg) = sp.background {
-                        let pad = if sp.mono { 2.0 } else { 0.0 }
+                        let pad = 2.0
                         ops.push(Op.Fill(Outline { rect: rect(x - pad, base - asc - 1.0, p.width + 2.0 * pad, asc + desc + 2.0), radius: 3.0, oval: false }, th.color(bg)))
                     }
                     let col = match sp.color {

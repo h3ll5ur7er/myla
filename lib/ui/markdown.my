@@ -734,7 +734,9 @@ fun spans_of(xs: [Inline], bold: bool, italic: bool, strike: bool, size: Option<
             Emph(ys) => { out.extend(spans_of(ys, bold, true, strike, size)) }
             Strong(ys) => { out.extend(spans_of(ys, true, italic, strike, size)) }
             Strike(ys) => { out.extend(spans_of(ys, bold, italic, true, size)) }
-            Code(t) => { out.push(styled(span(t), bold, italic, strike, size).monospaced().background(Color.Control)) }
+            // the window's font on its background: on the digits' grid, wide letters
+            // (m, w) would overlap in prose (there is no monospaced face yet)
+            Code(t) => { out.push(styled(span(t), bold, italic, strike, size).background(Color.Control)) }
             Link(u, ys) => {
                 for s in spans_of(ys, bold, italic, strike, size) {
                     out.push(s.link(u))
