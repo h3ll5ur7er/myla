@@ -216,10 +216,11 @@ fun one(kids: [View], spacing: int) -> View {
     return vstack(spacing: spacing, children: kids)
 }
 
-// A panel's look around `v`: the surface, a hairline border, a small
-// shadow, rounded as the theme's cards.
+// A panel's look around `v`: the surface, a hairline border, rounded as
+// the theme's cards. No shadow: a small one costs a menu 14 ms a frame at
+// scale 2 (std.draw's blur, MYLA-1218; tests/ui/overlay_bench.my).
 pub fun panel(v: View) -> View {
-    return with_env((e) => v.background(Color.Surface).border(Color.Border).shadow(radius: 2, y: 1).corner_radius(e.theme.radius.card))
+    return with_env((e) => v.background(Color.Surface).border(Color.Border).corner_radius(e.theme.radius.card))
 }
 
 // The anchor `anchor` with the content `content` presented while `b` is
