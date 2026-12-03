@@ -140,6 +140,24 @@ pub fun merged(rs: [image.Rect], w: int, h: int, most: int) -> [image.Rect] {
     return out
 }
 
+// The device pixels of a plain rectangle whose edges fall on whole pixels
+// at scale `k` (the layout rounds boxes so), None for any other outline.
+#test(Outline { rect: Rect { x: 1.5, y: 1.0, width: 2.0, height: 0.5 }, radius: 0.0, oval: false }, 2.0)[Some(image.rect(3, 2, 4, 1))]
+#test(Outline { rect: Rect { x: 1.25, y: 1.0, width: 2.0, height: 0.5 }, radius: 0.0, oval: false }, 2.0)[None]
+#test(Outline { rect: Rect { x: 1.0, y: 1.0, width: 2.0, height: 1.0 }, radius: 3.0, oval: false }, 1.0)[None]
+pub fun aligned(o: Outline, k: float) -> Option<image.Rect> {
+    if o.radius > 0.0 || o.oval {
+        return None
+    }
+    let xs = [o.rect.x * k, o.rect.y * k, (o.rect.x + o.rect.width) * k, (o.rect.y + o.rect.height) * k]
+    if xs.any((v) => (v - v.round()).abs() > 0.0001) {
+        return None
+    }
+    let x0 = xs[0].round() as int
+    let y0 = xs[1].round() as int
+    return Some(image.rect(x0, y0, xs[2].round() as int - x0, xs[3].round() as int - y0))
+}
+
 // The nodes' operations in painting order: a node's own, its children's,
 // then what it draws after them.
 pub fun in_order(nodes: [Node]) -> [Op] {
@@ -290,6 +308,18 @@ impl Painter {
             Fill(o, c) => {
                 if c.a == 0u8 {
                     return
+                }
+                if let Some(px) = aligned(o, k) {
+                    // an opaque rectangle on whole pixels is a clear of
+                    // them: a row at a time, where a fill rasterises its
+                    // path and blends each pixel (MYLA-1326)
+                    if c.a == 255u8 && !self.canvas.masked {
+                        self.canvas.save()
+                        self.canvas.clip_to(px)
+                        self.canvas.clear(c)
+                        self.canvas.restore()
+                        return
+                    }
                 }
                 if o.radius <= 0.0 && !o.oval {
                     self.canvas.fill_rect((o.rect.x * k) as float32, (o.rect.y * k) as float32, (o.rect.width * k) as float32, (o.rect.height * k) as float32, Paint.Solid(c))
