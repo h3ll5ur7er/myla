@@ -86,14 +86,28 @@ fun a_damaged_repaint_is_a_full_repaint() {
     test.expect(repaint_matches(squares(.Danger), squares(.Success), 16, 8, at(1.0)))
 }
 
-// Native only in practice: a button and a label at both scales with the
-// test font (a few seconds interpreted).
+// A label that changes beside a button, before and after.
+fun counters() -> (View, View) {
+    return (vstack(spacing: 4) { text("Count: 1"); button("Add", no_action()) },
+            vstack(spacing: 4) { text("Count: 22"); button("Add", no_action()) })
+}
+
+// A button and a label at both scales with the test font (about 3 s
+// interpreted on x86-64).
 #test
 fun a_changed_label_repaints_the_same_with_text() {
-    let one = vstack(spacing: 4) { text("Count: 1"); button("Add", no_action()) }
-    let two = vstack(spacing: 4) { text("Count: 22"); button("Add", no_action()) }
+    let (one, two) = counters()
     test.expect(repaint_matches(one, two, 90, 60, with_font(1.0)))
-    test.expect(repaint_matches(one.background(.Surface).corner_radius(8).shadow(), two.background(.Surface).corner_radius(8).shadow(), 90, 60, with_font(2.0)))
+    test.expect(repaint_matches(one.background(.Surface).corner_radius(8), two.background(.Surface).corner_radius(8), 90, 60, with_font(2.0)))
+}
+
+// The same under a shadow, whose blur reaches past the box (about 6 s
+// interpreted on x86-64; at scale 2 a shadow's blur is 10 s a paint
+// interpreted, so that one is in paint_native_test.my).
+#test
+fun a_changed_label_under_a_shadow_repaints_the_same() {
+    let (one, two) = counters()
+    test.expect(repaint_matches(one.background(.Surface).corner_radius(8).shadow(), two.background(.Surface).corner_radius(8).shadow(), 90, 60, with_font(1.0)))
 }
 
 // A pane's opaque background hides most of a region: the part it hides is
