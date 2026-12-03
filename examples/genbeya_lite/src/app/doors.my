@@ -1,0 +1,253 @@
+// The app's doors, methods of `App` kept apart from its model
+// (app/model.my) so that each file stays readable: navigation through one
+// door (`go`: history, MYLA-1309), the filter bar's and the search's
+// requests, the commands (`act`), cards moved under the workflow's rules
+// (MYLA-1308) and the files on disk looked at (MYLA-1310). The two files
+// import each other: the model's `update` calls these, these change the
+// model.
+
+import std.path as path
+from ui import Context, Job
+from core.filter import Filter, no_filter
+from core.task import with_status
+from app.model import App, Msg
+from app.jobs import recheck, save_file
+from app.history import Place
+from app.searching import search_job
+from app.commands import Do, Facts
+from app.moves import Moved, plan, summary
+from app.watch import Looked, watch
+import views.sidebar as sidebar
+import views.filter_bar as filter_bar
+import views.task_pane as task_pane
+
+// What `app/model.my` imports to load this file.
+pub const DOORS: int = 1
+
+// ---- MYLA-1309: navigation, the filter, the search, the commands -------
+
+impl App {
+    // The place a section of the sidebar leads to: the board as it was
+    // left, the wiki's page shown (its home first), the search last made.
+    fun place_of(self, s: sidebar.Section) -> Place {
+        return match s {
+            Board => Place.Board(self.open)
+            Wiki => Place.Wiki(if self.page.path.len() > 0 { self.page.path } else { self.settings.wiki_home.strip_suffix(".md").unwrap_or("Home") })
+            Search => Place.Search(self.search.query)
+        }
+    }
+
+    // Where the window is.
+    fun place(self) -> Place {
+        return self.place_of(self.sidebar.section)
+    }
+
+    // The one door every navigation goes through: the place left is
+    // remembered (back comes to it), then `to` shown. (The unsaved-changes
+    // guard of the editor, MYLA-1307, holds navigation back here.)
+    fun go(var self, to: Place, cx: Context<Msg, ()>) -> [Job] {
+        let now = self.place()
+        if to != now {
+            self.history = self.history.left(now)
+        }
+        return self.show(to, cx)
+    }
+
+    // The place `p` shown, without remembering anything.
+    fun show(var self, p: Place, cx: Context<Msg, ()>) -> [Job] {
+        match p {
+            Board(key) => {
+                self.sidebar.section = sidebar.Section.Board
+                if key.len() > 0 {
+                    self.open_task(key)
+                } else {
+                    self.open = ""
+                    self.board.select("")
+                    let jobs = self.pane.update(task_pane.Msg.Close, cx.map(Msg.Pane))
+                }
+            }
+            Wiki(page) => {
+                if page != self.page.path || self.sidebar.section != sidebar.Section.Wiki {
+                    return self.open_page(page, cx)
+                }
+            }
+            Search(q) => {
+                self.sidebar.section = sidebar.Section.Search
+                if q != self.search.query || self.search.hits.len() == 0 {
+                    self.search.restart(q)
+                    let wiki = path.join(self.root, self.settings.wiki_root)
+                    return [search_job(q, self.tasks, self.pages, wiki, cx.sender(Msg.Found))]
+                }
+            }
+        }
+        return []
+    }
+
+    // Back (`back` true) or forward through the history.
+    fun travel(var self, back: bool, cx: Context<Msg, ()>) -> [Job] {
+        let now = self.place()
+        let step = if back { self.history.go_back(now) } else { self.history.go_forward(now) }
+        let Some((h, to)) = step else {
+            return []
+        }
+        self.history = h
+        return self.show(to, cx)
+    }
+
+    // A change asked for in the filter bar.
+    fun filtered(var self, m: filter_bar.Msg) {
+        let f = self.filter
+        self.filter = match m {
+            Text(t) => Filter { epic: f.epic, labels: f.labels, type: f.type, priority: f.priority, text: t }
+            Label(l) => f.toggled(l)
+            Type(t) => Filter { epic: f.epic, labels: f.labels, type: t, priority: f.priority, text: f.text }
+            Priority(p) => Filter { epic: f.epic, labels: f.labels, type: f.type, priority: p, text: f.text }
+            Remove(id) => f.without(id)
+            Clear => no_filter()
+        }
+        self.refresh()
+    }
+
+    // A search's hit opened: a task on the board, a page in the wiki.
+    fun open_hit(var self, row: str, cx: Context<Msg, ()>) -> [Job] {
+        if let Some(key) = row.strip_prefix("task:") {
+            return self.go(Place.Board(key), cx)
+        }
+        if let Some(p) = row.strip_prefix("page:") {
+            return self.go(Place.Wiki(p), cx)
+        }
+        return []
+    }
+
+    // What the commands are made from.
+    fun facts(self) -> Facts {
+        return Facts { settings: self.settings, open: self.pane.task, tasks: if self.palette { self.tasks } else { [] },
+                       dark: self.sidebar.dark, can_back: self.history.back.len() > 0,
+                       can_forward: self.history.ahead.len() > 0, filtered: !self.filter.is_empty(),
+                       can_undo: self.undo.len() > 0 }
+    }
+
+    // A command run.
+    fun act(var self, d: Do, cx: Context<Msg, ()>) -> [Job] {
+        match d {
+            ShowBoard => { return self.go(self.place_of(sidebar.Section.Board), cx) }
+            ShowWiki => { return self.go(self.place_of(sidebar.Section.Wiki), cx) }
+            ShowSearch => { return self.go(self.place_of(sidebar.Section.Search), cx) }
+            Palette => { self.palette = true }
+            Back => { return self.travel(true, cx) }
+            Forward => { return self.travel(false, cx) }
+            Dark => { self.sidebar.dark = !self.sidebar.dark }
+            Reload => { return self.update(Msg.Load, cx) }
+            Close => { return self.go(Place.Board(""), cx) }
+            ClearFilter => {
+                self.filter = no_filter()
+                self.refresh()
+            }
+            Open(key) => { return self.go(Place.Board(key), cx) }
+            Move(key, to) => { return self.move_keys([key], to, cx) }
+            Undo => { return self.undo_moves(cx) }
+            Findings => { self.checks_shown = !self.checks_shown }
+        }
+        return []
+    }
+
+    // The tasks in the files `keys` moved to the state `to` as far as the
+    // workflow's rules allow: the moves allowed written, those that ask
+    // waiting for the alert's yes, the refusals said in the notice.
+    fun move_keys(var self, keys: [str], to: str, cx: Context<Msg, ()>) -> [Job] {
+        let p = plan(self.settings, self.tasks, keys, to)
+        let jobs = self.carry_out(p.moving, to, cx)
+        if p.asking.len() > 0 {
+            self.ask = p
+            self.asking = true
+        }
+        self.notice = summary(p.moving.len(), p.staying, to)
+        return jobs
+    }
+
+    // The tasks in the files `keys` set to `to` without asking the rules
+    // (they were asked), kept to be undone.
+    fun carry_out(var self, keys: [str], to: str, cx: Context<Msg, ()>) -> [Job] {
+        var jobs: [Job] = []
+        var made: [Moved] = []
+        for k in keys {
+            if let Some(i) = self.tasks.position((t) => t.path == k) {
+                let was = self.tasks[i].status
+                let js = self.write_status(i, to, cx)
+                if js.len() > 0 {
+                    made.push(Moved { path: k, was: was })
+                    jobs.extend(js)
+                }
+            }
+        }
+        if made.len() > 0 {
+            self.undo = made
+        }
+        return jobs
+    }
+
+    // The last moves taken back: each task to the state it was in.
+    fun undo_moves(var self, cx: Context<Msg, ()>) -> [Job] {
+        var jobs: [Job] = []
+        for m in self.undo {
+            if let Some(i) = self.tasks.position((t) => t.path == m.path) {
+                jobs.extend(self.write_status(i, m.was, cx))
+            }
+        }
+        self.notice = if self.undo.len() == 1 { "Move undone" } else { f"{self.undo.len()} moves undone" }
+        self.undo = []
+        return jobs
+    }
+
+    // The task `i`'s status set to `to` at once, its file written by a job.
+    fun write_status(var self, i: int, to: str, cx: Context<Msg, ()>) -> [Job] {
+        let t = self.tasks[i]
+        let text = match with_status(t.text, to) {
+            Ok(s) => s
+            Err(e) => {
+                self.notice = e
+                return []
+            }
+        }
+        self.notice = ""
+        self.replace_text(i, text)
+        return [save_file(self.root, t.path, t.text, text, cx.sender(Msg.Saved))]
+    }
+}
+
+// ---- MYLA-1310: the files on disk -----------------------------------------
+
+impl App {
+    // The next look at the files on disk, when the app looks at all.
+    fun watching(self, cx: Context<Msg, ()>) -> [Job] {
+        if self.watch_ms <= 0 {
+            return []
+        }
+        return [watch(self.root, self.files, self.stamps, self.watch_ms, cx.sender(Msg.Looked))]
+    }
+
+    // What a look found taken in: each task read again where it shows (the
+    // board, the pane), a file gone said in the notice; the board checked
+    // again when anything changed; then the next look.
+    fun looked(var self, l: Looked, cx: Context<Msg, ()>) -> [Job] {
+        for x in l.loaded {
+            if let Some(i) = self.tasks.position((t) => t.path == x.task.path) {
+                self.stamps[x.task.path] = x.stamp
+                self.tasks[i] = x.task
+                if self.open == x.task.path {
+                    self.pane.task = Some(x.task)
+                }
+            }
+        }
+        if l.gone.len() > 0 {
+            self.notice = f"No longer readable: {l.gone.join(", ")}"
+        }
+        var jobs = self.watching(cx)
+        if l.loaded.len() > 0 || l.gone.len() > 0 {
+            self.refresh()
+            jobs.push(recheck(self.root, self.settings, self.files, self.pages, cx.sender(Msg.Checked)))
+        }
+        return jobs
+    }
+}
+

@@ -10,8 +10,9 @@ from views.card import CardInfo
 from core.workflow import Verdict
 import views.column as column
 
-// A column's width in points. Fixed for now: resizable panes are wave 2's
-// (SEAM: `split` of MYLA-1305).
+// A column's width in points: the panes around the board are split panes
+// the user resizes (views/shell.my), the board scrolls sideways to its
+// columns.
 pub const COLUMN_WIDTH: int = 236
 
 pub struct State {
