@@ -1,0 +1,370 @@
+// Lists (MYLA-1187, docs/Architecture/UI.md): a scroll view over many
+// items whose rows are views and elements only while they are visible,
+// with a margin. `list(items, key, row)` keeps the items and two
+// closures, not views: the matcher asks for the rows the viewport shows
+// (from the offset and the viewport of the last layout), each a keyed
+// element, so a row's state follows its item; the layout places them at
+// `index * row_height`. A selection goes through a binding of the rows'
+// keys (their text form): `.selection(b)` for one, `.selections(b)` for
+// several; the arrows move it and keep it in view.
+
+from std.window import Key
+from .geometry import Rect, Size, rect, size, num
+from .theme import Color
+from .view import View, Kind, Env, Role, Action, view_of, zstack
+from .binding import Binding
+from .layout import Engine, Node, Op, Outline, Handler
+from .element import Matcher
+from .events import Interaction, hit
+from .scroll import ScrollAxes, ScrollState, ScrollInfo, Placed, fresh_state, clamped, revealed
+
+// A list's settings and the closures over its items (internal): how many
+// items, the height of a row, a row's view and its key by index, the
+// index of a key (-1: none), the keys selected and the action that picks
+// others, whether several can be, lines between the rows, and the index
+// of the first row built (`first`, written by the matcher).
+pub struct ListSpec {
+    count: int,
+    row_height: int,
+    build: (int) -> View,
+    key_at: (int) -> str,
+    find: (str) -> int,
+    selected: [str],
+    pick: Option<([str]) -> Action>,
+    multiple: bool,
+    separators: bool,
+    first: int,
+}
+
+// What the interaction needs of a list between frames (internal).
+pub struct ListInfo {
+    count: int,
+    height: float,
+    key_at: (int) -> str,
+    find: (str) -> int,
+    selected: [str],
+    pick: Option<([str]) -> Action>,
+    multiple: bool,
+}
+
+// A row's node's handler: its list's element and its index (internal).
+#derive(Eq)
+pub struct RowInfo {
+    list: int,
+    index: int,
+}
+
+// Rows built beyond each edge of the viewport.
+pub const MARGIN: int = 2
+
+// A row's height when none is given.
+pub const ROW: int = 32
+
+// ---- views --------------------------------------------------------------
+
+// A row for each item, keyed by `key` (its text form), built only while it
+// is visible: a list of 100,000 items costs what the rows shown cost.
+pub fun list<T, K: Format>(items: [T], key: (T) -> K, row: (T) -> View) -> View {
+    let n = items.len()
+    let key_at = (i: int) => f"{key(items[i])}"
+    let find = (k: str) => {
+        for i in 0..n {
+            if f"{key(items[i])}" == k {
+                return i
+            }
+        }
+        return -1
+    }
+    let spec = ListSpec { count: n, row_height: ROW, build: (i: int) => row(items[i]), key_at: key_at, find: find,
+                          selected: [], pick: None, multiple: false, separators: false, first: 0 }
+    return view_of(Kind.List(spec, []))
+}
+
+fun with_spec(v: View, f: (ListSpec) -> ListSpec) -> View {
+    var out = v
+    match v.kind {
+        List(s, rows) => { out.kind = Kind.List(f(s), rows) }
+        _ => {}
+    }
+    return out
+}
+
+impl View {
+    // On a list: each row `h` points high.
+    fun row_height(self, h: int) -> View {
+        return with_spec(self, (s) => {
+            var t = s
+            t.row_height = if h > 0 { h } else { 1 }
+            return t
+        })
+    }
+
+    // On a list: a line under each row.
+    fun separators(self, yes: bool = true) -> View {
+        return with_spec(self, (s) => {
+            var t = s
+            t.separators = yes
+            return t
+        })
+    }
+
+    // On a list: one row selected, the binding's value its key ("" for
+    // none); a press or the arrows pick another.
+    fun selection(self, b: Binding<str>) -> View {
+        let set = b.set
+        return with_spec(self, (s) => {
+            var t = s
+            t.selected = if b.value.len() > 0 { [b.value] } else { [] }
+            t.pick = Some((ks: [str]) => set(if ks.len() > 0 { ks[^1] } else { "" }))
+            t.multiple = false
+            return t
+        })
+    }
+
+    // On a list: rows selected, the binding's value their keys; shift
+    // picks a range, control (or the logo key) one more or one less.
+    fun selections(self, b: Binding<[str]>) -> View {
+        return with_spec(self, (s) => {
+            var t = s
+            t.selected = b.value
+            t.pick = Some(b.set)
+            t.multiple = true
+            return t
+        })
+    }
+}
+
+// ---- which rows -----------------------------------------------------------
+
+// The rows to build for a viewport `view` points high at the offset `y`,
+// rows of `h`, `count` of them: from the first to before the last, a
+// margin each way.
+#test(0.0, 150.0, 30.0, 1000)[(0, 7)]
+#test(40.0, 150.0, 30.0, 1000)[(0, 9)]
+#test(400.0, 150.0, 30.0, 1000)[(11, 21)]
+#test(29850.0, 150.0, 30.0, 1000)[(993, 1000)]
+#test(0.0, 0.0, 30.0, 1000)[(0, 2)] // no viewport yet
+#test(0.0, 150.0, 30.0, 3)[(0, 3)]
+pub fun rows_shown(y: float, view: float, h: float, count: int) -> (int, int) {
+    let first = ((y / h).floor() as int - MARGIN).max(0)
+    let last = (((y + view) / h).ceil() as int + MARGIN).min(count)
+    return (first.min(last), last)
+}
+
+impl Matcher {
+    // The list `v` (element `eid`) with the rows its viewport shows: each
+    // keyed by its item, in a row of its own.
+    fun list_rows(self, v: View, spec: ListSpec, eid: int) -> View {
+        let st = self.scroll.states.get(eid).unwrap_or(fresh_state(ScrollAxes.Vertical))
+        let (first, last) = rows_shown(st.y, st.view.height, spec.row_height as float, spec.count)
+        var rows: [View] = []
+        for i in first..last {
+            var r = zstack(alignment: .Leading, children: [spec.build(i)])
+            r.key = spec.key_at(i)
+            rows.push(r)
+        }
+        var s = spec
+        s.first = first
+        var out = v
+        out.kind = Kind.List(s, rows)
+        return out
+    }
+}
+
+// ---- layout -------------------------------------------------------------
+
+fun outline(r: Rect) -> Outline {
+    return Outline { rect: r, radius: 0.0, oval: false }
+}
+
+// The index of the row picked last, if it is still selected, else of the
+// last key selected; -1 for none.
+fun current(info: ListInfo, cursor: int) -> int {
+    if info.selected.len() == 0 {
+        return -1
+    }
+    if cursor >= 0 && cursor < info.count && info.selected.contains(info.key_at(cursor)) {
+        return cursor
+    }
+    return info.find(info.selected[^1])
+}
+
+fun info_of(spec: ListSpec) -> ListInfo {
+    return ListInfo { count: spec.count, height: spec.row_height as float, key_at: spec.key_at, find: spec.find,
+                      selected: spec.selected, pick: spec.pick, multiple: spec.multiple }
+}
+
+impl Engine {
+    fun list_size(self, spec: ListSpec, p: Option<float>, q: Option<float>) -> Size {
+        let w = match p {
+            Some(x) => x
+            None => 200.0
+        }
+        let h = match q {
+            Some(x) => x
+            None => (spec.count as float) * (spec.row_height as float)
+        }
+        return size(w, h)
+    }
+
+    // A list `v` (the node `index`) in `cur`, seen through `clip`: its rows
+    // placed at their index, the selected marked, lines between them; a
+    // selection the program changed brought into view.
+    fun place_list(var self, v: View, spec: ListSpec, kids: [View], e: Env, cur: Rect, index: int, depth: int, clip: Rect) -> Placed {
+        let k = e.scale
+        let eid = v.eid
+        let h = spec.row_height as float
+        let info = info_of(spec)
+        var st = self.scroll.states.get(eid).unwrap_or(fresh_state(ScrollAxes.Vertical))
+        st.axes = ScrollAxes.Vertical
+        st.view = cur
+        st.content = size(cur.width, (spec.count as float) * h)
+        let (x0, y0) = clamped(st, st.x, st.y, k)
+        st.x = x0
+        st.y = y0
+        let picked = spec.selected.join("\n")
+        if picked != st.picked && spec.selected.len() > 0 {
+            let (cursor, _) = self.scroll.picks.get(eid).unwrap_or((-1, -1))
+            let i = current(info, cursor)
+            if i >= 0 {
+                let (_, ny) = revealed(st, rect(cur.x, cur.y + (i as float) * h - st.y, cur.width, h), k)
+                st.y = ny
+            }
+        }
+        st.picked = picked
+        let inner = clip.intersect(cur)
+        let th = e.theme
+        var mark = th.color(Color.Accent)
+        mark.a = if self.focused == eid { 72u8 } else { 40u8 }
+        let line = th.color(Color.Separator)
+        for j in 0..kids.len() {
+            let i = spec.first + j
+            let ri = self.nodes.len()
+            self.place(kids[j], e, rect(cur.x, cur.y + (i as float) * h - st.y, cur.width, h), index, depth + 1, inner)
+            var n = self.nodes[ri]
+            n.tag = "row"
+            n.role = Role.Row
+            n.handler = Handler.Row(RowInfo { list: eid, index: i })
+            if spec.selected.contains(kids[j].key) {
+                n.value = "selected"
+                n.pre = [Op.Fill(outline(n.rect), mark)].concat(n.pre)
+            }
+            if spec.separators && i < spec.count - 1 {
+                let px = 1.0 / k
+                n.post.push(Op.Fill(outline(rect(n.rect.x + 8.0, n.rect.max_y() - px, (n.rect.width - 8.0).max(0.0), px)), line))
+            }
+            self.nodes[ri] = n
+        }
+        // the rows built don't cover what is shown (the first layout, a
+        // resize, a selection brought into view): lay out again
+        let (need_first, need_last) = rows_shown(st.y, cur.height, h, spec.count)
+        if need_first + MARGIN < spec.first || need_last - MARGIN > spec.first + kids.len() {
+            self.scroll.again = true
+        }
+        self.scroll.states[eid] = st
+        self.scroll.lists[eid] = info
+        return Placed { pre: [Op.PushClip(outline(cur))], post: self.bars(eid, st, true, e, inner), role: Role.List,
+                        value: f"{num(st.x)},{num(st.y)}", handler: Handler.Scroller(ScrollInfo { eid: eid, x: st.x, y: st.y, axes: ScrollAxes.Vertical }) }
+    }
+}
+
+// ---- events -------------------------------------------------------------
+
+// The keys of the rows from `a` to `b`, in order.
+fun range_keys(info: ListInfo, a: int, b: int) -> [str] {
+    var out: [str] = []
+    for i in a.min(b)..a.max(b) + 1 {
+        out.push(info.key_at(i))
+    }
+    return out
+}
+
+impl Interaction {
+    // The selection the row `i` of the list `eid` picks, by the modifiers
+    // held: the action to fire.
+    fun pick_row(var self, eid: int, info: ListInfo, i: int, range: bool, toggle: bool) -> [Action] {
+        let Some(pick) = info.pick else {
+            return []
+        }
+        let (_, anchor0) = self.scroll.picks.get(eid).unwrap_or((-1, -1))
+        var anchor = if anchor0 >= 0 && anchor0 < info.count { anchor0 } else { i }
+        let key = info.key_at(i)
+        var ks: [str] = [key]
+        if info.multiple && range {
+            ks = range_keys(info, anchor, i)
+        } else if info.multiple && toggle {
+            ks = info.selected.filter((s) => s != key)
+            if ks.len() == info.selected.len() {
+                ks.push(key)
+            }
+            anchor = i
+        } else {
+            anchor = i
+        }
+        self.scroll.picks[eid] = (i, anchor)
+        return [pick(ks)]
+    }
+
+    // A press on a row of a list with a selection: the row picked, the list
+    // focused. None: not a row's.
+    fun list_press(var self, nodes: [Node], k: float) -> Option<[Action]> {
+        let w = self.scroll
+        let i = hit(nodes, w.px, w.py)
+        if i < 0 {
+            return None
+        }
+        let Row(r) = nodes[i].handler else {
+            return None
+        }
+        let Some(info) = w.lists.get(r.list) else {
+            return None
+        }
+        if info.pick.is_none() {
+            return None
+        }
+        let m = self.marks
+        self.mark(m.pressed, nodes[i].eid, r.list)
+        self.changed = true
+        return Some(self.pick_row(r.list, info, r.index, w.mods.shift, w.mods.ctrl || w.mods.meta))
+    }
+
+    // A key on the focused list `eid` with a selection: the arrows, the
+    // pages, Home and End move it (with shift, a range from the anchor) and
+    // bring it into view. None: a key it doesn't take.
+    fun list_key(var self, eid: int, key: Key, shift: bool, k: float) -> Option<[Action]> {
+        let Some(info) = self.scroll.lists.get(eid) else {
+            return None
+        }
+        if info.pick.is_none() || info.count == 0 {
+            return None
+        }
+        let Some(st) = self.scroll.states.get(eid) else {
+            return None
+        }
+        let (cursor, _) = self.scroll.picks.get(eid).unwrap_or((-1, -1))
+        let at = current(info, cursor)
+        let page = ((st.view.height / info.height).floor() as int).max(1)
+        let last = info.count - 1
+        let to = match key {
+            Up => if at < 0 { 0 } else { (at - 1).max(0) }
+            Down => if at < 0 { 0 } else { (at + 1).min(last) }
+            PageUp => (at - page).max(0)
+            PageDown => if at < 0 { page.min(last) } else { (at + page).min(last) }
+            Home => 0
+            End => last
+            _ => -1
+        }
+        if to < 0 {
+            return None
+        }
+        let acts = self.pick_row(eid, info, to, shift, false)
+        // the row picked brought into view now, so the rows built next
+        // frame are the ones it shows
+        let h = info.height
+        let r = rect(st.view.x, st.view.y + (to as float) * h - st.y, st.view.width, h)
+        let (nx, ny) = revealed(st, r, k)
+        let moved = self.scroll.move_to(eid, nx, ny, k)
+        self.changed = true
+        return Some(acts)
+    }
+}

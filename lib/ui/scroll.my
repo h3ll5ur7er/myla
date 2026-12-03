@@ -7,13 +7,14 @@
 // that comes in and what changed.
 
 import std.image as image
-from std.window import Event, Key, Button, Modifiers
+from std.window import Event, Key, Button, Modifiers, no_modifiers
 from .geometry import Size, Rect, Proposal, HAlign, VAlign, rect, size, num
 from .theme import Color
 from .view import View, Kind, Env, Role, Action, view_of, vstack, hstack
 from .layout import Engine, Node, Op, Outline, Handler, TextRun
 from .events import Interaction, find
 from .paint import device, op_bounds, node_bounds, merged, damage
+from .list import ListInfo
 
 // Which ways a scroll view scrolls.
 #derive(Eq, Hash)
@@ -40,13 +41,17 @@ pub struct ScrollState {
     axes: ScrollAxes,
     target: str,
     focus_seen: int,
+    picked: str,
 }
 
 // The scroll views' states and the pointer, kept by the interaction and
 // lent to the matcher and the layout each frame (internal). `drag` is the
 // element whose thumb is held (along y when `drag_y`), grabbed at `grab`
 // points with the offset `grab_offset`; `hot` the scroll views under the
-// pointer, innermost first.
+// pointer, innermost first. A list's settings are in `lists` and the row
+// picked last and the anchor of a range in `picks`, by element; `mods` are
+// the modifier keys held; `again` asks for a second layout when a list's
+// rows don't cover what it shows.
 pub struct ScrollWorld {
     states: [int: ScrollState],
     px: float,
@@ -56,10 +61,15 @@ pub struct ScrollWorld {
     grab: float,
     grab_offset: float,
     hot: [int],
+    lists: [int: ListInfo],
+    picks: [int: (int, int)],
+    mods: Modifiers,
+    again: bool,
 }
 
 pub fun scroll_world() -> ScrollWorld {
-    return ScrollWorld { states: [:], px: -1.0, py: -1.0, drag: 0, drag_y: true, grab: 0.0, grab_offset: 0.0, hot: [] }
+    return ScrollWorld { states: [:], px: -1.0, py: -1.0, drag: 0, drag_y: true, grab: 0.0, grab_offset: 0.0, hot: [],
+                         lists: [:], picks: [:], mods: no_modifiers(), again: false }
 }
 
 // A scroll view's node's handler: its element and offset (internal).
@@ -159,8 +169,8 @@ fun content_proposal(a: ScrollAxes, w: Option<float>, h: Option<float>) -> Propo
     return Proposal { width: if scrolls_x(a) { None } else { w }, height: if scrolls_y(a) { None } else { h } }
 }
 
-fun fresh_state(a: ScrollAxes) -> ScrollState {
-    return ScrollState { x: 0.0, y: 0.0, content: size(0.0, 0.0), view: rect(0.0, 0.0, 0.0, 0.0), axes: a, target: "", focus_seen: 0 }
+pub fun fresh_state(a: ScrollAxes) -> ScrollState {
+    return ScrollState { x: 0.0, y: 0.0, content: size(0.0, 0.0), view: rect(0.0, 0.0, 0.0, 0.0), axes: a, target: "", focus_seen: 0, picked: "" }
 }
 
 // `x` within 0 and `most`, on the device's pixels at `k` (never past
@@ -301,25 +311,31 @@ impl Engine {
             }
         }
         self.scroll.states[eid] = st
-        // the bars, over the content, while the pointer is over the view, a
-        // thumb is held or the view has the focus
+        return Placed { pre: [Op.PushClip(outline(cur, 0.0))], post: self.bars(eid, st, spec.bars, e, inner), role: Role.ScrollView,
+                        value: f"{num(st.x)},{num(st.y)}", handler: Handler.Scroller(ScrollInfo { eid: eid, x: st.x, y: st.y, axes: spec.axes }) }
+    }
+
+    // What a scroll view `eid` of state `st` draws over its content (its
+    // visible part `inner`): its bars, while the pointer is over it, a thumb
+    // is held or it has the focus; then the end of its clip. In the order
+    // `place` collects them.
+    fun bars(self, eid: int, st: ScrollState, wanted: bool, e: Env, inner: Rect) -> [Op] {
         var post: [Op] = [Op.PopClip]
         let w = self.scroll
-        let shown = spec.bars && (inner.contains(w.px, w.py) || w.drag == eid || self.focused == eid)
-        if shown {
-            var c = e.theme.color(Color.SecondaryText)
-            c.a = if w.drag == eid { 200u8 } else { 140u8 }
-            for vertical in [false, true] {
-                let along = if vertical { scrolls_y(spec.axes) } else { scrolls_x(spec.axes) }
-                if along {
-                    if let Some((_, thumb)) = bar(cur, st.content, st.x, st.y, vertical) {
-                        post.push(Op.Fill(outline(thumb.snapped(k), BAR / 2.0), c))
-                    }
+        if !wanted || !(inner.contains(w.px, w.py) || w.drag == eid || self.focused == eid) {
+            return post
+        }
+        var c = e.theme.color(Color.SecondaryText)
+        c.a = if w.drag == eid { 200u8 } else { 140u8 }
+        for vertical in [false, true] {
+            let along = if vertical { scrolls_y(st.axes) } else { scrolls_x(st.axes) }
+            if along {
+                if let Some((_, thumb)) = bar(st.view, st.content, st.x, st.y, vertical) {
+                    post.push(Op.Fill(outline(thumb.snapped(e.scale), BAR / 2.0), c))
                 }
             }
         }
-        return Placed { pre: [Op.PushClip(outline(cur, 0.0))], post: post, role: Role.ScrollView,
-                        value: f"{num(st.x)},{num(st.y)}", handler: Handler.Scroller(ScrollInfo { eid: eid, x: st.x, y: st.y, axes: spec.axes }) }
+        return post
     }
 }
 
@@ -347,6 +363,20 @@ pub fun scrolls_under(nodes: [Node], x: float, y: float) -> [int] {
 }
 
 impl ScrollWorld {
+    // The modifier keys held, from a key event: a modifier's own key says
+    // whether it is down (a window reports the state before the event).
+    fun track(var self, key: Key, mods: Modifiers, down: bool) {
+        var m = mods
+        match key {
+            Shift => { m.shift = down }
+            Control => { m.ctrl = down }
+            Alt => { m.alt = down }
+            Meta => { m.meta = down }
+            _ => {}
+        }
+        self.mods = m
+    }
+
     // The state of the scroll view `eid` moved to `(x, y)`, clamped: whether
     // it moved.
     fun move_to(var self, eid: int, x: float, y: float, k: float) -> bool {
@@ -476,6 +506,9 @@ impl Interaction {
     // has the focus. None: the event goes on to the tree.
     fun scroll_event(var self, nodes: [Node], e: Event, k: float) -> Option<[Action]> {
         let none: [Action] = []
+        if let Key(key, mods, down) = e {
+            self.scroll.track(key, mods, down)
+        }
         match e {
             PointerMove(px, py) => {
                 self.scroll.px = px / k
@@ -504,7 +537,7 @@ impl Interaction {
                     self.changed = true
                     return Some(none)
                 }
-                return None
+                return self.list_press(nodes, k)
             }
             PointerButton(Left, false, _, _) => {
                 if self.scroll.drag > 0 {
@@ -530,6 +563,9 @@ impl Interaction {
                 }
                 let Some(st) = self.scroll.states.get(info.eid) else {
                     return None
+                }
+                if let Some(acts) = self.list_key(info.eid, key, mods.shift, k) {
+                    return Some(acts)
                 }
                 let Some((dx, dy)) = key_step(st, key, mods.shift) else {
                     return None

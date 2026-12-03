@@ -332,22 +332,28 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
             self.body = self.model.body(self.cx)
             self.have_body = true
         }
-        var m = matcher(self.next_eid, self.ui.marks)
-        m.scroll = self.ui.scroll
-        let (rv, el) = m.resolve(self.body, self.env, self.element)
-        self.next_eid = m.next
-        self.element = el
-        var g = self.engine
-        g.focused = self.ui.marks.focused
-        g.fields = self.ui.fields
-        g.scroll = self.ui.scroll
         let k = self.env.scale
-        g = lay_out(g, rv, (self.width as float) / k, (self.height as float) / k, self.env)
-        self.engine = g
-        self.ui.fields = g.fields
-        self.ui.scroll = g.scroll
+        // twice when a list's rows didn't cover what it shows (ui/list.my)
+        var passes = 0
+        while passes < 2 {
+            var m = matcher(self.next_eid, self.ui.marks)
+            m.scroll = self.ui.scroll
+            let (rv, el) = m.resolve(self.body, self.env, self.element)
+            self.next_eid = m.next
+            self.element = el
+            var g = self.engine
+            g.focused = self.ui.marks.focused
+            g.fields = self.ui.fields
+            g.scroll = self.ui.scroll
+            g.scroll.again = false
+            g = lay_out(g, rv, (self.width as float) / k, (self.height as float) / k, self.env)
+            self.engine = g
+            self.ui.fields = g.fields
+            self.ui.scroll = g.scroll
+            passes = if g.scroll.again { passes + 1 } else { 2 }
+        }
         let old = self.nodes
-        self.nodes = g.nodes
+        self.nodes = self.engine.nodes
         if self.full {
             self.damage = [image.rect(0, 0, self.width, self.height)]
             self.blits = []

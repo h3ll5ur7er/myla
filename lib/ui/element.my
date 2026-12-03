@@ -130,6 +130,7 @@ impl Matcher {
                 v = v.with_children([f(st)])
             }
             Toggle(label, on, _, _) => { v = v.with_children([switch_look(label, on)]) }
+            List(spec, _) => { v = self.list_rows(v, spec, eid) }
             _ => {}
         }
         let kids = flatten(v.children())

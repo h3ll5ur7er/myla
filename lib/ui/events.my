@@ -282,6 +282,7 @@ impl Interaction {
             }
             Inert => {}
             Scroller(_) => {}
+            Row(_) => {}
         }
         return []
     }

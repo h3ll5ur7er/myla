@@ -13,6 +13,7 @@ from .theme import Color, Font
 from .view import View, Kind, Mod, Env, Axis, Shape, Role, Action, FrameSpec, StackSpec, env_inside, env_with
 from .element import Matcher, Marks, Element, matcher, no_marks, no_element
 from .scroll import ScrollWorld, ScrollInfo, scroll_world
+from .list import RowInfo
 
 // A rectangle, rounded or an oval: what is filled, stroked or clipped to.
 #derive(Eq)
@@ -57,6 +58,7 @@ pub enum Handler {
     Edit(str, (str) -> Action)
     Slide(float, float, float, (float) -> Action)
     Scroller(ScrollInfo)
+    Row(RowInfo)
 }
 
 // A placed element: its box, the clip it is seen through, its drawing,
@@ -318,6 +320,7 @@ impl Engine {
                 return size(offer(p.width, t.control.field_width as float).min(BIG), 24.0)
             }
             Scroll(spec, kids) => { return self.scroll_size(spec, kids, e, p) }
+            List(spec, _) => { return self.list_size(spec, p.width, p.height) }
         }
     }
 
@@ -587,6 +590,7 @@ impl Engine {
                 }
             }
             Scroll(spec, kids) => { let o = self.place_scroll(v, spec, kids, env, cur, index, depth, inner_clip); pre.extend(o.pre); post.extend(o.post); role = o.role; value = o.value; handler = o.handler; focusable = true }
+            List(spec, kids) => { let o = self.place_list(v, spec, kids, env, cur, index, depth, inner_clip); pre.extend(o.pre); post.extend(o.post); role = o.role; value = o.value; handler = o.handler; focusable = true }
             _ => {}
         }
         if let Some(t) = v.tap {
