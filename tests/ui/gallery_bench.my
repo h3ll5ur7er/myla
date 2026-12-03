@@ -1,7 +1,8 @@
 // The time of a frame of the controls' gallery (MYLA-1186): the gallery of
 // tests/ui/pictures_test.my (a toggle, a text field, a slider, buttons) in
 // a window of 400 by 300 points at scale 2 (800 by 600 pixels), with the
-// test font: the model's body, matching, layout and a full paint. Natively,
+// test font: the model's body, matching, layout and a full paint; and the
+// same for a page of every control MYLA-1186 added. Natively,
 // from the repository's root:
 //
 //     build/myla build tests/ui/gallery_bench.my --stdlib lib -o /tmp/gb && /tmp/gb
@@ -57,6 +58,52 @@ impl Model<GMsg, ()> for Gallery {
     }
 }
 
+// Every control MYLA-1186 added, in the same window.
+struct Every {
+    on: bool,
+}
+
+impl Model<GMsg, ()> for Every {
+    fun update(var self, msg: GMsg, cx: Context<GMsg, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<GMsg, ()>) -> View {
+        return vstack(spacing: 10, alignment: .Leading) {
+            ui.checkbox("I agree", cx.bind(true, GMsg.Dark))
+            ui.secure_field("Password", cx.bind("secret", GMsg.Name))
+            ui.stepper("Copies", cx.bind(2, (n: int) => GMsg.Press))
+            ui.picker("Size", cx.bind(1, (n: int) => GMsg.Press), choices: [0, 1, 2]) { (n) => f"Size {n}" }
+            ui.progress(0.65, label: "Uploading")
+            ui.progress_indeterminate()
+            hstack {
+                ui.label("Saved", circle().frame(width: 8, height: 8))
+                ui.link("Learn more", cx.send(.Press))
+                button("Cancel", cx.send(.Press)).button_style(ui.bordered)
+            }
+        }
+        .padding(16)
+        .frame(width: 340, alignment: .TopLeading)
+        .background(.Surface)
+        .corner_radius(10)
+    }
+}
+
+fun every_frame(f: font.Font) -> int64 {
+    var rt: Runtime<Every, GMsg, ()> = runtime(Every { on: true }, (), light(), Some(f), 800, 600, 2.0)
+    let (first, _) = rt.frame()
+    var whole: [int64] = []
+    for i in 0..30 {
+        rt.model_dirty = true
+        rt.full = true
+        let t0 = time.now_ns()
+        rt.rebuild()
+        let (img, rs) = rt.frame()
+        whole.push(time.now_ns() - t0)
+    }
+    return best(whole)
+}
+
 fun best(xs: [int64]) -> int64 {
     var b = xs[0]
     for x in xs {
@@ -90,4 +137,5 @@ fun main() {
     let bytes = fs.read_bytes(ui.TEST_FONT).expect("the test font")
     let f = font.parse(bytes, 0).expect("a font")
     print(f"gallery, whole frame (body, match, layout, full paint): {us(whole_frame(f, true))}; without the card's shadow {us(whole_frame(f, false))}")
+    print(f"every new control, whole frame: {us(every_frame(f))}")
 }

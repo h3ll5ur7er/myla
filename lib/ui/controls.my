@@ -530,12 +530,14 @@ pub fun segmented_picker(s: PickerState) -> View {
 // The default progress indicator: a bar filled with the accent; an
 // indeterminate one a segment going back and forth.
 pub fun bar_progress(s: ProgressState) -> View {
-    let bar = match s.fraction {
-        Some(f) => track(f, capsule().foreground(Color.Accent).frame(height: 6), capsule().foreground(Color.Control).frame(height: 6), empty())
-        None => zstack {
-            capsule().foreground(Color.Control).frame(height: 6)
-            track(s.phase, empty(), empty(), capsule().foreground(Color.Accent).frame(width: 48, height: 6))
-        }
+    // the groove, and over it the filled part or the moving segment
+    let over = match s.fraction {
+        Some(f) => track(f, capsule().foreground(Color.Accent).frame(height: 6), empty(), empty())
+        None => track(s.phase, empty(), empty(), capsule().foreground(Color.Accent).frame(width: 48, height: 6))
+    }
+    let bar = zstack {
+        capsule().foreground(Color.Control).frame(height: 6)
+        over
     }
     if s.label.text_content().len() == 0 {
         return bar

@@ -124,3 +124,111 @@ async fun field_states_dark_1x() {
     await a.key(Key.End, modifiers(true, false, false, false))
     a.expect_picture("tests/ui/pictures/field-states-dark-1x.png")
 }
+
+// ---- the gallery of every control ----------------------------------------
+
+#derive(Eq)
+enum Size { Small, Medium, Large }
+
+fun size_name(s: Size) -> str {
+    return match s {
+        Small => "Small"
+        Medium => "Medium"
+        Large => "Large"
+    }
+}
+
+#derive(Eq)
+enum GMsg { Wifi(bool), Agree(bool), Name(str), Code(str), Level(float), Count(int), Pick(Size), Go }
+
+struct Gallery {
+    wifi: bool,
+    agree: bool,
+    name: str,
+    code: str,
+    level: float,
+    count: int,
+    size: Size,
+}
+
+impl Model<GMsg, ()> for Gallery {
+    fun update(var self, msg: GMsg, cx: Context<GMsg, ()>) -> [Job] {
+        match msg {
+            Wifi(b) => { self.wifi = b }
+            Agree(b) => { self.agree = b }
+            Name(s) => { self.name = s }
+            Code(s) => { self.code = s }
+            Level(x) => { self.level = x }
+            Count(n) => { self.count = n }
+            Pick(s) => { self.size = s }
+            Go => {}
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<GMsg, ()>) -> View {
+        return vstack(spacing: 10, alignment: .Leading) {
+            ui.toggle("Wi-Fi", cx.bind(self.wifi, GMsg.Wifi))
+            hstack(spacing: 16) {
+                ui.checkbox("I agree", cx.bind(self.agree, GMsg.Agree))
+                ui.checkbox("Unchecked", cx.bind(false, GMsg.Agree))
+                ui.checkbox("Off", cx.bind(true, GMsg.Agree)).disabled()
+            }
+            text_field("Your name", cx.bind(self.name, GMsg.Name))
+            secure_field("Password", cx.bind(self.code, GMsg.Code))
+            ui.slider(cx.bind(self.level, GMsg.Level), max: 10.0)
+            ui.stepper("Copies", cx.bind(self.count, GMsg.Count), min: 0, max: 9)
+                .id("copies")
+            ui.picker("Size", cx.bind(self.size, GMsg.Pick), choices: [Size.Small, Size.Medium, Size.Large]) { (s) => size_name(s) }
+            ui.progress(0.65, label: "Uploading")
+            ui.progress_indeterminate()
+            hstack(spacing: 12) {
+                ui.label("Saved", ui.circle().foreground(.Success).frame(width: 8, height: 8))
+                ui.link("Learn more", cx.send(.Go))
+                ui.spacer()
+            }
+            hstack(spacing: 8) {
+                ui.button("Save", cx.send(.Go))
+                ui.button("Cancel", cx.send(.Go)).button_style(ui.bordered)
+                ui.button("Skip", cx.send(.Go)).button_style(ui.plain)
+                ui.button("Off", cx.send(.Go)).disabled()
+            }
+        }
+        .padding(16)
+        .frame(width: 340, alignment: .TopLeading)
+        .background(.Surface)
+        .corner_radius(10)
+    }
+}
+
+fun gallery() -> Gallery {
+    return Gallery { wifi: true, agree: true, name: "Ada", code: "abc", level: 4.0, count: 2, size: Size.Medium }
+}
+
+async fun gallery_shot(th: Theme, k: float, name: str) {
+    var a = ui.test(gallery(), ()).size(372, 470).scale(k).theme(th)
+    // the stepper focused, to show a focus ring
+    await a.press(by.within(by.id("copies"), by.label("Copies")))
+    a.advance(300)
+    a.expect_picture(f"tests/ui/pictures/{name}.png")
+}
+
+#test
+async fun controls_light_1x() {
+    await gallery_shot(light(), 1.0, "controls-light-1x")
+}
+
+#test
+async fun controls_light_2x() {
+    await gallery_shot(light(), 2.0, "controls-light-2x")
+}
+
+#test
+async fun controls_dark_1x() {
+    await gallery_shot(dark(), 1.0, "controls-dark-1x")
+}
+
+#test
+async fun controls_dark_2x() {
+    await gallery_shot(dark(), 2.0, "controls-dark-2x")
+}

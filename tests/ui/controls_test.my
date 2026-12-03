@@ -1,0 +1,203 @@
+// The controls beyond the core's (MYLA-1186): checkbox, stepper, picker,
+// progress, label and link, each through the test driver: the pointer,
+// the keyboard (Tab reaches it, Space, Enter or the arrows operate it), the
+// disabled state, and its role and value in the semantic tree. Trees and
+// numbers, on both runners; pictures in tests/ui/controls_pictures_test.my.
+
+import std.test as t
+from std.window import Key, modifiers
+import ui
+from ui import by, Model, Context, Job, View, TestApp, Role, vstack, hstack, text, circle, checkbox, stepper, picker, progress, progress_indeterminate, label, link
+from ui.layout import Node, Op
+
+#derive(Eq)
+enum Size { Small, Medium, Large }
+
+fun size_name(s: Size) -> str {
+    return match s {
+        Small => "S"
+        Medium => "M"
+        Large => "L"
+    }
+}
+
+#derive(Eq)
+enum Msg { Agree(bool), Count(int), Pick(Size), Help }
+
+struct Order {
+    agree: bool,
+    count: int,
+    size: Size,
+    helped: int,
+    busy: bool,
+}
+
+impl Model<Msg, ()> for Order {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Agree(b) => { self.agree = b }
+            Count(n) => { self.count = n }
+            Pick(s) => { self.size = s }
+            Help => { self.helped += 1 }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 8, alignment: .Leading) {
+            checkbox("I agree", cx.bind(self.agree, Msg.Agree))
+                .id("agree")
+            stepper("Copies", cx.bind(self.count, Msg.Count), min: 0, max: 3)
+                .id("copies")
+            picker("Size", cx.bind(self.size, Msg.Pick), choices: [Size.Small, Size.Medium, Size.Large]) { (s) => size_name(s) }
+                .id("size")
+            progress(0.4, label: "Upload")
+                .id("upload")
+            if self.busy {
+                progress_indeterminate()
+                    .id("busy")
+            }
+            label("Saved", circle().foreground(.Success).frame(width: 8, height: 8))
+            link("Help", cx.send(.Help))
+                .id("help")
+            checkbox("Locked", cx.bind(true, Msg.Agree))
+                .disabled()
+        }
+        .padding(8)
+        .frame(width: 260, alignment: .TopLeading)
+    }
+}
+
+fun order() -> TestApp<Order, Msg, ()> {
+    return ui.test(Order { agree: false, count: 1, size: Size.Medium, helped: 0, busy: false }, ()).size(280, 320)
+}
+
+#test
+async fun the_tree_shows_each_control_with_its_role_and_value() {
+    var a = order()
+    let tree = a.tree()
+    t.expect(tree.contains("toggle \"I agree\" = \"off\" #agree"))
+    t.expect(tree.contains("stepper \"Copies\" = \"1\" #copies"))
+    t.expect(tree.contains("picker \"Size\" = \"M\" #size"))
+    t.expect(tree.contains("progress \"Upload\" = \"40%\" #upload"))
+    t.expect(tree.contains("link \"Help\" #help"))
+    t.expect(tree.contains("toggle \"Locked\" = \"on\" [disabled]"))
+    t.expect_eq(a.find(by.role(Role.Stepper)).value, "1")
+    t.expect_eq(a.find(by.role(Role.Picker)).label, "Size")
+    t.expect_eq(a.find(by.role(Role.Progress)).value, "40%")
+    t.expect_eq(a.find(by.role(Role.Link)).label, "Help")
+    t.expect(a.exists(by.label("Saved")))
+}
+
+#test
+async fun a_checkbox_flips_by_pointer_and_by_space() {
+    var a = order()
+    await a.press(by.id("agree"))
+    t.expect(a.model().agree)
+    t.expect_eq(a.find(by.id("agree")).value, "on")
+    t.expect(a.find(by.id("agree")).focused)
+    await a.key(Key.Char(' '))
+    t.expect(!a.model().agree)
+    // the disabled one doesn't flip
+    await a.press(by.label("Locked"))
+    t.expect(!a.model().agree)
+}
+
+#test
+async fun a_stepper_steps_by_its_parts_and_by_the_arrows() {
+    var a = order()
+    await a.press(by.within(by.id("copies"), by.label("+")))
+    t.expect_eq(a.model().count, 2)
+    await a.press(by.within(by.id("copies"), by.label("-")))
+    await a.press(by.within(by.id("copies"), by.label("-")))
+    t.expect_eq(a.model().count, 0)
+    // at its least, the minus is disabled
+    t.expect(a.find(by.within(by.id("copies"), by.label("-"))).disabled)
+    await a.press(by.within(by.id("copies"), by.label("-")))
+    t.expect_eq(a.model().count, 0)
+    // Tab reaches it after the checkbox; the arrows step it, End goes to the end
+    await a.key(Key.Tab)
+    await a.key(Key.Tab)
+    t.expect(a.find(by.id("copies")).focused)
+    await a.key(Key.Up)
+    await a.key(Key.Right)
+    t.expect_eq(a.model().count, 2)
+    await a.key(Key.Down)
+    t.expect_eq(a.model().count, 1)
+    await a.key(Key.End)
+    t.expect_eq(a.model().count, 3)
+    await a.key(Key.Up)
+    t.expect_eq(a.model().count, 3)
+}
+
+#test
+async fun a_picker_chooses_by_pointer_and_by_the_arrows() {
+    var a = order()
+    await a.press(by.within(by.id("size"), by.label("L")))
+    t.expect(a.model().size == Size.Large)
+    t.expect_eq(a.find(by.id("size")).value, "L")
+    await a.key(Key.Tab)
+    await a.key(Key.Tab)
+    await a.key(Key.Tab)
+    t.expect(a.find(by.id("size")).focused)
+    await a.key(Key.Left)
+    t.expect(a.model().size == Size.Medium)
+    await a.key(Key.Left)
+    await a.key(Key.Left)
+    t.expect(a.model().size == Size.Small)
+    await a.key(Key.End)
+    t.expect(a.model().size == Size.Large)
+}
+
+#test
+async fun a_link_fires_by_pointer_and_by_enter() {
+    var a = order()
+    await a.press(by.id("help"))
+    t.expect_eq(a.model().helped, 1)
+    t.expect(a.find(by.id("help")).focused)
+    await a.key(Key.Enter)
+    t.expect_eq(a.model().helped, 2)
+    // Tab order: checkbox, stepper, picker, link (the disabled checkbox is skipped)
+    await a.key(Key.Tab)
+    t.expect(a.find(by.id("agree")).focused)
+    await a.key(Key.Tab, modifiers(true, false, false, false))
+    t.expect(a.find(by.id("help")).focused)
+}
+
+// The x of the moving segment of the indeterminate bar `busy`.
+fun segment_x(a: TestApp<Order, Msg, ()>) -> float {
+    var b = a
+    b.fresh()
+    var inside = false
+    var end = -1
+    var x = -1.0
+    for i in 0..b.rt.nodes.len() {
+        let n = b.rt.nodes[i]
+        if n.id == "busy" {
+            inside = true
+            end = n.end
+        }
+        if inside && i <= end && n.tag == "shape" && n.rect.width == 48.0 {
+            x = n.rect.x
+        }
+    }
+    return x
+}
+
+#test
+async fun an_indeterminate_progress_moves_with_the_clock() {
+    var a = ui.test(Order { agree: false, count: 1, size: Size.Medium, helped: 0, busy: true }, ()).size(280, 360)
+    t.expect_eq(a.find(by.id("busy")).value, "busy")
+    a.advance(0)
+    let x0 = segment_x(a)
+    a.advance(400)
+    let x1 = segment_x(a)
+    a.advance(400)
+    let x2 = segment_x(a)
+    t.expect(x0 >= 0.0)
+    t.expect(x1 > x0)
+    t.expect(x2 > x1)
+    // and back
+    a.advance(400)
+    t.expect(segment_x(a) < x2)
+}
