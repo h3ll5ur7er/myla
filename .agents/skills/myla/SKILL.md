@@ -19,6 +19,7 @@ This page is the core. The files in `reference/` beside it were read from the co
 | [reference/builtins.md](reference/builtins.md) | builtin functions and methods, the prelude's traits, `#derive`, the type rules (literals, `as`, operators, map keys, generics, impls, closures, `?`, return paths, `match`), the module system, the checker's messages with their fixes |
 | [reference/stdlib.md](reference/stdlib.md) | every module of `lib/std/`: its types, error types and signatures, what is `async`, gotchas |
 | [reference/toolchain.md](reference/toolchain.md) | every `myla` command and flag, targets, exit codes and diagnostics, the test system, `myla.toml`, the REPL, environment variables, runtime error texts, scripts, CI, `tools/`, the repository's test conventions |
+| [reference/ui.md](reference/ui.md) | a program with a window in `lib/ui` (read at `73b8fc72`, December 2026): the skeleton, the views, modifiers and context calls, the test driver, the mistakes a first program makes |
 | [reference/compiler.md](reference/compiler.md) | the pipeline, each `selfhost/` file's role, the AST, checker and IR data structures, the runtime layers, bootstrap and seeds, and **the checklist for adding a language feature** (which files and functions, in which order, which tests) |
 
 ## A complete program
