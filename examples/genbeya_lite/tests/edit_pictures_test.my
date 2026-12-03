@@ -1,0 +1,80 @@
+// Pictures of editing, pinned in `tests/pictures/` (`edit_*.png`) and
+// compared pixel for pixel, natively with `GENBEYA_PICTURES=1` as
+// `pictures_test.my` does: a task rendered (light and dark), its source
+// beside its rendering with unsaved changes, the banner of a file changed
+// on disk, the question before leaving, the new-task dialog.
+
+import std.fs as fs
+import std.path as path
+import std.process as process
+import ui
+from std.window import Event
+from ui import TestApp
+from app.model import App, Msg
+from app.headless import test_font
+import views.editor as editor
+from views.edit_previews import app_editing, app_dirty, app_conflict, app_asking, app_new_task
+
+fun wanted() -> bool {
+    return process.env("GENBEYA_PICTURES").unwrap_or("") == "1"
+}
+
+fun pinned(name: str) -> str {
+    let base = if fs.is_dir("tests/pictures") { "tests/pictures" } else { "examples/genbeya_lite/tests/pictures" }
+    return path.join(base, name + ".png")
+}
+
+// The app `a` at 1280 by 800 points and scale 2, after a first frame and
+// a resize (a list builds two rows in its first frame, MYLA-1322).
+async fun window(a: App, dark: bool) -> TestApp<App, Msg, ()> {
+    var x = a
+    x.sidebar.dark = dark
+    var t = ui.test(x, ())
+    t.face = test_font()
+    t = t.size(1280, 800).scale(2.0)
+    let first = t.picture()
+    await t.send(Event.Resize(2560, 1600, 2.0))
+    return t
+}
+
+#test
+async fun a_task_rendered_light_and_dark() {
+    if wanted() {
+        var t = await window(app_editing("tasks/Board/DEMO-2.md", editor.Mode.Rendered), false)
+        t.expect_picture(pinned("edit_rendered"))
+        var d = await window(app_editing("tasks/Board/DEMO-2.md", editor.Mode.Rendered), true)
+        d.expect_picture(pinned("edit_rendered_dark"))
+    }
+}
+
+#test
+async fun source_beside_rendering_unsaved() {
+    if wanted() {
+        var t = await window(app_dirty("tasks/Board/DEMO-2.md", editor.Mode.Both), false)
+        t.expect_picture(pinned("edit_both_dirty"))
+    }
+}
+
+#test
+async fun the_banner_of_a_file_changed_on_disk() {
+    if wanted() {
+        var t = await window(app_conflict(), false)
+        t.expect_picture(pinned("edit_conflict"))
+    }
+}
+
+#test
+async fun the_question_before_leaving() {
+    if wanted() {
+        var t = await window(app_asking(), false)
+        t.expect_picture(pinned("edit_asking"))
+    }
+}
+
+#test
+async fun the_new_task_dialog() {
+    if wanted() {
+        var t = await window(app_new_task(), true)
+        t.expect_picture(pinned("edit_new_task_dark"))
+    }
+}

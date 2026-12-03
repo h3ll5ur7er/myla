@@ -91,13 +91,11 @@ impl Model<Msg, ()> for State {
                     .foreground(.SecondaryText)
                     .id("page-path")
                 if self.editor.dirty() {
-                    text("●")
-                        .foreground(ui.Color.Rgb(220, 130, 0))
-                        .id("dirty")
-                        .tooltip("Unsaved changes")
+                    editor.unsaved_mark()
                 }
                 spacer()
                 button("New page", cx.send(.New))
+                    .button_style(ui.bordered)
                     .id("new-page")
             }
             if self.loading {

@@ -15,7 +15,7 @@ import std.fs as fs
 import std.path as path
 import std.task as task
 import ui
-from ui import Model, Context, Job, View, Color, INFINITY, vstack, hstack, text, spacer, button, picker, markdown, text_editor, constant, split
+from ui import Model, Context, Job, View, Color, INFINITY, vstack, hstack, text, spacer, button, picker, menu_picker, circle, markdown, text_editor, constant, split
 from core.body import Shown, shown_of, file_line, marked
 from core.task import tick, box_of
 from core.frontmatter import lines_of
@@ -339,13 +339,18 @@ impl State {
     fun toolbar(self, cx: Context<Msg, ()>) -> View {
         return hstack(spacing: 8) {
             picker("", cx.bind(self.mode, Msg.Show), [Mode.Rendered, Mode.Source, Mode.Both], mode_title)
+                .picker_style(menu_picker)
+                .frame(width: 150)
                 .id("mode")
                 .tooltip("ctrl+e: the source and back")
             if self.dirty() {
-                text("● Unsaved")
-                    .font(.Caption)
-                    .foreground(Color.Rgb(220, 130, 0))
-                    .id("unsaved")
+                hstack(spacing: 4) {
+                    dot()
+                    text("Unsaved")
+                        .font(.Caption)
+                        .foreground(unsaved_color())
+                }
+                .id("unsaved")
             }
             spacer()
             if self.news.len() > 0 {
@@ -357,6 +362,7 @@ impl State {
             }
             if self.dirty() {
                 button("Revert", cx.send(.Revert))
+                    .button_style(ui.bordered)
                     .id("revert")
                 button("Save", cx.send(.Save))
                     .button_style(ui.prominent)
@@ -368,18 +374,39 @@ impl State {
     }
 }
 
+// The colour of unsaved changes.
+pub fun unsaved_color() -> Color {
+    return Color.Rgb(220, 130, 0)
+}
+
+fun dot() -> View {
+    return circle()
+        .foreground(unsaved_color())
+        .frame(width: 8, height: 8)
+}
+
+// The mark of a file with unsaved changes, beside its name.
+pub fun unsaved_mark() -> View {
+    return dot()
+        .id("dirty")
+        .tooltip("Unsaved changes")
+}
+
 // The banner of a file changed on disk under unsaved changes.
 fun banner(comparing: bool, cx: Context<Msg, ()>) -> View {
-    return hstack(spacing: 8) {
-        text("The file changed on disk since you began editing.")
+    return vstack(spacing: 6, alignment: .Leading) {
+        text("The file changed on disk since you began editing: whose text is kept?")
             .font(.Callout)
-        spacer()
-        button(if comparing { "Hide the two" } else { "Compare" }, cx.send(.Compare(!comparing)))
-            .id("compare")
-        button("Reload theirs", cx.send(.Theirs))
-            .id("theirs")
-        button("Keep mine", cx.send(.Mine))
-            .id("mine")
+        hstack(spacing: 8) {
+            button(if comparing { "Hide" } else { "Compare" }, cx.send(.Compare(!comparing)))
+                .id("compare")
+            spacer()
+            button("Reload theirs", cx.send(.Theirs))
+                .id("theirs")
+            button("Keep mine", cx.send(.Mine))
+                .id("mine")
+        }
+        .button_style(ui.bordered)
     }
     .padding(h: 10, v: 6)
     .background(Color.Rgba(240, 160, 0, 48))

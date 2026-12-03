@@ -157,10 +157,13 @@ impl Model<Msg, ()> for State {
 
     fun body(self, cx: Context<Msg, ()>) -> View {
         let t = self.task
-        let types = ["none"].concat(self.settings.types)
+        // a type the board doesn't list (the check reports it) is still shown
+        let listed = ["none"].concat(self.settings.types)
+        let types = if t.type.len() > 0 && !listed.contains(t.type) { listed.concat([t.type]) } else { listed }
+        let statuses = if self.settings.statuses.contains(t.status) { self.settings.statuses } else { self.settings.statuses.concat([t.status]) }
         return vstack(spacing: 6, alignment: .Leading) {
             self.title(cx)
-            field("Status", picker("", cx.bind(t.status, Msg.Status), self.settings.statuses, (s) => s)
+            field("Status", picker("", cx.bind(t.status, Msg.Status), statuses, (s) => s)
                 .picker_style(menu_picker)
                 .id("status-menu")
                 .alert(f"Move {t.id} to {self.asking}?", self.question, is_presented: cx.bind(self.asking.len() > 0, Msg.Asking)) {

@@ -136,6 +136,7 @@ impl Model<Msg, ()> for State {
             hstack(spacing: 8) {
                 spacer()
                 button("Cancel", cx.send(.Shown(false)))
+                    .button_style(ui.bordered)
                     .id("new-cancel")
                 button("Create", cx.send(.Create))
                     .button_style(ui.prominent)

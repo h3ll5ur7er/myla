@@ -1,0 +1,117 @@
+// The previews of editing (`myla preview src/views/edit_previews.my
+// --root src`), each in the light and the dark look: a task's file
+// rendered, its source, both side by side, unsaved changes, the banner of
+// a file changed on disk, the question before leaving, the new-task
+// dialog. The states are functions the picture tests use too.
+
+import ui
+from ui import Preview, preview
+from core.store import load_board
+from app.model import App, app_at, app_of
+from app.nav import Leave
+import views.editor as editor
+import views.new_file as new_file
+
+// The fixture's root, from the project's folder or the repository's.
+fun fixture() -> str {
+    for root in ["tests/fixtures/repo", "examples/genbeya_lite/tests/fixtures/repo"] {
+        if let Ok(b) = load_board(root) {
+            return root
+        }
+    }
+    return "."
+}
+
+// The app on the fixture with the task `file` open, its editor in `mode`.
+pub fun app_editing(file: str, mode: editor.Mode) -> App {
+    let Ok(b) = load_board(fixture()) else {
+        return app_at(".")
+    }
+    var a = app_of(b)
+    a.pane.editor.mode = mode
+    a.open_task(file)
+    return a
+}
+
+// The same with a line typed and not saved.
+pub fun app_dirty(file: str, mode: editor.Mode) -> App {
+    var a = app_editing(file, mode)
+    a.pane.editor.source = a.pane.editor.source + "\nA line not saved yet."
+    a.pane.editor.shown = a.pane.editor.source
+    a.mark_dirty()
+    return a
+}
+
+// Unsaved edits and the file changed on disk meanwhile.
+pub fun app_conflict() -> App {
+    var a = app_dirty("tasks/Board/DEMO-4.md", editor.Mode.Source)
+    a.pane.editor.theirs = Some(a.pane.editor.base + "Someone else's line.\n")
+    a.pane.editor.comparing = true
+    return a
+}
+
+// Unsaved edits and a card picked: the question.
+pub fun app_asking() -> App {
+    var a = app_dirty("tasks/Board/DEMO-4.md", editor.Mode.Source)
+    a.leaving = Some(Leave.Open("tasks/Board/DEMO-2.md"))
+    return a
+}
+
+// The new-task dialog, half filled in.
+pub fun app_new_task() -> App {
+    var a = app_editing("tasks/Board/DEMO-4.md", editor.Mode.Rendered)
+    a.new_file = new_file.closed_form(a.settings.types, ["Board", "Editor"])
+    a.new_file.kind = Some(new_file.Kind.Task)
+    a.new_file.form.title = "Fold the wiki's tree"
+    a.new_file.form.priority = "high"
+    a.new_file.form.epic = "Editor"
+    return a
+}
+
+fun shown(a: App, dark_look: bool) -> Preview {
+    var x = a
+    x.sidebar.dark = dark_look
+    return preview(x, ())
+}
+
+#preview("A task rendered", width: 1280, height: 800)
+fun rendered() -> Preview { return shown(app_editing("tasks/Board/DEMO-2.md", editor.Mode.Rendered), false) }
+
+#preview("A task rendered, dark", width: 1280, height: 800)
+fun rendered_dark() -> Preview { return shown(app_editing("tasks/Board/DEMO-2.md", editor.Mode.Rendered), true) }
+
+#preview("Its source", width: 1280, height: 800)
+fun source() -> Preview { return shown(app_editing("tasks/Board/DEMO-2.md", editor.Mode.Source), false) }
+
+#preview("Its source, dark", width: 1280, height: 800)
+fun source_dark() -> Preview { return shown(app_editing("tasks/Board/DEMO-2.md", editor.Mode.Source), true) }
+
+#preview("Source beside rendering", width: 1280, height: 800)
+fun both() -> Preview { return shown(app_editing("tasks/Board/DEMO-2.md", editor.Mode.Both), false) }
+
+#preview("Source beside rendering, dark", width: 1280, height: 800)
+fun both_dark() -> Preview { return shown(app_editing("tasks/Board/DEMO-2.md", editor.Mode.Both), true) }
+
+#preview("Unsaved changes", width: 1280, height: 800)
+fun dirty() -> Preview { return shown(app_dirty("tasks/Board/DEMO-2.md", editor.Mode.Both), false) }
+
+#preview("Unsaved changes, dark", width: 1280, height: 800)
+fun dirty_dark() -> Preview { return shown(app_dirty("tasks/Board/DEMO-2.md", editor.Mode.Both), true) }
+
+#preview("Changed on disk", width: 1280, height: 800)
+fun conflict() -> Preview { return shown(app_conflict(), false) }
+
+#preview("Changed on disk, dark", width: 1280, height: 800)
+fun conflict_dark() -> Preview { return shown(app_conflict(), true) }
+
+#preview("Leaving with unsaved changes", width: 1280, height: 800)
+fun asking() -> Preview { return shown(app_asking(), false) }
+
+#preview("Leaving with unsaved changes, dark", width: 1280, height: 800)
+fun asking_dark() -> Preview { return shown(app_asking(), true) }
+
+#preview("A new task", width: 1280, height: 800)
+fun new_task() -> Preview { return shown(app_new_task(), false) }
+
+#preview("A new task, dark", width: 1280, height: 800)
+fun new_task_dark() -> Preview { return shown(app_new_task(), true) }
