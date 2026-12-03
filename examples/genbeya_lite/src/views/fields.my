@@ -9,12 +9,12 @@
 // which saves it, and shows the task as saved, not as asked.
 
 import ui
-from ui import Model, Context, Job, View, Color, INFINITY, vstack, hstack, text, spacer, button, picker, menu_picker, text_field, alert_button, circle
+from ui import Model, Context, Job, View, Color, vstack, hstack, text, spacer, button, picker, menu_picker, text_field, alert_button, circle
 from core.settings import Settings
 from core.task import Task, sample, with_status
-from core.workflow import Verdict, can_move, sample_settings
+from core.workflow import can_move, sample_settings
 from core.edit import with_field, with_labels, completions
-from views.card import chip, type_tint, priority_color
+from views.card import priority_color
 
 pub const PRIORITIES: str = "urgent,high,medium,low"
 

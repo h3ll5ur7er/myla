@@ -12,7 +12,7 @@ import std.path as path
 import std.png as png
 import std.time as time
 import std.window as window
-from std.window import Event, Key, modifiers
+from std.window import Event, modifiers
 import ui
 from ui import TestApp, by, Role
 from app.model import App, Msg

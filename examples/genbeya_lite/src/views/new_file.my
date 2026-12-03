@@ -5,7 +5,7 @@
 // front matter), the store writes it, never over another.
 
 import ui
-from ui import Model, Context, Job, View, INFINITY, vstack, hstack, text, spacer, button, picker, menu_picker, text_field, empty
+from ui import Model, Context, Job, View, vstack, hstack, text, spacer, button, picker, menu_picker, text_field
 from core.edit import NewTask
 from views.fields import PRIORITIES, shown_value, written_value
 

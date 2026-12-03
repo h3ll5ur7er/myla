@@ -8,7 +8,7 @@
 // sees it), and the editor's requests, passed on in `out`.
 
 import ui
-from ui import Model, Context, Job, View, Color, INFINITY, vstack, hstack, text, spacer, divider, button, progress, empty
+from ui import Model, Context, Job, View, INFINITY, vstack, hstack, text, spacer, divider, button, progress
 from core.task import Task
 from core.settings import Settings
 from views.card import chip, type_tint

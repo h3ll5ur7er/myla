@@ -7,7 +7,7 @@ import std.fs as fs
 import std.path as path
 import std.test as test
 import ui
-from std.window import Event, Key, modifiers
+from std.window import Event, modifiers
 from ui import by, Role
 from core.frontmatter import lines_of
 import views.fields as fields

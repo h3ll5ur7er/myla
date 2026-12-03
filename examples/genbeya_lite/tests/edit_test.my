@@ -9,7 +9,7 @@
 import std.fs as fs
 import std.path as path
 import ui
-from std.window import Event, Key, Modifiers, modifiers
+from std.window import Event, Modifiers, modifiers
 from ui import by, Role, TestApp
 from core.frontmatter import lines_of
 from app.model import App, Msg
