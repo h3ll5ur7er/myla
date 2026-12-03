@@ -208,7 +208,7 @@ export class PreviewSession {
       exit: (e) => this.onExit(r, e),
     });
     this.pending = r;
-    // read before the first frame, so it is painted with them (ASSUMED of the process)
+    // read before the first frame, so it is painted with them (protocol.ts's ASSUMED)
     r.client.send({ theme: this.opts.theme });
     const size = this.opts.size ?? this.ownSize(this.current?.hello);
     if (size) r.client.send({ resize: { ...size, scale: this.opts.scale } });

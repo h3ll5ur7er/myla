@@ -7,6 +7,15 @@
 // the page follow. It imports nothing at run time, so the webview's script
 // shares it (the key names, the modifiers) with the extension.
 
+// ASSUMED of the process as a whole:
+// - it reads the messages sent before its first frame (the panel's `theme`
+//   and `resize`, written as it starts) before painting that frame;
+// - a `resize` with the size it already has repaints the whole picture (the
+//   panel asks so when its page is made again; a `{"redraw": true}` would say
+//   it plainly);
+// - it ends on `quit` and when its standard input closes, and the program it
+//   runs ends with it (no grandchild left when `myla preview` is killed).
+
 /** The protocol version this panel speaks (`hello.protocol`). */
 export const PROTOCOL_VERSION = 1;
 
