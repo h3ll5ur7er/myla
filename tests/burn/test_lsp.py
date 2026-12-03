@@ -29,6 +29,7 @@ _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir, os.pa
 from ._tools import EXE, STDLIB_ROOT, myla_tool, selfhost_tool
 from ._lsp_scenarios import (LspScenarios, LspRequestHelpers, LspRequestScenarios, ProjectScenarios,
                              WorkspaceScanScenarios, _Client, _uri, rng)
+from ._lsp_index_scenarios import IndexScenarios, RenameScenarios, WorkspaceSymbolScenarios
 
 
 _TMP = tempfile.TemporaryDirectory()
@@ -102,6 +103,11 @@ class TestMylaLsp(LspScenarios, unittest.TestCase):
                         return int(line.split()[1])
             return 0
 
+        # a name json.my declares and uses: references read the index, which
+        # resolves the document again after each change (MYLA-1260)
+        lines = text.splitlines()
+        at = next((n, line.index("fun parse(") + 4) for n, line in enumerate(lines) if "fun parse(" in line)
+
         def churn(n: int, start: int) -> None:
             for v in range(start, start + n):
                 self.client.send("textDocument/didChange", {
@@ -110,6 +116,10 @@ class TestMylaLsp(LspScenarios, unittest.TestCase):
                 # a save checks at once (a change alone waits out the debounce)
                 self.client.send("textDocument/didSave", {"textDocument": {"uri": uri}})
                 self.client.diagnostics(1)
+                rid = self.client.send("textDocument/references", {
+                    "textDocument": {"uri": uri}, "position": {"line": at[0], "character": at[1]},
+                    "context": {"includeDeclaration": True}}, request=True)
+                self.assertTrue(self.client.response(rid)["result"])
 
         churn(20, 2)
         before = rss_kb()
@@ -180,24 +190,28 @@ class RobustnessScenarios(LspRequestHelpers):
         self.addCleanup(__import__("shutil").rmtree, other, True)
         with open(os.path.join(other, "lib.my"), "w", encoding="utf-8") as fh:
             fh.write("pub fun helper() -> int {\n    return 1\n}\n")
-        uri = self.open("fun main() {\n    print(helper())\n}\n")
-        self.assertIsNone(self.at("textDocument/definition", uri, 1, 11))
+        self.open("fun main() {\n    print(1)\n}\n")
+
+        def found():
+            rid = self.client.send("workspace/symbol", {"query": "helper"}, request=True)
+            return [(s["location"]["uri"], s["location"]["range"]) for s in self.client.response(rid)["result"]]
+
+        self.assertEqual(found(), [])
         self.client.send("workspace/didChangeWorkspaceFolders", {"event": {
             "added": [{"uri": _uri(other), "name": "other"}], "removed": []}})
-        self.assertEqual(self.at("textDocument/definition", uri, 1, 11),
-                         {"uri": _uri(os.path.join(other, "lib.my")), "range": rng(0, 8, 14)})
+        self.assertEqual(found(), [(_uri(os.path.join(other, "lib.my")), rng(0, 8, 14))])
         self.client.send("workspace/didChangeWorkspaceFolders", {"event": {
             "added": [], "removed": [{"uri": _uri(other), "name": "other"}]}})
-        self.assertIsNone(self.at("textDocument/definition", uri, 1, 11))
+        self.assertEqual(found(), [])
 
     def test_watched_file_changes_are_seen(self):
         lib = self.write("lib.my", "pub fun helper() -> int {\n    return 1\n}\n")
-        uri = self.open("fun main() {\n    print(helper())\n}\n")
-        self.assertEqual(self.at("textDocument/definition", uri, 1, 11)["range"], rng(0, 8, 14))
+        uri = self.open("from .lib import helper\nfun main() {\n    print(helper())\n}\n")
+        self.assertEqual(self.at("textDocument/definition", uri, 2, 11)["range"], rng(0, 8, 14))
         with open(lib, "w", encoding="utf-8") as fh:
             fh.write("\n\npub fun helper() -> int {\n    return 2\n}\n")
         self.client.send("workspace/didChangeWatchedFiles", {"changes": [{"uri": _uri(lib), "type": 2}]})
-        self.assertEqual(self.at("textDocument/definition", uri, 1, 11)["range"], rng(2, 8, 14))
+        self.assertEqual(self.at("textDocument/definition", uri, 2, 11)["range"], rng(2, 8, 14))
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
@@ -307,6 +321,44 @@ class TestMylaLspLimits(LspRequestHelpers, unittest.TestCase):
             elif msg.get("method") == "textDocument/publishDiagnostics" and msg["params"]["uri"] == importer:
                 order.append("diagnostics")
         self.assertEqual(order, ["hover", "diagnostics"])
+
+    def test_the_index_is_bounded_and_answers_between_files(self):
+        # MYLA-1260: a workspace of 400 files, each importing the one before:
+        # the first references request resolves every file (answering a
+        # hover sent after it while it does), a later one only what changed
+        for i in range(400):
+            prev = f"from .w{i - 1} import f{i - 1}\n" if i else ""
+            call = f"f{i - 1}() + 1" if i else "0"
+            self.write(f"w{i}.my", prev + f"pub fun f{i}() -> int {{\n    let k = {i}\n    return {call} + k\n}}\n")
+        uri = self.open("from .w0 import f0\nfun main() {\n    let v = f0()\n    print(v)\n}\n")
+        self.client.diagnostics(1)
+        start = time.perf_counter()
+        refs = self.client.send("textDocument/references", {"textDocument": {"uri": uri},
+                                                             "position": {"line": 2, "character": 12},
+                                                             "context": {"includeDeclaration": True}}, request=True)
+        hover = self.client.send("textDocument/hover", {"textDocument": {"uri": uri},
+                                                        "position": {"line": 3, "character": 10}}, request=True)
+        order = []
+        while len(order) < 2:
+            msg = self.client.receive()
+            if msg.get("id") == hover:
+                order.append("hover")
+            elif msg.get("id") == refs:
+                order.append("references")
+                # w0's declaration, w1's import and call, the document's two
+                self.assertEqual(len(msg["result"]), 5)
+        elapsed = time.perf_counter() - start
+        self.assertEqual(order, ["hover", "references"])
+        self.assertLess(elapsed, 20.0, f"the first references took {elapsed:.2f} s")
+        # one file changed: only it (and what imports it) is resolved again
+        self.write("w200.my", self.read_text("w200.my") + "\n")
+        self.client.send("workspace/didChangeWatchedFiles", {"changes": [{"uri": _uri(os.path.join(self.root, "w200.my")),
+                                                                          "type": 2}]})
+        self.timed("textDocument/references", uri, 2, 12, 3.0, context={"includeDeclaration": True})
+
+    def read_text(self, name):
+        with open(os.path.join(self.root, name), encoding="utf-8") as fh:
+            return fh.read()
 
     def test_deep_nesting(self):
         text = "fun main() {\n    let x = " + "(" * 5000 + "1" + ")" * 5000 + "\n    print(x)\n}\n"
@@ -810,6 +862,72 @@ class TestMylaLspTypesSelfHosted(TestMylaLspTypes):
         cls.binary = _self_hosted_build()
 
 
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+class TestMylaLspIndex(IndexScenarios, unittest.TestCase):
+    """References by declaration across files (MYLA-1260)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.binary = myla_tool("tools/lsp/main.my", "lsp")
+
+    def server_command(self) -> list[str]:
+        return [self.binary, "--stdlib", STDLIB_ROOT]
+
+    def stdlib(self) -> str:
+        return STDLIB_ROOT
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+class TestMylaLspIndexSelfHosted(TestMylaLspIndex):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.binary = _self_hosted_build()
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+class TestMylaLspRename(RenameScenarios, unittest.TestCase):
+    """Rename (MYLA-1261)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.binary = myla_tool("tools/lsp/main.my", "lsp")
+
+    def server_command(self) -> list[str]:
+        return [self.binary, "--stdlib", STDLIB_ROOT]
+
+    def stdlib(self) -> str:
+        return STDLIB_ROOT
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+class TestMylaLspRenameSelfHosted(TestMylaLspRename):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.binary = _self_hosted_build()
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+class TestMylaLspWorkspaceSymbols(WorkspaceSymbolScenarios, unittest.TestCase):
+    """workspace/symbol (MYLA-1262)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.binary = myla_tool("tools/lsp/main.my", "lsp")
+
+    def server_command(self) -> list[str]:
+        return [self.binary, "--stdlib", STDLIB_ROOT]
+
+    def stdlib(self) -> str:
+        return STDLIB_ROOT
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+class TestMylaLspWorkspaceSymbolsSelfHosted(TestMylaLspWorkspaceSymbols):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.binary = _self_hosted_build()
+
+
 def _corpus() -> list[str]:
     import glob
     return sorted(glob.glob(os.path.join(_REPO, "examples", "*.my")) + glob.glob(os.path.join(_REPO, "selfhost", "*.my"))
@@ -1097,6 +1215,8 @@ LEGEND_TYPES = ["namespace", "type", "enum", "interface", "struct", "typeParamet
                 "property", "enumMember", "function", "method", "keyword", "comment", "string", "number",
                 "operator", "decorator"]
 
+LEGEND_MODIFIERS = ["declaration", "readonly", "defaultLibrary"]
+
 SEMANTIC_SOURCE = (
     "from std.io import println   // a comment\n"
     "/* a block\n"
@@ -1126,7 +1246,7 @@ def decode_tokens(data: list, lines: list) -> list:
         start = start + ds if dl == 0 else ds
         units = lines[line].encode("utf-16-le")
         text = units[2 * start:2 * (start + length)].decode("utf-16-le")
-        mod_names = [m for b, m in enumerate(["declaration", "readonly"]) if mods & (1 << b)]
+        mod_names = [m for b, m in enumerate(LEGEND_MODIFIERS) if mods & (1 << b)]
         out.append((line, start, length, LEGEND_TYPES[typ], mod_names, text))
     return out
 
@@ -1149,7 +1269,7 @@ class SemanticTokenScenarios:
         rid = c.send("initialize", {"processId": None, "rootUri": _uri(root), "capabilities": {}}, request=True)
         caps = c.response(rid)["result"]["capabilities"]
         self.assertEqual(caps["semanticTokensProvider"]["legend"]["tokenTypes"], LEGEND_TYPES)
-        self.assertEqual(caps["semanticTokensProvider"]["legend"]["tokenModifiers"], ["declaration", "readonly"])
+        self.assertEqual(caps["semanticTokensProvider"]["legend"]["tokenModifiers"], LEGEND_MODIFIERS)
         c.send("textDocument/didOpen", {"textDocument": {"uri": _uri(path), "languageId": "myla", "version": 1,
                                                           "text": text}})
         rid = c.send("textDocument/semanticTokens/full", {"textDocument": {"uri": _uri(path)}}, request=True)
@@ -1160,9 +1280,12 @@ class SemanticTokenScenarios:
 
     def test_classification(self) -> None:
         got = self.kinds(self.semantic(SEMANTIC_SOURCE))
+        # identifiers by what they resolve to (MYLA-1262): a parameter, a
+        # `let` (readonly), the library's function (defaultLibrary); what
+        # resolves to nothing (`len`, a builtin) by its neighbours
         expect = [
             ("from", "keyword", []), ("std", "namespace", []), ("io", "namespace", []),
-            ("import", "keyword", []), ("println", "function", []), ("// a comment", "comment", []),
+            ("import", "keyword", []), ("println", "function", ["defaultLibrary"]), ("// a comment", "comment", []),
             ("/* a block", "comment", []), ("   comment */", "comment", []),
             ("struct", "keyword", []), ("Point", "struct", ["declaration"]), ("x", "property", ["declaration"]),
             ("int", "type", []), ("y", "property", ["declaration"]), ("int", "type", []),
@@ -1171,18 +1294,43 @@ class SemanticTokenScenarios:
             ("const", "keyword", []), ("MAX", "variable", ["declaration", "readonly"]), ("int", "type", []),
             ("=", "operator", []), ("255u8", "number", []), ("as", "keyword", []), ("int", "type", []),
             ("test", "decorator", []), ("1", "number", []), ("2", "number", []),
-            ("fun", "keyword", []), ("twice", "function", ["declaration"]), ("n", "variable", []),
+            ("fun", "keyword", []), ("twice", "function", ["declaration"]), ("n", "parameter", ["declaration"]),
             ("int", "type", []), ("->", "operator", []), ("int", "type", []),
-            ("let", "keyword", []), ("p", "variable", []), ("=", "operator", []), ("Point", "struct", []),
-            ("x", "property", []), ("n", "variable", []), ("y", "property", []), ("2", "number", []),
-            ("let", "keyword", []), ("s", "variable", []), ("=", "operator", []), ("Shape", "enum", []),
-            ("Box", "enumMember", []), ("p", "variable", []), ("x", "property", []),
-            ("println", "function", []), ('f"😀 ', "string", []), ("p", "variable", []), ("y", "property", []),
-            (" of ", "string", []), ("MAX", "variable", ["readonly"]), ('"', "string", []),
-            ("return", "keyword", []), ("p", "variable", []), ("len", "method", []), ("+", "operator", []),
+            ("let", "keyword", []), ("p", "variable", ["declaration", "readonly"]), ("=", "operator", []),
+            ("Point", "struct", []), ("x", "property", []), ("n", "parameter", []), ("y", "property", []),
+            ("2", "number", []),
+            ("let", "keyword", []), ("s", "variable", ["declaration", "readonly"]), ("=", "operator", []),
+            ("Shape", "enum", []), ("Box", "enumMember", []), ("p", "variable", ["readonly"]), ("x", "property", []),
+            ("println", "function", ["defaultLibrary"]), ('f"😀 ', "string", []), ("p", "variable", ["readonly"]),
+            ("y", "property", []), (" of ", "string", []), ("MAX", "variable", ["readonly"]), ('"', "string", []),
+            ("return", "keyword", []), ("p", "variable", ["readonly"]), ("len", "method", []), ("+", "operator", []),
             ("'a'", "string", []), ("as", "keyword", []), ("int", "type", []),
         ]
         self.assertEqual(got, expect)
+
+    def test_classification_by_resolution(self) -> None:
+        # MYLA-1262: what the neighbour rules got wrong: a function value, a
+        # constant named like a type, a `var`, a type parameter, a module
+        text = ("import std.text as tx\n"
+                "const Limit: int = 3\n"
+                "fun inc(n: int) -> int {\n    return n + 1\n}\n"
+                "fun first<T>(xs: [T]) -> T {\n    return xs[0]\n}\n"
+                "fun main() {\n    var f = inc\n    f = inc\n    print(f(Limit) + first([1]))\n"
+                "    print(tx.wrap(\"a\", 1).len())\n}\n")
+        got = [(t[5], t[3], t[4]) for t in self.semantic(text) if t[3] not in ("keyword", "operator", "number", "string")]
+        self.assertIn(("tx", "namespace", ["declaration"]), got)
+        self.assertIn(("Limit", "variable", ["declaration", "readonly"]), got)
+        self.assertIn(("Limit", "variable", ["readonly"]), got)
+        self.assertIn(("T", "typeParameter", ["declaration"]), got)
+        self.assertIn(("T", "typeParameter", []), got)
+        self.assertEqual([k for k in got if k[0] == "inc"], [("inc", "function", ["declaration"]),
+                                                             ("inc", "function", []), ("inc", "function", [])])
+        self.assertEqual([k for k in got if k[0] == "f"], [("f", "variable", ["declaration"]), ("f", "variable", []),
+                                                         ("f", "variable", [])])
+        self.assertIn(("wrap", "function", ["defaultLibrary"]), got)
+        # a document that doesn't parse: the neighbour rules
+        broken = [(t[5], t[3]) for t in self.semantic(text.replace("fun main() {", "fun main( {"), "broken.my")]
+        self.assertIn(("Limit", "type"), broken)
 
     def test_utf16_offsets(self) -> None:
         tokens = self.semantic('fun f() {\n    let s = "😀😀"; let t = s\n}\n')
