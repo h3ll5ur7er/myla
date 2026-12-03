@@ -4,7 +4,7 @@ The declarative GUI framework in `lib/ui/`, pure Myla over [[Language/Standard-l
 
 The owner's choices of 2026-12-02 hold: a model with messages (state local to a view comes later, with the type-erased storage it needs), the framework in `lib/ui` beside `lib/std`, functions in lower case, no primitive and no raw memory. Myla has no private fields yet ([[MYLA-433]]): every struct's fields can be read, and the ones marked *internal* below are not API and will become private.
 
-Until `import ui.…` resolves from a program outside `lib/` (lane P, [[MYLA-1181]]), the framework's modules import each other relatively and its tests and examples are files inside `lib/ui/`, run with `--stdlib lib`. The code on this page is therefore marked as fragments; it becomes tested programs once a block can import `ui`.
+`ui` is a library root beside `std` ([[MYLA-1181]]): a program writes `import ui` (the facade, `lib/ui/ui.my`) or `import ui.app as app`, and in a checkout passes `--stdlib lib` until a bootstrap has embedded the library. The framework's modules import each other relatively. Its tests are `tests/ui/*.my` (run by `tests/burn/test_ui.py` on both runners) and the `#test` cases of its modules; its examples are `examples/ui_counter.my` and `examples/ui_todo.my`. The program under [[#testing]] is a tested one; the other blocks on this page are fragments of a program.
 
 [TOC]
 
@@ -147,15 +147,54 @@ std.window's `next_event` waits for the window only, so a message that arrives w
 
 `ui.test(model, deps)` gives a driver over a headless window with the vendored test font ([[MYLA-1185]]):
 
-```myla fragment
-#test
-async fun pressing_plus_counts() {
-    var app = ui.test(Counter { count: 0 }, ()).size(200, 100)
-    await app.press(by.label("+"))
-    await app.press(by.label("+"))
-    test.expect(app.exists(by.text("2")))
-    test.expect_eq(app.tree(), "vstack\n  text \"2\"\n  button \"+\"")
+```myla
+import ui
+from ui import by, Model, Context, Job, View, vstack, hstack, text, button
+
+enum Msg { Increment, Decrement }
+
+struct Counter {
+    count: int,
 }
+
+impl Model<Msg, ()> for Counter {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Increment => { self.count += 1 }
+            Decrement => { self.count -= 1 }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 8) {
+            text(f"{self.count}")
+                .font(.Title)
+            hstack {
+                button("-", cx.send(.Decrement))
+                button("+", cx.send(.Increment))
+            }
+        }
+        .padding(16)
+    }
+}
+
+#main
+async fun main() {
+    // the test driver: no window, the events a user makes
+    var app = ui.test(Counter { count: 0 }, ())
+    await app.press(by.label("+"))
+    await app.press(by.label("+"))
+    print(app.model().count)
+    print(app.tree())
+}
+// output:
+// 2
+// vstack
+//   text "2"
+//   hstack
+//     button "-"
+//     button "+" [focused]
 ```
 
 - Queries go through the semantic tree: `by.id`, `by.label`, `by.text`, `by.role`, `within(outer, inner)`; one that matches no node or several fails with the tree printed.
