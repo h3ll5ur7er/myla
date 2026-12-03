@@ -12,6 +12,8 @@ from .controls import Ctl, Styles, default_styles, control_tag, control_text
 from .textfield import dots
 from .scroll import ScrollSpec
 from .list import ListSpec
+from .textarea import Area, area_tag
+from .richtext import RichPart, rich_tag
 from .overlay import LayerSpec, layer_tag, layer_text
 
 // What a button holds: an async closure the program's typed code made
@@ -35,7 +37,7 @@ pub enum Shape { Rectangle, Rounded(int), Capsule, Circle }
 
 // What an element is to the semantic tree (tests now, accessibility later).
 #derive(Eq, Hash)
-pub enum Role { Group, Text, Image, Shape, Button, Toggle, TextField, Slider, Separator, Stepper, Picker, Progress, Link, ScrollView, List, Row, Menu, MenuItem, Dialog, Tooltip }
+pub enum Role { Group, Text, Image, Shape, Button, Toggle, TextField, Slider, Separator, Stepper, Picker, Progress, Link, ScrollView, List, Row, Menu, MenuItem, Dialog, Tooltip, TextArea }
 
 // A stack's settings.
 #derive(Eq)
@@ -105,6 +107,8 @@ pub enum Kind {
     Control(Ctl, [View])
     Scroll(ScrollSpec, [View])
     List(ListSpec, [View])
+    TextArea(Area, [View])
+    Rich(RichPart, [View])
     Layer(LayerSpec, [View])
 }
 
@@ -493,6 +497,8 @@ impl View {
             Control(c, _) => control_tag(c)
             Scroll(_, _) => "scroll"
             List(_, _) => "list"
+            TextArea(a, _) => area_tag(a)
+            Rich(r, _) => rich_tag(r)
             Layer(s, _) => layer_tag(s)
         }
     }
@@ -510,6 +516,8 @@ impl View {
             Control(_, look) => look
             Scroll(_, kids) => kids
             List(_, rows) => rows
+            TextArea(_, kids) => kids
+            Rich(_, kids) => kids
             Layer(_, kids) => kids
             _ => []
         }
@@ -529,6 +537,8 @@ impl View {
             Control(c, _) => Kind.Control(c, kids)
             Scroll(s, _) => Kind.Scroll(s, kids)
             List(s, _) => Kind.List(s, kids)
+            TextArea(a, _) => Kind.TextArea(a, kids)
+            Rich(r, _) => Kind.Rich(r, kids)
             Layer(s, _) => Kind.Layer(s, kids)
             other => other
         }

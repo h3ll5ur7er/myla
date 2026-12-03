@@ -228,6 +228,7 @@ async fun main() {
 - `.id("name")` names an element for tests; `by.id("name")` finds it. A text field is found by its placeholder too (`by.label("Your name")`), a text by what it shows (`by.text(…)`).
 - `type_into` clicks the field (giving it focus) and types; each change posts `Rename` with the whole new text.
 - The controls are `button`, `toggle`, `checkbox`, `text_field` and `secure_field` (one line, with a caret and a selection), `slider(binding, min:, max:)`, `stepper(label, binding, min:, max:)`, `picker(label, binding, choices) { (c) => title }`, `progress(x)`, `label(title, icon:)` and `link(title, action)`; each takes a binding or an action like the field, and a style of your own ([[Language/UI-library#controls-uicontrols]]).
+- For more than one line, `text_editor(cx.bind(self.notes, Msg.Notes))` edits a whole text: lines that wrap (or `.wraps(false)`), `.line_numbers()`, undo with ctrl+z; Escape then Tab leaves it, since its Tab indents ([[Language/UI-library#the-text-editor-uitextarea]]). To show text rather than edit it, `rich_text([span("Hello, "), span("world").bold()])` styles spans of one paragraph, and `markdown(source, on_link: (t) => cx.send(.Open(t)))` shows a Markdown page that builds only what is on screen ([[Language/UI-library#styled-text-and-markdown-uirichtext-uimarkdown]]).
 
 ## Lists and identity
 

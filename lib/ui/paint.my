@@ -71,6 +71,7 @@ pub fun op_bounds(op: Op) -> Option<Rect> {
         Picture(_, r) => Some(r)
         Shadow(o, blur, dx, dy, _) => Some(o.rect.moved(dx, dy).outset(blur * 3.0 + 1.0))
         Lines(ps, w, _) => Some(lines_bounds(ps, w))
+        Glyphs(g) => Some(g.bounds())
         _ => None
     }
 }
@@ -247,6 +248,7 @@ impl Painter {
             PushLayer(x, r) => { self.canvas.begin_layer(x as float32, Some(device(r, k, 0.0))) }
             PopLayer => { self.canvas.end_layer() }
             Lines(ps, w, c) => { self.canvas.stroke(lines_path(ps, k), lines_stroke(w, k), Paint.Solid(c)) }
+            Glyphs(g) => { self.paint_glyphs(g) }
         }
     }
 

@@ -1,0 +1,143 @@
+// Typing in the middle of a text of 50 lines, of 5,000 lines and of about
+// 1 MB (MYLA-1302): a keystroke's cost, its event and the model's update
+// (the edit, the text joined for the binding, the message applied), then
+// its frame (body, matching, layout, the damage painted), wrapped and not.
+// A window of 700 by 500 points at scale 2 with the test font. Natively:
+//
+//     build/myla build tests/ui/textarea_bench.my --stdlib lib -o /tmp/tb && /tmp/tb
+
+import std.time as time
+import std.font as font
+import std.fs as fs
+import std.num as num
+import std.process as process
+from std.window import Event, Key, Button, no_modifiers
+from ui.app import Model, Context, Job, Runtime, runtime
+from ui.view import View, text, vstack
+from ui.theme import light
+from ui.textarea import text_editor, pos
+
+struct Doc {
+    text: str,
+    wrap: bool,
+}
+
+impl Model<str, ()> for Doc {
+    fun update(var self, msg: str, cx: Context<str, ()>) -> [Job] {
+        self.text = msg
+        return []
+    }
+
+    fun body(self, cx: Context<str, ()>) -> View {
+        return text_editor(cx.bind(self.text, (s) => s))
+            .wraps(self.wrap)
+            .line_numbers()
+            .padding(12)
+    }
+}
+
+fun ms(ns: int64) -> str {
+    return f"{(ns as float) / 1000000.0:.3} ms"
+}
+
+fun median(xs: [int64]) -> int64 {
+    let s = xs.sorted()
+    return s[s.len() / 2]
+}
+
+// A text of `n` lines of prose, about 52 bytes each.
+fun prose(n: int) -> str {
+    var sb = StringBuilder()
+    for i in 0..n {
+        if i > 0 {
+            sb.append("\n")
+        }
+        sb.append(f"{i:>6} the quick brown fox jumps over the lazy dog")
+    }
+    return sb.build()
+}
+
+async fun measure(f: font.Font, n: int, wrap: bool) {
+    let t = prose(n)
+    var rt: Runtime<Doc, str, ()> = runtime(Doc { text: t, wrap: wrap }, (), light(), Some(f), 1400, 1000, 2.0)
+    let t0 = time.now_ns()
+    let first = rt.frame()
+    let t1 = time.now_ns()
+    // the caret in the middle line, after its number, focused
+    let port = rt.ui.scroll.text.areas.keys()[0]
+    var st = rt.ui.scroll.text.areas[port]
+    rt.ui.marks.focused = st.port
+    st.caret = pos(n / 2, 7)
+    st.anchor = st.caret
+    st.reveal = true
+    rt.ui.scroll.text.areas[port] = st
+    rt.look_dirty = true
+    let second = rt.frame()
+    var events: [int64] = []
+    var frames: [int64] = []
+    for i in 0..100 {
+        if i % 10 == 9 {
+            // the next line, at the same column: typing stays in the view
+            await rt.event(Event.Key(Key.Down, no_modifiers(), true))
+            let d = rt.frame()
+        }
+        let a = time.now_ns()
+        await rt.event(Event.Text(if i % 6 == 5 { " " } else { "x" }))
+        let m = await rt.drain()
+        let b = time.now_ns()
+        let shown = rt.frame()
+        let c = time.now_ns()
+        events.push(b - a)
+        frames.push(c - b)
+    }
+    // a wheel's notch over it: the rebuild, the pixels moved, the strip
+    // painted
+    rt.ui.scroll.px = 300.0
+    rt.ui.scroll.py = 300.0
+    var notches: [int64] = []
+    var painted = 0
+    for i in 0..40 {
+        var ui = rt.ui
+        let acts = ui.handle(rt.nodes, Event.Scroll(0.0, if i < 30 { 1.0 } else { -1.0 }), 2.0)
+        rt.ui = ui
+        rt.look_dirty = true
+        let a = time.now_ns()
+        let blits = rt.blits.len()
+        let shown = rt.frame()
+        notches.push(time.now_ns() - a)
+        if i == 10 {
+            for r in shown.1 {
+                painted += r.w * r.h
+            }
+        }
+    }
+    let ok = rt.model.text.len() == t.len() + 100
+    // what of a keystroke grows with the text: joining its lines for the
+    // binding, and the lines' list copied on its first change
+    let ls = rt.ui.scroll.text.areas[port].lines
+    var joins: [int64] = []
+    var copies: [int64] = []
+    for i in 0..20 {
+        let a = time.now_ns()
+        let j = ls.join("\n")
+        let b = time.now_ns()
+        var c = ls
+        c[0] = "x"
+        let d = time.now_ns()
+        joins.push(b - a)
+        copies.push(d - b)
+    }
+    print(f"{n} lines ({t.len() / 1000} kB), {if wrap { "wrapped" } else { "not wrapped" }}: first frame {ms(t1 - t0)}; a keystroke: event and update {ms(median(events))}, frame {ms(median(frames))} (medians of 100){if ok { "" } else { " WRONG TEXT" }}; of which joining the lines {ms(median(joins))}, copying their list {ms(median(copies))}; a wheel notch {ms(median(notches))} ({painted} pixels shown)")
+}
+
+#main
+async fun main() {
+    let bytes = fs.read_bytes("tests/burn/data/images/fonts/MylaTestSans.ttf").expect("the test font")
+    let f = font.parse(bytes, 0).expect("a font")
+    let args = process.args()
+    let sizes = if args.len() > 1 { [num.parse_int32(args[1]).unwrap_or(5000)] } else { [50, 5000, 20000] }
+    for n in sizes {
+        await measure(f, n, true)
+        await measure(f, n, false)
+    }
+}

@@ -13,7 +13,7 @@ import std.num as num
 import std.task as task
 import std.window as window
 import ui
-from ui import Model, Context, Job, View, Color, INFINITY, vstack, hstack, text, button, text_field, spacer, divider, list
+from ui import Model, Context, Job, View, Color, INFINITY, vstack, hstack, text, button, text_field, text_editor, markdown, spacer, divider, list
 from ui import Sender, options, run_on, run_with, item, alert_button, no_action
 from ui.app import context_with
 
@@ -219,9 +219,10 @@ impl Model<Msg, Store> for Notes {
                     vstack(spacing: 8, alignment: .Leading) {
                         text_field("Title", cx.bind(self.notes[i].title, Msg.Title))
                             .id("title")
-                        // one line: a field of several lines isn't there yet
-                        text_field("Text", cx.bind(self.notes[i].body, Msg.Body))
+                        // many lines (its Tab indents: Escape, then Tab, leaves it)
+                        text_editor(cx.bind(self.notes[i].body, Msg.Body), placeholder: "Text")
                             .id("body")
+                            .frame(height: 90)
                         button("Delete", cx.send(.AskDelete(self.selected)))
                             .alert("Delete the note?", "It can't be undone.", is_presented: cx.bind(self.asking, Msg.Asking)) {
                                 alert_button("Cancel", no_action(), role: .Cancel)
@@ -237,6 +238,21 @@ impl Model<Msg, Store> for Notes {
         .padding(16)
         .fill(alignment: .TopLeading)
     }
+}
+
+// Previews (MYLA-1263): `myla preview examples/ui_notes.my` shows them.
+#preview("A note's text", width: 320, height: 200)
+fun text_preview() -> View {
+    return text_editor(ui.constant("Milk\nBread, and a long line that wraps at the editor's width\n    butter"), placeholder: "Text")
+        .line_numbers()
+        .padding(12)
+}
+
+#preview("A note as Markdown", width: 320, height: 240)
+fun markdown_preview() -> View {
+    return markdown("## Shopping\n\n- [x] milk\n- [ ] **bread**, see [[Bakery]]\n\n> on the way home")
+        .fill(alignment: .TopLeading)
+        .background(.Window)
 }
 
 #test
@@ -321,11 +337,12 @@ async fun main() {
     }
     var w = window.headless(420, 260, 1.0)
     // Tab to New (Save is disabled while nothing changed) and press it; then
-    // Tab past Save and the list to the title field and type; then past
-    // the text field, Delete and New, round to Save, and press it
+    // Tab past Save and the list to the title field and type; then into
+    // the text editor, out of it (Escape, then Tab), past Delete and New,
+    // round to Save, and press it
     var lines = ["key tab down", "key enter down"]
     lines.extend(["key tab down", "key tab down", "key tab down", "text Groceries"])
-    lines.extend(["key tab down", "key tab down", "key tab down", "key tab down", "key enter down"])
+    lines.extend(["key tab down", "key escape down", "key tab down", "key tab down", "key tab down", "key enter down"])
     for line in lines {
         if let Ok(e) = window.parse_event(line) {
             w.inject(e)
