@@ -140,6 +140,93 @@ pub fun merged(rs: [image.Rect], w: int, h: int, most: int) -> [image.Rect] {
     return out
 }
 
+// The nodes' operations in painting order: a node's own, its children's,
+// then what it draws after them.
+pub fun in_order(nodes: [Node]) -> [Op] {
+    var out: [Op] = []
+    var ends: [int] = []
+    var posts: [[Op]] = []
+    for i in 0..nodes.len() {
+        while ends.len() > 0 && ends[ends.len() - 1] < i {
+            let e = ends.pop()
+            out.extend(posts.pop())
+        }
+        out.extend(nodes[i].pre)
+        if nodes[i].post.len() > 0 {
+            ends.push(nodes[i].end)
+            posts.push(nodes[i].post)
+        }
+    }
+    while ends.len() > 0 {
+        let e = ends.pop()
+        out.extend(posts.pop())
+    }
+    return out
+}
+
+// The device pixels every one of which an opaque fill of `r` (points, at
+// scale `k`) covers whole: a pixel in from each edge, so anti-aliasing at
+// an edge that isn't on a pixel's never counts.
+#test(Rect { x: 1.0, y: 1.0, width: 10.0, height: 5.0 }, 2.0)[image.rect(3, 3, 18, 8)]
+pub fun solid_pixels(r: Rect, k: float) -> image.Rect {
+    let x0 = (r.x * k).floor() as int + 1
+    let y0 = (r.y * k).floor() as int + 1
+    let x1 = ((r.x + r.width) * k).ceil() as int - 1
+    let y1 = ((r.y + r.height) * k).ceil() as int - 1
+    return image.rect(x0, y0, (x1 - x0).max(0), (y1 - y0).max(0))
+}
+
+// The last opaque rectangle filled in `ops` that hides at least half of
+// `region`: its index, how many clips are open there, and the part of the
+// region it hides (within those clips). None when there is none, or when
+// it is inside a layer (painted through an opacity) or a clip with round
+// corners.
+pub fun hiding_fill(ops: [Op], region: image.Rect, k: float) -> Option<(int, int, image.Rect)> {
+    // each clip or layer open: the pixels it lets through whole (a layer
+    // or a rounded clip none)
+    var open: [image.Rect] = []
+    var best: Option<(int, int, image.Rect)> = None
+    let half = region.w * region.h / 2
+    for j in 0..ops.len() {
+        match ops[j] {
+            PushClip(o) => { open.push(if o.radius <= 0.0 && !o.oval { solid_pixels(o.rect, k) } else { image.rect(0, 0, 0, 0) }) }
+            PushLayer(_, _) => { open.push(image.rect(0, 0, 0, 0)) }
+            PopClip | PopLayer => {
+                if open.len() > 0 {
+                    let o = open.pop()
+                }
+            }
+            Fill(o, c) => {
+                if c.a == 255u8 && o.radius <= 0.0 && !o.oval {
+                    var part = solid_pixels(o.rect, k).intersect(region)
+                    for r in open {
+                        part = part.intersect(r)
+                    }
+                    if part.w * part.h >= half && half > 0 {
+                        best = Some((j, open.len(), part))
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    return best
+}
+
+// What of `region` lies outside `part` (a rectangle inside it), as up to
+// four bands: above, below, and beside it on its rows.
+#test(image.rect(0, 0, 10, 10), image.rect(2, 3, 4, 5))[[image.rect(0, 0, 10, 3), image.rect(0, 8, 10, 2), image.rect(0, 3, 2, 5), image.rect(6, 3, 4, 5)]]
+#test(image.rect(0, 0, 10, 10), image.rect(0, 0, 10, 10))[[]]
+pub fun around(region: image.Rect, part: image.Rect) -> [image.Rect] {
+    let bands = [
+        image.rect(region.x, region.y, region.w, part.y - region.y),
+        image.rect(region.x, part.y + part.h, region.w, region.y + region.h - part.y - part.h),
+        image.rect(region.x, part.y, part.x - region.x, part.h),
+        image.rect(part.x + part.w, part.y, region.x + region.w - part.x - part.w, part.h),
+    ]
+    return bands.filter((b) => b.w > 0 && b.h > 0)
+}
+
 fun same_node(a: Node, b: Node) -> bool {
     return a.pre == b.pre && a.post == b.post && a.clip == b.clip && a.hidden == b.hidden
 }
@@ -260,36 +347,53 @@ impl Painter {
                     continue
                 }
             }
+            if let PushClip(o) = op {
+                // a clip apart from the region lets nothing through: an
+                // empty rectangle, not a rounded mask rasterised for nothing
+                if !overlaps(device(o.rect, k, 0.0), region) {
+                    self.canvas.save()
+                    self.canvas.clip_to(image.rect(0, 0, 0, 0))
+                    continue
+                }
+            }
             self.run_op(op)
         }
     }
 
     // The nodes painted over the region `region` (device pixels), cleared
-    // to `bg` first.
+    // to `bg` first. Where an opaque rectangle (a pane's background) hides
+    // most of the region, the part it hides is painted from that fill on,
+    // and the rest as usual: what is under it isn't drawn only to be
+    // drawn over (MYLA-1326: a task opened painted its pane three times,
+    // the clear, the window's background and the pane's).
     fun paint_region(var self, nodes: [Node], bg: image.Color, region: image.Rect) {
+        let ops = in_order(nodes)
+        match hiding_fill(ops, region, self.scale) {
+            Some((at, open, part)) => {
+                self.paint_ops(ops, at, open, bg, part)
+                for r in around(region, part) {
+                    self.paint_ops(ops, 0, 0, bg, r)
+                }
+            }
+            None => self.paint_ops(ops, 0, 0, bg, region)
+        }
+    }
+
+    // The operations `ops` from `start` on painted over `region`, the
+    // `open` clips that hold there (and cover the region) standing; from
+    // the first, the region cleared to `bg` first.
+    fun paint_ops(var self, ops: [Op], start: int, open: int, bg: image.Color, region: image.Rect) {
         self.canvas.save()
         self.canvas.clip_to(region)
-        self.canvas.clear(bg)
-        var ends: [int] = []
-        var posts: [[Op]] = []
-        for i in 0..nodes.len() {
-            while ends.len() > 0 && ends[ends.len() - 1] < i {
-                let ops = posts.pop()
-                let e = ends.pop()
-                self.run_ops(ops, region)
-            }
-            let n = nodes[i]
-            self.run_ops(n.pre, region)
-            if n.post.len() > 0 {
-                ends.push(n.end)
-                posts.push(n.post)
-            }
+        if start == 0 {
+            self.canvas.clear(bg)
         }
-        while ends.len() > 0 {
-            let ops = posts.pop()
-            let e = ends.pop()
-            self.run_ops(ops, region)
+        // the clips skipped cover the region: a save stands for each, which
+        // its pop later restores
+        for _ in 0..open {
+            self.canvas.save()
         }
+        self.run_ops(ops[start:], region)
         self.canvas.restore()
     }
 

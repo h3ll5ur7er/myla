@@ -1,0 +1,68 @@
+// Where a frame's time goes (MYLA-1326): the app on a board, headless,
+// one interaction repeated `n` times, each split in its phases: the
+// model's `body`, the rebuild (matching and layout, `body` included) and
+// the paint. `--bench=notch:200` is what `valgrind --tool=callgrind`
+// runs; the lines it prints are what the task's tables quote.
+
+import std.time as time
+import std.window as window
+import ui
+from ui import TestApp, by
+from app.model import App, Msg
+from app.headless import driver, spread
+
+// `what` ("notch", "select", "first") done `n` times on the board at
+// `root`, 1280 by 800 points at scale 2: a line per phase.
+pub async fun bench(root: str, what: str, n: int) -> Result<[str], str> {
+    var t = driver(root, "", 1280, 800, 2.0)?
+    let first = t.picture()
+    var longest = t.model().board.columns[0]
+    for c in t.model().board.columns {
+        if c.cards.len() > longest.cards.len() {
+            longest = c
+        }
+    }
+    await t.scroll(by.id("board"), 20.0, 0.0)
+    await t.hover(by.id(f"column-{longest.status}"))
+    let f0 = t.picture()
+    if what == "select" {
+        await t.press(by.id(f"card-{longest.cards[0].key}"))
+        let f1 = t.picture()
+    }
+    var body: [int64] = []
+    var rebuild: [int64] = []
+    var paint: [int64] = []
+    for i in 0..n {
+        if what == "notch" {
+            // down and up again, so a long run stays inside the column
+            await t.rt.event(window.Event.Scroll(0.0, if i % 20 < 10 { 1.0 } else { -1.0 }))
+        } else if what == "select" {
+            await t.key(if i % 10 < 5 { window.Key.Down } else { window.Key.Up })
+        } else {
+            t.rt.full = true
+            t.rt.look_dirty = true
+        }
+        let k = await t.rt.drain()
+        // timed here, not in a function given `t`: a copy of the driver
+        // shares the canvas, and the first pixel painted would copy it all
+        let t0 = time.now()
+        let b = t.rt.model.body(t.rt.cx)
+        body.push(t0.elapsed().as_micros())
+        let t1 = time.now()
+        t.rt.rebuild()
+        rebuild.push(t1.elapsed().as_micros())
+        let t2 = time.now()
+        let f = t.rt.frame()
+        paint.push(t2.elapsed().as_micros())
+    }
+    return Ok([f"{what} x{n}: body {spread(body)} ms, rebuild (body, match, layout) {spread(rebuild)} ms, paint {spread(paint)} ms",
+               f"  medians: body {median(body)} ms, rebuild {median(rebuild)} ms, paint {median(paint)} ms"])
+}
+
+// The middle of microsecond times, in milliseconds with one decimal.
+#test([3000i64, 1000i64, 2000i64])["2.0"]
+pub fun median(us: [int64]) -> str {
+    let s = us.sorted()
+    let m = s[s.len() / 2]
+    return f"{m / 1000}.{m % 1000 / 100}"
+}

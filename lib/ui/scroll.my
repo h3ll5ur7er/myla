@@ -672,11 +672,17 @@ fun touches(op: Op, vp: Rect) -> bool {
 // viewport `vp`) is one colour there, so moving the pixels drawn is the
 // picture painting it again gives: every operation before the content
 // that draws on the viewport is an opaque fill covering it, or comes
-// before one.
+// before one. A clip pushed and not yet popped decides what the
+// operations inside it can do: none draws on the viewport inside a clip
+// apart from it (a list in the column beside), and a fill covers it only
+// inside clips that cover it too (MYLA-1326: a clip elsewhere made every
+// view after it be painted whole).
 fun plain_beneath(nodes: [Node], s: int, vp: Rect, k: float) -> bool {
     var plain = true
     var ends: [int] = []
     var posts: [[Op]] = []
+    // per clip open: 0 covers the viewport, 1 cuts it, 2 is apart from it
+    var clips: [int] = []
     for i in 0..s + 1 {
         var ops: [Op] = []
         while ends.len() > 0 && ends[ends.len() - 1] < i {
@@ -690,22 +696,26 @@ fun plain_beneath(nodes: [Node], s: int, vp: Rect, k: float) -> bool {
             posts.push(n.post)
         }
         for op in ops {
+            let apart = clips.contains(2)
             match op {
                 Fill(o, c) => {
-                    if c.a == 255u8 && covers(o, vp, k) {
+                    if c.a == 255u8 && covers(o, vp, k) && !clips.contains(1) && !apart {
                         plain = true
-                    } else if touches(op, vp) {
+                    } else if touches(op, vp) && !apart {
                         plain = false
                     }
                 }
                 PushClip(o) => {
-                    if !covers(o, vp, k) {
-                        plain = false
+                    clips.push(if covers(o, vp, k) { 0 } else if o.rect.intersect(vp).is_empty() { 2 } else { 1 })
+                }
+                PopClip => {
+                    if clips.len() > 0 {
+                        let c = clips.pop()
                     }
                 }
-                PopClip | PushLayer(_, _) | PopLayer => {}
+                PushLayer(_, _) | PopLayer => {}
                 _ => {
-                    if touches(op, vp) {
+                    if touches(op, vp) && !apart {
                         plain = false
                     }
                 }
