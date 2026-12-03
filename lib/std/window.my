@@ -772,6 +772,18 @@ fun open_headless(title: str, width: int, height: int) -> Result<Window, WindowE
     return Ok(w)
 }
 
+// How long to wait, in milliseconds, at `now` for the frame due at `due`
+// (nanoseconds): at least 1.
+#test(16666667i64, 0i64)[17]
+#test(5i64, 10i64)[1]
+fun frame_wait_ms(due: int64, now: int64) -> int {
+    let ms = ((due - now) / 1000000 + 1) as int
+    if ms < 1 {
+        return 1
+    }
+    return ms
+}
+
 // Windows' window `w` waited for, then `n` notified (`notify_one`): the
 // window's wait as a task of its own, so that the window's task can wait on
 // its waker's notifier for both (MYLA-1190). A wait the cancel ended
@@ -1247,7 +1259,7 @@ impl Window {
                 return Some(Event.Wake)
             }
             if self.frame_wanted {
-                let ms = ((st.next_frame - self.now()) / 1000000 + 1) as int
+                let ms = frame_wait_ms(st.next_frame, self.now())
                 match bell {
                     Some(b) => { let rang = await b.seen.wait_timeout(ms) }
                     None => { await task.sleep(ms) }
@@ -1313,7 +1325,7 @@ impl Window {
                 match st.conn.poll() {
                     Ok(()) => {
                         if st.conn.buf.len() == before {
-                            let ms = ((st.next_frame - self.now()) / 1000000 + 1) as int
+                            let ms = frame_wait_ms(st.next_frame, self.now())
                             match bell {
                                 Some(b) => { let rang = await b.seen.wait_timeout(ms) }
                                 None => { await task.sleep(ms) }
