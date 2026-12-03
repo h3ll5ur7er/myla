@@ -1170,7 +1170,12 @@ impl Engine {
     fun place_port(var self, eid: int, spec: AreaSpec, whole: int, kids: [View], e: Env, r: Rect, index: int, depth: int, clip: Rect) -> AreaPlaced {
         let k = e.scale
         let th = e.theme
-        var st = self.scroll.text.areas.get(whole).unwrap_or(new_area(spec.value))
+        // (not `unwrap_or(new_area(…))`: its argument would split the whole
+        // text every frame)
+        var st = match self.scroll.text.areas.get(whole) {
+            Some(known) => known
+            None => new_area(spec.value)
+        }
         st.port = eid
         st.set = spec.set
         st.editable = !spec.read_only && !e.disabled
@@ -1194,19 +1199,31 @@ impl Engine {
                 }
             }
         }
-        let content_w = if st.wrap_w > 0.0 { r.width } else { (st.gutter + 2.0 * INSET + st.widest + 2.0).max(r.width) }
+        let cb = st.caret_box(st.caret)
+        // not wrapped: the widest line seen, and a quarter of the view more
+        // once it is wider, room to type into
+        let need = st.gutter + 2.0 * INSET + st.widest.max(cb.x) + 2.0
+        let content_w = if st.wrap_w > 0.0 || need <= r.width { r.width } else { need + r.width / 4.0 }
         ss.content = size(content_w, (st.total_rows() as float) * st.row)
         let (x0, y0) = clamped(ss, ss.x, ss.y, k)
         ss.x = x0
         ss.y = y0
         if st.reveal {
-            // the caret in view, with room for the gutter beside it
-            let cb = st.caret_box(st.caret)
+            // the caret in view, with room for the gutter beside it; sideways
+            // a quarter of the view further, so that typing at the edge
+            // doesn't move (and repaint) the view at every keystroke
             let lead = st.gutter + INSET
             let box = rect(r.x + lead - ss.x + cb.x - lead, r.y - ss.y + cb.y, lead + INSET + 1.0, cb.height)
-            let (nx, ny) = revealed(ss, box, k)
-            ss.x = nx
-            ss.y = ny
+            let (nx0, ny) = revealed(ss, box, k)
+            var nx = nx0
+            if nx > ss.x {
+                nx += r.width / 4.0
+            } else if nx < ss.x {
+                nx -= r.width / 4.0
+            }
+            let (cx, cy) = clamped(ss, nx, ny, k)
+            ss.x = cx
+            ss.y = cy
             st.reveal = false
         }
         st.view = r
