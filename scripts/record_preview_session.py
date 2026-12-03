@@ -4,10 +4,12 @@ tests (MYLA-1265): the real process driven through protocol 1 with real
 pipes, every line both ways written to
 tests/burn/data/preview/session-1.jsonl, one JSON object a line:
 
-    {"dir": "in" | "out", "ms": <milliseconds since the start>, "line": <the line's JSON object>}
+    {"dir": "in" | "out", "ms": <milliseconds since the start>, "line": "<the exact line, without its end>"}
 
-The session: hello, the first frame, a pointer move, a press and release on
-the toggle, a key (Tab), a text, a resize, a theme switch, a tree, quit.
+`in` is a line sent to the process, `out` one it wrote. The session:
+hello, the first frame, a tree, a pointer move, a press and release on the
+toggle, a key (Tab), a text, a resize, a theme switch, a redraw, a tree,
+quit.
 After each input it waits until no frame has come for a while, so the
 frames each input made follow it. The preview is
 tests/burn/data/preview/gallery.my's `the_form`, with the vendored test
@@ -45,16 +47,16 @@ def main() -> int:
         start = time.monotonic()
         record: list[dict] = []
 
-        def note(direction: str, obj: dict) -> None:
-            record.append({"dir": direction, "ms": round((time.monotonic() - start) * 1000), "line": obj})
+        def note(direction: str, line: str) -> None:
+            record.append({"dir": direction, "ms": round((time.monotonic() - start) * 1000), "line": line})
 
         def read(timeout: float) -> dict | None:
             line = lines.get(timeout=timeout)
             if line is None:
                 return None
-            obj = json.loads(line)
-            note("out", obj)
-            return obj
+            line = line.rstrip("\n")
+            note("out", line)
+            return json.loads(line)
 
         def settle(quiet: float = 0.5) -> list[dict]:
             got = []
@@ -68,8 +70,9 @@ def main() -> int:
                 got.append(obj)
 
         def send(obj: dict) -> None:
-            note("in", obj)
-            proc.stdin.write(json.dumps(obj) + "\n")
+            line = json.dumps(obj, separators=(",", ":"))
+            note("in", line)
+            proc.stdin.write(line + "\n")
             proc.stdin.flush()
 
         assert "hello" in read(120)
@@ -90,6 +93,8 @@ def main() -> int:
         send({"resize": {"width": 300, "height": 220, "scale": 1}})
         settle()
         send({"theme": "dark"})
+        settle()
+        send({"redraw": True})
         settle()
         send({"tree": True})
         settle()

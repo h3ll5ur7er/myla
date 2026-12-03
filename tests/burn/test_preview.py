@@ -147,21 +147,21 @@ class ListingTests(unittest.TestCase):
     """`--list`: from the parse and the check, nothing built."""
 
     def run_list(self, *args: str) -> subprocess.CompletedProcess:
-        return subprocess.run([_myla(), "preview", *args, "--list", "--stdlib", STDLIB_ROOT], cwd=_REPO,
+        return subprocess.run([_myla(), "preview", "--stdlib", STDLIB_ROOT, "--list", *args], cwd=_REPO,
                               capture_output=True, text=True, timeout=120)
 
     def test_three_previews(self) -> None:
         proc = self.run_list(f"{DATA}/three.my")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         got = json.loads(proc.stdout)
-        self.assertEqual(got, {"previews": [
+        self.assertEqual(got, [
             {"name": "plain", "title": "plain", "line": 9, "column": 1, "width": None, "height": None,
              "scale": None, "kind": "view"},
             {"name": "titled", "title": "Titled", "line": 14, "column": 1, "width": 200, "height": None,
              "scale": None, "kind": "view"},
             {"name": "model_one", "title": "model_one", "line": 23, "column": 1, "width": None, "height": 90,
              "scale": 2.0, "kind": "model"},
-        ]})
+        ])
 
     def test_a_file_with_an_error_reports_it_as_check_does(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -338,7 +338,7 @@ class ServingTests(unittest.TestCase):
         self.assertIn("error", msg)
         err = msg["error"]
         self.assertIn("index", err["message"])
-        self.assertEqual((err["file"], err["line"]), (GALLERY, 41))
+        self.assertEqual((err["file"], err["line"]), (os.path.join(_REPO, GALLERY), 41))
         self.assertIsNone(s.next(20))
         self.assertEqual(s.close(), 1)
 
@@ -348,6 +348,35 @@ class ServingTests(unittest.TestCase):
         start = time.monotonic()
         self.assertEqual(s.close(), 0)
         self.assertLess(time.monotonic() - start, 5)
+
+    def test_lines_before_the_first_frame_count_for_it(self) -> None:
+        # the panel writes its theme and size as it starts the process
+        s = self.start("still")
+        s.send({"theme": "dark"})
+        s.send({"resize": {"width": 240, "height": 120, "scale": 1}})
+        canvas = self.hello_and_first(s, "still")
+        self.assert_picture(canvas, "still-dark")
+
+    def test_a_redraw_sends_the_whole_picture(self) -> None:
+        s = self.start("still")
+        self.hello_and_first(s, "still")
+        s.send({"redraw": True})
+        f = s.expect("frame")
+        self.assertEqual((f["x"], f["y"], f["w"], f["h"]), (0, 0, 240, 120))
+        self.assert_picture(Canvas(f), "still")
+
+    def test_a_killed_preview_leaves_no_program_behind(self) -> None:
+        s = self.start("ticking")
+        self.hello_and_first(s, "ticking")
+        programs = _children(s.proc.pid)
+        self.assertTrue(programs, "the built program runs as a child")
+        # killed with its input still open: the program sees no end of input
+        s.proc.kill()
+        s.proc.wait(timeout=10)
+        end = time.monotonic() + 5
+        while time.monotonic() < end and any(_alive(p) for p in programs):
+            time.sleep(0.1)
+        self.assertFalse([p for p in programs if _alive(p)], "the program outlived myla preview")
 
     def test_an_idle_preview_does_not_spin(self) -> None:
         s = self.start("still")
@@ -370,6 +399,16 @@ class ServingTests(unittest.TestCase):
         time.sleep(3)
         used = cpu() - before
         self.assertLess(used, 0.3, f"an idle preview used {used:.2f} s of CPU in 3 s")
+
+
+def _alive(pid: int) -> bool:
+    """Whether the process `pid` runs (a zombie, ended and not yet reaped by
+    init, doesn't)."""
+    try:
+        with open(f"/proc/{pid}/stat") as fh:
+            return fh.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except OSError:
+        return False
 
 
 def _children(pid: int) -> list[int]:

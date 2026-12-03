@@ -26,7 +26,7 @@ from .loader import LoadOptions, file_of
 from .parser import named_arg_name
 from .harness import blank_spans, is_qualified, str_lit
 from .tokens import SrcSpan
-from .driver import load_for_host, decode, report_runtime_error
+from .driver import load_for_host, decode, report_runtime_error, absolute
 from .interp import new_interp, RtError
 from .run_cmd import cached_build, Built, user_cache_root
 
@@ -181,7 +181,7 @@ pub fun cmd_preview(file: str, opts: LoadOptions, list: bool, only: str, font: s
     }
     let ps = previews_of(ch.checker, ch.prog.decls)
     if list {
-        println(format("{{\"previews\":{}}}", listing_json(ps)))
+        println(listing_json(ps))
         return 0
     }
     if ps.len() == 0 {
@@ -267,8 +267,8 @@ fun run_preview(program: str, file: str, args: [str]) -> int32 {
 // The protocol's `error` line of a program's standard error that ends with
 // a runtime error (`runtime error: <message>`, then `  --> file:line:col`);
 // None without one.
-#test("runtime error: index out of range\n  --> a/b.my:43:27\n   |\n")[Some("{\"error\":{\"message\":\"index out of range\",\"file\":\"a/b.my\",\"line\":43,\"column\":27}}")]
-#test("runtime error: boom\n  --> C:\\w\\a.my:2:5\n")[Some("{\"error\":{\"message\":\"boom\",\"file\":\"C:\\\\w\\\\a.my\",\"line\":2,\"column\":5}}")]
+#test("runtime error: index out of range\n  --> /w/b.my:43:27\n   |\n")[Some("{\"error\":{\"message\":\"index out of range\",\"file\":\"/w/b.my\",\"line\":43,\"column\":27}}")]
+#test("runtime error: boom\n  --> /w/a:b.my:2:5\n")[Some("{\"error\":{\"message\":\"boom\",\"file\":\"/w/a:b.my\",\"line\":2,\"column\":5}}")]
 #test("hello\n")[None]
 pub fun error_line(err: str) -> Option<str> {
     let lines = err.lines()
@@ -297,9 +297,11 @@ pub fun error_line(err: str) -> Option<str> {
     return None
 }
 
-// An `error` line.
+// An `error` line: its file absolute (the program's own are written as
+// they were named, from this process's working directory).
 fun error_json(msg: str, file: str, line: int64, col: int64) -> str {
-    return json.to_string(json.obj([("error", json.obj([("message", json.text(msg)), ("file", json.text(file)),
+    let path = if file == "" { "" } else { absolute(file) }
+    return json.to_string(json.obj([("error", json.obj([("message", json.text(msg)), ("file", json.text(path)),
                                                          ("line", Json.Int(line)), ("column", Json.Int(col))]))]))
 }
 

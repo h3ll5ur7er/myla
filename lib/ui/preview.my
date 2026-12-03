@@ -39,6 +39,8 @@ pub enum Command {
     Retheme(Theme)
     // the semantic tree, shown at once
     Tree
+    // the whole picture again, in the next frame (a panel shown again)
+    Redraw
     // the end
     Quit
 }
@@ -221,10 +223,10 @@ pub async fun serve_model<S: Model<M, D>, M, D>(model: S, deps: D, first: [M], s
     })
 }
 
-// The loop of `serve_model` in the group `g`: the inbox drained and the
-// jobs started; a frame when something changed, shown (the first one
-// before any command); the host's commands taken, each with the window's
-// events it made; then, when none came, a wait for the next command, post,
+// The loop of `serve_model` in the group `g`: the host's commands taken,
+// each with the window's events it made (those that came before the first
+// frame count for it); the inbox drained and the jobs started; a frame
+// when something changed, shown; then a wait for the next command, post,
 // or frame the clock asks for (a caret's blink). An idle preview sleeps.
 async fun preview_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, s: Session, g: Group<()>) {
     var rt = start
@@ -234,22 +236,10 @@ async fun preview_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Windo
     while going {
         // listened to before looking: a post after the look ends the wait
         let bell = s.bell.listen()
-        let n = await rt.drain()
-        await rt.start_jobs(g)
-        rt.tick(w.now())
-        if rt.dirty() {
-            let (img, rs) = rt.frame()
-            if rs.len() > 0 {
-                let shown = w.present(img, rs)
-                await show(Shown.Frame(img, union(rs), rt.env.scale))
-            }
-        }
-        var took = false
         var more = true
         while more && going {
             match await s.commands.try_recv() {
                 Ok(c) => {
-                    took = true
                     match c {
                         Input(e) => { w.inject(scaled(e, rt.env.scale)) }
                         Resize(pw, ph, given) => {
@@ -271,6 +261,7 @@ async fun preview_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Windo
                             }
                             await show(Shown.Tree(semantics(rt.nodes, rt.ui.marks)))
                         }
+                        Redraw => { rt.full = true }
                         Quit => { going = false }
                     }
                     // the window's events now, so that a later command
@@ -291,7 +282,17 @@ async fun preview_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Windo
         if !going {
             break
         }
-        if took || rt.dirty() {
+        let n = await rt.drain()
+        await rt.start_jobs(g)
+        rt.tick(w.now())
+        if rt.dirty() {
+            let (img, rs) = rt.frame()
+            if rs.len() > 0 {
+                let shown = w.present(img, rs)
+                await show(Shown.Frame(img, union(rs), rt.env.scale))
+            }
+        }
+        if rt.dirty() {
             continue
         }
         if rt.wake < NEVER {
