@@ -112,7 +112,7 @@ test("the session against the real myla preview", { skip, timeout: 240_000 }, as
     return trees[n];
   };
   const centre = (n: TreeNode) => ({ x: n.x + n.w / 2, y: n.y + n.h / 2 });
-  let descendants: number[] = [];
+  const descendants: number[] = [];
   const watch = () => {
     for (const p of started) for (const d of tree(p)) if (!descendants.includes(d)) descendants.push(d);
   };

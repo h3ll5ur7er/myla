@@ -26,6 +26,10 @@ const EXTENSION = path.resolve(import.meta.dirname, "..", "..");
 const FAKE = path.join(EXTENSION, "test", "fixtures", "fake-preview.mjs");
 const SCRIPT = path.join(EXTENSION, "out", "preview.js");
 const SHOTS = process.env.PREVIEW_SCREENSHOTS;
+const REPO = path.resolve(EXTENSION, "..", "..");
+const CLI = process.env.MYLA_CLI ?? path.join(REPO, "build", "myla");
+const FONT = path.join(REPO, "tests", "burn", "data", "images", "fonts", "MylaTestSans.ttf");
+const SETTINGS = path.join(REPO, "examples", "ui_settings.my");
 
 function loadPlaywright() {
   for (const from of [EXTENSION, process.cwd(), os.homedir()]) {
@@ -45,26 +49,50 @@ function loadPlaywright() {
 }
 const playwright = loadPlaywright();
 
-/** RGBA pixels of a PNG with filter 0 rows (what the fake writes). */
+/** RGBA pixels of an 8-bit RGB or RGBA PNG (std.png writes RGB for an opaque picture), any of the five row filters. */
 function decodePng(buf) {
   let at = 8;
   let width = 0;
   let height = 0;
+  let bpp = 4;
   const idat = [];
   while (at < buf.length) {
     const len = buf.readUInt32BE(at);
     const type = buf.toString("latin1", at + 4, at + 8);
     const data = buf.subarray(at + 8, at + 8 + len);
-    if (type === "IHDR") [width, height] = [data.readUInt32BE(0), data.readUInt32BE(4)];
+    if (type === "IHDR") {
+      [width, height] = [data.readUInt32BE(0), data.readUInt32BE(4)];
+      assert.ok(data[8] === 8 && (data[9] === 6 || data[9] === 2) && data[12] === 0, "8-bit RGB or RGBA, not interlaced");
+      bpp = data[9] === 6 ? 4 : 3;
+    }
     if (type === "IDAT") idat.push(data);
     at += 12 + len;
   }
   const raw = inflateSync(Buffer.concat(idat));
-  const px = Buffer.alloc(width * height * 4);
+  const stride = width * bpp;
+  const rows = Buffer.alloc(stride * height);
   for (let y = 0; y < height; y++) {
-    assert.equal(raw[y * (width * 4 + 1)], 0, "filter 0");
-    raw.copy(px, y * width * 4, y * (width * 4 + 1) + 1, (y + 1) * (width * 4 + 1));
+    const filter = raw[y * (stride + 1)];
+    const row = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
+    for (let i = 0; i < stride; i++) {
+      const a = i >= bpp ? rows[y * stride + i - bpp] : 0;
+      const b = y > 0 ? rows[(y - 1) * stride + i] : 0;
+      const c = i >= bpp && y > 0 ? rows[(y - 1) * stride + i - bpp] : 0;
+      let pred = 0;
+      if (filter === 1) pred = a;
+      else if (filter === 2) pred = b;
+      else if (filter === 3) pred = (a + b) >> 1;
+      else if (filter === 4) {
+        const p = a + b - c;
+        const [pa, pb, pc] = [Math.abs(p - a), Math.abs(p - b), Math.abs(p - c)];
+        pred = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+      } else assert.equal(filter, 0, "a PNG row filter");
+      rows[y * stride + i] = (row[i] + pred) & 0xff;
+    }
   }
+  if (bpp === 4) return { width, height, px: rows };
+  const px = Buffer.alloc(width * height * 4, 255);
+  for (let i = 0; i < width * height; i++) rows.copy(px, i * 4, i * 3, i * 3 + 3);
   return { width, height, px };
 }
 
@@ -96,8 +124,8 @@ const DARK = `
   --vscode-inputValidation-errorBackground: #5a1d1d; --vscode-inputValidation-errorBorder: #be1100;
   --vscode-errorForeground: #f85149; --vscode-textLink-foreground: #4daafc;`;
 
-async function openPage(browser, dir, { scale, width = 760, dark = false }) {
-  const context = await browser.newContext({ deviceScaleFactor: scale, viewport: { width, height: 420 } });
+async function openPage(browser, dir, { scale, width = 760, height = 420, dark = false }) {
+  const context = await browser.newContext({ deviceScaleFactor: scale, viewport: { width, height } });
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
@@ -125,7 +153,7 @@ async function openPage(browser, dir, { scale, width = 760, dark = false }) {
     styleUri: pathToFileURL(path.join(EXTENSION, "media", "preview.css")).href,
     title: "a.my",
   });
-  const file = path.join(dir, `page-${scale}-${width}-${dark}.html`);
+  const file = path.join(dir, `page-${scale}-${width}x${height}-${dark}.html`);
   fs.writeFileSync(file, html);
   await page.goto(pathToFileURL(file).href);
   await page.waitForFunction(() => window.__posted.some((m) => m.type === "ready"));
@@ -325,3 +353,117 @@ test("the preview page in Chromium", { skip: (!playwright && "playwright isn't i
     await context.close();
   });
 });
+
+/** The real `myla preview` of examples/ui_settings.my's settings_preview, its frames and trees collected. */
+function real({ theme, scale }) {
+  const child = spawnProcess(CLI, ["preview", SETTINGS, "--only", "settings_preview", "--stdlib", path.join(REPO, "lib"), "--font", FONT], {});
+  const frames = [];
+  const trees = [];
+  const waiters = [];
+  const client = new PreviewClient(child, {
+    message: (m) => {
+      if ("frame" in m) frames.push(m.frame);
+      if ("tree" in m) trees.push(m.tree.nodes);
+      waiters.splice(0).forEach((w) => w());
+    },
+  });
+  // before the first frame, so it is painted with them
+  client.send({ theme });
+  client.send({ resize: { width: 360, height: 520, scale } });
+  const until = (what, pred, ms = 60_000) =>
+    new Promise((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error(`waited for ${what}`)), ms);
+      const check = () => (pred() ? (clearTimeout(t), resolve()) : waiters.push(check));
+      check();
+    });
+  return { client, frames, trees, until };
+}
+
+const hasCli = fs.existsSync(CLI) && fs.existsSync(FONT);
+
+test(
+  "the real preview's frames in the page: light and dark, scale 1 and 2, and a click through the page",
+  { skip: (!playwright && "playwright isn't installed") || (!fs.existsSync(SCRIPT) && "run npm run build first") || (!hasCli && `no myla CLI (${CLI})`), timeout: 300_000 },
+  async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "myla-preview-real-"));
+    const browser = await launch();
+    const procs = [];
+    t.after(async () => {
+      await Promise.all(procs.map((p) => p.client.end(2000)));
+      await browser.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+    const toolbar = {
+      ...TOOLBAR,
+      file: SETTINGS,
+      fileName: "ui_settings.my",
+      previews: [
+        { name: "settings_preview", title: "Settings", line: 160, column: 1, width: 360, height: 520, kind: "model" },
+        { name: "section_preview", title: "A section", line: 165, column: 1, width: 320, height: 140, kind: "view" },
+      ],
+      preview: "settings_preview",
+      ownSize: { width: 360, height: 520 },
+    };
+    for (const [theme, scale] of [
+      ["light", 1],
+      ["light", 2],
+      ["dark", 1],
+      ["dark", 2],
+    ]) {
+      await t.test(`${theme}, scale ${scale}`, async () => {
+        const p = real({ theme, scale });
+        procs.push(p);
+        const { context, page, errors } = await openPage(browser, dir, { scale, width: 560, height: 640, dark: theme === "dark" });
+        await toPage(page, { type: "toolbar", toolbar: { ...toolbar, scale, themeChoice: theme === "dark" ? "follow" : "light" } });
+        await toPage(page, { type: "status", status: { kind: "showing", hasPicture: true } });
+        await p.until("the first frame", () => p.frames.length > 0);
+        const first = p.frames[0];
+        assert.deepEqual([first.width, first.height, first.scale], [360 * scale, 520 * scale, scale]);
+        await toPage(page, { type: "frame", frame: first });
+        await page.waitForFunction(() => document.body.dataset.frames === "1");
+        const shown = await canvasPixels(page);
+        assert.deepEqual(shown.css, [360, 520]);
+        samePixels(shown, decodePng(Buffer.from(first.png, "base64")), `${theme} at scale ${scale}`);
+        if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `settings-${theme}-x${scale}.png`) });
+
+        if (theme === "dark" && scale === 2) {
+          // a click through the page's own input: the pointer on the canvas,
+          // the messages the page posts, sent to the process, its frames drawn
+          p.client.send({ tree: true });
+          await p.until("a tree", () => p.trees.length > 0);
+          const toggle = p.trees[0].find((n) => n.role === "toggle" && n.label === "Dark mode");
+          assert.ok(toggle);
+          const box = await page.locator("#canvas").boundingBox();
+          const before = await canvasPixels(page);
+          await page.evaluate(() => (window.__posted = []));
+          const n = p.frames.length;
+          await page.mouse.click(box.x + toggle.x + toggle.w - 20, box.y + toggle.y + toggle.h / 2);
+          const posted = await page.evaluate(() => window.__posted.filter((m) => m.type === "input").map((m) => m.message));
+          for (const m of posted) p.client.send(m);
+          assert.deepEqual(
+            posted.filter((m) => m.pointer !== "move").map((m) => m.pointer),
+            ["down", "up"],
+          );
+          // the release flips the model's dark mode: frames until the picture settles
+          await p.until("the toggle's frames", () => p.frames.length > n);
+          await new Promise((r) => setTimeout(r, 500));
+          const sent = p.frames.length;
+          for (const f of p.frames.slice(n)) await toPage(page, { type: "frame", frame: f });
+          await page.waitForFunction((k) => Number(document.body.dataset.frames) === k, 1 + sent - n);
+          // the canvas is what a whole frame of the process shows now
+          const m = p.frames.length;
+          p.client.send({ redraw: true });
+          await p.until("the redraw", () => p.frames.length > m);
+          const after = await canvasPixels(page);
+          samePixels(after, decodePng(Buffer.from(p.frames[m].png, "base64")), "after the click, against a redraw");
+          let changed = 0;
+          for (let i = 0; i < after.data.length; i += 4) if (after.data[i] !== before.data[i]) changed++;
+          assert.ok(changed > (after.width * after.height) / 4, `the picture turned dark: ${changed} pixels changed`);
+          if (SHOTS) await page.screenshot({ path: path.join(SHOTS, "settings-dark-x2-clicked.png") });
+        }
+        assert.deepEqual(errors, []);
+        await context.close();
+      });
+    }
+  },
+);
