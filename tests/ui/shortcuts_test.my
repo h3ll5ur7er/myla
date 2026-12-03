@@ -65,6 +65,7 @@ impl Model<Msg, ()> for App {
         }
         .shortcut("ctrl+s", cx.send(.Did("save")))
         .shortcut("ctrl+i", cx.send(.Did("root i")))
+        .shortcut("escape", cx.send(.Did("escape")))
         .commands(cmds)
         if self.twice {
             root = root.shortcut("ctrl+s", cx.send(.Did("again")))
@@ -204,4 +205,19 @@ impl Model<int, ()> for Twice {
             .shortcut("ctrl+q", cx.send(2))
             .shortcut("nonsense+q", cx.send(3))
     }
+}
+
+#test
+async fun escape_fires_a_shortcut_while_no_layer_is_open() {
+    // Escape dismisses the top layer first; with none open, a shortcut on
+    // it fires, from a focused text field too (genbeya_lite cancels an
+    // edit in place with it, MYLA-1307)
+    var a = ui.test(app(), ())
+    await a.press(by.id("name"))
+    await a.key(.Escape)
+    t.expect_eq(last(a.model().did), "escape")
+    await a.press(by.id("ask"))
+    await a.key(.Escape)
+    t.expect(!a.model().asking)
+    t.expect_eq(a.model().did.len(), 1)
 }
