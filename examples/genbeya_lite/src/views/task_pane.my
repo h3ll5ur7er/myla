@@ -29,6 +29,8 @@ pub enum Msg {
     Fields(fields.Msg)
     Editor(editor.Msg)
     Close
+    // "New task" pressed: the app opens its dialog
+    New
 }
 
 pub fun empty_pane() -> State {
@@ -77,6 +79,7 @@ impl Model<Msg, ()> for State {
                 self.task = None
                 self.editor = editor.closed()
             }
+            New => {}
         }
         self.sync()
         return jobs
@@ -84,10 +87,13 @@ impl Model<Msg, ()> for State {
 
     fun body(self, cx: Context<Msg, ()>) -> View {
         let Some(t) = self.task else {
-            return text("Select a card to see its task here.")
-                .foreground(.SecondaryText)
-                .padding(16)
-                .fill(alignment: .Top)
+            return vstack(spacing: 10) {
+                text("Select a card to see its task here.")
+                    .foreground(.SecondaryText)
+                new_button(cx)
+            }
+            .padding(16)
+            .fill(alignment: .Top)
         }
         return vstack(spacing: 0, alignment: .Leading) {
             vstack(spacing: 10, alignment: .Leading) {
@@ -105,6 +111,7 @@ impl Model<Msg, ()> for State {
                             .tooltip("Unsaved changes")
                     }
                     spacer()
+                    new_button(cx)
                     button("Close", cx.send(.Close))
                         .button_style(ui.plain)
                         .id("close")
@@ -138,6 +145,15 @@ impl Model<Msg, ()> for State {
         }
         .id("task-pane")
         .shortcut("escape", cx.send(.Close))
+        .shortcut("ctrl+n", cx.send(.New))
         .frame(max_width: INFINITY, max_height: INFINITY, alignment: .TopLeading)
     }
+}
+
+// The button that asks for a new task (ctrl+n).
+fun new_button(cx: Context<Msg, ()>) -> View {
+    return button("New task", cx.send(.New))
+        .button_style(ui.plain)
+        .id("new-task")
+        .tooltip("ctrl+n")
 }

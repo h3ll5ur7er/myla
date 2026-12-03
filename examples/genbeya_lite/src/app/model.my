@@ -439,6 +439,9 @@ impl App {
                 if m == task_pane.Msg.Close {
                     return self.go(Leave.Close, cx)
                 }
+                if m == task_pane.Msg.New {
+                    return self.handle(Msg.NewTask, cx)
+                }
                 var jobs = self.pane.update(m, cx.map(Msg.Pane))
                 jobs.extend(self.after_editors(cx))
                 return jobs
