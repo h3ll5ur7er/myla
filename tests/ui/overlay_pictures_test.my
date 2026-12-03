@@ -1,0 +1,160 @@
+// Golden pictures of the overlay layer (MYLA-1303): a popover below its
+// button and a dialog over the dimmed window, light and dark, at scales 1
+// and 2; and that opening and closing a layer repaints only what it
+// covers, giving the picture a full repaint gives. Natively, from the
+// repository's root: `build/myla test tests/ui/overlay_pictures_test.my
+// --stdlib lib --native` (MYLA_PIN_PICTURES=1 writes the pictures).
+
+import std.test as t
+import std.image as image
+from std.window import Key
+import ui
+from ui import by, Model, Context, Job, View, Theme, TestApp, Role, vstack, hstack, text, button, text_field, toggle, light, dark
+
+#derive(Eq)
+enum Msg { Open(bool), Asking(bool), Name(str), Wifi(bool), Go }
+
+struct Form {
+    open: bool,
+    asking: bool,
+    name: str,
+    wifi: bool,
+}
+
+impl Model<Msg, ()> for Form {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Open(b) => { self.open = b }
+            Asking(b) => { self.asking = b }
+            Name(s) => { self.name = s }
+            Wifi(b) => { self.wifi = b }
+            Go => {}
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 10, alignment: .Leading) {
+            text("Settings").font(.Title)
+            text_field("Your name", cx.bind(self.name, Msg.Name))
+            toggle("Wi-Fi", cx.bind(self.wifi, Msg.Wifi))
+            hstack {
+                button("Options", cx.send(.Open(true)))
+                    .id("open")
+                    .popover(is_presented: cx.bind(self.open, Msg.Open)) {
+                        vstack(spacing: 6, alignment: .Leading) {
+                            text("Sync every hour")
+                            text("Keep 30 days").foreground(.SecondaryText)
+                        }
+                        .padding(10)
+                    }
+                button("Reset", cx.send(.Asking(true)))
+                    .id("reset")
+                    .dialog(is_presented: cx.bind(self.asking, Msg.Asking)) {
+                        vstack(spacing: 12) {
+                            text("Reset all settings?").font(.Headline)
+                            hstack {
+                                button("Cancel", cx.send(.Asking(false)))
+                                button("Reset", cx.send(.Go)).id("confirm")
+                            }
+                        }
+                        .padding(16)
+                    }
+            }
+        }
+        .padding(16)
+        .frame(max_width: ui.INFINITY, max_height: ui.INFINITY, alignment: .TopLeading)
+    }
+}
+
+fun form(th: Theme, k: float, open: bool, asking: bool) -> TestApp<Form, Msg, ()> {
+    return ui.test(Form { open: open, asking: asking, name: "Ada", wifi: true }, ()).size(320, 240).scale(k).theme(th)
+}
+
+fun theme_named(name: str) -> Theme {
+    return if name == "dark" { dark() } else { light() }
+}
+
+async fun popover_shot(name: str, k: float) {
+    var a = form(theme_named(name), k, false, false)
+    let before = a.picture()
+    await a.press(by.id("open"))
+    a.expect_picture(f"tests/ui/pictures/overlay-popover-{name}-{k as int}x.png")
+}
+
+async fun dialog_shot(name: str, k: float) {
+    var a = form(theme_named(name), k, false, false)
+    let before = a.picture()
+    await a.press(by.id("reset"))
+    a.expect_picture(f"tests/ui/pictures/overlay-dialog-{name}-{k as int}x.png")
+}
+
+#test
+async fun popover_light_1x() {
+    await popover_shot("light", 1.0)
+}
+
+#test
+async fun popover_dark_2x() {
+    await popover_shot("dark", 2.0)
+}
+
+#test
+async fun dialog_light_2x() {
+    await dialog_shot("light", 2.0)
+}
+
+#test
+async fun dialog_dark_1x() {
+    await dialog_shot("dark", 1.0)
+}
+
+// The union of the damage the last rebuild asked for.
+fun damage_box(a: TestApp<Form, Msg, ()>) -> image.Rect {
+    var u = image.rect(0, 0, 0, 0)
+    for r in a.rt.damage {
+        u = if u.w == 0 { r } else { image.rect(u.x.min(r.x), u.y.min(r.y), (u.x + u.w).max(r.x + r.w) - u.x.min(r.x), (u.y + u.h).max(r.y + r.h) - u.y.min(r.y)) }
+    }
+    return u
+}
+
+// The picture painted again whole equals the one the damage gave.
+fun same_as_whole(a: TestApp<Form, Msg, ()>) -> bool {
+    var b = a
+    let damaged = b.picture()
+    b.rt.full = true
+    return b.picture() == damaged
+}
+
+#test
+async fun opening_and_closing_a_popover_repaint_what_it_covers() {
+    for k in [1.0, 2.0] {
+        var a = form(light(), k, false, false)
+        let first = a.picture()
+        await a.press(by.id("open"))
+        let p = a.find(by.role(Role.Dialog)).rect
+        let d = damage_box(a)
+        // the popover's box and its shadow, and the button's focus ring: not
+        // the whole window
+        t.expect(d.w * d.h < (320.0 * 240.0 * k * k / 3.0) as int)
+        t.expect(d.x <= ((p.x - 1.0) * k) as int && d.y + d.h >= ((p.y + p.height) * k) as int)
+        t.expect(same_as_whole(a))
+        await a.key(.Escape)
+        t.expect(!a.model().open)
+        t.expect(same_as_whole(a))
+    }
+}
+
+#test
+async fun a_dialog_repaints_the_window_it_dims() {
+    var a = form(light(), 1.0, false, false)
+    let first = a.picture()
+    await a.press(by.id("reset"))
+    let n = a.count(by.role(Role.Dialog))
+    let d = damage_box(a)
+    t.expect_eq(d.w, 320)
+    t.expect_eq(d.h, 240)
+    t.expect(same_as_whole(a))
+    await a.key(.Escape)
+    t.expect(same_as_whole(a))
+}
