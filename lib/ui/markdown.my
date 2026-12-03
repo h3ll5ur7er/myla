@@ -16,7 +16,7 @@
 
 import std.hash as hash
 from .theme import Color, Font
-from .view import View, Action, vstack, hstack, text, divider, rectangle, rounded, empty, toggle_of, no_action
+from .view import View, Action, vstack, hstack, text, divider, rectangle, circle, empty, toggle_of, no_action
 from .controls import ToggleState, checkbox_toggle, mark, MarkShape
 from .richtext import Span, span, rich_text, measured_rows, table_row, TableSpec, ignore_link
 
@@ -866,23 +866,36 @@ impl Page {
     fun item(self, ordered: bool, number: int, it: Item) -> View {
         var body: [View] = []
         for b in it.blocks {
-            body.push(self.block(b))
+            // a list is tight: its paragraphs without a paragraph's space
+            body.push(match b {
+                Para(xs) => self.para(spans_of(xs, false, false, false, None)).padding(0, bottom: 4)
+                _ => self.block(b)
+            })
         }
-        let content = vstack(spacing: 0, alignment: .Leading, children: body)
-        var lead = text(if ordered { f"{number}." } else { "•" }).frame(min_width: 14, alignment: .TopTrailing)
-        if it.task >= 0 {
+        if it.task >= 0 && body.len() > 0 {
+            // a task: a checkbox whose label is its first block, the rest
+            // under it
             let tick = self.on_tick
             let line = it.line
+            let first = body[0]
             var label = ""
-            if it.blocks.len() > 0 {
-                if let Para(xs) = it.blocks[0] {
-                    label = plain(xs)
-                }
+            if let Para(xs) = it.blocks[0] {
+                label = plain(xs)
             }
-            lead = toggle_of(label, it.task == 1, (b: bool) => tick(line)).toggle_style(task_box)
+            let box = toggle_of(label, it.task == 1, (b: bool) => tick(line)).toggle_style((s: ToggleState) => hstack(spacing: 6, alignment: .Top) {
+                task_box(s)
+                first
+            })
+            return vstack(spacing: 0, alignment: .Leading, children: [box].concat(body[1:])).padding(0, leading: 4)
         }
+        let content = vstack(spacing: 0, alignment: .Leading, children: body)
         return hstack(spacing: 6, alignment: .Top) {
-            lead
+            if ordered {
+                text(f"{number}.").frame(min_width: 14, alignment: .TopTrailing)
+            } else {
+                // a dot drawn (fonts may lack U+2022), about the x-height's middle
+                circle().foreground(Color.Text).frame(width: 5, height: 5).padding(0, top: 7, leading: 5, trailing: 4)
+            }
             content
         }
         .padding(0, leading: 4)

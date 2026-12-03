@@ -622,6 +622,8 @@ impl Engine {
                 n.value = sp.link
                 n.handler = if box.width > 0.0 { Handler.Tap(f(sp.link)) } else { Handler.Inert }
                 n.focusable = piece == 0 && box.width > 0.0 && !e.disabled && !e.hidden
+                // the rest of a link that doesn't wrap is nothing
+                n.hidden = n.hidden || box.width <= 0.0
                 if !e.hidden && box.width > 0.0 {
                     let accent = th.color(Color.Accent)
                     if spec.hovered == i {
