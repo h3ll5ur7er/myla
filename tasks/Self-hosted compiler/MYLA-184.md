@@ -2,7 +2,7 @@
 id: MYLA-184
 title: "The #test convention in selfhost/: 1,164 of 1,259 value-returning functions have none"
 type: chore
-status: in-progress
+status: todo
 priority: medium
 labels: [selfhost, tests, docs]
 ---
@@ -202,3 +202,4 @@ What is left, and why:
 
 `myla test selfhost/ir_a64.my`: 33 → 46 cases, `selfhost/ir_x86.my`: 129 → 135, all passing, interpreted and `--native`. `scripts/test_coverage.py`: `ir_a64.my` 10 → 14 of 16 (88 %), `ir_x86.my` 49 → 53 of 85 (62 %), overall 1,942 → 1,950 of 2,625. The other methods there emit assembly into the generator's state, need its register tables (`reg_of`, `xmm_home`) or are long text (`fmod_text`, `float_rodata_text`), as above; `ownership.my`'s `expand_ownership` takes an IR function. `tests/burn/test_selfhost_coverage.py` now holds every function the script counts as tested to those `myla test --list` names (`test_what_it_counts_runs`).
 
+**Board audit, 2026-12-03:** moved from `in-progress` to `todo`. Lanes H1/H2 and F added about 830 cases: 60 % → 74 % (1,950 of 2,625 per the task), still below D109's 80 %. Three boxes open since the 2026-11-06 reopening: the ratchet-or-harvester decision (the owner's), marking generated cases, [[Development/Testing]] still says 63 % (l. 107). Nobody is on it. Title stale ("1,164 of 1,259 have none"); retitle "… 74 %, D109 wants 80 %". The ratchet decision could be split as an owner question.

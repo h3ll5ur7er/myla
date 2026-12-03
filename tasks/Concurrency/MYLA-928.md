@@ -2,7 +2,7 @@
 id: MYLA-928
 title: "Every worker maps about 24 MiB of address space as it starts, so a many-CPU machine under an address-space limit runs out before the program allocates"
 type: bug
-status: in-progress
+status: review
 priority: low
 labels: [runtime, memory, concurrency]
 ---
@@ -30,3 +30,7 @@ The test now pins its program to 4 workers (`MYLA_THREADS=4`), as it is about `m
 - **The rest** is each worker's 8 MiB stack and 8 MiB ring of ready frames, reserved at the start for every worker: 32 × 16 MiB = 512 MiB, so the test below can't pass by these fixes. A ring can't simply be smaller (full is out of memory). Filed as [[MYLA-1030]]: workers started as tasks need them, or rings that grow.
 - [x] A worker's heap chunk mapped on its first allocation, not as it starts: so it was; an idle worker no longer allocates (with [[MYLA-887]]'s step 3)
 - Open: the second box and the test, in [[MYLA-1030]]
+
+## Evidence
+
+**Board audit, 2026-12-03:** moved from `in-progress` to `review`. Lane T fixed the heap-chunk half (idle workers no longer allocate, with MYLA-887) and filed the rest explicitly as MYLA-1030 ("Open: the second box and the test, in MYLA-1030"). Remainder split: MYLA-1030.

@@ -2,7 +2,7 @@
 id: MYLA-181
 title: "One builtin table for the self-hosted checker, interpreter and lowering"
 type: improvement
-status: in-progress
+status: review
 priority: medium
 labels: [architecture, builtins]
 ---
@@ -58,3 +58,5 @@ What stays an if-chain, on purpose: each builtin's typing inside `infer_builtin_
 **Generated code unchanged**: the assembly `build/stage3` emits for ten examples (`hello`, `concurrency`, `lists`, `maps`, `strings`, `floats`, `subprocess/main`, `time_and_math`, `chars`, `operators`) and a probe that calls the net, term, notify, fs, process, random and wrapping families, on x86-64, aarch64 and wasm32, plus `--emit-ir` of `lists.my` (34 files), is byte for byte the same after every step as before the first.
 
 **Suites before finishing**: `test_compiler_parity` (291), `test_selfhost_codegen` (51), `test_native_runtime` (11), `test_net` (21), `test_term` (28), `test_test_native` (32), `test_doc_blocks` (5), `test_aarch64` (21), `test_wasm` (37, 8 skipped); `build/myla test` of `builtins.my`, `checker.my`, `interp.my`, `lower.my`, `codegen.my`: all pass.
+
+**Board audit, 2026-12-03:** moved from `in-progress` to `review`. Built by round 8 lane K: `selfhost/builtins.my`, commits `4a2b7e61`..`7eb6e3fc`, D346 accepted 2026-12-02; generated code of 34 files unchanged. The one open box (the lowering producing typed intrinsics) was split off as MYLA-1150. Remainder split: MYLA-1150. Title/folder (`Python toolchain/`) historical.

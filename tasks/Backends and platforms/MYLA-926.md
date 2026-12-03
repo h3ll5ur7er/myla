@@ -2,7 +2,7 @@
 id: MYLA-926
 title: "CI's tests on native runners: Windows on windows-latest, aarch64 on ubuntu-24.04-arm (D296)"
 type: chore
-status: in-progress
+status: todo
 priority: medium
 labels: [ci, windows, aarch64, testing]
 ---
@@ -59,3 +59,5 @@ The `burn-windows` job on `windows-latest` (`python scripts/test-target.py host`
 | 45493992340 | `9b914f1` | 114 | **114 of 114**: [[MYLA-944]] (`/X:/p` for a wasm program's file on any drive); D311, D312 recorded. The Wine job beside it 36 of 39: twice `wine: created the configuration directory` before a program's error (the prefix set up), and `test_children_run_in_parallel` a third time |
 
 What the suites assumed of Linux, ported: the build sites (`_native.assemble`, `.exe`), POSIX modules imported where they're used, process groups and signals (`taskkill`, `CTRL_BREAK_EVENT`), a reader thread for `select` on pipes, text-mode files and input (CRLF), `\` in expected paths (`_native.shown`), `relpath` across drives, Git's read-only objects, an executable still held a moment after its process, `nul` as a name, `/bin/echo`, Windows' loopback (a refused connect retried for 2 s), the exit code's 32 bits (D216), a handle number that is open, the UCRT's `expm1`. What they found in Myla, fixed: the loader's and the project tool's paths ([[MYLA-931]], [[MYLA-930]]), interp_main's library ([[MYLA-932]]), a parked socket's close and Winsock's send buffering ([[MYLA-933]]), CRLF in manifests and diagnostics ([[MYLA-934]], [[MYLA-941]]), a test program's CRLF block ([[MYLA-936]]), read-only files ([[MYLA-937]]), the language server's URIs ([[MYLA-938]]), the interpreter's environment ([[MYLA-942]]), the driver's drive paths and an exit past 255 ([[MYLA-943]]), and `lld-link`'s time stamp (`/Brepro`: a Windows program builds to the same bytes each time). Linux unchanged: the `burn` job, the Wine job and `burn-arm64` (114 of 114) pass on the same heads. The Wine job's `test_children_run_in_parallel` failed twice in seven runs (runs 275 and 281) and passes natively: Wine's, one more reason to retire it.
+
+**Board audit, 2026-12-03:** moved from `in-progress` to `todo`. Steps 1 and 2 done (`burn-arm64`, `burn-windows` 114 of 114, docs). Left: two CI removals (qemu off CI, Wine off CI) "once the native job has been green for a while", which it has been since `2543b8a9`. Remainder small; the owner may want to confirm before coverage under Wine/qemu goes.

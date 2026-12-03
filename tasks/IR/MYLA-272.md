@@ -2,7 +2,7 @@
 id: MYLA-272
 title: "D119 and what the backends do: one internal convention, or each platform's C convention"
 type: chore
-status: backlog
+status: review
 priority: medium
 labels: [ir, backend, design, ffi]
 ---
@@ -42,3 +42,7 @@ Then:
 - [[Architecture/Native-backend]] and [[Architecture/IR]] name each target's own convention as the contract.
 
 The two follow-ups of [[MYLA-250]] stay open (performance and a latent bug, not the decision).
+
+## Evidence
+
+**Board audit, 2026-12-03:** moved from `backlog` to `review`. The decision is made and built: D130, D131 (2026-11-05), wasm's environment as a parameter, the pages updated; every box but one ticked. Left: MYLA-250's follow-up "a parameter kept in the register it came in" (performance). Split the leftover into a small backlog task (or fold into MYLA-257); title no longer matches what is open.

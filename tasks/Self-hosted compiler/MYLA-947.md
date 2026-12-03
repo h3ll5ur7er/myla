@@ -2,7 +2,7 @@
 id: MYLA-947
 title: "Small `var self` methods of a struct in another module cost 1.7 to 2.6 times the same loop by hand"
 type: improvement
-status: in-progress
+status: review
 priority: medium
 labels: [performance, native, stdlib, images]
 ---
@@ -50,3 +50,5 @@ The caller then copies the 16-byte `Option` into another slot (`copy 16`), loads
 `u32_be` itself is not inlined: it indexes the list, and a bounds check reports a position.
 
 **Why the fields stay in memory.** After inlining, `bits`'s loads and stores go through the address of the caller's slot `r`. That address also goes to `refill` on every call of the slow path, so the struct is address-taken and its fields can't be promoted to registers. Promoting them would mean scalar replacement that writes the fields back around each call that takes the address and reloads them after, plus keeping the `Option` result in registers instead of a 16-byte slot copied twice. Neither the IR passes nor the x86-64 allocator do either; that work belongs with D123's allocator ([[MYLA-257]]). A reader that kept `acc` and `n` in locals of the decoder's loop and handed them to `refill` would get there today, but that is std.bytes's own design, outside this lane's files.
+
+**Board audit, 2026-12-03:** moved from `in-progress` to `review`. Lane S built cross-module inlining of small methods (`selfhost/inline.my`, test `test_small_methods_of_another_module_are_inlined`): 13–46 % faster. The 20 % target is unmet, with the measured reason (address-taken struct; would need scalar replacement). Split the scalar-replacement remainder into a backlog task, or fold into MYLA-368.

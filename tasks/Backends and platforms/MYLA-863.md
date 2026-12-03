@@ -2,7 +2,7 @@
 id: MYLA-863
 title: "Windows: SOCKETS' 20th HTTP request once got no answer (net/sockets-and-children, 16 workers)"
 type: bug
-status: in-progress
+status: backlog
 priority: medium
 labels: [platforms, windows, http, concurrency]
 ---
@@ -68,3 +68,5 @@ Accepted by the owner on 2026-11-19 as D297.
 - Built: `max_requests` counts answers sent; an answer that couldn't be sent gives its place back, and a request that comes while those being answered would fill the limit waits for them (1 ms looks at the tally). Alternatives: (a) count requests read, sent or not (BASE): a client that sends a request again after a failed answer finds no server; (b) refuse the extra request instead of waiting (`take`'s false): the request sent again after a failed answer was refused too, as `ToTheLimit` showed (`connection closed`).
 
 **2026-12-02 (lane N, round 8 wave 2):** CI's `windows` job on `8b195805` (job 143306015828, `windows-latest`, 4 CPUs): `net/sockets-and-children` 10 of 10 right on each of 1, 4 and 16 workers (`--runs 10 --tally`), and right in the 3 runs before: no miss in 30 more runs (69 on CI's 4 CPUs in all). Still waiting for a machine of many CPUs; nothing here can show it (Wine: 600 of 600 earlier).
+
+**Board audit, 2026-12-03:** moved from `in-progress` to `backlog`. The found cause is fixed (D297, `lib/std/http.my`); the residual miss was seen only on the owner's 24-CPU workstation, and lane N's 30 more runs on CI were clean (69 in all). The open boxes need a run on a many-CPU Windows machine. Nobody is on it. Blocked on the owner's machine; if that run is clean, close as done.

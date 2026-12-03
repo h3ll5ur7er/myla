@@ -2,7 +2,7 @@
 id: MYLA-288
 title: Hard expectations instead of the recorded Python answers
 type: improvement
-status: in-progress
+status: todo
 priority: high
 labels: [tests, oracle]
 ---
@@ -50,3 +50,5 @@ What is left for the third box, precisely (the recordings still asked, by store)
 - `selfhost_checker.verdict`, `verdict_of_source` (`test_selfhost_checker`); `selfhost_interp.run`, `cli_run`, `linked_run` and `interpret`, `interpret_full` (`_native.py`; `test_selfhost_interp`'s corpus parity); `selfhost_codegen.*` (5 stores); `selfhost_cli.python_cli`; `error_corpus.diagnostic` (the recorded files of `test_error_corpus`, beside the `.stderr` pins); `mutants.of_example` (`_mutants.py`); `declaration_recovery.messages`; `lsp.members`; `packages.python_cli`, `python_diagnostic`; `grammar.keywords`; `test_debug_info.python_abbrev_table`; `test_native_runtime.interpreter_run`; `test_stdin.python_interpreter`: 24 stores and 19 alias stores, from 15 modules.
 - Then `_golden.py`, `golden_aliases.py`, `tests/burn/data/golden/` and `tests/burn/data/recorded_corpus/` go, and the 32 recorded examples can be edited (`examples/floats.my`'s stale comments first).
 - The floors of the other gates that skip what they have no answer for.
+
+**Board audit, 2026-12-03:** moved from `in-progress` to `todo`. Boxes 1, 2 done; box 3 half done in round 8 lane B (token and AST pins for 876 corpus files, `tests/burn/_expected.py`, two stores removed). The rest of box 3 is listed precisely on the task (checker, interpreter, codegen, CLI and error-corpus stores still read through `_golden.py`). Nobody is on it. Could split: lane B's part to review, the named remainder as a todo task.

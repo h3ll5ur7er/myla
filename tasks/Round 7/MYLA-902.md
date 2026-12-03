@@ -2,7 +2,7 @@
 id: MYLA-902
 title: "The checker's walk of a chain takes 10 to 30 KB of stack a level (`infer_call`'s frame is 21 KB)"
 type: improvement
-status: in-progress
+status: backlog
 priority: low
 labels: [checker, wasm, round-7]
 ---
@@ -27,3 +27,5 @@ Reproduction: `python3 -c 'print("fun main() {\n    let x = -1\n    let t = x" +
 ## What is left
 
 - wasm32 is now held by V8's own stack, not the 8 MiB shadow stack: `&&` didn't move (533), method calls and `|>` reach 409 and 507. V8's frames hold a function's wasm locals (`ir_wasm.my`: every temp a local, not shared), which this change doesn't touch; so box 2 holds for x86-64 and aarch64 and for wasm32's shadow stack, and `MAX_CHAIN_WASM` (256) stays: box 3 needs the wasm backend's locals shared or fewer (lane S's files this round), or the walk of a left-nested chain made a loop.
+
+**Board audit, 2026-12-03:** moved from `in-progress` to `backlog`. Lane C built `Lower.scoped_slot`: `infer_call` 21,440 → 2,400 bytes, x86-64 and aarch64 done. What is left is wasm32 only (V8 locals, `MAX_CHAIN_WASM` stays), needing the wasm backend's locals shared. Nobody is on it. Could split: built part to review, the wasm remainder as its own task.

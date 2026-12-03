@@ -2,7 +2,7 @@
 id: MYLA-63
 title: Declarative GUI system inspired by SwiftUI
 type: feature
-status: backlog
+status: review
 priority: low
 labels: [gui, library, design]
 ---
@@ -31,3 +31,7 @@ A design brainstorm (2026-11-18, brought up to date with master on 2026-11-27), 
 
 - [ ] A design sketch (target platform, rendering approach, the view/state model in Myla syntax) on a wiki page
 - [ ] A first prototype target chosen
+
+## Evidence
+
+**Board audit, 2026-12-03:** moved from `backlog` to `review`. Both "done when" boxes are met many times over: the design is [[Project/GUI-plan]] (D313, D314), the prototype target chosen (software rendering, std.window on X11/Windows), and the framework itself is built in round 9 (`lib/ui`, MYLA-1182..1188, D349..D363, accepted 2026-12-03). The "On hold (2026-10-25)" note is stale. Umbrella: close once MYLA-1182..1188 are accepted; or rewrite as the GUI epic with the open `ui:` tasks as children.
