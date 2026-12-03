@@ -1,0 +1,76 @@
+// Drag and drop's pictures (MYLA-1304), natively only (tests/burn/
+// test_ui.py's NATIVE_ONLY): the picture that follows the pointer repaints
+// what it leaves and what it enters, the same picture a full repaint
+// gives; golden pictures of a drag under way (a card over a column that
+// takes it, over one that doesn't, a list with its gap), light and dark.
+// `build/myla test tests/ui/dnd_pictures_test.my --stdlib lib --native`.
+
+import std.test as t
+import std.image as image
+import ui
+from ui import by, dark
+from .dnd_model import Board, BMsg, Lists, LMsg, board_app, lists_app
+
+// The pixels the next frame paints.
+fun painted(a: ui.TestApp<Board, BMsg, ()>) -> int {
+    var app = a
+    app.fresh()
+    var n = 0
+    for r in app.rt.damage {
+        n += r.w * r.h
+    }
+    return n
+}
+
+#test
+async fun a_drag_repaints_what_its_picture_leaves_and_enters() {
+    for k in [1.0, 2.0] {
+        var app = board_app().scale(k)
+        let first = app.picture()
+        let a = app.find(by.id("t1")).rect.center()
+        await app.drag_points(a.x, a.y, a.x + 40.0, a.y + 20.0)
+        let all = (460.0 * 220.0 * k * k) as int
+        for step in 0..6 {
+            let x = a.x + 40.0 + (step as float) * 37.0
+            let y = a.y + 20.0 + (step as float) * 9.0
+            let s = app.picture()
+            await app.pointer_to(x, y)
+            let n = painted(app)
+            let moved = app.picture()
+            app.rt.full = true
+            let whole = app.picture()
+            if moved != whole {
+                t.fail(f"scale {k}, step {step}: the damaged repaint differs from a full one")
+            }
+            // the picture's old and new places, and a column's ring: not
+            // the window (a column's ring comes and goes once)
+            if step > 1 && n * 2 > all {
+                t.fail(f"scale {k}, step {step}: {n} of {all} pixels painted")
+            }
+        }
+        await app.drop_held()
+        let after = app.picture()
+        app.rt.full = true
+        t.expect(after == app.picture())
+    }
+}
+
+#test
+async fun pictures_of_a_card_in_flight() {
+    var app = board_app().scale(2.0)
+    await app.drag_over(by.id("t1"), by.id("doing"))
+    app.expect_picture("tests/ui/pictures/dnd-accepting-2x.png")
+    var refused = board_app().scale(2.0).theme(dark())
+    await refused.drag_over(by.id("t1"), by.id("done"))
+    refused.expect_picture("tests/ui/pictures/dnd-refusing-dark-2x.png")
+}
+
+#test
+async fun pictures_of_a_list_with_its_gap() {
+    var app = lists_app(8).scale(2.0)
+    await app.drag_over_index(by.text("a1"), by.id("left-list"), 4)
+    app.expect_picture("tests/ui/pictures/dnd-list-gap-2x.png")
+    var other = lists_app(8).scale(2.0).theme(dark())
+    await other.drag_over_index(by.text("a2"), by.id("right"), 1)
+    other.expect_picture("tests/ui/pictures/dnd-list-across-dark-2x.png")
+}

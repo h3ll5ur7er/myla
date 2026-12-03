@@ -177,9 +177,18 @@ impl View {
     }
 }
 
+// A row's look: as a draggable's, and lifted on the surface colour with a
+// hairline, as a row has no background of its own.
+fun lifted_row(r: View, s: DragState) -> View {
+    if s.lifted {
+        return r.background(Color.Surface).border(Color.Border)
+    }
+    return dimmed_while_dragged(r, s)
+}
+
 // A list's row `r` (keyed) made draggable, carrying `kind` and its key.
 pub fun drag_row(r: View, kind: str) -> View {
-    var v = view_of(Kind.Dnd(DndKind.Source(DragSpec { payload: drag_payload(kind, r.key), look: (s) => dimmed_while_dragged(r, s), focusable: false }), []))
+    var v = view_of(Kind.Dnd(DndKind.Source(DragSpec { payload: drag_payload(kind, r.key), look: (s) => lifted_row(r, s), focusable: false }), []))
     v.key = r.key
     return v
 }
@@ -515,6 +524,9 @@ impl Interaction {
                 self.scroll.dnd.py = y
                 let w = self.scroll.dnd
                 if w.active && !w.keyboard {
+                    // the scroll bars of the view under the pointer show
+                    self.scroll.px = x
+                    self.scroll.py = y
                     self.drag_move(nodes, x, y)
                     return Some(none)
                 }

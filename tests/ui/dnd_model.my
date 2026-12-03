@@ -75,7 +75,7 @@ pub fun column_view(b: Board, name: str, cx: Context<BMsg, ()>) -> View {
         spacer()
     }
     .padding(8)
-    .frame(width: 140, max_height: INFINITY, alignment: .Top)
+    .frame(width: 140, max_height: INFINITY, alignment: .TopLeading)
     .background(.Surface)
     .corner_radius(8)
     .drop_target(accepts: (p) => p.kind == "task" && allowed(b, p.text, name),
