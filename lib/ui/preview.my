@@ -65,7 +65,7 @@ pub struct Session {
     width: int,
     height: int,
     scale: float,
-    show: (Shown) -> (),
+    show: async (Shown) -> (),
 }
 
 // A preview: a model and its dependencies, erased (`run`), and what it
@@ -241,7 +241,7 @@ async fun preview_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Windo
             let (img, rs) = rt.frame()
             if rs.len() > 0 {
                 let shown = w.present(img, rs)
-                show(Shown.Frame(img, union(rs), rt.env.scale))
+                await show(Shown.Frame(img, union(rs), rt.env.scale))
             }
         }
         var took = false
@@ -269,7 +269,7 @@ async fun preview_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Windo
                             if rt.stale() {
                                 rt.rebuild()
                             }
-                            show(Shown.Tree(semantics(rt.nodes, rt.ui.marks)))
+                            await show(Shown.Tree(semantics(rt.nodes, rt.ui.marks)))
                         }
                         Quit => { going = false }
                     }

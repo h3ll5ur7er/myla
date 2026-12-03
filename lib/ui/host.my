@@ -125,7 +125,7 @@ pub async fun serve(listing: str, entries: [Entry]) {
     let bell = task.notifier()
     let s = Session { commands: commands, bell: bell, face: preview_face(flag_value(argv, "--font")),
                       theme: p.theme.unwrap_or(light()), own_theme: p.theme.is_some(), width: width, height: height,
-                      scale: scale, show: show_line }
+                      scale: scale, show: async (x: Shown) => { show_line(x) } }
     let run = p.run
     await task.group(async (g: Group<()>) => {
         let reader = await g.spawn(async () => { await read_commands(commands, bell) })
