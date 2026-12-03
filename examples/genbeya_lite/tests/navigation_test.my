@@ -1,0 +1,167 @@
+// The filter bar, the search, the command palette and the history
+// (MYLA-1309), on the fixture repository, driven as a user drives them
+// (`ui.test`): what the board shows follows the filter, which the window's
+// title says and switching to the wiki keeps; a search finds tasks and
+// pages and opens them; the palette opens a task by its number and moves
+// one under the workflow's rules; back and forward walk where the window
+// has been.
+
+import std.fs as fs
+import std.path as path
+from std.window import Key, Modifiers, Event, modifiers
+import ui
+from ui import by, TestApp
+from core.frontmatter import front_of, get
+from app.model import App, Msg, window_title
+from app.headless import driver
+from app.history import Place
+import views.sidebar as sidebar
+from .fixture import fixture_root, fixture_copy
+
+fun app(root: str) -> TestApp<App, Msg, ()> {
+    return driver(root, "", 1600, 900, 1.0).expect("driver")
+}
+
+// The cards the board shows, in all its columns.
+fun shown(t: TestApp<App, Msg, ()>) -> int {
+    return t.model().board.columns.fold(0, (n, c) => n + c.cards.len())
+}
+
+fun ctrl() -> Modifiers {
+    return modifiers(false, true, false, false)
+}
+
+#test
+async fun the_filter_narrows_the_board_and_says_so() {
+    var t = app(fixture_root())
+    assert(shown(t) == 11 && t.find(by.id("filter-count")).label == "11 tasks")
+    await t.type_into(by.id("filter-text"), "board")
+    // DEMO-1, -4, -5, -6 and -12 have "board" in their titles
+    assert(shown(t) == 5, f"{shown(t)} shown")
+    assert(t.find(by.id("filter-count")).label == "5 of 11 tasks")
+    assert(t.exists(by.id("chip-text")))
+    assert(window_title(t.model()) == "Demo — Board — filtered: “board”")
+    // a label from its menu, then the text's chip removed
+    await t.press(by.id("filter-labels"))
+    await t.press(by.within(by.role(ui.Role.Menu), by.label("docs")))
+    assert(t.model().filter.labels == ["docs"] && shown(t) == 2)
+    await t.press(by.id("chip-text"))
+    assert(t.model().filter.text == "" && shown(t) == 2)
+    // the wiki and back: the filter stays
+    await t.press(by.label("Wiki"))
+    await t.settle()
+    assert(window_title(t.model()) == "Demo — Wiki, Home")
+    await t.press(by.label("Board"))
+    assert(shown(t) == 2 && t.model().filter.labels == ["docs"])
+    await t.press(by.id("filter-clear"))
+    assert(shown(t) == 11 && t.model().filter.is_empty())
+}
+
+#test
+async fun an_epic_in_the_sidebar_is_a_chip_of_the_filter() {
+    var t = app(fixture_root())
+    await t.press(by.label("Editor 6"))
+    assert(t.model().filter.epic == Some("Editor") && t.exists(by.id("chip-epic")))
+    await t.press(by.id("chip-epic"))
+    assert(t.model().filter.epic == None && t.model().sidebar.epic == None && shown(t) == 11)
+}
+
+#test
+async fun a_search_finds_tasks_and_pages_and_opens_them() {
+    var t = app(fixture_root())
+    await t.press(by.label("Search"))
+    await t.type_into(by.id("search-field"), "workflow")
+    // the hits come from the search's job, in batches
+    await t.settle()
+    let s = t.model().search
+    assert(s.done && s.hits.len() > 0, f"{s.hits.len()} hits, done {s.done}")
+    assert(s.hits.any((h) => h.kind == "task") && s.hits.any((h) => h.kind == "page" && h.key == "Guide/Workflow"), s.hits.map<str>((h) => h.key).join(", "))
+    // tasks first
+    assert(s.hits[0].kind == "task")
+    assert(t.find(by.id("search-status")).label.ends_with("pages"), t.find(by.id("search-status")).label)
+    // Tab to the hits (the field keeps the arrows), an arrow moves the
+    // selection, Enter opens it
+    await t.key(Key.Tab)
+    await t.key(Key.Down)
+    let picked = t.model().search.selected
+    assert(picked == f"{s.hits[1].kind}:{s.hits[1].key}", picked)
+    await t.key(Key.Enter)
+    assert(t.model().place() != Place.Search("workflow"))
+    // back to the search, its hits still there
+    await t.key(Key.Left, modifiers(false, false, true, false))
+    assert(t.model().place() == Place.Search("workflow") && t.model().search.hits.len() == s.hits.len())
+}
+
+#test
+async fun a_keystroke_cancels_the_search_before_it() {
+    var t = app(fixture_root())
+    await t.press(by.label("Search"))
+    await t.type_into(by.id("search-field"), "zz")
+    await t.send(Event.Text("q"))
+    await t.settle()
+    // only the last query's answer counts
+    assert(t.model().search.query == "zzq" && t.model().search.done && t.model().search.hits.len() == 0)
+}
+
+#test
+async fun the_palette_opens_a_task_by_its_number() {
+    var t = app(fixture_root())
+    await t.key(Key.Char('k'), ctrl())
+    assert(t.model().palette)
+    await t.type_into(by.id("palette-query"), "demo-7")
+    await t.key(Key.Enter)
+    assert(!t.model().palette && t.model().open == "tasks/Editor/DEMO-7.md")
+    // ctrl+shift+p opens it too
+    await t.key(Key.Char('p'), modifiers(true, true, false, false))
+    assert(t.model().palette)
+}
+
+#test
+async fun the_palette_moves_a_task_only_as_the_rules_allow() {
+    let root = fixture_copy()
+    // wide enough for the done column beside the pane
+    var t = driver(root, "", 1920, 900, 1.0).expect("driver")
+    // DEMO-2 has no evidence: review is refused, so not offered
+    await t.press(by.id("card-tasks/Board/DEMO-2.md"))
+    await t.key(Key.Char('k'), ctrl())
+    await t.type_into(by.id("palette-query"), "move demo-2 to review")
+    assert(!t.exists(by.label("Move DEMO-2 to review")))
+    await t.key(Key.Escape)
+    // its shortcut does nothing either (a command disabled), but the
+    // rules' words are its title, in the sidebar's menu
+    await t.key(Key.Char('4'), modifiers(false, false, true, false))
+    assert(t.model().tasks.any((k) => k.id == "DEMO-2" && k.status == "in-progress"), "stays")
+    await t.press(by.id("commands"))
+    assert(t.find(by.label("Move DEMO-2 to review (review needs an '## Evidence' heading: say what proves the work)")).disabled)
+    await t.key(Key.Escape)
+    // DEMO-1 has evidence: it moves, and its file says so
+    await t.press(by.id("card-tasks/DEMO-1.md"))
+    await t.key(Key.Char('k'), ctrl())
+    await t.type_into(by.id("palette-query"), "move demo-1 to review")
+    await t.key(Key.Enter)
+    await t.settle()
+    let text = fs.read_to_string(path.join(root, "tasks/DEMO-1.md")).expect("read")
+    assert(front_of(text).and_then((f) => get(f, "status")) == Some("review"), f"{t.model().notice} / {t.model().pane.news} / {t.model().palette}")
+    assert(t.model().board.columns[3].cards.any((c) => c.key == "tasks/DEMO-1.md"), "the card")
+}
+
+#test
+async fun back_and_forward_walk_the_places() {
+    var t = app(fixture_root())
+    await t.press(by.id("card-tasks/Board/DEMO-4.md"))
+    await t.press(by.id("card-tasks/Board/DEMO-2.md"))
+    await t.press(by.label("Wiki"))
+    await t.settle()
+    let alt = modifiers(false, false, true, false)
+    await t.key(Key.Left, alt)
+    assert(t.model().place() == Place.Board("tasks/Board/DEMO-2.md"), window_title(t.model()))
+    await t.key(Key.Left, alt)
+    assert(t.model().place() == Place.Board("tasks/Board/DEMO-4.md"))
+    await t.key(Key.Right, alt)
+    await t.key(Key.Right, alt)
+    await t.settle()
+    assert(t.model().place() == Place.Wiki("Home") && t.model().sidebar.section == sidebar.Section.Wiki)
+    // nothing further ahead
+    await t.key(Key.Right, alt)
+    assert(t.model().place() == Place.Wiki("Home"))
+}

@@ -1,0 +1,85 @@
+// Everything the app can do, as one list of commands that is a function
+// of what the window shows (`Facts`): the palette (ctrl+k), the window's
+// shortcuts and the sidebar's menu are all made from it, so a command
+// exists once, with its keys and whether it can run now. The open task's
+// moves are judged by the workflow's rules (`can_move`): one the rules
+// refuse is in the list, disabled, so the palette doesn't offer it.
+
+import ui
+from ui import Context, Command, command
+from core.settings import Settings
+from core.task import Task
+from core.workflow import Verdict, can_move
+
+// What a command asks the app for.
+#derive(Eq)
+pub enum Do {
+    ShowBoard
+    ShowWiki
+    ShowSearch
+    Palette
+    Back
+    Forward
+    Dark
+    Reload
+    Close
+    ClearFilter
+    // open the task in that file
+    Open(str)
+    // move the task in that file to that state
+    Move(str, str)
+}
+
+// What the commands depend on.
+pub struct Facts {
+    settings: Settings,
+    // the task open on the board
+    open: Option<Task>,
+    // every task, when the palette is open (it offers each by its id)
+    tasks: [Task],
+    dark: bool,
+    can_back: bool,
+    can_forward: bool,
+    filtered: bool,
+}
+
+// The words of a move's command, and whether it may run, from the rules.
+#test("X-1", "review", Verdict.Allowed)[("Move X-1 to review", true)]
+#test("X-1", "done", Verdict.Ask("2 boxes are not ticked"))[("Move X-1 to done…", true)]
+#test("X-1", "review", Verdict.Refused("review needs evidence"))[("Move X-1 to review (review needs evidence)", false)]
+pub fun move_title(id: str, to: str, v: Verdict) -> (str, bool) {
+    return match v {
+        Allowed => (f"Move {id} to {to}", true)
+        Ask(_) => (f"Move {id} to {to}…", true)
+        Refused(why) => (f"Move {id} to {to} ({why})", false)
+    }
+}
+
+// The commands, in the palette's order before it ranks them.
+pub fun commands_of(f: Facts, cx: Context<Do, ()>) -> [Command] {
+    var out = [
+        command("board", "Go to the board", cx.send(.ShowBoard)).shortcut("ctrl+1"),
+        command("wiki", "Go to the wiki", cx.send(.ShowWiki)).shortcut("ctrl+2"),
+        command("search", "Search tasks and pages", cx.send(.ShowSearch)).shortcut("ctrl+f"),
+        command("palette", "Show all commands", cx.send(.Palette)).shortcut("ctrl+k"),
+        command("back", "Back", cx.send(.Back)).shortcut("alt+left").enabled(f.can_back),
+        command("forward", "Forward", cx.send(.Forward)).shortcut("alt+right").enabled(f.can_forward),
+        command("dark", if f.dark { "Use the light look" } else { "Use the dark look" }, cx.send(.Dark)).shortcut("ctrl+shift+l"),
+        command("reload", "Reload the board", cx.send(.Reload)).shortcut("f5"),
+        command("clear-filter", "Clear the filter", cx.send(.ClearFilter)).enabled(f.filtered),
+        command("close", "Close the task", cx.send(.Close)).shortcut("ctrl+w").enabled(f.open.is_some()),
+    ]
+    if let Some(t) = f.open {
+        for i in 0..f.settings.statuses.len() {
+            let to = f.settings.statuses[i]
+            if to != t.status {
+                let (title, ok) = move_title(t.id, to, can_move(f.settings, t, to))
+                out.push(command(f"move:{to}", title, cx.send(.Move(t.path, to))).shortcut(f"alt+{i + 1}").enabled(ok))
+            }
+        }
+    }
+    for t in f.tasks {
+        out.push(command(f"open:{t.path}", f"Open {t.id}: {t.title}", cx.send(.Open(t.path))))
+    }
+    return out
+}

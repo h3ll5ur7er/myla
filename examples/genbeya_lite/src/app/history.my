@@ -1,0 +1,105 @@
+// Navigation history: where the window has been, as values. A `Place` is
+// what the window shows (the board with a task open or none, a wiki page,
+// a search); `History` keeps the places behind and ahead, as a browser's
+// back and forward do. Every navigation goes through the app's one door,
+// `App.go` (app/model.my), which records the place it leaves here; going
+// back or forward moves between the two lists without recording.
+
+#derive(Eq)
+pub enum Place {
+    // the board, with the task in that file open ("" for none)
+    Board(str)
+    // the wiki's page at that path below the wiki root
+    Wiki(str)
+    // a search for that text
+    Search(str)
+}
+
+#derive(Eq)
+pub struct History {
+    back: [Place],
+    ahead: [Place],
+}
+
+// How many places are kept each way.
+pub const KEPT: int = 100
+
+pub fun no_history() -> History {
+    return History { back: [], ahead: [] }
+}
+
+impl History {
+    // Gone from `was` somewhere new: `was` behind, nothing ahead.
+    fun left(self, was: Place) -> History {
+        var back = self.back
+        if back.len() == 0 || back[^1] != was {
+            back.push(was)
+        }
+        if back.len() > KEPT {
+            back = back[back.len() - KEPT:]
+        }
+        return History { back: back, ahead: [] }
+    }
+
+    // Back from `now`: the history after it and the place to show, None
+    // when there is nothing behind.
+    fun go_back(self, now: Place) -> Option<(History, Place)> {
+        if self.back.len() == 0 {
+            return None
+        }
+        var back = self.back
+        let to = back.pop()
+        return Some((History { back: back, ahead: self.ahead.concat([now]) }, to))
+    }
+
+    // Forward from `now`, the same way.
+    fun go_forward(self, now: Place) -> Option<(History, Place)> {
+        if self.ahead.len() == 0 {
+            return None
+        }
+        var ahead = self.ahead
+        let to = ahead.pop()
+        return Some((History { back: self.back.concat([now]), ahead: ahead }, to))
+    }
+}
+
+// A place in words, for the window's title and the history's buttons.
+#test(Place.Board(""))["Board"]
+#test(Place.Board("tasks/X-1.md"))["Board, X-1"]
+#test(Place.Wiki("Guide/Keys"))["Wiki, Guide/Keys"]
+#test(Place.Search("drag"))["Search “drag”"]
+pub fun place_words(p: Place) -> str {
+    return match p {
+        Board(key) => if key.len() > 0 { f"Board, {key.split("/")[^1].strip_suffix(".md").unwrap_or(key)}" } else { "Board" }
+        Wiki(page) => f"Wiki, {page}"
+        Search(q) => f"Search “{q}”"
+    }
+}
+
+#test
+fun back_and_forward_walk_the_places_left() {
+    let a = Place.Board("")
+    let b = Place.Board("tasks/X-1.md")
+    let c = Place.Wiki("Home")
+    // a → b → c
+    let h = no_history().left(a).left(b)
+    assert(h.back == [a, b] && h.ahead.len() == 0)
+    let Some((h1, to1)) = h.go_back(c) else {
+        return
+    }
+    assert(to1 == b && h1.ahead == [c])
+    let Some((h2, to2)) = h1.go_back(b) else {
+        return
+    }
+    assert(to2 == a && h2.back.len() == 0 && h2.ahead == [c, b])
+    assert(h2.go_back(a) == None)
+    let Some((h3, to3)) = h2.go_forward(a) else {
+        return
+    }
+    assert(to3 == b && h3.back == [a])
+    // somewhere new from b drops what was ahead
+    let h4 = h3.left(b)
+    assert(h4.ahead.len() == 0 && h4.back == [a, b])
+    // the same place twice in a row is kept once
+    assert(no_history().left(a).left(a).back == [a])
+}

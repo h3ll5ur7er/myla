@@ -1,11 +1,12 @@
-// The sidebar: where the window goes (the board, the wiki; search is wave
-// 2's), the epics with their counts (picking one filters the board), how
-// the loading goes, and the light or dark look. A component whose state
-// the app reads (the section, the epic, the look) and whose figures it
-// sets (the epics, the status line).
+// The sidebar: where the window goes (the board, the wiki, the search),
+// the epics with their counts (picking one filters the board), how the
+// loading goes, the app's commands as a menu, and the light or dark look.
+// A component whose state the app reads (the section, the look) and whose
+// figures it sets (the epics, the epic of the filter, the status line,
+// the commands).
 
 import ui
-from ui import Model, Context, Job, View, Color, ButtonState, vstack, hstack, text, spacer, divider, button, button_view, scroll_view
+from ui import Model, Context, Job, View, Color, ButtonState, Command, vstack, hstack, text, spacer, divider, button, button_view, scroll_view, menu_button, menu_from
 
 #derive(Eq)
 pub enum Section {
@@ -26,6 +27,8 @@ pub struct State {
     // what the loading says, or the board's figures once loaded
     status: str,
     dark: bool,
+    // the app's commands (app/commands.my), for the menu
+    commands: [Command],
 }
 
 #derive(Eq)
@@ -38,7 +41,7 @@ pub enum Msg {
 }
 
 pub fun sidebar_of(name: str) -> State {
-    return State { name: name, section: Section.Board, epic: None, epics: [], total: 0, status: "", dark: false }
+    return State { name: name, section: Section.Board, epic: None, epics: [], total: 0, status: "", dark: false, commands: [] }
 }
 
 impl Model<Msg, ()> for State {
@@ -62,9 +65,7 @@ impl Model<Msg, ()> for State {
                 .padding(h: 10, v: 8)
             place("Board", self.section == Section.Board, cx.send(.Show(.Board)))
             place("Wiki", self.section == Section.Wiki, cx.send(.Show(.Wiki)))
-            // SEAM (wave 2, MYLA-1309): search and the command palette
-            place("Search", false, cx.send(.Show(.Search)))
-                .disabled()
+            place("Search", self.section == Section.Search, cx.send(.Show(.Search)))
             divider()
                 .padding(v: 6)
             text("Epics")
@@ -85,6 +86,9 @@ impl Model<Msg, ()> for State {
                 .line_limit(2)
                 .padding(h: 10, v: 4)
                 .id("status")
+            menu_button("Commands", menu_from(self.commands))
+                .id("commands")
+                .padding(h: 8, v: 2)
             hstack(spacing: 6) {
                 button("Reload", cx.send(.Reload))
                     .button_style(ui.bordered)
