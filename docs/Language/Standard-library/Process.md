@@ -52,13 +52,17 @@ fun main() {
     var input = child.take_stdin().expect("a pipe")
     var lines = buffered(child.take_stdout().expect("a pipe"))
     for word in ["one", "two"] {
-        input.write(bytes.from_str(word + "\n"))
+        match input.write(bytes.from_str(word + "\n")) {
+            Ok(_) => {}
+            Err(e) => panic(f"could not write to cat: {e}")
+        }
         match lines.read_line() {
             Ok(Some(line)) => print(f"cat said {line}")
             _ => print("no line")
         }
     }
-    input.close()
+    // its end of the input closed, cat ends; a failed close can't matter here
+    let _ = input.close()
     match child.wait() {
         Ok(ExitStatus.Exited(code)) => print(f"exited with {code}")
         _ => print("ended otherwise")
