@@ -1856,7 +1856,7 @@ class SelfHostedCodegenParity(unittest.TestCase):
             path = os.path.join(tmp, "prog.my")
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(source)
-            ran = subprocess.run([selfhost_tool("main"), "run", path, "--stdlib", STDLIB_ROOT],
+            ran = subprocess.run([selfhost_tool("main"), "interp", path, "--stdlib", STDLIB_ROOT],
                                  capture_output=True, text=True)
             self.assertEqual(ran.returncode, 0, ran.stderr)
             asm = self._emit_asm(path, flags=("--no-inline",))

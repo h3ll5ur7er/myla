@@ -92,9 +92,9 @@ export class HomePage {
     { step: 'lexer', what: 'tokens' },
     { step: 'parser', what: 'syntax tree' },
     { step: 'checker', what: 'types, every program' },
-    { step: 'interpreter', what: 'myla run, myla test, this page' },
+    { step: 'interpreter', what: 'myla interp, myla test, this page' },
     { step: 'IR', what: 'lowered, optimised' },
-    { step: 'x86-64 · aarch64 · wasm32', what: 'myla build' },
+    { step: 'x86-64 · aarch64 · wasm32', what: 'myla build, myla run' },
   ];
 
   hl(code: string): string {

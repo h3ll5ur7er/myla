@@ -217,7 +217,7 @@ def _argvs(tmp: str, source: str) -> list[tuple[str, list[str], str | None]]:
     binary = os.path.join(tmp, "prog" + EXE)
     native_build(Program(path), binary)
     argv, exe = run_argv(binary, binary)
-    return [("interpreter", [selfhost_tool("main"), "run", path, "--stdlib", STDLIB_ROOT], None),
+    return [("interpreter", [selfhost_tool("main"), "interp", path, "--stdlib", STDLIB_ROOT], None),
             ("native", argv, exe)]
 
 
@@ -277,7 +277,7 @@ class BrokenPipe(unittest.TestCase):
                         native_build(Program(path), binary)
                         cmd, exe2 = run_argv(binary, binary)
                     else:
-                        cmd, exe2 = [selfhost_tool("main"), "run", path, "--stdlib", STDLIB_ROOT], None
+                        cmd, exe2 = [selfhost_tool("main"), "interp", path, "--stdlib", STDLIB_ROOT], None
                     with open("/dev/full", "w") as full:
                         p = subprocess.run(cmd, executable=exe2, stdout=full, stderr=subprocess.PIPE, text=True, timeout=60)
                     self.assertEqual((p.stderr, p.returncode), (f"runtime error: write failed: {said}\n", 1))

@@ -421,7 +421,7 @@ class SelfHostedParserParity(unittest.TestCase):
                 with open(path, "w", encoding="utf-8") as fh:
                     fh.write("struct B<T> { v: [T] }\nfun mk<T>(n: int) -> int { return n }\n"
                              f"fun main() {{\n    print(mk<{targ}>(1))\n}}\n")
-                proc = subprocess.run([myla, "run", path], capture_output=True, text=True, timeout=120)
+                proc = subprocess.run([myla, "interp", path], capture_output=True, text=True, timeout=120)
                 self.assertEqual((proc.stdout, proc.stderr, proc.returncode), ("1\n", "", 0), name)
 
     def test_a_long_chain_of_operators_is_a_parse_error(self) -> None:
@@ -481,7 +481,7 @@ class SelfHostedParserParity(unittest.TestCase):
                 with open(path, "w", encoding="utf-8") as fh:
                     fh.write(head + "    let t = " + text + "\n    print(t)\n}\n")
                 path = given(path)
-                for cmd in ("check", "run"):
+                for cmd in ("check", "interp"):
                     with self.subTest(name=name, cmd=cmd):
                         proc = subprocess.run(tool + [cmd, path], capture_output=True, text=True, timeout=300, env=env,
                                               cwd=cwd)
@@ -497,7 +497,7 @@ class SelfHostedParserParity(unittest.TestCase):
                     fh.write("fun main() {\n    let c = 1 < 2\n    if !c { print(0) }"
                              + " else if !c { }" * arms + " else { }\n    print(1)\n}\n")
                 with self.subTest(arms=arms):
-                    proc = subprocess.run(tool + ["run", given(path)], capture_output=True, text=True, timeout=300,
+                    proc = subprocess.run(tool + ["interp", given(path)], capture_output=True, text=True, timeout=300,
                                           env=env, cwd=cwd)
                     if ok:
                         self.assertEqual((proc.stdout, proc.stderr), ("1\n", ""))

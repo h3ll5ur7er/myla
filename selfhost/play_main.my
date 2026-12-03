@@ -3,7 +3,7 @@
 // files in memory.
 //
 //     play check <file.my>            the diagnostics, as JSON, on stdout
-//     play run <file.my> [args...]    the program interpreted (`myla run`)
+//     play run <file.my> [args...]    the program interpreted (`myla interp`: a page builds nothing)
 //     play test <file.my>             its #test cases (`myla test`)
 //
 // `check` prints `[{"severity", "kind", "message", "path", "line", "col",
@@ -11,7 +11,7 @@
 // the errors (as `myla check` reports them) and the checker's warnings, a
 // line and column 0 when there is no position, the end 0 when there is no
 // range; its exit status 1 when there is an error. `run` and `test` print
-// what `myla run` and `myla test` print.
+// what `myla interp` and `myla test` print.
 
 from std.process import args, exit
 from std.io import println, eprintln

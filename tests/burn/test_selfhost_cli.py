@@ -154,7 +154,8 @@ class SelfHostedCli(_Layout):
             fh.write(WARNED)
         for command in ("run", "check"):
             with self.subTest(command=command):
-                mine = self.myla_cmd(command, "warned.my")
+                # (the Python CLI's `run` interpreted: `interp` now, MYLA-1180)
+                mine = self.myla_cmd("interp" if command == "run" else command, "warned.my")
                 py_out, py_err, py_code = python_cli([command, "warned.my"], {"warned.my": WARNED}, self.work)
                 # the Python CLI's, but for the warning's name (D161)
                 py_err = py_err.replace("warning: ", "warning[reentrancy]: ")
@@ -162,7 +163,7 @@ class SelfHostedCli(_Layout):
                 self.assertEqual(mine.returncode, 0)
                 self.assertIn("warning[reentrancy]: 'self.stock' was checked before an 'await'", mine.stderr)
                 self.assertIn("note: other calls to the actor may run at this 'await'", mine.stderr)
-        self.assertEqual(self.myla_cmd("run", "warned.my").stdout, "true\n")
+        self.assertEqual(self.myla_cmd("interp", "warned.my").stdout, "true\n")
 
     def test_help(self):
         # `--help` prints the usage on stdout and succeeds (MYLA-178)
@@ -187,14 +188,14 @@ class SelfHostedCli(_Layout):
                 self.assertIn("type error: ", mine.stderr)
 
     def test_run_finds_the_stdlib_and_passes_arguments(self):
-        proc = self.myla_cmd("run", "prog.my", "a", "b c")
+        proc = self.myla_cmd("interp", "prog.my", "a", "b c")
         self.assertEqual((proc.stdout, proc.stderr, proc.returncode),
                          ("3\nprog.my\na\nb c\n42\n", "", 0))
 
     def test_explicit_stdlib(self):
-        proc = self.myla_cmd("run", "prog.my", "--stdlib", os.path.join(_REPO, "lib"), "x")
+        proc = self.myla_cmd("interp", "prog.my", "--stdlib", os.path.join(_REPO, "lib"), "x")
         self.assertEqual(proc.stdout, "2\nprog.my\nx\n42\n")
-        proc = self.myla_cmd("run", "prog.my", "--stdlib", "/nowhere")
+        proc = self.myla_cmd("interp", "prog.my", "--stdlib", "/nowhere")
         self.assertEqual(proc.returncode, 1)
         self.assertIn("cannot resolve import 'std.process'", proc.stderr)
 

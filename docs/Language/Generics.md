@@ -190,7 +190,7 @@ fun main() {
 
 Each instantiation gets its own name, whatever the type arguments are called ([[MYLA-9]], [[Architecture/Monomorphization]]).
 
-Polymorphic recursion, a generic function calling itself with a larger type (`grow<T>` calling `grow<[T]>`), directly or through other functions, would need an instance for every size in native code, so it is a type error at the call that makes the type larger, for every command (`myla check`, `run` and `build`), whether the program calls the function or not ([[MYLA-543]]):
+Polymorphic recursion, a generic function calling itself with a larger type (`grow<T>` calling `grow<[T]>`), directly or through other functions, would need an instance for every size in native code, so it is a type error at the call that makes the type larger, for every command (`myla check`, `run`, `interp` and `build`), whether the program calls the function or not ([[MYLA-543]]):
 
 ```
 type error: the instances of 'grow' nest without end: this call, in 'grow<T>', asks for 'grow<[T]>'

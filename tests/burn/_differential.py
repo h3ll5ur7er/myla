@@ -22,7 +22,7 @@ suite. `MYLA_GENERATED=full` runs every case, and `MYLA_GENERATED_SEED`
 draws another sample; a failure names both. CI runs them at full size on
 each push to master, with the run's number as the seed (D262).
 
-The runners: the self-hosted interpreter (`myla run`), the native build and
+The runners: the self-hosted interpreter (`myla interp`), the native build and
 the `--checked` one. With MYLA_TEST_TARGET set the native builds are for that
 target (`_native.py`) and run under qemu-aarch64 or Node.
 """
@@ -176,7 +176,7 @@ def run_all(path: str, count: int, runners: list[Runner], timeout: float = 120) 
     def one(r: Runner) -> list[str]:
         env = dict(os.environ, **r.env) if r.env else None
         if r.kind == "interpreted":
-            argv, exe = [selfhost_tool("main"), "run", path, "--stdlib", STDLIB_ROOT], None
+            argv, exe = [selfhost_tool("main"), "interp", path, "--stdlib", STDLIB_ROOT], None
         else:
             argv, exe = run_argv(binaries[r.kind], "prog")
         return run_cases(argv, exe, count, env, timeout)

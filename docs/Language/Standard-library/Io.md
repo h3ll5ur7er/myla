@@ -222,4 +222,4 @@ Natively on x86-64, measured on the development container (4 cores of a Xeon at 
 | A 16 MiB line, `read_line`, from a pipe | 46 ms |
 | `read_exact(16 MiB)` from a pipe; from a file | 41 ms; 38 ms |
 
-Interpreted (`myla run`, best of three; the interpreter starts in 21 ms): `stdin().read_line()` over 2 MB of such lines takes 4.4 s, `read_exact(16 MiB)` from a pipe 0.25 s, and an 8 MiB line 16.0 s, the interpreter's time to look at each byte for the `"\n"`.
+Interpreted (`myla run` then, `myla interp` now; best of three; the interpreter starts in 21 ms): `stdin().read_line()` over 2 MB of such lines takes 4.4 s, `read_exact(16 MiB)` from a pipe 0.25 s, and an 8 MiB line 16.0 s, the interpreter's time to look at each byte for the `"\n"`.

@@ -129,7 +129,7 @@ class LetElse(unittest.TestCase):
 
     def test_in_the_interpreter_and_natively(self):
         path = self.write("letelse.my", _PROGRAM)
-        proc = subprocess.run([self.myla, "run", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True,
+        proc = subprocess.run([self.myla, "interp", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True,
                               timeout=60)
         self.assertEqual((proc.stdout, proc.stderr.startswith(_PANIC), proc.returncode), (_WANT, True, 1), proc.stderr)
         exe = os.path.join(self.tmp.name, "letelse")
@@ -147,7 +147,7 @@ class LetElse(unittest.TestCase):
                "fun g(n: int) -> int {\n    if n > 0 {\n        return n\n    }\n    process.exit(2)\n}\n\n"
                "fun main() {\n    print(f(Some(1)))\n    print(g(0))\n}\n")
         path = self.write("exits.my", src)
-        proc = subprocess.run([self.myla, "run", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True,
+        proc = subprocess.run([self.myla, "interp", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True,
                               timeout=60)
         self.assertEqual((proc.stdout, proc.stderr, proc.returncode), ("1\n", "", 2))
 

@@ -383,7 +383,7 @@ class WasmPage(unittest.TestCase):
         got = self.page([{"op": "run", "files": t} for _, t in cases] + [{"op": "test", "files": t} for _, t in cases])
         for i, (name, text) in enumerate(cases):
             with self.subTest(example=name):
-                out, err, code = self.native("run", text)
+                out, err, code = self.native("interp", text)
                 self.assertEqual((got[i]["stdout"], got[i]["stderr"], got[i]["exitCode"]), (out, err, code))
                 out, err, code = self.native("test", text)
                 t = got[len(cases) + i]
@@ -402,7 +402,7 @@ class WasmPage(unittest.TestCase):
         got = self.page([{"op": "run", "files": echo, "stdin": "hello\nmore\n", "args": ["a", "b c"], "read": ["out/note.txt"]},
                          {"op": "run", "files": geo}, {"op": "check", "files": geo}])
         self.assertEqual((got[0]["stdout"], got[0]["exitCode"]), ("got hello\nmain.my\na\nb c\nno dir\nwritten\n", 1))
-        self.assertEqual(got[0]["stderr"], self.native("run", echo, "hello\nmore\n", ["a", "b c"])[1])
+        self.assertEqual(got[0]["stderr"], self.native("interp", echo, "hello\nmore\n", ["a", "b c"])[1])
         self.assertEqual(got[0]["read"], {"out/note.txt": "written"})
         self.assertEqual((got[1]["stdout"], got[1]["exitCode"]), ("42\n", 0))
         self.assertEqual(got[2], {"ok": True, "diagnostics": []})

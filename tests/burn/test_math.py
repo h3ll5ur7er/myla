@@ -177,7 +177,7 @@ class StdMath(unittest.TestCase):
         if built.returncode != 0:
             raise AssertionError(built.stderr)
         cls.native = subprocess.run([exe], capture_output=True, text=True, check=True).stdout.split()
-        cls.interpreted = subprocess.run([myla, "run", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True,
+        cls.interpreted = subprocess.run([myla, "interp", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True,
                                          check=True).stdout.split()
 
     @classmethod

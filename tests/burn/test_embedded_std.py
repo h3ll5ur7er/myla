@@ -67,11 +67,11 @@ class StdlibRoot(unittest.TestCase):
                     "(from --stdlib or MYLA_STDLIB) is not a directory")
             for args, env in ((["--stdlib", missing], {}), ([], {"MYLA_STDLIB": missing})):
                 with self.subTest(args=args, env=env):
-                    p = subprocess.run([selfhost_tool("main"), "run", path, *args], capture_output=True, text=True,
+                    p = subprocess.run([selfhost_tool("main"), "interp", path, *args], capture_output=True, text=True,
                                        env=dict(os.environ, **env))
                     self.assertEqual(p.returncode, 1, p.stderr)
                     self.assertIn(want, p.stderr)
             # the embedded library, as without either
             env = {k: v for k, v in os.environ.items() if k != "MYLA_STDLIB"}
-            p = subprocess.run([selfhost_tool("main"), "run", path], capture_output=True, text=True, env=env)
+            p = subprocess.run([selfhost_tool("main"), "interp", path], capture_output=True, text=True, env=env)
             self.assertEqual((p.stdout, p.returncode), ("1\n", 0), p.stderr)

@@ -157,7 +157,7 @@ class Pty:
 
 
 class Built:
-    """A program's text, interpreted (`myla run`) and built for the test's
+    """A program's text, interpreted (`myla interp`) and built for the test's
     target: the commands that run each."""
 
     def __init__(self, source: str):
@@ -169,7 +169,7 @@ class Built:
     def commands(self):
         """("interpreted", argv, executable) and ("built", …)."""
         argv, exe = run_argv(self.binary, self.path)
-        return [("interpreted", [selfhost_tool("main"), "run", self.path, "--stdlib", STDLIB_ROOT], None),
+        return [("interpreted", [selfhost_tool("main"), "interp", self.path, "--stdlib", STDLIB_ROOT], None),
                 ("built", argv, exe)]
 
     def close(self):
@@ -494,7 +494,7 @@ class RawModeEnds(Case):
         """("interpreted", argv, executable) and ("built", …), the program
         given `arg`."""
         argv, exe = run_argv(built.binary, built.path, [arg])
-        return [("interpreted", [selfhost_tool("main"), "run", built.path, arg, "--stdlib", STDLIB_ROOT], None),
+        return [("interpreted", [selfhost_tool("main"), "interp", built.path, arg, "--stdlib", STDLIB_ROOT], None),
                 ("built", argv, exe)]
 
     def ended(self, argv, exe) -> tuple[str, int, int]:

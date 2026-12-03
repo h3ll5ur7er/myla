@@ -27,7 +27,7 @@ What the checker can't know, the runtime checks and reports with the position: a
 
 ## One meaning, two ways to run
 
-`myla run` interprets a program at once; `myla build` compiles it to a native binary. Both are the same front end, and the test suites hold them to printing the same thing for every program (the interpreter is the reference for native code, D101, [[Development/Conventions]]). So a program can be developed in the interpreter and shipped as a binary without a second set of rules.
+`myla interp` interprets a program at once; `myla build` compiles it to a native binary, and `myla run` builds it (once, into a cache) and runs it. Both are the same front end, and the test suites hold them to printing the same thing for every program (the interpreter is the reference for native code, D101, [[Development/Conventions]]). So a program can be developed in the interpreter and shipped as a binary without a second set of rules.
 
 ## Few dependencies
 

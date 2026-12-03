@@ -98,7 +98,7 @@ build/stage3 program.my lib > program.s     # the second argument is the folder 
 as --64 -o program.o program.s && ld -o program program.o
 ```
 
-Without the second argument the root is derived from the compiler's location, as for `build/myla`. `scripts/build.sh <file> [out]` wraps this and works from any directory; `build/myla run <file> [args]` interprets a program.
+Without the second argument the root is derived from the compiler's location, as for `build/myla`. `scripts/build.sh <file> [out]` wraps this and works from any directory; `build/myla run <file> [args]` builds a program into a cache and runs it, `build/myla interp <file> [args]` interprets it.
 
 ## The Python toolchain's last state
 

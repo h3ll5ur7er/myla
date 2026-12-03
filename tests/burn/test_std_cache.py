@@ -130,12 +130,12 @@ class WithAndWithoutTheCache(unittest.TestCase):
             if path == cls.panic:
                 p = subprocess.run([exe], capture_output=True, text=True)
                 out["panic native"] = (p.returncode, p.stdout, p.stderr.replace(shown(cls.lib), "LIB"))
-        out["panic run"] = cls._run(["run", cls.panic])
+        out["panic interp"] = cls._run(["interp", cls.panic])
         for path in sorted(glob.glob(os.path.join(_REPO, "examples", "errors", "*.my"))):
             out[f"check {_named(path)}"] = cls._run(["check", path])
             with open(path, encoding="utf-8") as fh:
                 if "runtime error" in fh.readline():
-                    out[f"run {_named(path)}"] = cls._run(["run", path])
+                    out[f"interp {_named(path)}"] = cls._run(["interp", path])
         return out
 
     def _same(self, prefix: str) -> None:
@@ -153,10 +153,10 @@ class WithAndWithoutTheCache(unittest.TestCase):
 
     def test_the_error_corpus_says_the_same(self):
         self._same("check examples/errors")
-        self._same("run examples/errors")
+        self._same("interp examples/errors")
 
     def test_an_error_in_a_body_read_late_is_at_its_place(self):
-        code, out, err = self.carried["panic run"]
+        code, out, err = self.carried["panic interp"]
         self.assertEqual((code, out), (1, "1\n"))
         self.assertRegex(err, r"^runtime error: list index 7 out of bounds \(len 3\)\n  --> .*/std/list\.my:\d+:\d+\n")
         self._same("panic")

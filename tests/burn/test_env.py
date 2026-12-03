@@ -45,7 +45,7 @@ class Env(unittest.TestCase):
             path = os.path.join(tmp, "env.my")
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(_PROGRAM)
-            proc = subprocess.run([myla, "run", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True,
+            proc = subprocess.run([myla, "interp", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True,
                                   env=environment)
             self.assertEqual((proc.stdout, proc.stderr, proc.returncode), (_WANT, "", 0))
             exe = os.path.join(tmp, "env")

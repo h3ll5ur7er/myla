@@ -108,7 +108,7 @@ class CompoundAssignment(unittest.TestCase):
 
     def test_in_the_interpreter_and_natively(self):
         path = self.write("compound.my", _PROGRAM)
-        proc = subprocess.run([self.myla, "run", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
+        proc = subprocess.run([self.myla, "interp", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
         self.assertEqual((proc.stdout, proc.stderr, proc.returncode), (_WANT, "", 0))
         exe = os.path.join(self.tmp.name, "compound")
         built = subprocess.run([self.myla, "build", path, "-o", exe, "--stdlib", STDLIB_ROOT], capture_output=True,

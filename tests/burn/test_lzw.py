@@ -517,7 +517,7 @@ class LzwTest(unittest.TestCase):
         """The driver's answers to `cases`, each build in `exes` alike."""
         got = None
         for exe in exes or (self.native, self.checked):
-            argv = [exe] if exe != "interpreter" else [selfhost_tool("main"), "run", self.path, "--stdlib",
+            argv = [exe] if exe != "interpreter" else [selfhost_tool("main"), "interp", self.path, "--stdlib",
                                                        STDLIB_ROOT]
             proc = subprocess.run(argv, input=records(cases), capture_output=True, timeout=600)
             self.assertEqual(proc.returncode, 0, proc.stderr.decode(errors="replace")[-2000:])

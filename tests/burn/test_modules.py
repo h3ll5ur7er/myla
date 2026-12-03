@@ -2,7 +2,7 @@
 linked, type-checked, and run through both the interpreter and the native
 compiler, which must agree (the core parity guarantee, extended to modules).
 
-The interpreter is the self-hosted one (`myla run`); the native output is also
+The interpreter is the self-hosted one (`myla interp`); the native output is also
 compared with the retired Python interpreter's recorded answer (MYLA-219)."""
 import os
 import tempfile
@@ -158,7 +158,7 @@ class TestModuleIdsFollowTheResolvedPath(unittest.TestCase):
             write_program(os.path.join(idt, "sub"), main)
             for cwd, path in ((tmp, os.path.join("idt", "sub", "main.my")), (os.path.join(idt, "sub"), "main.my")):
                 with self.subTest(cwd=cwd):
-                    proc = subprocess.run([selfhost_tool("main"), "run", path, "--stdlib", STDLIB_ROOT],
+                    proc = subprocess.run([selfhost_tool("main"), "interp", path, "--stdlib", STDLIB_ROOT],
                                           capture_output=True, text=True, cwd=cwd)
                     self.assertEqual((proc.stdout, proc.stderr, proc.returncode), ("outer\ninner\n3\n", "", 0))
                     if CAN_BUILD_NATIVE:
@@ -262,7 +262,7 @@ class TestARootStdFolderIsRefused(unittest.TestCase):
              "from .std.rt import rt_one\nfun main() {\n    print(rt_one())\n}\n", ".std.rt"),
         )
         for module, text, main, dotted in cases:
-            for cmd in ("check", "run", "build"):
+            for cmd in ("check", "interp", "run", "build"):
                 with self.subTest(module=module, cmd=cmd), tempfile.TemporaryDirectory() as tmp:
                     os.makedirs(os.path.join(tmp, "std"))
                     write_program(tmp, text, module)
@@ -281,7 +281,7 @@ class TestARootStdFolderIsRefused(unittest.TestCase):
             os.makedirs(os.path.join(tmp, "sub", "std"))
             write_program(os.path.join(tmp, "sub", "std"), "pub fun exit(code: int) { }\n", "process.my")
             write_program(tmp, "from .sub.std.process import exit\nfun main() {\n    exit(1)\n    print(2)\n}\n")
-            proc = subprocess.run([selfhost_tool("main"), "run", "main.my", "--stdlib", STDLIB_ROOT],
+            proc = subprocess.run([selfhost_tool("main"), "interp", "main.my", "--stdlib", STDLIB_ROOT],
                                   capture_output=True, text=True, cwd=tmp)
             self.assertEqual((proc.returncode, proc.stdout), (0, "2\n"), proc.stderr)
         # and a `sub/std/rt.my` is built as any module

@@ -152,7 +152,7 @@ class RawMemory(unittest.TestCase):
             outs = [subprocess.run([exe, mode], capture_output=True, text=True).stdout
                     for mode in ("asm", "myla", "intrinsic")]
             self.assertEqual(outs, ["1360000\n8000\n"] * 3)
-            for cmd in (["build", path, "-o", exe + "2"], ["run", path, "myla"]):
+            for cmd in (["build", path, "-o", exe + "2"], ["interp", path, "myla"], ["run", path, "myla"]):
                 ran = subprocess.run([selfhost_tool("main"), *cmd], capture_output=True, text=True)
                 self.assertNotEqual(ran.returncode, 0)
                 self.assertIn("'__addr_of' reads or writes raw memory: only the standard library may call it", ran.stderr)

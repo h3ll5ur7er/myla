@@ -193,7 +193,7 @@ class Slices(unittest.TestCase):
                     fh.write(src)
                 exe = os.path.join(tmp, name)
                 subprocess.run([myla, "build", path, "-o", exe, "--stdlib", STDLIB_ROOT, *target_flags()], check=True)
-                for runner, argv in (("interpreter", [myla, "run", path, "--stdlib", STDLIB_ROOT]),
+                for runner, argv in (("interpreter", [myla, "interp", path, "--stdlib", STDLIB_ROOT]),
                                      ("native", run_argv(exe, exe)[0])):
                     with self.subTest(case=name, runner=runner):
                         proc = subprocess.run(argv, capture_output=True, text=True, timeout=60)

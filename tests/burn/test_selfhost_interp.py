@@ -425,7 +425,7 @@ class SelfHostedInterpParity(unittest.TestCase):
             path = os.path.join(tmp, "copy.my")
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(BYTE_COPY)
-            proc = subprocess.run([selfhost_tool("main"), "run", "--stdlib", STDLIB_ROOT, path, src, dst],
+            proc = subprocess.run([selfhost_tool("main"), "interp", "--stdlib", STDLIB_ROOT, path, src, dst],
                                   capture_output=True, text=True, timeout=120)
             self.assertEqual((proc.stderr, proc.returncode), ("", 0))
             read_ms, copy_ms = (int(x) for x in proc.stdout.split())
@@ -447,7 +447,7 @@ class SelfHostedInterpParity(unittest.TestCase):
                 path = os.path.join(tmp, name + ".my")
                 with open(path, "w", encoding="utf-8") as fh:
                     fh.write(GENERIC_FIB.replace("SIGNATURE", sig))
-                out, peaks[name] = _peak_mb([selfhost_tool("main"), "run", "--stdlib", STDLIB_ROOT, path])
+                out, peaks[name] = _peak_mb([selfhost_tool("main"), "interp", "--stdlib", STDLIB_ROOT, path])
                 self.assertEqual(out, "75025\n")
         self.assertLess(peaks["generic"], peaks["int"] + 8, peaks)
 
@@ -464,7 +464,7 @@ class SelfHostedInterpParity(unittest.TestCase):
                 path = os.path.join(tmp, name + ".my")
                 with open(path, "w", encoding="utf-8") as fh:
                     fh.write(program)
-                out, peaks[name] = _peak_mb([selfhost_tool("main"), "run", "--stdlib", STDLIB_ROOT, path])
+                out, peaks[name] = _peak_mb([selfhost_tool("main"), "interp", "--stdlib", STDLIB_ROOT, path])
                 self.assertEqual(out, "20480000\n")
         self.assertLess(peaks["build"], peaks["empty"] + 60, peaks)
 
@@ -489,7 +489,7 @@ class SelfHostedInterpParity(unittest.TestCase):
                         fh.write((b"x" * width + b"\n") * 6000)
                     with open(data, "rb") as stdin:
                         start = time.perf_counter()
-                        proc = subprocess.run([selfhost_tool("main"), "run", "--stdlib", STDLIB_ROOT, path, mode, str(width + 1)],
+                        proc = subprocess.run([selfhost_tool("main"), "interp", "--stdlib", STDLIB_ROOT, path, mode, str(width + 1)],
                                               stdin=stdin, capture_output=True, text=True, timeout=120)
                         times[width] = time.perf_counter() - start
                     self.assertEqual((proc.stdout, proc.stderr, proc.returncode), (f"6000 {6000 * (width + 1)}\n", "", 0))
@@ -517,7 +517,7 @@ class SelfHostedInterpParity(unittest.TestCase):
             # the server inherits the limit
             resource.setrlimit(resource.RLIMIT_NOFILE, (max(soft, 2048), hard))
             try:
-                proc = subprocess.Popen([selfhost_tool("main"), "run", "--stdlib", STDLIB_ROOT, path],
+                proc = subprocess.Popen([selfhost_tool("main"), "interp", "--stdlib", STDLIB_ROOT, path],
                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             finally:
                 resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
@@ -545,13 +545,13 @@ class SelfHostedInterpParity(unittest.TestCase):
                 proc.communicate()
 
     def _run_waiting(self, path: str, *argv: str) -> tuple[str, str, int, float]:
-        """`myla run path argv`, its standard input a pipe that stays empty
+        """`myla interp path argv`, its standard input a pipe that stays empty
         and open: (stdout, stderr, status, seconds until it ended); killed
         after 30 s."""
         r, w = os.pipe()
         start = time.perf_counter()
         try:
-            proc = subprocess.Popen([selfhost_tool("main"), "run", "--stdlib", STDLIB_ROOT, path, *argv],
+            proc = subprocess.Popen([selfhost_tool("main"), "interp", "--stdlib", STDLIB_ROOT, path, *argv],
                                     stdin=r, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             os.close(r)
             r = -1

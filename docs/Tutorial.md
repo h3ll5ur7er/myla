@@ -1,6 +1,6 @@
 # Tutorial
 
-A walk through Myla in eleven short chapters, in the order of the examples ([[Getting started#the-examples-in-reading-order]]). Each chapter shows a few whole programs: every one of them runs as shown, in the interpreter (`build/myla run`) and natively (`build/myla build`), and prints what its `// output:` lines say (the wiki's code is tested, D114). Copy one into a file and run it; then change it.
+A walk through Myla in eleven short chapters, in the order of the examples ([[Getting started#the-examples-in-reading-order]]). Each chapter shows a few whole programs: every one of them runs as shown, in the interpreter (`build/myla interp`) and natively (`build/myla build`, or `build/myla run`, which builds and runs), and prints what its `// output:` lines say (the wiki's code is tested, D114). Copy one into a file and run it; then change it.
 
 Why the language is the way it is: [[Why Myla]]. Everything in full: [[Language]]. The website has an interactive course with exercises of its own (`learn/`).
 

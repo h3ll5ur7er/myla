@@ -341,7 +341,7 @@ class TestTestFunctions(unittest.TestCase):
     def test_a_program_still_runs_no_deferred_block_on_a_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = _write(tmp, "prog.my", _PROGRAM)
-            proc = _myla(["run", path], tmp)
+            proc = _myla(["interp", path], tmp)
             self.assertEqual(proc.returncode, 1)
             self.assertIn("runtime error: boom", proc.stderr)
             self.assertFalse(os.path.exists(os.path.join(tmp, "unwound.txt")))
@@ -398,7 +398,7 @@ class TestTestFunctions(unittest.TestCase):
     def test_temp_dir_needs_a_running_case(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = _write(tmp, "outside.my", "import std.test as test\nfun main() { print(test.temp_dir()) }\n")
-            proc = _myla(["run", path], tmp)
+            proc = _myla(["interp", path], tmp)
             self.assertEqual(proc.returncode, 1)
             self.assertIn("runtime error: test.temp_dir() needs a running case: run the file with 'myla test'",
                           proc.stderr)

@@ -1,6 +1,6 @@
 # Interpreter
 
-[[selfhost/interp.my]] is a tree-walking evaluator over the checked declarations. It runs `myla run`, `myla test` and the REPL. It and the native backend must print the same thing for every program. The type information it needs at run time (integer widths, how to print and format a value, casts) comes from the checker's `resolved` table, keyed by node id.
+[[selfhost/interp.my]] is a tree-walking evaluator over the checked declarations. It runs `myla interp` (which `myla run` was until [[MYLA-1180]]; `myla run` builds now, and interprets only where the assembler or linker is missing), `myla test` and the REPL. It and the native backend must print the same thing for every program. The type information it needs at run time (integer widths, how to print and format a value, casts) comes from the checker's `resolved` table, keyed by node id.
 
 Until the Python toolchain was retired (D101, [[MYLA-219]]), the Python interpreter (`src/myla/interpreter.py`) defined the language's behaviour and the self-hosted one mirrored it; the burn tests still compare with its output, recorded ([[Development/Testing]]).
 

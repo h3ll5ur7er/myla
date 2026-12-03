@@ -580,7 +580,7 @@ def build(out: str, myla: str, jobs: int) -> int:
     for rel in examples:
         stem = rel[len("examples/"):-len(".my")].replace("/", "-")
         builds.append((f"bin/example-{stem}.exe", rel, _REPO))
-        want = linux([myla, "run", rel, "--stdlib", stdlib], _REPO)
+        want = linux([myla, "interp", rel, "--stdlib", stdlib], _REPO)
         data = {p: copied(p) for p in EXAMPLE_DATA.get(stem, [])}
         case(f"examples/{stem}", [step([f"bin/example-{stem}.exe"], want["stdout"], want["stderr"], want["code"])],
              data)
@@ -595,7 +595,7 @@ def build(out: str, myla: str, jobs: int) -> int:
         for p in paths:
             with open(os.path.join(_REPO, p), encoding="utf-8") as fh:
                 files[p] = file(p, fh.read())
-        case(f"interpreter/{stem}", [step(["tools/myla.exe", "run", rel], want["stdout"], want["stderr"], want["code"])],
+        case(f"interpreter/{stem}", [step(["tools/myla.exe", "interp", rel], want["stdout"], want["stderr"], want["code"])],
              files)
 
     # the concurrency stress programs on 1, 4 and 16 workers (t27's children
@@ -621,7 +621,10 @@ def build(out: str, myla: str, jobs: int) -> int:
     tested = linux([myla, "test", "t.my", "--stdlib", stdlib], tdir)
     checked = linux([myla, "check", "bad.my", "--stdlib", stdlib], tdir)
     native = linux([myla, "test", "t.my", "--native", "--stdlib", stdlib], tdir)
-    case("tools/myla-run", [step(["tools/myla.exe", "run", "hello.my"], "Hello from Myla on Windows\n")], tool_files)
+    case("tools/myla-interp", [step(["tools/myla.exe", "interp", "hello.my"], "Hello from Myla on Windows\n")], tool_files)
+    # `run` builds with the LLVM there and runs the program (MYLA-1180)
+    case("tools/myla-run", [step(["tools/myla.exe", "run", "hello.my"], "Hello from Myla on Windows\n", "",
+                                 needs=LLVM_TOOLS, timeout=300)], tool_files)
     case("tools/myla-check", [step(["tools/myla.exe", "check", "bad.my"], checked["stdout"], checked["stderr"],
                                    checked["code"])], tool_files)
     case("tools/myla-test", [step(["tools/myla.exe", "test", "t.my"], tested["stdout"], tested["stderr"],
@@ -629,7 +632,7 @@ def build(out: str, myla: str, jobs: int) -> int:
     # MYLA-723: the interpreter reads Windows' std.path, std.platform and
     # std.path_style; MYLA-729: its case root is under %TEMP%, outside Wine's Z:
     case("tools/myla-host-modules", [
-        step(["tools/myla.exe", "run", "paths.my"], "a\nx86_64-windows\ntrue\n"),
+        step(["tools/myla.exe", "interp", "paths.my"], "a\nx86_64-windows\ntrue\n"),
         step(["tools/myla.exe", "test", "host.my"], "PASS  up #1\nPASS  under_temp #1\n\n2/2 passed.\n",
              env={"TMPDIR": None}),
     ], tool_files)

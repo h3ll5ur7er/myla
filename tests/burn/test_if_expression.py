@@ -146,7 +146,7 @@ class IfExpression(unittest.TestCase):
 
     def test_in_the_interpreter_and_natively(self):
         path = self.write("ifexpr.my", _PROGRAM)
-        proc = subprocess.run([self.myla, "run", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
+        proc = subprocess.run([self.myla, "interp", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
         self.assertEqual((proc.stdout, proc.stderr, proc.returncode), (_WANT, "", 0))
         exe = os.path.join(self.tmp.name, "ifexpr")
         built = subprocess.run([self.myla, "build", path, "-o", exe, "--stdlib", STDLIB_ROOT], capture_output=True,
@@ -157,7 +157,7 @@ class IfExpression(unittest.TestCase):
 
     def test_a_branch_takes_its_type_from_another(self):
         path = self.write("across.my", _ACROSS)
-        proc = subprocess.run([self.myla, "run", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
+        proc = subprocess.run([self.myla, "interp", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
         self.assertEqual((proc.stdout, proc.stderr, proc.returncode), (_ACROSS_WANT, "", 0))
         exe = os.path.join(self.tmp.name, "across")
         built = subprocess.run([self.myla, "build", path, "-o", exe, "--stdlib", STDLIB_ROOT], capture_output=True,

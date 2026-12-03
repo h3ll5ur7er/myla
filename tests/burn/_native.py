@@ -269,9 +269,9 @@ def interpret_checker(program: Program) -> str:
 
 
 def selfhost_run(path: str, args=None, cwd: str | None = None) -> tuple[str, str, int]:
-    """(stdout, stderr, exit) of `myla run path args…` in the self-hosted
+    """(stdout, stderr, exit) of `myla interp path args…` in the self-hosted
     interpreter."""
-    proc = subprocess.run([selfhost_tool("main"), "run", path, *(args or []), "--stdlib", STDLIB_ROOT],
+    proc = subprocess.run([selfhost_tool("main"), "interp", path, *(args or []), "--stdlib", STDLIB_ROOT],
                           capture_output=True, text=True, cwd=cwd)
     return proc.stdout, proc.stderr, proc.returncode
 
@@ -345,7 +345,7 @@ def run_source_both(source: str, args=None) -> tuple[str, str, int]:
 
 
 def run_file_both_now(path: str, args=None) -> tuple[str, str, int]:
-    """`path` run by today's self-hosted interpreter (`myla run`) and as a
+    """`path` run by today's self-hosted interpreter (`myla interp`) and as a
     native binary, which must agree on (stdout, stderr, exit), returned. For
     programs no recorded answer of the retired Python toolchain covers (new,
     or changed in what they print, as D129 changed I/O errors): each test gives
