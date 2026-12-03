@@ -96,13 +96,13 @@ pub fun preview_with<S: Model<M, D>, M, D>(model: S, deps: D, first: [M]) -> Pre
 }
 
 // The message of a model that has none.
-pub enum Nothing {
+enum Nothing {
     Nothing
 }
 
 // A view hosted as a model that does nothing: drawn; hover, focus and
 // scrolling work; nothing changes what it shows.
-pub struct Still {
+struct Still {
     view: View,
 }
 
@@ -149,14 +149,14 @@ impl Preview {
 // `n` points in pixels at `scale`, as `ui.test` counts them.
 #test(240, 2.0)[480]
 #test(1, 1.5)[1]
-pub fun pixels(n: int, scale: float) -> int {
+fun pixels(n: int, scale: float) -> int {
     return ((n as float) * scale) as int
 }
 
 // The smallest rectangle holding every one of `rs` ([]: an empty one).
 #test([image.rect(2, 3, 4, 5), image.rect(10, 0, 1, 1)])[image.rect(2, 0, 9, 8)]
 #test([])[image.rect(0, 0, 0, 0)]
-pub fun union(rs: [image.Rect]) -> image.Rect {
+fun union(rs: [image.Rect]) -> image.Rect {
     if rs.len() == 0 {
         return image.rect(0, 0, 0, 0)
     }
@@ -176,7 +176,7 @@ pub fun union(rs: [image.Rect]) -> image.Rect {
 // The event `e`, its positions in points, in pixels at `k`.
 #test(Event.PointerMove(10.0, 2.5), 2.0)[Event.PointerMove(20.0, 5.0)]
 #test(Event.Text("a"), 2.0)[Event.Text("a")]
-pub fun scaled(e: Event, k: float) -> Event {
+fun scaled(e: Event, k: float) -> Event {
     return match e {
         PointerMove(x, y) => Event.PointerMove(x * k, y * k)
         PointerButton(b, down, x, y) => Event.PointerButton(b, down, x * k, y * k)
@@ -189,7 +189,7 @@ pub fun scaled(e: Event, k: float) -> Event {
 #test(0i64, 2500000i64)[3]
 #test(5i64, 1i64)[1]
 #test(0i64, NEVER)[60000]
-pub fun sleep_ms(now: int64, wake: int64) -> int {
+fun sleep_ms(now: int64, wake: int64) -> int {
     let left = wake - now
     if left <= 0 {
         return 1

@@ -41,8 +41,8 @@ pub const PROTOCOL: int = 1
 
 // A size a preview gets when neither its attribute nor its `Preview` asks
 // for one: `ui.test`'s.
-pub const DEFAULT_WIDTH: int = 320
-pub const DEFAULT_HEIGHT: int = 240
+const DEFAULT_WIDTH: int = 320
+const DEFAULT_HEIGHT: int = 240
 
 // A preview of the file, as the generated main hands it over: its name, its
 // attribute's `width:`, `height:` and `scale:` (0: not given), and the
@@ -62,7 +62,7 @@ pub fun entry(name: str, width: int, height: int, scale: float, make: () -> Prev
 // The value after the flag `flag` in `argv`, "" when there is none.
 #test(["p", "--only", "a", "--font", "f.ttf"], "--font")["f.ttf"]
 #test(["p", "--only"], "--only")[""]
-pub fun flag_value(argv: [str], flag: str) -> str {
+fun flag_value(argv: [str], flag: str) -> str {
     var i = 1
     while i + 1 < argv.len() {
         if argv[i] == flag {
@@ -84,7 +84,7 @@ fun first_set(a: int, b: int, c: int) -> int {
 // The face a preview draws with: the file `path` names (`--font`), else
 // the one `ui.run` would take (the system's default family), else none
 // (std.draw's bitmap font).
-pub fun preview_face(path: str) -> Option<font.Font> {
+fun preview_face(path: str) -> Option<font.Font> {
     if path.len() > 0 {
         let f = face_of(options().font_file(path))
         if f.is_none() {
@@ -320,7 +320,7 @@ fun number(j: Json, name: str) -> Result<float, str> {
 #test("A")[Some(Key.Char('A'))]
 #test("PageDown")[Some(Key.PageDown)]
 #test("F5")[Some(Key.F(5))]
-pub fun key_of(name: str) -> Option<Key> {
+fun key_of(name: str) -> Option<Key> {
     if name.chars().len() == 1 {
         return key_of_name(name)
     }
@@ -382,7 +382,7 @@ fun say(line: str) {
 
 // `hello`, once: the protocol, the previews, the one shown.
 #test("[]", "a")["{\"hello\":{\"protocol\":1,\"previews\":[],\"showing\":\"a\"}}"]
-pub fun hello_line(listing: str, showing: str) -> str {
+fun hello_line(listing: str, showing: str) -> str {
     return f"{{\"hello\":{{\"protocol\":{PROTOCOL},\"previews\":{listing},\"showing\":{json.to_string(json.text(showing))}}}}}"
 }
 
@@ -404,7 +404,7 @@ pub fun frame_line(img: Image8, r: image.Rect, k: float) -> str {
 
 // A `tree`: each element's role, label, value, id, rectangle in points,
 // depth and states, in order.
-pub fun tree_line(ns: [Semantic]) -> str {
+fun tree_line(ns: [Semantic]) -> str {
     var items: [Json] = []
     for s in ns {
         items.push(json.obj([("role", json.text(s.tag)), ("label", json.text(s.label)), ("value", json.text(s.value)),
