@@ -1,0 +1,212 @@
+// Control styles as functions of a control's state (MYLA-1186,
+// docs/Project/GUI-plan/Styling.md): a program's own style gets the
+// state (on, pressed, hovered, focused, enabled, the value) and returns a
+// view; styles inherit down the tree, the innermost winning; the built-in
+// styles draw a focus ring. Trees and numbers, on both runners.
+
+import std.test as t
+import std.image as image
+from std.window import Key
+import ui
+from ui import by, Model, Context, Job, View, TestApp, ToggleState, SliderState, TextFieldState, ButtonState, Color
+from ui import vstack, hstack, text, button, toggle, slider, text_field, bordered, light
+from ui.layout import Node, Op
+
+#derive(Eq)
+enum Msg { Flip(bool), Level(float), Name(str), Go }
+
+struct Panel {
+    on: bool,
+    level: float,
+    name: str,
+    gone: int,
+}
+
+// A program's own styles: they show their state as text.
+fun word_toggle(s: ToggleState) -> View {
+    let flags = (if s.focused { " focused" } else { "" }) + (if s.enabled { "" } else { " disabled" })
+    return text(f"{s.label.text_content()}: {if s.on { "ON" } else { "off" }}{flags}")
+}
+
+fun numeric_slider(s: SliderState) -> View {
+    return text(f"slider {(s.fraction * 100.0).round() as int}%{if s.focused { " focused" } else { "" }}")
+}
+
+fun bare_field(s: TextFieldState) -> View {
+    return hstack {
+        text(if s.empty { "(empty)" } else { "(full)" })
+        s.content
+    }
+}
+
+impl Model<Msg, ()> for Panel {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Flip(b) => { self.on = b }
+            Level(x) => { self.level = x }
+            Name(s) => { self.name = s }
+            Go => { self.gone += 1 }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 6) {
+            toggle("Wifi", cx.bind(self.on, Msg.Flip))
+                .id("wifi")
+            toggle("Inner", cx.bind(self.on, Msg.Flip))
+                .id("inner")
+                .toggle_style(ui.switch_toggle)
+            toggle("Off", cx.bind(false, Msg.Flip))
+                .disabled()
+            slider(cx.bind(self.level, Msg.Level), max: 10.0)
+                .id("level")
+            text_field("Name", cx.bind(self.name, Msg.Name))
+                .id("name")
+            button("Go", cx.send(.Go))
+                .button_style(bordered)
+        }
+        .toggle_style(word_toggle)
+        .slider_style(numeric_slider)
+        .text_field_style(bare_field)
+    }
+}
+
+fun panel() -> TestApp<Panel, Msg, ()> {
+    return ui.test(Panel { on: false, level: 3.0, name: "", gone: 0 }, ()).size(300, 260)
+}
+
+// Whether a node of the frame (the looks included) shows the text `s`.
+fun shows(a: TestApp<Panel, Msg, ()>, s: str) -> bool {
+    var b = a
+    b.fresh()
+    for n in b.rt.nodes {
+        if n.label == s {
+            return true
+        }
+    }
+    return false
+}
+
+fun expect_shows(a: TestApp<Panel, Msg, ()>, s: str) {
+    if !shows(a, s) {
+        var b = a
+        b.fresh()
+        var labels: [str] = []
+        for n in b.rt.nodes {
+            if n.label.len() > 0 {
+                labels.push(n.label)
+            }
+        }
+        t.fail(f"no node shows \"{s}\" among: {labels.join(" | ")}")
+    }
+}
+
+// The node of the element with the id `id`.
+fun node_of(a: TestApp<Panel, Msg, ()>, id: str) -> Node {
+    var b = a
+    b.fresh()
+    for n in b.rt.nodes {
+        if n.id == id {
+            return n
+        }
+    }
+    panic(f"no node #{id}")
+}
+
+// Whether the look inside the node `id` strokes a ring in the accent colour.
+fun ringed(a: TestApp<Panel, Msg, ()>, id: str) -> bool {
+    var b = a
+    b.fresh()
+    let accent = light().color(Color.Accent)
+    var inside = false
+    var end = -1
+    for i in 0..b.rt.nodes.len() {
+        let n = b.rt.nodes[i]
+        if n.id == id {
+            inside = true
+            end = n.end
+        }
+        if inside && i <= end {
+            for op in n.post {
+                match op {
+                    Stroke(_, w, c) => {
+                        if c == accent && w == 2.0 {
+                            return true
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    return false
+}
+
+#test
+async fun a_style_is_a_function_of_the_state() {
+    var a = panel()
+    expect_shows(a, "Wifi: off")
+    expect_shows(a, "Off: off disabled")
+    expect_shows(a, "slider 30%")
+    expect_shows(a, "(empty)")
+    await a.press(by.id("wifi"))
+    t.expect(a.model().on)
+    expect_shows(a, "Wifi: ON focused")
+    // Tab goes past "Inner" and the disabled toggle to the slider
+    await a.key(Key.Tab)
+    await a.key(Key.Tab)
+    expect_shows(a, "slider 30% focused")
+    await a.key(Key.Right)
+    expect_shows(a, "slider 35% focused")
+    await a.type_into(by.id("name"), "x")
+    expect_shows(a, "(full)")
+}
+
+#test
+async fun the_innermost_style_wins() {
+    var a = panel()
+    // "Inner" has the switch again: its label is a text of its own
+    expect_shows(a, "Inner")
+    t.expect(!shows(a, "Inner: off"))
+}
+
+#test
+async fun the_built_in_styles_ring_the_focused_control() {
+    var a = panel()
+    t.expect(!ringed(a, "inner"))
+    await a.press(by.id("inner"))
+    t.expect(ringed(a, "inner"))
+    await a.press(by.label("Go"))
+    t.expect(!ringed(a, "inner"))
+    t.expect_eq(a.model().gone, 1)
+    // the focus ring's room is always there: focus moves nothing
+    let before = node_of(a, "inner").rect
+    await a.press(by.id("inner"))
+    t.expect(node_of(a, "inner").rect == before)
+}
+
+#test
+async fun the_bordered_button_style_goes_by_its_state() {
+    var plain = ui.test(Panel { on: false, level: 3.0, name: "", gone: 0 }, ()).size(300, 260)
+    var b = plain
+    await b.press_and_hold(by.label("Go"))
+    t.expect(b.find(by.label("Go")).pressed)
+    // pressed: the background is the border colour
+    var found = false
+    b.fresh()
+    for n in b.rt.nodes {
+        for op in n.pre {
+            match op {
+                Fill(_, c) => {
+                    if c == light().color(Color.Border) {
+                        found = true
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    t.expect(found)
+    await b.release()
+}
