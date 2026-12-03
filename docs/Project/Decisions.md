@@ -1,17 +1,21 @@
 # Decisions
 
-The locked design decisions, newest first: the first ones while the language was designed (June 2026), the later ones as it grew (to D363 in December 2026). They are the "why" behind the rules on the [[Language]] pages. A decision is settled: changing one means adding a new numbered decision that supersedes it, not editing the old entry, which gets an italic note naming the new one. An entry may gain a dated clause when a later task applies its decision to a case it left out, as D170 did for bounds.
+The locked design decisions, newest first: the first ones while the language was designed (June 2026), the later ones as it grew (to D367 in December 2026). They are the "why" behind the rules on the [[Language]] pages. A decision is settled: changing one means adding a new numbered decision that supersedes it, not editing the old entry, which gets an italic note naming the new one. An entry may gain a dated clause when a later task applies its decision to a case it left out, as D170 did for bounds.
 
 Links in the early entries point at the design documents in [[Archive]], where those decisions are discussed in detail; the later entries link their tasks.
 
 ## Adding a decision
 
-Add a row at the top with the next number (D364, …; D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D368, …; D364 to D367 are the editor plan's, proposed; D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
 | # | Date | Decision | Changed by |
 | --- | --- | --- | --- |
+| [D367](#d367) | 2026-12-03 | Rename refuses rather than guesses |  |
+| [D366](#d366) | 2026-12-03 | The language server answers by resolution across files |  |
+| [D365](#d365) | 2026-12-03 | The preview protocol, version 1 |  |
+| [D364](#d364) | 2026-12-03 | `#preview` marks a preview |  |
 | [D363](#d363) | 2026-12-03 | A variant as a function value has its own function type in a generic call |  |
 | [D362](#d362) | 2026-12-03 | Only the entry file's entry point is the program's |  |
 | [D361](#d361) | 2026-12-03 | A window's waker |  |
@@ -365,6 +369,42 @@ Add a row at the top with the next number (D364, …; D349 to D363 are round 9's
 | [D1](#d1) | 2026-06-26 | v0.0 is statically typed, statement-oriented, value-semantics structs, … |  |
 
 ## December 2026
+
+<a id="d367"></a>
+### D367: Rename refuses rather than guesses
+
+*2026-12-03*
+
+**Decision.** *(proposed)* ([[MYLA-1261]]). Rename refuses rather than guesses. Refused with the reason as the message: a declaration of the standard or UI library outside the workspace, a module imported without an alias, a keyword (the soft ones too) or anything but one identifier, `_`, a builtin's name for a top-level declaration and a built-in type's for a type, a name declared twice, a member some file that can reach its type uses through a value of unknown type, and any edit after which a name would mean another declaration (each changed file resolved before and after). A trait's method renames every impl's method that implements it and the calls through them; an impl's method that implements a trait is renamed at the trait (refused at the impl). At an alias only the alias and its uses change. A field pattern written short is spelled out. A `#derive(Json)`/`#derive(Toml)` field's rename changes its key: allowed, documented as a change of behaviour.
+
+**Rationale.** A rename that leaves one use behind or captures one breaks the program, or worse, changes what it does while it still compiles. Renaming the trait's method from an impl would surprise a reader of that impl; the trait is where the name is decided. A JSON key is data, not a name in the program: a refusal would block the common case.
+
+<a id="d366"></a>
+### D366: The language server answers by resolution across files
+
+*2026-12-03*
+
+**Decision.** *(proposed)* ([[MYLA-1260]]). The language server answers by resolution across files: references (and rename) read an index of what every workspace file's identifiers resolve to, a declaration being its file and its name token's start; a use that resolves to nothing is no reference of anything, and in a document that parses, definition and hover answer nothing where nothing resolves. The lookup by name stays only for a document that doesn't parse (MYLA-51).
+
+**Rationale.** Two modules' `update` (or `new`, `Msg`, `main`) were one; the first declaration of a name in sorted file order was a guess. LSP has no "possible reference": a guess shown as a reference is wrong, and a rename built on it breaks programs.
+
+<a id="d365"></a>
+### D365: The preview protocol, version 1
+
+*2026-12-03*
+
+**Decision.** *(proposed)* ([[MYLA-1264]]): `myla preview file.my --list` prints a file's previews as a JSON array (`name`, `title`, `line` and `column` of the attribute, `width`, `height`, `scale` or `null`, `kind` `view` or `model`) from the check alone; `myla preview file.my [--only name] [--font path]` builds the file with a generated main into the run cache (its own entry) and serves one preview on its standard streams, a JSON object a line. In: `pointer` (`move`/`down`/`up`, points, std.window's button names), `scroll` (points, notches), `key` (std.window's key names and modifier text form; without `down` a press and release), `text`, `resize` (points and a scale), `theme`, `tree`, `redraw`, `quit`; lines before the first frame count for it. Out: `hello` once, a `frame` after each frame that painted (the union of its damage as a PNG in base64, numbers in pixels), `tree` on request, `error` with an absolute file, line and column, after which the process ends with 1; it ends with 0 on `quit` or the input's end, and the built program ends within a second of `myla preview`. The font is `--font`'s, else the system's default family
+
+**Rationale.** The panel needs only stdio and PNG, which a webview draws; the damage keeps a toggle's frame under 2 KB; the same commands and answers are the automation server's core. A version number leaves room for raw pixels through a second pipe if encoding ever shows up
+
+<a id="d364"></a>
+### D364: `#preview` marks a preview
+
+*2026-12-03*
+
+**Decision.** *(proposed)* ([[MYLA-1263]]): `#preview`, `#preview("Title", width: w, height: h, scale: k)` on a function without parameters, neither generic nor async, whose result is lib/ui's `View` or `Preview` (by the type, not its spelling); anything else is a type error at the attribute. Its arguments are literals read without running anything: a title first, then `width:` and `height:` (whole points) and `scale:`, above 0, each once; they come before a `Preview`'s own `.size` and `.scale`, and 320×240 at scale 1 without either. An attribute's parentheses take named arguments in the grammar; only `#preview` accepts them. Only the entry file's previews count (as its `#test` cases and `#main`, D362); the other commands check the attribute and ignore it, and the function stays an ordinary function. `ui.Preview` is a model and its dependencies erased into an async closure run with a host's session (commands in, frames and trees out); `ui.preview_view(v)` hosts a plain view in a model that does nothing
+
+**Rationale.** The owner chose an attribute over a naming convention (2026-12-03); one attribute is checked by the compiler, listed without a build, and can't be mistaken for an ordinary function. Erasing the model in a closure keeps the host non-generic; a session instead of a window because values are copied into closures (D93)
 
 <a id="d363"></a>
 ### D363: A variant as a function value has its own function type in a generic call
