@@ -17,10 +17,11 @@ Until `import ui.…` resolves from a program outside `lib/` (lane P, [[MYLA-118
 | `ui/view.my` | `View`, `Kind`, `Mod`, `Action`, the leaves, containers and modifiers | the functions and methods; `View`'s fields are internal |
 | `ui/layout.my` | `Env` (what flows down the tree), the layout engine, `Node` and `Op` (the display list) | `Env`; `layout_of(view, size, env)` for tests |
 | `ui/element.my` | The element tree: identity across rebuilds, the state an element keeps | `Element`; internal otherwise |
-| `ui/paint.my` | Painting a display list onto a `draw.Canvas` at the display's scale, damage | `picture(view, w, h, env)` |
-| `ui/events.my` | Hit testing, pressed and hover, focus and Tab, keys, the semantic tree | `Semantic`, `Role` |
-| `ui/app.my` | `Model<M, D>`, `Context<M, D>`, `Job`, `Sender<T>`, `run`, `run_with`, `Options` | all but `Runtime` |
+| `ui/paint.my` | Painting a display list onto a `draw.Canvas` at the display's scale, damage | `picture(view, w, h, env)`; `Painter` and `damage` internal |
+| `ui/events.my` | Hit testing, pressed and hover, focus and Tab, keys, the semantic tree | `Semantic`, `tree_text`; `Interaction` internal |
+| `ui/app.my` | `Model<M, D>`, `Context<M, D>`, `Job`, `Sender<T>`, `run`, `run_with`, `run_on`, `Options`, `context_for_tests` | all but `Runtime` and `Input` |
 | `ui/binding.my` | `Binding<T>`, `map`, `constant` | all |
+| `ui/controls.my` | `toggle`, `text_field`, `slider`: the controls that take a binding | all |
 | `ui/test.my`, `ui/by.my` | The test driver and its queries | all |
 | `ui/ui.my` | The facade: re-exports the public names, so a program needs one import | all |
 
@@ -76,6 +77,8 @@ impl<M, D> Context<M, D> {
     fun bind<T>(self, value: T, to: (T) -> M) -> Binding<T>
 }
 ```
+
+A variant with a payload is the function that builds it (D319), but a generic method's type argument isn't inferred from one: `cx.sender<int>(Msg.Progress)`, while `cx.bind(self.name, Msg.Rename)` works as the value fixes `T`.
 
 `cx.send(msg)` captures the message and the inbox, a `task.Channel` (a handle whose copies reach one queue); firing it posts the message. The closure is async because a channel's `send` is ([[Project/GUI-plan/Concurrency#gaps-this-shows]]); only the UI task fires actions, from its loop. Every message meets the model as it is when it arrives, never as it was when the view was built.
 
@@ -157,8 +160,9 @@ async fun pressing_plus_counts() {
 
 - Queries go through the semantic tree: `by.id`, `by.label`, `by.text`, `by.role`, `within(outer, inner)`; one that matches no node or several fails with the tree printed.
 - Actions go through the events a user makes: `press` is a pointer press and release at the node's centre, `type_into` focuses a field and sends `Text`, `key`, `scroll`, `hover`.
-- `settle()` runs the jobs `update` returned and applies the messages they post, until none runs and the inbox is empty; jobs run only there (D355, proposed), so a test decides when work happens. `advance(ms)` moves the frame clock.
-- `tree()` is the semantic tree as text; `expect_picture(name)` compares the window's picture with a PNG under the test's `pictures/` directory, writes the new one and a difference picture beside it when they differ, and accepts with `MYLA_PIN_PICTURES=1`. Pictures are compared natively (`myla test --native`); under the interpreter tests compare trees and boxes.
+- `settle()` runs the jobs `update` returned and applies the messages they post, until none runs and the inbox is empty; jobs run only there (D355, proposed), so a test decides when work happens. `advance(ms)` moves the test's frame clock and paints a frame (no model reads time yet).
+- A test app has no window: it works the run's state (`Runtime`) directly, the events it makes are the ones a window gives (`PointerMove`, `PointerButton`, `Key`, `Text`, `Scroll`), at the size and scale it was given (`.size(w, h)`, `.scale(k)`, `.theme(t)`).
+- `tree()` is the semantic tree as text; `expect_picture(path)` compares the picture with the PNG at `path` (from where tests run, the repository's root), writes `<path>.new.png` and a difference picture `<path>.diff.png` when they differ or it is missing, and accepts with `MYLA_PIN_PICTURES=1`. Pictures are compared natively (`myla test --native`); under the interpreter tests compare trees and boxes.
 
 ## What it doesn't do yet
 
