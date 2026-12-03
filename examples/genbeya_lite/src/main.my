@@ -9,7 +9,7 @@
 //     --headless        the app in a headless window: a one-line summary
 //     --check           the board check, printed as scripts/check_tasks.py prints it
 //     --measure         load, first frame, a wheel's notch, a card selected
-//     --picture=OUT     a PNG of the window (with --open=FILE, --wiki[=PAGE], --dark)
+//     --picture=OUT     a PNG of the window (with --open=FILE, --wiki[=TITLE], --dark)
 
 import std.process as process
 import std.io as io

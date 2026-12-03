@@ -60,7 +60,8 @@ pub fun driver(root: str, open: str, w: int, h: int, k: float) -> Result<TestApp
 }
 
 // A picture of the window written to `out`: the board (`what` "board"), a
-// task opened ("task:<file>"), the wiki ("wiki" or "wiki:<page>"), in the
+// task opened ("task:<file>"), the wiki ("wiki:<title>", a page shown in
+// the tree), in the
 // light or dark look.
 pub async fun picture(root: str, what: str, dark: bool, out: str) -> Result<(), str> {
     let open = what.strip_prefix("task:").unwrap_or("")
@@ -102,6 +103,8 @@ pub async fun measure(root: str) -> Result<[str], str> {
             longest = c
         }
     }
+    // the board scrolled sideways to its end, so the last column is in view
+    await t.scroll(by.id("board"), 20.0, 0.0)
     let q = by.id(f"column-{longest.status}")
     await t.hover(q)
     let f0 = t.picture()
@@ -112,17 +115,37 @@ pub async fun measure(root: str) -> Result<[str], str> {
         let f = t.picture()
         notch_ms.push(t2.elapsed().as_micros())
     }
-    out.push(f"a wheel's notch in '{longest.status}' ({longest.cards.len()} cards): {spread(notch_ms)} ms")
+    let offset = t.find(q).value
+    out.push(f"a wheel's notch in '{longest.status}' ({longest.cards.len()} cards, offset {offset} after 10): {spread(notch_ms)} ms")
     var pick_ms: [int64] = []
-    let cards = longest.cards
+    let rows = t.nodes().filter((s) => s.role == ui.Role.Row).len()
+    // the selection moved with the arrow: a press after the wheel can land
+    // a row off (MYLA-1324)
+    await t.press(by.id(f"card-{longest.cards[10].key}"))
+    let start = t.model().open
     for i in 0..5 {
         let t3 = time.now()
-        await t.press(by.id(f"card-{cards[4 + i].key}"))
+        await t.key(window.Key.Down)
         let f = t.picture()
         pick_ms.push(t3.elapsed().as_micros())
     }
-    out.push(f"a card selected (the pane filled): {spread(pick_ms)} ms")
+    let moved = longest.cards.position((c) => c.key == t.model().open).unwrap_or(-1) - longest.cards.position((c) => c.key == start).unwrap_or(0)
+    out.push(f"a card selected by the arrow (the pane filled; {moved} cards on): {spread(pick_ms)} ms; {rows} rows built")
+    out.push(f"memory: {peak_memory()}")
     return Ok(out)
+}
+
+// The process's peak resident memory as Linux reports it, or why not.
+pub fun peak_memory() -> str {
+    let Ok(status) = fs.read_to_string("/proc/self/status") else {
+        return "not known here"
+    }
+    for line in status.lines() {
+        if let Some(v) = line.strip_prefix("VmHWM:") {
+            return f"{v.trim()} at most"
+        }
+    }
+    return "not known here"
 }
 
 // Microsecond times as "least–most" milliseconds with one decimal.

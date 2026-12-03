@@ -16,7 +16,7 @@ From this folder, with `build/myla` bootstrapped (`scripts/bootstrap.sh` at the 
 ../../build/myla run ../.. --headless      # no display: the app in a headless window, one line
 ../../build/myla run ../.. --check         # the board check, printed as scripts/check_tasks.py prints it
 ../../build/myla run ../.. --measure       # load, first frame, a wheel's notch, a card selected
-../../build/myla run ../.. --picture=board.png [--open=tasks/GUI/MYLA-1301.md | --wiki=Home] [--dark]
+../../build/myla run ../.. --picture=board.png [--open=tasks/GUI/MYLA-1301.md | --wiki=Home] [--dark]   # --wiki takes a title shown in the tree
 ../../build/myla test                      # every #test of src/ and tests/ (add --native for native code)
 ```
 
