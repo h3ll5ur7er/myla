@@ -45,6 +45,7 @@ from .element import Matcher, matcher, no_marks, no_element
 from .events import Interaction, hit, find, next_focus
 from .controls import Part, part, bordered
 from .menu import MenuSpec, ItemSpec, GlyphShape, Opened, is_menu_key, type_ahead, TYPE_AHEAD_NS
+from .shortcuts import Shortcut, KeyEntry
 
 // Where an overlay goes: below, above or beside its anchor (flipped to the
 // other side where it doesn't fit), at the window's centre, or at the top
@@ -77,6 +78,7 @@ pub enum LayerSpec {
     Menu(MenuSpec)
     Item(ItemSpec)
     Glyph(GlyphShape)
+    Keys([Shortcut])
 }
 
 // A layer as the last layout placed it (internal): the element of its
@@ -129,7 +131,9 @@ pub struct Floating {
 // still to come. Menus (ui/menu.my): those open, by their layer view's
 // element; the elements that open one (a menu button's), and the anchors
 // of context menus with their nodes, of the last layout (`next_*` while
-// one is made); the letters typed to find an item, and when.
+// one is made); the letters typed to find an item, and when. Shortcuts
+// (ui/shortcuts.my): those of the last layout (`next_keys` while one is
+// made), and the layer being placed (-1: the tree).
 pub struct OverlayWorld {
     layers: [LayerInfo],
     pending: [Pending],
@@ -146,11 +150,15 @@ pub struct OverlayWorld {
     next_contexts: [(int, int)],
     typed: str,
     typed_at: int64,
+    keys: [KeyEntry],
+    next_keys: [KeyEntry],
+    placing: int,
 }
 
 pub fun overlay_world() -> OverlayWorld {
     return OverlayWorld { layers: [], pending: [], refocus: -1, floating: [], px: -1.0, py: -1.0, inside: false, swallow: false,
-                          open: [:], triggers: [:], contexts: [], next_triggers: [:], next_contexts: [], typed: "", typed_at: 0i64 }
+                          open: [:], triggers: [:], contexts: [], next_triggers: [:], next_contexts: [], typed: "", typed_at: 0i64,
+                          keys: [], next_keys: [], placing: -1 }
 }
 
 // How far a layer stays from the window's edges, and from its anchor.
@@ -323,6 +331,7 @@ pub fun layer_tag(s: LayerSpec) -> str {
         Menu(m) => if m.context { "context_menu" } else if m.sub { "submenu" } else { "menu_button" }
         Item(_) => "item"
         Glyph(_) => "glyph"
+        Keys(_) => "shortcut"
     }
 }
 
@@ -340,7 +349,7 @@ impl Matcher {
     // it is `e`: a closed menu without its content, an item with its look.
     fun layer_view(self, v: View, spec: LayerSpec, eid: int, e: Env) -> View {
         return match spec {
-            Present(_) => v
+            Present(_) | Keys(_) => v
             _ => self.menu_view(v, spec, eid, e)
         }
     }
@@ -429,6 +438,13 @@ impl Engine {
                 }
                 return part(Role.Group, "", "", Handler.Inert, false)
             }
+            Keys(list) => {
+                if kids.len() > 0 {
+                    self.place(kids[0], e, r, index, depth + 1, clip)
+                }
+                self.register_keys(list, e, depth)
+                return part(Role.Group, "", "", Handler.Inert, false)
+            }
             _ => { return self.place_menu(v, spec, kids, e, r, index, depth, clip) }
         }
     }
@@ -473,7 +489,9 @@ impl Engine {
             }
             s = size(s.width.min(most.width), s.height.min(most.height))
             let r = placed(p.placement, p.anchor, s, window).snapped(e.scale)
+            self.overlay.placing = layers.len()
             self.place(p.content, p.env, r, -1, 0, window)
+            self.overlay.placing = -1
             self.nodes[top].role = role_of(p.kind)
             self.nodes[top].tag = kind_name(p.kind)
             let end = self.nodes.len() - 1
@@ -497,6 +515,8 @@ impl Engine {
         self.overlay.contexts = self.overlay.next_contexts
         self.overlay.next_triggers = [:]
         self.overlay.next_contexts = []
+        self.overlay.keys = self.overlay.next_keys
+        self.overlay.next_keys = []
         var open: [int: Opened] = [:]
         for l in layers {
             if let Some(o) = self.overlay.open.get(l.eid) {
@@ -716,6 +736,16 @@ impl Interaction {
         let top = self.top_layer()
         if let Some(done) = self.menu_opening(nodes, e, k, top) {
             return Some(done)
+        }
+        // a shortcut, unless a menu at the top takes the keys or the focused
+        // control takes this one
+        if let Key(key, mods, true) = e {
+            let menu_up = top >= 0 && self.overlay.layers[top].kind == LayerKind.Menu
+            if !menu_up && key != Key.Escape && key != Key.Tab {
+                if let Some(acts) = self.shortcut_for(nodes, key, mods, top) {
+                    return Some(acts)
+                }
+            }
         }
         if top < 0 {
             return None

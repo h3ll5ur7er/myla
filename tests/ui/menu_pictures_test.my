@@ -31,8 +31,8 @@ impl Model<Msg, ()> for Doc {
 
     fun body(self, cx: Context<Msg, ()>) -> View {
         let file = menu_button("File") {
-            item("New", cx.send(.Did("new")))
-            item("Open…", cx.send(.Did("open")))
+            item("New", cx.send(.Did("new"))).shortcut("ctrl+n")
+            item("Open…", cx.send(.Did("open"))).shortcut("ctrl+shift+o")
             separator()
             item("Locked", cx.send(.Did("lock"))).disabled()
             item("Wrap lines", cx.send(.Did("wrap"))).checked()
