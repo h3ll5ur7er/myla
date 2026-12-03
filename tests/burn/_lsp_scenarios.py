@@ -193,6 +193,15 @@ class LspScenarios:
         self.assertIn("'self.stock' was checked before an 'await'", got[0]["message"])
         self.assertEqual(got[0]["relatedInformation"][0]["location"]["range"]["start"], {"line": 17, "character": 19})
 
+    def test_an_imported_entry_point_is_not_the_importer_s(self):
+        # MYLA-1191: bad.my's `#main` is an ordinary function in main.my,
+        # whose `main` is the program's entry point
+        lib = "pub fun f() -> int {\n    return 1\n}\n\n#main\nfun go() {\n    print(f())\n}\n"
+        self.open(self.bad, lib)
+        self.assertEqual(self.client.diagnostics(1), {_uri(self.bad): []})
+        self.open(self.main, self.main_src)
+        self.assertEqual(self.client.diagnostics(1), {_uri(self.main): []})
+
     def test_other_open_buffers_are_used_unsaved(self):
         # MYLA-49: bad.my is fixed in the editor but not on disk
         self.open(self.bad, "pub fun f() -> int {\n    return 1\n}\n")

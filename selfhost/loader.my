@@ -1225,6 +1225,27 @@ fun is_impl(d: Decl) -> bool {
     }
 }
 
+// `d` without its `#main` attribute: an imported module's entry point is
+// an ordinary function in the program that imports it, only the entry
+// file's is the program's (MYLA-1191, D362), as only the entry file's
+// `#test` cases are (MYLA-360).
+#test(decl_of("#main fun f() { }"))[decl_of("      fun f() { }")]
+#test(decl_of("fun f() { }"))[decl_of("fun f() { }")]
+#test(decl_of("struct P { x: int }"))[decl_of("struct P { x: int }")]
+fun without_main(d: Decl) -> Decl {
+    match d.kind {
+        DeclKind.FunDecl(fd) => {
+            var kept: [Attribute] = []
+            for a in fd.attributes { if a.name != "main" { kept.push(a) } }
+            if kept.len() == fd.attributes.len() { return d }
+            var f = fd
+            f.attributes = kept
+            return Decl { id: d.id, line: d.line, col: d.col, sp: d.sp, kind: DeclKind.FunDecl(f) }
+        },
+        _ => { return d },
+    }
+}
+
 #test(decl_of("fun f() { }"))[true]
 #test(decl_of("impl P { fun f() { } }"))[false]
 fun is_fun(d: Decl) -> bool {
@@ -2798,7 +2819,8 @@ fun load_linked(entry: str, opts: LoadOptions) -> Result<Loaded, Report> {
             // a program's own `std/raw.my` has too (MYLA-584)
             if in_std && is_fun(d) { std_impls[d.id] = DeclOrigin { module: dotted_id(m.id), path: m.path, implicit: is_implicit, lazy: may_wait } }
             if entry_std != "" && tested && is_fun(d) { std_impls[d.id] = DeclOrigin { module: entry_std, path: m.path, implicit: false, lazy: false } }
-            decls.push(r.decl(d, m.id))
+            // only the entry's entry point is the program's (MYLA-1191)
+            decls.push(r.decl(if tested { d } else { without_main(d) }, m.id))
         }
         match r.err { Some(e) => { return Err(e) }, None => {} }
     }
