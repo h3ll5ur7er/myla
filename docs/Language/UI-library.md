@@ -24,7 +24,7 @@ Myla has no private fields or functions yet ([[MYLA-433]]), so the modules' `pub
 | `ui.shortcuts` | `Chord`, `Command`, `command`, `menu_from`, `parse_chord`, `chord_text` |
 | `ui.palette` | `fuzzy_score` |
 | `ui.binding` | `Binding`, `constant` |
-| `ui.app` | `Model`, `Context`, `Job`, `Sender`, `Options`, `job`, `keyed_job`, `options`, `run`, `run_with`, `run_on`, `context_for_tests` |
+| `ui.app` | `Model`, `Context`, `Job`, `Sender`, `Options`, `job`, `keyed_job`, `options`, `run`, `run_with`, `run_on`, `run_titled`, `context_for_tests` |
 | `ui.paint` | `picture` |
 | `ui.layout` | `layout_of`, `boxes` |
 | `ui.events` | `Semantic`, `tree_text` |
@@ -353,6 +353,7 @@ Points are `float` inside the framework and whole at the API.
 | `run<S: Model<M, D>, M, D>(model: S, deps: D) -> Result<S, window.WindowError>` | `async`: the model run in a window of its own with the default options, until it is closed: the model as it ended |
 | `run_with<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first: [M]) -> Result<S, window.WindowError>` | `async`: the same with options; `first` are messages applied before the first frame |
 | `run_on<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first: [M], win: Window) -> (S, Window)` | `async`: the model run in a window the program opened (a headless one, `window.headless(w, h, scale)`, ends when its events are used up and no job runs): the model and the window as they end |
+| `run_titled<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first: [M], win: Window, title: (S) -> str) -> (S, Window)` | `async`: `run_on` with the window's title a function of the model, set again after each turn that changes it (genbeya_lite's filter, [[MYLA-1309]]) |
 | `context_for_tests<M>() -> Context<M, ()>` | A context without dependencies whose inbox nobody reads, for `#test` cases of `update` and `body` |
 | `context_with<M, D>(deps: D) -> Context<M, D>` | The same with dependencies (`from ui.app import context_with`; not in the facade yet) |
 
