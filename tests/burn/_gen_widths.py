@@ -3,9 +3,9 @@
 traits, closures, iterators, trait functions without `self` and tail calls,
 instantiated with each integer width and both float widths (and a second
 type beside it), at each type's limits. The safe statements must print the
-same under `myla run`, `--checked` and a plain build; each of the trap
+same under `myla interp`, `--checked` and a plain build; each of the trap
 statements (an integer type's limit passed) must be the runtime error
-`integer overflow`, the same under `myla run` and `--checked`."""
+`integer overflow`, the same under `myla interp` and `--checked`."""
 from __future__ import annotations
 
 INTS = {

@@ -1,0 +1,62 @@
+// The time of a frame of the to-do example (MYLA-1184): a window of 400 by
+// 300 points at scale 2 (800 by 600 pixels), with the test font. A whole
+// frame is the model's body, matching, layout and a full paint; a changed
+// row is the same after one toggle, painting only the damage. Natively:
+//
+//     build/myla build tests/ui/frame_bench.my --stdlib lib -o /tmp/fb && /tmp/fb
+
+import std.time as time
+import std.font as font
+import std.fs as fs
+from ui.app import Runtime, runtime
+from ui.theme import light
+from ...examples.ui_todo import Todo, Msg, todo
+
+fun best(xs: [int64]) -> int64 {
+    var b = xs[0]
+    for x in xs {
+        if x < b {
+            b = x
+        }
+    }
+    return b
+}
+
+fun us(ns: int64) -> str {
+    return f"{(ns as float) / 1000.0:.0} µs"
+}
+
+fun main() {
+    let bytes = fs.read_bytes("tests/burn/data/images/fonts/MylaTestSans.ttf").expect("the test font")
+    let f = font.parse(bytes, 0).expect("a font")
+    var rt: Runtime<Todo, Msg, ()> = runtime(todo(), (), light(), Some(f), 800, 600, 2.0)
+    let first = rt.frame().1.len()
+    var whole: [int64] = []
+    var layout_only: [int64] = []
+    var changed: [int64] = []
+    var changed_rebuild: [int64] = []
+    var on = false
+    for i in 0..30 {
+        rt.model_dirty = true
+        rt.full = true
+        let t0 = time.now_ns()
+        rt.rebuild()
+        let t1 = time.now_ns()
+        // the picture isn't kept: a picture held shares the canvas, and the
+        // next frame's first change would copy all its pixels
+        let shown = rt.frame().1.len()
+        let t2 = time.now_ns()
+        whole.push(t2 - t0)
+        layout_only.push(t1 - t0)
+        on = !on
+        rt.apply(Msg.SetDone(2, on))
+        let t3 = time.now_ns()
+        rt.rebuild()
+        let t4 = time.now_ns()
+        let shown2 = rt.frame().1.len()
+        changed.push(time.now_ns() - t3)
+        changed_rebuild.push(t4 - t3)
+    }
+    print(f"whole frame (body, match, layout, full paint): {us(best(whole))}, of which body+match+layout {us(best(layout_only))}")
+    print(f"one toggle changed (rebuild, damage painted): {us(best(changed))}, of which the rebuild {us(best(changed_rebuild))}")
+}

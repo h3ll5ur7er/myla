@@ -1,0 +1,309 @@
+// Painting (MYLA-1183, docs/Architecture/UI.md): the display list onto a
+// std.draw canvas at the display's scale, text through a glyph cache, and
+// damage: the rectangles where two frames' lists differ, so only they are
+// cleared, repainted and shown.
+
+import std.draw as draw
+import std.font as font
+import std.image as image
+from std.draw import Canvas, Paint, Path
+from std.font import GlyphCache, TextLayout
+from std.image import Image8
+from .geometry import Rect, rect
+from .theme import Color
+from .view import View, Env
+from .layout import Node, Op, Outline, TextRun, layout_of, bitmap_scale
+from .controls import lines_path, lines_stroke, lines_bounds
+
+// The glyph cache's limit, in bytes of masks.
+const GLYPHS: int = 4000000
+
+// A canvas and what painting on it keeps between frames (internal): the
+// glyph cache, the text layouts by text, size, width and lines.
+pub struct Painter {
+    canvas: Canvas,
+    scale: float,
+    face: Option<font.Font>,
+    cache: Option<GlyphCache>,
+    layouts: [(str, float32, float32, int): TextLayout],
+}
+
+// A painter of `width` by `height` pixels at `scale`, cleared to `bg`.
+pub fun painter(width: int, height: int, scale: float, face: Option<font.Font>, bg: image.Color) -> Painter {
+    let cache = match face {
+        Some(f) => Some(font.glyph_cache(f).with_limit(GLYPHS))
+        None => None
+    }
+    return Painter { canvas: draw.blank(width, height, bg), scale: scale, face: face, cache: cache, layouts: [:] }
+}
+
+fun path_of(o: Outline, k: float) -> Path {
+    let x = (o.rect.x * k) as float32
+    let y = (o.rect.y * k) as float32
+    let w = (o.rect.width * k) as float32
+    let h = (o.rect.height * k) as float32
+    if o.oval {
+        return draw.ellipse(x + w / 2.0f32, y + h / 2.0f32, w / 2.0f32, h / 2.0f32)
+    }
+    if o.radius > 0.0 {
+        return draw.rounded_rect(x, y, w, h, (o.radius * k) as float32)
+    }
+    return draw.rect(x, y, w, h)
+}
+
+// A rectangle of points as the device's pixels that hold it, one more
+// each side for what anti-aliasing spills.
+#test(Rect { x: 0.5, y: 1.0, width: 2.0, height: 1.0 }, 2.0, 0.0)[image.rect(0, 1, 6, 4)]
+pub fun device(r: Rect, k: float, spill: float) -> image.Rect {
+    let x0 = ((r.x - spill) * k).floor() as int - 1
+    let y0 = ((r.y - spill) * k).floor() as int - 1
+    let x1 = ((r.x + r.width + spill) * k).ceil() as int + 1
+    let y1 = ((r.y + r.height + spill) * k).ceil() as int + 1
+    return image.rect(x0, y0, x1 - x0, y1 - y0)
+}
+
+// Where an operation draws, in points (None: a state change).
+pub fun op_bounds(op: Op) -> Option<Rect> {
+    return match op {
+        Fill(o, _) => Some(o.rect)
+        Stroke(o, w, _) => Some(o.rect.outset(w))
+        Text(run) => Some(run.rect.outset(2.0))
+        Picture(_, r) => Some(r)
+        Shadow(o, blur, dx, dy, _) => Some(o.rect.moved(dx, dy).outset(blur * 3.0 + 1.0))
+        Lines(ps, w, _) => Some(lines_bounds(ps, w))
+        _ => None
+    }
+}
+
+// Where a node draws: its box and its operations', in points.
+pub fun node_bounds(n: Node) -> Rect {
+    var b = n.rect
+    for op in n.pre {
+        if let Some(r) = op_bounds(op) {
+            b = b.union(r)
+        }
+    }
+    for op in n.post {
+        if let Some(r) = op_bounds(op) {
+            b = b.union(r)
+        }
+    }
+    return b
+}
+
+fun overlaps(a: image.Rect, b: image.Rect) -> bool {
+    return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+}
+
+fun join(a: image.Rect, b: image.Rect) -> image.Rect {
+    let x0 = a.x.min(b.x)
+    let y0 = a.y.min(b.y)
+    let x1 = (a.x + a.w).max(b.x + b.w)
+    let y1 = (a.y + a.h).max(b.y + b.h)
+    return image.rect(x0, y0, x1 - x0, y1 - y0)
+}
+
+// The rectangles `rs` with overlapping ones joined, at most `most` (past
+// it, one around them all), within `w` by `h`.
+pub fun merged(rs: [image.Rect], w: int, h: int, most: int) -> [image.Rect] {
+    let all = image.rect(0, 0, w, h)
+    var out: [image.Rect] = []
+    for r0 in rs {
+        var r = r0.intersect(all)
+        if r.is_empty() {
+            continue
+        }
+        var again = true
+        while again {
+            again = false
+            var keep: [image.Rect] = []
+            for o in out {
+                if overlaps(o, r) {
+                    r = join(o, r)
+                    again = true
+                } else {
+                    keep.push(o)
+                }
+            }
+            out = keep
+        }
+        out.push(r)
+    }
+    if out.len() > most {
+        var u = out[0]
+        for r in out {
+            u = join(u, r)
+        }
+        return [u]
+    }
+    return out
+}
+
+fun same_node(a: Node, b: Node) -> bool {
+    return a.pre == b.pre && a.post == b.post && a.clip == b.clip && a.hidden == b.hidden
+}
+
+// The device rectangles where the display lists `old` and `new` differ, in
+// a canvas of `w` by `h` pixels at `scale`: a node whose drawing changed
+// damages its old and new bounds, a node that came or went its bounds.
+pub fun damage(old: [Node], new: [Node], scale: float, w: int, h: int) -> [image.Rect] {
+    var by_eid: [int: int] = [:]
+    for i in 0..old.len() {
+        by_eid[old[i].eid] = i
+    }
+    var seen: [int: bool] = [:]
+    var rs: [image.Rect] = []
+    for n in new {
+        match by_eid.get(n.eid) {
+            Some(i) => {
+                seen[n.eid] = true
+                let o = old[i]
+                if !same_node(o, n) {
+                    rs.push(device(node_bounds(o), scale, 0.0))
+                    rs.push(device(node_bounds(n), scale, 0.0))
+                }
+            }
+            None => { rs.push(device(node_bounds(n), scale, 0.0)) }
+        }
+    }
+    for o in old {
+        if !seen.contains(o.eid) {
+            rs.push(device(node_bounds(o), scale, 0.0))
+        }
+    }
+    return merged(rs, w, h, 8)
+}
+
+impl Painter {
+    // The text layout of a run, kept.
+    fun text_layout(var self, f: font.Font, run: TextRun) -> TextLayout {
+        let k = self.scale
+        let px = (run.px * k) as float32
+        let wrap = (run.wrap * k + 0.5) as float32
+        let key = (run.text, px, wrap, run.lines)
+        if let Some(l) = self.layouts.get(key) {
+            return l
+        }
+        var opts = font.layout_options().with_max_width(wrap)
+        if run.lines > 0 {
+            opts = opts.with_max_lines(run.lines).with_truncation(font.Truncation.End)
+        }
+        let l = font.layout(f, run.text, px, opts)
+        if self.layouts.len() > 2000 {
+            self.layouts = [:]
+        }
+        self.layouts[key] = l
+        return l
+    }
+
+    fun run_op(var self, op: Op) {
+        let k = self.scale
+        match op {
+            Fill(o, c) => {
+                if c.a == 0u8 {
+                    return
+                }
+                if o.radius <= 0.0 && !o.oval {
+                    self.canvas.fill_rect((o.rect.x * k) as float32, (o.rect.y * k) as float32, (o.rect.width * k) as float32, (o.rect.height * k) as float32, Paint.Solid(c))
+                } else {
+                    self.canvas.fill(path_of(o, k), Paint.Solid(c))
+                }
+            }
+            Stroke(o, w, c) => { self.canvas.stroke(path_of(o, k), draw.stroke_style((w * k) as float32), Paint.Solid(c)) }
+            Text(run) => {
+                match self.face {
+                    Some(f) => {
+                        let l = self.text_layout(f, run)
+                        if let Some(cache) = self.cache {
+                            var gc = cache
+                            let ms = gc.masks(l, (run.rect.x * k) as float32, (run.rect.y * k) as float32)
+                            self.cache = Some(gc)
+                            self.canvas.fill_masks(ms, Paint.Solid(run.color))
+                        }
+                    }
+                    None => {
+                        self.canvas.text_bitmap(run.text, (run.rect.x * k).round() as int, (run.rect.y * k).round() as int, run.color, bitmap_scale(run.px, k))
+                    }
+                }
+            }
+            Picture(img, r) => {
+                if k == 1.0 && r.width == (img.width as float) && r.height == (img.height as float) {
+                    self.canvas.draw_image(img, r.x.round() as int, r.y.round() as int)
+                } else {
+                    self.canvas.draw_image_scaled(img, image.rect((r.x * k).round() as int, (r.y * k).round() as int, (r.width * k).round() as int, (r.height * k).round() as int))
+                }
+            }
+            Shadow(o, blur, dx, dy, c) => { self.canvas.shadow(path_of(o, k), (blur * k) as float32, (dx * k) as float32, (dy * k) as float32, c) }
+            PushClip(o) => {
+                self.canvas.save()
+                if o.radius <= 0.0 && !o.oval {
+                    self.canvas.clip_to(image.rect((o.rect.x * k).round() as int, (o.rect.y * k).round() as int,
+                                                   (o.rect.width * k).round() as int, (o.rect.height * k).round() as int))
+                } else {
+                    self.canvas.clip_path(path_of(o, k))
+                }
+            }
+            PopClip => { self.canvas.restore() }
+            PushLayer(x, r) => { self.canvas.begin_layer(x as float32, Some(device(r, k, 0.0))) }
+            PopLayer => { self.canvas.end_layer() }
+            Lines(ps, w, c) => { self.canvas.stroke(lines_path(ps, k), lines_stroke(w, k), Paint.Solid(c)) }
+        }
+    }
+
+    fun run_ops(var self, ops: [Op], region: image.Rect) {
+        let k = self.scale
+        for op in ops {
+            if let Some(b) = op_bounds(op) {
+                if !overlaps(device(b, k, 0.0), region) {
+                    continue
+                }
+            }
+            self.run_op(op)
+        }
+    }
+
+    // The nodes painted over the region `region` (device pixels), cleared
+    // to `bg` first.
+    fun paint_region(var self, nodes: [Node], bg: image.Color, region: image.Rect) {
+        self.canvas.save()
+        self.canvas.clip_to(region)
+        self.canvas.clear(bg)
+        var ends: [int] = []
+        var posts: [[Op]] = []
+        for i in 0..nodes.len() {
+            while ends.len() > 0 && ends[ends.len() - 1] < i {
+                let ops = posts.pop()
+                let e = ends.pop()
+                self.run_ops(ops, region)
+            }
+            let n = nodes[i]
+            self.run_ops(n.pre, region)
+            if n.post.len() > 0 {
+                ends.push(n.end)
+                posts.push(n.post)
+            }
+        }
+        while ends.len() > 0 {
+            let ops = posts.pop()
+            let e = ends.pop()
+            self.run_ops(ops, region)
+        }
+        self.canvas.restore()
+    }
+
+    // The whole canvas painted.
+    fun paint_all(var self, nodes: [Node], bg: image.Color) {
+        self.paint_region(nodes, bg, image.rect(0, 0, self.canvas.width(), self.canvas.height()))
+    }
+}
+
+// The picture of the view `v` in a window of `width` by `height` points
+// at the environment's scale, on the theme's window colour.
+pub fun picture(v: View, width: int, height: int, e: Env) -> Image8 {
+    let nodes = layout_of(v, width, height, e)
+    let k = e.scale
+    let bg = e.theme.color(Color.Window)
+    var p = painter(((width as float) * k).round() as int, ((height as float) * k).round() as int, k, e.face, bg)
+    p.paint_all(nodes, bg)
+    return p.canvas.image
+}

@@ -1,7 +1,7 @@
 """Burn tests: integer overflow (D175, MYLA-395). `+`, `-`, `*`, unary `-` and
 the signed minimum divided by -1 trap with `integer overflow`, and a shift whose
 count isn't below the width with `shift amount out of range`, where overflow is
-checked: the interpreter (`myla run`), `myla build --checked`, and `myla test`
+checked: the interpreter (`myla interp`), `myla build --checked`, and `myla test`
 interpreted and natively. A plain `myla build` wraps (D4), and the
 `wrapping_*` methods wrap everywhere. On every target (MYLA_TEST_TARGET)."""
 import os

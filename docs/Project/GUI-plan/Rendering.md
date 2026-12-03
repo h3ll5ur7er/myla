@@ -119,7 +119,7 @@ Recommended: **C for the framework, A as what `myla run` does until C exists.** 
 
 - **Phase 3 is mostly done before phase 2 starts.** "Pixels without a window" was the renderer, fonts, text and PNG output. What is left of it is the display list, the framework's text painter (scale, cursor positions once std.font has them) and the golden-picture test helpers.
 - **So the core can draw from its first day.** The headless target is a `Canvas` and a PNG, beside the tree dump. The terminal target is no longer the only way to see something early; it stays worth having for what it tests under the interpreter in milliseconds (state, identity, focus, layout in cells), but it isn't on the critical path.
-- **A new decision**: how `myla run` runs a GUI program (the table above), decision 8 of [[Project/GUI-plan]].
+- **A new decision**: how `myla run` runs a GUI program (the table above), decision 8 of [[Project/GUI-plan]]. Taken on 2026-12-02: `myla run` builds and runs every program (A), `myla interp` interprets ([[MYLA-1180]]).
 - **Two tasks for std.font before text input** (findings 2 and 3), and a small list for std.draw (5, 6). They are std work with no dependency on the GUI's design, so they can start at once.
 - **The window layer's `present`** takes RGBA bytes and converts per platform (finding 7); the sketch on [[Project/GUI-plan/Architecture]] had `[uint32]`.
 - **Decision 2 ("who draws") is settled in practice.** Myla's own renderer exists, is deterministic across runners and is fast enough natively.

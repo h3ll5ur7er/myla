@@ -1,0 +1,7 @@
+// Not a case of its own: the program's own `ui` (`import ui` from this
+// folder's cases), which hides the UI library's facade of that name
+// (`module_ui_hides_the_library.my`; the owner's decision of 2026-12-03,
+// MYLA-1181).
+pub fun hello() -> int {
+    return 1
+}

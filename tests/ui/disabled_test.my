@@ -1,0 +1,121 @@
+// A control disabled while it has the focus takes no keys and no typed
+// text (MYLA-1245): it keeps the focus (Tab moves it on), as the pointer
+// already found it inert. Trees and numbers on both runners.
+
+import std.test as t
+from std.window import Key, Event, modifiers
+import ui
+from ui import by, Model, Context, Job, View, vstack, text, button, toggle, text_field, slider, stepper, picker, list, scroll_view
+
+#derive(Eq)
+enum Msg { Go, Flip(bool), Name(str), Level(float), Count(int), Size(str), Pick(str) }
+
+#derive(Eq)
+struct M {
+    n: int,
+    on: bool,
+    name: str,
+    level: float,
+    count: int,
+    size: str,
+    picked: str,
+    off: bool,
+    // every message counted: two flips of a toggle don't hide each other
+    msgs: int,
+}
+
+fun m() -> M {
+    return M { n: 0, on: false, name: "", level: 0.5, count: 0, size: "M", picked: "", off: false, msgs: 0 }
+}
+
+impl Model<Msg, ()> for M {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        self.msgs += 1
+        match msg {
+            Go => { self.n += 1 }
+            Flip(b) => { self.on = b }
+            Name(s) => { self.name = s }
+            Level(x) => { self.level = x }
+            Count(c) => { self.count = c }
+            Size(s) => { self.size = s }
+            Pick(k) => { self.picked = k }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        let off = self.off
+        return vstack(spacing: 4) {
+            text(f"{self.n}")
+            // the button can be pressed once
+            button("Go", cx.send(.Go)).disabled(self.n > 0)
+            vstack(spacing: 4) {
+                toggle("On", cx.bind(self.on, Msg.Flip)).id("on")
+                text_field("Name", cx.bind(self.name, Msg.Name)).id("name")
+                slider(cx.bind(self.level, Msg.Level)).id("level")
+                stepper("Count", cx.bind(self.count, Msg.Count), min: 0, max: 9).id("count")
+                picker("Size", cx.bind(self.size, Msg.Size), ["S", "M", "L"], (s) => s).id("size")
+                list([1, 2, 3, 4, 5], (i) => i) { (i) => text(f"Row {i}") }
+                    .row_height(20)
+                    .selection(cx.bind(self.picked, Msg.Pick))
+                    .id("rows")
+                    .frame(height: 50)
+                scroll_view {
+                    for i in 0..10 {
+                        text(f"Line {i}").frame(height: 20)
+                    }
+                }
+                .id("lines")
+                .frame(height: 50)
+            }
+            .disabled(off)
+        }
+    }
+}
+
+#test
+async fun a_button_disabled_while_focused_doesnt_fire_on_enter_or_space() {
+    var app = ui.test(m(), ()).size(320, 600)
+    await app.press(by.label("Go"))
+    t.expect_eq(app.model().n, 1)
+    t.expect(app.find(by.label("Go")).disabled)
+    t.expect(app.find(by.label("Go")).focused)
+    await app.key(Key.Enter)
+    await app.key(Key.Char(' '))
+    t.expect_eq(app.model().n, 1)
+}
+
+// Each control focused, then disabled: its keys (and a field's text) do
+// nothing, and Tab still moves the focus on.
+#test
+async fun no_control_takes_keys_while_disabled() {
+    var app = ui.test(m(), ()).size(320, 600)
+    for id in ["on", "name", "level", "count", "size", "rows", "lines"] {
+        var a = app
+        // focus it with the pointer or the keyboard, then disable its container
+        await a.press(by.id(id))
+        if !a.find(by.id(id)).focused {
+            t.fail(f"{id} isn't focused by a press")
+        }
+        var model = a.rt.model
+        model.off = true
+        a.rt.model = model
+        a.rt.model_dirty = true
+        let before = a.model()
+        let at = a.find(by.id(id)).value
+        for k in [Key.Enter, Key.Char(' '), Key.Right, Key.Up, Key.Down, Key.End, Key.PageDown, Key.Backspace] {
+            await a.key(k)
+        }
+        await a.send(Event.Text("x"))
+        if a.model() != before {
+            t.fail(f"{id}: the model changed while disabled")
+        }
+        if a.find(by.id(id)).value != at {
+            t.fail(f"{id}: its value went from {at} to {a.find(by.id(id)).value} while disabled")
+        }
+        await a.key(Key.Tab)
+        if a.find(by.id(id)).focused {
+            t.fail(f"{id}: Tab didn't move the focus on")
+        }
+    }
+}

@@ -121,7 +121,7 @@ class DocBlocks(unittest.TestCase):
                     continue
                 if any(lacking and uses.search(source) for uses, lacking, _ in _HOST_LACKS):
                     continue
-                ran = self.run_myla("run", file, cwd=tmp)
+                ran = self.run_myla("interp", file, cwd=tmp)
                 self.assertEqual(ran.returncode, 0, ran.stderr)
                 if want is not None:
                     self.assertEqual(ran.stdout, want)

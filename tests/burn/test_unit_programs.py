@@ -4,7 +4,7 @@ Before the Python toolchain was retired, `scripts/harvest_unit_programs.py`
 kept every single-module program its unit tests ran through the interpreter,
 with what came out: what it printed, and its exit status or runtime error
 (`tests/burn/data/unit_programs.json`). Each one now runs in the self-hosted
-interpreter (`myla run`) and as a native binary, and must give the same
+interpreter (`myla interp`) and as a native binary, and must give the same
 output and exit status, and the interpreter the same runtime error (natively
 some runtime errors are worded more shortly). Native runs use one worker, as
 the interpreter runs tasks one at a time."""
@@ -46,7 +46,7 @@ class TestUnitPrograms(unittest.TestCase):
                         fh.write(prog["source"])
                     args = prog["argv"][1:] if prog["argv"] else []
                     if interpreted:
-                        proc = subprocess.run([myla, "run", path, *args, "--stdlib", STDLIB_ROOT],
+                        proc = subprocess.run([myla, "interp", path, *args, "--stdlib", STDLIB_ROOT],
                                               capture_output=True, text=True, timeout=60)
                     else:
                         binary = os.path.join(tmp, f"p{n}")

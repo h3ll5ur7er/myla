@@ -1,6 +1,6 @@
 # Tutorial
 
-A walk through Myla in eleven short chapters, in the order of the examples ([[Getting started#the-examples-in-reading-order]]). Each chapter shows a few whole programs: every one of them runs as shown, in the interpreter (`build/myla run`) and natively (`build/myla build`), and prints what its `// output:` lines say (the wiki's code is tested, D114). Copy one into a file and run it; then change it.
+A walk through Myla in eleven short chapters, in the order of the examples, and a twelfth on writing a program with a window ([[Getting started#the-examples-in-reading-order]]). Each chapter shows a few whole programs: every one of them runs as shown, in the interpreter (`build/myla interp`) and natively (`build/myla build`, or `build/myla run`, which builds and runs), and prints what its `// output:` lines say (the wiki's code is tested, D114). Copy one into a file and run it; then change it.
 
 Why the language is the way it is: [[Why Myla]]. Everything in full: [[Language]]. The website has an interactive course with exercises of its own (`learn/`).
 
@@ -17,5 +17,6 @@ Why the language is the way it is: [[Why Myla]]. Everything in full: [[Language]
 | [[Tutorial/Modules-tests-and-projects]] | Imports, `#test`, `myla test`, `myla new` | `attributes.my`, `modules/` |
 | [[Tutorial/Files-and-errors]] | Files, processes, errors as values | `readfile/`, `subprocess/` |
 | [[Tutorial/Concurrency]] | `async`, `await`, actors, channels | `concurrency.my` |
+| [[Tutorial/Building-a-user-interface]] | A window with `lib/ui`: a model and its messages, views and modifiers, bindings, jobs, themes, testing with `ui.test` | `ui_counter.my`, `ui_todo.my`, `ui_converter.my`, `ui_settings.my`, `ui_timer.my`, `ui_notes.my` |
 
 [SUBPAGES]

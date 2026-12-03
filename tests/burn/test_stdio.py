@@ -24,7 +24,9 @@ from ._native import (BUILD_TARGET,
     linux_only,
     native_build,
     run_argv,
+    run_file_both_now,
     run_source_both,
+    selfhost_run,
     write_program,
 )
 from ._tools import STDLIB_ROOT, selfhost_tool
@@ -40,19 +42,14 @@ EXPECTED_CODE = 0
 
 
 class TestStdioExample(unittest.TestCase):
+    # The example checks its `write` since D322 (MYLA-1010), so these are its
+    # own expectations, not the retired toolchain's recorded answers.
     def test_interpreter(self):
-        out, err, code = interpret_full(check_file(EXAMPLE))
-        self.assertEqual(out, EXPECTED_OUT)
-        self.assertEqual(err, EXPECTED_ERR)
-        self.assertEqual(code, EXPECTED_CODE)
+        self.assertEqual(selfhost_run(EXAMPLE), (EXPECTED_OUT, EXPECTED_ERR, EXPECTED_CODE))
 
     @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
     def test_native_matches_interpreter(self):
-        # Re-link for each backend (monomorphization mutates the program).
-        interp = interpret_full(check_file(EXAMPLE))
-        native = build_and_run_full(check_file(EXAMPLE))
-        self.assertEqual(native, (EXPECTED_OUT, EXPECTED_ERR, EXPECTED_CODE))
-        self.assertEqual(interp, native)
+        self.assertEqual(run_file_both_now(EXAMPLE), (EXPECTED_OUT, EXPECTED_ERR, EXPECTED_CODE))
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
@@ -217,7 +214,7 @@ def _argvs(tmp: str, source: str) -> list[tuple[str, list[str], str | None]]:
     binary = os.path.join(tmp, "prog" + EXE)
     native_build(Program(path), binary)
     argv, exe = run_argv(binary, binary)
-    return [("interpreter", [selfhost_tool("main"), "run", path, "--stdlib", STDLIB_ROOT], None),
+    return [("interpreter", [selfhost_tool("main"), "interp", path, "--stdlib", STDLIB_ROOT], None),
             ("native", argv, exe)]
 
 
@@ -277,7 +274,7 @@ class BrokenPipe(unittest.TestCase):
                         native_build(Program(path), binary)
                         cmd, exe2 = run_argv(binary, binary)
                     else:
-                        cmd, exe2 = [selfhost_tool("main"), "run", path, "--stdlib", STDLIB_ROOT], None
+                        cmd, exe2 = [selfhost_tool("main"), "interp", path, "--stdlib", STDLIB_ROOT], None
                     with open("/dev/full", "w") as full:
                         p = subprocess.run(cmd, executable=exe2, stdout=full, stderr=subprocess.PIPE, text=True, timeout=60)
                     self.assertEqual((p.stderr, p.returncode), (f"runtime error: write failed: {said}\n", 1))

@@ -8,7 +8,7 @@ An attribute is written on the lines above a declaration: `#name`, optionally fo
 
 | Attribute | On | Meaning |
 | --- | --- | --- |
-| `#main` | a non-generic function without parameters | The entry point, instead of the function named `main` |
+| `#main` | a non-generic function without parameters | The entry point, instead of the function named `main`; in a module the program imports, nothing: only the entry file's entry point counts ([[MYLA-1191]], D362) |
 | `#test(args)[expected]` | a non-generic function or method | One test case; several may be stacked. On a method the receiver is the first argument (D116). The expected value may be `panic("message")` or `exit(n)`, the failure the call must end in (D162) |
 | `#test` | a non-generic function without parameters, with no result or a `Result<(), E>` | A test function (D162): it passes when it returns, fails on a runtime error, `exit` or `Err(e)` |
 | `#derive(Eq)`, `#derive(Hash)`, `#derive(Eq, Hash)`, `#derive(Json)`, `#derive(Toml)` | a struct or enum, generic too (its impl bounded by the trait, [[MYLA-379]]) | Structural equality and hashing ([[Language/Methods-and-traits]], D163), a JSON form (std.json's `ToJson` and `FromJson`, [[Language/Standard-library/Json]], D172), a TOML form (std.toml's `ToToml` and `FromToml`, [[Language/Standard-library/Toml]], [[MYLA-407]]); `Eq`, `Hash`, `Json` and `Toml` are the traits that can be derived (`cannot derive 'Ord': only 'Eq', 'Hash', 'Json' and 'Toml' are derivable`) |
@@ -17,12 +17,13 @@ An attribute is written on the lines above a declaration: `#name`, optionally fo
 
 ## Warnings and #allow
 
-A warning doesn't stop the program: `myla check` reports it and succeeds, `myla run` and `myla build` report it and go on. Each has a name, shown in its output (`warning[primitive]: …`) and given as the diagnostic's code in the editor (D161):
+A warning doesn't stop the program: `myla check` reports it and succeeds, `myla run`, `myla interp` and `myla build` report it and go on. Each has a name, shown in its output (`warning[primitive]: …`) and given as the diagnostic's code in the editor (D161):
 
 | Name | Warns about |
 | --- | --- |
 | `primitive` | a call of one of the standard library's I/O primitives (`__poll`, `__spawn`, …) outside it (D100); the raw-memory ones are errors instead (D152) |
 | `reentrancy` | an actor's async method changing a field after an `await` on the strength of what it read before (D95, [[Language/Concurrency]]) |
+| `unused_result` | an expression statement whose value is a `Result`, which drops the error it may hold (D322, [below](#a-dropped-result)) |
 
 `#allow(name)` on a function, a method or an `impl` block silences the warnings of that name in its body (the impl's: in all its methods). `#allow(primitive(__poll, __spawn))` silences only those primitives. Several names go in one `#allow`, `#allow(primitive, reentrancy)`. A struct or an actor has no code of its own: its methods are in its `impl`, which takes the `#allow`.
 
@@ -39,6 +40,40 @@ fun main() {
 // output:
 // true
 ```
+
+### A dropped Result
+
+A `Result` is how a function says it failed, so a statement that throws one away loses the error: `write(1, s)` to a full disk, `fs.remove_file(p)` of a file that stays. Such an expression statement is `warning[unused_result]: this 'Result' is dropped: an error would go unnoticed` (D322), at the statement, with the help `match it, pass it on with '?', or write 'let _ = …' to drop it on purpose`. So is an arm of a `match` used as a statement whose value is one, and a statement in a `defer` block. An `Option` or any other value dropped stays silent, and so does the standard library's own code in a program.
+
+Handle the error where it matters (`?` in a function that returns a `Result`, or a `match`); where it really can't matter, say so with `let _ = …`, which binds nothing and may be written again in the same block, or keep it with `let r = …`:
+
+```myla
+from std.io import println
+from std.fs import write_to_file, read_to_string, remove_file, IoError
+
+// `?` passes a failed write on: the caller sees it
+fun save(path: str, text: str) -> Result<(), IoError> {
+    write_to_file(path, text)?
+    return Ok(())
+}
+
+fun main() {
+    let path = "/tmp/myla-dropped-result.txt"
+    match save(path, "kept") {
+        Ok(()) => println("saved")
+        Err(e) => println(f"not saved: {e}")
+    }
+    // a scratch file left behind harms nothing: dropped on purpose
+    let _ = remove_file(path)
+    let _ = remove_file(path)
+    println(f"{read_to_string(path).is_err()}")
+}
+// output:
+// saved
+// true
+```
+
+`#allow(unused_result)` silences it in a function, a method or an `impl` block, for code that drops results by design (a test's cleanup, a best-effort log).
 
 An error can't be allowed: `#allow(primitive(__load64))` is the error "'__load64' reads or writes raw memory, which is an error outside the standard library: '#allow' silences warnings only". A name no warning has (`#allow(unused)`) is a warning itself, so a misspelt `#allow` doesn't go unnoticed. The interpreter's `impl` block in [[selfhost/interp.my]] carries `#allow(primitive)`: it runs a program's I/O through the primitives (MYLA-285).
 
@@ -63,7 +98,7 @@ fun main() {
 
 - The arguments must match the parameters and the single expected value the result type; both are checked at compile time. They may use literals, constants, struct literals, enum constructors and other expressions without local variables.
 - `myla test file.my` runs the cases declared in `file.my` itself, not those of the modules it imports, the standard library's included ([[MYLA-187]]); test a module by naming it. It calls the function for each case in the interpreter and compares the result with the expected value structurally (maps whatever their order). A runtime error (`panic`, a failed `assert` included) fails the case, and so does `exit(n)`; the other cases still run. Once all have run, it prints `PASS  add #1` or `FAIL  add #2: expected 101, got 100` for each (values as the Python interpreter's repr shows them: `True`, `'text'`, chars as code points, `P { x: 1 }`, `E.B(2)`, by their type: a `uint64` unsigned, [[MYLA-361]]), `FAIL  f #1: runtime error: <message>` or `FAIL  f #1: exited with status 3`, and a summary; the exit status is 1 if anything failed. This is what the Python CLI printed, and `build/myla test` prints the same ([[MYLA-81]]); output from the tests themselves comes before the report.
-- `#test` never affects `run` or `build`.
+- `#test` never affects `run`, `interp` or `build`.
 - **Selection** (D162): `myla test file.my --only <text>` runs the cases whose function's name contains the text (a method's `Type.method`), `--list` prints the cases' names without running them. There are no skips: a case that must not run is removed.
 - **A time limit** (D259, [[MYLA-792]]): a case runs for at most `--timeout <s>` seconds, 60 by default (`--timeout 0`: no limit). Past it the case stops, `FAIL  f: timed out after 60 s` whatever it expected, without its deferred blocks, and the next case runs; interpreted the limit is looked at as the case runs its blocks and as its tasks wait, natively the runner kills the case's process. Interpreted, a wait of the case's own in the system (a child process it runs or reaps, a read of a pipe, a wait for a socket) lasts at most until the limit too, and the children a case started and didn't reap are killed when it ends, with what they started (on Linux, as /proc names them), as natively its process group is ([[MYLA-818]]). On Linux the runner's watcher, a process of the harness beside it (`--watch-groups`), kills the running case's group when the runner dies (killed, or with `myla test`), so what the case started doesn't outlive it ([[MYLA-819]]).
 - **Output**: what a case prints is kept and shown only when the case fails, under its line, each line after `      | `; a passing case's output isn't shown.
@@ -278,7 +313,7 @@ With `print(percent(140))` in `main`, the program fails with `runtime error: a p
 Both report on stderr and exit 1, with the same message, values included (D183, [[MYLA-415]]). The interpreter gives the message, the source position, the source line and a caret; a native binary prints the first two lines, `runtime error: <message>`, then the same position ([[MYLA-17]], [[MYLA-65]]):
 
 ```
-$ myla run examples/errors/runtime_list_index_oob.my
+$ myla interp examples/errors/runtime_list_index_oob.my
 runtime error: list index 3 out of bounds (len 3)
   --> examples/errors/runtime_list_index_oob.my:8:13
   |
@@ -288,6 +323,8 @@ $ myla build examples/errors/runtime_list_index_oob.my -o oob && ./oob
 runtime error: list index 3 out of bounds (len 3)
   --> examples/errors/runtime_list_index_oob.my:8:13
 ```
+
+`myla run`, which builds the program and runs it, prints what the binary prints.
 
 The position is that of the expression that fails: an index's `[`, a call's `(` (`pop`, `append`, `assert`, `panic`, `unreachable`), a division's operator; in a `#track_caller` function, the `(` of its call for its `panic`, `assert` and `unreachable` ([above](#track_caller)), so a failing `opt.expect("…")` points at the program's line, not into std.option. A binary names the file as `myla build` named it when it was compiled: the entry file as given on the command line, an imported module relative to the working directory (D75).
 

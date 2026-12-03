@@ -344,7 +344,7 @@ class PackedLists(unittest.TestCase):
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(text)
         myla = selfhost_tool("main")
-        ran = subprocess.run([myla, "run", path], capture_output=True, text=True)
+        ran = subprocess.run([myla, "interp", path], capture_output=True, text=True)
         self.assertEqual((ran.stdout, ran.returncode), (expected, 0), ran.stderr)
         exe = os.path.join(self.tmp.name, name)
         built = subprocess.run([myla, "build", path, "-o", exe], capture_output=True, text=True)

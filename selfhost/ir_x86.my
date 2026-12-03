@@ -11,7 +11,7 @@
 
 from .ast import FunData
 from .checker import Type
-from .codegen import CodeGen, CgBinding, int_signed, same_int, takes_operand, is_cmp, fold_load, fold_load_for_reader, text_at, has_text, is_aggregate, is_actor_t, is_tfloat32, REG_WORDS, arg_reg, spilled_word, narrow_operand, int_width_cg, tls_offset, TLS_SIZE, win_tls_block
+from .codegen import CodeGen, codegen_on, CgBinding, int_signed, same_int, takes_operand, is_cmp, fold_load, fold_load_for_reader, text_at, has_text, is_aggregate, is_actor_t, is_tfloat32, REG_WORDS, arg_reg, spilled_word, narrow_operand, int_width_cg, tls_offset, TLS_SIZE, win_tls_block
 from .ir import IrFunc, Inst, Term, Touches, Slot, ENV_WORD, Intrinsic, is_rc_dec, is_rc_atomic, is_cas, is_atomic_at, render_func, touches, use_counts, def_counts, inst_uses, term_uses, successors, ends_in_call, Pos, IrBlock, ir_func_of, test_slot  // the last three: IR for #test cases (MYLA-184)
 from .ir_util import reachable_blocks, wrapped
 from .ssa import promote, add_ssa_stats
@@ -2002,6 +2002,8 @@ impl CodeGen {
     // the worker's block with tasks (a worker's own), else next to %rip.
     // (Never a worker's own on Windows, whose block a register reaches:
     // `remat_texts` gives its address a temporary of its own there.)
+    #test(codegen_on("fun main() {}"), "__heap_ptr", 0)["__heap_ptr(%rip)"] // without tasks
+    #test(codegen_on("fun main() {}"), "__heap_ptr", 8)["__heap_ptr+8(%rip)"]
     fun rt_var_at(self, sym: str, off: int32) -> str {
         if self.frames && tls_offset(sym) != 0 { return format("%fs:{}", tls_offset(sym) + off) }
         if off == 0 { return format("{}(%rip)", sym) }
@@ -2153,6 +2155,7 @@ impl CodeGen {
 
     // The code computing the address of the slot at `off`, up to its
     // register's name: in the stack frame, or a frame function's heap frame.
+    #test(codegen_on("fun main() {}"), -24)["leaq -24(%rbp), %"]
     fun slot_addr_text(self, off: int32) -> str {
         if self.in_frame { return format("leaq {}(%r15), %", off) }
         return format("leaq {}(%rbp), %", off)
@@ -2797,6 +2800,8 @@ impl CodeGen {
     // The constant pool's label for the float bits `bits`, made the first
     // time, in .rodata: named by the bits, so that a constant added renames
     // no other (MYLA-552).
+    #test(codegen_on("fun main() {}"), 4607182418800017408)[".Lfc3ff0000000000000"] // 1.0
+    #test(codegen_on("fun main() {}"), 4612811918334230528)[".Lfc4004000000000000"] // 2.5
     fun fconst_label(var self, bits: int64) -> str {
         if self.fconst_labels.contains(bits) { return self.fconst_labels[bits] }
         let lab = format(".Lfc{:x}", bits as uint64)
@@ -2974,6 +2979,7 @@ impl CodeGen {
 
     // Whether the integer operation `op` on `a` and `b` is better done as
     // `b op' a` (`swapped_cmp`): `b` is still in %rax, `a` isn't.
+    #test(codegen_on("fun main() {}"), "+", 1, 2)[false] // nothing held back in %rax
     fun swap_operands(self, op: str, a: int32, b: int32) -> bool {
         if !(self.pend_store != "" && self.pend_temp == b) || a == b { return false }
         return op == "+" || op == "*" || op == "&" || op == "|" || op == "^" || op == "==" || op == "!=" || is_cmp(op)

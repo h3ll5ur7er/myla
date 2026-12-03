@@ -1,0 +1,146 @@
+// Scroll views and lists with the controls of MYLA-1186 inside
+// (MYLA-1187): a text field in a list's row keeps its caret by key, and
+// the controls in a scroll view are brought into view when Tab focuses
+// them; trees and numbers on both runners.
+
+import std.test as t
+from std.window import Key, Event, modifiers
+import ui
+from ui import by, Model, Context, Job, View, Rect, vstack, hstack, text, constant
+from ui import text_field, stepper, picker, slider, checkbox, scroll_view, list
+
+// ---- a text field in each row of a list -------------------------------------
+
+#derive(Eq)
+enum NMsg { Note(int, str), Insert(int) }
+
+struct Notes {
+    ids: [int],
+    notes: [int: str],
+}
+
+impl Model<NMsg, ()> for Notes {
+    fun update(var self, msg: NMsg, cx: Context<NMsg, ()>) -> [Job] {
+        match msg {
+            Note(id, s) => { self.notes[id] = s }
+            Insert(id) => { self.ids.insert(0, id) }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<NMsg, ()>) -> View {
+        let notes = self.notes
+        return list(self.ids, (id) => id) { (id) =>
+            hstack {
+                text(f"Item {id}")
+                text_field(f"note {id}", cx.bind(notes.get(id).unwrap_or(""), (s) => NMsg.Note(id, s)))
+            }
+            .padding(h: 8, v: 0)
+        }
+        .row_height(40)
+        .id("notes")
+        .frame(width: 300, height: 200)
+    }
+}
+
+fun notes_app() -> ui.TestApp<Notes, NMsg, ()> {
+    var ids: [int] = []
+    for i in 0..50 {
+        ids.push(i)
+    }
+    return ui.test(Notes { ids: ids, notes: [:] }, ()).size(300, 200)
+}
+
+#test
+async fun a_text_field_in_a_row_keeps_its_caret_by_key() {
+    var app = notes_app()
+    await app.type_into(by.label("note 3"), "ab")
+    await app.key(Key.Left)
+    t.expect_eq(app.model().notes.get(3).unwrap_or(""), "ab")
+    // an item inserted at the top: row 3 moves down a row, its field keeps
+    // the text, the focus and the caret between `a` and `b`
+    var m = app.rt.model
+    m.ids.insert(0, 1000)
+    app.rt.model = m
+    app.rt.model_dirty = true
+    t.expect(app.find(by.label("note 3")).focused)
+    // (row 4 starts at 160; the field is centred in its 40 points)
+    t.expect_eq(f"{app.find(by.label("note 3")).rect.y}", "166")
+    await app.send(Event.Text("X"))
+    t.expect_eq(app.model().notes.get(3).unwrap_or(""), "aXb")
+    // a wheel's notch within the rows built: still the same field
+    await app.scroll(by.id("notes"), 0.0, 0.5)
+    await app.send(Event.Text("Y"))
+    t.expect_eq(app.model().notes.get(3).unwrap_or(""), "aXYb")
+    t.expect_eq(app.model().notes.get(1000).unwrap_or(""), "")
+}
+
+// ---- the controls in a scroll view ------------------------------------------
+
+#derive(Eq)
+enum CMsg { Name(str), Count(int), Size(str), Level(float), Agree(bool) }
+
+struct Form {
+    name: str,
+    count: int,
+    size: str,
+    level: float,
+    agree: bool,
+}
+
+impl Model<CMsg, ()> for Form {
+    fun update(var self, msg: CMsg, cx: Context<CMsg, ()>) -> [Job] {
+        match msg {
+            Name(s) => { self.name = s }
+            Count(n) => { self.count = n }
+            Size(s) => { self.size = s }
+            Level(x) => { self.level = x }
+            Agree(b) => { self.agree = b }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<CMsg, ()>) -> View {
+        return scroll_view(spacing: 120) {
+            text("Settings")
+            text_field("Name", cx.bind(self.name, CMsg.Name)).id("name")
+            stepper("Count", cx.bind(self.count, CMsg.Count), min: 0, max: 9).id("count")
+            picker("Size", cx.bind(self.size, CMsg.Size), ["S", "M", "L"], (s) => s).id("size")
+            slider(cx.bind(self.level, CMsg.Level)).id("level")
+            checkbox("Agree", cx.bind(self.agree, CMsg.Agree)).id("agree")
+        }
+        .id("form")
+        .frame(width: 260, height: 120)
+    }
+}
+
+fun inside(r: Rect, view: Rect) -> bool {
+    return r.y >= view.y - 0.01 && r.max_y() <= view.max_y() + 0.01
+}
+
+#test
+async fun focus_brings_each_control_into_view() {
+    var app = ui.test(Form { name: "", count: 0, size: "M", level: 0.5, agree: false }, ()).size(260, 120)
+    let view = app.find(by.id("form")).rect
+    // the view first, then each control in turn, each brought into view
+    await app.key(Key.Tab)
+    t.expect(app.find(by.id("form")).focused)
+    for id in ["name", "count", "size", "level", "agree"] {
+        await app.key(Key.Tab)
+        let n = app.find(by.id(id))
+        t.expect(n.focused)
+        if !inside(n.rect, view) {
+            t.fail(f"{id} at {n.rect} is outside the view {view} (offset {app.find(by.id("form")).value})")
+        }
+    }
+    // and they work there: the checkbox flips, back up the stepper steps
+    await app.key(Key.Char(' '))
+    t.expect(app.model().agree)
+    for i in 0..3 {
+        await app.key(Key.Tab, modifiers(true, false, false, false))
+    }
+    t.expect(app.find(by.id("count")).focused)
+    t.expect(inside(app.find(by.id("count")).rect, view))
+    await app.key(Key.Up)
+    t.expect_eq(app.model().count, 1)
+}

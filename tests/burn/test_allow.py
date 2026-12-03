@@ -103,7 +103,7 @@ class Allow(unittest.TestCase):
     def test_a_name_no_warning_has(self):
         err, code = self.check(TWO.replace("ATTR", "#allow(primitive, unused)\n"))
         self.assertEqual(code, 0, err)
-        self.assertIn("'unused' is no warning's name: '#allow' takes 'primitive' and 'reentrancy'", err)
+        self.assertIn("'unused' is no warning's name: '#allow' takes 'primitive', 'reentrancy' and 'unused_result'", err)
         # on an impl block: once, not once per method
         err, code = self.check(IMPL.replace("ATTR", "#allow(unused)\n").replace("    fun now", "    fun other(self) -> int {\n        return 1\n    }\n\n    #allow(primitive)\n    fun now"))
         self.assertEqual((err.count("is no warning's name"), code), (1, 0), err)

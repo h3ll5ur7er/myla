@@ -107,6 +107,8 @@ class TestNewProject(_Layout):
 
         proc = self.run_in(root, "run")
         self.assertEqual((proc.stdout, proc.stderr, proc.returncode), ("Hello from hello!\n", "", 0))
+        proc = self.run_in(root, "interp")
+        self.assertEqual((proc.stdout, proc.stderr, proc.returncode), ("Hello from hello!\n", "", 0))
         proc = self.run_in(root, "test")
         self.assertEqual((proc.stderr, proc.returncode), ("", 0))
         self.assertEqual(proc.stdout, "== src/main.my\nPASS  greeting #1\n\n1/1 passed in 1 file.\n")
@@ -116,7 +118,8 @@ class TestNewProject(_Layout):
         proc = self.run_in(root, "build")
         self.assertEqual((proc.stdout, proc.stderr, proc.returncode), ("", "", 0))
         binary = os.path.join(root, "build", "hello" + EXE)
-        self.assertEqual(os.listdir(os.path.join(root, "build")), ["hello" + EXE])
+        # (and `run`'s cache, MYLA-1180)
+        self.assertEqual(sorted(os.listdir(os.path.join(root, "build"))), ["hello" + EXE, "run"])
         run = subprocess.run([binary], capture_output=True, text=True)
         self.assertEqual(run.stdout, "Hello from hello!\n")
 

@@ -1598,7 +1598,7 @@ fun main() {
     print(errno_text(256 + 39))
     print(errno_text(256 + 1392))
     print(errno_text(34))
-    write_to_file("text.exe", "not a program")
+    let _ = write_to_file("text.exe", "not a program")  // the run below fails if it didn't
     match command(".\\text.exe").output() {
         Ok(_) => print("ran")
         Err(SpawnError.Other(n)) => print(f"not a program: Other({n}): {SpawnError.Other(n)}")
@@ -2367,8 +2367,9 @@ class HostModules(unittest.TestCase):
                              cwd=cwd or self.tmp, timeout=600)
         return ran.stdout.decode(), ran.stderr.decode(), ran.returncode
 
-    def test_run(self):
-        self.assertEqual(self.myla("run", "p.my"), ("a\nx86_64-windows\ntrue\n", "", 0))
+    def test_interp(self):
+        # (`interp`: `run` builds, MYLA-1180, with LLVM's tools, which Wine has none of)
+        self.assertEqual(self.myla("interp", "p.my"), ("a\nx86_64-windows\ntrue\n", "", 0))
 
     def test_test_interpreted(self):
         self.assertEqual(self.myla("test", "t.my"), ("PASS  up #1\nPASS  under_temp #1\n\n2/2 passed.\n", "", 0))

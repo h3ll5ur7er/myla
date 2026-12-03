@@ -153,8 +153,8 @@ class TestWriteToFileParity(unittest.TestCase):
             "        Err(e) => print(-1),\n"
             "    }\n"
             f'    match read_to_string("{path}") {{\n'
-            "        Ok(s) => write(1, s),\n"
-            '        Err(e) => write(2, "read-fail"),\n'
+            "        Ok(s) => { let _ = write(1, s) },\n"
+            '        Err(e) => { let _ = write(2, "read-fail") },\n'
             "    }\n"
             "}\n",
         )

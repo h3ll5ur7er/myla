@@ -107,7 +107,7 @@ class DefaultParams(unittest.TestCase):
 
     def test_in_the_interpreter_and_natively(self):
         path = self.write("defaults.my", _PROGRAM)
-        proc = subprocess.run([self.myla, "run", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True,
+        proc = subprocess.run([self.myla, "interp", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True,
                               timeout=60)
         self.assertEqual((proc.stdout, proc.stderr, proc.returncode), (_WANT, "", 0))
         exe = os.path.join(self.tmp.name, "defaults")
@@ -122,7 +122,7 @@ class DefaultParams(unittest.TestCase):
         # was a syntax error before D136)
         path = self.write("split.my", "fun f(x: Option<int>= None) -> int {\n    return match x { Some(v) => v, None => -1 }\n}\n\n"
                                       "fun main() {\n    print(f())\n    print(f(Some(4)))\n}\n")
-        proc = subprocess.run([self.myla, "run", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
+        proc = subprocess.run([self.myla, "interp", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
         self.assertEqual((proc.stdout, proc.stderr, proc.returncode), ("-1\n4\n", "", 0))
 
     def test_calls_in_test_cases_leave_out_defaults(self):

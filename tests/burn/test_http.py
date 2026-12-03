@@ -657,7 +657,7 @@ class MylaServer(unittest.TestCase):
             checked = os.path.join(tmp, "server-checked")
             native_build(Program(path), checked, checked=True)
             forms = {
-                "interpreted": ([selfhost_tool("main"), "run", path, str(SERVER_REQUESTS), "--stdlib", STDLIB_ROOT],
+                "interpreted": ([selfhost_tool("main"), "interp", path, str(SERVER_REQUESTS), "--stdlib", STDLIB_ROOT],
                                 None),
                 "built": run_argv(binary, binary, [str(SERVER_REQUESTS)]),
                 "built --checked": run_argv(checked, checked, [str(SERVER_REQUESTS)]),
@@ -715,7 +715,7 @@ class KeepAlive(unittest.TestCase):
             native_build(Program(path), binary)
             args = ["400", "4000"]
             forms = {
-                "interpreted": ([selfhost_tool("main"), "run", path, *args, "--stdlib", STDLIB_ROOT], None),
+                "interpreted": ([selfhost_tool("main"), "interp", path, *args, "--stdlib", STDLIB_ROOT], None),
                 "built": run_argv(binary, binary, args),
             }
             for name, (argv, exe) in forms.items():
@@ -956,7 +956,7 @@ class TimeLimits(unittest.TestCase):
             native_build(Program(path), os.path.join(tmp, "times"))
         binary = os.path.join(tmp, "times")
         return {
-            "interpreted": ([selfhost_tool("main"), "run", path, *args, "--stdlib", STDLIB_ROOT], None),
+            "interpreted": ([selfhost_tool("main"), "interp", path, *args, "--stdlib", STDLIB_ROOT], None),
             "built": run_argv(binary, binary, args),
         }
 

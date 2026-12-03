@@ -2,7 +2,7 @@
 
 These pin down end-to-end behavior (lexer -> parser -> checker -> interpreter)
 and double as living documentation of what each example prints. The
-self-hosted interpreter (`myla run`) runs them; the table is the expectation
+self-hosted interpreter (`myla interp`, `myla run` before MYLA-1180) runs them; the table is the expectation
 (it was checked with the Python interpreter until MYLA-219).
 """
 import os
@@ -338,12 +338,18 @@ EXPECTED = {
         "'→' from face 0, glyph 0; 63.67 px wide\n"
     ),
     "calls.my": "12pt bold red\n9pt gray\n12pt black\n[note!]\ntyped q\none / two / three / four\n",
+    "ui_counter.my": "count 2, 1 pictures\n",
+    "ui_todo.my": "3 items, 2 left, 1 pictures\n",
+    "ui_converter.my": "100 °C = 212 °F, 1 pictures\n",
+    "ui_settings.my": "Ada: dark, notifications on, sounds on at 40 %, text 15 pt, 1 pictures\n",
+    "ui_timer.my": "1 s, 0:00.0 left, running false\n",
+    "ui_notes.my": "Welcome, Ideas, Groceries; 3 saved in 1 write, 0 unsaved\n",
 }
 
 def run_file(path: str) -> str:
-    """What `myla run path` prints; it must succeed without diagnostics."""
+    """What `myla interp path` prints; it must succeed without diagnostics."""
     out, err, code = selfhost_run(path)
-    assert (err, code) == ("", 0), f"myla run {os.path.basename(path)} failed ({code}):\n{err}"
+    assert (err, code) == ("", 0), f"myla interp {os.path.basename(path)} failed ({code}):\n{err}"
     return out
 
 

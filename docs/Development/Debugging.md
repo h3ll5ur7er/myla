@@ -272,6 +272,6 @@ Without running it: `gdb prog.exe` (`info line`, `break main.my:7`, `info scope`
 
 ## Other tools
 
-- `myla run` reports a runtime error with the values in the message and the source line; a native binary prints the message without the values and the position ([[MYLA-17]], [[MYLA-65]]).
+- `myla interp` reports a runtime error with the values in the message and the source line (`myla run` prints what the binary prints); a native binary prints the message without the values and the position ([[MYLA-17]], [[MYLA-65]]).
 - `build/stage3 file.my lib > file.s` writes the generated assembly (`myla build` removes it), `build/stage3 file.my lib --emit-ir` the IR instead ([[Architecture/IR]]); `build/stage3` is `selfhost/gen_main.my` compiled. The drivers of the self-hosting gates dump the front end's view of a file once built with `build/myla build`: `selfhost/lex_main.my` the canonical tokens, `selfhost/parse_main.my` the canonical AST ([[Architecture/Self-hosted-compiler]]).
 - `readelf --debug-dump=decodedline ./binary` lists the line table that `-g` produced, `readelf --debug-dump=info ./binary` the functions, variables and types; `llvm-dwarfdump --debug-line` and `--debug-info` do on a Windows `.exe` too.

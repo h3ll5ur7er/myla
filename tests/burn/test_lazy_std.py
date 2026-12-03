@@ -156,7 +156,7 @@ class ImportedStdBodies(unittest.TestCase):
     def test_a_body_nobody_calls_is_not_read(self) -> None:
         for lib in (self.lib, self.plib):
             path = self.calling('text.fill("a b c", 3)')
-            for cmd in ("check", "run"):
+            for cmd in ("check", "interp"):
                 proc = self.myla_cmd(cmd, path, lib=lib)
                 self.assertEqual((proc.stderr, proc.returncode), ("", 0), (cmd, lib))
             if CAN_BUILD_NATIVE:
@@ -224,7 +224,7 @@ class ImportedStdBodies(unittest.TestCase):
         self.write("own_attr/attr_793.my", text)
         for path in (self.write("attr.my", "import std.attr_793 as a\n\nfun main() {\n    print(a.twice_793(21))\n}\n"),
                      self.write("own_attr/main.my", "from .attr_793 import twice_793\n\nfun main() {\n    print(twice_793(21))\n}\n")):
-            for cmd in ("check", "run"):
+            for cmd in ("check", "interp"):
                 with self.subTest(path=path, cmd=cmd):
                     proc = self.myla_cmd(cmd, path)
                     self.assertEqual((proc.stdout, proc.returncode), ("", 1))
@@ -234,7 +234,7 @@ class ImportedStdBodies(unittest.TestCase):
         self.write("own_attr/ok_793.my", "pub struct P { a: int }\n\nimpl P {\n    #test(P { a: 1 })[1]\n    fun get(self) -> int {\n"
                    "        return self.a\n    }\n}\n\n#test(2)[4]\npub fun twice(x: int) -> int {\n    return x + x\n}\n")
         path = self.write("own_attr/ok.my", "from .ok_793 import twice\n\nfun main() {\n    print(twice(21))\n}\n")
-        proc = self.myla_cmd("run", path)
+        proc = self.myla_cmd("interp", path)
         self.assertEqual((proc.stdout, proc.stderr), ("42\n", ""))
 
     def test_a_programs_own_module_is_read_whole(self) -> None:
@@ -264,7 +264,7 @@ class ImportedStdBodies(unittest.TestCase):
                     os.makedirs(os.path.join(root, d), exist_ok=True)
                     self.write(f"{own}/{d}/helper.my", text)
                     path = self.write(f"{own}/main.my", f"from .{d.replace('/', '.')}.helper import ok\n\nfun main() {{\n    print(ok())\n}}\n")
-                    for cmd in ("check", "run"):
+                    for cmd in ("check", "interp"):
                         proc = self.myla_cmd(cmd, path)
                         self.assertEqual(proc.returncode, 1, (cmd, proc.stdout))
                         self.assertTrue(proc.stderr.startswith(want), proc.stderr)

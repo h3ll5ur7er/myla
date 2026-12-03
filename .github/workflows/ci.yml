@@ -309,7 +309,7 @@ jobs:
             name=$(basename "$f" .my)
             [ "$name" = args ] && continue    # argv[0] differs: the binary's path
             build/myla build "$f" -o "build/ex_$name" || { echo "build failed: $f"; fail=1; continue; }
-            want=$(build/myla run "$f" < /dev/null 2>&1; echo "exit $?")
+            want=$(build/myla interp "$f" < /dev/null 2>&1; echo "exit $?")
             got=$("build/ex_$name" < /dev/null 2>&1; echo "exit $?")
             [ "$want" = "$got" ] || { echo "differs: $f"; fail=1; }
           done
@@ -426,7 +426,7 @@ jobs:
           for f in examples/*.my; do
             name=$(basename "$f" .my)
             build/myla.exe build "$f" -o "build/ex_$name.exe" || { echo "build failed: $f"; fail=1; continue; }
-            want=$(build/myla.exe run "$f" < /dev/null 2>&1; echo "exit $?")
+            want=$(build/myla.exe interp "$f" < /dev/null 2>&1; echo "exit $?")
             got=$("build/ex_$name.exe" < /dev/null 2>&1; echo "exit $?")
             [ "$want" = "$got" ] || { echo "differs: $f"; diff <(echo "$want") <(echo "$got") | head -20 || true; fail=1; }
           done

@@ -26,6 +26,21 @@ Since then (2026-12-01) the owner decided that the window layer is a std module 
 
 [TOC]
 
+## Built in round 9 (2026-12-03)
+
+The framework's core was built in round 9 ([[MYLA-1182]] to [[MYLA-1185]], at `73b8fc72`): [[Architecture/UI]] is what exists, [[Language/UI-library]] its API, [[Tutorial/Building-a-user-interface]] the guide, and `examples/ui_*.my` six programs written against it ([[MYLA-1188]], whose first user's notes list what was awkward). This plan's pages are left as they were written.
+
+**As planned:** a non-generic `View` whose actions are erased by closures (D351); a model with messages, `update` returning jobs and never waiting, one UI task that owns the model, an inbox that is a `task.Channel` ([[Project/GUI-plan/Concurrency]], D354); views as values with lower-case functions and modifiers as methods (decision 6); tiers 1 and 2 of [[Project/GUI-plan/Syntax-with-grammar-change]], built in round 8 (D315 to D321), which the framework's signatures use throughout, so its code reads as the tier 2 sketch does; `Binding<T>` with a two-way `map` ([[Project/GUI-plan/Data-bindings]]); themes as data read from TOML, roles for colours and fonts, inherited attributes and button styles as functions of the button's state ([[Project/GUI-plan/Styling]]); SwiftUI's layout protocol; the retained element tree with keys; Myla drawing every pixel, a display list and damage rectangles (phases 2 and 3); the test levels 1 to 4 of [[Project/GUI-plan/Testing-and-automation]] (`#test` on `update`, the driver over the semantic tree, pictures); dependencies as a value beside the model, `Model<M, D>` and `cx.deps` ([[Project/GUI-plan/Dependency-injection]]).
+
+**Different from the plan:**
+
+- **Where it lives** (decision 1): `lib/ui`, a second library root beside `lib/std` that the toolchain carries ([[MYLA-1181]]), not a package; the owner's choice of 2026-12-02.
+- **How `myla run` runs it** (decision 8): no display-list primitive; `myla run` builds every program and `myla interp` interprets ([[MYLA-1180]]). Interpreted, a frame still takes seconds.
+- **The context** is `Context<M, D>` (`cx.send(.Increment)`, `cx.bind(self.name, Msg.Rename)`), not `Ui<Msg>` with `ui.send_text`; a variant names the function that builds it (D319), so the plan's lambdas went.
+- **Window events** are read by the UI task from the window, not posted to the inbox; std.window has no waker yet, so a message from outside a job is seen at the next window event ([[MYLA-1190]]).
+- **Jobs** run in the run's `task.group` as `job`, `keyed_job` (the latest wins) and `cx.perform`, not through `task.workers`; under the test driver they run only in `settle()` (D355).
+- **Not built yet:** state that belongs to a view (decisions 3 and 4, with private fields, [[MYLA-433]]), tier 3's `view` declaration, scroll views and lists ([[MYLA-1187]]), most controls ([[MYLA-1186]]), named styles and the platform look, animation, level 5 of testing (the automation server), record and replay, accessibility, input methods; the targets past X11 and Windows' user32 (decision 7).
+
 ## The short answers
 
 **1. Planned tasks to finish first** ([[Project/GUI-plan/Prerequisites]]). Before any GUI code: round 7's review queue closed (the native memory and place-write bugs are in exactly the code shapes a view tree uses; the fixes are in master and wave A's proposals were accepted as D263 to D278, but the tasks still wait in review), the design round on what std is and how code is chosen per target ([[MYLA-245]]), leading-dot continuation ([[MYLA-589]]) and private fields ([[MYLA-433]]). Before the first real window: one Linux platform layer ([[MYLA-758]], built since and in review) and the poller in Myla's terms ([[MYLA-265]], [[MYLA-885]]). The C FFI ([[MYLA-166]]), macOS ([[MYLA-164]]) and wasm exports ([[MYLA-241]]) gate single platforms, not the start.
@@ -114,7 +129,7 @@ In the order they block work. Each has a recommendation on the page that discuss
 | 5 | **Grammar**: none, tier 1, tier 2 or tier 3 | Tier 1 before the framework's API is published (named arguments change every signature); tiers 2 and 3 after the framework has been used without them |
 | 6 | **Names**: `vstack` and `text` (Myla's convention for functions) or `VStack` and `Text` (SwiftUI's look) | Lower-case for functions; capitalised only where a `view` declaration makes them types (tier 3) |
 | 7 | **The first targets** | A headless target that draws into a `Canvas` (and the terminal, off the critical path), then X11 on Linux, Windows, the browser, then Wayland and macOS |
-| 8 | **How `myla run` runs a GUI program**: std.draw is pure Myla (D313), so interpreted it paints a frame in 9 s. Build and run natively, compiled std modules under the interpreter, a display-list primitive, or wait for a faster interpreter ([[Project/GUI-plan/Rendering#under-the-interpreter]]) | A display-list primitive for the framework, and `myla run` building natively (0.4 s for the probe) until it exists |
+| 8 | **How `myla run` runs a GUI program**: std.draw is pure Myla (D313), so interpreted it paints a frame in 9 s. Build and run natively, compiled std modules under the interpreter, a display-list primitive, or wait for a faster interpreter ([[Project/GUI-plan/Rendering#under-the-interpreter]]) | A display-list primitive for the framework, and `myla run` building natively (0.4 s for the probe) until it exists. The owner chose `myla run` building for every program (2026-12-02): [[MYLA-1180]], `myla interp` the interpreter |
 
 ## Proposed phases
 

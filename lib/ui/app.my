@@ -1,0 +1,516 @@
+// The app loop (MYLA-1184, docs/Architecture/UI.md, D354): a model with
+// messages. One UI task owns the model; one inbox (a `task.Channel`) takes
+// the messages of actions, senders and jobs; the window's events are read
+// by the same task. `update` never waits: work that takes time is a job it
+// returns, run as a task of the run's group. A rebuild and a frame happen
+// only when something changed, and only the damaged rectangles are painted.
+
+import std.task as task
+import std.font as font
+import std.fs as fs
+import std.image as image
+import std.window as window
+from std.task import Group, TaskId
+from std.window import Window, Event, Waker
+from std.image import Image8
+from .theme import Theme, Color, light
+from .view import View, Action, Env, env, empty
+from .element import Element, matcher, no_element
+from .layout import Node, Engine, engine, lay_out, NEVER
+from .paint import Painter, painter
+from .events import Interaction, interaction
+from .binding import Binding
+from .scroll import Blit, scroll_damage
+
+// What reaches the UI task: a message, or the end of a job (internal).
+pub enum Input<M> {
+    Message(M)
+    Done(int)
+}
+
+// Work `update` asks for: an async closure run as a task of its own. A job
+// with a key cancels the running job of that key first (the latest wins).
+pub struct Job {
+    key: str,
+    run: async () -> (),
+}
+
+pub fun job(f: async () -> ()) -> Job {
+    return Job { key: "", run: f }
+}
+
+pub fun keyed_job(key: str, f: async () -> ()) -> Job {
+    return Job { key: key, run: f }
+}
+
+// A way back to the UI task for a job, a task or an actor: `await
+// s.post(x)` posts the message made of `x`.
+pub struct Sender<T> {
+    post: async (T) -> (),
+}
+
+// What `update` and `body` are given: the way to make actions, senders,
+// bindings and jobs that post to the inbox, and the program's dependencies
+// (`deps`). `inbox` and `waker` (the window's, which every post wakes:
+// MYLA-1190) are internal.
+pub struct Context<M, D> {
+    inbox: task.Channel<Input<M>>,
+    deps: D,
+    waker: Option<Waker>,
+}
+
+// The UI task's window woken after a post to its inbox, so that its loop
+// sees the post at once (MYLA-1190).
+fun wake(waker: Option<Waker>) {
+    if let Some(k) = waker {
+        k.wake()
+    }
+}
+
+impl<M, D> Context<M, D> {
+    // An action that posts `m`.
+    fun send(self, m: M) -> Action {
+        let inbox = self.inbox
+        let waker = self.waker
+        return Action { fire: async () => {
+            let r = await inbox.send(Input.Message(m))
+            wake(waker)
+        } }
+    }
+
+    // A sender that posts the message `f` makes of what it is given.
+    fun sender<T>(self, f: (T) -> M) -> Sender<T> {
+        let inbox = self.inbox
+        let waker = self.waker
+        return Sender { post: async (x: T) => {
+            let r = await inbox.send(Input.Message(f(x)))
+            wake(waker)
+        } }
+    }
+
+    // The value `value` and, for a new one, the action posting `to(new)`.
+    fun bind<T>(self, value: T, to: (T) -> M) -> Binding<T> {
+        let inbox = self.inbox
+        let waker = self.waker
+        return Binding { value: value, set: (x: T) => Action { fire: async () => {
+            let r = await inbox.send(Input.Message(to(x)))
+            wake(waker)
+        } } }
+    }
+
+    // A job that runs `f` and posts the message `to` makes of its result.
+    fun perform<T>(self, f: async () -> T, to: (T) -> M) -> Job {
+        let inbox = self.inbox
+        let waker = self.waker
+        return job(async () => {
+            let v = await f()
+            let r = await inbox.send(Input.Message(to(v)))
+            wake(waker)
+        })
+    }
+}
+
+// A context with no dependencies whose inbox nobody reads: for `#test`
+// cases of `update` and `body`.
+pub fun context_for_tests<M>() -> Context<M, ()> {
+    let inbox: task.Channel<Input<M>> = task.unbounded()
+    return Context { inbox: inbox, deps: (), waker: None }
+}
+
+// A program's model: `update` applies a message (and may ask for jobs),
+// `body` describes the window.
+pub trait Model<M, D> {
+    fun update(var self, msg: M, cx: Context<M, D>) -> [Job]
+    fun body(self, cx: Context<M, D>) -> View
+}
+
+// How a run starts: the window's title and size in points, the theme, the
+// font (None: the system's default family if one is found, else std.draw's
+// bitmap font), and `font_path` to read one from a file.
+pub struct Options {
+    title: str,
+    width: int,
+    height: int,
+    theme: Theme,
+    face: Option<font.Font>,
+    font_path: str,
+}
+
+pub fun options() -> Options {
+    return Options { title: "Myla", width: 480, height: 320, theme: light(), face: None, font_path: "" }
+}
+
+impl Options {
+    fun title(self, t: str) -> Options {
+        var o = self
+        o.title = t
+        return o
+    }
+
+    fun size(self, w: int, h: int) -> Options {
+        var o = self
+        o.width = w
+        o.height = h
+        return o
+    }
+
+    fun theme(self, t: Theme) -> Options {
+        var o = self
+        o.theme = t
+        return o
+    }
+
+    fun face(self, f: font.Font) -> Options {
+        var o = self
+        o.face = Some(f)
+        return o
+    }
+
+    fun font_file(self, path: str) -> Options {
+        var o = self
+        o.font_path = path
+        return o
+    }
+}
+
+// The font a run uses: the one given, the file named, the system's
+// default family, or none.
+pub fun face_of(o: Options) -> Option<font.Font> {
+    if o.face.is_some() {
+        return o.face
+    }
+    var path = o.font_path
+    var index = 0
+    if path.len() == 0 {
+        if let Some(info) = font.find("", 400, false) {
+            path = info.path
+            index = info.index
+        }
+    }
+    if path.len() == 0 {
+        return None
+    }
+    let Ok(bytes) = fs.read_bytes(path) else {
+        return None
+    }
+    return font.parse(bytes, index).ok()
+}
+
+// A run's state (internal; the test driver works it step by step): the
+// model, the last body, the element tree, the nodes shown, the interaction,
+// the canvas, the jobs.
+pub struct Runtime<S, M, D> {
+    model: S,
+    cx: Context<M, D>,
+    env: Env,
+    body: View,
+    have_body: bool,
+    element: Element,
+    next_eid: int,
+    engine: Engine,
+    nodes: [Node],
+    ui: Interaction,
+    painter: Painter,
+    width: int,
+    height: int,
+    model_dirty: bool,
+    look_dirty: bool,
+    full: bool,
+    damage: [image.Rect],
+    pending: [Job],
+    running: [int: bool],
+    keyed: [str: (int, TaskId)],
+    next_job: int,
+    rebuilds: int,
+    frames: int,
+    clock: int64,
+    wake: int64,
+    blits: [Blit],
+}
+
+// A runtime for `model` with `deps`, in a window of `width` by `height`
+// pixels at `scale`.
+pub fun runtime<S: Model<M, D>, M, D>(model: S, deps: D, theme: Theme, face: Option<font.Font>, width: int, height: int, scale: float) -> Runtime<S, M, D> {
+    let inbox: task.Channel<Input<M>> = task.unbounded()
+    let e = env(theme, scale, face)
+    return Runtime { model: model, cx: Context { inbox: inbox, deps: deps, waker: None }, env: e, body: empty(),
+                     have_body: false, element: no_element(), next_eid: 0, engine: engine(), nodes: [], ui: interaction(),
+                     painter: painter(width, height, scale, face, theme.color(Color.Window)), width: width, height: height,
+                     model_dirty: true, look_dirty: true, full: true, damage: [], pending: [], running: [:], keyed: [:],
+                     next_job: 0, rebuilds: 0, frames: 0, clock: 0i64, wake: NEVER, blits: [] }
+}
+
+impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
+    // Whether a frame is wanted: something changed, or damage waits.
+    fun dirty(self) -> bool {
+        return self.model_dirty || self.look_dirty || self.full || self.damage.len() > 0 || self.blits.len() > 0
+    }
+
+    // Whether the tree is behind the model or the looks.
+    fun stale(self) -> bool {
+        return self.model_dirty || self.look_dirty || !self.have_body
+    }
+
+    // The message `m` applied: its jobs kept to be started.
+    fun apply(var self, m: M) {
+        var model = self.model
+        let jobs = model.update(m, self.cx)
+        self.model = model
+        self.pending.extend(jobs)
+        self.model_dirty = true
+    }
+
+    // What the inbox holds now, taken: the number of messages applied.
+    async fun drain(var self) -> int {
+        var n = 0
+        while true {
+            match await self.cx.inbox.try_recv() {
+                Ok(i) => {
+                    match i {
+                        Message(m) => {
+                            self.apply(m)
+                            n += 1
+                        }
+                        Done(id) => { self.running.remove(id) }
+                    }
+                }
+                Err(_) => { return n }
+            }
+        }
+        return n
+    }
+
+    // One input taken (a wait's result).
+    fun take(var self, i: Input<M>) {
+        match i {
+            Message(m) => { self.apply(m) }
+            Done(id) => { self.running.remove(id) }
+        }
+    }
+
+    // The jobs asked for, started in the group `g`.
+    async fun start_jobs(var self, g: Group<()>) {
+        let jobs = self.pending
+        self.pending = []
+        for j in jobs {
+            self.next_job += 1
+            let id = self.next_job
+            if j.key.len() > 0 {
+                if let Some((old, tid)) = self.keyed.get(j.key) {
+                    let c = await g.cancel(tid)
+                    self.running.remove(old)
+                }
+            }
+            let inbox = self.cx.inbox
+            let waker = self.cx.waker
+            let run = j.run
+            self.running[id] = true
+            let tid = await g.spawn(async () => {
+                await run()
+                let r = await inbox.send(Input.Done(id))
+                wake(waker)
+            })
+            if j.key.len() > 0 {
+                self.keyed[j.key] = (id, tid)
+            }
+        }
+    }
+
+    // A window event that isn't a frame: the size, or input to the tree,
+    // whose actions are fired (their messages then wait in the inbox).
+    async fun event(var self, e: Event) {
+        match e {
+            Resize(w, h, s) => {
+                self.width = w
+                self.height = h
+                self.env.scale = s
+                self.painter = painter(w, h, s, self.env.face, self.env.theme.color(Color.Window))
+                self.full = true
+                self.look_dirty = true
+            }
+            _ => {
+                // input goes to the tree as it now is
+                if self.stale() {
+                    self.rebuild()
+                }
+                var ui = self.ui
+                ui.changed = false
+                ui.now = self.clock
+                let actions = ui.handle(self.nodes, e, self.env.scale)
+                self.ui = ui
+                if ui.changed {
+                    self.look_dirty = true
+                }
+                for a in actions {
+                    await a.fire()
+                }
+            }
+        }
+    }
+
+    // The tree rebuilt (the model's body only if the model changed), laid
+    // out, and its damage added.
+    fun rebuild(var self) {
+        if self.model_dirty || !self.have_body {
+            self.body = self.model.body(self.cx)
+            self.have_body = true
+        }
+        self.env.now = self.clock
+        let k = self.env.scale
+        // twice when a list's rows didn't cover what it shows (ui/list.my)
+        var passes = 0
+        while passes < 2 {
+            var m = matcher(self.next_eid, self.ui.marks)
+            m.scroll = self.ui.scroll
+            let (rv, el) = m.resolve(self.body, self.env, self.element)
+            self.next_eid = m.next
+            self.element = el
+            var g = self.engine
+            g.focused = self.ui.marks.focused
+            g.fields = self.ui.fields
+            g.scroll = self.ui.scroll
+            g.scroll.again = false
+            g = lay_out(g, rv, (self.width as float) / k, (self.height as float) / k, self.env)
+            self.engine = g
+            self.ui.fields = g.fields
+            self.ui.scroll = g.scroll
+            self.wake = m.wake.min(g.wake)
+            passes = if g.scroll.again { passes + 1 } else { 2 }
+        }
+        let old = self.nodes
+        self.nodes = self.engine.nodes
+        if self.full {
+            self.damage = [image.rect(0, 0, self.width, self.height)]
+            self.blits = []
+        } else {
+            // a scroll view that only scrolled moves its pixels first
+            let (bl, dm) = scroll_damage(old, self.nodes, k, self.width, self.height, self.damage)
+            self.blits.extend(bl)
+            self.damage.extend(dm)
+        }
+        self.model_dirty = false
+        self.look_dirty = false
+        self.rebuilds += 1
+    }
+
+    // The frame clock at `now` ns: what is drawn by it (a caret's blink, an
+    // animation) changes when its time comes.
+    fun tick(var self, now: int64) {
+        self.clock = now
+        if now >= self.wake {
+            self.look_dirty = true
+        }
+    }
+
+    // A frame: rebuilt if anything changed, the damage painted; the picture
+    // and the rectangles to show (none: nothing to show).
+    fun frame(var self) -> (Image8, [image.Rect]) {
+        if self.stale() || (self.full && self.damage.len() == 0) {
+            self.rebuild()
+        }
+        var rs: [image.Rect] = []
+        for b in self.blits {
+            self.painter.canvas.scroll(b.rect, b.dx, b.dy)
+            rs.push(b.rect)
+        }
+        self.blits = []
+        let painted = self.damage
+        self.damage = []
+        rs.extend(painted)
+        let bg = self.env.theme.color(Color.Window)
+        // painted in place: a copy of the painter would share the canvas, and
+        // the first change would copy all its pixels
+        for r in painted {
+            self.painter.paint_region(self.nodes, bg, r)
+        }
+        if self.full {
+            self.full = false
+        }
+        self.frames += 1
+        return (self.painter.canvas.image, rs)
+    }
+}
+
+// The model run in the window `win` until the window closes or, for a
+// headless window, its events are used up and no job runs: the model and
+// the window as they end. `first` are messages applied before the first
+// frame.
+pub async fun run_on<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first: [M], win: Window) -> (S, Window) {
+    let (w0, h0) = win.size()
+    var rt: Runtime<S, M, D> = runtime(model, deps, o.theme, face_of(o), w0, h0, win.scale())
+    // every post wakes the window's wait (MYLA-1190)
+    var w = win
+    rt.cx.waker = Some(w.waker())
+    for m in first {
+        rt.apply(m)
+    }
+    let done = await task.group(async (g: Group<()>) => await ui_loop<S, M, D>(rt, w, g))
+    return done
+}
+
+// The UI task's loop in the group `g`.
+async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g: Group<()>) -> (S, Window) {
+    var rt = start
+    var w = win
+    await rt.start_jobs(g)
+    while true {
+        // the wait ends at a window event, a frame due or a post to the
+        // inbox (each wakes the window: `Event.Wake`)
+        if rt.wake < NEVER && !w.is_headless() {
+            // what the clock draws (a caret, a progress bar) needs frames
+            w.request_frame()
+        }
+        let next = await w.next_event()
+        match next {
+            None => {
+                if rt.running.len() == 0 || !w.is_headless() {
+                    break
+                }
+                // a headless window's events are used up: wait for the jobs
+                if let Some(i) = await rt.cx.inbox.recv() {
+                    rt.take(i)
+                }
+            }
+            Some(e) => {
+                match e {
+                    Close => {
+                        w.close()
+                        break
+                    }
+                    Wake => {}
+                    Frame(t) => {
+                        rt.tick(t)
+                        if rt.dirty() {
+                            let (img, rs) = rt.frame()
+                            if rs.len() > 0 {
+                                let shown = w.present(img, rs)
+                            }
+                        }
+                    }
+                    _ => { await rt.event(e) }
+                }
+            }
+        }
+        let n = await rt.drain()
+        await rt.start_jobs(g)
+        if rt.dirty() {
+            w.request_frame()
+        }
+    }
+    await g.cancel_all()
+    return (rt.model, w)
+}
+
+// The model run in a window of its own (the system's; headless with
+// `MYLA_WINDOW=headless`), titled and sized by `o`: the model as it ends.
+pub async fun run_with<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first: [M]) -> Result<S, window.WindowError> {
+    let w = window.open(o.title, o.width, o.height)?
+    let (end, _) = await run_on(model, deps, o, first, w)
+    return Ok(end)
+}
+
+// The model run in a window of its own with the default options.
+pub async fun run<S: Model<M, D>, M, D>(model: S, deps: D) -> Result<S, window.WindowError> {
+    let first: [M] = []
+    return await run_with(model, deps, options(), first)
+}

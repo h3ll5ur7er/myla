@@ -141,11 +141,11 @@ class Installed(unittest.TestCase):
         path = os.path.join(self.work, "hello.my")
         with open(path, "w", encoding="utf-8") as fh:
             fh.write("from std.io import println\nfun main() {\n    println(\"x\")\n}\n")
-        self.assertEqual(self.myla("run", path).stdout, "x\n")
-        self.assertEqual(self.myla("run", path, "--stdlib", lib).stdout, "> x\n")
+        self.assertEqual(self.myla("interp", path).stdout, "x\n")
+        self.assertEqual(self.myla("interp", path, "--stdlib", lib).stdout, "> x\n")
         env = dict(self.env, MYLA_STDLIB=lib)
-        self.assertEqual(self.myla("run", path, env=env).stdout, "> x\n")
-        self.assertEqual(self.myla("run", path, env=dict(self.env, MYLA_STDLIB="")).stdout, "x\n")
+        self.assertEqual(self.myla("interp", path, env=env).stdout, "> x\n")
+        self.assertEqual(self.myla("interp", path, env=dict(self.env, MYLA_STDLIB="")).stdout, "x\n")
 
     def test_the_language_server_knows_the_standard_library(self):
         client = _Client([os.path.join(self.bin, "myla-lsp" + EXE)])

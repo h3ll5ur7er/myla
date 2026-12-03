@@ -1,0 +1,35 @@
+// Bindings (MYLA-1184, docs/Project/GUI-plan/Data-bindings.md): a value
+// and the action that sets a new one, handed to a control so that it
+// doesn't know where the value lives. `cx.bind(self.name, Msg.Rename)`
+// makes one; `map` converts it both ways.
+
+from .view import Action, no_action
+
+pub struct Binding<T> {
+    value: T,
+    set: (T) -> Action,
+}
+
+// A value nothing changes (a preview, a disabled control).
+pub fun constant<T>(v: T) -> Binding<T> {
+    return Binding { value: v, set: (x: T) => no_action() }
+}
+
+impl<T> Binding<T> {
+    // The binding seen as a `U`: `to` converts the value, `back` a new `U`
+    // with the old value (for input that doesn't convert).
+    fun map<U>(self, to: (T) -> U, back: (U, T) -> T) -> Binding<U> {
+        let old = self.value
+        let set = self.set
+        return Binding { value: to(old), set: (u: U) => set(back(u, old)) }
+    }
+}
+
+#test
+fun a_mapped_binding_converts_both_ways() {
+    let b = Binding { value: 41, set: (n: int) => no_action() }
+    let s = b.map<str>((n) => f"{n}", (s, old) => if s == "x" { old } else { 7 })
+    assert(s.value == "41")
+    let c = constant("a")
+    assert(c.value == "a")
+}

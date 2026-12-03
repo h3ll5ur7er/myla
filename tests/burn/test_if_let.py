@@ -109,7 +109,7 @@ class IfLet(unittest.TestCase):
 
     def test_in_the_interpreter_and_natively(self):
         path = self.write("iflet.my", _PROGRAM)
-        proc = subprocess.run([self.myla, "run", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True,
+        proc = subprocess.run([self.myla, "interp", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True,
                               timeout=60)
         self.assertEqual((proc.stdout, proc.stderr, proc.returncode), (_WANT, "", 0))
         exe = os.path.join(self.tmp.name, "iflet")

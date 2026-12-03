@@ -2,7 +2,7 @@
 linked, type-checked, and run through both the interpreter and the native
 compiler, which must agree (the core parity guarantee, extended to modules).
 
-The interpreter is the self-hosted one (`myla run`); the native output is also
+The interpreter is the self-hosted one (`myla interp`); the native output is also
 compared with the retired Python interpreter's recorded answer (MYLA-219)."""
 import os
 import tempfile
@@ -158,7 +158,7 @@ class TestModuleIdsFollowTheResolvedPath(unittest.TestCase):
             write_program(os.path.join(idt, "sub"), main)
             for cwd, path in ((tmp, os.path.join("idt", "sub", "main.my")), (os.path.join(idt, "sub"), "main.my")):
                 with self.subTest(cwd=cwd):
-                    proc = subprocess.run([selfhost_tool("main"), "run", path, "--stdlib", STDLIB_ROOT],
+                    proc = subprocess.run([selfhost_tool("main"), "interp", path, "--stdlib", STDLIB_ROOT],
                                           capture_output=True, text=True, cwd=cwd)
                     self.assertEqual((proc.stdout, proc.stderr, proc.returncode), ("outer\ninner\n3\n", "", 0))
                     if CAN_BUILD_NATIVE:
@@ -262,7 +262,7 @@ class TestARootStdFolderIsRefused(unittest.TestCase):
              "from .std.rt import rt_one\nfun main() {\n    print(rt_one())\n}\n", ".std.rt"),
         )
         for module, text, main, dotted in cases:
-            for cmd in ("check", "run", "build"):
+            for cmd in ("check", "interp", "run", "build"):
                 with self.subTest(module=module, cmd=cmd), tempfile.TemporaryDirectory() as tmp:
                     os.makedirs(os.path.join(tmp, "std"))
                     write_program(tmp, text, module)
@@ -281,7 +281,7 @@ class TestARootStdFolderIsRefused(unittest.TestCase):
             os.makedirs(os.path.join(tmp, "sub", "std"))
             write_program(os.path.join(tmp, "sub", "std"), "pub fun exit(code: int) { }\n", "process.my")
             write_program(tmp, "from .sub.std.process import exit\nfun main() {\n    exit(1)\n    print(2)\n}\n")
-            proc = subprocess.run([selfhost_tool("main"), "run", "main.my", "--stdlib", STDLIB_ROOT],
+            proc = subprocess.run([selfhost_tool("main"), "interp", "main.my", "--stdlib", STDLIB_ROOT],
                                   capture_output=True, text=True, cwd=tmp)
             self.assertEqual((proc.returncode, proc.stdout), (0, "2\n"), proc.stderr)
         # and a `sub/std/rt.my` is built as any module
@@ -345,6 +345,77 @@ class TestALibraryRootThroughASymlink(unittest.TestCase):
                     proc = subprocess.run([selfhost_tool("main"), "check", f"{entry}/std/fs.my", "--stdlib", root],
                                           capture_output=True, text=True, cwd=tmp)
                     self.assertEqual((proc.stdout, proc.stderr), ("ok\n", ""))
+
+
+# Only the entry file's entry point is the program's: an imported module's
+# `#main` function is an ordinary function there, as its `#test` cases are
+# skipped (MYLA-1191, D362; MYLA-360). It was taken for the program's own
+# entry point, so the importer's `main` was "both a '#main' function and a
+# function named 'main'".
+ENTRY_LIB = (
+    "pub fun twice(x: int) -> int {\n    return 2 * x\n}\n\n"
+    "#test(1)[2]\npub fun once(x: int) -> int {\n    return x\n}\n\n"
+    "#main\npub fun go() {\n    print(twice(1))\n}\n"
+)
+ENTRY_LIB_MAIN = (
+    "pub fun three() -> int {\n    return 3\n}\n\n"
+    "fun main() {\n    print(\"the library's main\")\n}\n"
+)
+
+
+class TestAnImportedModulesEntryPoint(unittest.TestCase):
+    def run_both(self, files: dict[str, str]) -> tuple[str, str, int]:
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, text in files.items():
+                write_program(tmp, text, name)
+            return run_file_both_now(os.path.join(tmp, "main.my"))
+
+    @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+    def test_a_main_beside_an_imported_main_attribute(self):
+        main = "from .lib import twice\n\nfun main() {\n    print(twice(2))\n}\n"
+        self.assertEqual(self.run_both({"lib.my": ENTRY_LIB, "main.my": main}), ("4\n", "", 0))
+
+    @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+    def test_a_main_attribute_beside_an_imported_one(self):
+        # the imported one is an ordinary function, which the entry may call
+        main = "from .lib import twice, go\n\n#main\nfun start() {\n    print(twice(3))\n    go()\n}\n"
+        self.assertEqual(self.run_both({"lib.my": ENTRY_LIB, "main.my": main}), ("6\n2\n", "", 0))
+
+    @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+    def test_a_main_attribute_beside_an_imported_main(self):
+        main = "import .lib as lib\n\n#main\nfun start() {\n    print(lib.three())\n}\n"
+        self.assertEqual(self.run_both({"lib.my": ENTRY_LIB_MAIN, "main.my": main}), ("3\n", "", 0))
+
+    def test_an_imported_entry_point_is_not_the_program_s(self):
+        # a file without an entry point of its own has none
+        import subprocess
+        from ._tools import STDLIB_ROOT, selfhost_tool
+        with tempfile.TemporaryDirectory() as tmp:
+            write_program(tmp, ENTRY_LIB, "lib.my")
+            path = write_program(tmp, "from .lib import twice\n\nfun four() -> int {\n    return twice(2)\n}\n")
+            for command in ("interp", "build"):
+                with self.subTest(command=command):
+                    argv = [selfhost_tool("main"), command, path, "--stdlib", STDLIB_ROOT]
+                    if command == "build":
+                        argv += ["-o", os.path.join(tmp, "prog")]
+                    proc = subprocess.run(argv, capture_output=True, text=True)
+                    self.assertNotIn("2\n", proc.stdout)
+                    self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_myla_test_of_the_importer(self):
+        import subprocess
+        from ._tools import STDLIB_ROOT, selfhost_tool
+        main = "from .lib import twice\n\n#test(2)[4]\nfun dbl(n: int) -> int {\n    return twice(n)\n}\n\nfun main() {\n    print(dbl(2))\n}\n"
+        flags = [[], ["--native"]] if CAN_BUILD_NATIVE else [[]]
+        with tempfile.TemporaryDirectory() as tmp:
+            write_program(tmp, ENTRY_LIB, "lib.my")
+            path = write_program(tmp, main)
+            for extra in flags:
+                with self.subTest(flags=extra):
+                    proc = subprocess.run([selfhost_tool("main"), "test", path, *extra, "--stdlib", STDLIB_ROOT],
+                                          capture_output=True, text=True)
+                    self.assertEqual((proc.stdout, proc.stderr, proc.returncode),
+                                     ("PASS  dbl #1\n\n1/1 passed.\n", "", 0))
 
 
 if __name__ == "__main__":

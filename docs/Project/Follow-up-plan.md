@@ -325,3 +325,57 @@ Nine lanes ran, at most five at a time, and are merged on pull request #91's bra
 What CI showed that the lanes' machine couldn't: the aarch64 seed staged before the aarch64 offset fix was itself a compiler with the bug (staged again); the Windows runner's bundle lacked the font two new examples read; six suites on the native Windows runner and two under Wine failed on wave 1's new tests; and pushes made while a run was going cancelled its long jobs, so no run completed until pushes were held back. The first complete run with every job passing was on `2543b8a9`.
 
 Open after wave 2: the round-trips test on native aarch64 (to be watched through its printed timings); [[MYLA-1165]]; [[MYLA-1010]]; [[MYLA-185]]; the tasks done in part in wave 1 ([[MYLA-950]], [[MYLA-947]], [[MYLA-368]], [[MYLA-902]], [[MYLA-928]], [[MYLA-288]]); the follow-ups filed (MYLA-1110 to 1112, 1120, 1130, 1131, 1140 to 1146, 1150); and the owner's choices: D315 to D346 as proposed, the page's loop (D345), std.term's widths ([[MYLA-1070]]), the four proposals of [[Project/Proposals]].
+
+### Accepted (2026-12-02)
+
+The owner reviewed and accepted D315 to D346 as proposed (the 21 of those numbers that were used); pull request #91 with both waves is merged. With D322 accepted, [[MYLA-1010]] (a dropped `Result` warns) can be built: its 31 places in the repository's own sources are listed on the task. With D345, [[MYLA-1146]] builds the page's loop on the browsers' promise integration first.
+
+## Round 9 (2026-12-02)
+
+The declarative framework itself, on what round 8 built, by the owner's choices of 2026-12-02: a model with messages first and view-local state later; the framework in `lib/ui`, next to `lib/std`; private fields ([[MYLA-433]]) later, together with view-local state; and `myla run` as build-and-run with a new `myla interp` for the interpreter. Round 8's rules for a lane hold.
+
+### Wave 1
+
+| Package | Tasks, in order | Files |
+| --- | --- | --- |
+| **U** The framework's core | [[MYLA-1182]] (views, modifiers, layout), [[MYLA-1183]] (the element tree, events, painting), [[MYLA-1184]] (the app loop), [[MYLA-1185]] (the test driver and pictures) | `lib/ui/` (new), `docs/Architecture/UI.md` |
+| **R** `run` and `interp` | [[MYLA-1180]] | `selfhost/main.my`, `driver.my`, the docs, the skill, the suites' helpers |
+| **P** A second library | [[MYLA-1181]] | `selfhost/loader.my`, `stdroot.my`, the embedding, the project tool, the language server |
+| **F** Two open findings | [[MYLA-1165]] (a `#test` on a method whose `impl` is in another module never runs), then [[MYLA-1010]] (a dropped `Result` warns, D322) | `selfhost/interp.my`, `harness.my`, `checker.my`; the 31 places |
+
+U doesn't wait for P: inside `lib/ui` the modules import each other relatively, and its tests are files of that directory, run with `--stdlib lib`. `import ui.…` from a program outside comes with P, and the examples in `examples/` with wave 2.
+
+### Wave 2
+
+[[MYLA-1186]] (the controls), [[MYLA-1187]] (scroll views and lists), [[MYLA-1188]] (examples, the guide, the reference), side by side once U is merged.
+
+| Package | Decision numbers | Task IDs for follow-ups |
+| --- | --- | --- |
+| U | D351 to D355 | MYLA-1190 to 1199 |
+| R | D349 | MYLA-1200 to 1204 |
+| P | D350 | MYLA-1205 to 1209 |
+| F | D356 | MYLA-1210 to 1214 |
+
+### Outcome (2026-12-03)
+
+Both waves are merged on the round's branch; the bootstrap reaches its fixed point, the committed seed builds the sources (no `Stage:` commit was needed), and the suites the round touches pass on the merged tree, run one at a time. Wave 2 ran as six lanes, the last of them merging the others into itself where nine files of `lib/ui` conflicted.
+
+| Package | Tasks | What it left |
+| --- | --- | --- |
+| U | [[MYLA-1182]] to [[MYLA-1185]], in review | `lib/ui`: views, layout, the element tree, painting, the app loop, the test driver; [[Architecture/UI]] |
+| R | [[MYLA-1180]], in review | `myla run` builds into a cache and runs; `myla interp` interprets (D349). A runtime error under `run` has no source line yet ([[MYLA-1201]]) |
+| P | [[MYLA-1181]], in review | `ui` is a library root beside `std` (D350). Its modules are read whole, dearer than std's ([[MYLA-1205]]) |
+| F | [[MYLA-1165]], [[MYLA-1010]], in review | Cases on methods of imported types run (none had been failing unseen); a dropped `Result` warns, and the 31 places are handled; `let _ =` may repeat (D356) |
+| UC | [[MYLA-1186]], in review | The text field (caret, selection, keys by grapheme cluster), styles as functions for every control (D357, D358), checkbox, stepper, segmented picker, progress, label, link. Waiting for std.window: the clipboard ([[MYLA-1215]]), click counts ([[MYLA-1216]]), cursors ([[MYLA-1219]]); popups ([[MYLA-1217]]) |
+| US | [[MYLA-1187]], [[MYLA-1245]], in review | `scroll_view`, `list` (100,000 items keep 81 elements alive; a wheel's notch about 2 ms), `grid` (D359, D360). Measured rows and sections are [[MYLA-1226]]; a scroll view still lays out all its content ([[MYLA-1229]]) |
+| UG | [[MYLA-1188]], in review | Four examples (`ui_converter`, `ui_settings`, `ui_timer`, `ui_notes`), [[Tutorial/Building-a-user-interface]], [[Language/UI-library]] kept complete by a test, the skill's `reference/ui.md`. A first user's notes: [[MYLA-1241]] to [[MYLA-1244]] |
+| W2 | [[MYLA-1190]], in review | `w.waker()` and `Event.Wake` (D361): the loop sleeps; a model with a running job went from 1,484 system calls a second to 13 |
+| C | [[MYLA-1191]], [[MYLA-1192]], in review | Only the entry file's `#main` counts (D362); a variant value solves a generic call's type parameters (D363) |
+
+**Open after the round.** Two native-code bugs with the same shape, an async lambda with an expression body of unit type that the interpreter runs and `myla build` refuses with an internal error ([[MYLA-1240]], [[MYLA-1235]]). A whole frame with a shadow at scale 2 costs about 45 ms, without one 6 ms, a frame after one change about 1 ms: the shadow is std.draw's ([[MYLA-1218]]), as are `Canvas.scroll` and fills copying a byte at a time ([[MYLA-1225]]). Nothing of `lib/ui` has run in a window on Windows or on a real display with real input: under Xvfb the loop and the waker were measured, the pictures are the headless window's. D349 to D363 are on [[Project/Decisions]] as proposed, for the owner.
+
+### Accepted (2026-12-03)
+
+The owner ran the examples under WSL and on Windows 11 ("what I tested so far works like a charm") and accepted D349 and D351 to D363. D350 stays proposed: a file or folder called `ui` is common in programs, and refusing it is the kind of friction Myla is meant to avoid; what replaces part (3) of it is open.
+
+D350 was accepted the same day with its part (3) replaced: only `std` is reserved, `ui` is looked up as any other name (the program, its packages, the library, each for the whole path), a program's own `ui` modules live beside the library's, and a clash that leads to an error gets a note ([[MYLA-1181]]). The language server now follows a module's `pub from … import` lines, so a name imported through the `ui` facade resolves to its declaration.

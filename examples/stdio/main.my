@@ -13,7 +13,11 @@ fun greet(name: str) -> str {
 
 fun main() {
     println(greet("myla"))            // line to stdout (fd 1)
-    write(1, "no newline here; ")      // raw bytes, no trailing newline
+    // raw bytes, no trailing newline; unlike `println`, `write` hands its
+    // error back instead of ending the program, so it is checked
+    if write(1, "no newline here; ") != Ok(()) {
+        exit(1)
+    }
     println("then a full line")
     eprintln("diagnostics go to stderr")   // fd 2
     eprint("warn: ")

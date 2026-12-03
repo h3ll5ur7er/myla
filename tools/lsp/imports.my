@@ -6,7 +6,7 @@
 // it is read as text, not parsed.
 
 from std.fs import read_to_string, list_dir, is_dir
-from ...selfhost.loader import LoadOptions, normalize, source_text
+from ...selfhost.loader import LoadOptions, normalize, source_text, is_library_name, is_reserved_name
 from ...selfhost.parser import parse_source, parse_source_lazy
 from ...selfhost.ast import DeclKind, ImportItem
 from ...selfhost.stdroot import EMBEDDED_ROOT
@@ -178,47 +178,52 @@ fun dir_of(path: str) -> str {
     return part(path, 0, last)
 }
 
-// The directory a module path's complete segments name, from where the
-// loader looks (the resolver's rules): the project root and the standard
-// library for no dots (`std.*` only there, a package's name only in its
-// directory), the importing file's directory for one dot, one up for each
-// further dot; "" when there is none.
-fun base_dir(spot: ImportSpot, file: str, opts: LoadOptions) -> str {
-    var dir = ""
-    var first = 0
+// The directories a module path's complete segments name, from where the
+// loader looks (the resolver's rules), in its order: for no dots a
+// package's directory or else the project root (never for `std.*`, D255),
+// then the library root for a library's name (`std`, `ui`: a program's own
+// `ui/` and the library's both, the owner's decision of 2026-12-03); the
+// importing file's directory for one dot, one up for each further dot;
+// none when there is none.
+fun base_dirs(spot: ImportSpot, file: str, opts: LoadOptions) -> [str] {
+    // each start, with the index of the segment its folders begin at
+    var starts: [(str, int32)] = []
+    var out: [str] = []
     if spot.dots == 0 {
-        if spot.segments.len() == 0 { return "" }
+        if spot.segments.len() == 0 { return out }
         let head = spot.segments[0]
-        if head == "std" {
-            if opts.stdlib_root == "" { return "" }
-            dir = opts.stdlib_root + "/std"
-            first = 1
-        } else {
-            for pkg in opts.packages {
-                if pkg.0 == head {
-                    dir = pkg.1
-                    first = 1
-                }
-            }
-            if first == 0 {
-                dir = dir_of(file)
-                if opts.root != "" { dir = opts.root }
+        var in_package = false
+        for pkg in opts.packages {
+            if pkg.0 == head {
+                starts.push((pkg.1, 1))
+                in_package = true
             }
         }
+        if !in_package && !is_reserved_name(head) {
+            var root = dir_of(file)
+            if opts.root != "" { root = opts.root }
+            starts.push((root, 0))
+        }
+        if opts.stdlib_root != "" && is_library_name(head) { starts.push((opts.stdlib_root, 0)) }
     } else {
-        dir = dir_of(file)
+        var dir = dir_of(file)
         var k = 1
         while k < spot.dots {
             dir = dir_of(dir)
             k = k + 1
         }
+        starts.push((dir, 0))
     }
-    var i = first
-    while i < spot.segments.len() {
-        dir = dir + "/" + spot.segments[i]
-        i = i + 1
+    for st in starts {
+        var dir = st.0
+        var i = st.1
+        while i < spot.segments.len() {
+            dir = dir + "/" + spot.segments[i]
+            i = i + 1
+        }
+        out.push(normalize(dir))
     }
-    return normalize(dir)
+    return out
 }
 
 // The modules and directories in `dir`: each `x.my` as `x`, each directory
@@ -300,19 +305,25 @@ fun no_range() -> Range {
 pub fun module_candidates(spot: ImportSpot, file: str, opts: LoadOptions) -> [str] {
     if spot.dots == 0 && spot.segments.len() == 0 {
         var out: [str] = []
-        if opts.stdlib_root != "" { out = add_name(out, "std") }
+        if opts.stdlib_root != "" {
+            out = add_name(out, "std")
+            // the UI library, where the root has one (D350)
+            for n in children(opts.stdlib_root, "") {
+                if n == "ui" { out = add_name(out, n) }
+            }
+        }
         for pkg in opts.packages { out = add_name(out, pkg.0) }
         var root = dir_of(file)
         if opts.root != "" { root = opts.root }
         for n in children(root, file) { out = add_name(out, n) }
         return out
     }
-    let dir = base_dir(spot, file, opts)
-    if dir == "" {
-        var none: [str] = []
-        return none
+    // the program's own modules first, then the library's, each once
+    var out: [str] = []
+    for dir in base_dirs(spot, file, opts) {
+        for n in children(dir, file) { out = add_name(out, n) }
     }
-    return children(dir, file)
+    return out
 }
 
 // The text of a module file: an open document's, the embedded library's, or
@@ -341,31 +352,39 @@ pub fun module_exports(spot: ImportSpot, file: str, opts: LoadOptions) -> [Symbo
         i = i + 1
     }
     let last = spot.segments[spot.segments.len() - 1]
-    var dir = ""
+    var dirs: [str] = []
     if spot.dots == 0 && spot.segments.len() == 1 {
         // `from std import` has no module; a package's root module, or one in
-        // the project root
+        // the project root, else the library's (`ui`, its facade)
         for pkg in opts.packages {
-            if pkg.0 == last { dir = pkg.1 }
+            if pkg.0 == last { dirs.push(pkg.1) }
         }
-        if dir == "" {
-            dir = dir_of(file)
-            if opts.root != "" { dir = opts.root }
+        if dirs.len() == 0 && !is_reserved_name(last) {
+            var root = dir_of(file)
+            if opts.root != "" { root = opts.root }
+            dirs.push(root)
         }
+        if opts.stdlib_root != "" && is_library_name(last) { dirs.push(opts.stdlib_root) }
     } else {
-        dir = base_dir(parent, file, opts)
+        dirs = base_dirs(parent, file, opts)
     }
-    if dir == "" { return out }
+    // the first of them that has the module, as the loader looks
     var text = ""
-    match module_text(normalize(dir + "/" + last + ".my"), opts) {
-        Some(t) => { text = t },
-        None => {
-            match module_text(normalize(dir + "/" + last + "/" + last + ".my"), opts) {
-                Some(t) => { text = t },
-                None => { return out },
+    var found = false
+    for dir in dirs {
+        if found { break }
+        for path in [normalize(dir + "/" + last + ".my"), normalize(dir + "/" + last + "/" + last + ".my")] {
+            if found { break }
+            match module_text(path, opts) {
+                Some(t) => {
+                    text = t
+                    found = true
+                },
+                None => {},
             }
-        },
+        }
     }
+    if !found { return out }
     // its declarations, its bodies skipped where one doesn't parse
     // (`module_outline`)
     let parsed = match parse_source(text, 0) {

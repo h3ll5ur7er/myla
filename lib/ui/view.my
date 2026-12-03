@@ -1,0 +1,586 @@
+// Views: what a program builds (MYLA-1182, docs/Architecture/UI.md). A
+// `View` is one non-generic value (D351): a kind, the modifiers applied to
+// it in order, and a few attributes. Containers take their children last,
+// so a trailing block collects them (`vstack(spacing: 8) { … }`); modifiers
+// are methods that return a changed copy.
+
+import std.font as font
+from std.image import Image8
+from .geometry import Insets, HAlign, VAlign, Alignment, INFINITY
+from .theme import Theme, Color, Font
+from .controls import Ctl, Styles, default_styles, control_tag, control_text
+from .textfield import dots
+from .scroll import ScrollSpec
+from .list import ListSpec
+
+// What a button holds: an async closure the program's typed code made
+// (`cx.send(msg)`), which posts a message to the UI task's inbox. Only the
+// UI task fires actions.
+pub struct Action {
+    fire: async () -> (),
+}
+
+// An action that does nothing.
+pub fun no_action() -> Action {
+    return Action { fire: async () => {} }
+}
+
+#derive(Eq, Hash)
+pub enum Axis { Vertical, Horizontal }
+
+// A shape's outline.
+#derive(Eq, Hash)
+pub enum Shape { Rectangle, Rounded(int), Capsule, Circle }
+
+// What an element is to the semantic tree (tests now, accessibility later).
+#derive(Eq, Hash)
+pub enum Role { Group, Text, Image, Shape, Button, Toggle, TextField, Slider, Separator, Stepper, Picker, Progress, Link, ScrollView, List, Row }
+
+// A stack's settings.
+#derive(Eq)
+pub struct StackSpec {
+    axis: Axis,
+    spacing: int,
+    h: HAlign,
+    v: VAlign,
+}
+
+// A frame's settings: -1 for a dimension not given.
+#derive(Eq)
+pub struct FrameSpec {
+    width: int,
+    height: int,
+    min_width: int,
+    max_width: int,
+    min_height: int,
+    max_height: int,
+    alignment: Alignment,
+}
+
+// What a button's style is given: the label and the button's state.
+pub struct ButtonState {
+    label: View,
+    pressed: bool,
+    hovered: bool,
+    focused: bool,
+    enabled: bool,
+}
+
+// What flows down the tree: the theme, the display scale, the font, the
+// inherited attributes, and the values a program sets for a subtree.
+pub struct Env {
+    theme: Theme,
+    scale: float,
+    face: Option<font.Font>,
+    font: Font,
+    foreground: Option<Color>,
+    disabled: bool,
+    line_limit: int,
+    button_style: (ButtonState) -> View,
+    values: [str: str],
+    axis: Axis,
+    hidden: bool,
+    styles: Styles,
+    now: int64,
+}
+
+// The kind of a view. A control's `[View]` is its look, which the
+// framework fills in from its state when it matches the tree (internal).
+pub enum Kind {
+    Empty
+    Text(str)
+    Image(Image8)
+    Shape(Shape)
+    Spacer(int)
+    Divider
+    Stack(StackSpec, [View])
+    ZStack(Alignment, [View])
+    Group([View])
+    Reader((Env) -> View)
+    Button(View, Action, [View])
+    Toggle(str, bool, (bool) -> Action, [View])
+    Field(str, str, (str) -> Action, bool, [View])
+    Slider(float, float, float, (float) -> Action, [View])
+    Control(Ctl, [View])
+    Scroll(ScrollSpec, [View])
+    List(ListSpec, [View])
+}
+
+// A modifier. Those down to `Hidden` wrap the view (they see its box);
+// the rest set the environment for everything inside.
+pub enum Mod {
+    Padding(Insets)
+    Frame(FrameSpec)
+    Background(Color)
+    Border(Color, int)
+    CornerRadius(int)
+    Shadow(int, int, int, Color)
+    Opacity(float)
+    Clipped
+    Offset(int, int)
+    Hidden
+    SetFont(Font)
+    Foreground(Color)
+    Disabled(bool)
+    LineLimit(int)
+    ButtonStyle((ButtonState) -> View)
+    SetTheme(Theme)
+    Environment(str, str)
+    Style((Styles) -> Styles)
+}
+
+// A view. `kind` and `mods` are what was built; `key`, `id`, `tap` and
+// `priority` attributes; `eid` the element it was matched with (written by
+// the framework; internal, as are all fields: use the functions and
+// methods).
+pub struct View {
+    kind: Kind,
+    mods: [Mod],
+    key: str,
+    id: str,
+    tap: Option<Action>,
+    priority: int,
+    eid: int,
+}
+
+pub fun view_of(k: Kind) -> View {
+    return View { kind: k, mods: [], key: "", id: "", tap: None, priority: 0, eid: 0 }
+}
+
+// The environment of a window: the theme at the scale, with the font
+// `face` (None: std.draw's bitmap font).
+pub fun env(t: Theme, scale: float, face: Option<font.Font>) -> Env {
+    return Env { theme: t, scale: scale, face: face, font: Font.Body, foreground: None, disabled: false,
+                 line_limit: 0, button_style: prominent, values: [:], axis: Axis.Vertical, hidden: false,
+                 styles: default_styles(), now: 0i64 }
+}
+
+// The environment inside `v`, placed where the environment is `e`: its
+// inherited modifiers applied, the innermost winning.
+pub fun env_inside(v: View, e: Env) -> Env {
+    var out = e
+    var i = v.mods.len()
+    while i > 0 {
+        i -= 1
+        out = env_with(out, v.mods[i])
+    }
+    return out
+}
+
+// The environment `e` with the modifier `m` applied (a wrapping one leaves
+// it, but `Hidden`).
+pub fun env_with(e: Env, m: Mod) -> Env {
+    var out = e
+    match m {
+        Hidden => { out.hidden = true }
+        SetFont(f) => { out.font = f }
+        Foreground(c) => { out.foreground = Some(c) }
+        Disabled(d) => { out.disabled = out.disabled || d }
+        LineLimit(n) => { out.line_limit = n }
+        ButtonStyle(f) => { out.button_style = f }
+        SetTheme(t) => { out.theme = t }
+        Environment(k, val) => { out.values[k] = val }
+        Style(f) => { out.styles = f(out.styles) }
+        _ => {}
+    }
+    return out
+}
+
+// ---- leaves -------------------------------------------------------------
+
+// Text, wrapped at the width it is offered.
+pub fun text(s: str) -> View {
+    return view_of(Kind.Text(s))
+}
+
+// An image, a pixel to a point.
+pub fun image(img: Image8) -> View {
+    return view_of(Kind.Image(img))
+}
+
+// Shapes take the space they are offered and fill it with the foreground.
+pub fun rectangle() -> View {
+    return view_of(Kind.Shape(Shape.Rectangle))
+}
+
+pub fun rounded(radius: int) -> View {
+    return view_of(Kind.Shape(Shape.Rounded(radius)))
+}
+
+pub fun capsule() -> View {
+    return view_of(Kind.Shape(Shape.Capsule))
+}
+
+pub fun circle() -> View {
+    return view_of(Kind.Shape(Shape.Circle))
+}
+
+// Flexible space along its stack's axis, at least `min` points.
+pub fun spacer(min: int = 0) -> View {
+    return view_of(Kind.Spacer(min))
+}
+
+// A thin line across its stack.
+pub fun divider() -> View {
+    return view_of(Kind.Divider)
+}
+
+// Nothing: no size, no drawing.
+pub fun empty() -> View {
+    return view_of(Kind.Empty)
+}
+
+// ---- containers ---------------------------------------------------------
+
+// Children one under another, `spacing` points apart, aligned across.
+pub fun vstack(spacing: int = 8, alignment: HAlign = HAlign.Center, children: [View] = []) -> View {
+    return view_of(Kind.Stack(StackSpec { axis: Axis.Vertical, spacing: spacing, h: alignment, v: VAlign.Center }, children))
+}
+
+// Children side by side, `spacing` points apart, aligned down.
+pub fun hstack(spacing: int = 8, alignment: VAlign = VAlign.Center, children: [View] = []) -> View {
+    return view_of(Kind.Stack(StackSpec { axis: Axis.Horizontal, spacing: spacing, h: HAlign.Center, v: alignment }, children))
+}
+
+// Children over one another, the first at the back.
+pub fun zstack(alignment: Alignment = Alignment.Center, children: [View] = []) -> View {
+    return view_of(Kind.ZStack(alignment, children))
+}
+
+// Children that join the container the group is in, each with the
+// group's modifiers.
+pub fun group(children: [View] = []) -> View {
+    return view_of(Kind.Group(children))
+}
+
+// A row for each item, keyed by `key` (its text form), for identity.
+pub fun for_each<T, K: Format>(items: [T], key: (T) -> K, row: (T) -> View) -> View {
+    var out: [View] = []
+    for it in items {
+        var v = row(it)
+        v.key = f"{key(it)}"
+        out.push(v)
+    }
+    return view_of(Kind.Group(out))
+}
+
+// A view made from the environment where it is placed.
+pub fun with_env(f: (Env) -> View) -> View {
+    return view_of(Kind.Reader(f))
+}
+
+// ---- controls -----------------------------------------------------------
+
+// A button with a text label.
+pub fun button(label: str, action: Action) -> View {
+    return view_of(Kind.Button(text(label), action, []))
+}
+
+// A button with any view as its label.
+pub fun button_view(label: View, action: Action) -> View {
+    return view_of(Kind.Button(label, action, []))
+}
+
+// The default button style: the label on the accent colour, rounded;
+// darker while pressed, lighter while hovered, ringed while focused, faded
+// while disabled.
+pub fun prominent(s: ButtonState) -> View {
+    return with_env((e) => {
+        let t = e.theme
+        let a = t.color(Color.Accent)
+        let k = if s.pressed { 80 } else if s.hovered { 92 } else { 100 }
+        let fill = Color.Rgb((a.r as int) * k / 100, (a.g as int) * k / 100, (a.b as int) * k / 100)
+        let c = t.control
+        var v = s.label
+            .foreground(Color.OnAccent)
+            .padding(h: c.padding_h, v: c.padding_v)
+            .frame(min_height: c.min_height)
+            .background(fill)
+            .corner_radius(t.radius.control)
+        // the focus ring's room is always there, so focus doesn't move anything
+        v = v.padding(3).border(if s.focused { Color.Accent } else { Color.Clear }, width: 2).corner_radius(t.radius.control + 3)
+        if !s.enabled {
+            v = v.opacity(0.4)
+        }
+        return v
+    })
+}
+
+// A plain style: the label in the accent colour, no background.
+pub fun plain(s: ButtonState) -> View {
+    var v = s.label.foreground(if s.pressed { Color.SecondaryText } else { Color.Accent }).padding(h: 4, v: 2)
+    if s.focused {
+        v = v.border(Color.Accent, width: 1)
+    }
+    if !s.enabled {
+        v = v.opacity(0.4)
+    }
+    return v
+}
+
+// The raw controls; programs use `toggle`, `text_field` and `slider` of
+// ui/controls.my, which take a binding.
+pub fun toggle_of(label: str, value: bool, set: (bool) -> Action) -> View {
+    return view_of(Kind.Toggle(label, value, set, []))
+}
+
+pub fun field_of(placeholder: str, value: str, set: (str) -> Action, secure: bool = false) -> View {
+    return view_of(Kind.Field(placeholder, value, set, secure, []))
+}
+
+pub fun slider_of(value: float, lo: float, hi: float, set: (float) -> Action) -> View {
+    return view_of(Kind.Slider(value, lo, hi, set, []))
+}
+
+// ---- modifiers ----------------------------------------------------------
+
+fun side(given: int, fallback: int) -> float {
+    return (if given >= 0 { given } else { fallback }) as float
+}
+
+impl View {
+    fun with(self, m: Mod) -> View {
+        var v = self
+        v.mods.push(m)
+        return v
+    }
+
+    // Space around the view: `all` points, or `h` across and `v` down, or
+    // each side; a side not given takes the more general value.
+    fun padding(self, all: int = 8, h: int = -1, v: int = -1, top: int = -1, leading: int = -1, bottom: int = -1, trailing: int = -1) -> View {
+        let across = if h >= 0 { h } else { all }
+        let down = if v >= 0 { v } else { all }
+        return self.with(Mod.Padding(Insets { top: side(top, down), leading: side(leading, across), bottom: side(bottom, down), trailing: side(trailing, across) }))
+    }
+
+    // A frame: a fixed `width` or `height`, or bounds; the view placed in it
+    // by `alignment`. `INFINITY` as a maximum takes all the space offered.
+    fun frame(self, width: int = -1, height: int = -1, min_width: int = -1, max_width: int = -1, min_height: int = -1, max_height: int = -1, alignment: Alignment = Alignment.Center) -> View {
+        return self.with(Mod.Frame(FrameSpec { width: width, height: height, min_width: min_width, max_width: max_width,
+                                               min_height: min_height, max_height: max_height, alignment: alignment }))
+    }
+
+    // All the space offered, both ways.
+    fun fill(self, alignment: Alignment = Alignment.Center) -> View {
+        return self.frame(max_width: INFINITY, max_height: INFINITY, alignment: alignment)
+    }
+
+    // All the width offered.
+    fun fill_width(self, alignment: Alignment = Alignment.Center) -> View {
+        return self.frame(max_width: INFINITY, alignment: alignment)
+    }
+
+    fun background(self, c: Color) -> View {
+        return self.with(Mod.Background(c))
+    }
+
+    fun border(self, c: Color, width: int = 1) -> View {
+        return self.with(Mod.Border(c, width))
+    }
+
+    // Rounds the corners of what is inside: its background, and clips it.
+    fun corner_radius(self, r: int) -> View {
+        return self.with(Mod.CornerRadius(r))
+    }
+
+    // A blurred shadow of the view's box, moved by `x` and `y`.
+    fun shadow(self, radius: int = 4, x: int = 0, y: int = 2, color: Color = Color.Shadow) -> View {
+        return self.with(Mod.Shadow(radius, x, y, color))
+    }
+
+    fun opacity(self, x: float) -> View {
+        return self.with(Mod.Opacity(x))
+    }
+
+    // Nothing inside drawn outside the view's box.
+    fun clipped(self) -> View {
+        return self.with(Mod.Clipped)
+    }
+
+    // Drawn moved by `x` and `y` points; the layout doesn't see it.
+    fun offset(self, x: int = 0, y: int = 0) -> View {
+        return self.with(Mod.Offset(x, y))
+    }
+
+    // Keeps its place, draws nothing, takes no input.
+    fun hidden(self, yes: bool = true) -> View {
+        if !yes {
+            return self
+        }
+        return self.with(Mod.Hidden)
+    }
+
+    fun font(self, f: Font) -> View {
+        return self.with(Mod.SetFont(f))
+    }
+
+    fun foreground(self, c: Color) -> View {
+        return self.with(Mod.Foreground(c))
+    }
+
+    // The controls inside take no input and show it.
+    fun disabled(self, yes: bool = true) -> View {
+        return self.with(Mod.Disabled(yes))
+    }
+
+    // Text inside wraps to at most `n` lines, the last cut with an ellipsis.
+    fun line_limit(self, n: int) -> View {
+        return self.with(Mod.LineLimit(n))
+    }
+
+    fun button_style(self, f: (ButtonState) -> View) -> View {
+        return self.with(Mod.ButtonStyle(f))
+    }
+
+    fun theme(self, t: Theme) -> View {
+        return self.with(Mod.SetTheme(t))
+    }
+
+    // A value a program sets for everything inside, read with `with_env`.
+    fun environment(self, name: str, value: str) -> View {
+        return self.with(Mod.Environment(name, value))
+    }
+
+    // The test driver's name for the view.
+    fun id(self, s: str) -> View {
+        var v = self
+        v.id = s
+        return v
+    }
+
+    // Identity among its siblings (docs/Architecture/UI.md, D353).
+    fun key(self, s: str) -> View {
+        var v = self
+        v.key = s
+        return v
+    }
+
+    fun on_tap(self, a: Action) -> View {
+        var v = self
+        v.tap = Some(a)
+        return v
+    }
+
+    // A stack offers space to higher priorities first.
+    fun layout_priority(self, n: int) -> View {
+        var v = self
+        v.priority = n
+        return v
+    }
+
+    // The kind's name: what identity compares (D353).
+    #test(text("a"))["text"]
+    #test(vstack())["vstack"]
+    #test(button("a", no_action()))["button"]
+    fun tag(self) -> str {
+        return match self.kind {
+            Empty => "empty"
+            Text(_) => "text"
+            Image(_) => "image"
+            Shape(_) => "shape"
+            Spacer(_) => "spacer"
+            Divider => "divider"
+            Stack(s, _) => if s.axis == Axis.Vertical { "vstack" } else { "hstack" }
+            ZStack(_, _) => "zstack"
+            Group(_) => "group"
+            Reader(_) => "reader"
+            Button(_, _, _) => "button"
+            Toggle(_, _, _, _) => "toggle"
+            Field(_, _, _, _, _) => "field"
+            Slider(_, _, _, _, _) => "slider"
+            Control(c, _) => control_tag(c)
+            Scroll(_, _) => "scroll"
+            List(_, _) => "list"
+        }
+    }
+
+    // The children of a container (a control's look), none for a leaf.
+    fun children(self) -> [View] {
+        return match self.kind {
+            Stack(_, kids) => kids
+            ZStack(_, kids) => kids
+            Group(kids) => kids
+            Button(_, _, look) => look
+            Toggle(_, _, _, look) => look
+            Field(_, _, _, _, look) => look
+            Slider(_, _, _, _, look) => look
+            Control(_, look) => look
+            Scroll(_, kids) => kids
+            List(_, rows) => rows
+            _ => []
+        }
+    }
+
+    // The view with other children (for a leaf, the view).
+    fun with_children(self, kids: [View]) -> View {
+        var v = self
+        v.kind = match self.kind {
+            Stack(s, _) => Kind.Stack(s, kids)
+            ZStack(a, _) => Kind.ZStack(a, kids)
+            Group(_) => Kind.Group(kids)
+            Button(l, a, _) => Kind.Button(l, a, kids)
+            Toggle(l, on, f, _) => Kind.Toggle(l, on, f, kids)
+            Field(p, val, f, secure, _) => Kind.Field(p, val, f, secure, kids)
+            Slider(x, lo, hi, f, _) => Kind.Slider(x, lo, hi, f, kids)
+            Control(c, _) => Kind.Control(c, kids)
+            Scroll(s, _) => Kind.Scroll(s, kids)
+            List(s, _) => Kind.List(s, kids)
+            other => other
+        }
+        return v
+    }
+
+    // The text a view shows, its children's joined: a button's label for the
+    // semantic tree.
+    #test(text("a"))["a"]
+    #test(hstack { text("a"); text("b") })["a b"]
+    fun text_content(self) -> str {
+        return match self.kind {
+            Text(s) => s
+            Button(l, _, _) => l.text_content()
+            Toggle(l, _, _, _) => l
+            Field(p, v, _, secure, _) => if v.len() == 0 { p } else if secure { dots(v) } else { v }
+            Control(c, _) => control_text(c)
+            _ => {
+                var parts: [str] = []
+                for k in self.children() {
+                    let t = k.text_content()
+                    if t.len() > 0 {
+                        parts.push(t)
+                    }
+                }
+                parts.join(" ")
+            }
+        }
+    }
+}
+
+#test
+fun modifiers_keep_their_order() {
+    let v = text("a").padding(4).background(Color.Accent).font(Font.Title)
+    assert(v.mods.len() == 3)
+    match v.mods[0] {
+        Padding(i) => { assert(i.leading == 4.0 && i.top == 4.0) }
+        _ => { panic("padding first") }
+    }
+    let p = text("a").padding(h: 12, v: 6, top: 1)
+    match p.mods[0] {
+        Padding(i) => { assert(i.leading == 12.0 && i.top == 1.0 && i.bottom == 6.0) }
+        _ => { panic("padding") }
+    }
+}
+
+#test
+fun containers_collect_their_blocks() {
+    let names = ["x", "y"]
+    let v = vstack(spacing: 4, alignment: .Leading) {
+        text("a")
+        if names.len() > 5 {
+            text("never")
+        }
+        for_each(names, (n) => n) { (n) => text(n) }
+    }
+    assert(v.children().len() == 2)
+    assert(v.children()[1].children()[1].key == "y")
+    assert(v.tag() == "vstack")
+}

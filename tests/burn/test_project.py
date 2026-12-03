@@ -10,7 +10,7 @@ unlocked, or locked but not checked out yet. Lock files round-trip through
 `render_lock`.
 
 The driver is built by the self-hosted compiler; a few scenarios also run in
-the self-hosted interpreter (`myla run`) and in the driver compiled by
+the self-hosted interpreter (`myla interp`) and in the driver compiled by
 `gen_main`, which must print the same.
 """
 from __future__ import annotations
@@ -513,7 +513,7 @@ class ProjectModelParity(unittest.TestCase):
             assemble(sh_native + ".s", sh_native)     # for the machine (on Windows its linker's, MYLA-926)
             drivers = {
                 "native": [selfhost_tool("project_main")],
-                "self-hosted interpreter": [selfhost_tool("main"), "run", "--stdlib", STDLIB_ROOT, source],
+                "self-hosted interpreter": [selfhost_tool("main"), "interp", "--stdlib", STDLIB_ROOT, source],
                 "self-hosted native": [sh_native],
             }
             root = os.path.realpath(os.path.join(tmp, "p"))

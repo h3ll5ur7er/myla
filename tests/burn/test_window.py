@@ -145,6 +145,199 @@ async fun main() {
 """
 
 
+# A window's waker (MYLA-1190) on the headless backend: a wake before the
+# look, several coalesced, the order after events and a frame, a wake from
+# another task, a copy of the waker, a wake after the close; the text form.
+WAKER_HEADLESS = """import std.window as window
+import std.task as task
+from std.window import Window, Event, Waker
+
+fun show(e: Option<Event>) -> str {
+    return match e {
+        Some(ev) => f"{ev}"
+        None => "none"
+    }
+}
+
+async fun wakes(wk: Waker, n: int) {
+    await task.yield()
+    for i in 0..n {
+        wk.wake()
+    }
+}
+
+#main
+async fun main() {
+    var w = window.headless(8, 8, 1.0)
+    let wk = w.waker()
+    print(show(await w.next_event()))
+    print(show(await w.next_event()))
+    wk.wake()
+    wk.wake()
+    wk.wake()
+    print(show(await w.next_event()))
+    print(show(await w.next_event()))
+    wk.wake()
+    w.inject(Event.Text("a"))
+    w.request_frame()
+    print(show(await w.next_event()))
+    print(show(await w.next_event()))
+    print(show(await w.next_event()))
+    print(show(await w.next_event()))
+    async let t = wakes(wk, 5)
+    await t
+    print(show(await w.next_event()))
+    let again = w.waker()
+    again.wake()
+    print(show(await w.next_event()))
+    print(show(await w.next_event()))
+    w.close()
+    wk.wake()
+    print(show(await w.next_event()))
+    match window.parse_event("wake") {
+        Ok(e) => print(f"parsed {e} {e == Event.Wake}")
+        Err(why) => print(why)
+    }
+}
+"""
+WAKER_HEADLESS_OUT = """resize 8 8 1
+none
+wake
+none
+text a
+frame 0
+wake
+none
+wake
+wake
+none
+none
+parsed wake true
+"""
+
+# 1,000 wakes from another task, each after a message in a channel: the
+# reader drains the channel only on `Wake`, so a lost wake leaves it
+# waiting for good (on X11) or looking forever (headless, which never
+# waits: it yields and looks again). Every message is seen, in order, and
+# there are no more `Wake`s than `wake()`s. On X11 also: a wake before the
+# wait, one during it, and 300 ms of nothing costing no CPU (the task's
+# CPU ticks from /proc/self/stat, the loop's turns counted).
+WAKER_STORM = """import std.window as window
+import std.task as task
+import std.time as time
+import std.fs as fs
+import std.str as str_m
+import std.num as num
+from std.window import Window, Event, Waker
+
+async fun produce(wk: Waker, ch: task.Channel<int>, n: int) {
+    for i in 0..n {
+        let r = await ch.send(i)
+        wk.wake()
+        if i % 7 == 0 {
+            await task.yield()
+        }
+    }
+}
+
+async fun late(wk: Waker, ms: int) {
+    await task.sleep(ms)
+    wk.wake()
+}
+
+// The process's CPU time in clock ticks (user + system), -1 without /proc.
+fun cpu_ticks() -> int64 {
+    let Ok(s) = fs.read_to_string("/proc/self/stat") else {
+        return -1
+    }
+    let rest = s[s.rfind(")").unwrap_or(0) + 2:]
+    let fields = rest.split(" ")
+    return num.parse_int(fields[11]).unwrap_or(0) + num.parse_int(fields[12]).unwrap_or(0)
+}
+
+// Events until a `Wake`: how many other events came first (-1: the window ended).
+async fun until_wake(win: Window, headless: bool) -> (Window, int) {
+    var w = win
+    var others = 0
+    while true {
+        match await w.next_event() {
+            Some(Wake) => { return (w, others) }
+            Some(_) => { others += 1 }
+            None => {
+                if !headless {
+                    return (w, -1)
+                }
+                await task.yield()
+            }
+        }
+    }
+    return (w, -1)
+}
+
+#main
+async fun main() {
+    var w = match window.open("wakes", 32, 16) {
+        Ok(w) => w
+        Err(e) => {
+            print(f"{e}")
+            return
+        }
+    }
+    let headless = w.is_headless()
+    let wk = w.waker()
+    wk.wake()
+    let (w1, before) = await until_wake(w, headless)
+    w = w1
+    print(f"before the wait: {before >= 0}")
+
+    let n = 1000
+    let ch: task.Channel<int> = task.unbounded()
+    async let p = produce(wk, ch, n)
+    var got = 0
+    var wakes = 0
+    var in_order = true
+    while got < n {
+        let (w2, others) = await until_wake(w, headless)
+        w = w2
+        if others < 0 {
+            break
+        }
+        wakes += 1
+        while let Ok(v) = await ch.try_recv() {
+            if v != got {
+                in_order = false
+            }
+            got += 1
+        }
+    }
+    await p
+    print(f"storm: {got} messages, in order {in_order}, wakes between 1 and {n}: {wakes >= 1 && wakes <= n}")
+    if headless {
+        return
+    }
+
+    // a wake during the wait, 300 ms away: nothing else meanwhile
+    let t0 = time.now_ms()
+    let c0 = cpu_ticks()
+    async let l = late(wk, 300)
+    var turns = 0
+    while time.now_ms() - t0 < 250 {
+        let (w3, others) = await until_wake(w, headless)
+        w = w3
+        turns += 1
+    }
+    await l
+    let ms = time.now_ms() - t0
+    let ticks = cpu_ticks() - c0
+    print(f"during the wait: woken after 300 ms: {ms >= 300 && ms < 2000}, turns {turns <= 2}, idle {ticks <= 3}")
+    if ticks > 3 || turns > 2 {
+        print(f"  ({ms} ms, {turns} turns, {ticks} ticks)")
+    }
+    w.close()
+}
+"""
+
+
 def run_both(source: str, env: dict[str, str]) -> tuple[str, str, int]:
     with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env):
         path = write_program(tmp, source)
@@ -158,6 +351,14 @@ def run_both(source: str, env: dict[str, str]) -> tuple[str, str, int]:
 class Headless(unittest.TestCase):
     def test_events_frames_pictures_and_the_close(self):
         self.assertEqual(run_both(HEADLESS, {}), (HEADLESS_OUT, "", 0))
+
+    def test_a_waker(self):
+        self.assertEqual(run_both(WAKER_HEADLESS, {}), (WAKER_HEADLESS_OUT, "", 0))
+
+    def test_a_thousand_wakes_from_another_task_none_lost(self):
+        out = run_both(WAKER_STORM, {"MYLA_WINDOW": "headless"})
+        self.assertEqual(out, ("before the wait: true\nstorm: 1000 messages, in order true, wakes between 1 and 1000: true\n",
+                               "", 0))
 
     def test_open_under_myla_window_headless(self):
         with tempfile.TemporaryDirectory() as d:
@@ -417,7 +618,7 @@ class X11(unittest.TestCase):
             path = write_program(tmp, X11_PROGRAM)
             binary = os.path.join(tmp, "prog")
             native_build(Program(path), binary)
-            runs = {"interpreted": ([selfhost_tool("main"), "run", path, "--stdlib", STDLIB_ROOT], None),
+            runs = {"interpreted": ([selfhost_tool("main"), "interp", path, "--stdlib", STDLIB_ROOT], None),
                     "built": run_argv(binary, binary)}
             for name, (argv, exe) in runs.items():
                 with self.subTest(runner=name):
@@ -433,6 +634,26 @@ class X11(unittest.TestCase):
             native = build_and_run_full(Program(path), argv0=path)
         self.assertEqual(interp, native)
         return interp
+
+    def test_wakes_before_and_during_the_wait_none_lost_and_no_busy_loop(self):
+        env = dict(os.environ, DISPLAY=f":{self.display}", XAUTHORITY="/nonexistent")
+        env.pop("MYLA_WINDOW", None)
+        want = ("before the wait: true\nstorm: 1000 messages, in order true, wakes between 1 and 1000: true\n"
+                "during the wait: woken after 300 ms: true, turns true, idle true\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_program(tmp, WAKER_STORM)
+            binary = os.path.join(tmp, "prog")
+            native_build(Program(path), binary)
+            for threads in ("1", "4", "16"):
+                with self.subTest(workers=threads):
+                    proc = subprocess.run([binary], capture_output=True, text=True, timeout=120,
+                                          env=dict(env, MYLA_THREADS=threads))
+                    self.assertEqual((proc.stdout, proc.stderr, proc.returncode), (want, "", 0))
+            with self.subTest(runner="interpreted"):
+                proc = subprocess.run([selfhost_tool("main"), "interp", path, "--stdlib", STDLIB_ROOT],
+                                      capture_output=True, text=True, timeout=300, env=env)
+                self.assertEqual((proc.stdout.splitlines()[:2], proc.stderr, proc.returncode),
+                                 (want.splitlines()[:2], "", 0))
 
     def test_the_scale_from_xft_dpi(self):
         x = _X(self.display)

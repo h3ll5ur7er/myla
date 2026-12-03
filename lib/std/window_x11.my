@@ -28,6 +28,7 @@ import .bytes as bytes_m // from_str, to_str
 import .str as str_m // find, split, trim, starts_with
 import .option as option_m // unwrap_or
 import .num as num
+import .task as task
 
 // Why talking to the X server failed: std.window turns it into a
 // `WindowError`.
@@ -858,6 +859,21 @@ async fun stream_wait(s: Stream) -> Result<[uint8], IoError> {
     }
 }
 
+// One read on the connection's stream `s`, then `n` notified (`notify_one`): a
+// window's wait for its socket as a task of its own, so that the window's
+// task can wait on its waker's notifier for both (MYLA-1190). The read's
+// result goes back to `Conn.took_read`, also when the task was cancelled
+// after it read: no byte is dropped. A read the cancel ended notifies no
+// one (its permit would end the window's next wait at once, whose cancel
+// would leave another: a busy loop).
+pub async fun read_then_notify(s: Stream, n: task.Notifier) -> Result<[uint8], IoError> {
+    let r = await stream_wait(s)
+    if r != Err(IoError.Cancelled) {
+        n.notify_one()
+    }
+    return r
+}
+
 fun stream_write(s: Stream, b: [uint8]) -> Result<int, IoError> {
     return match s {
         Unix(u) => {
@@ -1128,6 +1144,19 @@ impl Conn {
                 self.took(b)
                 return Ok(())
             }
+            Err(e) => { return Err(XError.Io(e)) }
+        }
+    }
+
+    // The bytes a read of `read_then_notify` gave, kept; its error as
+    // `wait`'s (a cancelled read, which took nothing, is no error).
+    fun took_read(var self, r: Result<[uint8], IoError>) -> Result<(), XError> {
+        match r {
+            Ok(b) => {
+                self.took(b)
+                return Ok(())
+            }
+            Err(IoError.Cancelled) => { return Ok(()) }
             Err(e) => { return Err(XError.Io(e)) }
         }
     }

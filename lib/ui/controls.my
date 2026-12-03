@@ -1,0 +1,918 @@
+// The controls (MYLA-1186, docs/Architecture/UI.md): toggles and
+// checkboxes, text fields, sliders, steppers, segmented pickers, progress
+// bars, labels and links. Each control's look is a style: a plain function
+// from the control's state (hovered, pressed, focused, enabled, its value)
+// to a `View`, read from the environment (`.toggle_style(f)`,
+// `.text_field_style(f)`, …) the way `.button_style(f)` is
+// (docs/Project/GUI-plan/Styling.md). The built-in styles below are
+// written with the same public API a program would use.
+//
+// The core's matching asks `Matcher.look` for a control's look, layout asks
+// `Engine.control_size` and `Engine.place_part`; the text field's editing
+// is ui/textfield.my.
+
+import std.draw as draw
+from std.window import Key, Modifiers
+from .geometry import Rect, Point, Proposal, Alignment, rect, size, Size, aligned, fractions, num
+from .theme import Color
+from .view import View, Kind, Mod, Env, Action, Role, ButtonState, no_action, view_of, toggle_of, field_of, slider_of, text, rectangle, rounded, capsule, circle, hstack, vstack, zstack, spacer, empty, with_env
+from .binding import Binding
+from .layout import Engine, Handler, Op
+from .element import Matcher
+from .textfield import editor_view
+
+// ---- what a style is given ----------------------------------------------
+
+// A toggle's state: its label, whether it is on, and the element's marks.
+pub struct ToggleState {
+    label: View,
+    on: bool,
+    pressed: bool,
+    hovered: bool,
+    focused: bool,
+    enabled: bool,
+}
+
+// A text field's state: `content` is the editable text (with its caret,
+// selection and placeholder), which the style places in its chrome.
+pub struct TextFieldState {
+    content: View,
+    focused: bool,
+    hovered: bool,
+    enabled: bool,
+    empty: bool,
+}
+
+// A slider's state: its value, where that falls between `min` and `max`
+// (`fraction`, 0 to 1), and the element's marks.
+pub struct SliderState {
+    value: float,
+    fraction: float,
+    min: float,
+    max: float,
+    pressed: bool,
+    hovered: bool,
+    focused: bool,
+    enabled: bool,
+}
+
+// A stepper's state: its label, its value, whether each way is open, the
+// actions that step it, and the element's marks.
+pub struct StepperState {
+    label: View,
+    value: int,
+    can_decrement: bool,
+    can_increment: bool,
+    decrement: Action,
+    increment: Action,
+    hovered: bool,
+    focused: bool,
+    enabled: bool,
+}
+
+// A picker's state: its label, its choices' titles, the chosen one's
+// index, an action choosing each, and the element's marks.
+pub struct PickerState {
+    label: View,
+    options: [str],
+    selected: int,
+    choose: [Action],
+    hovered: bool,
+    focused: bool,
+    enabled: bool,
+}
+
+// A progress indicator's state: how much is done (None: not known), and for
+// an indeterminate one the animation's phase, 0 to 1 and back, from the
+// frame clock.
+pub struct ProgressState {
+    label: View,
+    fraction: Option<float>,
+    phase: float,
+}
+
+// A link's state: its label and the element's marks.
+pub struct LinkState {
+    label: View,
+    pressed: bool,
+    hovered: bool,
+    focused: bool,
+    enabled: bool,
+}
+
+// The styles in effect for a subtree, a function a control (internal: set
+// them with `.toggle_style(f)` and the like).
+pub struct Styles {
+    toggle: (ToggleState) -> View,
+    field: (TextFieldState) -> View,
+    slider: (SliderState) -> View,
+    stepper: (StepperState) -> View,
+    picker: (PickerState) -> View,
+    progress: (ProgressState) -> View,
+    link: (LinkState) -> View,
+}
+
+pub fun default_styles() -> Styles {
+    return Styles { toggle: switch_toggle, field: rounded_field, slider: standard_slider, stepper: standard_stepper,
+                    picker: segmented_picker, progress: bar_progress, link: underlined_link }
+}
+
+// ---- the controls' kinds ---------------------------------------------------
+
+// A shape drawn with lines (a check mark, a minus, a plus) in the
+// foreground colour, scaled to its box.
+#derive(Eq, Hash)
+pub enum MarkShape { Check, Minus, Plus }
+
+// A stepper's settings.
+pub struct StepperSpec {
+    label: str,
+    value: int,
+    min: int,
+    max: int,
+    step: int,
+    set: (int) -> Action,
+}
+
+// A picker's settings: the choices' titles, the index chosen (-1: none).
+pub struct PickerSpec {
+    label: str,
+    options: [str],
+    selected: int,
+    set: (int) -> Action,
+}
+
+// The kinds this module adds (`Kind.Control`; internal). `Editor` is a text
+// field's text, `Track` lays out a slider's or a progress bar's parts,
+// `Overlay` puts views over a base without changing its size.
+pub enum Ctl {
+    Editor(int, str, bool)
+    Track(float)
+    Overlay(Alignment)
+    Mark(MarkShape)
+    Stepper(StepperSpec)
+    Picker(PickerSpec)
+    Progress(Option<float>, str)
+    Link(str, Action)
+}
+
+pub fun control_tag(c: Ctl) -> str {
+    return match c {
+        Editor(_, _, _) => "editor"
+        Track(_) => "track"
+        Overlay(_) => "overlay"
+        Mark(_) => "mark"
+        Stepper(_) => "stepper"
+        Picker(_) => "picker"
+        Progress(_, _) => "progress"
+        Link(_, _) => "link"
+    }
+}
+
+// The text a control shows (for `text_content`).
+pub fun control_text(c: Ctl) -> str {
+    return match c {
+        Stepper(s) => s.label
+        Picker(p) => p.label
+        Progress(_, l) => l
+        Link(l, _) => l
+        _ => ""
+    }
+}
+
+// Whether the semantic tree leaves out what is inside an element of the
+// role `r` (its look): a button's, a toggle's, a field's, a slider's, a
+// link's and a progress bar's. A stepper's and a picker's parts stay, as
+// a pointer operates them.
+pub fun hides_inside(r: Role) -> bool {
+    return match r {
+        Button | Toggle | TextField | Slider | Link | Progress => true
+        _ => false
+    }
+}
+
+// ---- the controls ----------------------------------------------------------
+
+// A switch with a label, on when the binding's value is true.
+pub fun toggle(label: str, b: Binding<bool>) -> View {
+    return toggle_of(label, b.value, b.set)
+}
+
+// A box that is checked when the binding's value is true: a toggle with
+// the checkbox style.
+pub fun checkbox(label: str, b: Binding<bool>) -> View {
+    return toggle_of(label, b.value, b.set).toggle_style(checkbox_toggle)
+}
+
+// A field of one line of text; `placeholder` shows while it is empty.
+pub fun text_field(placeholder: str, b: Binding<str>) -> View {
+    return field_of(placeholder, b.value, b.set)
+}
+
+// A text field that shows a dot for each character (a password).
+pub fun secure_field(placeholder: str, b: Binding<str>) -> View {
+    return field_of(placeholder, b.value, b.set, secure: true)
+}
+
+// A slider from `min` to `max`.
+pub fun slider(b: Binding<float>, min: float = 0.0, max: float = 1.0) -> View {
+    return slider_of(b.value, min, max, b.set)
+}
+
+// A value stepped by `step` between `min` and `max`, with a minus and a
+// plus; the arrow keys step it too.
+pub fun stepper(label: str, b: Binding<int>, min: int = -2147483648, max: int = 2147483647, step: int = 1) -> View {
+    return view_of(Kind.Control(Ctl.Stepper(StepperSpec { label: label, value: b.value, min: min, max: max, step: step, set: b.set }), []))
+}
+
+// One of `choices`, shown as a row of segments titled by `title`; the
+// arrow keys choose the one beside.
+pub fun picker<T: Eq>(label: str, b: Binding<T>, choices: [T], title: (T) -> str) -> View {
+    var titles: [str] = []
+    var at = -1
+    for i in 0..choices.len() {
+        titles.push(title(choices[i]))
+        if choices[i] == b.value {
+            at = i
+        }
+    }
+    let set = b.set
+    return view_of(Kind.Control(Ctl.Picker(PickerSpec { label: label, options: titles, selected: at,
+                                                        set: (i: int) => set(choices[i]) }), []))
+}
+
+// How much of a task is done, `value` from 0 to 1.
+pub fun progress(value: float, label: str = "") -> View {
+    return view_of(Kind.Control(Ctl.Progress(Some(value.clamp(0.0, 1.0)), label), []))
+}
+
+// A task under way whose end isn't known: animated on the frame clock.
+pub fun progress_indeterminate(label: str = "") -> View {
+    return view_of(Kind.Control(Ctl.Progress(None, label), []))
+}
+
+// A title with an icon before it.
+pub fun label(title: str, icon: View) -> View {
+    return hstack(spacing: 6) {
+        icon
+        text(title)
+    }
+}
+
+// Text that does `action` when clicked, as a link does.
+pub fun link(title: str, action: Action) -> View {
+    return view_of(Kind.Control(Ctl.Link(title, action), []))
+}
+
+// A check mark, a minus or a plus, drawn with lines in the foreground
+// colour across its box.
+pub fun mark(shape: MarkShape) -> View {
+    return view_of(Kind.Control(Ctl.Mark(shape), []))
+}
+
+// A slider's or a progress bar's parts laid out: `thumb` at `fraction`
+// (0 to 1) of the way along, `filled` from the start to the thumb's middle
+// and `rest` from there to the end; each as tall as it is, centred down.
+pub fun track(fraction: float, filled: View, rest: View, thumb: View) -> View {
+    return view_of(Kind.Control(Ctl.Track(fraction.clamp(0.0, 1.0)), [filled, rest, thumb]))
+}
+
+// ---- modifiers ---------------------------------------------------------------
+
+fun styled(v: View, f: (Styles) -> Styles) -> View {
+    var out = v
+    out.mods.push(Mod.Style(f))
+    return out
+}
+
+impl View {
+    fun toggle_style(self, f: (ToggleState) -> View) -> View {
+        return styled(self, (s: Styles) => {
+            var o = s
+            o.toggle = f
+            return o
+        })
+    }
+
+    fun text_field_style(self, f: (TextFieldState) -> View) -> View {
+        return styled(self, (s: Styles) => {
+            var o = s
+            o.field = f
+            return o
+        })
+    }
+
+    fun slider_style(self, f: (SliderState) -> View) -> View {
+        return styled(self, (s: Styles) => {
+            var o = s
+            o.slider = f
+            return o
+        })
+    }
+
+    fun stepper_style(self, f: (StepperState) -> View) -> View {
+        return styled(self, (s: Styles) => {
+            var o = s
+            o.stepper = f
+            return o
+        })
+    }
+
+    fun picker_style(self, f: (PickerState) -> View) -> View {
+        return styled(self, (s: Styles) => {
+            var o = s
+            o.picker = f
+            return o
+        })
+    }
+
+    fun progress_style(self, f: (ProgressState) -> View) -> View {
+        return styled(self, (s: Styles) => {
+            var o = s
+            o.progress = f
+            return o
+        })
+    }
+
+    fun link_style(self, f: (LinkState) -> View) -> View {
+        return styled(self, (s: Styles) => {
+            var o = s
+            o.link = f
+            return o
+        })
+    }
+
+    // `content` over the view, placed in its box by `alignment`; the view's
+    // size is its own.
+    fun overlay(self, alignment: Alignment = Alignment.Center, content: [View] = []) -> View {
+        var kids = [self]
+        kids.extend(content)
+        return view_of(Kind.Control(Ctl.Overlay(alignment), kids))
+    }
+}
+
+// ---- the built-in styles ---------------------------------------------------
+
+// The room for a focus ring around `v`, always there so that focus moves
+// nothing; the ring itself, 2 points of the accent colour, while focused.
+pub fun focus_ring(v: View, focused: bool, radius: int) -> View {
+    return v.padding(3)
+        .border(if focused { Color.Accent } else { Color.Clear }, width: 2)
+        .corner_radius(radius + 3)
+}
+
+// `v` faded when not enabled.
+pub fun faded(v: View, enabled: bool) -> View {
+    return if enabled { v } else { v.opacity(0.45) }
+}
+
+// A bordered button: the label in the accent colour on the control colour,
+// a hairline border; darker while pressed, ringed while focused.
+pub fun bordered(s: ButtonState) -> View {
+    return with_env((e) => {
+        let t = e.theme
+        let c = t.control
+        let v = s.label
+            .foreground(Color.Accent)
+            .padding(h: c.padding_h, v: c.padding_v)
+            .frame(min_height: c.min_height)
+            .background(if s.pressed { Color.Border } else if s.hovered { Color.Control } else { Color.Surface })
+            .border(Color.Border)
+            .corner_radius(t.radius.control)
+        return faded(focus_ring(v, s.focused, t.radius.control), s.enabled)
+    })
+}
+
+// The default toggle: its label, then a switch.
+pub fun switch_toggle(s: ToggleState) -> View {
+    let knob = circle()
+        .foreground(Color.Surface)
+        .frame(width: 20, height: 20)
+        .shadow(radius: 1, y: 1)
+        .corner_radius(10)
+        .padding(2)
+    let sw = zstack(alignment: if s.on { Alignment.Trailing } else { Alignment.Leading }) {
+        capsule()
+            .foreground(if s.on { Color.Accent } else if s.pressed { Color.Border } else { Color.Control })
+            .frame(width: 40, height: 24)
+        knob
+    }
+    return faded(hstack {
+        s.label
+        spacer()
+        focus_ring(sw, s.focused, 12)
+    }, s.enabled)
+}
+
+// A checkbox: a box, checked while on, then the label.
+pub fun checkbox_toggle(s: ToggleState) -> View {
+    let fill = if s.on { Color.Accent } else if s.pressed { Color.Control } else { Color.Surface }
+    let edge = if s.on { Color.Accent } else { Color.Border }
+    var box = rounded(4)
+        .foreground(fill)
+        .frame(width: 18, height: 18)
+        .border(edge)
+        .corner_radius(4)
+    if s.on {
+        box = box.overlay() { mark(MarkShape.Check).foreground(Color.OnAccent).frame(width: 10, height: 10) }
+    }
+    return faded(hstack(spacing: 6) {
+        focus_ring(box, s.focused, 4)
+        s.label
+    }, s.enabled)
+}
+
+// The default text field: a surface with a hairline border, the accent's
+// 2 points while focused.
+pub fun rounded_field(s: TextFieldState) -> View {
+    return with_env((e) => {
+        let t = e.theme
+        let c = t.control
+        let v = s.content
+            .padding(h: c.padding_h, v: c.padding_v)
+            .frame(min_height: c.min_height)
+            .background(Color.Surface)
+            .border(if s.focused { Color.Accent } else { Color.Border }, width: if s.focused { 2 } else { 1 })
+            .corner_radius(t.radius.control)
+        return faded(v, s.enabled)
+    })
+}
+
+// A field with no box: the text over a line, the accent's while focused.
+pub fun plain_field(s: TextFieldState) -> View {
+    let v = vstack(spacing: 3, alignment: .Leading) {
+        s.content
+        rectangle()
+            .foreground(if s.focused { Color.Accent } else { Color.Border })
+            .frame(height: if s.focused { 2 } else { 1 })
+    }
+    return faded(v.padding(v: 4), s.enabled)
+}
+
+// The default slider: a track filled with the accent up to a round thumb,
+// whose edge is the focus ring.
+pub fun standard_slider(s: SliderState) -> View {
+    let thumb = circle()
+        .foreground(Color.Surface)
+        .frame(width: 20, height: 20)
+        .border(if s.focused { Color.Accent } else { Color.Border }, width: if s.focused { 2 } else { 1 })
+        .shadow(radius: 2, y: 1)
+        .corner_radius(10)
+    let bar = track(s.fraction,
+                    capsule().foreground(Color.Accent).frame(height: 4),
+                    capsule().foreground(Color.Control).frame(height: 4),
+                    thumb)
+    return faded(bar.frame(height: 24), s.enabled)
+}
+
+fun step_part(shape: MarkShape, a: Action, open: bool) -> View {
+    return mark(shape)
+        .foreground(Color.Text)
+        .frame(width: 10, height: 10)
+        .padding(h: 10, v: 8)
+        .on_tap(a)
+        .disabled(!open)
+}
+
+// The default stepper: the label, the value, then a minus and a plus side
+// by side.
+pub fun standard_stepper(s: StepperState) -> View {
+    return with_env((e) => {
+        let t = e.theme
+        let parts = hstack(spacing: 0) {
+            step_part(MarkShape.Minus, s.decrement, s.can_decrement)
+            rectangle().foreground(Color.Border).frame(width: 1, height: 16)
+            step_part(MarkShape.Plus, s.increment, s.can_increment)
+        }
+        .background(Color.Control)
+        .corner_radius(t.radius.control)
+        return faded(hstack(spacing: 8) {
+            s.label
+            spacer()
+            text(f"{s.value}")
+            focus_ring(parts, s.focused, t.radius.control)
+        }, s.enabled)
+    })
+}
+
+// The default picker: segments in a row on the control colour, the chosen
+// one raised on the surface colour.
+pub fun segmented_picker(s: PickerState) -> View {
+    return with_env((e) => {
+        let t = e.theme
+        let r = t.radius.control
+        let row = hstack(spacing: 2) {
+            for i in 0..s.options.len() {
+                text(s.options[i])
+                    .padding(h: 10, v: 3)
+                    .background(if i == s.selected { Color.Surface } else { Color.Clear })
+                    .corner_radius(r - 2)
+                    .on_tap(s.choose[i])
+            }
+        }
+        .padding(2)
+        .background(Color.Control)
+        .corner_radius(r)
+        let shown = s.label.text_content().len() > 0
+        return faded(hstack(spacing: 8) {
+            if shown {
+                s.label
+            }
+            if shown {
+                spacer()
+            }
+            focus_ring(row, s.focused, r)
+        }, s.enabled)
+    })
+}
+
+// The default progress indicator: a bar filled with the accent; an
+// indeterminate one a segment going back and forth.
+pub fun bar_progress(s: ProgressState) -> View {
+    // the groove, and over it the filled part or the moving segment
+    let over = match s.fraction {
+        Some(f) => track(f, capsule().foreground(Color.Accent).frame(height: 6), empty(), empty())
+        None => track(s.phase, empty(), empty(), capsule().foreground(Color.Accent).frame(width: 48, height: 6))
+    }
+    let bar = zstack {
+        capsule().foreground(Color.Control).frame(height: 6)
+        over
+    }
+    if s.label.text_content().len() == 0 {
+        return bar
+    }
+    return vstack(spacing: 4, alignment: .Leading) {
+        s.label.font(.Caption).foreground(.SecondaryText)
+        bar
+    }
+}
+
+// The default link: the label in the accent colour, underlined while the
+// pointer is over it.
+pub fun underlined_link(s: LinkState) -> View {
+    let col = if s.pressed { Color.SecondaryText } else { Color.Accent }
+    let line = rectangle().foreground(col).frame(height: 1).hidden(!s.hovered)
+    return faded(focus_ring(s.label.foreground(col).overlay(alignment: .Bottom) { line }, s.focused, 2), s.enabled)
+}
+
+// ---- matching: a control's look from its state ------------------------------
+
+// The period of an indeterminate progress bar's back and forth, ns.
+const SWEEP_NS: int64 = 1600000000
+// A frame of 60 a second, ns.
+const FRAME_NS: int64 = 16666667
+
+// The phase of a back and forth of period `SWEEP_NS` at `now` ns: 0 to 1
+// and back.
+#test(0i64)[0.0]
+#test(800000000i64)[1.0]
+#test(400000000i64)[0.5]
+pub fun sweep(now: int64) -> float {
+    let p = ((now % SWEEP_NS) as float) / (SWEEP_NS as float)
+    return 1.0 - (2.0 * p - 1.0).abs()
+}
+
+fun stepped(s: StepperSpec, by: int) -> int {
+    let v = (s.value as int64) + (by as int64)
+    return (v.clamp(s.min as int64, s.max as int64)) as int
+}
+
+impl Matcher {
+    // The view `v` of the element `eid`, placed where the environment is
+    // `e`, with its look from its state; `v` itself for a view without one.
+    fun look(var self, v: View, eid: int, e: Env) -> View {
+        let pressed = self.marks.pressed == eid
+        let hovered = self.marks.hovered == eid
+        let focused = self.marks.focused == eid
+        let enabled = !e.disabled
+        let s = e.styles
+        match v.kind {
+            Toggle(l, on, _, _) => {
+                let f = s.toggle
+                return v.with_children([f(ToggleState { label: text(l), on: on, pressed: pressed, hovered: hovered, focused: focused, enabled: enabled })])
+            }
+            Field(p, val, _, secure, _) => {
+                let f = s.field
+                return v.with_children([f(TextFieldState { content: editor_view(eid, p, secure), focused: focused, hovered: hovered,
+                                                           enabled: enabled, empty: val.len() == 0 })])
+            }
+            Slider(x, lo, hi, _, _) => {
+                let f = s.slider
+                let span = if hi > lo { hi - lo } else { 1.0 }
+                return v.with_children([f(SliderState { value: x, fraction: ((x - lo) / span).clamp(0.0, 1.0), min: lo, max: hi,
+                                                        pressed: pressed, hovered: hovered, focused: focused, enabled: enabled })])
+            }
+            Control(c, _) => {
+                match c {
+                    Stepper(sp) => {
+                        let f = s.stepper
+                        let set = sp.set
+                        return v.with_children([f(StepperState { label: text(sp.label), value: sp.value,
+                                                                 can_decrement: sp.value > sp.min, can_increment: sp.value < sp.max,
+                                                                 decrement: set(stepped(sp, -sp.step)), increment: set(stepped(sp, sp.step)),
+                                                                 hovered: hovered, focused: focused, enabled: enabled })])
+                    }
+                    Picker(pk) => {
+                        let f = s.picker
+                        let set = pk.set
+                        var choose: [Action] = []
+                        for i in 0..pk.options.len() {
+                            choose.push(set(i))
+                        }
+                        return v.with_children([f(PickerState { label: text(pk.label), options: pk.options, selected: pk.selected,
+                                                                choose: choose, hovered: hovered, focused: focused, enabled: enabled })])
+                    }
+                    Progress(fr, l) => {
+                        let f = s.progress
+                        if fr.is_none() {
+                            // animated: the next frame changes it
+                            self.wake = self.wake.min(e.now + FRAME_NS)
+                        }
+                        return v.with_children([f(ProgressState { label: text(l), fraction: fr, phase: sweep(e.now) })])
+                    }
+                    Link(l, _) => {
+                        let f = s.link
+                        return v.with_children([f(LinkState { label: text(l), pressed: pressed, hovered: hovered, focused: focused, enabled: enabled })])
+                    }
+                    _ => { return v }
+                }
+            }
+            _ => { return v }
+        }
+    }
+}
+
+// ---- layout ----------------------------------------------------------------
+
+// What placing a control gives the core's node: its role, label, value,
+// what it does with input, whether it takes focus, and its own drawing.
+pub struct Part {
+    role: Role,
+    label: str,
+    value: str,
+    handler: Handler,
+    focusable: bool,
+    ops: [Op],
+}
+
+pub fun part(role: Role, label: str, value: str, handler: Handler, focusable: bool) -> Part {
+    return Part { role: role, label: label, value: value, handler: handler, focusable: focusable, ops: [] }
+}
+
+fun offered(p: Option<float>, fallback: float) -> float {
+    return match p {
+        Some(x) => x
+        None => fallback
+    }
+}
+
+// What a stepper does with a key: an arrow steps it, Home and End go to
+// its ends.
+fun stepper_keys(s: StepperSpec) -> (Key, Modifiers) -> [Action] {
+    let set = s.set
+    return (k: Key, m: Modifiers) => {
+        let to = match k {
+            Up | Right => stepped(s, s.step)
+            Down | Left => stepped(s, -s.step)
+            Home => s.min
+            End => s.max
+            _ => s.value
+        }
+        return if to != s.value { [set(to)] } else { [] }
+    }
+}
+
+// What a picker does with a key: an arrow chooses the choice beside.
+fun picker_keys(p: PickerSpec) -> (Key, Modifiers) -> [Action] {
+    let set = p.set
+    let n = p.options.len()
+    return (k: Key, m: Modifiers) => {
+        let to = match k {
+            Left | Up => (p.selected - 1).max(0)
+            Right | Down => (p.selected + 1).min(n - 1)
+            Home => 0
+            End => n - 1
+            _ => p.selected
+        }
+        return if to != p.selected && to >= 0 { [set(to)] } else { [] }
+    }
+}
+
+// The lines of a mark in a box `r`, as fractions of it.
+fun mark_points(m: MarkShape, r: Rect) -> [[Point]] {
+    let at = (fx: float, fy: float) => Point { x: r.x + fx * r.width, y: r.y + fy * r.height }
+    return match m {
+        Check => [[at(0.1, 0.55), at(0.4, 0.85), at(0.92, 0.18)]]
+        Minus => [[at(0.0, 0.5), at(1.0, 0.5)]]
+        Plus => [[at(0.0, 0.5), at(1.0, 0.5)], [at(0.5, 0.0), at(0.5, 1.0)]]
+    }
+}
+
+// A polyline of points as a path at the scale `k`.
+pub fun lines_path(ps: [Point], k: float) -> draw.Path {
+    var p = draw.path()
+    for i in 0..ps.len() {
+        let x = (ps[i].x * k) as float32
+        let y = (ps[i].y * k) as float32
+        if i == 0 {
+            p.move_to(x, y)
+        } else {
+            p.line_to(x, y)
+        }
+    }
+    return p
+}
+
+// The stroke of lines `w` points wide at the scale `k`, round at the ends
+// and corners.
+pub fun lines_stroke(w: float, k: float) -> draw.Stroke {
+    return draw.stroke_style((w * k) as float32).with_join(draw.Join.Round).with_cap(draw.Cap.Round)
+}
+
+// The box of lines `w` points wide.
+#test([Point { x: 1.0, y: 5.0 }, Point { x: 3.0, y: 2.0 }], 1.0)[rect(0.0, 1.0, 4.0, 5.0)]
+pub fun lines_bounds(ps: [Point], w: float) -> Rect {
+    if ps.len() == 0 {
+        return rect(0.0, 0.0, 0.0, 0.0)
+    }
+    var x0 = ps[0].x
+    var y0 = ps[0].y
+    var x1 = x0
+    var y1 = y0
+    for p in ps {
+        x0 = x0.min(p.x)
+        y0 = y0.min(p.y)
+        x1 = x1.max(p.x)
+        y1 = y1.max(p.y)
+    }
+    return rect(x0, y0, x1 - x0, y1 - y0).outset(w)
+}
+
+impl Engine {
+    // The size a control of this module answers to `p`.
+    fun control_size(var self, c: Ctl, kids: [View], e: Env, p: Proposal) -> Size {
+        let t = e.theme
+        match c {
+            Editor(_, _, _) => {
+                let line = self.text_size("Mg", e, None)
+                let ideal = (t.control.field_width - 2 * t.control.padding_h) as float
+                return size(offered(p.width, ideal).min(1000000000.0), line.height)
+            }
+            Track(_) => {
+                var h = 0.0
+                for k in kids {
+                    h = h.max(self.size_of(k, e, Proposal { width: p.width, height: None }).height)
+                }
+                return size(offered(p.width, t.control.field_width as float).min(1000000000.0), h)
+            }
+            Overlay(_) => {
+                if kids.len() == 0 {
+                    return size(0.0, 0.0)
+                }
+                return self.size_of(kids[0], e, p)
+            }
+            Mark(_) => { return size(offered(p.width, 10.0), offered(p.height, 10.0)) }
+            _ => {
+                if kids.len() == 0 {
+                    return size(0.0, 0.0)
+                }
+                return self.size_of(kids[0], e, p)
+            }
+        }
+    }
+
+    // A control's look placed in `r`.
+    fun place_look(var self, look: [View], e: Env, r: Rect, index: int, depth: int, clip: Rect) {
+        for kid in look {
+            self.place(kid, e, r, index, depth, clip)
+        }
+    }
+
+    // A control of this module (or a field or a slider) placed in `r`, its
+    // children under the node `index`: what its node is.
+    fun place_part(var self, v: View, e: Env, r: Rect, index: int, depth: int, clip: Rect) -> Part {
+        let fg = e.theme.color(match e.foreground {
+            Some(c) => c
+            None => if e.disabled { Color.SecondaryText } else { Color.Text }
+        })
+        match v.kind {
+            Field(p, given, f, secure, look) => { return self.place_field(v.eid, p, given, f, secure, look, e, r, index, depth, clip) }
+            Slider(x, lo, hi, f, look) => {
+                self.place_look(look, e, r, index, depth, clip)
+                return part(Role.Slider, "", num(x), Handler.Slide(x, lo, hi, f), true)
+            }
+            Control(c, kids) => {
+                match c {
+                    Editor(field, p, secure) => {
+                        var out = part(Role.Group, "", "", Handler.Inert, false)
+                        let ops = self.editor_ops(field, p, secure, r, e)
+                        if !e.hidden {
+                            out.ops = ops
+                        }
+                        return out
+                    }
+                    Track(fr) => {
+                        if kids.len() == 3 {
+                            let thumb = self.size_of(kids[2], e, Proposal { width: None, height: Some(r.height) })
+                            let tx = r.x + fr * (r.width - thumb.width).max(0.0)
+                            let mid = tx + thumb.width / 2.0
+                            let lo = r.x + thumb.width / 2.0
+                            let hi = r.x + r.width - thumb.width / 2.0
+                            let fill_r = rect(lo, r.y, (mid - lo).max(0.0), r.height)
+                            let rest_r = rect(mid, r.y, (hi - mid).max(0.0), r.height)
+                            for (kid, box) in [(kids[0], fill_r), (kids[1], rest_r)] {
+                                let s = self.size_of(kid, e, Proposal { width: Some(box.width), height: Some(box.height) })
+                                self.place(kid, e, rect(box.x, box.y + (box.height - s.height) / 2.0, box.width, s.height), index, depth, clip)
+                            }
+                            self.place(kids[2], e, rect(tx, r.y + (r.height - thumb.height) / 2.0, thumb.width, thumb.height), index, depth, clip)
+                        }
+                        return part(Role.Group, "", "", Handler.Inert, false)
+                    }
+                    Overlay(al) => {
+                        let (fx, fy) = fractions(al)
+                        for i in 0..kids.len() {
+                            if i == 0 {
+                                self.place(kids[0], e, r, index, depth, clip)
+                            } else {
+                                let s = self.size_of(kids[i], e, Proposal { width: Some(r.width), height: Some(r.height) })
+                                self.place(kids[i], e, rect(r.x + aligned(r.width, s.width, fx), r.y + aligned(r.height, s.height, fy), s.width, s.height), index, depth, clip)
+                            }
+                        }
+                        return part(Role.Group, "", "", Handler.Inert, false)
+                    }
+                    Mark(m) => {
+                        var out = part(Role.Shape, match m { Check => "", Minus => "-", Plus => "+" }, "", Handler.Inert, false)
+                        if !e.hidden {
+                            let w = (r.width.min(r.height) / 7.0).max(1.5)
+                            for line in mark_points(m, r) {
+                                out.ops.push(Op.Lines(line, w, fg))
+                            }
+                        }
+                        return out
+                    }
+                    Stepper(sp) => {
+                        self.place_look(kids, e, r, index, depth, clip)
+                        return part(Role.Stepper, sp.label, f"{sp.value}", Handler.Keys(stepper_keys(sp)), true)
+                    }
+                    Picker(pk) => {
+                        self.place_look(kids, e, r, index, depth, clip)
+                        let chosen = if pk.selected >= 0 && pk.selected < pk.options.len() { pk.options[pk.selected] } else { "" }
+                        return part(Role.Picker, pk.label, chosen, Handler.Keys(picker_keys(pk)), true)
+                    }
+                    Progress(fr, l) => {
+                        self.place_look(kids, e, r, index, depth, clip)
+                        let shown = match fr {
+                            Some(x) => f"{(x * 100.0).round() as int}%"
+                            None => "busy"
+                        }
+                        return part(Role.Progress, l, shown, Handler.Inert, false)
+                    }
+                    Link(l, a) => {
+                        self.place_look(kids, e, r, index, depth, clip)
+                        return part(Role.Link, l, "", Handler.Tap(a), true)
+                    }
+                }
+            }
+            _ => { return part(Role.Group, "", "", Handler.Inert, false) }
+        }
+    }
+}
+
+// ---- cases ---------------------------------------------------------------------
+
+#test
+fun controls_carry_their_binding() {
+    let t = toggle("Dark", Binding { value: true, set: (x: bool) => no_action() })
+    assert(t.tag() == "toggle")
+    assert(text_field("Name", Binding { value: "a", set: (s: str) => no_action() }).text_content() == "a")
+    assert(secure_field("Code", Binding { value: "ab", set: (s: str) => no_action() }).text_content() == "••")
+    assert(slider(Binding { value: 0.5, set: (x: float) => no_action() }, max: 2.0).tag() == "slider")
+    assert(stepper("Count", Binding { value: 3, set: (x: int) => no_action() }).tag() == "stepper")
+    assert(link("Help", no_action()).text_content() == "Help")
+}
+
+#test
+fun a_picker_finds_its_value_among_the_choices() {
+    let p = picker("Size", Binding { value: 2, set: (x: int) => no_action() }, choices: [1, 2, 3]) { (n) => f"{n}" }
+    match p.kind {
+        Control(c, _) => {
+            match c {
+                Picker(pk) => {
+                    assert(pk.selected == 1)
+                    assert(pk.options == ["1", "2", "3"])
+                }
+                _ => { panic("a picker") }
+            }
+        }
+        _ => { panic("a control") }
+    }
+}
+
+#test
+fun a_stepper_stays_within_its_bounds() {
+    let s = StepperSpec { label: "n", value: 9, min: 0, max: 10, step: 5, set: (x: int) => no_action() }
+    assert(stepped(s, 5) == 10)
+    assert(stepped(s, -50) == 0)
+    let big = StepperSpec { label: "n", value: 2147483647, min: -2147483648, max: 2147483647, step: 1, set: (x: int) => no_action() }
+    assert(stepped(big, 1) == 2147483647)
+}

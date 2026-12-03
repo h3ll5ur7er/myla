@@ -1,0 +1,153 @@
+// Layout as numbers (MYLA-1182): a view and a window's size give boxes.
+// Text is std.draw's bitmap font here (no font file), whose glyphs are 6
+// by 10 pixels: body text (15 points) at scale 1 draws them at 2x, 12 by
+// 20 points a character, so the numbers are easy to check by hand.
+
+import std.test as test
+import std.fs as fs
+import std.font as font
+from ui.view import View, Env, text, vstack, hstack, zstack, spacer, divider, rectangle, button, no_action, env, empty
+from ui.geometry import Alignment, INFINITY
+from ui.theme import light, Font
+from ui.layout import layout_of, boxes
+
+fun at1() -> Env {
+    return env(light(), 1.0, None)
+}
+
+fun same(got: [str], want: [str]) {
+    test.expect_eq(got.join(" | "), want.join(" | "))
+}
+
+fun lay(v: View, w: int, h: int) -> [str] {
+    return boxes(layout_of(v, w, h, at1()))
+}
+
+#test
+fun a_text_is_its_size_centred_in_the_window() {
+    same(lay(text("ab"), 100, 40), ["text 38,10 24x20"])
+}
+
+#test
+fun padding_adds_on_every_side() {
+    same(lay(text("ab").padding(8), 40, 36), ["text 0,0 40x36"])
+    same(lay(text("ab").padding(h: 4, v: 0), 32, 20), ["text 0,0 32x20"])
+}
+
+#test
+fun a_vstack_puts_children_under_one_another() {
+    let v = vstack(spacing: 4, alignment: .Leading) {
+        text("abc")
+        text("a")
+    }
+    same(lay(v, 36, 44), ["vstack 0,0 36x44", "text 0,0 36x20", "text 0,24 12x20"])
+    let c = vstack(spacing: 0) { text("abc"); text("a") }
+    same(lay(c, 36, 40), ["vstack 0,0 36x40", "text 0,0 36x20", "text 12,20 12x20"])
+}
+
+#test
+fun a_spacer_takes_what_is_left() {
+    let v = hstack(spacing: 0) {
+        text("a")
+        spacer()
+        text("b")
+    }
+    same(lay(v, 100, 20), ["hstack 0,0 100x20", "text 0,0 12x20", "spacer 12,10 76x0", "text 88,0 12x20"])
+}
+
+#test
+fun frames_fix_or_bound_a_size() {
+    same(lay(text("a").frame(width: 50, height: 30, alignment: .TopLeading), 50, 30), ["text 0,0 50x30"])
+    same(lay(text("a").fill_width(), 80, 20), ["text 0,0 80x20"])
+    same(lay(text("a").frame(min_height: 40), 12, 40), ["text 0,0 12x40"])
+    same(lay(rectangle().frame(max_width: 30, max_height: 10), 100, 100), ["shape 35,45 30x10"])
+}
+
+#test
+fun shapes_take_what_they_are_offered() {
+    let v = hstack(spacing: 10) {
+        rectangle()
+        rectangle()
+    }
+    same(lay(v, 110, 20), ["hstack 0,0 110x20", "shape 0,0 50x20", "shape 60,0 50x20"])
+}
+
+#test
+fun the_least_flexible_child_goes_first() {
+    // the text needs 36, the rectangle takes the rest
+    let v = hstack(spacing: 0) {
+        rectangle()
+        text("abc")
+    }
+    same(lay(v, 100, 20), ["hstack 0,0 100x20", "shape 0,0 64x20", "text 64,0 36x20"])
+    // a higher priority is offered space before the rest
+    let p = hstack(spacing: 0) {
+        rectangle()
+        rectangle().layout_priority(1)
+    }
+    same(lay(p, 100, 20), ["hstack 0,0 100x20", "shape 0,0 0x20", "shape 0,0 100x20"])
+}
+
+#test
+fun text_wraps_at_the_width_offered() {
+    // "ab ab" is 60 wide on one line; offered 30 it wraps to two lines,
+    // with the bitmap font (which doesn't wrap) it stays one line
+    same(lay(text("ab ab").frame(width: 30), 30, 20), ["text 0,0 30x20"])
+}
+
+#test
+fun a_zstack_aligns_its_children() {
+    let v = zstack(alignment: .BottomTrailing) {
+        rectangle().frame(width: 40, height: 20)
+        text("a")
+    }
+    same(lay(v, 40, 20), ["zstack 0,0 40x20", "shape 0,0 40x20", "text 28,0 12x20"])
+}
+
+#test
+fun a_divider_is_a_line_across_its_stack() {
+    let v = vstack(spacing: 0) {
+        text("ab")
+        divider()
+    }
+    same(lay(v, 24, 21), ["vstack 0,0 24x21", "text 0,0 24x20", "divider 0,20 24x1"])
+}
+
+#test
+fun boxes_are_on_the_pixel_grid() {
+    // three equal shares of 100: 33.33 each, rounded to whole pixels
+    let v = hstack(spacing: 0) { rectangle(); rectangle(); rectangle() }
+    same(lay(v, 100, 10), ["hstack 0,0 100x10", "shape 0,0 33x10", "shape 33,0 34x10", "shape 67,0 33x10"])
+}
+
+#test
+fun a_button_is_its_label_padded() {
+    // body text 12x20, padding 12 across and 6 down, at least 28 high,
+    // and 3 around for the focus ring
+    let b = boxes(layout_of(button("a", no_action()), 42, 38, at1()))
+    same(b, ["button 0,0 42x38", "text 0,0 42x38"])
+}
+
+#test
+fun empty_is_nothing() {
+    same(lay(vstack(spacing: 4) { empty(); text("a") }, 12, 24), ["vstack 0,0 12x24", "empty 6,0 0x0", "text 0,4 12x20"])
+}
+
+fun with_font() -> Env {
+    let bytes = fs.read_bytes("tests/burn/data/images/fonts/MylaTestSans.ttf").expect("the test font (run from the repository's root)")
+    return env(light(), 1.0, Some(font.parse(bytes, 0).expect("a font")))
+}
+
+#test
+fun truetype_text_wraps_and_truncates() {
+    let e = with_font()
+    let one = layout_of(text("Hello world"), 400, 100, e)[0].rect
+    let two = layout_of(text("Hello world").frame(width: 60, alignment: .TopLeading), 60, 100, e)[0].rect
+    let cut = layout_of(text("Hello world").line_limit(1).frame(width: 60, alignment: .TopLeading), 60, 100, e)[0].rect
+    test.expect(one.width > 60.0)
+    test.expect_eq(one.height, 17.0)
+    // wrapped: two lines; limited to one: one line
+    test.expect_eq(two.height, 35.0)
+    test.expect_eq(cut.height, one.height)
+    same(boxes(layout_of(text("Hello world"), 400, 100, e)), ["text 163,42 75x17"])
+}

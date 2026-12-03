@@ -90,7 +90,7 @@ class LoneMinus(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with open(os.path.join(tmp, "main.my"), "w", encoding="utf-8") as fh:
                 fh.write(LET)
-            run = subprocess.run([selfhost_tool("main"), "run", "main.my", "--stdlib", STDLIB_ROOT],
+            run = subprocess.run([selfhost_tool("main"), "interp", "main.my", "--stdlib", STDLIB_ROOT],
                                  capture_output=True, text=True, cwd=tmp)
             self.assertEqual((run.stdout, run.returncode), ("1\n", 0))
             self.assertIn(WARNING, run.stderr)

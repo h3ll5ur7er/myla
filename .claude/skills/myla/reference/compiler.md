@@ -17,7 +17,7 @@ source .my
                   output = side tables keyed by node id: resolved[id] = Type, static_calls, impl_args, …
                   and fill_in: bodies rewritten in place (same ids) for calls with default arguments,
                   `for x in iterator` as a while-let loop, renamed callees (Fills, fd_stmt/fd_expr)
- ├─ interp.my     new_interp(checker, argv).run() / run_tests()     — myla run / test / repl
+ ├─ interp.my     new_interp(checker, argv).run() / run_tests()     — myla interp / test / repl
  │                (async bodies normalized by anf.my, run on an async evaluator)
  └─ codegen.my    new_codegen(checker); g.generate()                — myla build, gen_main
      per function (worklist from the entry point, monomorphized on demand: request_fn / mangle_fn):
@@ -101,7 +101,7 @@ Module cycles are allowed: `lower` imports `codegen` and `codegen` imports `lowe
 - `Term`: `Open, Jmp, Br, Ret, Become, Trap(kind, Pos), Panic(msg, Pos), Suspend(resume block)`.
 - `Intrinsic`: `Sqrt, F64Round, F64Bits, F64FromBits, Rotl, Bsr64, Cas64, Xchg64, FetchAdd64, LoadAcq64, StoreRel64, Pause, RcInc(Atomic), RcDec(Atomic), Unique(clone), RtAddr(sym), RtWaddr(sym), RunFrame, CallCode, Fits(op, signed)`; `primitive_intrinsic(name)` maps `__cas64` etc.; each backend implements every one (contract: docs/Architecture/IR.md "What each instruction means").
 
-**Names in the output**: free function `mod$name` (`std$rt$alloc`, entry module unqualified: `main`); method `TypeKey.method` (`str.split`, `__list.first`, `__map.get`, `Point.shifted`; `CodeGen.type_key`); generic instance `mangle_fn(name, targs)`; assembly symbol `myla_<name>`; per-type routines `__drop_list_<T>`, `__walkd_<T>`, `__clone_…`; traps `__trap_<kind>`.
+**Names in the output**: free function `mod$name` (`std$rt$alloc`, entry module unqualified: `main`; a program's own module whose first folder names a library, `ui/view.my`, is `ui$$view` beside the library's `ui$view`, loader `own_tag`); method `TypeKey.method` (`str.split`, `__list.first`, `__map.get`, `Point.shifted`; `CodeGen.type_key`); generic instance `mangle_fn(name, targs)`; assembly symbol `myla_<name>`; per-type routines `__drop_list_<T>`, `__walkd_<T>`, `__clone_…`; traps `__trap_<kind>`.
 
 ## The runtime, in three layers
 
@@ -109,13 +109,13 @@ Module cycles are allowed: `lower` imports `codegen` and `codegen` imports `lowe
 2. **std.rt in Myla** (`lib/std/rt.my` over `std.platform`, raw memory through `__load64`/`__store64`/`__alloc`/`__addr_of`/`__str_of`/…, the table's `G_RAW_MEMORY`, std-only): compiled through the IR with every native program (loader `opts.runtime`). The lowering calls it in three ways: `myla_runtime_function(prim)` turns `__str_concat`, `__read`, `__stat`, … into `std$rt$<name>` (`Lower.rt_call`); `CodeGen.rt_exec()` aliases runtime entry names to std.rt functions (`__exit_program` → `std$rt$exit_program`); direct `Inst.Call("std$fmt$fmt_int")`, `std$slice$take`, `trap_text_fn`. Every name a back end calls must be in `checker.backend_std_functions()` (else `request_fn` panics "the checker never marked as called"; `test_lazy_std.py` greps the back ends for them).
 3. **IR routines generated per type** in lower.my (drops, clones, walks, deep copies, `==`, hash, map find/put, env routines, partials, `__new` frame constructors, `__compose_call`), requested through `Want`/`type_jobs`/`need_*` and emitted by `emit_routine`/`emit_drop_helpers`.
 
-`std.platform` is chosen per target by the loader (`for_target`: `platform_wasm.my`, `platform_windows.my` replace `platform.my`, the target record's `platform_file`; a target's own copy of another module ends as its `copies` says: `linux_calls_aarch64.my` replaces `linux_calls.my`, `path_windows.my` `path.my`). `run`, interpreted `test`, `check`, the REPL and the language server load with the host's (`for_host`, MYLA-723): a `myla.exe` interprets with Windows' std.platform and std.path.
+`std.platform` is chosen per target by the loader (`for_target`: `platform_wasm.my`, `platform_windows.my` replace `platform.my`, the target record's `platform_file`; a target's own copy of another module ends as its `copies` says: `linux_calls_aarch64.my` replaces `linux_calls.my`, `path_windows.my` `path.my`). `interp`, interpreted `test`, `check`, the REPL and the language server load with the host's (`for_host`, MYLA-723): a `myla.exe` interprets with Windows' std.platform and std.path.
 
 ## Interpreter and parity
 
 `interp.my` walks the checked AST with `Value` (`VInt(int64)`, `VStruct(name, fields, vals)`, `VList`, `VMap`, `VActor` …), integer widths and print/format from `resolved`. Builtins: `eval_name_call` looks the name's code up (`Interp.builtin_code`, the checker's map from `builtins.my`) and `eval_builtin_call` tests the code (MYLA-605); methods `eval_method_call` → `builtin_method(t, code)` → the same; a family's primitives `net_primitive`, `term_primitive`, `notify_primitive`, `lot_primitive` by name within it (the host's own I/O through the interpreter binary's std). Runtime errors: `self.fail(e, msg)` → `RtError{msg, line, col, sp, node}` → `runtime error: msg` + `--> file:l:c`. Native code must print the same message at the same position (`trap_messages` in codegen.my, `trap_value_ir` + std.rt `*_text` for errors with values, D183).
 
-Parity rules: interpreter output == native output on x86-64 == aarch64 == wasm32, except D175: `myla run`/`test` and `build --checked` trap integer overflow, a plain `build` wraps; the interpreter runs tasks one at a time, native in parallel.
+Parity rules: interpreter output == native output on x86-64 == aarch64 == wasm32, except D175: `myla interp`/`run`/`test` and `build --checked` trap integer overflow, a plain `build` wraps; the interpreter runs tasks one at a time, native in parallel.
 
 ## Bootstrap and seeds
 

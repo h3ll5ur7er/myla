@@ -1,9 +1,9 @@
 // interp_main.my -- `run` tool, written in Myla (self-hosting v0.8).
 //
 // Loads and links a program's modules, type-checks it, then interprets it,
-// producing the same stdout/exit status as `myla run` (the Python interpreter)
+// producing the same stdout/exit status as `myla interp` (the Python `myla run`)
 // for differential burn testing. `--package name=dir` adds a dependency, as
-// in `myla run` (MYLA-92); `--root dir` sets the project root (default: the
+// in `myla interp` (MYLA-92); `--root dir` sets the project root (default: the
 // file's directory), as the project tool does for files under `src/`.
 
 from std.process import args, exit
@@ -73,7 +73,7 @@ fun main() {
         j = j + 1
     }
     // the host's variants of the library (std.platform, std.path's, MYLA-932),
-    // as `myla run` takes them (MYLA-723)
+    // as `myla interp` takes them (MYLA-723)
     match load_program_opts(argv[1], for_host(argv[1], opts)) {
         Ok(prog) => {
             let code = run_program(prog, argv[1])

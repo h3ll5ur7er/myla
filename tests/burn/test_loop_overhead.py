@@ -84,7 +84,7 @@ class LoopOverhead(unittest.TestCase):
 
     def test_branches_on_negated_flags_print_the_same(self):
         myla = selfhost_tool("main")
-        ran = subprocess.run([myla, "run", self.path], capture_output=True, text=True)
+        ran = subprocess.run([myla, "interp", self.path], capture_output=True, text=True)
         self.assertEqual((ran.stdout, ran.returncode), ("17013\n1190\n610\n", 0), ran.stderr)
         exe = os.path.join(self.tmp.name, "flags")
         built = subprocess.run([myla, "build", self.path, "-o", exe], capture_output=True, text=True)
@@ -112,7 +112,7 @@ class LoopOverhead(unittest.TestCase):
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(_COW_LOOPS)
         myla = selfhost_tool("main")
-        ran = subprocess.run([myla, "run", path], capture_output=True, text=True)
+        ran = subprocess.run([myla, "interp", path], capture_output=True, text=True)
         self.assertEqual((ran.stdout, ran.returncode), (_COW_WANT, 0), ran.stderr)
         exe = os.path.join(self.tmp.name, "cow")
         built = subprocess.run([myla, "build", path, "-o", exe], capture_output=True, text=True)
@@ -150,7 +150,7 @@ class LoopOverhead(unittest.TestCase):
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(_WIDE_LIMITS)
         myla = selfhost_tool("main")
-        ran = subprocess.run([myla, "run", path], capture_output=True, text=True)
+        ran = subprocess.run([myla, "interp", path], capture_output=True, text=True)
         self.assertEqual(ran.returncode, 0, ran.stderr)
         self.assertEqual(len(ran.stdout.splitlines()), 237)
         exe = os.path.join(self.tmp.name, "wide")
@@ -166,7 +166,7 @@ class LoopOverhead(unittest.TestCase):
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(_LIMITS)
         myla = selfhost_tool("main")
-        ran = subprocess.run([myla, "run", path], capture_output=True, text=True)
+        ran = subprocess.run([myla, "interp", path], capture_output=True, text=True)
         self.assertEqual((ran.stdout, ran.returncode), (_LIMITS_WANT, 0), ran.stderr)
         exe = os.path.join(self.tmp.name, "limit")
         built = subprocess.run([myla, "build", path, "-o", exe], capture_output=True, text=True)

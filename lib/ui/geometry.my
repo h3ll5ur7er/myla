@@ -1,0 +1,271 @@
+// Geometry for the UI framework (MYLA-1182, docs/Architecture/UI.md):
+// sizes, points, rectangles and insets in points (float), the proposal a
+// parent makes to a child, and the alignments of stacks and frames.
+
+// As much as a child wants: a proposal of this size asks a flexible view
+// to take all it can. Whole points at the API (D352): `frame(max_width:
+// INFINITY)`.
+pub const INFINITY: int = 1000000000
+
+#derive(Eq)
+pub struct Size {
+    width: float,
+    height: float,
+}
+
+#derive(Eq)
+pub struct Point {
+    x: float,
+    y: float,
+}
+
+// A rectangle from its top left corner, y down.
+#derive(Eq)
+pub struct Rect {
+    x: float,
+    y: float,
+    width: float,
+    height: float,
+}
+
+// Space around a view: the four sides.
+#derive(Eq)
+pub struct Insets {
+    top: float,
+    leading: float,
+    bottom: float,
+    trailing: float,
+}
+
+// What a parent offers a child: a width and a height, each `None` for
+// "your ideal size" or a number of points (`INFINITY` for as much as you
+// want).
+#derive(Eq, Hash)
+pub struct Proposal {
+    width: Option<float>,
+    height: Option<float>,
+}
+
+// Where a child goes across a vertical stack, or within a frame's width.
+#derive(Eq, Hash)
+pub enum HAlign { Leading, Center, Trailing }
+
+// Where a child goes across a horizontal stack, or within a frame's height.
+#derive(Eq, Hash)
+pub enum VAlign { Top, Center, Bottom }
+
+// Where a child goes within a frame or a zstack, both ways.
+#derive(Eq, Hash)
+pub enum Alignment { TopLeading, Top, TopTrailing, Leading, Center, Trailing, BottomLeading, Bottom, BottomTrailing }
+
+impl Format for Size {
+    fun format(self, spec: str) -> str {
+        return f"{num(self.width)}x{num(self.height)}"
+    }
+}
+
+impl Format for Rect {
+    fun format(self, spec: str) -> str {
+        return f"{num(self.x)},{num(self.y)} {num(self.width)}x{num(self.height)}"
+    }
+}
+
+// A number of points as text: whole numbers without a fraction, others
+// with two decimals.
+#test(3.0)["3"]
+#test(2.5)["2.50"]
+#test(-4.0)["-4"]
+pub fun num(x: float) -> str {
+    if x == x.floor() && x.abs() < 1.0e15 {
+        return f"{x as int64}"
+    }
+    return f"{x:.2}"
+}
+
+pub fun size(width: float, height: float) -> Size {
+    return Size { width: width, height: height }
+}
+
+pub fun point(x: float, y: float) -> Point {
+    return Point { x: x, y: y }
+}
+
+pub fun rect(x: float, y: float, width: float, height: float) -> Rect {
+    return Rect { x: x, y: y, width: width, height: height }
+}
+
+// The same space on every side.
+#test(2.0)[Insets { top: 2.0, leading: 2.0, bottom: 2.0, trailing: 2.0 }]
+pub fun insets(all: float) -> Insets {
+    return Insets { top: all, leading: all, bottom: all, trailing: all }
+}
+
+pub fun proposal(width: Option<float>, height: Option<float>) -> Proposal {
+    return Proposal { width: width, height: height }
+}
+
+// The proposal of exactly `s`.
+pub fun exactly(s: Size) -> Proposal {
+    return Proposal { width: Some(s.width), height: Some(s.height) }
+}
+
+// The ideal size asked for both ways.
+pub fun ideal() -> Proposal {
+    return Proposal { width: None, height: None }
+}
+
+impl Rect {
+    #test(Rect { x: 1.0, y: 2.0, width: 3.0, height: 4.0 })[4.0]
+    fun max_x(self) -> float {
+        return self.x + self.width
+    }
+
+    #test(Rect { x: 1.0, y: 2.0, width: 3.0, height: 4.0 })[6.0]
+    fun max_y(self) -> float {
+        return self.y + self.height
+    }
+
+    #test(Rect { x: 0.0, y: 0.0, width: 4.0, height: 2.0 }, 4.0, 1.0)[false] // the right edge is outside
+    #test(Rect { x: 0.0, y: 0.0, width: 4.0, height: 2.0 }, 3.5, 1.5)[true]
+    fun contains(self, x: float, y: float) -> bool {
+        return x >= self.x && y >= self.y && x < self.x + self.width && y < self.y + self.height
+    }
+
+    #test(Rect { x: 0.0, y: 0.0, width: 0.0, height: 2.0 })[true]
+    #test(Rect { x: 0.0, y: 0.0, width: 1.0, height: 2.0 })[false]
+    fun is_empty(self) -> bool {
+        return self.width <= 0.0 || self.height <= 0.0
+    }
+
+    #test(Rect { x: 0.0, y: 0.0, width: 4.0, height: 4.0 }, Rect { x: 2.0, y: 1.0, width: 4.0, height: 1.0 })[Rect { x: 2.0, y: 1.0, width: 2.0, height: 1.0 }]
+    #test(Rect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 }, Rect { x: 2.0, y: 2.0, width: 1.0, height: 1.0 })[Rect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 }] // apart
+    fun intersect(self, o: Rect) -> Rect {
+        let x0 = self.x.max(o.x)
+        let y0 = self.y.max(o.y)
+        let x1 = self.max_x().min(o.max_x())
+        let y1 = self.max_y().min(o.max_y())
+        if x1 <= x0 || y1 <= y0 {
+            return Rect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 }
+        }
+        return Rect { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }
+    }
+
+    #test(Rect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 }, Rect { x: 2.0, y: 3.0, width: 1.0, height: 1.0 })[Rect { x: 0.0, y: 0.0, width: 3.0, height: 4.0 }]
+    #test(Rect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 }, Rect { x: 2.0, y: 3.0, width: 1.0, height: 1.0 })[Rect { x: 2.0, y: 3.0, width: 1.0, height: 1.0 }] // an empty one adds nothing
+    fun union(self, o: Rect) -> Rect {
+        if self.is_empty() {
+            return o
+        }
+        if o.is_empty() {
+            return self
+        }
+        let x0 = self.x.min(o.x)
+        let y0 = self.y.min(o.y)
+        let x1 = self.max_x().max(o.max_x())
+        let y1 = self.max_y().max(o.max_y())
+        return Rect { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }
+    }
+
+    #test(Rect { x: 0.0, y: 0.0, width: 10.0, height: 10.0 }, Insets { top: 1.0, leading: 2.0, bottom: 3.0, trailing: 4.0 })[Rect { x: 2.0, y: 1.0, width: 4.0, height: 6.0 }]
+    #test(Rect { x: 0.0, y: 0.0, width: 2.0, height: 2.0 }, Insets { top: 2.0, leading: 2.0, bottom: 2.0, trailing: 2.0 })[Rect { x: 2.0, y: 2.0, width: 0.0, height: 0.0 }] // never negative
+    fun inset(self, i: Insets) -> Rect {
+        return Rect { x: self.x + i.leading, y: self.y + i.top,
+                      width: (self.width - i.leading - i.trailing).max(0.0),
+                      height: (self.height - i.top - i.bottom).max(0.0) }
+    }
+
+    #test(Rect { x: 1.0, y: 1.0, width: 2.0, height: 2.0 }, 1.0)[Rect { x: 0.0, y: 0.0, width: 4.0, height: 4.0 }]
+    fun outset(self, d: float) -> Rect {
+        return Rect { x: self.x - d, y: self.y - d, width: self.width + 2.0 * d, height: self.height + 2.0 * d }
+    }
+
+    #test(Rect { x: 1.0, y: 2.0, width: 3.0, height: 4.0 }, 2.0, -1.0)[Rect { x: 3.0, y: 1.0, width: 3.0, height: 4.0 }]
+    fun moved(self, dx: float, dy: float) -> Rect {
+        return Rect { x: self.x + dx, y: self.y + dy, width: self.width, height: self.height }
+    }
+
+    #test(Rect { x: 0.0, y: 0.0, width: 4.0, height: 2.0 })[Point { x: 2.0, y: 1.0 }]
+    fun center(self) -> Point {
+        return Point { x: self.x + self.width / 2.0, y: self.y + self.height / 2.0 }
+    }
+
+    // The rectangle on the grid of device pixels at `scale`: each edge
+    // rounded to the nearest pixel, so a box's edges are sharp.
+    #test(Rect { x: 0.3, y: 0.6, width: 1.4, height: 1.0 }, 1.0)[Rect { x: 0.0, y: 1.0, width: 2.0, height: 1.0 }]
+    #test(Rect { x: 0.3, y: 0.6, width: 1.4, height: 1.0 }, 2.0)[Rect { x: 0.5, y: 0.5, width: 1.0, height: 1.0 }]
+    fun snapped(self, scale: float) -> Rect {
+        let x0 = (self.x * scale).round() / scale
+        let y0 = (self.y * scale).round() / scale
+        let x1 = ((self.x + self.width) * scale).round() / scale
+        let y1 = ((self.y + self.height) * scale).round() / scale
+        return Rect { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }
+    }
+}
+
+impl Insets {
+    #test(Insets { top: 1.0, leading: 2.0, bottom: 3.0, trailing: 4.0 })[6.0]
+    fun horizontal(self) -> float {
+        return self.leading + self.trailing
+    }
+
+    #test(Insets { top: 1.0, leading: 2.0, bottom: 3.0, trailing: 4.0 })[4.0]
+    fun vertical(self) -> float {
+        return self.top + self.bottom
+    }
+}
+
+impl Proposal {
+    // The proposal with `dw` and `dh` taken away (never below 0); `None`
+    // stays `None`.
+    #test(Proposal { width: Some(10.0), height: None }, 4.0, 2.0)[Proposal { width: Some(6.0), height: None }]
+    #test(Proposal { width: Some(3.0), height: Some(1.0) }, 4.0, 2.0)[Proposal { width: Some(0.0), height: Some(0.0) }]
+    fun shrunk(self, dw: float, dh: float) -> Proposal {
+        return Proposal { width: self.width.map((w) => (w - dw).max(0.0)), height: self.height.map((h) => (h - dh).max(0.0)) }
+    }
+}
+
+// The offset of a child of length `inner` in a space of `outer`, by an
+// alignment's fraction: 0 at the start, 0.5 centred, 1 at the end.
+#test(10.0, 4.0, 0.5)[3.0]
+#test(10.0, 4.0, 1.0)[6.0]
+#test(4.0, 10.0, 0.5)[-3.0] // a child larger than the space overflows both sides
+pub fun aligned(outer: float, inner: float, fraction: float) -> float {
+    return (outer - inner) * fraction
+}
+
+#test(HAlign.Leading)[0.0]
+#test(HAlign.Trailing)[1.0]
+pub fun h_fraction(a: HAlign) -> float {
+    return match a {
+        Leading => 0.0
+        Center => 0.5
+        Trailing => 1.0
+    }
+}
+
+#test(VAlign.Bottom)[1.0]
+#test(VAlign.Center)[0.5]
+pub fun v_fraction(a: VAlign) -> float {
+    return match a {
+        Top => 0.0
+        Center => 0.5
+        Bottom => 1.0
+    }
+}
+
+// An alignment's fractions across and down.
+#test(Alignment.BottomLeading)[(0.0, 1.0)]
+#test(Alignment.Top)[(0.5, 0.0)]
+pub fun fractions(a: Alignment) -> (float, float) {
+    return match a {
+        TopLeading => (0.0, 0.0)
+        Top => (0.5, 0.0)
+        TopTrailing => (1.0, 0.0)
+        Leading => (0.0, 0.5)
+        Center => (0.5, 0.5)
+        Trailing => (1.0, 0.5)
+        BottomLeading => (0.0, 1.0)
+        Bottom => (0.5, 1.0)
+        BottomTrailing => (1.0, 1.0)
+    }
+}

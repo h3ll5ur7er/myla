@@ -1,0 +1,130 @@
+// Queries of the test driver (MYLA-1185, docs/Architecture/UI.md): which
+// elements of the semantic tree a test means, the way a user finds them.
+// `by.id("save")`, `by.label("+")`, `by.text("3 items")`, `by.role(.Button)`,
+// `by.within(by.id("row-3"), by.role(.Toggle))`.
+
+from .view import Role
+from .events import Semantic
+
+// A query (its fields are internal).
+#derive(Eq)
+pub struct Query {
+    what: str,
+    text: str,
+    role: Role,
+    outer: [Query],
+}
+
+// The element the program named with `.id(s)`.
+pub fun id(s: str) -> Query {
+    return Query { what: "id", text: s, role: Role.Group, outer: [] }
+}
+
+// An element whose label is `s`: a button's or a toggle's text, a text
+// field's placeholder, a text.
+pub fun label(s: str) -> Query {
+    return Query { what: "label", text: s, role: Role.Group, outer: [] }
+}
+
+// A text showing `s`, or a field holding it.
+pub fun text(s: str) -> Query {
+    return Query { what: "text", text: s, role: Role.Group, outer: [] }
+}
+
+// An element of the role `r`.
+pub fun role(r: Role) -> Query {
+    return Query { what: "role", text: "", role: r, outer: [] }
+}
+
+// The elements `inner` matches inside one `outer` matches.
+pub fun within(outer: Query, inner: Query) -> Query {
+    var q = inner
+    q.outer = [outer]
+    return q
+}
+
+impl Format for Query {
+    fun format(self, spec: str) -> str {
+        let me = match self.what {
+            "role" => f"by.role({role_name(self.role)})"
+            w => f"by.{w}(\"{self.text}\")"
+        }
+        if self.outer.len() > 0 {
+            return f"by.within({self.outer[0]}, {me})"
+        }
+        return me
+    }
+}
+
+#test(Role.TextField)["TextField"]
+pub fun role_name(r: Role) -> str {
+    return match r {
+        Group => "Group"
+        Text => "Text"
+        Image => "Image"
+        Shape => "Shape"
+        Button => "Button"
+        Toggle => "Toggle"
+        TextField => "TextField"
+        Slider => "Slider"
+        Separator => "Separator"
+        Stepper => "Stepper"
+        Picker => "Picker"
+        Progress => "Progress"
+        Link => "Link"
+        ScrollView => "ScrollView"
+        List => "List"
+        Row => "Row"
+    }
+}
+
+fun alone(q: Query, s: Semantic) -> bool {
+    return match q.what {
+        "id" => s.id == q.text
+        "label" => s.label == q.text
+        "text" => (s.role == Role.Text && s.label == q.text) || (s.role == Role.TextField && s.value == q.text)
+        "role" => s.role == q.role
+        _ => false
+    }
+}
+
+// The indices of the elements of `ss` that `q` matches.
+pub fun matches(q: Query, ss: [Semantic]) -> [int] {
+    // each element's parent, by depth
+    var parent: [int] = []
+    var stack: [int] = []
+    for i in 0..ss.len() {
+        while stack.len() > 0 && ss[stack[stack.len() - 1]].depth >= ss[i].depth {
+            let p = stack.pop()
+        }
+        parent.push(if stack.len() > 0 { stack[stack.len() - 1] } else { -1 })
+        stack.push(i)
+    }
+    var outers: [int: bool] = [:]
+    if q.outer.len() > 0 {
+        for o in matches(q.outer[0], ss) {
+            outers[o] = true
+        }
+    }
+    var out: [int] = []
+    for i in 0..ss.len() {
+        if !alone(q, ss[i]) {
+            continue
+        }
+        if q.outer.len() > 0 {
+            var p = parent[i]
+            var inside = false
+            while p >= 0 {
+                if outers.contains(p) {
+                    inside = true
+                }
+                p = parent[p]
+            }
+            if !inside {
+                continue
+            }
+        }
+        out.push(i)
+    }
+    return out
+}

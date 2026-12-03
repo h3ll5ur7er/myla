@@ -35,7 +35,7 @@ flowchart LR
 
 | Module | Role | Page |
 | --- | --- | --- |
-| `main.my`, `driver.my` | The CLI `build/myla`: commands `run`, `test`, `build`, `check`, `repl` and the project commands; what they do with one entry file | [[Getting started]] |
+| `main.my`, `driver.my` | The CLI `build/myla`: commands `run` (built, [[selfhost/run_cmd.my]]), `interp`, `test`, `build`, `check`, `repl` and the project commands; what they do with one entry file | [[Getting started]] |
 | `tokens.my`, `lexer.my`, `util.my`, `unicode.my` | Source → tokens; f-strings lowered here; UTF-8 and character classes, the identifier ranges beyond ASCII (D72) | [[Architecture/Lexer-and-parser]] |
 | `ast.my`, `parser.my` | Tokens → AST; `|>` and `return a, b` lowered here | [[Architecture/Lexer-and-parser]] |
 | `loader.my` | Import graph → one program with qualified names | [[Architecture/Module-loader]] |

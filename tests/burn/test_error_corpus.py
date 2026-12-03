@@ -58,7 +58,7 @@ The diagnostics are the retired Python toolchain's, recorded
 (`tests/burn/_golden.py`, MYLA-219): the stage that failed, its messages,
 notes and positions, and the text its carets underline. A file without a
 recording (new or changed since) is held to the self-hosted CLI's
-diagnostics instead, read from what `myla check` (`myla run` for a runtime
+diagnostics instead, read from what `myla check` (`myla interp` for a runtime
 error) prints; on the recorded files the two agree (checked below).
 """
 import os
@@ -187,9 +187,9 @@ def _rendered(text: str) -> list[dict]:
 
 def _selfhost_diagnostic(phase: str, path: str) -> dict | None:
     """`_diagnostic`'s answer from the self-hosted CLI: the first error of
-    `myla check` (`myla run` for a runtime error), None when it is of another
+    `myla check` (`myla interp` for a runtime error), None when it is of another
     stage or there is none."""
-    command = "run" if phase == "runtime" else "check"
+    command = "interp" if phase == "runtime" else "check"
     proc = subprocess.run([selfhost_tool("main"), command, path, "--stdlib", STDLIB_ROOT],
                           capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
     found = _rendered(proc.stderr)
@@ -310,11 +310,11 @@ class TestErrorCorpus(unittest.TestCase):
 
 
 def _rendered_stderr(phase: str, name: str) -> str:
-    """The whole of what `myla check` (`myla run` for a runtime error) of the
+    """The whole of what `myla check` (`myla interp` for a runtime error) of the
     corpus file `name` writes to stderr, run from the repository so that the
     file is named `examples/errors/<name>`: with `/` on every machine (Windows
     takes it too), so a pinned file reads the same there (MYLA-926)."""
-    command = "run" if phase == "runtime" else "check"
+    command = "interp" if phase == "runtime" else "check"
     proc = subprocess.run([selfhost_tool("main"), command, "examples/errors/" + name, "--stdlib", "lib"],
                           capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60, cwd=_REPO)
     return proc.stderr

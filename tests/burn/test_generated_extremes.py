@@ -11,7 +11,7 @@ function given what it can't take reports it the same way on every runner,
 and never overflows in one build where it wraps in another (D184). The one
 exception is std.int's arithmetic and the sums of lists and iterators,
 which overflow as the operators do (D175): an `integer overflow` there in
-`myla run` and `--checked` is a wrapped value in a plain build.
+`myla interp` and `--checked` is a wrapped value in a plain build.
 
 The suite runs `SAMPLE` cases of each group, drawn from a fixed seed and
 always with the known failures, and the cases too slow to interpret
@@ -71,7 +71,7 @@ _OVERFLOW = re.compile(r"!! exit 1: runtime error: integer overflow\n  --> \S*/s
 
 def runners_held(name: str, outs: dict[str, str]) -> list[str]:
     """The runners a case's answers are compared across: all three, but where
-    `myla run` and `--checked` both end in `integer overflow` in std.int's
+    `myla interp` and `--checked` both end in `integer overflow` in std.int's
     arithmetic methods (`pow`, `abs`, `lcm`, …) or in a list's or an
     iterator's `sum`, which add as the operators do (D175: they wrap in a
     plain build), the plain build's answer is not held to theirs."""

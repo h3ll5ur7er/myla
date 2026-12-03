@@ -1,0 +1,98 @@
+// The time of a scroll step (MYLA-1187): a scroll view filling a window
+// of 400 by 300 points at scale 2 (800 by 600 pixels), 200 rows of text
+// with the test font, scrolled by a wheel's notch (40 points). A step
+// moves the pixels drawn and paints the strip that comes in; the same
+// step painted whole is the comparison. Natively:
+//
+//     build/myla build tests/ui/scroll_bench.my --stdlib lib -o /tmp/sb && /tmp/sb
+
+import std.time as time
+import std.font as font
+import std.fs as fs
+from std.window import Event
+from ui.app import Model, Context, Job, Runtime, runtime
+from ui.view import View, text, hstack, spacer
+from ui.theme import light, Color
+from ui.scroll import scroll_view
+
+struct Feed {
+    n: int,
+}
+
+impl Model<int, ()> for Feed {
+    fun update(var self, msg: int, cx: Context<int, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<int, ()>) -> View {
+        return scroll_view(spacing: 0) {
+            for i in 0..self.n {
+                hstack {
+                    text(f"Row {i}: the quick brown fox jumps over the lazy dog")
+                    spacer()
+                    text(f"{i * 37 % 1000}").foreground(.SecondaryText)
+                }
+                .padding(h: 12, v: 8)
+                .background(if i % 2 == 0 { Color.Surface } else { Color.Window })
+            }
+        }
+    }
+}
+
+fun best(xs: [int64]) -> int64 {
+    var b = xs[0]
+    for x in xs {
+        if x < b {
+            b = x
+        }
+    }
+    return b
+}
+
+fun us(ns: int64) -> str {
+    return f"{(ns as float) / 1000.0:.0} µs"
+}
+
+fun main() {
+    let bytes = fs.read_bytes("tests/burn/data/images/fonts/MylaTestSans.ttf").expect("the test font")
+    let f = font.parse(bytes, 0).expect("a font")
+    var rt: Runtime<Feed, int, ()> = runtime(Feed { n: 200 }, (), light(), Some(f), 800, 600, 2.0)
+    let first = rt.frame().1.len()
+    // the pointer over the view, so the wheel reaches it
+    rt.ui.scroll.px = 200.0
+    rt.ui.scroll.py = 150.0
+    var moved: [int64] = []
+    var moved_rebuild: [int64] = []
+    var whole: [int64] = []
+    var moved_paint: [int64] = []
+    var painted = 0
+    for i in 0..30 {
+        let dy = if i % 10 < 5 { 1.0 } else { -1.0 }
+        var ui = rt.ui
+        let acts = ui.handle(rt.nodes, Event.Scroll(0.0, dy), 2.0)
+        rt.ui = ui
+        rt.look_dirty = true
+        let t0 = time.now_ns()
+        rt.rebuild()
+        let t1 = time.now_ns()
+        if i == 0 {
+            for r in rt.damage {
+                painted += r.w * r.h
+            }
+        }
+        let shown = rt.frame().1.len()
+        let t2 = time.now_ns()
+        moved.push(t2 - t0)
+        moved_rebuild.push(t1 - t0)
+        // the same frame painted whole
+        rt.full = true
+        rt.rebuild()
+        let t3 = time.now_ns()
+        let again = rt.frame().1.len()
+        whole.push(time.now_ns() - t3)
+        moved_paint.push(t2 - t1)
+    }
+    print(f"a notch scrolled: rebuild (match, layout, damage) {us(best(moved_rebuild))}")
+    print(f"  then pixels moved and the strip painted: {us(best(moved_paint))} ({painted} pixels painted of 480000)")
+    print(f"  or painted whole: {us(best(whole))}")
+}

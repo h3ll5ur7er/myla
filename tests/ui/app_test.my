@@ -1,0 +1,133 @@
+// The app loop (MYLA-1184): a model run in a headless window. The probe of
+// docs/Project/GUI-plan/Concurrency.md: an actor imports books and reports
+// progress through a sender while another job ticks, and the UI task takes
+// both as they come, frames painted between them.
+
+import std.task as task
+import std.test as test
+import std.window as window
+from ui.app import Model, Context, Job, Sender, job, keyed_job, run_on, options
+from ui.view import View, text, vstack, button
+
+actor Library {
+    books: [str],
+}
+
+impl Library {
+    async fun import_all(var self, names: [str], progress: Sender<int>) -> int {
+        var i = 0
+        for n in names {
+            await task.sleep(30)
+            self.books.push(n)
+            i += 1
+            await progress.post(i * 100 / names.len())
+        }
+        return self.books.len()
+    }
+}
+
+#derive(Eq)
+enum Msg { Import, Progress(int), Imported(int), StartTicks, Tick, Search(str), Found(str) }
+
+struct Deps {
+    lib: Library,
+}
+
+struct App {
+    status: str,
+    ticks: int,
+    log: [str],
+    found: [str],
+}
+
+impl Model<Msg, Deps> for App {
+    fun update(var self, msg: Msg, cx: Context<Msg, Deps>) -> [Job] {
+        match msg {
+            Import => {
+                self.status = "importing"
+                let lib = cx.deps.lib
+                let progress = cx.sender(Msg.Progress)
+                return [cx.perform(async () => await lib.import_all(["a", "b", "c", "d"], progress), Msg.Imported)]
+            }
+            Progress(p) => {
+                self.status = f"{p} %"
+                self.log.push(f"{p}")
+            }
+            Imported(n) => {
+                self.status = f"{n} books"
+                self.log.push("done")
+            }
+            StartTicks => {
+                let tick = cx.sender((u: int) => Msg.Tick)
+                return [job(async () => {
+                    for i in 0..3 {
+                        await task.sleep(45)
+                        await tick.post(i)
+                    }
+                })]
+            }
+            Tick => {
+                self.ticks += 1
+                self.log.push("tick")
+            }
+            Search(q) => {
+                // the latest search wins: an older one is cancelled
+                let found = cx.sender(Msg.Found)
+                return [keyed_job("search", async () => {
+                    await task.sleep(20)
+                    if !task.cancelled() {
+                        await found.post(q)
+                    }
+                })]
+            }
+            Found(q) => { self.found.push(q) }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, Deps>) -> View {
+        return vstack {
+            text(self.status)
+            text(f"ticks {self.ticks}")
+            button("import", cx.send(.Import))
+        }
+    }
+}
+
+fun start() -> App {
+    return App { status: "", ticks: 0, log: [], found: [] }
+}
+
+#test
+async fun progress_and_ticks_interleave() {
+    let w = window.headless(120, 80, 1.0)
+    let (end, done) = await run_on(start(), Deps { lib: Library { books: [] } }, options(), [Msg.Import, Msg.StartTicks], w)
+    test.expect_eq(end.status, "4 books")
+    test.expect_eq(end.ticks, 3)
+    // the ticks came while the import ran: one before its end
+    let first_tick = end.log.index_of("tick").unwrap_or(99)
+    let finished = end.log.index_of("done").unwrap_or(0)
+    test.expect(first_tick < finished)
+    test.expect(done.presented() >= 1)
+}
+
+#test
+async fun the_latest_keyed_job_wins() {
+    let w = window.headless(120, 80, 1.0)
+    let (end, _) = await run_on(start(), Deps { lib: Library { books: [] } }, options(), [Msg.Search("c"), Msg.Search("ca"), Msg.Search("cat")], w)
+    test.expect(end.found == ["cat"])
+}
+
+#test
+async fun events_reach_the_buttons() {
+    var w = window.headless(120, 80, 1.0)
+    // Tab focuses the only button, Enter presses it
+    for line in ["key tab down", "key enter down"] {
+        if let Ok(e) = window.parse_event(line) {
+            w.inject(e)
+        }
+    }
+    let first: [Msg] = []
+    let (end, _) = await run_on(start(), Deps { lib: Library { books: [] } }, options(), first, w)
+    test.expect_eq(end.status, "4 books")
+}

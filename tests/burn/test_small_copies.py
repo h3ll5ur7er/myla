@@ -86,7 +86,7 @@ class SmallCopies(unittest.TestCase):
             built = subprocess.run([myla, "build", path, "-o", exe], capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             self.assertEqual(subprocess.run([exe], capture_output=True, text=True).stdout, _WANT)
-            ran = subprocess.run([myla, "run", path], capture_output=True, text=True)
+            ran = subprocess.run([myla, "interp", path], capture_output=True, text=True)
             self.assertEqual(ran.stdout, _WANT)
 
 
