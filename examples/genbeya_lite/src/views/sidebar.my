@@ -87,6 +87,7 @@ impl Model<Msg, ()> for State {
                 .padding(h: 10, v: 4)
                 .id("status")
             menu_button("Commands", menu_from(self.commands))
+                .button_style(ui.bordered)
                 .id("commands")
                 .padding(h: 8, v: 2)
             hstack(spacing: 6) {

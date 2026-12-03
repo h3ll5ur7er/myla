@@ -59,16 +59,13 @@ pub fun driver(root: str, open: str, w: int, h: int, k: float) -> Result<TestApp
     return Ok(t.size(w, h).scale(k))
 }
 
-// A picture of the window written to `out`: the board (`what` "board"), a
-// task opened ("task:<file>"), the wiki ("wiki:<title>", a page shown in
-// the tree), in the
-// light or dark look.
-pub async fun picture(root: str, what: str, dark: bool, out: str) -> Result<(), str> {
-    let open = what.strip_prefix("task:").unwrap_or("")
-    var t = driver(root, open, 1280, 800, 2.0)?
-    // a list's first frame builds two rows (MYLA-1322): a frame, a resize
-    let first = t.picture()
-    await t.send(window.Event.Resize(2560, 1600, 2.0))
+// A picture of the window written to `out`, the task in the file `open`
+// opened ("" for none): the board (`what` "board"), the wiki ("wiki:<title>", a page shown in
+// the tree), the filter ("filter:<text>[,<label>[,<type>]]"), a search
+// ("search:<text>"), the palette ("palette:<typed>"), in the light or dark
+// look, the window `w` by `h` points at scale 2.
+pub async fun picture(root: str, open: str, what: str, dark: bool, out: str, w: int, h: int) -> Result<(), str> {
+    var t = driver(root, open, w, h, 2.0)?
     if dark {
         await t.press(by.label("Dark"))
     }
@@ -78,6 +75,28 @@ pub async fun picture(root: str, what: str, dark: bool, out: str) -> Result<(), 
             await t.press(by.text(p))
         }
         await t.settle()
+    }
+    // the filter bar with chips: a text, a label, a type
+    if let Some(f) = what.strip_prefix("filter:") {
+        let parts = f.split(",")
+        await t.type_into(by.id("filter-text"), parts[0])
+        if parts.len() > 1 {
+            await t.press(by.id("filter-labels"))
+            await t.press(by.within(by.role(ui.Role.Menu), by.label(parts[1])))
+        }
+        if parts.len() > 2 {
+            await t.press(by.id("filter-type"))
+            await t.press(by.within(by.role(ui.Role.Menu), by.label(parts[2])))
+        }
+    }
+    if let Some(q) = what.strip_prefix("search:") {
+        await t.press(by.label("Search"))
+        await t.type_into(by.id("search-field"), q)
+        await t.settle()
+    }
+    if let Some(q) = what.strip_prefix("palette:") {
+        await t.key(window.Key.Char('k'), window.modifiers(false, true, false, false))
+        await t.type_into(by.id("palette-query"), q)
     }
     return match fs.write_bytes(out, png.encode(t.picture())) {
         Ok(()) => Ok(())

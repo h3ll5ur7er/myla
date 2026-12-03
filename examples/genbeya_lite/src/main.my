@@ -10,7 +10,8 @@
 //     --check           the board check, printed as scripts/check_tasks.py prints it
 //     --measure         load, first frame, a wheel's notch, a card selected
 //     --bench=WHAT:N    one of notch, select, first done N times, by phase (for a profiler)
-//     --picture=OUT     a PNG of the window (with --open=FILE, --wiki[=TITLE], --dark)
+//     --picture=OUT     a PNG of the window (with --open=FILE, --wiki[=TITLE], --scene=WHAT, --dark, --size=WxH;
+//                       WHAT as app/headless.my's `picture` takes it)
 
 import std.process as process
 import std.io as io
@@ -104,8 +105,12 @@ async fun main() {
     if out.len() > 0 {
         let open = option(args, "open", "")
         let wiki = option(args, "wiki", "Home")
-        let what = if open.len() > 0 { f"task:{open}" } else if wiki.len() > 0 { f"wiki:{wiki}" } else { "board" }
-        match await picture(root, what, option(args, "dark", "on").len() > 0, out) {
+        let scene = option(args, "scene", "board")
+        let what = if scene.len() > 0 { scene } else if wiki.len() > 0 { f"wiki:{wiki}" } else { "board" }
+        let size = option(args, "size", "1280x800").split("x")
+        let w = if size.len() == 2 { num.parse_int32(size[0]).unwrap_or(1280) } else { 1280 }
+        let h = if size.len() == 2 { num.parse_int32(size[1]).unwrap_or(800) } else { 800 }
+        match await picture(root, open, what, option(args, "dark", "on").len() > 0, out, w, h) {
             Ok(()) => print(f"wrote {out}")
             Err(e) => io.eprintln(e)
         }

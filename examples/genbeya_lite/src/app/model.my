@@ -25,7 +25,7 @@ import views.task_pane as task_pane
 import views.wiki_tree as wiki_tree
 import views.wiki_page as wiki_page
 from views.card import CardInfo, card_of
-from views.shell import shell
+from views.shell import shell, SIDEBAR_WIDTH, PANE_WIDTH
 import views.filter_bar as filter_bar
 import views.search as search
 from app.history import Place, History, no_history, place_words
@@ -52,6 +52,9 @@ pub enum Msg {
     Found(Found)
     Do(Do)
     Palette(bool)
+    // the dividers moved: the sidebar's width, the pane's
+    SidebarAt(float)
+    PaneAt(float)
 }
 
 pub struct App {
@@ -84,6 +87,10 @@ pub struct App {
     search: search.State,
     history: History,
     palette: bool,
+    // the panes' widths in points (kept for the run: std has no place for
+    // a user's settings yet)
+    sidebar_at: float,
+    pane_at: float,
 }
 
 // The app for the repository at `root`, nothing read yet (`Msg.Load`
@@ -93,7 +100,8 @@ pub fun app_at(root: str) -> App {
                  findings: [:], loading: false, failed: "", open: "", notice: "", sidebar: sidebar.sidebar_of(""),
                  board: board.board_of([]), pane: task_pane.empty_pane(), tree: wiki_tree.tree_of([]),
                  page: wiki_page.no_page(), filter: no_filter(), bar: filter_bar.bar_of(no_filter()),
-                 search: search.search_of(""), history: no_history(), palette: false }
+                 search: search.search_of(""), history: no_history(), palette: false,
+                 sidebar_at: SIDEBAR_WIDTH as float, pane_at: PANE_WIDTH as float }
 }
 
 // The app over a board read already (the core's `load_board`): for tests
@@ -507,6 +515,8 @@ impl Model<Msg, ()> for App {
             }
             Do(d) => { return self.act(d, cx) }
             Palette(on) => { self.palette = on }
+            SidebarAt(x) => { self.sidebar_at = x }
+            PaneAt(x) => { self.pane_at = x }
         }
         return []
     }
@@ -532,7 +542,8 @@ impl Model<Msg, ()> for App {
         let cmds = commands_of(self.facts(), cx.map(Msg.Do))
         var side = self.sidebar
         side.commands = cmds
-        return shell(side.body(cx.map(Msg.Sidebar)), content, pane, self.notice)
+        return shell(side.body(cx.map(Msg.Sidebar)), content, pane, self.notice, cx.bind(self.sidebar_at, Msg.SidebarAt),
+                     cx.bind(self.pane_at, Msg.PaneAt))
             .commands(cmds)
             .shortcut("ctrl+shift+p", cx.send(Msg.Do(Do.Palette)))
             .command_palette(is_presented: cx.bind(self.palette, Msg.Palette), commands: cmds)
