@@ -172,11 +172,21 @@ fun env_or(name: str) -> str {
 }
 
 // `dir` and `name` joined with the separator of the machine the tools run
-// on (`\` on Windows).
-#test("a", "b")["a/b"]
-#test("a/", "b")["a/b"]
+// on (`\` on Windows): paths of the run cache, given to the file system,
+// never shown.
 fun join(dir: str, name: str) -> str {
-    let sep = if style.WINDOWS { "\\" } else { "/" }
+    return join_on(dir, name, style.WINDOWS)
+}
+
+// `dir` and `name` joined, with `\` when `win` (a `dir` that ends in either
+// separator keeps it).
+#test("a", "b", false)["a/b"]
+#test("a/", "b", false)["a/b"]
+#test("a", "b", true)["a\\b"]
+#test("a\\", "b", true)["a\\b"]
+#test("C:/t/", "b", true)["C:/t/b"]
+fun join_on(dir: str, name: str, win: bool) -> str {
+    let sep = if win { "\\" } else { "/" }
     if dir.ends_with("/") || dir.ends_with("\\") { return dir + name }
     return dir + sep + name
 }

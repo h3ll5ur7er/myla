@@ -137,12 +137,14 @@ class EndToEnd(unittest.TestCase):
         self.assertNotIn("runtime error", self.app.err())
 
     def files(self) -> dict[str, str]:
+        """The copy's files by their paths relative to it, with `/` on every
+        platform (as the tests name them, and the app its cards)."""
         out = {}
         for base, _, names in os.walk(self.root):
             for n in names:
                 p = os.path.join(base, n)
                 with open(p, encoding="utf-8", newline="") as f:
-                    out[os.path.relpath(p, self.root)] = f.read()
+                    out[os.path.relpath(p, self.root).replace(os.sep, "/")] = f.read()
         return out
 
     def read(self, rel: str) -> str:

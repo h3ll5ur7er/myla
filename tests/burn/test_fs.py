@@ -93,13 +93,16 @@ class TestReadFileExample(unittest.TestCase):
 class TestReadToStringParity(unittest.TestCase):
     def test_reads_committed_file(self):
         # The poem path is absolute, so it resolves the same for both backends.
-        out, err, code = _run_both(
+        # Today's interpreter on every platform (not the recorded answer, which
+        # predates D322's warning): its stderr must be empty, so no `Result`
+        # is dropped here.
+        out, err, code = run_source_both_now(
             "from std.io import write\n"
             "from std.fs import read_to_string, IoError\n"
             "fun main() {\n"
             f'    match read_to_string("{literal(POEM)}") {{\n'
-            "        Ok(s) => write(1, s),\n"
-            '        Err(e) => write(2, "err"),\n'
+            "        Ok(s) => { let _ = write(1, s) }  // stdout gone: no one to tell\n"
+            '        Err(e) => { let _ = write(2, "err") }  // stderr gone: no one to tell\n'
             "    }\n"
             "}\n",
         )

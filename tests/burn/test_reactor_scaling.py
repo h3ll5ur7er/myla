@@ -455,6 +455,8 @@ async fun main() {
         print(await closed())
     } else if a[1] == "accepts" {
         print(await accepts(n, 200))
+    } else if a[1] == "accepts-none" {
+        print(await accepts(n, 0))
     } else {
         print(await readers(n))
     }
@@ -521,10 +523,12 @@ class RoundTrips(_Built):
 
 
 class Accepts(_Built):
-    def cpu(self, waiting: int) -> float:
+    def cpu(self, waiting: int, connections: bool = True) -> float:
         """The CPU seconds of 200 connections taken beside `waiting` tasks
-        accepting, each by exactly one."""
-        argv, exe = run_argv(self.binary, self.binary, ["accepts", str(waiting)])
+        accepting, each by exactly one; without `connections`, of the same
+        tasks started and cancelled with none made (the twin)."""
+        mode = "accepts" if connections else "accepts-none"
+        argv, exe = run_argv(self.binary, self.binary, [mode, str(waiting)])
         env = dict(os.environ, MYLA_THREADS="2")
         with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
             p = subprocess.Popen(argv, executable=exe, stdout=out, stderr=err, env=env)
@@ -537,15 +541,36 @@ class Accepts(_Built):
                 cpu = usage.ru_utime + usage.ru_stime
             out.seek(0)
             err.seek(0)
-            self.assertEqual((err.read().decode(), p.returncode, out.read().decode().strip()), ("", 0, "200"))
+            want = "200" if connections else "0"
+            self.assertEqual((err.read().decode(), p.returncode, out.read().decode().strip()), ("", 0, want))
         return cpu
 
+    def connections_cpu(self, waiting: int) -> tuple[float, float]:
+        """(the CPU seconds the 200 connections took beside `waiting`
+        accepting tasks, the run's whole): the best of three runs less the
+        best of three of its twin, which starts and cancels the same tasks
+        and makes no connection. What starting and cancelling the tasks
+        costs grows with their number, and on windows-latest it can be most
+        of the run (0.109 s beside 2,000 against 0.016 s beside 200 failed
+        the bound there, 0.125 s against 0.047 s on master), which counts
+        CPU time in 15.6 ms ticks."""
+        whole = min(self.cpu(waiting) for _ in range(3))
+        twin = min(self.cpu(waiting, connections=False) for _ in range(3))
+        return max(whole - twin, 0.0), whole
+
     def test_a_connection_wakes_one_accepting_task(self):
-        few = min(self.cpu(200) for _ in range(3))
-        many = min(self.cpu(2000) for _ in range(3))
-        # CPU seconds: about the same, where each connection woke every task
-        # waiting and all but one watched the listener again
-        self.assertLess(many, 1.5 * few + 0.05, f"{many:.3f} s beside 2,000 accepting, {few:.3f} s beside 200")
+        few, few_whole = self.connections_cpu(200)
+        many, many_whole = self.connections_cpu(2000)
+        # CPU seconds the connections took: about the same, where each
+        # connection woke every task waiting and all but one watched the
+        # listener again (200 connections times 2,000 wakes). The figures
+        # in the log whether it passes or not, so a runner's margin can be
+        # compared between commits (Windows counts CPU time in 15.6 ms ticks)
+        sys.stderr.write(f"\nAccepts: {many:.3f} s for the connections beside 2,000 accepting ({many_whole:.3f} s "
+                         f"the run), {few:.3f} s beside 200 ({few_whole:.3f} s); limit {1.5 * few + 0.05:.3f} s\n")
+        self.assertLess(many, 1.5 * few + 0.05,
+                        f"{many:.3f} s for the connections beside 2,000 accepting ({many_whole:.3f} s the run), "
+                        f"{few:.3f} s beside 200 ({few_whole:.3f} s)")
 
 
 class Closed(_Built):

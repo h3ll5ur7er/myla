@@ -19,7 +19,7 @@ import time
 import unittest
 
 from ._images import png_decode
-from ._native import CAN_BUILD_NATIVE, SKIP_REASON
+from ._native import CAN_BUILD_NATIVE, ON_WINDOWS, SKIP_REASON, shown
 from ._tools import STDLIB_ROOT, selfhost_tool
 
 _REPO = os.path.dirname(STDLIB_ROOT)
@@ -338,7 +338,8 @@ class ServingTests(unittest.TestCase):
         self.assertIn("error", msg)
         err = msg["error"]
         self.assertIn("index", err["message"])
-        self.assertEqual((err["file"], err["line"]), (os.path.join(_REPO, GALLERY), 41))
+        # absolute, with `/` on every platform, as the tools show paths
+        self.assertEqual((err["file"], err["line"]), (shown(os.path.join(_REPO, GALLERY)), 41))
         self.assertIsNone(s.next(20))
         self.assertEqual(s.close(), 1)
 
@@ -385,15 +386,7 @@ class ServingTests(unittest.TestCase):
 
         def cpu() -> float:
             # the preview's process and its children (the built program)
-            total = 0
-            for p in [pid] + _children(pid):
-                try:
-                    with open(f"/proc/{p}/stat") as fh:
-                        parts = fh.read().rsplit(")", 1)[1].split()
-                    total += int(parts[11]) + int(parts[12])
-                except OSError:
-                    pass
-            return total / os.sysconf("SC_CLK_TCK")
+            return sum(_cpu_seconds(p) for p in [pid] + _children(pid))
 
         before = cpu()
         time.sleep(3)
@@ -404,6 +397,8 @@ class ServingTests(unittest.TestCase):
 def _alive(pid: int) -> bool:
     """Whether the process `pid` runs (a zombie, ended and not yet reaped by
     init, doesn't)."""
+    if ON_WINDOWS:
+        return _win_alive(pid)
     try:
         with open(f"/proc/{pid}/stat") as fh:
             return fh.read().rsplit(")", 1)[1].split()[0] != "Z"
@@ -412,6 +407,17 @@ def _alive(pid: int) -> bool:
 
 
 def _children(pid: int) -> list[int]:
+    """The processes `pid` started, and theirs (Linux's /proc; Windows' list
+    of processes with their parents' ids)."""
+    if ON_WINDOWS:
+        tree = _win_parents()
+        out, todo = [], [pid]
+        while todo:
+            p = todo.pop()
+            kids = [c for c, parent in tree.items() if parent == p and c != p]
+            out += kids
+            todo += kids
+        return out
     out = []
     try:
         with open(f"/proc/{pid}/task/{pid}/children") as fh:
@@ -423,5 +429,94 @@ def _children(pid: int) -> list[int]:
     return out
 
 
-if __name__ == "__main__":
-    unittest.main()
+def _cpu_seconds(pid: int) -> float:
+    """The CPU time (user and kernel) the process `pid` has used, 0 for one
+    that has ended."""
+    if ON_WINDOWS:
+        return _win_cpu_seconds(pid)
+    try:
+        with open(f"/proc/{pid}/stat") as fh:
+            parts = fh.read().rsplit(")", 1)[1].split()
+    except OSError:
+        return 0.0
+    return (int(parts[11]) + int(parts[12])) / os.sysconf("SC_CLK_TCK")
+
+
+# -- Windows: the same through kernel32 (MYLA-926: no /proc there) -----------
+
+def _kernel32():
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    k32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    k32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+    k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    k32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    return k32
+
+
+def _win_parents() -> dict[int, int]:
+    """Each running process's id and its parent's (a Toolhelp snapshot)."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Entry(ctypes.Structure):   # PROCESSENTRY32W
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD),
+                    ("th32ProcessID", wintypes.DWORD), ("th32DefaultHeapID", ctypes.c_size_t),
+                    ("th32ModuleID", wintypes.DWORD), ("cntThreads", wintypes.DWORD),
+                    ("th32ParentProcessID", wintypes.DWORD), ("pcPriClassBase", ctypes.c_long),
+                    ("dwFlags", wintypes.DWORD), ("szExeFile", ctypes.c_wchar * 260)]
+
+    k32 = _kernel32()
+    k32.Process32FirstW.argtypes = k32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
+    snap = k32.CreateToolhelp32Snapshot(0x2, 0)   # TH32CS_SNAPPROCESS
+    if snap in (None, wintypes.HANDLE(-1).value):
+        raise ctypes.WinError(ctypes.get_last_error())
+    out = {}
+    try:
+        e = Entry()
+        e.dwSize = ctypes.sizeof(Entry)
+        more = k32.Process32FirstW(snap, ctypes.byref(e))
+        while more:
+            out[e.th32ProcessID] = e.th32ParentProcessID
+            more = k32.Process32NextW(snap, ctypes.byref(e))
+    finally:
+        k32.CloseHandle(snap)
+    return out
+
+
+def _win_open(pid: int):
+    return _kernel32().OpenProcess(0x1000, False, pid)   # PROCESS_QUERY_LIMITED_INFORMATION
+
+
+def _win_alive(pid: int) -> bool:
+    import ctypes
+    from ctypes import wintypes
+    k32 = _kernel32()
+    handle = _win_open(pid)
+    if not handle:
+        return False
+    try:
+        code = wintypes.DWORD()
+        return bool(k32.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == 259   # STILL_ACTIVE
+    finally:
+        k32.CloseHandle(handle)
+
+
+def _win_cpu_seconds(pid: int) -> float:
+    import ctypes
+    from ctypes import wintypes
+    k32 = _kernel32()
+    handle = _win_open(pid)
+    if not handle:
+        return 0.0
+    try:
+        times = [wintypes.FILETIME() for _ in range(4)]   # created, exited, kernel, user
+        if not k32.GetProcessTimes(handle, *(ctypes.byref(t) for t in times)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return sum(t.dwHighDateTime << 32 | t.dwLowDateTime for t in times[2:]) / 1e7   # 100 ns units
+    finally:
+        k32.CloseHandle(handle)

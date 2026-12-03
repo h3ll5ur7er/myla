@@ -17,6 +17,7 @@
 from std.io import eprintln, println, write
 from std.fs import read_to_string, remove_dir_all
 from std.process import command, Stdio, ExitStatus
+from std.platform import own_job
 import std.json as json
 from std.json import Json
 import std.num as num
@@ -227,8 +228,13 @@ pub fun cmd_preview(file: str, opts: LoadOptions, list: bool, only: str, font: s
 // The built preview run with `args` (its `args()[0]` the file), on this
 // process's standard input and output; its standard error passed on once
 // it has ended, and a runtime error reported as an `error` line: its
-// status, 1 for a runtime error.
+// status, 1 for a runtime error. On Windows this process is first put in a
+// job object of its own (std.platform's `own_job`, MYLA-819), so killing
+// `myla preview` ends the program too: its input is the editor's pipe,
+// which stays open, and lib/ui's host watches its parent only where /proc
+// tells it (Linux). Elsewhere `own_job` does nothing (MYLA-1380).
 fun run_preview(program: str, file: str, args: [str]) -> int32 {
+    let in_job = own_job()
     var c = command(program).stdin_from(Stdio.Inherit).stdout_from(Stdio.Inherit).stderr_from(Stdio.Piped)
     c.argv[0] = file
     c = c.args(args)

@@ -1,0 +1,44 @@
+// Painting and damage (MYLA-1183) where interpreting takes too long: run
+// natively only (tests/burn/test_ui.py's NATIVE_ONLY), `build/myla test
+// tests/ui/paint_native_test.my --stdlib lib --native`. A shadow's blur at
+// scale 2 is about 10 s a paint interpreted on x86-64, and this case paints
+// three times: over a minute, a case's time limit, on the aarch64 runner.
+
+import std.test as test
+import std.fs as fs
+import std.font as font
+from ui.view import View, Env, text, env, vstack, button, no_action
+from ui.theme import light, Color
+from ui.layout import layout_of
+from ui.paint import painter, damage
+
+fun with_font(k: float) -> Env {
+    let bytes = fs.read_bytes("tests/burn/data/images/fonts/MylaTestSans.ttf").expect("the test font")
+    return env(light(), k, Some(font.parse(bytes, 0).expect("a font")))
+}
+
+// Whether painting `v1`, then repainting only the damage of `v2`, gives
+// the picture painting `v2` whole gives (paint_test.my's).
+fun repaint_matches(v1: View, v2: View, w: int, h: int, e: Env) -> bool {
+    let k = e.scale
+    let bg = e.theme.color(Color.Window)
+    let pw = ((w as float) * k) as int
+    let ph = ((h as float) * k) as int
+    let a = layout_of(v1, w, h, e)
+    let b = layout_of(v2, w, h, e)
+    var p = painter(pw, ph, k, e.face, bg)
+    p.paint_all(a, bg)
+    for r in damage(a, b, k, pw, ph) {
+        p.paint_region(b, bg, r)
+    }
+    var full = painter(pw, ph, k, e.face, bg)
+    full.paint_all(b, bg)
+    return p.canvas.image == full.canvas.image
+}
+
+#test
+fun a_changed_label_under_a_shadow_repaints_the_same_at_scale_2() {
+    let one = vstack(spacing: 4) { text("Count: 1"); button("Add", no_action()) }
+    let two = vstack(spacing: 4) { text("Count: 22"); button("Add", no_action()) }
+    test.expect(repaint_matches(one.background(.Surface).corner_radius(8).shadow(), two.background(.Surface).corner_radius(8).shadow(), 90, 60, with_font(2.0)))
+}
