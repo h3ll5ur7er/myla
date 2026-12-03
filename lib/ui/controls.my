@@ -186,7 +186,7 @@ pub fun control_text(c: Ctl) -> str {
 // a pointer operates them.
 pub fun hides_inside(r: Role) -> bool {
     return match r {
-        Button | Toggle | TextField | Slider | Link | Progress => true
+        Button | Toggle | TextField | Slider | Link | Progress | Tab => true
         _ => false
     }
 }

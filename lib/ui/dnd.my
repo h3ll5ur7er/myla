@@ -418,6 +418,13 @@ impl Engine {
         return (st, gap)
     }
 
+    // The end of a layout (its last line): what it noted becomes current,
+    // and the picture of what is dragged is drawn above everything.
+    fun last_pass(var self, e: Env, width: float, height: float) {
+        self.panes_settled()
+        self.drag_layer(e, width, height)
+    }
+
     // After the whole tree is placed: the sources and targets written
     // become the current ones, and the picture of what is dragged is drawn
     // above everything, at the pointer (or, from the keys, at the target).

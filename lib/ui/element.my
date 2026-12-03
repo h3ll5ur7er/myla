@@ -133,6 +133,7 @@ impl Matcher {
             Toggle(_, _, _, _) | Field(_, _, _, _, _) | Slider(_, _, _, _, _) | Control(_, _) => { v = self.look(v, eid, inside) }
             List(spec, _) => { v = self.list_rows(v, spec, eid) }
             Dnd(_, _) => { v = self.dnd_look(v, eid, inside) }
+            Pane(_, _) => { v = self.pane_look(v, eid, inside) }
             _ => {}
         }
         let kids = flatten(v.children())

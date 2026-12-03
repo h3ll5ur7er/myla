@@ -122,6 +122,7 @@ impl Interaction {
     // when a look changed (pressed, hover, focus, a field).
     fun handle(var self, nodes: [Node], e: Event, k: float) -> [Action] {
         if let Some(done) = self.drag_event(nodes, e, k) { return done }
+        if let Some(done) = self.pane_event(nodes, e, k) { return done }
         if let Some(done) = self.scroll_event(nodes, e, k) { return done }
         let m = self.marks
         match e {

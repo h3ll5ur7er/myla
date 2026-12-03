@@ -1,0 +1,226 @@
+// Split panes, tabs and trees (MYLA-1305): a divider dragged, moved by
+// the keys, put back, kept within the panes' least sizes, through the
+// element's state or a binding, a resize keeping a proportion or a side;
+// tabs building only the selected content, chosen by the pointer and the
+// arrows; a tree expanded by its marks and its keys, by the element or a
+// binding, building only the rows shown. Trees and numbers, on both
+// runners.
+
+import std.test as t
+from std.window import Event, Button
+import ui
+from ui import by, Role, SplitKeep
+from ui.element import Element
+from .containers_model import Panes, SMsg, panes, panes_app, Tabbed, TMsg, Page, tabs_app, Files, FMsg, files_app
+
+fun grip(a: ui.TestApp<Panes, SMsg, ()>) -> str {
+    var app = a
+    return app.find(by.within(by.id("split"), by.role(Role.Separator))).value
+}
+
+fun sidebar_width(a: ui.TestApp<Panes, SMsg, ()>) -> float {
+    var app = a
+    return app.find(by.text("sidebar")).rect.x
+}
+
+// The divider dragged by `dx` points.
+async fun drag_grip(a: ui.TestApp<Panes, SMsg, ()>, dx: float) -> ui.TestApp<Panes, SMsg, ()> {
+    var app = a
+    let g = app.find(by.within(by.id("split"), by.role(Role.Separator))).rect.center()
+    await app.pointer_to(g.x, g.y)
+    await app.send(Event.PointerButton(Button.Left, true, g.x, g.y))
+    await app.pointer_to(g.x + dx / 2.0, g.y)
+    await app.pointer_to(g.x + dx, g.y)
+    await app.send(Event.PointerButton(Button.Left, false, g.x + dx, g.y))
+    return app
+}
+
+#test
+async fun a_split_shares_its_width() {
+    var app = panes_app(panes(SplitKeep.Ratio, 0.5))
+    // 399 points shared (a point for the divider), half each
+    t.expect_eq(grip(app), "200")
+    t.expect_eq(app.find(by.text("detail")).rect.x, 201.0)
+    t.expect(app.tree().contains("split #split"))
+}
+
+#test
+async fun the_pointer_drags_the_divider_within_the_least_sizes() {
+    var app = panes_app(panes(SplitKeep.Ratio, 0.5))
+    app = await drag_grip(app, 50.0)
+    t.expect_eq(grip(app), "250")
+    t.expect_eq(app.find(by.text("detail")).rect.x, 251.0)
+    // the sidebar keeps 120 points, the detail 100
+    app = await drag_grip(app, -200.0)
+    t.expect_eq(grip(app), "120")
+    app = await drag_grip(app, 300.0)
+    t.expect_eq(grip(app), "299")
+}
+
+#test
+async fun the_keys_move_a_focused_divider_and_enter_puts_it_back() {
+    var app = panes_app(panes(SplitKeep.Ratio, 0.5))
+    // a press focuses it
+    app = await drag_grip(app, 0.0)
+    t.expect(app.find(by.role(Role.Separator)).focused)
+    await app.key(.Right)
+    await app.key(.Right)
+    t.expect_eq(grip(app), "220")
+    await app.key(.Home)
+    t.expect_eq(grip(app), "120")
+    await app.key(.End)
+    t.expect_eq(grip(app), "299")
+    await app.key(.Enter)
+    t.expect_eq(grip(app), "200")
+}
+
+#test
+async fun a_double_click_puts_the_divider_back() {
+    var app = panes_app(panes(SplitKeep.Ratio, 0.5))
+    app = await drag_grip(app, 60.0)
+    t.expect_eq(grip(app), "260")
+    await app.press(by.role(Role.Separator))
+    await app.press(by.role(Role.Separator))
+    t.expect_eq(grip(app), "200")
+}
+
+#test
+async fun a_resize_keeps_the_proportion_or_a_side() {
+    var ratio = panes_app(panes(SplitKeep.Ratio, 0.25))
+    t.expect_eq(grip(ratio), "120")
+    await ratio.send(Event.Resize(800, 200, 1.0))
+    t.expect_eq(grip(ratio), "200")
+    var side = panes_app(panes(SplitKeep.Leading, 150.0))
+    t.expect_eq(grip(side), "150")
+    await side.send(Event.Resize(800, 200, 1.0))
+    t.expect_eq(grip(side), "150")
+    var tail = panes_app(panes(SplitKeep.Trailing, 150.0))
+    await tail.send(Event.Resize(600, 200, 1.0))
+    // the trailing pane keeps 150 of the 599 shared
+    t.expect_eq(grip(tail), "449")
+}
+
+#test
+async fun a_bound_split_sets_its_binding() {
+    var p = panes(SplitKeep.Leading, 150.0)
+    p.bound = true
+    var app = panes_app(p)
+    app = await drag_grip(app, 40.0)
+    t.expect_eq(app.model().side, 190.0)
+    t.expect_eq(grip(app), "190")
+}
+
+#test
+async fun three_panes_are_two_splits() {
+    var p = panes(SplitKeep.Leading, 150.0)
+    p.three = true
+    var app = panes_app(p)
+    t.expect_eq(app.count(by.role(Role.Separator)), 2)
+    t.expect_eq(app.find(by.text("log")).rect.y, 101.0)
+    t.expect_eq(app.find(by.text("detail")).rect.x, 151.0)
+}
+
+// ---- tabs -------------------------------------------------------------------
+
+#test
+async fun only_the_selected_tab_is_built() {
+    var app = tabs_app()
+    t.expect(app.exists(by.text("Card 0")))
+    t.expect(!app.exists(by.text("Home page")))
+    let tree = app.tree()
+    t.expect(tree.contains("tablist = \"Board\""))
+    t.expect(tree.contains("tab \"Board\" = \"selected\""))
+    t.expect(tree.contains("tab \"Wiki\""))
+    await app.press(by.label("Wiki"))
+    t.expect(app.model().page == Page.Wiki)
+    t.expect(app.exists(by.text("Home page")))
+    t.expect(!app.exists(by.text("Card 0")))
+}
+
+#test
+async fun the_arrows_move_between_tabs() {
+    var app = tabs_app()
+    // the bar takes the focus first
+    await app.key(.Tab)
+    t.expect(app.find(by.role(Role.TabList)).focused)
+    await app.key(.Right)
+    t.expect(app.model().page == Page.Wiki)
+    await app.key(.End)
+    t.expect(app.model().page == Page.Search)
+    await app.key(.Left)
+    t.expect(app.model().page == Page.Wiki)
+}
+
+#test
+async fun a_tab_left_drops_what_its_elements_kept() {
+    var app = tabs_app()
+    await app.scroll(by.id("cards"), 0.0, 2.0)
+    t.expect_eq(app.find(by.id("cards")).value, "0,80")
+    await app.press(by.label("Wiki"))
+    await app.press(by.label("Board"))
+    t.expect_eq(app.find(by.id("cards")).value, "0,0")
+}
+
+// ---- trees -------------------------------------------------------------------
+
+fun rows(a: ui.TestApp<Files, FMsg, ()>) -> int {
+    var app = a
+    return app.count(by.role(Role.Row))
+}
+
+#test
+async fun a_tree_shows_its_roots_and_expands_by_its_marks() {
+    var app = files_app(false)
+    t.expect_eq(rows(app), 3)
+    t.expect(app.tree().contains("disclosure \"/docs\" = \"collapsed\""))
+    // a leaf has no mark
+    t.expect(!app.tree().contains("disclosure \"README\""))
+    await app.press(by.label("/docs"))
+    t.expect_eq(rows(app), 5)
+    // children indented under their parent
+    t.expect_eq(app.find(by.text("Architecture")).rect.x - app.find(by.text("docs")).rect.x, 16.0)
+    await app.press(by.label("/docs/Architecture"))
+    t.expect_eq(rows(app), 7)
+    t.expect_eq(app.find(by.text("UI")).rect.x - app.find(by.text("docs")).rect.x, 32.0)
+    await app.press(by.label("/docs"))
+    t.expect_eq(rows(app), 3)
+    // what was expanded inside stays so
+    await app.press(by.label("/docs"))
+    t.expect_eq(rows(app), 7)
+}
+
+#test
+async fun the_keys_expand_collapse_and_move() {
+    var app = files_app(false)
+    await app.press(by.text("tasks"))
+    t.expect_eq(app.model().selected, "/tasks")
+    await app.key(.Right)
+    t.expect_eq(rows(app), 4)
+    await app.key(.Right)
+    t.expect_eq(app.model().selected, "/tasks/GUI")
+    await app.key(.Enter)
+    t.expect_eq(rows(app), 6)
+    await app.key(.Down)
+    t.expect_eq(app.model().selected, "MYLA-1304")
+    await app.key(.Left)
+    t.expect_eq(app.model().selected, "/tasks/GUI")
+    await app.key(.Left)
+    t.expect_eq(rows(app), 4)
+    await app.key(.Left)
+    t.expect_eq(app.model().selected, "/tasks")
+    await app.key(.Char(' '))
+    t.expect_eq(rows(app), 3)
+}
+
+#test
+async fun a_bound_tree_sets_its_binding() {
+    var app = files_app(true)
+    await app.press(by.label("/tasks"))
+    t.expect(app.model().open == ["/tasks"])
+    t.expect_eq(rows(app), 4)
+    await app.press(by.label("/tasks/GUI"))
+    t.expect(app.model().open == ["/tasks", "/tasks/GUI"])
+    await app.press(by.label("/tasks"))
+    t.expect(app.model().open == ["/tasks/GUI"])
+    t.expect_eq(rows(app), 3)
+}

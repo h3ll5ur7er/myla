@@ -19,3 +19,5 @@ pub from .test import TestApp, test, TEST_FONT
 pub import .by as by
 pub from .preview import Preview, preview, preview_with, preview_view
 pub from .dnd import DragPayload, DropInfo, DragState, DropState, drag_payload, drag_source, drop_zone, dimmed_while_dragged, ringed_while_over
+pub from .containers import SplitKeep, TabState, TabItem, split, tab, tabs, tree, underlined_tab
+pub from .view import Axis

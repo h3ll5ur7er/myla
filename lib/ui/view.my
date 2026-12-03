@@ -13,6 +13,7 @@ from .textfield import dots
 from .scroll import ScrollSpec
 from .list import ListSpec
 from .dnd import DndKind, dnd_tag
+from .containers import PaneKind, pane_tag
 
 // What a button holds: an async closure the program's typed code made
 // (`cx.send(msg)`), which posts a message to the UI task's inbox. Only the
@@ -35,7 +36,7 @@ pub enum Shape { Rectangle, Rounded(int), Capsule, Circle }
 
 // What an element is to the semantic tree (tests now, accessibility later).
 #derive(Eq, Hash)
-pub enum Role { Group, Text, Image, Shape, Button, Toggle, TextField, Slider, Separator, Stepper, Picker, Progress, Link, ScrollView, List, Row }
+pub enum Role { Group, Text, Image, Shape, Button, Toggle, TextField, Slider, Separator, Stepper, Picker, Progress, Link, ScrollView, List, Row, Tab, TabList }
 
 // A stack's settings.
 #derive(Eq)
@@ -106,6 +107,7 @@ pub enum Kind {
     Scroll(ScrollSpec, [View])
     List(ListSpec, [View])
     Dnd(DndKind, [View])
+    Pane(PaneKind, [View])
 }
 
 // A modifier. Those down to `Hidden` wrap the view (they see its box);
@@ -494,6 +496,7 @@ impl View {
             Scroll(_, _) => "scroll"
             List(_, _) => "list"
             Dnd(d, _) => dnd_tag(d)
+            Pane(p, _) => pane_tag(p)
         }
     }
 
@@ -511,6 +514,7 @@ impl View {
             Scroll(_, kids) => kids
             List(_, rows) => rows
             Dnd(_, kids) => kids
+            Pane(_, kids) => kids
             _ => []
         }
     }
@@ -530,6 +534,7 @@ impl View {
             Scroll(s, _) => Kind.Scroll(s, kids)
             List(s, _) => Kind.List(s, kids)
             Dnd(d, _) => Kind.Dnd(d, kids)
+            Pane(p, _) => Kind.Pane(p, kids)
             other => other
         }
         return v

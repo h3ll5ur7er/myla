@@ -18,13 +18,15 @@ from .element import Matcher, flatten
 from .events import Interaction, hit
 from .scroll import ScrollAxes, ScrollState, ScrollInfo, Placed, fresh_state, clamped, revealed
 from .dnd import Reorder, drag_row
+from .containers import TreeSpec
 
 // A list's settings and the closures over its items (internal): how many
 // items, the height of a row, a row's view and its key by index, the
 // index of a key (-1: none), the keys selected and the action that picks
 // others, whether several can be, lines between the rows, and the index
 // of the first row built (`first`, written by the matcher); `reorder`
-// when its rows can be dragged (ui/dnd.my).
+// when its rows can be dragged (ui/dnd.my), `tree` when it is a tree's
+// (ui/containers.my).
 pub struct ListSpec {
     count: int,
     row_height: int,
@@ -37,6 +39,7 @@ pub struct ListSpec {
     separators: bool,
     first: int,
     reorder: Option<Reorder>,
+    tree: Option<TreeSpec>,
 }
 
 // What the interaction needs of a list between frames (internal).
@@ -79,7 +82,7 @@ pub fun list<T, K: Format>(items: [T], key: (T) -> K, row: (T) -> View) -> View 
         return -1
     }
     let spec = ListSpec { count: n, row_height: ROW, build: (i: int) => row(items[i]), key_at: key_at, find: find,
-                          selected: [], pick: None, multiple: false, separators: false, first: 0, reorder: None }
+                          selected: [], pick: None, multiple: false, separators: false, first: 0, reorder: None, tree: None }
     return view_of(Kind.List(spec, []))
 }
 
@@ -178,7 +181,8 @@ fun rows_shown(y: float, view: float, h: float, count: int) -> (int, int) {
 impl Matcher {
     // The list `v` (element `eid`) with the rows its viewport shows: each
     // keyed by its item, in a row of its own.
-    fun list_rows(self, v: View, spec: ListSpec, eid: int) -> View {
+    fun list_rows(self, v: View, given: ListSpec, eid: int) -> View {
+        let spec = self.tree_spec(given, eid)
         let st = self.scroll.states.get(eid).unwrap_or(fresh_state(ScrollAxes.Vertical))
         let (first, last) = rows_shown(st.y, st.view.height, spec.row_height as float, spec.count)
         var rows: [View] = []
@@ -291,12 +295,15 @@ impl Engine {
         }
         // the rows built don't cover what is shown (the first layout, a
         // resize, a selection brought into view): lay out again
-        let (need_first, need_last) = rows_shown(st.y, cur.height, h, spec.count)
-        if need_first + MARGIN < spec.first || need_last - MARGIN > spec.first + kids.len() {
+        // (the rows seen, without the margin: a short list's end is its count)
+        let seen_first = (st.y / h).floor() as int
+        let seen_last = (((st.y + cur.height) / h).ceil() as int).min(spec.count)
+        if seen_first < spec.first || seen_last > spec.first + kids.len() {
             self.scroll.again = true
         }
         self.scroll.states[eid] = st
         self.scroll.lists[eid] = info
+        self.note_tree(eid, spec)
         return Placed { pre: [Op.PushClip(outline(cur))], post: self.bars(eid, st, true, e, inner), role: Role.List,
                         value: f"{num(st.x)},{num(st.y)}", handler: Handler.Scroller(ScrollInfo { eid: eid, x: st.x, y: st.y, axes: ScrollAxes.Vertical, view: cur }) }
     }

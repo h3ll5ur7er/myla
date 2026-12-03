@@ -16,6 +16,7 @@ from .events import Interaction, find
 from .paint import device, op_bounds, node_bounds, merged, damage
 from .list import ListInfo
 from .dnd import DragWorld, drag_world
+from .containers import PaneWorld, pane_world
 
 // Which ways a scroll view scrolls.
 #derive(Eq, Hash)
@@ -67,11 +68,12 @@ pub struct ScrollWorld {
     mods: Modifiers,
     again: bool,
     dnd: DragWorld,
+    panes: PaneWorld,
 }
 
 pub fun scroll_world() -> ScrollWorld {
     return ScrollWorld { states: [:], px: -1.0, py: -1.0, drag: 0, drag_y: true, grab: 0.0, grab_offset: 0.0, hot: [],
-                         lists: [:], picks: [:], mods: no_modifiers(), again: false, dnd: drag_world() }
+                         lists: [:], picks: [:], mods: no_modifiers(), again: false, dnd: drag_world(), panes: pane_world() }
 }
 
 // A scroll view's node's handler: its element and offset (internal).
