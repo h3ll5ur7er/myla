@@ -11176,10 +11176,10 @@ impl Checker {
 
     // An expression statement at `sp` whose value is a `Result`, dropped
     // with the error it may hold (D322, MYLA-1010), or a statement match's
-    // arm that is one: a warning, unless the
-    // function or its impl says `#allow(unused_result)`. Not in the
-    // standard library's code in a program, but in a module of it that is
-    // the file checked or tested (its own cases, MYLA-1010's places).
+    // arm that is one: a warning, unless the function or its impl says
+    // `#allow(unused_result)`. Not in the standard library's code in a
+    // program, but in a module of it that is the file checked or tested
+    // (its own cases, MYLA-1010's places).
     fun warn_unused_result(var self, sp: SrcSpan) {
         if self.in_std() && !self.in_entry_file() { return }
         if contains_str(self.allowed, "unused_result") { return }
