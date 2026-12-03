@@ -90,6 +90,27 @@ async fun measure(f: font.Font, n: int, wrap: bool) {
         events.push(b - a)
         frames.push(c - b)
     }
+    // a wheel's notch over it: the rebuild, the pixels moved, the strip
+    // painted
+    rt.ui.scroll.px = 300.0
+    rt.ui.scroll.py = 300.0
+    var notches: [int64] = []
+    var painted = 0
+    for i in 0..40 {
+        var ui = rt.ui
+        let acts = ui.handle(rt.nodes, Event.Scroll(0.0, if i < 30 { 1.0 } else { -1.0 }), 2.0)
+        rt.ui = ui
+        rt.look_dirty = true
+        let a = time.now_ns()
+        let blits = rt.blits.len()
+        let shown = rt.frame()
+        notches.push(time.now_ns() - a)
+        if i == 10 {
+            for r in shown.1 {
+                painted += r.w * r.h
+            }
+        }
+    }
     let ok = rt.model.text.len() == t.len() + 100
     // what of a keystroke grows with the text: joining its lines for the
     // binding, and the lines' list copied on its first change
@@ -106,7 +127,7 @@ async fun measure(f: font.Font, n: int, wrap: bool) {
         joins.push(b - a)
         copies.push(d - b)
     }
-    print(f"{n} lines ({t.len() / 1000} kB), {if wrap { "wrapped" } else { "not wrapped" }}: first frame {ms(t1 - t0)}; a keystroke: event and update {ms(median(events))}, frame {ms(median(frames))} (medians of 100){if ok { "" } else { " WRONG TEXT" }}; of which joining the lines {ms(median(joins))}, copying their list {ms(median(copies))}")
+    print(f"{n} lines ({t.len() / 1000} kB), {if wrap { "wrapped" } else { "not wrapped" }}: first frame {ms(t1 - t0)}; a keystroke: event and update {ms(median(events))}, frame {ms(median(frames))} (medians of 100){if ok { "" } else { " WRONG TEXT" }}; of which joining the lines {ms(median(joins))}, copying their list {ms(median(copies))}; a wheel notch {ms(median(notches))} ({painted} pixels shown)")
 }
 
 #main

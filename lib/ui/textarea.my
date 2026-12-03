@@ -34,7 +34,7 @@ import std.list as list_m
 from std.window import Event, Key, Button, Modifiers
 from .geometry import Rect, Size, Proposal, rect, size, num
 from .theme import Color, Theme
-from .view import View, Kind, Env, Action, Role, view_of, with_env
+from .view import View, Kind, Env, Action, Role, view_of, zstack
 from .binding import Binding
 from .layout import Engine, Node, Op, Outline, TextRun, Handler, bitmap_scale
 from .element import Matcher
@@ -264,17 +264,15 @@ pub fun area_tag(a: Area) -> str {
 // The default style: the text on the surface colour in a hairline border,
 // the accent's 2 points while focused.
 pub fun framed_editor(s: TextEditorState) -> View {
-    return with_env((e) => {
-        let t = e.theme
-        let r = t.radius.control
-        // room for the rounded corners, so the text scrolls by moving pixels
-        let v = s.content
-            .padding(h: 2, v: r + 1)
-            .background(Color.Surface)
-            .border(if s.focused { Color.Accent } else { Color.Border }, width: if s.focused { 2 } else { 1 })
-            .corner_radius(r)
-        return faded(v, s.enabled)
-    })
+    // the text kept clear of the border and its rounded corners, so that it
+    // scrolls by moving pixels (the scroll views' damage counts a border
+    // whose band reaches the viewport as drawn over all of it)
+    let v = s.content
+        .padding(5)
+        .background(Color.Surface)
+        .border(if s.focused { Color.Accent } else { Color.Border }, width: if s.focused { 2 } else { 1 })
+        .corner_radius(3)
+    return faded(v, s.enabled)
 }
 
 // A style with no frame: the text on the window.
@@ -1057,9 +1055,13 @@ impl Matcher {
                     Some(st) => st.port
                     None => -1
                 }
-                var content = view_of(Kind.TextArea(Area.Port(spec, eid), []))
+                var port_view = view_of(Kind.TextArea(Area.Port(spec, eid), []))
                 // the id goes to the part that takes focus and holds the text
-                content.id = v.id
+                port_view.id = v.id
+                // in a stack of its own, so the style's chrome (a border, a
+                // background) is another node's, and a scroll bar showing
+                // repaints the bar, not the frame
+                let content = zstack(alignment: .TopLeading, children: [port_view])
                 var out = v
                 out.id = ""
                 let f = spec.style
