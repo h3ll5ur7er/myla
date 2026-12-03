@@ -206,17 +206,20 @@ class LibraryRoot(unittest.TestCase):
 
     def test_the_program_s_module_and_the_library_s_of_one_name(self):
         # the program's own `ui/view.my` is what `ui.view` names in the
-        # program; the library's `ui.app` still reaches the library's own
-        # `view` (relatively): two modules of one name in one program, kept
-        # apart on both runners and in native code (their functions and types
-        # have one name each in the source)
+        # program; the library's `ui.widgets.button` still reaches the
+        # library's own `view` (relatively, `..view`): two modules of one name
+        # in one program, kept apart on both runners and in native code
+        # (their functions and types have one name each in the source). (An
+        # absolute `ui.view` inside the library would be the program's, as
+        # the fixture's `app.my` has: `lib/ui` imports itself relatively.)
         d = self.program(
-            "import ui.view as mine\nimport ui.app as app\n\n"
+            "import ui.view as mine\nimport ui.widgets.button as button\n\n"
             "#test(\"q\")[99]\n"
             "fun own(t: str) -> int {\n    return mine.width_of(t)\n}\n\n"
             "fun main() {\n"
             "    print(mine.width_of(\" a \"))\n"
-            "    print(app.both())\n"
+            "    let b = button.button(\" abcd \")\n"
+            "    print(f\"{b.name} {b.width}\")\n"
             "    let v: mine.View = mine.label(\"x\")\n"
             "    print(v.tag)\n"
             "    print(own(\"z\"))\n"
@@ -226,7 +229,7 @@ class LibraryRoot(unittest.TestCase):
                          "#test(\"never\")[0]\n"
                          "pub fun width_of(t: str) -> int {\n    return 99\n}\n\n"
                          "pub fun label(t: str) -> View {\n    return View { tag: 42 }\n}\n", "ui/view.my")
-        self.runs(d, "99\n3\n42\n99\n")
+        self.runs(d, "99\nabcd 4\n42\n99\n")
         # only the entry's cases are the program's: the program's
         # `ui/view.my`'s case (which fails) isn't run
         p = self.myla_in(d, "test", "main.my", "--stdlib", self.lib)
@@ -425,7 +428,7 @@ COUNTER = (
     "    print(mine.layout_of())\n"
     "}\n"
 )
-COUNTER_OUTPUT = "1\nvstack\n  text \"1\"\n  button \"+\" [focused]\n\nmine\n"
+COUNTER_OUTPUT = "1\nvstack\n  text \"1\"\n  button \"+\" [focused]\nmine\n"
 
 
 class RealLibrary(unittest.TestCase):

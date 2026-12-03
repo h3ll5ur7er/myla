@@ -18,7 +18,7 @@ from std.fs import read_to_string
 from ...selfhost.lexer import lex
 from ...selfhost.parser import parse_source, named_arg_name
 from ...selfhost.tokens import Token, TokenKind, no_span
-from ...selfhost.loader import normalize, LoadOptions, load_options, source_text, implicit_modules, is_std_module, is_library_name
+from ...selfhost.loader import normalize, LoadOptions, load_options, source_text, implicit_modules, is_std_module, is_reserved_name
 from ...selfhost.ast import Program, Decl, DeclKind, FunData, TypeExpr, TypeKind, Expr, ExprKind, ExprOrBlock, Stmt, StmtKind, Block, ElseTail, Pattern, PatternKind, MatchArm, Param, BindElem, TypeParam, Attribute, ImportPath, ImportItem, FieldInit, FieldPat
 from .symbols import Symbol, SymKind, Range, module_outline, outline_parsed, type_str
 from .text import LineIndex, line_index, code_points, Pos
@@ -226,27 +226,36 @@ impl Resolver {
     // package `a/b/b.my`; without dots in the package named by the first
     // segment (as if its directory were `<name>/`, MYLA-92), else under the
     // project root (the importing file's directory unless the options name
-    // one) and in the library (`std.*` and `ui.*` only there); with dots in
-    // the importing file's directory or one up for each further dot.
+    // one), then in the library (`std.*` only there, D255; `ui.*` is an
+    // ordinary name, the owner's decision of 2026-12-03), each for the whole
+    // path; with dots in the importing file's directory or one up for each
+    // further dot.
     fun module_file(self, p: ImportPath) -> Option<str> {
-        var bases: [str] = []
-        var first = 0
+        // each base, with the index of the segment its folders start at
+        var bases: [(str, int32)] = []
         let here = dirname(self.path)
         if p.dots == 0 {
+            var in_package = false
             for pkg in self.opts.packages {
                 if pkg.0 == p.segments[0] {
-                    if p.segments.len() == 1 { return self.readable(normalize(pkg.1 + "/" + pkg.0 + ".my")) }
-                    bases.push(pkg.1)
-                    first = 1
+                    if p.segments.len() == 1 {
+                        match self.readable(normalize(pkg.1 + "/" + pkg.0 + ".my")) {
+                            Some(f) => { return Some(f) },
+                            None => {},
+                        }
+                    } else {
+                        bases.push((pkg.1, 1))
+                    }
+                    in_package = true
                 }
             }
-            if first == 0 {
+            if !in_package {
                 var root = here
                 if self.opts.root != "" { root = self.opts.root }
-                // `std` and `ui` only in the library (D350)
-                if !is_library_name(p.segments[0]) { bases.push(root) }
-                if self.opts.stdlib_root != "" { bases.push(self.opts.stdlib_root) }
+                if !is_reserved_name(p.segments[0]) { bases.push((root, 0)) }
             }
+            // (a module a package hasn't: the library's, as the loader does)
+            if self.opts.stdlib_root != "" { bases.push((self.opts.stdlib_root, 0)) }
         } else {
             var base = here
             var k = 1
@@ -254,11 +263,11 @@ impl Resolver {
                 base = dirname(base)
                 k = k + 1
             }
-            bases.push(base)
+            bases.push((base, 0))
         }
-        for base in bases {
-            var dir = base
-            var i = first
+        for b in bases {
+            var dir = b.0
+            var i = b.1
             while i < p.segments.len() - 1 {
                 dir = dir + "/" + p.segments[i]
                 i = i + 1
