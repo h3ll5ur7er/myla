@@ -362,11 +362,11 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
         let rs = self.damage
         self.damage = []
         let bg = self.env.theme.color(Color.Window)
-        var p = self.painter
+        // painted in place: a copy of the painter would share the canvas, and
+        // the first change would copy all its pixels
         for r in rs {
-            p.paint_region(self.nodes, bg, r)
+            self.painter.paint_region(self.nodes, bg, r)
         }
-        self.painter = p
         if self.full {
             self.full = false
         }
