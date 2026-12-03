@@ -11,7 +11,7 @@ import std.fs as fs
 import std.image as image
 import std.window as window
 from std.task import Group, TaskId
-from std.window import Window, Event
+from std.window import Window, Event, Waker
 from std.image import Image8
 from .theme import Theme, Color, light
 from .view import View, Action, Env, env, empty
@@ -50,43 +50,61 @@ pub struct Sender<T> {
 
 // What `update` and `body` are given: the way to make actions, senders,
 // bindings and jobs that post to the inbox, and the program's dependencies
-// (`deps`). `inbox` is internal.
+// (`deps`). `inbox` and `waker` (the window's, which every post wakes:
+// MYLA-1190) are internal.
 pub struct Context<M, D> {
     inbox: task.Channel<Input<M>>,
     deps: D,
+    waker: Option<Waker>,
+}
+
+// The UI task's window woken after a post to its inbox, so that its loop
+// sees the post at once (MYLA-1190).
+fun wake(waker: Option<Waker>) {
+    if let Some(k) = waker {
+        k.wake()
+    }
 }
 
 impl<M, D> Context<M, D> {
     // An action that posts `m`.
     fun send(self, m: M) -> Action {
         let inbox = self.inbox
+        let waker = self.waker
         return Action { fire: async () => {
             let r = await inbox.send(Input.Message(m))
+            wake(waker)
         } }
     }
 
     // A sender that posts the message `f` makes of what it is given.
     fun sender<T>(self, f: (T) -> M) -> Sender<T> {
         let inbox = self.inbox
+        let waker = self.waker
         return Sender { post: async (x: T) => {
             let r = await inbox.send(Input.Message(f(x)))
+            wake(waker)
         } }
     }
 
     // The value `value` and, for a new one, the action posting `to(new)`.
     fun bind<T>(self, value: T, to: (T) -> M) -> Binding<T> {
         let inbox = self.inbox
+        let waker = self.waker
         return Binding { value: value, set: (x: T) => Action { fire: async () => {
             let r = await inbox.send(Input.Message(to(x)))
+            wake(waker)
         } } }
     }
 
     // A job that runs `f` and posts the message `to` makes of its result.
     fun perform<T>(self, f: async () -> T, to: (T) -> M) -> Job {
         let inbox = self.inbox
+        let waker = self.waker
         return job(async () => {
             let v = await f()
             let r = await inbox.send(Input.Message(to(v)))
+            wake(waker)
         })
     }
 }
@@ -95,7 +113,7 @@ impl<M, D> Context<M, D> {
 // cases of `update` and `body`.
 pub fun context_for_tests<M>() -> Context<M, ()> {
     let inbox: task.Channel<Input<M>> = task.unbounded()
-    return Context { inbox: inbox, deps: () }
+    return Context { inbox: inbox, deps: (), waker: None }
 }
 
 // A program's model: `update` applies a message (and may ask for jobs),
@@ -211,7 +229,7 @@ pub struct Runtime<S, M, D> {
 pub fun runtime<S: Model<M, D>, M, D>(model: S, deps: D, theme: Theme, face: Option<font.Font>, width: int, height: int, scale: float) -> Runtime<S, M, D> {
     let inbox: task.Channel<Input<M>> = task.unbounded()
     let e = env(theme, scale, face)
-    return Runtime { model: model, cx: Context { inbox: inbox, deps: deps }, env: e, body: empty(),
+    return Runtime { model: model, cx: Context { inbox: inbox, deps: deps, waker: None }, env: e, body: empty(),
                      have_body: false, element: no_element(), next_eid: 0, engine: engine(), nodes: [], ui: interaction(),
                      painter: painter(width, height, scale, face, theme.color(Color.Window)), width: width, height: height,
                      model_dirty: true, look_dirty: true, full: true, damage: [], pending: [], running: [:], keyed: [:],
@@ -280,11 +298,13 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
                 }
             }
             let inbox = self.cx.inbox
+            let waker = self.cx.waker
             let run = j.run
             self.running[id] = true
             let tid = await g.spawn(async () => {
                 await run()
                 let r = await inbox.send(Input.Done(id))
+                wake(waker)
             })
             if j.key.len() > 0 {
                 self.keyed[j.key] = (id, tid)
@@ -382,10 +402,13 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
 pub async fun run_on<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first: [M], win: Window) -> (S, Window) {
     let (w0, h0) = win.size()
     var rt: Runtime<S, M, D> = runtime(model, deps, o.theme, face_of(o), w0, h0, win.scale())
+    // every post wakes the window's wait (MYLA-1190)
+    var w = win
+    rt.cx.waker = Some(w.waker())
     for m in first {
         rt.apply(m)
     }
-    let done = await task.group(async (g: Group<()>) => await ui_loop<S, M, D>(rt, win, g))
+    let done = await task.group(async (g: Group<()>) => await ui_loop<S, M, D>(rt, w, g))
     return done
 }
 
@@ -395,10 +418,8 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
     var w = win
     await rt.start_jobs(g)
     while true {
-        if rt.running.len() > 0 && !w.is_headless() {
-            // the inbox has no waker into the window's wait: look again each frame
-            w.request_frame()
-        }
+        // the wait ends at a window event, a frame due or a post to the
+        // inbox (each wakes the window: `Event.Wake`)
         let next = await w.next_event()
         match next {
             None => {
@@ -416,6 +437,7 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
                         w.close()
                         break
                     }
+                    Wake => {}
                     Frame(_) => {
                         if rt.dirty() {
                             let (img, rs) = rt.frame()
