@@ -32,7 +32,7 @@ import std.hash as hash
 import std.signal as signal
 import std.path_style as style
 from .loader import LoadOptions
-from .target import Target, Os, host, toolchain
+from .target import Target, host, toolchain
 from .driver import compile_program, link_program, cmd_interp, absolute
 
 // How many programs a cache root keeps: the newest built, the others removed
