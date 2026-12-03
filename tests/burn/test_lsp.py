@@ -21,6 +21,7 @@ import sys
 import tempfile
 import time
 import unittest
+from urllib.parse import unquote, urlparse
 
 from ._golden import answered_or_recorded, golden, recorded_examples
 from ._native import CAN_BUILD_NATIVE, SKIP_REASON, assemble, linux_only, shown
@@ -1536,6 +1537,104 @@ class TestMylaLspCalls(LspRequestHelpers, unittest.TestCase):
         # inside an argument's value, no names
         labels = [i["label"] for i in self.at("textDocument/completion", uri, 5, line.index("1.0") + 1)["items"]]
         self.assertFalse([x for x in labels if x.endswith(":")])
+
+
+class RenameAcidScenarios:
+    """MYLA-1261's acid test: renames of six declarations of different kinds
+    in examples/ and lib/ui/ (a function, a parameter given by name, a type, a
+    variant, a field, an example's type) applied to a copy of the tree, as an
+    editor applies a WorkspaceEdit; every changed file still checks, and two
+    programs print what they printed before."""
+
+    RENAMES = [("lib/ui/view.my", "pub fun hstack", 8, "hrow"),
+               ("lib/ui/view.my", "spacing: int = 8", 0, "gap"),
+               ("lib/ui/view.my", "pub struct View", 11, "Widget"),
+               ("examples/ui_counter.my", "Increment,", 0, "Inc"),
+               ("examples/ui_counter.my", "count: int", 0, "total"),
+               ("examples/structs.my", "struct Point", 7, "Spot")]
+    PROGRAMS = ["examples/ui_counter.my", "examples/structs.my"]
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="myla_rename_")
+        self.addCleanup(__import__("shutil").rmtree, self.tmp, True)
+        for d in ("examples", "lib"):
+            __import__("shutil").copytree(os.path.join(_REPO, d), os.path.join(self.tmp, d))
+        self.lib = os.path.join(self.tmp, "lib")
+        self.myla = selfhost_tool("main")
+
+    def run_program(self, rel):
+        proc = subprocess.run([self.myla, "run", os.path.join(self.tmp, rel), "--stdlib", self.lib],
+                              capture_output=True, text=True, timeout=300)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return proc.stdout
+
+    def test_renamed_programs_check_and_run_the_same(self):
+        before = {rel: self.run_program(rel) for rel in self.PROGRAMS}
+        # the library is the copy's, and its ui/ a workspace folder: a
+        # declaration of it can be renamed (MYLA-1261)
+        client = _Client([self.binary, "--stdlib", self.lib])
+        self.addCleanup(client.close)
+        client.TIMEOUT = 120
+        rid = client.send("initialize", {"processId": None, "capabilities": {}, "workspaceFolders": [
+            {"uri": _uri(os.path.join(self.tmp, "examples")), "name": "examples"},
+            {"uri": _uri(os.path.join(self.lib, "ui")), "name": "ui"}]}, request=True)
+        client.response(rid)
+        opened, changed = {}, set()
+        for rel, needle, offset, new in self.RENAMES:
+            path = os.path.join(self.tmp, rel)
+            with open(path, encoding="utf-8") as fh:
+                text = fh.read()
+            if path not in opened:
+                client.send("textDocument/didOpen", {"textDocument": {"uri": _uri(path), "languageId": "myla",
+                                                                      "version": 1, "text": text}})
+                opened[path] = 1
+            line, ch = next((n, l.index(needle)) for n, l in enumerate(text.splitlines()) if needle in l)
+            rid = client.send("textDocument/rename", {"textDocument": {"uri": _uri(path)}, "newName": new,
+                                                      "position": {"line": line, "character": ch + offset}}, request=True)
+            reply = client.response(rid)
+            self.assertNotIn("error", reply, (rel, needle))
+            touched = []
+            for uri, edits in reply["result"]["changes"].items():
+                target = unquote(urlparse(uri).path)
+                with open(target, encoding="utf-8") as fh:
+                    lines = fh.read().split("\n")
+                for e in sorted(edits, key=lambda e: (e["range"]["start"]["line"], e["range"]["start"]["character"]),
+                                reverse=True):
+                    s, t = e["range"]["start"], e["range"]["end"]
+                    self.assertEqual(s["line"], t["line"])
+                    lines[s["line"]] = lines[s["line"]][:s["character"]] + e["newText"] + lines[s["line"]][t["character"]:]
+                new_text = "\n".join(lines)
+                with open(target, "w", encoding="utf-8") as fh:
+                    fh.write(new_text)
+                touched.append(target)
+                if target in opened:
+                    opened[target] += 1
+                    client.send("textDocument/didChange", {"textDocument": {"uri": _uri(target), "version": opened[target]},
+                                                           "contentChanges": [{"text": new_text}]})
+            client.send("workspace/didChangeWatchedFiles", {"changes": [{"uri": _uri(p), "type": 2} for p in touched]})
+            changed.update(touched)
+        self.assertGreater(len(changed), 10)
+        # every changed file checks (as an entry: all its bodies)
+        for path in sorted(changed):
+            with self.subTest(file=os.path.relpath(path, self.tmp)):
+                proc = subprocess.run([self.myla, "check", path, "--stdlib", self.lib], capture_output=True, text=True)
+                self.assertEqual((proc.returncode, proc.stdout.strip()), (0, "ok"), proc.stderr)
+        for rel in self.PROGRAMS:
+            self.assertEqual(self.run_program(rel), before[rel], rel)
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+class TestMylaLspRenameAcid(RenameAcidScenarios, unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.binary = myla_tool("tools/lsp/main.my", "lsp")
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+class TestMylaLspRenameAcidSelfHosted(TestMylaLspRenameAcid):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.binary = _self_hosted_build()
 
 
 class TestOwnTests(unittest.TestCase):
