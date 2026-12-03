@@ -2,20 +2,26 @@
 (MYLA-1181, D350 as proposed).
 
 A program writes `import ui.app as app` as it writes `import std.task as
-task`: `ui.…` resolves under the library root's `ui/` only (`--stdlib`,
-MYLA_STDLIB, or the copy the tools carry), never under the program. A module
-of `ui` has none of std's privileges: it is read and checked whole as a
-program's module is, gets the implicit method modules, and a raw-memory
-primitive is an error in it. A program's own `ui/` folder or `ui.my` at its
-root is refused at the import, as a `std/` one is (D255), and so is a
-package named `ui`. A module of `ui` reached by a relative import and by an
-absolute one is one module.
+task`, with nothing to fetch: the library root's `ui/` (`--stdlib`,
+MYLA_STDLIB, or the copy the tools carry). A module of `ui` has none of
+std's privileges: it is read and checked whole as a program's module is,
+gets the implicit method modules, and a raw-memory primitive is an error in
+it. A module of `ui` reached by a relative import and by an absolute one is
+one module.
 
-The real `lib/ui` is written on another branch; these tests make a library
-of their own in a temporary directory: the repository's `std/` copied, beside
-a `ui/` of three small modules (`FIXTURE`). The copy the tools carry is
-tested with tools built here around such a library (`EmbeddedLibrary`), as
-`scripts/bootstrap.sh` builds them around `lib/`.
+`ui` is an ordinary name (the owner's decision of 2026-12-03, replacing
+D350 (3)): `ui.…` is looked up as any import, the program's root first, then
+its packages, then the library root, each for the whole path; a program's
+own `ui/` folder, `ui.my` and a package named `ui` are allowed. A program's
+module of a library module's full name is the program's, kept apart from
+the library's (both can be in one program), and an error that follows from
+the import says so (`RealLibrary`).
+
+Most tests make a library of their own in a temporary directory: the
+repository's `std/` copied, beside a `ui/` of three small modules
+(`FIXTURE`); `RealLibrary` uses the repository's `lib/ui`. The copy the
+tools carry is tested with tools built here around such a library
+(`EmbeddedLibrary`), as `scripts/bootstrap.sh` builds them around `lib/`.
 """
 from __future__ import annotations
 

@@ -101,7 +101,7 @@ Module cycles are allowed: `lower` imports `codegen` and `codegen` imports `lowe
 - `Term`: `Open, Jmp, Br, Ret, Become, Trap(kind, Pos), Panic(msg, Pos), Suspend(resume block)`.
 - `Intrinsic`: `Sqrt, F64Round, F64Bits, F64FromBits, Rotl, Bsr64, Cas64, Xchg64, FetchAdd64, LoadAcq64, StoreRel64, Pause, RcInc(Atomic), RcDec(Atomic), Unique(clone), RtAddr(sym), RtWaddr(sym), RunFrame, CallCode, Fits(op, signed)`; `primitive_intrinsic(name)` maps `__cas64` etc.; each backend implements every one (contract: docs/Architecture/IR.md "What each instruction means").
 
-**Names in the output**: free function `mod$name` (`std$rt$alloc`, entry module unqualified: `main`); method `TypeKey.method` (`str.split`, `__list.first`, `__map.get`, `Point.shifted`; `CodeGen.type_key`); generic instance `mangle_fn(name, targs)`; assembly symbol `myla_<name>`; per-type routines `__drop_list_<T>`, `__walkd_<T>`, `__clone_…`; traps `__trap_<kind>`.
+**Names in the output**: free function `mod$name` (`std$rt$alloc`, entry module unqualified: `main`; a program's own module whose first folder names a library, `ui/view.my`, is `ui$$view` beside the library's `ui$view`, loader `own_tag`); method `TypeKey.method` (`str.split`, `__list.first`, `__map.get`, `Point.shifted`; `CodeGen.type_key`); generic instance `mangle_fn(name, targs)`; assembly symbol `myla_<name>`; per-type routines `__drop_list_<T>`, `__walkd_<T>`, `__clone_…`; traps `__trap_<kind>`.
 
 ## The runtime, in three layers
 

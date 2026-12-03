@@ -10,7 +10,7 @@ Every program on this page ends with a `main` that drives it with the framework'
 
 ## Before you start
 
-`ui` is a library root beside `std` ([[MYLA-1181]]): a program writes `import ui` and calls `ui.test(…)`, `ui.run(…)`, or imports the names it uses with `from ui import …`. The toolchain carries the library once a bootstrap has embedded it; in a checkout where `lib/ui` changed since, pass `--stdlib lib`, as with `lib/std` (`build/myla run counter.my --stdlib lib`).
+`ui` is a library root beside `std` ([[MYLA-1181]]): a program writes `import ui` and calls `ui.test(…)`, `ui.run(…)`, or imports the names it uses with `from ui import …`. `ui` is not reserved: a program may have a `ui/` folder of its own, for its own views, and `import ui.views` then reaches the program's `ui/views.my` while `ui.app` is still the library's; a module of the program with the full name of one of the library's (its own `ui.my`) hides that one, and an error it causes says where the library has the name. The toolchain carries the library once a bootstrap has embedded it; in a checkout where `lib/ui` changed since, pass `--stdlib lib`, as with `lib/std` (`build/myla run counter.my --stdlib lib`).
 
 ## A counter
 
