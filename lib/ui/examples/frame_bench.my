@@ -1,0 +1,56 @@
+// The time of a frame of the to-do example (MYLA-1184): a window of 400 by
+// 300 points at scale 2 (800 by 600 pixels), with the test font. A whole
+// frame is the model's body, matching, layout and a full paint; a changed
+// row is the same after one toggle, painting only the damage. Natively:
+//
+//     build/myla build lib/ui/examples/frame_bench.my --stdlib lib -o /tmp/fb && /tmp/fb
+
+import std.time as time
+import std.font as font
+import std.fs as fs
+from ..app import Runtime, runtime
+from ..theme import light
+from .todo_model import Todo, Msg, todo
+
+fun best(xs: [int64]) -> int64 {
+    var b = xs[0]
+    for x in xs {
+        if x < b {
+            b = x
+        }
+    }
+    return b
+}
+
+fun us(ns: int64) -> str {
+    return f"{(ns as float) / 1000.0:.0} µs"
+}
+
+fun main() {
+    let bytes = fs.read_bytes("tests/burn/data/images/fonts/MylaTestSans.ttf").expect("the test font")
+    let f = font.parse(bytes, 0).expect("a font")
+    var rt: Runtime<Todo, Msg, ()> = runtime(todo(), (), light(), Some(f), 800, 600, 2.0)
+    let (first, _) = rt.frame()
+    var whole: [int64] = []
+    var layout_only: [int64] = []
+    var changed: [int64] = []
+    var on = false
+    for i in 0..30 {
+        rt.model_dirty = true
+        rt.full = true
+        let t0 = time.now_ns()
+        rt.rebuild()
+        let t1 = time.now_ns()
+        let (img, rs) = rt.frame()
+        let t2 = time.now_ns()
+        whole.push(t2 - t0)
+        layout_only.push(t1 - t0)
+        on = !on
+        rt.apply(Msg.SetDone(2, on))
+        let t3 = time.now_ns()
+        let (img2, rs2) = rt.frame()
+        changed.push(time.now_ns() - t3)
+    }
+    print(f"whole frame (body, match, layout, full paint): {us(best(whole))}, of which body+match+layout {us(best(layout_only))}")
+    print(f"one toggle changed (rebuild, damage painted): {us(best(changed))}")
+}

@@ -1,0 +1,112 @@
+// The to-do list's model, messages and view (MYLA-1184), shared by
+// lib/ui/examples/todo.my and frame_bench.my.
+
+from ..app import Model, Context, Job, context_for_tests
+from ..view import View, text, vstack, hstack, button, spacer, divider, for_each
+from ..controls import toggle, text_field
+from ..theme import Font, Color
+
+#derive(Eq)
+pub struct Item {
+    id: int,
+    title: str,
+    done: bool,
+}
+
+#derive(Eq)
+pub enum Msg {
+    Draft(str)
+    Add
+    SetDone(int, bool)
+    Remove(int)
+    ClearDone
+}
+
+#derive(Eq)
+pub struct Todo {
+    items: [Item],
+    draft: str,
+    next: int,
+}
+
+pub fun todo() -> Todo {
+    return Todo { items: [Item { id: 1, title: "Buy pears", done: true }, Item { id: 2, title: "Write the UI guide", done: false }],
+                  draft: "", next: 3 }
+}
+
+impl Todo {
+    #test(todo())[1]
+    fun left(self) -> int {
+        return self.items.count((it) => !it.done)
+    }
+}
+
+impl Model<Msg, ()> for Todo {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Draft(s) => { self.draft = s }
+            Add => {
+                let t = self.draft.trim()
+                if t.len() > 0 {
+                    self.items.push(Item { id: self.next, title: t, done: false })
+                    self.next += 1
+                    self.draft = ""
+                }
+            }
+            SetDone(id, d) => {
+                for i in 0..self.items.len() {
+                    if self.items[i].id == id {
+                        self.items[i].done = d
+                    }
+                }
+            }
+            Remove(id) => { self.items = self.items.filter((it) => it.id != id) }
+            ClearDone => { self.items = self.items.filter((it) => !it.done) }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 12, alignment: .Leading) {
+            text("To do")
+                .font(.Title)
+            hstack {
+                text_field("New item", cx.bind(self.draft, Msg.Draft))
+                    .id("draft")
+                button("Add", cx.send(.Add))
+                    .disabled(self.draft.trim().len() == 0)
+            }
+            divider()
+            for_each(self.items, (it) => it.id) { (it) =>
+                hstack {
+                    toggle(it.title, cx.bind(it.done, (d) => Msg.SetDone(it.id, d)))
+                    button("Remove", cx.send(Msg.Remove(it.id)))
+                }
+            }
+            if self.items.len() == 0 {
+                text("Nothing to do").foreground(.SecondaryText)
+            }
+            hstack {
+                text(f"{self.left()} left")
+                    .font(.Caption)
+                    .foreground(.SecondaryText)
+                spacer()
+                button("Clear done", cx.send(.ClearDone))
+                    .disabled(self.items.len() == self.left())
+            }
+        }
+        .padding(20)
+        .frame(max_width: 1000000000, max_height: 1000000000, alignment: .TopLeading)
+    }
+}
+
+#test
+fun adding_and_clearing() {
+    let cx: Context<Msg, ()> = context_for_tests()
+    var t = todo()
+    let a = t.update(Msg.Draft("  Tea "), cx)
+    let b = t.update(Msg.Add, cx)
+    assert(t.items.len() == 3 && t.items[2].title == "Tea" && t.draft == "")
+    let c = t.update(Msg.ClearDone, cx)
+    assert(t.items.len() == 2 && t.left() == 2)
+}
