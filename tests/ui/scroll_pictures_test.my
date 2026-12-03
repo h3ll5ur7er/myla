@@ -5,8 +5,9 @@
 // tests/ui/scroll_pictures_test.my --stdlib lib --native`.
 
 import std.test as t
+from std.window import Key
 import ui
-from ui import by
+from ui import by, Model, Context, Job, View, hstack, text, spacer, list
 from .scroll_model import SMsg, Rows, rows, offset, app_of, y_of
 
 // The pixels moved and the pixels painted at the next frame.
@@ -61,4 +62,68 @@ async fun pictures_of_a_scrolled_view() {
     app.expect_picture("tests/ui/pictures/scroll-mid-2x.png")
     await app.scroll(by.id("list"), 0.0, 100.0)
     app.expect_picture("tests/ui/pictures/scroll-end-2x.png")
+}
+
+// ---- a list ---------------------------------------------------------------
+
+struct Names {
+    n: int,
+    selected: str,
+}
+
+impl Model<str, ()> for Names {
+    fun update(var self, msg: str, cx: Context<str, ()>) -> [Job] {
+        self.selected = msg
+        return []
+    }
+
+    fun body(self, cx: Context<str, ()>) -> View {
+        var names: [int] = []
+        for i in 0..self.n {
+            names.push(i)
+        }
+        return list(names, (i) => i) { (i) =>
+            hstack {
+                text(f"Name {i}")
+                spacer()
+                text(f"{i * 7 % 100}").foreground(.SecondaryText)
+            }
+            .padding(h: 12, v: 0)
+        }
+        .row_height(28)
+        .separators()
+        .selection(cx.bind(self.selected, (s) => s))
+        .id("names")
+        .frame(width: 220, height: 170)
+        .padding(10)
+        .background(.Surface)
+    }
+}
+
+fun names(n: int) -> ui.TestApp<Names, str, ()> {
+    return ui.test(Names { n: n, selected: "3" }, ()).size(240, 190).scale(2.0)
+}
+
+#test
+async fun a_list_moves_its_pixels_too() {
+    var app = names(5000)
+    let first = app.picture()
+    await app.press(by.text("Name 3"))
+    for step in [0.6, 2.0, -1.1, 7.0] {
+        await app.scroll(by.id("names"), 0.0, step)
+        await app.key(Key.Down)
+        let moved = app.picture()
+        app.rt.full = true
+        let whole = app.picture()
+        if moved != whole {
+            t.fail(f"step {step}: {app.find(by.id("names")).value} differs from a full repaint")
+        }
+    }
+}
+
+#test
+async fun pictures_of_a_list() {
+    var app = names(5000)
+    await app.scroll(by.id("names"), 0.0, 0.5)
+    app.expect_picture("tests/ui/pictures/list-2x.png")
 }
