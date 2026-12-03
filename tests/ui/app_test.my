@@ -6,7 +6,7 @@
 import std.task as task
 import std.test as test
 import std.window as window
-from ui.app import Model, Context, Job, Sender, job, keyed_job, run_on, options
+from ui.app import Model, Context, Job, Sender, job, keyed_job, run_on, run_titled, options
 from ui.view import View, text, vstack, button
 
 actor Library {
@@ -130,4 +130,14 @@ async fun events_reach_the_buttons() {
     let first: [Msg] = []
     let (end, _) = await run_on(start(), Deps { lib: Library { books: [] } }, options(), first, w)
     test.expect_eq(end.status, "4 books")
+}
+
+// `run_titled`: the window's title follows the model, set as soon as a
+// message changes what it says.
+#test
+async fun the_title_follows_the_model() {
+    let w = window.headless(120, 80, 1.0)
+    let (end, done) = await run_titled(start(), Deps { lib: Library { books: [] } }, options().title("T"), [Msg.Import], w, (a: App) => f"Books: {a.status}")
+    test.expect_eq(end.status, "4 books")
+    test.expect_eq(done.title(), "Books: 4 books")
 }
