@@ -7,6 +7,7 @@ pub from .geometry import Size, Point, Rect, Insets, Proposal, HAlign, VAlign, A
 pub from .theme import Color, Font, Theme, light, dark, theme_from_toml, theme_to_toml
 pub from .view import View, Action, Env, ButtonState, Role, no_action, text, image, rectangle, rounded, capsule, circle, spacer, divider, empty, vstack, hstack, zstack, group, for_each, with_env, button, button_view, prominent, plain
 pub from .controls import toggle, text_field, slider
+pub from .scroll import scroll_view, ScrollAxes
 pub from .binding import Binding, constant
 pub from .app import Model, Context, Job, Sender, Options, job, keyed_job, options, run, run_with, run_on, context_for_tests
 pub from .paint import picture

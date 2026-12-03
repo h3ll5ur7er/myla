@@ -11,6 +11,7 @@ from .geometry import Rect, num
 from .view import Action, Role
 from .layout import Node, Handler, FieldState
 from .element import Marks, no_marks
+from .scroll import ScrollWorld, scroll_world
 
 // The interaction state (internal): pressed, hovered, focused, the element
 // holding the pointer, the text fields' editing state.
@@ -19,10 +20,11 @@ pub struct Interaction {
     capture: int,
     fields: [int: FieldState],
     changed: bool,
+    scroll: ScrollWorld,
 }
 
 pub fun interaction() -> Interaction {
-    return Interaction { marks: no_marks(), capture: 0, fields: [:], changed: false }
+    return Interaction { marks: no_marks(), capture: 0, fields: [:], changed: false, scroll: scroll_world() }
 }
 
 fun takes_input(n: Node) -> bool {
@@ -148,6 +150,7 @@ impl Interaction {
     // window's scale `k`: the actions to fire, in order. `changed` is set
     // when a look changed (pressed, hover, focus, a field).
     fun handle(var self, nodes: [Node], e: Event, k: float) -> [Action] {
+        if let Some(done) = self.scroll_event(nodes, e, k) { return done }
         let m = self.marks
         match e {
             PointerButton(Left, true, px, py) => {
@@ -278,6 +281,7 @@ impl Interaction {
                 }
             }
             Inert => {}
+            Scroller(_) => {}
         }
         return []
     }

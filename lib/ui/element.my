@@ -9,6 +9,7 @@
 
 from .view import View, Kind, Env, ButtonState, Mod, env_inside, view_of, vstack, hstack, switch_look, text, rectangle, group, for_each, with_env, button, no_action, env
 from .theme import light, Color
+from .scroll import ScrollWorld, scroll_world
 
 // An element: its number, its kind's name, its key, its children.
 #derive(Eq)
@@ -39,10 +40,11 @@ pub fun no_element() -> Element {
 pub struct Matcher {
     next: int,
     marks: Marks,
+    scroll: ScrollWorld,
 }
 
 pub fun matcher(next: int, marks: Marks) -> Matcher {
-    return Matcher { next: next, marks: marks }
+    return Matcher { next: next, marks: marks, scroll: scroll_world() }
 }
 
 // The children of a container with groups joined into it: a group's

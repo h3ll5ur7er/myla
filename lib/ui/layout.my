@@ -12,6 +12,7 @@ from .geometry import Size, Rect, Proposal, Insets, Alignment, HAlign, VAlign, I
 from .theme import Color, Font
 from .view import View, Kind, Mod, Env, Axis, Shape, Role, Action, FrameSpec, StackSpec, env_inside, env_with
 from .element import Matcher, Marks, Element, matcher, no_marks, no_element
+from .scroll import ScrollWorld, ScrollInfo, scroll_world
 
 // A rectangle, rounded or an oval: what is filled, stroked or clipped to.
 #derive(Eq)
@@ -55,6 +56,7 @@ pub enum Handler {
     Switch(bool, (bool) -> Action)
     Edit(str, (str) -> Action)
     Slide(float, float, float, (float) -> Action)
+    Scroller(ScrollInfo)
 }
 
 // A placed element: its box, the clip it is seen through, its drawing,
@@ -97,10 +99,11 @@ pub struct Engine {
     nodes: [Node],
     focused: int,
     fields: [int: FieldState],
+    scroll: ScrollWorld,
 }
 
 pub fun engine() -> Engine {
-    return Engine { memo: [:], texts: [:], nodes: [], focused: 0, fields: [:] }
+    return Engine { memo: [:], texts: [:], nodes: [], focused: 0, fields: [:], scroll: scroll_world() }
 }
 
 const BIG: float = 1000000000.0
@@ -314,6 +317,7 @@ impl Engine {
             Slider(_, _, _, _) => {
                 return size(offer(p.width, t.control.field_width as float).min(BIG), 24.0)
             }
+            Scroll(spec, kids) => { return self.scroll_size(spec, kids, e, p) }
         }
     }
 
@@ -582,6 +586,7 @@ impl Engine {
                     pre.extend(slider_ops(x, lo, hi, cur, env, v.eid == self.focused))
                 }
             }
+            Scroll(spec, kids) => { let o = self.place_scroll(v, spec, kids, env, cur, index, depth, inner_clip); pre.extend(o.pre); post.extend(o.post); role = o.role; value = o.value; handler = o.handler; focusable = true }
             _ => {}
         }
         if let Some(t) = v.tap {

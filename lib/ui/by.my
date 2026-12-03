@@ -68,6 +68,7 @@ pub fun role_name(r: Role) -> str {
         TextField => "TextField"
         Slider => "Slider"
         Separator => "Separator"
+        ScrollView => "ScrollView"
     }
 }
 

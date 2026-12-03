@@ -8,6 +8,7 @@ import std.font as font
 from std.image import Image8
 from .geometry import Insets, HAlign, VAlign, Alignment, INFINITY
 from .theme import Theme, Color, Font
+from .scroll import ScrollSpec
 
 // What a button holds: an async closure the program's typed code made
 // (`cx.send(msg)`), which posts a message to the UI task's inbox. Only the
@@ -30,7 +31,7 @@ pub enum Shape { Rectangle, Rounded(int), Capsule, Circle }
 
 // What an element is to the semantic tree (tests now, accessibility later).
 #derive(Eq, Hash)
-pub enum Role { Group, Text, Image, Shape, Button, Toggle, TextField, Slider, Separator }
+pub enum Role { Group, Text, Image, Shape, Button, Toggle, TextField, Slider, Separator, ScrollView }
 
 // A stack's settings.
 #derive(Eq)
@@ -95,6 +96,7 @@ pub enum Kind {
     Toggle(str, bool, (bool) -> Action, [View])
     Field(str, str, (str) -> Action)
     Slider(float, float, float, (float) -> Action)
+    Scroll(ScrollSpec, [View])
 }
 
 // A modifier. Those down to `Hidden` wrap the view (they see its box);
@@ -493,6 +495,7 @@ impl View {
             Toggle(_, _, _, _) => "toggle"
             Field(_, _, _) => "field"
             Slider(_, _, _, _) => "slider"
+            Scroll(_, _) => "scroll"
         }
     }
 
@@ -504,6 +507,7 @@ impl View {
             Group(kids) => kids
             Button(_, _, look) => look
             Toggle(_, _, _, look) => look
+            Scroll(_, kids) => kids
             _ => []
         }
     }
@@ -517,6 +521,7 @@ impl View {
             Group(_) => Kind.Group(kids)
             Button(l, a, _) => Kind.Button(l, a, kids)
             Toggle(l, on, f, _) => Kind.Toggle(l, on, f, kids)
+            Scroll(s, _) => Kind.Scroll(s, kids)
             other => other
         }
         return v

@@ -1,0 +1,64 @@
+// Scroll views' pixels (MYLA-1187), natively only (tests/burn/test_ui.py's
+// NATIVE_ONLY): scrolling moves the pixels drawn and paints the strip
+// that comes in, checked against a full repaint at several offsets and
+// two scales; golden pictures of a scrolled view. `build/myla test
+// tests/ui/scroll_pictures_test.my --stdlib lib --native`.
+
+import std.test as t
+import ui
+from ui import by
+from .scroll_model import SMsg, Rows, rows, offset, app_of, y_of
+
+// The pixels moved and the pixels painted at the next frame.
+fun damaged_pixels(a: ui.TestApp<Rows, SMsg, ()>) -> (int, int) {
+    var app = a
+    app.fresh()
+    var n = 0
+    for r in app.rt.damage {
+        n += r.w * r.h
+    }
+    return (app.rt.blits.len(), n)
+}
+
+// Scrolling moves the pixels drawn and paints the strip that comes in:
+// the picture is the one a full repaint gives, at every offset.
+#test
+async fun moving_pixels_paints_what_a_full_repaint_paints() {
+    for k in [1.0, 2.0] {
+        var app = app_of(rows(30)).scale(k)
+        let first = app.picture()
+        for step in [1.0, 0.5, 3.0, -2.0, 100.0, -0.25] {
+            let before = y_of(app)
+            await app.scroll(by.id("list"), 0.0, step)
+            let by = (y_of(app) - before).abs()
+            let (blits, painted) = damaged_pixels(app)
+            if by < 150 {
+                t.expect_eq(blits, 1)
+                // the strip that comes in and the bar's column (the thumb where
+                // it was and is, with a pixel spilt around): never the view
+                let most = ((by as float) * 200.0 * k * k) as int + ((12.0 * k) * (150.0 * k)) as int
+                if painted > most {
+                    t.fail(f"scale {k}, step {step}: {painted} pixels painted, more than {most}")
+                }
+            } else {
+                // moved by more than it shows: painted again
+                t.expect_eq(blits, 0)
+            }
+            let moved = app.picture()
+            app.rt.full = true
+            let whole = app.picture()
+            if moved != whole {
+                t.fail(f"scale {k}, step {step}: {offset(app)} differs from a full repaint")
+            }
+        }
+    }
+}
+
+#test
+async fun pictures_of_a_scrolled_view() {
+    var app = app_of(rows(30)).scale(2.0)
+    await app.scroll(by.id("list"), 0.0, 1.3)
+    app.expect_picture("tests/ui/pictures/scroll-mid-2x.png")
+    await app.scroll(by.id("list"), 0.0, 100.0)
+    app.expect_picture("tests/ui/pictures/scroll-end-2x.png")
+}
