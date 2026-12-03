@@ -14,7 +14,8 @@ import std.task as task
 import std.window as window
 import ui
 from ui import Model, Context, Job, View, Color, INFINITY, vstack, hstack, text, button, text_field, spacer, divider, list
-from ui import Sender, options, run_on, run_with, context_for_tests
+from ui import Sender, options, run_on, run_with
+from ui.app import context_with
 
 #derive(Eq)
 struct Note {
@@ -223,7 +224,7 @@ impl Model<Msg, Store> for Notes {
 #test
 fun editing_marks_and_saving_clears() {
     let store = Store { shelf: Shelf { notes: [], writes: 0 }, delay: 0 }
-    let cx: Context<Msg, Store> = Context { inbox: context_for_tests<Msg>().inbox, deps: store, waker: None }
+    let cx: Context<Msg, Store> = context_with(store)
     var m = sample()
     let a = m.update(Msg.Title("Hello"), cx)
     assert(m.notes[0].title == "Hello" && m.dirty == [1])

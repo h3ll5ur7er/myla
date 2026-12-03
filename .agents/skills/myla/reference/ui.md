@@ -92,7 +92,7 @@ Sizes are whole points (`int`). `.background(.Surface).corner_radius(8)` rounds 
 ## Mistakes made writing the examples
 
 1. **`self = defaults()` in `update`** is `cannot reassign 'self'` (a struct's `var self` changes fields): reset field by field.
-2. **`app.key(ui.Key.Right)`**: the facade has no `Key`; `from std.window import Key` (MYLA-1242). A model with `deps` has no `context_for_tests`: `Context { inbox: context_for_tests<Msg>().inbox, deps: d }`.
+2. **`app.key(ui.Key.Right)`**: the facade has no `Key`; `from std.window import Key` (MYLA-1242). A model with `deps` is tested with `let cx: Context<Msg, Store> = context_with(store)` (`from ui.app import context_with`; not in the facade yet).
 3. **An actor in `deps` needs `await`** in a test too: `assert(await shelf.count() == 3)`, not `shelf.count()`.
 4. **`async (ms: int) => await task.sleep(ms)`** checks and runs interpreted but stops `myla run`/`build` with `internal error: … can't be lowered to the IR` when std.task is imported (MYLA-1240): write the body as a block, `async (ms: int) => { await task.sleep(ms) }`.
 5. **Counting Tabs** in a scripted headless run (`window.headless`, `w.inject`, `run_on`): disabled controls aren't in the focus order, a row added by an earlier key shifts the rest, Tab wraps. Prefer `ui.test` with `by.id` for anything but an example's printed line.
