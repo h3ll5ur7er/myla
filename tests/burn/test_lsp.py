@@ -1548,7 +1548,8 @@ class RenameAcidScenarios:
 
     RENAMES = [("lib/ui/view.my", "pub fun hstack", 8, "hrow"),
                ("lib/ui/view.my", "spacing: int = 8", 0, "gap"),
-               ("lib/ui/view.my", "pub struct View", 11, "Widget"),
+               # (not `View`: the checker knows that type by name, for `#preview`, MYLA-1263)
+               ("lib/ui/theme.my", "pub struct Theme", 11, "Palette"),
                ("examples/ui_counter.my", "Increment,", 0, "Inc"),
                ("examples/ui_counter.my", "count: int", 0, "total"),
                ("examples/structs.my", "struct Point", 7, "Spot")]
@@ -1616,6 +1617,8 @@ class RenameAcidScenarios:
         self.assertGreater(len(changed), 10)
         # every changed file checks (as an entry: all its bodies)
         for path in sorted(changed):
+            if os.sep + os.path.join("examples", "errors") + os.sep in path:
+                continue    # the error corpus: files that are meant not to check
             with self.subTest(file=os.path.relpath(path, self.tmp)):
                 proc = subprocess.run([self.myla, "check", path, "--stdlib", self.lib], capture_output=True, text=True)
                 self.assertEqual((proc.returncode, proc.stdout.strip()), (0, "ok"), proc.stderr)
