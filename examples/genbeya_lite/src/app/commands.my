@@ -30,6 +30,8 @@ pub enum Do {
     Move(str, str)
     // the last moves taken back
     Undo
+    // the board check's findings shown or hidden
+    Findings
 }
 
 // What the commands depend on.
@@ -70,6 +72,7 @@ pub fun commands_of(f: Facts, cx: Context<Do, ()>) -> [Command] {
         command("dark", if f.dark { "Use the light look" } else { "Use the dark look" }, cx.send(.Dark)).shortcut("ctrl+shift+l"),
         command("reload", "Reload the board", cx.send(.Reload)).shortcut("f5"),
         command("clear-filter", "Clear the filter", cx.send(.ClearFilter)).enabled(f.filtered),
+        command("findings", "Show or hide the board check's findings", cx.send(.Findings)).shortcut("ctrl+shift+f"),
         command("undo", "Undo the last move", cx.send(.Undo)).shortcut("ctrl+z").enabled(f.can_undo),
         command("close", "Close the task", cx.send(.Close)).shortcut("ctrl+w").enabled(f.open.is_some()),
     ]

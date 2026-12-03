@@ -32,6 +32,8 @@ from app.history import Place, History, no_history, place_words
 from app.searching import Found, search_job
 from app.commands import Do, Facts, commands_of
 from app.moves import Plan, Moved, plan, summary
+from app.watch import Looked, watch
+import views.findings as findings
 
 pub enum Msg {
     // read the board (again)
@@ -59,6 +61,9 @@ pub enum Msg {
     // MYLA-1308: the question about moving to done shown or not, its yes
     Asking(bool)
     Confirm
+    // MYLA-1310: the findings' panel, a look at the files on disk
+    Checks(findings.Msg)
+    Looked(Looked)
 }
 
 pub struct App {
@@ -99,6 +104,11 @@ pub struct App {
     asking: bool,
     ask: Plan,
     undo: [Moved],
+    // MYLA-1310: the findings' panel (shown or not), and how often the
+    // files on disk are looked at (0: never; tests drive it by hand)
+    checks: findings.State,
+    checks_shown: bool,
+    watch_ms: int,
 }
 
 // The app for the repository at `root`, nothing read yet (`Msg.Load`
@@ -110,7 +120,8 @@ pub fun app_at(root: str) -> App {
                  page: wiki_page.no_page(), filter: no_filter(), bar: filter_bar.bar_of(no_filter()),
                  search: search.search_of(""), history: no_history(), palette: false,
                  sidebar_at: SIDEBAR_WIDTH as float, pane_at: PANE_WIDTH as float,
-                 asking: false, ask: plan(default_settings(), [], [], ""), undo: [] }
+                 asking: false, ask: plan(default_settings(), [], [], ""), undo: [],
+                 checks: findings.findings_of([]), checks_shown: false, watch_ms: 0 }
 }
 
 // The app over a board read already (the core's `load_board`): for tests
@@ -193,6 +204,7 @@ impl App {
             by[f.file] = lines
         }
         self.findings = by
+        self.checks.lines = r.findings.map<(str, str)>((f) => (f.file, f.text))
         self.loading = false
         self.pane.findings = by.get_or(self.open, [])
         self.refresh()
@@ -402,6 +414,7 @@ impl App {
             Open(key) => { return self.go(Place.Board(key), cx) }
             Move(key, to) => { return self.move_keys([key], to, cx) }
             Undo => { return self.undo_moves(cx) }
+            Findings => { self.checks_shown = !self.checks_shown }
         }
         return []
     }
@@ -470,6 +483,42 @@ impl App {
     }
 }
 
+// ---- MYLA-1310: the files on disk -----------------------------------------
+
+impl App {
+    // The next look at the files on disk, when the app looks at all.
+    fun watching(self, cx: Context<Msg, ()>) -> [Job] {
+        if self.watch_ms <= 0 {
+            return []
+        }
+        return [watch(self.root, self.files, self.stamps, self.watch_ms, cx.sender(Msg.Looked))]
+    }
+
+    // What a look found taken in: each task read again where it shows (the
+    // board, the pane), a file gone said in the notice; the board checked
+    // again when anything changed; then the next look.
+    fun looked(var self, l: Looked, cx: Context<Msg, ()>) -> [Job] {
+        for x in l.loaded {
+            if let Some(i) = self.tasks.position((t) => t.path == x.task.path) {
+                self.stamps[x.task.path] = x.stamp
+                self.tasks[i] = x.task
+                if self.open == x.task.path {
+                    self.pane.task = Some(x.task)
+                }
+            }
+        }
+        if l.gone.len() > 0 {
+            self.notice = f"No longer readable: {l.gone.join(", ")}"
+        }
+        var jobs = self.watching(cx)
+        if l.loaded.len() > 0 || l.gone.len() > 0 {
+            self.refresh()
+            jobs.push(recheck(self.root, self.settings, self.files, self.pages, cx.sender(Msg.Checked)))
+        }
+        return jobs
+    }
+}
+
 // The window's title: the board's name, where the window is, the filter.
 pub fun window_title(a: App) -> str {
     let name = if a.settings.name.len() > 0 { a.settings.name } else { "Genbeya Lite" }
@@ -500,7 +549,10 @@ impl Model<Msg, ()> for App {
                 self.problems.extend(b.problems)
                 self.refresh()
             }
-            Checked(r) => { self.take_report(r) }
+            Checked(r) => {
+                self.take_report(r)
+                return self.watching(cx)
+            }
             Failed(why) => {
                 self.loading = false
                 self.failed = why
@@ -574,6 +626,13 @@ impl Model<Msg, ()> for App {
             }
             Do(d) => { return self.act(d, cx) }
             Palette(on) => { self.palette = on }
+            Checks(m) => {
+                match m {
+                    Open(key) => { return self.go(Place.Board(key), cx) }
+                    Hide => { self.checks_shown = false }
+                }
+            }
+            Looked(l) => { return self.looked(l, cx) }
             Asking(on) => { self.asking = on }
             Confirm => {
                 self.asking = false
@@ -600,6 +659,10 @@ impl Model<Msg, ()> for App {
                 self.bar.body(cx.map(Msg.Bar))
                 self.board.body(cx.map(Msg.Board))
                     .padding(top: 4, leading: 10, bottom: 0, trailing: 0)
+                if self.checks_shown {
+                    ui.divider()
+                    self.checks.body(cx.map(Msg.Checks))
+                }
             }
         }
         let pane = if self.sidebar.section == sidebar.Section.Board { Some(self.pane.body(cx.map(Msg.Pane))) } else { None }
