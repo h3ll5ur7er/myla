@@ -1,6 +1,6 @@
 # UI library
 
-The reference of `lib/ui`, the declarative UI framework: every public function, type, modifier and driver call, by module, read from the source (round 9, at `73b8fc72`). How to use it is [[Tutorial/Building-a-user-interface]]; how it works inside, and the decisions behind it (D351 to D355, proposed), [[Architecture/UI]].
+The reference of `lib/ui`, the declarative UI framework: every public function, type, modifier and driver call, by module, read from the source (round 9, with the controls of [[MYLA-1186]] and the scroll views and lists of [[MYLA-1187]]). How to use it is [[Tutorial/Building-a-user-interface]]; how it works inside, and the decisions behind it (D351 to D360, proposed), [[Architecture/UI]].
 
 `ui` is a library root beside `std` ([[MYLA-1181]]), not a module of it: `import ui` gives the facade (`lib/ui/ui.my`), which re-exports the public names of the modules below, so one import is enough; `import ui.app as app` or `from ui.view import text` reach a module directly. In a checkout where `lib/ui` changed since the last bootstrap, pass `--stdlib lib`. The framework is pure Myla over [[Language/Standard-library/Window]], [[Language/Standard-library/Draw]] and [[Language/Standard-library/Font]]: no primitive, no raw memory.
 
@@ -15,7 +15,10 @@ Myla has no private fields or functions yet ([[MYLA-433]]), so the modules' `pub
 | `ui.geometry` | `Size`, `Point`, `Rect`, `Insets`, `Proposal`, `HAlign`, `VAlign`, `Alignment`, `INFINITY` |
 | `ui.theme` | `Color`, `Font`, `Theme`, `light`, `dark`, `theme_from_toml`, `theme_to_toml` |
 | `ui.view` | `View`, `Action`, `Env`, `ButtonState`, `Role`, `no_action`, `text`, `image`, `rectangle`, `rounded`, `capsule`, `circle`, `spacer`, `divider`, `empty`, `vstack`, `hstack`, `zstack`, `group`, `for_each`, `with_env`, `button`, `button_view`, `prominent`, `plain` |
-| `ui.controls` | `toggle`, `text_field`, `slider` |
+| `ui.controls` | `toggle`, `checkbox`, `text_field`, `secure_field`, `slider`, `stepper`, `picker`, `progress`, `progress_indeterminate`, `label`, `link`, `mark`, `track`, `focus_ring`, `faded`, `bordered`, `switch_toggle`, `checkbox_toggle`, `rounded_field`, `plain_field`, `standard_slider`, `standard_stepper`, `segmented_picker`, `bar_progress`, `underlined_link`, `ToggleState`, `TextFieldState`, `SliderState`, `StepperState`, `PickerState`, `ProgressState`, `LinkState`, `MarkShape` |
+| `ui.textfield` | `caret_x`, `offset_at`, `BLINK_NS` |
+| `ui.scroll` | `scroll_view`, `ScrollAxes` |
+| `ui.list` | `list`, `grid` |
 | `ui.binding` | `Binding`, `constant` |
 | `ui.app` | `Model`, `Context`, `Job`, `Sender`, `Options`, `job`, `keyed_job`, `options`, `run`, `run_with`, `run_on`, `context_for_tests` |
 | `ui.paint` | `picture` |
@@ -66,7 +69,7 @@ Children come last, as `[View]`, so a trailing block collects them (D321); setti
 | `struct Action { fire: async () -> () }` | What a button holds: an async closure the program's typed code made (`cx.send(m)`), fired only by the UI task (D354) |
 | `no_action() -> Action` | An action that does nothing |
 
-`toggle`, `text_field` and `slider` are in [[#controls-uicontrols]].
+The other controls, and the styles of each, are in [[#controls-uicontrols]].
 
 ### Modifiers
 
@@ -102,27 +105,78 @@ Also methods of `View`, for the framework and for tests: `with(m: Mod) -> View` 
 
 ### The environment
 
-`struct Env` is what flows down the tree: `theme: Theme`, `scale: float` (pixels a point), `face: Option<font.Font>`, `font: Font`, `foreground: Option<Color>`, `disabled: bool`, `line_limit: int`, `button_style: (ButtonState) -> View`, `values: [str: str]` (the program's, from `environment`), and `axis`, `hidden` (internal). A program reads it in `with_env`.
+`struct Env` is what flows down the tree: `theme: Theme`, `scale: float` (pixels a point), `face: Option<font.Font>`, `font: Font`, `foreground: Option<Color>`, `disabled: bool`, `line_limit: int`, `button_style: (ButtonState) -> View`, `values: [str: str]` (the program's, from `environment`), and `axis`, `hidden`, `styles: Styles` (the other controls' styles) and `now: int64` (the frame clock's time, ns) (internal). A program reads it in `with_env`.
 
-`enum Role { Group, Text, Image, Shape, Button, Toggle, TextField, Slider, Separator }` is what an element is to the semantic tree: `by.role(Role.Button)`.
+`enum Role { Group, Text, Image, Shape, Button, Toggle, TextField, Slider, Separator, Stepper, Picker, Progress, Link, ScrollView, List, Row }` is what an element is to the semantic tree: `by.role(Role.Button)`.
 
 ## Controls: `ui.controls`
 
-The controls that take a `Binding` (they never change the model: they fire the binding's action with the new value).
+The controls that take a `Binding` never change the model: they fire the binding's action with the new value ([[MYLA-1186]]). Each takes `.disabled()`, which fades it and stops its input and its focus.
 
 | Function | Does |
 | --- | --- |
 | `toggle(label: str, b: Binding<bool>) -> View` | A switch with a label, on when the value is true; a press, Enter or space flips it |
-| `text_field(placeholder: str, b: Binding<str>) -> View` | One line of text; `placeholder` shows while it is empty; each edit fires the binding with the whole new text |
-| `slider(b: Binding<float>, min: float = 0.0, max: float = 1.0) -> View` | A value from `min` to `max`: set by a press or a drag, moved a twentieth of the range by the arrow keys |
+| `checkbox(label: str, b: Binding<bool>) -> View` | A toggle with the checkbox style |
+| `text_field(placeholder: str, b: Binding<str>) -> View` | One line of text with a caret and a selection ([[#the-text-field-uitextfield]]); `placeholder` shows while it is empty; each edit fires the binding with the whole new text |
+| `secure_field(placeholder: str, b: Binding<str>) -> View` | A text field that shows a dot for each grapheme cluster (a password) |
+| `slider(b: Binding<float>, min: float = 0.0, max: float = 1.0) -> View` | A value from `min` to `max`: set by a press or a drag, moved a twentieth of the range by the arrow keys, to its ends by Home and End |
+| `stepper(label: str, b: Binding<int>, min: int = -2147483648, max: int = 2147483647, step: int = 1) -> View` | A whole number stepped by `step` between `min` and `max`, by its minus and plus or the arrow keys |
+| `picker<T: Eq>(label: str, b: Binding<T>, choices: [T], title: (T) -> str) -> View` | One of `choices`, as a row of segments titled by `title`; a press on a segment or the arrow keys choose |
+| `progress(value: float, label: str = "") -> View` | How much of a task is done, `value` from 0 to 1 (`65%` in the semantic tree) |
+| `progress_indeterminate(label: str = "") -> View` | A task under way whose end isn't known, animated on the frame clock (`busy`) |
+| `label(title: str, icon: View) -> View` | A title with an icon before it |
+| `link(title: str, action: Action) -> View` | Text that fires `action` when clicked, or on Enter or space while focused |
 
-### Controls (MYLA-1186)
+**Styles** are functions from a control's state to a `View` (D357), set on any container and inherited, the innermost winning:
 
-To be completed when [[MYLA-1186]] is merged: the full text field (caret, selection, clipboard), the styles as functions of a control's state, `checkbox`, `stepper`, the segmented `picker`, `progress`, `label`, `link`. Until then the core's three controls above and `button` are all there is.
+| Modifier of `View` | State given (`struct`, its fields) | Built-in styles |
+| --- | --- | --- |
+| `button_style(f)` | `ButtonState` ([[#buttons-and-their-styles]]) | `prominent`, `bordered(s: ButtonState) -> View`, `plain` |
+| `toggle_style(f: (ToggleState) -> View)` | `ToggleState { label: View, on: bool, pressed, hovered, focused, enabled: bool }` | `switch_toggle` (the default), `checkbox_toggle` |
+| `text_field_style(f: (TextFieldState) -> View)` | `TextFieldState { content: View, focused, hovered, enabled, empty: bool }`; `content` draws the text, its selection and its caret | `rounded_field` (the default), `plain_field` |
+| `slider_style(f: (SliderState) -> View)` | `SliderState { value, fraction, min, max: float, pressed, hovered, focused, enabled: bool }` | `standard_slider` |
+| `stepper_style(f: (StepperState) -> View)` | `StepperState { label: View, value: int, can_decrement, can_increment: bool, decrement, increment: Action, hovered, focused, enabled: bool }` | `standard_stepper` |
+| `picker_style(f: (PickerState) -> View)` | `PickerState { label: View, options: [str], selected: int, choose: [Action], hovered, focused, enabled: bool }` | `segmented_picker` |
+| `progress_style(f: (ProgressState) -> View)` | `ProgressState { label: View, fraction: Option<float>, phase: float }` | `bar_progress` |
+| `link_style(f: (LinkState) -> View)` | `LinkState { label: View, pressed, hovered, focused, enabled: bool }` | `underlined_link` |
 
-## Scroll views and lists (MYLA-1187)
+The built-in styles are written with these helpers, which a program's styles can use too:
 
-To be completed when [[MYLA-1187]] is merged: `scroll_view`, `list` and perhaps `grid`. Until then a list is a `vstack` of rows (`for_each`), cut off where the window ends; `TestApp.scroll` sends the wheel's events, which nothing takes yet.
+| Item | Does |
+| --- | --- |
+| `focus_ring(v: View, focused: bool, radius: int) -> View` | Room for a focus ring around `v`, kept when not focused so that focus moves nothing; the ring, 2 points of the accent 3 points out, while focused |
+| `faded(v: View, enabled: bool) -> View` | `v` faded when not enabled |
+| `track(fraction: float, filled: View, rest: View, thumb: View) -> View` | A slider's or a progress bar's parts: `thumb` at `fraction` of the way, `filled` before it, `rest` after |
+| `mark(shape: MarkShape) -> View`, `enum MarkShape { Check, Minus, Plus }` | A check mark, a minus or a plus drawn with lines in the foreground colour across its box |
+| `overlay(alignment: Alignment = .Center, content: [View] = [])` | A method of `View`: `content` over the view, placed in its box; the view's size is its own |
+
+### The text field: `ui.textfield`
+
+A text field keeps, by element, its text, its caret and selection (byte offsets at grapheme clusters) and its sideways scroll. The pointer places the caret and drags a selection (shift extends it); the arrows move by a cluster (ctrl: a word), shift selects, Home and End go to the ends, ctrl+a selects all, Backspace and Delete remove (ctrl: a word). The caret blinks on the frame clock. Public for tests and styles:
+
+| Item | Does |
+| --- | --- |
+| `BLINK_NS: int64` | Half a blink: the caret shows 530 ms, then hides as long, from its last move |
+| `caret_x(st: FieldState, offset: int) -> float` | Where the caret before byte `offset` stands, in points from the text's start, by the field's last layout |
+| `offset_at(st: FieldState, x: float) -> int` | The offset a click at `x` points lands on |
+
+Not yet: the clipboard ([[MYLA-1215]]), double clicks ([[MYLA-1216]]), an action on Enter ([[MYLA-1220]]), more than one line.
+
+## Scroll views and lists: `ui.scroll`, `ui.list`
+
+| Item | Does |
+| --- | --- |
+| `scroll_view(axes: ScrollAxes = .Vertical, bars: bool = true, spacing: int = 8, children: [View] = []) -> View` | Its children stacked (a `vstack`, an `hstack` for `.Horizontal`) and seen through the view's box, clipped. The wheel scrolls the innermost view under the pointer that can still move (40 points a notch); a focused view takes the arrows, PgUp/PgDn, Space, Home and End; its bar's thumb drags and its track pages. Its value in the semantic tree is the offset, `"x,y"` (role `ScrollView`) |
+| `enum ScrollAxes { Vertical, Horizontal, Both }` | Which ways a scroll view scrolls |
+| `scroll_to(id: str)` | A method of `View`, on a scroll view: brings the descendant with that `.id` into view when `id` changes. A descendant that takes the focus is brought into view the same way |
+| `list<T, K: Format>(items: [T], key: (T) -> K, row: (T) -> View) -> View` | A scroll view of rows that builds only the rows shown and 2 more each way, each keyed by `f"{key(it)}"`: 100,000 items cost what 1,000 do. Roles `List` (its value the offset) and `Row` |
+| `row_height(h: int)` | On a list: the rows' height in points (32 by default; every row has it) |
+| `separators(yes: bool = true)` | On a list: a line under each row but the last |
+| `selection(b: Binding<str>)` | On a list: one row selected, by its key's text; a press selects, a focused list's Up, Down, PgUp, PgDn, Home and End move the selection and keep it in view. A selected row reads `selected` |
+| `selections(b: Binding<[str]>)` | On a list: several rows selected; shift and a press (or an arrow) select a range, ctrl or command and a press add or remove one |
+| `grid(columns: int = 2, spacing: int = 8, children: [View] = []) -> View` | Its children in rows of `columns` cells of equal width, each row as high as its tallest cell; not virtual ([[MYLA-1230]]) |
+
+`TestApp.scroll(q, dx, dy)` sends a wheel's steps over an element; `by.role(Role.Row)` finds a list's rows built.
 
 ## Bindings: `ui.binding`
 
@@ -244,10 +298,14 @@ An `Env` for them comes from `env(theme, scale, face)` in `ui.view` (not in the 
 
 `pub` only because Myla has no private items yet ([[MYLA-433]]); they change without notice. By module:
 
-- `ui.app`: `Input` (a message or a job's end, as the inbox holds them), `Runtime` and `runtime` (a run's state, which the driver works step by step: its methods `dirty`, `stale`, `apply`, `drain`, `take`, `start_jobs`, `event`, `rebuild`, `frame`), `face_of` (the font a run uses).
-- `ui.view`: `Kind` and `Mod` (a view's kind and its modifiers), `Axis`, `Shape`, `StackSpec`, `FrameSpec`, `view_of`, `env`, `env_inside`, `env_with`, `switch_look` (a toggle's look), `toggle_of`, `field_of`, `slider_of` (the controls without a binding).
+- `ui.app`: `Input` (a message or a job's end, as the inbox holds them), `Runtime` and `runtime` (a run's state, which the driver works step by step: its methods `dirty`, `stale`, `apply`, `drain`, `take`, `start_jobs`, `event`, `rebuild`, `frame`), `face_of` (the font a run uses); the runtime's `tick` (the frame clock moved on, a rebuild when something drawn by it is due).
+- `ui.view`: `Kind` and `Mod` (a view's kind and its modifiers), `Axis`, `Shape`, `StackSpec`, `FrameSpec`, `view_of`, `env`, `env_inside`, `env_with`, `toggle_of`, `field_of`, `slider_of` (the controls without a binding).
 - `ui.element`: `Element`, `Marks`, `Matcher` (with `resolve`), `no_marks`, `no_element`, `matcher`, `flatten`, `eids`: the element tree and matching (D353).
-- `ui.layout`: `Outline`, `TextRun`, `Op` and `Handler` (the display list), `Node`, `FieldState`, `Engine` (with `text_size`, `size_of`, `size_at`, `kind_size`, `look_size`, `stack_sizes`, `place`, `field_ops`), `engine`, `bitmap_scale`, `lay_out`.
+- `ui.layout`: `Outline`, `TextRun`, `Op` and `Handler` (the display list), `Node`, `FieldState`, `Engine` (with `text_size`, `size_of`, `size_at`, `kind_size`, `look_size`, `stack_sizes`, `place`), `engine`, `bitmap_scale`, `lay_out`, `NEVER` (no time: nothing drawn changes with the clock).
 - `ui.paint`: `Painter` (with `text_layout`, `run_op`, `run_ops`, `paint_region`, `paint_all`), `painter`, `device`, `op_bounds`, `node_bounds`, `merged`, `damage`.
 - `ui.events`: `Interaction` (with `mark`, `field`, `edit`, `handle`, `key`), `interaction`, `hit`, `find`, `focus_order`, `next_focus`, `slider_value`, `insert`, `semantics`, `describe`.
 - `ui.test`: `test_face`, `difference`, `check_picture`; `ui.by`: `role_name`, `matches`.
+- `ui.controls`: `Styles` and `default_styles` (the styles in effect), `Ctl` (the kinds the module adds, `Kind.Control`), `StepperSpec`, `PickerSpec`, `control_tag`, `control_text`, `hides_inside`, `sweep` (an indeterminate bar's phase), `Part` and `part` (what placing a control gives its node), `lines_path`, `lines_stroke`, `lines_bounds`; `Matcher.look` (a control's look from its state), `Engine.control_size`, `Engine.place_look`, `Engine.place_part`.
+- `ui.textfield`: `new_field_state`, `editor_view`, `dots`, `stops_of`, `word_before`, `word_after`, `printable`; `Interaction.field_state`, `put_field`, `field_replace`, `field_move`, `field_press`, `field_drag`, `field_text`, `field_key`; `Engine.place_field`, `editor_ops`.
+- `ui.scroll`: `ScrollSpec` (a scroll view's settings), `ScrollState`, `ScrollWorld` and `scroll_world` (the offsets by element, D359), `ScrollInfo` (a scroll node's handler), `Placed`, `Blit` (pixels to move), `LINE` (a notch, 40 points), `fresh_state`, `clamped`, `revealed`, `bar` (a bar's track and thumb), `scroll_damage` (the damage and the blits between two frames); `Engine.scroll_size`, `rect_where`, `place_scroll`, `bars`; `ScrollWorld.track`, `move_to`, `move_by`, `wheel`, `drag_to`, `press_bar`; `Interaction.scroll_event`.
+- `ui.list`: `ListSpec` (a list's items as closures, D360), `ListInfo`, `RowInfo`; `Matcher.list_rows` (the rows shown built), `Engine.list_size`, `place_list`; `Interaction.pick_row`, `list_press`, `list_key`.

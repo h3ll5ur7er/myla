@@ -146,12 +146,12 @@ impl View {
 
 #test(ScrollAxes.Vertical)[false]
 #test(ScrollAxes.Both)[true]
-pub fun scrolls_x(a: ScrollAxes) -> bool {
+fun scrolls_x(a: ScrollAxes) -> bool {
     return a != ScrollAxes.Vertical
 }
 
 #test(ScrollAxes.Horizontal)[false]
-pub fun scrolls_y(a: ScrollAxes) -> bool {
+fun scrolls_y(a: ScrollAxes) -> bool {
     return a != ScrollAxes.Horizontal
 }
 
@@ -183,7 +183,7 @@ pub fun fresh_state(a: ScrollAxes) -> ScrollState {
 #test(-3.0, 100.0, 1.0)[0.0]
 #test(150.0, 99.6, 1.0)[99.0] // the end is cut to a whole pixel
 #test(5.0, -10.0, 1.0)[0.0] // content smaller than the view
-pub fun clamp_offset(x: float, most: float, k: float) -> float {
+fun clamp_offset(x: float, most: float, k: float) -> float {
     let top = (most.max(0.0) * k + 0.001).floor() / k
     return ((x * k).round() / k).clamp(0.0, top)
 }
@@ -352,7 +352,7 @@ fun scroller(n: Node) -> Option<ScrollInfo> {
 }
 
 // The indices of the scroll views under `(x, y)` points, innermost first.
-pub fun scrolls_under(nodes: [Node], x: float, y: float) -> [int] {
+fun scrolls_under(nodes: [Node], x: float, y: float) -> [int] {
     var out: [int] = []
     var i = nodes.len()
     while i > 0 {
@@ -486,7 +486,7 @@ impl ScrollWorld {
 
 // How far a key moves a scroll view of state `st`: `(dx, dy)` points, or
 // None for a key it doesn't take.
-pub fun key_step(st: ScrollState, key: Key, shift: bool) -> Option<(float, float)> {
+fun key_step(st: ScrollState, key: Key, shift: bool) -> Option<(float, float)> {
     let line = LINE as float
     let page = (st.view.height - line).max(line)
     let ys = scrolls_y(st.axes)
@@ -596,7 +596,7 @@ fun moved_outline(o: Outline, dx: float, dy: float) -> Outline {
 }
 
 // The operation drawn `(dx, dy)` points away.
-pub fun moved_op(op: Op, dx: float, dy: float) -> Op {
+fun moved_op(op: Op, dx: float, dy: float) -> Op {
     return match op {
         Fill(o, c) => Op.Fill(moved_outline(o, dx, dy), c)
         Stroke(o, w, c) => Op.Stroke(moved_outline(o, dx, dy), w, c)
@@ -670,7 +670,7 @@ fun touches(op: Op, vp: Rect) -> bool {
 // picture painting it again gives: every operation before the content
 // that draws on the viewport is an opaque fill covering it, or comes
 // before one.
-pub fun plain_beneath(nodes: [Node], s: int, vp: Rect, k: float) -> bool {
+fun plain_beneath(nodes: [Node], s: int, vp: Rect, k: float) -> bool {
     var plain = true
     var ends: [int] = []
     var posts: [[Op]] = []
@@ -727,7 +727,7 @@ fun touched(r: Rect, k: float, within: image.Rect) -> image.Rect {
 // The rectangles of `r` a move by `(dx, dy)` uncovers.
 #test(image.rect(0, 0, 10, 10), 0, -3)[[image.rect(0, 7, 10, 3)]]
 #test(image.rect(0, 0, 10, 10), 2, 3)[[image.rect(0, 0, 10, 3), image.rect(0, 0, 2, 10)]]
-pub fun uncovered(r: image.Rect, dx: int, dy: int) -> [image.Rect] {
+fun uncovered(r: image.Rect, dx: int, dy: int) -> [image.Rect] {
     var out: [image.Rect] = []
     if dy < 0 {
         out.push(image.rect(r.x, r.y + r.h + dy, r.w, -dy))

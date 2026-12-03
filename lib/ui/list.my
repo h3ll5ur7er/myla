@@ -55,10 +55,10 @@ pub struct RowInfo {
 }
 
 // Rows built beyond each edge of the viewport.
-pub const MARGIN: int = 2
+const MARGIN: int = 2
 
 // A row's height when none is given.
-pub const ROW: int = 32
+const ROW: int = 32
 
 // ---- views --------------------------------------------------------------
 
@@ -166,7 +166,7 @@ pub fun grid(columns: int = 2, spacing: int = 8, children: [View] = []) -> View 
 #test(29850.0, 150.0, 30.0, 1000)[(993, 1000)]
 #test(0.0, 0.0, 30.0, 1000)[(0, 2)] // no viewport yet
 #test(0.0, 150.0, 30.0, 3)[(0, 3)]
-pub fun rows_shown(y: float, view: float, h: float, count: int) -> (int, int) {
+fun rows_shown(y: float, view: float, h: float, count: int) -> (int, int) {
     let first = ((y / h).floor() as int - MARGIN).max(0)
     let last = (((y + view) / h).ceil() as int + MARGIN).min(count)
     return (first.min(last), last)

@@ -227,7 +227,7 @@ async fun main() {
 - The greeting is derived: it isn't stored, `body` computes it from the model each time.
 - `.id("name")` names an element for tests; `by.id("name")` finds it. A text field is found by its placeholder too (`by.label("Your name")`), a text by what it shows (`by.text(…)`).
 - `type_into` clicks the field (giving it focus) and types; each change posts `Rename` with the whole new text.
-- The controls of the core are `button`, `toggle`, `text_field` (one line) and `slider(binding, min:, max:)`. More are [[MYLA-1186]].
+- The controls are `button`, `toggle`, `checkbox`, `text_field` and `secure_field` (one line, with a caret and a selection), `slider(binding, min:, max:)`, `stepper(label, binding, min:, max:)`, `picker(label, binding, choices) { (c) => title }`, `progress(x)`, `label(title, icon:)` and `link(title, action)`; each takes a binding or an action like the field, and a style of your own ([[Language/UI-library#controls-uicontrols]]).
 
 ## Lists and identity
 
@@ -304,7 +304,7 @@ async fun main() {
 
 `cx.send(.Remove(it.id))` builds a message with the row's id: the action holds the message, so each row's button removes its own item. The focus was on the button of the row that went, so nothing is focused afterwards; with keys, the second row's button stays the second row's element even though it moved up (without them it would take the first row's place, and with it the focus). `app.count(q)` counts what a query matches; `find` fails, printing the tree, unless it matches exactly one element.
 
-There is no scrolling yet, so a list longer than its window is cut off; scroll views and lists are [[MYLA-1187]].
+A `vstack` of rows is cut off where the window ends. For more rows than fit, put them in `scroll_view { … }`, which the wheel, the keys and its scroll bar scroll; for many, use `list(self.items, (it) => it.id) { (it) => row(it) }.row_height(32)`, which builds only the rows on screen (100,000 items cost what 1,000 do) and selects rows through a binding: `.selection(cx.bind(self.selected, Msg.Select))`, with the key's text as the value ([[Language/UI-library#scroll-views-and-lists-uiscroll-uilist]]).
 
 ## Background work: jobs
 
@@ -529,4 +529,4 @@ The examples in `examples/` are whole programs to read next: `ui_counter.my`, `u
 
 ## What isn't there yet
 
-State that belongs to a view (the model holds everything for now), scroll views and lists ([[MYLA-1187]]), most controls ([[MYLA-1186]]: pickers, steppers, progress views, multi-line text), animation, a waker that wakes a quiet window for a message from outside a job ([[MYLA-1190]]), input methods and right-to-left text. [[Architecture/UI#what-it-doesnt-do-yet]] keeps the list.
+State that belongs to a view (the model holds everything for now), list rows of different heights and sections ([[MYLA-1226]]), multi-line text, the clipboard ([[MYLA-1215]]), menus and other popups ([[MYLA-1217]]), animation, input methods and right-to-left text. [[Architecture/UI#what-it-doesnt-do-yet]] keeps the list.
