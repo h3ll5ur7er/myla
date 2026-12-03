@@ -342,6 +342,8 @@ impl Engine {
             TextArea(a, kids) => { return self.area_size(a, kids, e, p) }
             Rich(rp, kids) => { return self.rich_size(rp, kids, e, p) }
             Layer(spec, kids) => { return self.layer_size(spec, kids, e, p) }
+            Dnd(_, kids) => { return self.dnd_size(kids, e, p) }
+            Pane(pk, kids) => { return self.pane_size(pk, kids, e, p) }
         }
     }
 
@@ -597,6 +599,8 @@ impl Engine {
             TextArea(a, kids) => { let o = self.place_area(v, a, kids, env, cur, index, depth, inner_clip); pre.extend(o.pre); post.extend(o.post); role = o.role; label = o.label; value = o.value; handler = o.handler; focusable = o.focusable }
             Rich(rp, kids) => { let o = self.place_rich(v, rp, kids, env, cur, index, depth, inner_clip); pre.extend(o.pre); post.extend(o.post); role = o.role; label = o.label; value = o.value; handler = o.handler; focusable = o.focusable }
             Layer(spec, kids) => { let o = self.place_layer_view(v, spec, kids, env, cur, index, depth, inner_clip); role = o.role; label = o.label; value = o.value; handler = o.handler; focusable = o.focusable; pre.extend(o.ops) }
+            Dnd(d, kids) => { let pc = self.place_dnd(v, d, kids, env, cur, index, depth + 1, inner_clip); role = pc.role; label = pc.label; value = pc.value; handler = pc.handler; focusable = pc.focusable; pre.extend(pc.ops) }
+            Pane(pk, kids) => { let pc = self.place_pane(v, pk, kids, env, cur, index, depth + 1, inner_clip); role = pc.role; label = pc.label; value = pc.value; handler = pc.handler; focusable = pc.focusable; pre.extend(pc.ops) }
             _ => {}
         }
         if let Some(t) = v.tap {
@@ -621,6 +625,7 @@ pub fun lay_out(eng: Engine, v: View, w: float, h: float, e: Env) -> Engine {
     let window = rect(0.0, 0.0, w, h)
     g.place(v, e, rect((w - s.width) / 2.0, (h - s.height) / 2.0, s.width, s.height), -1, 0, window)
     g.place_layers(e, w, h)
+    g.last_pass(e, w, h)
     return g
 }
 

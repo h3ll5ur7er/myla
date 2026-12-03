@@ -35,6 +35,8 @@ The owner's choices of 2026-12-02 hold: a model with messages (state local to a 
 | `ui/test.my`, `ui/by.my` | The test driver and its queries | all |
 | `ui/preview.my` | `Preview`, `preview`, `preview_with`, `preview_view`; a preview's loop for a host (`Session`, `Command`, `Shown`, `serve_model`) ([[#previews-and-the-host]]) | `Preview` and its functions in the facade; the rest a host's |
 | `ui/host.my` | `myla preview`'s host: protocol 1 on the standard streams (`serve`, `Entry`, `commands_of`) | a host's, not in the facade |
+| `ui/dnd.my` | Drag and drop ([[#drag-and-drop]]): `.draggable`, `.drop_target`, `.reorderable`, `drag_source`, `drop_zone`, their states and looks; the driver's drags | the functions, methods and states; the rest internal |
+| `ui/containers.my` | `split`, `tabs`, `tree` ([[#split-panes-tabs-and-trees]]), their states and looks | the functions, methods and states; the rest internal |
 | `ui/ui.my` | The facade: re-exports the public names, so a program needs one import | all |
 
 ## Views
@@ -476,6 +478,116 @@ A chord is std.window's text form: modifiers then a key name, `ctrl+shift+p`, `a
 
 Commands are values: `command(id, title, action).shortcut("ctrl+o").enabled(cond)`. A program gives its list as a function of its model; `.commands(list)` registers their shortcuts, `menu_from(list)` makes them a menu's items, and `.command_palette(is_presented:, commands:)` does both and shows, while the binding is true, a field over the enabled commands that match what is typed: `fuzzy_score` takes the letters in order, ignoring case, and scores them higher together (8 a letter) and at a word's start (6), lower the later the first one and the longer the title, the best first, ten rows around the one picked. Up and Down pick, Enter or a click fires and closes it, Escape or a press outside closes it. What is typed and the row picked are the framework's (the layers' state), and a palette opens again empty.
 
+## Drag and drop
+
+A view says what it carries and another what it takes; a drop is a message ([[MYLA-1304]], D374, proposed):
+
+```myla
+import ui
+from ui import by, Model, Context, Job, View, vstack, hstack, text, spacer
+
+enum Msg { Move(str, str) }
+
+struct Board {
+    status: [str: str],
+}
+
+fun column(b: Board, name: str, cx: Context<Msg, ()>) -> View {
+    return vstack(alignment: .Leading) {
+        text(name)
+        for id in b.status.keys().sorted() {
+            if b.status[id] == name {
+                text(id).padding(4).background(.Control).draggable("task", id).key(id)
+            }
+        }
+        spacer()
+    }
+    .padding(8)
+    .frame(width: 100, height: 120, alignment: .TopLeading)
+    .drop_target(accepts: (p) => p.kind == "task" && (name != "done" || b.status[p.text] == "doing"),
+                 on_drop: (p, at) => cx.send(Msg.Move(p.text, name)))
+    .id(name)
+}
+
+impl Model<Msg, ()> for Board {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Move(id, to) => { self.status[id] = to }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return hstack {
+            for c in ["todo", "doing", "done"] {
+                column(self, c, cx)
+            }
+        }
+    }
+}
+
+#main
+async fun main() {
+    var app = ui.test(Board { status: ["T1": "todo", "T2": "todo"] }, ()).size(340, 140)
+    await app.drag(by.text("T1"), by.id("doing"))
+    print(app.model().status["T1"])
+    // "done" takes only what is doing: held over it, it refuses
+    await app.drag_over(by.text("T2"), by.id("done"))
+    print(app.find(by.id("done")).value)
+    await app.drop_held()
+    print(app.model().status["T2"])
+    // the keys: Tab to the card T2, Space picks it up, an arrow moves it
+    // to the next column, Enter drops it
+    await app.key(.Tab)
+    await app.key(.Char(' '))
+    await app.key(.Right)
+    await app.key(.Enter)
+    print(app.model().status["T2"])
+}
+// output:
+// doing
+// refuses
+// todo
+// doing
+```
+
+**The payload is erased** (D374): a `DragPayload` of a kind and a text, as a pasteboard holds, the program encoding an id. `View` isn't generic (D351), so a typed payload would have to cross from the source to the target through something both see; closures erase a type only where one function knows both ends (`picker<T>` makes `(int) -> Action` from its `T` because it holds the choices), and a source and a target are made apart. A kind and an id read well at the call site (`card(t).draggable("task", t.id)`, `column.drop_target(accepts: (p) => p.kind == "task", on_drop: (p, at) => cx.send(.Move(p.text, col)))`), and the target's `accepts` is a function of the model like everything else: a rule ("done only from doing") is plain code there.
+
+**A drag** starts when the pointer has moved 4 points with the button down on a draggable (`Interaction.drag_event`, first in `handle`): a press that doesn't move stays a click, so a button inside a card still works; a press that went to something that drags on its own (a slider, a text field's selection, a scroll bar's thumb) never becomes one. Starting cancels the press (the button pressed doesn't fire) and the framework holds the pointer: every move is the drag's, which finds the target under the pointer, the innermost that takes the payload, else the innermost there (refusing), never the source or one inside it. A release over a target that takes it fires `on_drop(payload, DropInfo { x, y, index })`, the point inside the target and, for a target with a list inside, the index a row would take; Escape, focus lost, or a release over nothing or over a refusing target changes nothing.
+
+**States, not flags.** A draggable's look is a function of a `DragState` (dragging, the lifted picture, focused) and a target's of a `DropState` (a drag under way, over it, taken, the index), as controls' styles are (D357): `drag_source(kind, text, look)`, `drop_zone(accepts, on_drop, look)`; `.draggable` and `.drop_target` use the built-in looks (the source faded to 40 % while dragged, a target ringed in the accent colour while it takes what is over it, in the danger colour while it refuses). The matcher asks for the look each frame from the drag's state (`Matcher.dnd_look`), which the layout and the events share: `DragWorld`, kept with the scroll views' state (`ScrollWorld.dnd`), which the app lends to the matcher and the layout each rebuild. The layout notes each draggable (its payload, look, environment and box) and each target (its closures, the list inside it) for the next events; a draggable takes the focus. Draggables made in a loop want a key (`.key(id)`), so that the focus stays with the card that moved.
+
+**The picture above everything** is a floating view of the overlay layer ([[#overlays]]): when a drag starts and each time it moves, `Interaction.lift` floats the source's look with `lifted`, framed to the source's size, at 85 % opacity, in the source's theme and font, at the pointer less where it was grabbed (from the keys: in the target, at the row's place in a list), and clears it when the drag ends. The layer places it after the whole tree and every layer, so it is above an open menu or dialog too, takes no input and isn't in the semantic tree; its elements are numbered apart and the same from frame to frame, so the damage of a move is what the picture leaves and what it enters, compared node by node as any change is; `tests/ui/dnd_pictures_test.my` checks at scales 1 and 2 that the damaged repaint is the picture a full repaint gives. If the source scrolls out of a list, the picture keeps the look it had.
+
+**With the layers.** `Interaction.handle` asks a drag under way first (`drag_held`: it holds the pointer and the keys, so Escape ends the drag and not a popover under it, and no shortcut fires), and a divider held or pressed (`pane_held`), then the layers, then the rest (`drag_event`, `pane_event`): a press arms a draggable (or takes a divider or a disclosure mark) only inside the top layer when one is open, a secondary click opens a context menu and never drags, and while a modal layer is open only targets inside it are found. A drag starting puts a tooltip away.
+
+**Lists.** `.reorderable(on_move: (key, to) => ...)` makes each row a draggable carrying the list's kind and its key, and the list a target of its own rows: a drop fires `on_move` with the index the row takes once moved out of its place. A list inside a target reports where a row would go (`DropInfo.index`), so moving between lists is a target around each. Over a list that takes the drag a gap opens where the row would land (the rows from there on placed a row lower, the content a row longer: cheap, only the rows built move), and while the pointer rests within 24 points of the list's top or bottom edge the list scrolls, at up to 600 points a second by how deep in, on the frame clock (`Engine.list_drag` asks for the next frame; `TestApp.advance` drives it). A list of 100,000 rows keeps what a list keeps alive: the rows shown and two each way (`tests/ui/dnd_test.my` asserts it while the edge scrolls).
+
+**The keyboard and the tree.** Space on a focused draggable picks it up; the targets are then taken in the order they are drawn, starting with the one around the source: left and right (and up and down outside a list) go to the next or the one before, up and down in a list move the row's place; Space or Enter drops, Escape puts it back. Space on a focused reorderable list with a selection picks its selected row up. The semantic tree shows a `draggable` with its payload's text, `draggable` or `dragging`, and a `drop` that `accepts` or `refuses` while a drag is under way. The driver's `drag(source, to)`, `drag_to_index(source, list, i)`, `drag_over` and `drop_held` go through the pointer's events.
+
+## Split panes, tabs and trees
+
+[[MYLA-1305]], D375 (proposed).
+
+```myla fragment
+split(axis: .Horizontal, at: 220.0, keep: .Leading) {
+    tree(folders, (f) => f.kids, (f) => f.path) { (f) => text(f.name) }
+        .selection(cx.bind(self.page, Msg.Open))
+        .frame(min_width: 160)
+    tabs(selection: cx.bind(self.view, Msg.View)) {
+        tab(Pane.Board, "Board") { board(self, cx) }
+        tab(Pane.Wiki, "Wiki") { page(self, cx) }
+    }
+}
+.split_position(cx.bind(self.sidebar, Msg.Sidebar))
+```
+
+**A split** (`Kind.Pane`, ui/containers.my) takes the space it is offered and gives it to its first two children with a divider of a point between them; the matcher clips each pane and adds the divider as an element of its own, so it can take the focus. Each pane keeps the size it answers to a proposal of none along the axis, so `.frame(min_width: 120)` is a pane's minimum. The position is a value whose meaning `keep` gives: the leading pane's proportion (`.Ratio`, kept when the window is resized), or the leading or the trailing pane's points (`.Leading`: a sidebar that stays 220 points). It is the element's own, by element as a scroll view's offset is (D359, in `PaneWorld`, `ScrollWorld.panes`), or a binding's (`.split_position(b)`). The divider is dragged by the pointer (its hit area 4 points each side, found before anything under it), moved 10 points an arrow while focused (Home and End: as far as the panes allow), and a double click (two presses without a move within 400 ms of the frame clock) or Enter puts it back where it started. Three panes are a split in a split.
+
+**Tabs** are a tab bar over the selected tab's content: `tab(value, title) { content }` takes the content as a function, and `tabs` calls only the selected one's, keyed by its tab. So the other tabs are not built at all, and what their elements kept (a scroll offset, a caret, a split's position) is dropped when the tab is left (D375): a program that wants a tab's state back keeps it in its model. Keeping it would mean keeping elements that no view describes, which the matcher doesn't do anywhere else. The bar takes the focus (role `TabList`, its value the selected title); the arrows, Home and End choose, and a press on a tab (role `Tab`) does. Each tab's look is a function of its `TabState` (`.tab_style(f)`, `underlined_tab` by default).
+
+**A tree** is a list (`ListSpec.tree`): `tree(roots, children, key) { (it) => row }` keeps a function that lists the nodes shown for a set of expanded keys (depth first, without recursion), which the matcher calls each rebuild with the binding's keys (`.expansion(b)`) or the element's own; the list then builds the rows shown as any list does, each indented 16 points a level with a disclosure mark when its node has children. `children` is called for the nodes expanded and for the rows built (to know whether to draw the mark), never for the rest: a tree of 100,000 roots with three expanded (103,000 nodes shown) builds 12 rows and keeps what a list keeps alive. Selection, separators and row height are the list's. A press on a mark toggles its node; on a focused tree with a selection, right expands (then goes to the first child), left collapses (then goes to the parent), Enter and Space toggle. Not yet: type-ahead ([[MYLA-1356]]), rows of their own heights ([[MYLA-1226]]).
+
 ## Measurements
 
 Natively, with the test font, in a window of 400 by 300 points at scale 2 (800 by 600 pixels), on the merged tree of round 9 (2026-12-03; `tests/ui/frame_bench.my`, `gallery_bench.my`, `scroll_bench.my`, `list_bench.my`; the spread of three to five runs):
@@ -491,10 +603,16 @@ Natively, with the test font, in a window of 400 by 300 points at scale 2 (800 b
 | … or the view painted whole | 2.7–3.3 ms |
 | A list of 100,000 items: the first frame | 4.1–6.9 ms (one run of four: 11.7 ms) |
 | … a wheel's notch (rebuild and paint) | median 1.7–2.1 ms, mean 1.7–2.3 ms |
+| A drag's step over the gallery's card (240 by 260 points; the event, the rebuild, the picture placed, the damage painted: 221,000 of 480,000 pixels; `tests/ui/dnd_bench.my`, 2026-12-03, `843f70e`) | median 10.3–12.6 ms; the same frame painted whole 10.2–11.2 ms |
+| A tree of 100,000 roots, three expanded (103,000 nodes shown): the first frame (`tests/ui/containers_bench.my`, 2026-12-03, `0c237a8`) | 15.7–21.3 ms |
+| … a wheel's notch (the nodes listed again, the rows built, the damage painted) | median 6.2–6.8 ms |
+| A split's divider dragged a step (a tree and a text) | median 0.72–0.88 ms |
 | Opening a menu of six items over the gallery (the press, the rebuild, its damage painted; [[MYLA-1303]], `tests/ui/overlay_bench.my`, 2026-12-03) | best 7.8–8.1 ms, median 8.0–9.8 ms (22 ms with a shadow of radius 2 under the menu) |
 | … closing it (Escape) | best 3.0–3.2 ms |
 | A keystroke in a command palette of 500 commands (filter, rebuild, damage painted) | best 1.7–1.8 ms, median 3.1–3.2 ms |
 | A menu's panel alone, 180 by 200 points, painted with a shadow of radius 2, and without | 16.2–16.4 ms, and 1.7–1.8 ms |
+
+A drag's step costs what a whole frame does because a large picture's old and new places overlap and are painted as one rectangle, the source under it included; a picture painted once into an image and moved would cost less ([[MYLA-1351]]). A tree's notch is three times a list's: the nodes shown are listed again each rebuild ([[MYLA-1355]]).
 
 **What a frame costs** depends on what it paints: a frame after a change paints only the damage (about 1 ms above), a whole frame paints every pixel. The reports' "1.2 ms a frame" and "45 ms" are both true: the first is a damaged frame (a toggle, a caret's blink, a row), the second a whole frame of the gallery, whose card's shadow alone is about 41 ms at scale 2 (std.draw blurs it with a Gaussian kernel per pixel of the box, [[MYLA-1218]]); a whole frame comes at the first frame, a resize and a theme change, and a damaged repaint that touches the card pays the shadow again.
 
@@ -601,4 +719,4 @@ async fun main() {
 
 ## What it doesn't do yet
 
-State local to a view (components nest through `cx.map`, [[#components]], but their state lives in the model), list rows of measured heights, sections and sticky headers ([[MYLA-1226]]), a virtual grid ([[MYLA-1230]]), the clipboard ([[MYLA-1215]]), animation beyond the caret and the progress bar, the automation server, input methods, right-to-left text. See the tasks for what each step left.
+State local to a view (components nest through `cx.map`, [[#components]], but their state lives in the model; a split's position and a tree's expansion are kept by their elements), list rows of measured heights, sections and sticky headers ([[MYLA-1226]]), a virtual grid ([[MYLA-1230]]), the clipboard ([[MYLA-1215]]), animation beyond the caret and the progress bar, the automation server, input methods, right-to-left text. See the tasks for what each step left.

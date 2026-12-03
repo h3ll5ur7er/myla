@@ -1,0 +1,61 @@
+// Split panes, tabs and trees in pictures (MYLA-1305), natively only
+// (tests/burn/test_ui.py's NATIVE_ONLY): three panes, a focused divider,
+// tabs, a tree three levels deep with a node expanded; light and dark; a
+// divider dragged repaints what a full repaint paints.
+// `build/myla test tests/ui/containers_pictures_test.my --stdlib lib --native`.
+
+import std.test as t
+from std.window import Event, Button
+import ui
+from ui import by, dark, Role, SplitKeep
+from .containers_model import Panes, SMsg, panes, panes_app, Tabbed, TMsg, Page, tabs_app, Files, FMsg, files_app
+
+#test
+async fun pictures_of_three_panes() {
+    var p = panes(SplitKeep.Leading, 140.0)
+    p.three = true
+    var app = panes_app(p).scale(2.0)
+    app.expect_picture("tests/ui/pictures/split-three-2x.png")
+    var d = panes_app(p).scale(2.0).theme(dark())
+    // the inner divider focused
+    await d.press(by.within(by.id("inner"), by.role(Role.Separator)))
+    d.expect_picture("tests/ui/pictures/split-three-dark-2x.png")
+}
+
+#test
+async fun a_dragged_divider_repaints_what_a_full_repaint_paints() {
+    var app = panes_app(panes(SplitKeep.Ratio, 0.5)).scale(2.0)
+    let first = app.picture()
+    let g = app.find(by.role(Role.Separator)).rect.center()
+    await app.pointer_to(g.x, g.y)
+    await app.send(Event.PointerButton(Button.Left, true, g.x * 2.0, g.y * 2.0))
+    for i in 1..6 {
+        await app.pointer_to(g.x + (i as float) * 13.0, g.y)
+        let moved = app.picture()
+        app.rt.full = true
+        t.expect(moved == app.picture())
+    }
+}
+
+#test
+async fun pictures_of_tabs() {
+    var app = tabs_app().scale(2.0)
+    app.expect_picture("tests/ui/pictures/tabs-2x.png")
+    var d = tabs_app().scale(2.0).theme(dark())
+    await d.key(.Tab)
+    await d.key(.Right)
+    d.expect_picture("tests/ui/pictures/tabs-dark-2x.png")
+}
+
+#test
+async fun pictures_of_a_tree() {
+    var app = files_app(false).scale(2.0)
+    await app.press(by.label("/docs"))
+    await app.press(by.label("/docs/Architecture"))
+    await app.press(by.text("UI"))
+    app.expect_picture("tests/ui/pictures/tree-2x.png")
+    var d = files_app(false).scale(2.0).theme(dark())
+    await d.press(by.label("/tasks"))
+    await d.press(by.label("/tasks/GUI"))
+    d.expect_picture("tests/ui/pictures/tree-dark-2x.png")
+}

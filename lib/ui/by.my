@@ -80,6 +80,8 @@ pub fun role_name(r: Role) -> str {
         MenuItem => "MenuItem"
         Dialog => "Dialog"
         Tooltip => "Tooltip"
+        Tab => "Tab"
+        TabList => "TabList"
     }
 }
 

@@ -15,6 +15,8 @@ from .list import ListSpec
 from .textarea import Area, area_tag
 from .richtext import RichPart, rich_tag
 from .overlay import LayerSpec, layer_tag, layer_text
+from .dnd import DndKind, dnd_tag
+from .containers import PaneKind, pane_tag
 
 // What a button holds: an async closure the program's typed code made
 // (`cx.send(msg)`), which posts a message to the UI task's inbox. Only the
@@ -37,7 +39,7 @@ pub enum Shape { Rectangle, Rounded(int), Capsule, Circle }
 
 // What an element is to the semantic tree (tests now, accessibility later).
 #derive(Eq, Hash)
-pub enum Role { Group, Text, Image, Shape, Button, Toggle, TextField, Slider, Separator, Stepper, Picker, Progress, Link, ScrollView, List, Row, Menu, MenuItem, Dialog, Tooltip, TextArea }
+pub enum Role { Group, Text, Image, Shape, Button, Toggle, TextField, Slider, Separator, Stepper, Picker, Progress, Link, ScrollView, List, Row, Menu, MenuItem, Dialog, Tooltip, TextArea, Tab, TabList }
 
 // A stack's settings.
 #derive(Eq)
@@ -110,6 +112,8 @@ pub enum Kind {
     TextArea(Area, [View])
     Rich(RichPart, [View])
     Layer(LayerSpec, [View])
+    Dnd(DndKind, [View])
+    Pane(PaneKind, [View])
 }
 
 // A modifier. Those down to `Hidden` wrap the view (they see its box);
@@ -500,6 +504,8 @@ impl View {
             TextArea(a, _) => area_tag(a)
             Rich(r, _) => rich_tag(r)
             Layer(s, _) => layer_tag(s)
+            Dnd(d, _) => dnd_tag(d)
+            Pane(p, _) => pane_tag(p)
         }
     }
 
@@ -519,6 +525,8 @@ impl View {
             TextArea(_, kids) => kids
             Rich(_, kids) => kids
             Layer(_, kids) => kids
+            Dnd(_, kids) => kids
+            Pane(_, kids) => kids
             _ => []
         }
     }
@@ -540,6 +548,8 @@ impl View {
             TextArea(a, _) => Kind.TextArea(a, kids)
             Rich(r, _) => Kind.Rich(r, kids)
             Layer(s, _) => Kind.Layer(s, kids)
+            Dnd(d, _) => Kind.Dnd(d, kids)
+            Pane(p, _) => Kind.Pane(p, kids)
             other => other
         }
         return v
