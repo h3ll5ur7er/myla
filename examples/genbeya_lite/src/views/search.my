@@ -15,8 +15,10 @@ pub struct State {
     hits: [Hit],
     // whether the search of `query` is over
     done: bool,
-    // the selected hit's row key ("" for none)
+    // the selected hit's row key ("" for none), and whether the user
+    // chose it (else the best hit stays selected as batches come)
     selected: str,
+    chosen: bool,
 }
 
 #derive(Eq)
@@ -31,7 +33,7 @@ pub enum Msg {
 }
 
 pub fun search_of(query: str) -> State {
-    return State { query: query, hits: [], done: true, selected: "" }
+    return State { query: query, hits: [], done: true, selected: "", chosen: false }
 }
 
 // A hit's row key: its kind and its key (a task's file, a page's path).
@@ -41,12 +43,12 @@ pub fun row_key(h: Hit) -> str {
 }
 
 impl State {
-    // The hits of a batch taken in, ranked with those before; the first
-    // selected when nothing is.
+    // The hits of a batch taken in, ranked with those before; the best
+    // selected until the user chooses another.
     fun take(var self, hits: [Hit], done: bool) {
         self.hits = ranked(self.hits.concat(hits))
         self.done = done
-        if self.selected.len() == 0 && self.hits.len() > 0 {
+        if !self.chosen && self.hits.len() > 0 {
             self.selected = row_key(self.hits[0])
         }
     }
@@ -56,6 +58,7 @@ impl State {
         self.query = q
         self.hits = []
         self.selected = ""
+        self.chosen = false
         self.done = q.trim().len() == 0
     }
 
@@ -67,13 +70,17 @@ impl State {
         let at = self.hits.position((h) => row_key(h) == self.selected).unwrap_or(-1)
         let to = (at + by).max(0).min(self.hits.len() - 1)
         self.selected = row_key(self.hits[to])
+        self.chosen = true
     }
 }
 
 impl Model<Msg, ()> for State {
     fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
         match msg {
-            Pick(k) => { self.selected = k }
+            Pick(k) => {
+                self.selected = k
+                self.chosen = true
+            }
             Next => self.step(1)
             Previous => self.step(-1)
             // the app's

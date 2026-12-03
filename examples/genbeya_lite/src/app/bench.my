@@ -10,10 +10,16 @@ import ui
 from ui import TestApp, by
 from app.model import App, Msg
 from app.headless import driver, spread
+from app.searching import SEARCH_BATCH, docs_of
+from core.search import hit_of
+from core.store import load_board
 
-// `what` ("notch", "select", "first") done `n` times on the board at
+// `what` ("notch", "select", "first", "search") done `n` times on the board at
 // `root`, 1280 by 800 points at scale 2: a line per phase.
 pub async fun bench(root: str, what: str, n: int) -> Result<[str], str> {
+    if what == "search" {
+        return Ok(search_batches(root, n))
+    }
     var t = driver(root, "", 1280, 800, 2.0)?
     let first = t.picture()
     var longest = t.model().board.columns[0]
@@ -57,6 +63,33 @@ pub async fun bench(root: str, what: str, n: int) -> Result<[str], str> {
     }
     return Ok([f"{what} x{n}: body {spread(body)} ms, rebuild (body, match, layout) {spread(rebuild)} ms, paint {spread(paint)} ms",
                f"  medians: body {median(body)} ms, rebuild {median(rebuild)} ms, paint {median(paint)} ms"])
+}
+
+// The search's batches over the board at `root` for a word that is
+// almost everywhere ("e"), `n` times: how long a batch holds the UI task
+// (a keystroke waits for one batch at most, the search yielding between
+// them) and the whole search. Pages' texts are read in their batches.
+fun search_batches(root: str, n: int) -> [str] {
+    let Ok(b) = load_board(root) else {
+        return ["no board"]
+    }
+    var batch: [int64] = []
+    var whole: [int64] = []
+    for _ in 0..n {
+        let t0 = time.now()
+        let docs = docs_of(b.tasks)
+        var i = 0
+        while i < docs.len() {
+            let t1 = time.now()
+            for d in docs[i:i + SEARCH_BATCH] {
+                let h = hit_of(d, "e")
+            }
+            batch.push(t1.elapsed().as_micros())
+            i += SEARCH_BATCH
+        }
+        whole.push(t0.elapsed().as_micros())
+    }
+    return [f"search x{n} over {b.tasks.len()} tasks: a batch of {SEARCH_BATCH} {spread(batch)} ms (median {median(batch)}), the whole {spread(whole)} ms"]
 }
 
 // The middle of microsecond times, in milliseconds with one decimal.
