@@ -145,7 +145,7 @@ impl Model<Msg, ()> for Notes {
             for i in 0..self.lines {
                 text(f"Line {i}").frame(height: 30)
             }
-            button("Last", cx.send(.Top)).id("last")
+            button("Last", cx.send(.Top)).frame(height: 30).id("last")
         }
         .id("notes")
         .frame(width: 200, height: 120)
@@ -170,7 +170,7 @@ async fun main() {
 }
 // output:
 // 0,40
-// 0,515
+// 0,510
 // 0,0
 ```
 
