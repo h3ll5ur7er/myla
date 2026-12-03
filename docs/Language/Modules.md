@@ -24,6 +24,7 @@ pub import .geometry.vector as vector  // re-export a module (needs `as`)
 ```
 
 - Without leading dots, a path is looked up under the project root first, then in the [packages](#packages-dependencies), then in the standard library. `std` is reserved: a folder `std/` or a file `std.my` at the program's root is an error at the import that reaches it, however it is written (`from .std.x import f` too), so that a program's own module is never named as the library's and gets none of its privileges (D255, [[MYLA-584]]). A folder named `std` below the root (`sub/std/`) is a folder like any other.
+- `ui` is the UI library beside the standard library ([[MYLA-1181]], D350 as proposed): `import ui.app as app` and `from ui.view import View` are looked up in the library root's `ui/` only, the directory `--stdlib` or `MYLA_STDLIB` names or the copy the tools carry, as `std.*` is, so nothing is fetched. A folder `ui/` or a file `ui.my` at the program's root is refused at the import that reaches it, as `std` is, and so is a package named `ui`. Its modules have none of the standard library's privileges: they are read and checked whole as the program's own modules are, they get the implicit modules below, and a raw-memory primitive is an error in them.
 - `from a.b import c` resolves `c` as a module (`a/b/c.my`) before looking for an item `c` exported by `a.b`.
 - Imports must be explicit; there are no wildcards. A name that collides with another name in the module is an error: rename it with `as`.
 - Import cycles are allowed.
@@ -74,10 +75,10 @@ A build can have packages: libraries, each with a name and a directory, given as
 | `from geo.shapes import Circle` | `G/shapes.my` |
 | `import geo.curves.round as round` | `G/curves/round.my` (or the package root `G/curves/round/round.my`) |
 
-- An import without dots resolves its first segment: `std` in the standard library only; a package's name in that package only; anything else in the project root, then the standard library.
+- An import without dots resolves its first segment: `std` and `ui` in the library root only; a package's name in that package only; anything else in the project root, then the standard library.
 - A project file or directory named like a package (`geo.my` or `geo/` in the project root) is an error when the package is imported: `'geo' is a dependency and cannot be shadowed by a project file or directory`.
 - Inside a package, modules import each other relatively (`from .shapes import Circle`): an absolute `import shapes` is looked up in the project being built. Every package is visible to every module of the build, so packages can import each other by name.
-- A package can't be named `std`; a name is an ASCII letter, then ASCII letters, digits and `_`, and not a keyword; a name may be given once; the directory must exist. `--package geo` without `=` is an error.
+- A package can't be named `std` or `ui`; a name is an ASCII letter, then ASCII letters, digits and `_`, and not a keyword; a name may be given once; the directory must exist. `--package geo` without `=` is an error.
 - A package's modules are named as if the directory were `geo/` in the project root (`geo$shapes$Circle`), whatever the directory's path ([[Architecture/Module-loader]]).
 
 ```bash

@@ -16,6 +16,13 @@
 // parses a module of `std` (`selfhost/astcache.my`), and reads instead of
 // the file whenever the file's text is the embedded one. std.rt, which the
 // loader parses whole, has none.
+//
+// The library root holds two libraries (MYLA-1181, D350): `std/` and the UI
+// framework `ui/` beside it. Every `.my` file of both is carried, and the
+// gdb script of `debug/`; anything else under the root (a picture a test of
+// `ui` compares with, a page of notes) stays on disk. A module of `ui` is
+// read whole, as a program's module is, so it is carried as text, without
+// a parse.
 
 from std.fs import read_to_string, write_to_file, list_dir, is_dir
 from std.io import println, eprintln
@@ -23,8 +30,8 @@ from std.process import args, exit
 import std.args as cli
 from ...selfhost.astcache import cache_entry
 
-// The regular files under `root`/`rel`, as paths relative to `root`, sorted;
-// names starting with "." are left out.
+// The regular files under `root`/`rel` that the tools carry (`carried`), as
+// paths relative to `root`, sorted; names starting with "." are left out.
 fun files(root: str, rel: str) -> [str] {
     var out: [str] = []
     var dir = root
@@ -43,11 +50,23 @@ fun files(root: str, rel: str) -> [str] {
         if rel != "" { path = rel + "/" + name }
         if is_dir(root + "/" + path) {
             for f in files(root, path) { out.push(f) }
-        } else {
+        } else if carried(path) {
             out.push(path)
         }
     }
     return out
+}
+
+// Whether the tools carry the file `path` of the library root: a module
+// (of `std` or `ui`), or a file of `debug/` (the gdb script `build -g`
+// puts into a binary).
+#test("std/io.my")[true]
+#test("ui/view.my")[true]
+#test("debug/myla_gdb.py")[true]
+#test("ui/tests/button.png")[false]
+#test("ui/NOTES.md")[false]
+fun carried(path: str) -> bool {
+    return path.ends_with(".my") || path.starts_with("debug/")
 }
 
 // `s` as the text of a Myla string literal (without its quotes).

@@ -18,7 +18,7 @@ from std.fs import read_to_string
 from ...selfhost.lexer import lex
 from ...selfhost.parser import parse_source, named_arg_name
 from ...selfhost.tokens import Token, TokenKind, no_span
-from ...selfhost.loader import normalize, LoadOptions, load_options, source_text, implicit_modules, is_std_module
+from ...selfhost.loader import normalize, LoadOptions, load_options, source_text, implicit_modules, is_std_module, is_library_name
 from ...selfhost.ast import Program, Decl, DeclKind, FunData, TypeExpr, TypeKind, Expr, ExprKind, ExprOrBlock, Stmt, StmtKind, Block, ElseTail, Pattern, PatternKind, MatchArm, Param, BindElem, TypeParam, Attribute, ImportPath, ImportItem, FieldInit, FieldPat
 from .symbols import Symbol, SymKind, Range, module_outline, outline_parsed, type_str
 from .text import LineIndex, line_index, code_points, Pos
@@ -226,7 +226,7 @@ impl Resolver {
     // package `a/b/b.my`; without dots in the package named by the first
     // segment (as if its directory were `<name>/`, MYLA-92), else under the
     // project root (the importing file's directory unless the options name
-    // one) and in the standard library (`std.*` only there); with dots in
+    // one) and in the library (`std.*` and `ui.*` only there); with dots in
     // the importing file's directory or one up for each further dot.
     fun module_file(self, p: ImportPath) -> Option<str> {
         var bases: [str] = []
@@ -243,7 +243,8 @@ impl Resolver {
             if first == 0 {
                 var root = here
                 if self.opts.root != "" { root = self.opts.root }
-                if p.segments[0] != "std" { bases.push(root) }
+                // `std` and `ui` only in the library (D350)
+                if !is_library_name(p.segments[0]) { bases.push(root) }
                 if self.opts.stdlib_root != "" { bases.push(self.opts.stdlib_root) }
             }
         } else {
