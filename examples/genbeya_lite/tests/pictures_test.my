@@ -13,6 +13,7 @@ from ui import TestApp, Model, by, dark
 from app.headless import test_font
 from views.previews import sample_column, sample_sidebar, sample_pane, sample_tree, sample_app
 import views.sidebar as sidebar
+from views.board_previews import sample_bar, sample_search, sample_palette, sample_asking, refusing_column
 
 fun wanted() -> bool {
     return process.env("GENBEYA_PICTURES").unwrap_or("") == "1"
@@ -96,5 +97,52 @@ async fun the_smallest_window() {
     if wanted() {
         var t = await sized(ui.test(sample_app("tasks/Board/DEMO-6.md", false), ()), 800, 500)
         t.expect_picture(pinned("window_small"))
+    }
+}
+
+// ---- wave 2's board (MYLA-1308 to MYLA-1310) --------------------------------
+
+// A view as a model with no messages, for the driver.
+struct Still {
+    view: ui.View,
+}
+
+impl Model<int, ()> for Still {
+    fun update(var self, msg: int, cx: ui.Context<int, ()>) -> [ui.Job] {
+        return []
+    }
+
+    fun body(self, cx: ui.Context<int, ()>) -> ui.View {
+        return self.view
+    }
+}
+
+#test
+async fun the_filter_bar_and_the_search() {
+    if wanted() {
+        var b = await sized(ui.test(sample_bar(), ()), 900, 90)
+        b.expect_picture(pinned("filter_bar"))
+        var s = await sized(ui.test(sample_search(), ()), 600, 320)
+        s.expect_picture(pinned("search"))
+        var d = await sized(ui.test(sample_search(), ()).theme(dark()), 600, 320)
+        d.expect_picture(pinned("search_dark"))
+    }
+}
+
+#test
+async fun a_column_refusing_a_card() {
+    if wanted() {
+        var t = await sized(ui.test(Still { view: refusing_column() }, ()), 260, 420)
+        t.expect_picture(pinned("column_refusing"))
+    }
+}
+
+#test
+async fun the_palette_and_the_alert_over_the_board() {
+    if wanted() {
+        var p = await sized(ui.test(sample_palette(), ()), 1280, 800)
+        p.expect_picture(pinned("palette"))
+        var a = await sized(ui.test(sample_asking(), ()), 1280, 800)
+        a.expect_picture(pinned("alert_done"))
     }
 }

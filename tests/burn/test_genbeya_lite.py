@@ -178,7 +178,7 @@ class EndToEnd(unittest.TestCase):
         a.press(a.find(role="button", label="Search"))
         a.press(a.find(id="search-field"))
         a.type("workflow")
-        a.wait_for(lambda t: any(n["id"] == "search-status" and n["label"].endswith("pages") for n in t), "the search's end")
+        a.wait_for(lambda t: any(n["id"] == "search-status" and "page" in n["label"] and not n["label"].startswith("Searching") for n in t), "the search's end")
         a.press(a.find(id="hit-page:Guide/Workflow"))
         a.wait_for(lambda t: any(n["id"] == "page-text" and "backlog, todo, in-progress" in n["label"] for n in t), "the page")
         # back: the search again, then the board with its filter
