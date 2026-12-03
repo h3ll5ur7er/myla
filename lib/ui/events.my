@@ -11,6 +11,7 @@ from .view import Action, Role
 from .layout import Node, Handler, FieldState
 from .element import Marks, no_marks
 from .controls import hides_inside
+from .scroll import ScrollWorld, scroll_world
 
 // The interaction state (internal): pressed, hovered, focused, the element
 // holding the pointer, the text fields' editing state.
@@ -21,10 +22,11 @@ pub struct Interaction {
     changed: bool,
     now: int64,
     shift: bool,
+    scroll: ScrollWorld,
 }
 
 pub fun interaction() -> Interaction {
-    return Interaction { marks: no_marks(), capture: 0, fields: [:], changed: false, now: 0i64, shift: false }
+    return Interaction { marks: no_marks(), capture: 0, fields: [:], changed: false, now: 0i64, shift: false, scroll: scroll_world() }
 }
 
 fun takes_input(n: Node) -> bool {
@@ -119,6 +121,7 @@ impl Interaction {
     // window's scale `k`: the actions to fire, in order. `changed` is set
     // when a look changed (pressed, hover, focus, a field).
     fun handle(var self, nodes: [Node], e: Event, k: float) -> [Action] {
+        if let Some(done) = self.scroll_event(nodes, e, k) { return done }
         let m = self.marks
         match e {
             PointerButton(Left, true, px, py) => {
@@ -183,6 +186,10 @@ impl Interaction {
                     return []
                 }
                 let n = nodes[i]
+                if n.disabled {
+                    // disabled while it had the focus: it keeps it, inert
+                    return []
+                }
                 match n.handler {
                     Edit(_, _) => { return self.field_text(n, s) }
                     _ => { return [] }
@@ -208,6 +215,11 @@ impl Interaction {
             return []
         }
         let n = nodes[i]
+        if n.disabled {
+            // disabled while it had the focus: it keeps it (Tab moves on),
+            // and takes no keys, as the pointer finds it inert
+            return []
+        }
         match n.handler {
             Tap(a) => {
                 if key == Key.Enter || key == Key.Char(' ') {
@@ -234,6 +246,8 @@ impl Interaction {
             Edit(_, _) => { return self.field_key(n, key, mods) }
             Inert => {}
             Keys(f) => { return f(key, mods) }
+            Scroller(_) => {}
+            Row(_) => {}
         }
         return []
     }

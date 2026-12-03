@@ -7,7 +7,7 @@ import std.window as window
 from std.window import Key, modifiers
 import ui
 from ui import by, Model, Context, Job, View, vstack, hstack, text, button, Role
-from .todo_model import Todo, Msg, todo
+from ...examples.ui_todo import Todo, Msg, todo
 
 enum CMsg { Inc, Dec }
 

@@ -1,0 +1,126 @@
+// A list of 100,000 items (MYLA-1187), against one of 1,000: the time to
+// the first frame, a frame per wheel's notch while scrolling, the memory
+// and the elements alive. A window of 400 by 300 points at scale 2 with
+// the test font, rows of 28 points. Natively:
+//
+//     build/myla build tests/ui/list_bench.my --stdlib lib -o /tmp/lb && /tmp/lb 100000
+
+import std.time as time
+import std.font as font
+import std.fs as fs
+import std.num as num
+import std.process as process
+from std.window import Event
+from ui.app import Model, Context, Job, Runtime, runtime
+from ui.view import View, text, hstack, spacer
+from ui.theme import light
+from ui.element import Element
+from ui.list import list
+
+#derive(Eq)
+struct Item {
+    id: int,
+    name: str,
+    done: bool,
+}
+
+struct Inbox {
+    items: [Item],
+    selected: str,
+}
+
+impl Model<str, ()> for Inbox {
+    fun update(var self, msg: str, cx: Context<str, ()>) -> [Job] {
+        self.selected = msg
+        return []
+    }
+
+    fun body(self, cx: Context<str, ()>) -> View {
+        return list(self.items, (it) => it.id) { (it) =>
+            hstack {
+                text(it.name)
+                spacer()
+                text(if it.done { "done" } else { "open" }).foreground(.SecondaryText)
+            }
+            .padding(h: 12, v: 0)
+        }
+        .row_height(28)
+        .separators()
+        .selection(cx.bind(self.selected, (s) => s))
+    }
+}
+
+// The resident memory in kB (Linux), or -1.
+fun rss_kb() -> int {
+    let Ok(s) = fs.read_to_string("/proc/self/status") else {
+        return -1
+    }
+    for line in s.lines() {
+        if line.starts_with("VmRSS:") {
+            let parts = line.words()
+            return num.parse_int32(parts[1]).unwrap_or(-1)
+        }
+    }
+    return -1
+}
+
+fun count(e: Element) -> int {
+    var n = 1
+    for k in e.kids {
+        n += count(k)
+    }
+    return n
+}
+
+fun ms(ns: int64) -> str {
+    return f"{(ns as float) / 1000000.0:.2} ms"
+}
+
+fun measure(f: font.Font, n: int) {
+    let m0 = rss_kb()
+    var items: [Item] = []
+    for i in 0..n {
+        items.push(Item { id: i, name: f"Message {i}", done: i % 3 == 0 })
+    }
+    let m1 = rss_kb()
+    let t0 = time.now_ns()
+    var rt: Runtime<Inbox, str, ()> = runtime(Inbox { items: items, selected: "" }, (), light(), Some(f), 800, 600, 2.0)
+    let first = rt.frame().1.len()
+    let t1 = time.now_ns()
+    let m2 = rss_kb()
+    rt.ui.scroll.px = 200.0
+    rt.ui.scroll.py = 150.0
+    var frames: [int64] = []
+    var most = 0
+    for i in 0..200 {
+        var ui = rt.ui
+        let acts = ui.handle(rt.nodes, Event.Scroll(0.0, if i < 150 { 1.0 } else { -1.0 }), 2.0)
+        rt.ui = ui
+        rt.look_dirty = true
+        let a = time.now_ns()
+        let shown = rt.frame().1.len()
+        frames.push(time.now_ns() - a)
+        most = most.max(count(rt.element))
+    }
+    let m3 = rss_kb()
+    var sorted = frames.sorted()
+    var total: int64 = 0i64
+    for x in frames {
+        total += x
+    }
+    print(f"{n} items: first frame {ms(t1 - t0)}; a notch scrolled: median {ms(sorted[sorted.len() / 2])}, mean {ms(total / (frames.len() as int64))}, worst {ms(sorted[^1])}")
+    print(f"  memory (VmRSS): the items {m1 - m0} kB, the window and its first frame {m2 - m1} kB, after 200 notches {m3 - m2} kB more; elements alive at most {most}")
+}
+
+fun main() {
+    let bytes = fs.read_bytes("tests/burn/data/images/fonts/MylaTestSans.ttf").expect("the test font")
+    let f = font.parse(bytes, 0).expect("a font")
+    // each size in a process of its own (`/tmp/lb 1000`) for its memory
+    let args = process.args()
+    if args.len() > 1 {
+        measure(f, num.parse_int32(args[1]).unwrap_or(100000))
+        return
+    }
+    measure(f, 1000)
+    measure(f, 100000)
+}

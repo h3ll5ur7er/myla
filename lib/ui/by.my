@@ -72,6 +72,9 @@ pub fun role_name(r: Role) -> str {
         Picker => "Picker"
         Progress => "Progress"
         Link => "Link"
+        ScrollView => "ScrollView"
+        List => "List"
+        Row => "Row"
     }
 }
 

@@ -1,0 +1,212 @@
+// Scroll views (MYLA-1187): offsets, the wheel, keys, the scroll bar,
+// scroll_to and focus, nesting, clamping, as trees and numbers on both
+// runners. Pixels are scroll_pictures_test.my's, natively.
+
+import std.test as t
+from std.window import Event, Key, Button, modifiers
+import ui
+from ui import by, Model, Context, Job, View, Role, text
+from ui.scroll import scroll_view, ScrollAxes, LINE
+from .scroll_model import SMsg, Rows, rows, row, offset, app_of
+
+#test
+fun content_is_clipped_to_the_view() {
+    var app = app_of(rows(30))
+    let list = app.find(by.id("list"))
+    t.expect(list.role == Role.ScrollView)
+    t.expect_eq(f"{list.rect}", "10,45 200x150")
+    t.expect_eq(list.value, "0,0")
+    // the rows are placed at their own size; the ones below the view are
+    // there, outside its clip
+    t.expect_eq(f"{app.find(by.id("row-0")).rect}", "10,45 180x24")
+    t.expect_eq(f"{app.find(by.id("row-5")).rect}", "10,195 180x24")
+    app.fresh()
+    for n in app.rt.nodes {
+        if n.id == "row-5" {
+            t.expect_eq(f"{n.clip}", "10,45 200x150")
+        }
+    }
+}
+
+#test
+async fun the_wheel_scrolls_and_stops_at_the_ends() {
+    var app = app_of(rows(30))
+    await app.scroll(by.id("row-1"), 0.0, 1.0)
+    t.expect_eq(offset(app), f"0,{LINE}")
+    t.expect_eq(f"{app.find(by.id("row-2")).rect}", "10,65 180x24")
+    await app.scroll(by.id("row-3"), 0.0, -0.5)
+    t.expect_eq(offset(app), "0,20")
+    await app.scroll(by.id("list"), 0.0, -3.0)
+    t.expect_eq(offset(app), "0,0")
+    // 905 high (the button is 35) in 150: at most 755
+    await app.scroll(by.id("list"), 0.0, 100.0)
+    t.expect_eq(offset(app), "0,755")
+    t.expect_eq(f"{app.find(by.id("row-29")).rect}", "10,171 180x24")
+}
+
+#test
+async fun keys_scroll_the_focused_view() {
+    var app = app_of(rows(30))
+    await app.key(Key.Tab)
+    await app.key(Key.Tab)
+    t.expect(app.find(by.id("list")).focused)
+    await app.key(Key.Down)
+    t.expect_eq(offset(app), "0,40")
+    await app.key(Key.PageDown)
+    t.expect_eq(offset(app), "0,150")
+    await app.key(Key.Char(' '), modifiers(true, false, false, false))
+    t.expect_eq(offset(app), "0,40")
+    await app.key(Key.End)
+    t.expect_eq(offset(app), "0,755")
+    await app.key(Key.Up)
+    t.expect_eq(offset(app), "0,715")
+    await app.key(Key.Home)
+    t.expect_eq(offset(app), "0,0")
+    // the keys the view doesn't take go on: Tab moves the focus on
+    await app.key(Key.Tab)
+    t.expect(!app.find(by.id("list")).focused)
+}
+
+fun bar_ops(a: ui.TestApp<Rows, SMsg, ()>) -> int {
+    var app = a
+    app.fresh()
+    for n in app.rt.nodes {
+        if n.id == "list" {
+            return n.post.len() - 1
+        }
+    }
+    return -1
+}
+
+#test
+async fun the_bar_shows_while_the_pointer_is_over_the_view() {
+    var app = app_of(rows(30))
+    t.expect_eq(bar_ops(app), 0)
+    await app.hover(by.id("row-1"))
+    t.expect_eq(bar_ops(app), 1)
+    await app.hover(by.label("top"))
+    t.expect_eq(bar_ops(app), 0)
+}
+
+#test
+async fun dragging_the_thumb_and_clicking_the_track() {
+    var app = app_of(rows(30))
+    // the track: x 202 to 208, y 47 to 193 (146); the thumb 146 * 150 / 905
+    // = 24.2 high, at the top
+    await app.send(Event.PointerMove(205.0, 60.0))
+    await app.send(Event.PointerButton(Button.Left, true, 205.0, 60.0))
+    // 121.8 points of travel are the 755 of content: 10 points are 62
+    await app.send(Event.PointerMove(205.0, 70.0))
+    t.expect_eq(offset(app), "0,62")
+    await app.send(Event.PointerMove(205.0, 400.0))
+    t.expect_eq(offset(app), "0,755")
+    await app.send(Event.PointerButton(Button.Left, false, 205.0, 400.0))
+    // a press on the track above the thumb pages up
+    await app.send(Event.PointerMove(205.0, 60.0))
+    await app.send(Event.PointerButton(Button.Left, true, 205.0, 60.0))
+    await app.send(Event.PointerButton(Button.Left, false, 205.0, 60.0))
+    t.expect_eq(offset(app), "0,645")
+    // nothing was tapped through the bar
+    t.expect_eq(app.model().taps, 0)
+}
+
+#test
+async fun scroll_to_brings_an_element_into_view() {
+    var app = app_of(rows(30))
+    var m = app.rt.model
+    m.target = "row-12"
+    app.rt.model = m
+    app.rt.model_dirty = true
+    // row 12 is at 360 to 384 in the content: its bottom at the view's
+    t.expect_eq(offset(app), "0,234")
+    t.expect_eq(f"{app.find(by.id("row-12")).rect}", "10,171 180x24")
+    // scrolled away by hand, it stays away until the target changes
+    await app.scroll(by.id("list"), 0.0, -2.0)
+    t.expect_eq(offset(app), "0,154")
+    m.target = "row-1"
+    app.rt.model = m
+    app.rt.model_dirty = true
+    t.expect_eq(offset(app), "0,30")
+}
+
+#test
+async fun focus_moving_with_tab_brings_the_focused_element_into_view() {
+    var app = app_of(rows(30))
+    await app.key(Key.Tab)
+    await app.key(Key.Tab)
+    await app.key(Key.Tab)
+    t.expect(app.find(by.id("deep")).focused)
+    // the button of row 20 (600 to 635) shown at the bottom
+    t.expect_eq(offset(app), "0,485")
+    await app.key(Key.Enter)
+    t.expect_eq(app.model().taps, 20)
+}
+
+// A scroll view inside another: the inner takes the wheel until it reaches
+// its end, then the outer moves.
+struct Nested {
+    n: int,
+}
+
+impl Model<SMsg, ()> for Nested {
+    fun update(var self, msg: SMsg, cx: Context<SMsg, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<SMsg, ()>) -> View {
+        return scroll_view {
+            text("Above")
+            scroll_view {
+                for i in 0..10 {
+                    row(i)
+                }
+            }
+            .id("inner")
+            .frame(width: 200, height: 100)
+            for i in 10..30 {
+                row(i)
+            }
+        }
+        .id("outer")
+        .frame(width: 220, height: 200)
+    }
+}
+
+#test
+async fun the_inner_view_takes_the_wheel_until_its_end() {
+    var app = ui.test(Nested { n: 0 }, ()).size(240, 220)
+    // the inner's content: 10 * 30 - 8 + ... rows of 24 with 8 of spacing: 312 in 100
+    await app.scroll(by.id("row-2"), 0.0, 4.0)
+    t.expect_eq(app.find(by.id("inner")).value, "0,160")
+    t.expect_eq(app.find(by.id("outer")).value, "0,0")
+    await app.scroll(by.id("inner"), 0.0, 4.0)
+    t.expect_eq(app.find(by.id("inner")).value, "0,212")
+    t.expect_eq(app.find(by.id("outer")).value, "0,0")
+    // at its end: the outer takes it
+    await app.scroll(by.id("inner"), 0.0, 1.0)
+    t.expect_eq(app.find(by.id("outer")).value, "0,40")
+}
+
+#test
+async fun horizontal_and_both() {
+    var m = rows(8)
+    m.axes = ScrollAxes.Horizontal
+    var app = app_of(m)
+    // eight rows of 180 side by side, 6 apart: 1482 wide in 200
+    await app.scroll(by.id("row-0"), 1.0, 0.0)
+    t.expect_eq(offset(app), "40,0")
+    await app.scroll(by.id("list"), 0.0, 1.0)
+    t.expect_eq(offset(app), "40,0")
+    await app.key(Key.Tab)
+    await app.key(Key.Tab)
+    await app.key(Key.Right)
+    t.expect_eq(offset(app), "80,0")
+    await app.key(Key.End)
+    t.expect_eq(offset(app), "1282,0")
+    var b = rows(30)
+    b.axes = ScrollAxes.Both
+    var both = app_of(b)
+    await both.scroll(by.id("row-0"), 0.5, 2.0)
+    // 180 wide content in 200: nothing to scroll across
+    t.expect_eq(offset(both), "0,80")
+}

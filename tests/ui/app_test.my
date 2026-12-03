@@ -46,7 +46,7 @@ impl Model<Msg, Deps> for App {
             Import => {
                 self.status = "importing"
                 let lib = cx.deps.lib
-                let progress = cx.sender<int>(Msg.Progress)
+                let progress = cx.sender(Msg.Progress)
                 return [cx.perform(async () => await lib.import_all(["a", "b", "c", "d"], progress), Msg.Imported)]
             }
             Progress(p) => {
@@ -72,7 +72,7 @@ impl Model<Msg, Deps> for App {
             }
             Search(q) => {
                 // the latest search wins: an older one is cancelled
-                let found = cx.sender<str>(Msg.Found)
+                let found = cx.sender(Msg.Found)
                 return [keyed_job("search", async () => {
                     await task.sleep(20)
                     if !task.cancelled() {

@@ -1,0 +1,271 @@
+// Lists (MYLA-1187): rows built only for what is visible, identity by
+// key, selection through a binding (single and multiple), keyboard
+// movement of the selection kept in view, separators, the semantic tree;
+// trees and numbers on both runners.
+
+import std.test as t
+from std.window import Event, Key, Button, Modifiers, modifiers, no_modifiers
+import ui
+from ui import by, Model, Context, Job, View, Role, vstack, hstack, text, toggle, constant
+from ui.element import Element
+from ui.list import list
+
+#derive(Eq)
+pub struct Item {
+    id: int,
+    name: str,
+}
+
+#derive(Eq)
+enum LMsg { Select(str), SelectMany([str]), Insert(int), Flip(bool) }
+
+struct Shelf {
+    items: [Item],
+    selected: str,
+    many: [str],
+    multiple: bool,
+    flipped: bool,
+}
+
+fun items(n: int) -> [Item] {
+    var out: [Item] = []
+    for i in 0..n {
+        out.push(Item { id: i, name: f"Item {i}" })
+    }
+    return out
+}
+
+fun shelf(n: int) -> Shelf {
+    return Shelf { items: items(n), selected: "", many: [], multiple: false, flipped: false }
+}
+
+impl Model<LMsg, ()> for Shelf {
+    fun update(var self, msg: LMsg, cx: Context<LMsg, ()>) -> [Job] {
+        match msg {
+            Select(k) => { self.selected = k }
+            SelectMany(ks) => { self.many = ks }
+            Insert(id) => { self.items.insert(0, Item { id: id, name: f"New {id}" }) }
+            Flip(b) => { self.flipped = b }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<LMsg, ()>) -> View {
+        var l = list(self.items, (it) => it.id) { (it) =>
+            hstack {
+                text(it.name)
+                if it.id == 7 {
+                    toggle("on", cx.bind(self.flipped, LMsg.Flip))
+                }
+            }
+            .padding(h: 8, v: 0)
+        }
+        .row_height(30)
+        .separators()
+        if self.multiple {
+            l = l.selections(cx.bind(self.many, LMsg.SelectMany))
+        } else {
+            l = l.selection(cx.bind(self.selected, LMsg.Select))
+        }
+        return vstack(spacing: 0) {
+            text("Header")
+            l.id("list").frame(width: 200, height: 150)
+        }
+        .frame(width: 220, height: 200, alignment: .TopLeading)
+    }
+}
+
+fun app_of(m: Shelf) -> ui.TestApp<Shelf, LMsg, ()> {
+    return ui.test(m, ()).size(220, 200)
+}
+
+fun offset(a: ui.TestApp<Shelf, LMsg, ()>) -> str {
+    var app = a
+    return app.find(by.id("list")).value
+}
+
+fun alive(a: ui.TestApp<Shelf, LMsg, ()>) -> int {
+    var app = a
+    app.fresh()
+    return count(app.rt.element)
+}
+
+fun count(e: Element) -> int {
+    var n = 1
+    for k in e.kids {
+        n += count(k)
+    }
+    return n
+}
+
+// The element of the row with key `key`, or 0.
+fun row_eid(e: Element, key: str) -> int {
+    if e.key == key && e.tag == "zstack" {
+        return e.eid
+    }
+    for k in e.kids {
+        let found = row_eid(k, key)
+        if found > 0 {
+            return found
+        }
+    }
+    return 0
+}
+
+fun eid_of(a: ui.TestApp<Shelf, LMsg, ()>, key: str) -> int {
+    var app = a
+    app.fresh()
+    return row_eid(app.rt.element, key)
+}
+
+#test
+fun only_the_visible_rows_are_built() {
+    var small = app_of(shelf(1000))
+    var big = app_of(shelf(100000))
+    // 150 points of 30-point rows: 5 visible, a margin of 2 each way
+    t.expect_eq(small.count(by.role(Role.Row)), 7)
+    t.expect_eq(big.count(by.role(Role.Row)), 7)
+    t.expect_eq(alive(small), alive(big))
+    t.expect(small.exists(by.text("Item 6")))
+    t.expect(!small.exists(by.text("Item 7")))
+    let l = big.find(by.id("list"))
+    t.expect(l.role == Role.List)
+    t.expect_eq(f"{l.rect}", "0,17 200x150")
+}
+
+#test
+async fun scrolling_builds_the_rows_that_come_in() {
+    var app = app_of(shelf(100000))
+    let before = alive(app)
+    await app.scroll(by.id("list"), 0.0, 1.0)
+    t.expect_eq(offset(app), "0,40")
+    t.expect(app.exists(by.text("Item 1")))
+    t.expect_eq(f"{app.find(by.text("Item 3")).rect}", "8,74 42x17")
+    await app.scroll(by.id("list"), 0.0, 1000.0)
+    t.expect_eq(offset(app), "0,40040")
+    t.expect(!app.exists(by.text("Item 1")))
+    t.expect(app.exists(by.text("Item 1336")))
+    // to the end: 100,000 rows of 30 in 150
+    await app.key(Key.Tab)
+    await app.key(Key.End)
+    t.expect_eq(offset(app), "0,2999850")
+    t.expect(app.exists(by.text("Item 99999")))
+    t.expect_eq(alive(app), before)
+}
+
+#test
+async fun a_row_keeps_its_element_by_key() {
+    var app = app_of(shelf(1000))
+    let five = eid_of(app, "5")
+    t.expect(five > 0)
+    await app.scroll(by.id("list"), 0.0, 1.0)
+    t.expect_eq(eid_of(app, "5"), five)
+    // an item inserted at the top: row 5 is one lower, the same element
+    var m = app.rt.model
+    m.items.insert(0, Item { id: 5000, name: "New" })
+    app.rt.model = m
+    app.rt.model_dirty = true
+    t.expect_eq(eid_of(app, "5"), five)
+    t.expect(eid_of(app, "5000") != five)
+}
+
+#test
+async fun the_toggle_in_a_row_keeps_its_hover_while_scrolling() {
+    var app = app_of(shelf(1000))
+    await app.scroll(by.id("list"), 0.0, 3.0)
+    await app.hover(by.label("on"))
+    let hovered = app.rt.ui.marks.hovered
+    t.expect(hovered > 0)
+    t.expect(app.find(by.label("on")).hovered)
+    // a wheel's notch: the pointer stays, the toggle moves away under it,
+    // and coming back it is the same element
+    await app.send(Event.Scroll(0.0, 0.25))
+    await app.send(Event.Scroll(0.0, -0.25))
+    await app.hover(by.label("on"))
+    t.expect_eq(app.rt.ui.marks.hovered, hovered)
+}
+
+#test
+async fun pressing_a_row_selects_it() {
+    var app = app_of(shelf(100))
+    await app.press(by.text("Item 2"))
+    t.expect_eq(app.model().selected, "2")
+    t.expect_eq(app.tree(), "vstack\n  text \"Header\"\n  list = \"0,0\" #list [focused]\n    row\n      hstack\n        text \"Item 0\"\n    row\n      hstack\n        text \"Item 1\"\n    row = \"selected\"\n      hstack\n        text \"Item 2\"\n    row\n      hstack\n        text \"Item 3\"\n    row\n      hstack\n        text \"Item 4\"\n    row\n      hstack\n        text \"Item 5\"\n    row\n      hstack\n        text \"Item 6\"")
+}
+
+#test
+async fun keys_move_the_selection_and_keep_it_in_view() {
+    var app = app_of(shelf(100))
+    await app.press(by.text("Item 2"))
+    await app.key(Key.Down)
+    t.expect_eq(app.model().selected, "3")
+    for i in 0..5 {
+        await app.key(Key.Down)
+    }
+    t.expect_eq(app.model().selected, "8")
+    // row 8 is 240 to 270: shown at the bottom
+    t.expect_eq(offset(app), "0,120")
+    await app.key(Key.Up)
+    t.expect_eq(app.model().selected, "7")
+    t.expect_eq(offset(app), "0,120")
+    await app.key(Key.End)
+    t.expect_eq(app.model().selected, "99")
+    t.expect_eq(offset(app), "0,2850")
+    await app.key(Key.Home)
+    t.expect_eq(app.model().selected, "0")
+    t.expect_eq(offset(app), "0,0")
+    await app.key(Key.PageDown)
+    t.expect_eq(app.model().selected, "5")
+}
+
+fun shift() -> Modifiers {
+    return modifiers(true, false, false, false)
+}
+
+#test
+async fun multiple_selection_with_shift_and_control() {
+    var m = shelf(100)
+    m.multiple = true
+    var app = app_of(m)
+    await app.press(by.text("Item 1"))
+    t.expect_eq(app.model().many.join(","), "1")
+    // shift held: a range
+    await app.send(Event.Key(Key.Shift, shift(), true))
+    await app.press(by.text("Item 3"))
+    await app.send(Event.Key(Key.Shift, no_modifiers(), false))
+    t.expect_eq(app.model().many.join(","), "1,2,3")
+    // control held: one more, then one less
+    await app.send(Event.Key(Key.Control, modifiers(false, true, false, false), true))
+    await app.press(by.text("Item 4"))
+    await app.press(by.text("Item 2"))
+    await app.send(Event.Key(Key.Control, no_modifiers(), false))
+    t.expect_eq(app.model().many.join(","), "1,3,4")
+    // shift with the arrows extends from the last row picked
+    await app.press(by.text("Item 4"))
+    await app.key(Key.Down, shift())
+    await app.key(Key.Down, shift())
+    t.expect_eq(app.model().many.join(","), "4,5,6")
+    t.expect_eq(app.count(by.text("selected")), 0)
+}
+
+#test
+fun separators_and_the_selected_look_are_drawn() {
+    var m = shelf(10)
+    m.selected = "1"
+    var app = app_of(m)
+    app.fresh()
+    var lines = 0
+    var marked = 0
+    for n in app.rt.nodes {
+        if n.role == Role.Row {
+            lines += n.post.len()
+            if n.value == "selected" {
+                marked += 1
+                t.expect(n.pre.len() > 0)
+            }
+        }
+    }
+    // a line under each row built (none is the last item)
+    t.expect_eq(lines, 7)
+    t.expect_eq(marked, 1)
+}

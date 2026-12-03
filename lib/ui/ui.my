@@ -8,6 +8,8 @@ pub from .theme import Color, Font, Theme, light, dark, theme_from_toml, theme_t
 pub from .view import View, Action, Env, ButtonState, Role, no_action, text, image, rectangle, rounded, capsule, circle, spacer, divider, empty, vstack, hstack, zstack, group, for_each, with_env, button, button_view, prominent, plain
 pub from .controls import toggle, checkbox, text_field, secure_field, slider, stepper, picker, progress, progress_indeterminate, label, link, mark, track, focus_ring, faded, bordered, switch_toggle, checkbox_toggle, rounded_field, plain_field, standard_slider, standard_stepper, segmented_picker, bar_progress, underlined_link, ToggleState, TextFieldState, SliderState, StepperState, PickerState, ProgressState, LinkState, MarkShape
 pub from .textfield import caret_x, offset_at, BLINK_NS
+pub from .scroll import scroll_view, ScrollAxes
+pub from .list import list, grid
 pub from .binding import Binding, constant
 pub from .app import Model, Context, Job, Sender, Options, job, keyed_job, options, run, run_with, run_on, context_for_tests
 pub from .paint import picture

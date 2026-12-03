@@ -17,9 +17,10 @@ from .theme import Theme, Color, light
 from .view import View, Action, Env, env, empty
 from .element import Element, matcher, no_element
 from .layout import Node, Engine, engine, lay_out, NEVER
-from .paint import Painter, painter, damage
+from .paint import Painter, painter
 from .events import Interaction, interaction
 from .binding import Binding
+from .scroll import Blit, scroll_damage
 
 // What reaches the UI task: a message, or the end of a job (internal).
 pub enum Input<M> {
@@ -224,6 +225,7 @@ pub struct Runtime<S, M, D> {
     frames: int,
     clock: int64,
     wake: int64,
+    blits: [Blit],
 }
 
 // A runtime for `model` with `deps`, in a window of `width` by `height`
@@ -235,13 +237,13 @@ pub fun runtime<S: Model<M, D>, M, D>(model: S, deps: D, theme: Theme, face: Opt
                      have_body: false, element: no_element(), next_eid: 0, engine: engine(), nodes: [], ui: interaction(),
                      painter: painter(width, height, scale, face, theme.color(Color.Window)), width: width, height: height,
                      model_dirty: true, look_dirty: true, full: true, damage: [], pending: [], running: [:], keyed: [:],
-                     next_job: 0, rebuilds: 0, frames: 0, clock: 0i64, wake: NEVER }
+                     next_job: 0, rebuilds: 0, frames: 0, clock: 0i64, wake: NEVER, blits: [] }
 }
 
 impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
     // Whether a frame is wanted: something changed, or damage waits.
     fun dirty(self) -> bool {
-        return self.model_dirty || self.look_dirty || self.full || self.damage.len() > 0
+        return self.model_dirty || self.look_dirty || self.full || self.damage.len() > 0 || self.blits.len() > 0
     }
 
     // Whether the tree is behind the model or the looks.
@@ -354,24 +356,37 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
             self.have_body = true
         }
         self.env.now = self.clock
-        var m = matcher(self.next_eid, self.ui.marks)
-        let (rv, el) = m.resolve(self.body, self.env, self.element)
-        self.next_eid = m.next
-        self.element = el
-        var g = self.engine
-        g.focused = self.ui.marks.focused
-        g.fields = self.ui.fields
         let k = self.env.scale
-        g = lay_out(g, rv, (self.width as float) / k, (self.height as float) / k, self.env)
-        self.engine = g
-        self.ui.fields = g.fields
-        self.wake = m.wake.min(g.wake)
+        // twice when a list's rows didn't cover what it shows (ui/list.my)
+        var passes = 0
+        while passes < 2 {
+            var m = matcher(self.next_eid, self.ui.marks)
+            m.scroll = self.ui.scroll
+            let (rv, el) = m.resolve(self.body, self.env, self.element)
+            self.next_eid = m.next
+            self.element = el
+            var g = self.engine
+            g.focused = self.ui.marks.focused
+            g.fields = self.ui.fields
+            g.scroll = self.ui.scroll
+            g.scroll.again = false
+            g = lay_out(g, rv, (self.width as float) / k, (self.height as float) / k, self.env)
+            self.engine = g
+            self.ui.fields = g.fields
+            self.ui.scroll = g.scroll
+            self.wake = m.wake.min(g.wake)
+            passes = if g.scroll.again { passes + 1 } else { 2 }
+        }
         let old = self.nodes
-        self.nodes = g.nodes
+        self.nodes = self.engine.nodes
         if self.full {
             self.damage = [image.rect(0, 0, self.width, self.height)]
+            self.blits = []
         } else {
-            self.damage.extend(damage(old, self.nodes, k, self.width, self.height))
+            // a scroll view that only scrolled moves its pixels first
+            let (bl, dm) = scroll_damage(old, self.nodes, k, self.width, self.height, self.damage)
+            self.blits.extend(bl)
+            self.damage.extend(dm)
         }
         self.model_dirty = false
         self.look_dirty = false
@@ -393,14 +408,21 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
         if self.stale() || (self.full && self.damage.len() == 0) {
             self.rebuild()
         }
-        let rs = self.damage
-        self.damage = []
-        let bg = self.env.theme.color(Color.Window)
-        var p = self.painter
-        for r in rs {
-            p.paint_region(self.nodes, bg, r)
+        var rs: [image.Rect] = []
+        for b in self.blits {
+            self.painter.canvas.scroll(b.rect, b.dx, b.dy)
+            rs.push(b.rect)
         }
-        self.painter = p
+        self.blits = []
+        let painted = self.damage
+        self.damage = []
+        rs.extend(painted)
+        let bg = self.env.theme.color(Color.Window)
+        // painted in place: a copy of the painter would share the canvas, and
+        // the first change would copy all its pixels
+        for r in painted {
+            self.painter.paint_region(self.nodes, bg, r)
+        }
         if self.full {
             self.full = false
         }

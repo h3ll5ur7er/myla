@@ -1,0 +1,216 @@
+// Scroll views' pixels (MYLA-1187), natively only (tests/burn/test_ui.py's
+// NATIVE_ONLY): scrolling moves the pixels drawn and paints the strip
+// that comes in, checked against a full repaint at several offsets and
+// two scales; golden pictures of a scrolled view. `build/myla test
+// tests/ui/scroll_pictures_test.my --stdlib lib --native`.
+
+import std.test as t
+from std.window import Key, Event
+import ui
+from ui import by, Model, Context, Job, View, hstack, text, spacer, list, scroll_view, text_field
+from ui.app import Runtime
+from .scroll_model import SMsg, Rows, rows, offset, app_of, y_of
+
+// The pixels moved and the pixels painted at the next frame.
+fun damaged_pixels(a: ui.TestApp<Rows, SMsg, ()>) -> (int, int) {
+    var app = a
+    app.fresh()
+    var n = 0
+    for r in app.rt.damage {
+        n += r.w * r.h
+    }
+    return (app.rt.blits.len(), n)
+}
+
+// Scrolling moves the pixels drawn and paints the strip that comes in:
+// the picture is the one a full repaint gives, at every offset.
+#test
+async fun moving_pixels_paints_what_a_full_repaint_paints() {
+    for k in [1.0, 2.0] {
+        var app = app_of(rows(30)).scale(k)
+        let first = app.picture()
+        for step in [1.0, 0.5, 3.0, -2.0, 100.0, -0.25] {
+            let before = y_of(app)
+            await app.scroll(by.id("list"), 0.0, step)
+            let by = (y_of(app) - before).abs()
+            let (blits, painted) = damaged_pixels(app)
+            if by < 150 {
+                t.expect_eq(blits, 1)
+                // the strip that comes in and the bar's column (the thumb where
+                // it was and is, with a pixel spilt around): never the view
+                let most = ((by as float) * 200.0 * k * k) as int + ((12.0 * k) * (150.0 * k)) as int
+                if painted > most {
+                    t.fail(f"scale {k}, step {step}: {painted} pixels painted, more than {most}")
+                }
+            } else {
+                // moved by more than it shows: painted again
+                t.expect_eq(blits, 0)
+            }
+            let moved = app.picture()
+            app.rt.full = true
+            let whole = app.picture()
+            if moved != whole {
+                t.fail(f"scale {k}, step {step}: {offset(app)} differs from a full repaint")
+            }
+        }
+    }
+}
+
+#test
+async fun pictures_of_a_scrolled_view() {
+    var app = app_of(rows(30)).scale(2.0)
+    await app.scroll(by.id("list"), 0.0, 1.3)
+    app.expect_picture("tests/ui/pictures/scroll-mid-2x.png")
+    await app.scroll(by.id("list"), 0.0, 100.0)
+    app.expect_picture("tests/ui/pictures/scroll-end-2x.png")
+}
+
+// ---- a list ---------------------------------------------------------------
+
+struct Names {
+    n: int,
+    selected: str,
+}
+
+impl Model<str, ()> for Names {
+    fun update(var self, msg: str, cx: Context<str, ()>) -> [Job] {
+        self.selected = msg
+        return []
+    }
+
+    fun body(self, cx: Context<str, ()>) -> View {
+        var names: [int] = []
+        for i in 0..self.n {
+            names.push(i)
+        }
+        return list(names, (i) => i) { (i) =>
+            hstack {
+                text(f"Name {i}")
+                spacer()
+                text(f"{i * 7 % 100}").foreground(.SecondaryText)
+            }
+            .padding(h: 12, v: 0)
+        }
+        .row_height(28)
+        .separators()
+        .selection(cx.bind(self.selected, (s) => s))
+        .id("names")
+        .frame(width: 220, height: 170)
+        .padding(10)
+        .background(.Surface)
+    }
+}
+
+fun names(n: int) -> ui.TestApp<Names, str, ()> {
+    return ui.test(Names { n: n, selected: "3" }, ()).size(240, 190).scale(2.0)
+}
+
+#test
+async fun a_list_moves_its_pixels_too() {
+    var app = names(5000)
+    let first = app.picture()
+    await app.press(by.text("Name 3"))
+    for step in [0.6, 2.0, -1.1, 7.0] {
+        await app.scroll(by.id("names"), 0.0, step)
+        await app.key(Key.Down)
+        let moved = app.picture()
+        app.rt.full = true
+        let whole = app.picture()
+        if moved != whole {
+            t.fail(f"step {step}: {app.find(by.id("names")).value} differs from a full repaint")
+        }
+    }
+}
+
+#test
+async fun pictures_of_a_list() {
+    var app = names(5000)
+    await app.scroll(by.id("names"), 0.0, 0.5)
+    app.expect_picture("tests/ui/pictures/list-2x.png")
+}
+
+// ---- a caret blinking in a scroll view --------------------------------------
+
+struct Field {
+    note: str,
+}
+
+impl Model<str, ()> for Field {
+    fun update(var self, msg: str, cx: Context<str, ()>) -> [Job] {
+        self.note = msg
+        return []
+    }
+
+    fun body(self, cx: Context<str, ()>) -> View {
+        return scroll_view(spacing: 6) {
+            text_field("Note", cx.bind(self.note, (s) => s)).id("note")
+            for i in 0..30 {
+                text(f"Line {i}").frame(height: 24)
+            }
+        }
+        .id("page")
+        .frame(width: 220, height: 170)
+        .padding(10)
+        .background(.Window)
+    }
+}
+
+// The blits and the pixels painted by the next frame.
+fun painted(rt: Runtime<Field, str, ()>) -> (int, int) {
+    var n = 0
+    for r in rt.damage {
+        n += r.w * r.h
+    }
+    return (rt.blits.len(), n)
+}
+
+// The clock asks for frames while a caret blinks: a blink repaints the
+// caret alone, a scroll still moves the pixels while the caret blinks,
+// and a blink due while scrolling isn't lost. (A caret shows 530 ms and
+// hides 530 ms from its last move, at clock 0 here.) The scroll view
+// carries its own padding and background: its viewport is inside its
+// node's box, which kept it from moving pixels before.
+#test
+async fun a_caret_blinking_in_a_scroll_view_neither_defeats_the_blit_nor_is_lost() {
+    var app = ui.test(Field { note: "hello" }, ()).size(240, 190).scale(2.0)
+    await app.press(by.id("note"))
+    let shown = app.picture()
+    // at 600 ms the caret is hidden, and only its field was painted (the
+    // field's node draws its text and its caret; its focus ring is drawn 5
+    // points around it)
+    let f = app.find(by.id("note")).rect
+    let field = ((f.width + 12.0) * (f.height + 12.0) * 4.0) as int
+    app.rt.tick(600000000i64)
+    app.fresh()
+    let (b0, p0) = painted(app.rt)
+    t.expect_eq(b0, 0)
+    if p0 == 0 || p0 > field {
+        t.fail(f"a blink painted {p0} pixels, more than the field's {field}")
+    }
+    let hidden = app.picture()
+    t.expect(hidden != shown)
+    // a notch in the frame where the caret shows again (1200 ms): the
+    // pixels move, and the picture is a full repaint's
+    await app.hover(by.id("page"))
+    let before = app.picture()
+    await app.send(Event.Scroll(0.0, 0.25))
+    app.rt.tick(1200000000i64)
+    app.fresh()
+    let (b1, p1) = painted(app.rt)
+    t.expect_eq(b1, 1)
+    // the strip of 10 points, the caret's field and the bar's column
+    let most = 220 * 2 * 10 * 2 + 220 * 2 * 40 * 2 + 12 * 2 * 170 * 2
+    if p1 > most {
+        t.fail(f"a notch with a blink painted {p1} pixels, more than {most}")
+    }
+    let moved = app.picture()
+    app.rt.full = true
+    let whole = app.picture()
+    t.expect(moved == whole)
+    // the caret showed again during the scroll; at 1800 ms it hides again
+    app.rt.tick(1800000000i64)
+    let again = app.picture()
+    t.expect(again != moved)
+    app.rt.full = true
+    t.expect(app.picture() == again)
+}

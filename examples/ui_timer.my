@@ -14,7 +14,7 @@ import std.task as task
 import std.time as time
 import std.window as window
 import ui
-from ui import Model, Context, Job, View, Color, vstack, hstack, zstack, text, button, capsule, keyed_job
+from ui import Model, Context, Job, View, Color, vstack, hstack, text, button, progress, keyed_job
 from ui import options, run_on, run_with, context_for_tests
 
 // The time as the timer sees it: what it is now and a way to wait, in
@@ -84,7 +84,7 @@ fun clock_text(ms: int64) -> str {
 // Keyed, so a Start while a tick waits replaces it instead of adding one.
 pub fun tick(cx: Context<Msg, Clock>) -> Job {
     let clock = cx.deps
-    let back = cx.sender<int64>(Msg.Tick)
+    let back = cx.sender(Msg.Tick)
     return keyed_job("tick", async () => {
         await clock.sleep(100)
         let now = await clock.now()
@@ -138,22 +138,14 @@ impl Model<Msg, Clock> for Timer {
     fun body(self, cx: Context<Msg, Clock>) -> View {
         let total = (self.seconds as int64) * 1000
         let bar = 240
-        let filled = ((self.left_ms * (bar as int64)) / total) as int
         let done = self.left_ms == 0
         return vstack(spacing: 16) {
             text(if done { "Time's up" } else { clock_text(self.left_ms) })
                 .font(.LargeTitle)
                 .foreground(if done { Color.Danger } else { Color.Text })
                 .id("time")
-            // a progress view is MYLA-1186; until then two capsules
-            zstack(alignment: .Leading) {
-                capsule()
-                    .foreground(.Control)
-                    .frame(width: bar, height: 8)
-                capsule()
-                    .foreground(.Accent)
-                    .frame(width: filled, height: 8)
-            }
+            progress((self.left_ms as float) / (total as float))
+                .frame(width: bar)
             hstack {
                 button("-", cx.send(.Shorter))
                     .disabled(self.running || self.seconds == 1)
@@ -177,7 +169,7 @@ impl Model<Msg, Clock> for Timer {
 
 #test
 fun ticks_count_down_and_stop() {
-    let cx: Context<Msg, Clock> = Context { inbox: context_for_tests<Msg>().inbox, deps: system_clock() }
+    let cx: Context<Msg, Clock> = Context { inbox: context_for_tests<Msg>().inbox, deps: system_clock(), waker: None }
     var t = timer(1)
     let jobs = t.update(Msg.Start, cx)
     assert(jobs.len() == 1 && t.running)
