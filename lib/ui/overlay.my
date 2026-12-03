@@ -81,6 +81,7 @@ pub enum LayerSpec {
     Glyph(GlyphShape)
     Keys([Shortcut])
     Palette(PaletteSpec)
+    Tip(str)
 }
 
 // A layer as the last layout placed it (internal): the element of its
@@ -137,6 +138,9 @@ pub struct Floating {
 // (ui/shortcuts.my): those of the last layout (`next_keys` while one is
 // made), and the layer being placed (-1: the tree). The command palette
 // (ui/palette.my): what is typed, the row picked, how many rows match.
+// Tooltips: the anchors with their nodes (of the last layout, `next_tips`
+// while one is made), the one the pointer rests on (0: none), since when
+// (the frame clock's ns) and where.
 pub struct OverlayWorld {
     layers: [LayerInfo],
     pending: [Pending],
@@ -159,12 +163,19 @@ pub struct OverlayWorld {
     query: str,
     picked: int,
     found: int,
+    tips: [(int, int)],
+    next_tips: [(int, int)],
+    tip: int,
+    tip_since: int64,
+    tip_x: float,
+    tip_y: float,
 }
 
 pub fun overlay_world() -> OverlayWorld {
     return OverlayWorld { layers: [], pending: [], refocus: -1, floating: [], px: -1.0, py: -1.0, inside: false, swallow: false,
                           open: [:], triggers: [:], contexts: [], next_triggers: [:], next_contexts: [], typed: "", typed_at: 0i64,
-                          keys: [], next_keys: [], placing: -1, query: "", picked: 0, found: 0 }
+                          keys: [], next_keys: [], placing: -1, query: "", picked: 0, found: 0,
+                          tips: [], next_tips: [], tip: 0, tip_since: 0i64, tip_x: 0.0, tip_y: 0.0 }
 }
 
 // How far a layer stays from the window's edges, and from its anchor.
@@ -293,6 +304,43 @@ impl View {
     }
 }
 
+// How long the pointer rests on a view before its tooltip shows, ns.
+pub const TOOLTIP_NS: int64 = 600000000
+// How far below the pointer a tooltip stands, points.
+const TIP_BELOW: float = 18.0
+
+impl View {
+    // `text` shown below the pointer after it has rested on the view for
+    // `TOOLTIP_NS` (on the frame clock), gone when it moves or a button is
+    // pressed. It takes no input.
+    fun tooltip(self, text: str) -> View {
+        return view_of(Kind.Layer(LayerSpec.Tip(text), [self]))
+    }
+}
+
+impl Matcher {
+    // A tooltip's anchor, with its tip once the pointer has rested on it
+    // long enough; until then the clock is asked to wake the tree then.
+    fun tip_view(var self, v: View, s: str, eid: int, e: Env) -> View {
+        let kids = v.children()
+        if self.overlay.tip != eid || kids.len() == 0 {
+            return v
+        }
+        let due = self.overlay.tip_since + TOOLTIP_NS
+        if e.now < due {
+            self.wake = self.wake.min(due)
+            return v
+        }
+        let tip = text(s)
+            .font(.Caption)
+            .foreground(.Window)
+            .padding(h: 6, v: 3)
+            .background(.Text)
+            .corner_radius(4)
+        return v.with_children([kids[0], tip])
+    }
+}
+
 // What a button of an alert is for: the default one is pressed by Enter
 // and drawn prominent, the cancel one by Escape, a destructive one in the
 // danger colour.
@@ -341,6 +389,7 @@ pub fun layer_tag(s: LayerSpec) -> str {
         Glyph(_) => "glyph"
         Keys(_) => "shortcut"
         Palette(_) => "command_palette"
+        Tip(_) => "tooltip"
     }
 }
 
@@ -356,10 +405,11 @@ pub fun layer_text(s: LayerSpec, kids: [View]) -> str {
 impl Matcher {
     // A layer view `v` of the element `eid`, where the environment inside
     // it is `e`: a closed menu without its content, an item with its look.
-    fun layer_view(self, v: View, spec: LayerSpec, eid: int, e: Env) -> View {
+    fun layer_view(var self, v: View, spec: LayerSpec, eid: int, e: Env) -> View {
         return match spec {
             Present(_) | Keys(_) => v
             Palette(ps) => self.palette_view(v, ps)
+            Tip(s) => self.tip_view(v, s, eid, e)
             _ => self.menu_view(v, spec, eid, e)
         }
     }
@@ -456,6 +506,18 @@ impl Engine {
                 return part(Role.Group, "", "", Handler.Inert, false)
             }
             Palette(ps) => { return self.place_palette(v, ps, kids, e, r, index, depth, clip) }
+            Tip(_) => {
+                self.overlay.next_tips.push((v.eid, self.nodes.len()))
+                if kids.len() > 0 {
+                    self.place(kids[0], e, r, index, depth + 1, clip)
+                }
+                if kids.len() > 1 {
+                    // below the pointer, clear of its arrow
+                    let at = rect(self.overlay.tip_x, self.overlay.tip_y + TIP_BELOW, 0.0, 0.0)
+                    self.queue_layer(v.eid, LayerKind.Tooltip, kids[1], e, at, Placement.Below, false, None, None, None, "-")
+                }
+                return part(Role.Group, "", "", Handler.Inert, false)
+            }
             _ => { return self.place_menu(v, spec, kids, e, r, index, depth, clip) }
         }
     }
@@ -528,6 +590,8 @@ impl Engine {
         self.overlay.next_contexts = []
         self.overlay.keys = self.overlay.next_keys
         self.overlay.next_keys = []
+        self.overlay.tips = self.overlay.next_tips
+        self.overlay.next_tips = []
         var open: [int: Opened] = [:]
         for l in layers {
             if let Some(o) = self.overlay.open.get(l.eid) {
@@ -715,6 +779,35 @@ impl Interaction {
         return i >= 0 && in_layer(l, i)
     }
 
+    // Whether the tooltip the pointer rests on shows now.
+    fun tip_shown(self) -> bool {
+        return self.overlay.tip != 0 && self.now >= self.overlay.tip_since + TOOLTIP_NS
+    }
+
+    // The pointer at `(x, y)` points: it rests anew on the topmost
+    // tooltip's anchor under it (or on none), and a tooltip shown goes.
+    fun rest_on(var self, nodes: [Node], x: float, y: float) {
+        var best = -1
+        var which = 0
+        for (eid, i) in self.overlay.tips {
+            if i < nodes.len() && i > best && !nodes[i].hidden && nodes[i].rect.contains(x, y) && nodes[i].clip.contains(x, y) {
+                best = i
+                which = eid
+            }
+        }
+        if self.tip_shown() {
+            self.changed = true
+        }
+        // a new rest needs a rebuild, which asks the clock to wake it
+        if which != self.overlay.tip && which != 0 {
+            self.changed = true
+        }
+        self.overlay.tip = which
+        self.overlay.tip_since = self.now
+        self.overlay.tip_x = x
+        self.overlay.tip_y = y
+    }
+
     // The tree's own handling of `e`, from inside the layers' (which then
     // add to it).
     fun reenter(var self, nodes: [Node], e: Event, k: float) -> [Action] {
@@ -736,6 +829,14 @@ impl Interaction {
             PointerMove(px, py) => {
                 self.overlay.px = px / k
                 self.overlay.py = py / k
+                self.rest_on(nodes, px / k, py / k)
+            }
+            PointerButton(_, true, _, _) | Focus(false) => {
+                // a press puts a tooltip away until the pointer moves
+                if self.overlay.tip != 0 {
+                    self.changed = self.changed || self.tip_shown()
+                    self.overlay.tip = 0
+                }
             }
             Key(key, mods, down) => { self.shift = if key == Key.Shift { down } else { mods.shift } }
             PointerButton(Left, false, _, _) => {

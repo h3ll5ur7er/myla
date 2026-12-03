@@ -52,6 +52,7 @@ impl Model<Msg, ()> for Form {
                         .padding(10)
                     }
                 button("Reset", cx.send(.Asking(true)))
+                    .tooltip("Put every setting back as it came")
                     .id("reset")
                     .dialog(is_presented: cx.bind(self.asking, Msg.Asking)) {
                         vstack(spacing: 12) {
@@ -126,6 +127,18 @@ async fun alert_over_the_dimmed_form() {
         await a.press(by.id("erase"))
         t.expect(same_as_whole(a))
         a.expect_picture(f"tests/ui/pictures/overlay-alert-{name}-{k as int}x.png")
+    }
+}
+
+#test
+async fun a_tooltip_below_the_pointer() {
+    for (name, k) in [("light", 2.0), ("dark", 1.0)] {
+        var a = form(theme_named(name), k, false, false)
+        let before = a.picture()
+        await a.hover(by.id("reset"))
+        a.advance(600)
+        t.expect(same_as_whole(a))
+        a.expect_picture(f"tests/ui/pictures/overlay-tooltip-{name}-{k as int}x.png")
     }
 }
 
