@@ -23,5 +23,6 @@ fun the_fixture_s_findings_are_the_script_s() {
     }
     // after the findings, the script's summary
     assert(want[got.len()] == state_counts(s, r), state_counts(s, r))
-    assert(r.errors().len() == 11 && r.warnings().len() == 6)
+    assert(r.errors().len() == 9, f"{r.errors().len()} errors")
+    assert(r.warnings().len() == 6, f"{r.warnings().len()} warnings")
 }

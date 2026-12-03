@@ -15,3 +15,5 @@ bootstrap/seed-aarch64.s -diff linguist-generated=true
 bootstrap/seed-windows.s -diff linguist-generated=true
 # The standard library the tools carry, written by tools/embed from lib/ (MYLA-243)
 selfhost/embedded_std.my -diff linguist-generated=true
+# A fixture task with Windows line endings, kept as written (genbeya_lite, MYLA-1300)
+examples/genbeya_lite/tests/fixtures/repo/tasks/Editor/DEMO-7.md -text
