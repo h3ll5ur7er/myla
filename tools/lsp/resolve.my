@@ -231,9 +231,15 @@ impl Resolver {
     // path; with dots in the importing file's directory or one up for each
     // further dot.
     fun module_file(self, p: ImportPath) -> Option<str> {
+        return self.module_file_from(p, self.path)
+    }
+
+    // … as an import written in the file `importer` finds it (a module's own
+    // `pub` imports are relative to it).
+    fun module_file_from(self, p: ImportPath, importer: str) -> Option<str> {
         // each base, with the index of the segment its folders start at
         var bases: [(str, int32)] = []
-        let here = dirname(self.path)
+        let here = dirname(importer)
         if p.dots == 0 {
             var in_package = false
             for pkg in self.opts.packages {
@@ -295,6 +301,57 @@ impl Resolver {
         }
     }
 
+    // What the module file `file` gives an importer: its own declarations,
+    // and the names its `pub from … import` lines pass on from other modules
+    // (a facade such as the UI library's `ui`), with the declaration each has
+    // where it is written; `depth` bounds a chain of facades.
+    fun exports(var self, file: str, depth: int) -> [str: Global] {
+        let symbols = self.module_symbols(file)
+        self.add_methods(file, symbols)
+        var out = globals_of(file, symbols)
+        if depth <= 0 { return out }
+        let text = match self.text_of(file) {
+            Some(t) => t,
+            None => { return out },
+        }
+        if !text.contains("pub from") { return out }
+        let parsed = match parse_source(text, 0) {
+            Ok(q) => q,
+            Err(e) => { return out },
+        }
+        for d in parsed.program.decls {
+            match d.kind {
+                DeclKind.ImportDecl(p, items, alias, is_pub) => {
+                    if is_pub {
+                        match items {
+                            Some(list) => {
+                                match self.module_file_from(p, file) {
+                                    Some(target) => {
+                                        let theirs = self.exports(target, depth - 1)
+                                        for it in list {
+                                            var shown = it.name
+                                            match it.alias { Some(a) => { shown = a }, None => {} }
+                                            if !out.contains(shown) {
+                                                match theirs.get(it.name) {
+                                                    Some(g) => { out[shown] = g },
+                                                    None => {},
+                                                }
+                                            }
+                                        }
+                                    },
+                                    None => {},
+                                }
+                            },
+                            None => {},
+                        }
+                    }
+                },
+                _ => {},
+            }
+        }
+        return out
+    }
+
     fun import_decl(var self, d: Decl) {
         match d.kind {
             DeclKind.ImportDecl(p, items, alias, is_pub) => {
@@ -302,11 +359,9 @@ impl Resolver {
                     Some(f) => f,
                     None => { return },
                 }
-                let symbols = self.module_symbols(file)
-                self.add_methods(file, symbols)
+                let exported = self.exports(file, 4)
                 match items {
                     Some(list) => {
-                        let exported = globals_of(file, symbols)
                         for it in list {
                             match exported.get(it.name) {
                                 Some(g) => {
@@ -1141,7 +1196,7 @@ impl Resolver {
         let m = b[:dot]
         if !self.modules.contains(m) { return [] }
         let file = self.modules[m]
-        return match globals_of(file, self.module_symbols(file)).get(b[dot + 1:]) {
+        return match self.exports(file, 4).get(b[dot + 1:]) {
             Some(g) => g.members,
             None => [],
         }

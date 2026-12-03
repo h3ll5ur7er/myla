@@ -377,3 +377,5 @@ Both waves are merged on the round's branch; the bootstrap reaches its fixed poi
 ### Accepted (2026-12-03)
 
 The owner ran the examples under WSL and on Windows 11 ("what I tested so far works like a charm") and accepted D349 and D351 to D363. D350 stays proposed: a file or folder called `ui` is common in programs, and refusing it is the kind of friction Myla is meant to avoid; what replaces part (3) of it is open.
+
+D350 was accepted the same day with its part (3) replaced: only `std` is reserved, `ui` is looked up as any other name (the program, its packages, the library, each for the whole path), a program's own `ui` modules live beside the library's, and a clash that leads to an error gets a note ([[MYLA-1181]]). The language server now follows a module's `pub from … import` lines, so a name imported through the `ui` facade resolves to its declaration.
