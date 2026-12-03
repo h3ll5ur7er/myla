@@ -93,7 +93,7 @@ function showStatus(s: SessionStatus): void {
   status = s;
   document.body.dataset.state = s.kind;
   statusEl.textContent = STATUS_TEXT[s.kind];
-  statusEl.className = `status ${s.kind}`;
+  statusEl.dataset.kind = s.kind;
   const e = s.kind === "error" ? s.error : undefined;
   errorEl.hidden = !e;
   frameBox.classList.toggle("dimmed", !!e);
@@ -141,7 +141,7 @@ function showToolbar(t: ToolbarState): void {
   scaleSel.value = String(t.scale);
   const own = `${t.ownSize.width}×${t.ownSize.height}`;
   sizeSel.replaceChildren(
-    option("own", `Preview's size (${own})`),
+    option("own", `Own size (${own})`),
     ...SIZE_PRESETS.map((p) => option(`${p.width}x${p.height}`, `${p.label} (${p.width}×${p.height})`)),
     option("custom", "Custom…"),
   );

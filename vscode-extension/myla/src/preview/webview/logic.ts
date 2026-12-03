@@ -130,6 +130,9 @@ export function editorOwnsKey(e: KeyLike): boolean {
   if (e.altGraph) return false;
   if (!e.ctrlKey && !e.metaKey) return false;
   const name = keyName(e.key, e.code, e.shiftKey);
+  // a modifier on its own is the preview's: its press and release keep the
+  // preview's idea of the modifiers right
+  if (name === "control" || name === "shift" || name === "alt" || name === "meta") return false;
   return name === undefined || !PREVIEW_CHORDS.has(name);
 }
 

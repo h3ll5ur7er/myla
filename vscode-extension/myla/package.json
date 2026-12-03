@@ -350,11 +350,13 @@
     "vscode:prepublish": "npm run build",
     "build": "node esbuild.mjs",
     "watch": "node esbuild.mjs --watch",
-    "typecheck": "tsc -p .",
+    "typecheck": "tsc -p . && tsc -p src/preview/webview",
     "lint": "eslint .",
     "pretest": "npm run build",
     "test": "node --experimental-strip-types --test \"test/**/*.test.ts\"",
     "test:unit": "node --experimental-strip-types --test \"test/unit/*.test.ts\"",
+    "pretest:browser": "npm run build",
+    "test:browser": "node --experimental-strip-types --test test/browser/preview.browser.mjs",
     "package": "vsce package"
   },
   "dependencies": {

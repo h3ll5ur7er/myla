@@ -67,7 +67,7 @@ body {
 }
 
 .toolbar select {
-  max-width: 14em;
+  max-width: 16em;
 }
 
 .toolbar select:disabled {
@@ -110,7 +110,7 @@ body {
   white-space: nowrap;
 }
 
-.status.error {
+.status[data-kind="error"] {
   color: var(--error-fg);
 }
 
@@ -140,8 +140,8 @@ canvas {
 }
 
 .frame.dimmed canvas {
-  opacity: 0.35;
-  filter: grayscale(0.6);
+  opacity: 0.5;
+  filter: grayscale(0.4);
 }
 
 /* the focus target that turns keys into key and text messages: off screen
@@ -163,8 +163,10 @@ canvas {
 .error {
   position: absolute;
   left: 8px;
-  right: 8px;
   top: 8px;
+  /* over the picture, but within the panel when the picture is wider */
+  width: max-content;
+  max-width: min(calc(100% - 16px), calc(100vw - 48px));
   max-height: calc(100% - 16px);
   overflow: auto;
   line-height: 1.4;
