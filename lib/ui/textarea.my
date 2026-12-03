@@ -42,7 +42,7 @@ from .events import Interaction, hit, find
 from .scroll import ScrollState, ScrollInfo, ScrollAxes, fresh_state, clamped, revealed
 from .textfield import word_before, word_after, printable, BLINK_NS
 from .controls import faded
-from .richtext import GlyphRun, glyph_run, DocState
+from .richtext import GlyphRun, glyph_run, DocState, ParaLayout
 
 // ---- positions and edits ------------------------------------------------
 
@@ -425,13 +425,20 @@ pub struct AreaState {
 
 // What the editors and the documents keep, by element (internal; in
 // `ScrollWorld.text`).
+// `runs` and `paras` are the layouts of rich text's spans and paragraphs,
+// `tables` a table's columns, `link_owner` the paragraph and span of a
+// link's element.
 pub struct TextWorld {
     areas: [int: AreaState],
     docs: [int: DocState],
+    runs: [(str, float32, bool): font.TextLayout],
+    paras: [str: ParaLayout],
+    tables: [str: [float]],
+    link_owner: [int: (int, int)],
 }
 
 pub fun text_world() -> TextWorld {
-    return TextWorld { areas: [:], docs: [:] }
+    return TextWorld { areas: [:], docs: [:], runs: [:], paras: [:], tables: [:], link_owner: [:] }
 }
 
 fun no_set(s: str) -> Action {
