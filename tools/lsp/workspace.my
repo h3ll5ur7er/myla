@@ -20,17 +20,21 @@ from .text import lines_of
 pub struct Entry { name: str, kind: SymKind, detail: str, path: str, range: Range, container: str }
 
 // What a file's text gives, kept while the text stays the same: its
-// declarations (`fields` apart: they complete only after a `.`), its
-// identifiers by name, and which of them are locals.
-struct Cached { text: str, entries: [Entry], fields: [Entry], idents: [str: [Range]], locals: [int: bool] }
+// declarations (`fields` apart: they complete only after a `.`).
+struct Cached { text: str, entries: [Entry], fields: [Entry] }
+
+// Its identifiers by name, and which of them are locals, for references by
+// name from a document that doesn't parse (made only then).
+struct Named { text: str, idents: [str: [Range]], locals: [int64: bool] }
 
 pub struct Workspace {
     roots: [str],
     cache: [str: Cached],
+    named: [str: Named],
 }
 
 pub fun new_workspace() -> Workspace {
-    return Workspace { roots: [], cache: [:] }
+    return Workspace { roots: [], cache: [:], named: [:] }
 }
 
 fun indexable(k: SymKind) -> bool {
@@ -42,15 +46,13 @@ fun indexable(k: SymKind) -> bool {
 }
 
 // What the text of the file `path` gives, from one lexing and parsing: the
-// declarations worth finding from other files (not fields or impls), the
-// identifiers (when it lexes) and which are locals (when it parses).
+// declarations worth finding from other files (not impls; fields apart).
 fun analyse(path: str, text: str) -> Cached {
     var entries: [Entry] = []
     var fields: [Entry] = []
-    var locals: [int: bool] = [:]
     let toks = match lex(text) {
         Ok(t) => t,
-        Err(d) => { return Cached { text: text, entries: entries, fields: fields, idents: [:], locals: locals } },
+        Err(d) => { return Cached { text: text, entries: entries, fields: fields } },
     }
     match parse_source(text, 0) {
         Ok(parsed) => {
@@ -65,11 +67,27 @@ fun analyse(path: str, text: str) -> Cached {
                     fields.push(e)
                 }
             }
+        },
+        Err(d) => {},
+    }
+    return Cached { text: text, entries: entries, fields: fields }
+}
+
+// The identifiers of the file `path` (when it lexes) and which are locals
+// (when it parses).
+fun names_in(path: str, text: str) -> Named {
+    var locals: [int64: bool] = [:]
+    let toks = match lex(text) {
+        Ok(t) => t,
+        Err(d) => { return Named { text: text, idents: [:], locals: locals } },
+    }
+    match parse_source(text, 0) {
+        Ok(parsed) => {
             for r in local_ranges(path, text, toks, parsed.program) { locals[start_key(r)] = true }
         },
         Err(d) => {},
     }
-    return Cached { text: text, entries: entries, fields: fields, idents: index_identifiers(lines_of(text), toks), locals: locals }
+    return Named { text: text, idents: index_identifiers(lines_of(text), toks), locals: locals }
 }
 
 // Directories the scan doesn't enter: version control, builds, fetched
@@ -195,11 +213,27 @@ impl Workspace {
     }
 
     // Every identifier `name` in the files (see `files`) that isn't a local
-    // (MYLA-51: a parameter `total` is no reference to a function `total`).
+    // (MYLA-51: a parameter `total` is no reference to a function `total`):
+    // the references of a document that doesn't parse (MYLA-1260).
     fun references(var self, name: str, overrides: [str: str], extra: [str]) -> [Location] {
         var out: [Location] = []
         for path in self.files(extra) {
-            let c = self.cached(path, overrides)
+            let text = self.text_of(path, overrides)
+            var c = Named { text: "", idents: [:], locals: [:] }
+            var fresh = true
+            match self.named.get(path) {
+                Some(n) => {
+                    if n.text == text {
+                        c = n
+                        fresh = false
+                    }
+                },
+                None => {},
+            }
+            if fresh {
+                c = names_in(path, text)
+                self.named[path] = c
+            }
             match c.idents.get(name) {
                 Some(ranges) => {
                     for r in ranges {

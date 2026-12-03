@@ -44,9 +44,10 @@ pub fun range_eq(a: Range, b: Range) -> bool {
     return a.start.line == b.start.line && a.start.character == b.start.character && a.end.line == b.end.line && a.end.character == b.end.character
 }
 
-// A key for an identifier's range (one token: its start tells it apart).
-pub fun start_key(r: Range) -> int {
-    return (r.start.line as int) * 1000000 + (r.start.character as int)
+// A key for an identifier's range (one token: its start tells it apart);
+// 64 bits, as a file may have more than 2,147 lines.
+pub fun start_key(r: Range) -> int64 {
+    return (r.start.line as int64) * 1000000 + (r.start.character as int64)
 }
 
 // The LSP SymbolKind number.

@@ -78,7 +78,34 @@ fun no_completion() -> Completion {
 }
 
 // A module's text and its symbols.
-pub struct Outline { text: str, symbols: [Symbol] }
+// `pubs`: the imports it passes on (`pub from … import`, `pub import`),
+// read once per text (MYLA-1260: a facade such as `ui` was parsed again for
+// each importer).
+pub struct Outline { text: str, symbols: [Symbol], pubs: [Decl] }
+
+// The outline of a module whose text is `text` (see `module_outline`).
+pub fun outline_of(text: str) -> Outline {
+    var symbols: [Symbol] = []
+    match module_outline(text) {
+        Some(s) => { symbols = s },
+        None => {},
+    }
+    var pubs: [Decl] = []
+    if text.contains("pub from") || text.contains("pub import") {
+        match parse_source(text, 0) {
+            Ok(q) => {
+                for d in q.program.decls {
+                    match d.kind {
+                        DeclKind.ImportDecl(p, items, alias, is_pub) => { if is_pub { pubs.push(d) } },
+                        _ => {},
+                    }
+                }
+            },
+            Err(e) => {},
+        }
+    }
+    return Outline { text: text, symbols: symbols, pubs: pubs }
+}
 
 // A named declaration of the file or a module, and its members.
 struct Global { def: Def, members: [Def] }
@@ -108,6 +135,7 @@ struct Resolver {
     read: [str: bool],             // the other files whose outlines or tokens were read
     links: [Link],
     unresolved: [Use],
+    exported: [str: [str: Global]],   // what each module gives an importer (`exports`), once per resolution
 }
 
 // A file's tokens and line index, while its text is the same.
@@ -167,7 +195,7 @@ fun resolve_parsed(path: str, source: str, toks: [Token], program: Program, opts
         if !kind_is_impl(sym.kind) { defs.push(sym_def(path, sym)) }
     }
     var r = Resolver { path: path, opts: opts, toks: idents, lines: line_index(source), scopes: [], globals: globals_of(path, symbols), modules: [:], known: known, methods: [:], with_methods: [:], self_type: "", want: want, completion: no_completion(), uses: [], defs: defs, used: [:], source: source, lexed: [:],
-                       expected: "", ret: "", read: [:], links: [], unresolved: [] }
+                       expected: "", ret: "", read: [:], links: [], unresolved: [], exported: [:] }
     r.add_methods(path, symbols)
     if imports {
         for d in program.decls { r.import_decl(d) }
@@ -328,20 +356,28 @@ impl Resolver {
     // (a facade such as the UI library's `ui`), with the declaration each has
     // where it is written; `depth` bounds a chain of facades.
     fun exports(var self, file: str, depth: int) -> [str: Global] {
+        if depth == 4 {
+            match self.exported.get(file) {
+                Some(x) => { return x },
+                None => {},
+            }
+            let out = self.exports_of(file, depth)
+            self.exported[file] = out
+            return out
+        }
+        return self.exports_of(file, depth)
+    }
+
+    fun exports_of(var self, file: str, depth: int) -> [str: Global] {
         let symbols = self.module_symbols(file)
         self.add_methods(file, symbols)
         var out = globals_of(file, symbols)
         if depth <= 0 { return out }
-        let text = match self.text_of(file) {
-            Some(t) => t,
-            None => { return out },
+        let pubs = match self.known.get(file) {
+            Some(o) => o.pubs,
+            None => [],
         }
-        if !text.contains("pub from") && !text.contains("pub import") { return out }
-        let parsed = match parse_source(text, 0) {
-            Ok(q) => q,
-            Err(e) => { return out },
-        }
-        for d in parsed.program.decls {
+        for d in pubs {
             match d.kind {
                 DeclKind.ImportDecl(p, items, alias, is_pub) => {
                     if is_pub {
@@ -594,15 +630,13 @@ impl Resolver {
         match callee.kind {
             ExprKind.Name(n) => { return self.lookup(n) },
             ExprKind.GetField(recv, field) => {
+                // the method's use is the last one made, when it resolved
+                // (its arguments are walked after it)
                 let k = self.ident_after(callee.line, callee.col, field)
-                if k < 0 { return None }
+                if k < 0 || self.uses.len() == 0 { return None }
                 let at = self.range_of(k).start
-                var i = self.uses.len() - 1
-                while i >= 0 {
-                    let u = self.uses[i]
-                    if u.range.start.line == at.line && u.range.start.character == at.character { return Some(u.def) }
-                    i -= 1
-                }
+                let u = self.uses[self.uses.len() - 1]
+                if u.range.start.line == at.line && u.range.start.character == at.character { return Some(u.def) }
             },
             _ => {},
         }
@@ -1529,14 +1563,16 @@ impl Resolver {
         let b = base_of(t)
         // a type parameter's: its bounds' traits' methods (`x.area()` with
         // `x: T`, `T: Shape`)
-        match self.lookup(t) {
-            Some(d) => {
-                match d.kind {
-                    DefKind.TypeParam => { return Some(self.bound_members(d.detail)) },
-                    _ => {},
-                }
-            },
-            None => {},
+        if b == t {
+            match self.lookup(t) {
+                Some(d) => {
+                    match d.kind {
+                        DefKind.TypeParam => { return Some(self.bound_members(d.detail)) },
+                        _ => {},
+                    }
+                },
+                None => {},
+            }
         }
         // (a module's type's methods are its impls', by the type's own name)
         let key = method_key(unqualified(t))
@@ -1817,13 +1853,9 @@ impl Resolver {
             },
             None => {},
         }
-        var symbols: [Symbol] = []
-        match module_outline(text) {
-            Some(s) => { symbols = s },
-            None => {},
-        }
-        self.known[file] = Outline { text: text, symbols: symbols }
-        return symbols
+        let o = outline_of(text)
+        self.known[file] = o
+        return o.symbols
     }
 
     // The declaration `name` of the module file `file` (or one it passes

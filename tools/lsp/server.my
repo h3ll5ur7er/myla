@@ -31,9 +31,9 @@ from .symbols import Symbol, SymKind, Range, document_symbols, outline, module_o
 from .features import Location, identifier_at, identifier_ranges, render, is_member_access, completion_keywords, lexes, completion_attempts
 from .workspace import Workspace, Entry, new_workspace
 from .semantic import semantic_tokens, semantic_tokens_by, def_class, token_types, token_modifiers
-from .resolve import Resolution, Outline, Completion, Def, DefKind, Use, Link, resolve, resolve_at, at_position, same_def, is_global, render_local
+from .resolve import Resolution, Outline, Completion, Def, DefKind, Use, Link, resolve, resolve_at, at_position, same_def, is_global, render_local, outline_of
 from .projects import Context, context_of, manifest_problems, project_manifest
-from .index import Index, new_index, entry_of, unparsed_entry, fingerprint, def_key, crosses_files
+from .index import Index, new_index, unparsed_entry, fingerprint, def_key, crosses_files
 from .rename import Edit, name_problem, apply, shifted, text_in, units
 from .imports import import_spot, module_candidates, module_exports
 from .calls import CallSpot, call_spot, param_labels, param_name
@@ -664,7 +664,7 @@ impl Server {
                             found.push(Location { path: now.path, range: now.range })
                             if !include_decl { decls.push(Location { path: now.path, range: now.range }) }
                         }
-                        for at in self.index.uses_of(def_key(now)) { found.push(Location { path: at.0, range: at.1 }) }
+                        for at in self.index.uses_of(now) { found.push(Location { path: at.0, range: at.1 }) }
                     },
                     None => { return Json.Array(none) },
                 }
@@ -705,21 +705,21 @@ impl Server {
         if is_manifest(uri) { return Json.Object([("data", Json.Array(data))]) }
         // identifiers by what they resolve to (MYLA-1262), where the text
         // parses; else by their neighbours
-        var classes: [str: int32] = [:]
+        var classes: [int64: int32] = [:]
         var symbols: Option<[Symbol]> = None
         let path = normalize(uri_path(uri))
         let res = self.resolution(Doc { uri: uri, path: path, text: text, symbols: [] })
         if res.ok {
             symbols = Some(res.symbols)
-            let root = self.stdlib
-            var declared: [int: bool] = [:]
-            for x in res.defs {
-                declared[start_key(x.range)] = true
-                classes[f"{x.range.start.line}:{x.range.start.character}"] = def_class(x, true, self.is_library(x.path))
-            }
+            // whether a file is the library's, once per file
+            var library: [str: bool] = [:]
+            for x in res.defs { classes[start_key(x.range)] = def_class(x, true, false) }
             for u in res.uses {
-                let key = f"{u.range.start.line}:{u.range.start.character}"
-                if !classes.contains(key) { classes[key] = def_class(u.def, declared.contains(start_key(u.range)), self.is_library(u.def.path)) }
+                let key = start_key(u.range)
+                if !classes.contains(key) {
+                    if !library.contains(u.def.path) { library[u.def.path] = self.is_library(u.def.path) }
+                    classes[key] = def_class(u.def, false, library[u.def.path])
+                }
             }
         }
         for n in semantic_tokens_by(text, classes, symbols) { data.push(Json.Int(n)) }
@@ -827,7 +827,7 @@ impl Server {
         } else if !crosses_files(def.kind) {
             // a local, a type parameter: this document; a binding that is a
             // field pattern's name too keeps the field's (`P { x: new }`)
-            var fields: [int: bool] = [:]
+            var fields: [int64: bool] = [:]
             for u in t.res.uses {
                 match u.def.kind {
                     DefKind.Global(SymKind.Field) => { fields[start_key(u.range)] = true },
@@ -869,7 +869,7 @@ impl Server {
                         edits.push(Edit { path: x.path, range: x.range, text: new })
                     }
                 }
-                for u in self.index.uses_of(def_key(x)) {
+                for u in self.index.uses_of(x) {
                     let entry = self.index.files[u.0]
                     // an alias's uses keep the alias
                     if text_in(entry.text, u.1) == def.name {
@@ -945,8 +945,8 @@ impl Server {
             let after = resolve(p, after_over[p], opts, self.known)
             self.known = after.known
             if !after.ok { return Some(f"{base_name(p)} wouldn't parse with the new name") }
-            var want: [int: str] = [:]
-            var shown: [int: Use] = [:]
+            var want: [int64: str] = [:]
+            var shown: [int64: Use] = [:]
             for u in before.uses {
                 let at = start_key(Range { start: shifted(u.range.start, by_path[p]), end: u.range.end })
                 want[at] = moved_key(u.def, by_path)
@@ -1104,7 +1104,7 @@ impl Server {
             if r.ok {
                 var ps: [uint64] = []
                 for dep in r.deps { ps.push(self.print_of(dep, overrides)) }
-                self.index.files[f] = entry_of(text, r, ps)
+                self.index.files[f] = self.index.entry(text, r, ps)
             } else {
                 self.index.files[f] = unparsed_entry(text)
             }
@@ -1173,11 +1173,9 @@ impl Server {
             None => {},
         }
         if !outlined {
-            match module_outline(text) {
-                Some(xs) => { symbols = xs },
-                None => {},
-            }
-            self.known[path] = Outline { text: text, symbols: symbols }
+            let o = outline_of(text)
+            symbols = o.symbols
+            self.known[path] = o
         }
         let p = fingerprint(text, symbols)
         self.round_prints[path] = p

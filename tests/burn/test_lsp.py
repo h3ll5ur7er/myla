@@ -1318,7 +1318,7 @@ class SemanticTokenScenarios:
                 "fun main() {\n    var f = inc\n    f = inc\n    print(f(Limit) + first([1]))\n"
                 "    print(tx.wrap(\"a\", 1).len())\n}\n")
         got = [(t[5], t[3], t[4]) for t in self.semantic(text) if t[3] not in ("keyword", "operator", "number", "string")]
-        self.assertIn(("tx", "namespace", ["declaration"]), got)
+        self.assertIn(("tx", "namespace", ["defaultLibrary"]), got)          # a module of the library
         self.assertIn(("Limit", "variable", ["declaration", "readonly"]), got)
         self.assertIn(("Limit", "variable", ["readonly"]), got)
         self.assertIn(("T", "typeParameter", ["declaration"]), got)

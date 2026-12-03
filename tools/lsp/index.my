@@ -21,21 +21,22 @@ from .text import Pos
 pub struct Indexed {
     text: str,
     ok: bool,                      // it parsed
-    refs: [str: [Range]],          // declaration (def_key) -> the ranges here that refer to it
+    refs: [int64: [Range]],        // declaration (`key_of`) -> the ranges here that refer to it
     members: [str: [Range]],       // a name -> the identifiers after a `.` here that resolved to nothing
-    shorthand: [int: bool],        // the field patterns `P { x }` (start_key): a field's name and a binding's
+    shorthand: [int64: bool],      // the field patterns `P { x }` (start_key): a field's name and a binding's
     links: [Link],                 // the trait methods its impls implement
     deps: [str],
     prints: [uint64],
 }
 
-pub struct Index { files: [str: Indexed] }
+// `ids`: a number for each file a declaration was found in, for the keys.
+pub struct Index { files: [str: Indexed], ids: [str: int64] }
 
 pub fun new_index() -> Index {
-    return Index { files: [:] }
+    return Index { files: [:], ids: [:] }
 }
 
-// A declaration's key: its file and the start of its name.
+// A declaration as text: its file and the start of its name.
 #test(Def { name: "f", path: "/w/a.my", range: Range { start: Pos { line: 2, character: 8 }, end: Pos { line: 2, character: 9 } }, kind: DefKind.Param, detail: "", ty: "" })["/w/a.my\t2:8"]
 pub fun def_key(d: Def) -> str {
     return f"{d.path}\t{d.range.start.line}:{d.range.start.character}"
@@ -53,44 +54,14 @@ pub fun crosses_files(k: DefKind) -> bool {
     }
 }
 
-// What the index keeps of a file whose text `text` resolved to `r`, its
-// dependencies having the fingerprints `prints` (in `r.deps`' order).
-pub fun entry_of(text: str, r: Resolution, prints: [uint64]) -> Indexed {
-    var refs: [str: [Range]] = [:]
-    var fields: [int: bool] = [:]
-    for u in r.uses {
-        if crosses_files(u.def.kind) {
-            let k = def_key(u.def)
-            if !refs.contains(k) {
-                var none: [Range] = []
-                refs[k] = none
-            }
-            refs[k].push(u.range)
-        }
-        match u.def.kind {
-            DefKind.Global(SymKind.Field) => { fields[start_key(u.range)] = true },
-            _ => {},
-        }
-    }
-    // a field pattern's name that binds too, `P { x }`
-    var shorthand: [int: bool] = [:]
-    for d in r.defs {
-        match d.kind {
-            DefKind.Local(k) => {
-                if fields.contains(start_key(d.range)) { shorthand[start_key(d.range)] = true }
-            },
-            _ => {},
-        }
-    }
-    var members: [str: [Range]] = [:]
-    for m in r.unresolved {
-        if !members.contains(m.def.name) {
-            var none: [Range] = []
-            members[m.def.name] = none
-        }
-        members[m.def.name].push(m.range)
-    }
-    return Indexed { text: text, ok: r.ok, refs: refs, members: members, shorthand: shorthand, links: r.links, deps: r.deps, prints: prints }
+// A declaration as a number (`def_key`'s, for the index's maps): its file's,
+// its name's line and character (a character past 2^21 counts as 2^21 - 1,
+// on a line that long a name is no declaration's).
+#test(5, Pos { line: 3, character: 7 })[21990238846983]
+pub fun pos_key(file: int64, p: Pos) -> int64 {
+    var c = p.character as int64
+    if c > 2097151 { c = 2097151 }
+    return (file << 42) | ((p.line as int64) << 21) | c
 }
 
 // An entry for a file that doesn't parse: nothing refers from it.
@@ -117,8 +88,62 @@ pub fun fingerprint(text: str, symbols: [Symbol]) -> uint64 {
 }
 
 impl Index {
-    // Where the files of the index refer to the declaration `key`, by file.
-    fun uses_of(self, key: str) -> [(str, Range)] {
+    // What the index keeps of a file whose text `text` resolved to `r`, its
+    // dependencies having the fingerprints `prints` (in `r.deps`' order).
+    fun entry(var self, text: str, r: Resolution, prints: [uint64]) -> Indexed {
+        var refs: [int64: [Range]] = [:]
+        var fields: [int64: bool] = [:]
+        for u in r.uses {
+            if crosses_files(u.def.kind) {
+                let k = self.key_of(u.def)
+                if !refs.contains(k) {
+                    var none: [Range] = []
+                    refs[k] = none
+                }
+                refs[k].push(u.range)
+            }
+            match u.def.kind {
+                DefKind.Global(SymKind.Field) => { fields[start_key(u.range)] = true },
+                _ => {},
+            }
+        }
+        // a field pattern's name that binds too, `P { x }`
+        var shorthand: [int64: bool] = [:]
+        for d in r.defs {
+            match d.kind {
+                DefKind.Local(k) => {
+                    if fields.contains(start_key(d.range)) { shorthand[start_key(d.range)] = true }
+                },
+                _ => {},
+            }
+        }
+        var members: [str: [Range]] = [:]
+        for m in r.unresolved {
+            if !members.contains(m.def.name) {
+                var none: [Range] = []
+                members[m.def.name] = none
+            }
+            members[m.def.name].push(m.range)
+        }
+        return Indexed { text: text, ok: r.ok, refs: refs, members: members, shorthand: shorthand, links: r.links, deps: r.deps, prints: prints }
+    }
+
+    // The key of the declaration `d` (see `pos_key`).
+    fun key_of(var self, d: Def) -> int64 {
+        var id: int64 = 0
+        match self.ids.get(d.path) {
+            Some(i) => { id = i },
+            None => {
+                id = self.ids.len() as int64
+                self.ids[d.path] = id
+            },
+        }
+        return pos_key(id, d.range.start)
+    }
+
+    // Where the files of the index refer to the declaration `d`, by file.
+    fun uses_of(var self, d: Def) -> [(str, Range)] {
+        let key = self.key_of(d)
         var out: [(str, Range)] = []
         for path in self.files.keys().sorted() {
             match self.files[path].refs.get(key) {

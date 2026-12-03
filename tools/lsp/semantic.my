@@ -14,7 +14,7 @@
 
 from ...selfhost.lexer import lex, spec_colon
 from ...selfhost.tokens import Token, TokenKind
-from .symbols import Symbol, SymKind, document_symbols
+from .symbols import Symbol, SymKind, document_symbols, start_key
 from .resolve import Def, DefKind
 from .symbols import Range
 from .text import lines_of, Pos
@@ -94,7 +94,7 @@ struct Names {
     variants: [str: bool],
     consts: [str: bool],
     fields: [str: bool],
-    decls: [str: int32],          // "line:col" of a declaration's name -> token type
+    decls: [int64: int32],          // the start of a declaration's name (start_key) -> token type
 }
 
 // Whether `line` is all ASCII (its bytes, code points and UTF-16 units then
@@ -177,7 +177,7 @@ fun names_of(symbols: [Symbol]) -> Names {
         let t = type_of_symbol(s.kind)
         if t >= 0 {
             // selection ranges are UTF-16; the key uses the line and the UTF-16 start
-            n.decls[format("{}:{}", s.selection.start.line, s.selection.start.character)] = t
+            n.decls[start_key(s.selection)] = t
         }
         match s.kind {
             SymKind.Struct => { n.types[s.name] = T_STRUCT },
@@ -225,10 +225,10 @@ pub fun semantic_tokens(source: str) -> [int64] {
     return semantic_tokens_by(source, [:], None)
 }
 
-// … with the identifiers at the positions `classes` names ("line:character",
-// 0-based UTF-16) colored as it says (`def_class`), and `symbols` the
-// outline when it is known.
-pub fun semantic_tokens_by(source: str, classes: [str: int32], symbols: Option<[Symbol]>) -> [int64] {
+// … with the identifiers at the positions `classes` names (`start_key`s)
+// colored as it says (`def_class`), and `symbols` the outline when it is
+// known.
+pub fun semantic_tokens_by(source: str, classes: [int64: int32], symbols: Option<[Symbol]>) -> [int64] {
     var none: [int64] = []
     let toks = match lex(source) {
         Ok(t) => t,
@@ -307,7 +307,7 @@ pub fun semantic_tokens_by(source: str, classes: [str: int32], symbols: Option<[
                 let name = p.tok.lexeme
                 var u = p.start
                 if !ascii[p.line] { u = utf16_of(lines[p.line], p.start) }
-                let key = format("{}:{}", p.line, u)
+                let key = (p.line as int64) * 1000000 + (u as int64)        // start_key's
                 let class = match classes.get(key) {
                     Some(c) => c,
                     None => -1,
