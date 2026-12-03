@@ -16,25 +16,10 @@ import * as path from "node:path";
 import { parseDiagnostics } from "../build.ts";
 import type { Toolchain, ToolMissing } from "../toolchain.ts";
 import { checkCommand, PreviewClient, previewCommand, runToEnd, spawnProcess, type Exit, type Spawn } from "./client.ts";
+import type { PreviewError, SessionStatus, Size, StateKind } from "./messages.ts";
 import { PROTOCOL_VERSION, type FrameMessage, type FromProcess, type HelloMessage, type InputMessage, type ThemeName } from "./protocol.ts";
 
-export type StateKind = "idle" | "checking" | "building" | "starting" | "showing" | "error" | "stopped";
-
-/** What went wrong, with a place to go to when there is one. */
-export interface PreviewError {
-  message: string;
-  file?: string;
-  line?: number;
-  /** More text: the compiler's whole output, the process's standard error. */
-  detail?: string;
-}
-
-export interface SessionStatus {
-  kind: StateKind;
-  error?: PreviewError;
-  /** A picture has been shown (it stays, dimmed under an error). */
-  hasPicture: boolean;
-}
+export type { PreviewError, SessionStatus, Size, StateKind } from "./messages.ts";
 
 export interface SessionListener {
   state?(s: SessionStatus): void;
@@ -46,10 +31,6 @@ export interface SessionListener {
   log?(line: string): void;
 }
 
-export interface Size {
-  width: number;
-  height: number;
-}
 
 export interface SessionOptions {
   file: string;
@@ -288,6 +269,7 @@ export class PreviewSession {
     this.current = r;
     this.pending = undefined;
     r.shown = true;
+    this.statusValue.hasPicture = true;
     if (r.hello) this.listener.hello?.(r.hello);
     if (old) this.endProcess(old);
     this.set("showing");
