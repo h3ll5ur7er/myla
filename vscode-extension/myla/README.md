@@ -1,6 +1,6 @@
 # Myla for VS Code
 
-Support for the [Myla](https://github.com/h3ll5ur7er/myla) programming language (`.my` files): highlighting, the Myla language server, commands to run, test and build, and a debugger built on gdb.
+Support for the [Myla](https://github.com/h3ll5ur7er/myla) programming language (`.my` files): highlighting, the Myla language server, commands to run, test and build, a debugger built on gdb, and a live preview of `lib/ui` views.
 
 ## Features
 
@@ -13,6 +13,33 @@ Support for the [Myla](https://github.com/h3ll5ur7er/myla) programming language 
   - locals and arguments, with structs, tuples, enums and lists to expand, and strings and lists inside structs shown as values;
   - evaluate in the Debug Console and on hover (gdb's Rust syntax, which is close to Myla's: `xs[1] * 10`, `p.x`); `-exec <command>` runs a gdb command;
   - stop where a runtime error happens (division by zero, an index out of range, `panic`, `assert`) with its message, the program's output in the Debug Console, and its exit code.
+
+## Preview
+
+A `lib/ui` view or app, live beside its source. Mark a function without parameters that returns a `View` or a `ui.Preview` with `#preview`:
+
+```myla fragment
+#preview
+fun counter_at_three() -> View {
+    return counter_view(3)                 // a view: drawn, hover and focus work, nothing changes
+}
+
+#preview("Settings, dark", width: 380, height: 520)
+fun settings_dark() -> ui.Preview {
+    return ui.preview(Settings.defaults(), ())   // a model: the whole app loop runs, controls work
+        .theme(dark())
+}
+```
+
+*Myla: Open Preview to the Side* (the preview button in the editor title of a `.my` file; with `Alt`, *Open Preview* in the same column) or the **Preview** code lens above a `#preview` function opens a panel. It runs `myla preview file.my` (built natively, the program's own window loop in memory) and draws its frames; pointer, wheel and keys go to the preview while the picture has the focus (VS Code keeps its own chords: `Ctrl`/`Cmd` with anything but editing keys, and `F1`). The toolbar picks the file's preview, light or dark or VS Code's theme, scale 1× or 2× (sharp on a high-density display) and a size; ⟳ starts it again.
+
+On save the file is checked, built and started again; the old picture stays until the new one's first frame, and an error (from the check, the build or the running program) shows over the dimmed picture with a link to its line. One process runs per panel and ends with it. The panel shows one file and doesn't follow the active editor; opening the preview of another file opens a panel of its own. Panels come back after a window reload. In Restricted Mode the preview doesn't start: it runs the workspace's code.
+
+| Setting | Meaning |
+| --- | --- |
+| `myla.preview.rebuildOnSave` | Rebuild an open preview when its file is saved (default on). |
+| `myla.preview.defaultScale` | `auto` (the display's pixel ratio, rounded to 1 or 2), `1` or `2`. |
+| `myla.preview.theme` | `follow` (VS Code's light or dark), `light` or `dark`. |
 
 ## Requirements
 
@@ -68,7 +95,10 @@ npm run build        # bundle src/ into out/ with esbuild (npm run watch to rebu
 npm run typecheck    # tsc, no output
 npm run lint         # eslint
 npm test             # unit tests and the debugger against real gdb (with the repository's build/myla)
+npm run test:browser # the preview page in Chromium (needs Playwright; not in CI's extension job)
 npx vsce package     # myla-language-support-<version>.vsix
 ```
+
+To try the preview panel without the real `myla preview`, set `myla.cliPath` to `test/fixtures/fake-myla` (a stand-in that serves a few coloured rectangles; `test/fixtures/fake-preview.mjs` lists the environment variables that make it slow, fail or crash).
 
 Open this folder in VS Code and press `F5` to start an Extension Development Host. The debug adapter also runs on its own, speaking DAP on stdio: `node out/debugAdapter.js`.

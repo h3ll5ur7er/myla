@@ -1,0 +1,5 @@
+#!/bin/sh
+# A `myla` CLI that knows only `check` and `preview`, for the preview's tests
+# and for trying the panel before the real `myla preview` exists: set
+# `myla.cliPath` to this file (test/fixtures/fake-preview.mjs does the work).
+exec node "$(dirname "$0")/fake-preview.mjs" "$@"
