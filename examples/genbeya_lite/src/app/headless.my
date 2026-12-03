@@ -65,6 +65,9 @@ pub fun driver(root: str, open: str, w: int, h: int, k: float) -> Result<TestApp
 pub async fun picture(root: str, what: str, dark: bool, out: str) -> Result<(), str> {
     let open = what.strip_prefix("task:").unwrap_or("")
     var t = driver(root, open, 1280, 800, 2.0)?
+    // a list's first frame builds two rows (MYLA-1323): a frame, a resize
+    let first = t.picture()
+    await t.send(window.Event.Resize(2560, 1600, 2.0))
     if dark {
         await t.press(by.label("Dark"))
     }

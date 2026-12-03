@@ -88,7 +88,7 @@ impl Model<Msg, ()> for State {
                 if self.error.len() > 0 {
                     text(self.error).foreground(.Danger)
                 }
-                text(self.text.trim())
+                text(without_title(self.text, self.title))
                     .font(.Callout)
                     .id("page-text")
                 references(links_in(self.text, 0), (target) => cx.send(.Follow(target)))
@@ -98,4 +98,17 @@ impl Model<Msg, ()> for State {
         }
         .id("wiki-page")
     }
+}
+
+// A page's text without its first line when that is the `# Title` shown
+// above it already.
+#test("# Home\n\nText.\n", "Home")["Text."]
+#test("Text.", "Home")["Text."]
+#test("# Other\nText.", "Home")["# Other\nText."]
+pub fun without_title(text: str, title: str) -> str {
+    let t = text.trim()
+    if let Some(rest) = t.strip_prefix(f"# {title}\n") {
+        return rest.trim()
+    }
+    return t
 }
