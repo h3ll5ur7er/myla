@@ -922,7 +922,8 @@ impl Interaction {
                 if key == Key.Escape {
                     return Some(self.dismiss(top))
                 }
-                if key == Key.Enter {
+                // a text editor focused in the layer takes Enter (a new line)
+                if key == Key.Enter && self.area_of(m.focused) < 0 {
                     if let Some(a) = l.accept {
                         return Some([a])
                     }

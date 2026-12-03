@@ -1578,3 +1578,29 @@ impl Interaction {
         return Some(acts)
     }
 }
+
+// Whether a focused editor takes the key `k` with `m` itself, before a
+// shortcut (ui/shortcuts.my): every key without ctrl, alt or the logo key
+// but the function keys and Escape (Tab and Enter are its own), and with
+// ctrl the editing ones (select all, undo, redo, the clipboard's, moving
+// by word, deleting by word).
+#test(Key.Enter, Modifiers { shift: false, ctrl: false, alt: false, meta: false })[true]
+#test(Key.Char('z'), Modifiers { shift: true, ctrl: true, alt: false, meta: false })[true]
+#test(Key.Char('s'), Modifiers { shift: false, ctrl: true, alt: false, meta: false })[false]
+#test(Key.Escape, Modifiers { shift: false, ctrl: false, alt: false, meta: false })[false]
+pub fun area_takes(k: Key, m: Modifiers) -> bool {
+    if !m.ctrl && !m.alt && !m.meta {
+        return match k {
+            F(_) | Escape | Insert | Unknown(_) => false
+            _ => true
+        }
+    }
+    if m.ctrl && !m.alt && !m.meta {
+        return match k {
+            Char(c) => c == 'a' || c == 'c' || c == 'x' || c == 'v' || c == 'z' || c == 'y'
+            Left | Right | Up | Down | Home | End | Backspace | Delete => true
+            _ => false
+        }
+    }
+    return false
+}

@@ -26,6 +26,7 @@ from .events import Interaction, find
 from .controls import Part, part
 from .overlay import LayerSpec
 from .menu import ItemSpec, item
+from .textarea import area_takes
 
 // A key with the modifiers held with it.
 #derive(Eq, Hash)
@@ -371,6 +372,9 @@ impl Interaction {
     fun shortcut_for(self, nodes: [Node], k: Key, m: Modifiers, top: int) -> Option<[Action]> {
         let fi = find(nodes, self.marks.focused)
         if fi >= 0 && !nodes[fi].disabled && takes_own(nodes[fi].handler, k, m) {
+            return None
+        }
+        if fi >= 0 && !nodes[fi].disabled && self.area_of(nodes[fi].eid) >= 0 && area_takes(k, m) {
             return None
         }
         let only = if top >= 0 && self.overlay.layers[top].modal { top } else { -1 }
