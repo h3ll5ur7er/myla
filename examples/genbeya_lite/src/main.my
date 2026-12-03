@@ -1,2 +1,70 @@
+// genbeya_lite: a desktop client for a Genbeya board and wiki.
+//
+//     myla run [repository] [--check | --load]
+//
+// `--check` prints the board check's findings as `scripts/check_tasks.py`
+// prints them; `--load` loads the board and says how long it took.
+
+import std.process as process
+import std.time as time
+from core.store import load_board, read_settings, task_files, read_sources, wiki_pages, index_of
+from core.check import check_board, summary
+
+// The board check of the repository at `root`, printed as the script
+// prints it: the errors, the warnings, the states. The exit status 1 when
+// there are errors.
+fun print_check(root: str) -> int {
+    let s = match read_settings(root) {
+        Ok(s) => s
+        Err(e) => {
+            print(e)
+            return 2
+        }
+    }
+    let files = task_files(root, s).unwrap_or([])
+    let pages = wiki_pages(root, s).unwrap_or([])
+    let r = check_board(s, read_sources(root, files), index_of(root, s, pages))
+    for f in r.errors() {
+        print(f.text)
+    }
+    for f in r.warnings() {
+        print(f.text)
+    }
+    for line in summary(s, r) {
+        print(line)
+    }
+    return if r.errors().len() > 0 { 1 } else { 0 }
+}
+
+// The board at `root` loaded, timed.
+fun print_load(root: str) -> int {
+    let t0 = time.now()
+    match load_board(root) {
+        Ok(b) => {
+            let ms = t0.elapsed().as_millis()
+            print(f"{b.tasks.len()} tasks, {b.pages.len()} pages, {b.problems.len()} problems in {ms} ms")
+            return 0
+        }
+        Err(e) => {
+            print(e)
+            return 2
+        }
+    }
+}
+
 fun main() {
+    let args = process.args()
+    var root = "."
+    var mode = ""
+    for a in args[1:] {
+        if a.starts_with("--") {
+            mode = a
+        } else {
+            root = a
+        }
+    }
+    if mode == "--check" {
+        process.exit(print_check(root))
+    }
+    process.exit(print_load(root))
 }

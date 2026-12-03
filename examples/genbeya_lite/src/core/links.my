@@ -67,10 +67,9 @@ fun span_end(line: str, i: int) -> int {
     }
     var n = run
     while n > 0 {
-        let delim = line[i:i + n]
         var k = i + n
         while k < line.len() {
-            if line[k:k + n] == delim {
+            if ticks_at(line, k, n) {
                 if k == i + n {
                     break
                 }
@@ -81,6 +80,23 @@ fun span_end(line: str, i: int) -> int {
         n -= 1
     }
     return -1
+}
+
+// Whether `n` backticks start at byte `k` (bytes, not a slice: `k` may be
+// inside a character).
+#test("a``b", 1, 2)[true]
+#test("a`é", 1, 2)[false]
+#test("`", 0, 2)[false]
+fun ticks_at(line: str, k: int, n: int) -> bool {
+    if k + n > line.len() {
+        return false
+    }
+    for j in k..k + n {
+        if line[j] != '`' {
+            return false
+        }
+    }
+    return true
 }
 
 // The references on one line (code spans left out), as `finditer` finds

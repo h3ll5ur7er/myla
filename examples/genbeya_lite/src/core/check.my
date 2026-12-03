@@ -33,6 +33,8 @@ pub struct Finding {
 pub struct Report {
     findings: [Finding],
     status_of: [str: str],
+    // every id a file has, valid or not
+    ids: [str],
 }
 
 impl Report {
@@ -123,7 +125,7 @@ pub fun check_board(s: Settings, files: [Source], index: Index) -> Report {
             warnings.extend(w)
         }
     }
-    return Report { findings: errors.concat(warnings), status_of: status_of }
+    return Report { findings: errors.concat(warnings), status_of: status_of, ids: paths_of.keys() }
 }
 
 fun err(file: str, line: int, msg: str) -> Finding {
@@ -245,6 +247,32 @@ pub fun state_counts(s: Settings, r: Report) -> str {
         }
     }
     return parts.join(", ")
+}
+
+// The script's summary: the tasks by state, the numbers below the highest
+// that no task uses (the first 40), and the totals.
+pub fun summary(s: Settings, r: Report) -> [str] {
+    var used: [int: bool] = [:]
+    var top = 0
+    for id in r.ids {
+        let n = number_of(s, id)
+        used[n] = true
+        top = top.max(n)
+    }
+    var gaps: [int] = []
+    for n in 1..top {
+        if !used.contains(n) {
+            gaps.push(n)
+        }
+    }
+    var out = [state_counts(s, r)]
+    if gaps.len() > 0 {
+        let more = if gaps.len() > 40 { ", …" } else { "" }
+        let shown = gaps[:40].map<str>((n) => f"{n}").join(", ")
+        out.push(f"{gaps.len()} unused numbers below {s.prefix}-{top}: {shown}{more}")
+    }
+    out.push(f"{r.status_of.len()} tasks, {r.errors().len()} errors, {r.warnings().len()} warnings")
+    return out
 }
 
 #test
