@@ -338,7 +338,7 @@ class ServingTests(unittest.TestCase):
         self.assertIn("error", msg)
         err = msg["error"]
         self.assertIn("index", err["message"])
-        self.assertEqual((err["file"], err["line"]), (GALLERY, 43))
+        self.assertEqual((err["file"], err["line"]), (GALLERY, 41))
         self.assertIsNone(s.next(20))
         self.assertEqual(s.close(), 1)
 

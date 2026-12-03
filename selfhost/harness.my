@@ -787,7 +787,7 @@ fun line_starts(text: str) -> [int32] {
 // `text` with the spans `spans` blanked (their characters spaces, their
 // newlines kept), so that positions in the rest stay as they were.
 #test("#main\nfun f() {}\n", [SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 6 }])["     \nfun f() {}\n"]
-fun blank_spans(text: str, spans: [SrcSpan]) -> str {
+pub fun blank_spans(text: str, spans: [SrcSpan]) -> str {
     if spans.len() == 0 { return text }
     let starts = line_starts(text)
     var sb = StringBuilder()

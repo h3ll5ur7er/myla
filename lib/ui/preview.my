@@ -209,6 +209,8 @@ pub async fun serve_model<S: Model<M, D>, M, D>(model: S, deps: D, first: [M], s
     let t0 = time.now_ns()
     w.set_clock(() => time.now_ns() - t0)
     var rt: Runtime<S, M, D> = runtime(model, deps, s.theme, s.face, px, py, s.scale)
+    // the window's first event, its size, is the runtime's already
+    let sized = await w.next_event()
     // every post to the inbox wakes the loop as the host's commands do
     rt.cx.waker = Some(Waker { n: s.bell })
     for m in first {
