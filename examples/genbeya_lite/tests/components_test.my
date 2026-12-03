@@ -1,0 +1,93 @@
+// The editing components alone (`ui.test` of each, no app around them):
+// the fields ask for exactly one line changed and nothing on a refusal;
+// the editor saves, takes a file changed on disk back, and keeps unsaved
+// edits through a conflict until told whose text to keep.
+
+import std.fs as fs
+import std.path as path
+import std.test as test
+import ui
+from std.window import Event, Key, modifiers
+from ui import by, Role
+from core.frontmatter import lines_of
+import views.fields as fields
+import views.editor as editor
+from views.editor import Out
+
+// The lines of `after` that aren't `before`'s, by number.
+fun diff(before: str, after: str) -> [int] {
+    let a = lines_of(before)
+    let b = lines_of(after)
+    var out: [int] = []
+    for i in 0..a.len().max(b.len()) {
+        if i >= a.len() || i >= b.len() || a[i] != b[i] {
+            out.push(i)
+        }
+    }
+    return out
+}
+
+#test
+async fun a_field_changed_asks_for_its_line_alone() {
+    var t = ui.test(fields.sample_fields(), ()).size(380, 400)
+    let before = t.model().task.text
+    await t.press(by.id("status-menu"))
+    await t.press(by.within(by.role(Role.Menu), by.label("in-progress")))
+    var m = t.model()
+    let asked = m.take_out()
+    assert(asked.len() == 1 && diff(before, asked[0]) == [3])
+    assert(lines_of(asked[0])[3] == "status: in-progress")
+}
+
+#test
+async fun a_refused_move_asks_for_nothing() {
+    var t = ui.test(fields.sample_fields(), ()).size(380, 400)
+    await t.press(by.id("status-menu"))
+    await t.press(by.within(by.role(Role.Menu), by.label("review")))
+    assert(t.model().out.len() == 0)
+    assert(t.find(by.id("refused")).label.starts_with("review needs"))
+    // nor while the source has unsaved changes
+    var f = fields.sample_fields()
+    f.editable = false
+    var u = ui.test(f, ()).size(380, 400)
+    await u.press(by.id("status-menu"))
+    assert(u.model().out.len() == 0 && !u.exists(by.role(Role.Menu)))
+}
+
+// The editor on a file of its own in a scratch folder.
+fun file_with(text: str) -> (str, str) {
+    let root = test.temp_dir()
+    let w = fs.write_to_file(path.join(root, "t.md"), text)
+    return (root, "t.md")
+}
+
+#test
+async fun the_editor_saves_and_says_so() {
+    let (root, rel) = file_with("# Page\n")
+    var t = ui.test(editor.opened(root, rel, false, "# Page\n", editor.Mode.Source, (s) => false), ()).size(600, 400)
+    await t.press(by.role(Role.TextArea))
+    await t.key(.End, modifiers(false, true, false, false))
+    await t.send(Event.Text("More."))
+    assert(t.model().dirty() && t.exists(by.id("unsaved")))
+    await t.press(by.id("save"))
+    await t.settle()
+    assert(fs.read_to_string(path.join(root, rel)).expect("read") == "# Page\nMore.")
+    var m = t.model()
+    assert(!m.dirty() && m.take_out() == [Out.Wrote("# Page\nMore.")])
+}
+
+#test
+async fun the_editor_keeps_unsaved_edits_over_a_change_on_disk_until_told() {
+    let (root, rel) = file_with("A\n")
+    var t = ui.test(editor.opened(root, rel, false, "A\n", editor.Mode.Source, (s) => false), ()).size(600, 400)
+    let w = fs.write_to_file(path.join(root, rel), "B\n")
+    await t.press(by.role(Role.TextArea))
+    await t.key(.End, modifiers(false, true, false, false))
+    await t.send(Event.Text("x"))
+    // the pause looks at the file: theirs differs, and there is an edit
+    await t.settle()
+    assert(t.exists(by.id("conflict")) && t.model().source == "A\nx")
+    await t.press(by.id("theirs"))
+    var m = t.model()
+    assert(m.source == "B\n" && !m.dirty() && m.take_out() == [Out.Wrote("B\n")])
+}
