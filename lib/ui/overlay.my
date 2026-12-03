@@ -692,20 +692,6 @@ fun has_layer(ls: [LayerInfo], eid: int) -> bool {
 
 // ---- events -----------------------------------------------------------------
 
-// The index of the topmost node under `(x, y)` points that is drawn (not
-// hidden), whether it takes input or not; -1 for none.
-fun under(nodes: [Node], x: float, y: float) -> int {
-    var i = nodes.len()
-    while i > 0 {
-        i -= 1
-        let n = nodes[i]
-        if !n.hidden && n.rect.contains(x, y) && n.clip.contains(x, y) {
-            return i
-        }
-    }
-    return -1
-}
-
 // Whether the node `i` is one of the layer `l`'s.
 fun in_layer(l: LayerInfo, i: int) -> bool {
     return i >= l.start && i <= l.end
@@ -897,9 +883,7 @@ impl Interaction {
         match e {
             PointerButton(Left, true, px, py) => {
                 let h = hit(nodes, px / k, py / k)
-                // on the layer: the tree's, also where nothing takes input
-                // (a divider, a disclosure mark, a draggable, MYLA-1305)
-                if self.layer_with(h, bottom, top) >= 0 || self.layer_with(under(nodes, px / k, py / k), bottom, top) >= 0 {
+                if self.layer_with(h, bottom, top) >= 0 {
                     return None
                 }
                 // used up, its release too

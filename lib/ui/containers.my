@@ -737,14 +737,33 @@ impl Interaction {
         }
     }
 
-    // The divider under `(x, y)` points (its reach), or 0.
+    // Before the layers (which use up a press on what takes no input inside
+    // them): a divider held takes the pointer; a press on a divider or a
+    // disclosure mark inside the top layer (or anywhere when none is open)
+    // is the panes'. None: the event goes on.
+    fun pane_held(var self, nodes: [Node], e: Event, k: float) -> Option<[Action]> {
+        if self.scroll.panes.held > 0 {
+            return self.pane_event(nodes, e, k)
+        }
+        if let PointerButton(Left, true, px, py) = e {
+            if self.grip_at(nodes, px / k, py / k) > 0 {
+                return self.pane_event(nodes, e, k)
+            }
+            return self.disclosure_press(nodes, px / k, py / k)
+        }
+        return None
+    }
+
+    // The divider under `(x, y)` points (its reach) inside the top layer
+    // when one is open, or 0.
     fun grip_at(self, nodes: [Node], x: float, y: float) -> int {
         var i = nodes.len()
         while i > 0 {
             i -= 1
             let n = nodes[i]
             if !n.hidden && !n.disabled && self.scroll.panes.grips.contains(n.eid) && n.rect.contains(x, y) && n.clip.contains(x, y) {
-                return n.eid
+                let (lo, hi) = self.source_bounds(nodes.len())
+                return if i >= lo && i <= hi { n.eid } else { 0 }
             }
         }
         return 0
@@ -772,6 +791,10 @@ impl Interaction {
             i -= 1
             let n = nodes[i]
             if n.tag == "disclosure" && !n.hidden && !n.disabled && n.rect.outset(4.0).contains(x, y) && n.clip.contains(x, y) {
+                let (lo, hi) = self.source_bounds(nodes.len())
+                if i < lo || i > hi {
+                    return None
+                }
                 // its tree: the nearest list around it that is one
                 var p = n.parent
                 while p >= 0 {
