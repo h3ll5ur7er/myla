@@ -38,12 +38,12 @@
 from std.window import Event, Key, Button, Modifiers
 from .geometry import Size, Point, Rect, Proposal, rect, size, point
 from .theme import Color
-from .view import View, Kind, Env, Role, Action, view_of, vstack, with_env
+from .view import View, Kind, Env, Role, Action, ButtonState, view_of, vstack, hstack, text, spacer, button, no_action, prominent, with_env
 from .binding import Binding
 from .layout import Engine, Node, Op, Outline, Handler
 from .element import Matcher, matcher, no_marks, no_element
 from .events import Interaction, hit, find, next_focus
-from .controls import Part, part
+from .controls import Part, part, bordered
 from .menu import MenuSpec, ItemSpec, GlyphShape, Opened, is_menu_key, type_ahead, TYPE_AHEAD_NS
 
 // Where an overlay goes: below, above or beside its anchor (flipped to the
@@ -59,7 +59,7 @@ pub enum LayerKind { Popover, Dialog, Sheet, Alert, Palette, Menu, Tooltip }
 // A layer open by a binding (internal): how it is dismissed (the binding
 // set to false), where it goes, whether it is modal, the label of what is
 // focused when it opens ("": the first element that takes focus), and
-// what Escape does when not the dismissal.
+// what Escape and Enter do when not the dismissal and the focused button.
 pub struct Presented {
     kind: LayerKind,
     dismiss: Action,
@@ -67,6 +67,7 @@ pub struct Presented {
     modal: bool,
     initial: str,
     cancel: Option<Action>,
+    accept: Option<Action>,
 }
 
 // A layer view's settings (internal; the functions and modifiers make
@@ -92,6 +93,7 @@ pub struct LayerInfo {
     rect: Rect,
     dismiss: Option<Action>,
     cancel: Option<Action>,
+    accept: Option<Action>,
     return_to: int,
     eids: [int],
     initial: str,
@@ -108,6 +110,7 @@ pub struct Pending {
     modal: bool,
     dismiss: Option<Action>,
     cancel: Option<Action>,
+    accept: Option<Action>,
     initial: str,
 }
 
@@ -206,7 +209,7 @@ impl View {
     // `content` in a panel beside the view (`placement`) while the binding
     // is true; a press outside or Escape sets it to false. Not modal.
     fun popover(self, is_presented: Binding<bool>, placement: Placement = Placement.Below, content: [View] = []) -> View {
-        let p = Presented { kind: LayerKind.Popover, dismiss: is_presented.set(false), placement: placement, modal: false, initial: "", cancel: None }
+        let p = Presented { kind: LayerKind.Popover, dismiss: is_presented.set(false), placement: placement, modal: false, initial: "", cancel: None, accept: None }
         return presented(self, is_presented, p, panel(one(content, 8)))
     }
 
@@ -214,15 +217,89 @@ impl View {
     // true, over the dimmed window, which takes no input meanwhile;
     // Escape sets it to false.
     fun dialog(self, is_presented: Binding<bool>, content: [View] = []) -> View {
-        let p = Presented { kind: LayerKind.Dialog, dismiss: is_presented.set(false), placement: Placement.Center, modal: true, initial: "", cancel: None }
+        let p = Presented { kind: LayerKind.Dialog, dismiss: is_presented.set(false), placement: Placement.Center, modal: true, initial: "", cancel: None, accept: None }
         return presented(self, is_presented, p, panel(one(content, 8)))
     }
 
     // A dialog at the top of the window, centred across.
     fun sheet(self, is_presented: Binding<bool>, content: [View] = []) -> View {
-        let p = Presented { kind: LayerKind.Sheet, dismiss: is_presented.set(false), placement: Placement.Top, modal: true, initial: "", cancel: None }
+        let p = Presented { kind: LayerKind.Sheet, dismiss: is_presented.set(false), placement: Placement.Top, modal: true, initial: "", cancel: None, accept: None }
         return presented(self, is_presented, p, panel(one(content, 8)))
     }
+
+    // An alert at the window's centre while the binding is true: a title,
+    // a message, buttons in a row (none: an OK that closes it). Each
+    // button closes it after its action; Enter presses the default one,
+    // Escape the cancel one; the window behind is dimmed and takes no
+    // input.
+    fun alert(self, title: str, message: str, is_presented: Binding<bool>, buttons: [AlertButton] = []) -> View {
+        let close = is_presented.set(false)
+        let given = if buttons.len() > 0 { buttons } else { [alert_button("OK", no_action(), role: ButtonRole.Default)] }
+        // the default: the one so marked, else the last that doesn't cancel
+        var def = -1
+        for i in 0..given.len() {
+            if given[i].role != ButtonRole.Cancel {
+                def = i
+            }
+        }
+        for i in 0..given.len() {
+            if given[i].role == ButtonRole.Default {
+                def = i
+            }
+        }
+        var cancel: Option<Action> = None
+        var accept: Option<Action> = None
+        var row: [View] = [spacer()]
+        for i in 0..given.len() {
+            let b = given[i]
+            let a = then(b.action, close)
+            if b.role == ButtonRole.Cancel {
+                cancel = Some(a)
+            }
+            if i == def {
+                accept = Some(a)
+            }
+            let style = if b.role == ButtonRole.Destructive { destructive } else if i == def { prominent } else { bordered }
+            row.push(button(b.title, a).button_style(style))
+        }
+        let content = vstack(spacing: 12, alignment: .Leading) {
+            text(title).font(.Headline)
+            if message.len() > 0 {
+                text(message).foreground(.SecondaryText)
+            }
+            hstack(spacing: 8, children: row)
+        }
+        .padding(16)
+        .frame(width: 280)
+        let p = Presented { kind: LayerKind.Alert, dismiss: close, placement: Placement.Center, modal: true,
+                            initial: if def >= 0 { given[def].title } else { "" }, cancel: cancel, accept: accept }
+        return presented(self, is_presented, p, panel(content))
+    }
+}
+
+// What a button of an alert is for: the default one is pressed by Enter
+// and drawn prominent, the cancel one by Escape, a destructive one in the
+// danger colour.
+#derive(Eq, Hash)
+pub enum ButtonRole { Normal, Default, Cancel, Destructive }
+
+// A button of an alert.
+pub struct AlertButton {
+    title: str,
+    action: Action,
+    role: ButtonRole,
+}
+
+pub fun alert_button(title: str, action: Action, role: ButtonRole = ButtonRole.Normal) -> AlertButton {
+    return AlertButton { title: title, action: action, role: role }
+}
+
+// A destructive button's look: the bordered one, its label in the danger
+// colour.
+fun destructive(s: ButtonState) -> View {
+    var t = s
+    t.label = s.label.foreground(Color.Danger)
+    return bordered(t)
 }
 
 // A layer kind's name: its view's tag and its content's in the tree.
@@ -348,7 +425,7 @@ impl Engine {
                     self.place(kids[0], e, r, index, depth + 1, clip)
                 }
                 if kids.len() > 1 {
-                    self.queue_layer(v.eid, p.kind, kids[1], e, r, p.placement, p.modal, Some(p.dismiss), p.cancel, p.initial)
+                    self.queue_layer(v.eid, p.kind, kids[1], e, r, p.placement, p.modal, Some(p.dismiss), p.cancel, p.accept, p.initial)
                 }
                 return part(Role.Group, "", "", Handler.Inert, false)
             }
@@ -360,9 +437,9 @@ impl Engine {
     // `initial` the label focused when it opens ("": the first that takes
     // focus, "-": none).
     fun queue_layer(var self, eid: int, kind: LayerKind, content: View, e: Env, anchor: Rect, placement: Placement, modal: bool,
-                    dismiss: Option<Action>, cancel: Option<Action>, initial: str) {
+                    dismiss: Option<Action>, cancel: Option<Action>, accept: Option<Action>, initial: str) {
         self.overlay.pending.push(Pending { eid: eid, kind: kind, content: content, env: e, anchor: anchor, placement: placement,
-                                            modal: modal, dismiss: dismiss, cancel: cancel, initial: initial })
+                                            modal: modal, dismiss: dismiss, cancel: cancel, accept: accept, initial: initial })
     }
 
     // The contents waiting placed after the whole tree of a window of `w`
@@ -411,7 +488,7 @@ impl Engine {
                 }
             }
             layers.push(LayerInfo { eid: p.eid, kind: p.kind, start: start, end: end, content: top, modal: p.modal, rect: r,
-                                    dismiss: p.dismiss, cancel: p.cancel, return_to: back, eids: eids, initial: p.initial })
+                                    dismiss: p.dismiss, cancel: p.cancel, accept: p.accept, return_to: back, eids: eids, initial: p.initial })
         }
         self.overlay.pending = []
         self.place_floating(e, window)
@@ -688,6 +765,11 @@ impl Interaction {
             Key(key, mods, true) => {
                 if key == Key.Escape {
                     return Some(self.dismiss(top))
+                }
+                if key == Key.Enter {
+                    if let Some(a) = l.accept {
+                        return Some([a])
+                    }
                 }
                 if l.modal {
                     if key == Key.Tab {

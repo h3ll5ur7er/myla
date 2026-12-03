@@ -251,7 +251,7 @@ impl Engine {
                     // menu opens at the pointer
                     let a = if m.sub { r.moved(0.0, -4.0) } else if m.context { rect(o.at.x, o.at.y, 0.0, 0.0) } else { r }
                     self.queue_layer(v.eid, LayerKind.Menu, kids[1], e, a, if m.sub { Placement.Trailing } else { Placement.Below },
-                                     false, None, None, if o.by_key { "" } else { "-" })
+                                     false, None, None, None, if o.by_key { "" } else { "-" })
                 }
                 return part(Role.Group, "", "", Handler.Inert, false)
             }
