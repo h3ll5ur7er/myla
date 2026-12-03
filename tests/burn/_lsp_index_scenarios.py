@@ -287,7 +287,9 @@ class RenameScenarios(IndexHelpers):
         self.assertEqual(self.rename(uri, 1, 7, "MAX"), {"doc.my": [(1, 6, 11, "MAX"), (3, 12, 17, "MAX"), (4, 14, 19, "MAX")]})
         self.assertEqual(self.rename(uri, 8, 10, "words"), {"doc.my": [(0, 19, 21, "words"), (8, 10, 12, "words")]})
         # a module imported without an alias is named by its file
-        self.assertIn("module", self.rename(self.open("import std.text\n", "m.my"), 0, 12, "t"))
+        self.write("geo.my", "pub fun f() -> int {\n    return 1\n}\n")
+        m = self.open("import geo\nfun main() {\n    print(geo.f())\n}\n", "m.my")
+        self.assertIn("module geo.my", self.rename(m, 2, 11, "g"))
 
     def test_trait_methods(self):
         text = ("trait Shape {\n    fun area(self) -> int\n}\n"                                     # 0-2
@@ -348,7 +350,7 @@ class WorkspaceSymbolScenarios(IndexHelpers):
         self.write("geo.my", "pub struct Square { side: int }\npub fun square_area(s: Square) -> int {\n"
                              "    return s.side * s.side\n}\nfun other() {}\n")
         self.open("fun main() {}\n")
-        found = self.symbols("sqar")
+        found = self.symbols("sq_ar")
         self.assertEqual([(s["name"], s["kind"], self.short(s["location"]["uri"])) for s in found],
                          [("square_area", 12, "geo.my")])
         self.assertEqual(found[0]["location"]["range"], rng(1, 8, 19))

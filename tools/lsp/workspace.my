@@ -10,17 +10,19 @@ from std.fs import read_to_string, list_dir, is_dir
 from ...selfhost.lexer import lex
 from ...selfhost.parser import parse_source
 from ...selfhost.loader import normalize
-from .symbols import Symbol, SymKind, Range, outline_parsed, priority, start_key
+from .symbols import Symbol, SymKind, Range, outline_parsed, priority, start_key, kind_eq
 from .features import Location, index_identifiers
 from .resolve import local_ranges
 from .text import lines_of
 
-// A declaration in some file.
-pub struct Entry { name: str, kind: SymKind, detail: str, path: str, range: Range }
+// A declaration in some file; `container`: the type or trait it is a member
+// of ("" for none).
+pub struct Entry { name: str, kind: SymKind, detail: str, path: str, range: Range, container: str }
 
 // What a file's text gives, kept while the text stays the same: its
-// declarations, its identifiers by name, and which of them are locals.
-struct Cached { text: str, entries: [Entry], idents: [str: [Range]], locals: [int: bool] }
+// declarations (`fields` apart: they complete only after a `.`), its
+// identifiers by name, and which of them are locals.
+struct Cached { text: str, entries: [Entry], fields: [Entry], idents: [str: [Range]], locals: [int: bool] }
 
 pub struct Workspace {
     roots: [str],
@@ -44,21 +46,30 @@ fun indexable(k: SymKind) -> bool {
 // identifiers (when it lexes) and which are locals (when it parses).
 fun analyse(path: str, text: str) -> Cached {
     var entries: [Entry] = []
+    var fields: [Entry] = []
     var locals: [int: bool] = [:]
     let toks = match lex(text) {
         Ok(t) => t,
-        Err(d) => { return Cached { text: text, entries: entries, idents: [:], locals: locals } },
+        Err(d) => { return Cached { text: text, entries: entries, fields: fields, idents: [:], locals: locals } },
     }
     match parse_source(text, 0) {
         Ok(parsed) => {
-            for s in outline_parsed(text, toks, parsed.program) {
-                if indexable(s.kind) { entries.push(Entry { name: s.name, kind: s.kind, detail: s.detail, path: path, range: s.selection }) }
+            let symbols = outline_parsed(text, toks, parsed.program)
+            for s in symbols {
+                var container = ""
+                if s.parent >= 0 { container = symbols[s.parent].name }
+                let e = Entry { name: s.name, kind: s.kind, detail: s.detail, path: path, range: s.selection, container: container }
+                if indexable(s.kind) {
+                    entries.push(e)
+                } else if kind_eq(s.kind, SymKind.Field) {
+                    fields.push(e)
+                }
             }
             for r in local_ranges(path, text, toks, parsed.program) { locals[start_key(r)] = true }
         },
         Err(d) => {},
     }
-    return Cached { text: text, entries: entries, idents: index_identifiers(lines_of(text), toks), locals: locals }
+    return Cached { text: text, entries: entries, fields: fields, idents: index_identifiers(lines_of(text), toks), locals: locals }
 }
 
 // Directories the scan doesn't enter: version control, builds, fetched
@@ -153,6 +164,17 @@ impl Workspace {
         var out: [Entry] = []
         for path in self.files(extra) {
             for e in self.entries_for(path, overrides) { out.push(e) }
+        }
+        return out
+    }
+
+    // The declarations of the files, fields too (for workspace symbols).
+    fun all_declarations(var self, overrides: [str: str], extra: [str]) -> [Entry] {
+        var out: [Entry] = []
+        for path in self.files(extra) {
+            let c = self.cached(path, overrides)
+            for e in c.entries { out.push(e) }
+            for e in c.fields { out.push(e) }
         }
         return out
     }

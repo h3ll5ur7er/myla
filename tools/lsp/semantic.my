@@ -5,14 +5,19 @@
 // lowering adds tokens that aren't in the source: `format`, `(`, `,`, `)`).
 // Strings get their extent from the source, an f-string in pieces around its
 // holes (whose tokens are real), and comments, which the lexer drops, are
-// found between the tokens. Identifiers are classified by what the outline
-// declares and by their neighbours: a call, a method call, a field after
-// `.`, an attribute after `#`, an import path, a PascalCase type name.
+// found between the tokens. An identifier is classified by what it resolves
+// to where the document parses (MYLA-1262: the server passes the classes of
+// the resolution's positions, `def_class`); else, and where nothing
+// resolves, by what the outline declares and by its neighbours: a call, a
+// method call, a field after `.`, an attribute after `#`, an import path, a
+// PascalCase type name.
 
 from ...selfhost.lexer import lex, spec_colon
 from ...selfhost.tokens import Token, TokenKind
 from .symbols import Symbol, SymKind, document_symbols
-from .text import lines_of
+from .resolve import Def, DefKind
+from .symbols import Range
+from .text import lines_of, Pos
 
 // The legend's token types, in order (the indices below).
 pub fun token_types() -> [str] {
@@ -22,7 +27,7 @@ pub fun token_types() -> [str] {
 }
 
 pub fun token_modifiers() -> [str] {
-    return ["declaration", "readonly"]
+    return ["declaration", "readonly", "defaultLibrary"]
 }
 
 const T_NAMESPACE: int32 = 0
@@ -30,6 +35,8 @@ const T_TYPE: int32 = 1
 const T_ENUM: int32 = 2
 const T_INTERFACE: int32 = 3
 const T_STRUCT: int32 = 4
+const T_TYPE_PARAMETER: int32 = 5
+const T_PARAMETER: int32 = 6
 const T_VARIABLE: int32 = 7
 const T_PROPERTY: int32 = 8
 const T_ENUM_MEMBER: int32 = 9
@@ -43,6 +50,37 @@ const T_OPERATOR: int32 = 16
 const T_DECORATOR: int32 = 17
 const M_DECLARATION: int32 = 1
 const M_READONLY: int32 = 2
+const M_DEFAULT_LIBRARY: int32 = 4
+
+// What a resolved identifier is colored as (MYLA-1262), `type * 8 +
+// modifiers`: by what it refers to (`d`), whether it is where that is
+// declared, whether that is the standard or UI library's.
+#test(Def { name: "n", path: "/a.my", range: Range { start: Pos { line: 0, character: 0 }, end: Pos { line: 0, character: 1 } }, kind: DefKind.Param, detail: "", ty: "" }, true, false)[49]
+#test(Def { name: "k", path: "/a.my", range: Range { start: Pos { line: 0, character: 0 }, end: Pos { line: 0, character: 1 } }, kind: DefKind.Local("let"), detail: "", ty: "" }, false, false)[58]
+#test(Def { name: "f", path: "<myla>/std/io.my", range: Range { start: Pos { line: 0, character: 0 }, end: Pos { line: 0, character: 1 } }, kind: DefKind.Global(SymKind.Function), detail: "", ty: "" }, false, true)[84]
+pub fun def_class(d: Def, declared: bool, library: bool) -> int32 {
+    var mods = 0
+    if declared { mods += M_DECLARATION }
+    if library { mods += M_DEFAULT_LIBRARY }
+    let ty = match d.kind {
+        DefKind.Global(k) => match k {
+            SymKind.Constant => T_VARIABLE,
+            _ => type_of_symbol(k),
+        },
+        DefKind.Local(k) => T_VARIABLE,
+        DefKind.Param => T_PARAMETER,
+        DefKind.TypeParam => T_TYPE_PARAMETER,
+        DefKind.Module => T_NAMESPACE,
+    }
+    // a constant and a `let` (a binding, a loop's variable) don't change
+    match d.kind {
+        DefKind.Global(SymKind.Constant) => { mods += M_READONLY },
+        DefKind.Local(k) => { if k == "let" { mods += M_READONLY } },
+        _ => {},
+    }
+    if ty < 0 { return -1 }
+    return ty * 8 + mods
+}
 
 // A colored piece of a line: bytes start..end of line `line` (0-based).
 struct Span { line: int32, start: int32, end: int32, ty: int32, mods: int32 }
@@ -130,12 +168,12 @@ fun type_of_symbol(k: SymKind) -> int32 {
     }
 }
 
-fun names_of(source: str) -> Names {
+fun names_of(symbols: [Symbol]) -> Names {
     var n = Names { types: [:], variants: [:], consts: [:], fields: [:], decls: [:] }
     n.types["Option"] = T_ENUM
     n.types["Result"] = T_ENUM
     for v in ["Some", "None", "Ok", "Err"] { n.variants[v] = true }
-    for s in document_symbols(source) {
+    for s in symbols {
         let t = type_of_symbol(s.kind)
         if t >= 0 {
             // selection ranges are UTF-16; the key uses the line and the UTF-16 start
@@ -184,6 +222,13 @@ fun is_builtin_type(s: str) -> bool {
 
 // The encoded semantic tokens of `source`; none when it doesn't lex.
 pub fun semantic_tokens(source: str) -> [int64] {
+    return semantic_tokens_by(source, [:], None)
+}
+
+// … with the identifiers at the positions `classes` names ("line:character",
+// 0-based UTF-16) colored as it says (`def_class`), and `symbols` the
+// outline when it is known.
+pub fun semantic_tokens_by(source: str, classes: [str: int32], symbols: Option<[Symbol]>) -> [int64] {
     var none: [int64] = []
     let toks = match lex(source) {
         Ok(t) => t,
@@ -192,7 +237,10 @@ pub fun semantic_tokens(source: str) -> [int64] {
     let lines = lines_of(source)
     var ascii: [bool] = []
     for l in lines { ascii.push(is_ascii(l)) }
-    let names = names_of(source)
+    let names = match symbols {
+        Some(xs) => names_of(xs),
+        None => names_of(document_symbols(source)),
+    }
     var spans: [Span] = []
     var covered: [[Span]] = []          // per line: what tokens and literals cover
     for l in lines {
@@ -260,8 +308,15 @@ pub fun semantic_tokens(source: str) -> [int64] {
                 var u = p.start
                 if !ascii[p.line] { u = utf16_of(lines[p.line], p.start) }
                 let key = format("{}:{}", p.line, u)
+                let class = match classes.get(key) {
+                    Some(c) => c,
+                    None => -1,
+                }
                 if name == "_" {
                     ty = T_KEYWORD
+                } else if class >= 0 {
+                    ty = class / 8
+                    mods = class % 8
                 } else if names.decls.contains(key) {
                     ty = names.decls[key]
                     mods = M_DECLARATION

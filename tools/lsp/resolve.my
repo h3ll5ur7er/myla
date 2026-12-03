@@ -58,12 +58,15 @@ pub struct Use { range: Range, def: Def }
 // outline; `deps`: the other files whose outlines or tokens it read (what it
 // means depends on them, MYLA-1260); `links`: the trait methods its impls
 // implement.
+// `unresolved`: the identifiers after a `.` that resolved to nothing (a
+// member of a value whose type isn't known), each with a `Def` that only
+// names it.
 pub struct Resolution { uses: [Use], defs: [Def], ok: bool, known: [str: Outline], completion: Completion,
-                        symbols: [Symbol], deps: [str], links: [Link] }
+                        symbols: [Symbol], deps: [str], links: [Link], unresolved: [Use] }
 
-// A method of an impl of a trait (`method`) and the trait's method it
-// implements (`member`).
-pub struct Link { member: Def, method: Def }
+// A method of an impl of the trait `owner` (`method`) and the trait's method
+// it implements (`member`).
+pub struct Link { owner: str, member: Def, method: Def }
 
 // What completes at the asked position: `found` when an identifier is
 // there; `member` when it follows a `.`, with the receiver's members (when
@@ -104,6 +107,7 @@ struct Resolver {
     ret: str,                      // the result type of the function being walked
     read: [str: bool],             // the other files whose outlines or tokens were read
     links: [Link],
+    unresolved: [Use],
 }
 
 // A file's tokens and line index, while its text is the same.
@@ -121,7 +125,7 @@ pub fun resolve(path: str, source: str, opts: LoadOptions, known: [str: Outline]
 // resolve, also telling what completes at `want` (the start of the
 // identifier there).
 pub fun resolve_at(path: str, source: str, opts: LoadOptions, known: [str: Outline], want: Pos) -> Resolution {
-    let none = Resolution { uses: [], defs: [], ok: false, known: known, completion: no_completion(), symbols: [], deps: [], links: [] }
+    let none = Resolution { uses: [], defs: [], ok: false, known: known, completion: no_completion(), symbols: [], deps: [], links: [], unresolved: [] }
     let toks = match lex(source) {
         Ok(t) => t,
         Err(d) => { return none },
@@ -163,7 +167,7 @@ fun resolve_parsed(path: str, source: str, toks: [Token], program: Program, opts
         if !kind_is_impl(sym.kind) { defs.push(sym_def(path, sym)) }
     }
     var r = Resolver { path: path, opts: opts, toks: idents, lines: line_index(source), scopes: [], globals: globals_of(path, symbols), modules: [:], known: known, methods: [:], with_methods: [:], self_type: "", want: want, completion: no_completion(), uses: [], defs: defs, used: [:], source: source, lexed: [:],
-                       expected: "", ret: "", read: [:], links: [] }
+                       expected: "", ret: "", read: [:], links: [], unresolved: [] }
     r.add_methods(path, symbols)
     if imports {
         for d in program.decls { r.import_decl(d) }
@@ -174,7 +178,8 @@ fun resolve_parsed(path: str, source: str, toks: [Token], program: Program, opts
     for f in r.read.keys() {
         if f != path { deps.push(f) }
     }
-    return Resolution { uses: r.uses, defs: r.defs, ok: true, known: r.known, completion: r.completion, symbols: symbols, deps: deps.sorted(), links: r.links }
+    return Resolution { uses: r.uses, defs: r.defs, ok: true, known: r.known, completion: r.completion, symbols: symbols, deps: deps.sorted(), links: r.links,
+                       unresolved: r.unresolved }
 }
 
 fun sym_def(path: str, s: Symbol) -> Def {
@@ -861,7 +866,7 @@ impl Resolver {
             for d in self.defs {
                 if d.name == m.name && d.range.start.line == at.line && d.range.start.character == at.character {
                     for t in members {
-                        if t.name == m.name { self.links.push(Link { member: t, method: d }) }
+                        if t.name == m.name { self.links.push(Link { owner: tr, member: t, method: d }) }
                     }
                 }
             }
@@ -1379,6 +1384,9 @@ impl Resolver {
         if pick >= 0 && !self.used.contains(k) {
             self.used[k] = true
             self.uses.push(Use { range: self.range_of(k), def: members[pick] })
+        } else if pick < 0 && !self.used.contains(k) {
+            let r = self.range_of(k)
+            self.unresolved.push(Use { range: r, def: Def { name: field, path: "", range: r, kind: DefKind.Local("member"), detail: "", ty: "" } })
         }
     }
 

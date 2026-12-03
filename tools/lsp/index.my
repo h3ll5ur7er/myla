@@ -1,0 +1,162 @@
+// index.my: what every file of the workspace refers to, by resolution
+// (MYLA-1260). Each file is resolved as the open document is (resolve.my:
+// scopes, imports by the loader's rules, re-exports, the receiver's type),
+// and the index keeps, while its text and what it imports stay the same, for
+// every declaration another file can name (all but locals and type
+// parameters) the ranges that refer to it. References and rename read it.
+//
+// A declaration is its file's path and its name token's start (`def_key`); a
+// module is its file at 0:0. A file is resolved again when its text changes,
+// or when one of the files it read (`deps`) now outlines differently
+// (`fingerprint`). A file that doesn't parse contributes nothing. The server
+// (server.my, `refresh_index`) reads the files and resolves the stale ones,
+// answering other requests between files.
+
+from .resolve import Resolution, Def, DefKind, Link, is_global
+from .symbols import Symbol, SymKind, Range, start_key, lsp_kind
+from .text import Pos
+
+// What the index keeps of one file, while `text` is its text and the files
+// in `deps` have the fingerprints `prints`.
+pub struct Indexed {
+    text: str,
+    ok: bool,                      // it parsed
+    refs: [str: [Range]],          // declaration (def_key) -> the ranges here that refer to it
+    members: [str: [Range]],       // a name -> the identifiers after a `.` here that resolved to nothing
+    shorthand: [int: bool],        // the field patterns `P { x }` (start_key): a field's name and a binding's
+    links: [Link],                 // the trait methods its impls implement
+    deps: [str],
+    prints: [uint64],
+}
+
+pub struct Index { files: [str: Indexed] }
+
+pub fun new_index() -> Index {
+    return Index { files: [:] }
+}
+
+// A declaration's key: its file and the start of its name.
+#test(Def { name: "f", path: "/w/a.my", range: Range { start: Pos { line: 2, character: 8 }, end: Pos { line: 2, character: 9 } }, kind: DefKind.Param, detail: "", ty: "" })["/w/a.my\t2:8"]
+pub fun def_key(d: Def) -> str {
+    return f"{d.path}\t{d.range.start.line}:{d.range.start.character}"
+}
+
+// Whether a use of `d` in one file can be a use of it in another: not a
+// local or a type parameter (a parameter can, by a named argument, D317).
+#test(DefKind.Local("let"))[false]
+#test(DefKind.Param)[true]
+pub fun crosses_files(k: DefKind) -> bool {
+    return match k {
+        DefKind.Local(s) => false,
+        DefKind.TypeParam => false,
+        _ => true,
+    }
+}
+
+// What the index keeps of a file whose text `text` resolved to `r`, its
+// dependencies having the fingerprints `prints` (in `r.deps`' order).
+pub fun entry_of(text: str, r: Resolution, prints: [uint64]) -> Indexed {
+    var refs: [str: [Range]] = [:]
+    var fields: [int: bool] = [:]
+    for u in r.uses {
+        if crosses_files(u.def.kind) {
+            let k = def_key(u.def)
+            if !refs.contains(k) {
+                var none: [Range] = []
+                refs[k] = none
+            }
+            refs[k].push(u.range)
+        }
+        match u.def.kind {
+            DefKind.Global(SymKind.Field) => { fields[start_key(u.range)] = true },
+            _ => {},
+        }
+    }
+    // a field pattern's name that binds too, `P { x }`
+    var shorthand: [int: bool] = [:]
+    for d in r.defs {
+        match d.kind {
+            DefKind.Local(k) => {
+                if fields.contains(start_key(d.range)) { shorthand[start_key(d.range)] = true }
+            },
+            _ => {},
+        }
+    }
+    var members: [str: [Range]] = [:]
+    for m in r.unresolved {
+        if !members.contains(m.def.name) {
+            var none: [Range] = []
+            members[m.def.name] = none
+        }
+        members[m.def.name].push(m.range)
+    }
+    return Indexed { text: text, ok: r.ok, refs: refs, members: members, shorthand: shorthand, links: r.links, deps: r.deps, prints: prints }
+}
+
+// An entry for a file that doesn't parse: nothing refers from it.
+pub fun unparsed_entry(text: str) -> Indexed {
+    return Indexed { text: text, ok: false, refs: [:], members: [:], shorthand: [:], links: [], deps: [], prints: [] }
+}
+
+// What a module offers its importers, as a number that changes when that
+// does: its outline (names, kinds, where each name is, signatures) and the
+// lines with which a facade passes names on.
+pub fun fingerprint(text: str, symbols: [Symbol]) -> uint64 {
+    var h = Hasher { state: 0 }
+    for s in symbols {
+        h = h.add_str(s.name).add_str(s.detail).add_i64(lsp_kind(s.kind)).add_i32(s.parent)
+        h = h.add_i32(s.selection.start.line).add_i32(s.selection.start.character)
+    }
+    if text.contains("pub from") || text.contains("pub import") {
+        for line in text.split("\n") {
+            let t = line.trim()
+            if t.starts_with("pub from") || t.starts_with("pub import") { h = h.add_str(t) }
+        }
+    }
+    return h.finish()
+}
+
+impl Index {
+    // Where the files of the index refer to the declaration `key`, by file.
+    fun uses_of(self, key: str) -> [(str, Range)] {
+        var out: [(str, Range)] = []
+        for path in self.files.keys().sorted() {
+            match self.files[path].refs.get(key) {
+                Some(rs) => { for r in rs { out.push((path, r)) } },
+                None => {},
+            }
+        }
+        return out
+    }
+
+    // The links of every impl to the trait methods it implements.
+    fun links(self) -> [Link] {
+        var out: [Link] = []
+        for path in self.files.keys() {
+            for l in self.files[path].links { out.push(l) }
+        }
+        return out
+    }
+
+    // The files whose resolution depends on the file `path`, read directly or
+    // through others, and `path` itself.
+    fun dependents(self, path: str) -> [str: bool] {
+        var out: [str: bool] = [:]
+        out[path] = true
+        var grew = true
+        while grew {
+            grew = false
+            for p in self.files.keys() {
+                if !out.contains(p) {
+                    for d in self.files[p].deps {
+                        if out.contains(d) && !out.contains(p) {
+                            out[p] = true
+                            grew = true
+                        }
+                    }
+                }
+            }
+        }
+        return out
+    }
+}

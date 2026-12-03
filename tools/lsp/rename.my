@@ -1,0 +1,156 @@
+// rename.my: what a rename needs besides the index (MYLA-1261): whether a
+// new name may be given, the edits as text, and where a position goes when
+// the edits before it on its line change their lengths. The server
+// (server.my, `rename`) finds the edits from the index and checks that the
+// renamed program means what it meant (a trial resolution of each changed
+// file).
+
+from ...selfhost.lexer import lex
+from ...selfhost.tokens import TokenKind, soft_keywords
+from ...selfhost.builtins import builtin_codes
+from .symbols import Range
+from .text import Pos, lines_of
+
+// An edit of one name: the range it replaces in the file `path` and the
+// text it puts there.
+pub struct Edit { path: str, range: Range, text: str }
+
+// Why `name` can't be a new name ("" when it can): a keyword (the lexer's,
+// and the soft ones, D337), anything that isn't one identifier, `_`, the
+// name of a builtin for a top-level declaration (`top`), a built-in type's
+// for a type (`a_type`).
+#test("total", true, false)[""]
+#test("fun", false, false)["'fun' is a keyword"]
+#test("defer", false, false)["'defer' is a keyword"]
+#test("1x", false, false)["'1x' is not an identifier"]
+#test("a-b", false, false)["'a-b' is not an identifier"]
+#test("", false, false)["'' is not an identifier"]
+#test("_", false, false)["'_' binds nothing: it is no name"]
+#test("print", true, false)["'print' is a builtin's name"]
+#test("print", false, false)[""]
+#test("int", false, true)["'int' is a built-in type's name"]
+#test("größe", false, false)[""]
+pub fun name_problem(name: str, top: bool, a_type: bool) -> str {
+    if soft_keywords().contains(name) { return f"'{name}' is a keyword" }
+    if name == "_" { return "'_' binds nothing: it is no name" }
+    let toks = match lex(name) {
+        Ok(t) => t,
+        Err(e) => { return f"'{name}' is not an identifier" },
+    }
+    var real: [TokenKind] = []
+    var lexeme = ""
+    for t in toks {
+        if t.kind != TokenKind.EOF && t.kind != TokenKind.NEWLINE {
+            real.push(t.kind)
+            lexeme = t.lexeme
+        }
+    }
+    if real.len() != 1 { return f"'{name}' is not an identifier" }
+    if real[0] != TokenKind.IDENT {
+        if lexeme == name && is_word(name) { return f"'{name}' is a keyword" }
+        return f"'{name}' is not an identifier"
+    }
+    if lexeme != name { return f"'{name}' is not an identifier" }
+    if a_type && (name == "int" || name == "float" || name == "char") { return f"'{name}' is a built-in type's name" }
+    if top && builtin_codes().contains(name) { return f"'{name}' is a builtin's name" }
+    return ""
+}
+
+// Whether `s` is all letters, digits and `_` (ASCII), as a keyword is.
+#test("fun")[true]
+#test("1x")[true]
+#test("a-b")[false]
+fun is_word(s: str) -> bool {
+    for i in 0..s.len() {
+        let c = s[i]
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_') { return false }
+    }
+    return s.len() > 0
+}
+
+// The UTF-16 length of `s`.
+#test("größe")[5]
+#test("😀a")[3]
+pub fun units(s: str) -> int32 {
+    var n = 0
+    for c in s {
+        n += 1
+        if (c as int32) > 65535 { n += 1 }
+    }
+    return n
+}
+
+// Where each line of `text` starts (bytes), split as `lines_of` splits it.
+#test("a\nbc\r\nd")[[0, 2, 6]]
+#test("")[[0]]
+fun line_starts(text: str) -> [int32] {
+    var out: [int32] = [0]
+    var i = 0
+    while i < text.len() {
+        let c = text[i]
+        if c == '\n' || c == 13u8 {
+            if c == 13u8 && i + 1 < text.len() && text[i + 1] == '\n' { i += 1 }
+            out.push(i + 1)
+        }
+        i += 1
+    }
+    return out
+}
+
+// The byte of `text` at the UTF-16 position `p` (clamped to its line).
+fun byte_at(text: str, starts: [int32], p: Pos) -> int32 {
+    if p.line < 0 || p.line >= starts.len() { return text.len() }
+    var i = starts[p.line]
+    var u = 0
+    while i < text.len() && u < p.character {
+        let c = text[i]
+        if c == '\n' || c == 13u8 { return i }
+        if c >= 240u8 { u += 2 } else if c < 128u8 || c >= 192u8 { u += 1 }
+        i += 1
+        // to the end of the code point
+        while i < text.len() && text[i] >= 128u8 && text[i] < 192u8 { i += 1 }
+    }
+    return i
+}
+
+// The text of `text` in the range `r` (one line).
+#test("ab größe c", Range { start: Pos { line: 0, character: 3 }, end: Pos { line: 0, character: 8 } })["größe"]
+pub fun text_in(text: str, r: Range) -> str {
+    let starts = line_starts(text)
+    return text[byte_at(text, starts, r.start):byte_at(text, starts, r.end)]
+}
+
+// `text` with the edits `edits` (of one file, not overlapping) made.
+#test("let a = a + b", [Edit { path: "", range: Range { start: Pos { line: 0, character: 4 }, end: Pos { line: 0, character: 5 } }, text: "xy" }, Edit { path: "", range: Range { start: Pos { line: 0, character: 8 }, end: Pos { line: 0, character: 9 } }, text: "xy" }])["let xy = xy + b"]
+pub fun apply(text: str, edits: [Edit]) -> str {
+    let starts = line_starts(text)
+    var spans: [(int32, int32, str)] = []
+    for e in edits { spans.push((byte_at(text, starts, e.range.start), byte_at(text, starts, e.range.end), e.text)) }
+    let sorted = spans.sorted_by((a: (int32, int32, str), b: (int32, int32, str)) => a.0 < b.0)
+    var sb = StringBuilder()
+    var at = 0
+    for sp in sorted {
+        if sp.0 >= at {
+            sb.append(text, at, sp.0)
+            sb.append(sp.2)
+            at = sp.1
+        }
+    }
+    sb.append(text, at, text.len())
+    return sb.build()
+}
+
+// Where the position `p` of a file is after the edits `edits` of that file:
+// further along its line by what the edits before it there added.
+#test(Pos { line: 0, character: 12 }, [Edit { path: "", range: Range { start: Pos { line: 0, character: 4 }, end: Pos { line: 0, character: 5 } }, text: "xyz" }])[Pos { line: 0, character: 14 }]
+#test(Pos { line: 1, character: 12 }, [Edit { path: "", range: Range { start: Pos { line: 0, character: 4 }, end: Pos { line: 0, character: 5 } }, text: "xyz" }])[Pos { line: 1, character: 12 }]
+#test(Pos { line: 0, character: 4 }, [Edit { path: "", range: Range { start: Pos { line: 0, character: 4 }, end: Pos { line: 0, character: 5 } }, text: "xyz" }])[Pos { line: 0, character: 4 }]
+pub fun shifted(p: Pos, edits: [Edit]) -> Pos {
+    var c = p.character
+    for e in edits {
+        if e.range.start.line == p.line && e.range.end.character <= p.character {
+            c += units(e.text) - (e.range.end.character - e.range.start.character)
+        }
+    }
+    return Pos { line: p.line, character: c }
+}
