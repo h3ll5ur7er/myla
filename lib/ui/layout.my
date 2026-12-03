@@ -209,6 +209,15 @@ fun outline(r: Rect, radius: float) -> Outline {
     return Outline { rect: r, radius: radius.min(r.width / 2.0).min(r.height / 2.0).max(0.0), oval: false }
 }
 
+// Whether a text breaks a word wider than its width inside it: prose (a
+// text with a space) does, so a column of it never grows past its pane;
+// a label of one word doesn't, so a squeezed button keeps its word whole.
+#test("ui: test_website.Reference.a_long_name")[true]
+#test("Labels")[false]
+pub fun breaks_words(s: str) -> bool {
+    return s.contains(" ")
+}
+
 impl Engine {
     // ---- measuring ------------------------------------------------------
 
@@ -226,7 +235,11 @@ impl Engine {
             Some(f) => {
                 var opts = font.layout_options().with_line_height((e.theme.text.line_height as float32) / 100.0f32)
                 if let Some(width) = w {
-                    opts = opts.with_max_width((width * k + 0.01) as float32)
+                    // in prose (a text of several words) a word wider than
+                    // the width breaks inside it, as the painter breaks it,
+                    // so a column of paragraphs fits its pane; a label of
+                    // one word keeps it whole, as a stack sizes labels
+                    opts = opts.with_max_width((width * k + 0.01) as float32).with_break_words(breaks_words(s))
                 }
                 if e.line_limit > 0 {
                     opts = opts.with_max_lines(e.line_limit).with_truncation(font.Truncation.End)

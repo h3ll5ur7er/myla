@@ -137,6 +137,8 @@ pub enum SaveError {
     // the file on disk isn't the text the edit was made to
     ChangedOnDisk
     Io(str)
+    // a new file's name is taken
+    Exists
 }
 
 impl Format for SaveError {
@@ -144,6 +146,7 @@ impl Format for SaveError {
         return match self {
             ChangedOnDisk => "the file changed on disk since it was read"
             Io(msg) => msg
+            Exists => "a file of that name is there already"
         }
     }
 }
@@ -162,9 +165,15 @@ pub fun save(root: str, rel: str, was: str, text: str) -> Result<Stamp, SaveErro
         }
         Err(e) => { return Err(SaveError.Io(f"{rel}: {e}")) }
     }
+    return write_beside(root, rel, text)
+}
+
+// `text` written as the file `rel` below `root`: beside it first, then
+// renamed over it.
+fun write_beside(root: str, rel: str, text: str) -> Result<Stamp, SaveError> {
+    let full = path.join(root, rel)
     let dir = path.parent(full).unwrap_or(".")
-    let name = path.file_name(full).unwrap_or(rel)
-    let beside = path.join(dir, f".{name}.saving")
+    let beside = path.join(dir, f".{path.file_name(full).unwrap_or(rel)}.saving")
     if let Err(e) = fs.write_to_file(beside, text) {
         return Err(SaveError.Io(f"{rel}: {e}"))
     }
@@ -176,6 +185,19 @@ pub fun save(root: str, rel: str, was: str, text: str) -> Result<Stamp, SaveErro
         Some(st) => Ok(st)
         None => Err(SaveError.Io(f"{rel}: written but can't be read back"))
     }
+}
+
+// A new file `rel` below `root` (its folders made) holding `text`, never
+// over one that is there: written beside and renamed, as `save` writes.
+pub fun create(root: str, rel: str, text: str) -> Result<Stamp, SaveError> {
+    let full = path.join(root, rel)
+    if fs.exists(full) {
+        return Err(SaveError.Exists)
+    }
+    if let Err(e) = fs.make_dir_all(path.parent(full).unwrap_or(".")) {
+        return Err(SaveError.Io(f"{rel}: {e}"))
+    }
+    return write_beside(root, rel, text)
 }
 
 // A whole board read at once (the app reads it in steps, `load_board` is

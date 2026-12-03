@@ -151,3 +151,35 @@ fun truetype_text_wraps_and_truncates() {
     test.expect_eq(cut.height, one.height)
     same(boxes(layout_of(text("Hello world"), 400, 100, e)), ["text 163,42 75x17"])
 }
+
+#test
+fun a_word_wider_than_the_width_offered_breaks_inside() {
+    // a stack is as wide as its widest child: a word that didn't break made
+    // a column of text wider than its pane, and every line in it was cut at
+    // the pane's edge (genbeya_lite's task pane, MYLA-1307)
+    let e = with_font()
+    let word = "test_website.Reference.test_the_ui_library_s_page_names_every_public_item"
+    let v = vstack(spacing: 0, alignment: .Leading) {
+        text("A short line.")
+        text("fails when one is missing: " + word)
+    }
+    .frame(width: 120, alignment: .TopLeading)
+    let rs = layout_of(v, 120, 400, e)
+    for r in rs {
+        test.expect(r.rect.width <= 120.0)
+    }
+    test.expect(rs[^1].rect.height > 17.0 * 3.0)
+}
+
+#test
+fun a_label_of_one_word_is_never_broken() {
+    // a button's label squeezed in a row stays whole (it overflows, as
+    // before): only prose breaks a word, genbeya_lite's filter bar showed
+    // "Label" over "s" when every text did
+    let e = with_font()
+    let v = text("Labels").frame(width: 20, alignment: .TopLeading)
+    let rs = layout_of(v, 20, 100, e)
+    test.expect_eq(rs[0].rect.height, 17.0)
+    let p = text("a Labels").frame(width: 20, alignment: .TopLeading)
+    test.expect(layout_of(p, 20, 100, e)[0].rect.height > 17.0 * 2.0)
+}

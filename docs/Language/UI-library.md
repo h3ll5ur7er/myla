@@ -47,7 +47,7 @@ A `View` is one non-generic value (D351): what it is (`kind`), the modifiers app
 
 | Function | Does |
 | --- | --- |
-| `text(s: str) -> View` | Text in the environment's font and foreground, wrapped at the width it is offered |
+| `text(s: str) -> View` | Text in the environment's font and foreground, wrapped at the width it is offered; in prose (a text with a space) a word wider than that width breaks between clusters, a one-word label stays whole |
 | `image(img: Image8) -> View` | An image, a pixel to a point |
 | `rectangle() -> View`, `rounded(radius: int) -> View`, `capsule() -> View`, `circle() -> View` | Shapes: they take the space they are offered and fill it with the foreground colour |
 | `spacer(min: int = 0) -> View` | Flexible space along its stack's axis, at least `min` points |
@@ -442,7 +442,7 @@ An `Env` for them comes from `env(theme, scale, face)` in `ui.view` (not in the 
 - `ui.app`: `Input` (a message or a job's end, as the inbox holds them), `Runtime` and `runtime` (a run's state, which the driver works step by step: its methods `dirty`, `stale`, `apply`, `drain`, `take`, `start_jobs`, `event`, `rebuild`, `frame`), `face_of` (the font a run uses); the runtime's `tick` (the frame clock moved on, a rebuild when something drawn by it is due).
 - `ui.view`: `Kind` and `Mod` (a view's kind and its modifiers), `Axis`, `Shape`, `StackSpec`, `FrameSpec`, `view_of`, `env`, `env_inside`, `env_with`, `toggle_of`, `field_of`, `slider_of` (the controls without a binding).
 - `ui.element`: `Element`, `Marks`, `Matcher` (with `resolve`), `no_marks`, `no_element`, `matcher`, `flatten`, `eids`: the element tree and matching (D353).
-- `ui.layout`: `Outline`, `TextRun`, `Op` and `Handler` (the display list), `Node`, `FieldState`, `Engine` (with `text_size`, `size_of`, `size_at`, `kind_size`, `look_size`, `stack_sizes`, `place`), `engine`, `bitmap_scale`, `lay_out`, `NEVER` (no time: nothing drawn changes with the clock).
+- `ui.layout`: `breaks_words` (whether a text breaks a word wider than its width: prose, a text with a space, does), `Outline`, `TextRun`, `Op` and `Handler` (the display list), `Node`, `FieldState`, `Engine` (with `text_size`, `size_of`, `size_at`, `kind_size`, `look_size`, `stack_sizes`, `place`), `engine`, `bitmap_scale`, `lay_out`, `NEVER` (no time: nothing drawn changes with the clock).
 - `ui.paint`: `Painter` (with `text_layout`, `run_op`, `run_ops`, `paint_region`, `paint_ops`, `paint_all`), `painter`, `device`, `op_bounds`, `node_bounds`, `merged`, `damage`; `in_order` (the operations in painting order), `solid_pixels`, `aligned`, `hiding_fill` and `around` (a region's part an opaque rectangle hides, and the bands around it, MYLA-1326).
 - `ui.events`: `Interaction` (with `mark`, `field`, `edit`, `handle`, `key`), `interaction`, `hit`, `find`, `focus_order`, `next_focus`, `slider_value`, `insert`, `semantics`, `describe`.
 - `ui.test`: `test_face`, `difference`, `check_picture`; `ui.by`: `role_name`, `matches`.

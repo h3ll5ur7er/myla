@@ -1,11 +1,14 @@
-// Navigation: where following a reference leads. A task opens on the
-// board (by its file: ids can be shared), a page in the wiki; a file or a
-// reference that names nothing leaves the window where it is and says why.
+// Navigation: where following a reference leads, and the one guard every
+// way of leaving goes through. A task opens on the board (by its file: ids
+// can be shared), a page in the wiki; a file or a reference that names
+// nothing leaves the window where it is and says why.
 
 import std.fs as fs
 import std.path as path
 from core.task import Task
 from core.wiki import Index, Resolved, Page, page_names, resolve
+from core.body import is_external
+from app.history import Place
 
 #derive(Eq)
 pub enum Destination {
@@ -29,10 +32,57 @@ pub fun destination(prefix: str, tasks: [Task], pages: [Page], exists: (str) -> 
     return match resolve(ix, target) {
         Task(id) => Destination.Task(tasks.find((t) => t.id == id).map<str>((t) => t.path).unwrap_or(""))
         Page(p, _) => Destination.Page(p)
-        // SEAM (wave 2, MYLA-1307): a file opens in the editor
+        // SEAM (MYLA-1362): a file of the repository opens in the editor
         File(f, _) => Destination.Stay(f"{f} is a file: files open in a later version")
-        Here(_) => Destination.Stay("a heading of this page")
+        // SEAM (MYLA-1363): the rendering can't scroll to a heading yet
+        Here(_) => Destination.Stay("a heading of this page: the rendering can't scroll to it yet")
         Missing => Destination.Stay(f"[[{target}]] names no task, page or file")
+    }
+}
+
+// Where a link of a rendering leads: an external one nowhere (std can't
+// open a browser), anything else as a reference does.
+pub fun link_destination(prefix: str, tasks: [Task], pages: [Page], exists: (str) -> bool, target: str) -> Destination {
+    if is_external(target) {
+        return Destination.Stay(f"{target} is outside the repository: the app can't open a browser")
+    }
+    return destination(prefix, tasks, pages, exists, target)
+}
+
+// The ways of leaving what the window shows, each carried out through one
+// guard (`guard`): while a file has unsaved changes, it asks first. Every
+// navigation is a place gone to through the app's door (a card, the
+// pane's Close and Escape, the sidebar, an epic from the wiki, the tree,
+// a link, a search's hit, the palette's Open) or a step back or forward.
+#derive(Eq)
+pub enum Leave {
+    Go(Place)
+    // back (true) or forward
+    Travel(bool)
+}
+
+// Every way of leaving, for the tests that each is guarded.
+pub fun every_way() -> [Leave] {
+    return [Leave.Go(Place.Board("tasks/X-1.md")), Leave.Go(Place.Board("")), Leave.Go(Place.Wiki("Home")),
+            Leave.Go(Place.Search("x")), Leave.Travel(true), Leave.Travel(false)]
+}
+
+// What the guard decides: go now, or ask about the unsaved changes first.
+#derive(Eq)
+pub enum Go {
+    Now(Leave)
+    Ask(Leave)
+}
+
+pub fun guard(unsaved: bool, to: Leave) -> Go {
+    return if unsaved { Go.Ask(to) } else { Go.Now(to) }
+}
+
+#test
+fun with_unsaved_changes_every_way_of_leaving_asks() {
+    for w in every_way() {
+        assert(guard(true, w) == Go.Ask(w))
+        assert(guard(false, w) == Go.Now(w))
     }
 }
 

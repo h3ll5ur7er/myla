@@ -1,68 +1,76 @@
-// A wiki page: its title, its text (plain until text can be rendered from
-// Markdown: SEAM, wave 2, MYLA-1306) and its references as buttons below.
-// A component with a job of its own: opening a page reads its file in a
-// job, whose answer comes back through the context the app gave it
-// (`cx.map(Msg.Page)`), so the app never sees the reading.
+// A wiki page: its path, and its file rendered from Markdown or edited as
+// source, the same editor as a task's (`views/editor.my`): links
+// navigate, ctrl+s saves, a file changed on disk is seen. Opening a page
+// reads its file in a job of the component's own, whose answer comes back
+// through the context the app gave it (`cx.map(Msg.Page)`), so the app
+// never sees the reading; what the app acts on (a link followed, the file
+// written) it takes from the editor's `out`.
 
-import std.fs as fs
 import ui
-from ui import Model, Context, Job, View, vstack, text, divider, scroll_view, progress_indeterminate
-from core.links import links_in
-from views.references import references
+from ui import Model, Context, Job, View, INFINITY, vstack, hstack, text, spacer, button, progress_indeterminate
+import views.editor as editor
+from views.editor import Out, read
 
 pub struct State {
     // below the wiki root, without `.md`; "" for none
     path: str,
     title: str,
-    text: str,
     loading: bool,
     error: str,
+    // whether a reference names nothing: the app's, given to the editor
+    names_nothing: (str) -> bool,
+    editor: editor.State,
 }
 
 #derive(Eq)
 pub enum Msg {
-    // the page `path`, whose file is `file`, opened
-    Open(str, str, str)
+    // the page `path` titled `title`, the file `rel` below `root`, opened
+    Open(str, str, str, str)
     Read(str, Result<str, str>)
-    Follow(str)
+    Editor(editor.Msg)
+    // "New page" pressed (the app opens its dialog)
+    New
 }
 
 pub fun no_page() -> State {
-    return State { path: "", title: "", text: "", loading: false, error: "" }
+    return State { path: "", title: "", loading: false, error: "", names_nothing: (t) => false, editor: editor.closed() }
 }
 
-// A file's text, or why it can't be read.
-pub fun read_page(file: str) -> Result<str, str> {
-    return match fs.read_to_string(file) {
-        Ok(t) => Ok(t)
-        Err(e) => Err(f"{file}: {e}")
+impl State {
+    fun take_out(var self) -> [Out] {
+        return self.editor.take_out()
     }
 }
 
 impl Model<Msg, ()> for State {
     fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
         match msg {
-            Open(path, title, file) => {
+            Open(path, title, root, rel) => {
                 self.path = path
                 self.title = title
-                self.text = ""
                 self.error = ""
                 self.loading = true
+                let mode = self.editor.mode
+                self.editor = editor.opened(root, rel, false, "", mode, self.names_nothing)
                 let p = path
-                return [cx.perform(async () => read_page(file), (r) => Msg.Read(p, r))]
+                let file = self.editor.full()
+                return [cx.perform(async () => read(file), (r) => Msg.Read(p, r))]
             }
             Read(path, r) => {
                 // an answer for a page left since is dropped
                 if path == self.path {
                     self.loading = false
                     match r {
-                        Ok(t) => { self.text = t }
+                        Ok(t) => {
+                            self.editor.loaded(t)
+                        }
                         Err(e) => { self.error = e }
                     }
                 }
             }
-            // the app follows references
-            Follow(_) => {}
+            Editor(m) => { return self.editor.update(m, cx.map(Msg.Editor)) }
+            // the app opens the dialog
+            New => {}
         }
         return []
     }
@@ -74,41 +82,30 @@ impl Model<Msg, ()> for State {
                 .padding(16)
                 .fill(alignment: .Top)
         }
-        return scroll_view(spacing: 0) {
-            vstack(spacing: 10, alignment: .Leading) {
-                text(self.title)
-                    .font(.Title)
+        return vstack(spacing: 6, alignment: .Leading) {
+            hstack(spacing: 8) {
                 text(self.path)
                     .font(.Caption)
                     .foreground(.SecondaryText)
-                divider()
-                if self.loading {
-                    progress_indeterminate()
+                    .id("page-path")
+                if self.editor.dirty() {
+                    editor.unsaved_mark()
                 }
-                if self.error.len() > 0 {
-                    text(self.error).foreground(.Danger)
-                }
-                text(without_title(self.text, self.title))
-                    .font(.Callout)
-                    .id("page-text")
-                references(links_in(self.text, 0), (target) => cx.send(.Follow(target)))
+                spacer()
+                button("New page", cx.send(.New))
+                    .button_style(ui.bordered)
+                    .id("new-page")
             }
-            .padding(16)
-            .frame(max_width: ui.INFINITY, alignment: .TopLeading)
+            if self.loading {
+                progress_indeterminate()
+            }
+            if self.error.len() > 0 {
+                text(self.error).foreground(.Danger)
+            }
+            self.editor.body(cx.map(Msg.Editor))
         }
+        .padding(top: 10, leading: 12, bottom: 0, trailing: 12)
         .id("wiki-page")
+        .frame(max_width: INFINITY, max_height: INFINITY, alignment: .TopLeading)
     }
-}
-
-// A page's text without its first line when that is the `# Title` shown
-// above it already.
-#test("# Home\n\nText.\n", "Home")["Text."]
-#test("Text.", "Home")["Text."]
-#test("# Other\nText.", "Home")["# Other\nText."]
-pub fun without_title(text: str, title: str) -> str {
-    let t = text.trim()
-    if let Some(rest) = t.strip_prefix(f"# {title}\n") {
-        return rest.trim()
-    }
-    return t
 }

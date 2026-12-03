@@ -40,11 +40,12 @@ async fun ticking_a_box_writes_that_line_alone() {
     let before = fs.read_to_string(path.join(root, file)).expect("read")
     await t.press(by.id(f"card-{file}"))
     await t.press(by.label("Tick writes the file"))
-    // the task shows the tick at once; the file is written by a job
-    assert(t.model().pane.news == "Saving…")
+    // the file is written by a job; the pane shows the saved state
+    assert(t.model().pane.editor.news == "Saving…")
+    assert(t.exists(by.within(by.id(f"card-{file}"), by.text("1/3"))))
     assert(fs.read_to_string(path.join(root, file)).expect("read") == before)
     await t.settle()
-    assert(t.model().pane.news == "Saved")
+    assert(t.model().pane.editor.news == "Saved")
     let after = fs.read_to_string(path.join(root, file)).expect("read")
     let a = lines_of(before)
     let b = lines_of(after)
@@ -70,9 +71,10 @@ async fun a_file_changed_on_disk_is_not_overwritten() {
     let w = fs.write_to_file(path.join(root, file), theirs)
     await t.press(by.label("Hidden columns left out"))
     await t.settle()
-    assert(t.model().pane.news == "Not saved: the file changed on disk since it was read")
+    // nothing was unsaved: their text is loaded, the tick not made
+    assert(t.model().pane.editor.news == "The file changed on disk: reloaded")
     assert(fs.read_to_string(path.join(root, file)).expect("read") == theirs)
-    // the tick is taken back on the screen too
+    assert(t.model().pane.task.expect("task").text == theirs)
     assert(t.exists(by.within(by.id(f"card-{file}"), by.text("2/4"))))
 }
 
@@ -80,18 +82,18 @@ async fun a_file_changed_on_disk_is_not_overwritten() {
 async fun references_lead_from_a_task_to_a_page_and_back() {
     var t = app(fixture_root())
     await t.press(by.id("card-tasks/Board/DEMO-2.md"))
-    await t.press(by.id("ref-Guide/Workflow"))
+    await t.press(by.within(by.id("rendered"), by.label("Guide/Workflow")))
     assert(t.model().sidebar.section == sidebar.Section.Wiki)
     // the page is read by the page's own job
     await t.settle()
-    assert(t.find(by.id("page-text")).label.contains("backlog, todo, in-progress"))
-    await t.press(by.id("ref-DEMO-5"))
+    assert(t.tree().contains("backlog, todo, in-progress"))
+    await t.press(by.within(by.id("rendered"), by.label("DEMO-5")))
     assert(t.model().open == "tasks/Board/DEMO-5.md")
     assert(t.model().sidebar.section == sidebar.Section.Board)
     // a reference to nothing says so and stays
     await t.press(by.id("card-tasks/Editor/DEMO-8.md"))
-    await t.press(by.id("ref-No such page"))
-    assert(t.find(by.id("notice")).label == "[[No such page]] names no task, page or file")
+    await t.press(by.within(by.id("rendered"), by.label("DEMO-99")))
+    assert(t.find(by.id("notice")).label == "[[DEMO-99]] names no task, page or file")
 }
 
 #test

@@ -15,6 +15,8 @@
 //                       --font PATH, --size=WxH, --watch=MS): the end-to-end tests'
 //     --picture=OUT     a PNG of the window (with --open=FILE, --wiki[=TITLE], --scene=WHAT, --dark, --size=WxH;
 //                       WHAT as app/headless.my's `picture` takes it)
+//     --edit-pictures=DIR   PNGs of editing the task --open=FILE (writes nothing else)
+//     --measure-edit    typing into a 500-line task (writes tasks/MYLA-99999.md: use a copy)
 
 import std.process as process
 import std.io as io
@@ -27,6 +29,7 @@ from core.store import read_settings, task_files, read_sources, wiki_pages, inde
 from core.check import check_board, summary
 from app.model import Msg, app_at, window_title
 from app.headless import summary as headless_summary, picture, measure, test_font
+from app.edit_headless import edit_pictures, measure_editing
 from app.bench import bench
 
 // The board check of the repository at `root`, printed as the script
@@ -72,6 +75,18 @@ fun option(args: [str], name: str, on: str) -> str {
     return ""
 }
 
+// Each line, or why there are none.
+fun print_lines(r: Result<[str], str>) {
+    match r {
+        Ok(lines) => {
+            for l in lines {
+                print(l)
+            }
+        }
+        Err(e) => io.eprintln(e)
+    }
+}
+
 // The repository among the arguments: the first that is no option nor an
 // option's value (`--font PATH`, the host's).
 #test(["--font", "f.ttf", "repo", "--automation"])["repo"]
@@ -112,6 +127,15 @@ async fun main() {
     }
     if option(args, "headless", "on").len() > 0 {
         print(await headless_summary(root, 1280, 800))
+        return
+    }
+    let edit_dir = option(args, "edit-pictures", ".")
+    if edit_dir.len() > 0 {
+        print_lines(await edit_pictures(root, option(args, "open", ""), edit_dir))
+        return
+    }
+    if option(args, "measure-edit", "on").len() > 0 {
+        print_lines(await measure_editing(root))
         return
     }
     if option(args, "measure", "on").len() > 0 {

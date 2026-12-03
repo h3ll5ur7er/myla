@@ -10,6 +10,7 @@ from ui import Context, Command, command
 from core.settings import Settings
 from core.task import Task
 from core.workflow import Verdict, can_move
+import views.editor as editor
 
 // What a command asks the app for.
 #derive(Eq)
@@ -32,6 +33,13 @@ pub enum Do {
     Undo
     // the board check's findings shown or hidden
     Findings
+    // MYLA-1307: the file shown saved, its changes dropped, shown as
+    // rendered, source or both; a new task or page
+    Save
+    Revert
+    ShowAs(editor.Mode)
+    NewTask
+    NewPage
 }
 
 // What the commands depend on.
@@ -46,6 +54,11 @@ pub struct Facts {
     can_forward: bool,
     filtered: bool,
     can_undo: bool,
+    // MYLA-1307: a file is shown in an editor (the pane's task, the wiki's
+    // page), how, and whether it has unsaved changes
+    editing: bool,
+    mode: editor.Mode,
+    unsaved: bool,
 }
 
 // The words of a move's command, and whether it may run, from the rules.
@@ -85,6 +98,18 @@ pub fun commands_of(f: Facts, cx: Context<Do, ()>) -> [Command] {
             }
         }
     }
+    if f.editing {
+        out.push(command("save", "Save the file", cx.send(.Save)).shortcut("ctrl+s").enabled(f.unsaved))
+        out.push(command("revert", "Revert the file's unsaved changes", cx.send(.Revert)).enabled(f.unsaved))
+        let toggled = if f.mode == editor.Mode.Rendered { editor.Mode.Source } else { editor.Mode.Rendered }
+        out.push(command("toggle-source", if toggled == editor.Mode.Source { "Edit the source" } else { "Show it rendered" }, cx.send(.ShowAs(toggled)))
+            .shortcut("ctrl+e"))
+        for m in [editor.Mode.Rendered, editor.Mode.Source, editor.Mode.Both] {
+            out.push(command(f"show:{editor.mode_title(m)}", f"Show the file: {editor.mode_title(m)}", cx.send(.ShowAs(m))).enabled(m != f.mode))
+        }
+    }
+    out.push(command("new-task", "New task…", cx.send(.NewTask)).shortcut("ctrl+n"))
+    out.push(command("new-page", "New page…", cx.send(.NewPage)))
     for t in f.tasks {
         out.push(command(f"open:{t.path}", f"Open {t.id}: {t.title}", cx.send(.Open(t.path))))
     }

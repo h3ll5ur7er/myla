@@ -141,7 +141,7 @@ async fun the_palette_moves_a_task_only_as_the_rules_allow() {
     await t.key(Key.Enter)
     await t.settle()
     let text = fs.read_to_string(path.join(root, "tasks/DEMO-1.md")).expect("read")
-    assert(front_of(text).and_then((f) => get(f, "status")) == Some("review"), f"{t.model().notice} / {t.model().pane.news} / {t.model().palette}")
+    assert(front_of(text).and_then((f) => get(f, "status")) == Some("review"), f"{t.model().notice} / {t.model().pane.editor.news} / {t.model().palette}")
     assert(t.model().board.columns[3].cards.any((c) => c.key == "tasks/DEMO-1.md"), "the card")
 }
 

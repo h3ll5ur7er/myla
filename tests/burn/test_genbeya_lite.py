@@ -180,7 +180,7 @@ class EndToEnd(unittest.TestCase):
         a.type("workflow")
         a.wait_for(lambda t: any(n["id"] == "search-status" and "page" in n["label"] and not n["label"].startswith("Searching") for n in t), "the search's end")
         a.press(a.find(id="hit-page:Guide/Workflow"))
-        a.wait_for(lambda t: any(n["id"] == "page-text" and "backlog, todo, in-progress" in n["label"] for n in t), "the page")
+        a.wait_for(lambda t: any("backlog, todo, in-progress" in n["label"] for n in t), "the page")
         # back: the search again, then the board with its filter
         a.key("Left", "alt")
         a.wait_for(lambda t: any(n["id"] == "search-field" for n in t), "back to the search")
@@ -197,7 +197,7 @@ class EndToEnd(unittest.TestCase):
         a.key("Escape")
         # someone adds the evidence; the app sees it, and the palette offers the move
         self.write(rel, self.read(rel) + "\n## Evidence\n\nThe columns show.\n")
-        a.wait_for(lambda t: any(n["id"] == "body" and "## Evidence" in n["label"] for n in t), "the change seen")
+        a.wait_for(lambda t: any(n["label"] == "The columns show." for n in t), "the change seen")
         a.key("k", "ctrl")
         a.type("move demo-2 to review")
         a.wait_for(lambda t: any(n["label"] == "Move DEMO-2 to review" for n in t), "the move offered")
@@ -226,8 +226,9 @@ class EndToEnd(unittest.TestCase):
 
     def test_monkey(self) -> None:
         """Seeded random events for a while: no runtime error, every file
-        still reads, and a file changed only where an action changes one
-        (a box's line, the status line)."""
+        still reads as a task with its id and a state of the board (any
+        line may change: the fields, the title and the source are
+        editable, MYLA-1307)."""
         a = self.app
         seed = int(os.environ.get("GENBEYA_MONKEY_SEED", "1310"))
         seconds = float(os.environ.get("GENBEYA_MONKEY_SECONDS", "20"))
@@ -260,12 +261,92 @@ class EndToEnd(unittest.TestCase):
             if text == old:
                 continue
             self.assertIn(front_field(text, "status"), STATUSES + [front_field(old, "status")], f"seed {seed}: {rel}")
-            o, t = old.split("\n"), text.split("\n")
-            self.assertEqual(len(o), len(t), f"seed {seed}: {rel} gained or lost lines")
-            for i in range(len(o)):
-                if o[i] != t[i]:
-                    box = re.sub(r"\[[ xX]\]", "[]", o[i]) == re.sub(r"\[[ xX]\]", "[]", t[i])
-                    self.assertTrue(box or o[i].startswith("status:"), f"seed {seed}: {rel} line {i + 1}: {o[i]!r} → {t[i]!r}")
+            self.assertEqual(front_field(text, "id"), front_field(old, "id"), f"seed {seed}: {rel}'s id")
+
+    # --- editing (MYLA-1307) ----------------------------------------------------
+
+    def open_and_type(self, rel: str, text: str) -> None:
+        """The task in `rel` opened, its source shown (ctrl+e), `text`
+        typed at its end: unsaved."""
+        a = self.app
+        a.press(self.card(rel))
+        a.wait_for(lambda t: any(n["id"] == "title" for n in t), "the task open")
+        a.key("e", "ctrl")
+        a.press(self.wait_find(role="textarea"))
+        a.key("End", "ctrl")
+        a.type(text)
+        a.wait_for(lambda t: any(n["id"] == "dirty" for n in t), "the unsaved mark")
+
+    def wait_find(self, **query: str) -> Node:
+        """The one element `query` names, once the tree shows it."""
+        self.app.wait_for(lambda t: any(Driven.matches(n, query.get("role"), query.get("label"), query.get("id"), None) for n in t), str(query))
+        return self.app.find(**query)
+
+    def asked(self) -> None:
+        self.app.wait_for(lambda t: any(n["label"] == "Unsaved changes" for n in t), "the question about unsaved changes")
+
+    def answer(self, label: str) -> None:
+        a = self.app
+        dialog = [n for n in a.tree() if n["role"] == "button" and n["label"] == label]
+        # the alert's button is the last of that label (the pane has a Save too)
+        a.press(dialog[-1])
+
+    def test_the_source_edited_and_saved_is_the_file(self) -> None:
+        rel = "tasks/Board/DEMO-4.md"
+        self.open_and_type(rel, "Typed in the source.")
+        self.assertEqual(self.read(rel), self.before[rel])
+        self.app.key("s", "ctrl")
+        self.app.wait_until(lambda: self.read(rel) == self.before[rel] + "Typed in the source.", "the file saved")
+        self.app.wait_for(lambda t: not any(n["id"] == "dirty" for n in t), "the mark gone")
+
+    def test_leaving_with_unsaved_changes_save_writes_then_goes(self) -> None:
+        rel = "tasks/Board/DEMO-4.md"
+        self.open_and_type(rel, "Saved on leaving.")
+        self.app.press(self.card("tasks/Board/DEMO-2.md"))
+        self.asked()
+        self.answer("Save")
+        self.app.wait_until(lambda: self.read(rel).endswith("Saved on leaving."), "the file saved")
+        self.app.wait_for(lambda t: any(n["id"] == "title" and n["label"] == "Show the workflow's columns side by side" for n in t), "the other task")
+
+    def test_leaving_with_unsaved_changes_discard_and_cancel(self) -> None:
+        a = self.app
+        rel = "tasks/Board/DEMO-4.md"
+        self.open_and_type(rel, "Dropped.")
+        a.press(a.find(id="close"))
+        self.asked()
+        self.answer("Cancel")
+        a.wait_for(lambda t: not any(n["label"] == "Unsaved changes" for n in t), "the question closed")
+        self.assertTrue(a.exists(id="dirty"))
+        a.press(a.find(role="button", label="Wiki"))
+        self.asked()
+        self.answer("Discard")
+        a.wait_for(lambda t: any(n["id"] == "page-path" for n in t), "the wiki")
+        self.assertEqual(self.files(), self.before)
+
+    def test_a_status_refused_writes_nothing_and_one_allowed_its_line(self) -> None:
+        a = self.app
+        rel = "tasks/Board/DEMO-4.md"
+        a.press(self.card(rel))
+        a.press(self.wait_find(id="status-menu"))
+        a.press(self.wait_find(role="item", label="review"))
+        a.wait_for(lambda t: any(n["id"] == "refused" and "Evidence" in n["label"] for n in t), "the refusal")
+        self.assertEqual(self.files(), self.before)
+        a.press(a.find(id="status-menu"))
+        a.press(self.wait_find(role="item", label="in-progress"))
+        a.wait_until(lambda: front_field(self.read(rel), "status") == "in-progress", "status: in-progress on disk")
+        old, new = self.before[rel].split("\n"), self.read(rel).split("\n")
+        self.assertEqual([i for i in range(len(old)) if old[i] != new[i]], [4])
+
+    def test_a_file_changed_on_disk_under_unsaved_edits_asks_whose_text(self) -> None:
+        a = self.app
+        rel = "tasks/Board/DEMO-4.md"
+        self.open_and_type(rel, "Mine.")
+        theirs = self.before[rel] + "Theirs.\n"
+        self.write(rel, theirs)
+        a.wait_for(lambda t: any(n["id"] == "conflict" for n in t), "the banner")
+        a.press(a.find(id="mine"))
+        a.key("s", "ctrl")
+        a.wait_until(lambda: self.read(rel) == self.before[rel] + "Mine.", "mine written over theirs")
 
 
 if __name__ == "__main__":

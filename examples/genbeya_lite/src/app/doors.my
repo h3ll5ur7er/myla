@@ -42,10 +42,10 @@ impl App {
         return self.place_of(self.sidebar.section)
     }
 
-    // The one door every navigation goes through: the place left is
-    // remembered (back comes to it), then `to` shown. (The unsaved-changes
-    // guard of the editor, MYLA-1307, holds navigation back here.)
-    fun go(var self, to: Place, cx: Context<Msg, ()>) -> [Job] {
+    // The door every navigation goes through, behind the guard of unsaved
+    // changes (`go`, app/editing.my): the place left is remembered (back
+    // comes to it), then `to` shown.
+    fun pass(var self, to: Place, cx: Context<Msg, ()>) -> [Job] {
         let now = self.place()
         if to != now {
             self.history = self.history.left(now)
@@ -83,8 +83,9 @@ impl App {
         return []
     }
 
-    // Back (`back` true) or forward through the history.
-    fun travel(var self, back: bool, cx: Context<Msg, ()>) -> [Job] {
+    // Back (`back` true) or forward through the history, behind the guard
+    // (`travel`, app/editing.my).
+    fun travel_now(var self, back: bool, cx: Context<Msg, ()>) -> [Job] {
         let now = self.place()
         let step = if back { self.history.go_back(now) } else { self.history.go_forward(now) }
         let Some((h, to)) = step else {
@@ -124,7 +125,8 @@ impl App {
         return Facts { settings: self.settings, open: self.pane.task, tasks: if self.palette { self.tasks } else { [] },
                        dark: self.sidebar.dark, can_back: self.history.back.len() > 0,
                        can_forward: self.history.ahead.len() > 0, filtered: !self.filter.is_empty(),
-                       can_undo: self.undo.len() > 0 }
+                       can_undo: self.undo.len() > 0, editing: self.editing().path.len() > 0,
+                       mode: self.editing().mode, unsaved: self.unsaved() }
     }
 
     // A command run.
@@ -147,6 +149,7 @@ impl App {
             Move(key, to) => { return self.move_keys([key], to, cx) }
             Undo => { return self.undo_moves(cx) }
             Findings => { self.checks_shown = !self.checks_shown }
+            Save | Revert | ShowAs(_) | NewTask | NewPage => { return self.act_on_file(d, cx) }
         }
         return []
     }
@@ -235,7 +238,8 @@ impl App {
                 self.stamps[x.task.path] = x.stamp
                 self.tasks[i] = x.task
                 if self.open == x.task.path {
-                    self.pane.task = Some(x.task)
+                    self.pane.show(x.task)
+                    self.on_disk(x.task.path, x.task.text)
                 }
             }
         }

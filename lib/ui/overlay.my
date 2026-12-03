@@ -866,6 +866,12 @@ impl Interaction {
             }
         }
         if top < 0 {
+            // Escape is the top layer's; with none open, a shortcut's
+            if let Key(key, mods, true) = e {
+                if key == Key.Escape {
+                    return self.shortcut_for(nodes, key, mods, top)
+                }
+            }
             return None
         }
         let l = self.overlay.layers[top]
