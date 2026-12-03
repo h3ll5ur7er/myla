@@ -27,11 +27,11 @@ from ...selfhost.tokens import SrcSpan
 from .protocol import Channel, Incoming, send, response, error_response, notification, str_field, field_or_null
 from .text import lines_of, to_lsp, word_end, uri_path, path_uri, drive_upper, is_word, Pos
 import std.path_style as style
-from .symbols import Symbol, SymKind, Range, document_symbols, outline, module_outline, best_match, lsp_kind, start_key, is_member_kind, kind_eq
+from .symbols import Symbol, SymKind, Range, document_symbols, outline, best_match, lsp_kind, start_key, is_member_kind, kind_eq
 from .features import Location, identifier_at, identifier_ranges, render, is_member_access, completion_keywords, lexes, completion_attempts
 from .workspace import Workspace, Entry, new_workspace
 from .semantic import semantic_tokens, semantic_tokens_by, def_class, token_types, token_modifiers
-from .resolve import Resolution, Outline, Completion, Def, DefKind, Use, Link, resolve, resolve_at, at_position, same_def, is_global, render_local, outline_of
+from .resolve import Resolution, Outline, Completion, Def, DefKind, Use, resolve, resolve_at, at_position, same_def, render_local, outline_of
 from .projects import Context, context_of, manifest_problems, project_manifest
 from .index import Index, new_index, unparsed_entry, fingerprint, def_key, crosses_files
 from .rename import Edit, name_problem, apply, shifted, text_in, units
@@ -537,13 +537,6 @@ impl Server {
         self.known = res.known
         self.resolved[d.uri] = Resolved { text: d.text, stamp: self.stamp, res: res }
         return res
-    }
-
-    // The declaration the identifier at `pos` refers to, when resolved.
-    fun resolved_at(var self, d: Doc, pos: Pos) -> Option<Def> {
-        let r = self.resolution(d)
-        if !r.ok { return None }
-        return at_position(r, pos)
     }
 
     fun document_symbol(var self, params: Json) -> Json {

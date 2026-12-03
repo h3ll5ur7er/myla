@@ -9,7 +9,7 @@ from ...selfhost.lexer import lex
 from ...selfhost.tokens import TokenKind, soft_keywords
 from ...selfhost.builtins import builtin_codes
 from .symbols import Range
-from .text import Pos, lines_of
+from .text import Pos
 
 // An edit of one name: the range it replaces in the file `path` and the
 // text it puts there.

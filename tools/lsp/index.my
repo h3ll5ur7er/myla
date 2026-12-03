@@ -12,7 +12,7 @@
 // (server.my, `refresh_index`) reads the files and resolves the stale ones,
 // answering other requests between files.
 
-from .resolve import Resolution, Def, DefKind, Link, is_global
+from .resolve import Resolution, Def, DefKind, Link
 from .symbols import Symbol, SymKind, Range, start_key, lsp_kind
 from .text import Pos
 
