@@ -1,0 +1,340 @@
+// preview_cmd.my -- `myla preview` (MYLA-1264, the proposed D365): a file's
+// `#preview` functions (MYLA-1263) listed, or one of them served to an
+// editor's panel over the standard streams (protocol 1,
+// docs/Project/Editor-plan.md; docs/Architecture/UI.md, "Previews and the
+// host").
+//
+// `--list` prints the previews as JSON from the parse and the check,
+// building nothing. Otherwise the file is built, as `myla run` builds it
+// (D349: checked, into the run cache, an entry of its own), with a
+// generated `#main` in place of its entry point, as `myla test --native`
+// builds a harness: the file's text kept, so that every position in it
+// stays, and code appended that hands the previews to lib/ui's host
+// (`ui.host.serve`). The program is run on this process's standard input
+// and output; its standard error is read, and a runtime error, which ends
+// it, is reported as the protocol's `error` line with its file and line.
+
+from std.io import eprintln, println, write
+from std.fs import read_to_string, remove_dir_all
+from std.process import command, Stdio, ExitStatus
+import std.json as json
+from std.json import Json
+import std.num as num
+from .ast import Decl, DeclKind, FunData, Attribute, ExprKind
+from .checker import Checker, Type
+from .loader import LoadOptions, file_of
+from .parser import named_arg_name
+from .harness import blank_spans, is_qualified, str_lit
+from .tokens import SrcSpan
+from .driver import load_for_host, decode, report_runtime_error, absolute
+from .interp import new_interp, RtError
+from .run_cmd import cached_build, Built, user_cache_root
+
+// A file's preview: its function's name, its title (the name without
+// one), the attribute's line and column, `width:`, `height:` (0: not given)
+// and `scale:` (0.0), and whether it shows a `View` or a model's `Preview`.
+pub struct PreviewInfo {
+    name: str,
+    title: str,
+    line: int32,
+    col: int32,
+    width: int64,
+    height: int64,
+    scale: float64,
+    model: bool,
+}
+
+// The previews of the checked program: the entry file's functions with
+// `#preview` (the loader drops the other modules', as it does their
+// `#main`), in the file's order.
+pub fun previews_of(ch: Checker, decls: [Decl]) -> [PreviewInfo] {
+    var out: [PreviewInfo] = []
+    for d in decls {
+        match d.kind {
+            DeclKind.FunDecl(fd) => {
+                if is_qualified(fd.name) { continue }
+                for a in fd.attributes {
+                    if a.name == "preview" { out.push(preview_info(ch, fd, a)) }
+                }
+            },
+            _ => {},
+        }
+    }
+    return out
+}
+
+// The preview `a` makes of `fd` (checked: `Checker.check_preview`).
+fun preview_info(ch: Checker, fd: FunData, a: Attribute) -> PreviewInfo {
+    var p = PreviewInfo { name: fd.name, title: fd.name, line: a.line, col: a.col, width: 0, height: 0, scale: 0.0, model: true }
+    for arg in a.args {
+        let name = named_arg_name(arg)
+        let value = match arg.kind {
+            ExprKind.Binary(op, n, v) => v,
+            _ => arg,
+        }
+        match value.kind {
+            ExprKind.StrLit(s) => { if name == "" { p.title = s } },
+            ExprKind.IntLit(v, suffix, is_char, big) => {
+                if name == "width" { p.width = v }
+                if name == "height" { p.height = v }
+                if name == "scale" { p.scale = v as float64 }
+            },
+            ExprKind.FloatLit(lexeme, suffix) => {
+                if name == "scale" { p.scale = num.parse_float(lexeme.replace("_", "")).unwrap_or(1.0) }
+            },
+            _ => {},
+        }
+    }
+    let fi = ch.func_idx(fd.name)
+    if fi >= 0 {
+        match ch.functions[fi].ret {
+            Some(Type.TStruct(n, targs)) => { p.model = n != "ui$view$View" },
+            _ => {},
+        }
+    }
+    return p
+}
+
+// The previews as `--list` and `hello` give them: a JSON array of objects
+// with `name`, `title`, `line`, `column`, `width`, `height` and `scale`
+// (null when the attribute doesn't give it) and `kind`, `view` or `model`.
+#test([])["[]"]
+#test([PreviewInfo { name: "p", title: "P", line: 3, col: 1, width: 380, height: 0, scale: 2.0, model: false }])["[{\"name\":\"p\",\"title\":\"P\",\"line\":3,\"column\":1,\"width\":380,\"height\":null,\"scale\":2.0,\"kind\":\"view\"}]"]
+pub fun listing_json(ps: [PreviewInfo]) -> str {
+    var items: [Json] = []
+    for p in ps {
+        items.push(json.obj([("name", json.text(p.name)), ("title", json.text(p.title)), ("line", Json.Int(p.line as int64)),
+                             ("column", Json.Int(p.col as int64)), ("width", if p.width > 0 { Json.Int(p.width) } else { Json.Null }),
+                             ("height", if p.height > 0 { Json.Int(p.height) } else { Json.Null }),
+                             ("scale", if p.scale > 0.0 { Json.Float(p.scale) } else { Json.Null }),
+                             ("kind", json.text(if p.model { "model" } else { "view" }))]))
+    }
+    return json.to_string(json.arr(items))
+}
+
+// The names of `ps`, as a refusal lists them.
+#test([])[""]
+fun names_of(ps: [PreviewInfo]) -> str {
+    var names: [str] = []
+    for p in ps { names.push(p.name) }
+    return names.join(", ")
+}
+
+// The program `myla preview` builds of the file with the text `text`
+// (checked as `decls`), whose previews are `ps`: the text with its entry
+// point blanked (a `#main` function or `main`, with its attributes), then
+// a function a preview making each a `Preview` (a view through
+// `ui.preview_view`), and a `#main` that hands them to the host.
+pub fun preview_source(text: str, decls: [Decl], ps: [PreviewInfo]) -> str {
+    var blanked: [SrcSpan] = []
+    for d in decls {
+        match d.kind {
+            DeclKind.FunDecl(fd) => {
+                var is_entry = fd.name == "main"
+                for a in fd.attributes { if a.name == "main" { is_entry = true } }
+                if is_entry && !is_qualified(fd.name) {
+                    for a in fd.attributes { blanked.push(a.sp) }
+                    blanked.push(d.sp)
+                }
+            },
+            _ => {},
+        }
+    }
+    var sb = StringBuilder()
+    sb.append(blank_spans(text, blanked))
+    sb.append("\n\n// ---- the previews' host, generated by `myla preview` (MYLA-1264) ----\n")
+    sb.append("import ui as __myla_ui\nimport ui.host as __myla_host\n\n")
+    var k = 0
+    for p in ps {
+        let made = if p.model { format("{}()", p.name) } else { format("__myla_ui.preview_view({}())", p.name) }
+        sb.append(format("fun __myla_preview_{}() -> __myla_ui.Preview {{\n    return {}\n}}\n\n", k, made))
+        k += 1
+    }
+    sb.append("#main\nasync fun __myla_preview_main() {\n")
+    sb.append(format("    await __myla_host.serve({}, [\n", str_lit(listing_json(ps))))
+    k = 0
+    for p in ps {
+        sb.append(format("        __myla_host.entry({}, {}, {}, {}, __myla_preview_{}),\n", str_lit(p.name), p.width, p.height, float_text(p.scale), k))
+        k += 1
+    }
+    sb.append("    ])\n}\n")
+    return sb.build()
+}
+
+// A float64 as a literal of one: `2.0`, `1.5`.
+#test(2.0)["2.0"]
+#test(0.0)["0.0"]
+#test(1.25)["1.25"]
+fun float_text(x: float64) -> str {
+    return num.format_float(x)
+}
+
+// `myla preview <file> [--list] [--only <name>] [--font <path>]`: the
+// status to end with.
+pub fun cmd_preview(file: str, opts: LoadOptions, list: bool, only: str, font: str) -> int32 {
+    let ch = match load_for_host(file, opts) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln(e)
+            return 1
+        },
+    }
+    let ps = previews_of(ch.checker, ch.prog.decls)
+    if list {
+        println(listing_json(ps))
+        return 0
+    }
+    if ps.len() == 0 {
+        eprintln(format("myla: {} has no previews: '#preview' above a function that returns a 'ui.View' or a 'ui.Preview' makes one", file))
+        return 1
+    }
+    var shown = ps[0].name
+    if only != "" {
+        var found = false
+        for p in ps { if p.name == only { found = true } }
+        if !found {
+            eprintln(format("myla: no preview named '{}' in {}; its previews: {}", only, file, names_of(ps)))
+            return 1
+        }
+        shown = only
+    }
+    let text = match read_to_string(file) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln("myla: cannot read " + file)
+            return 1
+        },
+    }
+    var popts = opts
+    popts.overrides[file] = preview_source(text, ch.prog.decls, ps)
+    var args = ["--only", shown]
+    if font != "" {
+        args.push("--font")
+        args.push(font)
+    }
+    return match cached_build(file, popts, user_cache_root(), "preview") {
+        Built.Program(program) => run_preview(program, file, args),
+        Built.Interpret => interp_preview(file, popts, args),
+        Built.Failed(code) => code,
+        Built.Unmoved(program, scratch) => {
+            let code = run_preview(program, file, args)
+            let gone = remove_dir_all(scratch)
+            code
+        },
+    }
+}
+
+// The built preview run with `args` (its `args()[0]` the file), on this
+// process's standard input and output; its standard error passed on once
+// it has ended, and a runtime error reported as an `error` line: its
+// status, 1 for a runtime error.
+fun run_preview(program: str, file: str, args: [str]) -> int32 {
+    var c = command(program).stdin_from(Stdio.Inherit).stdout_from(Stdio.Inherit).stderr_from(Stdio.Piped)
+    c.argv[0] = file
+    c = c.args(args)
+    var child = match c.spawn() {
+        Ok(ch) => ch,
+        Err(e) => {
+            eprintln(format("myla: cannot run the preview built at {}", program))
+            return 1
+        },
+    }
+    let out = match child.wait_with_output() {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln("myla: cannot wait for the preview")
+            return 1
+        },
+    }
+    let err = decode(out.stderr)
+    let shown = write(2, err)
+    let code = match out.status {
+        ExitStatus.Exited(n) => n,
+        ExitStatus.Signaled(sig) => 128 + sig,
+    }
+    if code != 0 {
+        match error_line(err) {
+            Some(line) => {
+                println(line)
+                return 1
+            },
+            None => {},
+        }
+    }
+    return code
+}
+
+// The protocol's `error` line of a program's standard error that ends with
+// a runtime error (`runtime error: <message>`, then `  --> file:line:col`);
+// None without one.
+#test("runtime error: index out of range\n  --> /w/b.my:43:27\n   |\n")[Some("{\"error\":{\"message\":\"index out of range\",\"file\":\"/w/b.my\",\"line\":43,\"column\":27}}")]
+#test("runtime error: boom\n  --> /w/a:b.my:2:5\n")[Some("{\"error\":{\"message\":\"boom\",\"file\":\"/w/a:b.my\",\"line\":2,\"column\":5}}")]
+#test("hello\n")[None]
+pub fun error_line(err: str) -> Option<str> {
+    let lines = err.lines()
+    var i = lines.len() - 1
+    while i >= 0 {
+        if lines[i].starts_with("runtime error: ") {
+            let msg = lines[i][15:]
+            var file = ""
+            var line: int64 = 0
+            var col: int64 = 0
+            if i + 1 < lines.len() {
+                let at = lines[i + 1].trim()
+                if at.starts_with("--> ") {
+                    let parts = at[4:].split(":")
+                    if parts.len() >= 3 {
+                        line = num.parse_int(parts[parts.len() - 2]).unwrap_or(0)
+                        col = num.parse_int(parts[parts.len() - 1]).unwrap_or(0)
+                        file = parts[0:parts.len() - 2].join(":")
+                    }
+                }
+            }
+            return Some(error_json(msg, file, line, col))
+        }
+        i -= 1
+    }
+    return None
+}
+
+// An `error` line: its file absolute (the program's own are written as
+// they were named, from this process's working directory).
+fun error_json(msg: str, file: str, line: int64, col: int64) -> str {
+    let path = if file == "" { "" } else { absolute(file) }
+    return json.to_string(json.obj([("error", json.obj([("message", json.text(msg)), ("file", json.text(path)),
+                                                         ("line", Json.Int(line)), ("column", Json.Int(col))]))]))
+}
+
+// The preview interpreted where it can't be built (`myla run`'s fallback):
+// a runtime error reported as `run_preview` reports it, after the
+// interpreter's report on stderr.
+fun interp_preview(file: str, opts: LoadOptions, args: [str]) -> int32 {
+    let ch = match load_for_host(file, opts) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln(e)
+            return 1
+        },
+    }
+    var argv = [file]
+    argv.extend(args)
+    var it = new_interp(ch.checker, argv)
+    let prog = ch.prog
+    it.on_failure = (r: RtError) => {
+        let shown = report_runtime_error(r, prog)
+        println(error_json(r.msg, file_of(prog, r.node), r.line as int64, r.col as int64))
+        return true
+    }
+    let code = it.run()
+    if !it.fail_reported {
+        match it.rt_err {
+            Some(r) => {
+                let shown = report_runtime_error(r, ch.prog)
+                println(error_json(r.msg, file_of(ch.prog, r.node), r.line as int64, r.col as int64))
+                return 1
+            },
+            None => {},
+        }
+    }
+    return code
+}

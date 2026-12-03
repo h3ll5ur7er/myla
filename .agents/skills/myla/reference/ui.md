@@ -85,6 +85,10 @@ Sizes are whole points (`int`). `.background(.Surface).corner_radius(8)` rounds 
 
 `.size(w, h)`, `.scale(k)`, `.theme(t)`; `await app.press(q)`, `type_into(q, s)`, `key(Key.Tab)` (`from std.window import Key`), `hover(q)`, `press_and_hold(q)`/`release()`, `scroll(q, dx, dy)`, `send(event)`; `settle()` runs jobs (they run only there) until none runs; `app.model()`, `tree()` (`button "Save" #save [disabled, focused]`), `find(q)` (exactly one, else a failure with the tree; a `Semantic` with `label`, `value`, `rect`, `disabled`, `focused`, `pressed`, `hovered`), `count(q)`, `exists(q)`, `picture()`, `expect_picture(path)` (natively; `MYLA_PIN_PICTURES=1` accepts). Queries: `by.id`, `by.label` (a button's whole text content, a field's placeholder), `by.text` (a text, or a field's value), `by.role(ui.Role.Button)`, `by.within(outer, inner)`. `#test` of `update` alone: `let cx: Context<Msg, ()> = context_for_tests()`.
 
+## Previews (MYLA-1263, MYLA-1264)
+
+`#preview` on a parameterless, non-generic, non-async function returning `View` or `ui.Preview` (lib/ui's by identity: a program's own `View` is refused); optional `("Title", width: 380, height: 520, scale: 2)`. `ui.preview(model, deps)` (whole app loop), `ui.preview_with(model, deps, first)`, `ui.preview_view(v)`; `.theme(t)` (then the panel's theme picker is ignored), `.size(w, h)`, `.scale(k)` (the attribute's sizes win; default 320×240 at 1). Only the entry file's count; `myla run`/`test` ignore them, a test may call one. `build/myla preview file.my --list --stdlib lib` lists them; `build/myla preview file.my --only name --font tests/burn/data/images/fonts/MylaTestSans.ttf --stdlib lib` serves one on stdin/stdout (protocol 1 on `docs/Project/Editor-plan.md`; host `lib/ui/host.my`, loop `lib/ui/preview.my`'s `serve_model`, tests `tests/burn/test_preview.py`, `tests/ui/preview_test.my`). Without `--font` the system's default family is used, so pictures match `ui.test`'s only with the test font.
+
 ## Mistakes made writing the examples
 
 1. **`self = defaults()` in `update`** is `cannot reassign 'self'` (a struct's `var self` changes fields): reset field by field.

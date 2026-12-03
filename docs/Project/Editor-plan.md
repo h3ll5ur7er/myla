@@ -44,30 +44,40 @@ fun settings_dark() -> ui.Preview {
 ```
 
 - On a function without parameters that returns `View` or `ui.Preview`; anything else is an error at the attribute. Optional arguments: a title (the function's name otherwise), `width:`, `height:`, `scale:`.
-- `ui.Preview` is a model with its dependencies, erased: `ui.preview(model, deps)` keeps an `async (Window) -> ()` that runs the app loop on the window it is given, so the preview's host isn't generic.
+- `ui.Preview` is a model with its dependencies, erased: `ui.preview(model, deps)` keeps an `async (Session) -> ()` that runs the app loop of that model, so the preview's host isn't generic. Built so ([[MYLA-1263]]) rather than as the `async (Window) -> ()` first planned: a window is a value, so a host can't feed one it handed over; the session carries a channel of commands and a notifier the loop wakes on, beside the size, theme and font ([[Architecture/UI#previews-and-the-host]]). A plain view is hosted as a model that does nothing (`ui.preview_view(v)`); `ui.preview_with(model, deps, first)` applies messages before the first frame.
 - Like `#test` and `#main`, only the entry file's count (MYLA-360, D362). A program built or run normally ignores them: they cost nothing, and the functions are ordinary functions (a test can call one and picture it).
 - `myla test` could picture every preview as a test for free (`--previews`): later, in [[MYLA-1267]].
 
 ### `myla preview`
 
-`myla preview file.my [--list] [--only name]` builds the file with a generated `main` (as `myla test --native` does for cases) into the run cache (D349) and runs it. With `--list` it prints the previews (name, title, line, size) as JSON and ends; the language server uses the same listing for a code lens. Otherwise it serves one preview on its standard streams:
+`myla preview file.my [--list] [--only name] [--font path]` (options before or after the file, `--stdlib` among them) builds the file with a generated `main` (as `myla test --native` does for cases) into the run cache (D349, an entry of its own beside `myla run`'s) and runs it. With `--list` it prints the previews as a JSON array from the parse and the check, building nothing, and ends: `[{"name", "title", "line", "column", "width", "height", "scale", "kind"}]`, `line` and `column` the `#preview` attribute's (1-based), `width`, `height` (points) and `scale` the attribute's or `null`, `kind` `"view"` or `"model"`; a file with errors prints `myla check`'s on stderr and ends with 1. The language server can use the same listing for a code lens. Otherwise it serves one preview (`--only`'s, else the first; an unknown name lists the file's and ends with 1) on its standard streams, protocol 1, a JSON object a line both ways (settled by [[MYLA-1264]] on 2026-12-03; D365, proposed):
 
 | To the process (a JSON object a line) | Meaning |
 | --- | --- |
-| `{"pointer": "move"\|"down"\|"up", "x", "y", "button", "mods"}` | In points |
-| `{"scroll": {"x", "y", "dx", "dy"}}`, `{"key": "Tab", "mods", "down"}`, `{"text": "a"}` | As std.window's events |
-| `{"resize": {"width", "height", "scale"}}`, `{"theme": "light"\|"dark"}` | The panel's pickers |
+| `{"pointer": "move"\|"down"\|"up", "x", "y", "button", "mods"}` | `x`, `y` in points from the top left. `button` (`"left"`, `"middle"`, `"right"`, `"back"`, `"forward"`; `"left"` when left out) is read with `down` and `up`, ignored with `move`; a `down` or `up` moves the pointer there first. `mods` is accepted and ignored: std.window's button events carry none |
+| `{"scroll": {"x", "y", "dx", "dy"}}` | The pointer moved to `x`, `y` (points), then std.window's `Scroll(dx, dy)`: steps, a wheel's notch 1 (lib/ui scrolls 40 points a notch), x to the right, y down |
+| `{"key": "tab", "mods": "ctrl+shift", "down": true}` | std.window's key names, as `key_name` writes them: a character's key is the character (`"a"`, `"space"`), the others lower case (`"tab"`, `"enter"`, `"backspace"`, `"escape"`, `"left"`, `"pageup"`, `"f5"`); a name longer than a character is taken in any case. `mods` as std.window's text form writes them, `ctrl`, `alt`, `shift`, `meta` joined by `+`, `""` or left out for none. Without `down`, a press and a release |
+| `{"text": "a"}` | std.window's `Text`: what a key press typed |
+| `{"resize": {"width", "height", "scale"}}` | The panel's size picker: `width`, `height` in points (1 to 8192), `scale` pixels a point (0 or left out: kept). The window is relaid out and the next frame is the whole picture (a resize to the same size too) |
+| `{"theme": "light"\|"dark"}` | The panel's theme picker: the whole picture again in that theme; ignored by a preview that set its own (`.theme(t)`) |
 | `{"tree": true}` | Ask for the semantic tree |
-| `{"quit": true}` | End |
+| `{"redraw": true}` | The whole picture again in the next frame (the panel shown again) |
+| `{"quit": true}` | End: the process ends with 0, as when its input closes |
+
+Lines that come before the first frame (a panel's theme and size, written as it starts the process) are applied before it is painted, so they count for it. A line that is no command is said on stderr and skipped.
 
 | From the process | Meaning |
 | --- | --- |
-| `{"hello": {"protocol": 1, "previews": […], "showing": name}}` | Once |
-| `{"frame": {"width", "height", "scale", "x", "y", "w", "h", "png": base64}}` | The damaged rectangle of a frame, after each frame that painted |
-| `{"tree": {…}}` | Roles, labels, values, states, rectangles |
-| `{"error": {"message", "file", "line"}}` | A runtime error, then the process ends |
+| `{"hello": {"protocol": 1, "previews": […], "showing": name}}` | Once, first: `previews` is `--list`'s array |
+| `{"frame": {"width", "height", "scale", "x", "y", "w", "h", "png": base64}}` | After each frame that painted. Every number is pixels but `scale` (pixels a point): `width`×`height` the whole picture, `x`, `y`, `w`, `h` the rectangle the PNG covers. The first frame, and the next after a resize, theme, scale change or redraw, is the whole picture; the others the union of the frame's damaged rectangles, one `frame` a frame |
+| `{"tree": {"nodes": [{"role", "label", "value", "id", "x", "y", "w", "h", "depth", "disabled", "focused", "pressed", "hovered"}]}}` | The semantic tree in order (lib/ui's `Semantic`): `role` its tag (`"button"`, `"toggle"`, `"field"`, `"text"`, `"vstack"`…), the rectangle in points, `depth` from 0 |
+| `{"error": {"message", "file", "line", "column"}}` | A runtime error (`message` without `runtime error: `), `file` an absolute path, `line` and `column` 1-based; then the process ends with 1 |
 
-Frames are PNG of the damaged rectangle only: a toggle's frame is a few hundred bytes, and std.png is there. A whole 760×1040 picture costs tens of milliseconds to encode, once per size. If encoding shows up, raw BGRA through a second pipe is the fallback, and the protocol's version says which.
+The process reads the built program's stderr and passes it on once it has ended; the program ends when its input closes, on `quit`, and within a second of `myla preview` being killed (it watches its parent), so no process is left behind. Frames come without input too, when the clock asks for one (a caret blinks, a job posts); an idle preview sleeps (0.00 s of CPU in 3 s, measured).
+
+Frames are PNG (std.png, level 1) of the damaged rectangle only. Measured on 2026-12-03 (4 cores, `examples/ui_settings.my` and `tests/burn/data/preview/gallery.my`): a toggle's frame is 46×30 pixels, a line of 1.7 to 2 KB, 1.6 ms from the press to the line; a whole 760×1040 picture (380×520 at scale 2) a line of 88 KB, about 100 ms after the resize (55 ms painting, 78 ms encoding measured apart). If encoding shows up, raw BGRA through a second pipe is the fallback, and the protocol's version says which.
+
+**A recorded session** for the panel's tests ([[MYLA-1265]]): `tests/burn/data/preview/session-1.jsonl`, one JSON object a line, `{"dir": "in"|"out", "ms": n, "line": "<the exact line, without its end>"}` (`in` sent to the process, `ms` since the start): hello, the first frame, a tree, a pointer move, a press and release on a toggle, a key, a text, a resize, a theme switch, a redraw, a tree, quit, on `gallery.my`'s `the_form`. `scripts/record_preview_session.py` makes it again from the real process.
 
 ### The panel
 
@@ -103,5 +113,5 @@ L, P and X share no files and run side by side; X starts against the protocol as
 
 ## Open questions
 
-- Fonts: a preview needs a font file as a program does; whether the tools should carry a default UI font is [[Project/GUI-plan/Gaps#l6-smaller-ones]]'s embedding question, and the preview makes it more pressing.
+- Fonts: a preview needs a font file as a program does; whether the tools should carry a default UI font is [[Project/GUI-plan/Gaps#l6-smaller-ones]]'s embedding question, and the preview makes it more pressing. For now ([[MYLA-1264]]): `--font path`, else the system's default family as `ui.run` finds it, else std.draw's bitmap font, so a file that does nothing special shows; a picture then depends on the machine's fonts, as a run does. The options are in [[MYLA-1264]]; carrying a font is [[MYLA-1283]].
 - Whether `#preview` functions may take the environment (`fun p(env: ui.Env) -> View`) so the panel's theme picker reaches a plain view without a model. The plan assumes the host wraps the view in the theme instead.

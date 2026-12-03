@@ -34,6 +34,8 @@ source .my
 
 Entry points: `main.my` (CLI) → `driver.my` (`cmd_interp`, `cmd_test`, `cmd_test_native`, `cmd_build`, `load_and_check`, `compile_asm`). `gen_main.my` is the bootstrap compiler: `build/stage3 file.my lib [-g] [--emit-ir] [--ssa|--ssa-stats] [--no-inline] [--checked] [--primitives] [--async-frames] [--target t] [--package n=dir] [--root d] > out.s`. `myla build` has none of the debugging flags (`--emit-ir` etc.); use `build/stage3` (or `build/gen_tool`) for them.
 
+Attributes are checked in `Checker.check_attributes`/`check_method_attributes` (`#preview`: `check_preview`, by the result type's name `ui$view$View`/`ui$preview$Preview`; a named argument, which the parser takes in any attribute's parentheses (`attr_args`), is refused elsewhere by `named_args_only_for_preview`); the loader's `without_main` drops an imported module's `#main` and `#preview` (only the entry's count, D362, MYLA-1263).
+
 ## Files of selfhost/ (47)
 
 | File | Lines | Role |
@@ -73,6 +75,7 @@ Entry points: `main.my` (CLI) → `driver.my` (`cmd_interp`, `cmd_test`, `cmd_te
 | `main.my` | 234 | CLI argument parsing and dispatch |
 | `repl.my` | 591 | `myla repl` |
 | `harness.my` | 776 | The program `myla test --native` builds (a function per case, structural eq and repr per type) |
+| `preview_cmd.my` | 340 | `myla preview` (MYLA-1264): `previews_of` (the entry's `#preview` functions from the checked decls), `listing_json`, `preview_source` (the file with its entry point blanked, as the harness does, and a generated `#main` calling `ui.host.serve`), built through `run_cmd.cached_build(file, opts, root, "preview")` (an entry of its own); the program's stderr read for a runtime error, which becomes the protocol's `error` line (`error_line`) |
 | `test_programs.my` | 208 | `// input:/output:/exit:/stderr:` blocks of a project's test programs |
 | `project.my`, `project_cmd.my`, `fetch.my` | 1040/457/242 | Project tool (`myla.toml`, lock, commands, Git deps) |
 | `play_main.my` | 125 | Checker+interpreter for the wasm web page |

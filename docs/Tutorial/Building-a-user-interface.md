@@ -527,6 +527,24 @@ async fun main() {
 
 The examples in `examples/` are whole programs to read next: `ui_counter.my`, `ui_todo.my` (a text field and a keyed list), `ui_converter.my` (fields bound both ways), `ui_settings.my` (sections, toggles, sliders, themes), `ui_timer.my` (a ticking job, a clock as a dependency) and `ui_notes.my` (master and detail, a store that saves in the background). Each runs headless without an argument and opens a window with `show` (`build/myla run examples/ui_notes.my show`).
 
+## Previews
+
+A function marked `#preview` is a picture an editor shows beside the code and redraws on each save: a view, or a whole model whose controls work ([[Language/Attributes-and-testing#preview]]):
+
+```myla fragment
+#preview("Counter at three", width: 240, height: 180)
+fun three() -> ui.Preview {
+    return ui.preview(Counter { count: 3 }, ())
+}
+
+#preview
+fun big_number() -> View {
+    return text("42").font(.LargeTitle)
+}
+```
+
+It takes no parameters and returns a `View` or a `ui.Preview`; the title, `width:` and `height:` (points) and `scale:` are optional, and `.theme(ui.dark())` on a `Preview` fixes its theme. Nothing else changes: `myla run` and `myla test` ignore the attribute, and a test may call the function. `build/myla preview counter.my --list` lists a file's previews; the VS Code extension's panel runs `myla preview` and draws its frames ([[Getting-started#myla-preview]]). `examples/ui_counter.my`, `ui_todo.my` and `ui_settings.my` have some.
+
 ## What isn't there yet
 
 State that belongs to a view (the model holds everything for now), list rows of different heights and sections ([[MYLA-1226]]), multi-line text, the clipboard ([[MYLA-1215]]), menus and other popups ([[MYLA-1217]]), animation, input methods and right-to-left text. [[Architecture/UI#what-it-doesnt-do-yet]] keeps the list.

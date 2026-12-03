@@ -95,7 +95,9 @@ CONT_NL      = NL+ ;   (* line breaks before a line that continues: it starts
 declaration  = attribute* ( "pub"? item_decl | impl_decl ) | import_decl | "pub" pub_import ;
 item_decl    = struct_decl | enum_decl | fun_decl | trait_decl | typealias_decl | const_decl ;
 
-attribute    = "#" IDENT ( "(" expr_list? ")" )? ( "[" expr_list? "]" )? NL* ;
+attribute    = "#" IDENT ( "(" attr_args? ")" )? ( "[" expr_list? "]" )? NL* ;
+attr_args    = NL+ | NL* attr_arg NL* ( "," NL* attr_arg NL* )* ( "," NL* )? ;
+attr_arg     = IDENT ":" expression @named_argument | expression ;
 expr_list    = NL+ | NL* expression NL* ( "," NL* expression NL* )* ( "," NL* )? ;
 
 struct_decl  = ( "struct" | "actor" ) IDENT type_params? "{" NL* ( field ( "," NL* field )* ","? NL* )? "}" ;

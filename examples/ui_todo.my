@@ -15,6 +15,7 @@ from ui.app import Model, Context, Job, context_for_tests
 from ui.view import View, text, vstack, hstack, button, spacer, divider, for_each
 from ui.controls import toggle, text_field
 from ui.theme import Font, Color
+from ui.preview import Preview, preview
 
 #derive(Eq)
 pub struct Item {
@@ -108,6 +109,12 @@ impl Model<Msg, ()> for Todo {
         .padding(20)
         .frame(max_width: 1000000000, max_height: 1000000000, alignment: .TopLeading)
     }
+}
+
+// A preview (MYLA-1263) for `myla preview examples/ui_todo.my`.
+#preview("Two items", width: 320, height: 260)
+fun todo_preview() -> Preview {
+    return preview(todo(), ())
 }
 
 #test

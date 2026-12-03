@@ -929,7 +929,7 @@ impl Parser {
             var args: [Expr] = []
             var outputs: Option<[Expr]> = None
             if self.match1(TokenKind.LPAREN) {
-                args = self.expr_list(TokenKind.RPAREN)
+                args = self.attr_args()
                 self.expect(TokenKind.RPAREN, "')'")
             }
             if self.match1(TokenKind.LBRACKET) {
@@ -3162,6 +3162,34 @@ impl Parser {
             if self.match1(TokenKind.COMMA) {
                 self.skip_newlines()
                 if self.check(closing) { break }    // a trailing comma (D104 (4))
+            } else {
+                break
+            }
+        }
+        return args
+    }
+
+    // An attribute's arguments, up to its `)`: expressions, and named ones
+    // as a call's (`#preview("Title", width: 380)`, MYLA-1263; `named_arg`);
+    // which attribute takes which is the checker's.
+    #test(parser_on("x, width: 3)"))[[Expr { id: 0, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 2 }, kind: ExprKind.Name("x") }, Expr { id: 3, line: 1, col: 4, sp: SrcSpan { sline: 1, scol: 4, eline: 1, ecol: 12 }, kind: ExprKind.Binary("%named", Expr { id: 1, line: 1, col: 4, sp: SrcSpan { sline: 1, scol: 4, eline: 1, ecol: 9 }, kind: ExprKind.StrLit("width") }, Expr { id: 2, line: 1, col: 11, sp: SrcSpan { sline: 1, scol: 11, eline: 1, ecol: 12 }, kind: ExprKind.IntLit(3, None, false, "") }) }]]
+    #test(parser_on(")"))[[]]
+    fun attr_args(var self) -> [Expr] {
+        var args: [Expr] = []
+        self.skip_newlines()
+        if self.check(TokenKind.RPAREN) {
+            return args
+        }
+        while true {
+            if self.check(TokenKind.IDENT) && self.peek_kind_at(1) == TokenKind.COLON {
+                args.push(self.named_arg())
+            } else {
+                args.push(self.expression())
+            }
+            self.skip_newlines()
+            if self.match1(TokenKind.COMMA) {
+                self.skip_newlines()
+                if self.check(TokenKind.RPAREN) { break }    // a trailing comma (D104 (4))
             } else {
                 break
             }

@@ -25,6 +25,7 @@ Myla has no private fields or functions yet ([[MYLA-433]]), so the modules' `pub
 | `ui.layout` | `layout_of`, `boxes` |
 | `ui.events` | `Semantic`, `tree_text` |
 | `ui.test` | `TestApp`, `test`, `TEST_FONT` |
+| `ui.preview` | `Preview`, `preview`, `preview_with`, `preview_view` |
 | `ui.by` | the module itself, as `by` (`ui.by.label("+")`, or `from ui import by`) |
 
 The driver's keys are std.window's: `from std.window import Key, modifiers` ([[MYLA-1242]]).
@@ -283,6 +284,37 @@ Also `remake()`, `fresh()` (internal). `struct TestApp<S, M, D>`'s fields are in
 | `struct Query` | A query (fields internal); prints as it was written (`impl Format`, `format`): `by.label("+")` |
 
 `struct Semantic { role: Role, tag: str, label: str, value: str, id: str, rect: Rect, depth: int, disabled: bool, focused: bool, pressed: bool, hovered: bool }` (in `ui.events`) is an element as a test sees it; `tree_text(ss: [Semantic]) -> str` writes a tree as `tree()` does.
+
+## Previews: `ui.preview` and `ui.host`
+
+A function marked `#preview` ([[Language/Attributes-and-testing#preview]], [[MYLA-1263]]) returns a `View` or a `Preview`; `myla preview file.my` shows it in an editor ([[Architecture/UI#previews-and-the-host]]).
+
+| Item | Does |
+| --- | --- |
+| `struct Preview { theme: Option<Theme>, width: int, height: int, scale: float, run: async (Session) -> () }` | A model and its dependencies, erased: `run` runs the model's app loop for a host; the rest is what the preview asks for (0: the host's choice) |
+| `preview<S: Model<M, D>, M, D>(model: S, deps: D) -> Preview` | The preview of a model: the whole app loop runs, controls work, jobs run |
+| `preview_with<S: Model<M, D>, M, D>(model: S, deps: D, first: [M]) -> Preview` | The same, `first` applied before the first frame (a job the model starts at once) |
+| `preview_view(v: View) -> Preview` | A view in a model that does nothing: drawn, hover and focus work. `myla preview` wraps a `#preview` that returns a `View` in it |
+| `p.theme(t: Theme)`, `p.size(w: int, h: int)`, `p.scale(k: float)` | Each a `Preview` changed: its own theme (the host's theme picker leaves it), size in points, scale. A `#preview`'s `width:`, `height:` and `scale:` come before `size` and `scale` |
+
+What a host gives a preview and gets back, in `ui.preview` (not in the facade):
+
+| Item | Does |
+| --- | --- |
+| `struct Session { commands: task.Channel<Command>, bell: Notifier, face: Option<font.Font>, theme: Theme, own_theme: bool, width: int, height: int, scale: float, show: async (Shown) -> () }` | The host's side: it posts commands and notifies `bell`; the loop shows frames and trees through `show` |
+| `enum Command { Input(Event), Resize(int, int, float), Retheme(Theme), Tree, Redraw, Quit }` | A window event (positions in points), a size in points and a scale (0: kept), a theme, the tree, the whole picture again, the end |
+| `enum Shown { Frame(Image8, image.Rect, float), Tree([Semantic]) }` | A frame's whole picture, the rectangle that changed (pixels, the union of the damage) and the scale; the semantic tree |
+| `serve_model<S: Model<M, D>, M, D>(model: S, deps: D, first: [M], s: Session)` | `async`: the loop `run` calls: the model on a headless window of the session's size, the frame clock in real time, until `Quit` |
+
+`ui.host` is `myla preview`'s host, which the program it builds calls (protocol 1, [[Project/Editor-plan#myla-preview]]):
+
+| Item | Does |
+| --- | --- |
+| `struct Entry { name: str, width: int, height: int, scale: float, make: () -> Preview }`, `entry(name: str, width: int, height: int, scale: float, make: () -> Preview) -> Entry` | A preview of the file: its name, its attribute's sizes (0: not given), the function that makes it |
+| `serve(listing: str, entries: [Entry])` | `async`: the preview `--only` names (else the first) served on the standard streams, with `--font`'s font; `listing` is `--list`'s JSON, which `hello` repeats. Ends the process |
+| `commands_of(line: str) -> Result<[Command], str>` | A line of the protocol as commands, or why it is none |
+| `frame_line(img: Image8, r: image.Rect, k: float) -> str` | A `frame` line: the rectangle `r` of `img` as a PNG in base64 |
+| `PROTOCOL` | The protocol's version, 1 |
 
 ## Pictures and layout without a model
 

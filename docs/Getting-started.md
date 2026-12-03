@@ -55,11 +55,25 @@ A run reports up to 20 errors: after a syntax error the parser goes on at the ne
 | `myla test <file>` | Run every `#test(args)[expected]` case; prints `PASS`/`FAIL` per case and exits 1 on a failure |
 | `myla build <file> [-o out] [-g] [--checked] [--target t]` | Compile to a static ELF for this machine (`a.out` by default) through `as` and `ld`; `-g` adds DWARF debug information for gdb: line table, variables and types ([[Development/Debugging]], x86-64 Linux and Windows); `--checked` makes integer overflow the runtime error `integer overflow`, as `myla run`, `myla interp` and `myla test` have it, where a plain build wraps (D175). `--target x86_64-linux` or `aarch64-linux` builds for the other machine (clang, `ld.lld`), `--target wasm32-wasi` a WebAssembly module (clang, `wasm-ld`), run with `node tools/wasm/run.mjs prog.wasm` ([[Architecture/Native-backend]]) |
 | `myla check <file> [--target t]` | Type-check only, printing any warnings (D95), then `ok`; `--target` checks with that target's platform modules (std.platform, std.path) |
+| `myla preview <file> [--list] [--only name] [--font path]` | A file's `#preview` functions ([[Language/Attributes-and-testing#preview]]): `--list` prints them as a JSON array from the check, building nothing; otherwise one (the first, or `--only`'s) is built as `myla run` builds (into the run cache, an entry of its own) and served to an editor's panel on the standard streams, below |
 | `myla repl` | The interactive interpreter ([[MYLA-82]]); on a terminal its lines are edited, with a history ([[Language/Standard-library/Term#editing-a-line]]) |
 
 `run`, `interp`, `test`, `build`, `check` and `repl` take `--package name=dir` (repeatable), before or after the file: a dependency whose modules `import name` and `from name.shapes import …` find in `dir`, as if it were a directory `name/` next to the entry file ([[Language/Modules]]). The project commands below pass these flags themselves. The standard library is built into `myla` ([[MYLA-243]]): an installed binary needs nothing else, on any platform, and errors in it name its files as `<myla>/std/io.my`. `--stdlib <dir>` or the environment variable `MYLA_STDLIB` name a folder holding `std/` to use instead, such as the repository's `lib` while changing the standard library (`scripts/bootstrap.sh` builds the current `lib` into the tools).
 
-The commands live in [[selfhost/main.my]] and [[selfhost/driver.my]]. The REPL:
+### myla preview
+
+`myla preview file.my --list` prints the file's previews ([[MYLA-1264]]): `[{"name", "title", "line", "column", "width", "height", "scale", "kind"}]`, where `line` and `column` are the `#preview` attribute's (1-based), `width`, `height` and `scale` the attribute's (`null` when it gives none) and `kind` is `view` or `model`; a file that doesn't check prints `myla check`'s errors on stderr and ends with 1. Without `--list` it builds the file with a generated `#main` and serves one preview (protocol 1, JSON lines, [[Project/Editor-plan#myla-preview]]): `hello`, then a `frame` (a PNG of what changed) after each frame that painted, a `tree` on request, an `error` with the file and line of a runtime error (the process then ends with 1); it ends with 0 at `{"quit": true}` or when its input closes. `--font` names the font file to draw with, else it is the system's default family, as `ui.run` takes it. An unknown `--only` lists the file's previews and ends with 1. The VS Code panel ([[MYLA-1265]]) runs it; by hand:
+
+```text
+$ build/myla preview examples/ui_counter.my --list
+[{"name":"counter_preview","title":"Counter","line":54,"column":1,"width":240,"height":180,"scale":null,"kind":"model"}, …]
+$ (echo '{"tree": true}'; sleep 1) | build/myla preview examples/ui_counter.my | cut -c1-60
+{"hello":{"protocol":1,"previews":[{"name":"counter_preview",
+{"tree":{"nodes":[{"role":"vstack","label":"","value":"","id
+{"frame":{"width":240,"height":180,"scale":1.0,"x":0,"y":0,"
+```
+
+The commands live in [[selfhost/main.my]] and [[selfhost/driver.my]] (`myla preview` in [[selfhost/preview_cmd.my]]). The REPL:
 
 ```text
 $ build/myla repl

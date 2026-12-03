@@ -1,0 +1,48 @@
+//~ type error: '#preview' has no argument 'wide:': it takes a title, 'width:', 'height:' and 'scale:'
+//~ span: wide: 300
+//~ errors: 6
+//~ next: '#preview''s title is a string literal
+//~ next: '#preview''s 'width:' is a whole number of points above 0
+//~ next: '#preview''s 'scale:' is a number above 0
+//~ next: '#preview' is given 'height:' twice
+//~ next: '#preview' takes no expected value
+// A `#preview`'s arguments (MYLA-1263) are read without running anything:
+// a title, a string, first; then `width:` and `height:` in whole points and
+// `scale:`, literals above 0, each once.
+from ui.view import View, text
+
+#preview(wide: 300)
+fun a() -> View {
+    return text("a")
+}
+
+#preview(title())
+fun b() -> View {
+    return text("b")
+}
+
+#preview("C", width: 0)
+fun c() -> View {
+    return text("c")
+}
+
+#preview(scale: 0.0)
+fun d() -> View {
+    return text("d")
+}
+
+#preview(height: 100, height: 200)
+fun e() -> View {
+    return text("e")
+}
+
+#preview[1]
+fun f() -> View {
+    return text("f")
+}
+
+fun title() -> str {
+    return "B"
+}
+
+fun main() {}

@@ -1,0 +1,305 @@
+// Previews (MYLA-1263, the proposed D364; docs/Architecture/UI.md,
+// "Previews and the host"): a `#preview` function returns a `View` or a
+// `Preview`, which `myla preview` shows in a window its host owns.
+//
+// A `Preview` is a model with its dependencies erased: `preview(model,
+// deps)` keeps an async closure that, given a host's `Session`, runs the
+// app loop of that model (the loop's own, `serve_model`, generic in the
+// model's types) on a headless window, so that the host, which knows no
+// model's type, isn't generic. The closure captures the model and the
+// dependencies by value, and the loop owns them from its start, as
+// `run_on` owns its model. The host can't feed a window it handed over
+// (a window is a value: the loop's copy is its own), so the session
+// carries a channel of commands and a notifier instead: the host posts a
+// command and notifies; the loop, and the jobs' posts to the inbox, wake
+// on that one notifier (the window's waker is made of it, MYLA-1190).
+
+import std.task as task
+import std.font as font
+import std.image as image
+import std.window as window
+import std.time as time
+from std.task import Group, Notifier
+from std.window import Window, Event, Waker
+from std.image import Image8
+from .theme import Theme, Color, light
+from .view import View
+from .app import Model, Context, Job, Runtime, runtime
+from .paint import painter
+from .layout import NEVER
+from .events import Semantic, semantics
+
+// What a host asks of a running preview.
+pub enum Command {
+    // a window event, its positions in points (the loop scales them)
+    Input(Event)
+    // the window's new size in points and its scale
+    Resize(int, int, float)
+    // another theme: taken unless the preview set its own
+    Retheme(Theme)
+    // the semantic tree, shown at once
+    Tree
+    // the whole picture again, in the next frame (a panel shown again)
+    Redraw
+    // the end
+    Quit
+}
+
+// What a running preview shows its host.
+pub enum Shown {
+    // a frame: the window's whole picture, and the rectangle of it (in
+    // pixels) that changed: the union of the frame's damage
+    Frame(Image8, image.Rect, float)
+    // the semantic tree, in points
+    Tree([Semantic])
+}
+
+// What a host gives a preview it runs: the commands it posts (then it
+// notifies `bell`), the font, the theme, the size in points and the scale
+// to start with, whether the theme is the preview's own (a `Retheme` is
+// ignored then), and where the preview's frames and trees go.
+pub struct Session {
+    commands: task.Channel<Command>,
+    bell: Notifier,
+    face: Option<font.Font>,
+    theme: Theme,
+    own_theme: bool,
+    width: int,
+    height: int,
+    scale: float,
+    show: async (Shown) -> (),
+}
+
+// A preview: a model and its dependencies, erased (`run`), and what it
+// asks for itself: a theme, a size in points and a scale (0: the host's).
+pub struct Preview {
+    theme: Option<Theme>,
+    width: int,
+    height: int,
+    scale: float,
+    run: async (Session) -> (),
+}
+
+// The preview of `model` with `deps`: the whole app loop runs in it, and
+// its controls work.
+pub fun preview<S: Model<M, D>, M, D>(model: S, deps: D) -> Preview {
+    let first: [M] = []
+    return preview_with(model, deps, first)
+}
+
+// `preview`, the messages `first` applied before the first frame (a job a
+// model starts at once: a ticking clock).
+pub fun preview_with<S: Model<M, D>, M, D>(model: S, deps: D, first: [M]) -> Preview {
+    return Preview { theme: None, width: 0, height: 0, scale: 0.0, run: async (s: Session) => {
+        await serve_model<S, M, D>(model, deps, first, s)
+    } }
+}
+
+// The message of a model that has none.
+enum Nothing {
+    Nothing
+}
+
+// A view hosted as a model that does nothing: drawn; hover, focus and
+// scrolling work; nothing changes what it shows.
+struct Still {
+    view: View,
+}
+
+impl Model<Nothing, ()> for Still {
+    fun update(var self, msg: Nothing, cx: Context<Nothing, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<Nothing, ()>) -> View {
+        return self.view
+    }
+}
+
+// The preview of a plain view: `Still`'s.
+pub fun preview_view(v: View) -> Preview {
+    return preview(Still { view: v }, ())
+}
+
+impl Preview {
+    // The theme the preview is shown in, whatever the host's.
+    fun theme(self, t: Theme) -> Preview {
+        var p = self
+        p.theme = Some(t)
+        return p
+    }
+
+    // The size it asks for, in points (a `#preview`'s `width:` and
+    // `height:` come first).
+    fun size(self, w: int, h: int) -> Preview {
+        var p = self
+        p.width = w
+        p.height = h
+        return p
+    }
+
+    // The scale it asks for (a `#preview`'s `scale:` comes first).
+    fun scale(self, k: float) -> Preview {
+        var p = self
+        p.scale = k
+        return p
+    }
+}
+
+// `n` points in pixels at `scale`, as `ui.test` counts them.
+#test(240, 2.0)[480]
+#test(1, 1.5)[1]
+fun pixels(n: int, scale: float) -> int {
+    return ((n as float) * scale) as int
+}
+
+// The smallest rectangle holding every one of `rs` ([]: an empty one).
+#test([image.rect(2, 3, 4, 5), image.rect(10, 0, 1, 1)])[image.rect(2, 0, 9, 8)]
+#test([])[image.rect(0, 0, 0, 0)]
+fun union(rs: [image.Rect]) -> image.Rect {
+    if rs.len() == 0 {
+        return image.rect(0, 0, 0, 0)
+    }
+    var x0 = rs[0].x
+    var y0 = rs[0].y
+    var x1 = rs[0].x + rs[0].w
+    var y1 = rs[0].y + rs[0].h
+    for r in rs {
+        x0 = x0.min(r.x)
+        y0 = y0.min(r.y)
+        x1 = x1.max(r.x + r.w)
+        y1 = y1.max(r.y + r.h)
+    }
+    return image.rect(x0, y0, x1 - x0, y1 - y0)
+}
+
+// The event `e`, its positions in points, in pixels at `k`.
+#test(Event.PointerMove(10.0, 2.5), 2.0)[Event.PointerMove(20.0, 5.0)]
+#test(Event.Text("a"), 2.0)[Event.Text("a")]
+fun scaled(e: Event, k: float) -> Event {
+    return match e {
+        PointerMove(x, y) => Event.PointerMove(x * k, y * k)
+        PointerButton(b, down, x, y) => Event.PointerButton(b, down, x * k, y * k)
+        _ => e
+    }
+}
+
+// The milliseconds from `now` to `wake` (ns), at least 1 and at most a
+// minute: how long the loop sleeps when nothing else wakes it.
+#test(0i64, 2500000i64)[3]
+#test(5i64, 1i64)[1]
+#test(0i64, NEVER)[60000]
+fun sleep_ms(now: int64, wake: int64) -> int {
+    let left = wake - now
+    if left <= 0 {
+        return 1
+    }
+    if left >= 60000000000i64 {
+        return 60000
+    }
+    return ((left + 999999) / 1000000) as int
+}
+
+// The model run for the host of the session `s` until it says `Quit`:
+// `first` applied before the first frame.
+pub async fun serve_model<S: Model<M, D>, M, D>(model: S, deps: D, first: [M], s: Session) {
+    let px = pixels(s.width, s.scale)
+    let py = pixels(s.height, s.scale)
+    var w = window.headless(px, py, s.scale)
+    // the frame clock is real time from the start (a caret blinks, a
+    // progress bar moves)
+    let t0 = time.now_ns()
+    w.set_clock(() => time.now_ns() - t0)
+    var rt: Runtime<S, M, D> = runtime(model, deps, s.theme, s.face, px, py, s.scale)
+    // the window's first event, its size, is the runtime's already
+    let sized = await w.next_event()
+    // every post to the inbox wakes the loop as the host's commands do
+    rt.cx.waker = Some(Waker { n: s.bell })
+    for m in first {
+        rt.apply(m)
+    }
+    let done = await task.group(async (g: Group<()>) => {
+        await preview_loop<S, M, D>(rt, w, s, g)
+    })
+}
+
+// The loop of `serve_model` in the group `g`: the host's commands taken,
+// each with the window's events it made (those that came before the first
+// frame count for it); the inbox drained and the jobs started; a frame
+// when something changed, shown; then a wait for the next command, post,
+// or frame the clock asks for (a caret's blink). An idle preview sleeps.
+async fun preview_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, s: Session, g: Group<()>) {
+    var rt = start
+    var w = win
+    let show = s.show
+    var going = true
+    while going {
+        // listened to before looking: a post after the look ends the wait
+        let bell = s.bell.listen()
+        var more = true
+        while more && going {
+            match await s.commands.try_recv() {
+                Ok(c) => {
+                    match c {
+                        Input(e) => { w.inject(scaled(e, rt.env.scale)) }
+                        Resize(pw, ph, given) => {
+                            // a scale of 0: the one it has
+                            let k = if given > 0.0 { given } else { rt.env.scale }
+                            w.inject(Event.Resize(pixels(pw, k), pixels(ph, k), k))
+                        }
+                        Retheme(t) => {
+                            if !s.own_theme {
+                                rt.env.theme = t
+                                rt.painter = painter(rt.width, rt.height, rt.env.scale, rt.env.face, t.color(Color.Window))
+                                rt.full = true
+                                rt.look_dirty = true
+                            }
+                        }
+                        Tree => {
+                            if rt.stale() {
+                                rt.rebuild()
+                            }
+                            await show(Shown.Tree(semantics(rt.nodes, rt.ui.marks)))
+                        }
+                        Redraw => { rt.full = true }
+                        Quit => { going = false }
+                    }
+                    // the window's events now, so that a later command
+                    // (a tree) sees what they did
+                    while let Some(e) = await w.next_event() {
+                        match e {
+                            Close => { going = false }
+                            Frame(t) => {}
+                            Wake => {}
+                            _ => { await rt.event(e) }
+                        }
+                    }
+                    let n = await rt.drain()
+                }
+                Err(_) => { more = false }
+            }
+        }
+        if !going {
+            break
+        }
+        let n = await rt.drain()
+        await rt.start_jobs(g)
+        rt.tick(w.now())
+        if rt.dirty() {
+            let (img, rs) = rt.frame()
+            if rs.len() > 0 {
+                let shown = w.present(img, rs)
+                await show(Shown.Frame(img, union(rs), rt.env.scale))
+            }
+        }
+        if rt.dirty() {
+            continue
+        }
+        if rt.wake < NEVER {
+            let woke = await bell.wait_timeout(sleep_ms(w.now(), rt.wake))
+        } else {
+            let woke = await bell.wait()
+        }
+    }
+    await g.cancel_all()
+}

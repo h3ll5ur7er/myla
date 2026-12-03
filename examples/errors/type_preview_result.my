@@ -1,0 +1,22 @@
+//~ type error: '#preview' stands on a function that returns lib/ui's 'View' or 'Preview', not 'View'
+//~ span: #preview("Mine")
+//~ help: this 'View' is the program's own type: lib/ui's is 'ui.View' ('import ui')
+//~ errors: 2
+//~ next: '#preview' stands on a function that returns lib/ui's 'View' or 'Preview', not 'str'
+// A `#preview` (MYLA-1263) shows lib/ui's `View` or `Preview`, known by
+// the type, not by its name: a program's own `View` is another type.
+struct View {
+    lines: [str],
+}
+
+#preview("Mine")
+fun mine() -> View {
+    return View { lines: ["a"] }
+}
+
+#preview
+fun words() -> str {
+    return "words"
+}
+
+fun main() {}

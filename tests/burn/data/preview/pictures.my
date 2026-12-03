@@ -1,0 +1,60 @@
+// `ui.test`'s pictures of the views of gallery.my's previews, written as
+// PNG files into the directory given: tests/burn/test_preview.py compares
+// the frames `myla preview` sends with them. Run natively from the
+// repository's root (where ui.test's font is); gallery.my's `#preview`s
+// don't count here, as only the entry file's do.
+
+import std.fs as fs
+import std.png as png
+import std.process as process
+from std.image import Image8
+import ui
+from ui import by, Model, Context, Job, View, dark
+from .gallery import form, card
+
+enum Nothing {
+    Nothing
+}
+
+// A view in a model that does nothing, as the host shows one.
+struct Still {
+    view: View,
+}
+
+impl Model<Nothing, ()> for Still {
+    fun update(var self, msg: Nothing, cx: Context<Nothing, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<Nothing, ()>) -> View {
+        return self.view
+    }
+}
+
+fun save(dir: str, name: str, img: Image8) {
+    match fs.write_bytes(dir + "/" + name + ".png", png.encode(img)) {
+        Ok(()) => {}
+        Err(e) => { panic(f"cannot write {name}: {e}") }
+    }
+}
+
+async fun main() {
+    let dir = process.args()[1]
+    var still = ui.test(Still { view: card("Hello") }, ()).size(240, 120)
+    save(dir, "still", still.picture())
+    var still_dark = ui.test(Still { view: card("Hello") }, ()).size(240, 120).theme(dark())
+    save(dir, "still-dark", still_dark.picture())
+    var still_wide = ui.test(Still { view: card("Hello") }, ()).size(300, 160)
+    save(dir, "still-wide", still_wide.picture())
+    var still_2x = ui.test(Still { view: card("Hello") }, ()).size(240, 120).scale(2.0)
+    save(dir, "still-2x", still_2x.picture())
+    var f = ui.test(form(), ()).size(240, 200)
+    save(dir, "form", f.picture())
+    await f.press(by.id("wifi"))
+    save(dir, "form-wifi", f.picture())
+    var night = ui.test(form(), ()).size(240, 200).theme(dark())
+    save(dir, "night", night.picture())
+    var ticking = ui.test(form(), ()).size(160, 100).scale(2.0)
+    save(dir, "ticking", ticking.picture())
+    print("ok")
+}

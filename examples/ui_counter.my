@@ -10,6 +10,7 @@ import std.fs as fs
 import std.png as png
 import std.window as window
 from std.window import Event, Key
+import ui
 from ui.app import Model, Context, Job, run_on, run_with, options, context_for_tests
 from ui.view import View, text, vstack, hstack, button
 from ui.theme import Font, Color
@@ -46,6 +47,19 @@ impl Model<Msg, ()> for Counter {
         }
         .padding(24)
     }
+}
+
+// Previews (MYLA-1263): `myla preview examples/ui_counter.my` shows them in
+// an editor; the other commands only check them.
+#preview("Counter", width: 240, height: 180)
+fun counter_preview() -> ui.Preview {
+    return ui.preview(Counter { count: 0 }, ())
+}
+
+#preview("Below zero, dark", width: 240, height: 180, scale: 2)
+fun negative_preview() -> ui.Preview {
+    return ui.preview(Counter { count: -3 }, ())
+        .theme(ui.dark())
 }
 
 #test
