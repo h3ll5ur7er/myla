@@ -338,6 +338,8 @@ EXPECTED = {
         "'→' from face 0, glyph 0; 63.67 px wide\n"
     ),
     "calls.my": "12pt bold red\n9pt gray\n12pt black\n[note!]\ntyped q\none / two / three / four\n",
+    "ui_counter.my": "count 2, 1 pictures\n",
+    "ui_todo.my": "3 items, 2 left, 1 pictures\n",
 }
 
 def run_file(path: str) -> str:

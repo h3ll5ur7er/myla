@@ -1,0 +1,671 @@
+// Layout (MYLA-1182, docs/Architecture/UI.md, D352): SwiftUI's protocol.
+// A parent proposes a size, the child answers with the size it takes, the
+// parent places it. Placing also writes the display list: a flat list of
+// nodes in painting order, each with its box and the operations drawn
+// before and after its children.
+
+import std.draw as draw
+import std.font as font
+import std.image as image
+from std.image import Image8
+from .geometry import Size, Rect, Proposal, Insets, Alignment, HAlign, VAlign, INFINITY, rect, size, aligned, h_fraction, v_fraction, fractions, num
+from .theme import Color, Font
+from .view import View, Kind, Mod, Env, Axis, Shape, Role, Action, FrameSpec, StackSpec, env_inside, env_with
+from .element import Matcher, Marks, Element, matcher, no_marks, no_element
+
+// A rectangle, rounded or an oval: what is filled, stroked or clipped to.
+#derive(Eq)
+pub struct Outline {
+    rect: Rect,
+    radius: float,
+    oval: bool,
+}
+
+// Text to draw: its size in points, its box, its colour, the width it
+// wraps at and the lines it may take (0: any).
+#derive(Eq)
+pub struct TextRun {
+    text: str,
+    px: float,
+    rect: Rect,
+    color: image.Color,
+    wrap: float,
+    lines: int,
+}
+
+// A drawing operation, in points (the display list). Plain data: two
+// frames' lists are compared to find what changed.
+#derive(Eq)
+pub enum Op {
+    Fill(Outline, image.Color)
+    Stroke(Outline, float, image.Color)
+    Text(TextRun)
+    Picture(Image8, Rect)
+    Shadow(Outline, float, float, float, image.Color)
+    PushClip(Outline)
+    PopClip
+    PushLayer(float, Rect)
+    PopLayer
+}
+
+// What a node does with input.
+pub enum Handler {
+    Inert
+    Tap(Action)
+    Switch(bool, (bool) -> Action)
+    Edit(str, (str) -> Action)
+    Slide(float, float, float, (float) -> Action)
+}
+
+// A placed element: its box, the clip it is seen through, its drawing,
+// what it is to the semantic tree and what it does with input. `end` is
+// the index of its last descendant in the list.
+pub struct Node {
+    eid: int,
+    parent: int,
+    depth: int,
+    end: int,
+    tag: str,
+    rect: Rect,
+    clip: Rect,
+    pre: [Op],
+    post: [Op],
+    role: Role,
+    label: str,
+    value: str,
+    id: str,
+    handler: Handler,
+    disabled: bool,
+    hidden: bool,
+    focusable: bool,
+}
+
+// A text field's editing state, kept by element: the text typed, the caret
+// (a byte offset) and the value the program last gave.
+#derive(Eq)
+pub struct FieldState {
+    text: str,
+    caret: int,
+    value: str,
+}
+
+// The layout engine of one frame (internal): answers kept per element and
+// proposal, text sizes kept across frames, the nodes written.
+pub struct Engine {
+    memo: [(int, Option<float>, Option<float>): Size],
+    texts: [(str, float, Option<float>, int, float): Size],
+    nodes: [Node],
+    focused: int,
+    fields: [int: FieldState],
+}
+
+pub fun engine() -> Engine {
+    return Engine { memo: [:], texts: [:], nodes: [], focused: 0, fields: [:] }
+}
+
+const BIG: float = 1000000000.0
+
+// std.draw's bitmap font's scale for text of `px` points at `scale`.
+#test(15.0, 1.0)[2]
+#test(15.0, 2.0)[3]
+#test(5.0, 1.0)[1]
+pub fun bitmap_scale(px: float, scale: float) -> int {
+    let s = (px * scale / 10.0).round() as int
+    return if s < 1 { 1 } else { s }
+}
+
+fun ceil_on(x: float, k: float) -> float {
+    return (x * k - 0.001).ceil() / k
+}
+
+fun color_or(c: Option<Color>, fallback: Color) -> Color {
+    return match c {
+        Some(x) => x
+        None => fallback
+    }
+}
+
+// The length of a dimension a proposal offers, or `fallback` for none.
+fun offer(p: Option<float>, fallback: float) -> float {
+    return match p {
+        Some(x) => x
+        None => fallback
+    }
+}
+
+fun clamp_offer(p: Option<float>, lo: int, hi: int) -> Option<float> {
+    return match p {
+        Some(x) => {
+            var r = x
+            if hi >= 0 { r = r.min(hi as float) }
+            if lo >= 0 { r = r.max(lo as float) }
+            Some(r)
+        }
+        None => None
+    }
+}
+
+// A flexible frame's length: the child's, grown to the offer if a maximum
+// allows it, then within the bounds.
+#test(10.0, Some(100.0), -1, 1000000000)[100.0]
+#test(10.0, None, -1, 1000000000)[10.0]
+#test(10.0, Some(100.0), 28, -1)[28.0]
+#test(50.0, Some(100.0), -1, 30)[30.0]
+fun frame_length(child: float, p: Option<float>, lo: int, hi: int) -> float {
+    var r = child
+    if hi >= 0 {
+        if let Some(x) = p {
+            if x > r {
+                r = x.min(hi as float)
+            }
+        }
+        r = r.min(hi as float)
+    }
+    if lo >= 0 {
+        r = r.max(lo as float)
+    }
+    return r
+}
+
+fun main_of(s: Size, a: Axis) -> float {
+    return if a == Axis.Vertical { s.height } else { s.width }
+}
+
+fun cross_of(s: Size, a: Axis) -> float {
+    return if a == Axis.Vertical { s.width } else { s.height }
+}
+
+fun along(a: Axis, main: Option<float>, cross: Option<float>) -> Proposal {
+    return if a == Axis.Vertical { Proposal { width: cross, height: main } } else { Proposal { width: main, height: cross } }
+}
+
+fun outline(r: Rect, radius: float) -> Outline {
+    return Outline { rect: r, radius: radius.min(r.width / 2.0).min(r.height / 2.0).max(0.0), oval: false }
+}
+
+impl Engine {
+    // ---- measuring ------------------------------------------------------
+
+    // The size of the text `s` in the environment `e`, wrapped at `w`
+    // points (None: not wrapped), on the device's pixel grid.
+    fun text_size(var self, s: str, e: Env, w: Option<float>) -> Size {
+        let px = e.theme.size_of(e.font) as float
+        let k = e.scale
+        let key = (s, px, w, e.line_limit, k)
+        if let Some(known) = self.texts.get(key) {
+            return known
+        }
+        var out = size(0.0, 0.0)
+        match e.face {
+            Some(f) => {
+                var opts = font.layout_options().with_line_height((e.theme.text.line_height as float32) / 100.0f32)
+                if let Some(width) = w {
+                    opts = opts.with_max_width((width * k + 0.01) as float32)
+                }
+                if e.line_limit > 0 {
+                    opts = opts.with_max_lines(e.line_limit).with_truncation(font.Truncation.End)
+                }
+                let l = font.layout(f, s, (px * k) as float32, opts)
+                out = size(ceil_on((l.width as float) / k, k), ceil_on((l.height as float) / k, k))
+            }
+            None => {
+                let (tw, th) = draw.text_size(s, bitmap_scale(px, k))
+                out = size((tw as float) / k, (th as float) / k)
+            }
+        }
+        self.texts[key] = out
+        return out
+    }
+
+    // The size `v` answers to `p`, placed where the environment is `e`.
+    fun size_of(var self, v: View, e: Env, p: Proposal) -> Size {
+        let key = (v.eid, p.width, p.height)
+        if v.eid > 0 {
+            if let Some(known) = self.memo.get(key) {
+                return known
+            }
+        }
+        let s = self.size_at(v, v.mods.len(), e, p)
+        if v.eid > 0 {
+            self.memo[key] = s
+        }
+        return s
+    }
+
+    // The size of `v` with only its first `n` modifiers.
+    fun size_at(var self, v: View, n: int, e: Env, p: Proposal) -> Size {
+        if n == 0 {
+            return self.kind_size(v, e, p)
+        }
+        let m = v.mods[n - 1]
+        match m {
+            Padding(i) => {
+                let inner = self.size_at(v, n - 1, e, p.shrunk(i.horizontal(), i.vertical()))
+                return size(inner.width + i.horizontal(), inner.height + i.vertical())
+            }
+            Frame(f) => {
+                let cw = if f.width >= 0 { Some(f.width as float) } else { clamp_offer(p.width, f.min_width, f.max_width) }
+                let ch = if f.height >= 0 { Some(f.height as float) } else { clamp_offer(p.height, f.min_height, f.max_height) }
+                let child = self.size_at(v, n - 1, e, Proposal { width: cw, height: ch })
+                let w = if f.width >= 0 { f.width as float } else { frame_length(child.width, p.width, f.min_width, f.max_width) }
+                let h = if f.height >= 0 { f.height as float } else { frame_length(child.height, p.height, f.min_height, f.max_height) }
+                return size(w, h)
+            }
+            _ => { return self.size_at(v, n - 1, env_with(e, m), p) }
+        }
+    }
+
+    fun kind_size(var self, v: View, e: Env, p: Proposal) -> Size {
+        let t = e.theme
+        match v.kind {
+            Empty => { return size(0.0, 0.0) }
+            Text(s) => { return self.text_size(s, e, p.width) }
+            Image(img) => { return size(img.width as float, img.height as float) }
+            Shape(_) => { return size(offer(p.width, 10.0), offer(p.height, 10.0)) }
+            Spacer(least) => {
+                let lo = least as float
+                if e.axis == Axis.Vertical {
+                    return size(0.0, offer(p.height, lo).max(lo))
+                }
+                return size(offer(p.width, lo).max(lo), 0.0)
+            }
+            Divider => {
+                if e.axis == Axis.Vertical {
+                    return size(offer(p.width, 0.0), 1.0)
+                }
+                return size(1.0, offer(p.height, 0.0))
+            }
+            Stack(spec, kids) => {
+                let sizes = self.stack_sizes(spec, kids, e, p)
+                var main = 0.0
+                var cross = 0.0
+                for s in sizes {
+                    main += main_of(s, spec.axis)
+                    cross = cross.max(cross_of(s, spec.axis))
+                }
+                if sizes.len() > 1 {
+                    main += (spec.spacing as float) * ((sizes.len() - 1) as float)
+                }
+                return if spec.axis == Axis.Vertical { size(cross, main) } else { size(main, cross) }
+            }
+            ZStack(_, kids) => {
+                var w = 0.0
+                var h = 0.0
+                for k in kids {
+                    let s = self.size_of(k, e, p)
+                    w = w.max(s.width)
+                    h = h.max(s.height)
+                }
+                return size(w, h)
+            }
+            Group(kids) => {
+                return self.kind_size(View { kind: Kind.Stack(StackSpec { axis: Axis.Vertical, spacing: 8, h: HAlign.Center, v: VAlign.Center }, kids),
+                                             mods: [], key: "", id: "", tap: None, priority: 0, eid: 0 }, e, p)
+            }
+            Reader(_) => { return size(0.0, 0.0) }
+            Button(_, _, look) => { return self.look_size(look, e, p) }
+            Toggle(_, _, _, look) => { return self.look_size(look, e, p) }
+            Field(_, _, _) => {
+                let line = self.text_size("Mg", e, None)
+                let w = offer(p.width, t.control.field_width as float).min(BIG)
+                let h = (line.height + 2.0 * (t.control.padding_v as float)).max(t.control.min_height as float)
+                return size(w, h)
+            }
+            Slider(_, _, _, _) => {
+                return size(offer(p.width, t.control.field_width as float).min(BIG), 24.0)
+            }
+        }
+    }
+
+    fun look_size(var self, look: [View], e: Env, p: Proposal) -> Size {
+        if look.len() == 0 {
+            return size(0.0, 0.0)
+        }
+        return self.size_of(look[0], e, p)
+    }
+
+    // The sizes a stack gives its children for the proposal `p`: space
+    // along the axis offered in order of priority, then of flexibility.
+    fun stack_sizes(var self, spec: StackSpec, kids: [View], e0: Env, p: Proposal) -> [Size] {
+        var e = e0
+        e.axis = spec.axis
+        let a = spec.axis
+        let cross = if a == Axis.Vertical { p.width } else { p.height }
+        let main_offer = if a == Axis.Vertical { p.height } else { p.width }
+        var sizes: [Size] = []
+        let n = kids.len()
+        let Some(total) = main_offer else {
+            for k in kids {
+                sizes.push(self.size_of(k, e, along(a, None, cross)))
+            }
+            return sizes
+        }
+        // spacers are offered space after everything else, as SwiftUI does
+        var prio: [int] = []
+        for k in kids {
+            prio.push(match k.kind {
+                Spacer(_) => k.priority - 1000000
+                _ => k.priority
+            })
+        }
+        var lows: [float] = []
+        var flex: [float] = []
+        for k in kids {
+            let lo = main_of(self.size_of(k, e, along(a, Some(0.0), cross)), a)
+            let hi = main_of(self.size_of(k, e, along(a, Some(BIG), cross)), a)
+            lows.push(lo)
+            flex.push(hi - lo)
+            sizes.push(size(0.0, 0.0))
+        }
+        // the order: higher priority first, then the least flexible
+        var order: [int] = []
+        for i in 0..n {
+            order.push(i)
+        }
+        order.sort_by((x: int, y: int) => {
+            if prio[x] != prio[y] {
+                return prio[x] > prio[y]
+            }
+            if flex[x] != flex[y] {
+                return flex[x] < flex[y]
+            }
+            return x < y
+        })
+        var remaining = total - (spec.spacing as float) * ((if n > 1 { n - 1 } else { 0 }) as float)
+        var done: [bool] = []
+        for i in 0..n {
+            done.push(false)
+        }
+        for j in 0..n {
+            let i = order[j]
+            var same = 0
+            var reserve = 0.0
+            for q in j..n {
+                let o = order[q]
+                if prio[o] == prio[i] {
+                    same += 1
+                } else {
+                    reserve += lows[o]
+                }
+            }
+            let share = ((remaining - reserve).max(0.0)) / (same as float)
+            let s = self.size_of(kids[i], e, along(a, Some(share), cross))
+            sizes[i] = s
+            remaining -= main_of(s, a)
+            done[i] = true
+        }
+        return sizes
+    }
+
+    // ---- placing --------------------------------------------------------
+
+    // `v` placed in `r`, under the node `parent`, seen through `clip`:
+    // its node and its descendants' written.
+    fun place(var self, v: View, e: Env, given: Rect, parent: int, depth: int, clip: Rect) {
+        let k = e.scale
+        let r = given.snapped(k)
+        let index = self.nodes.len()
+        self.nodes.push(Node { eid: v.eid, parent: parent, depth: depth, end: index, tag: v.tag(), rect: r, clip: clip,
+                               pre: [], post: [], role: Role.Group, label: "", value: "", id: v.id, handler: Handler.Inert,
+                               disabled: false, hidden: false, focusable: false })
+        var pre: [Op] = []
+        var post: [Op] = []
+        var cur = r
+        var env = e
+        var radius = 0.0
+        var inner_clip = clip
+        var level = v.mods.len()
+        while level > 0 {
+            let m = v.mods[level - 1]
+            match m {
+                Padding(i) => { cur = cur.inset(i) }
+                Frame(f) => {
+                    let cw = if f.width >= 0 { Some(f.width as float) } else { clamp_offer(Some(cur.width), f.min_width, f.max_width) }
+                    let ch = if f.height >= 0 { Some(f.height as float) } else { clamp_offer(Some(cur.height), f.min_height, f.max_height) }
+                    let child = self.size_at(v, level - 1, env, Proposal { width: cw, height: ch })
+                    let (fx, fy) = fractions(f.alignment)
+                    cur = rect(cur.x + aligned(cur.width, child.width, fx), cur.y + aligned(cur.height, child.height, fy), child.width, child.height).snapped(k)
+                }
+                Background(c) => {
+                    if !env.hidden {
+                        pre.push(Op.Fill(outline(cur, radius), env.theme.color(c)))
+                    }
+                }
+                Border(c, w) => {
+                    if !env.hidden && env.theme.color(c).a > 0u8 {
+                        let half = (w as float) / 2.0
+                        post.push(Op.Stroke(outline(cur.outset(-half), (radius - half).max(0.0)), w as float, env.theme.color(c)))
+                    }
+                }
+                CornerRadius(rr) => {
+                    radius = rr as float
+                    if v.children().len() > 0 || v.tag() == "image" {
+                        pre.push(Op.PushClip(outline(cur, radius)))
+                        post.push(Op.PopClip)
+                        inner_clip = inner_clip.intersect(cur)
+                    }
+                }
+                Shadow(blur, dx, dy, c) => {
+                    if !env.hidden {
+                        pre.push(Op.Shadow(outline(cur, radius), blur as float, dx as float, dy as float, env.theme.color(c)))
+                    }
+                }
+                Opacity(x) => {
+                    if x < 1.0 {
+                        pre.push(Op.PushLayer(x.max(0.0), cur))
+                        post.push(Op.PopLayer)
+                    }
+                }
+                Clipped => {
+                    pre.push(Op.PushClip(outline(cur, radius)))
+                    post.push(Op.PopClip)
+                    inner_clip = inner_clip.intersect(cur)
+                }
+                Offset(dx, dy) => { cur = cur.moved(dx as float, dy as float) }
+                _ => { env = env_with(env, m) }
+            }
+            level -= 1
+        }
+        // the view itself
+        let th = env.theme
+        let fg = th.color(color_or(env.foreground, if env.disabled { Color.SecondaryText } else { Color.Text }))
+        var role = Role.Group
+        var label = ""
+        var value = ""
+        var handler = Handler.Inert
+        var focusable = false
+        match v.kind {
+            Text(s) => {
+                role = Role.Text
+                label = s
+                if !env.hidden {
+                    let px = th.size_of(env.font) as float
+                    pre.push(Op.Text(TextRun { text: s, px: px, rect: cur, color: fg, wrap: cur.width, lines: env.line_limit }))
+                }
+            }
+            Image(img) => {
+                role = Role.Image
+                if !env.hidden {
+                    pre.push(Op.Picture(img, cur))
+                }
+            }
+            Shape(sh) => {
+                role = Role.Shape
+                if !env.hidden {
+                    let o = match sh {
+                        Rectangle => outline(cur, radius)
+                        Rounded(rr) => outline(cur, rr as float)
+                        Capsule => outline(cur, cur.width.min(cur.height) / 2.0)
+                        Circle => {
+                            let d = cur.width.min(cur.height)
+                            Outline { rect: rect(cur.x + (cur.width - d) / 2.0, cur.y + (cur.height - d) / 2.0, d, d), radius: d / 2.0, oval: true }
+                        }
+                    }
+                    pre.push(Op.Fill(o, fg))
+                }
+            }
+            Divider => {
+                role = Role.Separator
+                if !env.hidden {
+                    pre.push(Op.Fill(outline(cur, 0.0), th.color(Color.Separator)))
+                }
+            }
+            Stack(spec, kids) => {
+                let sizes = self.stack_sizes(spec, kids, env, Proposal { width: Some(cur.width), height: Some(cur.height) })
+                var ce = env
+                ce.axis = spec.axis
+                var pos = if spec.axis == Axis.Vertical { cur.y } else { cur.x }
+                for i in 0..kids.len() {
+                    let s = sizes[i]
+                    var cr = cur
+                    if spec.axis == Axis.Vertical {
+                        cr = rect(cur.x + aligned(cur.width, s.width, h_fraction(spec.h)), pos, s.width, s.height)
+                        pos += s.height + (spec.spacing as float)
+                    } else {
+                        cr = rect(pos, cur.y + aligned(cur.height, s.height, v_fraction(spec.v)), s.width, s.height)
+                        pos += s.width + (spec.spacing as float)
+                    }
+                    // each edge rounded from where it falls, so neighbours share edges
+                    self.place(kids[i], ce, cr, index, depth + 1, inner_clip)
+                }
+            }
+            ZStack(al, kids) => {
+                let (fx, fy) = fractions(al)
+                for kid in kids {
+                    let s = self.size_of(kid, env, Proposal { width: Some(cur.width), height: Some(cur.height) })
+                    self.place(kid, env, rect(cur.x + aligned(cur.width, s.width, fx), cur.y + aligned(cur.height, s.height, fy), s.width, s.height), index, depth + 1, inner_clip)
+                }
+            }
+            Button(l, a, look) => {
+                role = Role.Button
+                label = l.text_content()
+                handler = Handler.Tap(a)
+                focusable = true
+                for kid in look {
+                    self.place(kid, env, cur, index, depth + 1, inner_clip)
+                }
+            }
+            Toggle(l, on, f, look) => {
+                role = Role.Toggle
+                label = l
+                value = if on { "on" } else { "off" }
+                handler = Handler.Switch(on, f)
+                focusable = true
+                for kid in look {
+                    self.place(kid, env, cur, index, depth + 1, inner_clip)
+                }
+            }
+            Field(placeholder, given_value, f) => {
+                role = Role.TextField
+                label = placeholder
+                var st = self.fields.get(v.eid).unwrap_or(FieldState { text: given_value, caret: given_value.len(), value: given_value })
+                if st.value != given_value {
+                    // the program changed the value: it replaces what was typed
+                    st = FieldState { text: given_value, caret: given_value.len(), value: given_value }
+                }
+                if v.eid > 0 {
+                    self.fields[v.eid] = st
+                }
+                value = st.text
+                handler = Handler.Edit(st.text, f)
+                focusable = true
+                if !env.hidden {
+                    pre.extend(self.field_ops(st, placeholder, cur, env, v.eid == self.focused))
+                }
+            }
+            Slider(x, lo, hi, f) => {
+                role = Role.Slider
+                value = num(x)
+                handler = Handler.Slide(x, lo, hi, f)
+                focusable = true
+                if !env.hidden {
+                    pre.extend(slider_ops(x, lo, hi, cur, env, v.eid == self.focused))
+                }
+            }
+            _ => {}
+        }
+        if let Some(t) = v.tap {
+            handler = Handler.Tap(t)
+        }
+        post = post.reversed()
+        let end = self.nodes.len() - 1
+        self.nodes[index] = Node { eid: v.eid, parent: parent, depth: depth, end: end, tag: v.tag(), rect: r, clip: clip,
+                                   pre: pre, post: post, role: role, label: label, value: value, id: v.id, handler: handler,
+                                   disabled: env.disabled, hidden: env.hidden, focusable: focusable && !env.disabled && !env.hidden }
+    }
+
+    // A text field's drawing: a surface, a border (the accent when
+    // focused), the text or the placeholder, the caret.
+    fun field_ops(var self, st: FieldState, placeholder: str, r: Rect, e: Env, focused: bool) -> [Op] {
+        let t = e.theme
+        let rad = t.radius.control as float
+        let pad = t.control.padding_h as float
+        var ops = [Op.Fill(outline(r, rad), t.color(Color.Surface))]
+        let bw = if focused { 2.0 } else { 1.0 }
+        ops.push(Op.Stroke(outline(r.outset(-bw / 2.0), rad - bw / 2.0), bw, t.color(if focused { Color.Accent } else { Color.Border })))
+        let shown = if st.text.len() > 0 { st.text } else { placeholder }
+        let col = t.color(if st.text.len() > 0 { Color.Text } else { Color.SecondaryText })
+        let sz = self.text_size(if shown.len() > 0 { shown } else { "M" }, e, None)
+        let ty = r.y + ((r.height - sz.height) / 2.0).max(0.0)
+        let inner = rect(r.x + pad, ty, (r.width - 2.0 * pad).max(0.0), sz.height)
+        ops.push(Op.PushClip(outline(rect(r.x + bw, r.y + bw, (r.width - 2.0 * bw).max(0.0), (r.height - 2.0 * bw).max(0.0)), 0.0)))
+        if shown.len() > 0 {
+            ops.push(Op.Text(TextRun { text: shown, px: t.size_of(e.font) as float, rect: rect(inner.x, inner.y, sz.width, sz.height), color: col, wrap: BIG, lines: 1 }))
+        }
+        if focused {
+            let before = st.text[:st.caret.clamp(0, st.text.len())]
+            let cx = if before.len() > 0 { self.text_size(before, e, None).width } else { 0.0 }
+            ops.push(Op.Fill(outline(rect(inner.x + cx, inner.y, (1.0 / e.scale).max(1.0), sz.height), 0.0), t.color(Color.Accent)))
+        }
+        ops.push(Op.PopClip)
+        return ops
+    }
+}
+
+// A slider's drawing: the track, the part up to the value in the accent
+// colour, the knob.
+fun slider_ops(x: float, lo: float, hi: float, r: Rect, e: Env, focused: bool) -> [Op] {
+    let t = e.theme
+    let span = if hi > lo { hi - lo } else { 1.0 }
+    let f = ((x - lo) / span).clamp(0.0, 1.0)
+    let knob = 20.0
+    let track = rect(r.x + knob / 2.0, r.y + r.height / 2.0 - 2.0, (r.width - knob).max(0.0), 4.0)
+    let kx = track.x + track.width * f - knob / 2.0
+    var ops = [Op.Fill(outline(track, 2.0), t.color(Color.Control)),
+               Op.Fill(outline(rect(track.x, track.y, track.width * f, 4.0), 2.0), t.color(Color.Accent))]
+    let kr = rect(kx, r.y + (r.height - knob) / 2.0, knob, knob)
+    ops.push(Op.Shadow(Outline { rect: kr, radius: knob / 2.0, oval: true }, 2.0, 0.0, 1.0, t.color(Color.Shadow)))
+    ops.push(Op.Fill(Outline { rect: kr, radius: knob / 2.0, oval: true }, t.color(Color.Surface)))
+    ops.push(Op.Stroke(Outline { rect: kr.outset(-0.5), radius: knob / 2.0 - 0.5, oval: true }, if focused { 2.0 } else { 1.0 }, t.color(if focused { Color.Accent } else { Color.Border })))
+    return ops
+}
+
+// The root view `v`, already resolved, laid out in a window of `w` by `h`
+// points: its size answered to the window's, centred in it.
+pub fun lay_out(eng: Engine, v: View, w: float, h: float, e: Env) -> Engine {
+    var g = eng
+    g.memo = [:]
+    g.nodes = []
+    let s = g.size_of(v, e, Proposal { width: Some(w), height: Some(h) })
+    let window = rect(0.0, 0.0, w, h)
+    g.place(v, e, rect((w - s.width) / 2.0, (h - s.height) / 2.0, s.width, s.height), -1, 0, window)
+    return g
+}
+
+// The nodes of `v` in a window of `width` by `height` points, matched
+// with no earlier tree: for tests and pictures of single views.
+pub fun layout_of(v: View, width: int, height: int, e: Env) -> [Node] {
+    var m = matcher(0, no_marks())
+    let (rv, _) = m.resolve(v, e, no_element())
+    let g = lay_out(engine(), rv, width as float, height as float, e)
+    return g.nodes
+}
+
+// Each node as `tag x,y wxh`.
+pub fun boxes(nodes: [Node]) -> [str] {
+    var out: [str] = []
+    for n in nodes {
+        out.push(f"{n.tag} {n.rect}")
+    }
+    return out
+}

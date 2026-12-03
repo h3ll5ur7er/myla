@@ -1,0 +1,65 @@
+"""The UI framework's own tests (round 9, MYLA-1182 to MYLA-1185): each
+module of `lib/ui/` with `#test` cases, and each test file of `tests/ui/`,
+interpreted and natively, every case passed, run from the repository's
+root (where the vendored test font is). The golden pictures
+(`tests/ui/pictures_test.my`) run natively only: painting is about 3,000
+times slower interpreted (docs/Architecture/UI.md, "Testing").
+"""
+from __future__ import annotations
+
+import glob
+import os
+import subprocess
+import unittest
+
+from ._native import CAN_BUILD_NATIVE, SKIP_REASON
+from ._tools import STDLIB_ROOT, selfhost_tool
+
+_REPO = os.path.dirname(STDLIB_ROOT)
+NATIVE_ONLY = {"pictures_test.my"}
+
+
+def _count(path: str) -> int:
+    with open(path, encoding="utf-8") as fh:
+        return sum(1 for line in fh if line.lstrip().startswith("#test"))
+
+
+def _files() -> list[str]:
+    """The files with cases: lib/ui's modules, then tests/ui's."""
+    found = sorted(glob.glob(os.path.join(STDLIB_ROOT, "ui", "*.my")))
+    found += sorted(glob.glob(os.path.join(_REPO, "tests", "ui", "*.my")))
+    return [p for p in found if _count(p) > 0]
+
+
+def _test(path: str, *flags: str) -> subprocess.CompletedProcess:
+    return subprocess.run([selfhost_tool("main"), "test", path, *flags, "--stdlib", STDLIB_ROOT],
+                          capture_output=True, text=True, timeout=900, cwd=_REPO)
+
+
+class UiCases(unittest.TestCase):
+    def _passes_all(self, proc: subprocess.CompletedProcess, path: str) -> None:
+        n = _count(path)
+        self.assertEqual(proc.returncode, 0, proc.stdout[-4000:] + proc.stderr[-2000:])
+        self.assertTrue(proc.stdout.endswith(f"\n{n}/{n} passed.\n"), proc.stdout[-2000:])
+
+    def test_files_are_found(self) -> None:
+        names = [os.path.basename(p) for p in _files()]
+        for expected in ("layout.my", "events.my", "layout_test.my", "driver_test.my"):
+            self.assertIn(expected, names)
+
+    def test_interpreted(self) -> None:
+        for path in _files():
+            if os.path.basename(path) in NATIVE_ONLY:
+                continue
+            with self.subTest(file=os.path.relpath(path, _REPO)):
+                self._passes_all(_test(path), path)
+
+    @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+    def test_native(self) -> None:
+        for path in _files():
+            with self.subTest(file=os.path.relpath(path, _REPO)):
+                self._passes_all(_test(path, "--native"), path)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,33 @@
+// The controls that take a binding (MYLA-1184): a toggle, a text field, a
+// slider. Their look and behaviour are the core's (ui/view.my, ui/layout.my,
+// ui/events.my); the rest of the controls are MYLA-1186.
+
+from .view import View, Action, no_action, toggle_of, field_of, slider_of
+from .binding import Binding
+
+// A switch with a label, on when the binding's value is true.
+pub fun toggle(label: str, b: Binding<bool>) -> View {
+    return toggle_of(label, b.value, b.set)
+}
+
+// A field of one line of text; `placeholder` shows while it is empty.
+pub fun text_field(placeholder: str, b: Binding<str>) -> View {
+    return field_of(placeholder, b.value, b.set)
+}
+
+// A slider from `min` to `max`.
+pub fun slider(b: Binding<float>, min: float = 0.0, max: float = 1.0) -> View {
+    return slider_of(b.value, min, max, b.set)
+}
+
+#test
+fun controls_carry_their_binding() {
+    let t = toggle("Dark", Binding { value: true, set: (x: bool) => no_action_of() })
+    assert(t.tag() == "toggle")
+    assert(text_field("Name", Binding { value: "a", set: (s: str) => no_action_of() }).text_content() == "a")
+    assert(slider(Binding { value: 0.5, set: (x: float) => no_action_of() }, max: 2.0).tag() == "slider")
+}
+
+fun no_action_of() -> Action {
+    return no_action()
+}

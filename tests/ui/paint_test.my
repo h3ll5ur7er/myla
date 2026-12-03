@@ -1,0 +1,97 @@
+// Painting and damage (MYLA-1183). Interpreted painting is about 3,000
+// times slower than native, so the pictures here are small; the same
+// cases run natively (`--native`), and the larger ones only there.
+
+import std.test as test
+import std.fs as fs
+import std.font as font
+import std.image as image
+from ui.view import View, Env, text, env, vstack, hstack, rectangle, button, no_action
+from ui.theme import light, Color
+from ui.geometry import Rect
+from ui.layout import Node, layout_of
+from ui.paint import painter, damage, picture, merged
+
+fun at(k: float) -> Env {
+    return env(light(), k, None)
+}
+
+fun with_font(k: float) -> Env {
+    let bytes = fs.read_bytes("tests/burn/data/images/fonts/MylaTestSans.ttf").expect("the test font")
+    return env(light(), k, Some(font.parse(bytes, 0).expect("a font")))
+}
+
+// Two squares, the second's colour changing.
+fun squares(c: Color) -> View {
+    return hstack(spacing: 0) {
+        rectangle().foreground(.Accent).frame(width: 8, height: 8)
+        rectangle().foreground(c).frame(width: 8, height: 8)
+    }
+}
+
+#test
+fun a_picture_has_the_shapes_where_layout_put_them() {
+    let img = picture(squares(.Danger), 16, 8, at(1.0))
+    test.expect_eq(img.width, 16)
+    test.expect_eq(img.color_at(2, 2), light().color(Color.Accent))
+    test.expect_eq(img.color_at(12, 6), light().color(Color.Danger))
+}
+
+#test
+fun the_damage_of_a_changed_view_is_its_box() {
+    let e = at(1.0)
+    let a = layout_of(squares(.Danger), 16, 8, e)
+    let b = layout_of(squares(.Success), 16, 8, e)
+    // the second square, with a pixel of spill each side, within the canvas
+    test.expect(damage(a, b, 1.0, 16, 8) == [image.rect(7, 0, 9, 8)])
+    test.expect(damage(a, a, 1.0, 16, 8).len() == 0)
+}
+
+#test
+fun a_new_or_removed_view_damages_its_box() {
+    let e = at(1.0)
+    let a = layout_of(vstack(spacing: 0) { rectangle().frame(width: 4, height: 4) }, 4, 8, e)
+    let b = layout_of(vstack(spacing: 0) { rectangle().frame(width: 4, height: 4); rectangle().frame(width: 4, height: 4) }, 4, 8, e)
+    test.expect(damage(a, b, 1.0, 4, 8).len() > 0)
+}
+
+#test
+fun overlapping_damage_is_joined() {
+    let rs = merged([image.rect(0, 0, 4, 4), image.rect(2, 2, 4, 4), image.rect(10, 10, 2, 2)], 16, 16, 8)
+    test.expect(rs == [image.rect(0, 0, 6, 6), image.rect(10, 10, 2, 2)])
+    test.expect(merged([image.rect(0, 0, 1, 1), image.rect(4, 4, 1, 1)], 16, 16, 1) == [image.rect(0, 0, 5, 5)])
+}
+
+// The second frame painted only in its damage gives the picture a full
+// repaint gives.
+fun repaint_matches(v1: View, v2: View, w: int, h: int, e: Env) -> bool {
+    let k = e.scale
+    let bg = e.theme.color(Color.Window)
+    let pw = ((w as float) * k) as int
+    let ph = ((h as float) * k) as int
+    let a = layout_of(v1, w, h, e)
+    let b = layout_of(v2, w, h, e)
+    var p = painter(pw, ph, k, e.face, bg)
+    p.paint_all(a, bg)
+    for r in damage(a, b, k, pw, ph) {
+        p.paint_region(b, bg, r)
+    }
+    var full = painter(pw, ph, k, e.face, bg)
+    full.paint_all(b, bg)
+    return p.canvas.image == full.canvas.image
+}
+
+#test
+fun a_damaged_repaint_is_a_full_repaint() {
+    test.expect(repaint_matches(squares(.Danger), squares(.Success), 16, 8, at(1.0)))
+}
+
+// Native only in practice: a button and a label at both scales with the
+// test font (a few seconds interpreted).
+#test
+fun a_changed_label_repaints_the_same_with_text() {
+    let one = vstack(spacing: 4) { text("Count: 1"); button("Add", no_action()) }
+    let two = vstack(spacing: 4) { text("Count: 22"); button("Add", no_action()) }
+    test.expect(repaint_matches(one, two, 90, 60, with_font(1.0)))
+    test.expect(repaint_matches(one.background(.Surface).corner_radius(8).shadow(), two.background(.Surface).corner_radius(8).shadow(), 90, 60, with_font(2.0)))
+}
