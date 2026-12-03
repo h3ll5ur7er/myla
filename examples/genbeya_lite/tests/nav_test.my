@@ -43,34 +43,45 @@ fun asking(t: TestApp<App, Msg, ()>) -> bool {
     return a.exists(by.within(by.role(Role.Dialog), by.text("Unsaved changes")))
 }
 
+// Each way of leaving is a case of its own: interpreted, a press in the
+// whole window costs seconds, and a case has 60.
 #test
-async fun every_way_of_leaving_asks_first() {
-    let root = fixture_copy()
-    // a card
-    var t = await edited(root)
+async fun picking_another_card_asks_first() {
+    var t = await edited(fixture_copy())
     await t.press(by.id("card-tasks/Board/DEMO-2.md"))
     assert(asking(t) && t.model().open == FILE)
+    // Escape is the alert's Cancel
     await t.key(.Escape)
     assert(!asking(t) && t.model().pane.editor.dirty())
-    // Close and Escape
+}
+
+#test
+async fun close_and_escape_ask_first() {
+    var t = await edited(fixture_copy())
     await t.press(by.id("close"))
     assert(asking(t))
     await t.press(by.label("Cancel"))
     await t.press(by.role(Role.TextArea))
     await t.key(.Escape)
-    assert(asking(t))
-    await t.press(by.label("Cancel"))
-    // the sidebar: the wiki, an epic seen from the board stays (no leave)
+    assert(asking(t) && t.model().open == FILE)
+}
+
+#test
+async fun the_sidebar_s_moves_ask_first() {
+    var t = await edited(fixture_copy())
     await t.press(by.label("Wiki"))
     assert(asking(t) && t.model().sidebar.section == sidebar.Section.Board)
     await t.press(by.label("Cancel"))
+    // an epic picked on the board leaves nothing
     await t.press(by.label("Editor 6"))
     assert(!asking(t))
-    await t.press(by.label("All epics 12"))
     await t.press(by.label("Reload"))
     assert(asking(t))
-    await t.press(by.label("Cancel"))
-    // a link in the rendering
+}
+
+#test
+async fun a_link_followed_asks_first() {
+    var t = await edited(fixture_copy())
     await t.press(by.id("mode"))
     await t.press(by.label("Rendered"))
     await t.press(by.within(by.id("rendered"), by.label("Notes and ideas")))
@@ -131,7 +142,7 @@ async fun cancel_stays_with_the_edits() {
 #test
 async fun a_page_is_edited_and_guarded_the_same_way() {
     let root = fixture_copy()
-    var t = driver(root, "", 1600, 900, 1.0).expect("driver")
+    var t = driver(root, FILE, 1600, 900, 1.0).expect("driver")
     await t.press(by.label("Wiki"))
     await t.settle()
     assert(t.find(by.id("page-path")).label == "Home")
@@ -150,6 +161,8 @@ async fun a_page_is_edited_and_guarded_the_same_way() {
     await t.press(by.within(by.role(Role.Dialog), by.label("Save")))
     await t.settle()
     assert(read(root, page) == before + "More." && t.find(by.id("page-path")).label == "Home")
+    // the task open on the board kept its own text
+    assert(t.model().tasks.find((x) => x.path == FILE).expect("task").text == read(root, FILE))
 }
 
 #test

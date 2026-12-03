@@ -90,14 +90,16 @@ impl App {
     // once nothing is unsaved (or dropped when the save failed).
     fun after_editors(var self, cx: Context<Msg, ()>) -> [Job] {
         var jobs: [Job] = []
-        var outs = self.pane.take_out()
-        outs.extend(self.page.take_out())
-        for o in outs {
+        for o in self.pane.take_out() {
             match o {
                 Follow(t) => { jobs.extend(self.go(Leave.Follow(t), cx)) }
-                Wrote(text) => {
-                    jobs.extend(self.wrote(text, cx))
-                }
+                Wrote(text) => { jobs.extend(self.wrote(text, cx)) }
+            }
+        }
+        // a page written needs nothing more: the app keeps no copy of it
+        for o in self.page.take_out() {
+            if let Follow(t) = o {
+                jobs.extend(self.go(Leave.Follow(t), cx))
             }
         }
         if let Some(to) = self.after_save {
