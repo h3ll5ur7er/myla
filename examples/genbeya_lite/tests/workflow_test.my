@@ -1,0 +1,134 @@
+// Cards moved between columns under the workflow's rules (MYLA-1308), on
+// a copy of the fixture, driven as a user drives them: dragged with the
+// pointer and with the keys, moved from a card's menu, several at once,
+// done asked about in an alert, and the last move undone; each time the
+// files on disk say what the board says.
+
+import std.fs as fs
+import std.path as path
+from std.window import Key, Modifiers, modifiers
+import ui
+from ui import by, TestApp
+from ui.by import Query
+from std.window import Event
+from core.frontmatter import front_of, get
+from app.model import App, Msg
+from app.headless import driver
+from .fixture import fixture_copy
+
+// The app on `root`, wide enough for every column beside the pane.
+fun app(root: str) -> TestApp<App, Msg, ()> {
+    return driver(root, "", 1920, 900, 1.0).expect("driver")
+}
+
+// The `status:` of the file `rel` below `root`, as it is on disk.
+fun status_on_disk(root: str, rel: str) -> str {
+    let text = fs.read_to_string(path.join(root, rel)).unwrap_or("")
+    return front_of(text).and_then((f) => get(f, "status")).unwrap_or("")
+}
+
+fun card(key: str) -> Query {
+    return by.id(f"card-{key}")
+}
+
+#test
+async fun a_card_dragged_to_a_column_that_takes_it_moves() {
+    let root = fixture_copy()
+    var t = app(root)
+    let file = "tasks/Board/DEMO-4.md"
+    await t.drag(card(file), by.id("drop-in-progress"))
+    // the board at once, the file once the job ran
+    assert(t.model().board.columns[2].cards.any((c) => c.key == file))
+    await t.settle()
+    assert(status_on_disk(root, file) == "in-progress")
+}
+
+#test
+async fun a_column_that_refuses_says_why_and_the_drop_does_nothing() {
+    let root = fixture_copy()
+    var t = app(root)
+    let file = "tasks/Board/DEMO-2.md"
+    // the press selects the card; held over review, the column refuses
+    await t.drag_over(card(file), by.id("drop-review"))
+    assert(t.find(by.id("drop-review")).value == "refuses")
+    assert(t.find(by.within(by.id("drop-review"), by.id("refusal"))).label == "review needs an '## Evidence' heading: say what proves the work")
+    await t.drop_held()
+    await t.settle()
+    assert(status_on_disk(root, file) == "in-progress" && !t.exists(by.id("refusal")))
+}
+
+#test
+async fun done_with_open_boxes_asks_first() {
+    let root = fixture_copy()
+    let file = "tasks/Board/DEMO-2.md"
+    // DEMO-2 with evidence: done is allowed after a question (2 of 4 ticked)
+    let w = fs.write_to_file(path.join(root, file), fs.read_to_string(path.join(root, file)).expect("read") + "\n## Evidence\n\nShown.\n")
+    var t = app(root)
+    await t.drag(card(file), by.id("drop-done"))
+    assert(t.model().asking && t.exists(by.role(ui.Role.Dialog)))
+    assert(t.exists(by.text("2 boxes are not ticked: move DEMO-2 to done anyway?")))
+    // no: nothing moves
+    await t.press(by.label("Cancel"))
+    await t.settle()
+    assert(!t.model().asking && status_on_disk(root, file) == "in-progress")
+    // again, yes
+    await t.drag(card(file), by.id("drop-done"))
+    await t.press(by.label("Move"))
+    await t.settle()
+    assert(status_on_disk(root, file) == "done")
+}
+
+#test
+async fun a_card_s_menu_moves_it_and_ctrl_z_takes_it_back() {
+    let root = fixture_copy()
+    var t = app(root)
+    let file = "tasks/Board/DEMO-4.md"
+    await t.secondary_press(card(file))
+    // the submenu: the pointer resting on it, or Right
+    await t.hover(by.label("Move to"))
+    await t.key(Key.Right)
+    // review is refused (no evidence): its item is disabled
+    assert(t.find(by.within(by.role(ui.Role.Menu), by.label("review"))).disabled)
+    await t.press(by.within(by.role(ui.Role.Menu), by.label("backlog")))
+    await t.settle()
+    assert(status_on_disk(root, file) == "backlog")
+    await t.key(Key.Char('z'), modifiers(false, true, false, false))
+    await t.settle()
+    assert(status_on_disk(root, file) == "todo" && t.find(by.id("notice")).label == "Move undone")
+}
+
+#test
+async fun several_cards_move_together_each_judged() {
+    let root = fixture_copy()
+    var t = app(root)
+    // DEMO-4 (todo) and DEMO-12 (todo) with ctrl, then DEMO-10
+    let ctrl = modifiers(false, true, false, false)
+    await t.press(card("tasks/Board/DEMO-4.md"))
+    await t.send(Event.Key(Key.Control, ctrl, true))
+    await t.press(card("tasks/Editor/DEMO-12.md"))
+    await t.send(Event.Key(Key.Control, ctrl, false))
+    assert(t.model().board.columns[1].selected.len() == 2, f"{t.model().board.columns[1].selected.len()} selected")
+    await t.drag(card("tasks/Editor/DEMO-12.md"), by.id("drop-in-progress"))
+    await t.settle()
+    assert(status_on_disk(root, "tasks/Board/DEMO-4.md") == "in-progress")
+    assert(status_on_disk(root, "tasks/Editor/DEMO-12.md") == "in-progress")
+    // undo takes both back
+    await t.key(Key.Char('z'), ctrl)
+    await t.settle()
+    assert(status_on_disk(root, "tasks/Board/DEMO-4.md") == "todo" && t.find(by.id("notice")).label == "2 moves undone")
+}
+
+#test
+async fun a_card_moves_by_the_keys() {
+    let root = fixture_copy()
+    var t = app(root)
+    let file = "tasks/Board/DEMO-4.md"
+    // a click selects and focuses; Space picks it up, Right takes the next
+    // column, Enter drops
+    await t.press(card(file))
+    await t.key(Key.Char(' '))
+    await t.key(Key.Right)
+    await t.key(Key.Enter)
+    await t.settle()
+    assert(status_on_disk(root, file) == "in-progress")
+}

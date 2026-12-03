@@ -1,0 +1,153 @@
+// What the board shows: a filter over tasks as a value. The epic (the
+// sidebar picks it), labels (a task must carry each), a type, a priority
+// and a text found in the id or the title, ignoring case. The app keeps
+// one in its model; the filter bar and the sidebar show it and ask for
+// changes; the window's title says it in words.
+
+from core.task import Task, sample
+
+#derive(Eq)
+pub struct Filter {
+    // None: every epic; "" the tasks without one
+    epic: Option<str>,
+    labels: [str],
+    // "" for any
+    type: str,
+    priority: str,
+    text: str,
+}
+
+pub fun no_filter() -> Filter {
+    return Filter { epic: None, labels: [], type: "", priority: "", text: "" }
+}
+
+impl Filter {
+    // Whether nothing is asked for: every task shows.
+    fun is_empty(self) -> bool {
+        return self == no_filter()
+    }
+
+    // Whether the task `t` shows.
+    fun matches(self, t: Task) -> bool {
+        if let Some(e) = self.epic {
+            if t.epic != e {
+                return false
+            }
+        }
+        if self.type.len() > 0 && t.type != self.type {
+            return false
+        }
+        if self.priority.len() > 0 && t.priority != self.priority {
+            return false
+        }
+        for l in self.labels {
+            if !t.labels.contains(l) {
+                return false
+            }
+        }
+        if self.text.len() > 0 {
+            let q = self.text.to_lower()
+            return t.id.to_lower().contains(q) || t.title.to_lower().contains(q)
+        }
+        return true
+    }
+
+    // The filter with the label `l` added, or taken away when it is there.
+    fun toggled(self, l: str) -> Filter {
+        var f = self
+        f.labels = if self.labels.contains(l) { self.labels.filter((x) => x != l) } else { self.labels.concat([l]) }
+        return f
+    }
+
+    // What is asked for, a chip each: its id (what removing it says) and its text.
+    fun chips(self) -> [(str, str)] {
+        var out: [(str, str)] = []
+        if let Some(e) = self.epic {
+            out.push(("epic", if e.len() > 0 { f"epic: {e}" } else { "no epic" }))
+        }
+        for l in self.labels {
+            out.push((f"label:{l}", f"label: {l}"))
+        }
+        if self.type.len() > 0 {
+            out.push(("type", f"type: {self.type}"))
+        }
+        if self.priority.len() > 0 {
+            out.push(("priority", f"priority: {self.priority}"))
+        }
+        if self.text.len() > 0 {
+            out.push(("text", f"“{self.text}”"))
+        }
+        return out
+    }
+
+    // The filter without the chip `id` (one of `chips`).
+    fun without(self, id: str) -> Filter {
+        var f = self
+        if id == "epic" {
+            f.epic = None
+        } else if id == "type" {
+            f.type = ""
+        } else if id == "priority" {
+            f.priority = ""
+        } else if id == "text" {
+            f.text = ""
+        } else if let Some(l) = id.strip_prefix("label:") {
+            f.labels = self.labels.filter((x) => x != l)
+        }
+        return f
+    }
+
+    // The filter in words, for the window's title: "" when empty.
+    fun words(self) -> str {
+        return self.chips().map<str>((c) => c.1).join(", ")
+    }
+}
+
+// Every value of `field` the tasks have, sorted, without "" (for the bar's
+// menus).
+pub fun values_of(tasks: [Task], field: (Task) -> [str]) -> [str] {
+    var seen: [str: bool] = [:]
+    for t in tasks {
+        for v in field(t) {
+            if v.len() > 0 {
+                seen[v] = true
+            }
+        }
+    }
+    return seen.keys().sorted()
+}
+
+#test
+fun a_filter_asks_for_everything_it_names() {
+    let t = sample()
+    var f = no_filter()
+    assert(f.is_empty() && f.matches(t) && f.words() == "")
+    f.text = "x-1"
+    assert(f.matches(t))
+    f.text = "nothing like it"
+    assert(!f.matches(t))
+    f = no_filter().toggled("ui")
+    assert(f.matches(t) == t.labels.contains("ui"))
+    f = no_filter()
+    f.epic = Some("Elsewhere")
+    assert(!f.matches(t))
+    f.epic = Some(t.epic)
+    assert(f.matches(t))
+}
+
+#test
+fun chips_say_the_filter_and_each_can_go() {
+    var f = no_filter().toggled("ui").toggled("docs")
+    f.type = "bug"
+    f.epic = Some("")
+    f.text = "drag"
+    assert(f.words() == "no epic, label: ui, label: docs, type: bug, “drag”")
+    let g = f.without("label:ui").without("type").without("epic").without("text")
+    assert(g.labels == ["docs"] && g.type == "" && g.epic == None && g.text == "")
+    assert(f.toggled("ui").labels == ["docs"])
+    assert(f.chips().len() == 5)
+    var u = sample()
+    u.labels = ["ui", "board"]
+    assert(values_of([sample(), u, u], (t) => t.labels) == ["board", "ui"])
+    assert(values_of([sample()], (t) => [t.type]) == [])
+}

@@ -9,15 +9,25 @@
 //     --headless        the app in a headless window: a one-line summary
 //     --check           the board check, printed as scripts/check_tasks.py prints it
 //     --measure         load, first frame, a wheel's notch, a card selected
-//     --picture=OUT     a PNG of the window (with --open=FILE, --wiki[=TITLE], --dark)
+//     --bench=WHAT:N    one of notch, select, first done N times, by phase (for a profiler)
+//     --automation      the app on a headless window driven over the preview
+//                       protocol on stdin and stdout (lib/ui/host.my; with
+//                       --font PATH, --size=WxH, --watch=MS): the end-to-end tests'
+//     --picture=OUT     a PNG of the window (with --open=FILE, --wiki[=TITLE], --scene=WHAT, --dark, --size=WxH;
+//                       WHAT as app/headless.my's `picture` takes it)
 
 import std.process as process
 import std.io as io
-from ui import options, run_with
+import std.num as num
+import std.window as window
+import ui
+import ui.host as host
+from ui import options, run_titled
 from core.store import read_settings, task_files, read_sources, wiki_pages, index_of
 from core.check import check_board, summary
-from app.model import Msg, app_at
+from app.model import Msg, app_at, window_title
 from app.headless import summary as headless_summary, picture, measure, test_font
+from app.bench import bench
 
 // The board check of the repository at `root`, printed as the script
 // prints it: the errors, the warnings, the summary. The exit status 1 when
@@ -62,12 +72,43 @@ fun option(args: [str], name: str, on: str) -> str {
     return ""
 }
 
+// The repository among the arguments: the first that is no option nor an
+// option's value (`--font PATH`, the host's).
+#test(["--font", "f.ttf", "repo", "--automation"])["repo"]
+#test(["--check"])["."]
+fun root_of(args: [str]) -> str {
+    var i = 0
+    while i < args.len() {
+        if args[i] == "--font" || args[i] == "--only" {
+            i += 2
+            continue
+        }
+        if !args[i].starts_with("--") {
+            return args[i]
+        }
+        i += 1
+    }
+    return "."
+}
+
 #main
 async fun main() {
     let args = process.args()[1:]
-    let root = args.find((a) => !a.starts_with("--")).unwrap_or(".")
+    let root = root_of(args)
     if option(args, "check", "on").len() > 0 {
         process.exit(print_check(root))
+    }
+    if option(args, "automation", "on").len() > 0 {
+        let size = option(args, "size", "1280x800").split("x")
+        let w = if size.len() == 2 { num.parse_int32(size[0]).unwrap_or(1280) } else { 1280 }
+        let h = if size.len() == 2 { num.parse_int32(size[1]).unwrap_or(800) } else { 800 }
+        var a = app_at(root)
+        // the files on disk looked at twice a second (the window's own run
+        // too, below)
+        a.watch_ms = num.parse_int32(option(args, "watch", "500")).unwrap_or(500)
+        let first = [Msg.Load]
+        await host.serve("[]", [host.entry("genbeya_lite", w, h, 1.0, () => ui.preview_with(a, (), first))])
+        return
     }
     if option(args, "headless", "on").len() > 0 {
         print(await headless_summary(root, 1280, 800))
@@ -84,12 +125,28 @@ async fun main() {
         }
         return
     }
+    let b = option(args, "bench", "notch:100").split(":")
+    if b[0].len() > 0 {
+        match await bench(root, b[0], num.parse_int32(b[^1]).unwrap_or(100)) {
+            Ok(lines) => {
+                for l in lines {
+                    print(l)
+                }
+            }
+            Err(e) => io.eprintln(e)
+        }
+        return
+    }
     let out = option(args, "picture", "picture.png")
     if out.len() > 0 {
         let open = option(args, "open", "")
         let wiki = option(args, "wiki", "Home")
-        let what = if open.len() > 0 { f"task:{open}" } else if wiki.len() > 0 { f"wiki:{wiki}" } else { "board" }
-        match await picture(root, what, option(args, "dark", "on").len() > 0, out) {
+        let scene = option(args, "scene", "board")
+        let what = if scene.len() > 0 { scene } else if wiki.len() > 0 { f"wiki:{wiki}" } else { "board" }
+        let size = option(args, "size", "1280x800").split("x")
+        let w = if size.len() == 2 { num.parse_int32(size[0]).unwrap_or(1280) } else { 1280 }
+        let h = if size.len() == 2 { num.parse_int32(size[1]).unwrap_or(800) } else { 800 }
+        match await picture(root, open, what, option(args, "dark", "on").len() > 0, out, w, h) {
             Ok(()) => print(f"wrote {out}")
             Err(e) => io.eprintln(e)
         }
@@ -99,8 +156,14 @@ async fun main() {
     if let Some(f) = test_font() {
         o = o.face(f)
     }
-    match await run_with(app_at(root), (), o, [Msg.Load]) {
-        Ok(a) => print(f"closed with {a.tasks.len()} tasks")
+    match window.open(o.title, o.width, o.height) {
+        Ok(w) => {
+            // the title says where the window is and what the board shows
+            var start = app_at(root)
+            start.watch_ms = 1000
+            let (a, _) = await run_titled(start, (), o, [Msg.Load], w, window_title)
+            print(f"closed with {a.tasks.len()} tasks")
+        }
         Err(e) => io.eprintln(f"no window: {e} (--headless runs without one)")
     }
 }

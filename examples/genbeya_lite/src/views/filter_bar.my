@@ -1,0 +1,124 @@
+// The filter bar above the board: a field for text in an id or a title,
+// menus for labels (several), the type and the priority, the filter's
+// chips (each removed by its ×), "Clear all" and how many tasks show. A
+// component whose messages are all requests (D369): the filter is the
+// app's, one value in its model that the sidebar's epics change too, so
+// the bar shows it and asks; the app writes what it shows (`refresh`).
+
+import ui
+from ui import Model, Context, Job, View, Color, hstack, text, spacer, button, button_view, text_field, menu_button, item, separator
+from core.filter import Filter, no_filter
+
+pub struct State {
+    filter: Filter,
+    // what the menus offer: every label, type and priority on the board
+    labels: [str],
+    types: [str],
+    priorities: [str],
+    shown: int,
+    total: int,
+}
+
+#derive(Eq)
+pub enum Msg {
+    Text(str)
+    // a label added, or taken away when it is in the filter
+    Label(str)
+    // "" for any
+    Type(str)
+    Priority(str)
+    // a chip's id (`Filter.chips`)
+    Remove(str)
+    Clear
+}
+
+pub fun bar_of(f: Filter) -> State {
+    return State { filter: f, labels: [], types: [], priorities: [], shown: 0, total: 0 }
+}
+
+impl Model<Msg, ()> for State {
+    // Nothing of its own: the app changes the filter and writes it back.
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        let f = self.filter
+        // a scroll view sideways, without bars: in a narrow window the bar
+        // is cut, not the board's least width (a split's panes take their
+        // size at width 0 as their least); it would take all the height it
+        // is offered, so its rows' height is given
+        let rows = if f.is_empty() { 1 } else { 2 }
+        return ui.scroll_view(axes: .Horizontal, bars: false, spacing: 0) { ui.vstack(spacing: 6, alignment: .Leading) {
+            hstack(spacing: 6) {
+                text_field("Filter by id or title", cx.bind(f.text, Msg.Text))
+                    .frame(width: 200)
+                    .id("filter-text")
+                menu_button("Labels") {
+                    for l in self.labels {
+                        item(l, cx.send(.Label(l))).checked(f.labels.contains(l))
+                    }
+                }
+                .button_style(ui.bordered)
+                .id("filter-labels")
+                menu_button("Type") {
+                    item("Any type", cx.send(.Type(""))).checked(f.type.len() == 0)
+                    separator()
+                    for t in self.types {
+                        item(t, cx.send(.Type(t))).checked(f.type == t)
+                    }
+                }
+                .button_style(ui.bordered)
+                .id("filter-type")
+                menu_button("Priority") {
+                    item("Any priority", cx.send(.Priority(""))).checked(f.priority.len() == 0)
+                    separator()
+                    for p in self.priorities {
+                        item(p, cx.send(.Priority(p))).checked(f.priority == p)
+                    }
+                }
+                .button_style(ui.bordered)
+                .id("filter-priority")
+                spacer()
+                text(if f.is_empty() { f"{self.total} tasks" } else { f"{self.shown} of {self.total} tasks" })
+                    .font(.Caption)
+                    .foreground(.SecondaryText)
+                    .line_limit(1)
+                    .id("filter-count")
+            }
+            // the chips on a row of their own, so the controls never move
+            if !f.is_empty() {
+                hstack(spacing: 6) {
+                    for (id, words) in f.chips() {
+                        chip(words, cx.send(.Remove(id)))
+                            .id(f"chip-{id}")
+                    }
+                    button("Clear all", cx.send(.Clear))
+                        .button_style(ui.plain)
+                        .font(.Caption)
+                        .id("filter-clear")
+                    spacer()
+                }
+            }
+        }
+        .padding(h: 10, v: 6) }
+        .frame(height: 12 + rows * 36)
+    }
+}
+
+// A part of the filter and the × that removes it: the whole chip a
+// button, labelled by what it says.
+pub fun chip(words: str, remove: ui.Action) -> View {
+    return button_view(hstack(spacing: 4) {
+        text(words)
+            .font(.Caption)
+            .line_limit(1)
+        text("×")
+            .font(.Caption)
+            .foreground(.SecondaryText)
+    }, remove)
+        .button_style((s) => s.label
+            .padding(h: 8, v: 2)
+            .background(if s.hovered { Color.Rgba(10, 100, 216, 70) } else { Color.Rgba(10, 100, 216, 40) })
+            .corner_radius(10))
+}

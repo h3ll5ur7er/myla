@@ -1,0 +1,68 @@
+// The board check's findings in a panel under the board (MYLA-1310): a
+// line each, in the check script's words, as a list that builds only what
+// shows (this repository has more than a thousand); a click opens the
+// task the finding is about. The cards mark the same files. A component:
+// the findings are the app's (it sets them after each check), opening is
+// a request.
+
+import ui
+from ui import Model, Context, Job, View, INFINITY, vstack, hstack, text, spacer, button, list
+
+pub struct State {
+    // each finding: the file it is about and its line
+    lines: [(str, str)],
+}
+
+#derive(Eq)
+pub enum Msg {
+    // a finding's file opened
+    Open(str)
+    Hide
+}
+
+pub fun findings_of(lines: [(str, str)]) -> State {
+    return State { lines: lines }
+}
+
+// A finding's row key: its place in the list and its file.
+#test(3, ("tasks/X-1.md", "warning"))["3 tasks/X-1.md"]
+pub fun row_key(i: int, f: (str, str)) -> str {
+    return f"{i} {f.0}"
+}
+
+impl Model<Msg, ()> for State {
+    // Nothing of its own: the app opens and hides.
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        var rows: [(int, (str, str))] = []
+        for i in 0..self.lines.len() {
+            rows.push((i, self.lines[i]))
+        }
+        return vstack(spacing: 4, alignment: .Leading) {
+            hstack(spacing: 6) {
+                text(f"The board check: {self.lines.len()} findings")
+                    .font(.Headline)
+                spacer()
+                button("Hide", cx.send(.Hide))
+                    .button_style(ui.plain)
+                    .id("findings-hide")
+            }
+            list(rows, (r) => row_key(r.0, r.1)) { (r) =>
+                text(r.1.1)
+                    .font(.Caption)
+                    .line_limit(1)
+                    .padding(h: 6, v: 2)
+                    .frame(max_width: INFINITY, alignment: .Leading)
+                    .on_tap(cx.send(.Open(r.1.0)))
+            }
+            .row_height(22)
+            .id("findings")
+        }
+        .padding(h: 10, v: 6)
+        .frame(height: 200)
+        .background(.Surface)
+    }
+}
