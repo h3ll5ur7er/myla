@@ -79,6 +79,9 @@ pub struct ScrollInfo {
     x: float,
     y: float,
     axes: ScrollAxes,
+    // the viewport: the node's box less the modifiers around the view
+    // (a padding, a frame)
+    view: Rect,
 }
 
 // What placing a scroll view gives the node (internal): the operations
@@ -312,7 +315,7 @@ impl Engine {
         }
         self.scroll.states[eid] = st
         return Placed { pre: [Op.PushClip(outline(cur, 0.0))], post: self.bars(eid, st, spec.bars, e, inner), role: Role.ScrollView,
-                        value: f"{num(st.x)},{num(st.y)}", handler: Handler.Scroller(ScrollInfo { eid: eid, x: st.x, y: st.y, axes: spec.axes }) }
+                        value: f"{num(st.x)},{num(st.y)}", handler: Handler.Scroller(ScrollInfo { eid: eid, x: st.x, y: st.y, axes: spec.axes, view: cur }) }
     }
 
     // What a scroll view `eid` of state `st` draws over its content (its
@@ -355,8 +358,10 @@ pub fun scrolls_under(nodes: [Node], x: float, y: float) -> [int] {
     while i > 0 {
         i -= 1
         let n = nodes[i]
-        if scroller(n).is_some() && !n.hidden && n.rect.contains(x, y) && n.clip.contains(x, y) {
-            out.push(i)
+        if let Some(info) = scroller(n) {
+            if !n.hidden && info.view.contains(x, y) && n.clip.contains(x, y) {
+                out.push(i)
+            }
         }
     }
     return out
@@ -757,8 +762,8 @@ fun movable(old: [Node], j: int, new: [Node], i: int, k: float) -> bool {
     }
     let dx = (oa.x - ob.x) * k
     let dy = (oa.y - ob.y) * k
-    let vp = b.rect.intersect(b.clip)
-    if (dx == 0.0 && dy == 0.0) || !whole(dx) || !whole(dy) || vp.is_empty() || dx.abs() >= vp.width * k || dy.abs() >= vp.height * k {
+    let vp = ob.view.intersect(b.clip)
+    if ob.view != oa.view || (dx == 0.0 && dy == 0.0) || !whole(dx) || !whole(dy) || vp.is_empty() || dx.abs() >= vp.width * k || dy.abs() >= vp.height * k {
         return false
     }
     return plain_beneath(old, j, vp, k) && plain_beneath(new, i, vp, k)
@@ -869,7 +874,7 @@ pub fun scroll_damage(old: [Node], new: [Node], k: float, w: int, h: int, pendin
         let Some(os) = scroller(o) else {
             continue
         }
-        let vp = s.rect.intersect(s.clip)
+        let vp = ns.view.intersect(s.clip)
         let within = pixels(vp, k)
         // the content moves by the change of the offset
         let mx = os.x - ns.x

@@ -285,7 +285,7 @@ impl Engine {
         self.scroll.states[eid] = st
         self.scroll.lists[eid] = info
         return Placed { pre: [Op.PushClip(outline(cur))], post: self.bars(eid, st, true, e, inner), role: Role.List,
-                        value: f"{num(st.x)},{num(st.y)}", handler: Handler.Scroller(ScrollInfo { eid: eid, x: st.x, y: st.y, axes: ScrollAxes.Vertical }) }
+                        value: f"{num(st.x)},{num(st.y)}", handler: Handler.Scroller(ScrollInfo { eid: eid, x: st.x, y: st.y, axes: ScrollAxes.Vertical, view: cur }) }
     }
 }
 
