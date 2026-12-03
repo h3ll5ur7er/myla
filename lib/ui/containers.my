@@ -107,7 +107,7 @@ pub enum PaneKind {
 pub fun pane_tag(p: PaneKind) -> str {
     return match p {
         Split(_) => "split"
-        Grip(_, _) => "divider"
+        Grip(_, _) => "splitter"
         TabBar(_) => "tablist"
         Tab(_) => "tab"
         Disclosure(_, _) => "disclosure"

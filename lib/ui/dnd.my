@@ -445,8 +445,16 @@ fun dist(ax: float, ay: float, bx: float, by: float) -> float {
 impl Interaction {
     // A drag under way: every event is its own (it holds the pointer and
     // the keys), before the layers see it. None: no drag under way.
+    // A press arms the draggable under it here too, before the layers
+    // (which use up a press on what takes no input inside them), and goes
+    // on.
     fun drag_held(var self, nodes: [Node], e: Event, k: float) -> Option<[Action]> {
         if !self.scroll.dnd.active {
+            if let PointerButton(Left, true, px, py) = e {
+                self.scroll.dnd.armed = self.source_at(nodes, px / k, py / k)
+                self.scroll.dnd.ax = px / k
+                self.scroll.dnd.ay = py / k
+            }
             return None
         }
         return self.drag_event(nodes, e, k)
@@ -498,6 +506,17 @@ impl Interaction {
         self.changed = true
     }
 
+    // The nodes a drag may start from: within the top layer when one is
+    // open (a press outside it closes it or is used up), else all.
+    fun source_bounds(self, n: int) -> (int, int) {
+        let top = self.top_layer()
+        if top >= 0 {
+            let l = self.overlay.layers[top]
+            return (l.start, l.end)
+        }
+        return (0, n - 1)
+    }
+
     // The nodes a drag may drop on: within the top layer when it is modal,
     // else all.
     fun drag_bounds(self, n: int) -> (int, int) {
@@ -517,13 +536,8 @@ impl Interaction {
         let none: [Action] = []
         match e {
             PointerButton(Left, true, px, py) => {
-                if self.scroll.dnd.active {
-                    return Some(none)
-                }
-                self.scroll.dnd.armed = self.source_at(nodes, px / k, py / k)
-                self.scroll.dnd.ax = px / k
-                self.scroll.dnd.ay = py / k
-                return None
+                // armed by `drag_held`
+                return if self.scroll.dnd.active { Some(none) } else { None }
             }
             PointerMove(px, py) => {
                 let x = px / k
@@ -576,11 +590,12 @@ impl Interaction {
     // covers there, or 0.
     fun source_at(self, nodes: [Node], x: float, y: float) -> int {
         let w = self.scroll.dnd
+        let (lo, hi) = self.source_bounds(nodes.len())
         var i = nodes.len()
         while i > 0 {
             i -= 1
             let n = nodes[i]
-            if !n.hidden && !n.disabled && w.sources.contains(n.eid) && n.rect.contains(x, y) && n.clip.contains(x, y) {
+            if i >= lo && i <= hi && !n.hidden && !n.disabled && w.sources.contains(n.eid) && n.rect.contains(x, y) && n.clip.contains(x, y) {
                 let top = hit(nodes, x, y)
                 if top > n.end {
                     return 0
@@ -630,8 +645,10 @@ impl Interaction {
         self.capture = 0
         let m = self.marks
         self.mark(0, m.hovered, m.focused)
-        // a tooltip pending or shown goes
+        // a tooltip pending or shown goes; the release is the drag's, not a
+        // layer's that used up the press
         self.overlay.tip = 0
+        self.overlay.swallow = false
         self.changed = true
         self.lift(nodes)
     }
