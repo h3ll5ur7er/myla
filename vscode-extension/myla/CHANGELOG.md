@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Preview** (MYLA-1265): *Myla: Open Preview* and *Open Preview to the Side* (the editor title's preview button) and a **Preview** code lens above each `#preview` function open a panel that shows the function's view, drawn by `myla preview file.my`, and forwards pointer, wheel and keys to it. A toolbar picks the preview, the theme (VS Code's by default), the scale and the size. A save checks, builds and swaps to the new process at its first frame; errors show over the dimmed picture with a link to their line. Settings `myla.preview.rebuildOnSave`, `myla.preview.defaultScale` and `myla.preview.theme`. Not in Restricted Mode.
+- **Preview** (MYLA-1265): *Myla: Open Preview* and *Open Preview to the Side* (the editor title's preview button) and a **Preview** code lens above each `#preview` function open a panel that shows the function's view, drawn by `myla preview file.my`, and forwards pointer, wheel and keys to it. A toolbar picks the preview, the theme (VS Code's by default), the scale and the size. A save checks, builds and swaps to the new process at its first frame; errors show over the dimmed picture with a link to their line. Settings `myla.preview.rebuildOnSave`, `myla.preview.defaultScale`, `myla.preview.theme` and `myla.preview.font`. Not in Restricted Mode.
 - The `myla` CLI is found as `build/myla.exe` (and `myla.exe` on PATH) on Windows, and a `myla.cliPath` with backslashes is a path.
 
 - Snippets for `actor` (with its `impl`), `async fun`, `async let` and an async `#main` (MYLA-196).
