@@ -10,7 +10,9 @@
   pictures presented to a headless window; then messages posted to the
   window from Python (`PostMessageW`: a key down and up, characters, one of
   them a surrogate pair, a button, the wheel, the pointer, a size, the
-  close) printed by the program in order; then the close.
+  close) printed by the program in order; then the close. And a window's
+  waker (MYLA-1190): 1,000 wakes from another task none lost, before and
+  during the wait, on 1, 4 and 16 workers.
 
 Posted messages don't change the keyboard's state, so the modifiers are
 none, and `TranslateMessage` may add a `text a` of its own for the key: the
@@ -175,6 +177,27 @@ class OnWindows(unittest.TestCase):
         self.assertTrue(re.fullmatch(r"resize 240 120 [0-9.]+", lines[0]), lines)
         self.assertTrue(is_subsequence(EXPECTED, lines), lines)
         self.assertEqual((err, proc.returncode), ("", 0))
+
+    def test_wakes_before_and_during_the_wait_none_lost(self):
+        """MYLA-1190: a window's waker on user32's window, 1,000 wakes from
+        another task none lost, on 1, 4 and 16 workers (test_window's
+        program; its CPU reading is Linux's /proc, so on Windows only the
+        loop's turns while it waits are checked)."""
+        from .test_window import WAKER_STORM
+        if not staged():
+            self.skipTest("std.platform's window_open is UNSUPPORTED until the Stage: commit (MYLA-1106, D207)")
+        want = ("before the wait: true\nstorm: 1000 messages, in order true, wakes between 1 and 1000: true\n"
+                "during the wait: woken after 300 ms: true, turns true, idle true\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_program(tmp, WAKER_STORM)
+            exe = os.path.join(tmp, "prog.exe")
+            native_build(Program(path), exe)
+            env = {k: v for k, v in os.environ.items() if k != "MYLA_WINDOW"}
+            for threads in ("1", "4", "16"):
+                with self.subTest(workers=threads):
+                    proc = subprocess.run([exe], capture_output=True, text=True, encoding="utf-8", timeout=120,
+                                          env=dict(env, MYLA_THREADS=threads))
+                    self.assertEqual((proc.stdout.replace("\r\n", "\n"), proc.stderr, proc.returncode), (want, "", 0))
 
 
 if __name__ == "__main__":

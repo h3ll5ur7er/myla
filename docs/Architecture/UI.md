@@ -141,7 +141,7 @@ The contract (D354, proposed):
 - **Dependencies** are a third value beside the model and the message: `run(model, deps)`, read in `update` as `cx.deps`. Services stay out of the model, so the model stays plain data ([[Project/GUI-plan/Dependency-injection]]).
 - **The environment** carries the theme, the scale, the font and the values a program sets with `.environment(name, value)` down the tree; `with_env` reads it.
 
-std.window's `next_event` waits for the window only, so a message that arrives while the window is quiet is taken at the next window event. While jobs run, the loop asks for a frame each turn and drains the inbox at each (at most every sixtieth of a second); a sender posting from outside a job is only seen at the next event ([[MYLA-1190]]). A headless window whose events are used up ends the loop once no job runs and the inbox is empty.
+**The loop sleeps until a window event, a frame due or a post** ([[MYLA-1190]], D361, proposed). `run` takes the window's waker ([[Language/Standard-library/Window#waking-a-window]]) into the context, and every post to the inbox wakes it after sending: an action's message, a sender's (from a job, a task beside the run or an actor), a `perform`'s result and a job's end. The window's wait then ends with `Event.Wake`, and the loop drains the inbox as after any event; wakes that come before it looks are one `Wake`, and none is lost. Nothing turns while nothing happens: a frame is asked for only when something changed, and a program whose jobs run for seconds uses no CPU meanwhile (measured under Xvfb: a 6 s job, 0.000 s of CPU and about a dozen system calls a second, against 2 % and 1,400 a second when the loop asked for a frame each turn). A headless window never waits: once its events are used up the loop waits on the inbox while jobs run, and ends once none runs and the inbox is empty.
 
 ## Testing
 
@@ -205,4 +205,4 @@ async fun main() {
 
 ## What it doesn't do yet
 
-State local to a view, scroll views and lists ([[MYLA-1187]]), most controls ([[MYLA-1186]]), animation, a waker for the inbox ([[MYLA-1190]]), the automation server, input methods, right-to-left text. See the tasks for what each step left.
+State local to a view, scroll views and lists ([[MYLA-1187]]), most controls ([[MYLA-1186]]), animation, the automation server, input methods, right-to-left text. See the tasks for what each step left.
