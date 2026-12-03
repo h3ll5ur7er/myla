@@ -15,7 +15,7 @@ import std.fs as fs
 import std.path as path
 import std.task as task
 import ui
-from ui import Model, Context, Job, View, Color, INFINITY, vstack, hstack, text, spacer, divider, button, picker, markdown, text_editor, constant, empty
+from ui import Model, Context, Job, View, Color, INFINITY, vstack, hstack, text, spacer, button, picker, markdown, text_editor, constant, split
 from core.body import Shown, shown_of, file_line, marked
 from core.task import tick, box_of
 from core.frontmatter import lines_of
@@ -313,11 +313,11 @@ impl Model<Msg, ()> for State {
             match self.mode {
                 Rendered => rendered
                 Source => source
-                // SEAM (MYLA-1305): a `split` the user resizes; until it is
-                // merged, two halves of the width
-                Both => hstack(spacing: 8, alignment: .Top) {
-                    source.frame(max_width: INFINITY, max_height: INFINITY)
-                    rendered.frame(max_width: INFINITY, max_height: INFINITY)
+                // side by side, the divider the user's to move (the split
+                // keeps its position itself)
+                Both => split(axis: .Horizontal, at: 0.5) {
+                    source.frame(min_width: 120)
+                    rendered.frame(min_width: 120)
                 }
             }
         }

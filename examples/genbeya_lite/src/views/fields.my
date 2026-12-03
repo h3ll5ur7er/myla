@@ -65,6 +65,8 @@ pub enum Msg {
     EditTitle
     TitleDraft(str)
     SaveTitle
+    // Enter: the title saved while it is edited, else the label typed added
+    Enter
     CancelTitle
     LabelDraft(str)
     AddLabel(str)
@@ -137,6 +139,7 @@ impl Model<Msg, ()> for State {
                 }
             }
             CancelTitle => { self.editing_title = false }
+            Enter => { return self.update(if self.editing_title { Msg.SaveTitle } else { Msg.AddLabel(self.label_draft) }, cx) }
             LabelDraft(s) => { self.label_draft = s }
             AddLabel(l) => {
                 let name = l.trim()
@@ -186,6 +189,9 @@ impl Model<Msg, ()> for State {
             field("File", text(t.path).foreground(.SecondaryText).line_limit(1))
         }
         .disabled(!self.editable)
+        // one Enter for both fields: a shortcut is the window's, the deepest
+        // winning, not the focused field's (an action on Enter: MYLA-1220)
+        .shortcut("enter", cx.send(.Enter))
     }
 }
 
@@ -196,7 +202,6 @@ impl State {
             return text_field("Title", cx.bind(self.title_draft, Msg.TitleDraft))
                 .font(.Title)
                 .id("title-field")
-                .shortcut("enter", cx.send(.SaveTitle))
                 .shortcut("escape", cx.send(.CancelTitle))
         }
         let t = self.task.title
@@ -229,7 +234,6 @@ impl State {
             }
             text_field("Add a label", cx.bind(self.label_draft, Msg.LabelDraft))
                 .id("label-field")
-                .shortcut("enter", cx.send(.AddLabel(self.label_draft)))
                 .frame(width: 160)
             // SEAM (MYLA-1361): a popover takes the focus and the keys from
             // the field, so the completions are listed under it

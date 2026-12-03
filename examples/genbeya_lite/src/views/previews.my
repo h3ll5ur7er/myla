@@ -73,7 +73,7 @@ pub fun sample_pane() -> task_pane.State {
 
 pub fun sample_tree() -> wiki_tree.State {
     var t = wiki_tree.tree_of(tree_order(["Home.md", "Guide.md", "Guide/Workflow.md", "Guide/Keyboard.md", "Notes-and-ideas.md"].map<Page>(page_of)))
-    t.selected = "Guide/Workflow"
+    t.reveal("Guide/Workflow")
     return t
 }
 
@@ -88,7 +88,7 @@ pub fun sample_app(open: str, wiki: bool) -> App {
             }
             if wiki {
                 a.sidebar.section = sidebar.Section.Wiki
-                a.tree.selected = "Home"
+                a.tree.reveal("Home")
             }
             return a
         }

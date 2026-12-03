@@ -204,7 +204,7 @@ impl App {
     fun open_page(var self, p: str, cx: Context<Msg, ()>) -> [Job] {
         self.notice = ""
         self.sidebar.section = sidebar.Section.Wiki
-        self.tree.selected = p
+        self.tree.reveal(p)
         self.page.names_nothing = self.names_nothing()
         let title = self.pages.find((pg) => pg.path == p).map<str>((pg) => pg.title).unwrap_or(p)
         let rel = path.join(self.settings.wiki_root, p + ".md")
@@ -376,7 +376,9 @@ impl App {
         let wiki = self.settings.wiki_root + "/"
         if let Some(below) = c.path.strip_prefix(wiki) {
             self.pages = tree_order(self.pages.concat([page_of(below)]))
+            let open = self.tree.expanded
             self.tree = wiki_tree.tree_of(self.pages)
+            self.tree.expanded = open
             return self.go(Leave.Page(below.strip_suffix(".md").unwrap_or(below)), cx)
         }
         let epic = path.parent(c.path.strip_prefix(self.settings.task_root + "/").unwrap_or(c.path)).unwrap_or("")
@@ -448,6 +450,7 @@ impl App {
                             return self.go(Leave.Page(p), cx)
                         }
                     }
+                    Expand(_) => { return self.tree.update(m, cx.map(Msg.Tree)) }
                 }
             }
             Page(m) => {
