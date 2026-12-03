@@ -13,6 +13,7 @@ pub from .list import list, grid
 pub from .overlay import Placement, ButtonRole, AlertButton, alert_button
 pub from .menu import item, separator, submenu, menu_button, menu_picker, glyph, GlyphShape
 pub from .shortcuts import Chord, Command, command, menu_from, parse_chord, chord_text
+pub from .palette import fuzzy_score
 pub from .binding import Binding, constant
 pub from .app import Model, Context, Job, Sender, Options, job, keyed_job, options, run, run_with, run_on, context_for_tests
 pub from .paint import picture

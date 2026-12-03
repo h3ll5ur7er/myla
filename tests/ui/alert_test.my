@@ -114,7 +114,7 @@ async fun a_sheet_at_the_top_and_a_menu_over_it() {
     var app = ui.test(form(), ())
     await app.press(by.id("settings"))
     let s = app.find(by.role(Role.Dialog)).rect
-    t.expect_eq(s.y, 0.0)
+    t.expect_eq(s.y, 12.0)
     t.expect(app.find(by.id("name")).focused)
     await app.press(by.text("M"))
     // a menu over the sheet: two layers, the menu on top

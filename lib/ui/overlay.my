@@ -46,10 +46,11 @@ from .events import Interaction, hit, find, next_focus
 from .controls import Part, part, bordered
 from .menu import MenuSpec, ItemSpec, GlyphShape, Opened, is_menu_key, type_ahead, TYPE_AHEAD_NS
 from .shortcuts import Shortcut, KeyEntry
+from .palette import PaletteSpec
 
 // Where an overlay goes: below, above or beside its anchor (flipped to the
 // other side where it doesn't fit), at the window's centre, or at the top
-// of the window, centred across.
+// of the window (a little below its edge), centred across.
 #derive(Eq, Hash)
 pub enum Placement { Below, Above, Leading, Trailing, Center, Top }
 
@@ -79,6 +80,7 @@ pub enum LayerSpec {
     Item(ItemSpec)
     Glyph(GlyphShape)
     Keys([Shortcut])
+    Palette(PaletteSpec)
 }
 
 // A layer as the last layout placed it (internal): the element of its
@@ -133,7 +135,8 @@ pub struct Floating {
 // of context menus with their nodes, of the last layout (`next_*` while
 // one is made); the letters typed to find an item, and when. Shortcuts
 // (ui/shortcuts.my): those of the last layout (`next_keys` while one is
-// made), and the layer being placed (-1: the tree).
+// made), and the layer being placed (-1: the tree). The command palette
+// (ui/palette.my): what is typed, the row picked, how many rows match.
 pub struct OverlayWorld {
     layers: [LayerInfo],
     pending: [Pending],
@@ -153,17 +156,22 @@ pub struct OverlayWorld {
     keys: [KeyEntry],
     next_keys: [KeyEntry],
     placing: int,
+    query: str,
+    picked: int,
+    found: int,
 }
 
 pub fun overlay_world() -> OverlayWorld {
     return OverlayWorld { layers: [], pending: [], refocus: -1, floating: [], px: -1.0, py: -1.0, inside: false, swallow: false,
                           open: [:], triggers: [:], contexts: [], next_triggers: [:], next_contexts: [], typed: "", typed_at: 0i64,
-                          keys: [], next_keys: [], placing: -1 }
+                          keys: [], next_keys: [], placing: -1, query: "", picked: 0, found: 0 }
 }
 
 // How far a layer stays from the window's edges, and from its anchor.
 const MARGIN: float = 4.0
 const GAP: float = 4.0
+// How far below the window's top edge a layer at the top stands.
+const TOP: float = 12.0
 // Element numbers of floating views start here, far above a tree's.
 const FLOATING: int = 1500000000
 
@@ -332,6 +340,7 @@ pub fun layer_tag(s: LayerSpec) -> str {
         Item(_) => "item"
         Glyph(_) => "glyph"
         Keys(_) => "shortcut"
+        Palette(_) => "command_palette"
     }
 }
 
@@ -350,6 +359,7 @@ impl Matcher {
     fun layer_view(self, v: View, spec: LayerSpec, eid: int, e: Env) -> View {
         return match spec {
             Present(_) | Keys(_) => v
+            Palette(ps) => self.palette_view(v, ps)
             _ => self.menu_view(v, spec, eid, e)
         }
     }
@@ -376,7 +386,7 @@ fun role_of(k: LayerKind) -> Role {
 #test(Placement.Trailing, rect(10.0, 10.0, 50.0, 20.0), size(80.0, 40.0), rect(0.0, 0.0, 320.0, 240.0))[rect(64.0, 10.0, 80.0, 40.0)]
 #test(Placement.Trailing, rect(250.0, 10.0, 50.0, 20.0), size(80.0, 40.0), rect(0.0, 0.0, 320.0, 240.0))[rect(166.0, 10.0, 80.0, 40.0)] // flipped leading
 #test(Placement.Center, rect(10.0, 10.0, 50.0, 20.0), size(80.0, 40.0), rect(0.0, 0.0, 320.0, 240.0))[rect(120.0, 100.0, 80.0, 40.0)]
-#test(Placement.Top, rect(10.0, 10.0, 50.0, 20.0), size(80.0, 40.0), rect(0.0, 0.0, 320.0, 240.0))[rect(120.0, 0.0, 80.0, 40.0)]
+#test(Placement.Top, rect(10.0, 10.0, 50.0, 20.0), size(80.0, 40.0), rect(0.0, 0.0, 320.0, 240.0))[rect(120.0, 12.0, 80.0, 40.0)]
 #test(Placement.Below, rect(100.0, 100.0, 0.0, 0.0), size(80.0, 40.0), rect(0.0, 0.0, 320.0, 240.0))[rect(100.0, 100.0, 80.0, 40.0)] // at a point
 pub fun placed(pl: Placement, a: Rect, s: Size, w: Rect) -> Rect {
     // at a point (a context menu's), the layer's corner is on it
@@ -403,7 +413,7 @@ pub fun placed(pl: Placement, a: Rect, s: Size, w: Rect) -> Rect {
         }
         Top => {
             x = w.x + (w.width - s.width) / 2.0
-            y = w.y
+            y = w.y + TOP
         }
     }
     if pl != Placement.Center && pl != Placement.Top {
@@ -445,6 +455,7 @@ impl Engine {
                 self.register_keys(list, e, depth)
                 return part(Role.Group, "", "", Handler.Inert, false)
             }
+            Palette(ps) => { return self.place_palette(v, ps, kids, e, r, index, depth, clip) }
             _ => { return self.place_menu(v, spec, kids, e, r, index, depth, clip) }
         }
     }
@@ -527,6 +538,11 @@ impl Engine {
         // focus: into what opened (the topmost), back from what closed
         var refocus = -1
         for o in old {
+            if !has_layer(layers, o.eid) && o.kind == LayerKind.Palette {
+                // a palette opens again empty
+                self.overlay.query = ""
+                self.overlay.picked = 0
+            }
             if !has_layer(layers, o.eid) && refocus < 0 {
                 let f = self.focused
                 if f == 0 || o.eids.contains(f) || self.node_of(f) < 0 {
@@ -757,6 +773,11 @@ impl Interaction {
                 return Some(done)
             }
         }
+        if l.kind == LayerKind.Palette {
+            if let Some(done) = self.palette_event(nodes, e, k, top) {
+                return Some(done)
+            }
+        }
         match e {
             PointerButton(Left, true, px, py) => {
                 let h = hit(nodes, px / k, py / k)
@@ -765,6 +786,9 @@ impl Interaction {
                 }
                 // used up, its release too
                 self.overlay.swallow = true
+                if l.kind == LayerKind.Palette && !l.rect.contains(px / k, py / k) {
+                    return Some(self.dismiss(top))
+                }
                 if l.modal || l.rect.contains(px / k, py / k) {
                     return Some(none)
                 }

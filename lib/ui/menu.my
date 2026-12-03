@@ -33,14 +33,14 @@ pub struct MenuSpec {
 
 // An item's settings (internal): its title and action, its shortcut's
 // text, whether it is checked, whether it opens a submenu and whether that
-// is open (it stays highlighted).
+// is open, or it is a palette's row picked (it stays highlighted).
 pub struct ItemSpec {
     title: str,
     action: Action,
     chord: str,
     checked: bool,
     sub: bool,
-    open: bool,
+    lit: bool,
 }
 
 // A small drawn shape: a chevron down (a menu button's), right (a
@@ -69,7 +69,7 @@ pub const TYPE_AHEAD_NS: int64 = 1000000000
 // A menu item: its title, and the action it fires (then every menu
 // closes).
 pub fun item(title: str, action: Action) -> View {
-    return view_of(Kind.Layer(LayerSpec.Item(ItemSpec { title: title, action: action, chord: "", checked: false, sub: false, open: false }), []))
+    return view_of(Kind.Layer(LayerSpec.Item(ItemSpec { title: title, action: action, chord: "", checked: false, sub: false, lit: false }), []))
 }
 
 // A line between a menu's items.
@@ -99,7 +99,7 @@ pub fun menu_button(label: str, items: [View] = []) -> View {
 
 // An item that opens a menu of `items` beside it.
 pub fun submenu(title: str, items: [View] = []) -> View {
-    let anchor = view_of(Kind.Layer(LayerSpec.Item(ItemSpec { title: title, action: no_action(), chord: "", checked: false, sub: true, open: false }), []))
+    let anchor = view_of(Kind.Layer(LayerSpec.Item(ItemSpec { title: title, action: no_action(), chord: "", checked: false, sub: true, lit: false }), []))
     return view_of(Kind.Layer(LayerSpec.Menu(MenuSpec { context: false, sub: true, keys: keys_of_items(items) }), [anchor, menu_panel(items)]))
 }
 
@@ -211,7 +211,7 @@ impl Matcher {
                 if m.sub && kids.len() > 1 {
                     if let Layer(LayerSpec.Item(it), look) = kids[0].kind {
                         var lit = it
-                        lit.open = true
+                        lit.lit = true
                         var anchor = kids[0]
                         anchor.kind = Kind.Layer(LayerSpec.Item(lit), look)
                         return v.with_children([anchor, kids[1]])
@@ -219,7 +219,7 @@ impl Matcher {
                 }
                 return v
             }
-            Item(s) => { return v.with_children([item_look(s, self.marks.focused == eid || s.open, !e.disabled)]) }
+            Item(s) => { return v.with_children([item_look(s, self.marks.focused == eid || s.lit, !e.disabled)]) }
             _ => { return v }
         }
     }
