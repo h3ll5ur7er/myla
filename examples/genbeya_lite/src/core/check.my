@@ -1,0 +1,291 @@
+// The board check: the rules of `scripts/check_tasks.py` in Myla, over
+// values (the settings, each task file's path and text, the wiki's page
+// names, whether a file exists), with the script's messages word for word
+// so the two can be compared (tests/burn/test_genbeya_lite.py does, on
+// this repository). Errors: a file without front matter or without id,
+// title or status; an id that isn't the board's or doesn't match its file,
+// or that two files share; a status, type or priority the board doesn't
+// have; a reference that names nothing. Warnings: `done` with unticked
+// boxes, `review` or `done` without `## Evidence`, evidence under another
+// heading, a reference to a file that has gone.
+
+from core.settings import Settings, number_of
+from core.frontmatter import Front, front_of, get, lines_of
+from core.task import is_fence, box_of, is_evidence
+from core.links import links_on, is_id
+from core.wiki import Index, Resolved, Dangling, resolve, dangling, page_names, page_of
+
+pub const PRIORITIES: str = "urgent,high,medium,low"
+
+// One finding: the file (relative to the root, "" for one about several
+// files), its line (0 for the file as a whole), whether it is an error,
+// and the line the script prints.
+#derive(Eq)
+pub struct Finding {
+    file: str,
+    line: int,
+    error: bool,
+    text: str,
+}
+
+// A check's findings in the script's order (its errors, then its
+// warnings) and the tasks' states.
+pub struct Report {
+    findings: [Finding],
+    status_of: [str: str],
+}
+
+impl Report {
+    fun errors(self) -> [Finding] {
+        return self.findings.filter((f) => f.error)
+    }
+
+    fun warnings(self) -> [Finding] {
+        return self.findings.filter((f) => !f.error)
+    }
+
+    // The findings of one file.
+    fun of(self, file: str) -> [Finding] {
+        return self.findings.filter((f) => f.file == file)
+    }
+}
+
+// A task file: its path relative to the root (`tasks/E/X-1.md`) and text.
+pub struct Source {
+    path: str,
+    text: str,
+}
+
+// The file name of a path.
+#test("tasks/E/X-1.md")["X-1.md"]
+#test("X-1.md")["X-1.md"]
+pub fun base_name(path: str) -> str {
+    return path.split("/")[^1]
+}
+
+// The findings of the files `files` against the settings and the index
+// (whose `ids` the check fills in itself, from the files).
+pub fun check_board(s: Settings, files: [Source], index: Index) -> Report {
+    var errors: [Finding] = []
+    var warnings: [Finding] = []
+    var paths_of: [str: [str]] = [:]
+    var status_of: [str: str] = [:]
+    var fronts: [Option<Front>] = []
+    for src in files {
+        let f = front_of(src.text)
+        fronts.push(f)
+        let Some(front) = f else {
+            errors.push(err(src.path, 0, "no front matter"))
+            continue
+        }
+        for key in ["id", "title", "status"] {
+            if get(front, key).unwrap_or("").len() == 0 {
+                errors.push(err(src.path, 0, f"no {key}"))
+            }
+        }
+        let id = get(front, "id").unwrap_or("")
+        let status = get(front, "status").unwrap_or("")
+        if id.len() > 0 {
+            if number_of(s, id) < 0 {
+                errors.push(err(src.path, 0, f"id '{id}' is not {s.prefix}-<number>"))
+            }
+            if id + ".md" != base_name(src.path) {
+                errors.push(err(src.path, 0, f"id '{id}' does not match the file name"))
+            }
+            var ps = paths_of.get_or(id, [])
+            ps.push(src.path)
+            paths_of[id] = ps
+        }
+        if status.len() > 0 && !s.statuses.contains(status) {
+            errors.push(err(src.path, 0, f"status '{status}' is not one of {s.statuses.join(", ")}"))
+        }
+        if id.len() > 0 && status.len() > 0 {
+            status_of[id] = status
+        }
+        for (key, allowed) in [("type", s.types), ("priority", PRIORITIES.split(","))] {
+            let value = get(front, key).unwrap_or("")
+            if value.len() > 0 && !allowed.contains(value) {
+                errors.push(err(src.path, 0, f"{key} '{value}' is not one of {allowed.join(", ")}"))
+            }
+        }
+    }
+    errors.extend(shared_ids(s, paths_of))
+    var ix = index
+    var ids: [str: bool] = [:]
+    for id in paths_of.keys() {
+        ids[id] = true
+    }
+    ix.ids = ids
+    for i in 0..files.len() {
+        if let Some(front) = fronts[i] {
+            let (e, w) = check_body(files[i], front, ix)
+            errors.extend(e)
+            warnings.extend(w)
+        }
+    }
+    return Report { findings: errors.concat(warnings), status_of: status_of }
+}
+
+fun err(file: str, line: int, msg: str) -> Finding {
+    return Finding { file: file, line: line, error: true, text: f"{where(file, line)}: error: {msg}" }
+}
+
+fun warn(file: str, line: int, msg: str) -> Finding {
+    return Finding { file: file, line: line, error: false, text: f"{where(file, line)}: warning: {msg}" }
+}
+
+// `file` or `file:line`, as the script prefixes its findings.
+#test("a.md", 0)["a.md"]
+#test("a.md", 12)["a.md:12"]
+pub fun where(file: str, line: int) -> str {
+    return if line > 0 { f"{file}:{line}" } else { file }
+}
+
+// The ids that more than one file has, by number, each file named.
+fun shared_ids(s: Settings, paths_of: [str: [str]]) -> [Finding] {
+    var shared: [(int, str)] = []
+    for (id, ps) in paths_of.items() {
+        if ps.len() > 1 {
+            shared.push((number_of(s, id), id))
+        }
+    }
+    shared.sort_by((a, b) => a.0 < b.0)
+    var out: [Finding] = []
+    for (_, id) in shared {
+        let ps = paths_of[id].sorted().join(", ")
+        out.push(Finding { file: "", line: 0, error: true, text: f"error: {id} is the id of more than one file: {ps}" })
+    }
+    return out
+}
+
+// The checks of a file's body: unticked boxes and evidence by state, and
+// every reference outside code.
+fun check_body(src: Source, front: Front, ix: Index) -> ([Finding], [Finding]) {
+    var errors: [Finding] = []
+    var warnings: [Finding] = []
+    let status = get(front, "status").unwrap_or("")
+    let lines = lines_of(src.text)
+    var in_code = false
+    var unticked = 0
+    var evidence = false
+    for i in front.end + 1..lines.len() {
+        let line = lines[i]
+        let number = i + 1
+        if is_fence(line) {
+            in_code = !in_code
+            continue
+        }
+        if in_code {
+            continue
+        }
+        if let Some((done, _)) = box_of(line) {
+            if !done {
+                unticked += 1
+            }
+        }
+        if let Some(word) = evidence_word(line) {
+            if word == "Evidence" {
+                evidence = true
+            } else if status == "review" || status == "done" {
+                warnings.push(warn(src.path, number, f"'## {word}' holds evidence: the heading is '## Evidence'"))
+            }
+        }
+        for l in links_on(line, i) {
+            if resolve(ix, l.target) != Resolved.Missing {
+                continue
+            }
+            match dangling(l.target, ix.prefix) {
+                NoTask => errors.push(err(src.path, number, f"[[{l.target}]] names no task"))
+                NoFile => warnings.push(warn(src.path, number, f"[[{l.target}]] names a file that doesn't exist (any more)"))
+                Nothing => errors.push(err(src.path, number, f"[[{l.target}]] names no task, page or file"))
+            }
+        }
+    }
+    if status == "done" && unticked > 0 {
+        let s = if unticked > 1 { "s" } else { "" }
+        warnings.push(warn(src.path, 0, f"done with {unticked} unticked item{s}"))
+    }
+    if (status == "review" || status == "done") && !evidence {
+        warnings.push(warn(src.path, 0, f"{status} without an '## Evidence' heading"))
+    }
+    return (errors, warnings)
+}
+
+// The word of an evidence heading: `Evidence` (`^##\s+Evidence\b`), or
+// `Outcome` or `Results` alone on the line (`^##\s+(Outcome|Results)\s*$`).
+#test("## Evidence")[Some("Evidence")]
+#test("##   Evidence of it")[Some("Evidence")]
+#test("## Results  ")[Some("Results")]
+#test("## Outcome of it")[None]
+#test("### Evidence")[None]
+#test("##Evidence")[None]
+pub fun evidence_word(line: str) -> Option<str> {
+    if !line.starts_with("##") || line.len() < 3 || (line[2] != ' ' && line[2] != '\t') {
+        return None
+    }
+    let rest = line[2:].trim_start()
+    if is_evidence(rest) {
+        return Some("Evidence")
+    }
+    let word = rest.trim_end()
+    if word == "Outcome" || word == "Results" {
+        return Some(word)
+    }
+    return None
+}
+
+// The summary's first line: the tasks by state, in board order, the
+// empty states left out.
+pub fun state_counts(s: Settings, r: Report) -> str {
+    var parts: [str] = []
+    for st in s.statuses {
+        let n = r.status_of.values().count((v) => v == st)
+        if n > 0 {
+            parts.push(f"{st} {n}")
+        }
+    }
+    return parts.join(", ")
+}
+
+#test
+fun the_script_s_rules_are_reported_in_its_words() {
+    let s = sample_board()
+    let files = [
+        Source { path: "tasks/X-1.md", text: "---\nid: X-1\ntitle: A\nstatus: done\ntype: idea\n---\n- [ ] open\n## Results\nsee [[X-7]], [[Home]], [[gone.py]] and [[Nowhere]]\n" },
+        Source { path: "tasks/E/X-1.md", text: "---\nid: X-1\nstatus: todo\n---\n" },
+        Source { path: "tasks/bad.md", text: "no front matter" },
+        Source { path: "tasks/E/Y-2.md", text: "---\nid: Y-2\ntitle: B\nstatus: later\npriority: soon\n---\n```\n[[Nowhere]]\n```\n## Evidence\n" },
+    ]
+    let ix = Index { prefix: "X", ids: [:], names: page_names([page_of("Home.md")]), exists: (p) => false }
+    let r = check_board(s, files, ix)
+    let got = r.findings.map<str>((f) => f.text)
+    let want = [
+        "tasks/X-1.md: error: type 'idea' is not one of bug, feature",
+        "tasks/E/X-1.md: error: no title",
+        "tasks/bad.md: error: no front matter",
+        "tasks/E/Y-2.md: error: id 'Y-2' is not X-<number>",
+        "tasks/E/Y-2.md: error: status 'later' is not one of todo, done",
+        "tasks/E/Y-2.md: error: priority 'soon' is not one of urgent, high, medium, low",
+        "error: X-1 is the id of more than one file: tasks/E/X-1.md, tasks/X-1.md",
+        "tasks/X-1.md:9: error: [[X-7]] names no task",
+        "tasks/X-1.md:9: error: [[Nowhere]] names no task, page or file",
+        "tasks/X-1.md:8: warning: '## Results' holds evidence: the heading is '## Evidence'",
+        "tasks/X-1.md:9: warning: [[gone.py]] names a file that doesn't exist (any more)",
+        "tasks/X-1.md: warning: done with 1 unticked item",
+        "tasks/X-1.md: warning: done without an '## Evidence' heading",
+    ]
+    for i in 0..want.len() {
+        let g = if i < got.len() { got[i] } else { "nothing" }
+        assert(g == want[i], f"finding {i}: got {g}, want {want[i]}")
+    }
+    assert(got.len() == want.len(), f"{got.len()} findings")
+    assert(r.errors().len() == 9, f"{r.errors().len()} errors")
+    assert(r.of("tasks/E/Y-2.md").len() == 3)
+    // the second X-1 is the one counted, as the script counts by id
+    assert(state_counts(s, r) == "todo 1")
+}
+
+fun sample_board() -> Settings {
+    return Settings { name: "", wiki_root: "docs", wiki_home: "Home.md", task_root: "tasks", prefix: "X",
+                      statuses: ["todo", "done"], hidden: [], types: ["bug", "feature"] }
+}

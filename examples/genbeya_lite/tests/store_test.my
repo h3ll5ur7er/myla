@@ -1,0 +1,80 @@
+// The store on the fixture repository: what loading finds, a save that
+// changes one line, and a file changed on disk behind the app's back.
+
+import std.fs as fs
+import std.path as path
+from core.store import load_board, task_files, read_task, read_settings, wiki_pages, save, changed_since, stamp_of, SaveError, TaskFile
+from core.task import tick
+from core.frontmatter import lines_of
+from .fixture import fixture_root, fixture_copy
+
+#test
+fun the_fixture_loads_every_task_but_the_broken_file() {
+    let b = load_board(fixture_root()).expect("board")
+    assert(b.settings.prefix == "DEMO")
+    assert(b.settings.statuses == ["backlog", "todo", "in-progress", "review", "done"])
+    // twelve task files and the notes without front matter; `.archive` is skipped
+    assert(b.tasks.len() == 12, f"{b.tasks.len()} tasks")
+    assert(b.problems == ["tasks/notes.md: no front matter"])
+    let epics = b.tasks.map<str>((t) => t.epic)
+    assert(epics.count((e) => e == "Board") == 5 && epics.count((e) => e == "Editor") == 6)
+    assert(b.pages.map<str>((p) => p.path) == ["Guide", "Home", "Notes-and-ideas", "Guide/Keyboard", "Guide/Workflow"])
+    assert(b.stamps.len() == 12)
+}
+
+#test
+fun task_files_come_in_the_script_s_order() {
+    let root = fixture_root()
+    let files = task_files(root, read_settings(root).expect("settings")).expect("files")
+    assert(files[0] == TaskFile { path: "tasks/DEMO-1.md", epic: "" })
+    assert(files[1].path == "tasks/notes.md")
+    assert(files[2] == TaskFile { path: "tasks/Board/DEMO-2.md", epic: "Board" })
+    assert(files[^1].path == "tasks/Editor/DEMO-9.md")
+}
+
+#test
+fun a_tick_saved_changes_exactly_one_line() {
+    let root = fixture_copy()
+    let f = TaskFile { path: "tasks/Editor/DEMO-7.md", epic: "Editor" }
+    let l = read_task(root, f).expect("task")
+    let first = l.task.checks[0]
+    assert(!first.done && first.text == "Tick writes the file")
+    let text = tick(l.task.text, first.line, true).expect("tick")
+    let stamp = save(root, f.path, l.task.text, text).expect("save")
+    let after = fs.read_to_string(path.join(root, f.path)).expect("read")
+    let a = lines_of(l.task.text)
+    let b = lines_of(after)
+    assert(a.len() == b.len())
+    var differ: [int] = []
+    for i in 0..a.len() {
+        if a[i] != b[i] {
+            differ.push(i)
+        }
+    }
+    assert(differ == [first.line])
+    // the line ending and the rest of the line kept
+    assert(b[first.line] == "- [x] Tick writes the file\r")
+    assert(stamp_of(root, f.path) == Some(stamp))
+    // nothing left beside the file
+    assert(fs.list_dir(path.join(root, "tasks/Editor")).expect("list").all((n) => n.ends_with(".md")))
+}
+
+#test
+fun a_file_changed_on_disk_is_seen_and_not_overwritten() {
+    let root = fixture_copy()
+    let f = TaskFile { path: "tasks/Board/DEMO-4.md", epic: "Board" }
+    let l = read_task(root, f).expect("task")
+    assert(!changed_since(root, f.path, l.stamp))
+    let other = l.task.text + "\nA line someone else added.\n"
+    let w = fs.write_to_file(path.join(root, f.path), other)
+    assert(changed_since(root, f.path, l.stamp))
+    let mine = tick(l.task.text, l.task.checks[0].line, true).expect("tick")
+    assert(save(root, f.path, l.task.text, mine) == Err(SaveError.ChangedOnDisk))
+    assert(fs.read_to_string(path.join(root, f.path)).expect("read") == other)
+}
+
+#test
+fun a_missing_repository_is_an_error() {
+    assert(load_board("/nonexistent/repo").is_err())
+    assert(wiki_pages("/nonexistent", read_settings(fixture_root()).expect("s")).is_err())
+}

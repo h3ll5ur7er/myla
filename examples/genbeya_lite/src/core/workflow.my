@@ -1,0 +1,69 @@
+// The workflow's rules as functions of values: whether a task may move to
+// a state, and why not. The board check reports a `review` or `done` task
+// without evidence and a `done` task with open boxes after the fact; here
+// the same rules stand in the way of the move itself, so the app can say
+// so before it writes anything (docs/Development/Conventions.md).
+
+from core.settings import Settings
+from core.task import Task, Check, Heading, sample
+
+// What a move would be: allowed, a question for the user (the move is
+// allowed once they say yes), or refused, each with the reason shown.
+#derive(Eq)
+pub enum Verdict {
+    Allowed
+    Ask(str)
+    Refused(str)
+}
+
+// The states that need an `## Evidence` heading: review and the last one
+// (done), as the check warns about both.
+#test(sample_settings(), "review")[true]
+#test(sample_settings(), "done")[true]
+#test(sample_settings(), "todo")[false]
+pub fun needs_evidence(s: Settings, status: str) -> bool {
+    return status == "review" || (s.statuses.len() > 0 && status == s.statuses[^1])
+}
+
+// Whether `t` may move to the state `to`: a state of the board, not the
+// one it is in; with evidence where the state needs it; to the last state
+// with unticked boxes only after asking.
+pub fun can_move(s: Settings, t: Task, to: str) -> Verdict {
+    if !s.statuses.contains(to) {
+        return Verdict.Refused(f"'{to}' is not a state of this board")
+    }
+    if to == t.status {
+        return Verdict.Refused(f"{t.id} is in {to} already")
+    }
+    if needs_evidence(s, to) && !t.has_evidence() {
+        return Verdict.Refused(f"{to} needs an '## Evidence' heading: say what proves the work")
+    }
+    let open = t.checks.len() - t.ticked()
+    if to == s.statuses[^1] && open > 0 {
+        let boxes = if open == 1 { "box is" } else { "boxes are" }
+        return Verdict.Ask(f"{open} {boxes} not ticked: move {t.id} to {to} anyway?")
+    }
+    return Verdict.Allowed
+}
+
+pub fun sample_settings() -> Settings {
+    return Settings { name: "", wiki_root: "docs", wiki_home: "Home.md", task_root: "tasks", prefix: "X",
+                      statuses: ["backlog", "todo", "in-progress", "review", "done"], hidden: [], types: [] }
+}
+
+#test
+fun moves_are_judged_by_the_rules() {
+    let s = sample_settings()
+    let t = sample()
+    assert(can_move(s, t, "in-progress") == Verdict.Allowed)
+    assert(can_move(s, t, "backlog") == Verdict.Allowed)
+    assert(can_move(s, t, "todo") == Verdict.Refused("X-1 is in todo already"))
+    assert(can_move(s, t, "nowhere") == Verdict.Refused("'nowhere' is not a state of this board"))
+    assert(can_move(s, t, "review") == Verdict.Refused("review needs an '## Evidence' heading: say what proves the work"))
+    var proven = t
+    proven.headings = [Heading { line: 9, level: 2, text: "Evidence" }]
+    assert(can_move(s, proven, "review") == Verdict.Allowed)
+    assert(can_move(s, proven, "done") == Verdict.Ask("1 box is not ticked: move X-1 to done anyway?"))
+    proven.checks = proven.checks.map<Check>((c) => Check { line: c.line, done: true, text: c.text })
+    assert(can_move(s, proven, "done") == Verdict.Allowed)
+}

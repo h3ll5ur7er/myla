@@ -1,0 +1,212 @@
+// `[[…]]` references in Markdown: found outside code (fenced blocks and
+// `code spans`) as `scripts/check_tasks.py` finds them, and read as what
+// they point to: a task (`[[MYLA-12]]`), a wiki page (`[[Page title]]`,
+// `[[Project/Page#anchor]]`) or a file (`[[src/file.ts#L10-L20]]`).
+
+from core.task import is_fence
+from core.frontmatter import lines_of
+
+// A reference: what is between the brackets before a `|` (the target, as
+// written), the text after it (or the target), its line (0 is the text's
+// first), and whether it embeds (`![[…]]`).
+#derive(Eq)
+pub struct Link {
+    target: str,
+    label: str,
+    line: int,
+    embed: bool,
+}
+
+// What a reference names, by its form: a task id of the board's prefix, a
+// name with a file extension, or a page; each with the anchor after `#`.
+#derive(Eq)
+pub enum Target {
+    Task(str)
+    Page(str, str)
+    File(str, str)
+    // `[[#anchor]]`: a heading of the same text
+    Here(str)
+}
+
+// `line` without its code spans: a run of n backticks, at least one
+// character none of which starts such a run, the same run. A run that
+// isn't closed stays (as Python's `(`+)(?:(?!\1).)+?\1` leaves it).
+#test("a `[[X-1]]` b")["a  b"]
+#test("``a ` b`` c")[" c"]
+#test("`` x")["`` x"]
+#test("``")["``"]
+#test("```` a")["```` a"]
+pub fun without_code(line: str) -> str {
+    var sb = StringBuilder()
+    var i = 0
+    var kept = 0
+    while i < line.len() {
+        if line[i] != '`' {
+            i += 1
+            continue
+        }
+        let end = span_end(line, i)
+        if end < 0 {
+            i += 1
+            continue
+        }
+        sb.append(line, kept, i)
+        kept = end
+        i = end
+    }
+    sb.append(line, kept, line.len())
+    return sb.build()
+}
+
+// Where a code span opening at `i` ends, -1 when none does: the longest
+// run first, then shorter ones, as the regex backtracks.
+fun span_end(line: str, i: int) -> int {
+    var run = 0
+    while i + run < line.len() && line[i + run] == '`' {
+        run += 1
+    }
+    var n = run
+    while n > 0 {
+        let delim = line[i:i + n]
+        var k = i + n
+        while k < line.len() {
+            if line[k:k + n] == delim {
+                if k == i + n {
+                    break
+                }
+                return k + n
+            }
+            k += 1
+        }
+        n -= 1
+    }
+    return -1
+}
+
+// The references on one line (code spans left out), as `finditer` finds
+// them: `!?[[target(|label)?]]`, the target without `]` or `|`.
+pub fun links_on(line: str, number: int) -> [Link] {
+    let s = without_code(line)
+    var out: [Link] = []
+    var i = 0
+    while i + 1 < s.len() {
+        let embed = s[i] == '!'
+        let open = if embed { i + 1 } else { i }
+        if open + 1 >= s.len() || s[open] != '[' || s[open + 1] != '[' {
+            i += 1
+            continue
+        }
+        var k = open + 2
+        while k < s.len() && s[k] != ']' && s[k] != '|' {
+            k += 1
+        }
+        var end = -1
+        var label = ""
+        if k > open + 2 && k < s.len() {
+            if s[k] == '|' {
+                var j = k + 1
+                while j < s.len() && s[j] != ']' {
+                    j += 1
+                }
+                if j + 1 < s.len() && s[j + 1] == ']' {
+                    end = j + 2
+                    label = s[k + 1:j]
+                }
+            } else if k + 1 < s.len() && s[k + 1] == ']' {
+                end = k + 2
+            }
+        }
+        if end < 0 {
+            i += 1
+            continue
+        }
+        let target = s[open + 2:k]
+        out.push(Link { target: target, label: if label.len() > 0 { label } else { target }, line: number, embed: embed })
+        i = end
+    }
+    return out
+}
+
+#test
+fun references_are_found_as_the_script_finds_them() {
+    let ls = links_on("see [[MYLA-12]], [[Page|the page]] and ![[a.my#L1-L2]] not `[[X-9]]`", 3)
+    assert(ls.len() == 3)
+    assert(ls[0] == Link { target: "MYLA-12", label: "MYLA-12", line: 3, embed: false })
+    assert(ls[1].target == "Page" && ls[1].label == "the page")
+    assert(ls[2].embed && ls[2].target == "a.my#L1-L2")
+    assert(links_on("[[]] [[a|b] [[c", 0).len() == 0)
+    assert(links_on("[[[x]]", 0)[0].target == "[x")
+}
+
+// The references of a text from line `start` on, outside fenced code.
+pub fun links_in(text: str, start: int) -> [Link] {
+    let lines = lines_of(text)
+    var out: [Link] = []
+    var in_code = false
+    for i in start..lines.len() {
+        if is_fence(lines[i]) {
+            in_code = !in_code
+            continue
+        }
+        if !in_code {
+            out.extend(links_on(lines[i], i))
+        }
+    }
+    return out
+}
+
+#test
+fun fenced_code_holds_no_references() {
+    let ls = links_in("[[A]]\n```\n[[B]]\n```\n[[C]]\n", 0)
+    assert(ls.map<str>((l) => l.target) == ["A", "C"])
+    assert(links_in("[[A]]\n[[B]]\n", 1).len() == 1)
+}
+
+// What `target` names on a board whose task ids start with `prefix`.
+#test("MYLA-12", "MYLA")[Target.Task("MYLA-12")]
+#test(" Project/Genbeya-lite#waves ", "MYLA")[Target.Page("Project/Genbeya-lite", "waves")]
+#test("Getting started", "MYLA")[Target.Page("Getting started", "")]
+#test("src/file.ts#L10-L20", "MYLA")[Target.File("src/file.ts", "L10-L20")]
+#test("#anchor", "MYLA")[Target.Here("anchor")]
+#test("DEMO-3", "MYLA")[Target.Page("DEMO-3", "")]
+pub fun target_of(target: str, prefix: str) -> Target {
+    let t = target.trim()
+    if is_id(t, prefix) {
+        return Target.Task(t)
+    }
+    let parts = t.splitn("#", 2)
+    let name = parts[0].trim()
+    let anchor = if parts.len() > 1 { parts[1] } else { "" }
+    if name.len() == 0 {
+        return Target.Here(anchor)
+    }
+    if has_extension(name) {
+        return Target.File(name, anchor)
+    }
+    return Target.Page(name, anchor)
+}
+
+// Whether `t` is `<prefix>-<digits>`.
+#test("MYLA-1", "MYLA")[true]
+#test("MYLA-", "MYLA")[false]
+#test("MYLA-1x", "MYLA")[false]
+pub fun is_id(t: str, prefix: str) -> bool {
+    let Some(digits) = t.strip_prefix(prefix + "-") else {
+        return false
+    }
+    return digits.len() > 0 && digits.chars().all((c) => c.is_digit())
+}
+
+// Whether a name ends in an extension, `.` and letters or digits (the
+// script's `\.[A-Za-z0-9]+$`): a file, not a page.
+#test("src/a.my")[true]
+#test("Language/Types")[false]
+#test("v1.")[false]
+#test("a.b-c")[false]
+pub fun has_extension(name: str) -> bool {
+    let Some(dot) = name.rfind(".") else {
+        return false
+    }
+    let ext = name[dot + 1:]
+    return ext.len() > 0 && ext.chars().all((c) => c.is_alnum())
+}
