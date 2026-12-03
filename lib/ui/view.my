@@ -4,7 +4,6 @@
 // so a trailing block collects them (`vstack(spacing: 8) { … }`); modifiers
 // are methods that return a changed copy.
 
-import std.task as task
 import std.font as font
 from std.image import Image8
 from .geometry import Insets, HAlign, VAlign, Alignment, INFINITY

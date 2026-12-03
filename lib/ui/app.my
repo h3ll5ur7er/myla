@@ -11,12 +11,11 @@ import std.fs as fs
 import std.image as image
 import std.window as window
 from std.task import Group, TaskId
-from std.window import Window, Event, Key
+from std.window import Window, Event
 from std.image import Image8
-from .geometry import Rect
 from .theme import Theme, Color, light
-from .view import View, Action, Env, env
-from .element import Element, Matcher, matcher, no_element
+from .view import View, Action, Env, env, empty
+from .element import Element, matcher, no_element
 from .layout import Node, Engine, engine, lay_out
 from .paint import Painter, painter, damage
 from .events import Interaction, interaction
@@ -212,18 +211,12 @@ pub struct Runtime<S, M, D> {
 pub fun runtime<S: Model<M, D>, M, D>(model: S, deps: D, theme: Theme, face: Option<font.Font>, width: int, height: int, scale: float) -> Runtime<S, M, D> {
     let inbox: task.Channel<Input<M>> = task.unbounded()
     let e = env(theme, scale, face)
-    return Runtime { model: model, cx: Context { inbox: inbox, deps: deps }, env: e, body: View { kind: view_empty(), mods: [], key: "", id: "", tap: None, priority: 0, eid: 0 },
+    return Runtime { model: model, cx: Context { inbox: inbox, deps: deps }, env: e, body: empty(),
                      have_body: false, element: no_element(), next_eid: 0, engine: engine(), nodes: [], ui: interaction(),
                      painter: painter(width, height, scale, face, theme.color(Color.Window)), width: width, height: height,
                      model_dirty: true, look_dirty: true, full: true, damage: [], pending: [], running: [:], keyed: [:],
                      next_job: 0, rebuilds: 0, frames: 0 }
 }
-
-fun view_empty() -> view.Kind {
-    return view.Kind.Empty
-}
-
-import .view as view
 
 impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
     // Whether a frame is wanted: something changed, or damage waits.
