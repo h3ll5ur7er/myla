@@ -16,7 +16,7 @@
 
 from std.fs import read_to_string
 from ...selfhost.lexer import lex
-from ...selfhost.parser import parse_source, named_arg_name, IMPLICIT_ENUM
+from ...selfhost.parser import parse_source, parse_ids_with, named_arg_name, IMPLICIT_ENUM
 from ...selfhost.tokens import Token, TokenKind, no_span
 from ...selfhost.loader import normalize, LoadOptions, load_options, source_text, implicit_modules, is_std_module, is_reserved_name
 from ...selfhost.ast import Program, Decl, DeclKind, FunData, TypeExpr, TypeKind, Expr, ExprKind, ExprOrBlock, Stmt, StmtKind, Block, ElseTail, Pattern, PatternKind, MatchArm, Param, BindElem, TypeParam, Attribute, ImportPath, ImportItem, FieldInit, FieldPat
@@ -60,9 +60,9 @@ pub struct Use { range: Range, def: Def }
 // implement.
 // `unresolved`: the identifiers after a `.` that resolved to nothing (a
 // member of a value whose type isn't known), each with a `Def` that only
-// names it.
+// names it. `toks`: the document's tokens (semantic tokens color them).
 pub struct Resolution { uses: [Use], defs: [Def], ok: bool, known: [str: Outline], completion: Completion,
-                        symbols: [Symbol], deps: [str], links: [Link], unresolved: [Use] }
+                        symbols: [Symbol], deps: [str], links: [Link], unresolved: [Use], toks: [Token] }
 
 // A method of an impl of the trait `owner` (`method`) and the trait's method
 // it implements (`member`).
@@ -153,12 +153,12 @@ pub fun resolve(path: str, source: str, opts: LoadOptions, known: [str: Outline]
 // resolve, also telling what completes at `want` (the start of the
 // identifier there).
 pub fun resolve_at(path: str, source: str, opts: LoadOptions, known: [str: Outline], want: Pos) -> Resolution {
-    let none = Resolution { uses: [], defs: [], ok: false, known: known, completion: no_completion(), symbols: [], deps: [], links: [], unresolved: [] }
+    let none = Resolution { uses: [], defs: [], ok: false, known: known, completion: no_completion(), symbols: [], deps: [], links: [], unresolved: [], toks: [] }
     let toks = match lex(source) {
         Ok(t) => t,
         Err(d) => { return none },
     }
-    let parsed = match parse_source(source, 0) {
+    let parsed = match parse_ids_with(toks, 0, false) {             // (lexed once: parse_source lexes again)
         Ok(p) => p,
         Err(d) => { return none },
     }
@@ -207,7 +207,7 @@ fun resolve_parsed(path: str, source: str, toks: [Token], program: Program, opts
         if f != path { deps.push(f) }
     }
     return Resolution { uses: r.uses, defs: r.defs, ok: true, known: r.known, completion: r.completion, symbols: symbols, deps: deps.sorted(), links: r.links,
-                       unresolved: r.unresolved }
+                       unresolved: r.unresolved, toks: toks }
 }
 
 fun sym_def(path: str, s: Symbol) -> Def {
@@ -1391,7 +1391,10 @@ impl Resolver {
         }
         var known = named
         if !named {
-            match self.value_members(self.type_of(recv)) {
+            // all of them where completion is asked, else the one named
+            var only = field
+            if self.want.line >= 0 && self.at_want(k) { only = "" }
+            match self.value_members_named(self.type_of(recv), only) {
                 Some(ms) => {
                     members = ms
                     known = true
@@ -1557,6 +1560,13 @@ impl Resolver {
     // the struct's type arguments substituted) and the methods of the type's
     // impls; None when the type isn't known.
     fun value_members(var self, t0: str) -> Option<[Def]> {
+        return self.value_members_named(t0, "")
+    }
+
+    // … only those named `only` ("": all): a member access looks one name
+    // up, and a type may have hundreds of methods (MYLA-1262: copying them
+    // all for each `self.x` was a quarter of resolving checker.my).
+    fun value_members_named(var self, t0: str, only: str) -> Option<[Def]> {
         let t = self.unalias(t0)
         if t == "" { return None }
         var out: [Def] = []
@@ -1567,7 +1577,12 @@ impl Resolver {
             match self.lookup(t) {
                 Some(d) => {
                     match d.kind {
-                        DefKind.TypeParam => { return Some(self.bound_members(d.detail)) },
+                        DefKind.TypeParam => {
+                            for m in self.bound_members(d.detail) {
+                                if only == "" || m.name == only { out.push(m) }
+                            }
+                            return Some(out)
+                        },
                         _ => {},
                     }
                 },
@@ -1578,7 +1593,11 @@ impl Resolver {
         let key = method_key(unqualified(t))
         if b == "" {                                  // a list, map, tuple or function: its kind's methods
             match self.methods.get(key) {
-                Some(ms) => { for m in ms { out.push(m) } },
+                Some(ms) => {
+                    for m in ms {
+                        if only == "" || m.name == only { out.push(m) }
+                    }
+                },
                 None => {},
             }
             return Some(out)
@@ -1590,9 +1609,11 @@ impl Resolver {
                         let names = header_params(g.def.detail)
                         let args = type_args(t)
                         for m in g.members {
-                            var f = m
-                            f.ty = subst(m.ty, names, args)
-                            out.push(f)
+                            if only == "" || m.name == only {
+                                var f = m
+                                f.ty = subst(m.ty, names, args)
+                                out.push(f)
+                            }
                         }
                     },
                     _ => {},
@@ -1603,7 +1624,11 @@ impl Resolver {
             },
         }
         match self.methods.get(key) {
-            Some(ms) => { for m in ms { out.push(m) } },
+            Some(ms) => {
+                for m in ms {
+                    if only == "" || m.name == only { out.push(m) }
+                }
+            },
             None => {},
         }
         return Some(out)
@@ -1740,7 +1765,7 @@ impl Resolver {
     // The result of the method `name` of a value of type `t`, "" when
     // unknown.
     fun method_result(var self, t: str, name: str) -> str {
-        match self.value_members(t) {
+        match self.value_members_named(t, name) {
             Some(ms) => {
                 for m in ms {
                     if m.name == name {
@@ -1798,7 +1823,7 @@ impl Resolver {
             _ => {},
         }
         let t = self.unalias(self.type_of(recv))
-        match self.value_members(t) {
+        match self.value_members_named(t, name) {
             Some(ms) => {
                 // a call takes a method of the field's name (MYLA-406), else
                 // the field's function

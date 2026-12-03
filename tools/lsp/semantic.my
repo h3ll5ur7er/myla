@@ -220,20 +220,19 @@ fun is_builtin_type(s: str) -> bool {
     return s == "int" || s == "char" || s == "float" || s == "float32" || s == "float64"
 }
 
-// The encoded semantic tokens of `source`; none when it doesn't lex.
-pub fun semantic_tokens(source: str) -> [int64] {
-    return semantic_tokens_by(source, [:], None)
-}
-
-// … with the identifiers at the positions `classes` names (`start_key`s)
-// colored as it says (`def_class`), and `symbols` the outline when it is
-// known.
+// The encoded semantic tokens of `source` (none when it doesn't lex), the
+// identifiers at the positions `classes` names (`start_key`s) colored as it
+// says (`def_class`), and `symbols` the outline when it is known.
 pub fun semantic_tokens_by(source: str, classes: [int64: int32], symbols: Option<[Symbol]>) -> [int64] {
     var none: [int64] = []
-    let toks = match lex(source) {
-        Ok(t) => t,
-        Err(d) => { return none },
+    return match lex(source) {
+        Ok(t) => tokens_of(source, t, classes, symbols),
+        Err(d) => none,
     }
+}
+
+// … of `source` lexed into `toks` (a resolution's, MYLA-1262: lexed once).
+pub fun tokens_of(source: str, toks: [Token], classes: [int64: int32], symbols: Option<[Symbol]>) -> [int64] {
     let lines = lines_of(source)
     var ascii: [bool] = []
     for l in lines { ascii.push(is_ascii(l)) }

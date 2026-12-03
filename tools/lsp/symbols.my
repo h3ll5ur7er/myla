@@ -8,7 +8,7 @@
 // field or variant.
 
 from ...selfhost.lexer import lex, lex_lazy
-from ...selfhost.parser import parse_source, parse_source_lazy
+from ...selfhost.parser import parse_ids_with, parse_source_lazy
 from ...selfhost.tokens import Token, TokenKind
 from ...selfhost.ast import Decl, DeclKind, FunData, TypeExpr, TypeKind, Field, Variant, Program, TypeParam
 from .text import lines_of, to_lsp, code_points, Pos
@@ -126,7 +126,7 @@ pub fun outline(source: str) -> Option<[Symbol]> {
         Ok(t) => t,
         Err(d) => { return None },
     }
-    let parsed = match parse_source(source, 0) {
+    let parsed = match parse_ids_with(toks, 0, false) {
         Ok(p) => p,
         Err(d) => { return None },
     }

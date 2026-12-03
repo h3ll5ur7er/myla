@@ -8,7 +8,7 @@
 
 from std.fs import read_to_string, list_dir, is_dir
 from ...selfhost.lexer import lex
-from ...selfhost.parser import parse_source
+from ...selfhost.parser import parse_ids_with
 from ...selfhost.loader import normalize
 from .symbols import Symbol, SymKind, Range, outline_parsed, priority, start_key, kind_eq
 from .features import Location, index_identifiers
@@ -54,7 +54,7 @@ fun analyse(path: str, text: str) -> Cached {
         Ok(t) => t,
         Err(d) => { return Cached { text: text, entries: entries, fields: fields } },
     }
-    match parse_source(text, 0) {
+    match parse_ids_with(toks, 0, false) {
         Ok(parsed) => {
             let symbols = outline_parsed(text, toks, parsed.program)
             for s in symbols {
@@ -81,7 +81,7 @@ fun names_in(path: str, text: str) -> Named {
         Ok(t) => t,
         Err(d) => { return Named { text: text, idents: [:], locals: locals } },
     }
-    match parse_source(text, 0) {
+    match parse_ids_with(toks, 0, false) {
         Ok(parsed) => {
             for r in local_ranges(path, text, toks, parsed.program) { locals[start_key(r)] = true }
         },
