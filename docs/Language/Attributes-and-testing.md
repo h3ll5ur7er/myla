@@ -52,7 +52,8 @@ Handle the error where it matters (`?` in a function that returns a `Result`, or
 
 ```myla
 from std.io import println
-from std.fs import write_to_file, read_to_string, remove_file, IoError
+from std.fs import write_to_file, read_to_string, remove_file, temp_root, IoError
+from std.path import join
 
 // `?` passes a failed write on: the caller sees it
 fun save(path: str, text: str) -> Result<(), IoError> {
@@ -61,7 +62,7 @@ fun save(path: str, text: str) -> Result<(), IoError> {
 }
 
 fun main() {
-    let path = "/tmp/myla-dropped-result.txt"
+    let path = join(temp_root(), "myla-dropped-result.txt")
     match save(path, "kept") {
         Ok(()) => println("saved")
         Err(e) => println(f"not saved: {e}")
