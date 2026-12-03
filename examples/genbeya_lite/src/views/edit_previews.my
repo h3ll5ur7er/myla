@@ -31,6 +31,8 @@ pub fun app_editing(file: str, mode: editor.Mode) -> App {
     var a = app_of(b)
     a.pane.editor.mode = mode
     a.open_task(file)
+    // as `update` does after each message: the pane widened for Both
+    a.fit_pane()
     return a
 }
 

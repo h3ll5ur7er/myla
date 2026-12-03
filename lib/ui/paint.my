@@ -12,7 +12,7 @@ from std.image import Image8
 from .geometry import Rect, rect
 from .theme import Color
 from .view import View, Env
-from .layout import Node, Op, Outline, TextRun, layout_of, bitmap_scale
+from .layout import Node, Op, Outline, TextRun, layout_of, bitmap_scale, breaks_words
 from .controls import lines_path, lines_stroke, lines_bounds
 
 // The glyph cache's limit, in bytes of masks.
@@ -290,7 +290,7 @@ impl Painter {
         if let Some(l) = self.layouts.get(key) {
             return l
         }
-        var opts = font.layout_options().with_max_width(wrap).with_break_words(true)
+        var opts = font.layout_options().with_max_width(wrap).with_break_words(breaks_words(run.text))
         if run.lines > 0 {
             opts = opts.with_max_lines(run.lines).with_truncation(font.Truncation.End)
         }
