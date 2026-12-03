@@ -1,0 +1,151 @@
+// The task pane: the task opened on the board, read-only but for its
+// boxes. Its fields, what the board check found in its file, its
+// checklist (a box ticked here writes the file: the app does it through
+// the core), its body as plain text, and its references as buttons that
+// navigate. Its messages are requests for the app (tick, follow); its own
+// state is what it shows and a line of news (saved, refused).
+
+import ui
+from ui import Model, Context, Job, View, Color, INFINITY, vstack, hstack, text, spacer, divider, button, checkbox, scroll_view, empty
+from core.task import Task
+from core.links import links_in
+from views.references import references
+from views.card import chip, type_tint, priority_color
+
+pub struct State {
+    task: Option<Task>,
+    // the board check's lines about the task's file
+    findings: [str],
+    // what happened to the last change: "Saved", or why it wasn't
+    news: str,
+}
+
+#derive(Eq)
+pub enum Msg {
+    // the box on line `line` of the file, ticked or not
+    Tick(int, bool)
+    // a reference followed: its target as written
+    Follow(str)
+    Close
+}
+
+pub fun empty_pane() -> State {
+    let none: Option<Task> = None
+    return State { task: none, findings: [], news: "" }
+}
+
+impl Model<Msg, ()> for State {
+    // The app acts on `Tick` and `Follow` (they reach the files and the
+    // navigation, which the pane doesn't own); the pane closes itself.
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Close => {
+                self.task = None
+                self.news = ""
+            }
+            _ => {}
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        let Some(t) = self.task else {
+            return text("Select a card to see its task here.")
+                .foreground(.SecondaryText)
+                .padding(16)
+                .fill(alignment: .Top)
+        }
+        return scroll_view(spacing: 0) {
+            vstack(spacing: 10, alignment: .Leading) {
+                hstack(spacing: 6) {
+                    text(t.id)
+                        .font(.Caption)
+                        .foreground(.SecondaryText)
+                    if t.type.len() > 0 {
+                        chip(t.type, type_tint(t.type))
+                    }
+                    spacer()
+                    button("Close", cx.send(.Close))
+                        .button_style(ui.plain)
+                        .id("close")
+                }
+                text(if t.title.len() > 0 { t.title } else { "(no title)" })
+                    .font(.Title)
+                    .id("title")
+                fields(t)
+                if self.findings.len() > 0 {
+                    vstack(spacing: 4, alignment: .Leading) {
+                        for f in self.findings {
+                            text(f)
+                                .font(.Caption)
+                                .foreground(.Danger)
+                        }
+                    }
+                    .id("findings")
+                }
+                if t.checks.len() > 0 {
+                    text(f"Checklist  {t.ticked()}/{t.checks.len()}")
+                        .font(.Headline)
+                    vstack(spacing: 4, alignment: .Leading) {
+                        for c in t.checks {
+                            let line = c.line
+                            checkbox(c.text, cx.bind(c.done, (on) => Msg.Tick(line, on)))
+                                .id(f"box-{line}")
+                        }
+                    }
+                }
+                if self.news.len() > 0 {
+                    text(self.news)
+                        .font(.Caption)
+                        .foreground(.SecondaryText)
+                        .id("news")
+                }
+                divider()
+                // SEAM (wave 2, MYLA-1306): the body rendered from Markdown,
+                // its references links in the text
+                text(t.body().trim())
+                    .font(.Callout)
+                    .id("body")
+                references(links_in(t.text, t.body_line), (target) => cx.send(.Follow(target)))
+            }
+            .padding(16)
+        }
+        .id("task-pane")
+    }
+}
+
+// The front matter as rows of a name and a value.
+pub fun fields(t: Task) -> View {
+    return vstack(spacing: 4, alignment: .Leading) {
+        field("Status", text(t.status))
+        if t.priority.len() > 0 {
+            field("Priority", hstack(spacing: 6) {
+                ui.circle()
+                    .foreground(priority_color(t.priority))
+                    .frame(width: 8, height: 8)
+                text(t.priority)
+            })
+        }
+        field("Epic", text(if t.epic.len() > 0 { t.epic } else { "none" }))
+        if t.labels.len() > 0 {
+            field("Labels", hstack(spacing: 4) {
+                for l in t.labels {
+                    chip(l, Color.Rgba(128, 128, 128, 40))
+                }
+            })
+        }
+        field("File", text(t.path).foreground(.SecondaryText).line_limit(1))
+    }
+}
+
+fun field(name: str, value: View) -> View {
+    return hstack(spacing: 8) {
+        text(name)
+            .font(.Caption)
+            .foreground(.SecondaryText)
+            .frame(width: 64, alignment: .Leading)
+        value
+            .font(.Callout)
+        spacer()
+    }
+}

@@ -1,0 +1,54 @@
+// Navigation: where following a reference leads. A task opens on the
+// board (by its file: ids can be shared), a page in the wiki; a file or a
+// reference that names nothing leaves the window where it is and says why.
+
+import std.fs as fs
+import std.path as path
+from core.task import Task
+from core.wiki import Index, Resolved, Page, page_names, resolve
+
+#derive(Eq)
+pub enum Destination {
+    // the task's file
+    Task(str)
+    // the page's path below the wiki root
+    Page(str)
+    // nowhere, and why
+    Stay(str)
+}
+
+// Where `target` (a reference as written) leads on a board whose task ids
+// start with `prefix`, with the tasks `tasks` and pages `pages`; `exists`
+// says whether a file of the repository is there.
+pub fun destination(prefix: str, tasks: [Task], pages: [Page], exists: (str) -> bool, target: str) -> Destination {
+    var ids: [str: bool] = [:]
+    for t in tasks {
+        ids[t.id] = true
+    }
+    let ix = Index { prefix: prefix, ids: ids, names: page_names(pages), exists: exists }
+    return match resolve(ix, target) {
+        Task(id) => Destination.Task(tasks.find((t) => t.id == id).map<str>((t) => t.path).unwrap_or(""))
+        Page(p, _) => Destination.Page(p)
+        // SEAM (wave 2, MYLA-1307): a file opens in the editor
+        File(f, _) => Destination.Stay(f"{f} is a file: files open in a later version")
+        Here(_) => Destination.Stay("a heading of this page")
+        Missing => Destination.Stay(f"[[{target}]] names no task, page or file")
+    }
+}
+
+// Whether the file `rel` is there below `root`.
+pub fun exists_below(root: str) -> (str) -> bool {
+    return (rel) => fs.exists(path.join(root, rel))
+}
+
+#test
+fun references_lead_to_tasks_pages_or_nowhere() {
+    let tasks = [Task { id: "X-1", title: "", type: "", status: "todo", priority: "", labels: [], epic: "", path: "tasks/X-1.md",
+                        checks: [], headings: [], body_line: 0, text: "" }]
+    let pages = [Page { path: "Guide/Keys", title: "Keys", depth: 1 }]
+    let no_files = (p: str) => p == "README.md"
+    assert(destination("X", tasks, pages, no_files, "X-1") == Destination.Task("tasks/X-1.md"))
+    assert(destination("X", tasks, pages, no_files, "keys#tab") == Destination.Page("Guide/Keys"))
+    assert(destination("X", tasks, pages, no_files, "README.md") == Destination.Stay("README.md is a file: files open in a later version"))
+    assert(destination("X", tasks, pages, no_files, "X-2") == Destination.Stay("[[X-2]] names no task, page or file"))
+}

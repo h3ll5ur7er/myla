@@ -1,0 +1,18 @@
+tasks/notes.md: error: no front matter
+tasks/Editor/DEMO-10.md: error: no title
+tasks/Editor/DEMO-11.md: error: id 'DEMO-2' does not match the file name
+tasks/Editor/DEMO-9.md: error: status 'blocked' is not one of backlog, todo, in-progress, review, done
+tasks/Editor/DEMO-9.md: error: type 'idea' is not one of bug, feature, improvement, chore
+tasks/Editor/DEMO-9.md: error: priority 'soon' is not one of urgent, high, medium, low
+error: DEMO-2 is the id of more than one file: tasks/Board/DEMO-2.md, tasks/Editor/DEMO-11.md
+tasks/Editor/DEMO-8.md:9: error: [[DEMO-99]] names no task
+tasks/Editor/DEMO-8.md:9: error: [[No such page]] names no task, page or file
+tasks/Board/DEMO-3.md:9: warning: [[src/views/column.my#L1-L20]] names a file that doesn't exist (any more)
+tasks/Board/DEMO-5.md: warning: done with 1 unticked item
+tasks/Board/DEMO-5.md: warning: done without an '## Evidence' heading
+tasks/Board/DEMO-6.md:13: warning: '## Results' holds evidence: the heading is '## Evidence'
+tasks/Board/DEMO-6.md: warning: review without an '## Evidence' heading
+tasks/Editor/DEMO-8.md:9: warning: [[gone.py]] names a file that doesn't exist (any more)
+backlog 2, todo 3, in-progress 1, review 2, done 2
+1 unused numbers below DEMO-12: 11
+11 tasks, 9 errors, 6 warnings

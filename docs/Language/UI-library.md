@@ -231,11 +231,13 @@ Points are `float` inside the framework and whole at the API.
 | Item | Does |
 | --- | --- |
 | `trait Model<M, D> { fun update(var self, msg: M, cx: Context<M, D>) -> [Job]; fun body(self, cx: Context<M, D>) -> View }` | A program's model: `update` applies a message and may ask for jobs (it never waits); `body` describes the window. `M` is the message type, `D` the dependencies |
-| `struct Context<M, D> { inbox, deps: D }` | What `update` and `body` are given; `deps` the program's dependencies, `inbox` internal |
+| `struct Context<M, D> { inbox, deps: D, waker, relay }` | What `update` and `body` are given; `deps` the program's dependencies, the rest internal |
 | `cx.send(m: M) -> Action` | An action that posts `m` |
 | `cx.sender<T>(f: (T) -> M) -> Sender<T>` | A way back for a job, a task or an actor: posts `f(x)`: `cx.sender(Msg.Progress)` (`T` from the variant's payload) |
 | `cx.bind<T>(value: T, to: (T) -> M) -> Binding<T>` | The value and, for a new one, the action posting `to(new)`: `cx.bind(self.name, Msg.Rename)` |
 | `cx.perform<T>(f: async () -> T, to: (T) -> M) -> Job` | A job that runs `f` and posts `to(result)` |
+| `cx.map<C>(wrap: (C) -> M) -> Context<C, D>` | A component's context (D368, proposed): its actions, bindings, senders and jobs post `wrap(c)` here; `cx.map(Msg.Sidebar)`, `cx.map((c) => Msg.Column(i, c))` ([[Architecture/UI#components]]) |
+| `cx.poster() -> async (M) -> ()` | How a message of the context reaches the UI task (what `send`, `bind`, `sender`, `perform` and `map` use) |
 | `struct Sender<T> { post: async (T) -> () }` | `await s.post(x)` posts the message made of `x` |
 | `struct Job { key: str, run: async () -> () }` | Work `update` asks for, run as a task of the run's group |
 | `job(f: async () -> ()) -> Job` | A job |
@@ -247,6 +249,7 @@ Points are `float` inside the framework and whole at the API.
 | `run_with<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first: [M]) -> Result<S, window.WindowError>` | `async`: the same with options; `first` are messages applied before the first frame |
 | `run_on<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first: [M], win: Window) -> (S, Window)` | `async`: the model run in a window the program opened (a headless one, `window.headless(w, h, scale)`, ends when its events are used up and no job runs): the model and the window as they end |
 | `context_for_tests<M>() -> Context<M, ()>` | A context without dependencies whose inbox nobody reads, for `#test` cases of `update` and `body` |
+| `context_with<M, D>(deps: D) -> Context<M, D>` | The same with dependencies (`from ui.app import context_with`; not in the facade yet) |
 
 ## Testing: `ui.test` and `ui.by`
 

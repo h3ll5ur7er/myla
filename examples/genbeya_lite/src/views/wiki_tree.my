@@ -1,0 +1,56 @@
+// The wiki's pages as a tree: an indented list, a page above its
+// subpages (SEAM, wave 2, MYLA-1305: a `tree` that folds). Picking a page
+// opens it; the app reads the selection.
+
+import ui
+from ui import Model, Context, Job, View, vstack, hstack, text, list
+from core.wiki import Page
+
+pub struct State {
+    // in tree order (core.wiki's `tree_order`)
+    pages: [Page],
+    // the open page's path, "" for none
+    selected: str,
+}
+
+#derive(Eq)
+pub enum Msg {
+    Open(str)
+}
+
+pub fun tree_of(pages: [Page]) -> State {
+    return State { pages: pages, selected: "" }
+}
+
+// The indentation of a page `depth` folders down, in points.
+#test(0)[10]
+#test(2)[38]
+pub fun indent(depth: int) -> int {
+    return 10 + depth * 14
+}
+
+impl Model<Msg, ()> for State {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Open(p) => { self.selected = p }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return list(self.pages, (p) => p.path) { (p) => row(p) }
+            .row_height(28)
+            .selection(cx.bind(self.selected, Msg.Open))
+            .id("wiki-tree")
+    }
+}
+
+// A page's row: its title, indented by its depth; a folder's page in bold
+// type would need to know it has subpages, so the depth says it alone.
+pub fun row(p: Page) -> View {
+    return text(p.title)
+        .line_limit(1)
+        .foreground(if p.depth == 0 { ui.Color.Text } else { ui.Color.SecondaryText })
+        .padding(leading: indent(p.depth), trailing: 8)
+        .frame(max_width: ui.INFINITY, alignment: .Leading)
+}
