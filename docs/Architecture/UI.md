@@ -1,10 +1,10 @@
 # UI
 
-The declarative GUI framework in `lib/ui/`, pure Myla over [[Language/Standard-library/Window]], [[Language/Standard-library/Draw]] and [[Language/Standard-library/Font]] (round 9, [[MYLA-1182]] to [[MYLA-1185]], scrolling and lists [[MYLA-1187]]). A program describes its window as a value of one type, `View`, built by functions of its model; the framework keeps a retained tree beside it, lays it out, paints what changed and turns events into the program's messages. The plan it comes from is [[Project/GUI-plan]]; this page is what was built, and says where it stops.
+The declarative GUI framework in `lib/ui/`, pure Myla over [[Language/Standard-library/Window]], [[Language/Standard-library/Draw]] and [[Language/Standard-library/Font]] (round 9, [[MYLA-1182]] to [[MYLA-1187]]). A program describes its window as a value of one type, `View`, built by functions of its model; the framework keeps a retained tree beside it, lays it out, paints what changed and turns events into the program's messages. The plan it comes from is [[Project/GUI-plan]]; this page is what was built, and says where it stops. Every public function and type, by module, is on [[Language/UI-library]]; a reader's introduction is [[Tutorial/Building-a-user-interface]].
 
 The owner's choices of 2026-12-02 hold: a model with messages (state local to a view comes later, with the type-erased storage it needs), the framework in `lib/ui` beside `lib/std`, functions in lower case, no primitive and no raw memory. Myla has no private fields yet ([[MYLA-433]]): every struct's fields can be read, and the ones marked *internal* below are not API and will become private.
 
-`ui` is a library root beside `std` ([[MYLA-1181]]): a program writes `import ui` (the facade, `lib/ui/ui.my`) or `import ui.app as app`, and in a checkout passes `--stdlib lib` until a bootstrap has embedded the library. The framework's modules import each other relatively. Its tests are `tests/ui/*.my` (run by `tests/burn/test_ui.py` on both runners) and the `#test` cases of its modules; its examples are `examples/ui_counter.my` and `examples/ui_todo.my`. The programs under [[#scrolling]], [[#lists-and-grids]] and [[#testing]] are tested ones; the other blocks on this page are fragments of a program.
+`ui` is a library root beside `std` ([[MYLA-1181]]): a program writes `import ui` (the facade, `lib/ui/ui.my`) or `import ui.app as app`, and in a checkout passes `--stdlib lib` until a bootstrap has embedded the library. The framework's modules import each other relatively. Its tests are `tests/ui/*.my` (run by `tests/burn/test_ui.py` on both runners) and the `#test` cases of its modules; its examples are `examples/ui_counter.my`, `ui_todo.my`, `ui_converter.my`, `ui_settings.my`, `ui_timer.my` and `ui_notes.my`. The programs under [[#scrolling]], [[#lists-and-grids]] and [[#testing]] are tested ones; the other blocks on this page are fragments of a program.
 
 [TOC]
 
@@ -21,9 +21,10 @@ The owner's choices of 2026-12-02 hold: a model with messages (state local to a 
 | `ui/events.my` | Hit testing, pressed and hover, focus and Tab, keys, the semantic tree | `Semantic`, `tree_text`; `Interaction` internal |
 | `ui/app.my` | `Model<M, D>`, `Context<M, D>`, `Job`, `Sender<T>`, `run`, `run_with`, `run_on`, `Options`, `context_for_tests` | all but `Runtime` and `Input` |
 | `ui/binding.my` | `Binding<T>`, `map`, `constant` | all |
+| `ui/controls.my` | The controls ([[#controls]]): `toggle`, `checkbox`, `text_field`, `secure_field`, `slider`, `stepper`, `picker`, `progress`, `progress_indeterminate`, `label`, `link`; their states and styles; the layout helpers `track`, `overlay`, `mark` | all but `Ctl`, `Styles` and `Part` |
+| `ui/textfield.my` | The text field's editing, caret, selection and scrolling ([[#the-text-field]]) | `caret_x`, `offset_at`, `BLINK_NS`; internal otherwise |
 | `ui/scroll.my` | `scroll_view`, `ScrollAxes`, `.scroll_to(id)`; the offsets (`ScrollWorld`), the scroll bars, the blit's damage | the functions and methods; the rest internal |
 | `ui/list.my` | `list(items, key, row)` and its modifiers, `grid` | the functions and methods; the rest internal |
-| `ui/controls.my` | `toggle`, `text_field`, `slider`: the controls that take a binding | all |
 | `ui/test.my`, `ui/by.my` | The test driver and its queries | all |
 | `ui/ui.my` | The facade: re-exports the public names, so a program needs one import | all |
 
@@ -51,7 +52,7 @@ fun body(self, cx: Context<Msg, ()>) -> View {
 
 **Containers** take their children last, as `[View]`, so a trailing block collects them (D321) and the settings come first as named arguments (D317): `vstack(spacing: 8, alignment: .Leading) { … }`, `hstack(spacing: 8, alignment: .Center) { … }`, `zstack(alignment: .Center) { … }`, and with a list, `vstack(children: views)`. `group { … }` has no layout of its own: its children join the container it is in, each with the group's modifiers. `for_each(items, key) { (it) => row(it) }` is a group whose rows carry the key (`f"{key(it)}"`), for identity. An `if` without `else` and a `for` collect too, in a block and in a list literal (D316).
 
-**Leaves**: `text(s)`, `image(img)` (an `Image8`, its pixels as points), `rectangle()`, `rounded(r)`, `capsule()`, `circle()`, `spacer(min: 0)`, `divider()`, `empty()`. The controls the core needs to be tried are here too: `button(label, action)` (and `button_view(view, action)`), `toggle(label, binding)`, `text_field(placeholder, binding)`, `slider(binding, min:, max:)`; the rest of the controls are [[MYLA-1186]].
+**Leaves**: `text(s)`, `image(img)` (an `Image8`, its pixels as points), `rectangle()`, `rounded(r)`, `capsule()`, `circle()`, `spacer(min: 0)`, `divider()`, `empty()`. The controls are `button(label, action)` (and `button_view(view, action)`) and those of [[#controls]].
 
 **Modifiers** are methods that return a changed copy. Numbers of points are whole (`int`) at the API (D352): an integer literal never becomes a float in Myla, and `padding(8)` reads better than `padding(8.0)`; layout computes in `float`.
 
@@ -61,8 +62,10 @@ fun body(self, cx: Context<Msg, ()>) -> View {
 | `frame(width:, height:, min_width:, max_width:, min_height:, max_height:, alignment:)` | wraps | A fixed or flexible frame; `INFINITY` as a maximum fills; `fill()`, `fill_width()` are `frame(max_width: INFINITY …)` |
 | `background(color)`, `border(color, width:)`, `corner_radius(r)`, `shadow(radius:, x:, y:, color:)`, `opacity(x)`, `clipped()`, `offset(x:, y:)` | wraps | Drawn behind, over, or around what is inside, in the order written: `.background(.Surface).corner_radius(8)` rounds the background, `.corner_radius(8).background(.Surface)` doesn't |
 | `hidden()` | the view | Keeps its place, draws nothing, takes no input |
-| `font(f)`, `foreground(c)`, `disabled()`, `line_limit(n)`, `button_style(f)`, `theme(t)`, `environment(name, value)` | everything inside (inherits) | Sets a value of the environment for the subtree |
+| `font(f)`, `foreground(c)`, `disabled()`, `line_limit(n)`, `button_style(f)`, `toggle_style(f)`, `text_field_style(f)`, `slider_style(f)`, `stepper_style(f)`, `picker_style(f)`, `progress_style(f)`, `link_style(f)`, `theme(t)`, `environment(name, value)` | everything inside (inherits) | Sets a value of the environment for the subtree |
 | `id(s)`, `key(s)`, `on_tap(action)`, `layout_priority(n)` | the view | Attributes: the test driver's id, identity among siblings, an action on a tap, a stack's order of offering space |
+
+| `overlay(alignment:) { … }` | the view (wraps) | Views over it, placed in its box; its size stays its own |
 
 A modifier that wraps sees the box of what is inside it; one that inherits doesn't change any box. `with_env((env) => view)` is a view made from the environment where it is placed: how a style reads the theme.
 
@@ -117,8 +120,73 @@ Text is laid out at the size times the scale and drawn through a `font.GlyphCach
 The window's events go to the element tree, not to views:
 
 - **Pointer**: the topmost node under the pointer that takes input (not hidden, not disabled, inside its clips) is hit. A press on a button marks it pressed and captures the pointer; the release over it fires its action. Moving marks the hovered element.
-- **Focus**: buttons, toggles, text fields and sliders take focus, in the order they are drawn; Tab and shift+Tab move it, a click gives it. Enter and space fire the focused button or flip the toggle; `Text` events and the editing keys go to the focused text field, which fires its binding's action with the new text.
-- **The semantic tree**: each node's role (`Button`, `Text`, `TextField`, `Toggle`, `Slider`, `Image`, `Group`, `ScrollView`, `List`, `Row`), label, value, states (disabled, focused, pressed, hovered, on) and box. Tests query it; accessibility will read it later.
+- **Focus**: buttons, toggles, text fields, sliders, steppers, pickers, links, scroll views and lists take focus, in the order they are drawn, unless disabled; Tab and shift+Tab move it, a click gives it. Enter and space fire the focused button or link or flip the toggle; the arrows, Home and End move a slider, a stepper or a picker; `Text` events and the editing keys go to the focused text field ([[#the-text-field]]). A control of `ui/controls.my` handles keys through `Handler.Keys`, a function from the key and the modifiers to actions.
+- **The semantic tree**: each node's role (`Button`, `Text`, `TextField`, `Toggle`, `Slider`, `Stepper`, `Picker`, `Progress`, `Link`, `Image`, `Shape`, `Separator`, `Group`, `ScrollView`, `List`, `Row`), label, value, states (disabled, focused, pressed, hovered, on) and box. What is inside a button, a toggle, a field, a slider, a link or a progress bar (its look) is left out; a stepper's minus and plus and a picker's segments stay, as a pointer operates them. Tests query it; accessibility will read it later.
+- **The clock**: the runtime keeps the frame clock's time (each `Frame` event's, or the test driver's `advance`) and the earliest time at which something drawn by it changes (`wake`: a caret's next blink, an indeterminate progress bar's next frame). `tick(now)` rebuilds when that time comes, and the loop asks a window for frames while there is one.
+
+## Controls
+
+| Control | Value | Keys | Role and value in the tree |
+| --- | --- | --- | --- |
+| `button(label, action)` | an action | Enter, Space | `Button` |
+| `toggle(label, b: Binding<bool>)`, `checkbox(label, b)` | on or off | Enter, Space | `Toggle`, `on`/`off` |
+| `text_field(placeholder, b: Binding<str>)`, `secure_field(placeholder, b)` | text | editing ([[#the-text-field]]) | `TextField`, the text (a dot a cluster when secure) |
+| `slider(b: Binding<float>, min:, max:)` | a number | arrows (a twentieth), Home, End | `Slider`, the number |
+| `stepper(label, b: Binding<int>, min:, max:, step:)` | a whole number | arrows, Home, End; its minus and plus | `Stepper`, the number |
+| `picker(label, b: Binding<T>, choices: [T]) { (c) => title }` | one of `choices` (`T: Eq`), as segments | arrows, Home, End; a segment | `Picker`, the chosen title |
+| `progress(x, label:)`, `progress_indeterminate(label:)` | 0 to 1, or not known (animated) | none | `Progress`, `65%` or `busy` |
+| `label(title, icon: View)` | an icon and a title | none | a group with its text |
+| `link(title, action)` | an action | Enter, Space | `Link` |
+
+Each takes `.disabled()`: it is drawn faded, takes no input and no focus. A checkbox is a toggle with the checkbox style, as in SwiftUI.
+
+**Styles are functions of a control's state** (D357, proposed; [[Project/GUI-plan/Styling#control-styles]]). A control's look is not built in: matching asks the environment's style for it, a plain function from the control's state to a `View`, each frame:
+
+| Modifier | State | Built in |
+| --- | --- | --- |
+| `button_style(f)` | `ButtonState { label, pressed, hovered, focused, enabled }` | `prominent` (the default), `bordered`, `plain` |
+| `toggle_style(f)` | `ToggleState { label, on, pressed, hovered, focused, enabled }` | `switch_toggle`, `checkbox_toggle` |
+| `text_field_style(f)` | `TextFieldState { content, focused, hovered, enabled, empty }` | `rounded_field`, `plain_field` |
+| `slider_style(f)` | `SliderState { value, fraction, min, max, pressed, hovered, focused, enabled }` | `standard_slider` |
+| `stepper_style(f)` | `StepperState { label, value, can_decrement, can_increment, decrement, increment, hovered, focused, enabled }` | `standard_stepper` |
+| `picker_style(f)` | `PickerState { label, options, selected, choose, hovered, focused, enabled }` | `segmented_picker` |
+| `progress_style(f)` | `ProgressState { label, fraction, phase }` | `bar_progress` |
+| `link_style(f)` | `LinkState { label, pressed, hovered, focused, enabled }` | `underlined_link` |
+
+The built-in styles are written with the public API, so a program can read one and copy it. A style set on a container applies to the controls inside, the innermost winning (the styles travel in the environment as one `Styles` value, which `Mod.Style` changes). A text field's style gets its text as `content`, a leaf that draws the text, its selection and its caret, and places it in its chrome; a stepper's gets the actions that step it and a picker's an action for each choice, for the parts it draws (`.on_tap(a)`). `focus_ring(v, focused, radius)` is the built-in styles' ring: 2 points of the accent colour 3 points around the control, its room kept when not focused, so that focus moves nothing; `faded(v, enabled)` their disabled look. `track(fraction, filled, rest, thumb)` lays out a slider's or a progress bar's parts, `mark(.Check)` (`.Minus`, `.Plus`) draws a mark with lines (`Op.Lines`).
+
+```myla fragment
+fun pill(s: ToggleState) -> View {
+    return hstack {
+        s.label
+        spacer()
+        text(if s.on { "ON" } else { "OFF" })
+            .foreground(if s.on { .OnAccent } else { .Text })
+            .padding(h: 10, v: 4)
+            .background(if s.on { .Accent } else { .Control })
+            .corner_radius(12)
+    }
+}
+
+vstack {
+    toggle("Wi-Fi", cx.bind(self.wifi, Msg.Wifi))
+    checkbox("Remember me", cx.bind(self.remember, Msg.Remember))   // keeps its own style
+}
+.toggle_style(pill)
+```
+
+## The text field
+
+`text_field` and `secure_field` keep, by element, the text typed, the caret and the selection's other end (byte offsets that stop at grapheme clusters), the sideways scroll, when the caret last moved, and where the text was last drawn (`FieldState`, D358, proposed). std.font's layout gives the positions: `caret` where the caret stands, `offset_at` where a click lands, `selection_rects` what a selection covers ([[Language/Standard-library/Font]]).
+
+- **The pointer**: a press places the caret at the nearer side of the character under it and gives the field the focus; a drag selects from there; shift and a press extend the selection.
+- **The keys**: the arrows move the caret by a cluster, with ctrl by a word (over the separators, then the word; a letter, a digit or `_` is a word's), with shift selecting; an arrow without shift collapses a selection to its side; Home and Up go to the start, End and Down to the end; ctrl+a selects all. Backspace and Delete remove the selection, else a cluster, with ctrl a word. Typed text replaces the selection; control characters (a tab, a line break) aren't typed, a field holding one line.
+- **The caret** is a point wide, in the accent colour, shown only while the field has the focus and nothing is selected; it blinks on the frame clock, 530 ms shown and 530 ms hidden from the last edit or move (`BLINK_NS`), so a test controls it with `advance(ms)`. A blink repaints only the caret's damage.
+- **Scrolling**: a text wider than the field scrolls sideways to keep the caret in view, and back when the text gets shorter, so no room is left empty at its end.
+- **The program's value**: an edit fires the binding's action with the new text; the value the program gives back replaces the text only when it differs from both its last value and the text typed (a program that rejects or rewrites input), so the caret stays where it was while the model echoes what was typed.
+- **The placeholder** shows while the text is empty, also with the focus. **A secure field** draws a dot a cluster (no font needed), its value in the tree is the dots, and ctrl with an arrow goes to its ends: it doesn't tell its words apart.
+
+Not yet: copy, cut and paste (std.window has no clipboard, [[MYLA-1215]]; ctrl+c, x and v do nothing), double and triple clicks ([[MYLA-1216]]), an action on Enter ([[MYLA-1220]]), the I-beam cursor ([[MYLA-1219]]), input methods ([[MYLA-1044]]), more than one line.
 
 ## Scrolling
 
@@ -282,7 +350,7 @@ The contract (D354, proposed):
 - **Dependencies** are a third value beside the model and the message: `run(model, deps)`, read in `update` as `cx.deps`. Services stay out of the model, so the model stays plain data ([[Project/GUI-plan/Dependency-injection]]).
 - **The environment** carries the theme, the scale, the font and the values a program sets with `.environment(name, value)` down the tree; `with_env` reads it.
 
-std.window's `next_event` waits for the window only, so a message that arrives while the window is quiet is taken at the next window event. While jobs run, the loop asks for a frame each turn and drains the inbox at each (at most every sixtieth of a second); a sender posting from outside a job is only seen at the next event ([[MYLA-1190]]). A headless window whose events are used up ends the loop once no job runs and the inbox is empty.
+**The loop sleeps until a window event, a frame due or a post** ([[MYLA-1190]], D361, proposed). `run` takes the window's waker ([[Language/Standard-library/Window#waking-a-window]]) into the context, and every post to the inbox wakes it after sending: an action's message, a sender's (from a job, a task beside the run or an actor), a `perform`'s result and a job's end. The window's wait then ends with `Event.Wake`, and the loop drains the inbox as after any event; wakes that come before it looks are one `Wake`, and none is lost. Nothing turns while nothing happens: a frame is asked for only when something changed, and a program whose jobs run for seconds uses no CPU meanwhile (measured under Xvfb: a 6 s job, 0.000 s of CPU and about a dozen system calls a second, against 2 % and 1,400 a second when the loop asked for a frame each turn). A headless window never waits: once its events are used up the loop waits on the inbox while jobs run, and ends once none runs and the inbox is empty.
 
 ## Testing
 
@@ -340,10 +408,10 @@ async fun main() {
 
 - Queries go through the semantic tree: `by.id`, `by.label`, `by.text`, `by.role`, `within(outer, inner)`; one that matches no node or several fails with the tree printed.
 - Actions go through the events a user makes: `press` is a pointer press and release at the node's centre, `type_into` focuses a field and sends `Text`, `key`, `scroll`, `hover`.
-- `settle()` runs the jobs `update` returned and applies the messages they post, until none runs and the inbox is empty; jobs run only there (D355, proposed), so a test decides when work happens. `advance(ms)` moves the test's frame clock and paints a frame (no model reads time yet).
+- `settle()` runs the jobs `update` returned and applies the messages they post, until none runs and the inbox is empty; jobs run only there (D355, proposed), so a test decides when work happens. `advance(ms)` moves the test's frame clock and paints a frame: a caret's blink and an indeterminate progress bar follow it (no model reads time yet).
 - A test app has no window: it works the run's state (`Runtime`) directly, the events it makes are the ones a window gives (`PointerMove`, `PointerButton`, `Key`, `Text`, `Scroll`), at the size and scale it was given (`.size(w, h)`, `.scale(k)`, `.theme(t)`).
 - `tree()` is the semantic tree as text; `expect_picture(path)` compares the picture with the PNG at `path` (from where tests run, the repository's root), writes `<path>.new.png` and a difference picture `<path>.diff.png` when they differ or it is missing, and accepts with `MYLA_PIN_PICTURES=1`. Pictures are compared natively (`myla test --native`); under the interpreter tests compare trees and boxes.
 
 ## What it doesn't do yet
 
-State local to a view, list rows of measured heights, sections and sticky headers ([[MYLA-1226]]), most controls ([[MYLA-1186]]), animation, a waker for the inbox ([[MYLA-1190]]), the automation server, input methods, right-to-left text. See the tasks for what each step left.
+State local to a view, list rows of measured heights, sections and sticky headers ([[MYLA-1226]]), a virtual grid ([[MYLA-1230]]), a menu-style picker and other popups ([[MYLA-1217]]), the clipboard ([[MYLA-1215]]), animation beyond the caret and the progress bar, the automation server, input methods, right-to-left text. See the tasks for what each step left.

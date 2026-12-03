@@ -26,7 +26,7 @@
 from .ast import Decl, DeclKind, FunData, Attribute, Expr, TypeExpr, TypeKind, Expected, expected_failure
 from .checker import Checker, Type, type_name, FuncSig, is_op_trait, op_trait_method, checker_on
 from .tokens import SrcSpan
-from .interp import selected, case_func_name
+from .interp import selected, case_func_name, case_shown_name
 from .parser import expr_of, type_expr_of, fun_of   // AST values for #test cases
 from std.test import Case as TCase
 
@@ -66,10 +66,13 @@ pub fun harness_source(text: str, ch: Checker, decls: [Decl], only: str) -> Opti
                 // (a `#main` function, or `main`, blanked with its attributes)
                 var is_entry = fd.name == "main"
                 for a in fd.attributes { if a.name == "main" { is_entry = true } }
+                // (the loader keeps only the entry file's cases, MYLA-360,
+                // so every function's and method's here are its own: a
+                // method of an imported type's too, MYLA-1165)
                 if is_entry && !is_qualified(fd.name) {
                     for a in fd.attributes { blanked.push(a.sp) }
                     blanked.push(d.sp)
-                } else if !is_qualified(fd.name) { k = g.cases_of(fd, fd.name, k, only) }
+                } else { k = g.cases_of(fd, fd.name, k, only) }
             },
             DeclKind.ImplDecl(target, methods, tps, trnm, targs, dattrs) => {
                 let key = impl_key(target)
@@ -84,7 +87,7 @@ pub fun harness_source(text: str, ch: Checker, decls: [Decl], only: str) -> Opti
                     for oi in g.ch.op_impls {
                         if oi.decl == d.id && op_trait_method(oi.tr) == m.name { name = oi.method }
                     }
-                    if !is_qualified(name) { k = g.cases_of(m, name, k, only) }
+                    k = g.cases_of(m, name, k, only)
                 }
                 g.op_tr = ""
             },
@@ -213,7 +216,7 @@ impl Gen {
         let fi = self.ch.func_idx(name)
         if fi < 0 { return n }
         let sig = self.ch.functions[fi]
-        let shown = case_func_name(self.ch, name)   // as the interpreter's report names it
+        let shown = case_shown_name(case_func_name(self.ch, name))   // as the interpreter's report names it
         for attr in fd.attributes {
             if attr.name != "test" { continue }
             idx = idx + 1

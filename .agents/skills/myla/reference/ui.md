@@ -1,0 +1,96 @@
+# lib/ui: writing a program with a window
+
+Read from `lib/ui/` at `73b8fc72` (2026-12-03, round 9's core). The guide is `docs/Tutorial/Building-a-user-interface.md`, every public item `docs/Language/UI-library.md`, the design `docs/Architecture/UI.md`; whole programs are `examples/ui_*.my`.
+
+## The skeleton
+
+A model (a struct), its messages (an enum), `impl Model<Msg, Deps> for M` with `update` and `body`. `update` changes the model and returns jobs (never waits); `body` builds a `View` from it. `import ui` is the facade; in a checkout pass `--stdlib lib` to every `build/myla` command when `lib/ui` changed since the bootstrap.
+
+```myla
+import ui
+from ui import by, Model, Context, Job, View, vstack, hstack, text, button, text_field
+
+enum Msg {
+    Add
+    Draft(str)
+}
+
+struct Tally {
+    names: [str],
+    draft: str,
+}
+
+impl Model<Msg, ()> for Tally {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Draft(s) => { self.draft = s }
+            Add => {
+                self.names.push(self.draft)
+                self.draft = ""
+            }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 8, alignment: .Leading) {
+            hstack {
+                text_field("Name", cx.bind(self.draft, Msg.Draft))
+                    .id("name")
+                button("Add", cx.send(.Add))
+                    .disabled(self.draft.len() == 0)
+            }
+            for n in self.names {
+                text(n)
+            }
+            text(f"{self.names.len()} names")
+                .font(.Caption)
+                .foreground(.SecondaryText)
+        }
+        .padding(16)
+    }
+}
+
+#main
+async fun main() {
+    // the test driver; a real window is `await ui.run(Tally { … }, ())`
+    var app = ui.test(Tally { names: [], draft: "" }, ())
+    await app.type_into(by.id("name"), "Ada")
+    await app.press(by.label("Add"))
+    print(app.model().names.len())
+    print(app.exists(by.text("1 names")))
+}
+// output:
+// 1
+// true
+```
+
+To open a window: `match await ui.run_with(model, deps, ui.options().title("T").size(400, 300), first) { Ok(end) => …, Err(e) => … }` with `let first: [Msg] = []` (or `ui.run(model, deps)`). `build/myla run app.my --stdlib lib` builds and runs it; `build/myla interp` paints every frame interpreted (seconds a frame).
+
+## Views and modifiers
+
+| Kind | Calls |
+| --- | --- |
+| Leaves | `text(s)`, `image(img)`, `rectangle()`, `rounded(r)`, `capsule()`, `circle()`, `spacer(min: 0)`, `divider()`, `empty()` |
+| Containers (children last: a trailing block collects them) | `vstack(spacing: 8, alignment: .Leading) { … }` (`HAlign`), `hstack(spacing:, alignment: .Top) { … }` (`VAlign`), `zstack(alignment: .Center) { … }` (`Alignment`), `group { … }`, `for_each(items, (it) => it.id) { (it) => row(it) }`, `with_env((env) => view)`, `vstack(children: views)` for a list |
+| Controls | `button(label, cx.send(.Msg))`, `button_view(view, action)`, `toggle(label, cx.bind(self.on, Msg.On))`, `text_field(placeholder, cx.bind(self.s, Msg.S))`, `slider(cx.bind(self.x, Msg.X), min: 0.0, max: 100.0)` (float; no step: round in `update`) |
+| Wrapping modifiers (in order written) | `.padding(8)`, `.padding(h: 12, v: 4)`, `.frame(width: 120, height: 40, max_width: INFINITY, alignment: .Leading)`, `.fill(alignment: .TopLeading)`, `.fill_width()`, `.background(.Surface)`, `.border(.Border, width: 1)`, `.corner_radius(8)`, `.shadow()`, `.opacity(0.5)`, `.clipped()`, `.offset(x: 2)`, `.hidden()` |
+| Inherited modifiers | `.font(.Title)` (`LargeTitle Title Headline Body Callout Caption`, `Font.Size(n)`), `.foreground(.Danger)` (`Window Surface Control Text SecondaryText Accent OnAccent Border Separator Danger Success Shadow Clear`, `Color.Rgb(r, g, b)`), `.disabled(cond)`, `.line_limit(n)`, `.button_style(plain)` (or a `fun f(s: ButtonState) -> View`), `.theme(dark())`, `.environment(name, value)` |
+| Attributes | `.id("save")` (for `by.id`), `.key(k)`, `.on_tap(action)`, `.layout_priority(n)` |
+| Context | `cx.send(m)` an `Action`; `cx.bind(value, Msg.Variant)` a `Binding`; `cx.sender<T>(Msg.V)` a `Sender` (`await s.post(x)`; name `T`); `cx.perform(async () => await f(), Msg.Done)` a job posting its result; `job(f)`, `keyed_job(key, f)`; `cx.deps` the dependencies |
+
+Sizes are whole points (`int`). `.background(.Surface).corner_radius(8)` rounds the background; `.padding(8).background(…)` puts it behind the padding.
+
+## The driver (`ui.test(model, deps)`)
+
+`.size(w, h)`, `.scale(k)`, `.theme(t)`; `await app.press(q)`, `type_into(q, s)`, `key(Key.Tab)` (`from std.window import Key`), `hover(q)`, `press_and_hold(q)`/`release()`, `scroll(q, dx, dy)`, `send(event)`; `settle()` runs jobs (they run only there) until none runs; `app.model()`, `tree()` (`button "Save" #save [disabled, focused]`), `find(q)` (exactly one, else a failure with the tree; a `Semantic` with `label`, `value`, `rect`, `disabled`, `focused`, `pressed`, `hovered`), `count(q)`, `exists(q)`, `picture()`, `expect_picture(path)` (natively; `MYLA_PIN_PICTURES=1` accepts). Queries: `by.id`, `by.label` (a button's whole text content, a field's placeholder), `by.text` (a text, or a field's value), `by.role(ui.Role.Button)`, `by.within(outer, inner)`. `#test` of `update` alone: `let cx: Context<Msg, ()> = context_for_tests()`.
+
+## Mistakes made writing the examples
+
+1. **`self = defaults()` in `update`** is `cannot reassign 'self'` (a struct's `var self` changes fields): reset field by field.
+2. **`app.key(ui.Key.Right)`**: the facade has no `Key`; `from std.window import Key` (MYLA-1242). A model with `deps` has no `context_for_tests`: `Context { inbox: context_for_tests<Msg>().inbox, deps: d }`.
+3. **An actor in `deps` needs `await`** in a test too: `assert(await shelf.count() == 3)`, not `shelf.count()`.
+4. **`async (ms: int) => await task.sleep(ms)`** checks and runs interpreted but stops `myla run`/`build` with `internal error: … can't be lowered to the IR` when std.task is imported (MYLA-1240): write the body as a block, `async (ms: int) => { await task.sleep(ms) }`.
+5. **Counting Tabs** in a scripted headless run (`window.headless`, `w.inject`, `run_on`): disabled controls aren't in the focus order, a row added by an earlier key shifts the rest, Tab wraps. Prefer `ui.test` with `by.id` for anything but an example's printed line.
+
+Also: `.theme(dark())` on the root leaves the window's background in the run's theme: `.fill(alignment: .TopLeading).background(.Window).theme(t)`, in that order (MYLA-1244). A job whose message asks for the next job (a ticking clock) never lets `settle()` return (MYLA-1241). A button that becomes disabled while focused still fires on Enter (MYLA-1245). Functions that return a `View` can't have `#test(args)[expected]` (no `Eq`): test them through `ui.test`.

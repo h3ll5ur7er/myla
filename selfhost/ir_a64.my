@@ -17,7 +17,7 @@
 // temporaries, the slots and one scratch cell.
 
 from .checker import Type, subst_type
-from .codegen import CodeGen, is_aggregate, int_signed, int_width_cg, is_tfloat32, is_aggregate_opt, is_cell_t, is_tfunc, is_actor_t, tls_offset, TLS_SIZE
+from .codegen import CodeGen, codegen_on, is_aggregate, int_signed, int_width_cg, is_tfloat32, is_aggregate_opt, is_cell_t, is_tfunc, is_actor_t, tls_offset, TLS_SIZE
 from .ir import IrFunc, Inst, Term, Slot, ENV_WORD, ends_in_call, Intrinsic, is_xchg, is_rc_dec, is_rc_atomic, Pos, touches, use_counts, inst_uses, inst_defs, term_uses, IrBlock, ir_func_of  // the last two: IR for #test cases (MYLA-184)
 from .ir_x86 import slots_at, cell_positions, frame_size, tail_call_at, drops_after_free, passes_frame_address, frame_addresses
 from .ir_wasm import wasm_locals
@@ -388,6 +388,8 @@ impl CodeGen {
 
     // The memory operand of slot `s`: its cell, or its place in the heap
     // frame.
+    #test(codegen_on("fun main() {}"), A64Frame { toff: [], soff: [16, 24], scratch: 0, size: 32, frame: false, save28: 0, resumes: [], once: [] }, 1)["[sp, #24]"]
+    #test(codegen_on("fun main() {}"), A64Frame { toff: [], soff: [16, 24], scratch: 0, size: 32, frame: true, save28: 0, resumes: [], once: [] }, 0)["[x28, #16]"] // a frame function's heap frame
     fun a64_slot(var self, fr: A64Frame, s: int32) -> str {
         if fr.frame { return self.a64_mem("x28", fr.soff[s]) }
         return self.a64_cell(fr.soff[s])
@@ -397,12 +399,19 @@ impl CodeGen {
 
     // The memory operand of the cell `off` bytes above sp (x16 holding the
     // address when the offset is too large for one instruction).
+    #test(codegen_on("fun main() {}"), 0)["[sp]"]
+    #test(codegen_on("fun main() {}"), 24)["[sp, #24]"]
     fun a64_cell(var self, off: int32) -> str {
         return self.a64_mem("sp", off)
     }
 
     // The memory operand `off` bytes from the register `base` (through x16
     // when the offset doesn't fit an instruction).
+    #test(codegen_on("fun main() {}"), "x28", 32752)["[x28, #32752]"] // scaled by 8
+    #test(codegen_on("fun main() {}"), "x0", 12)["[x0, #12]"] // unscaled, within ±256
+    #test(codegen_on("fun main() {}"), "x0", -256)["[x0, #-256]"]
+    #test(codegen_on("fun main() {}"), "x0", 260)["[x16]"] // neither: the address in x16
+    #test(codegen_on("fun main() {}"), "sp", 32760)["[x16]"]
     fun a64_mem(var self, base: str, off: int32) -> str {
         if off == 0 { return format("[{}]", base) }
         if off > 0 && off % 8 == 0 && off < 32760 { return format("[{}, #{}]", base, off) }
@@ -414,6 +423,10 @@ impl CodeGen {
 
     // The memory operand for a load or store of `width` bytes `off` bytes
     // from `base` (scaled offsets want a multiple of the width).
+    #test(codegen_on("fun main() {}"), "x1", 0, 4)["[x1]"]
+    #test(codegen_on("fun main() {}"), "x1", 16380, 4)["[x1, #16380]"] // scaled by the width
+    #test(codegen_on("fun main() {}"), "x1", 4096, 1)["[x16]"]
+    #test(codegen_on("fun main() {}"), "x1", 255, 2)["[x1, #255]"] // unscaled, within ±256
     fun a64_mem_w(var self, base: str, off: int32, width: int32) -> str {
         if off == 0 { return format("[{}]", base) }
         if off > 0 && off % width == 0 && off < 4096 * width { return format("[{}, #{}]", base, off) }

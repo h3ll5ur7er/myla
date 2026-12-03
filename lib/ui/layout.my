@@ -8,7 +8,8 @@ import std.draw as draw
 import std.font as font
 import std.image as image
 from std.image import Image8
-from .geometry import Size, Rect, Proposal, Insets, Alignment, HAlign, VAlign, INFINITY, rect, size, aligned, h_fraction, v_fraction, fractions, num
+from std.window import Key, Modifiers
+from .geometry import Size, Point, Rect, Proposal, Insets, Alignment, HAlign, VAlign, INFINITY, rect, size, aligned, h_fraction, v_fraction, fractions, num
 from .theme import Color, Font
 from .view import View, Kind, Mod, Env, Axis, Shape, Role, Action, FrameSpec, StackSpec, env_inside, env_with
 from .element import Matcher, Marks, Element, matcher, no_marks, no_element
@@ -48,6 +49,7 @@ pub enum Op {
     PopClip
     PushLayer(float, Rect)
     PopLayer
+    Lines([Point], float, image.Color)
 }
 
 // What a node does with input.
@@ -57,6 +59,7 @@ pub enum Handler {
     Switch(bool, (bool) -> Action)
     Edit(str, (str) -> Action)
     Slide(float, float, float, (float) -> Action)
+    Keys((Key, Modifiers) -> [Action])
     Scroller(ScrollInfo)
     Row(RowInfo)
 }
@@ -85,12 +88,22 @@ pub struct Node {
 }
 
 // A text field's editing state, kept by element: the text typed, the caret
-// (a byte offset) and the value the program last gave.
+// (a byte offset) and the value the program last gave; the selection's
+// other end, the sideways scroll, when the caret last moved (the frame
+// clock's ns), and where the text was last drawn (ui/textfield.my).
 #derive(Eq)
 pub struct FieldState {
     text: str,
     caret: int,
     value: str,
+    anchor: int,
+    scroll: float,
+    since: int64,
+    origin: float,
+    layout: Option<font.TextLayout>,
+    scale: float,
+    dot: float,
+    bitmap: int,
 }
 
 // The layout engine of one frame (internal): answers kept per element and
@@ -101,11 +114,15 @@ pub struct Engine {
     nodes: [Node],
     focused: int,
     fields: [int: FieldState],
+    wake: int64,
     scroll: ScrollWorld,
 }
 
+// No time: nothing drawn changes with the clock.
+pub const NEVER: int64 = 9223372036854775807
+
 pub fun engine() -> Engine {
-    return Engine { memo: [:], texts: [:], nodes: [], focused: 0, fields: [:], scroll: scroll_world() }
+    return Engine { memo: [:], texts: [:], nodes: [], focused: 0, fields: [:], wake: NEVER, scroll: scroll_world() }
 }
 
 const BIG: float = 1000000000.0
@@ -310,15 +327,9 @@ impl Engine {
             Reader(_) => { return size(0.0, 0.0) }
             Button(_, _, look) => { return self.look_size(look, e, p) }
             Toggle(_, _, _, look) => { return self.look_size(look, e, p) }
-            Field(_, _, _) => {
-                let line = self.text_size("Mg", e, None)
-                let w = offer(p.width, t.control.field_width as float).min(BIG)
-                let h = (line.height + 2.0 * (t.control.padding_v as float)).max(t.control.min_height as float)
-                return size(w, h)
-            }
-            Slider(_, _, _, _) => {
-                return size(offer(p.width, t.control.field_width as float).min(BIG), 24.0)
-            }
+            Field(_, _, _, _, look) => { return self.look_size(look, e, p) }
+            Slider(_, _, _, _, look) => { return self.look_size(look, e, p) }
+            Control(c, kids) => { return self.control_size(c, kids, e, p) }
             Scroll(spec, kids) => { return self.scroll_size(spec, kids, e, p) }
             List(spec, _) => { return self.list_size(spec, p.width, p.height) }
         }
@@ -562,32 +573,14 @@ impl Engine {
                     self.place(kid, env, cur, index, depth + 1, inner_clip)
                 }
             }
-            Field(placeholder, given_value, f) => {
-                role = Role.TextField
-                label = placeholder
-                var st = self.fields.get(v.eid).unwrap_or(FieldState { text: given_value, caret: given_value.len(), value: given_value })
-                if st.value != given_value {
-                    // the program changed the value: it replaces what was typed
-                    st = FieldState { text: given_value, caret: given_value.len(), value: given_value }
-                }
-                if v.eid > 0 {
-                    self.fields[v.eid] = st
-                }
-                value = st.text
-                handler = Handler.Edit(st.text, f)
-                focusable = true
-                if !env.hidden {
-                    pre.extend(self.field_ops(st, placeholder, cur, env, v.eid == self.focused))
-                }
-            }
-            Slider(x, lo, hi, f) => {
-                role = Role.Slider
-                value = num(x)
-                handler = Handler.Slide(x, lo, hi, f)
-                focusable = true
-                if !env.hidden {
-                    pre.extend(slider_ops(x, lo, hi, cur, env, v.eid == self.focused))
-                }
+            Field(_, _, _, _, _) | Slider(_, _, _, _, _) | Control(_, _) => {
+                let pc = self.place_part(v, env, cur, index, depth + 1, inner_clip)
+                role = pc.role
+                label = pc.label
+                value = pc.value
+                handler = pc.handler
+                focusable = pc.focusable
+                pre.extend(pc.ops)
             }
             Scroll(spec, kids) => { let o = self.place_scroll(v, spec, kids, env, cur, index, depth, inner_clip); pre.extend(o.pre); post.extend(o.post); role = o.role; value = o.value; handler = o.handler; focusable = true }
             List(spec, kids) => { let o = self.place_list(v, spec, kids, env, cur, index, depth, inner_clip); pre.extend(o.pre); post.extend(o.post); role = o.role; value = o.value; handler = o.handler; focusable = true }
@@ -602,51 +595,6 @@ impl Engine {
                                    pre: pre, post: post, role: role, label: label, value: value, id: v.id, handler: handler,
                                    disabled: env.disabled, hidden: env.hidden, focusable: focusable && !env.disabled && !env.hidden }
     }
-
-    // A text field's drawing: a surface, a border (the accent when
-    // focused), the text or the placeholder, the caret.
-    fun field_ops(var self, st: FieldState, placeholder: str, r: Rect, e: Env, focused: bool) -> [Op] {
-        let t = e.theme
-        let rad = t.radius.control as float
-        let pad = t.control.padding_h as float
-        var ops = [Op.Fill(outline(r, rad), t.color(Color.Surface))]
-        let bw = if focused { 2.0 } else { 1.0 }
-        ops.push(Op.Stroke(outline(r.outset(-bw / 2.0), rad - bw / 2.0), bw, t.color(if focused { Color.Accent } else { Color.Border })))
-        let shown = if st.text.len() > 0 { st.text } else { placeholder }
-        let col = t.color(if st.text.len() > 0 { Color.Text } else { Color.SecondaryText })
-        let sz = self.text_size(if shown.len() > 0 { shown } else { "M" }, e, None)
-        let ty = r.y + ((r.height - sz.height) / 2.0).max(0.0)
-        let inner = rect(r.x + pad, ty, (r.width - 2.0 * pad).max(0.0), sz.height)
-        ops.push(Op.PushClip(outline(rect(r.x + bw, r.y + bw, (r.width - 2.0 * bw).max(0.0), (r.height - 2.0 * bw).max(0.0)), 0.0)))
-        if shown.len() > 0 {
-            ops.push(Op.Text(TextRun { text: shown, px: t.size_of(e.font) as float, rect: rect(inner.x, inner.y, sz.width, sz.height), color: col, wrap: BIG, lines: 1 }))
-        }
-        if focused {
-            let before = st.text[:st.caret.clamp(0, st.text.len())]
-            let cx = if before.len() > 0 { self.text_size(before, e, None).width } else { 0.0 }
-            ops.push(Op.Fill(outline(rect(inner.x + cx, inner.y, (1.0 / e.scale).max(1.0), sz.height), 0.0), t.color(Color.Accent)))
-        }
-        ops.push(Op.PopClip)
-        return ops
-    }
-}
-
-// A slider's drawing: the track, the part up to the value in the accent
-// colour, the knob.
-fun slider_ops(x: float, lo: float, hi: float, r: Rect, e: Env, focused: bool) -> [Op] {
-    let t = e.theme
-    let span = if hi > lo { hi - lo } else { 1.0 }
-    let f = ((x - lo) / span).clamp(0.0, 1.0)
-    let knob = 20.0
-    let track = rect(r.x + knob / 2.0, r.y + r.height / 2.0 - 2.0, (r.width - knob).max(0.0), 4.0)
-    let kx = track.x + track.width * f - knob / 2.0
-    var ops = [Op.Fill(outline(track, 2.0), t.color(Color.Control)),
-               Op.Fill(outline(rect(track.x, track.y, track.width * f, 4.0), 2.0), t.color(Color.Accent))]
-    let kr = rect(kx, r.y + (r.height - knob) / 2.0, knob, knob)
-    ops.push(Op.Shadow(Outline { rect: kr, radius: knob / 2.0, oval: true }, 2.0, 0.0, 1.0, t.color(Color.Shadow)))
-    ops.push(Op.Fill(Outline { rect: kr, radius: knob / 2.0, oval: true }, t.color(Color.Surface)))
-    ops.push(Op.Stroke(Outline { rect: kr.outset(-0.5), radius: knob / 2.0 - 0.5, oval: true }, if focused { 2.0 } else { 1.0 }, t.color(if focused { Color.Accent } else { Color.Border })))
-    return ops
 }
 
 // The root view `v`, already resolved, laid out in a window of `w` by `h`
@@ -655,6 +603,7 @@ pub fun lay_out(eng: Engine, v: View, w: float, h: float, e: Env) -> Engine {
     var g = eng
     g.memo = [:]
     g.nodes = []
+    g.wake = NEVER
     let s = g.size_of(v, e, Proposal { width: Some(w), height: Some(h) })
     let window = rect(0.0, 0.0, w, h)
     g.place(v, e, rect((w - s.width) / 2.0, (h - s.height) / 2.0, s.width, s.height), -1, 0, window)

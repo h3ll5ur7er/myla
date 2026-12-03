@@ -1290,8 +1290,8 @@ impl Pipeline {
         var b = match self.second.stdin_from_stdout(joined).spawn() {
             Ok(c) => c
             Err(e) => {
-                a.kill()
-                a.wait()
+                let _ = a.kill()  // its own error is the one to tell: a cleanup's would hide it
+                let _ = a.wait()  // its own error is the one to tell: a cleanup's would hide it
                 return Err(e)
             }
         }
@@ -1306,8 +1306,8 @@ impl Pipeline {
             Ok(()) => {}
             Err(e) => {
                 failed = e
-                a.kill()
-                b.kill()
+                let _ = a.kill()  // its own error is the one to tell: a cleanup's would hide it
+                let _ = b.kill()  // its own error is the one to tell: a cleanup's would hide it
             }
         }
         let sa = a.wait()
@@ -1601,11 +1601,11 @@ fun child_line_by_line() {
     var child = running(started)
     var w = input(child.take_stdin())
     var lines = buffered(output_of(child.take_stdout()))
-    w.write(bytes_m.from_str("one\n"))
+    assert(w.write(bytes_m.from_str("one\n")) == Ok(4), "the first line went")
     assert(line(lines.read_line()) == "one", "the first line back before the second went")
-    w.write(bytes_m.from_str("two\n"))
+    assert(w.write(bytes_m.from_str("two\n")) == Ok(4), "the second line went")
     assert(line(lines.read_line()) == "two", "the second line")
-    w.close()
+    assert(w.close() == Ok(()), "its input closed")
     assert(line(lines.read_line()) == "<end>", "then the end")
     assert(waited(child.wait()) == ExitStatus.Exited(0), "cat ended well")
 }
@@ -1906,8 +1906,8 @@ async fun child_waited_in_a_task() {
     }
     var other = running(tool(["cat"]).spawn())
     var w = input(other.take_stdin())
-    w.write(bytes_m.from_str("x"))
-    w.close()
+    assert(w.write(bytes_m.from_str("x")) == Ok(1), "the input went")
+    assert(w.close() == Ok(()), "its input closed")
     assert(read_rest(output_of(other.take_stdout())) == "x", "cat's output")
     let st = await other.wait_async()
     assert(waited(st) == ExitStatus.Exited(0), "cat's status")

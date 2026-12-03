@@ -87,7 +87,7 @@ class TestSubprocessParity(unittest.TestCase):
             PRELUDE +
             "fun main() {\n"
             "    match run(\"/bin/echo\", [\"hi\", \"there\"]) {\n"
-            "        Ok(o) => write(1, decode(o.stdout)),\n"
+            "        Ok(o) => { let _ = write(1, decode(o.stdout)) },\n"
             "        Err(e) => println(err_str(e)),\n"
             "    }\n"
             "}\n"
@@ -100,8 +100,8 @@ class TestSubprocessParity(unittest.TestCase):
             "fun main() {\n"
             "    match run(\"/bin/sh\", [\"-c\", \"printf out; printf err 1>&2; exit 5\"]) {\n"
             "        Ok(o) => {\n"
-            "            write(1, decode(o.stdout))\n"
-            "            write(2, decode(o.stderr))\n"
+            "            let _ = write(1, decode(o.stdout))\n"
+            "            let _ = write(2, decode(o.stderr))\n"
             "            println(status_str(o.status))\n"
             "        }\n"
             "        Err(e) => println(err_str(e)),\n"
@@ -139,7 +139,7 @@ class TestSubprocessParity(unittest.TestCase):
             PRELUDE +
             "fun main() {\n"
             "    match command(\"/bin/echo\").arg(\"a\").args([\"b\", \"c\"]).output() {\n"
-            "        Ok(o) => write(1, decode(o.stdout)),\n"
+            "        Ok(o) => { let _ = write(1, decode(o.stdout)) },\n"
             "        Err(e) => println(err_str(e)),\n"
             "    }\n"
             "}\n"

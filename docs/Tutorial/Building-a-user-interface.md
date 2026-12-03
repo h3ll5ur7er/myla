@@ -1,0 +1,532 @@
+# Building a user interface
+
+Chapter 12 of the [[Tutorial]]: a program with a window, written with `lib/ui`, the declarative UI framework in pure Myla. It assumes the chapters before it, [[Tutorial/Concurrency]] above all. How the framework works inside is [[Architecture/UI]]; every function it has is on [[Language/UI-library]].
+
+A program describes its window as a value, a `View`, built from its model by a function `body`. When the user presses a button, the button's action posts a message; the framework hands it to the model's `update`, calls `body` again and repaints what changed. Nothing in the program draws or handles a mouse.
+
+Every program on this page ends with a `main` that drives it with the framework's test driver instead of opening a window, so that it runs anywhere (the wiki's code is tested, D114), and prints what a user would see as text. [[#running-it]] shows the `main` that opens the window.
+
+[TOC]
+
+## Before you start
+
+`ui` is a library root beside `std` ([[MYLA-1181]]): a program writes `import ui` and calls `ui.test(…)`, `ui.run(…)`, or imports the names it uses with `from ui import …`. The toolchain carries the library once a bootstrap has embedded it; in a checkout where `lib/ui` changed since, pass `--stdlib lib`, as with `lib/std` (`build/myla run counter.my --stdlib lib`).
+
+## A counter
+
+```myla
+import ui
+from ui import by, Model, Context, Job, View, vstack, hstack, text, button
+
+enum Msg { Increment, Decrement }
+
+struct Counter {
+    count: int,
+}
+
+impl Model<Msg, ()> for Counter {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Increment => { self.count += 1 }
+            Decrement => { self.count -= 1 }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 8) {
+            text(f"{self.count}")
+                .font(.Title)
+            hstack {
+                button("-", cx.send(.Decrement))
+                button("+", cx.send(.Increment))
+            }
+        }
+        .padding(16)
+    }
+}
+
+#main
+async fun main() {
+    var app = ui.test(Counter { count: 0 }, ())
+    await app.press(by.label("+"))
+    await app.press(by.label("+"))
+    await app.press(by.label("-"))
+    print(app.model().count)
+    print(app.tree())
+}
+// output:
+// 1
+// vstack
+//   text "1"
+//   hstack
+//     button "-" [focused]
+//     button "+"
+```
+
+The parts:
+
+- **The model** is a plain struct, `Counter`: everything the window shows comes from it. **The messages** are an enum, `Msg`: everything that can happen to the model.
+- **`impl Model<Msg, ()> for Counter`** makes it a program's model. The trait has two functions. `update` applies a message: it is the only place the model changes, and it returns the background work it asks for (none here, `[]`, see [[#background-work-jobs]]). `body` describes the window for the model as it is now.
+- **`cx`**, the `Context`, is how the views reach back: `cx.send(.Increment)` is an `Action` that posts `Msg.Increment` when the button fires. `.Increment` is enough where a `Msg` is expected (D318). The `()` in `Model<Msg, ()>` and `Context<Msg, ()>` is the program's dependencies, none here ([[#dependencies]]).
+- **`main`** runs the model under the test driver, `ui.test(model, deps)`: a window that exists only in memory, 320 by 240 points. `press` finds the one element whose label is `"+"`, as a user would, and presses and releases the pointer at its centre. `app.model()` is the model now, `app.tree()` what the window shows, as text. The `-` button is focused because the last press went to it.
+
+`update` changes `self` in place (`var self`); `body` only reads it. Both are called by the framework, never by the program.
+
+## Views and modifiers
+
+A view is a value. Leaves show something: `text(s)`, `image(img)`, the shapes `rectangle()`, `rounded(r)`, `capsule()` and `circle()`, `spacer()`, `divider()`. Containers arrange their children: `vstack` one under another, `hstack` side by side, `zstack` on top of one another. A container takes its settings as named arguments and its children in a block after the call (a trailing block, D320, D321): each expression in it is a child, an `if` adds its children only when it holds, and a `for` adds them for each turn.
+
+**Modifiers** are methods that return a changed copy of the view, written one a line under it:
+
+```myla fragment
+text("Saved")
+    .font(.Caption)
+    .foreground(.SecondaryText)
+    .padding(h: 8, v: 4)
+    .background(.Surface)
+    .corner_radius(6)
+```
+
+Some wrap the view: `padding`, `frame`, `background`, `border`, `corner_radius`, `shadow`, `opacity`, `offset`, `clipped`, `hidden`. They apply in the order written, each to what is inside it: `.padding(8).background(.Surface)` puts the background behind the padding, `.background(.Surface).padding(8)` leaves the padding bare. Others set something for everything inside: `font`, `foreground`, `disabled`, `line_limit`, `theme`, `button_style`. Sizes are whole points (`padding(8)`, `frame(width: 120)`).
+
+Layout is SwiftUI's: a parent offers its child a size, the child takes what it needs, the parent places it. A text takes its own size, a shape or a spacer all that is offered, and `fill()` or `fill_width()` makes any view take all the space there is. The driver says where each element ended up:
+
+```myla
+import ui
+from ui import by, Model, Context, Job, View, vstack, hstack, text, button, spacer
+
+enum Msg { Save }
+
+struct Bar {
+    saved: int,
+}
+
+impl Model<Msg, ()> for Bar {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        self.saved += 1
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(alignment: .Leading) {
+            hstack {
+                text("Draft")
+                spacer()
+                button("Save", cx.send(.Save))
+            }
+            text(f"saved {self.saved} times")
+                .font(.Caption)
+                .foreground(.SecondaryText)
+        }
+        .padding(12)
+        .fill(alignment: .TopLeading)
+    }
+}
+
+#main
+async fun main() {
+    var app = ui.test(Bar { saved: 0 }, ()).size(300, 200)
+    print(app.find(by.label("Draft")).rect)
+    print(app.find(by.label("Save")).rect)
+    print(app.find(by.text("saved 0 times")).rect)
+}
+// output:
+// 12,21 60x20
+// 210,12 78x38
+// 12,58 78x10
+```
+
+The rectangles are `x,y width x height` in points from the window's top left. The spacer pushed the button to the right edge, 12 points in (300 − 12 = 210 + 78), and the `hstack` centred its children down: the text's middle and the button's are both at 31. The caption comes 8 points (the `vstack`'s default spacing) under the row. The button is taller than its label: the default button style adds padding and room for a focus ring. These numbers come from the bitmap font a program falls back to without a font file; with a real font ([[#running-it]]) they differ.
+
+A view of the program's own is a function that returns a `View`. When its last parameter is a list of views, a call takes a trailing block too:
+
+```myla fragment
+fun card(title: str, rows: [View]) -> View {
+    return vstack(spacing: 6, alignment: .Leading) {
+        text(title).font(.Headline)
+        vstack(alignment: .Leading, children: rows)
+            .padding(12)
+            .background(.Surface)
+            .corner_radius(10)
+    }
+}
+
+// in a body:
+card("Sound") {
+    toggle("Sounds", cx.bind(self.sounds, Msg.Sounds))
+    slider(cx.bind(self.volume, Msg.Volume), max: 100.0)
+}
+```
+
+## State and bindings
+
+A control that edits a value takes a `Binding`: the value and the way to set a new one. `cx.bind(self.name, Msg.Rename)` gives the value of `self.name` and, for a new one, the action that posts `Msg.Rename(new)`; a variant with a payload is the function that builds it (D319). The control never changes the model itself: it posts the message, `update` decides, and the next `body` shows the result.
+
+```myla
+import ui
+from ui import by, Model, Context, Job, View, vstack, text, toggle, text_field
+
+enum Msg {
+    Rename(str)
+    Shout(bool)
+}
+
+struct Greeter {
+    name: str,
+    shout: bool,
+}
+
+impl Greeter {
+    fun greeting(self) -> str {
+        let name = if self.name.trim().len() > 0 { self.name.trim() } else { "stranger" }
+        let g = f"Hello, {name}!"
+        return if self.shout { g.to_upper() } else { g }
+    }
+}
+
+impl Model<Msg, ()> for Greeter {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Rename(s) => { self.name = s }
+            Shout(on) => { self.shout = on }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 10, alignment: .Leading) {
+            text_field("Your name", cx.bind(self.name, Msg.Rename))
+                .id("name")
+            toggle("Shout", cx.bind(self.shout, Msg.Shout))
+            text(self.greeting())
+                .font(.Headline)
+        }
+        .padding(16)
+    }
+}
+
+#main
+async fun main() {
+    var app = ui.test(Greeter { name: "", shout: false }, ())
+    print(app.find(by.role(ui.Role.Text)).label)
+    await app.type_into(by.id("name"), "Ada")
+    await app.press(by.label("Shout"))
+    print(app.model().greeting())
+    print(app.tree())
+}
+// output:
+// Hello, stranger!
+// HELLO, ADA!
+// vstack
+//   field "Your name" = "Ada" #name
+//   toggle "Shout" = "on" [focused]
+//   text "HELLO, ADA!"
+```
+
+- The greeting is derived: it isn't stored, `body` computes it from the model each time.
+- `.id("name")` names an element for tests; `by.id("name")` finds it. A text field is found by its placeholder too (`by.label("Your name")`), a text by what it shows (`by.text(…)`).
+- `type_into` clicks the field (giving it focus) and types; each change posts `Rename` with the whole new text.
+- The controls of the core are `button`, `toggle`, `text_field` (one line) and `slider(binding, min:, max:)`. More are [[MYLA-1186]].
+
+## Lists and identity
+
+`for_each(items, key) { (it) => row(it) }` makes a row for each item and gives each the key `key(it)`. The framework matches each frame's views with the last frame's to keep what an element holds (its focus, a field's caret): by key where there is one, else by position. Give rows of a list that changes a key that stays with the item, its id, not its index:
+
+```myla
+import ui
+from ui import by, Model, Context, Job, View, vstack, hstack, text, button, spacer, for_each
+
+struct Item {
+    id: int,
+    name: str,
+}
+
+enum Msg {
+    Add
+    Remove(int)
+}
+
+struct Basket {
+    items: [Item],
+    next: int,
+}
+
+impl Model<Msg, ()> for Basket {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Add => {
+                self.items.push(Item { id: self.next, name: f"Item {self.next}" })
+                self.next += 1
+            }
+            Remove(id) => { self.items = self.items.filter((it) => it.id != id) }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(alignment: .Leading) {
+            for_each(self.items, (it) => it.id) { (it) =>
+                hstack {
+                    text(it.name)
+                    spacer()
+                    button("Remove", cx.send(.Remove(it.id)))
+                        .id(f"remove-{it.id}")
+                }
+            }
+            if self.items.len() == 0 {
+                text("Empty")
+            }
+            button("Add", cx.send(.Add))
+        }
+        .padding(12)
+    }
+}
+
+#main
+async fun main() {
+    var app = ui.test(Basket { items: [], next: 1 }, ())
+    await app.press(by.label("Add"))
+    await app.press(by.label("Add"))
+    await app.press(by.id("remove-1"))
+    print(app.count(by.label("Remove")))
+    print(app.tree())
+}
+// output:
+// 1
+// vstack
+//   hstack
+//     text "Item 2"
+//     spacer
+//     button "Remove" #remove-2
+//   button "Add"
+```
+
+`cx.send(.Remove(it.id))` builds a message with the row's id: the action holds the message, so each row's button removes its own item. The focus was on the button of the row that went, so nothing is focused afterwards; with keys, the second row's button stays the second row's element even though it moved up (without them it would take the first row's place, and with it the focus). `app.count(q)` counts what a query matches; `find` fails, printing the tree, unless it matches exactly one element.
+
+There is no scrolling yet, so a list longer than its window is cut off; scroll views and lists are [[MYLA-1187]].
+
+## Background work: jobs
+
+`update` never waits: it can't `await`, and it isn't async. Work that takes time (a file, the network, a timer) is a `Job` that `update` returns, which the framework runs as a task of its own; its result comes back as a message. `cx.perform(f, to)` runs the async function `f` and posts `to(result)`:
+
+```myla
+import ui
+import std.task as task
+from ui import by, Model, Context, Job, View, vstack, text, button
+
+async fun fetch_quote(n: int) -> str {
+    await task.sleep(20)
+    return f"quote number {n}"
+}
+
+enum Msg {
+    Fetch
+    Got(str)
+}
+
+struct Quotes {
+    quote: str,
+    loading: bool,
+    asked: int,
+}
+
+impl Model<Msg, ()> for Quotes {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Fetch => {
+                self.loading = true
+                self.asked += 1
+                let n = self.asked
+                return [cx.perform(async () => await fetch_quote(n), Msg.Got)]
+            }
+            Got(q) => {
+                self.quote = q
+                self.loading = false
+            }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack {
+            text(if self.loading { "Loading…" } else { self.quote })
+            button("Another", cx.send(.Fetch))
+                .disabled(self.loading)
+        }
+        .padding(16)
+    }
+}
+
+#main
+async fun main() {
+    var app = ui.test(Quotes { quote: "none yet", loading: false, asked: 0 }, ())
+    await app.press(by.label("Another"))
+    print(app.find(by.role(ui.Role.Text)).label)
+    print(app.find(by.label("Another")).disabled)
+    await app.settle()
+    print(app.find(by.role(ui.Role.Text)).label)
+    print(app.find(by.label("Another")).disabled)
+}
+// output:
+// Loading…
+// true
+// quote number 1
+// false
+```
+
+- The job is an async closure; it captures what it needs as values (`n`), never the model. Every message meets the model as it is when it arrives.
+- Under the test driver jobs run only in `settle()`, which runs them and applies the messages they post until none is left (D355). In a window they start as soon as `update` returns, and the window stays responsive meanwhile.
+- `job(f)` is a job without a result; `keyed_job(key, f)` first cancels the running job with the same key, so the latest wins (a search as the user types, a timer's next tick). Jobs are cancelled when the window closes.
+- A job, a task or an actor that reports more than once uses a `Sender`: `let s = cx.sender<int>(Msg.Progress)` in `update`, then `await s.post(n)` from anywhere. The type argument is needed: it isn't inferred from a variant. `examples/ui_notes.my` saves through an actor that reports its progress this way.
+
+A job that posts a message whose `update` asks for another job (a ticking clock) keeps `settle()` going for as long as it ticks; `examples/ui_timer.my` counts down so that its test ends ([[MYLA-1241]]).
+
+### Dependencies
+
+The second type argument of `Model<M, D>` is the program's dependencies: services the model uses but doesn't hold, such as a store, a clock or a client. `ui.run(model, deps)` and `ui.test(model, deps)` take them, and `update` reads them as `cx.deps`. The model stays plain data, and a test passes a fake:
+
+```myla fragment
+struct Clock {
+    now: async () -> int64,
+    sleep: async (int) -> (),
+}
+
+impl Model<Msg, Clock> for Timer {
+    fun update(var self, msg: Msg, cx: Context<Msg, Clock>) -> [Job] {
+        let clock = cx.deps
+        …
+    }
+}
+
+// the program: ui.run(timer(10), system_clock())
+// a test:      ui.test(timer(2), fake_clock(FakeTime { ms: 0 }))
+```
+
+`examples/ui_timer.my` is the whole program, with its fake clock on an actor.
+
+## Themes and styles
+
+A view names colours and fonts by their role, not their value: `.foreground(.Danger)`, `.background(.Surface)`, `.font(.Headline)`. The theme in the view's environment gives the values. `light()` is the default and `dark()` the other built-in one; `.theme(t)` sets one for everything inside a view, and `options().theme(t)` for the whole run. The colour roles are `Window`, `Surface`, `Control`, `Text`, `SecondaryText`, `Accent`, `OnAccent`, `Border`, `Separator`, `Danger`, `Success`, `Shadow` and `Clear`, and `Color.Rgb(r, g, b)` when a role won't do; the font roles `LargeTitle`, `Title`, `Headline`, `Body`, `Callout`, `Caption`, and `Font.Size(n)`. A theme is data: `theme_to_toml(dark())` writes one as TOML and `theme_from_toml(text)` reads it back.
+
+The window's own background is the run's theme, so a model that switches themes fills the window with the root view (`examples/ui_settings.my`):
+
+```myla fragment
+return vstack { … }
+    .fill(alignment: .TopLeading)
+    .background(.Window)
+    .theme(if self.dark { dark() } else { light() })
+```
+
+A **button style** is a function from the button's state to its look. `prominent` (the default) and `plain` are the framework's; a program writes its own the same way and sets it with `.button_style(f)` on a button or on a container, for every button inside:
+
+```myla
+import ui
+from ui import by, Model, Context, Job, View, ButtonState, Color, vstack, text, button
+
+fun pill(s: ButtonState) -> View {
+    let fill = if s.pressed { Color.Accent } else if s.hovered { Color.Control } else { Color.Surface }
+    return s.label
+        .padding(h: 14, v: 6)
+        .background(fill)
+        .corner_radius(14)
+        .border(if s.focused { Color.Accent } else { Color.Border })
+        .opacity(if s.enabled { 1.0 } else { 0.4 })
+}
+
+enum Msg { Tap }
+
+struct Taps {
+    n: int,
+}
+
+impl Model<Msg, ()> for Taps {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        self.n += 1
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack {
+            text(f"{self.n} taps")
+            button("Tap", cx.send(.Tap))
+            button("Tap again", cx.send(.Tap))
+        }
+        .button_style(pill)
+        .padding(16)
+    }
+}
+
+#main
+async fun main() {
+    var app = ui.test(Taps { n: 0 }, ())
+    await app.press(by.label("Tap"))
+    await app.press(by.label("Tap again"))
+    print(app.model().n)
+    print(app.find(by.label("Tap")).rect)
+}
+// output:
+// 2
+// 128,98 64x32
+```
+
+`ButtonState` has the `label` (a view), `pressed`, `hovered`, `focused` and `enabled`. A style that needs the theme's values rather than its roles reads them with `with_env((env) => …)`, as `prominent` does.
+
+## Testing it
+
+There are two levels, and a program uses both:
+
+- **`update` alone**, in a `#test` function: a model, a message, the model after. `context_for_tests()` gives a context nobody reads, for a model without dependencies.
+- **Through the window**, with `ui.test`: what a user does (`press`, `type_into`, `key`, `hover`, `scroll`), what a user sees (`find`, `exists`, `count`, `tree()`), `settle()` for jobs.
+
+```myla fragment
+#test
+fun incrementing_twice() {
+    let cx: Context<Msg, ()> = context_for_tests()
+    var c = Counter { count: 0 }
+    let a = c.update(Msg.Increment, cx)
+    let b = c.update(Msg.Increment, cx)
+    assert(c.count == 2)
+}
+
+#test
+async fun the_buttons_count() {
+    var app = ui.test(Counter { count: 0 }, ()).size(200, 100)
+    await app.press(by.label("+"))
+    assert(app.exists(by.text("1")))
+    assert(app.find(by.label("-")).focused == false)
+}
+```
+
+`build/myla test counter.my` runs both, interpreted; `--native` runs them built. The queries are `by.id`, `by.label`, `by.text`, `by.role(Role.Button)` and `by.within(outer, inner)`; `find` gives a `Semantic`, whose `label`, `value`, `rect`, `disabled`, `focused`, `pressed` and `hovered` a test may check. Keys come from std.window (`from std.window import Key`, then `await app.key(Key.Tab)`). `.size(w, h)`, `.scale(k)` and `.theme(t)` set the driver's window.
+
+**Pictures**: `app.expect_picture("tests/pictures/counter.png")` compares the window's pixels with a PNG. When they differ or the file is missing it fails and writes `counter.png.new.png` and a difference picture `counter.png.diff.png` beside it; `MYLA_PIN_PICTURES=1` accepts the new picture. Compare pictures in native tests (`myla test --native`): painting a frame interpreted takes seconds. A picture depends on the font, so a test that compares one loads a font file (the repository's tests use the vendored `tests/burn/data/images/fonts/MylaTestSans.ttf`, `ui.TEST_FONT`, found from the repository's root).
+
+## Running it
+
+To open a window, `main` calls `ui.run(model, deps)`, or `ui.run_with(model, deps, options, first)` to set the title, the size, the theme and the font:
+
+```myla fragment
+import ui
+
+#main
+async fun main() {
+    let first: [Msg] = []
+    let o = ui.options().title("Counter").size(240, 180).font_file("fonts/Inter.ttf")
+    match await ui.run_with(Counter { count: 0 }, (), o, first) {
+        Ok(end) => print(f"ended at {end.count}")
+        Err(e) => print(f"no window: {e}")
+    }
+}
+```
+
+- `build/myla run counter.my` builds the program and runs it (`--stdlib lib` in a checkout, [[#before-you-start]]). On Linux the window is an X11 one; on Windows a user32 one ([[Language/Standard-library/Window]]). `run` returns when the window is closed, with the model as it ended.
+- `build/myla interp counter.my` interprets it: the same behaviour, but each frame is painted by interpreted code, which takes seconds for a large window. Use it for tests that compare trees, `myla run` to look at the window.
+- Without a font file (`font_file`, or `face` for a parsed `font.Font`), the run looks for the system's default family, then falls back to std.draw's bitmap font.
+- `MYLA_WINDOW=headless` gives a window without a display; `MYLA_WINDOW_EVENTS=<file>` feeds it events, one a line (`key tab down`, `text Ada`, `button left down 40 30`). Such a run ends when its events are used up and no job runs. The examples use the same thing from their code (`window.headless`, `run_on`) to print a line when they're run without `show`.
+
+The examples in `examples/` are whole programs to read next: `ui_counter.my`, `ui_todo.my` (a text field and a keyed list), `ui_converter.my` (fields bound both ways), `ui_settings.my` (sections, toggles, sliders, themes), `ui_timer.my` (a ticking job, a clock as a dependency) and `ui_notes.my` (master and detail, a store that saves in the background). Each runs headless without an argument and opens a window with `show` (`build/myla run examples/ui_notes.my show`).
+
+## What isn't there yet
+
+State that belongs to a view (the model holds everything for now), scroll views and lists ([[MYLA-1187]]), most controls ([[MYLA-1186]]: pickers, steppers, progress views, multi-line text), animation, a waker that wakes a quiet window for a message from outside a job ([[MYLA-1190]]), input methods and right-to-left text. [[Architecture/UI#what-it-doesnt-do-yet]] keeps the list.

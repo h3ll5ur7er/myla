@@ -1,0 +1,300 @@
+// Notes (MYLA-1188): a list of notes beside the one selected, edited
+// through bindings; messages that carry the note they are about; a Save
+// that is a job, through a store the program is given (`deps`): an actor
+// that takes its time and reports its progress through a sender, shown as
+// "Saving 2 of 3…", the changed notes marked until it is done. Run with `show` it opens a real window; without, it
+// runs in a headless window fed a few keys (a new note, its title typed,
+// Save) and prints what was saved.
+//
+//     build/myla run examples/ui_notes.my --stdlib lib [show]
+
+import std.process as process
+import std.task as task
+import std.window as window
+import ui
+from ui import Model, Context, Job, View, Color, vstack, hstack, text, button, button_view, text_field, spacer, divider, for_each
+from ui import Sender, plain, options, run_on, run_with, context_for_tests
+
+#derive(Eq)
+struct Note {
+    id: int,
+    title: str,
+    body: str,
+}
+
+// Where notes are kept: an actor that takes `delay` milliseconds to write
+// each note (a disk, a server) and says how far it got through `report`.
+// Its copies reach the one shelf.
+actor Shelf {
+    notes: [Note],
+    writes: int,
+}
+
+impl Shelf {
+    async fun put(var self, notes: [Note], delay: int, report: Sender<int>) -> int {
+        var kept: [Note] = []
+        for n in notes {
+            await task.sleep(delay)
+            kept.push(n)
+            await report.post(kept.len())
+        }
+        self.notes = kept
+        self.writes += 1
+        return self.writes
+    }
+
+    fun count(self) -> int {
+        return self.notes.len()
+    }
+}
+
+// The program's dependencies: the store and how slow it is.
+struct Store {
+    shelf: Shelf,
+    delay: int,
+}
+
+#derive(Eq)
+enum Msg {
+    Select(int)
+    Title(str)
+    Body(str)
+    New
+    Delete(int)
+    Save
+    // how many notes the store has written so far
+    Progress(int)
+    // the store's answer: how many writes it has done
+    Saved(int)
+}
+
+#derive(Eq)
+struct Notes {
+    notes: [Note],
+    selected: int,
+    next: int,
+    // ids changed since the last save
+    dirty: [int],
+    saving: bool,
+    // notes written in the save going on
+    progress: int,
+    writes: int,
+}
+
+#test()[2]
+fun sample_count() -> int {
+    return sample().notes.len()
+}
+
+pub fun sample() -> Notes {
+    let notes = [Note { id: 1, title: "Welcome", body: "Select a note to edit it." },
+                 Note { id: 2, title: "Ideas", body: "A timer, a converter." }]
+    return Notes { notes: notes, selected: 1, next: 3, dirty: [], saving: false, progress: 0, writes: 0 }
+}
+
+impl Notes {
+    // The index of the selected note, -1 for none.
+    #test(sample())[0]
+    fun at(self) -> int {
+        for i in 0..self.notes.len() {
+            if self.notes[i].id == self.selected {
+                return i
+            }
+        }
+        return -1
+    }
+
+    fun touch(var self, id: int) {
+        if !self.dirty.contains(id) {
+            self.dirty.push(id)
+        }
+    }
+}
+
+// A note's row in the list: its title, marked while unsaved, highlighted
+// when selected. Pressing it selects the note.
+pub fun row(n: Note, selected: bool, dirty: bool, select: ui.Action) -> View {
+    let title = if n.title.len() > 0 { n.title } else { "Untitled" }
+    return button_view(
+        hstack(spacing: 4) {
+            text(title)
+                .line_limit(1)
+            spacer()
+            if dirty {
+                text("•").foreground(.Accent)
+            }
+        }
+        .padding(h: 8, v: 4)
+        .fill_width(alignment: .Leading)
+        .background(if selected { Color.Control } else { Color.Clear })
+        .corner_radius(6),
+        select)
+        .button_style(plain)
+}
+
+impl Model<Msg, Store> for Notes {
+    fun update(var self, msg: Msg, cx: Context<Msg, Store>) -> [Job] {
+        match msg {
+            Select(id) => { self.selected = id }
+            Title(s) => {
+                let i = self.at()
+                if i >= 0 {
+                    self.notes[i].title = s
+                    self.touch(self.selected)
+                }
+            }
+            Body(s) => {
+                let i = self.at()
+                if i >= 0 {
+                    self.notes[i].body = s
+                    self.touch(self.selected)
+                }
+            }
+            New => {
+                self.notes.push(Note { id: self.next, title: "", body: "" })
+                self.selected = self.next
+                self.touch(self.next)
+                self.next += 1
+            }
+            Delete(id) => {
+                self.notes = self.notes.filter((n) => n.id != id)
+                self.dirty.push(id)
+                self.selected = if self.notes.len() > 0 { self.notes[0].id } else { 0 }
+            }
+            Save => {
+                self.saving = true
+                self.progress = 0
+                let store = cx.deps
+                let notes = self.notes
+                let report = cx.sender<int>(Msg.Progress)
+                return [cx.perform(async () => await store.shelf.put(notes, store.delay, report), Msg.Saved)]
+            }
+            Progress(n) => {
+                self.progress = n
+            }
+            Saved(n) => {
+                self.saving = false
+                self.dirty = []
+                self.writes = n
+            }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, Store>) -> View {
+        let i = self.at()
+        return vstack(spacing: 10, alignment: .Leading) {
+            hstack {
+                text("Notes")
+                    .font(.Title)
+                spacer()
+                if self.saving {
+                    text(f"Saving {self.progress} of {self.notes.len()}…")
+                        .font(.Caption)
+                        .foreground(.SecondaryText)
+                }
+                button("New", cx.send(.New))
+                button("Save", cx.send(.Save))
+                    .disabled(self.saving || self.dirty.len() == 0)
+            }
+            divider()
+            hstack(spacing: 12, alignment: .Top) {
+                // a scrolling list is MYLA-1187; until then a stack of rows
+                vstack(spacing: 2, alignment: .Leading) {
+                    for_each(self.notes, (n) => n.id) { (n) =>
+                        row(n, n.id == self.selected, self.dirty.contains(n.id), cx.send(.Select(n.id)))
+                    }
+                }
+                .frame(width: 130)
+                if i >= 0 {
+                    vstack(spacing: 8, alignment: .Leading) {
+                        text_field("Title", cx.bind(self.notes[i].title, Msg.Title))
+                            .id("title")
+                        // a field of several lines is MYLA-1186
+                        text_field("Text", cx.bind(self.notes[i].body, Msg.Body))
+                            .id("body")
+                        button("Delete", cx.send(.Delete(self.selected)))
+                    }
+                } else {
+                    text("No note selected")
+                        .foreground(.SecondaryText)
+                }
+            }
+        }
+        .padding(16)
+        .fill(alignment: .TopLeading)
+    }
+}
+
+#test
+fun editing_marks_and_saving_clears() {
+    let store = Store { shelf: Shelf { notes: [], writes: 0 }, delay: 0 }
+    let cx: Context<Msg, Store> = Context { inbox: context_for_tests<Msg>().inbox, deps: store }
+    var m = sample()
+    let a = m.update(Msg.Title("Hello"), cx)
+    assert(m.notes[0].title == "Hello" && m.dirty == [1])
+    let jobs = m.update(Msg.Save, cx)
+    assert(m.saving && jobs.len() == 1)
+    let b = m.update(Msg.Saved(1), cx)
+    assert(!m.saving && m.dirty.len() == 0 && m.writes == 1)
+}
+
+#test
+async fun a_user_writes_a_note_and_saves() {
+    let shelf = Shelf { notes: [], writes: 0 }
+    var app = ui.test(sample(), Store { shelf: shelf, delay: 0 }).size(420, 260)
+    await app.press(ui.by.label("Ideas"))
+    assert(app.find(ui.by.id("title")).value == "Ideas")
+    await app.press(ui.by.label("New"))
+    await app.type_into(ui.by.id("title"), "Groceries")
+    assert(app.exists(ui.by.label("Groceries •")))
+    await app.press(ui.by.label("Save"))
+    // the save is a job: it has started nothing until `settle`
+    assert(app.exists(ui.by.text("Saving 0 of 3…")))
+    assert(await shelf.count() == 0)
+    await app.settle()
+    assert(!app.exists(ui.by.text("Saving 3 of 3…")) && app.model().progress == 3)
+    assert(await shelf.count() == 3)
+    assert(app.find(ui.by.label("Save")).disabled)
+}
+
+#test
+async fun deleting_selects_the_first() {
+    var app = ui.test(sample(), Store { shelf: Shelf { notes: [], writes: 0 }, delay: 0 }).size(420, 260)
+    await app.press(ui.by.label("Ideas"))
+    await app.press(ui.by.label("Delete"))
+    assert(app.model().notes.len() == 1 && app.model().selected == 1)
+    await app.press(ui.by.label("Delete"))
+    assert(app.exists(ui.by.text("No note selected")))
+}
+
+#main
+async fun main() {
+    let args = process.args()
+    let first: [Msg] = []
+    let shelf = Shelf { notes: [], writes: 0 }
+    let store = Store { shelf: shelf, delay: 100 }
+    let o = options().title("Notes").size(420, 260).font_file("tests/burn/data/images/fonts/MylaTestSans.ttf")
+    if args.len() > 1 && args[1] == "show" {
+        match await run_with(sample(), store, o, first) {
+            Ok(m) => print(f"ended with {m.notes.len()} notes, {await shelf.count()} saved")
+            Err(e) => print(f"no window: {e}")
+        }
+        return
+    }
+    var w = window.headless(420, 260, 1.0)
+    // Tab to New (Save is disabled while nothing changed) and press it; then
+    // Tab past Save and the three rows to the title field and type; then
+    // past the text field, Delete and New, round to Save, and press it
+    var lines = ["key tab down", "key enter down"]
+    lines.extend(["key tab down", "key tab down", "key tab down", "key tab down", "key tab down", "text Groceries"])
+    lines.extend(["key tab down", "key tab down", "key tab down", "key tab down", "key enter down"])
+    for line in lines {
+        if let Ok(e) = window.parse_event(line) {
+            w.inject(e)
+        }
+    }
+    let (end, done) = await run_on(sample(), store, o, first, w)
+    let titles = end.notes.map<str>((n) => n.title).join(", ")
+    print(f"{titles}; {await shelf.count()} saved in {end.writes} write, {end.dirty.len()} unsaved")
+}

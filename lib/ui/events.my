@@ -5,12 +5,12 @@
 // typed text go to the focused element. And the semantic tree: what each
 // element is to a test or an assistive tool.
 
-import std.unicode as unicode
-from std.window import Event, Key, Button
+from std.window import Event, Key, Button, Modifiers
 from .geometry import Rect, num
 from .view import Action, Role
 from .layout import Node, Handler, FieldState
 from .element import Marks, no_marks
+from .controls import hides_inside
 from .scroll import ScrollWorld, scroll_world
 
 // The interaction state (internal): pressed, hovered, focused, the element
@@ -20,11 +20,13 @@ pub struct Interaction {
     capture: int,
     fields: [int: FieldState],
     changed: bool,
+    now: int64,
+    shift: bool,
     scroll: ScrollWorld,
 }
 
 pub fun interaction() -> Interaction {
-    return Interaction { marks: no_marks(), capture: 0, fields: [:], changed: false, scroll: scroll_world() }
+    return Interaction { marks: no_marks(), capture: 0, fields: [:], changed: false, now: 0i64, shift: false, scroll: scroll_world() }
 }
 
 fun takes_input(n: Node) -> bool {
@@ -106,43 +108,12 @@ pub fun slider_value(r: Rect, x: float, lo: float, hi: float) -> float {
     return lo + f * (hi - lo)
 }
 
-// A text with `s` put in at the byte offset `at`: the text and the caret.
-#test("ac", 1, "b")[("abc", 2)]
-pub fun insert(t: str, at: int, s: str) -> (str, int) {
-    return (t[:at] + s + t[at:], at + s.len())
-}
-
 impl Interaction {
     fun mark(var self, pressed: int, hovered: int, focused: int) {
         let m = Marks { pressed: pressed, hovered: hovered, focused: focused }
         if m != self.marks {
             self.marks = m
             self.changed = true
-        }
-    }
-
-    fun field(self, n: Node) -> FieldState {
-        if let Some(st) = self.fields.get(n.eid) {
-            return st
-        }
-        return match n.handler {
-            Edit(t, _) => FieldState { text: t, caret: t.len(), value: t }
-            _ => FieldState { text: "", caret: 0, value: "" }
-        }
-    }
-
-    // The field `n` edited to `t` with the caret at `caret`: the action
-    // its binding gives for the new text (when the text changed).
-    fun edit(var self, n: Node, t: str, caret: int) -> [Action] {
-        let old = self.field(n)
-        self.fields[n.eid] = FieldState { text: t, caret: caret, value: old.value }
-        self.changed = true
-        if t == old.text {
-            return []
-        }
-        return match n.handler {
-            Edit(_, f) => [f(t)]
-            _ => []
         }
     }
 
@@ -167,6 +138,7 @@ impl Interaction {
                 self.mark(n.eid, n.eid, if n.focusable { n.eid } else { m.focused })
                 match n.handler {
                     Slide(_, lo, hi, f) => { return [f(slider_value(n.rect, px / k, lo, hi))] }
+                    Edit(_, _) => { return self.field_press(n, px / k) }
                     _ => { return [] }
                 }
             }
@@ -193,6 +165,7 @@ impl Interaction {
                 if i >= 0 {
                     match nodes[i].handler {
                         Slide(_, lo, hi, f) => { return [f(slider_value(nodes[i].rect, px / k, lo, hi))] }
+                        Edit(_, _) => { return self.field_drag(nodes[i], px / k) }
                         _ => {}
                     }
                 }
@@ -200,7 +173,13 @@ impl Interaction {
                 self.mark(m.pressed, if h >= 0 && !nodes[h].disabled { nodes[h].eid } else { 0 }, m.focused)
                 return []
             }
-            Key(key, mods, true) => { return self.key(nodes, key, mods.shift) }
+            Key(key, mods, down) => {
+                self.shift = if key == Key.Shift { down } else { mods.shift }
+                if !down {
+                    return []
+                }
+                return self.key(nodes, key, mods)
+            }
             Text(s) => {
                 let i = find(nodes, m.focused)
                 if i < 0 {
@@ -208,11 +187,7 @@ impl Interaction {
                 }
                 let n = nodes[i]
                 match n.handler {
-                    Edit(_, _) => {
-                        let st = self.field(n)
-                        let (t, c) = insert(st.text, st.caret.clamp(0, st.text.len()), s)
-                        return self.edit(n, t, c)
-                    }
+                    Edit(_, _) => { return self.field_text(n, s) }
                     _ => { return [] }
                 }
             }
@@ -225,10 +200,10 @@ impl Interaction {
         }
     }
 
-    fun key(var self, nodes: [Node], key: Key, shift: bool) -> [Action] {
+    fun key(var self, nodes: [Node], key: Key, mods: Modifiers) -> [Action] {
         let m = self.marks
         if key == Key.Tab {
-            self.mark(m.pressed, m.hovered, next_focus(focus_order(nodes), m.focused, shift))
+            self.mark(m.pressed, m.hovered, next_focus(focus_order(nodes), m.focused, mods.shift))
             return []
         }
         let i = find(nodes, m.focused)
@@ -255,32 +230,13 @@ impl Interaction {
                 if key == Key.Right || key == Key.Up {
                     return [f((x + step).min(hi))]
                 }
-            }
-            Edit(_, _) => {
-                let st = self.field(n)
-                let t = st.text
-                let c = st.caret.clamp(0, t.len())
-                match key {
-                    Backspace => {
-                        if c > 0 {
-                            let b = unicode.prev_grapheme(t, c)
-                            return self.edit(n, t[:b] + t[c:], b)
-                        }
-                    }
-                    Delete => {
-                        if c < t.len() {
-                            let a = unicode.next_grapheme(t, c)
-                            return self.edit(n, t[:c] + t[a:], c)
-                        }
-                    }
-                    Left => { return self.edit(n, t, if c > 0 { unicode.prev_grapheme(t, c) } else { 0 }) }
-                    Right => { return self.edit(n, t, if c < t.len() { unicode.next_grapheme(t, c) } else { c }) }
-                    Home => { return self.edit(n, t, 0) }
-                    End => { return self.edit(n, t, t.len()) }
-                    _ => {}
+                if key == Key.Home || key == Key.End {
+                    return [f(if key == Key.Home { lo } else { hi })]
                 }
             }
+            Edit(_, _) => { return self.field_key(n, key, mods) }
             Inert => {}
+            Keys(f) => { return f(key, mods) }
             Scroller(_) => {}
             Row(_) => {}
         }
@@ -327,7 +283,7 @@ pub fun semantics(nodes: [Node], marks: Marks) -> [Semantic] {
         out.push(Semantic { role: n.role, tag: n.tag, label: n.label, value: n.value, id: n.id, rect: n.rect, depth: d,
                             disabled: n.disabled, focused: marks.focused == n.eid && n.eid > 0,
                             pressed: marks.pressed == n.eid && n.eid > 0, hovered: marks.hovered == n.eid && n.eid > 0 })
-        if n.role == Role.Button || n.role == Role.Toggle {
+        if hides_inside(n.role) {
             skip_until = n.end
         }
     }

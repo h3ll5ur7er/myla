@@ -186,10 +186,11 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
         self.rt = done
     }
 
-    // The frame clock moved on by `ms`, a frame painted. (No model reads
-    // time yet; animation is later.)
+    // The frame clock moved on by `ms`, a frame painted: a caret's blink
+    // and an animation follow it. (No model reads time yet.)
     fun advance(var self, ms: int) {
         self.clock_ms += ms as int64
+        self.rt.tick(self.clock_ms * 1000000i64)
         let f = self.rt.frame()
     }
 

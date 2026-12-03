@@ -8,7 +8,11 @@ from std.io import println, eprintln, write
 fun main() {
     println("to stdout")
     eprintln("to stderr")
-    write(1, "no newline\n")
+    // `write` gives its error to the program (D146), which handles it
+    match write(1, "no newline\n") {
+        Ok(()) => {}
+        Err(e) => eprintln(f"write failed: {e}")
+    }
 }
 // output:
 // to stdout

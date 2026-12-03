@@ -157,6 +157,36 @@ fun main() {
 // 5
 ```
 
+- **In a generic call** the variant has its own function type, `(payload) -> Enum`, as a named function has, so it solves the call's type parameters where its parameter's function type is still open (D363, [[MYLA-1192]]): with `fun sender<T>(f: (T) -> Msg) -> Sender<T>`, `sender(Msg.Progress)` is a `Sender<int>`; so do `xs.map(Msg.Progress)`, a generic method's `cx.sender(.Progress)` (the enum read from the result the receiver fixed), a generic struct's field and a generic variant's payload. A generic enum's variant takes its type arguments from what the parameter's type knows (`apply(1, Some)` with `apply<T, U>(x: T, f: (T) -> U)`: `T` is `int`, so `Some` is `(int) -> Option<int>`); what it leaves open is the error `cannot infer type argument(s) E for 'Result.Ok' as a function: the '(int32) -> U' expected here leaves them open; …`, at the variant.
+
+```myla
+enum Msg {
+    Progress(int)
+    Found(str)
+}
+
+fun named<T>(f: (T) -> Msg, x: T) -> Msg {
+    return f(x)
+}
+
+fun apply<T, U>(x: T, f: (T) -> U) -> U {
+    return f(x)
+}
+
+fun main() {
+    match named(Msg.Found, "a") {
+        .Progress(n) => print(n)
+        .Found(s) => print(s)
+    }
+    print([1, 2].map(Msg.Progress).len())
+    print(apply(3, Some).unwrap_or(0))
+}
+// output:
+// a
+// 2
+// 3
+```
+
 - Without an expected function type of as many parameters as the payload has values, it stays the error `variant 'Msg.Rename' takes 1 argument(s); call it like 'Msg.Rename(...)'`, with a help that says where it is a value.
 - **Implementation:** the checker puts the lambda `(%v0) => Msg.Rename(%v0)` in the variant's place (`variant_value`, through `fill_in`'s `rewrites`), so the runners see an ordinary lambda.
 

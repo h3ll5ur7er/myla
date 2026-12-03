@@ -8,7 +8,7 @@ An attribute is written on the lines above a declaration: `#name`, optionally fo
 
 | Attribute | On | Meaning |
 | --- | --- | --- |
-| `#main` | a non-generic function without parameters | The entry point, instead of the function named `main` |
+| `#main` | a non-generic function without parameters | The entry point, instead of the function named `main`; in a module the program imports, nothing: only the entry file's entry point counts ([[MYLA-1191]], D362) |
 | `#test(args)[expected]` | a non-generic function or method | One test case; several may be stacked. On a method the receiver is the first argument (D116). The expected value may be `panic("message")` or `exit(n)`, the failure the call must end in (D162) |
 | `#test` | a non-generic function without parameters, with no result or a `Result<(), E>` | A test function (D162): it passes when it returns, fails on a runtime error, `exit` or `Err(e)` |
 | `#derive(Eq)`, `#derive(Hash)`, `#derive(Eq, Hash)`, `#derive(Json)`, `#derive(Toml)` | a struct or enum, generic too (its impl bounded by the trait, [[MYLA-379]]) | Structural equality and hashing ([[Language/Methods-and-traits]], D163), a JSON form (std.json's `ToJson` and `FromJson`, [[Language/Standard-library/Json]], D172), a TOML form (std.toml's `ToToml` and `FromToml`, [[Language/Standard-library/Toml]], [[MYLA-407]]); `Eq`, `Hash`, `Json` and `Toml` are the traits that can be derived (`cannot derive 'Ord': only 'Eq', 'Hash', 'Json' and 'Toml' are derivable`) |
@@ -23,6 +23,7 @@ A warning doesn't stop the program: `myla check` reports it and succeeds, `myla 
 | --- | --- |
 | `primitive` | a call of one of the standard library's I/O primitives (`__poll`, `__spawn`, …) outside it (D100); the raw-memory ones are errors instead (D152) |
 | `reentrancy` | an actor's async method changing a field after an `await` on the strength of what it read before (D95, [[Language/Concurrency]]) |
+| `unused_result` | an expression statement whose value is a `Result`, which drops the error it may hold (D322, [below](#a-dropped-result)) |
 
 `#allow(name)` on a function, a method or an `impl` block silences the warnings of that name in its body (the impl's: in all its methods). `#allow(primitive(__poll, __spawn))` silences only those primitives. Several names go in one `#allow`, `#allow(primitive, reentrancy)`. A struct or an actor has no code of its own: its methods are in its `impl`, which takes the `#allow`.
 
@@ -39,6 +40,40 @@ fun main() {
 // output:
 // true
 ```
+
+### A dropped Result
+
+A `Result` is how a function says it failed, so a statement that throws one away loses the error: `write(1, s)` to a full disk, `fs.remove_file(p)` of a file that stays. Such an expression statement is `warning[unused_result]: this 'Result' is dropped: an error would go unnoticed` (D322), at the statement, with the help `match it, pass it on with '?', or write 'let _ = …' to drop it on purpose`. So is an arm of a `match` used as a statement whose value is one, and a statement in a `defer` block. An `Option` or any other value dropped stays silent, and so does the standard library's own code in a program.
+
+Handle the error where it matters (`?` in a function that returns a `Result`, or a `match`); where it really can't matter, say so with `let _ = …`, which binds nothing and may be written again in the same block, or keep it with `let r = …`:
+
+```myla
+from std.io import println
+from std.fs import write_to_file, read_to_string, remove_file, IoError
+
+// `?` passes a failed write on: the caller sees it
+fun save(path: str, text: str) -> Result<(), IoError> {
+    write_to_file(path, text)?
+    return Ok(())
+}
+
+fun main() {
+    let path = "/tmp/myla-dropped-result.txt"
+    match save(path, "kept") {
+        Ok(()) => println("saved")
+        Err(e) => println(f"not saved: {e}")
+    }
+    // a scratch file left behind harms nothing: dropped on purpose
+    let _ = remove_file(path)
+    let _ = remove_file(path)
+    println(f"{read_to_string(path).is_err()}")
+}
+// output:
+// saved
+// true
+```
+
+`#allow(unused_result)` silences it in a function, a method or an `impl` block, for code that drops results by design (a test's cleanup, a best-effort log).
 
 An error can't be allowed: `#allow(primitive(__load64))` is the error "'__load64' reads or writes raw memory, which is an error outside the standard library: '#allow' silences warnings only". A name no warning has (`#allow(unused)`) is a warning itself, so a misspelt `#allow` doesn't go unnoticed. The interpreter's `impl` block in [[selfhost/interp.my]] carries `#allow(primitive)`: it runs a program's I/O through the primitives (MYLA-285).
 

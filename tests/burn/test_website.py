@@ -12,6 +12,7 @@
 - The landing page's samples (website/src/app/pages/home/samples) print their
   `// output:` trailers.
 - tools/doc (MYLA-632) documents every module of the standard library.
+- docs/Language/UI-library.md names every public item of lib/ui (MYLA-1188).
 
 The website's own tests (its content pipeline, the gamification, the editor's
 Myla mode) run with `npm test` in website/, in CI's website job."""
@@ -247,6 +248,33 @@ class Reference(unittest.TestCase):
         self.assertEqual([m["name"] for m in vec3["members"]], ["x", "y", "z"])
         split = next(m for i in api["std.str"]["items"] if i["kind"] == "impl" for m in i["members"] if m["name"] == "split")
         self.assertTrue(split["doc"] and split["tests"], split)
+
+    def test_the_ui_library_s_page_names_every_public_item(self) -> None:
+        # docs/Language/UI-library.md (MYLA-1188) is written by hand from
+        # lib/ui; tools/doc lists what is `pub` there (and each impl's
+        # methods), and each must appear on the page as code: `name(`,
+        # `name<`, `name:`, `name `… or `name` alone
+        ui = os.path.join(_REPO, "lib", "ui")
+        modules = [os.path.join(ui, f) for f in sorted(os.listdir(ui)) if f.endswith(".my")]
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "api.json")
+            p = subprocess.run([myla_tool("tools/doc/main.my", "doc"), "-o", out, *modules], capture_output=True, text=True, timeout=300)
+            self.assertEqual((p.stderr, p.returncode), ("", 0))
+            with open(out, encoding="utf-8") as fh:
+                api = json.load(fh)
+        with open(os.path.join(_REPO, "docs", "Language", "UI-library.md"), encoding="utf-8") as fh:
+            page = fh.read()
+        code = " ".join(re.findall(r"`([^`]+)`", page))
+        names = set()
+        for m in api:
+            for i in m["items"]:
+                if i["kind"] == "impl":
+                    names.update(mm["name"] for mm in i["members"])
+                else:
+                    names.add(i["name"])
+        self.assertGreater(len(names), 150)
+        missing = sorted(n for n in names if not re.search(r"(?<!\w)" + re.escape(n) + r"(?![\w])", code))
+        self.assertEqual(missing, [], "public items of lib/ui missing from docs/Language/UI-library.md")
 
 
 if __name__ == "__main__":

@@ -16,7 +16,24 @@
 // help line on its own.
 
 from std.fs import read_to_string
+from std.io import write, eprint, errno_text
 from .tokens import Diag, Note, SrcSpan, no_span
+
+// `s` written to stdout, or why not said on stderr and false (MYLA-718: a
+// full disk mustn't pass for a report): what the tools write as their
+// output, `myla test`'s report, `myla new`'s message (MYLA-1120), the REPL's
+// values (MYLA-1010).
+#allow(primitive)
+pub fun write_report(s: str) -> bool {
+    return match write(1, s) {
+        Ok(_) => true,
+        Err(e) => {
+            // the cause in the words a program's `print` uses (D153)
+            eprint(format("myla: write failed: {}\n", errno_text(__io_errno())))
+            false
+        },
+    }
+}
 
 // An error with the file it is in (`line` 0: no position; `sp` with `eline` 0:
 // no range, one caret), the errors the same stage found after it (only the
@@ -258,10 +275,12 @@ pub fun kind_shown(kind: str, msg: str) -> str {
 #test("'__poll' is a primitive of the standard library, not meant to be called from a program")["primitive"]
 #test("'self.n' was checked before an 'await' and is changed after it: another call to this actor may have changed it meanwhile")["reentrancy"]
 #test("'self.n' is set from a value read before an 'await': another call to this actor may have changed it meanwhile")["reentrancy"]
-#test("'unused' is no warning's name: '#allow' takes 'primitive' and 'reentrancy'")[""]
+#test("this 'Result' is dropped: an error would go unnoticed")["unused_result"]
+#test("'unused' is no warning's name: '#allow' takes 'primitive', 'reentrancy' and 'unused_result'")[""]
 pub fun warning_name(msg: str) -> str {
     if has_text(msg, "is a primitive of the standard library") { return "primitive" }
     if has_text(msg, "another call to this actor may have changed it meanwhile") { return "reentrancy" }
+    if msg == "this 'Result' is dropped: an error would go unnoticed" { return "unused_result" }
     return ""
 }
 
