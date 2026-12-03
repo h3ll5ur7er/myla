@@ -12,13 +12,15 @@ import std.path as path
 import ui
 from ui import Model, Context, Job, View, light, dark, alert_button
 from core.settings import Settings, default_settings, columns
-from core.task import Task
+from core.task import Task, parse_task
+from core.filter import Filter, no_filter, values_of
+from core.workflow import Verdict, can_move
 from core.store import TaskFile, Stamp, Board, task_files
 from core.wiki import Page, Index, Resolved, page_names, resolve, tree_order
 from core.check import Report
 from core.edit import labels_in_use
-from app.jobs import Start, Batch, Created, LoadReports, load, check
-from app.nav import Leave, link_destination, exists_below, sidebar_leaves
+from app.jobs import Start, Batch, Saved, Created, LoadReports, load, recheck, check
+from app.nav import Leave, link_destination, exists_below
 from app.editing import Answer
 import views.sidebar as sidebar
 import views.board as board
@@ -29,7 +31,18 @@ import views.wiki_page as wiki_page
 import views.editor as editor
 import views.new_file as new_file
 from views.card import CardInfo, card_of
-from views.shell import shell
+from views.shell import shell, SIDEBAR_WIDTH, PANE_WIDTH
+import views.filter_bar as filter_bar
+import views.search as search
+from app.history import Place, History, no_history, place_words
+from app.searching import Found
+from app.commands import Do, commands_of
+from app.moves import Plan, Moved, plan
+from app.watch import Looked
+import views.findings as findings
+// the app's doors (`go`, `act`, moves, the files on disk) are methods of
+// `App` there
+from app.doors import DOORS
 
 pub enum Msg {
     // read the board (again)
@@ -43,12 +56,30 @@ pub enum Msg {
     Pane(task_pane.Msg)
     Tree(wiki_tree.Msg)
     Page(wiki_page.Msg)
+    // a file written by the board (a card moved)
+    Saved(Saved)
     // the question about unsaved changes answered, or dismissed
     Leaving(Answer)
     LeaveShown(bool)
     NewTask
     NewFile(new_file.Msg)
     Created(Created)
+    // MYLA-1309: the filter bar, the search, its batches, the commands,
+    // the palette shown or not
+    Bar(filter_bar.Msg)
+    Find(search.Msg)
+    Found(Found)
+    Do(Do)
+    Palette(bool)
+    // the dividers moved: the sidebar's width, the pane's
+    SidebarAt(float)
+    PaneAt(float)
+    // MYLA-1308: the question about moving to done shown or not, its yes
+    Asking(bool)
+    Confirm
+    // MYLA-1310: the findings' panel, a look at the files on disk
+    Checks(findings.Msg)
+    Looked(Looked)
 }
 
 pub struct App {
@@ -81,6 +112,29 @@ pub struct App {
     // the files with unsaved changes (below the root): for the cards' mark
     dirty: [str: bool],
     new_file: new_file.State,
+    // the pane's width before a task was shown beside its source, to go
+    // back to (0: not widened)
+    pane_before: float,
+    // MYLA-1309: what the board shows, the search, where the window has
+    // been, whether the command palette is open
+    filter: Filter,
+    bar: filter_bar.State,
+    search: search.State,
+    history: History,
+    palette: bool,
+    // the panes' widths in points (kept for the run: std has no place for
+    // a user's settings yet)
+    sidebar_at: float,
+    pane_at: float,
+    // MYLA-1308: the moves waiting for a yes, and the last moves made
+    asking: bool,
+    ask: Plan,
+    undo: [Moved],
+    // MYLA-1310: the findings' panel (shown or not), and how often the
+    // files on disk are looked at (0: never; tests drive it by hand)
+    checks: findings.State,
+    checks_shown: bool,
+    watch_ms: int,
 }
 
 // The app for the repository at `root`, nothing read yet (`Msg.Load`
@@ -89,7 +143,12 @@ pub fun app_at(root: str) -> App {
     return App { root: root, settings: default_settings(), files: [], tasks: [], stamps: [:], pages: [], problems: [],
                  findings: [:], loading: false, failed: "", open: "", notice: "", sidebar: sidebar.sidebar_of(""),
                  board: board.board_of([]), pane: task_pane.empty_pane(), tree: wiki_tree.tree_of([]),
-                 page: wiki_page.no_page(), leaving: None, after_save: None, dirty: [:], new_file: new_file.closed_form([], []) }
+                 page: wiki_page.no_page(), leaving: None, after_save: None, dirty: [:], new_file: new_file.closed_form([], []), pane_before: 0.0,
+                 filter: no_filter(), bar: filter_bar.bar_of(no_filter()),
+                 search: search.search_of(""), history: no_history(), palette: false,
+                 sidebar_at: SIDEBAR_WIDTH as float, pane_at: PANE_WIDTH as float,
+                 asking: false, ask: plan(default_settings(), [], [], ""), undo: [],
+                 checks: findings.findings_of([]), checks_shown: false, watch_ms: 0 }
 }
 
 // The app over a board read already (the core's `load_board`): for tests
@@ -130,12 +189,24 @@ impl App {
         }
         self.sidebar.epics = counts.items()
         self.sidebar.total = self.tasks.len()
-        let shown = match self.sidebar.epic {
-            Some(e) => self.tasks.filter((t) => t.epic == e)
-            None => self.tasks
-        }
+        let f = self.filter
+        let shown = self.tasks.filter((t) => f.matches(t))
+        self.sidebar.epic = f.epic
+        self.bar.filter = f
+        self.bar.labels = values_of(self.tasks, (t) => t.labels)
+        self.bar.types = values_of(self.tasks, (t) => [t.type])
+        self.bar.priorities = values_of(self.tasks, (t) => [t.priority])
+        self.bar.shown = shown.count((t) => self.settings.statuses.contains(t.status))
+        self.bar.total = self.tasks.count((t) => self.settings.statuses.contains(t.status))
         let findings = self.findings
-        self.board.fill((status) => shown.filter((t) => t.status == status).map<CardInfo>((t) => card_of(t, findings.get_or(t.path, []).len())))
+        let settings = self.settings
+        let tasks = self.tasks
+        // the rules on moving the task in a file to a state, for the columns
+        let judge = (key: str, to: str) => match tasks.find((t) => t.path == key) {
+            Some(t) => can_move(settings, t, to)
+            None => Verdict.Refused("not a task of this board")
+        }
+        self.board.fill((status) => shown.filter((t) => t.status == status).map<CardInfo>((t) => card_of(t, findings.get_or(t.path, []).len())), judge)
         self.board.select(self.open)
         self.sidebar.status = self.status_line()
     }
@@ -160,6 +231,7 @@ impl App {
             by[f.file] = lines
         }
         self.findings = by
+        self.checks.lines = r.findings.map<(str, str)>((f) => (f.file, f.text))
         self.loading = false
         self.pane.findings = by.get_or(self.open, [])
         self.refresh()
@@ -179,11 +251,17 @@ impl App {
     }
 
     // The task in the file `key` opened in the pane, its file in the
-    // editor (in the mode the last task was shown in).
+    // editor (in the mode the last task was shown in); the task open
+    // already keeps its editor, unsaved changes and all.
     fun open_task(var self, key: str) {
+        let same = key == self.open && self.pane.editor.path == key
         self.open = key
         self.notice = ""
-        if let Some(t) = self.tasks.find((t) => t.path == key) {
+        if same {
+            if let Some(t) = self.tasks.find((t) => t.path == key) {
+                self.pane.show(t)
+            }
+        } else if let Some(t) = self.tasks.find((t) => t.path == key) {
             self.pane.open(self.root, t, self.settings, labels_in_use(self.tasks), self.pane.editor.mode, self.names_nothing())
         } else {
             self.pane.task = None
@@ -207,32 +285,24 @@ impl App {
     // Where a link or a reference leads, gone to.
     fun follow(var self, target: str, cx: Context<Msg, ()>) -> [Job] {
         match link_destination(self.settings.prefix, self.tasks, self.pages, exists_below(self.root), target) {
-            Task(key) => { self.open_task(key) }
-            Page(p) => { return self.open_page(p, cx) }
+            Task(key) => { return self.go(Place.Board(key), cx) }
+            Page(p) => { return self.go(Place.Wiki(p), cx) }
             Stay(why) => { self.notice = why }
         }
         return []
     }
+}
 
-    // A message of the sidebar: a move to another place is a leave.
-    fun on_sidebar(var self, m: sidebar.Msg, cx: Context<Msg, ()>) -> [Job] {
-        let jobs = self.sidebar.update(m, cx.map(Msg.Sidebar))
-        match m {
-            Epic(_) => { self.refresh() }
-            Reload => { return self.update(Msg.Load, cx) }
-            Show(s) => {
-                if s == sidebar.Section.Wiki && self.page.path.len() == 0 {
-                    let home = self.settings.wiki_home.strip_suffix(".md").unwrap_or("Home")
-                    return self.open_page(home, cx)
-                }
-            }
-            _ => {}
-        }
-        return jobs
-    }
+// The window's title: the board's name, where the window is, the filter.
+pub fun window_title(a: App) -> str {
+    let name = if a.settings.name.len() > 0 { a.settings.name } else { "Genbeya Lite" }
+    let words = a.filter.words()
+    let filter = if words.len() > 0 && a.sidebar.section == sidebar.Section.Board { f" — filtered: {words}" } else { "" }
+    return f"{name} — {place_words(a.place())}{filter}"
 }
 
 impl App {
+    // A message carried out (`update` marks the files left unsaved after it).
     fun handle(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
         match msg {
             Load => {
@@ -254,31 +324,51 @@ impl App {
                 self.problems.extend(b.problems)
                 self.refresh()
             }
-            Checked(r) => { self.take_report(r) }
+            Checked(r) => {
+                self.take_report(r)
+                return self.watching(cx)
+            }
             Failed(why) => {
                 self.loading = false
                 self.failed = why
                 self.refresh()
             }
             Sidebar(m) => {
-                if sidebar_leaves(self.sidebar.section, m) {
-                    return self.go(Leave.Sidebar(m), cx)
+                // a place left is the one shown before the sidebar changes
+                if let Show(sec) = m {
+                    return self.go(self.place_of(sec), cx)
                 }
-                return self.on_sidebar(m, cx)
+                if let Epic(e) = m {
+                    // an epic shows the board, from the wiki too: a place gone to
+                    self.filter.epic = e
+                    self.refresh()
+                    return self.go(self.place_of(sidebar.Section.Board), cx)
+                }
+                let jobs = self.sidebar.update(m, cx.map(Msg.Sidebar))
+                if m == sidebar.Msg.Reload {
+                    return self.handle(Msg.Load, cx)
+                }
+                return jobs
             }
             Board(m) => {
+                let jobs = self.board.update(m, cx.map(Msg.Board))
                 match m {
-                    Column(_, Select(key)) => {
-                        if key != self.open {
-                            return self.go(Leave.Open(key), cx)
+                    Column(_, Pick(keys)) => {
+                        if keys.len() > 0 {
+                            return self.go(Place.Board(keys[^1]), cx)
                         }
                     }
+                    Column(i, Dropped(key)) => {
+                        return self.move_keys(self.board.carried(key), self.board.columns[i].status, cx)
+                    }
+                    Column(_, MoveTo(key, to)) => { return self.move_keys([key], to, cx) }
+                    Column(_, Open(key)) => { return self.go(Place.Board(key), cx) }
                 }
-                return self.board.update(m, cx.map(Msg.Board))
+                return jobs
             }
             Pane(m) => {
                 if m == task_pane.Msg.Close {
-                    return self.go(Leave.Close, cx)
+                    return self.go(Place.Board(""), cx)
                 }
                 if m == task_pane.Msg.New {
                     return self.handle(Msg.NewTask, cx)
@@ -289,11 +379,7 @@ impl App {
             }
             Tree(m) => {
                 match m {
-                    Open(p) => {
-                        if p != self.page.path {
-                            return self.go(Leave.Page(p), cx)
-                        }
-                    }
+                    Open(p) => { return self.go(Place.Wiki(p), cx) }
                     Expand(_) => { return self.tree.update(m, cx.map(Msg.Tree)) }
                 }
             }
@@ -326,6 +412,38 @@ impl App {
                 return jobs
             }
             Created(c) => { return self.created(c, cx) }
+            Saved(s) => { return self.saved(s, cx) }
+            Bar(m) => { self.filtered(m) }
+            Find(m) => {
+                let jobs = self.search.update(m, cx.map(Msg.Find))
+                match m {
+                    Query(q) => { return self.go(Place.Search(q), cx) }
+                    Open(k) => { return self.open_hit(k, cx) }
+                    _ => {}
+                }
+                return jobs
+            }
+            Found(f) => {
+                if f.query == self.search.query {
+                    self.search.take(f.hits, f.done)
+                }
+            }
+            Do(d) => { return self.act(d, cx) }
+            Palette(on) => { self.palette = on }
+            Checks(m) => {
+                match m {
+                    Open(key) => { return self.go(Place.Board(key), cx) }
+                    Hide => { self.checks_shown = false }
+                }
+            }
+            Looked(l) => { return self.looked(l, cx) }
+            Asking(on) => { self.asking = on }
+            Confirm => {
+                self.asking = false
+                return self.carry_out(self.ask.asking, self.ask.to, cx)
+            }
+            SidebarAt(x) => { self.sidebar_at = x }
+            PaneAt(x) => { self.pane_at = x }
         }
         return []
     }
@@ -335,6 +453,7 @@ impl Model<Msg, ()> for App {
     fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
         let jobs = self.handle(msg, cx)
         self.mark_dirty()
+        self.fit_pane()
         return jobs
     }
 
@@ -346,12 +465,32 @@ impl Model<Msg, ()> for App {
                 ui.divider()
                 self.page.body(cx.map(Msg.Page))
             }
+        } else if self.sidebar.section == sidebar.Section.Search {
+            self.search.body(cx.map(Msg.Find))
         } else {
-            self.board.body(cx.map(Msg.Board))
-                .padding(top: 10, leading: 10, bottom: 0, trailing: 0)
+            ui.vstack(spacing: 0, alignment: .Leading) {
+                self.bar.body(cx.map(Msg.Bar))
+                self.board.body(cx.map(Msg.Board))
+                    .padding(top: 4, leading: 10, bottom: 0, trailing: 0)
+                if self.checks_shown {
+                    ui.divider()
+                    self.checks.body(cx.map(Msg.Checks))
+                }
+            }
         }
         let pane = if self.sidebar.section == sidebar.Section.Board { Some(self.pane.body(cx.map(Msg.Pane))) } else { None }
-        return shell(self.sidebar.body(cx.map(Msg.Sidebar)), content, pane, self.notice)
+        let cmds = commands_of(self.facts(), cx.map(Msg.Do))
+        var side = self.sidebar
+        side.commands = cmds
+        return shell(side.body(cx.map(Msg.Sidebar)), content, pane, self.notice, cx.bind(self.sidebar_at, Msg.SidebarAt),
+                     cx.bind(self.pane_at, Msg.PaneAt))
+            .commands(cmds)
+            .shortcut("ctrl+shift+p", cx.send(Msg.Do(Do.Palette)))
+            .command_palette(is_presented: cx.bind(self.palette, Msg.Palette), commands: cmds)
+            .alert(f"Move to {self.ask.to}?", self.ask.question, is_presented: cx.bind(self.asking, Msg.Asking)) {
+                ui.alert_button("Cancel", ui.no_action(), role: .Cancel)
+                ui.alert_button("Move", cx.send(Msg.Confirm), role: .Default)
+            }
             .alert("Unsaved changes", "The file has changes that aren't saved. Save them before you leave?",
                    is_presented: cx.bind(self.leaving != None, Msg.LeaveShown)) {
                 alert_button("Cancel", cx.send(.Leaving(.Cancel)), role: .Cancel)

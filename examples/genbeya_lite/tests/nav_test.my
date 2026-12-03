@@ -1,6 +1,6 @@
 // Leaving with unsaved changes, in the whole app on a copy of the fixture:
 // every way of leaving what is shown (a card, Close, Escape, a link, the
-// sidebar's Wiki and Reload, the wiki's tree) asks first, and each of the
+// sidebar's Wiki, the wiki's tree, back and forward, the palette) asks first, and each of the
 // alert's answers does what it says: Save writes and then goes, Discard
 // drops the edits and goes, Cancel (or Escape) stays with them. Then the
 // wiki's page edited the same way, and new tasks and pages made by the
@@ -12,6 +12,7 @@ import ui
 from std.window import Event, Modifiers, modifiers
 from ui import by, Role, TestApp
 from app.model import App, Msg
+from app.commands import Do
 from app.headless import driver
 import views.sidebar as sidebar
 from .fixture import fixture_copy
@@ -75,8 +76,10 @@ async fun the_sidebar_s_moves_ask_first() {
     // an epic picked on the board leaves nothing
     await t.press(by.label("Editor 6"))
     assert(!asking(t))
+    // a reload leaves nothing: the editor keeps its text
     await t.press(by.label("Reload"))
-    assert(asking(t))
+    await t.settle()
+    assert(!asking(t) && t.model().pane.editor.source.ends_with("Unsaved."))
 }
 
 #test
@@ -215,4 +218,24 @@ async fun a_new_page_is_made_and_opened() {
     await t.press(by.id("new-create"))
     await t.settle()
     assert(t.find(by.id("new-error")).label.contains("a file of that name is there already"))
+}
+
+#test
+async fun back_forward_and_the_palette_ask_first() {
+    let root = fixture_copy()
+    var t = driver(root, FILE, 1600, 900, 1.0).expect("driver")
+    // DEMO-2 opened from DEMO-4: back would lead to DEMO-4
+    await t.press(by.id("card-tasks/Board/DEMO-2.md"))
+    await t.key(.Char('e'), ctrl())
+    await t.press(by.role(Role.TextArea))
+    await t.key(.End, ctrl())
+    await t.send(Event.Text("Unsaved."))
+    await t.key(.Left, modifiers(false, false, true, false))
+    assert(asking(t) && t.model().open == "tasks/Board/DEMO-2.md")
+    await t.press(by.label("Cancel"))
+    // the palette's Open: the command's own action
+    t.rt.apply(Msg.Do(Do.Open("tasks/Board/DEMO-3.md")))
+    assert(asking(t))
+    await t.press(by.within(by.role(Role.Dialog), by.label("Discard")))
+    assert(t.model().open == "tasks/Board/DEMO-3.md" && t.model().dirty.len() == 0)
 }

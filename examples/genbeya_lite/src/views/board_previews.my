@@ -1,0 +1,123 @@
+// The previews of wave 2's board (MYLA-1308 to MYLA-1310), on the
+// fixture's tasks: the filter bar with chips, the search with hits, the
+// findings' panel, a column refusing a drag (and saying why), and the
+// whole window with the palette and with the alert of a move to done,
+// light and dark. `myla preview src/views/board_previews.my --root src`.
+// The samples are functions the picture tests use too.
+
+import ui
+from ui import View, Preview, DropState, preview, dark
+from core.filter import no_filter
+from core.search import Hit
+from app.model import App
+from app.moves import Plan
+import views.filter_bar as filter_bar
+import views.search as search
+import views.findings as findings
+import views.column as column
+from views.previews import sample_app, sample_column
+
+pub fun sample_bar() -> filter_bar.State {
+    var f = no_filter().toggled("ui")
+    f.text = "board"
+    f.type = "feature"
+    f.epic = Some("Board")
+    var b = filter_bar.bar_of(f)
+    b.labels = ["board", "docs", "ui"]
+    b.types = ["bug", "feature"]
+    b.priorities = ["high", "low"]
+    b.shown = 2
+    b.total = 11
+    return b
+}
+
+fun hit(kind: str, key: str, label: str, title: str, line: int, snippet: str) -> Hit {
+    return Hit { kind: kind, key: key, label: label, title: title, line: line, snippet: snippet, score: 1 }
+}
+
+pub fun sample_search() -> search.State {
+    var s = search.search_of("workflow")
+    s.take([hit("task", "tasks/Board/DEMO-2.md", "DEMO-2", "Show the workflow's columns side by side", 0, "Show the workflow's columns side by side"),
+            hit("task", "tasks/DEMO-1.md", "DEMO-1", "Welcome to the demo board", 9, "Read [[Guide/Workflow]] before moving a card."),
+            hit("page", "Guide/Workflow", "Guide/Workflow", "Workflow", 3, "The states are backlog, todo, in-progress, review and done.")], true)
+    return s
+}
+
+pub fun sample_findings() -> findings.State {
+    return findings.findings_of([("tasks/Board/DEMO-5.md", "tasks/Board/DEMO-5.md: warning: done with 1 unticked item"),
+                                 ("tasks/Board/DEMO-5.md", "tasks/Board/DEMO-5.md: warning: done without an '## Evidence' heading"),
+                                 ("tasks/Editor/DEMO-11.md", "tasks/Editor/DEMO-11.md: error: duplicate id DEMO-2")])
+}
+
+// The window with a task open and the palette showing its moves.
+pub fun sample_palette() -> App {
+    var a = sample_app("tasks/Board/DEMO-2.md", false)
+    a.palette = true
+    return a
+}
+
+// The window asking whether to move a task with open boxes to done.
+pub fun sample_asking() -> App {
+    var a = sample_app("tasks/Board/DEMO-2.md", false)
+    a.ask = Plan { to: "done", moving: [], asking: ["tasks/Board/DEMO-2.md"], question: "2 boxes are not ticked: move DEMO-2 to done anyway?", staying: [] }
+    a.asking = true
+    return a
+}
+
+// A column as a drag held over it that the rules refuse shows it.
+pub fun refusing_column() -> View {
+    var c = sample_column(3)
+    c.status = "review"
+    let s = DropState { active: true, over: true, accepts: false, index: -1 }
+    return column.looked(c.body(ui.context_for_tests()), s, "review needs an '## Evidence' heading: say what proves the work")
+        .padding(8)
+        .fill(alignment: .Top)
+        .background(.Window)
+}
+
+#preview("The filter bar", width: 900, height: 90)
+fun the_filter_bar() -> Preview {
+    return preview(sample_bar(), ())
+}
+
+#preview("The filter bar, dark", width: 900, height: 90)
+fun the_filter_bar_dark() -> Preview {
+    return preview(sample_bar(), ()).theme(dark())
+}
+
+#preview("The search", width: 600, height: 320)
+fun the_search() -> Preview {
+    return preview(sample_search(), ())
+}
+
+#preview("The search, dark", width: 600, height: 320)
+fun the_search_dark() -> Preview {
+    return preview(sample_search(), ()).theme(dark())
+}
+
+#preview("The findings", width: 700, height: 200)
+fun the_findings() -> Preview {
+    return preview(sample_findings(), ())
+}
+
+#preview("A column refusing a card", width: 260, height: 420)
+fun a_refusing_column() -> View {
+    return refusing_column()
+}
+
+#preview("The palette over the board", width: 1280, height: 800)
+fun the_palette() -> Preview {
+    return preview(sample_palette(), ())
+}
+
+#preview("Moving to done asks", width: 1280, height: 800)
+fun moving_to_done_asks() -> Preview {
+    return preview(sample_asking(), ())
+}
+
+#preview("Moving to done asks, dark", width: 1280, height: 800)
+fun moving_to_done_asks_dark() -> Preview {
+    var a = sample_asking()
+    a.sidebar.dark = true
+    return preview(a, ())
+}

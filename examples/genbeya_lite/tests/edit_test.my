@@ -14,6 +14,7 @@ from ui import by, Role, TestApp
 from core.frontmatter import lines_of
 from app.model import App, Msg
 from app.headless import driver
+from app.watch import look
 from .fixture import fixture_copy
 
 // The app on `root` with the task in `file` open.
@@ -210,8 +211,13 @@ async fun the_banner_s_answers_keep_theirs_or_mine() {
     t = await type_at_end(t, "My line.")
     let theirs = mine_base + "Their line.\n"
     let w = fs.write_to_file(path.join(root, file), theirs)
-    await t.settle()
+    // the app's look at the files on disk finds it (the window's job does
+    // this every half second; here by hand, as tests/watch_test.my does)
+    let m = t.model()
+    t.rt.apply(Msg.Looked(look(root, m.files, m.stamps)))
     assert(t.exists(by.id("conflict")))
+    // the task's fields show theirs; the source keeps mine
+    assert(t.model().pane.task.expect("task").text == theirs && t.model().pane.editor.source.ends_with("My line."))
     await t.press(by.id("compare"))
     assert(t.exists(by.id("on-disk")))
     // keep mine: the next save writes over theirs
@@ -223,7 +229,10 @@ async fun the_banner_s_answers_keep_theirs_or_mine() {
     t = await type_at_end(t, "More of mine.")
     let again = read(root, file) + "Theirs again.\n"
     let w2 = fs.write_to_file(path.join(root, file), again)
+    // this time a save finds it: the store refuses, the banner asks
+    await t.key(.Char('s'), ctrl())
     await t.settle()
+    assert(t.exists(by.id("conflict")) && read(root, file) == again)
     await t.press(by.id("theirs"))
     assert(t.model().pane.editor.source == again && read(root, file) == again && !t.exists(by.id("conflict")))
 }

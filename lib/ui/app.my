@@ -253,6 +253,8 @@ pub struct Runtime<S, M, D> {
     clock: int64,
     wake: int64,
     blits: [Blit],
+    // the window's title as a function of the model (`run_titled`)
+    title: Option<(S) -> str>,
 }
 
 // A runtime for `model` with `deps`, in a window of `width` by `height`
@@ -264,7 +266,7 @@ pub fun runtime<S: Model<M, D>, M, D>(model: S, deps: D, theme: Theme, face: Opt
                      have_body: false, element: no_element(), next_eid: 0, engine: engine(), nodes: [], ui: interaction(),
                      painter: painter(width, height, scale, face, theme.color(Color.Window)), width: width, height: height,
                      model_dirty: true, look_dirty: true, full: true, damage: [], pending: [], running: [:], keyed: [:],
-                     next_job: 0, rebuilds: 0, frames: 0, clock: 0i64, wake: NEVER, blits: [] }
+                     next_job: 0, rebuilds: 0, frames: 0, clock: 0i64, wake: NEVER, blits: [], title: None }
 }
 
 impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
@@ -523,6 +525,12 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
         }
         let n = await rt.drain()
         await rt.start_jobs(g)
+        if let Some(title) = rt.title {
+            let t = title(rt.model)
+            if t != w.title() {
+                w.set_title(t)
+            }
+        }
         if rt.dirty() {
             w.request_frame()
         }
@@ -537,6 +545,22 @@ pub async fun run_with<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, firs
     let w = window.open(o.title, o.width, o.height)?
     let (end, _) = await run_on(model, deps, o, first, w)
     return Ok(end)
+}
+
+// `run_on` with the window's title a function of the model, set again
+// whenever it changes (a filter, the page shown).
+pub async fun run_titled<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first: [M], win: Window, title: (S) -> str) -> (S, Window) {
+    let (w0, h0) = win.size()
+    var rt: Runtime<S, M, D> = runtime(model, deps, o.theme, face_of(o), w0, h0, win.scale())
+    rt.title = Some(title)
+    var w = win
+    w.set_title(title(rt.model))
+    rt.cx.waker = Some(w.waker())
+    for m in first {
+        rt.apply(m)
+    }
+    let done = await task.group(async (g: Group<()>) => await ui_loop<S, M, D>(rt, w, g))
+    return done
 }
 
 // The model run in a window of its own with the default options.

@@ -8,7 +8,7 @@ import std.path as path
 from core.task import Task
 from core.wiki import Index, Resolved, Page, page_names, resolve
 from core.body import is_external
-import views.sidebar as sidebar
+from app.history import Place
 
 #derive(Eq)
 pub enum Destination {
@@ -49,28 +49,22 @@ pub fun link_destination(prefix: str, tasks: [Task], pages: [Page], exists: (str
     return destination(prefix, tasks, pages, exists, target)
 }
 
-// The ways of leaving what the window shows, each a request the app
-// carries out through one guard (`guard`): while a file has unsaved
-// changes, it asks first.
+// The ways of leaving what the window shows, each carried out through one
+// guard (`guard`): while a file has unsaved changes, it asks first. Every
+// navigation is a place gone to through the app's door (a card, the
+// pane's Close and Escape, the sidebar, an epic from the wiki, the tree,
+// a link, a search's hit, the palette's Open) or a step back or forward.
 #derive(Eq)
 pub enum Leave {
-    // the task in this file opened (a card picked, a task made)
-    Open(str)
-    // the wiki's page at this path opened (the tree, a page made)
-    Page(str)
-    // a link or a reference followed
-    Follow(str)
-    // the task pane closed (Close, Escape)
-    Close
-    // a message of the sidebar that shows another place (Board, Wiki, an
-    // epic from the wiki, Reload)
-    Sidebar(sidebar.Msg)
+    Go(Place)
+    // back (true) or forward
+    Travel(bool)
 }
 
 // Every way of leaving, for the tests that each is guarded.
 pub fun every_way() -> [Leave] {
-    return [Leave.Open("tasks/X-1.md"), Leave.Page("Home"), Leave.Follow("X-1"), Leave.Close, Leave.Sidebar(sidebar.Msg.Show(sidebar.Section.Wiki)),
-            Leave.Sidebar(sidebar.Msg.Reload)]
+    return [Leave.Go(Place.Board("tasks/X-1.md")), Leave.Go(Place.Board("")), Leave.Go(Place.Wiki("Home")),
+            Leave.Go(Place.Search("x")), Leave.Travel(true), Leave.Travel(false)]
 }
 
 // What the guard decides: go now, or ask about the unsaved changes first.
@@ -90,27 +84,6 @@ fun with_unsaved_changes_every_way_of_leaving_asks() {
         assert(guard(true, w) == Go.Ask(w))
         assert(guard(false, w) == Go.Now(w))
     }
-}
-
-// Whether the sidebar's message `m` leaves the place shown: another
-// section, an epic picked from the wiki (it shows the board), a reload.
-pub fun sidebar_leaves(shown: sidebar.Section, m: sidebar.Msg) -> bool {
-    return match m {
-        Show(s) => s != shown
-        Epic(_) => shown != sidebar.Section.Board
-        Reload => true
-        Dark(_) => false
-    }
-}
-
-#test
-fun only_the_sidebar_s_moves_leave() {
-    assert(sidebar_leaves(sidebar.Section.Board, sidebar.Msg.Show(sidebar.Section.Wiki)))
-    assert(!sidebar_leaves(sidebar.Section.Board, sidebar.Msg.Show(sidebar.Section.Board)))
-    assert(!sidebar_leaves(sidebar.Section.Board, sidebar.Msg.Epic(Some("Editor"))))
-    assert(sidebar_leaves(sidebar.Section.Wiki, sidebar.Msg.Epic(None)))
-    assert(sidebar_leaves(sidebar.Section.Board, sidebar.Msg.Reload))
-    assert(!sidebar_leaves(sidebar.Section.Wiki, sidebar.Msg.Dark(true)))
 }
 
 // Whether the file `rel` is there below `root`.

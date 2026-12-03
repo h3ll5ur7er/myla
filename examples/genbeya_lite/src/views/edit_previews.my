@@ -9,6 +9,7 @@ from ui import Preview, preview
 from core.store import load_board
 from app.model import App, app_at, app_of
 from app.nav import Leave
+from app.history import Place
 import views.editor as editor
 import views.new_file as new_file
 
@@ -53,7 +54,7 @@ pub fun app_conflict() -> App {
 // Unsaved edits and a card picked: the question.
 pub fun app_asking() -> App {
     var a = app_dirty("tasks/Board/DEMO-4.md", editor.Mode.Source)
-    a.leaving = Some(Leave.Open("tasks/Board/DEMO-2.md"))
+    a.leaving = Some(Leave.Go(Place.Board("tasks/Board/DEMO-2.md")))
     return a
 }
 

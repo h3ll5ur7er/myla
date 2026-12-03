@@ -5,9 +5,9 @@
 // ctrl+s writes the source through the store (atomically, refused when
 // the file on disk isn't the text the edit was made to), a task box
 // ticked in the rendering and a change of a field are edits of the text
-// saved at once, and a file changed on disk is seen after each pause and
-// at each save: reloaded when nothing is unsaved, else a banner that asks
-// whose text to keep. What the parent must act on (a link followed, the
+// saved at once, and a file changed on disk (seen by the app's look at
+// the files, or by the store refusing a save) is reloaded when nothing is
+// unsaved, else shown in a banner that asks whose text to keep. What the parent must act on (a link followed, the
 // file now holding a new text) it finds in `out` (`take_out`): requests a
 // component can't send yet (MYLA-1324).
 
@@ -104,8 +104,7 @@ pub enum Msg {
     Toggle
     // the pause after the edit `n` is over
     Paused(int)
-    // look at the file on disk, and what it holds
-    Look
+    // what the file on disk holds, read after a save was refused
     OnDisk(Result<str, str>)
     // a task box of the rendering's line `n` (from 1) ticked
     Tick(int)
@@ -210,10 +209,8 @@ impl Model<Msg, ()> for State {
             Paused(n) => {
                 if n == self.edits {
                     self.show(self.source)
-                    return [self.look_job(cx)]
                 }
             }
-            Look => { return [self.look_job(cx)] }
             OnDisk(r) => {
                 match r {
                     Ok(disk) => {

@@ -49,7 +49,7 @@ pub fun sample_column(n: int) -> column.State {
     }
     var s = column.column_of("todo", cards)
     if n > 1 {
-        s.selected = cards[1].key
+        s.selected = [cards[1].key]
     }
     return s
 }
