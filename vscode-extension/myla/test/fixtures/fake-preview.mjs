@@ -21,7 +21,7 @@
 //   FAKE_PREVIEW_CHECK_ERROR=1    `check` prints a diagnostic and fails
 //   FAKE_PREVIEW_BUILD_ERROR=1    `preview` prints a diagnostic and fails before the hello
 //   FAKE_PREVIEW_IGNORE_QUIT=1    ignore `quit` and the end of stdin (to test the kill)
-//   FAKE_PREVIEW_LOG=file         append every line received to this file
+//   FAKE_PREVIEW_LOG=file         append `pid <pid>` and every line received to this file
 import { appendFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 
@@ -164,6 +164,7 @@ function handle(message) {
   }
 }
 
+if (env.FAKE_PREVIEW_LOG) appendFileSync(env.FAKE_PREVIEW_LOG, `pid ${process.pid}\n`);
 let buffered = "";
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (d) => {

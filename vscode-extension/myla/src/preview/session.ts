@@ -221,6 +221,11 @@ export class PreviewSession {
     return p && p.width > 0 && p.height > 0 ? { width: p.width, height: p.height } : undefined;
   }
 
+  /** The preview's own size (`#preview(width:, height:)`), else the default. */
+  previewSize(): Size {
+    return this.ownSize(this.current?.hello ?? this.pending?.hello) ?? DEFAULT_SIZE;
+  }
+
   /** The size the panel shows: its own, the preview's, else the default. */
   effectiveSize(): Size {
     return this.opts.size ?? this.ownSize(this.current?.hello ?? this.pending?.hello) ?? DEFAULT_SIZE;
