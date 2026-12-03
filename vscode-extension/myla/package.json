@@ -407,6 +407,11 @@
           ],
           "default": "follow",
           "description": "The theme a new preview panel shows its views in; the panel's toolbar changes it."
+        },
+        "myla.preview.font": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "A font file (`.ttf`, `.otf`, `.ttc`) the preview draws its text with (`myla preview --font`). Empty: the system's default family, else a bitmap font. `${workspaceFolder}`, `${userHome}` and `~` are expanded."
         }
       }
     }

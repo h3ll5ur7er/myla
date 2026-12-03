@@ -58,8 +58,8 @@ test("lines: a megabyte line in 64 KiB pieces", () => {
 });
 
 test("messages: the four kinds, and garbage reported not thrown", () => {
-  const hello = parseMessage('{"hello":{"protocol":1,"previews":[{"name":"a","line":3,"size":[10,20]}],"showing":"a"}}');
-  assert.deepEqual(hello, { hello: { protocol: 1, previews: [{ name: "a", title: "a", line: 3, width: 10, height: 20, kind: "view" }], showing: "a" } });
+  const hello = parseMessage('{"hello":{"protocol":1,"previews":[{"name":"a","title":"A","line":3,"column":1,"width":10,"height":20,"scale":null,"kind":"view"}],"showing":"a"}}');
+  assert.deepEqual(hello, { hello: { protocol: 1, previews: [{ name: "a", title: "A", line: 3, column: 1, width: 10, height: 20, kind: "view" }], showing: "a" } });
   const frame = parseMessage('{"frame":{"width":4,"height":2,"scale":2,"x":0,"y":0,"w":4,"h":2,"png":"AA=="}}');
   assert.ok("frame" in frame);
   assert.deepEqual(parseMessage('{"error":{"message":"boom","file":"a.my","line":3}}'), { error: { message: "boom", file: "a.my", line: 3 } });
@@ -129,9 +129,18 @@ test("keys: std.window's names from the browser's", () => {
 });
 
 test("--list: the listing's shapes", () => {
-  assert.deepEqual(parsePreviewList('{"previews":[{"name":"p","title":"P","line":2,"size":{"width":3,"height":4},"kind":"model"}]}'), [
-    { name: "p", title: "P", line: 2, width: 3, height: 4, kind: "model" },
-  ]);
+  // examples/ui_settings.my's, as build/myla prints it, and one with a scale; sizes and scale not given are null
+  assert.deepEqual(
+    parsePreviewList(
+      '[{"name":"settings_preview","title":"Settings","line":160,"column":1,"width":360,"height":520,"scale":null,"kind":"model"},' +
+        '{"name":"p","title":"p","line":3,"column":5,"width":null,"height":null,"scale":2,"kind":"view"}]',
+    ),
+    [
+      { name: "settings_preview", title: "Settings", line: 160, column: 1, width: 360, height: 520, kind: "model" },
+      { name: "p", title: "p", line: 3, column: 5, width: 0, height: 0, scale: 2, kind: "view" },
+    ],
+  );
+  assert.ok("invalid" in (parsePreviewList('{"previews":[]}') as object));
   assert.ok("invalid" in (parsePreviewList("oops") as object));
   assert.ok("invalid" in (parsePreviewList('[{"title":"no name"}]') as object));
 });
@@ -140,10 +149,10 @@ test("listPreviews runs `preview --list` and reads it", async () => {
   const list = await listPreviews(NODE, "/w/a.my");
   assert.ok(Array.isArray(list), JSON.stringify(list));
   assert.deepEqual(
-    list.map((p) => [p.name, p.title, p.line, p.width, p.height, p.kind]),
+    list.map((p) => [p.name, p.title, p.line, p.column, p.width, p.height, p.kind]),
     [
-      ["counter_at_three", "counter_at_three", 4, 200, 120, "view"],
-      ["settings_dark", "Settings, dark", 9, 380, 520, "model"],
+      ["counter_at_three", "counter_at_three", 3, 1, 200, 120, "view"],
+      ["settings_dark", "Settings, dark", 8, 1, 380, 520, "model"],
     ],
   );
   const missing = await listPreviews({ command: path.join(EXTENSION, "no-such-myla"), args: [] }, "/w/a.my");
@@ -246,13 +255,13 @@ test("the client ends a process that ignores quit: killed after the grace", asyn
 
 test(
   "the recorded session of the real process replays (tests/burn/data/preview/session-1.jsonl)",
-  { skip: !fs.existsSync(RECORDED) && "no recorded session yet: lane P (MYLA-1264) records tests/burn/data/preview/session-1.jsonl" },
+  { skip: !fs.existsSync(RECORDED) && "no recorded session: scripts/record_preview_session.py makes tests/burn/data/preview/session-1.jsonl" },
   () => {
     const records = fs
       .readFileSync(RECORDED, "utf8")
       .split("\n")
       .filter((l) => l.trim())
-      .map((l) => JSON.parse(l) as { dir: "in" | "out"; line: string });
+      .map((l) => JSON.parse(l) as { dir: "in" | "out"; ms: number; line: string });
     const out: FromProcess[] = [];
     // the process's lines as one stream in odd pieces, as a pipe gives them
     const stream = Buffer.from(records.filter((r) => r.dir === "out").map((r) => `${r.line}\n`).join(""));
@@ -268,6 +277,17 @@ test(
     assert.equal((out[0] as { hello: { protocol: number } }).hello.protocol, PROTOCOL_VERSION);
     const frames = out.filter((m) => "frame" in m).map((m) => (m as { frame: { width: number; height: number; x: number; y: number; w: number; h: number; png: string } }).frame);
     assert.ok(frames.length > 0, "a frame");
+    // the tree: nodes in order with their role, label and rectangle in points
+    const trees = out.filter((m) => "tree" in m).map((m) => (m as { tree: { nodes: { role: string; w: number }[] } }).tree);
+    assert.ok(trees.length > 0, "a tree");
+    for (const t of trees) assert.ok(t.nodes.length > 0 && t.nodes.every((n) => typeof n.role === "string" && n.w >= 0), JSON.stringify(t).slice(0, 200));
+    // a redraw sent is answered by a whole frame
+    const redraw = records.findIndex((r) => r.dir === "in" && JSON.parse(r.line).redraw === true);
+    if (redraw >= 0) {
+      const next = records.slice(redraw).find((r) => r.dir === "out" && r.line.startsWith('{"frame"'));
+      const f = (parseMessage(next!.line) as { frame: { x: number; y: number; w: number; h: number; width: number; height: number } }).frame;
+      assert.deepEqual([f.x, f.y, f.w, f.h], [0, 0, f.width, f.height]);
+    }
     for (const f of frames) {
       const png = Buffer.from(f.png, "base64");
       assert.deepEqual([...png.subarray(1, 4)], [80, 78, 71], "a PNG");

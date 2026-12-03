@@ -41,6 +41,8 @@ export interface SessionOptions {
   size?: Size;
   scale: number;
   resolveCli(): Toolchain | ToolMissing;
+  /** `--font` for the preview (`myla.preview.font`). */
+  font?: string;
   /** `--stdlib` for the check and the preview. */
   stdlib?: string;
   spawn?: Spawn;
@@ -198,7 +200,7 @@ export class PreviewSession {
   }
 
   private startProcess(cli: Toolchain, gen: number): void {
-    const command = previewCommand(cli, this.opts.file, { only: this.opts.preview }, { stdlib: this.opts.stdlib });
+    const command = previewCommand(cli, this.opts.file, { only: this.opts.preview }, { stdlib: this.opts.stdlib, font: this.opts.font });
     this.listener.log?.(`${command.command} ${command.args.join(" ")}`);
     const child = this.spawn(command.command, command.args, { cwd: this.cwd });
     const r: Running = { gen, shown: false, ending: false, client: undefined as unknown as PreviewClient };
@@ -208,7 +210,7 @@ export class PreviewSession {
       exit: (e) => this.onExit(r, e),
     });
     this.pending = r;
-    // read before the first frame, so it is painted with them (protocol.ts's ASSUMED)
+    // read before the first frame, so it is painted with them
     r.client.send({ theme: this.opts.theme });
     const size = this.opts.size ?? this.ownSize(this.current?.hello);
     if (size) r.client.send({ resize: { ...size, scale: this.opts.scale } });
@@ -327,13 +329,12 @@ export class PreviewSession {
   setSize(size: Size | undefined, scale: number): void {
     this.opts.size = size;
     this.opts.scale = scale;
-    this.refresh();
-    if (this.pending) this.pending.client.send({ resize: { ...this.effectiveSize(), scale } });
+    for (const r of [this.current, this.pending]) r?.client.send({ resize: { ...this.effectiveSize(), scale } });
   }
 
-  /** Asks the process showing for a whole frame: a `resize` with the same size. */
+  /** Asks the process showing for a whole frame (the panel's page was made again). */
   refresh(): void {
-    this.current?.client.send({ resize: { ...this.effectiveSize(), scale: this.opts.scale } });
+    this.current?.client.send({ redraw: true });
   }
 
   requestTree(): void {

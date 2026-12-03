@@ -1,20 +1,11 @@
-// The preview protocol of `myla preview file.my` (docs/Project/Editor-plan.md,
-// "myla preview"): one JSON object a line on the process's standard streams.
-//
-// THIS FILE IS THE ONE PLACE that fixes what the plan page's tables leave
-// open. Every assumption is marked `ASSUMED` below; when the process (MYLA-1264)
-// settles a detail, change it here and the client, the session, the panel and
-// the page follow. It imports nothing at run time, so the webview's script
-// shares it (the key names, the modifiers) with the extension.
-
-// ASSUMED of the process as a whole:
-// - it reads the messages sent before its first frame (the panel's `theme`
-//   and `resize`, written as it starts) before painting that frame;
-// - a `resize` with the size it already has repaints the whole picture (the
-//   panel asks so when its page is made again; a `{"redraw": true}` would say
-//   it plainly);
-// - it ends on `quit` and when its standard input closes, and the program it
-//   runs ends with it (no grandchild left when `myla preview` is killed).
+// The preview protocol of `myla preview file.my`, version 1, as the plan page
+// writes it (docs/Project/Editor-plan.md, "myla preview"; settled by MYLA-1264,
+// D365): one JSON object a line on the process's standard streams. Lines sent
+// before the first frame (the panel's theme and size, written as it starts the
+// process) count for it; `quit`, or the end of its input, ends it and the
+// program it runs. This file is the panel's one copy of the protocol; it
+// imports nothing at run time, so the webview's script shares it (the key
+// names, the modifiers) with the extension.
 
 /** The protocol version this panel speaks (`hello.protocol`). */
 export const PROTOCOL_VERSION = 1;
@@ -22,19 +13,17 @@ export const PROTOCOL_VERSION = 1;
 // --- to the process --------------------------------------------------------------
 
 /**
- * The modifier keys held, as std.window's text form writes a chord's prefix:
- * `ctrl`, `alt`, `shift`, `meta`, in that order, joined by `+` ("" for none).
- * ASSUMED: `"mods": "ctrl+shift"` (the plan names the field only).
+ * The modifier keys held, as std.window's text form writes them: `ctrl`,
+ * `alt`, `shift`, `meta`, in that order, joined by `+` ("" for none). The
+ * process reads them with keys and ignores them with the pointer (std.window's
+ * button events carry none); the page sends them with both.
  */
 export type Mods = string;
 
-/** A pointer's button, std.window's `button_name`: `left`, `middle`, `right`, `back`, `forward`, `button<n>`. */
+/** A pointer's button, std.window's `button_name`: `left`, `middle`, `right`, `back`, `forward` (`left` when left out). */
 export type ButtonName = string;
 
-/**
- * Pointer events, in points from the preview's top left.
- * ASSUMED: `button` is sent with `down` and `up` only; `mods` with all three.
- */
+/** Pointer events, in points from the preview's top left; `button` is read with `down` and `up` only. */
 export interface PointerMessage {
   pointer: "move" | "down" | "up";
   x: number;
@@ -44,8 +33,8 @@ export interface PointerMessage {
 }
 
 /**
- * A wheel or a touchpad at a point, in std.window's steps (`Event.Scroll`:
- * x to the right, y down, a wheel's notch is 1).
+ * The pointer moved to `x`, `y` (points), then a wheel's or a touchpad's
+ * std.window steps (`Event.Scroll`: x to the right, y down, a notch is 1).
  */
 export interface ScrollMessage {
   scroll: { x: number; y: number; dx: number; dy: number };
@@ -54,14 +43,13 @@ export interface ScrollMessage {
 /**
  * A key pressed or released, by std.window's `key_name`: a character's key is
  * that character (a letter in lower case, ' ' is `space`), the others their
- * name in lower case (`tab`, `enter`, `pageup`, `f5`).
- * ASSUMED: lower case as std.window's text form writes it; the plan's example
- * writes `"Tab"`.
+ * name in lower case (`tab`, `enter`, `pageup`, `f5`). Without `down`, the
+ * process presses and releases it; the page always says which.
  */
 export interface KeyMessage {
   key: string;
   mods: Mods;
-  down: boolean;
+  down?: boolean;
 }
 
 /** The characters a key press typed (std.window's `Event.Text`). */
@@ -70,8 +58,9 @@ export interface TextMessage {
 }
 
 /**
- * The panel's size picker. ASSUMED: `width` and `height` in points (the unit
- * of `#preview(width:, height:)`), `scale` the pixels per point (1 or 2).
+ * The panel's size picker: `width` and `height` in points (1 to 8192),
+ * `scale` the pixels per point (0 keeps the current one). The next frame is
+ * the whole picture, also for a resize to the same size.
  */
 export interface ResizeMessage {
   resize: { width: number; height: number; scale: number };
@@ -79,12 +68,18 @@ export interface ResizeMessage {
 
 export type ThemeName = "light" | "dark";
 
+/** The whole picture again in that theme (ignored by a preview that sets its own). */
 export interface ThemeMessage {
   theme: ThemeName;
 }
 
 export interface TreeRequest {
   tree: true;
+}
+
+/** The whole picture again in the next frame: the panel shown again. */
+export interface RedrawMessage {
+  redraw: true;
 }
 
 export interface QuitMessage {
@@ -100,6 +95,7 @@ export type ToProcess =
   | ResizeMessage
   | ThemeMessage
   | TreeRequest
+  | RedrawMessage
   | QuitMessage;
 
 /** Input forwarded from the canvas (what the page may send; the rest is the extension's). */
@@ -116,16 +112,17 @@ export function encode(message: ToProcess): string {
 export type PreviewKind = "view" | "model";
 
 /**
- * One `#preview` function, as `--list` and `hello.previews` give it.
- * ASSUMED: `{"name", "title", "line", "width", "height", "scale"?, "kind"}`
- * with `line` 1-based (the function's `fun` line); `size: {width, height}` and
- * `size: [w, h]` are read too. `width`/`height` are 0 when the attribute names
- * none (the panel then picks a size).
+ * One `#preview` function, as `--list` (a bare JSON array) and
+ * `hello.previews` give it: `{"name", "title", "line", "column", "width",
+ * "height", "scale", "kind"}`, `line` and `column` the `#preview` attribute's
+ * (1-based), the sizes in points and the scale the attribute's or `null`
+ * (here 0 and left out: the panel picks).
  */
 export interface PreviewInfo {
   name: string;
   title: string;
   line: number;
+  column: number;
   width: number;
   height: number;
   scale?: number;
@@ -137,23 +134,41 @@ export interface HelloMessage {
 }
 
 /**
- * The damaged rectangle of a frame, a PNG.
- * ASSUMED: every number is in pixels: `width`×`height` the whole picture,
- * `x`, `y`, `w`, `h` the rectangle the PNG covers; `scale` the pixels per
- * point, so the picture shows at `width / scale` CSS pixels.
+ * A frame that painted, a PNG of its damage: every number is pixels but
+ * `scale` (pixels a point): `width`×`height` the whole picture, `x`, `y`, `w`,
+ * `h` the rectangle the PNG covers, so the picture shows at `width / scale`
+ * CSS pixels. The first frame, and the next after a resize, a theme or a
+ * redraw, is the whole picture.
  */
 export interface FrameMessage {
   frame: { width: number; height: number; scale: number; x: number; y: number; w: number; h: number; png: string };
 }
 
-/** The semantic tree; its shape is lib/ui's (`tree_text`) and the panel only passes it on. */
-export interface TreeMessage {
-  tree: unknown;
+/** One node of the semantic tree (lib/ui's `Semantic`), its rectangle in points. */
+export interface TreeNode {
+  role: string;
+  label: string;
+  value: string;
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  depth: number;
+  disabled: boolean;
+  focused: boolean;
+  pressed: boolean;
+  hovered: boolean;
 }
 
-/** A runtime error; the process ends after it. ASSUMED: `file` may be relative to the previewed file's directory, `line` is 1-based, either may be missing. */
+/** The semantic tree in order, `{"nodes": [...]}`; the panel passes it on. */
+export interface TreeMessage {
+  tree: { nodes: TreeNode[] } | unknown;
+}
+
+/** A runtime error (`file` absolute, `line` and `column` 1-based); the process ends after it. */
 export interface ErrorMessage {
-  error: { message: string; file?: string; line?: number };
+  error: { message: string; file?: string; line?: number; column?: number };
 }
 
 export type FromProcess = HelloMessage | FrameMessage | TreeMessage | ErrorMessage;
@@ -204,6 +219,7 @@ export function parseMessage(line: string): FromProcess | Invalid {
         message: e.message,
         ...(typeof e.file === "string" ? { file: e.file } : {}),
         ...(isNum(e.line) ? { line: e.line } : {}),
+        ...(isNum(e.column) ? { column: e.column } : {}),
       },
     };
   }
@@ -211,22 +227,19 @@ export function parseMessage(line: string): FromProcess | Invalid {
   return { invalid: `unknown message ${Object.keys(value).join(", ") || "{}"}`, line: shown };
 }
 
-/** The previews of `--list`'s output or a hello: an array, or `{"previews": [...]}`. */
-export function parsePreviews(value: unknown): PreviewInfo[] | { invalid: string } {
-  const list = isObject(value) && Array.isArray(value.previews) ? value.previews : value;
+/** The previews of `--list`'s output or a hello: a JSON array (a size or scale not given is `null`). */
+export function parsePreviews(list: unknown): PreviewInfo[] | { invalid: string } {
   if (!Array.isArray(list)) return { invalid: "the previews are not a list" };
   const out: PreviewInfo[] = [];
   for (const item of list) {
     if (!isObject(item) || typeof item.name !== "string") return { invalid: "a preview needs a name" };
-    let width = isNum(item.width) ? item.width : 0;
-    let height = isNum(item.height) ? item.height : 0;
-    const size = item.size;
-    if (Array.isArray(size) && isNum(size[0]) && isNum(size[1])) [width, height] = [size[0], size[1]];
-    else if (isObject(size) && isNum(size.width) && isNum(size.height)) [width, height] = [size.width, size.height];
+    const width = isNum(item.width) ? item.width : 0;
+    const height = isNum(item.height) ? item.height : 0;
     out.push({
       name: item.name,
       title: typeof item.title === "string" && item.title ? item.title : item.name,
       line: isNum(item.line) ? item.line : 0,
+      column: isNum(item.column) ? item.column : 1,
       width,
       height,
       ...(isNum(item.scale) ? { scale: item.scale } : {}),
@@ -250,11 +263,11 @@ export function isToProcess(value: unknown): value is ToProcess {
   if (!isObject(value)) return false;
   if ("pointer" in value) return ["move", "down", "up"].includes(value.pointer as string) && isNum(value.x) && isNum(value.y);
   if ("scroll" in value) return isObject(value.scroll) && ["x", "y", "dx", "dy"].every((k) => isNum((value.scroll as Record<string, unknown>)[k]));
-  if ("key" in value) return typeof value.key === "string" && typeof value.down === "boolean";
+  if ("key" in value) return typeof value.key === "string" && (value.down === undefined || typeof value.down === "boolean");
   if ("text" in value) return typeof value.text === "string";
   if ("resize" in value) return isObject(value.resize) && ["width", "height", "scale"].every((k) => isNum((value.resize as Record<string, unknown>)[k]));
   if ("theme" in value) return value.theme === "light" || value.theme === "dark";
-  return value.tree === true || value.quit === true;
+  return value.tree === true || value.redraw === true || value.quit === true;
 }
 
 /** Where a frame goes on a canvas whose backing store is the picture's pixels. */
