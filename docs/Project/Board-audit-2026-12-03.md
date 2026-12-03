@@ -1,6 +1,6 @@
 # Board audit, 3 December 2026
 
-The owner asked for the board to be cleaned up before the editor work ([[Project/Editor-plan]]) starts: is every open task in the right column, and is every task in `review` implemented as promised? Eight auditors read each task and checked it against the repository at `05536ed0` (the code, the pinned tests, a reproducer where one was cheap; Windows and aarch64 by CI's runs). Nothing is moved to `done` here: that is the owner's word.
+The owner asked for the board to be cleaned up before the editor work ([[Project/Editor-plan]]) starts: is every open task in the right column, and is every task in `review` implemented as promised? Eight auditors read each task and checked it against the repository at `05536ed0` (the code, the pinned tests, a reproducer where one was cheap; Windows and aarch64 by CI's runs). The owner accepted the result the same day ([[#accepted]]).
 
 [TOC]
 
@@ -245,3 +245,7 @@ The ten tasks moved into `review` here (umbrellas whose children are built, and 
 | [[MYLA-184]] | A ratchet or a harvester for the compiler's test coverage (74 %, D109 wants 80 %) |
 | [[MYLA-863]] | A run on the 24-CPU Windows workstation; if clean, it is done |
 | [[MYLA-926]] | May qemu and Wine leave CI now that the native runners are green? |
+
+## Accepted
+
+On 2026-12-03 the owner accepted the audit: the 164 tasks proposed for `done` were moved there, each with a note, and the boxes CI's Windows runner had proved were ticked. The five tasks under "Waiting for the owner" and the ten moved into `review` by this audit stay in `review`.

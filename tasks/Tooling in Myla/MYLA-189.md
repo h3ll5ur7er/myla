@@ -2,7 +2,7 @@
 id: MYLA-189
 title: std.str, std.sort, std.char and format width/precision; the duplicated helpers
 type: improvement
-status: review
+status: done
 priority: medium
 labels: [stdlib]
 ---
@@ -20,3 +20,4 @@ Decided by D113 ([[MYLA-211]]), after [[MYLA-221]] (methods on builtin types, D1
 
 Checked 2026-12-02 (round 8, lane M, on `e70eda2`): most of this was done by later tasks, as ticked above with where it lives; what this round did is the `tools/` part. What is left is a compiler feature ([[MYLA-1082]]) and the compiler's own copies ([[MYLA-1081]]).
 
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

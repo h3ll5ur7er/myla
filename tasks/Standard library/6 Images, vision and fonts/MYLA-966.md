@@ -2,7 +2,7 @@
 id: MYLA-966
 title: "std.imageio: load and save any supported format"
 type: feature
-status: review
+status: done
 priority: medium
 labels: [stdlib, images]
 ---
@@ -31,3 +31,5 @@ Step 4 of [[Project/Standard-library-roadmap/Images-vision-and-fonts]]: the modu
 - **Measured** (shared 4-core x86-64, best of 7, `build/myla` with its embedded library): `myla check` of a program that `imageio.load`s a file and prints its size 81 ms, against 35 ms for the same through `png.decode` alone (58 ms importing the seven codecs directly, 5 ms for `print("hi")`); `myla build` 426 against 180 ms, binaries 352 against 108 KB. With `--stdlib lib`: 83 against 33 ms to check, 405 against 181 ms to build.
 - **Docs and example:** [[Language/Standard-library/Imageio]] (its doc block runs and prints its output), the row on [[Language/Standard-library]], `## std.imageio` in both copies of the skill's `reference/stdlib.md`, `examples/image_formats.my` (registered in `test_examples_run.py` and `test_examples_compile.py`, which pass for it).
 - **Found:** besides the `impl Format` one above, a parameter named `format` breaks every f-string in its function (`fun f(format: str) -> str { return f"x {format}" }` is `type error: cannot call a value of type 'str'`: f-strings call `format` by name, and the parameter hides it). Neither is filed yet.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

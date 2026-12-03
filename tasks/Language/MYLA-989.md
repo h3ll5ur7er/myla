@@ -2,7 +2,7 @@
 id: MYLA-989
 title: "A variant by its name alone where its enum is expected"
 type: feature
-status: review
+status: done
 priority: medium
 labels: [language, parser, checker, gui]
 ---
@@ -42,3 +42,5 @@ Details chosen where the task left them open:
 - **Self-hosted tests:** six of the parser's error-recovery cases fed it `.b[0]`, which was an error and now is an implicit variant: their expectations updated (`myla test selfhost/parser.my` 214/214); `myla test selfhost/checker.my` 1078/1078.
 - **Docs:** [[Language/Structs-enums-and-match]] "A variant by its name alone" (a checked example, also built natively), `Grammar.md`, the skill (`SKILL.md`'s habits table, `reference/syntax.md`, `reference/builtins.md`, both copies identical), `examples/calls.my` uses `.Regular`/`.Bold`.
 - **Bootstrap:** fixed point reached (35536740 bytes); `selfhost/embedded_std.my` unchanged.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

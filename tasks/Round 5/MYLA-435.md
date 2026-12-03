@@ -2,7 +2,7 @@
 id: MYLA-435
 title: "A failing expect points at its caller"
 type: improvement
-status: review
+status: done
 priority: low
 labels: [std, diagnostics]
 ---
@@ -85,3 +85,5 @@ Reopened by [[Project/Review-2026-11-17]]: section 2 names the blocker, and its 
 The interpreter kept the caller's position as the frame's hidden variable `%caller`, which took the first place where `frame_env` looked for `%env`, so a generic tracked function's operators were untyped: `lt(18446744073709551615u64, 2u64)` was `true` and a `uint64` printed `-1` ([[Project/Review-2026-11-17]], H6). A function's outermost scope (`RtFrame`) now has two named slots, `env` and `caller` ([[selfhost/interp.my]]: `frame_env`, `frame_caller`, `bind_types`, `bind_caller`, `note_caller`, `failure_at`, a lambda's capture in `eval_lambda` and `call_closure`).
 
 **Evidence.** The review's `track_caller_generic.my` interpreted `true -1 true -1 0.3 0.3 200` before (the last line natively `integer overflow`), now as natively; the parity program `track_caller_generic` ([[tests/burn/test_compiler_parity.py]], pinned: a lambda inside a tracked generic function, one calling another, a generic type's methods) failed interpreted before and passes; `test_track_caller_reports_the_callers_position` and the error corpus's `#track_caller` files pass. The suites are [[MYLA-792]]'s.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

@@ -2,7 +2,7 @@
 id: MYLA-797
 title: "R7-8 XML stream reader: a cut multi-byte character (H10), the quadratic DOCTYPE"
 type: bug
-status: review
+status: done
 priority: high
 labels: [xml, round-7]
 ---
@@ -51,3 +51,5 @@ Suites:
 Accepted by the owner on 2026-11-18 as D293 ([[MYLA-857]]'s proposal).
 
 See [[MYLA-857]]: whether `read_event` may be called again after an `Io` error. Built: yes.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

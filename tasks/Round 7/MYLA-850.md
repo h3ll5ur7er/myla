@@ -2,7 +2,7 @@
 id: MYLA-850
 title: "A NaN map key's `cannot hash NaN` points into std/hash.my, not at the program's line"
 type: bug
-status: review
+status: done
 priority: low
 labels: [runtime, interpreter, native, stdlib, round-7]
 ---
@@ -39,3 +39,5 @@ A NaN inside a list or an enum key (an `Option` too), and `x.hash(h)` called by 
 - **Suites**: `test_float_keys` and `test_float_print` on aarch64 (qemu), wasm32 (Node) and x86_64-windows (Wine) by `scripts/test-target.py`; `test_lazy_std`; `std.hash`, `std.map` and `std.set` cases interpreted and `--native`; the bootstrap's fixed point.
 
 Functions changed in [[selfhost/interp.my]] (the Interpreter lane's): `place_of`, `eval_index`, `eval_builtin_call`'s `B_CONTAINS` and `B_REMOVE` arms, `eval_map_lit`; new `nan_key_at`, `nan_key`, `any_nan_key`. In [[selfhost/lower.my]]: `key_operand`; new `nan_key_check`.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

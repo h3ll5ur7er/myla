@@ -2,7 +2,7 @@
 id: MYLA-992
 title: "std.task: a task group that tasks are added to while it runs"
 type: feature
-status: review
+status: done
 priority: medium
 labels: [stdlib, concurrency, runtime, gui]
 ---
@@ -78,3 +78,5 @@ Built as proposed, all in `lib/std/task.my` (section "task groups"): `TaskId`, `
 - **Stress program** `tests/burn/concurrency_stress/t35_task_group.my`, registered in `test_concurrency_stress.py`: 2,000 tasks spawned in bursts while `next` takes results (each once, with its id); every third of 600 cancelled as spawned (each cancel that said true reached a sleeper that saw it, nothing slept its 20 s); 8 tasks spawning 50 each through copies of the handle beside the body's 100 (the end waits for all 500); a limit of 4 kept over 300 tasks; the group's own task cancelled with 500 sleepers and 10 spawned later (all cancelled, at once); "the latest wins" by key. Same output interpreted (default, `fifo`, `seed:1..3`), natively 75 of 75 runs over 1, 2, 4, 8, 16 workers, `MYLA_THREADS=1` in the four orders, and aarch64 under qemu on 1 and 4 workers.
 - **Cost** (x86-64, the machine's 4 CPUs shared with 13 other lanes): 100,000 tasks each yielding once, spawned one by one and collected with `next`: 92 to 190 ms on 1 worker, 158 to 490 ms on 4; `task.all` of the same 215 to 302 ms; peak RSS of the group alone 13 MB (slots are reused: as many as ran at once). No measurement asks for a primitive.
 - **Docs**: `Task.md` has a "Task groups" section with a tested program (keyed jobs: "the latest wins" with a debounce, and a limit), the table and how it works; [[Language/Concurrency]] points to it. The skill's `reference/stdlib.md` doesn't list the group yet: the skill is lane B's this round, so the coordinator or B adds a line (`task.group(body)`, `Group<T>`: `spawn`, `cancel`, `cancel_all`, `next`, `wait`, `len`; `group_with(group_options().limit(n).discard(), body)`).
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

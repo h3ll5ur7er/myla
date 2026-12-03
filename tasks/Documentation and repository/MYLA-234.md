@@ -2,7 +2,7 @@
 id: MYLA-234
 title: "A tutorial and a Why Myla page"
 type: feature
-status: review
+status: done
 priority: medium
 labels: [docs, tutorial]
 ---
@@ -32,3 +32,5 @@ The chapter plan, following the examples' reading order of [[Getting started]] (
 - The pages: [[Tutorial]] (the index) and its 11 chapters, [[Why Myla]] (the motivation: values, the checker, two runners, few dependencies, self-hosting, concurrency, what Myla is not); [[Getting started]] and [[Home]] link to both.
 - Every program is tested: 32 `myla` blocks (2 `myla fragment` for the two-file module example, run by hand: `build/myla run main.my` beside `geometry.my` prints `4`). Each was checked, run in the interpreter against its `// output:` and built and run natively with the same output (the checks `tests.burn.test_doc_blocks` makes, run on these pages alone while writing them: `32 blocks, 0 bad`), and `build/myla test` of chapter 9's program passes its 5 cases. Mistakes the check caught while writing: `int` has no `abs` method, `char` no `to_string`, a struct literal in a `for` head needs parentheses (now said in chapter 8), byte and vowel counts.
 - For [[MYLA-159]] (lane X): the website builds its docs from the Language pages; showing the tutorial there is a change in `website/scripts/content.mjs`, not made here.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

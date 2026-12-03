@@ -2,7 +2,7 @@
 id: MYLA-584
 title: "A program's own std/ directory gets the standard library's privileges in the checker"
 type: bug
-status: review
+status: done
 priority: medium
 labels: [checker, loader, round-6]
 ---
@@ -52,3 +52,5 @@ The owner took the review's decision 1 (D255): a folder named `std` at a program
 
 - Before (BASE `fe30af6`): `own_std_process/main.my` (an empty `exit` in its `std/process.my`) checked `ok`, printed `0` and `ERR: VUnit` interpreted and segfaulted natively; `own_std_rt_collision/m2.my` checked `ok` (and failed to build with `module id collision 'std$fmt'`, per the review).
 - After: both, and `main_cancel.my`, are the module error above at their import; `tests.burn.test_modules` (8 tests), `test_raw_memory` and `test_lazy_std` pass. The suites: [[MYLA-790]]'s evidence.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

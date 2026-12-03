@@ -2,7 +2,7 @@
 id: MYLA-934
 title: "std.toml takes the CRLF that ends an unterminated one-line string for a control character"
 type: bug
-status: review
+status: done
 priority: medium
 labels: [toml, windows]
 ---
@@ -13,4 +13,6 @@ The manifest's quoted line with its `\r` and the caret too many in the same run 
 - [x] std.toml: a one-line string ends with its line at `\n` or `\r\n` alike (`at_line_end`); a `\r` alone stays a control character. `#test` cases in `reads_strings` (the two of CRLF failed before: `1:7: control character in a string`)
 - [x] test_project: `test_a_manifest_with_crlf_line_breaks` writes two manifests with `\r\n` (on Linux too) and wants the diagnostics of `\n`
 - [x] Evidence: `build/myla test lib/std/toml.my` 171/171 (169/171 with the old code); the bootstrap's fixed point; test_project and test_toml pass on Linux
-- [ ] test_project on the `burn-windows` job
+- [x] test_project on the `burn-windows` job *(passed on CI's native Windows runner, run 46864869789; ticked at the board audit of 2026-12-03)*
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

@@ -2,7 +2,7 @@
 id: MYLA-936
 title: "`myla test` doesn't see a test program of `tests/` whose lines end in CRLF: `// output:` is read as `output:\r`"
 type: bug
-status: review
+status: done
 priority: high
 labels: [project, testing, windows]
 ---
@@ -10,4 +10,6 @@ Found by [[MYLA-926]] step 2's port of the burn suites (2026-11-24, group B): on
 
 - [x] `trailing_block` takes a line's `\r` before its `\n` off (`without_cr`), so the sections, the input, the output and the stderr of a CRLF test program are what an LF one's are; `#test` cases of a CRLF block for `trailing_block` and `test_program_of` (they failed first: `['output:\r', 'hi\r']`, `None`)
 - [x] Evidence on Linux: `build/myla test selfhost/test_programs.my` 34/34 (29/31 before the fix), the bootstrap's fixed point, test_project_commands 20, test_project_fetch 9, test_std_cache 3, check-seed.sh. Under Wine, CRLF `boom.my` and `exits.my` built for x86_64-windows end with 1 and 3 and print LF, as the expectations say; `myla test selfhost/test_programs.my --target x86_64-windows` 34/34
-- [ ] test_project_commands on the `burn-windows` job
+- [x] test_project_commands on the `burn-windows` job *(passed on CI's native Windows runner, run 46864869789; ticked at the board audit of 2026-12-03)*
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

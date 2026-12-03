@@ -2,7 +2,7 @@
 id: MYLA-791
 title: "R7-2 Lowering and ANF: `m.contains(k())` (H4), async place writes (H5, M11), aarch64 --checked big functions (M3), runtime label names (M5)"
 type: bug
-status: review
+status: done
 priority: high
 labels: [lowering, native, round-7]
 ---
@@ -45,3 +45,5 @@ Each item's test failed at the base (`fe30af6`) and passes after; the details ar
 - **The cost**: the compiler's own `stage3.s` 29,400,321 → 29,409,234 bytes (+0.03 %, the held paths of D193's timing); its self-compile time best of 3 3.05 s (base) against 3.08 s (this branch), at load 3, within the machine's noise. A function smaller than 800 KB has the same aarch64 code as before.
 - **Bootstrap**: byte-identical fixed point (29,409,234 bytes); `scripts/check-seed.sh` passes with `selfhost/embedded_std.my` committed. No seed change: nothing new to the seed.
 - **Suites**: `scripts/test.sh fast` 1,029 tests OK; `test_compiler_parity`, `test_selfhost_codegen`, `test_selfhost_cases`, `test_generated_writes`, `test_generated_reads`, `test_error_corpus`, `test_test_native`, `test_selfhost_interp` (756 tests) OK but `test_children_run_in_parallel`, the known timing test, at load 20 (alone afterwards: OK); `scripts/test-target.py` aarch64-linux and wasm32-wasi with `test_compiler_parity`, `test_selfhost_codegen`, `test_generated_writes`, `test_label_names`, and the three targets with `test_async_place_writes` and `test_overflow`: all pass but the same timing test on aarch64 (alone: OK); the cases of `selfhost/anf.my` (21) and `selfhost/lower.my` (159). The full `scripts/test.sh` (1,800 tests, 1,774 s): only `test_children_run_in_parallel` fails (alone afterwards at load 6.5: OK).
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

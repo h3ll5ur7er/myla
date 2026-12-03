@@ -2,7 +2,7 @@
 id: MYLA-155
 title: Language server - Git dependencies of a checkout, and myla.toml documents
 type: improvement
-status: review
+status: done
 priority: low
 labels: [lsp, project-tool]
 ---
@@ -20,3 +20,5 @@ Checked at `e70eda2` first: both still held ([[Architecture/Editor-tooling]] sai
 - Tests written first in `tests/burn/_lsp_scenarios.py`'s `ProjectScenarios`: `test_a_file_of_a_git_checkout_resolves_with_the_project_that_fetched_it` failed with `cannot resolve import 'shade'`, `test_an_open_manifest_is_checked_itself` with the manifest checked as Myla (`expected a declaration (struct/actor/fun/…`). After: both pass, for the server built by `myla_tool` and the self-hosted build (`TestMylaLspProjects`, `…SelfHosted`: 22 tests); the whole `tests.burn.test_lsp` passes (177 tests, 147 s). `build/myla test tools/lsp/projects.my` 7/7 (3 new cases of `checkout_root`), `tools/lsp/server.my` 8/8 (2 of `is_manifest`).
 - Not run: the extension's own `npm run typecheck`/tests (no `node_modules` here); the change is one `DocumentFilter` entry.
 - [[Architecture/Editor-tooling]] says both.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

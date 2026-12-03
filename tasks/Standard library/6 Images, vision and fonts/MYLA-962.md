@@ -2,7 +2,7 @@
 id: MYLA-962
 title: "std.jpeg: baseline and progressive decoding"
 type: feature
-status: review
+status: done
 priority: medium
 labels: [stdlib, images, jpeg]
 ---
@@ -39,3 +39,5 @@ Branch `stdlib/MYLA-962` over `088e285`, 2026-11-25.
 - **Checked against Pillow** with a coefficient-level writer (a test script, not committed) that makes files Pillow can't: any sampling factors libjpeg upsamples (3x1, 1x3, 4x2, 2x4, luma smaller than chroma, 4 components), random component ids, 8- and 16-bit DQT, optimal, standard and deep Huffman tables (codes up to 16 bits), restart intervals of 1 to 7 MCUs, sequential scans interleaved or one a component, and random progressive scripts (spectral bands, successive approximation down to 0, interleaved DC, EOB runs, refinement), JFIF, no marker, and Adobe 0, 1 and 2 (so YCCK too): about 7,000 files, every one Pillow's pixels; and 1,200 Pillow files (all qualities, subsamplings, progressive, optimize, restarts, gray, RGB, CMYK). No difference.
 - **Fixed:** broken scans now decode as libjpeg does, not as zero bits to the end: once an interval's data runs out the rest of its MCUs are left (gray in a sequential scan), restart markers out of turn are resynchronised as `jpeg_resync_to_restart` does, and a component no scan reaches is gray (128) instead of 0. Test `decodes_what_is_left_as_libjpeg_does` (five broken files, Pillow's pixels); over 288 random damaged files (cuts, dropped bytes, flipped bits in a scan; Pillow with `JSIMD_FORCENONE=1`) Pillow and std.jpeg now agree on 196 where they agreed on 102 (13 were `Truncated` errors), the rest being bad Huffman codes (`Corrupt` here) and progressive files cut between scans (libjpeg's block smoothing).
 - **Left:** a bit pattern that is no Huffman code is `Corrupt` (libjpeg warns and takes symbol 0 after 17 bits); libjpeg-turbo's SIMD IDCT wraps wild coefficients at 16 bits; block smoothing.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

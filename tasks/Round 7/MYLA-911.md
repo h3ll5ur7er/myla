@@ -2,7 +2,7 @@
 id: MYLA-911
 title: "Print a float's shortest digits without reading candidates back (Schubfach or Ryū)"
 type: improvement
-status: review
+status: done
 priority: low
 labels: [runtime, numerics, performance, round-7]
 ---
@@ -159,3 +159,5 @@ The patch of `lib/std/rt.my` (against `e70eda2`):
  // decimal exponent (`at`, one more when rounding carried into a new digit).
  fun decimal_digits(x: float64, at0: int64, n: int64) -> (uint64, int64) {
 ```
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

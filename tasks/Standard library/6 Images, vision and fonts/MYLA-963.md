@@ -2,7 +2,7 @@
 id: MYLA-963
 title: "std.jpeg: baseline encoding"
 type: feature
-status: review
+status: done
 priority: low
 labels: [stdlib, images, jpeg]
 ---
@@ -34,3 +34,5 @@ Branch `stdlib/MYLA-963` (rebased onto `claude/stdlib-image-vision-plan-gm6jy5` 
 - **Docs:** [[Language/Standard-library/Jpeg]] (intro, the function's row, `## Encoding` with a doc block that runs, what it writes, each step as libjpeg does it, speed, tests), the row on [[Language/Standard-library]], the std.jpeg section of both copies of the skill's `reference/stdlib.md`.
 - **For the integrator:** std.imageio's private `encode_jpeg` (MYLA-966) can now be `return Some(jpeg.encode(img, quality, jpeg.Subsampling.S420))`; with that change in a scratch copy, `lib/std/imageio.my`'s 86 cases pass natively. Not done here (not this task's file). `selfhost/embedded_std.my` not regenerated (the lane rules).
 - Shared private helpers: none needed; the decoder's tables (`natural_order`, `luma_quant`, `chroma_quant`, `std_huffman`, `scaled_quant`) are used as they were, and the decoder's code is unchanged.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

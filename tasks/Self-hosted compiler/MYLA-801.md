@@ -2,7 +2,7 @@
 id: MYLA-801
 title: "Checker: an async method in a trait's impl is accepted and called without `await` (H3)"
 type: bug
-status: review
+status: done
 priority: high
 labels: [checker, traits, concurrency, round-7]
 ---
@@ -40,3 +40,5 @@ D256: `async` on a trait impl's method is refused where the trait's method isn't
 
 - Before (BASE `fe30af6`): `myla check` of the reproducer and of the same with a user trait `trait Size { fun size(self) -> int }` and `async fun size` printed `ok`.
 - After: both are the type error above, at the method; `tests.burn.test_error_corpus` and `tests.burn.test_operator_traits` pass. No module of `lib/std` has such a method (the bootstrap and `myla test` of the library's modules pass unchanged).
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

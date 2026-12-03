@@ -2,7 +2,7 @@
 id: MYLA-195
 title: myla.lock stores URLs as written; myla new --lib
 type: improvement
-status: review
+status: done
 priority: low
 labels: [project-tool]
 ---
@@ -22,3 +22,5 @@ Checked at `e70eda2` first. The second point was done already: `myla new --lib <
 - `test_project.test_git_repository_spelt_differently_is_one_version`, written first: before, `manifest error: two versions of package 'util': git ../repos/./util/ … and git ../repos/x/../util (required by geo)`; after, `unlocked util git {root}/repos/util`, `file:///srv/x/../far.git` as `file:///srv/far.git`, `https://example.org/a/../net.git` unchanged, and a lock entry spelt `{root}/repos/../repos/util` current (`missing util git {root}/repos/util …`).
 - `tests.burn.test_project`, `test_project_fetch` (58 tests) and `test_project_commands` (20) pass; `scripts/bootstrap.sh`: byte-identical fixpoint.
 - [[Architecture/Project-tool]]: the `git` key and the paths paragraph say so.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

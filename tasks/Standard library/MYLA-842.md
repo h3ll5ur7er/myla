@@ -2,7 +2,7 @@
 id: MYLA-842
 title: "static_files checks a file before the server opens it: one swapped for a FIFO in between still blocks a worker"
 type: bug
-status: review
+status: done
 priority: low
 labels: [stdlib, http, fs, security]
 ---
@@ -33,3 +33,5 @@ Accepted by the owner on 2026-11-19 as D309.
 - **Before**: `test_http.TimeLimits.test_what_the_server_opens_is_what_it_checks` with the old `fs.open` in `opened_file`: both forms `TimeoutError: timed out` (the FIFO's request, a one-worker server, `MYLA_THREADS=1`, 3 s).
 - **After**: the FIFO and the link (through a handler's `Response.file`) are 404 within the test's 2 s bound and a regular file is 200, interpreted and built. `test_fs.DirectoryParity.test_opens_that_neither_wait_nor_follow` (a FIFO opened at once, a link at the end `Other(40)`, one before it followed). std.fs's cases of the two options and std.platform's case of the Linux bits; `test_platform_primitives`' invalid bit is 256 now (64 is a bit of its own).
 - **Targets**: as MYLA-841's (aarch64 and wasm32 run the fs test; under Wine it is excused with the link tests, `_WINE_LINKS`). Windows' refusal of a link at the end is in the Windows runner's `files/links` case (`no_follow` of a symbolic link: `Other(40)`), which only CI's `windows-latest` job runs.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

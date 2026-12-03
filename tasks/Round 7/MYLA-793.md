@@ -2,7 +2,7 @@
 id: MYLA-793
 title: "R7-4 Parser and loader: #test text in a body (M9), long chains (M10), lazy positions, path identity, a guard on the check's cost"
 type: bug
-status: review
+status: done
 priority: medium
 labels: [parser, loader, round-7]
 ---
@@ -37,3 +37,5 @@ Accepted by the owner on 2026-11-18 as D279 to D283 (proposal 1 is D279, 2 D280,
 3. **D186's note.** Built: read as a call, the note goes with an error that starts at the callee or its type arguments, not with one in the call's arguments alone. Alternative: drop it where the callee is a generic function with as many type parameters, which the loader can't know.
 4. **A root through a symbolic link.** Built: the driver takes the root as the entry spells it when the two are one directory by device and file number. Alternative: a `realpath` primitive and every path resolved (diagnostics would show resolved paths).
 5. **The guard's headroom.** Built: 10 percent over today's counts, check and run. Alternative: 5 percent, which ordinary growth of the checker would trip more often.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

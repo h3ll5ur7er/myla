@@ -2,7 +2,7 @@
 id: MYLA-718
 title: "gen_main ignores a failed write of its output: a full disk gives an empty .s and status 0"
 type: bug
-status: review
+status: done
 priority: medium
 labels: [toolchain, bootstrap]
 ---
@@ -31,3 +31,5 @@ build/myla build p.my -o p && ./p > /dev/full; echo $?        # runtime error: w
 ### Proposed decision (D322)
 
 | D322 | 2026-12-02 | *(proposed)* **A dropped `Result` is a warning**: an expression statement whose value is a `Result` (`write(1, s)`, `fs.remove_file(p)`) gives `warning[unused_result]: this 'Result' is dropped: an error would go unnoticed`, with the help `match it, pass it on with '?', or write 'let _ = …' to drop it on purpose`; `#allow(unused_result)` silences it on a function or impl, as `#allow(primitive)` does (D161). An `Option` or another value stays silent | MYLA-718: `write(1, asm)` compiled without a word and a full disk passed for a compile. Rust's `#[must_use]` on `Result` and Swift's unused-result warning do the same; Myla has no attribute on types to choose, and `Result` is the one type whose dropping loses an error. A warning, not an error, so existing programs still build; `let _ = …` is already the idiom (`lib/std/imgproc.my`). Follow-up: [[MYLA-1010]] |
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

@@ -2,7 +2,7 @@
 id: MYLA-795
 title: "R7-6 Router and JSON: static_files on Windows (H8), JSON numbers (H9), patterns (M14)"
 type: bug
-status: review
+status: done
 priority: high
 labels: [http, json, security, round-7]
 ---
@@ -46,3 +46,5 @@ Accepted by the owner on 2026-11-18 as D284 to D289 (proposals 1 to 6 in order).
 6. **JSON numbers keep 800 significant digits and a sticky one** (built), any length accepted. Alternatives: refuse a number past N digits as a `Syntax` or `OutOfRange` error (Python's `int()` refuses past 4,300 digits, its `json` takes floats of any length); make std.num's `f64_literal_bits` subquadratic (the digits in chunks of 9, a division of its own), which the cap makes unnecessary for std.json.
 
 Filed: [[MYLA-841]] (where a link leads, for proposal 1), [[MYLA-842]] (the check and the server's open are two steps: a file swapped for a FIFO between them still blocks the open), [[MYLA-843]] (`parse_float` takes bignum arithmetic for every number: 300 kB of `1e-300` in JSON parse a thousand times slower than 300 kB of strings).
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

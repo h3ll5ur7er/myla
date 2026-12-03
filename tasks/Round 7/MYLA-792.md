@@ -2,7 +2,7 @@
 id: MYLA-792
 title: "R7-3 Interpreter and harness: generic #track_caller (H6), the record race (M2), a deferred block's verdict (M12), imported constants (H13), a case's time limit"
 type: bug
-status: review
+status: done
 priority: high
 labels: [interpreter, testing, round-7]
 ---
@@ -59,3 +59,5 @@ Before: BASE `fe30af6`'s tools (bootstrapped in a scratch copy), the review's re
 ## Proposals
 
 Accepted by the owner on 2026-11-18 as D272 and D273 (the proposals are in the pull request, PR #81).
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

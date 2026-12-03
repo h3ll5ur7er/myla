@@ -2,7 +2,7 @@
 id: MYLA-979
 title: "std.font: text that follows a canvas's scale, and a bounded glyph cache"
 type: improvement
-status: review
+status: done
 priority: medium
 labels: [stdlib, fonts, gui]
 ---
@@ -18,3 +18,5 @@ Findings 1 and 8 of [[Project/GUI-plan/Rendering]]. Glyph masks are placed in pi
 - [x] `Font.md` (sections "Text under a canvas's transform" and "A bounded cache"), the skill's entry (both copies)
 
 Runners: `build/myla test lib/std/font.my --stdlib lib` 100/100 interpreted, `--native`, `--target aarch64-linux`, `--target wasm32-wasi`; `tests.burn.test_font` OK unchanged.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

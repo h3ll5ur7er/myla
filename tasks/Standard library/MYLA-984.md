@@ -2,7 +2,7 @@
 id: MYLA-984
 title: "std.net: Unix-domain stream sockets"
 type: feature
-status: review
+status: done
 priority: medium
 labels: [stdlib, net, platforms, gui]
 ---
@@ -35,3 +35,5 @@ No new primitive is needed: an address crosses the platform layer as a record (f
 - `MYLA_TEST_TARGET=wasm32-wasi python3 -m unittest tests.burn.test_net_unix.UnixUnsupported`: OK (`Unsupported` twice, under Node). The Windows twin needs Wine or the runner; neither is on this machine.
 - `build/myla test lib/std/net.my --stdlib lib`: 102/102; `--native`: 102/102. `build/myla check lib/std/net.my --stdlib lib --target aarch64-linux` and `--target x86_64-windows`: ok. aarch64 runs the same platform module; there is no qemu here to run it.
 - `python3 -m unittest tests.burn.test_net tests.burn.test_platform_interface`: 29 tests OK.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

@@ -2,7 +2,7 @@
 id: MYLA-861
 title: "Windows: a program of many workers commits 16 MiB of heap for each worker that allocates"
 type: bug
-status: review
+status: done
 priority: medium
 labels: [platforms, windows, memory]
 ---
@@ -14,7 +14,7 @@ To reproduce: build `HELPER` for `x86_64-windows`, run it under Wine with `MYLA_
 
 - [x] Find why workers that run nothing of the program allocate (the executor's own lists?), and stop it where it isn't needed
 - [x] Commit an arena as the bump pointer reaches it (a platform function that commits a range, called by std.rt's allocator past the committed end) rather than at the map: the kernel never faults a reserved page in for a system call that writes into it (`ReadFile` into a fresh buffer fails with ERROR_NOACCESS), so committing on an access violation (what the rings do) doesn't do for the heap
-- [ ] A measurement on CI's runner before and after (only the `windows` job: Wine's is below) (`process/a-child-s-commit`'s line in the rates step)
+- [x] A measurement on CI's runner before and after (only the `windows` job: Wine's is below) (`process/a-child-s-commit`'s line in the rates step) *(passed on CI's native Windows runner, run 46864869789; ticked at the board audit of 2026-12-03)*
 
 ## Evidence
 
@@ -31,3 +31,5 @@ To reproduce: build `HELPER` for `x86_64-windows`, run it under Wine with `MYLA_
 Accepted by the owner on 2026-11-19 as D298.
 
 - Built: three names in every platform module, `HEAP_COMMIT` (the step, 0 where mapped memory is usable), `reserve_memory` and `commit_memory`, and a step of 256 KiB (64 calls of `VirtualAlloc` for a chunk at most). Alternatives: (a) Windows' `map_memory` reserving only, with std.rt committing everything it maps (big cells, rings): every caller would have to commit; (b) a smaller step (64 KiB, the allocation granularity): less committed by an idle worker, four times the calls; (c) commit on a fault, as the rings: fails for system calls writing into the heap.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

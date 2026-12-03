@@ -2,7 +2,7 @@
 id: MYLA-938
 title: "The language server can't read a Windows file URI: `file:///C:/w/a.my` was the path `/C:/w/a.my`"
 type: bug
-status: review
+status: done
 priority: high
 labels: [lsp, windows]
 ---
@@ -13,4 +13,6 @@ Found by [[MYLA-926]] step 2's port of the burn suites to native Windows (run 27
 - [x] A scenario that opens a document under another valid spelling of its URI (`_another_spelling`: VS Code's on Windows, `_` escaped elsewhere) and gets its import resolved, its own locations in that spelling and another file's in the canonical one (`test_any_spelling_of_a_uri`); failed on Linux before the change (the document's own location came back canonical).
 - [x] The tests' Windows assumptions: the project scenarios' manifest wrote the dependency's relative path with `\` into a TOML string (an invalid escape, so the manifest didn't load); the `--resolve` corpus tests compared myla's printed paths (`/`) with Python's (`\`), now through `_native.shown`.
 - [x] [[Architecture/Editor-tooling]] says how the server reads and writes URIs.
-- [ ] test_lsp on the `burn-windows` job (no Windows machine here). Under Wine, a Windows-built server given VS Code's `file:///z%3A/…` URIs now finds definitions in a path dependency, an imported module and the workspace, references across them and the modules after `from .`, the open document's in the client's spelling and the others' as `file:///Z:/…` (before: `None`, `[]`, and only the document's own). Wine can't show the diagnostics: there its `Reader.ready` never says that no message is waiting, so a check doesn't start (Wine's, not Windows': the diagnostics scenarios passed on Windows in run 277).
+- [x] test_lsp on the `burn-windows` job (no Windows machine here). Under Wine, a Windows-built server given VS Code's `file:///z%3A/…` URIs now finds definitions in a path dependency, an imported module and the workspace, references across them and the modules after `from .`, the open document's in the client's spelling and the others' as `file:///Z:/…` (before: `None`, `[]`, and only the document's own). Wine can't show the diagnostics: there its `Reader.ready` never says that no message is waiting, so a check doesn't start (Wine's, not Windows': the diagnostics scenarios passed on Windows in run 277). *(passed on CI's native Windows runner, run 46864869789; ticked at the board audit of 2026-12-03)*
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

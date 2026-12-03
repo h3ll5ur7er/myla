@@ -2,7 +2,7 @@
 id: MYLA-543
 title: "R1 Native code: a value read from a container is freed by a later operand; order, leaks, recursive-enum keys"
 type: bug
-status: review
+status: done
 priority: high
 labels: [lowering, native, memory, round-6]
 ---
@@ -105,3 +105,5 @@ Reopened by [[Project/Review-2026-11-17]]: section 2 names the blocker, and its 
 ### Evidence
 
 - `tests/burn/test_compiler_parity.py`, `contains_keeps_its_map_while_the_key_replaces_it` (new; both of the review's `uaf_map_contains_*.my` in one program): before, natively `true false false false 1`; after, the interpreter's `true false true false 50`, natively and on aarch64 (the review's two files: `true true true` and `200` on x86-64 and aarch64).
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

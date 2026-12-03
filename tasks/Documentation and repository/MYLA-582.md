@@ -2,7 +2,7 @@
 id: MYLA-582
 title: What the code read for the skill found stale or doubtful
 type: chore
-status: review
+status: done
 priority: low
 labels: [docs, review]
 ---
@@ -61,3 +61,5 @@ Resolved without a change:
 - New hard keywords: the policy is [[MYLA-583]]'s (round 8's wave 2, lane G); the skill already says new keywords must be soft.
 
 Left, in files other lanes own this round: [[MYLA-1095]] (the five headers that mirror the Python sources, `interp.my`'s "wraps", `std.http`'s `fetch`/`get`, `std.task`'s notifier lifetime, `defer` in the language server's and the VS Code grammar's keyword lists, the REPL's `actor`/`async fun`, the `ListIter` message, `impl Format for [int]`, `Hasher`'s literal), each re-checked and still so.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

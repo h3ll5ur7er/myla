@@ -2,7 +2,7 @@
 id: MYLA-460
 title: "std.xml's stream reader is quadratic in an event's length over short reads"
 type: bug
-status: review
+status: done
 priority: medium
 labels: [std, xml, streams, round-5]
 ---
@@ -100,3 +100,5 @@ Done in [[MYLA-797]], which has the details and the evidence: the text lexer sto
 
 - Before: `stream_every_cut` fails on H10 (`cut at 17: after 17 bytes start s, not start s|text Gruesse aus K`), `stream_work_is_linear` on the DOCTYPE (540,166 bytes lexed again for 4,009); after, both pass, 118/118 interpreted, natively, aarch64, wasm32.
 - `xml_stream_waits_cut_char.my` gives `start s`, `text Gruesse aus K`, `text öln`, `start m`, `end m` before the blocked read. The DOCTYPE of 200,000 bytes over 1-byte reads: 7,192 ms before, 12 ms after (native x86-64, one machine, one session, 2026-11-18, `e659342` and MYLA-797's branch).
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

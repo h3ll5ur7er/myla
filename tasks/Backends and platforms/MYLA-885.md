@@ -2,7 +2,7 @@
 id: MYLA-885
 title: "The poller in Myla's terms: what MYLA-716 left"
 type: improvement
-status: review
+status: done
 priority: low
 labels: [platforms, runtime, poller]
 ---
@@ -37,3 +37,5 @@ Measured on the reactor test's round trips (1 worker; instructions on aarch64 un
 | allocations, x86-64 | 32.0 | 28.0 | 32.0 | 28.0 |
 
 [[MYLA-531]]'s gain is intact. Its benchmark (64 connections echoing, 1 worker), pinned to one CPU beside a busy loop: 12,785 `epoll_pwait` calls with the base commit's library, 1,218 now. Unloaded, each wait finds one or two descriptors ready and the buffer's size doesn't show: about 13,000 calls with any library. Passed: `test_platform_interface` (its parser now reads a tuple result), `test_reactor_scaling`, `test_net`, `test_http`, `test_concurrency_stress` (natively on 1, 4 and 16 workers), `test_aarch64`, `test_wasm`, and `scripts/test-target.py` for aarch64-linux and wasm32-wasi with `test_reactor_scaling` and `test_platform_interface`. Windows: checked and cross-built only (t27 and the benchmark), not run.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

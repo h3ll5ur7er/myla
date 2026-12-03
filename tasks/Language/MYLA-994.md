@@ -2,7 +2,7 @@
 id: MYLA-994
 title: "A warning for a line `- x` after a line that could go on"
 type: feature
-status: review
+status: done
 priority: low
 labels: [language, checker, diagnostics]
 ---
@@ -26,3 +26,5 @@ silently leaves `x == 1`, while `+ 2` on that line now continues. A warning woul
 - **Checker** (`selfhost/checker.my`): `lone_minus` (new, four cases) finds a statement that is a unary `-` alone, on the line right after a `let`, a destructuring `let`, an assignment, an expression statement or a `return` with a value, and indented deeper than it; `warn_lone_minus` (new) warns of each, from `check_block` and `check_arm_block`, not in the standard library. The warning has no `#allow` name (fix the line instead). Message: `a line that starts with '-' is a statement of its own: the line before doesn't go on, and this value is dropped (D315)`, help `to subtract it, put the '-' at the end of the line before`.
 - It is a warning, so it isn't pinned in `examples/errors/` (the corpus holds rejected programs); `test_lone_minus` pins its text and position.
 - `selfhost/main.my`, `gen_main.my`, every `examples/*.my` and `tools/*/*.my` check with no such warning. [[Language/Lexical-structure]] and the skill (`SKILL.md`, `reference/syntax.md`, both copies) name it.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

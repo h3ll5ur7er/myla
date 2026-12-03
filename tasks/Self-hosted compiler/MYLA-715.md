@@ -2,7 +2,7 @@
 id: MYLA-715
 title: "The interpreter gives a constant made of an imported constant as unit or 0"
 type: bug
-status: review
+status: done
 priority: high
 labels: [interpreter, bug]
 ---
@@ -31,3 +31,5 @@ The interpreter evaluated the constants in the order of its declarations, the en
 
 - Before (BASE `fe30af6`): `known_715_const.my` printed `1` and `0` interpreted, `35` and `-34` natively; a constant declared after the one that names it, `const B: int32 = A + 1` before `const A: int32 = 5`, printed `1` interpreted, `6` natively.
 - After: the parity program `consts_of_another_module` ([[tests/burn/test_compiler_parity.py]], the four constants above, one declared later and a string) prints `5 5 35 -34 40 late!` on both runners, pinned; the interpreter's `const_value` and `consts_evaluated` cases. The suites are [[MYLA-792]]'s.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

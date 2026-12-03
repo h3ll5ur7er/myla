@@ -2,7 +2,7 @@
 id: MYLA-978
 title: "std.font: a font set with fallback, and the system's fonts"
 type: feature
-status: review
+status: done
 priority: medium
 labels: [stdlib, fonts, gui]
 ---
@@ -20,3 +20,5 @@ Finding 4 of [[Project/GUI-plan/Rendering]]: one font at a time, a character it 
 - [x] `Font.md` (a section "Font sets, styles and the system's fonts"), the skill's entry (both copies); cases: test functions `font_sets` (the test font and the collection's second face, which alone has U+1F600), `font_styles` (bold, italic and bold italic made by patching the test font's OS/2 and head), `system_fonts` (a temporary directory with nested `.ttf`, `.TTF`, `.ttc`, a truncated font and a text file); `#test` cases on `face_style`, `weight_rank`, `nearest_style`, `choose`. 98/98 interpreted, `--native`, `--target aarch64-linux`, `--target wasm32-wasi` (the scan included); `tests.burn.test_font` OK unchanged; `examples/text_field.my` chooses the corpus `.ttc`'s bold face by weight and lays out with a set
 
 Speed: the paragraph of `benchmarks/images_std.my` lays out in 117 µs against 97 µs before this round's tasks (110 µs after [[MYLA-977]]), on a busy machine (2026-12-02, medians of 200 runs).
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

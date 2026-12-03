@@ -2,7 +2,7 @@
 id: MYLA-758
 title: "One Linux platform layer for x86-64 and aarch64, over the generic system calls"
 type: improvement
-status: review
+status: done
 priority: low
 labels: [platforms, linux]
 ---
@@ -64,3 +64,5 @@ Proposed row for the task (as the task gives it): *"Linux's platform layer is on
 
 - **Order**: `d738943` takes the second half's record change alone (`selfhost/target.my`: aarch64's `platform_file: ""`) before the `Stage:` commit `c984abf`, so that the aarch64 seed it makes takes Linux's `platform.my` and `linux_calls_aarch64.my` for itself. A seed made from the old record would read `std/platform_aarch64.my` for std.platform, as the old one does, and fail once the file is gone; so one `Stage:` commit serves wave 2's two primitives and this. Then `7fa4df1` is the cherry-pick of `9f58ad5` (its target.my already in; `platform_aarch64.my`, which wave 2 had given `read_link`, removed; `selfhost/embedded_std.my` regenerated).
 - **Seeds at `7fa4df1`** (the tree exported, 2026-11-19): `MYLA_ARCH=aarch64 AS=aarch64-linux-gnu-as LD=aarch64-linux-gnu-ld MYLA_RUN=qemu-aarch64 scripts/check-seed.sh`: `bootstrap/seed-aarch64.s bootstraps these sources (the fixed point)`; `MYLA_OS=windows MYLA_RUN=wine64 scripts/check-seed.sh` under Wine 9.0: `bootstrap/seed-windows.s bootstraps these sources`; x86-64's seed too (`scripts/check-seed.sh`, and again at the branch's tip). The proposals above are PR #84's (D305, D306); nothing here differs from them.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

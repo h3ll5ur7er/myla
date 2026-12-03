@@ -2,7 +2,7 @@
 id: MYLA-961
 title: "std.png: decode and encode"
 type: feature
-status: review
+status: done
 priority: medium
 labels: [stdlib, images, png]
 ---
@@ -34,3 +34,5 @@ Branch `stdlib/MYLA-961` over `088e285`, measured on 2026-11-25 on the shared 4-
 - **Found on the way (toolchain, not filed):** a list slice copies element by element (`a[1:]` of 36 MB takes 95 ms, a copy loop by hand 121 ms), so the IDAT slice costs about 35 ms of the 60; `list.filled` is MYLA-949. A small function in the same module isn't inlined into a hot loop (the Paeth call cost 15 %).
 - **Not done:** APNG, writing metadata chunks, lower bit depths for gray on encode (the plan doesn't ask for them). The encoder's speed is std.compress's deflate (4.7 of 5.2 s).
 - **Review (R2, 2026-11-27):** a side of 0 is `Corrupt` in the IHDR and a failure of `encode`, so neither loops. But Adam7's pass sizes `(h - y0 + dy - 1) / dy` overflowed for a height (or width) near 2^31, which `decode` with a negative `max_pixels` lets through to `passes`: `integer overflow` instead of a result. Now computed without the sum; the case `adam7_passes_of_a_small_image` covers 1 × 2^31 − 1 and 2^31 − 1 × 1 (failed first). A 2,600-file differential run (every colour type and depth, `tRNS`, Adam7 at 1 to 11 a side, random filters, IDAT split) decoded as the specification gives; excess image data and bytes after the zlib stream stay `Corrupt` by design (Pillow and libpng read them).
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

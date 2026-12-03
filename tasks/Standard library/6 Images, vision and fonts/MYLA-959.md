@@ -2,7 +2,7 @@
 id: MYLA-959
 title: "std.image: Image, Color, Rect, ImageError, quantize and the terminal preview"
 type: feature
-status: review
+status: done
 priority: medium
 labels: [stdlib, images]
 ---
@@ -34,3 +34,5 @@ Branch `stdlib/MYLA-959` over `0ad529e`, measured on 2026-11-24.
 - **Changed outside the owned files:** `examples/images.my` and its rows in `tests/burn/test_examples_run.py` and `test_examples_compile.py`, the index row on [[Language/Standard-library]], the std.image section of both copies of the skill's `reference/stdlib.md`.
 - **Additions to the skeleton** (no declaration renamed or changed): `Sample` gained `luma(r, g, b)`, `mul_alpha(a)` and `div_alpha(a)` (every impl is in this module); `Image` gained `bounds()`. The plan's `to_u8(f: ImageF)` is a method on every sample type, `img.to_u8()`, as `to_f32` and `to_u16` are. `ansi` is generic over `Sample` rather than taking only an `Image8`.
 - **Not done:** `quantize` spends most of its time in the nearest-colour search (a palette sorted by red, searched outwards); an inverse colour map would be faster for big images.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

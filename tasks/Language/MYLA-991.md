@@ -2,7 +2,7 @@
 id: MYLA-991
 title: "An enum variant with a payload as a function value"
 type: feature
-status: review
+status: done
 priority: low
 labels: [language, checker]
 ---
@@ -30,3 +30,5 @@ Details chosen where the task left them open: only a non-async function type of 
 - **Errors:** `examples/errors/type_variant_value_no_context.my`, pinned (`test_error_corpus` OK).
 - **Docs:** [[Language/Structs-enums-and-match]] "A variant as a function value" (a checked example, run in both runners); the skill (`SKILL.md`, `reference/builtins.md`, both copies identical).
 - **Self-hosted tests and bootstrap:** `myla test selfhost/checker.my` 1082/1082; `scripts/bootstrap.sh` fixed point reached (35559131 bytes); `test_named_args` and `test_implicit_variants` still pass.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

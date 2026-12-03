@@ -2,7 +2,7 @@
 id: MYLA-775
 title: "A function named with a letter outside ASCII doesn't assemble with clang (Windows, aarch64 from x86-64, wasm32)"
 type: bug
-status: review
+status: done
 priority: medium
 labels: [backend, platforms, windows]
 ---
@@ -40,3 +40,5 @@ uni.a64.s:7164:12: error: unexpected token in argument list
 - **Test first:** `TestCompilerParity.test_names_outside_ascii_assemble_for_every_target` in `tests/burn/test_compiler_parity.py`: a recursive `größe`, a generic `zähle<T>` called with a lambda, a method `maß` of a struct `Größe`, built for x86_64-linux, aarch64-linux, wasm32-wasi and x86_64-windows (and `examples/unicode.my` with `-g` for Windows), each run where its runner is there. Before: 4 failures and an error, `myla: assembler failed … error: unexpected token in argument list` (`call myla_fläche`, `.Lfläche_1:` "unknown directive" with `-g` on Windows), wasm32's `Expected (, instead got:` (a lone byte 0xc3) at `.functype myla_größe`. After: passes; on this machine x86-64 Linux runs natively, aarch64 under qemu-aarch64 and wasm32 under Node print `55 / 9 / 10 / größe`; Windows builds (assembled by clang, linked by lld-link) but isn't run: no Wine here.
 - **Choice:** the bytes outside ASCII written `$xx` (`myla_gr$c3$b6$c3$9fe`), not a quoted symbol: one pass over the finished assembly (`ascii_symbols` in `selfhost/codegen.my`, called on `assemble_source()`'s text and on `wasm_module`'s), which covers every place a name ends up in a symbol (functions, instances, lambdas, environments, local labels `.L<name>_n`, fn-value thunks) without touching each emitter; text inside quotes (DWARF names, `.file` paths, `.ascii` strings) is kept, so gdb's names of variables and the files stay as written. On **every** target, x86-64 Linux's too: the assembly a build gives doesn't then depend on the assembler of the host (an x86-64 build on an aarch64 host is assembled by clang), and gdb and backtraces show the escaped name of such a function (`myla_gr$c3$b6$c3$9fe`). A program of ASCII names comes back as it was (a first scan returns the text itself), so the bootstrap's output is unchanged. In theory an escaped name could meet a qualified one (`fl$c3$a4che` against a function `a4che` of a module `fl/c3.my`); not handled.
 - `build/myla test selfhost/codegen.my` 384/384 (interpreted and `--native`, new cases on `ascii_symbols` and `hex_nibble`); `examples/unicode.my` with `-g` gives the interpreter's output natively, and runs under qemu for aarch64; `scripts/bootstrap.sh` reaches its fixed point.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

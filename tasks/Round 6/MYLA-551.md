@@ -2,7 +2,7 @@
 id: MYLA-551
 title: "R9 `--checked` arithmetic: the traps out of line"
 type: improvement
-status: review
+status: done
 priority: medium
 labels: [codegen, x86-64, aarch64, overflow, performance, round-6]
 ---
@@ -61,3 +61,5 @@ Reopened by [[Project/Review-2026-11-17]]: section 2 names the blocker, and its 
 
 - `tests/burn/test_overflow.py`, `test_a_function_past_a_branchs_reach_builds_checked` (new, the review's `a64_checked_big_function.py`): interpreted `5003` then `integer overflow` at 4:11; built `--checked` the same natively and with `MYLA_TEST_TARGET=aarch64-linux`. Before, on aarch64: `assembler failed … b.vs .Lbig_1192`.
 - A function over 1 MiB whose `if`, `else`, `while` and `match` span it builds and runs on aarch64, plain and `--checked` (the plain branches are a `cbnz` to the next block and a `b`, which reaches 128 MiB).
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

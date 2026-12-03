@@ -2,7 +2,7 @@
 id: MYLA-817
 title: "`myla run` releases the whole interpreter before it exits"
 type: improvement
-status: review
+status: done
 priority: low
 labels: [interpreter, performance]
 ---
@@ -24,3 +24,5 @@ fun main() {
 - Callgrind, `MYLA_THREADS=1`, the CLI built by `build/myla build selfhost/main.my` from BASE's sources and from this branch's (2026-11-18, BASE 3add216): an empty program's `myla run` 24,289,559 instructions before, 22,930,622 after (−1,358,937, 5.6 percent); a hello world's 24,323,961 before, 22,964,527 after. In a `-g` build, `myla___walkd_interp$Interp` (2,212,260 inclusive before) is gone from the profile. `myla check` is unchanged (21,402,110 before, 21,402,214 after).
 - [[tests/burn/test_check_cost.py]]: `run`'s bound lowered from 26.7 M to 25.3 M, 10 percent over the new count (D283); it passes. The saving is under the 10 percent headroom, so the old count would pass the new bound too: the counts above are the before and after.
 - The program's output and status are as before: `myla run hello.my` prints `hello` with status 0; a program printing a line and then calling `process.exit(3)`, piped into `cat`, prints its line and ends with 3. `scripts/bootstrap.sh` reaches its fixed point.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

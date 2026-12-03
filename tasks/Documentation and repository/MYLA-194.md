@@ -2,7 +2,7 @@
 id: MYLA-194
 title: Validate the task board in CI; one evidence heading; the task types
 type: chore
-status: review
+status: done
 priority: low
 labels: [repository, genbeya]
 ---
@@ -33,3 +33,5 @@ What it finds on the board at `e70eda2` (638 tasks: backlog 53, todo 42, in-prog
 - 2 errors: `type: refactor` on [[MYLA-758]] and [[MYLA-885]] (lane T's) — recode to `improvement` (MYLA-214 decided no new types).
 - 150 warnings: 116 `done` and 7 `review` tasks without `## Evidence` (most older than the convention), 24 `done` tasks with unticked items (the Rust edition's 11 and the editor tooling's 47–51 the most, closures that kept their checklists), 3 `## Outcome`/`## Results` headings ([[MYLA-61]], [[MYLA-109]], [[MYLA-144]]), 3 references to files that have gone (`lib/std/platform_aarch64.my` on [[MYLA-754]], two removed corpus files on [[MYLA-313]] and [[MYLA-385]]).
 - 354 unused numbers below MYLA-992, most of them blocks handed to lanes and not used.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

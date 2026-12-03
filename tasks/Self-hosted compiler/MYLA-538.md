@@ -2,7 +2,7 @@
 id: MYLA-538
 title: "Checker: an impl's bound that names a generic trait (`I: Iterator<int>`) isn't checked where the impl is used"
 type: bug
-status: review
+status: done
 priority: high
 labels: [checker, traits, soundness]
 ---
@@ -84,3 +84,5 @@ Signed off by [[Project/Review-2026-11-17]] (done).
 [[Project/Review-2026-11-17]] found the hole open again through [[MYLA-612]]'s new sites (H1): an operator impl by type arguments, `Neg`, `Index` and `IndexSet` were picked without their bounds. They are checked there now, with this task's messages (`'A' isn't Conv<str> (it implements 'Conv<int32>')`); see [[MYLA-612]]'s round 7 evidence.
 
 - [x] The bounds of every operator impl hold where its operator, an index or a bound's argument picks it
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

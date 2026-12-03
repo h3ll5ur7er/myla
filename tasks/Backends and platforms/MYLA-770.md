@@ -2,7 +2,7 @@
 id: MYLA-770
 title: "SpawnError.Other's message says errno for Windows' own codes"
 type: bug
-status: review
+status: done
 priority: low
 labels: [platforms, windows, stdlib]
 ---
@@ -26,3 +26,5 @@ To reproduce: `tests/burn/test_windows.py`'s `ERRORS` program with `print(f"{e}"
 
 - **Test first.** The new `#test(SpawnError.Other(193))["could not start the program: error 193"]` and the changed one for `Other(12)` fail against BASE's `message` (`errno 193`, `errno 12`); `test_windows.Errors` with its new line failed at BASE (`not a program: Other(193): could not start the program: errno 193`).
 - **After.** std.process's cases 53/53 interpreted; `test_windows.Errors` under Wine 9.0 passes. No other pin named the old text (`grep -rn "could not start the program"` in tests, docs and examples).
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

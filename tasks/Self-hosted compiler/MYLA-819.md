@@ -2,7 +2,7 @@
 id: MYLA-819
 title: "A test child's own children outlive a killed harness, and on Windows a timed-out case"
 type: bug
-status: review
+status: done
 priority: low
 labels: [testing, harness, windows]
 ---
@@ -55,3 +55,5 @@ Accepted by the owner on 2026-11-19 as D310.
 - [[selfhost/driver.my]] `test_in_own_job` calls std.platform's `own_job` (false, and nothing, off Windows) at the start of `cmd_test` and `cmd_test_native`, and [[selfhost/project_cmd.my]] `project_test` calls it too (a project's `myla test`; outside the lane's files by one line). What `myla test` starts from then on is in its job (a native harness and its cases, each case nested in a job of its own; the children of interpreted cases), so killing it takes them along, as `PR_SET_PDEATHSIG` and the watcher do on Linux. The harness itself doesn't need one of its own: it is in `myla test`'s.
 - **Evidence** (Wine 9.0): `test_windows.HostModules.test_killed_it_takes_what_its_cases_started_along`: `myla.exe test k.my --timeout 0`, a case waiting for `helper.exe sleep 60126`, `myla.exe` killed once the helper runs. Without the call (HEAD's driver.my): fails, `'13862\n' != ''`, the helper left. With it: passes; HostModules' 8 tests pass. `build/myla test selfhost/driver.my` 43/43, `project_cmd.my` 6/6.
 - **Only Windows itself shows** a native harness's cases going with a killed `myla test` (Wine has no LLVM for Windows to build a harness, `test_a_native_harness_is_built_under_temp`).
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

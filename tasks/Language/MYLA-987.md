@@ -2,7 +2,7 @@
 id: MYLA-987
 title: "Named arguments"
 type: feature
-status: review
+status: done
 priority: high
 labels: [language, parser, checker, gui]
 ---
@@ -51,3 +51,5 @@ Details chosen where the task left them open (the simplest consistent rule):
 ## Round 8's integration (2026-12-02)
 
 The language server's resolution corpus (`test_lsp.TestResolutionCorpus`) found `weight` in `examples/calls.my`'s `style("title", weight: .Bold, …)` unresolved: the resolver doesn't follow a named argument's name to its parameter. The test exempts such a name (an unresolved identifier followed by `:` right after `(` or `,`); resolving it is [[MYLA-1002]].
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

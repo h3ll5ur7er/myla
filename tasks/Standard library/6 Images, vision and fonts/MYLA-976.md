@@ -2,7 +2,7 @@
 id: MYLA-976
 title: "std.font: a layout that says where every character is"
 type: feature
-status: review
+status: done
 priority: high
 labels: [stdlib, fonts, gui]
 ---
@@ -22,3 +22,5 @@ Finding 2 of [[Project/GUI-plan/Rendering]]: `TextLayout` holds placed glyphs wi
 - [x] Cases interpreted and `--native`, on aarch64 and wasm32, the corpus's fuzz cases unchanged: `build/myla test lib/std/font.my --stdlib lib` 55/55 before, 71/71 after, the same with `--native`, `--target aarch64-linux` and `--target wasm32-wasi` (Node); `python3 -m unittest tests.burn.test_font` OK (FreeType and Pillow references, 200 random layouts against the Python layout, fuzzing plain and `--checked`) unchanged; `test_examples_run`/`_compile`/`_tests` for the new example OK
 
 Speed: the 804-character paragraph of `benchmarks/images_std.my` at 16 px wrapped at 780 px lays out in 95 µs instead of 83 µs natively (median of 200 runs of 16, 2026-12-02), for the stops it now keeps.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

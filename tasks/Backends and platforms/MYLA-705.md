@@ -2,7 +2,7 @@
 id: MYLA-705
 title: "Windows step 6: child processes"
 type: feature
-status: review
+status: done
 priority: medium
 labels: [platforms, windows]
 ---
@@ -73,3 +73,5 @@ What changed, and the evidence, are [[MYLA-798]]'s.
 ## Evidence (round 7, on Windows itself)
 
 - CI's `windows` job on real Windows (Windows Server 2025, run 44218898126, job 134516068845, PR #81, the round 7 branch with this lane merged): `process/many-children` 10 of 10 right on 4 workers (1.8 to 1.9 s) and 10 of 10 on 16 workers (2.7 s) in the "Rates" step, and 6 of 6 in the main run (3 runs of each step). The system's commit charge peaked at 4.7 to 6.5 GiB of its 18.9 GiB limit, with at most 344 processes; the program's own peak was 81 to 323 MiB. So the 393 of 400 didn't come back in 26 runs, and the commit limit was nowhere near: this run neither confirms nor rules out MYLA-798's commit theory (a runner whose commit is already high, or whose limit is lower, might still reach it). `process/a-child-s-commit`: a helper of 16 workers committed 260 to 273 MiB at its peak, the heap's arenas' ([[MYLA-861]]).
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

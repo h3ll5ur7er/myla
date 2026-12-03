@@ -2,7 +2,7 @@
 id: MYLA-585
 title: Floats get methods (an implicit std.float)
 type: feature
-status: review
+status: done
 priority: high
 labels: [stdlib, language]
 ---
@@ -35,3 +35,5 @@ Reopened for M6 and M4; both done in [[MYLA-796]], whose Evidence has the detail
 
 - **M6**: `sinh`, `cosh`, `tanh` and `cbrt` are std.math's now, fdlibm's (with its `expm1`), and `log10` FreeBSD's; against the exact values the worst errors went from 1.28·10^15 ulps (`sinh` infinite past 709.78) to 2, `tanh` 58 → 2, `log10` 3.0·10^9 → 1 (near 1), `cbrt` 122 → 1. `(-0.0).tanh()` is `-0.0`, `710.0.sinh()` 1.1169973830808557e308. `NaN.clamp(0, 1)` is NaN. `tests/burn/test_math.py` holds them to the page's errors against the C library.
 - **M4, D258**: std.float, with the std.math it imports, is loaded only for a program that may call one of its methods (`without_unused_float` in [[selfhost/loader.my]]): a hello world's `myla check` 25.49 M → 21.45 M instructions, `myla run` 28.96 M → 24.86 M.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

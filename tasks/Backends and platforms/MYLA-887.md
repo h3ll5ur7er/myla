@@ -2,7 +2,7 @@
 id: MYLA-887
 title: "Linux: every worker maps a 16 MiB chunk of address space to read the clock"
 type: bug
-status: review
+status: done
 priority: low
 labels: [platforms, linux, memory]
 ---
@@ -89,3 +89,4 @@ To add with step 3: a burn test that runs the idle program on 16 workers and cou
 - The fixed point holds; `task.sleep(120)` takes its time under `myla run`, natively and on 16 workers; `test_platform_interface`, `test_time` and `test_reactor_scaling` pass.
 - Not done here: the test the task describes for a worker's mapped address space (it belongs with [[MYLA-928]] and [[MYLA-1030]], whose 256 MiB bound can't pass yet).
 
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

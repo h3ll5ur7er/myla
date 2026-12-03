@@ -2,7 +2,7 @@
 id: MYLA-802
 title: "Checker: a type parameter only an operator bound names isn't fixed by the argument's impl (`C: Index<int, T>`)"
 type: bug
-status: review
+status: done
 priority: low
 labels: [checker, generics, round-7]
 ---
@@ -43,3 +43,5 @@ fun main() {
 - Error corpus `examples/errors/type_op_bound_impls_disagree.my` (and its `.stderr`): two bounds whose impls give `T` two types, `type 'B<str>' does not satisfy the bound 'D: Index<int32, int32>' required by 'first': it implements 'Index<int32, str>'`.
 - `#test` cases of `op_trait_args_of` (a list's, a map's and a string's indexing, a number's `*` and `-`, a struct's impl by its index's type) and of `params_known`.
 - Suites: see [[MYLA-826]]'s evidence, run on the branch with both.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

@@ -2,7 +2,7 @@
 id: MYLA-971
 title: "Image and font test corpus, the fuzz harness and the benchmarks"
 type: chore
-status: review
+status: done
 priority: medium
 labels: [stdlib, images, tests]
 ---
@@ -37,3 +37,5 @@ Step 1 of [[Project/Standard-library-roadmap/Images-vision-and-fonts]]: what eve
 - Pillow 13.0.0 (libjpeg-turbo 3.2.0, zlib-ng, FreeType 2.14.3) on the 12-MP picture (4000x3000 RGB), the fastest of 5, on the shared 4-core machine: PNG encode level 6 3076 ms (14.7 MB), PNG decode 196 ms, JPEG encode q85 4:2:0 44 ms (3.3 MB), JPEG decode 77 ms, resize to 1155x866 bilinear 50 ms, box 31 ms, Lanczos 125 ms, Gaussian blur sigma 2 at 1 MP 28 ms, 3x3 edges on 1 MP gray 11 ms (Pillow has no Canny), an 804-character paragraph at 16 px wrapped 25 ms. Making the picture in Myla natively: 484 ms.
 - Found on the way: Pillow 13 doesn't check IDAT's CRC (PngSuite's `xcsn0g01` reads); it reads a big-endian float32 TIFF with predictor 3 byte-swapped (libtiff through ImageMagick reads our file right); it keeps 8 bits of 16-bit colour (PNG, TIFF: the high byte; PPM: rounded) and a gray or RGB `tRNS` aside, so the expected pixels of those come from the source or `png_decode`; FreeType autohints a font without instructions under Pillow's default load flags.
 - No language or toolchain bug hit. `match` arms can't `return` (`Err(e) => return …` is a parse error; `if let`/let-else instead), noted for the lanes.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

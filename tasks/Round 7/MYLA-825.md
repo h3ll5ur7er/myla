@@ -2,7 +2,7 @@
 id: MYLA-825
 title: "Text that starts #test in a function body of an imported module is skipped unparsed (M9)"
 type: bug
-status: review
+status: done
 priority: medium
 labels: [lexer, loader, round-7]
 ---
@@ -21,3 +21,5 @@ In a module whose `#test` cases nothing runs (every module but the entry, `skip_
 - `selfhost/lexer.my`'s cases (`myla test selfhost/lexer.my --stdlib lib`): 162 of 162; new `skipped_shape` cases (a body's `#test` lexed; an impl's and the top level's skipped; a struct literal's `{` in a default argument is no body) and `lex_part`'s case now has the `#` and `test` tokens.
 - `tests/burn/test_lazy_std.py` `ImportedStdBodies.test_a_test_attribute_in_a_body_is_an_error` (new): an imported std module and a program's own module, `check` and `run`, the error at `attr_793.my:3:5` as the module's own check gives it; a case above a method and one at the top level are still skipped (the program prints `42`).
 - Cost: a hello world's `myla check` 25,494,608 → 25,508,358 instructions (callgrind, `MYLA_THREADS=1`, +0.05 %: `body_ahead` at each top-level `{` of a module read whole).
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).
