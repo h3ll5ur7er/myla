@@ -12,13 +12,12 @@
 // is ui/textfield.my.
 
 import std.draw as draw
-import std.image as image
 from std.window import Key, Modifiers
-from .geometry import Rect, Point, Proposal, Alignment, INFINITY, rect, size, Size, aligned, fractions, num
+from .geometry import Rect, Point, Proposal, Alignment, rect, size, Size, aligned, fractions, num
 from .theme import Color
-from .view import View, Kind, Mod, Env, Action, Role, ButtonState, no_action, view_of, toggle_of, field_of, slider_of, text, rectangle, rounded, capsule, circle, hstack, vstack, zstack, spacer, empty, divider, with_env, button, button_view
+from .view import View, Kind, Mod, Env, Action, Role, ButtonState, no_action, view_of, toggle_of, field_of, slider_of, text, rectangle, rounded, capsule, circle, hstack, vstack, zstack, spacer, empty, with_env
 from .binding import Binding
-from .layout import Engine, Handler, Op, Outline
+from .layout import Engine, Handler, Op
 from .element import Matcher
 from .textfield import editor_view
 
@@ -731,19 +730,20 @@ pub fun lines_stroke(w: float, k: float) -> draw.Stroke {
 }
 
 // The box of lines `w` points wide.
+#test([Point { x: 1.0, y: 5.0 }, Point { x: 3.0, y: 2.0 }], 1.0)[rect(0.0, 1.0, 4.0, 5.0)]
 pub fun lines_bounds(ps: [Point], w: float) -> Rect {
-    var x0 = INFINITY as float
-    var y0 = INFINITY as float
-    var x1 = -(INFINITY as float)
-    var y1 = -(INFINITY as float)
+    if ps.len() == 0 {
+        return rect(0.0, 0.0, 0.0, 0.0)
+    }
+    var x0 = ps[0].x
+    var y0 = ps[0].y
+    var x1 = x0
+    var y1 = y0
     for p in ps {
         x0 = x0.min(p.x)
         y0 = y0.min(p.y)
         x1 = x1.max(p.x)
         y1 = y1.max(p.y)
-    }
-    if ps.len() == 0 {
-        return rect(0.0, 0.0, 0.0, 0.0)
     }
     return rect(x0, y0, x1 - x0, y1 - y0).outset(w)
 }
