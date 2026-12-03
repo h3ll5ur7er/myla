@@ -45,7 +45,7 @@ pub async fun summary(root: str, w: int, h: int) -> str {
 // `open` opened ("" for none), at `w` by `h` points and scale `k`, with the
 // test font where it is found. (A card is opened in the model, not by a
 // press: a list builds only the cards it shows, and the driver can't post
-// a message, MYLA-1322.)
+// a message, MYLA-1241.)
 pub fun driver(root: str, open: str, w: int, h: int, k: float) -> Result<TestApp<App, Msg, ()>, str> {
     let b = load_board(root)?
     var a = app_of(b)
@@ -66,7 +66,7 @@ pub fun driver(root: str, open: str, w: int, h: int, k: float) -> Result<TestApp
 pub async fun picture(root: str, what: str, dark: bool, out: str) -> Result<(), str> {
     let open = what.strip_prefix("task:").unwrap_or("")
     var t = driver(root, open, 1280, 800, 2.0)?
-    // a list's first frame builds two rows (MYLA-1323): a frame, a resize
+    // a list's first frame builds two rows (MYLA-1322): a frame, a resize
     let first = t.picture()
     await t.send(window.Event.Resize(2560, 1600, 2.0))
     if dark {
@@ -120,7 +120,7 @@ pub async fun measure(root: str) -> Result<[str], str> {
     var pick_ms: [int64] = []
     let rows = t.nodes().filter((s) => s.role == ui.Role.Row).len()
     // the selection moved with the arrow: a press after the wheel can land
-    // a row off (MYLA-1324)
+    // a row off (MYLA-1323)
     await t.press(by.id(f"card-{longest.cards[10].key}"))
     let start = t.model().open
     for i in 0..5 {

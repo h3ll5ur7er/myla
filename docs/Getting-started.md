@@ -177,7 +177,7 @@ Each file in `examples/` is a runnable program with `#test` cases on its functio
 5. Programs: `attributes.my`, `semicolons.my`, the folders `modules/`, `args/`, `readfile/`, `stdio/` and `subprocess/`
 6. Concurrency: `concurrency.my`
 7. The newer forms (November 2026, [[MYLA-299]]): `branches_and_defaults.my` (`if` as a value, `if let`, `while let`, let-else, `+=`, `defer`, default parameter values), `slices_and_formats.my` (slices and `^`, format specs, a type's own `Format`, how floats print), `time_and_math.my` (`std.time`, `task.sleep`, `task.timeout`, `task.yield`, `std.math`)
-8. User interfaces with `lib/ui` ([[Tutorial/Building-a-user-interface]]): `ui_counter.my`, `ui_todo.my`, `ui_converter.my`, `ui_settings.my`, `ui_timer.my`, `ui_notes.my`; each runs headless without an argument and opens a window with `show`
+8. User interfaces with `lib/ui` ([[Tutorial/Building-a-user-interface]]): `ui_counter.my`, `ui_todo.my`, `ui_converter.my`, `ui_settings.my`, `ui_timer.my`, `ui_notes.my`; each runs headless without an argument and opens a window with `show`. A bigger one, a project of its own with components, previews and integration tests: `examples/genbeya_lite/` (its README)
 9. What the checker rejects: `examples/errors/`, one program per error, its expected message in its first line; and `regressions.my`, the accepted programs that once broke
 
 ## Use the compiler directly

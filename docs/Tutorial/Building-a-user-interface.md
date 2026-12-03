@@ -525,7 +525,7 @@ async fun main() {
 - Without a font file (`font_file`, or `face` for a parsed `font.Font`), the run looks for the system's default family, then falls back to std.draw's bitmap font.
 - `MYLA_WINDOW=headless` gives a window without a display; `MYLA_WINDOW_EVENTS=<file>` feeds it events, one a line (`key tab down`, `text Ada`, `button left down 40 30`). Such a run ends when its events are used up and no job runs. The examples use the same thing from their code (`window.headless`, `run_on`) to print a line when they're run without `show`.
 
-The examples in `examples/` are whole programs to read next: `ui_counter.my`, `ui_todo.my` (a text field and a keyed list), `ui_converter.my` (fields bound both ways), `ui_settings.my` (sections, toggles, sliders, themes), `ui_timer.my` (a ticking job, a clock as a dependency) and `ui_notes.my` (master and detail, a store that saves in the background). Each runs headless without an argument and opens a window with `show` (`build/myla run examples/ui_notes.my show`).
+The examples in `examples/` are whole programs to read next: `ui_counter.my`, `ui_todo.my` (a text field and a keyed list), `ui_converter.my` (fields bound both ways), `ui_settings.my` (sections, toggles, sliders, themes), `ui_timer.my` (a ticking job, a clock as a dependency) and `ui_notes.my` (master and detail, a store that saves in the background). Each runs headless without an argument and opens a window with `show` (`build/myla run examples/ui_notes.my show`). `examples/genbeya_lite/` is a project of a few thousand lines: a client for this repository's task board, built of components ([[Architecture/UI#components]]), with previews and integration tests.
 
 ## Previews
 

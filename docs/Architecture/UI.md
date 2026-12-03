@@ -19,7 +19,7 @@ The owner's choices of 2026-12-02 hold: a model with messages (state local to a 
 | `ui/element.my` | The element tree: identity across rebuilds, the state an element keeps | `Element`; internal otherwise |
 | `ui/paint.my` | Painting a display list onto a `draw.Canvas` at the display's scale, damage | `picture(view, w, h, env)`; `Painter` and `damage` internal |
 | `ui/events.my` | Hit testing, pressed and hover, focus and Tab, keys, the semantic tree | `Semantic`, `tree_text`; `Interaction` internal |
-| `ui/app.my` | `Model<M, D>`, `Context<M, D>`, `Job`, `Sender<T>`, `run`, `run_with`, `run_on`, `Options`, `context_for_tests` | all but `Runtime` and `Input` |
+| `ui/app.my` | `Model<M, D>`, `Context<M, D>` (with `map` for a component's, [[#components]]), `Job`, `Sender<T>`, `run`, `run_with`, `run_on`, `Options`, `context_for_tests`, `context_with` | all but `Runtime` and `Input` |
 | `ui/binding.my` | `Binding<T>`, `map`, `constant` | all |
 | `ui/controls.my` | The controls ([[#controls]]): `toggle`, `checkbox`, `text_field`, `secure_field`, `slider`, `stepper`, `picker`, `progress`, `progress_indeterminate`, `label`, `link`; their states and styles; the layout helpers `track`, `overlay`, `mark` | all but `Ctl`, `Styles` and `Part` |
 | `ui/textfield.my` | The text field's editing, caret, selection and scrolling ([[#the-text-field]]) | `caret_x`, `offset_at`, `BLINK_NS`; internal otherwise |
@@ -310,6 +310,81 @@ async fun main() {
 
 `grid(columns: 2, spacing: 8) { … }` lays its children out in rows of `columns` cells of equal width (the width less the spacing, shared), each row as high as its tallest cell, the last row filled with empty cells. It is built of stacks and is not virtual: a long grid goes in a `scroll_view` and builds all its cells ([[MYLA-1230]]).
 
+## Components
+
+A view with state and messages of its own, nested in a parent without one giant message type (D368, proposed; worked out in `examples/genbeya_lite/`, [[MYLA-1301]]). A component is a model: a module with its `State`, its `Msg` and `impl Model<Msg, D> for State`, so it runs alone (`ui.test(state, ())`, `ui.preview(state, ())`). Its parent keeps the child's state in a field and wraps the child's messages in a variant of its own, a variant being the function that builds it (D319), and gives the child `cx.map(wrap)`, a `Context<ChildMsg, D>` whose actions, bindings, senders and jobs post `wrap(child_msg)` to the parent's inbox:
+
+```myla
+import ui
+from ui import by, Model, Context, Job, View, vstack, text, button
+
+enum CMsg { Inc }
+
+struct Counter {
+    name: str,
+    count: int,
+}
+
+impl Model<CMsg, ()> for Counter {
+    fun update(var self, msg: CMsg, cx: Context<CMsg, ()>) -> [Job] {
+        self.count += 1
+        return []
+    }
+
+    fun body(self, cx: Context<CMsg, ()>) -> View {
+        return button(f"{self.name} {self.count}", cx.send(.Inc))
+    }
+}
+
+enum Msg {
+    Left(CMsg)
+    Row(int, CMsg)
+}
+
+struct Page {
+    left: Counter,
+    rows: [Counter],
+}
+
+impl Model<Msg, ()> for Page {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Left(m) => { return self.left.update(m, cx.map(Msg.Left)) }
+            Row(i, m) => { return self.rows[i].update(m, cx.map((c) => Msg.Row(i, c))) }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack {
+            self.left.body(cx.map(Msg.Left))
+            for i in 0..self.rows.len() {
+                self.rows[i].body(cx.map((c) => Msg.Row(i, c)))
+            }
+        }
+    }
+}
+
+#main
+async fun main() {
+    var app = ui.test(Page { left: Counter { name: "a", count: 0 }, rows: [Counter { name: "b", count: 5 }] }, ())
+    await app.press(by.label("b 5"))
+    await app.press(by.label("a 0"))
+    print(f"{app.model().left.count} {app.model().rows[0].count}")
+}
+// output:
+// 1 6
+```
+
+`map` makes the child's context post through the parent's (`Context.relay`, a closure: the parent's poster with `wrap` applied), so the nesting goes as deep as wanted (the example's app holds a board that holds its columns: `Msg.Board(board.Msg.Column(i, column.Msg.Select(key)))`). A child's jobs are the parent's jobs: their answers come back wrapped. `tests/ui/component_test.my` tests actions, bindings, jobs and senders through `map`.
+
+What stays clumsy, from writing the example (its README and [[MYLA-1301]] say more):
+
+- **A child can't send something to its parent.** A message the child means for the parent (open this task, tick this box, follow a reference) is a variant of the child's `Msg` that the child's `update` ignores and the parent matches before or after delegating. Nothing marks which is which; Elm's answer, an `update` that returns events beside its jobs, would be a second return value every component carries ([[MYLA-1324]]).
+- **The parent writes what a child shows** (a column's cards, the sidebar's counts) into the child's state, and must know when to do it again (the example's `refresh()` after every message that changes the tasks or the filter). With no private fields ([[MYLA-433]]) it can write the child's own state as well.
+- **State that is the view's own** (which card is selected, which section is shown) lives in the model and travels through messages; a list's scroll offset, kept by element, shows what view-local state would feel like.
+- **A child's context carries a channel nobody reads**: `Context.inbox` is a `task.Channel<Input<M>>`, so `map` makes one of the child's type each call (an actor, per child per frame). The inbox belongs in the runtime and the context's fields should be private ([[MYLA-1320]]).
+
 ## Measurements
 
 Natively, with the test font, in a window of 400 by 300 points at scale 2 (800 by 600 pixels), on the merged tree of round 9 (2026-12-03; `tests/ui/frame_bench.my`, `gallery_bench.my`, `scroll_bench.my`, `list_bench.my`; the spread of three to five runs):
@@ -431,4 +506,4 @@ async fun main() {
 
 ## What it doesn't do yet
 
-State local to a view, list rows of measured heights, sections and sticky headers ([[MYLA-1226]]), a virtual grid ([[MYLA-1230]]), a menu-style picker and other popups ([[MYLA-1217]]), the clipboard ([[MYLA-1215]]), animation beyond the caret and the progress bar, the automation server, input methods, right-to-left text. See the tasks for what each step left.
+State local to a view (components nest through `cx.map`, [[#components]], but their state lives in the model), list rows of measured heights, sections and sticky headers ([[MYLA-1226]]), a virtual grid ([[MYLA-1230]]), a menu-style picker and other popups ([[MYLA-1217]]), the clipboard ([[MYLA-1215]]), animation beyond the caret and the progress bar, the automation server, input methods, right-to-left text. See the tasks for what each step left.

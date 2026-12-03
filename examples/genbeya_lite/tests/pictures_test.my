@@ -27,7 +27,7 @@ fun pinned(name: str) -> str {
 
 // `t` with the test font, at `w` by `h` points and scale 2, after a
 // first frame and a resize to the same size: a list builds two rows in its first
-// frame whatever its height (MYLA-1323), the next rebuild the rest.
+// frame whatever its height (MYLA-1322), the next rebuild the rest.
 async fun sized<S: Model<M, ()>, M>(start: TestApp<S, M, ()>, w: int, h: int) -> TestApp<S, M, ()> {
     var t = start
     t.face = test_font()
