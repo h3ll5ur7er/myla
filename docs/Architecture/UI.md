@@ -19,12 +19,16 @@ The owner's choices of 2026-12-02 hold: a model with messages (state local to a 
 | `ui/element.my` | The element tree: identity across rebuilds, the state an element keeps | `Element`; internal otherwise |
 | `ui/paint.my` | Painting a display list onto a `draw.Canvas` at the display's scale, damage | `picture(view, w, h, env)`; `Painter` and `damage` internal |
 | `ui/events.my` | Hit testing, pressed and hover, focus and Tab, keys, the semantic tree | `Semantic`, `tree_text`; `Interaction` internal |
-| `ui/app.my` | `Model<M, D>`, `Context<M, D>`, `Job`, `Sender<T>`, `run`, `run_with`, `run_on`, `Options`, `context_for_tests` | all but `Runtime` and `Input` |
+| `ui/app.my` | `Model<M, D>`, `Context<M, D>` (with `map` for a component's, [[#components]]), `Job`, `Sender<T>`, `run`, `run_with`, `run_on`, `Options`, `context_for_tests`, `context_with` | all but `Runtime` and `Input` |
 | `ui/binding.my` | `Binding<T>`, `map`, `constant` | all |
 | `ui/controls.my` | The controls ([[#controls]]): `toggle`, `checkbox`, `text_field`, `secure_field`, `slider`, `stepper`, `picker`, `progress`, `progress_indeterminate`, `label`, `link`; their states and styles; the layout helpers `track`, `overlay`, `mark` | all but `Ctl`, `Styles` and `Part` |
 | `ui/textfield.my` | The text field's editing, caret, selection and scrolling ([[#the-text-field]]) | `caret_x`, `offset_at`, `BLINK_NS`; internal otherwise |
 | `ui/scroll.my` | `scroll_view`, `ScrollAxes`, `.scroll_to(id)`; the offsets (`ScrollWorld`), the scroll bars, the blit's damage | the functions and methods; the rest internal |
 | `ui/list.my` | `list(items, key, row)` and its modifiers, `grid` | the functions and methods; the rest internal |
+| `ui/overlay.my` | The overlay layer ([[#overlays]]): `popover`, `dialog`, `sheet`, `alert`, `tooltip`, `Placement`, `ButtonRole`; the layer's layout and events, the floating views | the views and modifiers; the rest internal |
+| `ui/menu.my` | Menus: `menu_button`, `.context_menu`, `item`, `separator`, `submenu`, `menu_picker` | the views and modifiers; the rest internal |
+| `ui/shortcuts.my` | Shortcuts and commands ([[#shortcuts-and-commands]]): `.shortcut`, `.commands`, `command`, `menu_from`, chords | the functions and methods; the rest internal |
+| `ui/palette.my` | The command palette: `.command_palette`, `fuzzy_score` | the same |
 | `ui/test.my`, `ui/by.my` | The test driver and its queries | all |
 | `ui/preview.my` | `Preview`, `preview`, `preview_with`, `preview_view`; a preview's loop for a host (`Session`, `Command`, `Shown`, `serve_model`) ([[#previews-and-the-host]]) | `Preview` and its functions in the facade; the rest a host's |
 | `ui/host.my` | `myla preview`'s host: protocol 1 on the standard streams (`serve`, `Entry`, `commands_of`) | a host's, not in the facade |
@@ -125,7 +129,7 @@ The window's events go to the element tree, not to views:
 
 - **Pointer**: the topmost node under the pointer that takes input (not hidden, not disabled, inside its clips) is hit. A press on a button marks it pressed and captures the pointer; the release over it fires its action. Moving marks the hovered element.
 - **Focus**: buttons, toggles, text fields, sliders, steppers, pickers, links, scroll views and lists take focus, in the order they are drawn, unless disabled; Tab and shift+Tab move it, a click gives it. A control disabled while it has the focus keeps it but takes no keys and no text ([[MYLA-1245]]). Enter and space fire the focused button or link or flip the toggle; the arrows, Home and End move a slider, a stepper or a picker; `Text` events and the editing keys go to the focused text field ([[#the-text-field]]). A control of `ui/controls.my` handles keys through `Handler.Keys`, a function from the key and the modifiers to actions.
-- **The semantic tree**: each node's role (`Button`, `Text`, `TextField`, `Toggle`, `Slider`, `Stepper`, `Picker`, `Progress`, `Link`, `Image`, `Shape`, `Separator`, `Group`, `ScrollView`, `List`, `Row`), label, value, states (disabled, focused, pressed, hovered, on) and box. What is inside a button, a toggle, a field, a slider, a link or a progress bar (its look) is left out; a stepper's minus and plus and a picker's segments stay, as a pointer operates them. Tests query it; accessibility will read it later.
+- **The semantic tree**: each node's role (`Button`, `Text`, `TextField`, `Toggle`, `Slider`, `Stepper`, `Picker`, `Progress`, `Link`, `Image`, `Shape`, `Separator`, `Group`, `ScrollView`, `List`, `Row`, `Menu`, `MenuItem`, `Dialog`, `Tooltip`), label, value, states (disabled, focused, pressed, hovered, on) and box. What is inside a button, a toggle, a field, a slider, a link or a progress bar (its look) is left out; a stepper's minus and plus and a picker's segments stay, as a pointer operates them. Tests query it; accessibility will read it later.
 - **The clock**: the runtime keeps the frame clock's time (each `Frame` event's, or the test driver's `advance`) and the earliest time at which something drawn by it changes (`wake`: a caret's next blink, an indeterminate progress bar's next frame). `tick(now)` rebuilds when that time comes, and the loop asks a window for frames while there is one.
 
 ## Controls
@@ -312,6 +316,120 @@ async fun main() {
 
 `grid(columns: 2, spacing: 8) { … }` lays its children out in rows of `columns` cells of equal width (the width less the spacing, shared), each row as high as its tallest cell, the last row filled with empty cells. It is built of stacks and is not virtual: a long grid goes in a `scroll_view` and builds all its cells ([[MYLA-1230]]).
 
+## Components
+
+A view with state and messages of its own, nested in a parent without one giant message type (D368, proposed; worked out in `examples/genbeya_lite/`, [[MYLA-1301]]). A component is a model: a module with its `State`, its `Msg` and `impl Model<Msg, D> for State`, so it runs alone (`ui.test(state, ())`, `ui.preview(state, ())`). Its parent keeps the child's state in a field and wraps the child's messages in a variant of its own, a variant being the function that builds it (D319), and gives the child `cx.map(wrap)`, a `Context<ChildMsg, D>` whose actions, bindings, senders and jobs post `wrap(child_msg)` to the parent's inbox:
+
+```myla
+import ui
+from ui import by, Model, Context, Job, View, vstack, text, button
+
+enum CMsg { Inc }
+
+struct Counter {
+    name: str,
+    count: int,
+}
+
+impl Model<CMsg, ()> for Counter {
+    fun update(var self, msg: CMsg, cx: Context<CMsg, ()>) -> [Job] {
+        self.count += 1
+        return []
+    }
+
+    fun body(self, cx: Context<CMsg, ()>) -> View {
+        return button(f"{self.name} {self.count}", cx.send(.Inc))
+    }
+}
+
+enum Msg {
+    Left(CMsg)
+    Row(int, CMsg)
+}
+
+struct Page {
+    left: Counter,
+    rows: [Counter],
+}
+
+impl Model<Msg, ()> for Page {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Left(m) => { return self.left.update(m, cx.map(Msg.Left)) }
+            Row(i, m) => { return self.rows[i].update(m, cx.map((c) => Msg.Row(i, c))) }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack {
+            self.left.body(cx.map(Msg.Left))
+            for i in 0..self.rows.len() {
+                self.rows[i].body(cx.map((c) => Msg.Row(i, c)))
+            }
+        }
+    }
+}
+
+#main
+async fun main() {
+    var app = ui.test(Page { left: Counter { name: "a", count: 0 }, rows: [Counter { name: "b", count: 5 }] }, ())
+    await app.press(by.label("b 5"))
+    await app.press(by.label("a 0"))
+    print(f"{app.model().left.count} {app.model().rows[0].count}")
+}
+// output:
+// 1 6
+```
+
+`map` makes the child's context post through the parent's (`Context.relay`, a closure: the parent's poster with `wrap` applied), so the nesting goes as deep as wanted (the example's app holds a board that holds its columns: `Msg.Board(board.Msg.Column(i, column.Msg.Select(key)))`). A child's jobs are the parent's jobs: their answers come back wrapped. `tests/ui/component_test.my` tests actions, bindings, jobs and senders through `map`.
+
+What stays clumsy, from writing the example (its README and [[MYLA-1301]] say more):
+
+- **A child can't send something to its parent.** A message the child means for the parent (open this task, tick this box, follow a reference) is a variant of the child's `Msg` that the child's `update` ignores and the parent matches before or after delegating. Nothing marks which is which; Elm's answer, an `update` that returns events beside its jobs, would be a second return value every component carries ([[MYLA-1324]]).
+- **The parent writes what a child shows** (a column's cards, the sidebar's counts) into the child's state, and must know when to do it again (the example's `refresh()` after every message that changes the tasks or the filter). With no private fields ([[MYLA-433]]) it can write the child's own state as well.
+- **State that is the view's own** (which card is selected, which section is shown) lives in the model and travels through messages; a list's scroll offset, kept by element, shows what view-local state would feel like.
+- **A child's context carries a channel nobody reads**: `Context.inbox` is a `task.Channel<Input<M>>`, so `map` makes one of the child's type each call (an actor, per child per frame). The inbox belongs in the runtime and the context's fields should be private ([[MYLA-1320]]).
+
+## Overlays
+
+Views above the window's content: popovers, dialogs, sheets, alerts, menus, the command palette and tooltips ([[MYLA-1303]], [[MYLA-1217]], the proposed D372). A program presents one with a modifier on the view it belongs to, its *anchor*, while a binding of its model is true, its content a function of the model like any view:
+
+```myla fragment
+button("Delete", cx.send(.AskDelete))
+    .alert("Delete the note?", "It can't be undone.", is_presented: cx.bind(self.asking, Msg.Asking)) {
+        alert_button("Cancel", no_action(), role: .Cancel)
+        alert_button("Delete", cx.send(.Delete), role: .Destructive)
+    }
+row(note).context_menu() {
+    item("Rename", cx.send(.Rename(note.id))).shortcut("f2")
+    separator()
+    item("Delete…", cx.send(.AskDelete))
+}
+```
+
+`.popover(is_presented:, placement:) { … }`, `.dialog`, `.sheet`, `.alert` and `.command_palette` are open while their binding is true; the framework sets it to false when they are dismissed (Escape; a press outside a popover or the palette; an alert's button after its action). A menu opened by a button (`menu_button`) or a secondary click (`.context_menu()`) and a tooltip are not the model's business: the framework keeps whether they are open by element, in the interaction state, as it keeps hover and focus.
+
+**The layer.** Each is a view of one kind, `Kind.Layer(LayerSpec, [View])` (`ui/overlay.my`), its anchor first and its content after. The matcher keeps the content only while it is open (a closed menu costs its anchor; its items' shortcuts stay in its spec). The layout places the anchor in the flow and keeps the content; after the whole tree it places each kept content (`Engine.place_layers`) at the anchor, `placed`: below, above or beside it, flipped to the other side where it doesn't fit and that side has more room, shifted to stay 4 points inside the window, or at the window's centre or 12 points below its top; a context menu at the pointer, a submenu beside its item, a tooltip below the pointer. A content opened inside another (a menu in a sheet) is placed after it, so above it. So the layer is the end of the display list: painted last, hit first, and at the semantic tree's top level (roles `Dialog`, `Menu` with `MenuItem`s, `Tooltip`). Nothing in the painter, the damage or the driver had to change for it.
+
+**Events.** `Interaction.handle` asks `overlay_event` first. The top layer that takes input (a tooltip never does) gets the pointer and the keys before the tree: a press outside it is used up, with its release, and dismisses it unless it is modal; behind a modal one (a dialog, a sheet, an alert) nothing takes a press, a hover, the wheel, a key or typed text, and Tab and shift+Tab cycle inside it. Escape dismisses the top layer (an alert's cancel button). The wheel reaches what is under a popover, which follows its anchor as it scrolls (it is placed from the anchor's box each layout), and nothing behind a menu or a modal layer. A menu takes every key while it is open: Up, Down, Home, End and Tab move through its enabled items, Enter and Space fire one, Right opens a submenu and Left closes it, letters typed within a second find an item by the start of its title; the pointer resting on an item highlights it (the focus follows it) and opens its submenu. An item fired closes every menu.
+
+**Focus.** A layer that opens takes the focus: its first element that takes it (an alert's default button; a menu opened by the keys, its first item; one opened by the pointer, none), and a modal one takes it even when nothing in it can. When a layer closes and the focus was in it (or is nowhere), it goes back to where it was when the layer opened. Both happen in the rebuild that shows the change: the layout records the element to focus, and a second pass of the same rebuild (the one a list asks for when its rows didn't cover what it shows) draws the focus where it went.
+
+**Damage.** A layer's nodes are ordinary nodes, compared by element like any other: opening damages what the content covers (and the anchor's look, a focus ring moving), closing the same, moving it its old and new boxes. A modal layer's scrim is a node of its own (the window's box filled with the theme's `Shadow` colour, hidden from hit testing and the tree), so a dialog repaints the window it dims. The picture tests check, at scales 1 and 2, that a damaged repaint after opening and after closing a popover, a dialog, an alert, a menu, a submenu, a picker's menu, the palette and a tooltip is the picture a whole repaint gives. A panel has a hairline border and no shadow: a shadow of radius 2 under a menu costs 14 ms of a frame at scale 2 (std.draw's blur, [[MYLA-1218]]; [[#measurements]]).
+
+**A floating view.** For a picture that follows the pointer (a dragged view, [[MYLA-1304]]), `OverlayWorld.float(v, x, y)` from an `impl Interaction` method paints `v` at its ideal size at `(x, y)` points above everything, layers included, from the next rebuild on until `clear_floating()`: it is resolved with element numbers of its own (from 1,500,000,000), damaged like any node, and takes no input and isn't in the semantic tree (its nodes are hidden). The top of `ui/overlay.my` documents it.
+
+**The menu key** has no name in std.window: X11's `Menu` and Windows' `VK_APPS` arrive as `Key.Unknown(65383)` and `Key.Unknown(93)`, which `is_menu_key` takes, with shift+F10 ([[MYLA-1340]]).
+
+## Shortcuts and commands
+
+Shortcuts are views too (`ui/shortcuts.my`, the proposed D373): `.shortcut("ctrl+s", action)` on a view is active while the view is placed and enabled; `.commands(list)` on the root is a window's table; a menu item's `.shortcut("f2")` shows `F2` at its right and fires the item while its menu is closed (a context menu's only while the focus is inside its view). The layout collects them with their depth (a layer's count deeper than the tree's); a key goes, after the top layer's own handling, to the focused control when it is one it takes itself (`takes_own`: a text field's typing, editing keys, ctrl+a and the clipboard's and undo's keys; a slider's, stepper's, picker's, scroll view's or list's arrows and paging keys; a button's Enter and Space), then to the deepest enabled shortcut with that chord (the later of two as deep), only the top layer's while it is modal, none while a menu is open. Two at one level are a mistake `TestApp.shortcut_conflicts()` reports, as are texts that aren't chords; the program doesn't check at run time.
+
+A chord is std.window's text form: modifiers then a key name, `ctrl+shift+p`, `alt+enter`, `f2`, `ctrl++`, case ignored. `cmd+…` and `primary+…` are the platform's primary modifier: ctrl on Linux and Windows; `primary_is_meta` is the one place to say meta on a macOS target, when there is one. A menu shows `Ctrl+Shift+P`.
+
+Commands are values: `command(id, title, action).shortcut("ctrl+o").enabled(cond)`. A program gives its list as a function of its model; `.commands(list)` registers their shortcuts, `menu_from(list)` makes them a menu's items, and `.command_palette(is_presented:, commands:)` does both and shows, while the binding is true, a field over the enabled commands that match what is typed: `fuzzy_score` takes the letters in order, ignoring case, and scores them higher together (8 a letter) and at a word's start (6), lower the later the first one and the longer the title, the best first, ten rows around the one picked. Up and Down pick, Enter or a click fires and closes it, Escape or a press outside closes it. What is typed and the row picked are the framework's (the layers' state), and a palette opens again empty.
+
 ## Drag and drop
 
 A view says what it carries and another what it takes; a drop is a message ([[MYLA-1304]], D374, proposed):
@@ -391,7 +509,9 @@ async fun main() {
 
 **States, not flags.** A draggable's look is a function of a `DragState` (dragging, the lifted picture, focused) and a target's of a `DropState` (a drag under way, over it, taken, the index), as controls' styles are (D357): `drag_source(kind, text, look)`, `drop_zone(accepts, on_drop, look)`; `.draggable` and `.drop_target` use the built-in looks (the source faded to 40 % while dragged, a target ringed in the accent colour while it takes what is over it, in the danger colour while it refuses). The matcher asks for the look each frame from the drag's state (`Matcher.dnd_look`), which the layout and the events share: `DragWorld`, kept with the scroll views' state (`ScrollWorld.dnd`), which the app lends to the matcher and the layout each rebuild. The layout notes each draggable (its payload, look, environment and box) and each target (its closures, the list inside it) for the next events; a draggable takes the focus. Draggables made in a loop want a key (`.key(id)`), so that the focus stays with the card that moved.
 
-**The picture above everything.** At the end of a layout (`Engine.last_pass`, the last line of `lay_out`) the dragged view's look with `lifted` is laid out again at the pointer (less where it was grabbed), at 85 % opacity, and its nodes appended to the display list: painted last, over everything, hidden from hit testing and from the semantic tree. One function does it, `Engine.paint_above(view, env, rect, window)`, to be replaced by the overlay layer's API ([[MYLA-1303]]). Its elements are numbered from a billion on, apart from the tree's, and the same from frame to frame, so the damage of a move is what the picture leaves and what it enters, compared node by node as any change is; `tests/ui/dnd_pictures_test.my` checks at scales 1 and 2 that the damaged repaint is the picture a full repaint gives. If the source scrolls out of a list, the picture keeps the look it had.
+**The picture above everything** is a floating view of the overlay layer ([[#overlays]]): when a drag starts and each time it moves, `Interaction.lift` floats the source's look with `lifted`, framed to the source's size, at 85 % opacity, in the source's theme and font, at the pointer less where it was grabbed (from the keys: in the target, at the row's place in a list), and clears it when the drag ends. The layer places it after the whole tree and every layer, so it is above an open menu or dialog too, takes no input and isn't in the semantic tree; its elements are numbered apart and the same from frame to frame, so the damage of a move is what the picture leaves and what it enters, compared node by node as any change is; `tests/ui/dnd_pictures_test.my` checks at scales 1 and 2 that the damaged repaint is the picture a full repaint gives. If the source scrolls out of a list, the picture keeps the look it had.
+
+**With the layers.** `Interaction.handle` asks a drag under way first (`drag_held`: it holds the pointer and the keys, so Escape ends the drag and not a popover under it, and no shortcut fires), then the layers, then a new drag (`drag_event`): a press the layers use up (outside a modal dialog, on a menu) arms nothing, a secondary click opens a context menu and never drags, and while a modal layer is open only targets inside it are found. A drag starting puts a tooltip away.
 
 **Lists.** `.reorderable(on_move: (key, to) => ...)` makes each row a draggable carrying the list's kind and its key, and the list a target of its own rows: a drop fires `on_move` with the index the row takes once moved out of its place. A list inside a target reports where a row would go (`DropInfo.index`), so moving between lists is a target around each. Over a list that takes the drag a gap opens where the row would land (the rows from there on placed a row lower, the content a row longer: cheap, only the rows built move), and while the pointer rests within 24 points of the list's top or bottom edge the list scrolls, at up to 600 points a second by how deep in, on the frame clock (`Engine.list_drag` asks for the next frame; `TestApp.advance` drives it). A list of 100,000 rows keeps what a list keeps alive: the rows shown and two each way (`tests/ui/dnd_test.my` asserts it while the edge scrolls).
 
@@ -439,6 +559,10 @@ Natively, with the test font, in a window of 400 by 300 points at scale 2 (800 b
 | A tree of 100,000 roots, three expanded (103,000 nodes shown): the first frame (`tests/ui/containers_bench.my`, 2026-12-03, `0c237a8`) | 15.7–21.3 ms |
 | … a wheel's notch (the nodes listed again, the rows built, the damage painted) | median 6.2–6.8 ms |
 | A split's divider dragged a step (a tree and a text) | median 0.72–0.88 ms |
+| Opening a menu of six items over the gallery (the press, the rebuild, its damage painted; [[MYLA-1303]], `tests/ui/overlay_bench.my`, 2026-12-03) | best 7.8–8.1 ms, median 8.0–9.8 ms (22 ms with a shadow of radius 2 under the menu) |
+| … closing it (Escape) | best 3.0–3.2 ms |
+| A keystroke in a command palette of 500 commands (filter, rebuild, damage painted) | best 1.7–1.8 ms, median 3.1–3.2 ms |
+| A menu's panel alone, 180 by 200 points, painted with a shadow of radius 2, and without | 16.2–16.4 ms, and 1.7–1.8 ms |
 
 A drag's step costs what a whole frame does because a large picture's old and new places overlap and are painted as one rectangle, the source under it included; a picture painted once into an image and moved would cost less ([[MYLA-1351]]). A tree's notch is three times a list's: the nodes shown are listed again each rebuild ([[MYLA-1355]]).
 
@@ -547,4 +671,4 @@ async fun main() {
 
 ## What it doesn't do yet
 
-State local to a view (beyond a split's position and a tree's expansion), list rows of measured heights, sections and sticky headers ([[MYLA-1226]]), a virtual grid ([[MYLA-1230]]), a menu-style picker and other popups ([[MYLA-1217]]), the clipboard ([[MYLA-1215]]), animation beyond the caret and the progress bar, the automation server, input methods, right-to-left text. See the tasks for what each step left.
+State local to a view (components nest through `cx.map`, [[#components]], but their state lives in the model; a split's position and a tree's expansion are kept by their elements), list rows of measured heights, sections and sticky headers ([[MYLA-1226]]), a virtual grid ([[MYLA-1230]]), the clipboard ([[MYLA-1215]]), animation beyond the caret and the progress bar, the automation server, input methods, right-to-left text. See the tasks for what each step left.

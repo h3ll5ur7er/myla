@@ -15,6 +15,7 @@ from .view import View, Kind, Mod, Env, Axis, Shape, Role, Action, FrameSpec, St
 from .element import Matcher, Marks, Element, matcher, no_marks, no_element
 from .scroll import ScrollWorld, ScrollInfo, scroll_world
 from .list import RowInfo
+from .overlay import OverlayWorld, overlay_world
 
 // A rectangle, rounded or an oval: what is filled, stroked or clipped to.
 #derive(Eq)
@@ -116,13 +117,14 @@ pub struct Engine {
     fields: [int: FieldState],
     wake: int64,
     scroll: ScrollWorld,
+    overlay: OverlayWorld,
 }
 
 // No time: nothing drawn changes with the clock.
 pub const NEVER: int64 = 9223372036854775807
 
 pub fun engine() -> Engine {
-    return Engine { memo: [:], texts: [:], nodes: [], focused: 0, fields: [:], wake: NEVER, scroll: scroll_world() }
+    return Engine { memo: [:], texts: [:], nodes: [], focused: 0, fields: [:], wake: NEVER, scroll: scroll_world(), overlay: overlay_world() }
 }
 
 const BIG: float = 1000000000.0
@@ -332,6 +334,7 @@ impl Engine {
             Control(c, kids) => { return self.control_size(c, kids, e, p) }
             Scroll(spec, kids) => { return self.scroll_size(spec, kids, e, p) }
             List(spec, _) => { return self.list_size(spec, p.width, p.height) }
+            Layer(spec, kids) => { return self.layer_size(spec, kids, e, p) }
             Dnd(_, kids) => { return self.dnd_size(kids, e, p) }
             Pane(pk, kids) => { return self.pane_size(pk, kids, e, p) }
         }
@@ -586,6 +589,7 @@ impl Engine {
             }
             Scroll(spec, kids) => { let o = self.place_scroll(v, spec, kids, env, cur, index, depth, inner_clip); pre.extend(o.pre); post.extend(o.post); role = o.role; value = o.value; handler = o.handler; focusable = true }
             List(spec, kids) => { let o = self.place_list(v, spec, kids, env, cur, index, depth, inner_clip); pre.extend(o.pre); post.extend(o.post); role = o.role; value = o.value; handler = o.handler; focusable = true }
+            Layer(spec, kids) => { let o = self.place_layer_view(v, spec, kids, env, cur, index, depth, inner_clip); role = o.role; label = o.label; value = o.value; handler = o.handler; focusable = o.focusable; pre.extend(o.ops) }
             Dnd(d, kids) => { let pc = self.place_dnd(v, d, kids, env, cur, index, depth + 1, inner_clip); role = pc.role; label = pc.label; value = pc.value; handler = pc.handler; focusable = pc.focusable; pre.extend(pc.ops) }
             Pane(pk, kids) => { let pc = self.place_pane(v, pk, kids, env, cur, index, depth + 1, inner_clip); role = pc.role; label = pc.label; value = pc.value; handler = pc.handler; focusable = pc.focusable; pre.extend(pc.ops) }
             _ => {}
@@ -611,6 +615,7 @@ pub fun lay_out(eng: Engine, v: View, w: float, h: float, e: Env) -> Engine {
     let s = g.size_of(v, e, Proposal { width: Some(w), height: Some(h) })
     let window = rect(0.0, 0.0, w, h)
     g.place(v, e, rect((w - s.width) / 2.0, (h - s.height) / 2.0, s.width, s.height), -1, 0, window)
+    g.place_layers(e, w, h)
     g.last_pass(e, w, h)
     return g
 }

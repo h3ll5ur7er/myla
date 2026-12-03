@@ -16,10 +16,12 @@
 //
 // The core asks this module at a few places: `Matcher.dnd_look` for a
 // source's or a target's look from its state, `Engine.place_dnd` and
-// `Engine.dnd_size` to lay one out, `Engine.drag_layer` at the end of a
-// layout for the picture above everything, `Interaction.drag_event` before
-// any other handling of an event, and `Engine.list_drag` from a list's
-// placing (ui/list.my). What it keeps is `DragWorld`, lent with the scroll
+// `Engine.dnd_size` to lay one out, `Engine.last_pass` at the end of a
+// layout, `Interaction.drag_held` before any other handling of an event
+// (a drag under way holds them all) and `drag_event` after the overlay
+// layer's, and `Engine.list_drag` from a list's placing (ui/list.my). The
+// picture that follows the pointer is a floating view of the overlay
+// layer (`Interaction.lift`, ui/overlay.my). What it keeps is `DragWorld`, lent with the scroll
 // views' state (`ScrollWorld.dnd`) to the matcher and the layout.
 
 from std.window import Event, Key, Button
@@ -27,7 +29,7 @@ from .geometry import Rect, Size, Proposal, rect, size
 from .theme import Color
 from .view import View, Kind, Env, Role, Action, view_of
 from .layout import Engine, Node, Handler
-from .element import Matcher, matcher, no_marks, no_element
+from .element import Matcher
 from .events import Interaction, hit, find
 from .controls import Part, part
 from .scroll import ScrollState, ScrollAxes, fresh_state, clamped
@@ -181,7 +183,7 @@ impl View {
 // hairline, as a row has no background of its own.
 fun lifted_row(r: View, s: DragState) -> View {
     if s.lifted {
-        return r.background(Color.Surface).border(Color.Border)
+        return r.frame(max_width: 1000000000, max_height: 1000000000, alignment: .Leading).background(Color.Surface).border(Color.Border)
     }
     return dimmed_while_dragged(r, s)
 }
@@ -264,11 +266,10 @@ const EDGE: float = 24.0
 const EDGE_SPEED: float = 600.0
 // A frame of 60 a second, ns.
 const FRAME_NS: int64 = 16666667
-// The elements of the dragged picture are numbered from here, apart from
-// the tree's.
-const GHOST: int = 1000000000
 // How opaque the picture that follows the pointer is.
 const LIFTED_OPACITY: float = 0.85
+// How far from a target's top left the keys' picture stands.
+const INSET: float = 12.0
 
 impl DragWorld {
     // The drag over: nothing dragged, nothing armed.
@@ -418,85 +419,19 @@ impl Engine {
         return (st, gap)
     }
 
-    // The end of a layout (its last line): what it noted becomes current,
-    // and the picture of what is dragged is drawn above everything.
+    // The end of a layout (its last line): the sources and targets, the
+    // dividers and the trees it noted become the current ones.
     fun last_pass(var self, e: Env, width: float, height: float) {
         self.panes_settled()
-        self.drag_layer(e, width, height)
-    }
-
-    // After the whole tree is placed: the sources and targets written
-    // become the current ones, and the picture of what is dragged is drawn
-    // above everything, at the pointer (or, from the keys, at the target).
-    fun drag_layer(var self, e: Env, width: float, height: float) {
         self.scroll.dnd.sources = self.scroll.dnd.next_sources
         self.scroll.dnd.targets = self.scroll.dnd.next_targets
         self.scroll.dnd.next_sources = [:]
         self.scroll.dnd.next_targets = [:]
         let w = self.scroll.dnd
-        if !w.active {
-            return
-        }
-        if let Some(src) = w.sources.get(w.source) {
-            self.scroll.dnd.lifted = Some(src)
-        }
-        let Some(src) = self.scroll.dnd.lifted else {
-            return
-        }
-        var box = rect(w.px - w.gx, w.py - w.gy, src.rect.width, src.rect.height)
-        if w.keyboard {
-            let i = self.node_of(w.over)
-            if i >= 0 {
-                let t = self.nodes[i].rect
-                box = rect(t.x + 12.0, t.y + 12.0, src.rect.width, src.rect.height)
-                if w.over_list > 0 && w.index >= 0 {
-                    if let Some(st) = self.scroll.states.get(w.over_list) {
-                        if let Some(info) = self.scroll.lists.get(w.over_list) {
-                            box = rect(st.view.x + 12.0, st.view.y + (w.index as float) * info.height - st.y - src.rect.height / 2.0, src.rect.width, src.rect.height)
-                        }
-                    }
-                }
+        if w.active {
+            if let Some(src) = w.sources.get(w.source) {
+                self.scroll.dnd.lifted = Some(src)
             }
-        }
-        let f = src.look
-        self.paint_above(f(DragState { dragging: false, lifted: true, focused: false }).opacity(LIFTED_OPACITY), src.env, box, rect(0.0, 0.0, width, height))
-    }
-
-    fun node_of(self, eid: int) -> int {
-        if eid <= 0 {
-            return -1
-        }
-        for i in 0..self.nodes.len() {
-            if self.nodes[i].eid == eid {
-                return i
-            }
-        }
-        return -1
-    }
-
-    // The view `v` painted in `at`, above all the content, taking no input
-    // and out of the semantic tree; where the environment is `e`, within
-    // the window `window`.
-    // To be replaced by the overlay layer's API at the merge (MYLA-1303).
-    fun paint_above(var self, v: View, e: Env, at: Rect, window: Rect) {
-        var m = matcher(GHOST, no_marks())
-        let (rv, _) = m.resolve(v, e, no_element())
-        // what placing writes by element stays the tree's
-        let scroll = self.scroll
-        let fields = self.fields
-        let focused = self.focused
-        self.focused = 0
-        let start = self.nodes.len()
-        self.place(rv, e, at, -1, 0, window)
-        self.scroll = scroll
-        self.fields = fields
-        self.focused = focused
-        for i in start..self.nodes.len() {
-            var n = self.nodes[i]
-            n.hidden = true
-            n.handler = Handler.Inert
-            n.focusable = false
-            self.nodes[i] = n
         }
     }
 }
@@ -508,6 +443,72 @@ fun dist(ax: float, ay: float, bx: float, by: float) -> float {
 }
 
 impl Interaction {
+    // A drag under way: every event is its own (it holds the pointer and
+    // the keys), before the layers see it. None: no drag under way.
+    fun drag_held(var self, nodes: [Node], e: Event, k: float) -> Option<[Action]> {
+        if !self.scroll.dnd.active {
+            return None
+        }
+        return self.drag_event(nodes, e, k)
+    }
+
+    // The drag over: nothing dragged, its picture gone.
+    fun drag_over_with(var self) {
+        self.scroll.dnd.reset()
+        self.overlay.clear_floating()
+    }
+
+    // The picture of what is dragged, on the overlay layer (ui/overlay.my's
+    // floating views): its look lifted, at the pointer less where it was
+    // grabbed (from the keys: in the target, at the row's place in a list),
+    // as large as the source, in the source's theme and font.
+    fun lift(var self, nodes: [Node]) {
+        self.overlay.clear_floating()
+        let w = self.scroll.dnd
+        let Some(src) = w.lifted else {
+            return
+        }
+        var x = w.px - w.gx
+        var y = w.py - w.gy
+        if w.keyboard {
+            let i = find(nodes, w.over)
+            if i >= 0 {
+                x = nodes[i].rect.x + INSET
+                y = nodes[i].rect.y + INSET
+            }
+            if w.over_list > 0 && w.index >= 0 {
+                if let Some(st) = self.scroll.states.get(w.over_list) {
+                    if let Some(info) = self.scroll.lists.get(w.over_list) {
+                        x = st.view.x + INSET
+                        y = st.view.y + (w.index as float) * info.height - st.y - src.rect.height / 2.0
+                    }
+                }
+            }
+        }
+        let f = src.look
+        var v = f(DragState { dragging: false, lifted: true, focused: false })
+            .frame(width: src.rect.width.round() as int, height: src.rect.height.round() as int, alignment: .TopLeading)
+            .opacity(LIFTED_OPACITY)
+            .theme(src.env.theme)
+            .font(src.env.font)
+        if let Some(c) = src.env.foreground {
+            v = v.foreground(c)
+        }
+        self.overlay.float(v, x, y)
+        self.changed = true
+    }
+
+    // The nodes a drag may drop on: within the top layer when it is modal,
+    // else all.
+    fun drag_bounds(self, n: int) -> (int, int) {
+        let top = self.top_layer()
+        if top >= 0 && self.overlay.layers[top].modal {
+            let l = self.overlay.layers[top]
+            return (l.start, l.end)
+        }
+        return (0, n - 1)
+    }
+
     // What a drag makes of the event `e` before the rest of the tree sees
     // it: a press arms the draggable under it, a move far enough starts the
     // drag, moves and the release while dragging are the drag's, and so
@@ -564,7 +565,7 @@ impl Interaction {
                 if self.scroll.dnd.active {
                     self.changed = true
                 }
-                self.scroll.dnd.reset()
+                self.drag_over_with()
                 return None
             }
             _ => { return None }
@@ -629,7 +630,10 @@ impl Interaction {
         self.capture = 0
         let m = self.marks
         self.mark(0, m.hovered, m.focused)
+        // a tooltip pending or shown goes
+        self.overlay.tip = 0
         self.changed = true
+        self.lift(nodes)
     }
 
     // The target under `(x, y)` points: the innermost that takes the
@@ -641,11 +645,12 @@ impl Interaction {
         let send = if si >= 0 { nodes[si].end } else { -1 }
         var first = 0
         var first_list = 0
+        let (lo, hi) = self.drag_bounds(nodes.len())
         var i = nodes.len()
         while i > 0 {
             i -= 1
             let n = nodes[i]
-            if n.hidden || (si >= 0 && i >= si && i <= send) {
+            if n.hidden || i < lo || i > hi || (si >= 0 && i >= si && i <= send) {
                 continue
             }
             let Some(t) = w.targets.get(n.eid) else {
@@ -684,6 +689,7 @@ impl Interaction {
         self.scroll.dnd.over_list = list
         self.scroll.dnd.index = if list > 0 { self.index_in(list, y) } else { -1 }
         self.changed = true
+        self.lift(nodes)
     }
 
     // The release at `(x, y)`: the drop's action if the target there takes
@@ -694,7 +700,7 @@ impl Interaction {
             self.drag_move(nodes, x, y)
             acts = self.dropped(nodes, x, y)
         }
-        self.scroll.dnd.reset()
+        self.drag_over_with()
         self.changed = true
         return acts
     }
@@ -725,7 +731,7 @@ impl Interaction {
         if w.active {
             match key {
                 Escape => {
-                    self.scroll.dnd.reset()
+                    self.drag_over_with()
                     self.changed = true
                 }
                 Enter | Char(' ') => {
@@ -737,7 +743,7 @@ impl Interaction {
                             acts = self.dropped(nodes, c.x, c.y)
                         }
                         if acts.len() > 0 {
-                            self.scroll.dnd.reset()
+                            self.drag_over_with()
                             self.changed = true
                         }
                         return Some(acts)
@@ -746,6 +752,7 @@ impl Interaction {
                 Left | Right | Up | Down => {
                     if w.keyboard {
                         self.drag_step(nodes, key)
+                        self.lift(nodes)
                     }
                 }
                 _ => {}
@@ -763,6 +770,7 @@ impl Interaction {
         if w.sources.contains(focused) {
             self.drag_start(nodes, focused, true)
             self.keyboard_targets(nodes, find(nodes, focused), -1)
+            self.lift(nodes)
             return Some(none)
         }
         // a reorderable list: its selected row picked up
@@ -795,6 +803,7 @@ impl Interaction {
         self.drag_start(nodes, src, true)
         self.keyboard_targets(nodes, find(nodes, src), focused)
         self.scroll.dnd.index = row
+        self.lift(nodes)
         return Some(none)
     }
 
@@ -805,9 +814,10 @@ impl Interaction {
         let send = if si >= 0 { nodes[si].end } else { -1 }
         var order: [int] = []
         var at = 0
+        let (lo, hi) = self.drag_bounds(nodes.len())
         for i in 0..nodes.len() {
             let n = nodes[i]
-            if n.hidden || !w.targets.contains(n.eid) || (si >= 0 && i >= si && i <= send) {
+            if n.hidden || i < lo || i > hi || !w.targets.contains(n.eid) || (si >= 0 && i >= si && i <= send) {
                 continue
             }
             if n.eid == start || (start < 0 && si > i && si <= n.end) {

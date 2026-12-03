@@ -1,0 +1,213 @@
+// A task as a value: what its file says (front matter, checklist,
+// headings, body) and where it is (its path and epic). Edits are functions
+// from a file's text to a new text that change only the lines concerned:
+// ticking a box rewrites the box's line, setting a field the field's.
+
+from core.frontmatter import Front, front_of, get, list_items, lines_of, text_of, set_field
+
+// A checklist item, `- [ ] text` or `- [x] text`, on line `line` (0 is
+// the file's first line).
+#derive(Eq)
+pub struct Check {
+    line: int,
+    done: bool,
+    text: str,
+}
+
+// A Markdown heading of the body, `## Evidence` at `level` 2.
+#derive(Eq)
+pub struct Heading {
+    line: int,
+    level: int,
+    text: str,
+}
+
+#derive(Eq)
+pub struct Task {
+    id: str,
+    title: str,
+    type: str,
+    status: str,
+    priority: str,
+    labels: [str],
+    // the folder below the task root, "" for none, `Auth/Tokens` nested
+    epic: str,
+    // the file, relative to the repository's root
+    path: str,
+    checks: [Check],
+    headings: [Heading],
+    // the line the body starts on
+    body_line: int,
+    text: str,
+}
+
+// A fenced code block's fence, ``` or ~~~ after spaces: the lines between
+// two are code, where boxes and headings aren't read.
+#test("```myla")[true]
+#test("  ~~~")[true]
+#test("text ```")[false]
+pub fun is_fence(line: str) -> bool {
+    let t = line.trim_start()
+    return t.starts_with("```") || t.starts_with("~~~")
+}
+
+// The box of a checklist line: None when it isn't one, else whether it is
+// ticked and its text. `-` or `*`, a space, then `[ ]`, `[x]` or `[X]`.
+#test("- [ ] write it")[Some((false, "write it"))]
+#test("  * [x] done")[Some((true, "done"))]
+#test("- [X] Upper")[Some((true, "Upper"))]
+#test("- [] no")[None]
+#test("-[ ] no")[None]
+pub fun box_of(line: str) -> Option<(bool, str)> {
+    let t = line.trim_start()
+    if t.len() < 5 || (t[0] != '-' && t[0] != '*') || t[1] != ' ' || t[2] != '[' || t[4] != ']' {
+        return None
+    }
+    let done = t[3] == 'x' || t[3] == 'X'
+    if !done && t[3] != ' ' {
+        return None
+    }
+    return Some((done, t[5:].trim()))
+}
+
+// A heading line's level and text: `## Evidence` is (2, "Evidence").
+#test("## Evidence")[Some((2, "Evidence"))]
+#test("# Title  ")[Some((1, "Title"))]
+#test("#hashtag")[None]
+#test("####### seven")[None]
+pub fun heading_of(line: str) -> Option<(int, str)> {
+    var n = 0
+    while n < line.len() && line[n] == '#' {
+        n += 1
+    }
+    if n == 0 || n > 6 || n >= line.len() || (line[n] != ' ' && line[n] != '\t') {
+        return None
+    }
+    return Some((n, line[n:].trim()))
+}
+
+// Whether a level-2 heading's text is the evidence heading: the word
+// `Evidence` first (the script's `^##\s+Evidence\b`).
+#test("Evidence")[true]
+#test("Evidence (2026-12-03)")[true]
+#test("Evidence:")[true]
+#test("Evidenced")[false]
+#test("The evidence")[false]
+pub fun is_evidence(text: str) -> bool {
+    if !text.starts_with("Evidence") {
+        return false
+    }
+    return text.len() == 8 || !(text[8] == '_' || (text[8] as char).is_alnum())
+}
+
+// The task in the file `path` (relative to the root) of the epic `epic`,
+// whose text is `text`; an error when it has no front matter.
+pub fun parse_task(path: str, epic: str, text: str) -> Result<Task, str> {
+    let Some(f) = front_of(text) else {
+        return Err(f"{path}: no front matter")
+    }
+    let lines = lines_of(text)
+    var checks: [Check] = []
+    var headings: [Heading] = []
+    var in_code = false
+    for i in f.end + 1..lines.len() {
+        let line = lines[i]
+        if is_fence(line) {
+            in_code = !in_code
+            continue
+        }
+        if in_code {
+            continue
+        }
+        if let Some((done, t)) = box_of(line) {
+            checks.push(Check { line: i, done: done, text: t })
+        } else if let Some((level, t)) = heading_of(line) {
+            headings.push(Heading { line: i, level: level, text: t })
+        }
+    }
+    return Ok(Task {
+        id: field(f, "id"),
+        title: field(f, "title"),
+        type: field(f, "type"),
+        status: field(f, "status"),
+        priority: field(f, "priority"),
+        labels: list_items(field(f, "labels")),
+        epic: epic,
+        path: path,
+        checks: checks,
+        headings: headings,
+        body_line: f.end + 1,
+        text: text,
+    })
+}
+
+fun field(f: Front, key: str) -> str {
+    return get(f, key).unwrap_or("")
+}
+
+#test
+fun a_task_file_is_read() {
+    let text = "---\nid: X-1\ntitle: \"Fix: it\"\ntype: bug\nstatus: todo\nlabels: [ui, core]\n---\nWhy.\n\n- [x] one\n- [ ] two\n```\n- [ ] code\n```\n## Evidence\n"
+    let t = parse_task("tasks/E/X-1.md", "E", text).expect("task")
+    assert(t.id == "X-1" && t.title == "Fix: it" && t.type == "bug" && t.priority == "")
+    assert(t.labels == ["ui", "core"] && t.epic == "E")
+    assert(t.checks == [Check { line: 9, done: true, text: "one" }, Check { line: 10, done: false, text: "two" }])
+    assert(t.headings == [Heading { line: 14, level: 2, text: "Evidence" }])
+    assert(t.body_line == 7)
+    assert(parse_task("x.md", "", "no front matter").is_err())
+}
+
+impl Task {
+    // How many boxes are ticked.
+    #test(sample())[1]
+    fun ticked(self) -> int {
+        return self.checks.count((c) => c.done)
+    }
+
+    // Whether the body has the evidence heading, `## Evidence`.
+    #test(sample())[false]
+    fun has_evidence(self) -> bool {
+        return self.headings.any((h) => h.level == 2 && is_evidence(h.text))
+    }
+
+    // The body: the lines after the front matter.
+    #test(sample())["\n- [x] one\n- [ ] two\n"]
+    fun body(self) -> str {
+        return text_of(lines_of(self.text)[self.body_line:])
+    }
+}
+
+// A small task for the cases above.
+pub fun sample() -> Task {
+    return parse_task("tasks/X-1.md", "", "---\nid: X-1\ntitle: One\nstatus: todo\n---\n\n- [x] one\n- [ ] two\n").expect("sample")
+}
+
+// `text` with the box on line `line` ticked (`done`) or not: that line's
+// `[ ]` or `[x]` alone changes. An error when the line holds no box.
+#test("---\nid: X\n---\n- [ ] a\n- [ ] b\n", 4, true)[Ok("---\nid: X\n---\n- [ ] a\n- [x] b\n")]
+#test("---\nid: X\n---\n  * [X] a\r\n", 3, false)[Ok("---\nid: X\n---\n  * [ ] a\r\n")]
+#test("---\nid: X\n---\ntext\n", 3, true)[Err("line 4 holds no box")]
+#test("a", 7, true)[Err("line 8 holds no box")]
+pub fun tick(text: str, line: int, done: bool) -> Result<str, str> {
+    var lines = lines_of(text)
+    if line < 0 || line >= lines.len() || box_of(lines[line]) == None {
+        return Err(f"line {line + 1} holds no box")
+    }
+    let l = lines[line]
+    let at = l.find("[").unwrap_or(0)
+    let mark = if done { "x" } else { " " }
+    lines[line] = l[:at + 1] + mark + l[at + 2:]
+    return Ok(text_of(lines))
+}
+
+// `text` with its `status` set to `status`, the one line changed.
+pub fun with_status(text: str, status: str) -> Result<str, str> {
+    return set_field(text, "status", status)
+}
+
+#test
+fun a_new_status_changes_one_line() {
+    let s = sample()
+    let moved = with_status(s.text, "review").expect("status")
+    assert(moved == s.text.replace("status: todo", "status: review"))
+}

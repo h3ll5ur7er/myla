@@ -1,0 +1,95 @@
+// Tooltips (MYLA-1303): shown after the pointer has rested 600 ms on the
+// frame clock (tests advance it), below the pointer; gone when it moves or
+// a button is pressed; they never take input. Trees and numbers on both
+// runners.
+
+import std.test as t
+from std.window import Key, Event, Button
+import ui
+from ui import by, Model, Context, Job, View, Role, vstack, hstack, text, button
+
+#derive(Eq)
+enum Msg { Go(str) }
+
+struct App {
+    did: [str],
+}
+
+impl Model<Msg, ()> for App {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Go(s) => { self.did.push(s) }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 4, alignment: .Leading) {
+            button("Save", cx.send(.Go("save"))).id("save").tooltip("Save the note (Ctrl+S)")
+            button("Under", cx.send(.Go("under"))).id("under")
+            text("Plain").id("plain").tooltip("Just text")
+        }
+        .padding(10)
+        .frame(max_width: ui.INFINITY, max_height: ui.INFINITY, alignment: .TopLeading)
+    }
+}
+
+#test
+async fun it_shows_after_a_rest() {
+    var a = ui.test(App { did: [] }, ())
+    await a.hover(by.id("save"))
+    t.expect(!a.exists(by.role(Role.Tooltip)))
+    // the clock is asked for the moment it is due
+    t.expect_eq(a.rt.wake, 600000000i64)
+    a.advance(599)
+    t.expect(!a.exists(by.role(Role.Tooltip)))
+    a.advance(1)
+    let tip = a.find(by.role(Role.Tooltip))
+    t.expect_eq(tip.label, "Save the note (Ctrl+S)")
+    let s = a.find(by.id("save")).rect
+    t.expect(tip.rect.y >= s.y + s.height / 2.0 + 10.0)
+}
+
+#test
+async fun moving_or_pressing_puts_it_away() {
+    var a = ui.test(App { did: [] }, ())
+    await a.hover(by.id("save"))
+    a.advance(600)
+    t.expect(a.exists(by.role(Role.Tooltip)))
+    // a move within the view: gone, and back after another rest
+    let s = a.find(by.id("save")).rect
+    await a.send(Event.PointerMove(s.x + 3.0, s.y + 3.0))
+    t.expect(!a.exists(by.role(Role.Tooltip)))
+    a.advance(600)
+    t.expect(a.exists(by.role(Role.Tooltip)))
+    await a.send(Event.PointerButton(Button.Left, true, s.x + 3.0, s.y + 3.0))
+    await a.send(Event.PointerButton(Button.Left, false, s.x + 3.0, s.y + 3.0))
+    t.expect(!a.exists(by.role(Role.Tooltip)))
+    a.advance(1000)
+    t.expect(!a.exists(by.role(Role.Tooltip)))
+    t.expect_eq(a.model().did.len(), 1)
+}
+
+#test
+async fun it_takes_no_input() {
+    var a = ui.test(App { did: [] }, ())
+    // a text's tooltip too: it needs no input of its own
+    await a.hover(by.id("plain"))
+    a.advance(600)
+    t.expect_eq(a.find(by.role(Role.Tooltip)).label, "Just text")
+    await a.hover(by.id("save"))
+    a.advance(600)
+    let tip = a.find(by.role(Role.Tooltip)).rect
+    // a press where the tip is reaches what is under it
+    let u = a.find(by.id("under")).rect
+    t.expect(tip.y < u.y + u.height && tip.y + tip.height > u.y)
+    let x = (tip.x + 4.0).max(u.x + 2.0).min(u.x + u.width - 2.0)
+    let y = (tip.y + tip.height / 2.0).max(u.y + 1.0).min(u.y + u.height - 1.0)
+    await a.send(Event.PointerButton(Button.Left, true, x, y))
+    await a.send(Event.PointerButton(Button.Left, false, x, y))
+    t.expect_eq(a.model().did.len(), 1)
+    t.expect_eq(a.model().did[0], "under")
+    // and the keys go where they went
+    await a.key(.Enter)
+    t.expect_eq(a.model().did.len(), 2)
+}

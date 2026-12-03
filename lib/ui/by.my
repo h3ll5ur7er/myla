@@ -75,6 +75,10 @@ pub fun role_name(r: Role) -> str {
         ScrollView => "ScrollView"
         List => "List"
         Row => "Row"
+        Menu => "Menu"
+        MenuItem => "MenuItem"
+        Dialog => "Dialog"
+        Tooltip => "Tooltip"
         Tab => "Tab"
         TabList => "TabList"
     }

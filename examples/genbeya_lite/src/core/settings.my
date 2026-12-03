@@ -1,0 +1,130 @@
+// A board's settings, `.genbeya.yml`: the workflow's states in board
+// order, the task types, the task prefix and the two folders. Read with
+// std.yaml; the defaults are Genbeya's (the genbeya skill, "Find the files").
+
+import std.yaml as yaml
+from std.yaml import Yaml
+
+// The types a board has when `.genbeya.yml` names none.
+pub const DEFAULT_TYPES: str = "bug,feature,improvement,chore"
+
+#derive(Eq)
+pub struct Settings {
+    name: str,
+    wiki_root: str,
+    wiki_home: str,
+    task_root: str,
+    prefix: str,
+    // the workflow's states in board order: the first is where ideas wait,
+    // the last means done
+    statuses: [str],
+    hidden: [str],
+    types: [str],
+}
+
+// The settings of a board whose `.genbeya.yml` says nothing.
+pub fun default_settings() -> Settings {
+    return Settings { name: "", wiki_root: "docs", wiki_home: "Home.md", task_root: "tasks", prefix: "MYLA",
+                      statuses: [], hidden: [], types: DEFAULT_TYPES.split(",") }
+}
+
+// A scalar setting, or `fallback`.
+fun text_of(doc: Yaml, key: str, fallback: str) -> str {
+    return yaml.field(doc, key).and_then((v) => v.as_str()).unwrap_or(fallback)
+}
+
+// A list setting's names: each entry a name, or a mapping whose `name` is
+// the entry (Genbeya's form with an icon and a tone). None when the key
+// isn't there.
+fun names_of(doc: Yaml, key: str) -> Option<[str]> {
+    let Some(v) = yaml.field(doc, key) else {
+        return None
+    }
+    var out: [str] = []
+    for entry in v.as_list().unwrap_or([]) {
+        let name = match entry {
+            Map(_) => yaml.field(entry, "name").and_then((n) => n.as_str()).unwrap_or("")
+            _ => entry.as_str().unwrap_or("")
+        }
+        if name.len() > 0 {
+            out.push(name)
+        }
+    }
+    return Some(out)
+}
+
+// The settings in `text`, the contents of a `.genbeya.yml`.
+pub fun parse_settings(text: str) -> Result<Settings, str> {
+    let doc = match yaml.parse(text) {
+        Ok(d) => d
+        Err(e) => { return Err(f".genbeya.yml: {e}") }
+    }
+    let d = default_settings()
+    return Ok(Settings {
+        name: text_of(doc, "name", d.name),
+        wiki_root: text_of(doc, "wikiRoot", d.wiki_root),
+        wiki_home: text_of(doc, "wikiHome", d.wiki_home),
+        task_root: text_of(doc, "taskRoot", d.task_root),
+        prefix: text_of(doc, "taskPrefix", d.prefix),
+        statuses: names_of(doc, "statuses").unwrap_or([]),
+        hidden: names_of(doc, "hiddenColumns").unwrap_or([]),
+        types: names_of(doc, "types").unwrap_or(d.types),
+    })
+}
+
+#test
+fun this_repository_s_form_is_read() {
+    let s = parse_settings("name: Myla\nwikiRoot: docs\ntaskRoot: tasks\ntaskPrefix: MYLA\nstatuses:\n  - backlog\n  - todo\n  - done\n").expect("settings")
+    assert(s.name == "Myla" && s.prefix == "MYLA" && s.wiki_home == "Home.md")
+    assert(s.statuses == ["backlog", "todo", "done"])
+    assert(s.types == ["bug", "feature", "improvement", "chore"])
+}
+
+#test
+fun entries_may_be_mappings_and_types_may_be_none() {
+    let s = parse_settings("statuses:\n  - name: open\n    tone: blue\n  - closed\ntypes: []\nhiddenColumns: [closed]\n").expect("settings")
+    assert(s.statuses == ["open", "closed"])
+    assert(s.types.len() == 0)
+    assert(s.hidden == ["closed"])
+    assert(s.task_root == "tasks")
+}
+
+#test
+fun a_broken_file_is_an_error() {
+    assert(parse_settings("statuses: [a\n").is_err())
+}
+
+// The board's columns: its states without the hidden ones.
+#test(Settings { name: "", wiki_root: "docs", wiki_home: "Home.md", task_root: "tasks", prefix: "X", statuses: ["a", "b", "c"], hidden: ["b"], types: [] })[["a", "c"]]
+pub fun columns(s: Settings) -> [str] {
+    return s.statuses.filter((st) => !s.hidden.contains(st))
+}
+
+// Whether `id` is `<prefix>-<number>`.
+#test(default_settings(), "MYLA-12")[true]
+#test(default_settings(), "MYLA-")[false]
+#test(default_settings(), "MYLA-1a")[false]
+#test(default_settings(), "DEMO-1")[false]
+pub fun is_task_id(s: Settings, id: str) -> bool {
+    return number_of(s, id) >= 0
+}
+
+// The number of a task id, -1 when it isn't one of this board's.
+#test(default_settings(), "MYLA-1300")[1300]
+#test(default_settings(), "MYLA-x")[-1]
+pub fun number_of(s: Settings, id: str) -> int {
+    let Some(digits) = id.strip_prefix(s.prefix + "-") else {
+        return -1
+    }
+    if digits.len() == 0 || digits.len() > 9 {
+        return -1
+    }
+    var n = 0
+    for c in digits {
+        let Some(d) = c.to_digit(10) else {
+            return -1
+        }
+        n = n * 10 + d
+    }
+    return n
+}

@@ -1,0 +1,210 @@
+// The store: a board on disk. It finds the task files and wiki pages
+// below a repository's root, reads them, saves one file atomically (the new
+// text written beside it, then renamed over it), and notices a file that
+// changed on disk since it was read. Loading is split in steps a job can
+// take one at a time (the settings and the file list, then the tasks in
+// batches), so the app shows tasks as they arrive.
+
+import std.fs as fs
+import std.path as path
+from core.settings import Settings, parse_settings
+from core.task import Task, parse_task
+from core.wiki import Page, page_of, page_names, Index
+from core.check import Source
+
+// What a file was when it was read: its size and modification time, a
+// cheap way to see that it changed since.
+#derive(Eq)
+pub struct Stamp {
+    size: int64,
+    modified_ns: int64,
+}
+
+// A task file: its path below the root and its epic (the folder below the
+// task root, "" for none).
+#derive(Eq)
+pub struct TaskFile {
+    path: str,
+    epic: str,
+}
+
+// A task as read, with its stamp.
+pub struct Loaded {
+    task: Task,
+    stamp: Stamp,
+}
+
+// The board's settings, from `.genbeya.yml` at `root`.
+pub fun read_settings(root: str) -> Result<Settings, str> {
+    let file = path.join(root, ".genbeya.yml")
+    return match fs.read_to_string(file) {
+        Ok(text) => parse_settings(text)
+        Err(e) => Err(f"{file}: {e}")
+    }
+}
+
+// The Markdown files below `dir` (relative to `root`), in the order
+// Python's `os.walk` gives them with sorted folders: a folder's files,
+// then each subfolder's, by name; folders whose names start with a dot
+// left out.
+pub fun markdown_below(root: str, dir: str) -> Result<[str], str> {
+    let full = path.join(root, dir)
+    let names = match fs.list_dir(full) {
+        Ok(ns) => ns
+        Err(e) => { return Err(f"{full}: {e}") }
+    }
+    var files: [str] = []
+    var dirs: [str] = []
+    for n in names {
+        if fs.is_dir(path.join(full, n)) {
+            if !n.starts_with(".") {
+                dirs.push(n)
+            }
+        } else if n.ends_with(".md") {
+            files.push(dir + "/" + n)
+        }
+    }
+    for d in dirs {
+        files.extend(markdown_below(root, dir + "/" + d)?)
+    }
+    return Ok(files)
+}
+
+// The task files of the board at `root`, each with its epic.
+pub fun task_files(root: str, s: Settings) -> Result<[TaskFile], str> {
+    let paths = markdown_below(root, s.task_root)?
+    return Ok(paths.map<TaskFile>((p) => TaskFile { path: p, epic: epic_of(s.task_root, p) }))
+}
+
+// The epic of a task file: the folders between the task root and it.
+#test("tasks", "tasks/MYLA-1.md")[""]
+#test("tasks", "tasks/Auth/Tokens/X-3.md")["Auth/Tokens"]
+pub fun epic_of(task_root: str, file: str) -> str {
+    let below = file.strip_prefix(task_root + "/").unwrap_or(file)
+    return path.parent(below).unwrap_or("")
+}
+
+// The wiki's pages at `root`.
+pub fun wiki_pages(root: str, s: Settings) -> Result<[Page], str> {
+    let paths = markdown_below(root, s.wiki_root)?
+    return Ok(paths.map<Page>((p) => page_of(p.strip_prefix(s.wiki_root + "/").unwrap_or(p))))
+}
+
+// The stamp of the file `rel` below `root`, None when it can't be read.
+pub fun stamp_of(root: str, rel: str) -> Option<Stamp> {
+    return match fs.metadata(path.join(root, rel)) {
+        Ok(m) => Some(Stamp { size: m.size, modified_ns: m.modified_ns })
+        Err(_) => None
+    }
+}
+
+// The task in the file `f` and its stamp; an error naming the file.
+pub fun read_task(root: str, f: TaskFile) -> Result<Loaded, str> {
+    let full = path.join(root, f.path)
+    let stamp = stamp_of(root, f.path).unwrap_or(Stamp { size: 0i64, modified_ns: 0i64 })
+    let text = match fs.read_to_string(full) {
+        Ok(t) => t
+        Err(e) => { return Err(f"{f.path}: {e}") }
+    }
+    let task = parse_task(f.path, f.epic, text)?
+    return Ok(Loaded { task: task, stamp: stamp })
+}
+
+// The task files' paths and texts, for the board check.
+pub fun read_sources(root: str, files: [TaskFile]) -> [Source] {
+    var out: [Source] = []
+    for f in files {
+        let text = fs.read_to_string(path.join(root, f.path)).unwrap_or("")
+        out.push(Source { path: f.path, text: text })
+    }
+    return out
+}
+
+// What the check resolves references against at `root` (its task ids
+// are filled in by the check).
+pub fun index_of(root: str, s: Settings, pages: [Page]) -> Index {
+    return Index { prefix: s.prefix, ids: [:], names: page_names(pages), exists: (p) => fs.exists(path.join(root, p)) }
+}
+
+// Whether the file `rel` isn't what was read with `stamp` any more.
+pub fun changed_since(root: str, rel: str, stamp: Stamp) -> bool {
+    return stamp_of(root, rel) != Some(stamp)
+}
+
+// Why a save didn't happen.
+#derive(Eq)
+pub enum SaveError {
+    // the file on disk isn't the text the edit was made to
+    ChangedOnDisk
+    Io(str)
+}
+
+impl Format for SaveError {
+    fun format(self, spec: str) -> str {
+        return match self {
+            ChangedOnDisk => "the file changed on disk since it was read"
+            Io(msg) => msg
+        }
+    }
+}
+
+// `text` saved as the file `rel` below `root`, which must still hold
+// `was` (the text the edit was made to): written beside it and renamed
+// over it, so a reader sees the old file or the new one, never half of
+// one. The new stamp.
+pub fun save(root: str, rel: str, was: str, text: str) -> Result<Stamp, SaveError> {
+    let full = path.join(root, rel)
+    match fs.read_to_string(full) {
+        Ok(now) => {
+            if now != was {
+                return Err(SaveError.ChangedOnDisk)
+            }
+        }
+        Err(e) => { return Err(SaveError.Io(f"{rel}: {e}")) }
+    }
+    let dir = path.parent(full).unwrap_or(".")
+    let name = path.file_name(full).unwrap_or(rel)
+    let beside = path.join(dir, f".{name}.saving")
+    if let Err(e) = fs.write_to_file(beside, text) {
+        return Err(SaveError.Io(f"{rel}: {e}"))
+    }
+    if let Err(e) = fs.rename(beside, full) {
+        let gone = fs.remove_file(beside)
+        return Err(SaveError.Io(f"{rel}: {e}"))
+    }
+    return match stamp_of(root, rel) {
+        Some(st) => Ok(st)
+        None => Err(SaveError.Io(f"{rel}: written but can't be read back"))
+    }
+}
+
+// A whole board read at once (the app reads it in steps, `load_board` is
+// for tools and tests): the settings, the tasks with their stamps, the
+// pages, and the files that didn't read as tasks.
+pub struct Board {
+    root: str,
+    settings: Settings,
+    tasks: [Task],
+    stamps: [str: Stamp],
+    pages: [Page],
+    problems: [str],
+}
+
+pub fun load_board(root: str) -> Result<Board, str> {
+    let s = read_settings(root)?
+    let files = task_files(root, s)?
+    var tasks: [Task] = []
+    var stamps: [str: Stamp] = [:]
+    var problems: [str] = []
+    for f in files {
+        match read_task(root, f) {
+            Ok(l) => {
+                tasks.push(l.task)
+                stamps[f.path] = l.stamp
+            }
+            Err(msg) => problems.push(msg)
+        }
+    }
+    let pages = wiki_pages(root, s).unwrap_or([])
+    return Ok(Board { root: root, settings: s, tasks: tasks, stamps: stamps, pages: pages, problems: problems })
+}
