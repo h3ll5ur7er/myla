@@ -8,7 +8,7 @@
 // gets its look from its state.
 
 from .view import View, Kind, Env, ButtonState, Mod, env_inside, view_of, vstack, hstack, switch_look, text, rectangle, group, for_each, with_env, button, no_action, env
-from .theme import light
+from .theme import light, Color
 
 // An element: its number, its kind's name, its key, its children.
 #derive(Eq)
@@ -254,6 +254,18 @@ fun a_button_gets_its_look_from_its_state() {
     m.marks = Marks { pressed: el.eid, hovered: 0, focused: el.eid }
     let (pv, pel) = m.resolve(button("ok", no_action()), e, el)
     assert(pel.eid == el.eid)
-    // focused: the ring's padding and border are added
-    assert(pv.children()[0].mods.len() > rv.children()[0].mods.len())
+    // focused: the ring is the accent colour
+    assert(ring(pv.children()[0]) == Some(Color.Accent))
+    assert(ring(rv.children()[0]) == Some(Color.Clear))
+}
+
+fun ring(v: View) -> Option<Color> {
+    var found: Option<Color> = None
+    for m in v.mods {
+        match m {
+            Border(c, _) => { found = Some(c) }
+            _ => {}
+        }
+    }
+    return found
 }

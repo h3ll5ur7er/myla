@@ -432,7 +432,7 @@ impl Engine {
                     }
                 }
                 Border(c, w) => {
-                    if !env.hidden {
+                    if !env.hidden && env.theme.color(c).a > 0u8 {
                         let half = (w as float) / 2.0
                         post.push(Op.Stroke(outline(cur.outset(-half), (radius - half).max(0.0)), w as float, env.theme.color(c)))
                     }

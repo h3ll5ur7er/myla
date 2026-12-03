@@ -1,0 +1,118 @@
+// Golden pictures (MYLA-1185): the framework's own controls pictured at
+// two scales and in both themes with the test font, compared with the PNGs
+// in lib/ui/tests/pictures/ (MYLA_PIN_PICTURES=1 writes them). Run from the
+// repository's root, natively: `build/myla test lib/ui/tests/pictures_test.my
+// --stdlib lib --native` (interpreted they take about a minute).
+
+import std.test as t
+import std.task as task
+import ..ui as ui
+from ..ui import by, Model, Context, Job, View, Theme, vstack, hstack, text, button, divider, spacer, toggle, text_field, slider, circle, light, dark
+
+#derive(Eq)
+enum GMsg { Dark(bool), Name(str), Volume(float), Press, Load, Loaded(int) }
+
+struct Gallery {
+    dark: bool,
+    name: str,
+    volume: float,
+    presses: int,
+    loaded: int,
+}
+
+impl Model<GMsg, ()> for Gallery {
+    fun update(var self, msg: GMsg, cx: Context<GMsg, ()>) -> [Job] {
+        match msg {
+            Dark(b) => { self.dark = b }
+            Name(s) => { self.name = s }
+            Volume(v) => { self.volume = v }
+            Press => { self.presses += 1 }
+            Load => {
+                return [cx.perform(async () => {
+                    await task.sleep(5)
+                    return 42
+                }, GMsg.Loaded)]
+            }
+            Loaded(n) => { self.loaded = n }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<GMsg, ()>) -> View {
+        return vstack(spacing: 10, alignment: .Leading) {
+            text("Settings")
+                .font(.Title)
+            toggle("Dark mode", cx.bind(self.dark, GMsg.Dark))
+            text_field("Your name", cx.bind(self.name, GMsg.Name))
+            slider(cx.bind(self.volume, GMsg.Volume), max: 10.0)
+            divider()
+            hstack {
+                circle().foreground(.Accent).frame(width: 10, height: 10)
+                text(f"{self.presses} presses").font(.Caption).foreground(.SecondaryText)
+                spacer()
+                button("Press", cx.send(.Press))
+                button("Load", cx.send(.Load)).disabled(self.loaded > 0)
+            }
+        }
+        .padding(16)
+        .frame(width: 280, alignment: .TopLeading)
+        .background(.Surface)
+        .corner_radius(10)
+        .shadow()
+    }
+}
+
+fun gallery() -> Gallery {
+    return Gallery { dark: false, name: "", volume: 3.0, presses: 0, loaded: 0 }
+}
+
+fun shot(th: Theme, k: float, name: str) {
+    var app = ui.test(gallery(), ()).size(312, 250).scale(k).theme(th)
+    app.expect_picture(f"lib/ui/tests/pictures/{name}.png")
+}
+
+#test
+fun gallery_light_1x() {
+    shot(light(), 1.0, "gallery-light-1x")
+}
+
+#test
+fun gallery_light_2x() {
+    shot(light(), 2.0, "gallery-light-2x")
+}
+
+#test
+fun gallery_dark_1x() {
+    shot(dark(), 1.0, "gallery-dark-1x")
+}
+
+#test
+fun gallery_dark_2x() {
+    shot(dark(), 2.0, "gallery-dark-2x")
+}
+
+#test
+async fun focused_and_typed_2x() {
+    var app = ui.test(gallery(), ()).size(312, 250).scale(2.0)
+    await app.type_into(by.label("Your name"), "Ada")
+    await app.press(by.label("Press"))
+    await app.key(ui_tab())
+    app.expect_picture("lib/ui/tests/pictures/gallery-typed-2x.png")
+}
+
+fun ui_tab() -> std_window.Key {
+    return std_window.Key.Tab
+}
+
+import std.window as std_window
+
+#test
+async fun settle_runs_the_jobs() {
+    var app = ui.test(gallery(), ())
+    await app.press(by.label("Load"))
+    // the job waits until the test lets it run
+    t.expect_eq(app.model().loaded, 0)
+    await app.settle()
+    t.expect_eq(app.model().loaded, 42)
+    t.expect(app.find(by.label("Load")).disabled)
+}

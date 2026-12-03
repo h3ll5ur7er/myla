@@ -122,9 +122,10 @@ fun boxes_are_on_the_pixel_grid() {
 
 #test
 fun a_button_is_its_label_padded() {
-    // body text 12x20, padding 12 across and 6 down, at least 28 high
-    let b = boxes(layout_of(button("a", no_action()), 36, 32, at1()))
-    same(b, ["button 0,0 36x32", "text 0,0 36x32"])
+    // body text 12x20, padding 12 across and 6 down, at least 28 high,
+    // and 3 around for the focus ring
+    let b = boxes(layout_of(button("a", no_action()), 42, 38, at1()))
+    same(b, ["button 0,0 42x38", "text 0,0 42x38"])
 }
 
 #test

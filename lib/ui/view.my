@@ -286,9 +286,8 @@ pub fun prominent(s: ButtonState) -> View {
             .frame(min_height: c.min_height)
             .background(fill)
             .corner_radius(t.radius.control)
-        if s.focused {
-            v = v.padding(2).border(Color.Accent, width: 2).corner_radius(t.radius.control + 2)
-        }
+        // the focus ring's room is always there, so focus doesn't move anything
+        v = v.padding(3).border(if s.focused { Color.Accent } else { Color.Clear }, width: 2).corner_radius(t.radius.control + 3)
         if !s.enabled {
             v = v.opacity(0.4)
         }
