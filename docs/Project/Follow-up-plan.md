@@ -373,3 +373,7 @@ Both waves are merged on the round's branch; the bootstrap reaches its fixed poi
 | C | [[MYLA-1191]], [[MYLA-1192]], in review | Only the entry file's `#main` counts (D362); a variant value solves a generic call's type parameters (D363) |
 
 **Open after the round.** Two native-code bugs with the same shape, an async lambda with an expression body of unit type that the interpreter runs and `myla build` refuses with an internal error ([[MYLA-1240]], [[MYLA-1235]]). A whole frame with a shadow at scale 2 costs about 45 ms, without one 6 ms, a frame after one change about 1 ms: the shadow is std.draw's ([[MYLA-1218]]), as are `Canvas.scroll` and fills copying a byte at a time ([[MYLA-1225]]). Nothing of `lib/ui` has run in a window on Windows or on a real display with real input: under Xvfb the loop and the waker were measured, the pictures are the headless window's. D349 to D363 are on [[Project/Decisions]] as proposed, for the owner.
+
+### Accepted (2026-12-03)
+
+The owner ran the examples under WSL and on Windows 11 ("what I tested so far works like a charm") and accepted D349 and D351 to D363. D350 stays proposed: a file or folder called `ui` is common in programs, and refusing it is the kind of friction Myla is meant to avoid; what replaces part (3) of it is open.
