@@ -224,3 +224,68 @@ async fun a_bound_tree_sets_its_binding() {
     t.expect(app.model().open == ["/tasks/GUI"])
     t.expect_eq(rows(app), 3)
 }
+
+// ---- a tree of 100,000 nodes ---------------------------------------------------
+
+struct Big {
+    roots: int,
+    open: [str],
+}
+
+impl ui.Model<str, ()> for Big {
+    fun update(var self, msg: str, cx: ui.Context<str, ()>) -> [ui.Job] {
+        return []
+    }
+
+    fun body(self, cx: ui.Context<str, ()>) -> ui.View {
+        var rs: [int] = []
+        for i in 0..self.roots {
+            rs.push(i)
+        }
+        // a node's children are asked only when it is expanded or its row
+        // is built: never for one in the middle
+        let kids = (n: int) => {
+            if n >= 50 && n < 99900 {
+                panic(f"the children of {n} were asked for")
+            }
+            var out: [int] = []
+            if n < 1000000 {
+                for j in 0..1000 {
+                    out.push(1000000 + n * 1000 + j)
+                }
+            }
+            return out
+        }
+        return ui.tree(rs, kids, (n) => n) { (n) => ui.text(f"Node {n}") }
+            .row_height(24)
+            .expansion(ui.constant(self.open))
+            .id("big")
+            .frame(width: 200, height: 240)
+    }
+}
+
+fun alive_of(e: Element) -> int {
+    var n = 1
+    for k in e.kids {
+        n += alive_of(k)
+    }
+    return n
+}
+
+#test
+async fun a_tree_of_100000_nodes_builds_what_it_shows() {
+    var collapsed = ui.test(Big { roots: 100000, open: [] }, ()).size(200, 240)
+    t.expect_eq(collapsed.count(by.role(Role.Row)), 12)
+    collapsed.fresh()
+    let small = alive_of(collapsed.rt.element)
+    // three roots expanded: 103,000 nodes shown, the same rows built
+    var open = ui.test(Big { roots: 100000, open: ["1", "2", "3"] }, ()).size(200, 240)
+    t.expect_eq(open.count(by.role(Role.Row)), 12)
+    open.fresh()
+    t.expect_eq(alive_of(open.rt.element), small)
+    await open.key(.Tab)
+    await open.key(.End)
+    t.expect_eq(open.find(by.id("big")).value, f"0,{103000 * 24 - 240}")
+    open.fresh()
+    t.expect(alive_of(open.rt.element) <= small + 10)
+}
