@@ -965,7 +965,7 @@ pub fun is_std_module(path: str, root: str) -> bool {
 
 // Whether `path` is a module of one of the libraries at `root` (std's or
 // ui's, `is_library_name`), or with the embedded library of a copy of them
-// on disk (`library_tree_root`): the driver loads such an entry file with
+// on disk (`std_tree_root`): the driver loads such an entry file with
 // its own root, so that its relative imports and the absolute ones of the
 // modules it imports reach one copy of each module (D350).
 #test("lib/std/json.my", "lib")[true]
