@@ -28,6 +28,8 @@ pub enum Do {
     Open(str)
     // move the task in that file to that state
     Move(str, str)
+    // the last moves taken back
+    Undo
 }
 
 // What the commands depend on.
@@ -41,6 +43,7 @@ pub struct Facts {
     can_back: bool,
     can_forward: bool,
     filtered: bool,
+    can_undo: bool,
 }
 
 // The words of a move's command, and whether it may run, from the rules.
@@ -67,6 +70,7 @@ pub fun commands_of(f: Facts, cx: Context<Do, ()>) -> [Command] {
         command("dark", if f.dark { "Use the light look" } else { "Use the dark look" }, cx.send(.Dark)).shortcut("ctrl+shift+l"),
         command("reload", "Reload the board", cx.send(.Reload)).shortcut("f5"),
         command("clear-filter", "Clear the filter", cx.send(.ClearFilter)).enabled(f.filtered),
+        command("undo", "Undo the last move", cx.send(.Undo)).shortcut("ctrl+z").enabled(f.can_undo),
         command("close", "Close the task", cx.send(.Close)).shortcut("ctrl+w").enabled(f.open.is_some()),
     ]
     if let Some(t) = f.open {

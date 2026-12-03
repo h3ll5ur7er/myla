@@ -31,6 +31,7 @@ import views.search as search
 from app.history import Place, History, no_history, place_words
 from app.searching import Found, search_job
 from app.commands import Do, Facts, commands_of
+from app.moves import Plan, Moved, plan, summary
 
 pub enum Msg {
     // read the board (again)
@@ -55,6 +56,9 @@ pub enum Msg {
     // the dividers moved: the sidebar's width, the pane's
     SidebarAt(float)
     PaneAt(float)
+    // MYLA-1308: the question about moving to done shown or not, its yes
+    Asking(bool)
+    Confirm
 }
 
 pub struct App {
@@ -91,6 +95,10 @@ pub struct App {
     // a user's settings yet)
     sidebar_at: float,
     pane_at: float,
+    // MYLA-1308: the moves waiting for a yes, and the last moves made
+    asking: bool,
+    ask: Plan,
+    undo: [Moved],
 }
 
 // The app for the repository at `root`, nothing read yet (`Msg.Load`
@@ -101,7 +109,8 @@ pub fun app_at(root: str) -> App {
                  board: board.board_of([]), pane: task_pane.empty_pane(), tree: wiki_tree.tree_of([]),
                  page: wiki_page.no_page(), filter: no_filter(), bar: filter_bar.bar_of(no_filter()),
                  search: search.search_of(""), history: no_history(), palette: false,
-                 sidebar_at: SIDEBAR_WIDTH as float, pane_at: PANE_WIDTH as float }
+                 sidebar_at: SIDEBAR_WIDTH as float, pane_at: PANE_WIDTH as float,
+                 asking: false, ask: plan(default_settings(), [], [], ""), undo: [] }
 }
 
 // The app over a board read already (the core's `load_board`): for tests
@@ -152,7 +161,14 @@ impl App {
         self.bar.shown = shown.count((t) => self.settings.statuses.contains(t.status))
         self.bar.total = self.tasks.count((t) => self.settings.statuses.contains(t.status))
         let findings = self.findings
-        self.board.fill((status) => shown.filter((t) => t.status == status).map<CardInfo>((t) => card_of(t, findings.get_or(t.path, []).len())))
+        let settings = self.settings
+        let tasks = self.tasks
+        // the rules on moving the task in a file to a state, for the columns
+        let judge = (key: str, to: str) => match tasks.find((t) => t.path == key) {
+            Some(t) => can_move(settings, t, to)
+            None => Verdict.Refused("not a task of this board")
+        }
+        self.board.fill((status) => shown.filter((t) => t.status == status).map<CardInfo>((t) => card_of(t, findings.get_or(t.path, []).len())), judge)
         self.board.select(self.open)
         self.sidebar.status = self.status_line()
     }
@@ -363,7 +379,8 @@ impl App {
     fun facts(self) -> Facts {
         return Facts { settings: self.settings, open: self.pane.task, tasks: if self.palette { self.tasks } else { [] },
                        dark: self.sidebar.dark, can_back: self.history.back.len() > 0,
-                       can_forward: self.history.ahead.len() > 0, filtered: !self.filter.is_empty() }
+                       can_forward: self.history.ahead.len() > 0, filtered: !self.filter.is_empty(),
+                       can_undo: self.undo.len() > 0 }
     }
 
     // A command run.
@@ -383,25 +400,58 @@ impl App {
                 self.refresh()
             }
             Open(key) => { return self.go(Place.Board(key), cx) }
-            Move(key, to) => { return self.move_task(key, to, cx) }
+            Move(key, to) => { return self.move_keys([key], to, cx) }
+            Undo => { return self.undo_moves(cx) }
         }
         return []
     }
 
-    // The task in the file `key` moved to the state `to` if the workflow's
-    // rules allow it: its `status:` line written by a job; a refusal (or a
-    // question, until the alert asks it) said in the notice.
-    fun move_task(var self, key: str, to: str, cx: Context<Msg, ()>) -> [Job] {
-        let Some(i) = self.tasks.position((t) => t.path == key) else {
-            return []
+    // The tasks in the files `keys` moved to the state `to` as far as the
+    // workflow's rules allow: the moves allowed written, those that ask
+    // waiting for the alert's yes, the refusals said in the notice.
+    fun move_keys(var self, keys: [str], to: str, cx: Context<Msg, ()>) -> [Job] {
+        let p = plan(self.settings, self.tasks, keys, to)
+        let jobs = self.carry_out(p.moving, to, cx)
+        if p.asking.len() > 0 {
+            self.ask = p
+            self.asking = true
         }
-        let t = self.tasks[i]
-        match can_move(self.settings, t, to) {
-            Allowed => { return self.write_status(i, to, cx) }
-            Ask(why) => { self.notice = why }
-            Refused(why) => { self.notice = f"{t.id} stays in {t.status}: {why}" }
+        self.notice = summary(p.moving.len(), p.staying, to)
+        return jobs
+    }
+
+    // The tasks in the files `keys` set to `to` without asking the rules
+    // (they were asked), kept to be undone.
+    fun carry_out(var self, keys: [str], to: str, cx: Context<Msg, ()>) -> [Job] {
+        var jobs: [Job] = []
+        var made: [Moved] = []
+        for k in keys {
+            if let Some(i) = self.tasks.position((t) => t.path == k) {
+                let was = self.tasks[i].status
+                let js = self.write_status(i, to, cx)
+                if js.len() > 0 {
+                    made.push(Moved { path: k, was: was })
+                    jobs.extend(js)
+                }
+            }
         }
-        return []
+        if made.len() > 0 {
+            self.undo = made
+        }
+        return jobs
+    }
+
+    // The last moves taken back: each task to the state it was in.
+    fun undo_moves(var self, cx: Context<Msg, ()>) -> [Job] {
+        var jobs: [Job] = []
+        for m in self.undo {
+            if let Some(i) = self.tasks.position((t) => t.path == m.path) {
+                jobs.extend(self.write_status(i, m.was, cx))
+            }
+        }
+        self.notice = if self.undo.len() == 1 { "Move undone" } else { f"{self.undo.len()} moves undone" }
+        self.undo = []
+        return jobs
     }
 
     // The task `i`'s status set to `to` at once, its file written by a job.
@@ -476,7 +526,16 @@ impl Model<Msg, ()> for App {
             Board(m) => {
                 let jobs = self.board.update(m, cx.map(Msg.Board))
                 match m {
-                    Column(_, Select(key)) => { return self.go(Place.Board(key), cx) }
+                    Column(_, Pick(keys)) => {
+                        if keys.len() > 0 {
+                            return self.go(Place.Board(keys[^1]), cx)
+                        }
+                    }
+                    Column(i, Dropped(key)) => {
+                        return self.move_keys(self.board.carried(key), self.board.columns[i].status, cx)
+                    }
+                    Column(_, MoveTo(key, to)) => { return self.move_keys([key], to, cx) }
+                    Column(_, Open(key)) => { return self.go(Place.Board(key), cx) }
                 }
                 return jobs
             }
@@ -515,6 +574,11 @@ impl Model<Msg, ()> for App {
             }
             Do(d) => { return self.act(d, cx) }
             Palette(on) => { self.palette = on }
+            Asking(on) => { self.asking = on }
+            Confirm => {
+                self.asking = false
+                return self.carry_out(self.ask.asking, self.ask.to, cx)
+            }
             SidebarAt(x) => { self.sidebar_at = x }
             PaneAt(x) => { self.pane_at = x }
         }
@@ -547,6 +611,10 @@ impl Model<Msg, ()> for App {
             .commands(cmds)
             .shortcut("ctrl+shift+p", cx.send(Msg.Do(Do.Palette)))
             .command_palette(is_presented: cx.bind(self.palette, Msg.Palette), commands: cmds)
+            .alert(f"Move to {self.ask.to}?", self.ask.question, is_presented: cx.bind(self.asking, Msg.Asking)) {
+                ui.alert_button("Cancel", ui.no_action(), role: .Cancel)
+                ui.alert_button("Move", cx.send(Msg.Confirm), role: .Default)
+            }
             .theme(if self.sidebar.dark { dark() } else { light() })
     }
 }
