@@ -30,6 +30,34 @@ class TestSelfhostCoverage(unittest.TestCase):
                 fh.write(src)
             self.assertEqual(test_coverage.coverage(tmp), [("m.my", 2, 3)])
 
+    def test_listed_functions(self):
+        listing = "f #1\nf #2 (a label #3)\nt\nT.m #1\n[str: int32].m #1\nV.mul$float64 #1\n"
+        self.assertEqual(sorted(test_coverage.listed_functions(listing)), ["f", "m", "m", "mul", "t"])
+
+    def test_what_it_counts_runs(self):
+        # every function counted as tested has its cases run by `myla test`
+        # (MYLA-1165: the runners skipped a method of an imported type, the
+        # back ends' `impl CodeGen` in files of their own, which this counted)
+        import collections
+        import subprocess
+        from tests.burn._tools import STDLIB_ROOT, selfhost_tool
+        directory = os.path.join(_REPO, "selfhost")
+        for name in sorted(os.listdir(directory)):
+            if not name.endswith(".my"):
+                continue
+            path = os.path.join(directory, name)
+            counted, _ = test_coverage.tested_functions(path)
+            if not counted:
+                continue
+            proc = subprocess.run([selfhost_tool("main"), "test", path, "--list", "--stdlib", STDLIB_ROOT],
+                                  capture_output=True, text=True, timeout=600)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            listed = collections.Counter(test_coverage.listed_functions(proc.stdout))
+            # (by name: a name counted twice, a method of two types, is
+            # listed for each)
+            missing = collections.Counter(counted) - listed
+            self.assertEqual(missing, collections.Counter(), f"{name}: counted as tested, never run")
+
     def test_selfhost_coverage(self):
         rows = test_coverage.coverage(os.path.join(_REPO, "selfhost"))
         share = test_coverage.overall(rows)

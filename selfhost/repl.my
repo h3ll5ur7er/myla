@@ -14,7 +14,7 @@
 // std.term's `Editor` (moves, deletes, history, Ctrl-C to drop the input,
 // MYLA-350); from a pipe or a file, lines are read as they are.
 
-from std.io import stdin, write, eprint, eprintln
+from std.io import stdin, eprint, eprintln
 from std.num import format_float
 import std.term as term
 from std.term import Stream, TermError
@@ -23,7 +23,7 @@ from .tokens import Token, TokenKind
 from .ast import Decl, DeclKind, Stmt, StmtKind, ElseTail, Expr, ExprKind
 from .loader import load_program_opts, load_options, for_host, file_of, normalize, Loaded, type_errors
 from .checker import build_checker_lazy, Checker, Type, checker_on
-from .diag import render_one, Report, carets
+from .diag import render_one, Report, carets, write_report
 from .tokens import SrcSpan, no_span
 from .interp import new_interp, Interp, Value, SessionStep, new_mapv, map_keys_of, map_vals_of, byte_values, payload_types
 from .util import cp_utf8
@@ -179,7 +179,7 @@ impl Session {
         }
         if step.exited { return step.code }
         match step.shown {
-            Some(v) => { write(1, show_typed(c, v, shown_type(it, stmts)) + "\n") },
+            Some(v) => { if !write_report(show_typed(c, v, shown_type(it, stmts)) + "\n") { return 1 } },
             None => {},
         }
         self.levels.push(input)

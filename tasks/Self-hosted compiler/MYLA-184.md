@@ -192,3 +192,13 @@ What is left, and why:
 - **`interp.my`'s evaluation and scheduling** (`eval_match`, `run_case`, `wake_parked`, `next_ready`, …): they need a running program's state; the I/O ones (`fd_wait_over`, `write_report`, `sched_from_env`) read the host.
 - **`ssa.my`'s `fill_join` and `trivial`**: they need joins made by the builder first, which a case's arguments can't do.
 - **Long text**: `dwarf.my`'s `abbrev_section`, `runtime_x86.my`'s float tables, `runtime_wasm.my`'s `wasm_module`, `wasi_calls` (a table a case would only restate).
+
+## Back end, after MYLA-1165 (round 9, lane F)
+
+[[MYLA-1165]] made a case on a method of `impl CodeGen` outside `codegen.my` run (and named `CodeGen.m #1`), so the first of the items left above is open now. To show it, 19 cases on eight pure methods, which only compute an operand's text (no behaviour changed):
+
+- `ir_a64.my`: `a64_slot` (a cell, a frame function's heap frame), `a64_cell`, `a64_mem` (scaled, unscaled within ±256, through x16), `a64_mem_w` (scaled by the width, unscaled, through x16): 13 cases.
+- `ir_x86.my`: `rt_var_at` (without tasks, with an offset), `slot_addr_text`, `swap_operands` (nothing held back in %rax), `fconst_label` (the label named by the bits): 6 cases.
+
+`myla test selfhost/ir_a64.my`: 33 → 46 cases, `selfhost/ir_x86.my`: 129 → 135, all passing, interpreted and `--native`. `scripts/test_coverage.py`: `ir_a64.my` 10 → 14 of 16 (88 %), `ir_x86.my` 49 → 53 of 85 (62 %), overall 1,942 → 1,950 of 2,625. The other methods there emit assembly into the generator's state, need its register tables (`reg_of`, `xmm_home`) or are long text (`fmod_text`, `float_rodata_text`), as above; `ownership.my`'s `expand_ownership` takes an IR function. `tests/burn/test_selfhost_coverage.py` now holds every function the script counts as tested to those `myla test --list` names (`test_what_it_counts_runs`).
+

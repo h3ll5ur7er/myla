@@ -1347,6 +1347,19 @@ fun raw_memory_call(at: Expr, name: str) -> CheckErr {
     return CheckErr { line: at.line, col: at.col, sp: at.sp, msg: format("'{}' reads or writes raw memory: only the standard library may call it", name), decl: -1, notes: [Note { label: "help", msg: "the standard library's types and functions do what it does, safely", line: 0, col: 0, sp: no_span() }] }
 }
 
+// Whether `t`, an expression statement's type, is a `Result`, which drops
+// an error unseen (D322).
+#test(Some(Type.TEnum("Result", [Type.TTuple([]), Type.TStr])))[true]
+#test(Some(Type.TEnum("Option", [Type.TStr])))[false]
+#test(Some(Type.TEnum("Result", [])))[false] // a user's enum of that name has no arguments here
+#test(None)[false]
+fun is_result_opt(t: Option<Type>) -> bool {
+    return match t {
+        Some(Type.TEnum(n, args)) => n == "Result" && args.len() == 2,
+        _ => false,
+    }
+}
+
 // Whether a test function may have the result `r` (D162): none, `()`, or
 // a `Result<(), E>`.
 #test(None)[true]
@@ -7063,6 +7076,8 @@ impl Checker {
                 if !as_stmt && arm_literal_waits(ex, expected) { return Ok(ArmBody.ABValue(Some(t_int()), Some(ex))) }
                 let t = self.infer(ex, expected)?
                 if is_diverging(ex) { return Ok(ArmBody.ABDiverge) }
+                // a statement match's arm drops its value as a statement does
+                if as_stmt && is_result_opt(t) { self.warn_unused_result(ex.sp) }
                 return Ok(ArmBody.ABValue(t, Some(ex)))
             },
             ExprOrBlock.EB_Block(bl) => {
@@ -7748,6 +7763,10 @@ impl Checker {
                     },
                     None => {},
                 }
+                // `let _ = f()` drops a value on purpose and binds nothing, so
+                // a block may say it again (D322, MYLA-1010); `_` is never
+                // read (it is a call's placeholder, D104)
+                if name == "_" { return Ok(0) }
                 if !self.define_at(name, final_t, kind == "var", s.line, s.col, s.sp) { return Err(with_notes(terr_at(s.line, s.col, s.sp, format("'{}' is already declared in this scope", name)), self.first_declared(name))) }
                 Ok(0)
             },
@@ -7822,7 +7841,8 @@ impl Checker {
             StmtKind.ExprStmt(ex) => {
                 match ex.kind { ExprKind.MatchE(sc, arms) => { self.stmt_match = true }, _ => {} }
                 // a result of the error type is fine here: nothing uses it (MYLA-110)
-                self.infer_node(ex, None)?
+                let t = self.infer_node(ex, None)?
+                if is_result_opt(t) { self.warn_unused_result(s.sp) }
                 Ok(0)
             },
         }
@@ -10126,9 +10146,9 @@ fun lone_minus(stmts: [Stmt]) -> [int32] {
 
 // The warnings `#allow` can silence (D161), each by the name its output
 // shows (`warning[primitive]: …`, `diag.warning_name`).
-#test()[["primitive", "reentrancy"]]
+#test()[["primitive", "reentrancy", "unused_result"]]
 fun warning_names() -> [str] {
-    return ["primitive", "reentrancy"]
+    return ["primitive", "reentrancy", "unused_result"]
 }
 
 #test("primitive")[true]
@@ -11152,6 +11172,29 @@ impl Checker {
             let s = stmts[i]
             self.warnings.push(CheckErr { line: s.line, col: s.col, sp: s.sp, msg: "a line that starts with '-' is a statement of its own: the line before doesn't go on, and this value is dropped (D315)", decl: self.cur_decl, notes: [Note { label: "help", msg: "to subtract it, put the '-' at the end of the line before", line: 0, col: 0, sp: no_span() }] })
         }
+    }
+
+    // An expression statement at `sp` whose value is a `Result`, dropped
+    // with the error it may hold (D322, MYLA-1010), or a statement match's
+    // arm that is one: a warning, unless the function or its impl says
+    // `#allow(unused_result)`. Not in the standard library's code in a
+    // program, but in a module of it that is the file checked or tested
+    // (its own cases, MYLA-1010's places).
+    fun warn_unused_result(var self, sp: SrcSpan) {
+        if self.in_std() && !self.in_entry_file() { return }
+        if contains_str(self.allowed, "unused_result") { return }
+        // (at the statement's start: a call's own position is its `(`)
+        self.warnings.push(CheckErr { line: sp.sline, col: sp.scol, sp: sp, msg: "this 'Result' is dropped: an error would go unnoticed", decl: self.cur_decl, notes: [Note { label: "help", msg: "match it, pass it on with '?', or write 'let _ = …' to drop it on purpose", line: 0, col: 0, sp: no_span() }] })
+    }
+
+    // Whether the declaration being checked is the entry file's: its node
+    // ids come first, before the next module's (the loader's spans,
+    // `LazyBodies.files`); a program checked whole without the loader
+    // (`checker_on`) is all the entry's.
+    #test(checker_on("[int]"))[true]
+    fun in_entry_file(self) -> bool {
+        let files = self.lazy_bodies.files
+        return files.len() < 2 || self.cur_decl < files[1].0
     }
 
     // A call of a `__` primitive outside the standard library: allowed, with

@@ -14,6 +14,7 @@
 
 from std.io import write, eprintln
 from std.process import args, exit
+from .diag import write_report   // the output, and why it failed (MYLA-1120)
 from .project import find_manifest, load_project, load_lock, project_lock, resolve_project, render_lock, render_project_error
 from .project import describe_project, lock_of, Lock, ProjectError
 
@@ -33,7 +34,7 @@ fun main() {
     }
     if mode == "--lock" {
         match load_lock(rest[0]) {
-            Ok(lock) => { write(1, render_lock(lock)) },
+            Ok(lock) => { if !write_report(render_lock(lock)) { exit(1) } },
             Err(e) => { fail(e) },
         }
         return
@@ -58,15 +59,15 @@ fun main() {
         }
         match resolve_project(manifest, lock, true) {
             Ok(p) => {
-                write(1, describe_project(p))
-                write(1, "-- myla.lock\n" + render_lock(lock_of(p)))
+                if !write_report(describe_project(p)) { exit(1) }
+                if !write_report("-- myla.lock\n" + render_lock(lock_of(p))) { exit(1) }
             },
             Err(e) => { fail(e) },
         }
         return
     }
     match load_project(manifest) {
-        Ok(p) => { write(1, describe_project(p)) },
+        Ok(p) => { if !write_report(describe_project(p)) { exit(1) } },
         Err(e) => { fail(e) },
     }
 }

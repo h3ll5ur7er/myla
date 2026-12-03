@@ -35,7 +35,14 @@ fun describe_error(e: SpawnError) -> str {
 }
 
 fun report(out: Output) {
-    write(1, decode(out.stdout))
+    // a write gives its error back: a lost output is told, not dropped
+    match write(1, decode(out.stdout)) {
+        Ok(()) => {}
+        Err(e) => {
+            eprintln(f"write failed: {e}")
+            exit(1)
+        }
+    }
     println(describe_status(out.status))
 }
 

@@ -200,7 +200,7 @@ fun step_failed(out: Output, label: str) -> bool {
         ExitStatus.Exited(code) => {
             if code != 0 {
                 eprintln(label)
-                write(2, decode(out.stderr))
+                let _ = write(2, decode(out.stderr))  // stderr: a failed write there can't be told anywhere
                 return true
             }
             return false
@@ -360,7 +360,7 @@ pub fun native_tests(given_file: str, given: LoadOptions, sel: TestOptions, targ
     let code = run_code(o.status)
     // what the cases wrote on stderr, which the harness passed on, as the
     // interpreter's `myla test` lets it through
-    write(2, err)
+    let _ = write(2, err)  // stderr: a failed write there can't be told anywhere
     return Ok(harness_report(h, decode(o.stdout), err, code))
 }
 
@@ -508,7 +508,7 @@ fun resumed_tests(h: Harness, exe: str, lead: [str], program: str, dir: str, sec
             // the harness ended before its first case: that case failed so
             var (verdict, shown, rest) = case_outcome(runner_case(h.cases[k]), "", o.stderr, code, head)
             if o.late { verdict = Some(timed_out(secs)) }
-            write(2, rest)
+            let _ = write(2, rest)  // stderr: a failed write there can't be told anywhere
             let why = match verdict { Some(d) => d, None => format("the harness ended with status {} before the case", code) }
             for l in case_lines(runner_case(h.cases[k]), Some(why), []) { lines.push(l) }
             k = k + 1
@@ -523,7 +523,7 @@ fun resumed_tests(h: Harness, exe: str, lead: [str], program: str, dir: str, sec
             // the run killed past the time limit: in its last case
             if o.late && i == runs.len() - 1 { verdict = Some(timed_out(secs)) }
             i = i + 1
-            write(2, rest)
+            let _ = write(2, rest)  // stderr: a failed write there can't be told anywhere
             match verdict { None => { passed = passed + 1 }, Some(d) => {} }
             for l in case_lines(c, verdict, shown) { lines.push(l) }
             k = k + 1

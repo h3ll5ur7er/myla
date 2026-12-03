@@ -1598,7 +1598,7 @@ fun main() {
     print(errno_text(256 + 39))
     print(errno_text(256 + 1392))
     print(errno_text(34))
-    write_to_file("text.exe", "not a program")
+    let _ = write_to_file("text.exe", "not a program")  // the run below fails if it didn't
     match command(".\\text.exe").output() {
         Ok(_) => print("ran")
         Err(SpawnError.Other(n)) => print(f"not a program: Other({n}): {SpawnError.Other(n)}")
