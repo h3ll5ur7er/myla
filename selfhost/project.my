@@ -202,7 +202,7 @@ pub fun render_project_error(e: ProjectError) -> str {
 // --- Names ------------------------------------------------------------------------
 
 // Why `name` can't be a package name, or "" if it can: an ASCII letter, then
-// ASCII letters, digits and `_`; not a keyword, not `std`.
+// ASCII letters, digits and `_`; not a keyword, not `std` or `ui`.
 #test("geo")[""]
 #test("Geo_2")[""]
 #test("")["a package name can't be empty"]
@@ -212,6 +212,7 @@ pub fun render_project_error(e: ProjectError) -> str {
 #test("größe")["'größe' is not a valid package name: it must be an ASCII letter followed by ASCII letters, digits and '_'"]
 #test("fun")["'fun' is a keyword and can't be a package name"]
 #test("std")["'std' is the standard library and can't be a package name"]
+#test("ui")["'ui' is the UI library and can't be a package name"]
 pub fun name_error(name: str) -> str {
     if name.len() == 0 { return "a package name can't be empty" }
     var ok = is_ascii_letter(name[0])
@@ -226,6 +227,8 @@ pub fun name_error(name: str) -> str {
         if k == name { return format("'{}' is a keyword and can't be a package name", name) }
     }
     if name == "std" { return "'std' is the standard library and can't be a package name" }
+    // the UI library beside it, imported as `ui.…` (MYLA-1181, D350)
+    if name == "ui" { return "'ui' is the UI library and can't be a package name" }
     return ""
 }
 
