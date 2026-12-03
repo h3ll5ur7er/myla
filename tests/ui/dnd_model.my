@@ -1,0 +1,210 @@
+// The models the drag-and-drop tests share (MYLA-1304): a board of
+// cards in columns (a card dragged to another column changes its status;
+// "done" takes only cards from "doing"), and two lists whose rows reorder
+// and move from one to the other.
+
+import ui
+from ui import Model, Context, Job, View, Role, INFINITY, DragPayload, DropInfo, vstack, hstack, text, button, spacer, list, drag_payload
+
+pub struct Card {
+    id: str,
+    title: str,
+    status: str,
+}
+
+pub enum BMsg {
+    Move(str, str)
+    At(float, float)
+    Open(str)
+}
+
+pub struct Board {
+    cards: [Card],
+    opened: str,
+    at: (float, float),
+    moves: int,
+}
+
+pub fun columns() -> [str] {
+    return ["todo", "doing", "done"]
+}
+
+pub fun board() -> Board {
+    return Board { cards: [Card { id: "t1", title: "Write tests", status: "todo" },
+                           Card { id: "t2", title: "Fix bug", status: "todo" },
+                           Card { id: "t3", title: "Review", status: "doing" }],
+                   opened: "", at: (0.0, 0.0), moves: 0 }
+}
+
+impl Board {
+    fun status_of(self, id: str) -> str {
+        for c in self.cards {
+            if c.id == id {
+                return c.status
+            }
+        }
+        return ""
+    }
+}
+
+// Whether a card may go to `column`: "done" only from "doing".
+pub fun allowed(b: Board, id: str, column: str) -> bool {
+    return column != "done" || b.status_of(id) == "doing"
+}
+
+pub fun card_view(c: Card, cx: Context<BMsg, ()>) -> View {
+    return vstack(spacing: 4, alignment: .Leading) {
+        text(c.title)
+        button("Open", cx.send(BMsg.Open(c.id))).id(f"open-{c.id}")
+    }
+    .padding(6)
+    .frame(width: 120, alignment: .Leading)
+    .background(.Control)
+    .corner_radius(6)
+    .id(c.id)
+}
+
+pub fun column_view(b: Board, name: str, cx: Context<BMsg, ()>) -> View {
+    return vstack(spacing: 6, alignment: .Leading) {
+        text(name).font(.Headline)
+        for c in b.cards {
+            if c.status == name {
+                card_view(c, cx).draggable("task", c.id).key(c.id)
+            }
+        }
+        spacer()
+    }
+    .padding(8)
+    .frame(width: 140, max_height: INFINITY, alignment: .Top)
+    .background(.Surface)
+    .corner_radius(8)
+    .drop_target(accepts: (p) => p.kind == "task" && allowed(b, p.text, name),
+                 on_drop: (p, at) => cx.send(BMsg.Move(p.text, name)))
+    .id(name)
+}
+
+impl Model<BMsg, ()> for Board {
+    fun update(var self, msg: BMsg, cx: Context<BMsg, ()>) -> [Job] {
+        match msg {
+            Move(id, to) => {
+                var out: [Card] = []
+                for c in self.cards {
+                    var d = c
+                    if c.id == id {
+                        d.status = to
+                    }
+                    out.push(d)
+                }
+                self.cards = out
+                self.moves += 1
+            }
+            At(x, y) => { self.at = (x, y) }
+            Open(id) => { self.opened = id }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<BMsg, ()>) -> View {
+        return hstack(spacing: 8, alignment: .Top) {
+            for c in columns() {
+                column_view(self, c, cx)
+            }
+        }
+        .padding(8)
+        .fill(alignment: .TopLeading)
+        .background(.Window)
+    }
+}
+
+pub fun board_app() -> ui.TestApp<Board, BMsg, ()> {
+    return ui.test(board(), ()).size(460, 220)
+}
+
+// ---- lists -------------------------------------------------------------------
+
+pub enum LMsg {
+    Reorder(str, str, int)
+    Transfer(str, str, int)
+    Select(str)
+}
+
+pub struct Lists {
+    left: [str],
+    right: [str],
+    selected: str,
+    last: str,
+}
+
+pub fun names(prefix: str, n: int) -> [str] {
+    var out: [str] = []
+    for i in 0..n {
+        out.push(f"{prefix}{i}")
+    }
+    return out
+}
+
+pub fun lists(n: int) -> Lists {
+    return Lists { left: names("a", n), right: names("b", 3), selected: "", last: "" }
+}
+
+// `xs` with `key` taken out and put back at `to` (of the list without it).
+pub fun moved(xs: [str], key: str, to: int) -> [str] {
+    var out = xs.filter((x) => x != key)
+    out.insert(to.clamp(0, out.len()), key)
+    return out
+}
+
+fun side(l: Lists, name: str, cx: Context<LMsg, ()>) -> View {
+    let items = if name == "left" { l.left } else { l.right }
+    return list(items, (s) => s) { (s) => text(s).padding(h: 8, v: 0) }
+        .row_height(30)
+        .separators()
+        .selection(cx.bind(l.selected, LMsg.Select))
+        .reorderable(on_move: (key, to) => cx.send(LMsg.Reorder(name, key, to)), kind: "item")
+        .id(f"{name}-list")
+        .drop_target(accepts: (p) => p.kind == "item",
+                     on_drop: (p, at) => cx.send(LMsg.Transfer(name, p.text, at.index)))
+        .id(name)
+        .frame(width: 150, height: 180)
+}
+
+impl Model<LMsg, ()> for Lists {
+    fun update(var self, msg: LMsg, cx: Context<LMsg, ()>) -> [Job] {
+        match msg {
+            Reorder(name, key, to) => {
+                if name == "left" {
+                    self.left = moved(self.left, key, to)
+                } else {
+                    self.right = moved(self.right, key, to)
+                }
+                self.last = f"reorder {name} {key} {to}"
+            }
+            Transfer(name, key, at) => {
+                self.left = self.left.filter((x) => x != key)
+                self.right = self.right.filter((x) => x != key)
+                if name == "left" {
+                    self.left.insert(at.clamp(0, self.left.len()), key)
+                } else {
+                    self.right.insert(at.clamp(0, self.right.len()), key)
+                }
+                self.last = f"transfer {name} {key} {at}"
+            }
+            Select(k) => { self.selected = k }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<LMsg, ()>) -> View {
+        return hstack(spacing: 20, alignment: .Top) {
+            side(self, "left", cx)
+            side(self, "right", cx)
+        }
+        .padding(10)
+        .fill(alignment: .TopLeading)
+        .background(.Window)
+    }
+}
+
+pub fun lists_app(n: int) -> ui.TestApp<Lists, LMsg, ()> {
+    return ui.test(lists(n), ()).size(360, 220)
+}

@@ -332,6 +332,7 @@ impl Engine {
             Control(c, kids) => { return self.control_size(c, kids, e, p) }
             Scroll(spec, kids) => { return self.scroll_size(spec, kids, e, p) }
             List(spec, _) => { return self.list_size(spec, p.width, p.height) }
+            Dnd(_, kids) => { return self.dnd_size(kids, e, p) }
         }
     }
 
@@ -584,6 +585,7 @@ impl Engine {
             }
             Scroll(spec, kids) => { let o = self.place_scroll(v, spec, kids, env, cur, index, depth, inner_clip); pre.extend(o.pre); post.extend(o.post); role = o.role; value = o.value; handler = o.handler; focusable = true }
             List(spec, kids) => { let o = self.place_list(v, spec, kids, env, cur, index, depth, inner_clip); pre.extend(o.pre); post.extend(o.post); role = o.role; value = o.value; handler = o.handler; focusable = true }
+            Dnd(d, kids) => { let pc = self.place_dnd(v, d, kids, env, cur, index, depth + 1, inner_clip); role = pc.role; label = pc.label; value = pc.value; handler = pc.handler; focusable = pc.focusable; pre.extend(pc.ops) }
             _ => {}
         }
         if let Some(t) = v.tap {
@@ -607,6 +609,7 @@ pub fun lay_out(eng: Engine, v: View, w: float, h: float, e: Env) -> Engine {
     let s = g.size_of(v, e, Proposal { width: Some(w), height: Some(h) })
     let window = rect(0.0, 0.0, w, h)
     g.place(v, e, rect((w - s.width) / 2.0, (h - s.height) / 2.0, s.width, s.height), -1, 0, window)
+    g.drag_layer(e, w, h)
     return g
 }
 
