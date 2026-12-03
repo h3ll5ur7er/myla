@@ -18,6 +18,7 @@ Where Myla stands, where it is going, why it is the way it is, and what is known
 | [[Project/AoC-2015-2021]] | What solving Advent of Code 2015 to 2021 in Myla showed: nine findings, now tasks, and the helpers the solutions needed |
 | [[Project/Standard-library-roadmap]] | Candidate standard library modules with their use, size and a suggested order, for the owner to review |
 | [[Project/GUI-plan]] | A brainstorm of 18 November 2026 for a SwiftUI-like GUI ([[MYLA-63]]): prerequisites, gaps, architecture, syntax with and without grammar changes, bindings, testing, styling, concurrency and dependency injection; nothing decided yet |
+| [[Project/Editor-plan]] | The plan of 3 December 2026 for a preview of `lib/ui` programs in VS Code (`#preview`, `myla preview`, a webview panel) and a language server that answers by resolution across files (references, rename): [[MYLA-1260]] to [[MYLA-1268]] |
 | [[Project/Proposals]] | Design proposals that wait for the owner's decision: private fields and methods, async methods in traits, generic bodies and their bounds, non-reentrant actor methods |
 | [[Project/Reflection-2026-11]] | What the aarch64 and wasm32 backends taught about the IR, the platform interface and the language, and what to do before the next target |
 
