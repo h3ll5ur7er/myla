@@ -97,6 +97,8 @@ What it does today ([[Architecture/Editor-tooling#language-server]]): inside one
 
 Missing: rename, workspace symbols, code actions, inlay hints, incremental sync.
 
+Package L ([[MYLA-1260]] to [[MYLA-1262]], 3 December 2026) replaced the three rows above by resolution and added rename and workspace symbols: [[Architecture/Editor-tooling#language-server]] says how, with the measurements.
+
 The step everything else stands on is **an index by resolution** ([[MYLA-1260]]): each file of the workspace resolved once (`resolve.my` already does this for the open document), kept by content, giving for every declaration the places that refer to it. References, rename and workspace symbols read it; the by-name fallback stays only for a file that doesn't parse. The cost has to be measured against the repository itself (about 220 files): the first request may take seconds, and the limits of `TestMylaLspLimits` ([[MYLA-188]]) hold.
 
 ## Packages

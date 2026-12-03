@@ -138,19 +138,7 @@ fun project_report(e: ProjectError, manifest: str) -> Report {
     var path = e.path
     if path == "" { path = manifest }
     var kind = "manifest error"
-    if ends_with(path, "/myla.lock") { kind = "lock file error" }
+    if path.ends_with("/myla.lock") { kind = "lock file error" }
     let sp = SrcSpan { sline: e.line, scol: e.col, eline: e.end_line, ecol: e.end_col }
     return Report { kind: kind, msg: e.msg, path: path, line: e.line, col: e.col, sp: sp, more: [], notes: [] }
-}
-
-#test("/a/myla.lock", "/myla.lock")[true]
-#test("lock", "/myla.lock")[false]
-fun ends_with(s: str, suffix: str) -> bool {
-    if suffix.len() > s.len() { return false }
-    var i = 0
-    while i < suffix.len() {
-        if s[s.len() - suffix.len() + i] != suffix[i] { return false }
-        i = i + 1
-    }
-    return true
 }
