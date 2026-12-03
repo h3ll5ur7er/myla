@@ -25,6 +25,9 @@ The owner's choices of 2026-12-02 hold: a model with messages (state local to a 
 | `ui/textfield.my` | The text field's editing, caret, selection and scrolling ([[#the-text-field]]) | `caret_x`, `offset_at`, `BLINK_NS`; internal otherwise |
 | `ui/scroll.my` | `scroll_view`, `ScrollAxes`, `.scroll_to(id)`; the offsets (`ScrollWorld`), the scroll bars, the blit's damage | the functions and methods; the rest internal |
 | `ui/list.my` | `list(items, key, row)` and its modifiers, `grid` | the functions and methods; the rest internal |
+| `ui/textarea.my` | `text_editor` and its modifiers and styles ([[#the-text-editor]]); the editors' state, `TextWorld` | the views, modifiers and styles; the rest internal |
+| `ui/richtext.my` | `span`, `rich_text`, `measured_rows` ([[#styled-text-and-markdown]]); `Op.Glyphs`, paragraphs broken into lines, rows of measured heights, tables | the views and `Span`'s methods; the rest internal |
+| `ui/markdown.my` | `markdown`, `parse_markdown` and the tree | the view, the parser and the tree; the rest internal |
 | `ui/test.my`, `ui/by.my` | The test driver and its queries | all |
 | `ui/preview.my` | `Preview`, `preview`, `preview_with`, `preview_view`; a preview's loop for a host (`Session`, `Command`, `Shown`, `serve_model`) ([[#previews-and-the-host]]) | `Preview` and its functions in the facade; the rest a host's |
 | `ui/host.my` | `myla preview`'s host: protocol 1 on the standard streams (`serve`, `Entry`, `commands_of`) | a host's, not in the facade |
@@ -123,7 +126,7 @@ The window's events go to the element tree, not to views:
 
 - **Pointer**: the topmost node under the pointer that takes input (not hidden, not disabled, inside its clips) is hit. A press on a button marks it pressed and captures the pointer; the release over it fires its action. Moving marks the hovered element.
 - **Focus**: buttons, toggles, text fields, sliders, steppers, pickers, links, scroll views and lists take focus, in the order they are drawn, unless disabled; Tab and shift+Tab move it, a click gives it. A control disabled while it has the focus keeps it but takes no keys and no text ([[MYLA-1245]]). Enter and space fire the focused button or link or flip the toggle; the arrows, Home and End move a slider, a stepper or a picker; `Text` events and the editing keys go to the focused text field ([[#the-text-field]]). A control of `ui/controls.my` handles keys through `Handler.Keys`, a function from the key and the modifiers to actions.
-- **The semantic tree**: each node's role (`Button`, `Text`, `TextField`, `Toggle`, `Slider`, `Stepper`, `Picker`, `Progress`, `Link`, `Image`, `Shape`, `Separator`, `Group`, `ScrollView`, `List`, `Row`), label, value, states (disabled, focused, pressed, hovered, on) and box. What is inside a button, a toggle, a field, a slider, a link or a progress bar (its look) is left out; a stepper's minus and plus and a picker's segments stay, as a pointer operates them. Tests query it; accessibility will read it later.
+- **The semantic tree**: each node's role (`Button`, `Text`, `TextField`, `Toggle`, `Slider`, `Stepper`, `Picker`, `Progress`, `Link`, `Image`, `Shape`, `Separator`, `Group`, `ScrollView`, `List`, `Row`, `TextArea`), label, value, states (disabled, focused, pressed, hovered, on) and box. What is inside a button, a toggle, a field, a slider, a link or a progress bar (its look) is left out; a stepper's minus and plus and a picker's segments stay, as a pointer operates them. Tests query it; accessibility will read it later.
 - **The clock**: the runtime keeps the frame clock's time (each `Frame` event's, or the test driver's `advance`) and the earliest time at which something drawn by it changes (`wake`: a caret's next blink, an indeterminate progress bar's next frame). `tick(now)` rebuilds when that time comes, and the loop asks a window for frames while there is one.
 
 ## Controls
@@ -188,7 +191,35 @@ vstack {
 - **The program's value**: an edit fires the binding's action with the new text; the value the program gives back replaces the text only when it differs from both its last value and the text typed (a program that rejects or rewrites input), so the caret stays where it was while the model echoes what was typed.
 - **The placeholder** shows while the text is empty, also with the focus. **A secure field** draws a dot a cluster (no font needed), its value in the tree is the dots, and ctrl with an arrow goes to its ends: it doesn't tell its words apart.
 
-Not yet: copy, cut and paste (std.window has no clipboard, [[MYLA-1215]]; ctrl+c, x and v do nothing), double and triple clicks ([[MYLA-1216]]), an action on Enter ([[MYLA-1220]]), the I-beam cursor ([[MYLA-1219]]), input methods ([[MYLA-1044]]), more than one line.
+Not yet: copy, cut and paste (std.window has no clipboard, [[MYLA-1215]]; ctrl+c, x and v do nothing), double and triple clicks ([[MYLA-1216]]), an action on Enter ([[MYLA-1220]]), the I-beam cursor ([[MYLA-1219]]), input methods ([[MYLA-1044]]). Many lines are the text editor's ([[#the-text-editor]]).
+
+## The text editor
+
+`text_editor(b, placeholder:)` edits many lines of a binding's text ([[MYLA-1302]], the proposed D370). It has the text field's keys and pointer, and Up and Down (keeping the column the caret wants across short lines), PgUp and PgDn (a page of rows less one, the view moving with the caret), ctrl+Home and ctrl+End, Home and End on the row a line wraps to; Enter keeps the indentation of the line it breaks; Tab inserts spaces to the next stop of four, or indents the lines a selection spans (shift+Tab outdents), and Escape then Tab lets the focus go on, as editors do (a read-only editor's Tab, and ctrl+Tab, always do). `.wraps(false)` scrolls sideways instead of wrapping, `.line_numbers()` adds a gutter, `.monospaced()` lays the window's font on a grid, `.read_only()` keeps it selectable, `.text_editor_style(f)` gives it a look (D357: `framed_editor`, `plain_editor`).
+
+**The model.** The text is a list of lines and a caret and an anchor, each a line and a byte offset at a cluster's start (`Pos`), kept by element in `ScrollWorld.text` (`AreaState`), beside the scroll views' offsets, so the matcher, the layout and the events reach it the way they reach a scroll view's. An edit replaces the text between two places with a string (`replace`): the lines touched are spliced (one list copied, the strings shared), the edit goes to the history, and the binding's action is fired with the lines joined. A piece table or a rope wasn't needed: typing in the middle of 5,000 lines costs about what 50 cost (below), and what grows with the text is the join the binding needs and the list's copy, both a memory copy.
+
+**Only what shows is laid out.** The matcher builds an element for each line the viewport shows and three more each way (and one for the caret); the layout lays each line out with std.font when it is built, kept by its text and the wrap width (600 at most), and places it from row counts: a line's rows once it has been laid out, else estimated from its bytes and what the lines measured so far take a byte (wrapped), or one (not). The rows before each line are summed once after a change (`tops`), and a row's line found by halving. When the lines built don't cover what shows (a first frame, a jump, the caret brought into view, a resize), the layout asks for a second pass, as a list's does. A line is a node of its own, hidden from the tree but drawn: its gutter and number, the caret line's tint, its part of the selection (and the line break's, a cell's width), its glyphs (`Op.Glyphs`, the layout drawn as laid out, so the caret, clicks and the selection agree with the glyphs); the caret is a node too, so a blink damages a caret, a keystroke one line.
+
+**Scrolling** is a scroll view's: the part that scrolls is a node with a `Scroller` handler and a `ScrollState`, so the wheel, the bars, the thumb and the pixels moved on a notch are the scroll views' ([[#scrolling]]); the editor's own events run before the scroll views' (`Interaction.area_event`), so its arrows move the caret rather than the view. The caret is brought into view after each move, sideways a quarter of the view at a time so that typing at the edge doesn't move (and repaint) the view at every keystroke. A drag past an edge scrolls toward the pointer. The default style keeps the text 5 points inside its border: the scroll damage counts a border whose band reaches the viewport as drawn over all of it, and the text would be repainted whole at each notch ([[MYLA-1332]]).
+
+**The program's value** is the whole text, a `str`. An edit sends the lines joined; the value that comes back is compared first with the one sent (`reconcile`): the same string when the model stores it, which natively is one cell, equal at once without reading it (std.rt's `str_eq` compares addresses first); then with the program's last value; only a value that is neither replaces the text (a program that loads a file, or rewrites what was typed), the caret kept where it can be and the history dropped. So an echo costs nothing per frame, and a keystroke one join.
+
+**Undo** keeps edits (where, what went, what came, the selection before), at most 500 and 4 MB of text, the oldest dropped. Typing joins the last edit while it continues it within a second on the frame clock and doesn't start a word (a space after a letter starts a group); Backspace and Delete join theirs the same way; anything else, and a redone edit, is an edit of its own.
+
+**The semantic tree**: `text_editor` (the chrome), then the part that scrolls, `textarea` (role `TextArea`, its label the placeholder, its value the text's first 1,000 bytes cut at a cluster, then `…`; focused), then its `caret` (label `line:column`, from 1, the column in clusters). The lines are hidden from it.
+
+**Measured** natively, typing in the middle line of a text of prose lines (52 bytes) in a window of 700 by 500 points at scale 2 with line numbers (`tests/ui/textarea_bench.my`; medians of 100 keystrokes, the spread of four runs on a shared machine, 2026-12-03, `392db0f4`):
+
+| Text | The event and the model's update | The frame (body, matching, layout, the damage painted) | Of which joining the lines |
+| --- | --- | --- | --- |
+| 50 lines, 2 kB | 0.03–0.05 ms | 1.45–1.69 ms | 0.001 ms |
+| 5,000 lines, 254 kB | 0.24–0.30 ms | 1.49–2.60 ms | 0.06–0.08 ms |
+| 20,000 lines, 1 MB | 0.92–1.15 ms | 1.78–2.98 ms | 0.33–0.49 ms |
+
+A keystroke's frame repaints one line (1346 by 45 pixels); a wheel's notch over the editor moves the pixels and paints the strip: 5.8–10.3 ms in that 1400 by 1000 pixel window. Before the measurement, the layout split the whole text again every frame (an `unwrap_or` whose argument is evaluated first: 4.1 ms a frame at 1 MB), and a notch repainted the whole window (31 ms, the border above).
+
+Not yet: double and triple clicks ([[MYLA-1216]]), the clipboard ([[MYLA-1215]]), input methods, a monospaced face ([[MYLA-1331]]), the bitmap font wrapping (without a font the lines don't wrap), a width for a line not laid out (without wrapping, the content's width is the widest line seen).
 
 ## Scrolling
 
@@ -309,6 +340,22 @@ async fun main() {
 - **The semantic tree**: a `List` node (its value the offset, like a scroll view's) with a `Row` node per row built.
 
 `grid(columns: 2, spacing: 8) { … }` lays its children out in rows of `columns` cells of equal width (the width less the spacing, shared), each row as high as its tallest cell, the last row filled with empty cells. It is built of stacks and is not virtual: a long grid goes in a `scroll_view` and builds all its cells ([[MYLA-1230]]).
+
+## Styled text and Markdown
+
+**Spans** ([[MYLA-1306]], the proposed D371): `rich_text(spans, on_link:)` breaks spans of different sizes and styles into lines as one paragraph. std.font lays out one font at one size a call ([[Language/Standard-library/Font]]), so the line breaking is here (`Engine.para_layout`): the spans' texts are joined, std.unicode's line-break opportunities taken across the whole (`unicode.line_breaks`), each span laid out once at its size (kept, by its text and size), a word's width summed from the carets of the spans it crosses, and the words filled into lines; a word longer than a line is cut between clusters. Each line's pieces stand on one baseline, under the tallest ascent, the line a ninth taller than its tallest glyphs. The pieces are laid out again alone for drawing (kept the same way) and drawn with `Op.Glyphs`; backgrounds, underlines and strikes are fills. A paragraph's layout is kept by its spans, width and scale (4,000 at most).
+
+**Bold and italic are synthesized**: the environment carries one face, and the test font has a bold face in its `.ttc` but no italic one, so a bold span is struck twice `px/22` device pixels apart and an italic span's glyph outlines are sheared by 0.2 and filled one by one (not cached: about 12 µs a glyph). The environment's font family, with its faces, is [[MYLA-1331]]; what std.font lacks for runs in one call is [[MYLA-1330]].
+
+**Links** are a span's: a paragraph has two elements a link, its first piece (which takes focus, so Tab reaches each link) and the rest when it wraps (clickable, hidden when empty); a click, Enter or Space fires `on_link(target)`; the pointer over either tints the link (the matcher learns which from `TextWorld.link_owner`); a focused link is ringed.
+
+**Rows of measured heights** (`measured_rows(count, key, estimate, build)`): a scroll view whose rows are built only while they show, two more each way, like a list's, but each measured at the view's width when it is built (`DocState.heights`), an estimate standing in for the others; while rows above the first one shown are measured, the first one shown stays where it was. A list of measured rows ([[MYLA-1226]]) can take it over: its state is a heights list by element, its spec a count and two closures.
+
+**Markdown** (`markdown(source, on_link:, on_tick:)`): `parse_markdown` is a pure function from the text to a small tree (`Block`, `Inline`, `Item`), tested by table (`outline_of`'s cases in `ui/markdown.my`); the view makes a row of each block, of each row of a table and of each item of a list at the top level, so a page of 2,000 lines, a long list or a table of 357 rows builds what shows. Headings, paragraphs, emphasis, strong, strikethrough, code spans and fenced blocks (monospaced on a background, not highlighted), lists (nested, numbered) and task boxes (a checkbox labelled by its item, firing `on_tick` with its line), quotes, rules, tables (columns of their content's width while they fit, else the widest cut to a common width and their cells wrapped; kept by the table), links, autolinks, `[[wiki links]]` (their target as written), `[TOC]` (the headings of levels 2 and 3), front matter (as a code block) and raw HTML (as text). Not: setext headings, indented code, reference links, images, footnotes; a bullet is a dot drawn, as fonts may lack U+2022.
+
+**Measured** on `docs/Project/Decisions.md` (337 kB, 3,572 lines, 1,431 blocks, a table of 357 rows at its top) natively in a window of 700 by 500 points at scale 2 (`tests/ui/markdown_bench.my`, three runs, 2026-12-03, `392db0f4`): the parse 4.1–10.9 ms; the first frame 22.7–34.9 ms (the parse again in `body`, the table's column widths from all its 1,428 cells, 43 elements built); a wheel's notch, median 5.9–9.9 ms (worst 10.8–18.7 ms, where a row comes in); 161 elements alive at most.
+
+Not yet: selecting text across spans and paragraphs (the third box of [[MYLA-1306]]), copying it ([[MYLA-1215]]), anchors for `#slug` links within a page, images.
 
 ## Measurements
 

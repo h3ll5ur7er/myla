@@ -350,7 +350,7 @@ fun seg_width(ls: [font.TextLayout], bases: [int], ends: [int], a: int, b: int, 
 }
 
 // A paragraph being broken into lines (internal).
-pub struct Breaker {
+struct Breaker {
     ls: [font.TextLayout],
     bases: [int],
     ends: [int],

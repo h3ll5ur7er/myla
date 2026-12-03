@@ -26,6 +26,9 @@ Myla has no private fields or functions yet ([[MYLA-433]]), so the modules' `pub
 | `ui.events` | `Semantic`, `tree_text` |
 | `ui.test` | `TestApp`, `test`, `TEST_FONT` |
 | `ui.preview` | `Preview`, `preview`, `preview_with`, `preview_view` |
+| `ui.textarea` | `text_editor`, `framed_editor`, `plain_editor`, `TextEditorState` |
+| `ui.richtext` | `Span`, `span`, `rich_text`, `measured_rows` |
+| `ui.markdown` | `markdown`, `parse_markdown`, `Block`, `Inline`, `Item` |
 | `ui.by` | the module itself, as `by` (`ui.by.label("+")`, or `from ui import by`) |
 
 The driver's keys are std.window's: `from std.window import Key, modifiers` ([[MYLA-1242]]).
@@ -178,6 +181,32 @@ Not yet: the clipboard ([[MYLA-1215]]), double clicks ([[MYLA-1216]]), an action
 | `grid(columns: int = 2, spacing: int = 8, children: [View] = []) -> View` | Its children in rows of `columns` cells of equal width, each row as high as its tallest cell; not virtual ([[MYLA-1230]]) |
 
 `TestApp.scroll(q, dx, dy)` sends a wheel's steps over an element; `by.role(Role.Row)` finds a list's rows built.
+
+## The text editor: `ui.textarea`
+
+Many lines of a binding's text ([[MYLA-1302]], [[Architecture/UI#the-text-editor]]): kept as lines, of which only those shown are laid out and drawn; a caret and a selection across lines; the text field's keys and clicks, and Up and Down (keeping the wanted column), PgUp and PgDn, ctrl+Home and ctrl+End, Home and End on the row a line wraps to; Enter keeps the indentation; Tab inserts spaces to the next stop or indents the lines selected (shift+Tab outdents), and Escape then Tab moves the focus on (a read-only editor's Tab always does); ctrl+z undoes, ctrl+shift+z and ctrl+y redo, typing grouped into words and pauses of a second.
+
+| Item | Does |
+| --- | --- |
+| `text_editor(b: Binding<str>, placeholder: str = "") -> View` | The editor. An edit sends the whole text; a value the program gives that isn't the one sent replaces it (the caret kept where it can be, the history dropped). Role `TextArea`, its label the placeholder, its value the text's first 1,000 bytes (then `…`); a child `caret` whose label is the caret's line and column, from 1 (`caret "3:7"`) |
+| `wraps(yes: bool = true)` | A method of `View`, on an editor: lines wrap at its width (the default), else it scrolls sideways, a quarter of the view at a time |
+| `line_numbers(yes: bool = true)` | On an editor: the lines' numbers in a gutter, the caret's line's darker |
+| `monospaced(yes: bool = true)` | On an editor: each grapheme cluster in a cell as wide as the font's digits (two for a wide one, a tab to the next fourth), its glyph centred: the window's font on a grid, there being no monospaced face in the environment yet |
+| `read_only(yes: bool = true)` | On an editor: selectable and focusable, not editable |
+| `keeps_indent(yes: bool = true)` | On an editor: whether Enter starts the new line with the indentation of the line before (it does by default) |
+| `text_editor_style(f: (TextEditorState) -> View)` | On an editor: its look. `TextEditorState { content: View, focused, hovered, enabled, editable, empty: bool }`; `content` is the text, its caret, selection and scroll bars. The built-in `framed_editor` (the default: the surface colour, a hairline border, the accent's 2 points while focused, the text 5 points in so that it scrolls by moving pixels) and `plain_editor` |
+
+## Styled text and Markdown: `ui.richtext`, `ui.markdown`
+
+[[MYLA-1306]], [[Architecture/UI#styled-text-and-markdown]].
+
+| Item | Does |
+| --- | --- |
+| `span(text: str) -> Span` | A span of text. Its methods give styled copies: `bold()`, `italic()`, `monospaced()`, `font(f: Font)` (a text style's size), `color(c: Color)`, `background(c: Color)`, `strike()`, `underline()`, `link(target: str)`. Bold and italic are synthesized (the glyphs struck twice a fraction of a pixel apart; the outlines sheared) while the environment has one face |
+| `rich_text(spans: [Span], on_link: (str) -> Action = ignore_link) -> View` | The spans broken into lines together, at std.unicode's line-break opportunities, a word longer than a line between clusters; each line's spans on one baseline. Role `Text` (its label the whole text); each link a `Link` node (its label the link's text, its value its target) that the pointer and Tab reach, a click and Enter firing `on_link(target)` |
+| `markdown(source: str, on_link: (str) -> Action = ignore_link, on_tick: (int) -> Action = ignore_tick) -> View` | A Markdown page that scrolls, of which only the rows that show are built: headings, paragraphs, emphasis, strong, strikethrough, code spans and fenced blocks (monospaced on a background), lists nested and numbered, task boxes (a `Toggle` labelled by its item, which fires `on_tick` with its line, from 1), quotes, rules, tables (columns sized by their content, cells wrapped), links, autolinks, `[[wiki links]]` (their target as written), `[TOC]` (the headings of levels 2 and 3, links to `#slug`), front matter as a code block, raw HTML as text |
+| `parse_markdown(source: str) -> [Block]` | The page as a tree: `enum Block { Heading(int, [Inline]), Para([Inline]), Code(str, [str]), Quote([Block]), List(bool, int, [Item]), Rule, Table([int], [[[Inline]]]), Html([str]), Toc }`, `struct Item { task: int, line: int, blocks: [Block] }`, `enum Inline { Text(str), Emph([Inline]), Strong([Inline]), Strike([Inline]), Code(str), Link(str, [Inline]), Wiki(str) }` |
+| `measured_rows(count: int, key: str, estimate: (int, float) -> float, build: (int) -> View, spacing: int = 0) -> View` | `count` rows that scroll, `build(i)` called only for those that show and two more each way; each measured at the view's width when built, `estimate(i, width)` standing in until then; the first row shown stays where it is while rows above it are measured; `key` names the rows (a change forgets the heights). Role `ScrollView` |
 
 ## Bindings: `ui.binding`
 
@@ -341,3 +370,6 @@ An `Env` for them comes from `env(theme, scale, face)` in `ui.view` (not in the 
 - `ui.textfield`: `new_field_state`, `editor_view`, `dots`, `stops_of`, `word_before`, `word_after`, `printable`; `Interaction.field_state`, `put_field`, `field_replace`, `field_move`, `field_press`, `field_drag`, `field_text`, `field_key`; `Engine.place_field`, `editor_ops`.
 - `ui.scroll`: `ScrollSpec` (a scroll view's settings), `ScrollState`, `ScrollWorld` and `scroll_world` (the offsets by element, D359), `ScrollInfo` (a scroll node's handler), `Placed`, `Blit` (pixels to move), `LINE` (a notch, 40 points), `fresh_state`, `clamped`, `revealed`, `bar` (a bar's track and thumb), `scroll_damage` (the damage and the blits between two frames); `Engine.scroll_size`, `rect_where`, `place_scroll`, `bars`; `ScrollWorld.track`, `move_to`, `move_by`, `wheel`, `drag_to`, `press_bar`; `Interaction.scroll_event`.
 - `ui.list`: `ListSpec` (a list's items as closures, D360), `ListInfo`, `RowInfo`; `Matcher.list_rows` (the rows shown built), `Engine.list_size`, `place_list`; `Interaction.pick_row`, `list_press`, `list_key`.
+- `ui.textarea`: `Pos` and `pos` (a line and a byte offset, `Format` as `line:at`), `Edit` (an edit the history keeps), `split_lines`, `bounded` (the tree's value), `AreaSpec` (an editor's settings), `Area` (its parts, `Kind.TextArea`: `Whole`, `Port`, `Line`, `Caret`) and `area_tag`, `AreaState` (the editor's state by element) and `new_area`, `TextWorld` and `text_world` (the editors' and the rich text's state, in `ScrollWorld.text`), `cell_layout` (text on a grid as a std.font layout), `AreaPlaced`; `AreaState.span`, `end`, `clamp`, `reconcile` (the program's value taken in), `configure`, `line_layout`, `make_layout`, `rows_of`, `ensure_tops`, `top_row`, `total_rows`, `line_at_row`, `lines_shown`, `caret_box`, `row_in_line`, `pos_at`, `vertical`, `row_ends`, `back`, `forward`, `go`, `fire`, `replace`, `splice`, `undo_one`, `redo_one`, `indent_lines`, `line_ops`; `Matcher.area_resolve`; `Engine.area_size`, `place_area`, `place_port`; `Interaction.area_of`, `put_area`, `area_event` (the editors' events, before the scroll views'), `area_key`.
+- `ui.richtext`: `GlyphRun` and `glyph_run` (`Op.Glyphs`: a std.font layout drawn, with `moved`, `bounds`), `Painter.paint_glyphs`, `ParaSpec`, `ignore_link`, `RichPart` (`Kind.Rich`: `Para`, `LinkPart`, `Rows`, `Cells`) and `rich_tag`, `Piece`, `ParaLine`, `ParaLayout`, `run_layout_of`, `RichPlaced`, `RowsSpec`, `DocState` (with `height`, `top`, `row_at`, `shown`), `TableSpec`, `fitted` (columns' widths in a width), `table_row`; `Engine.run_layout`, `para_layout`, `place_para`, `table_widths`, `rich_size`, `place_rich`, `place_rows`; `Matcher.rich_resolve`.
+- `ui.markdown`: `inlines`, `plain`, `outline` and `outline_of` (a tree as text, for tests), `slug` (a heading's anchor); a page's views are made by its `para`, `block`, `item`, `table` and `row`.
