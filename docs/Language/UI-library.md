@@ -91,7 +91,7 @@ Methods of `View`, each returning a changed copy. Those that wrap see the box of
 | `hidden(yes: bool = true)` | the view | Keeps its place, draws nothing, takes no input |
 | `font(f: Font)` | inherits | The text style inside |
 | `foreground(c: Color)` | inherits | The colour of text and shapes inside |
-| `disabled(yes: bool = true)` | inherits | The controls inside take no input (by pointer; see [[MYLA-1245]]) and show it |
+| `disabled(yes: bool = true)` | inherits | The controls inside take no input and no focus, and show it; one disabled while it has the focus keeps it, inert, until Tab moves on ([[MYLA-1245]]) |
 | `line_limit(n: int)` | inherits | Text inside wraps to at most `n` lines, the last cut with an ellipsis |
 | `button_style(f: (ButtonState) -> View)` | inherits | The style of the buttons inside |
 | `theme(t: Theme)` | inherits | The theme inside (the window's own background stays the run's, [[MYLA-1244]]) |

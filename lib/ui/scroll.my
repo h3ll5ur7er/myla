@@ -560,7 +560,7 @@ impl Interaction {
             }
             Key(key, mods, true) => {
                 let i = find(nodes, self.marks.focused)
-                if i < 0 {
+                if i < 0 || nodes[i].disabled {
                     return None
                 }
                 let Some(info) = scroller(nodes[i]) else {

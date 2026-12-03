@@ -186,6 +186,10 @@ impl Interaction {
                     return []
                 }
                 let n = nodes[i]
+                if n.disabled {
+                    // disabled while it had the focus: it keeps it, inert
+                    return []
+                }
                 match n.handler {
                     Edit(_, _) => { return self.field_text(n, s) }
                     _ => { return [] }
@@ -211,6 +215,11 @@ impl Interaction {
             return []
         }
         let n = nodes[i]
+        if n.disabled {
+            // disabled while it had the focus: it keeps it (Tab moves on),
+            // and takes no keys, as the pointer finds it inert
+            return []
+        }
         match n.handler {
             Tap(a) => {
                 if key == Key.Enter || key == Key.Char(' ') {

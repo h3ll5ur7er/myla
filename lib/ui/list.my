@@ -331,7 +331,7 @@ impl Interaction {
     fun list_press(var self, nodes: [Node], k: float) -> Option<[Action]> {
         let w = self.scroll
         let i = hit(nodes, w.px, w.py)
-        if i < 0 {
+        if i < 0 || nodes[i].disabled {
             return None
         }
         let Row(r) = nodes[i].handler else {
