@@ -30,25 +30,25 @@ test("the cheap test: a #preview attribute at a line's start", () => {
   assert.ok(!hasPreviewAttribute("#previews\n"));
 });
 
-test("the text scan: the attribute's line, the function's name, the title", () => {
+test("the text scan: the attribute's line and column, the function's name, the title", () => {
   assert.deepEqual(scanPreviews(TEXT), [
-    { line: 2, name: "counter_at_three", title: "counter_at_three" },
-    { line: 7, name: "settings_dark", title: "Settings, dark" },
+    { line: 2, column: 0, name: "counter_at_three", title: "counter_at_three" },
+    { line: 7, column: 0, name: "settings_dark", title: "Settings, dark" },
   ]);
-  assert.deepEqual(scanPreviews("#preview(\"a \\\"b\\\"\")\r\npub fun p() -> View {}\r\n"), [{ line: 0, name: "p", title: 'a "b"' }]);
+  assert.deepEqual(scanPreviews("  #preview(\"a \\\"b\\\"\")\r\npub fun p() -> View {}\r\n"), [{ line: 0, column: 2, name: "p", title: 'a "b"' }]);
 });
 
-test("the listing's places: at the attribute above the function's line", () => {
+test("the listing's places: the #preview attribute's line and column, as `myla preview --list` gives them", () => {
+  // examples/ui_settings.my's listing, and two more; a line past the end (the file changed since) is dropped
   const list = [
-    { name: "settings_dark", title: "Settings, dark", line: 10, width: 380, height: 520, kind: "model" as const },
-    { name: "counter_at_three", title: "counter_at_three", line: 4, width: 0, height: 0, kind: "view" as const },
-    // the attribute's own line works too, and a line past the end is dropped
-    { name: "same", title: "same", line: 3, width: 0, height: 0, kind: "view" as const },
-    { name: "gone", title: "gone", line: 400, width: 0, height: 0, kind: "view" as const },
+    { name: "section_preview", title: "A section", line: 165, column: 1, width: 320, height: 140, kind: "view" as const },
+    { name: "settings_preview", title: "Settings", line: 160, column: 1, width: 360, height: 520, kind: "model" as const },
+    { name: "indented", title: "indented", line: 3, column: 5, width: 0, height: 0, kind: "view" as const },
+    { name: "gone", title: "gone", line: 400, column: 1, width: 0, height: 0, kind: "view" as const },
   ];
-  assert.deepEqual(lensesFromListing(list, TEXT), [
-    { line: 2, name: "counter_at_three", title: "counter_at_three" },
-    { line: 2, name: "same", title: "same" },
-    { line: 7, name: "settings_dark", title: "Settings, dark" },
+  assert.deepEqual(lensesFromListing(list, 200), [
+    { line: 2, column: 4, name: "indented", title: "indented" },
+    { line: 159, column: 0, name: "settings_preview", title: "Settings" },
+    { line: 164, column: 0, name: "section_preview", title: "A section" },
   ]);
 });

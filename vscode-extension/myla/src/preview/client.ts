@@ -191,23 +191,22 @@ export const spawnProcess: Spawn = (command, args, options) =>
 export interface PreviewCommandOptions {
   /** `--stdlib <dir>`: the repository's `lib`, so `import ui` reads the checkout's library. */
   stdlib?: string;
-  /** `--only <name>`: the preview to serve. */
-  only?: string;
+  /** `--font <file>` (`myla.preview.font`): the font the preview draws text with; the system's default family otherwise. */
+  font?: string;
 }
 
-/** `myla preview <file> [--only name|--list] [--stdlib dir]`. */
+/** `myla preview <file> [--only name [--font file]|--list] [--stdlib dir]`. */
 export function previewCommand(cli: Toolchain, file: string, mode: { list: true } | { only?: string }, opts: PreviewCommandOptions = {}): Toolchain {
   const args = [...cli.args, "preview", file];
   if ("list" in mode) args.push("--list");
-  else if (mode.only) args.push("--only", mode.only);
+  else {
+    if (mode.only) args.push("--only", mode.only);
+    if (opts.font) args.push("--font", opts.font);
+  }
   if (opts.stdlib) args.push("--stdlib", opts.stdlib);
   return { command: cli.command, args };
 }
 
-/** `myla check <file> [--stdlib dir]`. */
-export function checkCommand(cli: Toolchain, file: string, opts: PreviewCommandOptions = {}): Toolchain {
-  return { command: cli.command, args: [...cli.args, "check", file, ...(opts.stdlib ? ["--stdlib", opts.stdlib] : [])] };
-}
 
 /** What a short command printed and how it ended. */
 export interface Ran {

@@ -86,7 +86,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     resolveCli,
     gdbPath: () => vscode.workspace.getConfiguration("myla").get<string>("debug.gdbPath", "gdb") || "gdb",
   });
-  endPreviews = registerPreview(context, { output, resolveCli, stdlib: repoStdlib });
+  endPreviews = registerPreview(context, { output, resolveCli, stdlib: repoStdlib, font: () => pathSetting("preview.font") || undefined });
 
   await startServer();
 }

@@ -6,6 +6,8 @@ import type { PreviewInfo } from "./protocol.ts";
 /** A lens: the 0-based line it sits on (the `#preview` attribute's) and the preview it opens. */
 export interface PreviewLens {
   line: number;
+  /** 0-based: the attribute's column. */
+  column: number;
   name: string;
   title: string;
 }
@@ -32,7 +34,7 @@ export function scanPreviews(text: string): PreviewLens[] {
       const fun = FUN.exec(lines[j]);
       if (fun) {
         const title = /^\s*#preview\s*\(\s*"((?:[^"\\]|\\.)*)"/.exec(lines[i]);
-        out.push({ line: i, name: fun[1], title: title ? title[1].replace(/\\(.)/g, "$1") : fun[1] });
+        out.push({ line: i, column: lines[i].indexOf("#"), name: fun[1], title: title ? title[1].replace(/\\(.)/g, "$1") : fun[1] });
         break;
       }
       const t = lines[j].trim();
@@ -43,23 +45,13 @@ export function scanPreviews(text: string): PreviewLens[] {
 }
 
 /**
- * The lenses of a listing: each preview at its `#preview` attribute (the
- * nearest one above its 1-based `line`, which may be the `fun`'s line or the
- * attribute's), dropped when its line is outside the text.
+ * The lenses of a listing: each preview at its `#preview` attribute, whose
+ * 1-based `line` and `column` the listing gives; dropped when the line is
+ * outside the text (the listing is of the file on disk).
  */
-export function lensesFromListing(list: PreviewInfo[], text: string): PreviewLens[] {
-  const lines = text.split(/\r?\n/);
-  const out: PreviewLens[] = [];
-  for (const p of list) {
-    let at = p.line - 1;
-    if (at < 0 || at >= lines.length) continue;
-    for (let k = at; k >= 0 && k >= at - 20; k--) {
-      if (ATTRIBUTE.test(lines[k])) {
-        at = k;
-        break;
-      }
-    }
-    out.push({ line: at, name: p.name, title: p.title });
-  }
-  return out.sort((a, b) => a.line - b.line);
+export function lensesFromListing(list: PreviewInfo[], lineCount: number): PreviewLens[] {
+  return list
+    .filter((p) => p.line >= 1 && p.line <= lineCount)
+    .map((p) => ({ line: p.line - 1, column: Math.max(0, p.column - 1), name: p.name, title: p.title }))
+    .sort((a, b) => a.line - b.line);
 }

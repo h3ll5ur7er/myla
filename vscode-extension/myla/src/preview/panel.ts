@@ -20,6 +20,8 @@ export interface PreviewDeps {
   resolveCli: () => Toolchain | ToolMissing;
   /** The repository's `lib`, passed as `--stdlib` (the checkout's `ui`). */
   stdlib: () => string | undefined;
+  /** `myla.preview.font`, expanded: `--font`. */
+  font: () => string | undefined;
 }
 
 const RESTRICTED =
@@ -81,6 +83,7 @@ class PreviewPanel {
     if (this.session) {
       this.toolbar.preview = this.session.preview ?? this.toolbar.preview;
       this.toolbar.ownSize = this.session.previewSize();
+      if (this.session.previews.length) this.toolbar.previews = this.session.previews;
     }
     this.post({ type: "toolbar", toolbar: this.toolbar });
   }
@@ -102,11 +105,14 @@ class PreviewPanel {
         scale: this.toolbar.scale,
         resolveCli: this.deps.resolveCli,
         stdlib: this.deps.stdlib(),
+        font: this.deps.font(),
       },
       {
         state: (s) => {
           this.status = s;
           this.post({ type: "status", status: s });
+          // the check listed the previews: the toolbar can show them while it builds
+          if (s.kind === "building") this.postToolbar();
         },
         frame: (frame) => this.post({ type: "frame", frame }),
         hello: (h) => {
@@ -217,7 +223,7 @@ class LensProvider implements vscode.CodeLensProvider {
     const lenses = listed && listed.version === doc.version ? listed.lenses : scanPreviews(text);
     return lenses.map(
       (l) =>
-        new vscode.CodeLens(new vscode.Range(l.line, 0, l.line, 0), {
+        new vscode.CodeLens(new vscode.Range(l.line, l.column, l.line, l.column), {
           title: "$(open-preview) Preview",
           tooltip: `Preview ${l.title}`,
           command: "myla.openPreviewToSide",
@@ -248,7 +254,7 @@ class LensProvider implements vscode.CodeLensProvider {
           return;
         }
         if (doc.isClosed || doc.version !== version) return;
-        this.listed.set(key, { version, lenses: lensesFromListing(list, doc.getText()) });
+        this.listed.set(key, { version, lenses: lensesFromListing(list, doc.lineCount) });
         this.changed.fire();
       }, 500),
     );
