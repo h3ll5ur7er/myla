@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 import unittest
 
-from tests.burn._native import CAN_BUILD_NATIVE, EXE, SKIP_REASON
+from tests.burn._native import CAN_BUILD_NATIVE, EXE, SKIP_REASON, run_source_both_now
 from tests.burn._tools import STDLIB_ROOT, selfhost_tool
 
 WARNING = """warning[unused_result]: this 'Result' is dropped: an error would go unnoticed
@@ -189,6 +189,36 @@ class UnusedResult(unittest.TestCase):
             self.assertEqual((native.stdout, native.returncode), ("PASS  twice #1\n\n1/1 passed.\n", 0),
                              native.stderr)
             self.assertIn(WARNING, native.stderr)
+
+
+# `let _ = …` binds nothing: a block may drop several values so, of any
+# type, each built and dropped once (natively too: the heap's values freed)
+DROPS = """fun parse(s: str) -> Result<[str], str> {
+    if s == "" {
+        return Err("empty " + s)
+    }
+    return Ok(s.split(","))
+}
+
+fun main() {
+    let _ = parse("a,b")
+    let _ = parse("")
+    var i = 0
+    while i < 3 {
+        let _ = parse("x,y,z")
+        let _ = [1, 2, 3]
+        i += 1
+    }
+    let _ = "text"
+    print(i)
+}
+"""
+
+
+class LetUnderscore(unittest.TestCase):
+    @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+    def test_said_again_in_a_block(self):
+        self.assertEqual(run_source_both_now(DROPS), ("3\n", "", 0))
 
 
 FULL = "myla: write failed: no space left on device\n"

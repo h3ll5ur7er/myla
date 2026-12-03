@@ -7763,6 +7763,10 @@ impl Checker {
                     },
                     None => {},
                 }
+                // `let _ = f()` drops a value on purpose and binds nothing, so
+                // a block may say it again (D322, MYLA-1010); `_` is never
+                // read (it is a call's placeholder, D104)
+                if name == "_" { return Ok(0) }
                 if !self.define_at(name, final_t, kind == "var", s.line, s.col, s.sp) { return Err(with_notes(terr_at(s.line, s.col, s.sp, format("'{}' is already declared in this scope", name)), self.first_declared(name))) }
                 Ok(0)
             },
