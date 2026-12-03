@@ -10,7 +10,20 @@ from std.window import Event, Key, Button
 import ui
 from ui import by, Role
 from ui.element import Element
-from .dnd_model import Board, BMsg, Lists, LMsg, board_app, lists_app, moved
+from .dnd_model import Board, BMsg, Lists, LMsg, Knob, board_app, lists_app, knob_app, moved
+
+#test
+async fun a_slider_in_a_draggable_still_slides() {
+    var app = knob_app()
+    let s = app.find(by.id("level")).rect
+    await app.drag_points(s.x + 10.0, s.center().y, s.x + 150.0, s.center().y)
+    await app.drop_held()
+    t.expect(app.model().level > 8.0)
+    t.expect_eq(app.model().dropped, 0)
+    // from its label, the card is dragged
+    await app.drag(by.text("Volume"), by.id("bin"))
+    t.expect_eq(app.model().dropped, 1)
+}
 
 fun status(a: ui.TestApp<Board, BMsg, ()>, id: str) -> str {
     return a.model().status_of(id)

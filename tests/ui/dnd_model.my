@@ -208,3 +208,42 @@ impl Model<LMsg, ()> for Lists {
 pub fun lists_app(n: int) -> ui.TestApp<Lists, LMsg, ()> {
     return ui.test(lists(n), ()).size(360, 220)
 }
+
+// ---- a control that drags on its own, inside a draggable ---------------------
+
+pub struct Knob {
+    level: float,
+    dropped: int,
+}
+
+impl Model<float, ()> for Knob {
+    fun update(var self, msg: float, cx: Context<float, ()>) -> [Job] {
+        if msg < 0.0 {
+            self.dropped += 1
+        } else {
+            self.level = msg
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<float, ()>) -> View {
+        return hstack(spacing: 20, alignment: .Top) {
+            vstack(alignment: .Leading) {
+                text("Volume")
+                ui.slider(cx.bind(self.level, (x) => x), max: 10.0).id("level").frame(width: 160)
+            }
+            .padding(8)
+            .draggable("knob", "volume")
+            text("Drop here")
+                .frame(width: 120, height: 80)
+                .drop_target(accepts: (p) => true, on_drop: (p, at) => cx.send(-1.0))
+                .id("bin")
+        }
+        .padding(10)
+        .fill(alignment: .TopLeading)
+    }
+}
+
+pub fun knob_app() -> ui.TestApp<Knob, float, ()> {
+    return ui.test(Knob { level: 0.0, dropped: 0 }, ()).size(400, 160)
+}
