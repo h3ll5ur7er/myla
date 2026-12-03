@@ -137,6 +137,8 @@ impl Matcher {
             TextArea(a, _) => { v = self.area_resolve(v, a, eid, inside) }
             Rich(r, _) => { v = self.rich_resolve(v, r, eid, inside) }
             Layer(spec, _) => { v = self.layer_view(v, spec, eid, inside) }
+            Dnd(_, _) => { v = self.dnd_look(v, eid, inside) }
+            Pane(_, _) => { v = self.pane_look(v, eid, inside) }
             _ => {}
         }
         let kids = flatten(v.children())

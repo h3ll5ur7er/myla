@@ -1,0 +1,102 @@
+// The time of a tree's frames (MYLA-1305): a tree of 100,000 roots, three
+// of them expanded (a thousand children each: 103,000 nodes shown), in a
+// window of 400 by 300 points at scale 2, with the test font: the first
+// frame, a wheel's notch (the rows listed again, the rows built, the
+// damage painted), and a divider of a split dragged a step (its two
+// panes laid out again and painted). Natively, from the repository's
+// root:
+//
+//     build/myla build tests/ui/containers_bench.my --stdlib lib -o /tmp/cb && /tmp/cb
+
+import std.time as time
+import std.font as font
+import std.fs as fs
+import ui
+from std.window import Event, Button
+from ui import Model, Context, Job, View, text, tree, split, constant, light
+from ui.app import Runtime, runtime
+
+struct Big {
+    roots: int,
+    open: [str],
+    with_split: bool,
+}
+
+impl Model<str, ()> for Big {
+    fun update(var self, msg: str, cx: Context<str, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<str, ()>) -> View {
+        var rs: [int] = []
+        for i in 0..self.roots {
+            rs.push(i)
+        }
+        let kids = (n: int) => {
+            var out: [int] = []
+            if n < 1000000 {
+                for j in 0..1000 {
+                    out.push(1000000 + n * 1000 + j)
+                }
+            }
+            return out
+        }
+        let t = tree(rs, kids, (n) => n) { (n) => text(f"Node {n}") }
+            .row_height(24)
+            .expansion(constant(self.open))
+        if !self.with_split {
+            return t
+        }
+        return split(at: 0.4) {
+            t
+            text("Detail").padding(8).fill(alignment: .TopLeading)
+        }
+    }
+}
+
+fun ms(ns: int64) -> str {
+    return f"{(ns as float) / 1000000.0:.2} ms"
+}
+
+fun median(xs: [int64]) -> int64 {
+    let s = xs.sorted()
+    return s[s.len() / 2]
+}
+
+#main
+async fun main() {
+    let bytes = fs.read_bytes(ui.TEST_FONT).expect("the test font")
+    let f = font.parse(bytes, 0).expect("a font")
+    var rt: Runtime<Big, str, ()> = runtime(Big { roots: 100000, open: ["1", "2", "3"], with_split: false }, (), light(), Some(f), 800, 600, 2.0)
+    let t0 = time.now_ns()
+    let (first, _) = rt.frame()
+    let first_ns = time.now_ns() - t0
+    await rt.event(Event.PointerMove(200.0, 300.0))
+    let (a, _) = rt.frame()
+    var notches: [int64] = []
+    for i in 0..30 {
+        let t1 = time.now_ns()
+        await rt.event(Event.Scroll(0.0, 1.0))
+        let (img, rs) = rt.frame()
+        notches.push(time.now_ns() - t1)
+    }
+    print(f"a tree of 103,000 nodes shown (100,000 roots): first frame {ms(first_ns)}, a wheel's notch median {ms(median(notches))}")
+    var sp: Runtime<Big, str, ()> = runtime(Big { roots: 1000, open: [], with_split: true }, (), light(), Some(f), 800, 600, 2.0)
+    let (b, _) = sp.frame()
+    // the divider at 40% of 399 points: 160, at 320 pixels
+    await sp.event(Event.PointerMove(320.0, 300.0))
+    await sp.event(Event.PointerButton(Button.Left, true, 320.0, 300.0))
+    var steps: [int64] = []
+    for i in 0..30 {
+        let x = 320.0 + ((i % 10) as float) * 8.0
+        let t2 = time.now_ns()
+        await sp.event(Event.PointerMove(x, 300.0))
+        let (img, rs) = sp.frame()
+        steps.push(time.now_ns() - t2)
+    }
+    var moved = 0.0
+    for (_, v) in sp.ui.scroll.panes.splits.items() {
+        moved = v
+    }
+    print(f"a split's divider dragged a step (a tree and a text): median {ms(median(steps))} (its position at the end {moved:.3})")
+}
