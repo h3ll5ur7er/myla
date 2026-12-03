@@ -9,12 +9,12 @@
 // several; the arrows move it and keep it in view.
 
 from std.window import Key
-from .geometry import Rect, Size, rect, size, num
+from .geometry import Rect, Size, INFINITY, rect, size, num
 from .theme import Color
-from .view import View, Kind, Env, Role, Action, view_of, zstack
+from .view import View, Kind, Env, Role, Action, view_of, zstack, hstack, vstack, empty
 from .binding import Binding
 from .layout import Engine, Node, Op, Outline, Handler
-from .element import Matcher
+from .element import Matcher, flatten
 from .events import Interaction, hit
 from .scroll import ScrollAxes, ScrollState, ScrollInfo, Placed, fresh_state, clamped, revealed
 
@@ -132,6 +132,27 @@ impl View {
             return t
         })
     }
+}
+
+// Children in `columns` columns of equal width, `spacing` points apart
+// both ways, left to right and then down; each row as high as its
+// tallest child, each child at the top left of its cell. (Not virtual:
+// every child is built; a long grid in a scroll view costs its length.)
+pub fun grid(columns: int = 2, spacing: int = 8, children: [View] = []) -> View {
+    let n = columns.max(1)
+    let kids = flatten(children)
+    var rows: [View] = []
+    var i = 0
+    while i < kids.len() {
+        var cells: [View] = []
+        for c in 0..n {
+            let cell = if i + c < kids.len() { kids[i + c] } else { empty() }
+            cells.push(cell.frame(max_width: INFINITY, alignment: .TopLeading))
+        }
+        rows.push(hstack(spacing: spacing, alignment: .Top, children: cells))
+        i += n
+    }
+    return vstack(spacing: spacing, alignment: .Leading, children: rows)
 }
 
 // ---- which rows -----------------------------------------------------------
