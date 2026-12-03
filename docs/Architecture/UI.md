@@ -310,22 +310,27 @@ async fun main() {
 
 ## Measurements
 
-Natively, the test font, at scale 2 (`tests/ui/frame_bench.my`, `scroll_bench.my`, `list_bench.my`; a run's spread in brackets):
+Natively, with the test font, in a window of 400 by 300 points at scale 2 (800 by 600 pixels), on the merged tree of round 9 (2026-12-03; `tests/ui/frame_bench.my`, `gallery_bench.my`, `scroll_bench.my`, `list_bench.my`; the spread of three to five runs):
 
 | What | Time |
 | --- | --- |
-| A toggle flipped in the settings form (rebuild, layout, paint of what changed), 800 by 600 points | 0.83–0.89 ms before [[MYLA-1187]], 0.58–0.68 ms after |
-| A wheel's notch in a scroll view of 200 rows, 800 by 600: rebuild (all the content is laid out) | 4.0–4.7 ms |
-| … its pixels moved and the strip painted (64,700 pixels) | 1.9–2.3 ms |
-| … the view painted whole | 2.9–3.4 ms |
-| A list of 100,000 items, 400 by 300 points: the first frame | 5.2–5.7 ms |
-| … a wheel's notch | median 2.1 ms, mean 2.2–2.4 ms |
+| The to-do example, a whole frame (body, matching, layout, a full paint) | 1.6–2.1 ms |
+| … a frame after one toggle (rebuild, the damage painted) | 0.86–1.07 ms (0.58–0.68 ms before the controls' styles and focus ring; 0.83–0.89 ms before the canvas copy went) |
+| The controls' gallery, a whole frame | 47 ms with the card's `.shadow()`, 5.8 ms without ([[MYLA-1218]]) |
+| A page of every control, a whole frame | 10.6 ms |
+| A wheel's notch in a scroll view of 200 rows: the rebuild (all the content is laid out, [[MYLA-1229]]) | 4.0–4.9 ms |
+| … then its pixels moved and the strip painted (64,700 of 480,000 pixels) | 1.8–2.2 ms |
+| … or the view painted whole | 2.7–3.3 ms |
+| A list of 100,000 items: the first frame | 4.1–6.9 ms (one run of four: 11.7 ms) |
+| … a wheel's notch (rebuild and paint) | median 1.7–2.1 ms, mean 1.7–2.3 ms |
 
-The toggle's frame copied the window's canvas (1.9 MB at this size) every frame: `frame()` took the painter out of the runtime to paint, and the copy shared its pixel buffer, so the first pixel written cloned it (30% of the frame's instructions under callgrind). It paints in place now. What is left is the layout's cache of answers (hashing proposals of optional floats, allocating maps) and std.draw's rasterising of small rounded shapes.
+**What a frame costs** depends on what it paints: a frame after a change paints only the damage (about 1 ms above), a whole frame paints every pixel. The reports' "1.2 ms a frame" and "45 ms" are both true: the first is a damaged frame (a toggle, a caret's blink, a row), the second a whole frame of the gallery, whose card's shadow alone is about 41 ms at scale 2 (std.draw blurs it with a Gaussian kernel per pixel of the box, [[MYLA-1218]]); a whole frame comes at the first frame, a resize and a theme change, and a damaged repaint that touches the card pays the shadow again.
 
-Moving pixels is about a third cheaper than painting the view whole, not more, because `Canvas.scroll` itself costs about 1.5 ms at 1600 by 1200 pixels (a pixel at a time in std.draw, [[MYLA-1225]]).
+The toggle's frame copied the window's canvas (1.9 MB) every frame: `frame()` took the painter out of the runtime to paint, and the copy shared its pixel buffer, so the first pixel written cloned it (30% of the frame's instructions under callgrind). It paints in place now. What is left is std.draw's rasterising (about 70% of the bench's instructions under callgrind, the styles' rounded shapes, lines and focus ring among them) and the layout's cache of answers ([[MYLA-1229]]).
 
-The list of 100,000 keeps about 81 elements alive, the same as a list of 1,000 (`only_the_visible_rows_are_built` and `scrolling_builds_the_rows_that_come_in` in `tests/ui/list_test.my` assert it); its memory is the items (about 10 MB for 100,000 structs of an int, a string and a bool), 2.3 MB for the window and its first frame, and about 1 MB more after 200 notches.
+Moving pixels is about a third cheaper than painting the view whole, not more, because `Canvas.scroll` itself costs about 1.5 ms for 800 by 600 pixels (a byte at a time in std.draw, [[MYLA-1225]]).
+
+The list of 100,000 keeps 81 elements alive at most, the same as a list of 1,000 (`only_the_visible_rows_are_built` and `scrolling_builds_the_rows_that_come_in` in `tests/ui/list_test.my` assert it); its memory is the items (10.3 MB for 100,000 structs of an int, a string and a bool), 2.5 MB for the window and its first frame, and 1 MB more after 200 notches.
 
 ## The app loop
 
