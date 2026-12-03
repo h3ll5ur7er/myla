@@ -174,6 +174,18 @@ pub fun needs_quotes(v: str) -> bool {
 // before the closing `---` when the key isn't there. Every other byte is
 // kept. An error for a file without front matter.
 pub fun set_field(text: str, key: str, value: str) -> Result<str, str> {
+    return set_value(text, key, (old) => quote_like(old, value))
+}
+
+// `text` with the field `key` set to `raw`, written as it is (a flow list,
+// `[a, b]`, that quoting would make a string): as `set_field` writes.
+pub fun set_raw(text: str, key: str, raw: str) -> Result<str, str> {
+    return set_value(text, key, (old) => raw)
+}
+
+// `text` with the field `key`'s value written as `value(old)` makes it of
+// the old value as written ("" for a new key).
+fun set_value(text: str, key: str, value: (str) -> str) -> Result<str, str> {
     let Some(f) = front_of(text) else {
         return Err("no front matter")
     }
@@ -187,7 +199,7 @@ pub fun set_field(text: str, key: str, value: str) -> Result<str, str> {
     if at < 0 {
         // a new key goes last, with the line ending the block's lines use
         let cr = if lines[f.end].ends_with("\r") { "\r" } else { "" }
-        lines.insert(f.end, f"{key}: {quote_like("", value)}{cr}")
+        lines.insert(f.end, f"{key}: {value("")}{cr}")
         return Ok(text_of(lines))
     }
     let line = lines[at]
@@ -195,7 +207,7 @@ pub fun set_field(text: str, key: str, value: str) -> Result<str, str> {
     let rest = line[colon + 1:]
     let cr = if rest.ends_with("\r") { "\r" } else { "" }
     let old = if cr.len() > 0 { rest[:rest.len() - 1] } else { rest }
-    lines[at] = f"{line[:colon]}: {quote_like(old, value)}{cr}"
+    lines[at] = f"{line[:colon]}: {value(old)}{cr}"
     return Ok(text_of(lines))
 }
 

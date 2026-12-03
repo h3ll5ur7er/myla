@@ -1,0 +1,159 @@
+// The dialog that makes a new task or page: a small form (a task's title,
+// type, priority and epic; a page's title), Create and Cancel. The app
+// gives it the board's types and epics and acts on what it asks for in
+// `out`: the core makes the file's name and text (the next free id, the
+// front matter), the store writes it, never over another.
+
+import ui
+from ui import Model, Context, Job, View, INFINITY, vstack, hstack, text, spacer, button, picker, menu_picker, text_field, empty
+from core.edit import NewTask
+from views.fields import PRIORITIES, shown_value, written_value
+
+#derive(Eq)
+pub enum Kind {
+    Task
+    Page
+}
+
+// What the dialog asks for: a task of the form, or a page titled so.
+#derive(Eq)
+pub enum Out {
+    MakeTask(NewTask)
+    MakePage(str)
+}
+
+pub struct State {
+    // open while Some
+    kind: Option<Kind>,
+    form: NewTask,
+    types: [str],
+    epics: [str],
+    // why the last Create didn't make the file
+    error: str,
+    out: [Out],
+}
+
+pub fun closed_form(types: [str], epics: [str]) -> State {
+    return State { kind: None, form: blank(), types: types, epics: epics, error: "", out: [] }
+}
+
+fun blank() -> NewTask {
+    return NewTask { title: "", type: "", priority: "", epic: "" }
+}
+
+#derive(Eq)
+pub enum Msg {
+    Open(Kind)
+    Shown(bool)
+    Title(str)
+    Type(str)
+    Priority(str)
+    Epic(str)
+    Create
+}
+
+impl State {
+    fun take_out(var self) -> [Out] {
+        let o = self.out
+        self.out = []
+        return o
+    }
+
+    // The file asked for couldn't be made: the dialog stays, saying why.
+    fun failed(var self, why: str) {
+        self.error = why
+    }
+
+    // The file was made: the dialog closes.
+    fun made(var self) {
+        self.kind = None
+        self.form = blank()
+        self.error = ""
+    }
+}
+
+impl Model<Msg, ()> for State {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Open(k) => {
+                self.kind = Some(k)
+                self.form = blank()
+                self.error = ""
+            }
+            Shown(on) => {
+                if !on {
+                    self.kind = None
+                }
+            }
+            Title(s) => { self.form.title = s }
+            Type(s) => { self.form.type = written_value(s) }
+            Priority(s) => { self.form.priority = written_value(s) }
+            Epic(s) => { self.form.epic = if s == "(no epic)" { "" } else { s } }
+            Create => {
+                if self.form.title.trim().len() == 0 {
+                    self.error = "A title is needed"
+                    return []
+                }
+                match self.kind {
+                    Some(Task) => { self.out.push(Out.MakeTask(self.form)) }
+                    Some(Page) => { self.out.push(Out.MakePage(self.form.title)) }
+                    None => {}
+                }
+            }
+        }
+        return []
+    }
+
+    // The dialog's content: the app presents it (`.dialog`) while `kind`
+    // is Some.
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        let task = self.kind == Some(Kind.Task)
+        let f = self.form
+        return vstack(spacing: 10, alignment: .Leading) {
+            text(if task { "New task" } else { "New page" })
+                .font(.Headline)
+            text_field("Title", cx.bind(f.title, Msg.Title))
+                .id("new-title")
+                .shortcut("enter", cx.send(.Create))
+                .frame(width: 360)
+            if task {
+                row("Type", picker("", cx.bind(shown_value(f.type), Msg.Type), ["none"].concat(self.types), (s) => s)
+                    .picker_style(menu_picker)
+                    .id("new-type"))
+                row("Priority", picker("", cx.bind(shown_value(f.priority), Msg.Priority), ["none"].concat(PRIORITIES.split(",")), (s) => s)
+                    .picker_style(menu_picker)
+                    .id("new-priority"))
+                row("Epic", picker("", cx.bind(if f.epic.len() > 0 { f.epic } else { "(no epic)" }, Msg.Epic), ["(no epic)"].concat(self.epics), (s) => s)
+                    .picker_style(menu_picker)
+                    .id("new-epic"))
+            }
+            if self.error.len() > 0 {
+                text(self.error)
+                    .font(.Caption)
+                    .foreground(.Danger)
+                    .id("new-error")
+            }
+            hstack(spacing: 8) {
+                spacer()
+                button("Cancel", cx.send(.Shown(false)))
+                    .id("new-cancel")
+                button("Create", cx.send(.Create))
+                    .button_style(ui.prominent)
+                    .id("new-create")
+            }
+        }
+        .padding(16)
+        .frame(width: 400)
+    }
+}
+
+fun row(name: str, value: View) -> View {
+    return hstack(spacing: 8) {
+        text(name)
+            .font(.Caption)
+            .foreground(.SecondaryText)
+            .frame(width: 64, alignment: .Leading)
+        value
+        spacer()
+    }
+}

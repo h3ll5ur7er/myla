@@ -1,51 +1,85 @@
-// The task pane: the task opened on the board, read-only but for its
-// boxes. Its fields, what the board check found in its file, its
-// checklist (a box ticked here writes the file: the app does it through
-// the core), its body as plain text, and its references as buttons that
-// navigate. Its messages are requests for the app (tick, follow); its own
-// state is what it shows and a line of news (saved, refused).
+// The task pane: the task opened on the board. Above, its id and type,
+// its front matter as controls (`views/fields.my`), what the board check
+// found in its file, how far its checklist is; below, its file rendered
+// from Markdown or edited as source (`views/editor.my`), where links
+// navigate and task boxes tick. A field changed is an edit the editor
+// saves, so every write of the file goes one way: through the editor and
+// the store. What the app acts on: `Close` (matched before the pane
+// sees it), and the editor's requests, passed on in `out`.
 
 import ui
-from ui import Model, Context, Job, View, Color, INFINITY, vstack, hstack, text, spacer, divider, button, checkbox, scroll_view, empty
+from ui import Model, Context, Job, View, Color, INFINITY, vstack, hstack, text, spacer, divider, button, progress, empty
 from core.task import Task
-from core.links import links_in
-from views.references import references
-from views.card import chip, type_tint, priority_color
+from core.settings import Settings
+from views.card import chip, type_tint
+import views.fields as fields
+import views.editor as editor
+from views.editor import Out
 
 pub struct State {
     task: Option<Task>,
     // the board check's lines about the task's file
     findings: [str],
-    // what happened to the last change: "Saved", or why it wasn't
-    news: str,
+    fields: fields.State,
+    editor: editor.State,
 }
 
 #derive(Eq)
 pub enum Msg {
-    // the box on line `line` of the file, ticked or not
-    Tick(int, bool)
-    // a reference followed: its target as written
-    Follow(str)
+    Fields(fields.Msg)
+    Editor(editor.Msg)
     Close
 }
 
 pub fun empty_pane() -> State {
     let none: Option<Task> = None
-    return State { task: none, findings: [], news: "" }
+    return State { task: none, findings: [], fields: fields.sample_fields(), editor: editor.closed() }
+}
+
+impl State {
+    // The task `t` opened, its file at `root`, in the editor's mode `mode`.
+    fun open(var self, root: str, t: Task, s: Settings, in_use: [str], mode: editor.Mode, nothing: (str) -> bool) {
+        self.task = Some(t)
+        self.fields = fields.fields_of(t, s, in_use)
+        self.editor = editor.opened(root, t.path, true, t.text, mode, nothing)
+    }
+
+    // The task as the app has it now (after a save, a reload).
+    fun show(var self, t: Task) {
+        self.task = Some(t)
+        self.fields.task = t
+    }
+
+    // The editor's requests for the app since it last looked.
+    fun take_out(var self) -> [Out] {
+        return self.editor.take_out()
+    }
+
+    // The fields can change the file only when the source has nothing
+    // unsaved and no save runs: a field is an edit of the saved text.
+    fun sync(var self) {
+        self.fields.editable = !self.editor.dirty() && !self.editor.saving
+    }
 }
 
 impl Model<Msg, ()> for State {
-    // The app acts on `Tick` and `Follow` (they reach the files and the
-    // navigation, which the pane doesn't own); the pane closes itself.
     fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        var jobs: [Job] = []
         match msg {
+            Fields(m) => {
+                jobs = self.fields.update(m, cx.map(Msg.Fields))
+                for text in self.fields.take_out() {
+                    jobs.extend(self.editor.update(editor.Msg.Write(text), cx.map(Msg.Editor)))
+                }
+            }
+            Editor(m) => { jobs = self.editor.update(m, cx.map(Msg.Editor)) }
             Close => {
                 self.task = None
-                self.news = ""
+                self.editor = editor.closed()
             }
-            _ => {}
         }
-        return []
+        self.sync()
+        return jobs
     }
 
     fun body(self, cx: Context<Msg, ()>) -> View {
@@ -55,7 +89,7 @@ impl Model<Msg, ()> for State {
                 .padding(16)
                 .fill(alignment: .Top)
         }
-        return scroll_view(spacing: 0) {
+        return vstack(spacing: 0, alignment: .Leading) {
             vstack(spacing: 10, alignment: .Leading) {
                 hstack(spacing: 6) {
                     text(t.id)
@@ -64,15 +98,19 @@ impl Model<Msg, ()> for State {
                     if t.type.len() > 0 {
                         chip(t.type, type_tint(t.type))
                     }
+                    if self.editor.dirty() {
+                        text("●")
+                            .foreground(Color.Rgb(220, 130, 0))
+                            .id("dirty")
+                            .tooltip("Unsaved changes")
+                    }
                     spacer()
                     button("Close", cx.send(.Close))
                         .button_style(ui.plain)
                         .id("close")
+                        .tooltip("Escape")
                 }
-                text(if t.title.len() > 0 { t.title } else { "(no title)" })
-                    .font(.Title)
-                    .id("title")
-                fields(t)
+                self.fields.body(cx.map(Msg.Fields))
                 if self.findings.len() > 0 {
                     vstack(spacing: 4, alignment: .Leading) {
                         for f in self.findings {
@@ -84,68 +122,22 @@ impl Model<Msg, ()> for State {
                     .id("findings")
                 }
                 if t.checks.len() > 0 {
-                    text(f"Checklist  {t.ticked()}/{t.checks.len()}")
-                        .font(.Headline)
-                    vstack(spacing: 4, alignment: .Leading) {
-                        for c in t.checks {
-                            let line = c.line
-                            checkbox(c.text, cx.bind(c.done, (on) => Msg.Tick(line, on)))
-                                .id(f"box-{line}")
-                        }
+                    hstack(spacing: 8) {
+                        text(f"Checklist  {t.ticked()}/{t.checks.len()}")
+                            .font(.Headline)
+                            .id("checklist")
+                        progress((t.ticked() as float) / (t.checks.len() as float))
+                            .frame(max_width: INFINITY)
                     }
                 }
-                if self.news.len() > 0 {
-                    text(self.news)
-                        .font(.Caption)
-                        .foreground(.SecondaryText)
-                        .id("news")
-                }
-                divider()
-                // SEAM (wave 2, MYLA-1306): the body rendered from Markdown,
-                // its references links in the text
-                text(t.body().trim())
-                    .font(.Callout)
-                    .id("body")
-                references(links_in(t.text, t.body_line), (target) => cx.send(.Follow(target)))
             }
-            .padding(16)
+            .padding(top: 16, leading: 16, bottom: 10, trailing: 16)
+            divider()
+            self.editor.body(cx.map(Msg.Editor))
+                .padding(top: 8, leading: 8, bottom: 0, trailing: 8)
         }
         .id("task-pane")
-    }
-}
-
-// The front matter as rows of a name and a value.
-pub fun fields(t: Task) -> View {
-    return vstack(spacing: 4, alignment: .Leading) {
-        field("Status", text(t.status))
-        if t.priority.len() > 0 {
-            field("Priority", hstack(spacing: 6) {
-                ui.circle()
-                    .foreground(priority_color(t.priority))
-                    .frame(width: 8, height: 8)
-                text(t.priority)
-            })
-        }
-        field("Epic", text(if t.epic.len() > 0 { t.epic } else { "none" }))
-        if t.labels.len() > 0 {
-            field("Labels", hstack(spacing: 4) {
-                for l in t.labels {
-                    chip(l, Color.Rgba(128, 128, 128, 40))
-                }
-            })
-        }
-        field("File", text(t.path).foreground(.SecondaryText).line_limit(1))
-    }
-}
-
-fun field(name: str, value: View) -> View {
-    return hstack(spacing: 8) {
-        text(name)
-            .font(.Caption)
-            .foreground(.SecondaryText)
-            .frame(width: 64, alignment: .Leading)
-        value
-            .font(.Callout)
-        spacer()
+        .shortcut("escape", cx.send(.Close))
+        .frame(max_width: INFINITY, max_height: INFINITY, alignment: .TopLeading)
     }
 }

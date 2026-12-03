@@ -14,6 +14,8 @@ import views.column as column
 import views.board as board
 import views.sidebar as sidebar
 import views.task_pane as task_pane
+import views.editor as editor
+from core.workflow import sample_settings
 import views.wiki_tree as wiki_tree
 from views.card import CardInfo, card, card_of
 
@@ -63,7 +65,8 @@ pub fun sample_sidebar() -> sidebar.State {
 
 pub fun sample_pane() -> task_pane.State {
     var p = task_pane.empty_pane()
-    p.task = Some(sample_task("DEMO-5", "board: count the boxes on a card", "improvement", "done", "medium", "board", "- [x] Count them\n- [ ] Show them"))
+    let t = sample_task("DEMO-5", "board: count the boxes on a card", "improvement", "done", "medium", "board", "- [x] Count them\n- [ ] Show them")
+    p.open("", t, sample_settings(), ["board", "docs", "ui"], editor.Mode.Rendered, (r) => r == "Guide")
     p.findings = ["tasks/Board/DEMO-5.md: warning: done with 1 unticked item", "tasks/Board/DEMO-5.md: warning: done without an '## Evidence' heading"]
     return p
 }

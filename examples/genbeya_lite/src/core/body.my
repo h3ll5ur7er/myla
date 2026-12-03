@@ -1,0 +1,95 @@
+// A file's body as its rendering is given it: a task's text after its
+// front matter (a page's whole text), with the line it starts on, so that
+// a task box ticked in the rendering (which counts its own lines from 1)
+// is found on its line of the file; references that name nothing marked
+// so they look different; external links told apart from references.
+
+from core.frontmatter import front_of, lines_of, text_of
+from core.task import is_fence
+from core.links import links_on
+
+// What the rendering shows of a file and the file's line its first line is.
+#derive(Eq)
+pub struct Shown {
+    text: str,
+    start: int,
+}
+
+// A task's body (`task`: the lines after the front matter) or a page's
+// whole text.
+#test("---\nid: X\n---\nbody\n", true)[Shown { text: "body\n", start: 3 }]
+#test("# Page\n", false)[Shown { text: "# Page\n", start: 0 }]
+#test("no block", true)[Shown { text: "no block", start: 0 }]
+pub fun shown_of(text: str, task: bool) -> Shown {
+    if task {
+        if let Some(f) = front_of(text) {
+            return Shown { text: text_of(lines_of(text)[f.end + 1:]), start: f.end + 1 }
+        }
+    }
+    return Shown { text: text, start: 0 }
+}
+
+// The file's line (from 0) of the rendering's line `n` (from 1).
+#test(Shown { text: "", start: 7 }, 1)[7]
+#test(Shown { text: "", start: 0 }, 3)[2]
+pub fun file_line(s: Shown, n: int) -> int {
+    return s.start + n - 1
+}
+
+// `text` with each reference whose target `missing` names struck through
+// (`~~[[X]]~~`), outside fenced code and code spans: the line count stays,
+// so the boxes' lines do too.
+pub fun marked(text: str, missing: (str) -> bool) -> str {
+    var lines = lines_of(text)
+    var in_code = false
+    for i in 0..lines.len() {
+        if is_fence(lines[i]) {
+            in_code = !in_code
+            continue
+        }
+        if in_code {
+            continue
+        }
+        for l in links_on(lines[i], i) {
+            if missing(l.target) {
+                let raw = if l.label == l.target { f"[[{l.target}]]" } else { f"[[{l.target}|{l.label}]]" }
+                lines[i] = strike_outside_code(lines[i], raw)
+            }
+        }
+    }
+    return text_of(lines)
+}
+
+#test
+fun references_to_nothing_are_struck_outside_code() {
+    let b = (t: str) => t == "B"
+    assert(marked("see [[A]] and [[B|b]]\n```\n[[B]]\n```\n", b) == "see [[A]] and ~~[[B|b]]~~\n```\n[[B]]\n```\n")
+    assert(marked("`[[B]]` [[B]]", b) == "`[[B]]` ~~[[B]]~~")
+    assert(marked("[[B]] [[B]]", b) == "~~[[B]]~~ ~~[[B]]~~")
+}
+
+// `line` with the first `raw` outside code spans that isn't struck yet,
+// struck through.
+fun strike_outside_code(line: str, raw: str) -> str {
+    var ticks = 0
+    var i = 0
+    while i < line.len() {
+        if line[i] == '`' {
+            ticks += 1
+        } else if ticks % 2 == 0 && line[i:].starts_with(raw) && !line[:i].ends_with("~~") {
+            return line[:i] + "~~" + raw + "~~" + line[i + raw.len():]
+        }
+        i += 1
+    }
+    return line
+}
+
+// Whether a link's target is outside the repository (a URL), which the
+// app can't open: std has no way to start a browser.
+#test("https://example.com")[true]
+#test("mailto:a@b.c")[true]
+#test("Guide#keys")[false]
+#test("MYLA-1")[false]
+pub fun is_external(target: str) -> bool {
+    return target.contains("://") || target.starts_with("mailto:")
+}
