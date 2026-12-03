@@ -59,6 +59,9 @@ EXAMPLE_DATA = {
     "font_text": ["tests/burn/data/images/fonts/MylaTestSans.ttf"],
     "text_field": ["tests/burn/data/images/fonts/MylaTestSans.ttf", "tests/burn/data/images/fonts/MylaTestSans.ttc"],
     "window_counter": ["tests/burn/data/images/fonts/MylaTestSans.ttf"],
+    # the lib/ui examples lay their text out with the test font
+    **{f"ui_{n}": ["tests/burn/data/images/fonts/MylaTestSans.ttf"]
+       for n in ("counter", "todo", "converter", "settings", "timer", "notes")},
 }
 
 # --- the console cases ---------------------------------------------------------
