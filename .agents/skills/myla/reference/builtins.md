@@ -99,7 +99,7 @@ Only `Eq`, `Hash`, `Json` and `Toml` can be derived, and only on a struct or enu
 - `Eq`: every field or payload must be Eq. A float is Eq, a map isn't. On a generic type it gives `impl<T: Eq> Eq for Box<T>`. Deriving `Eq` and also writing `impl Eq` is an error.
 - `Hash`: the type must also be `Eq` (`cannot derive Hash for 'P': it isn't Eq; derive both, '#derive(Eq, Hash)', …`). Float fields are fine (D198).
 - `Json` / `Toml`: needs `import std.json as json` / `import std.toml as toml` in the file (`… std.json isn't imported`). Fields may be integers, floats, `bool`, `str`, `char`, lists, maps with `str` keys and derived types. `Option` fields are allowed (for TOML only as a struct field). No tuples.
-- Attributes: `#derive(...)`, `#test(...)[...]`, a bare `#test`, `#main`, `#allow(primitive|reentrancy)`. Anything else is `unknown attribute '#x'`. `#main`/`#test` don't go on a generic function. On a method only `#test` and `#allow` are allowed.
+- Attributes: `#derive(...)`, `#test(...)[...]`, a bare `#test`, `#main`, `#allow(primitive|reentrancy|unused_result)`. Anything else is `unknown attribute '#x'`. `#main`/`#test` don't go on a generic function. On a method only `#test` and `#allow` are allowed.
 
 ## Type rules
 
@@ -270,8 +270,9 @@ Loops never count, `while true { return x }` included: add `unreachable()` after
 | `a loop over the map '[str: int32]' visits its keys, of type 'str', not its entries` | `for (k, v) in m.items()` |
 | `module 'm' does not export 'f' (declarations are private unless marked 'pub')`, `import of 'x' collides with an existing name in this module — rename with 'as'`, `cannot resolve import 'x'` | module errors (`module error:` prefix) |
 | `imports need the module loader: this file was type-checked on its own` | only from internal tools that check without the loader. `myla check` uses the loader |
+| `warning[unused_result]: this 'Result' is dropped: an error would go unnoticed` (an expression statement, a statement match's arm or a `defer`'s statement whose value is a `Result`, D322) | handle it (`?`, `match`), or `let _ = f()` to drop it on purpose (binds nothing, may repeat in a block); `#allow(unused_result)` on the function or impl. Not for `Option` or other values, nor in std's code in a program |
 
-Up to 20 errors are reported (`MAX_ERRORS`), one per function body. A declaration that fails to resolve is dropped quietly, so no follow-on errors appear (`poisoned`). Warnings (`warning[primitive]`, `warning[reentrancy]`) don't fail a check.
+Up to 20 errors are reported (`MAX_ERRORS`), one per function body. A declaration that fails to resolve is dropped quietly, so no follow-on errors appear (`poisoned`). Warnings (`warning[primitive]`, `warning[reentrancy]`, `warning[unused_result]`) don't fail a check.
 
 ## Checked examples
 

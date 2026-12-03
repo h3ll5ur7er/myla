@@ -336,7 +336,7 @@ fun main() {
 
 ## Expression statements
 
-Any expression can stand alone; usually it's a call. A `match` used as a statement may have arms without a value.
+Any expression can stand alone; usually it's a call. A `match` used as a statement may have arms without a value. Its value is dropped; when that value is a `Result`, the error it may hold goes with it, which is the warning `warning[unused_result]` (D322, [[Language/Attributes-and-testing#a-dropped-result]]): handle it, or write `let _ = f()` to drop it on purpose. `let _ = …` binds nothing, so a block may say it more than once.
 
 ## The entry point
 

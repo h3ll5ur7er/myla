@@ -140,7 +140,7 @@ Syntax `#name`, `#name(args)`, `#name[outputs]`, `#name(args)[outputs]`, one or 
 | `#test` (bare) | a function without parameters | a test function |
 | `#main` | a non-generic function without parameters | the entry point (any name; `fun main()` needs none, `async fun main()` works without it too) |
 | `#derive(Eq, Hash, Json, Toml)` | struct, enum (generic too) | only these four |
-| `#allow(primitive, reentrancy)` | function, method, `impl` block | silence warnings (`primitive(__a, …)` for some primitives) |
+| `#allow(primitive, reentrancy, unused_result)` | function, method, `impl` block | silence warnings (`primitive(__a, …)` for some primitives; `unused_result`: a dropped `Result`, D322) |
 | `#track_caller` | a function or a method of a type's own `impl`, generic too; not async, an actor's or a trait impl's method, or the entry point; once | its `panic`, `assert` and `unreachable` report its call's position (MYLA-435); it can only be called (no function value, partial application or `become`) |
 
 Anything else (`#inline`, `#[test]`, `#deprecated`) is "unknown attribute".
