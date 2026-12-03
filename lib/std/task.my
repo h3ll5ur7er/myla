@@ -212,6 +212,15 @@ impl Listener {
     async fun wait_timeout(self, ms: int) -> bool {
         return await wait_on(self.id, self.gen, limit(ms))
     }
+
+    // Whether a `notify_all` came since the `listen`, without waiting and
+    // without taking a permit (MYLA-1190): what a wait on the listener
+    // would end at once for, `notify_one`'s permits aside. False on a
+    // closed notifier.
+    fun notified(self) -> bool {
+        let gen = __notify_gen(self.id)
+        return gen >= 0i64 && gen != self.gen
+    }
 }
 
 // A time limit for `__waiter`: none negative, so `ms <= 0` is 0 (no wait).
@@ -362,6 +371,24 @@ async fun notify_all_and_listeners() {
     assert(await l.wait())
     assert(await l.wait_timeout(10))
     assert(!(await n.listen().wait_timeout(0)))
+}
+
+// `notified` sees a `notify_all` since the `listen` without waiting, never
+// a `notify_one`, and leaves the permits alone (MYLA-1190).
+#test
+async fun a_listener_notified() {
+    let n = notifier()
+    let l = n.listen()
+    assert(!l.notified())
+    n.notify_one()
+    assert(!l.notified())
+    n.notify_all()
+    n.notify_all()
+    assert(l.notified())
+    assert(!n.listen().notified())
+    assert(await n.wait_timeout(0), "the permit is still there")
+    n.close()
+    assert(!l.notified())
 }
 
 // A waiter asked to stop (here by `timeout`) stops waiting.
