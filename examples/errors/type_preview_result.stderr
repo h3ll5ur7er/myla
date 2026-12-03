@@ -1,0 +1,14 @@
+type error: '#preview' stands on a function that returns lib/ui's 'View' or 'Preview', not 'View'
+  --> examples/errors/type_preview_result.my:12:1
+   |
+12 | #preview("Mine")
+   | ^^^^^^^^^^^^^^^^
+help: this 'View' is the program's own type: lib/ui's is 'ui.View' ('import ui')
+
+type error: '#preview' stands on a function that returns lib/ui's 'View' or 'Preview', not 'str'
+  --> examples/errors/type_preview_result.my:17:1
+   |
+17 | #preview
+   | ^^^^^^^^
+
+error: aborting due to 2 previous errors

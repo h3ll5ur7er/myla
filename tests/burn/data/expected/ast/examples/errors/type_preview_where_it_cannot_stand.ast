@@ -1,0 +1,8 @@
+(import (ipath 0 ["ui" "view"]) [(iitem "View" nil) (iitem "text" nil)] nil false)
+(fun "with_count" [(param "n" (tref "int" []))] (tref "View" []) (block [(return (call (name "text") [(call (name "format") [(str "{}") (name "n")])]))]) [(attr "preview" [] nil)] [] nil false)
+(async-fun "later" [] (tref "View" []) (block [(return (call (name "text") [(str "later")]))]) [(attr "preview" [] nil)] [] nil false)
+(fun "any" [] (tref "View" []) (block [(return (call (name "text") [(str "any")]))]) [(attr "preview" [] nil)] [(tp "T" [])] nil false)
+(struct "Card" [(field "title" (tref "str" []))] [(attr "preview" [] nil)] [] false)
+(fun "twice" [] (tref "View" []) (block [(return (call (name "text") [(str "twice")]))]) [(attr "preview" [] nil) (attr "preview" [(str "Again")] nil)] [] nil false)
+(impl (tref "Card" []) [(fun "shown" [] (tref "View" []) (block [(return (call (name "text") [(getfield (name "self") "title")]))]) [(attr "preview" [] nil)] [] "self" false)] [] nil [])
+(fun "main" [] nil (block []) [] [] nil false)
