@@ -7,7 +7,7 @@
 // groups join their container, `with_env` views are made, and a control
 // gets its look from its state.
 
-from .view import View, Kind, Env, ButtonState, Mod, env_inside, view_of, vstack, hstack, switch_look, text, rectangle, group, for_each, with_env, button, no_action, env
+from .view import View, Kind, Env, ButtonState, Mod, env_inside, view_of, vstack, hstack, text, rectangle, group, for_each, with_env, button, no_action, env
 from .theme import light, Color
 
 // An element: its number, its kind's name, its key, its children.
@@ -39,10 +39,11 @@ pub fun no_element() -> Element {
 pub struct Matcher {
     next: int,
     marks: Marks,
+    wake: int64,
 }
 
 pub fun matcher(next: int, marks: Marks) -> Matcher {
-    return Matcher { next: next, marks: marks }
+    return Matcher { next: next, marks: marks, wake: 9223372036854775807 }
 }
 
 // The children of a container with groups joined into it: a group's
@@ -127,7 +128,7 @@ impl Matcher {
                 let f = inside.button_style
                 v = v.with_children([f(st)])
             }
-            Toggle(label, on, _, _) => { v = v.with_children([switch_look(label, on)]) }
+            Toggle(_, _, _, _) | Field(_, _, _, _, _) | Slider(_, _, _, _, _) | Control(_, _) => { v = self.look(v, eid, inside) }
             _ => {}
         }
         let kids = flatten(v.children())

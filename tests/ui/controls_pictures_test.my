@@ -1,0 +1,126 @@
+// Golden pictures of the controls (MYLA-1186): the text field's caret and
+// selection at scales 1 and 2, its states, and every control in a gallery
+// in both themes, with the test font, compared with the PNGs in
+// tests/ui/pictures/ (MYLA_PIN_PICTURES=1 writes them). Natively, from the
+// repository's root: `build/myla test tests/ui/controls_pictures_test.my
+// --stdlib lib --native`.
+
+import std.test as t
+from std.window import Event, Key, Button, Modifiers, modifiers
+import ui
+from ui import by, Model, Context, Job, View, Theme, TestApp, vstack, hstack, text, text_field, secure_field, plain_field, light, dark
+
+#derive(Eq)
+enum FMsg { Name(str), Code(str), Long(str), Under(str) }
+
+struct Fields {
+    name: str,
+    code: str,
+    long: str,
+    under: str,
+}
+
+impl Model<FMsg, ()> for Fields {
+    fun update(var self, msg: FMsg, cx: Context<FMsg, ()>) -> [Job] {
+        match msg {
+            Name(s) => { self.name = s }
+            Code(s) => { self.code = s }
+            Long(s) => { self.long = s }
+            Under(s) => { self.under = s }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<FMsg, ()>) -> View {
+        return vstack(spacing: 8, alignment: .Leading) {
+            text_field("Your name", cx.bind(self.name, FMsg.Name))
+                .id("name")
+            secure_field("Password", cx.bind(self.code, FMsg.Code))
+                .id("code")
+            text_field("A long text", cx.bind(self.long, FMsg.Long))
+                .id("long")
+            text_field("Disabled", cx.bind("can't touch", FMsg.Under))
+                .disabled()
+            text_field("Plain style", cx.bind(self.under, FMsg.Under))
+                .id("under")
+                .text_field_style(plain_field)
+        }
+        .padding(12)
+        .frame(width: 220, alignment: .TopLeading)
+    }
+}
+
+fun fields(k: float) -> TestApp<Fields, FMsg, ()> {
+    return ui.test(Fields { name: "Hello world", code: "", long: "", under: "" }, ()).size(220, 200).scale(k)
+}
+
+// A press and release at `x` points from the left edge of the element `id`.
+async fun click_at(a: TestApp<Fields, FMsg, ()>, id: str, x: float) -> TestApp<Fields, FMsg, ()> {
+    var b = a
+    let r = b.find(by.id(id)).rect
+    let k = b.scale
+    let y = (r.y + r.height / 2.0) * k
+    await b.send(Event.PointerMove((r.x + x) * k, y))
+    await b.send(Event.PointerButton(Button.Left, true, (r.x + x) * k, y))
+    await b.send(Event.PointerButton(Button.Left, false, (r.x + x) * k, y))
+    return b
+}
+
+// The caret where a click put it: after "Hello" (whose end is about 46
+// points from the field's edge with the test font).
+async fun caret_shot(k: float, name: str) {
+    var a = fields(k)
+    a = await click_at(a, "name", 47.0)
+    t.expect_eq(a.rt.ui.fields.get(a.rt.nodes[1].eid).expect("the field").caret, 5)
+    a.expect_picture(f"tests/ui/pictures/{name}.png")
+}
+
+#test
+async fun field_caret_1x() {
+    await caret_shot(1.0, "field-caret-1x")
+}
+
+#test
+async fun field_caret_2x() {
+    await caret_shot(2.0, "field-caret-2x")
+}
+
+// "world" selected with the keys.
+async fun selection_shot(k: float, name: str) {
+    var a = fields(k)
+    a = await click_at(a, "name", 150.0)
+    for i in 0..5 {
+        await a.key(Key.Left, modifiers(true, false, false, false))
+    }
+    a.expect_picture(f"tests/ui/pictures/{name}.png")
+}
+
+#test
+async fun field_selection_1x() {
+    await selection_shot(1.0, "field-selection-1x")
+}
+
+#test
+async fun field_selection_2x() {
+    await selection_shot(2.0, "field-selection-2x")
+}
+
+// A secure field focused with dots, a long text scrolled to its end, the
+// disabled field and the plain style.
+#test
+async fun field_states_2x() {
+    var a = fields(2.0)
+    await a.type_into(by.id("long"), "The quick brown fox jumps over the lazy dog")
+    await a.type_into(by.id("under"), "Plain")
+    await a.type_into(by.id("code"), "hunter2")
+    a.expect_picture("tests/ui/pictures/field-states-2x.png")
+}
+
+#test
+async fun field_states_dark_1x() {
+    var a = fields(1.0).theme(dark())
+    await a.type_into(by.id("long"), "The quick brown fox jumps over the lazy dog")
+    await a.key(Key.Home)
+    await a.key(Key.End, modifiers(true, false, false, false))
+    a.expect_picture("tests/ui/pictures/field-states-dark-1x.png")
+}

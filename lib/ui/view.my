@@ -8,6 +8,8 @@ import std.font as font
 from std.image import Image8
 from .geometry import Insets, HAlign, VAlign, Alignment, INFINITY
 from .theme import Theme, Color, Font
+from .controls import Ctl, Styles, default_styles, control_tag, control_text
+from .textfield import dots
 
 // What a button holds: an async closure the program's typed code made
 // (`cx.send(msg)`), which posts a message to the UI task's inbox. Only the
@@ -30,7 +32,7 @@ pub enum Shape { Rectangle, Rounded(int), Capsule, Circle }
 
 // What an element is to the semantic tree (tests now, accessibility later).
 #derive(Eq, Hash)
-pub enum Role { Group, Text, Image, Shape, Button, Toggle, TextField, Slider, Separator }
+pub enum Role { Group, Text, Image, Shape, Button, Toggle, TextField, Slider, Separator, Stepper, Picker, Progress, Link }
 
 // A stack's settings.
 #derive(Eq)
@@ -76,6 +78,8 @@ pub struct Env {
     values: [str: str],
     axis: Axis,
     hidden: bool,
+    styles: Styles,
+    now: int64,
 }
 
 // The kind of a view. A control's `[View]` is its look, which the
@@ -93,8 +97,9 @@ pub enum Kind {
     Reader((Env) -> View)
     Button(View, Action, [View])
     Toggle(str, bool, (bool) -> Action, [View])
-    Field(str, str, (str) -> Action)
-    Slider(float, float, float, (float) -> Action)
+    Field(str, str, (str) -> Action, bool, [View])
+    Slider(float, float, float, (float) -> Action, [View])
+    Control(Ctl, [View])
 }
 
 // A modifier. Those down to `Hidden` wrap the view (they see its box);
@@ -117,6 +122,7 @@ pub enum Mod {
     ButtonStyle((ButtonState) -> View)
     SetTheme(Theme)
     Environment(str, str)
+    Style((Styles) -> Styles)
 }
 
 // A view. `kind` and `mods` are what was built; `key`, `id`, `tap` and
@@ -141,7 +147,8 @@ pub fun view_of(k: Kind) -> View {
 // `face` (None: std.draw's bitmap font).
 pub fun env(t: Theme, scale: float, face: Option<font.Font>) -> Env {
     return Env { theme: t, scale: scale, face: face, font: Font.Body, foreground: None, disabled: false,
-                 line_limit: 0, button_style: prominent, values: [:], axis: Axis.Vertical, hidden: false }
+                 line_limit: 0, button_style: prominent, values: [:], axis: Axis.Vertical, hidden: false,
+                 styles: default_styles(), now: 0i64 }
 }
 
 // The environment inside `v`, placed where the environment is `e`: its
@@ -169,6 +176,7 @@ pub fun env_with(e: Env, m: Mod) -> Env {
         ButtonStyle(f) => { out.button_style = f }
         SetTheme(t) => { out.theme = t }
         Environment(k, val) => { out.values[k] = val }
+        Style(f) => { out.styles = f(out.styles) }
         _ => {}
     }
     return out
@@ -306,35 +314,18 @@ pub fun plain(s: ButtonState) -> View {
     return v
 }
 
-// The look of a toggle: its label, then a switch.
-pub fun switch_look(label: str, on: bool) -> View {
-    return hstack {
-        text(label)
-        spacer()
-        zstack(alignment: if on { Alignment.Trailing } else { Alignment.Leading }) {
-            capsule()
-                .foreground(if on { Color.Accent } else { Color.Control })
-                .frame(width: 40, height: 24)
-            circle()
-                .foreground(Color.Surface)
-                .frame(width: 20, height: 20)
-                .padding(2)
-        }
-    }
-}
-
 // The raw controls; programs use `toggle`, `text_field` and `slider` of
 // ui/controls.my, which take a binding.
 pub fun toggle_of(label: str, value: bool, set: (bool) -> Action) -> View {
     return view_of(Kind.Toggle(label, value, set, []))
 }
 
-pub fun field_of(placeholder: str, value: str, set: (str) -> Action) -> View {
-    return view_of(Kind.Field(placeholder, value, set))
+pub fun field_of(placeholder: str, value: str, set: (str) -> Action, secure: bool = false) -> View {
+    return view_of(Kind.Field(placeholder, value, set, secure, []))
 }
 
 pub fun slider_of(value: float, lo: float, hi: float, set: (float) -> Action) -> View {
-    return view_of(Kind.Slider(value, lo, hi, set))
+    return view_of(Kind.Slider(value, lo, hi, set, []))
 }
 
 // ---- modifiers ----------------------------------------------------------
@@ -491,8 +482,9 @@ impl View {
             Reader(_) => "reader"
             Button(_, _, _) => "button"
             Toggle(_, _, _, _) => "toggle"
-            Field(_, _, _) => "field"
-            Slider(_, _, _, _) => "slider"
+            Field(_, _, _, _, _) => "field"
+            Slider(_, _, _, _, _) => "slider"
+            Control(c, _) => control_tag(c)
         }
     }
 
@@ -504,6 +496,9 @@ impl View {
             Group(kids) => kids
             Button(_, _, look) => look
             Toggle(_, _, _, look) => look
+            Field(_, _, _, _, look) => look
+            Slider(_, _, _, _, look) => look
+            Control(_, look) => look
             _ => []
         }
     }
@@ -517,6 +512,9 @@ impl View {
             Group(_) => Kind.Group(kids)
             Button(l, a, _) => Kind.Button(l, a, kids)
             Toggle(l, on, f, _) => Kind.Toggle(l, on, f, kids)
+            Field(p, val, f, secure, _) => Kind.Field(p, val, f, secure, kids)
+            Slider(x, lo, hi, f, _) => Kind.Slider(x, lo, hi, f, kids)
+            Control(c, _) => Kind.Control(c, kids)
             other => other
         }
         return v
@@ -531,7 +529,8 @@ impl View {
             Text(s) => s
             Button(l, _, _) => l.text_content()
             Toggle(l, _, _, _) => l
-            Field(p, v, _) => if v.len() > 0 { v } else { p }
+            Field(p, v, _, secure, _) => if v.len() == 0 { p } else if secure { dots(v) } else { v }
+            Control(c, _) => control_text(c)
             _ => {
                 var parts: [str] = []
                 for k in self.children() {

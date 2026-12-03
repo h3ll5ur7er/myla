@@ -16,7 +16,7 @@ from std.image import Image8
 from .theme import Theme, Color, light
 from .view import View, Action, Env, env, empty
 from .element import Element, matcher, no_element
-from .layout import Node, Engine, engine, lay_out
+from .layout import Node, Engine, engine, lay_out, NEVER
 from .paint import Painter, painter, damage
 from .events import Interaction, interaction
 from .binding import Binding
@@ -204,6 +204,8 @@ pub struct Runtime<S, M, D> {
     next_job: int,
     rebuilds: int,
     frames: int,
+    clock: int64,
+    wake: int64,
 }
 
 // A runtime for `model` with `deps`, in a window of `width` by `height`
@@ -215,7 +217,7 @@ pub fun runtime<S: Model<M, D>, M, D>(model: S, deps: D, theme: Theme, face: Opt
                      have_body: false, element: no_element(), next_eid: 0, engine: engine(), nodes: [], ui: interaction(),
                      painter: painter(width, height, scale, face, theme.color(Color.Window)), width: width, height: height,
                      model_dirty: true, look_dirty: true, full: true, damage: [], pending: [], running: [:], keyed: [:],
-                     next_job: 0, rebuilds: 0, frames: 0 }
+                     next_job: 0, rebuilds: 0, frames: 0, clock: 0i64, wake: NEVER }
 }
 
 impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
@@ -311,6 +313,7 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
                 }
                 var ui = self.ui
                 ui.changed = false
+                ui.now = self.clock
                 let actions = ui.handle(self.nodes, e, self.env.scale)
                 self.ui = ui
                 if ui.changed {
@@ -330,6 +333,7 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
             self.body = self.model.body(self.cx)
             self.have_body = true
         }
+        self.env.now = self.clock
         var m = matcher(self.next_eid, self.ui.marks)
         let (rv, el) = m.resolve(self.body, self.env, self.element)
         self.next_eid = m.next
@@ -341,6 +345,7 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
         g = lay_out(g, rv, (self.width as float) / k, (self.height as float) / k, self.env)
         self.engine = g
         self.ui.fields = g.fields
+        self.wake = m.wake.min(g.wake)
         let old = self.nodes
         self.nodes = g.nodes
         if self.full {
@@ -351,6 +356,15 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
         self.model_dirty = false
         self.look_dirty = false
         self.rebuilds += 1
+    }
+
+    // The frame clock at `now` ns: what is drawn by it (a caret's blink, an
+    // animation) changes when its time comes.
+    fun tick(var self, now: int64) {
+        self.clock = now
+        if now >= self.wake {
+            self.look_dirty = true
+        }
     }
 
     // A frame: rebuilt if anything changed, the damage painted; the picture
@@ -395,8 +409,9 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
     var w = win
     await rt.start_jobs(g)
     while true {
-        if rt.running.len() > 0 && !w.is_headless() {
-            // the inbox has no waker into the window's wait: look again each frame
+        if (rt.running.len() > 0 || rt.wake < NEVER) && !w.is_headless() {
+            // the inbox has no waker into the window's wait: look again each
+            // frame; and what the clock draws needs frames
             w.request_frame()
         }
         let next = await w.next_event()
@@ -416,7 +431,8 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
                         w.close()
                         break
                     }
-                    Frame(_) => {
+                    Frame(t) => {
+                        rt.tick(t)
                         if rt.dirty() {
                             let (img, rs) = rt.frame()
                             if rs.len() > 0 {
