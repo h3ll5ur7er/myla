@@ -362,6 +362,7 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
         while passes < 2 {
             var m = matcher(self.next_eid, self.ui.marks)
             m.scroll = self.ui.scroll
+            m.overlay = self.ui.overlay // lane O
             let (rv, el) = m.resolve(self.body, self.env, self.element)
             self.next_eid = m.next
             self.element = el

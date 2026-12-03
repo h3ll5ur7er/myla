@@ -44,6 +44,7 @@ from .layout import Engine, Node, Op, Outline, Handler
 from .element import Matcher, matcher, no_marks, no_element
 from .events import Interaction, hit, find, next_focus
 from .controls import Part, part
+from .menu import MenuSpec, ItemSpec, GlyphShape, Opened, is_menu_key, type_ahead, TYPE_AHEAD_NS
 
 // Where an overlay goes: below, above or beside its anchor (flipped to the
 // other side where it doesn't fit), at the window's centre, or at the top
@@ -72,6 +73,9 @@ pub struct Presented {
 // them).
 pub enum LayerSpec {
     Present(Presented)
+    Menu(MenuSpec)
+    Item(ItemSpec)
+    Glyph(GlyphShape)
 }
 
 // A layer as the last layout placed it (internal): the element of its
@@ -90,6 +94,7 @@ pub struct LayerInfo {
     cancel: Option<Action>,
     return_to: int,
     eids: [int],
+    initial: str,
 }
 
 // A layer's content waiting to be placed after the tree (internal).
@@ -118,7 +123,10 @@ pub struct Floating {
 // contents waiting to be placed, the element to focus after a layer opened
 // or closed (-1: none), the floating views, the pointer, whether `handle`
 // is re-entered, and whether the release of a press already used up is
-// still to come.
+// still to come. Menus (ui/menu.my): those open, by their layer view's
+// element; the elements that open one (a menu button's), and the anchors
+// of context menus with their nodes, of the last layout (`next_*` while
+// one is made); the letters typed to find an item, and when.
 pub struct OverlayWorld {
     layers: [LayerInfo],
     pending: [Pending],
@@ -128,10 +136,18 @@ pub struct OverlayWorld {
     py: float,
     inside: bool,
     swallow: bool,
+    open: [int: Opened],
+    triggers: [int: int],
+    contexts: [(int, int)],
+    next_triggers: [int: int],
+    next_contexts: [(int, int)],
+    typed: str,
+    typed_at: int64,
 }
 
 pub fun overlay_world() -> OverlayWorld {
-    return OverlayWorld { layers: [], pending: [], refocus: -1, floating: [], px: -1.0, py: -1.0, inside: false, swallow: false }
+    return OverlayWorld { layers: [], pending: [], refocus: -1, floating: [], px: -1.0, py: -1.0, inside: false, swallow: false,
+                          open: [:], triggers: [:], contexts: [], next_triggers: [:], next_contexts: [], typed: "", typed_at: 0i64 }
 }
 
 // How far a layer stays from the window's edges, and from its anchor.
@@ -227,12 +243,30 @@ pub fun kind_name(k: LayerKind) -> str {
 pub fun layer_tag(s: LayerSpec) -> str {
     return match s {
         Present(p) => kind_name(p.kind)
+        Menu(m) => if m.context { "context_menu" } else if m.sub { "submenu" } else { "menu_button" }
+        Item(_) => "item"
+        Glyph(_) => "glyph"
     }
 }
 
-// A layer view's text: its anchor's.
+// A layer view's text: its anchor's, an item's title.
 pub fun layer_text(s: LayerSpec, kids: [View]) -> str {
-    return if kids.len() > 0 { kids[0].text_content() } else { "" }
+    return match s {
+        Item(it) => it.title
+        Glyph(_) => ""
+        _ => if kids.len() > 0 { kids[0].text_content() } else { "" }
+    }
+}
+
+impl Matcher {
+    // A layer view `v` of the element `eid`, where the environment inside
+    // it is `e`: a closed menu without its content, an item with its look.
+    fun layer_view(self, v: View, spec: LayerSpec, eid: int, e: Env) -> View {
+        return match spec {
+            Present(_) => v
+            _ => self.menu_view(v, spec, eid, e)
+        }
+    }
 }
 
 // The role of a layer's content in the semantic tree.
@@ -257,16 +291,19 @@ fun role_of(k: LayerKind) -> Role {
 #test(Placement.Trailing, rect(250.0, 10.0, 50.0, 20.0), size(80.0, 40.0), rect(0.0, 0.0, 320.0, 240.0))[rect(166.0, 10.0, 80.0, 40.0)] // flipped leading
 #test(Placement.Center, rect(10.0, 10.0, 50.0, 20.0), size(80.0, 40.0), rect(0.0, 0.0, 320.0, 240.0))[rect(120.0, 100.0, 80.0, 40.0)]
 #test(Placement.Top, rect(10.0, 10.0, 50.0, 20.0), size(80.0, 40.0), rect(0.0, 0.0, 320.0, 240.0))[rect(120.0, 0.0, 80.0, 40.0)]
+#test(Placement.Below, rect(100.0, 100.0, 0.0, 0.0), size(80.0, 40.0), rect(0.0, 0.0, 320.0, 240.0))[rect(100.0, 100.0, 80.0, 40.0)] // at a point
 pub fun placed(pl: Placement, a: Rect, s: Size, w: Rect) -> Rect {
-    let below = a.max_y() + GAP
-    let above = a.y - GAP - s.height
-    let after = a.max_x() + GAP
-    let before = a.x - GAP - s.width
+    // at a point (a context menu's), the layer's corner is on it
+    let gap = if a.width == 0.0 && a.height == 0.0 { 0.0 } else { GAP }
+    let below = a.max_y() + gap
+    let above = a.y - gap - s.height
+    let after = a.max_x() + gap
+    let before = a.x - gap - s.width
     // the room on each side
     let down = w.max_y() - MARGIN - below
-    let up = a.y - GAP - (w.y + MARGIN)
+    let up = a.y - gap - (w.y + MARGIN)
     let right = w.max_x() - MARGIN - after
-    let left = a.x - GAP - (w.x + MARGIN)
+    let left = a.x - gap - (w.x + MARGIN)
     var x = a.x
     var y = a.y
     match pl {
@@ -293,6 +330,9 @@ pub fun placed(pl: Placement, a: Rect, s: Size, w: Rect) -> Rect {
 impl Engine {
     // A layer view's size: its anchor's.
     fun layer_size(var self, spec: LayerSpec, kids: [View], e: Env, p: Proposal) -> Size {
+        if let Glyph(_) = spec {
+            return self.glyph_size(p)
+        }
         if kids.len() == 0 {
             return size(0.0, 0.0)
         }
@@ -302,18 +342,27 @@ impl Engine {
     // A layer view `v` (the node `index`) placed in `r`: its anchor in the
     // flow, its content kept to be placed after the tree.
     fun place_layer_view(var self, v: View, spec: LayerSpec, kids: [View], e: Env, r: Rect, index: int, depth: int, clip: Rect) -> Part {
-        if kids.len() > 0 {
-            self.place(kids[0], e, r, index, depth + 1, clip)
-        }
         match spec {
             Present(p) => {
-                if kids.len() > 1 {
-                    self.overlay.pending.push(Pending { eid: v.eid, kind: p.kind, content: kids[1], env: e, anchor: r, placement: p.placement,
-                                                        modal: p.modal, dismiss: Some(p.dismiss), cancel: p.cancel, initial: p.initial })
+                if kids.len() > 0 {
+                    self.place(kids[0], e, r, index, depth + 1, clip)
                 }
+                if kids.len() > 1 {
+                    self.queue_layer(v.eid, p.kind, kids[1], e, r, p.placement, p.modal, Some(p.dismiss), p.cancel, p.initial)
+                }
+                return part(Role.Group, "", "", Handler.Inert, false)
             }
+            _ => { return self.place_menu(v, spec, kids, e, r, index, depth, clip) }
         }
-        return part(Role.Group, "", "", Handler.Inert, false)
+    }
+
+    // A layer's content kept to be placed after the tree (internal):
+    // `initial` the label focused when it opens ("": the first that takes
+    // focus, "-": none).
+    fun queue_layer(var self, eid: int, kind: LayerKind, content: View, e: Env, anchor: Rect, placement: Placement, modal: bool,
+                    dismiss: Option<Action>, cancel: Option<Action>, initial: str) {
+        self.overlay.pending.push(Pending { eid: eid, kind: kind, content: content, env: e, anchor: anchor, placement: placement,
+                                            modal: modal, dismiss: dismiss, cancel: cancel, initial: initial })
     }
 
     // The contents waiting placed after the whole tree of a window of `w`
@@ -338,6 +387,10 @@ impl Engine {
             let top = self.nodes.len()
             let most = size((w - 2.0 * MARGIN).max(0.0), (h - 2.0 * MARGIN).max(0.0))
             var s = self.size_of(p.content, p.env, Proposal { width: None, height: None })
+            // a menu below its button is at least as wide (a picker's)
+            if p.kind == LayerKind.Menu && p.placement == Placement.Below && p.anchor.width > s.width {
+                s = self.size_of(p.content, p.env, Proposal { width: Some(p.anchor.width), height: None })
+            }
             if s.width > most.width || s.height > most.height {
                 s = self.size_of(p.content, p.env, Proposal { width: Some(s.width.min(most.width)), height: Some(s.height.min(most.height)) })
             }
@@ -358,10 +411,22 @@ impl Engine {
                 }
             }
             layers.push(LayerInfo { eid: p.eid, kind: p.kind, start: start, end: end, content: top, modal: p.modal, rect: r,
-                                    dismiss: p.dismiss, cancel: p.cancel, return_to: back, eids: eids })
+                                    dismiss: p.dismiss, cancel: p.cancel, return_to: back, eids: eids, initial: p.initial })
         }
         self.overlay.pending = []
         self.place_floating(e, window)
+        // what opens a menu, as now placed; the menus open, as placed
+        self.overlay.triggers = self.overlay.next_triggers
+        self.overlay.contexts = self.overlay.next_contexts
+        self.overlay.next_triggers = [:]
+        self.overlay.next_contexts = []
+        var open: [int: Opened] = [:]
+        for l in layers {
+            if let Some(o) = self.overlay.open.get(l.eid) {
+                open[l.eid] = o
+            }
+        }
+        self.overlay.open = open
         // focus: into what opened (the topmost), back from what closed
         var refocus = -1
         for o in old {
@@ -375,7 +440,7 @@ impl Engine {
         for l in layers {
             if !has_layer(old, l.eid) {
                 // a modal layer takes the focus even when nothing in it can
-                let f = self.first_focus(l, self.initial_of(l))
+                let f = self.first_focus(l, l.initial)
                 if f > 0 || l.modal {
                     refocus = f
                 }
@@ -398,14 +463,12 @@ impl Engine {
         return -1
     }
 
-    // The label a layer focuses first when it opens.
-    fun initial_of(self, l: LayerInfo) -> str {
-        return ""
-    }
-
     // The element focused when the layer `l` opens: the one labelled
-    // `initial`, else the first that takes focus (0: none).
+    // `initial`, else the first that takes focus (0: none; also for "-").
     fun first_focus(self, l: LayerInfo, initial: str) -> int {
+        if initial == "-" {
+            return 0
+        }
         var first = 0
         for i in l.start..l.end + 1 {
             let n = self.nodes[i]
@@ -492,7 +555,34 @@ impl Interaction {
         return -1
     }
 
-    // The layer `i` dismissed: its cancel action or its binding's.
+    // The lowest of the menus open over one another at the top (the top
+    // layer itself when it isn't a menu).
+    fun chain_bottom(self, top: int) -> int {
+        var b = top
+        if self.overlay.layers[top].kind != LayerKind.Menu {
+            return b
+        }
+        while b > 0 && self.overlay.layers[b - 1].kind == LayerKind.Menu {
+            b -= 1
+        }
+        return b
+    }
+
+    // The layer from `bottom` to `top` that has the node `i`, or -1.
+    fun layer_with(self, i: int, bottom: int, top: int) -> int {
+        if i < 0 {
+            return -1
+        }
+        for j in bottom..top + 1 {
+            if in_layer(self.overlay.layers[j], i) {
+                return j
+            }
+        }
+        return -1
+    }
+
+    // The layer `i` dismissed: its cancel action or its binding's; a menu
+    // closed.
     fun dismiss(var self, i: int) -> [Action] {
         let l = self.overlay.layers[i]
         if let Some(c) = l.cancel {
@@ -501,6 +591,8 @@ impl Interaction {
         if let Some(d) = l.dismiss {
             return [d]
         }
+        self.overlay.open.remove(l.eid)
+        self.changed = true
         return []
     }
 
@@ -508,6 +600,15 @@ impl Interaction {
     fun focus_in(self, nodes: [Node], l: LayerInfo) -> bool {
         let i = find(nodes, self.marks.focused)
         return i >= 0 && in_layer(l, i)
+    }
+
+    // The tree's own handling of `e`, from inside the layers' (which then
+    // add to it).
+    fun reenter(var self, nodes: [Node], e: Event, k: float) -> [Action] {
+        self.overlay.inside = true
+        let acts = self.handle(nodes, e, k)
+        self.overlay.inside = false
+        return acts
     }
 
     // What the layers make of the event `e` before the tree sees it. None:
@@ -518,19 +619,41 @@ impl Interaction {
         }
         let none: [Action] = []
         let m = self.marks
-        if let PointerMove(px, py) = e {
-            self.overlay.px = px / k
-            self.overlay.py = py / k
+        match e {
+            PointerMove(px, py) => {
+                self.overlay.px = px / k
+                self.overlay.py = py / k
+            }
+            Key(key, mods, down) => { self.shift = if key == Key.Shift { down } else { mods.shift } }
+            PointerButton(Left, false, _, _) => {
+                if self.overlay.swallow {
+                    // the release of a press a layer used up
+                    self.overlay.swallow = false
+                    self.capture = 0
+                    self.mark(0, m.hovered, m.focused)
+                    return Some(none)
+                }
+            }
+            _ => {}
         }
         let top = self.top_layer()
+        if let Some(done) = self.menu_opening(nodes, e, k, top) {
+            return Some(done)
+        }
         if top < 0 {
             return None
         }
         let l = self.overlay.layers[top]
+        let bottom = self.chain_bottom(top)
+        if l.kind == LayerKind.Menu {
+            if let Some(done) = self.menu_event(nodes, e, k, top, bottom) {
+                return Some(done)
+            }
+        }
         match e {
             PointerButton(Left, true, px, py) => {
                 let h = hit(nodes, px / k, py / k)
-                if h >= 0 && in_layer(l, h) {
+                if self.layer_with(h, bottom, top) >= 0 {
                     return None
                 }
                 // used up, its release too
@@ -538,21 +661,18 @@ impl Interaction {
                 if l.modal || l.rect.contains(px / k, py / k) {
                     return Some(none)
                 }
-                return Some(self.dismiss(top))
-            }
-            PointerButton(Left, false, _, _) => {
-                if self.overlay.swallow {
-                    self.overlay.swallow = false
-                    self.capture = 0
-                    self.mark(0, m.hovered, m.focused)
+                if l.kind == LayerKind.Menu {
+                    self.close_menus()
                     return Some(none)
                 }
-                return None
+                return Some(self.dismiss(top))
             }
+            PointerButton(Left, false, _, _) => { return None }
+            // the other buttons do nothing while a layer is open
             PointerButton(_, _, _, _) => { return Some(none) }
             PointerMove(px, py) => {
                 let h = hit(nodes, px / k, py / k)
-                if self.capture == 0 && h >= 0 && !in_layer(l, h) {
+                if self.capture == 0 && h >= 0 && self.layer_with(h, bottom, top) < 0 {
                     // nothing behind the top layer is hovered
                     self.mark(m.pressed, 0, m.focused)
                     return Some(none)
@@ -565,11 +685,7 @@ impl Interaction {
                 }
                 return Some(none)
             }
-            Key(key, mods, down) => {
-                self.shift = if key == Key.Shift { down } else { mods.shift }
-                if !down {
-                    return None
-                }
+            Key(key, mods, true) => {
                 if key == Key.Escape {
                     return Some(self.dismiss(top))
                 }
@@ -589,6 +705,209 @@ impl Interaction {
                     return Some(none)
                 }
                 return None
+            }
+            _ => { return None }
+        }
+    }
+
+    // A menu opened: by a release on what opens it, a secondary click on a
+    // context menu's anchor, Enter or Space where the focus is (Down too on
+    // a menu button), the menu key. None: no menu opened.
+    fun menu_opening(var self, nodes: [Node], e: Event, k: float, top: int) -> Option<[Action]> {
+        let none: [Action] = []
+        let m = self.marks
+        match e {
+            PointerButton(Left, false, px, py) => {
+                let held = self.capture
+                let Some(layer) = self.overlay.triggers.get(held) else {
+                    return None
+                }
+                let i = find(nodes, held)
+                if i < 0 || nodes[i].disabled || !nodes[i].rect.contains(px / k, py / k) {
+                    return None
+                }
+                let acts = self.reenter(nodes, e, k)
+                if self.overlay.open.contains(layer) {
+                    self.overlay.open.remove(layer)
+                    self.changed = true
+                } else {
+                    self.open_menu(layer, false, point(0.0, 0.0))
+                }
+                return Some(acts)
+            }
+            PointerButton(Right, true, px, py) => {
+                let x = px / k
+                let y = py / k
+                let blocked = top >= 0 && self.overlay.layers[top].modal
+                var best = -1
+                var which = 0
+                for (eid, i) in self.overlay.contexts {
+                    if i < nodes.len() && i > best && !nodes[i].hidden && nodes[i].rect.contains(x, y) && nodes[i].clip.contains(x, y) {
+                        if !blocked || in_layer(self.overlay.layers[top], i) {
+                            best = i
+                            which = eid
+                        }
+                    }
+                }
+                if best < 0 {
+                    return None
+                }
+                self.close_menus()
+                self.open_menu(which, false, point(x, y))
+                return Some(none)
+            }
+            Key(key, mods, true) => {
+                let fi = find(nodes, m.focused)
+                if fi < 0 || nodes[fi].disabled {
+                    return None
+                }
+                if is_menu_key(key, mods.shift) {
+                    // the innermost context menu around the focus
+                    var best = -1
+                    var which = 0
+                    for (eid, i) in self.overlay.contexts {
+                        if i < nodes.len() && i <= fi && fi <= nodes[i].end && i > best {
+                            best = i
+                            which = eid
+                        }
+                    }
+                    if best < 0 {
+                        return None
+                    }
+                    self.close_menus()
+                    self.open_menu(which, true, point(nodes[best].rect.x, nodes[best].rect.max_y()))
+                    return Some(none)
+                }
+                if key != Key.Enter && key != Key.Char(' ') && key != Key.Down {
+                    return None
+                }
+                for (t, layer) in self.overlay.triggers.items() {
+                    let ti = find(nodes, t)
+                    if ti >= fi && ti <= nodes[fi].end {
+                        // Down opens a menu button's menu, not a submenu's
+                        if key == Key.Down && (ti != fi || nodes[ti].role == Role.MenuItem) {
+                            continue
+                        }
+                        if !self.overlay.open.contains(layer) {
+                            self.open_menu(layer, true, point(0.0, 0.0))
+                        }
+                        return Some(none)
+                    }
+                }
+                return None
+            }
+            _ => { return None }
+        }
+    }
+
+    // What the menus open at the top (`bottom` to `top`) make of `e`: the
+    // pointer highlights an item (and opens its submenu), a release fires
+    // one, the keys move through the items. None: as any layer.
+    fun menu_event(var self, nodes: [Node], e: Event, k: float, top: int, bottom: int) -> Option<[Action]> {
+        let none: [Action] = []
+        let m = self.marks
+        let l = self.overlay.layers[top]
+        match e {
+            PointerMove(px, py) => {
+                let h = hit(nodes, px / k, py / k)
+                let j = self.layer_with(h, bottom, top)
+                if j >= 0 && nodes[h].focusable && self.capture == 0 {
+                    self.mark(m.pressed, nodes[h].eid, nodes[h].eid)
+                    // an item opens its submenu, and closes the others
+                    let sub = self.overlay.triggers.get(nodes[h].eid)
+                    var keep = j
+                    if let Some(s) = sub {
+                        if j + 1 <= top && self.overlay.layers[j + 1].eid == s {
+                            keep = j + 1
+                        }
+                    }
+                    self.close_menus_above(keep)
+                    if let Some(s) = sub {
+                        if !self.overlay.open.contains(s) {
+                            self.open_menu(s, false, point(0.0, 0.0))
+                        }
+                    }
+                    return Some(none)
+                }
+                return None
+            }
+            PointerButton(Left, false, px, py) => {
+                let i = find(nodes, self.capture)
+                if self.layer_with(i, bottom, top) < 0 || nodes[i].role != Role.MenuItem || nodes[i].disabled || !nodes[i].rect.contains(px / k, py / k) {
+                    return None
+                }
+                let acts = self.reenter(nodes, e, k)
+                self.close_menus()
+                return Some(acts)
+            }
+            Key(key, mods, true) => {
+                let items = layer_focus_order(nodes, l)
+                let n = items.len()
+                var at = -1
+                for i in 0..n {
+                    if items[i] == m.focused {
+                        at = i
+                    }
+                }
+                var to = -1
+                match key {
+                    Down => { to = if at < 0 { 0 } else { (at + 1) % n } }
+                    Up => { to = if at < 0 { n - 1 } else { (at + n - 1) % n } }
+                    Tab => { to = if at < 0 { 0 } else if mods.shift { (at + n - 1) % n } else { (at + 1) % n } }
+                    Home => { to = 0 }
+                    End => { to = n - 1 }
+                    Right => {
+                        if let Some(s) = self.overlay.triggers.get(m.focused) {
+                            self.open_menu(s, true, point(0.0, 0.0))
+                        }
+                        return Some(none)
+                    }
+                    Left => {
+                        if top > bottom {
+                            return Some(self.dismiss(top))
+                        }
+                        return Some(none)
+                    }
+                    Enter | Char(' ') => {
+                        if at < 0 {
+                            return Some(none)
+                        }
+                        let acts = self.reenter(nodes, e, k)
+                        self.close_menus()
+                        return Some(acts)
+                    }
+                    Escape => { return None }
+                    _ => { return Some(none) }
+                }
+                if n > 0 && to >= 0 && to < n {
+                    self.mark(m.pressed, m.hovered, items[to])
+                }
+                return Some(none)
+            }
+            Key(_, _, false) => { return Some(none) }
+            Text(s) => {
+                var titles: [str] = []
+                var at = -1
+                for i in l.start..l.end + 1 {
+                    if nodes[i].focusable {
+                        if nodes[i].eid == m.focused {
+                            at = titles.len()
+                        }
+                        titles.push(nodes[i].label)
+                    }
+                }
+                if self.now - self.overlay.typed_at > TYPE_AHEAD_NS {
+                    self.overlay.typed = ""
+                }
+                let fresh = self.overlay.typed.len() == 0
+                self.overlay.typed = self.overlay.typed + s
+                self.overlay.typed_at = self.now
+                let j = type_ahead(titles, self.overlay.typed, if fresh { at } else { at - 1 })
+                if j >= 0 {
+                    let items = layer_focus_order(nodes, l)
+                    self.mark(m.pressed, m.hovered, items[j])
+                }
+                return Some(none)
             }
             _ => { return None }
         }

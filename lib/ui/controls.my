@@ -187,6 +187,7 @@ pub fun control_text(c: Ctl) -> str {
 pub fun hides_inside(r: Role) -> bool {
     return match r {
         Button | Toggle | TextField | Slider | Link | Progress => true
+        MenuItem | Tooltip => true
         _ => false
     }
 }

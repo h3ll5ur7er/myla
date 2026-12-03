@@ -140,6 +140,17 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
         await self.send(Event.PointerButton(Button.Left, false, x, y))
     }
 
+    // A press and release of the pointer's secondary button at the centre
+    // of the element `q` (a context menu's click).
+    async fun secondary_press(var self, q: Query) {
+        let s = self.find(q)
+        let x = (s.rect.x + s.rect.width / 2.0) * self.scale
+        let y = (s.rect.y + s.rect.height / 2.0) * self.scale
+        await self.send(Event.PointerMove(x, y))
+        await self.send(Event.PointerButton(Button.Right, true, x, y))
+        await self.send(Event.PointerButton(Button.Right, false, x, y))
+    }
+
     // The pointer pressed on the element `q` and held (`release` lets go).
     async fun press_and_hold(var self, q: Query) {
         let s = self.find(q)

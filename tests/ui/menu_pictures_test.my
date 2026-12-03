@@ -1,0 +1,148 @@
+// Golden pictures of menus (MYLA-1303, MYLA-1217): a menu below its
+// button, the same menu flipped above it at the window's bottom edge, a
+// context menu at the pointer, a submenu, a menu-style picker open; light
+// and dark, scales 1 and 2. A damaged repaint gives the picture a whole
+// one gives. Natively, from the repository's root: `build/myla test
+// tests/ui/menu_pictures_test.my --stdlib lib --native`
+// (MYLA_PIN_PICTURES=1 writes the pictures).
+
+import std.test as t
+from std.window import Key, Event, Button
+import ui
+from ui import by, Model, Context, Job, View, Theme, TestApp, Role, vstack, hstack, text, button, spacer, picker, menu_button, item, separator, submenu, menu_picker, light, dark
+
+#derive(Eq)
+enum Msg { Did(str), Size(str) }
+
+struct Doc {
+    size: str,
+    // the menu button at the window's bottom
+    low: bool,
+}
+
+impl Model<Msg, ()> for Doc {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Did(_) => {}
+            Size(s) => { self.size = s }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        let file = menu_button("File") {
+            item("New", cx.send(.Did("new")))
+            item("Open…", cx.send(.Did("open")))
+            separator()
+            item("Locked", cx.send(.Did("lock"))).disabled()
+            item("Wrap lines", cx.send(.Did("wrap"))).checked()
+            submenu("Export") {
+                item("PDF", cx.send(.Did("pdf")))
+                item("PNG", cx.send(.Did("png")))
+            }
+        }
+        .id("file")
+        return vstack(spacing: 10, alignment: .Leading) {
+            if !self.low {
+                file
+            }
+            text("Meeting notes")
+                .id("note")
+                .context_menu() {
+                    item("Rename", cx.send(.Did("rename")))
+                    item("Duplicate", cx.send(.Did("dup")))
+                    separator()
+                    item("Delete", cx.send(.Did("delete")))
+                }
+            picker("Size", cx.bind(self.size, Msg.Size), ["Small", "Medium", "Large"], (s) => s)
+                .picker_style(menu_picker)
+                .id("size")
+            spacer()
+            if self.low {
+                file
+            }
+        }
+        .padding(12)
+        .frame(max_width: ui.INFINITY, max_height: ui.INFINITY, alignment: .TopLeading)
+    }
+}
+
+fun app_of(name: str, k: float, low: bool) -> TestApp<Doc, Msg, ()> {
+    let th = if name == "dark" { dark() } else { light() }
+    return ui.test(Doc { size: "Medium", low: low }, ()).size(360, 260).scale(k).theme(th)
+}
+
+// The picture painted again whole equals the one the damage gave.
+fun same_as_whole(a: TestApp<Doc, Msg, ()>) -> bool {
+    var b = a
+    let damaged = b.picture()
+    b.rt.full = true
+    return b.picture() == damaged
+}
+
+async fun menu_shot(name: str, k: float, low: bool, what: str) {
+    var a = app_of(name, k, low)
+    let first = a.picture()
+    await a.press(by.label("File"))
+    // the pointer rests on an item: it is highlighted
+    await a.hover(by.label("New"))
+    t.expect(same_as_whole(a))
+    a.expect_picture(f"tests/ui/pictures/menu-{what}-{name}-{k as int}x.png")
+}
+
+#test
+async fun below_light_1x() {
+    await menu_shot("light", 1.0, false, "below")
+}
+
+#test
+async fun below_dark_2x() {
+    await menu_shot("dark", 2.0, false, "below")
+}
+
+#test
+async fun flipped_light_2x() {
+    await menu_shot("light", 2.0, true, "flipped")
+}
+
+#test
+async fun flipped_dark_1x() {
+    await menu_shot("dark", 1.0, true, "flipped")
+}
+
+#test
+async fun context_menu_at_the_pointer() {
+    for (name, k) in [("light", 2.0), ("dark", 1.0)] {
+        var a = app_of(name, k, false)
+        let first = a.picture()
+        await a.secondary_press(by.id("note"))
+        t.expect(same_as_whole(a))
+        a.expect_picture(f"tests/ui/pictures/menu-context-{name}-{k as int}x.png")
+    }
+}
+
+#test
+async fun a_submenu_beside_its_item() {
+    var a = app_of("light", 2.0, false)
+    let first = a.picture()
+    await a.key(.Tab)
+    await a.key(.Enter)
+    await a.key(.End)
+    await a.key(.Right)
+    t.expect(same_as_whole(a))
+    a.expect_picture("tests/ui/pictures/menu-submenu-light-2x.png")
+}
+
+#test
+async fun a_menu_picker_open() {
+    for (name, k) in [("light", 1.0), ("dark", 2.0)] {
+        var a = app_of(name, k, false)
+        let first = a.picture()
+        await a.press(by.text("Medium"))
+        t.expect(same_as_whole(a))
+        a.expect_picture(f"tests/ui/pictures/menu-picker-{name}-{k as int}x.png")
+        // and closed again: the damage leaves no trace of it
+        await a.key(.Escape)
+        t.expect(same_as_whole(a))
+    }
+}

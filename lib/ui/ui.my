@@ -11,6 +11,7 @@ pub from .textfield import caret_x, offset_at, BLINK_NS
 pub from .scroll import scroll_view, ScrollAxes
 pub from .list import list, grid
 pub from .overlay import Placement
+pub from .menu import item, separator, submenu, menu_button, menu_picker, glyph, GlyphShape
 pub from .binding import Binding, constant
 pub from .app import Model, Context, Job, Sender, Options, job, keyed_job, options, run, run_with, run_on, context_for_tests
 pub from .paint import picture
