@@ -264,6 +264,7 @@ PROGRAMS["named_args"] = test_named_args.PROGRAM
 PROGRAMS["implicit_variants"] = test_implicit_variants.PROGRAM
 # a variant with a payload as a function value (D319)
 PROGRAMS["variant_values"] = test_variant_values.PROGRAM
+PROGRAMS["variant_values_generic"] = test_variant_values.PROGRAM_GENERIC
 # a call's trailing block as its last argument, a lambda (D320)
 PROGRAMS["trailing_blocks"] = test_trailing_blocks.PROGRAM
 # a trailing block that collects into a list (D321)

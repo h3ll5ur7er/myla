@@ -1951,6 +1951,73 @@ fun all_solved_in(xs: [Type], subst: [Subst]) -> bool {
     return true
 }
 
+// `t` with the type parameters `subst` knows replaced, the others holes: a
+// parameter's type as far as the arguments before solve it (MYLA-1192).
+#test(Type.TFunc([Type.TParam("T")], Some(Type.TParam("M"))), [Subst { name: "M", ty: Type.TStr }])[Type.TFunc([Type.TParam("?")], Some(Type.TStr))]
+#test(Type.TMap(Type.TParam("K"), Type.TList(Type.TParam("V"))), [Subst { name: "K", ty: Type.TParam("K") }])[Type.TMap(Type.TParam("K"), Type.TList(Type.TParam("?")))]
+#test(Type.TAsync(Type.TFunc([Type.TTuple([Type.TBool])], None)), [])[Type.TAsync(Type.TFunc([Type.TTuple([Type.TBool])], None))]
+fun known_part(t: Type, subst: [Subst]) -> Type {
+    return match t {
+        Type.TParam(n) => match subst_get(subst, n) { Some(k) => k, None => hole() },
+        Type.TTuple(es) => Type.TTuple(known_parts(es, subst)),
+        Type.TList(e) => Type.TList(known_part(e, subst)),
+        Type.TMap(k, v) => Type.TMap(known_part(k, subst), known_part(v, subst)),
+        Type.TStruct(n, args) => Type.TStruct(n, known_parts(args, subst)),
+        Type.TActor(n, args) => Type.TActor(n, known_parts(args, subst)),
+        Type.TEnum(n, args) => Type.TEnum(n, known_parts(args, subst)),
+        Type.TFunc(ps, r) => Type.TFunc(known_parts(ps, subst), match r { Some(rt) => Some(known_part(rt, subst)), None => None }),
+        Type.TAsync(f) => Type.TAsync(known_part(f, subst)),
+        _ => t,
+    }
+}
+
+#test([Type.TParam("A"), Type.TStr], [])[[Type.TParam("?"), Type.TStr]]
+fun known_parts(ts: [Type], subst: [Subst]) -> [Type] {
+    var out: [Type] = []
+    for t in ts { out.push(known_part(t, subst)) }
+    return out
+}
+
+// `found` and what the type parameters `tps` stand for in `v`, where `h`
+// stands at their place, without holes: a generic enum's arguments that a
+// variant's function type `v` takes from the function type `h` expected
+// (MYLA-1192). The rest of `v` and `h` needn't agree: the call compares
+// them once the arguments are checked.
+#test(Type.TFunc([Type.TParam("T")], Some(Type.TEnum("Option", [Type.TParam("T")]))), Type.TFunc([Type.TInt(32, true)], Some(Type.TParam("?"))), ["T"], [])[[Subst { name: "T", ty: Type.TInt(32, true) }]]
+#test(Type.TFunc([Type.TParam("T")], Some(Type.TEnum("Option", [Type.TParam("T")]))), Type.TFunc([Type.TParam("?")], Some(Type.TEnum("Option", [Type.TStr]))), ["T"], [])[[Subst { name: "T", ty: Type.TStr }]]
+#test(Type.TFunc([Type.TParam("T")], Some(Type.TEnum("Option", [Type.TParam("T")]))), Type.TFunc([Type.TParam("?")], Some(Type.TParam("?"))), ["T"], [])[[]]
+#test(Type.TList(Type.TParam("T")), Type.TStr, ["T"], [])[[]]
+fun bind_from(v: Type, h: Type, tps: [str], found: [Subst]) -> [Subst] {
+    return match v {
+        Type.TParam(n) => if contains_str(tps, n) && !subst_has(found, n) && !has_hole(h) { subst_then(found, [Subst { name: n, ty: h }]) } else { found },
+        Type.TTuple(es) => match h { Type.TTuple(hs) => bind_all_from(es, hs, tps, found), _ => found },
+        Type.TList(e) => match h { Type.TList(he) => bind_from(e, he, tps, found), _ => found },
+        Type.TMap(k, x) => match h { Type.TMap(hk, hx) => bind_from(x, hx, tps, bind_from(k, hk, tps, found)), _ => found },
+        Type.TStruct(n, args) => match h { Type.TStruct(hn, hs) => if hn == n { bind_all_from(args, hs, tps, found) } else { found }, _ => found },
+        Type.TActor(n, args) => match h { Type.TActor(hn, hs) => if hn == n { bind_all_from(args, hs, tps, found) } else { found }, _ => found },
+        Type.TEnum(n, args) => match h { Type.TEnum(hn, hs) => if hn == n { bind_all_from(args, hs, tps, found) } else { found }, _ => found },
+        Type.TFunc(ps, r) => match strip_async(h) {
+            Type.TFunc(hps, hr) => {
+                let got = bind_all_from(ps, hps, tps, found)
+                match r { Some(rt) => match hr { Some(hrt) => bind_from(rt, hrt, tps, got), None => got }, None => got }
+            },
+            _ => found,
+        },
+        _ => found,
+    }
+}
+
+#test([Type.TParam("A"), Type.TParam("B")], [Type.TStr], ["A", "B"], [])[[Subst { name: "A", ty: Type.TStr }]]
+fun bind_all_from(vs: [Type], hs: [Type], tps: [str], found: [Subst]) -> [Subst] {
+    var out = found
+    var i = 0
+    while i < vs.len() && i < hs.len() {
+        out = bind_from(vs[i], hs[i], tps, out)
+        i += 1
+    }
+    return out
+}
+
 // The hint an argument of a generic call or a field of a generic literal
 // gets, for a parameter or field of type `pt` and the type parameters known
 // so far (`subst`): `pt` under them when they solve it. Else for a lambda
@@ -4982,6 +5049,74 @@ impl Checker {
         return Ok(Some(t))
     }
 
+    // The hint the argument `arg` of a generic call, or a field's value of
+    // a generic literal, gets where its parameter's type is `pt` and the
+    // type parameters known so far are `subst`: `arg_hint`'s, else, for a
+    // variant with a payload named without arguments where `pt` is a
+    // function type they leave open, the variant's own function type,
+    // `(payload) -> Enum`, as a named function has its own (D319,
+    // MYLA-1192): so `sender(Msg.Progress)` solves `sender<T>(f: (T) ->
+    // Msg)`'s `T`. A generic enum's arguments are taken from what `pt`
+    // knows (`apply(1, Option.Some)`); none known is an error here, where
+    // the variant is.
+    #test(checker_on("enum E { A, B(int) }"), expr_of("E.B"), Type.TFunc([Type.TParam("T")], Some(Type.TEnum("E", []))), [])[Ok(Some(Type.TFunc([Type.TInt(32, true)], Some(Type.TEnum("E", [])))))]
+    #test(checker_on("enum E { A, B(int) }"), expr_of("E.B"), Type.TParam("T"), [])[Ok(None)]
+    #test(checker_on("enum E { A, B(int) }"), expr_of("E.A"), Type.TFunc([Type.TParam("T")], Some(Type.TEnum("E", []))), [])[Ok(None)]
+    #test(checker_on("enum E { A, B(int) }"), expr_of(".B"), Type.TFunc([Type.TParam("T")], Some(Type.TEnum("E", []))), [])[Ok(Some(Type.TFunc([Type.TInt(32, true)], Some(Type.TEnum("E", [])))))]
+    #test(checker_on("enum W<T> { V(T) }"), expr_of("W.V"), Type.TFunc([Type.TStr], Some(Type.TParam("U"))), [])[Ok(Some(Type.TFunc([Type.TStr], Some(Type.TEnum("W", [Type.TStr])))))]
+    #test(checker_on("enum E { A, B(int) }"), expr_of("x"), Type.TFunc([Type.TParam("T")], Some(Type.TEnum("E", []))), [])[Ok(None)]
+    fun arg_hint_of(var self, arg: Expr, pt: Type, subst: [Subst]) -> Result<Option<Type>, CheckErr> {
+        let h = arg_hint(pt, subst, is_lambda(arg))
+        match h { Some(t) => { return Ok(h) }, None => {} }
+        let known = known_part(pt, subst)
+        let nps = match known { Type.TFunc(ps, r) => ps.len(), _ => { return Ok(None) } }
+        let result = match known { Type.TFunc(ps, r) => r, _ => None }
+        let named = match self.variant_named(arg, result) { Some(x) => x, None => { return Ok(None) } }
+        let payload = match self.enum_variant_payload(named.0, [], named.1) { Some(p) => p, None => { return Ok(None) } }
+        if payload.len() == 0 || payload.len() != nps { return Ok(None) }
+        let tps = self.enums[self.enum_idx(named.0)].type_params
+        var targs: [Type] = []
+        for tp in tps { targs.push(Type.TParam(tp)) }
+        let own = Type.TFunc(payload, Some(Type.TEnum(named.0, targs)))
+        if tps.len() == 0 { return Ok(Some(own)) }
+        let found = bind_from(own, known, tps, [])
+        var missing: [str] = []
+        for tp in tps { if !subst_has(found, tp) { missing.push(tp) } }
+        if missing.len() > 0 {
+            return Err(terr_at(arg.line, arg.col, arg.sp, format("cannot infer type argument(s) {} for '{}.{}' as a function: the '{}' expected here leaves them open; write a lambda with its parameter's type, or give the call its type arguments", join_strs(missing, ", "), named.0, named.1, type_name(subst_type(pt, subst)))))
+        }
+        return Ok(Some(subst_type(own, found)))
+    }
+
+    // The enum and variant `arg` names without arguments, if it names one:
+    // `E.V`, `.V` of the enum the function type's result `result` is, or a
+    // prelude variant by its name (`Some`) (MYLA-1192).
+    #test(checker_on("enum E { A, B(int) }"), expr_of("E.B"), None)[Some(("E", "B"))]
+    #test(checker_on("enum E { A, B(int) }"), expr_of("E.C"), None)[None]
+    #test(checker_on("enum E { A, B(int) }"), expr_of(".A"), Some(Type.TEnum("E", [])))[Some(("E", "A"))]
+    #test(checker_on("enum E { A, B(int) }"), expr_of(".A"), Some(Type.TParam("?")))[None]
+    #test(checker_on("enum E { A, B(int) }"), expr_of("Ok"), None)[Some(("Result", "Ok"))]
+    #test(checker_on("enum E { A, B(int) }"), expr_of("f(1)"), None)[None]
+    fun variant_named(self, arg: Expr, result: Option<Type>) -> Option<(str, str)> {
+        match arg.kind {
+            ExprKind.GetField(t, field) => {
+                let en = if is_implicit_enum(t) {
+                    match result { Some(Type.TEnum(n, args)) => Some(n), _ => None }
+                } else { self.enum_name_ref(t) }
+                return match en {
+                    Some(n) => if self.enum_has_variant(n, field) { Some((n, field)) } else { None },
+                    None => None,
+                }
+            },
+            ExprKind.Name(n) => {
+                match self.lookup(n) { Some(b) => { return None }, None => {} }
+                if self.const_decl_idx(n) >= 0 { return None }
+                return match prelude_variant_enum(n) { Some(en) => Some((en, n)), None => None }
+            },
+            _ => { return None },
+        }
+    }
+
     // A call's trailing block `e`, whose lambda is `lam` (D320, MYLA-990):
     // where its parameter has a function type, the lambda it stands for,
     // async for an async function type; a block that is one lambda gives
@@ -6769,7 +6904,7 @@ impl Checker {
         var i = 0
         while i < nodes.len() {
             let tt = template_types[i]
-            let vt = self.expect_value(nodes[i], arg_hint(tt, subst, is_lambda(nodes[i])))?
+            let vt = self.expect_value(nodes[i], self.arg_hint_of(nodes[i], tt, subst)?)?
             value_types.push(vt)
             let r = unify_param(tt, vt, subst)
             subst = r.subst
@@ -12639,7 +12774,7 @@ impl Checker {
         var arg_types: [Type] = []
         var i = 0
         while i < args.len() {
-            let at = self.expect_value(args[i], arg_hint(sig.params[i], subst_then(subst, from_expected), is_lambda(args[i])))?
+            let at = self.expect_value(args[i], self.arg_hint_of(args[i], sig.params[i], subst_then(subst, from_expected))?)?
             arg_types.push(at)
             let r = unify_param(sig.params[i], at, subst)
             // what a bound fixes is known for the next argument's hint (D171)
@@ -13139,7 +13274,7 @@ impl Checker {
         var i = 0
         while i < args.len() {
             let pt = sig.params[i + 1]
-            let at = self.expect_value(args[i], arg_hint(pt, subst_then(subst, from_expected), is_lambda(args[i])))?
+            let at = self.expect_value(args[i], self.arg_hint_of(args[i], pt, subst_then(subst, from_expected))?)?
             arg_types.push(at)
             let r = unify_param(pt, at, subst)
             subst = self.solve_bounds(sig.bounds, r.subst)
