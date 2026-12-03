@@ -366,6 +366,19 @@ async fun only_the_lines_shown_are_built() {
     t.expect(a.model().text.ends_with("line 4999!"))
 }
 
+// A window sends a key and its text: the key of a space isn't the scroll
+// view's Space (a page down).
+#test
+async fun a_typed_space_does_not_scroll() {
+    var a = app_of(doc(lines(100)))
+    await a.press(by.id("ed"))
+    await a.key(.Home, ctrl())
+    await a.key(.Char(' '))
+    t.expect_eq(state(a).text_y, state(a).view.y)
+    await a.send(Event.Text(" "))
+    t.expect(a.model().text.starts_with(" line 0"))
+}
+
 #test
 async fun page_down_moves_a_page_of_rows() {
     var a = app_of(doc(lines(100)))

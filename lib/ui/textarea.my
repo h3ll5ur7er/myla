@@ -1334,7 +1334,7 @@ impl AreaState {
                 ops.push(fill(rect(self.text_x + (ex as float) / k, top + (ey as float) / k, (self.cell / 2.0).round().max(3.0), (eh as float) / k), col))
             }
         }
-        let ink = th.color(if self.editable { Color.Text } else { Color.Text })
+        let ink = th.color(Color.Text)
         if self.lines[i].len() > 0 {
             ops.push(Op.Glyphs(glyph_run(self.lines[i], l, self.text_x, top, k, ink)))
         } else if i == 0 && self.lines.len() == 1 && spec.placeholder.len() > 0 {
@@ -1553,10 +1553,11 @@ impl Interaction {
                 }
             }
             Char(ch) => {
+                // without ctrl, its text comes as a `Text` event: the key is
+                // the editor's still (a scroll view's Space would page it)
                 if !(m.ctrl || m.meta) {
-                    return None
-                }
-                if ch == 'a' {
+                    acts = []
+                } else if ch == 'a' {
                     st.anchor = pos(0, 0)
                     st.caret = st.end()
                     st.since = now

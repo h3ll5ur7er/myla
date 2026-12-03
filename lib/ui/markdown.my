@@ -842,7 +842,8 @@ impl Page {
             }
             Rule => { return divider().padding(0, v: 10) }
             Table(al, rows) => {
-                let spec = self.table(al, rows, "")
+                // a table inside a quote or an item: kept by its text
+                let spec = self.table(al, rows, f"nested/{hash.new().add_str(outline([b])).finish()}")
                 var kids: [View] = []
                 for i in 0..rows.len() {
                     kids.push(table_row(spec, i))
