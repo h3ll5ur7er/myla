@@ -15,9 +15,9 @@
 import * as path from "node:path";
 import { parseDiagnostics } from "../build.ts";
 import type { Toolchain, ToolMissing } from "../toolchain.ts";
-import { checkCommand, PreviewClient, previewCommand, runToEnd, spawnProcess, type Exit, type Spawn } from "./client.ts";
+import { PreviewClient, previewCommand, runToEnd, spawnProcess, type Exit, type Spawn } from "./client.ts";
 import type { PreviewError, SessionStatus, Size, StateKind } from "./messages.ts";
-import { PROTOCOL_VERSION, type FrameMessage, type FromProcess, type HelloMessage, type InputMessage, type ThemeName } from "./protocol.ts";
+import { parsePreviewList, PROTOCOL_VERSION, type PreviewInfo, type FrameMessage, type FromProcess, type HelloMessage, type InputMessage, type ThemeName } from "./protocol.ts";
 
 export type { PreviewError, SessionStatus, Size, StateKind } from "./messages.ts";
 
@@ -60,6 +60,8 @@ interface Running {
   gen: number;
   hello?: HelloMessage["hello"];
   shown: boolean;
+  /** A size was sent as it started. */
+  sized?: boolean;
   error?: PreviewError;
   /** Ended on purpose: its exit is no error. */
   ending: boolean;
@@ -88,6 +90,8 @@ export class PreviewSession {
   private check: { cancel(): void; pid?: number; done: Promise<unknown> } | undefined;
   private debounce: ReturnType<typeof setTimeout> | undefined;
   private ending: Promise<unknown>[] = [];
+  /** The last `--list`'s previews. */
+  private listed: PreviewInfo[] | undefined;
   private statusValue: SessionStatus = { kind: "idle", hasPicture: false };
 
   constructor(opts: SessionOptions, listener: SessionListener) {
@@ -173,8 +177,11 @@ export class PreviewSession {
       this.set("error", { message: cli.missing });
       return;
     }
+    // the check: `myla preview --list` parses and checks the file, builds
+    // nothing, prints `myla check`'s errors, and gives the previews' sizes,
+    // so the first frame is painted at the right size and scale
     this.set("checking");
-    const run = runToEnd(checkCommand(cli, this.opts.file, { stdlib: this.opts.stdlib }), this.cwd, this.spawn);
+    const run = runToEnd(previewCommand(cli, this.opts.file, { list: true }, { stdlib: this.opts.stdlib }), this.cwd, this.spawn);
     this.check = run;
     const ran = await run.done;
     if (gen !== this.gen) return;
@@ -187,6 +194,8 @@ export class PreviewSession {
       this.set("error", this.compileError(`${ran.stdout}${ran.stderr}`, "The check failed"));
       return;
     }
+    const listed = parsePreviewList(ran.stdout);
+    if (!("invalid" in listed)) this.listed = listed;
     this.set("building");
     this.startProcess(cli, gen);
   }
@@ -212,25 +221,31 @@ export class PreviewSession {
     this.pending = r;
     // read before the first frame, so it is painted with them
     r.client.send({ theme: this.opts.theme });
-    const size = this.opts.size ?? this.ownSize(this.current?.hello);
+    const size = this.opts.size ?? this.ownSize() ?? (this.listed ? DEFAULT_SIZE : undefined);
     if (size) r.client.send({ resize: { ...size, scale: this.opts.scale } });
+    r.sized = !!size;
+  }
+
+  /** The previews of the file: the last listing's, else a hello's. */
+  get previews(): PreviewInfo[] {
+    return this.listed ?? this.current?.hello?.previews ?? this.pending?.hello?.previews ?? [];
   }
 
   /** The size `#preview(width:, height:)` names, if it does. */
-  private ownSize(hello: HelloMessage["hello"] | undefined): Size | undefined {
-    const name = this.opts.preview ?? hello?.showing;
-    const p = hello?.previews.find((q) => q.name === name);
+  private ownSize(previews: PreviewInfo[] = this.previews): Size | undefined {
+    const name = this.opts.preview ?? previews[0]?.name;
+    const p = previews.find((q) => q.name === name);
     return p && p.width > 0 && p.height > 0 ? { width: p.width, height: p.height } : undefined;
   }
 
   /** The preview's own size (`#preview(width:, height:)`), else the default. */
   previewSize(): Size {
-    return this.ownSize(this.current?.hello ?? this.pending?.hello) ?? DEFAULT_SIZE;
+    return this.ownSize() ?? DEFAULT_SIZE;
   }
 
   /** The size the panel shows: its own, the preview's, else the default. */
   effectiveSize(): Size {
-    return this.opts.size ?? this.ownSize(this.current?.hello ?? this.pending?.hello) ?? DEFAULT_SIZE;
+    return this.opts.size ?? this.previewSize();
   }
 
   private onMessage(r: Running, m: FromProcess): void {
@@ -243,13 +258,9 @@ export class PreviewSession {
         return;
       }
       if (!this.opts.preview) this.opts.preview = m.hello.showing;
-      // the size wasn't known when it started: the preview's own (or the
-      // default) at the panel's scale, unless that is what it shows anyway
-      if (!this.opts.size && !this.ownSize(this.current?.hello)) {
-        const own = this.ownSize(m.hello);
-        const p = m.hello.previews.find((q) => q.name === m.hello.showing);
-        if (!own || this.opts.scale !== (p?.scale ?? 1)) r.client.send({ resize: { ...(own ?? DEFAULT_SIZE), scale: this.opts.scale } });
-      }
+      // no listing gave the size when it started: the preview's own (or
+      // the default) at the panel's scale now
+      if (!r.sized) r.client.send({ resize: { ...(this.ownSize(m.hello.previews) ?? DEFAULT_SIZE), scale: this.opts.scale } });
       if (r === this.pending && r.gen === this.gen) this.set("starting");
       return;
     }

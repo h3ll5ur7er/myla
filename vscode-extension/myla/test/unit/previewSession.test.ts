@@ -111,9 +111,13 @@ test("the first frame: checking, building, starting, showing", async () => {
   h.session.start();
   await h.until("showing", () => h.session.status.kind === "showing");
   assert.deepEqual(h.states, ["checking", "building", "starting", "showing"]);
+  // the check is `--list` (it gives the sizes too), then the preview
   assert.deepEqual(
-    h.spawned.map((s) => s.args.slice(1, 2)),
-    [["check"], ["preview"]],
+    h.spawned.map((s) => s.args.slice(1)),
+    [
+      ["preview", FILE, "--list"],
+      ["preview", FILE],
+    ],
   );
   assert.equal(h.frames.length, 1);
   assert.deepEqual([h.frames[0].width, h.frames[0].height, h.frames[0].w], [200, 120, 200]);
@@ -138,11 +142,11 @@ test("the size and scale the panel asks for count for the first frame", async ()
   await closeAndCheck(h);
 });
 
-test("the preview's own size at the panel's scale, when nothing was known before the hello", async () => {
+test("the preview's own size, from the listing, at the panel's scale in the first frame", async () => {
   const h = harness({ scale: 2 });
   h.session.start();
-  await h.until("a frame at scale 2", () => h.frames.some((f) => f.scale === 2));
-  assert.deepEqual([h.frames.at(-1)!.width, h.frames.at(-1)!.height], [400, 240]);
+  await h.until("a frame", () => h.frames.length > 0);
+  assert.deepEqual([h.frames[0].width, h.frames[0].height, h.frames[0].scale], [400, 240, 2]);
   await closeAndCheck(h);
 });
 
@@ -245,7 +249,7 @@ test("saves close together rebuild once", async () => {
   await new Promise((r) => setTimeout(r, 40));
   h.session.saved();
   await h.until("showing again", () => h.states.filter((s) => s === "showing").length === 2);
-  assert.equal(h.spawned.filter((s) => s.args[1] === "check").length, 2);
+  assert.equal(h.spawned.filter((s) => s.args.includes("--list")).length, 2);
   await closeAndCheck(h);
 });
 

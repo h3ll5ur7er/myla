@@ -207,10 +207,6 @@ export function previewCommand(cli: Toolchain, file: string, mode: { list: true 
   return { command: cli.command, args };
 }
 
-/** `myla check <file> [--stdlib dir]`. */
-export function checkCommand(cli: Toolchain, file: string, opts: PreviewCommandOptions = {}): Toolchain {
-  return { command: cli.command, args: [...cli.args, "check", file, ...(opts.stdlib ? ["--stdlib", opts.stdlib] : [])] };
-}
 
 /** What a short command printed and how it ended. */
 export interface Ran {

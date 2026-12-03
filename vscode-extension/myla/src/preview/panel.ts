@@ -83,6 +83,7 @@ class PreviewPanel {
     if (this.session) {
       this.toolbar.preview = this.session.preview ?? this.toolbar.preview;
       this.toolbar.ownSize = this.session.previewSize();
+      if (this.session.previews.length) this.toolbar.previews = this.session.previews;
     }
     this.post({ type: "toolbar", toolbar: this.toolbar });
   }
@@ -110,6 +111,8 @@ class PreviewPanel {
         state: (s) => {
           this.status = s;
           this.post({ type: "status", status: s });
+          // the check listed the previews: the toolbar can show them while it builds
+          if (s.kind === "building") this.postToolbar();
         },
         frame: (frame) => this.post({ type: "frame", frame }),
         hello: (h) => {

@@ -4,8 +4,7 @@
 // the real process exists: point `myla.cliPath` at a script that runs
 // `node fake-preview.mjs "$@"`.
 //
-//   fake-preview.mjs check <file>                  exit 0 (or a diagnostic, below)
-//   fake-preview.mjs preview <file> --list         two previews as JSON
+//   fake-preview.mjs preview <file> --list         two previews as JSON (or the check's diagnostic, below)
 //   fake-preview.mjs preview <file> [--only name]  serves one on stdio
 //
 // Served: `hello`, a first frame (a PNG made here: a background and three
@@ -18,7 +17,7 @@
 //   FAKE_PREVIEW_DELAY=ms         wait this long before the hello (a slow build)
 //   FAKE_PREVIEW_FRAME_DELAY=ms   and this long between the hello and the first frame
 //   FAKE_PREVIEW_CRASH=1          after the first frame, write a panic and exit 101
-//   FAKE_PREVIEW_CHECK_ERROR=1    `check` prints a diagnostic and fails
+//   FAKE_PREVIEW_CHECK_ERROR=1    `--list` prints a diagnostic and fails
 //   FAKE_PREVIEW_BUILD_ERROR=1    `preview` prints a diagnostic and fails before the hello
 //   FAKE_PREVIEW_IGNORE_QUIT=1    ignore `quit` and the end of stdin (to test the kill)
 //   FAKE_PREVIEW_LOG=file         append `pid <pid>` and every line received to this file
@@ -38,18 +37,16 @@ function diagnostic(stage) {
   return `${stage} error: unknown name 'conter_view'\n  --> ${file}:5:12\n   |\n 5 |     return conter_view(3)\n   |            ^^^^^^^^^^^\n`;
 }
 
-if (command === "check") {
-  if (env.FAKE_PREVIEW_CHECK_ERROR) {
-    process.stderr.write(diagnostic("check"));
-    process.exit(1);
-  }
-  process.exit(0);
-}
 if (command !== "preview" || !file) {
-  process.stderr.write(`usage: fake-preview.mjs check|preview <file> [--list] [--only name]\n`);
+  process.stderr.write(`usage: fake-preview.mjs preview <file> [--list] [--only name] [--font file] [--stdlib dir]\n`);
   process.exit(2);
 }
 if (rest.includes("--list")) {
+  // as `myla preview --list`: the check's errors and 1, else the previews
+  if (env.FAKE_PREVIEW_CHECK_ERROR) {
+    process.stderr.write(diagnostic("type"));
+    process.exit(1);
+  }
   process.stdout.write(`${JSON.stringify(PREVIEWS)}\n`);
   process.exit(0);
 }
