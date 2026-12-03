@@ -62,9 +62,7 @@ impl Model<Msg, ()> for State {
                     self.loading = false
                     match r {
                         Ok(t) => {
-                            self.editor.base = t
-                            self.editor.source = t
-                            self.editor.shown = t
+                            self.editor.loaded(t)
                         }
                         Err(e) => { self.error = e }
                     }

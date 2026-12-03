@@ -37,7 +37,7 @@ pub fun app_editing(file: str, mode: editor.Mode) -> App {
 pub fun app_dirty(file: str, mode: editor.Mode) -> App {
     var a = app_editing(file, mode)
     a.pane.editor.source = a.pane.editor.source + "\nA line not saved yet."
-    a.pane.editor.shown = a.pane.editor.source
+    a.pane.editor.show(a.pane.editor.source)
     a.mark_dirty()
     return a
 }

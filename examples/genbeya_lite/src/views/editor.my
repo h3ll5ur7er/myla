@@ -58,8 +58,10 @@ pub struct State {
     base: str,
     // the text being edited; unsaved while it isn't `base`
     source: str,
-    // what the rendering shows: the source as it was at the last pause
+    // what the rendering shows: the source as it was at the last pause,
+    // and the Markdown made of it once (`show`), not at every rebuild
     shown: str,
+    rendered: Shown,
     mode: Mode,
     // the file's text on disk when it changed under unsaved changes
     theirs: Option<str>,
@@ -76,7 +78,8 @@ pub struct State {
 }
 
 pub fun closed() -> State {
-    return State { root: "", path: "", task: false, base: "", source: "", shown: "", mode: Mode.Rendered, theirs: None,
+    return State { root: "", path: "", task: false, base: "", source: "", shown: "", rendered: Shown { text: "", start: 0 },
+                   mode: Mode.Rendered, theirs: None,
                    comparing: false, edits: 0, saving: false, news: "", names_nothing: (t) => false, out: [] }
 }
 
@@ -87,11 +90,9 @@ pub fun opened(root: str, rel: str, task: bool, text: str, mode: Mode, nothing: 
     s.root = root
     s.path = rel
     s.task = task
-    s.base = text
-    s.source = text
-    s.shown = text
     s.mode = mode
     s.names_nothing = nothing
+    s.loaded(text)
     return s
 }
 
@@ -123,6 +124,22 @@ pub enum Msg {
 }
 
 impl State {
+    // The file's text read: what the editor shows and edits.
+    fun loaded(var self, text: str) {
+        self.base = text
+        self.source = text
+        self.show(text)
+    }
+
+    // `text` as the rendering's: its body with the references that name
+    // nothing struck, made here once rather than in `body` at every
+    // rebuild (a keystroke rebuilds the window).
+    fun show(var self, text: str) {
+        self.shown = text
+        let s = shown_of(text, self.task)
+        self.rendered = Shown { text: marked(s.text, self.names_nothing), start: s.start }
+    }
+
     // Whether the source has changes not saved.
     fun dirty(self) -> bool {
         return self.path.len() > 0 && self.source != self.base
@@ -139,7 +156,7 @@ impl State {
     fun took(var self, text: str, news: str) {
         self.base = text
         self.source = text
-        self.shown = text
+        self.show(text)
         self.theirs = None
         self.comparing = false
         self.news = news
@@ -192,7 +209,7 @@ impl Model<Msg, ()> for State {
             Toggle => { self.mode = if self.mode == Mode.Rendered { Mode.Source } else { Mode.Rendered } }
             Paused(n) => {
                 if n == self.edits {
-                    self.shown = self.source
+                    self.show(self.source)
                     return [self.look_job(cx)]
                 }
             }
@@ -215,10 +232,10 @@ impl Model<Msg, ()> for State {
                 if self.shown != self.source {
                     // ticked in a rendering about to change: it follows the
                     // source now, and the tick is dropped
-                    self.shown = self.source
+                    self.show(self.source)
                     return []
                 }
-                let line = file_line(shown_of(self.source, self.task), n)
+                let line = file_line(self.rendered, n)
                 let lines = lines_of(self.source)
                 if line < 0 || line >= lines.len() {
                     return []
@@ -232,7 +249,7 @@ impl Model<Msg, ()> for State {
                 if self.dirty() {
                     // among unsaved changes, the tick is one more
                     self.source = ticked
-                    self.shown = ticked
+                    self.show(ticked)
                     return []
                 }
                 return [self.saving_job(ticked, cx)]
@@ -274,7 +291,7 @@ impl Model<Msg, ()> for State {
                     self.took(t, "Reverted to the file on disk")
                 } else {
                     self.source = self.base
-                    self.shown = self.base
+                    self.show(self.base)
                     self.news = ""
                 }
             }
@@ -298,10 +315,6 @@ impl Model<Msg, ()> for State {
     }
 
     fun body(self, cx: Context<Msg, ()>) -> View {
-        let rendered = self.rendering(cx)
-        let source = text_editor(cx.bind(self.source, Msg.Edit), placeholder: "The file's text")
-            .line_numbers()
-            .id("source")
         return vstack(spacing: 6, alignment: .Leading) {
             self.toolbar(cx)
             if let Some(t) = self.theirs {
@@ -311,13 +324,13 @@ impl Model<Msg, ()> for State {
                 }
             }
             match self.mode {
-                Rendered => rendered
-                Source => source
+                Rendered => self.rendering(cx)
+                Source => self.source_view(cx)
                 // side by side, the divider the user's to move (the split
                 // keeps its position itself)
                 Both => split(axis: .Horizontal, at: 0.5) {
-                    source.frame(min_width: 120)
-                    rendered.frame(min_width: 120)
+                    self.source_view(cx).frame(min_width: 120)
+                    self.rendering(cx).frame(min_width: 120)
                 }
             }
         }
@@ -328,10 +341,15 @@ impl Model<Msg, ()> for State {
 }
 
 impl State {
+    fun source_view(self, cx: Context<Msg, ()>) -> View {
+        return text_editor(cx.bind(self.source, Msg.Edit), placeholder: "The file's text")
+            .line_numbers()
+            .id("source")
+    }
+
     // The rendering of `shown`: references that name nothing struck.
     fun rendering(self, cx: Context<Msg, ()>) -> View {
-        let s = shown_of(self.shown, self.task)
-        return markdown(marked(s.text, self.names_nothing), on_link: (t) => cx.send(.Link(t)), on_tick: (n) => cx.send(.Tick(n)))
+        return markdown(self.rendered.text, on_link: (t) => cx.send(.Link(t)), on_tick: (n) => cx.send(.Tick(n)))
             .id("rendered")
     }
 
@@ -340,17 +358,15 @@ impl State {
         return hstack(spacing: 8) {
             picker("", cx.bind(self.mode, Msg.Show), [Mode.Rendered, Mode.Source, Mode.Both], mode_title)
                 .picker_style(menu_picker)
-                .frame(width: 150)
+                .frame(width: 130)
                 .id("mode")
                 .tooltip("ctrl+e: the source and back")
             if self.dirty() {
-                hstack(spacing: 4) {
-                    dot()
-                    text("Unsaved")
-                        .font(.Caption)
-                        .foreground(unsaved_color())
-                }
-                .id("unsaved")
+                // the mark alone, its word a tooltip: in a narrow pane the
+                // buttons need the room to keep their words whole
+                dot()
+                    .id("unsaved")
+                    .tooltip("Unsaved changes: ctrl+s saves")
             }
             spacer()
             if self.news.len() > 0 {

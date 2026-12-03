@@ -117,10 +117,16 @@ impl Model<Msg, ()> for State {
                 self.fields.body(cx.map(Msg.Fields))
                 if self.findings.len() > 0 {
                     vstack(spacing: 4, alignment: .Leading) {
-                        for f in self.findings {
+                        // three at most: the file's text needs the room
+                        for f in self.findings[:3] {
                             text(f)
                                 .font(.Caption)
                                 .foreground(.Danger)
+                        }
+                        if self.findings.len() > 3 {
+                            text(f"and {self.findings.len() - 3} more")
+                                .font(.Caption)
+                                .foreground(.SecondaryText)
                         }
                     }
                     .id("findings")

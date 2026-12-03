@@ -14,7 +14,7 @@ from ui import Model, Context, Job, View, light, dark, alert_button
 from core.settings import Settings, default_settings, columns
 from core.task import Task, parse_task
 from core.store import TaskFile, Stamp, Board, task_files, stamp_of
-from core.wiki import Page, page_of, tree_order
+from core.wiki import Page, Index, Resolved, page_of, page_names, resolve, tree_order
 from core.check import Report
 from core.edit import labels_in_use, next_of, new_task, new_page
 from app.jobs import Start, Batch, Created, LoadReports, load, recheck, create_file, check
@@ -175,14 +175,14 @@ impl App {
     // Whether the reference `t` names nothing on this board (a rendering
     // strikes it).
     fun names_nothing(self) -> (str) -> bool {
-        let prefix = self.settings.prefix
-        let tasks = self.tasks
-        let pages = self.pages
-        let exists = exists_below(self.root)
-        return (t) => match destination(prefix, tasks, pages, exists, t) {
-            Stay(why) => why.ends_with("names no task, page or file")
-            _ => false
+        // the index made once: the closure runs for every reference of a
+        // rendering
+        var ids: [str: bool] = [:]
+        for t in self.tasks {
+            ids[t.id] = true
         }
+        let ix = Index { prefix: self.settings.prefix, ids: ids, names: page_names(self.pages), exists: exists_below(self.root) }
+        return (t) => resolve(ix, t) == Resolved.Missing
     }
 
     // The task in the file `key` opened in the pane, its file in the
