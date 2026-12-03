@@ -22,6 +22,7 @@ import tempfile
 import time
 import unittest
 from urllib.parse import unquote, urlparse
+from urllib.request import url2pathname
 
 from ._golden import answered_or_recorded, golden, recorded_examples
 from ._native import CAN_BUILD_NATIVE, SKIP_REASON, assemble, linux_only, shown
@@ -1556,12 +1557,26 @@ class RenameAcidScenarios:
     PROGRAMS = ["examples/ui_counter.my", "examples/structs.my"]
 
     def setUp(self):
-        self.tmp = tempfile.mkdtemp(prefix="myla_rename_")
+        # resolved, as `_uri` makes the documents' URIs: Windows' temporary
+        # directory is an 8.3 short name (`RUNNER~1`), and `--stdlib` names
+        # the copy's library too (MYLA-1382)
+        self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="myla_rename_"))
         self.addCleanup(__import__("shutil").rmtree, self.tmp, True)
         for d in ("examples", "lib"):
             __import__("shutil").copytree(os.path.join(_REPO, d), os.path.join(self.tmp, d))
         self.lib = os.path.join(self.tmp, "lib")
         self.myla = selfhost_tool("main")
+
+    def project_root(self, path):
+        """`--root` and the `src/` of the project (a `myla.toml` above it in
+        examples/, as examples/genbeya_lite) a file belongs to, whose modules
+        import each other from there; none for a lone example."""
+        d = os.path.dirname(path)
+        while len(d) > len(self.tmp):
+            if os.path.exists(os.path.join(d, "myla.toml")):
+                return ["--root", os.path.join(d, "src")]
+            d = os.path.dirname(d)
+        return []
 
     def run_program(self, rel):
         proc = subprocess.run([self.myla, "run", os.path.join(self.tmp, rel), "--stdlib", self.lib],
@@ -1596,7 +1611,8 @@ class RenameAcidScenarios:
             self.assertNotIn("error", reply, (rel, needle))
             touched = []
             for uri, edits in reply["result"]["changes"].items():
-                target = unquote(urlparse(uri).path)
+                # the file's path (on Windows `/C:/...` made `C:\...`)
+                target = url2pathname(urlparse(uri).path) if os.name == "nt" else unquote(urlparse(uri).path)
                 with open(target, encoding="utf-8") as fh:
                     lines = fh.read().split("\n")
                 for e in sorted(edits, key=lambda e: (e["range"]["start"]["line"], e["range"]["start"]["character"]),
@@ -1620,7 +1636,8 @@ class RenameAcidScenarios:
             if os.sep + os.path.join("examples", "errors") + os.sep in path:
                 continue    # the error corpus: files that are meant not to check
             with self.subTest(file=os.path.relpath(path, self.tmp)):
-                proc = subprocess.run([self.myla, "check", path, "--stdlib", self.lib], capture_output=True, text=True)
+                proc = subprocess.run([self.myla, "check", path, *self.project_root(path), "--stdlib", self.lib],
+                                      capture_output=True, text=True)
                 self.assertEqual((proc.returncode, proc.stdout.strip()), (0, "ok"), proc.stderr)
         for rel in self.PROGRAMS:
             self.assertEqual(self.run_program(rel), before[rel], rel)
