@@ -26,6 +26,8 @@ Myla has no private fields or functions yet ([[MYLA-433]]), so the modules' `pub
 | `ui.events` | `Semantic`, `tree_text` |
 | `ui.test` | `TestApp`, `test`, `TEST_FONT` |
 | `ui.preview` | `Preview`, `preview`, `preview_with`, `preview_view` |
+| `ui.dnd` | `DragPayload`, `DropInfo`, `DragState`, `DropState`, `drag_payload`, `drag_source`, `drop_zone`, `dimmed_while_dragged`, `ringed_while_over` |
+| `ui.containers` | `SplitKeep`, `TabState`, `TabItem`, `split`, `tab`, `tabs`, `tree`, `underlined_tab` (and `Axis` of `ui.view`) |
 | `ui.by` | the module itself, as `by` (`ui.by.label("+")`, or `from ui import by`) |
 
 The driver's keys are std.window's: `from std.window import Key, modifiers` ([[MYLA-1242]]).
@@ -108,7 +110,7 @@ Also methods of `View`, for the framework and for tests: `with(m: Mod) -> View` 
 
 `struct Env` is what flows down the tree: `theme: Theme`, `scale: float` (pixels a point), `face: Option<font.Font>`, `font: Font`, `foreground: Option<Color>`, `disabled: bool`, `line_limit: int`, `button_style: (ButtonState) -> View`, `values: [str: str]` (the program's, from `environment`), and `axis`, `hidden`, `styles: Styles` (the other controls' styles) and `now: int64` (the frame clock's time, ns) (internal). A program reads it in `with_env`.
 
-`enum Role { Group, Text, Image, Shape, Button, Toggle, TextField, Slider, Separator, Stepper, Picker, Progress, Link, ScrollView, List, Row }` is what an element is to the semantic tree: `by.role(Role.Button)`.
+`enum Role { Group, Text, Image, Shape, Button, Toggle, TextField, Slider, Separator, Stepper, Picker, Progress, Link, ScrollView, List, Row, Tab, TabList }` is what an element is to the semantic tree: `by.role(Role.Button)`.
 
 ## Controls: `ui.controls`
 
@@ -178,6 +180,46 @@ Not yet: the clipboard ([[MYLA-1215]]), double clicks ([[MYLA-1216]]), an action
 | `grid(columns: int = 2, spacing: int = 8, children: [View] = []) -> View` | Its children in rows of `columns` cells of equal width, each row as high as its tallest cell; not virtual ([[MYLA-1230]]) |
 
 `TestApp.scroll(q, dx, dy)` sends a wheel's steps over an element; `by.role(Role.Row)` finds a list's rows built.
+
+## Drag and drop: `ui.dnd`
+
+A view says what it carries, another what it takes, and a drop is a message ([[MYLA-1304]], [[Architecture/UI#drag-and-drop]]). A press that moves 4 points is a drag (one that doesn't stays a click); the picture of the dragged view follows the pointer above everything; Escape, or a release over nothing or over a target that refuses, changes nothing. The keyboard: Space picks a focused draggable up (a draggable takes the focus), the arrows move it between the targets (up and down: between a list's rows), Space or Enter drops it, Escape puts it back.
+
+| Item | Does |
+| --- | --- |
+| `draggable(kind: str, text: str)` | A method of `View`: the view can be dragged, carrying `kind` (what sort of thing) and `text` (which one: an id); faded while dragged, ringed while focused. In the semantic tree a `draggable` (role `Group`), its label the text, its value `draggable` or `dragging` |
+| `drop_target(accepts: (DragPayload) -> bool, on_drop: (DragPayload, DropInfo) -> Action)` | A method of `View`: the view takes what `accepts` answers yes to; a release over it fires `on_drop`'s action. Ringed in the accent colour while what is over it is taken, in the danger colour while refused. In the tree a `drop`, its value `accepts` or `refuses` during a drag. The innermost target that takes the payload wins, so a list that reorders inside a target that takes other lists' rows works |
+| `reorderable(on_move: (str, int) -> Action, kind: str = "row")` | A method of `View`, on a list: its rows can be dragged, carrying `kind` and their key; dropped in the list, `on_move(key, index)` fires with the index the row takes once moved; a gap opens where it would go, and the list scrolls while the pointer rests near its top or bottom edge. Space on the focused list picks its selected row up; up and down move it |
+| `struct DragPayload { kind: str, text: str }`, `drag_payload(kind: str, text: str) -> DragPayload` | What is dragged |
+| `struct DropInfo { x: float, y: float, index: int }` | Where a drop landed, in points from the target's top left; with a list inside the target, the index a row would take there (else -1) |
+| `drag_source(kind: str, text: str, look: (DragState) -> View) -> View` | A draggable whose look is a function of its state (`.draggable` is `drag_source(kind, text, (s) => dimmed_while_dragged(v, s))`) |
+| `drop_zone(accepts, on_drop, look: (DropState) -> View) -> View` | A target whose look is a function of its state |
+| `struct DragState { dragging: bool, lifted: bool, focused: bool }` | A draggable's state: the source left behind while dragged; `lifted` for the picture that follows the pointer |
+| `struct DropState { active: bool, over: bool, accepts: bool, index: int }` | A target's state: a drag under way, over this target, taken, the index a row would take |
+| `dimmed_while_dragged(v: View, s: DragState) -> View`, `ringed_while_over(v: View, s: DropState) -> View` | The built-in looks |
+
+| `TestApp` method (`ui.dnd`) | Does |
+| --- | --- |
+| `drag(source: Query, to: Query)` | `async`: pressed on `source`, moved past the slop and on to the centre of `to` in steps, released there: the same events a pointer makes |
+| `drag_over(source: Query, to: Query)`, `drop_held()` | The same, held before the release (for a picture of a drag in flight); the release where the pointer is |
+| `drag_to_index(source: Query, to: Query, index: int)`, `drag_over_index(…)` | To where a row would take `index` in the list `to` (a list, or a view around one) |
+| `drag_points(x: float, y: float, tx: float, ty: float)`, `pointer_to(x: float, y: float)` | From and to points; the pointer moved |
+
+## Split panes, tabs and trees: `ui.containers`
+
+[[MYLA-1305]], [[Architecture/UI#split-panes-tabs-and-trees]].
+
+| Item | Does |
+| --- | --- |
+| `split(axis: Axis = .Horizontal, at: float = 0.5, keep: SplitKeep = .Ratio, children: [View] = []) -> View` | Its first two children side by side (`.Vertical`: one over the other), each clipped, a divider of a point between them: the pointer drags it (its hit area 4 points each side), a focused one moves 10 points an arrow, Home and End go to its ends, a double click or Enter puts it back. A pane keeps its size for a proposal of none (`.frame(min_width: 120)`). The position starts at `at` and is the element's own; in the tree a `split` and a `divider` (role `Separator`, its value the leading pane's points). Three panes: a split in a split |
+| `enum SplitKeep { Ratio, Leading, Trailing }` | What a split keeps when it is resized, and what its position means: the proportion of the leading pane (0 to 1), or the leading or the trailing pane's size in points |
+| `split_position(b: Binding<float>)` | A method of `View`, on a split: the position is the binding's, and the divider sets it |
+| `tabs<T: Eq>(selection: Binding<T>, children: [TabItem<T>]) -> View` | A tab bar over the selected tab's content; only that content is built, and what the others' elements kept is gone (D375, proposed). A press on a tab, or an arrow, Home or End while the bar has the focus, sets the binding. In the tree a `tablist` (role `TabList`, its value the selected title) with a `tab` each (role `Tab`, `selected`) |
+| `tab<T>(value: T, title: str, content: () -> View) -> TabItem<T>`, `struct TabItem<T>` | A tab: the value the selection takes, its title, its content as a function (made only while selected) |
+| `tab_style(f: (TabState) -> View)` | A method of `View`, on tabs: each tab's look |
+| `struct TabState { title: str, selected: bool, hovered: bool, pressed: bool, focused: bool }`, `underlined_tab(s: TabState) -> View` | A tab's state; the default look, the title over an accent line while selected |
+| `tree<T, K: Format>(roots: [T], children: (T) -> [T], key: (T) -> K, row: (T) -> View) -> View` | A list (all of a list's modifiers apply) of the roots and, under a node expanded, its children, indented 16 points a level with a disclosure mark; `children` is asked only for expanded nodes and the rows built. A press on a mark toggles its node; on a focused tree with a selection, right expands then goes to the first child, left collapses then goes to the parent, Enter and Space toggle. A mark is a `disclosure` in the tree, its label the node's key, its value `expanded` or `collapsed` |
+| `expansion(b: Binding<[str]>)` | A method of `View`, on a tree: the nodes expanded are the binding's keys (else the element's own) |
 
 ## Bindings: `ui.binding`
 
@@ -341,3 +383,5 @@ An `Env` for them comes from `env(theme, scale, face)` in `ui.view` (not in the 
 - `ui.textfield`: `new_field_state`, `editor_view`, `dots`, `stops_of`, `word_before`, `word_after`, `printable`; `Interaction.field_state`, `put_field`, `field_replace`, `field_move`, `field_press`, `field_drag`, `field_text`, `field_key`; `Engine.place_field`, `editor_ops`.
 - `ui.scroll`: `ScrollSpec` (a scroll view's settings), `ScrollState`, `ScrollWorld` and `scroll_world` (the offsets by element, D359), `ScrollInfo` (a scroll node's handler), `Placed`, `Blit` (pixels to move), `LINE` (a notch, 40 points), `fresh_state`, `clamped`, `revealed`, `bar` (a bar's track and thumb), `scroll_damage` (the damage and the blits between two frames); `Engine.scroll_size`, `rect_where`, `place_scroll`, `bars`; `ScrollWorld.track`, `move_to`, `move_by`, `wheel`, `drag_to`, `press_bar`; `Interaction.scroll_event`.
 - `ui.list`: `ListSpec` (a list's items as closures, D360), `ListInfo`, `RowInfo`; `Matcher.list_rows` (the rows shown built), `Engine.list_size`, `place_list`; `Interaction.pick_row`, `list_press`, `list_key`.
+- `ui.dnd`: `DndKind` (the kinds it adds, `Kind.Dnd`), `DragSpec`, `DropSpec`, `Reorder`, `dnd_tag`, `drag_row` (a list's row made draggable), `SourceInfo`, `TargetInfo`, `DragWorld` and `drag_world` (a drag's state, `ScrollWorld.dnd`; its `reset`), `insertion_index`; `Matcher.dnd_look`; `Engine.dnd_size`, `place_dnd`, `list_drag`, `last_pass`, `drag_layer`, `node_of`, `paint_above` (the picture above everything, until the overlay layer's API replaces it); `Interaction.drag_event`, `source_at`, `holds_its_own_drag`, `drag_start`, `target_at`, `index_in`, `drag_move`, `drag_drop`, `dropped`, `drag_key`, `keyboard_targets`, `aim`, `drag_step`.
+- `ui.containers`: `PaneKind` (the kinds it adds, `Kind.Pane`), `SplitSpec`, `TabBarSpec`, `TabSpec`, `pane_tag`, `TreeSpec` and `TreeRows` (a tree's list, `ListSpec.tree`), `GripInfo`, `TreeInfo`, `PaneWorld` and `pane_world` (the panes' state, `ScrollWorld.panes`), `first_of`, `value_of`; `Matcher.pane_look`, `tree_spec`; `Engine.pane_size`, `place_pane`, `note_tree`, `panes_settled`; `Interaction.pane_event`, `grip_at`, `move_grip`, `disclosure_press`, `toggle`, `tree_key`.
