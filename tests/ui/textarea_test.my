@@ -1,0 +1,408 @@
+// The multi-line editor (MYLA-1302): typing and lines, the caret and the
+// selection across lines (keys, clicks, drags, shift and a click), Up and
+// Down keeping the wanted column, the pages, Home and End on a wrapped
+// row, Enter keeping the indentation, Tab indenting and Escape then Tab
+// leaving, undo and redo grouped on the clock, read-only, the program's
+// value, the semantic tree, and that only the lines shown are built. Each
+// through the test driver's events, on both runners; the pictures are in
+// tests/ui/textarea_pictures_test.my (natively).
+
+import std.test as t
+from std.window import Event, Key, Button, Modifiers, modifiers, no_modifiers
+import ui
+from ui import by, Model, Context, Job, View, TestApp, vstack, text, button, text_editor, Role
+from ui.textarea import AreaState, Pos
+
+#derive(Eq)
+enum Msg { Edit(str), Set(str) }
+
+struct Doc {
+    text: str,
+    edits: int,
+    wrap: bool,
+    numbers: bool,
+    locked: bool,
+    upper: bool,
+}
+
+impl Model<Msg, ()> for Doc {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Edit(s) => {
+                // a program that rewrites what is typed (`upper`)
+                self.text = if self.upper { s.to_upper() } else { s }
+                self.edits += 1
+            }
+            Set(s) => { self.text = s }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 8, alignment: .Leading) {
+            text("Notes")
+            text_editor(cx.bind(self.text, Msg.Edit), placeholder: "Write here")
+                .wraps(self.wrap)
+                .line_numbers(self.numbers)
+                .read_only(self.locked)
+                .id("ed")
+                .frame(width: 240, height: 120)
+            button("Save", cx.send(.Set(self.text)))
+        }
+        .padding(8)
+    }
+}
+
+fun doc(s: str) -> Doc {
+    return Doc { text: s, edits: 0, wrap: true, numbers: false, locked: false, upper: false }
+}
+
+fun app_of(d: Doc) -> TestApp<Doc, Msg, ()> {
+    return ui.test(d, ()).size(280, 200)
+}
+
+fun ctrl() -> Modifiers {
+    return modifiers(false, true, false, false)
+}
+
+fun shift() -> Modifiers {
+    return modifiers(true, false, false, false)
+}
+
+fun ctrl_shift() -> Modifiers {
+    return modifiers(true, true, false, false)
+}
+
+// The editor's state, laid out as it is now.
+fun state(a: TestApp<Doc, Msg, ()>) -> AreaState {
+    var b = a
+    b.fresh()
+    for (_, st) in b.rt.ui.scroll.text.areas.items() {
+        return st
+    }
+    panic("no editor")
+}
+
+// "line:at" of the caret, and of the selection's other end.
+fun caret(a: TestApp<Doc, Msg, ()>) -> str {
+    let s = state(a)
+    return f"{s.caret.line}:{s.caret.at}"
+}
+
+fun anchor(a: TestApp<Doc, Msg, ()>) -> str {
+    let s = state(a)
+    return f"{s.anchor.line}:{s.anchor.at}"
+}
+
+// How many nodes of each kind the editor has now.
+fun count_tag(a: TestApp<Doc, Msg, ()>, tag: str) -> int {
+    var b = a
+    b.fresh()
+    var n = 0
+    for x in b.rt.nodes {
+        if x.tag == tag {
+            n += 1
+        }
+    }
+    return n
+}
+
+// A press and release at `(x, y)` points from the text's top left corner
+// (its first line's), with shift held when `extend`.
+async fun click_at(a: TestApp<Doc, Msg, ()>, x: float, y: float, extend: bool) -> TestApp<Doc, Msg, ()> {
+    var b = a
+    let s = state(b)
+    let px = s.text_x + x
+    let py = s.text_y + y
+    if extend {
+        await b.send(Event.Key(Key.Shift, no_modifiers(), true))
+    }
+    await b.send(Event.PointerMove(px, py))
+    await b.send(Event.PointerButton(Button.Left, true, px, py))
+    await b.send(Event.PointerButton(Button.Left, false, px, py))
+    if extend {
+        await b.send(Event.Key(Key.Shift, shift(), false))
+    }
+    return b
+}
+
+fun lines(n: int) -> str {
+    var xs: [str] = []
+    for i in 0..n {
+        xs.push(f"line {i}")
+    }
+    return xs.join("\n")
+}
+
+#test
+async fun typing_makes_lines() {
+    var a = app_of(doc(""))
+    await a.type_into(by.id("ed"), "one")
+    await a.key(.Enter)
+    await a.send(Event.Text("two"))
+    t.expect_eq(a.model().text, "one\ntwo")
+    t.expect_eq(caret(a), "1:3")
+    t.expect(a.find(by.id("ed")).focused)
+    t.expect_eq(a.find(by.id("ed")).value, "one\ntwo")
+    t.expect_eq(a.find(by.role(Role.TextArea)).label, "Write here")
+}
+
+#test
+async fun the_tree_names_the_caret_line_and_column() {
+    var a = app_of(doc("ab\ncdé"))
+    await a.press(by.id("ed"))
+    await a.key(.End, ctrl())
+    let tree = a.tree()
+    t.expect(tree.contains("text_editor"))
+    // the tree's lines show the value as it is, its line breaks too
+    t.expect(tree.contains("textarea \"Write here\" = \"ab\ncdé\" #ed [focused]"))
+    t.expect(tree.contains("caret \"2:4\""))
+}
+
+#test
+async fun up_and_down_keep_the_wanted_column() {
+    var a = app_of(doc("abcdef\nab\nabcdef"))
+    await a.press(by.id("ed"))
+    await a.key(.Home, ctrl())
+    for _ in 0..5 {
+        await a.key(.Right)
+    }
+    t.expect_eq(caret(a), "0:5")
+    await a.key(.Down)
+    t.expect_eq(caret(a), "1:2")
+    await a.key(.Down)
+    t.expect_eq(caret(a), "2:5")
+    await a.key(.Up)
+    await a.key(.Up)
+    t.expect_eq(caret(a), "0:5")
+    // Up on the first line goes to its start, Down on the last to its end
+    await a.key(.Up)
+    t.expect_eq(caret(a), "0:0")
+    await a.key(.End, ctrl())
+    await a.key(.Down)
+    t.expect_eq(caret(a), "2:6")
+}
+
+#test
+async fun arrows_cross_lines_and_shift_selects_across_them() {
+    var a = app_of(doc("ab\ncd"))
+    await a.press(by.id("ed"))
+    await a.key(.Home, ctrl())
+    await a.key(.End)
+    await a.key(.Right)
+    t.expect_eq(caret(a), "1:0")
+    await a.key(.Left)
+    t.expect_eq(caret(a), "0:2")
+    await a.key(.Down, shift())
+    t.expect_eq(anchor(a), "0:2")
+    t.expect_eq(caret(a), "1:2")
+    // typing replaces the selection across the line break
+    await a.send(Event.Text("X"))
+    t.expect_eq(a.model().text, "abX")
+    // ctrl+a selects all; Backspace removes it
+    await a.key(.Char('a'), ctrl())
+    await a.key(.Backspace)
+    t.expect_eq(a.model().text, "")
+}
+
+#test
+async fun backspace_and_delete_join_lines() {
+    var a = app_of(doc("ab\ncd"))
+    await a.press(by.id("ed"))
+    await a.key(.Home, ctrl())
+    await a.key(.Down)
+    await a.key(.Home)
+    await a.key(.Backspace)
+    t.expect_eq(a.model().text, "abcd")
+    t.expect_eq(caret(a), "0:2")
+    await a.key(.Enter)
+    await a.key(.Left)
+    await a.key(.Delete)
+    t.expect_eq(a.model().text, "abcd")
+    // ctrl+Backspace takes a word
+    await a.key(.End)
+    await a.send(Event.Text(" efg"))
+    await a.key(.Backspace, ctrl())
+    t.expect_eq(a.model().text, "abcd ")
+}
+
+#test
+async fun enter_keeps_the_indentation() {
+    var a = app_of(doc("    if x {"))
+    await a.press(by.id("ed"))
+    await a.key(.End, ctrl())
+    await a.key(.Enter)
+    await a.send(Event.Text("y"))
+    t.expect_eq(a.model().text, "    if x {\n    y")
+}
+
+#test
+async fun tab_indents_and_escape_then_tab_leaves() {
+    var a = app_of(doc("a\nb\nc"))
+    await a.press(by.id("ed"))
+    await a.key(.Home, ctrl())
+    // Tab inserts spaces to the next stop
+    await a.key(.Tab)
+    t.expect_eq(a.model().text, "    a\nb\nc")
+    t.expect(a.find(by.id("ed")).focused)
+    // a selection over lines is indented, and outdented with shift+Tab
+    await a.key(.Down, shift())
+    await a.key(.Tab)
+    t.expect_eq(a.model().text, "        a\n    b\nc")
+    await a.key(.Tab, shift())
+    await a.key(.Tab, shift())
+    t.expect_eq(a.model().text, "a\nb\nc")
+    // Escape, then Tab: the focus leaves
+    await a.key(.Escape)
+    await a.key(.Tab)
+    t.expect(!a.find(by.id("ed")).focused)
+    t.expect_eq(a.model().text, "a\nb\nc")
+}
+
+#test
+async fun clicks_place_the_caret_and_shift_extends() {
+    var a = app_of(doc("hello\nworld"))
+    let row = state(a).row
+    a = await click_at(a, 0.5, row * 1.5, false)
+    t.expect_eq(caret(a), "1:0")
+    t.expect(a.find(by.id("ed")).focused)
+    a = await click_at(a, 200.0, 2.0, true)
+    t.expect_eq(anchor(a), "1:0")
+    t.expect_eq(caret(a), "0:5")
+    // below the last line: its end
+    a = await click_at(a, 1.0, row * 3.0, false)
+    t.expect_eq(caret(a), "1:5")
+}
+
+#test
+async fun a_drag_selects_across_lines() {
+    var a = app_of(doc("hello\nworld\nagain"))
+    let s = state(a)
+    let x0 = s.text_x + 0.5
+    let y0 = s.text_y + 2.0
+    await a.send(Event.PointerMove(x0, y0))
+    await a.send(Event.PointerButton(Button.Left, true, x0, y0))
+    await a.send(Event.PointerMove(x0 + 200.0, y0 + s.row))
+    await a.send(Event.PointerButton(Button.Left, false, x0 + 200.0, y0 + s.row))
+    t.expect_eq(anchor(a), "0:0")
+    t.expect_eq(caret(a), "1:5")
+}
+
+#test
+async fun undo_groups_typing_by_words_and_pauses() {
+    var a = app_of(doc(""))
+    await a.type_into(by.id("ed"), "a")
+    await a.send(Event.Text("b"))
+    await a.send(Event.Text(" "))
+    await a.send(Event.Text("c"))
+    // a pause on the clock starts a new group
+    a.advance(2000)
+    await a.send(Event.Text("d"))
+    t.expect_eq(a.model().text, "ab cd")
+    await a.key(.Char('z'), ctrl())
+    t.expect_eq(a.model().text, "ab c")
+    await a.key(.Char('z'), ctrl())
+    t.expect_eq(a.model().text, "ab")
+    await a.key(.Char('z'), ctrl())
+    t.expect_eq(a.model().text, "")
+    await a.key(.Char('z'), ctrl_shift())
+    t.expect_eq(a.model().text, "ab")
+    await a.key(.Char('y'), ctrl())
+    t.expect_eq(a.model().text, "ab c")
+    // an edit drops what could be redone
+    await a.send(Event.Text("!"))
+    await a.key(.Char('y'), ctrl())
+    t.expect_eq(a.model().text, "ab c!")
+}
+
+#test
+async fun read_only_selects_but_does_not_edit() {
+    var d = doc("fixed\ntext")
+    d.locked = true
+    var a = app_of(d)
+    await a.type_into(by.id("ed"), "x")
+    await a.key(.Enter)
+    await a.key(.Backspace)
+    t.expect_eq(a.model().text, "fixed\ntext")
+    t.expect_eq(a.model().edits, 0)
+    await a.key(.Char('a'), ctrl())
+    t.expect_eq(anchor(a), "0:0")
+    t.expect_eq(caret(a), "1:4")
+    // Tab leaves a read-only editor at once
+    await a.key(.Tab)
+    t.expect(!a.find(by.id("ed")).focused)
+}
+
+#test
+async fun the_program_value_wins_when_it_changes() {
+    var d = doc("")
+    d.upper = true
+    var a = app_of(d)
+    await a.type_into(by.id("ed"), "ab")
+    t.expect_eq(a.model().text, "AB")
+    t.expect_eq(a.find(by.id("ed")).value, "AB")
+    // the model's echo of what was typed keeps the caret where it is
+    var e = app_of(doc("one\ntwo"))
+    await e.press(by.id("ed"))
+    await e.key(.Home, ctrl())
+    await e.key(.Right)
+    await e.send(Event.Text("x"))
+    t.expect_eq(caret(e), "0:2")
+    t.expect_eq(e.model().text, "oxne\ntwo")
+}
+
+#test
+async fun only_the_lines_shown_are_built() {
+    var a = app_of(doc(lines(5000)))
+    let built = count_tag(a, "line")
+    // 120 points of rows of about 17: eight or nine shown, a margin each way
+    t.expect(built > 5 && built < 20)
+    await a.press(by.id("ed"))
+    await a.key(.End, ctrl())
+    t.expect_eq(caret(a), "4999:9")
+    t.expect(count_tag(a, "line") < 20)
+    t.expect(state(a).lines.len() == 5000)
+    await a.send(Event.Text("!"))
+    t.expect(a.model().text.ends_with("line 4999!"))
+}
+
+#test
+async fun page_down_moves_a_page_of_rows() {
+    var a = app_of(doc(lines(100)))
+    await a.press(by.id("ed"))
+    await a.key(.Home, ctrl())
+    await a.key(.PageDown)
+    let s = state(a)
+    let page = ((s.view.height / s.row).floor() as int) - 1
+    t.expect_eq(s.caret.line, page)
+    await a.key(.PageUp)
+    t.expect_eq(state(a).caret.line, 0)
+}
+
+#test
+async fun home_and_end_go_by_the_wrapped_row() {
+    var a = app_of(doc("one two three four five six seven eight nine ten eleven twelve"))
+    await a.press(by.id("ed"))
+    await a.key(.Home, ctrl())
+    let s = state(a)
+    t.expect(s.rows[0] > 1)
+    await a.key(.End)
+    let c = state(a).caret.at
+    t.expect(c > 0 && c < 60)
+    await a.key(.Down)
+    await a.key(.Home)
+    t.expect(state(a).caret.at > c)
+}
+
+#test
+async fun without_wrapping_the_view_scrolls_sideways_to_the_caret() {
+    var d = doc("a very long line that goes on and on and on, well past the editor's right edge")
+    d.wrap = false
+    var a = app_of(d)
+    await a.press(by.id("ed"))
+    await a.key(.End)
+    let s = state(a)
+    t.expect_eq(s.rows[0], 1)
+    let value = a.find(by.id("ed"))
+    t.expect(s.text_x < s.view.x)
+}

@@ -1,0 +1,162 @@
+// Styled text (MYLA-1306, docs/Architecture/UI.md): runs of text, each with
+// a size, a weight, a slant, a colour, a background, a strike, an underline
+// and an optional link, broken into lines together as one paragraph, and
+// the glyphs' drawing operation the editor (ui/textarea.my) shares.
+//
+// std.font lays out one font at one size a call, so a paragraph of runs is
+// broken into lines here: by std.unicode's line-break opportunities across
+// the whole paragraph, each run measured with its own font and size, the
+// pieces of a line placed on one baseline (the tallest ascent). The test
+// font has no italic face and the environment carries one face, so a bold
+// run is drawn twice a fraction of a pixel apart and an italic run's glyph
+// outlines are sheared ("synthesized", as a browser does without the face).
+
+import std.draw as draw
+import std.font as font
+import std.image as image
+from std.draw import Paint, FillRule
+from std.vector32 import vec2, vec3
+from std.matrix32 import Mat3, mat3, translation2d, scaling2d
+from .geometry import Rect, Size, Proposal, rect, size
+from .view import View, Kind, Env, Role
+from .layout import Engine, Op, Handler
+from .element import Matcher
+from .paint import Painter
+
+// Glyphs laid out by std.font, drawn with their layout's top left corner at
+// `(x, y)` points (internal; `Op.Glyphs`). `layout` is at the device's
+// scale `scale`; `bold` draws them again that many device pixels to the
+// right, `slant` shears them (an italic: x moved by `slant` times the
+// height above the baseline). `text` is what the bitmap font draws when the
+// window has no font; `width` and `height` are the box in points.
+#derive(Eq)
+pub struct GlyphRun {
+    text: str,
+    layout: font.TextLayout,
+    x: float,
+    y: float,
+    scale: float,
+    color: image.Color,
+    bold: float,
+    slant: float,
+    width: float,
+    height: float,
+}
+
+pub fun glyph_run(text: str, l: font.TextLayout, x: float, y: float, k: float, c: image.Color) -> GlyphRun {
+    return GlyphRun { text: text, layout: l, x: x, y: y, scale: k, color: c, bold: 0.0, slant: 0.0,
+                      width: (l.width as float) / k, height: (l.height as float) / k }
+}
+
+impl GlyphRun {
+    // The run drawn `(dx, dy)` points away.
+    fun moved(self, dx: float, dy: float) -> GlyphRun {
+        var g = self
+        g.x = self.x + dx
+        g.y = self.y + dy
+        return g
+    }
+
+    // Where it draws, in points, with room for the glyphs' overhang.
+    fun bounds(self) -> Rect {
+        let over = self.slant.abs() * self.height + self.bold / self.scale
+        return rect(self.x - 2.0, self.y - 2.0, self.width + 4.0 + over, self.height + 4.0)
+    }
+}
+
+// The shear of an italic in pixels, y down: x moved left by `s` times y
+// (so right above the baseline, where y is negative).
+fun shear(s: float32) -> Mat3 {
+    return mat3(vec3(1.0f32, 0.0f32, 0.0f32), vec3(-s, 1.0f32, 0.0f32), vec3(0.0f32, 0.0f32, 1.0f32))
+}
+
+impl Painter {
+    // A glyph run painted: through the glyph cache, again `bold` pixels on
+    // for a bold run, and an italic's outlines sheared and filled one by
+    // one (not cached: about 12 µs a glyph).
+    fun paint_glyphs(var self, g: GlyphRun) {
+        let k = self.scale
+        let x = (g.x * k) as float32
+        let y = (g.y * k) as float32
+        let paint = Paint.Solid(g.color)
+        let Some(f) = self.face else {
+            self.canvas.text_bitmap(g.text, (g.x * k).round() as int, (g.y * k).round() as int, g.color, ((g.layout.px as float) / 10.0).round().max(1.0) as int)
+            return
+        }
+        if g.slant != 0.0 {
+            let clip = self.canvas.clip_bounds()
+            let s = f.scale(g.layout.px)
+            let sh = shear(g.slant as float32)
+            let strikes = if g.bold > 0.0 { [0.0f32, g.bold as float32] } else { [0.0f32] }
+            for p in g.layout.glyphs {
+                let Some(o) = f.outline(p.glyph) else {
+                    continue
+                }
+                for dx in strikes {
+                    let place = translation2d(vec2(x + p.x + dx, y + p.y)) * sh * scaling2d(vec2(s, -s))
+                    let m = draw.rasterize_clipped(o.transformed(place), clip, FillRule.NonZero)
+                    if m.image.width > 0 {
+                        self.canvas.fill_mask(m, paint)
+                    }
+                }
+            }
+            return
+        }
+        let Some(cache) = self.cache else {
+            return
+        }
+        var gc = cache
+        let ms = gc.masks(g.layout, x, y)
+        self.canvas.fill_masks(ms, paint)
+        if g.bold > 0.0 {
+            let more = gc.masks(g.layout, x + (g.bold as float32), y)
+            self.canvas.fill_masks(more, paint)
+        }
+        self.cache = Some(gc)
+    }
+}
+
+// ---- documents' state (filled in by the rich text views) --------------------
+
+// What a rich text view keeps by element (internal).
+pub struct DocState {
+    heights: [float],
+}
+
+// The parts of rich text (`Kind.Rich`, internal).
+pub enum RichPart {
+    Para(int)
+}
+
+pub fun rich_tag(r: RichPart) -> str {
+    return match r {
+        Para(_) => "rich_text"
+    }
+}
+
+// What placing a rich text part gives its node (internal).
+pub struct RichPlaced {
+    pre: [Op],
+    post: [Op],
+    role: Role,
+    label: str,
+    value: str,
+    handler: Handler,
+    focusable: bool,
+}
+
+impl Matcher {
+    fun rich_resolve(self, v: View, r: RichPart, eid: int, e: Env) -> View {
+        return v
+    }
+}
+
+impl Engine {
+    fun rich_size(var self, r: RichPart, kids: [View], e: Env, p: Proposal) -> Size {
+        return size(0.0, 0.0)
+    }
+
+    fun place_rich(var self, v: View, r: RichPart, kids: [View], e: Env, cur: Rect, index: int, depth: int, clip: Rect) -> RichPlaced {
+        return RichPlaced { pre: [], post: [], role: Role.Group, label: "", value: "", handler: Handler.Inert, focusable: false }
+    }
+}

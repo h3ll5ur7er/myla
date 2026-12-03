@@ -15,6 +15,7 @@ from .layout import Engine, Node, Op, Outline, Handler, TextRun
 from .events import Interaction, find
 from .paint import device, op_bounds, node_bounds, merged, damage
 from .list import ListInfo
+from .textarea import TextWorld, text_world
 
 // Which ways a scroll view scrolls.
 #derive(Eq, Hash)
@@ -65,11 +66,12 @@ pub struct ScrollWorld {
     picks: [int: (int, int)],
     mods: Modifiers,
     again: bool,
+    text: TextWorld,
 }
 
 pub fun scroll_world() -> ScrollWorld {
     return ScrollWorld { states: [:], px: -1.0, py: -1.0, drag: 0, drag_y: true, grab: 0.0, grab_offset: 0.0, hot: [],
-                         lists: [:], picks: [:], mods: no_modifiers(), again: false }
+                         lists: [:], picks: [:], mods: no_modifiers(), again: false, text: text_world() }
 }
 
 // A scroll view's node's handler: its element and offset (internal).
@@ -609,6 +611,7 @@ fun moved_op(op: Op, dx: float, dy: float) -> Op {
         Shadow(o, blur, x, y, c) => Op.Shadow(moved_outline(o, dx, dy), blur, x, y, c)
         PushClip(o) => Op.PushClip(moved_outline(o, dx, dy))
         PushLayer(x, r) => Op.PushLayer(x, r.moved(dx, dy))
+        Glyphs(g) => Op.Glyphs(g.moved(dx, dy))
         other => other
     }
 }

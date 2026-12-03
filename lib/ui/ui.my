@@ -18,3 +18,4 @@ pub from .events import Semantic, tree_text
 pub from .test import TestApp, test, TEST_FONT
 pub import .by as by
 pub from .preview import Preview, preview, preview_with, preview_view
+pub from .textarea import text_editor, framed_editor, plain_editor, TextEditorState
