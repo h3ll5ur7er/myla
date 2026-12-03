@@ -1,0 +1,67 @@
+// A column of the board: one workflow state, its count, and its cards as
+// a list that builds only the cards it shows (760 tasks, 600 of them done:
+// D360's list). A component: its state is the cards it is given and the
+// one selected; its one message selects a card (by the arrows or a click),
+// which the board's parent also reads, to open the task.
+
+import ui
+from ui import Model, Context, Job, View, Color, vstack, hstack, text, spacer, list, empty
+from views.card import CardInfo, CARD_HEIGHT, card
+
+// The column's state: its workflow state, its cards (the parent sets them
+// when the tasks or the filter change), the key of the selected card ("" for
+// none).
+pub struct State {
+    status: str,
+    cards: [CardInfo],
+    selected: str,
+}
+
+#derive(Eq)
+pub enum Msg {
+    Select(str)
+}
+
+pub fun column_of(status: str, cards: [CardInfo]) -> State {
+    return State { status: status, cards: cards, selected: "" }
+}
+
+// A row's height: a card and the space between two.
+pub const ROW: int = CARD_HEIGHT + 8
+
+impl Model<Msg, ()> for State {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Select(key) => { self.selected = key }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        let sel = self.selected
+        return vstack(spacing: 6, alignment: .Leading) {
+            hstack(spacing: 6) {
+                text(self.status)
+                    .font(.Headline)
+                text(f"{self.cards.len()}")
+                    .font(.Caption)
+                    .foreground(.SecondaryText)
+                    .padding(h: 6, v: 1)
+                    .background(.Control)
+                    .corner_radius(8)
+                spacer()
+            }
+            .padding(h: 6, v: 4)
+            if self.cards.len() == 0 {
+                text("No tasks")
+                    .font(.Callout)
+                    .foreground(.SecondaryText)
+                    .padding(h: 6, v: 8)
+            }
+            list(self.cards, (c) => c.key) { (c) => card(c, c.key == sel).padding(h: 4, v: 4) }
+                .row_height(ROW)
+                .selection(cx.bind(self.selected, Msg.Select))
+                .id(f"column-{self.status}")
+        }
+    }
+}

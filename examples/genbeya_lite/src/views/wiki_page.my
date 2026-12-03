@@ -1,0 +1,101 @@
+// A wiki page: its title, its text (plain until text can be rendered from
+// Markdown: SEAM, wave 2, MYLA-1306) and its references as buttons below.
+// A component with a job of its own: opening a page reads its file in a
+// job, whose answer comes back through the context the app gave it
+// (`cx.map(Msg.Page)`), so the app never sees the reading.
+
+import std.fs as fs
+import ui
+from ui import Model, Context, Job, View, vstack, text, divider, scroll_view, progress_indeterminate
+from core.links import links_in
+from views.references import references
+
+pub struct State {
+    // below the wiki root, without `.md`; "" for none
+    path: str,
+    title: str,
+    text: str,
+    loading: bool,
+    error: str,
+}
+
+#derive(Eq)
+pub enum Msg {
+    // the page `path`, whose file is `file`, opened
+    Open(str, str, str)
+    Read(str, Result<str, str>)
+    Follow(str)
+}
+
+pub fun no_page() -> State {
+    return State { path: "", title: "", text: "", loading: false, error: "" }
+}
+
+// A file's text, or why it can't be read.
+pub fun read_page(file: str) -> Result<str, str> {
+    return match fs.read_to_string(file) {
+        Ok(t) => Ok(t)
+        Err(e) => Err(f"{file}: {e}")
+    }
+}
+
+impl Model<Msg, ()> for State {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Open(path, title, file) => {
+                self.path = path
+                self.title = title
+                self.text = ""
+                self.error = ""
+                self.loading = true
+                let p = path
+                return [cx.perform(async () => read_page(file), (r) => Msg.Read(p, r))]
+            }
+            Read(path, r) => {
+                // an answer for a page left since is dropped
+                if path == self.path {
+                    self.loading = false
+                    match r {
+                        Ok(t) => { self.text = t }
+                        Err(e) => { self.error = e }
+                    }
+                }
+            }
+            // the app follows references
+            Follow(_) => {}
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        if self.path.len() == 0 {
+            return text("Pick a page.")
+                .foreground(.SecondaryText)
+                .padding(16)
+                .fill(alignment: .Top)
+        }
+        return scroll_view(spacing: 0) {
+            vstack(spacing: 10, alignment: .Leading) {
+                text(self.title)
+                    .font(.Title)
+                text(self.path)
+                    .font(.Caption)
+                    .foreground(.SecondaryText)
+                divider()
+                if self.loading {
+                    progress_indeterminate()
+                }
+                if self.error.len() > 0 {
+                    text(self.error).foreground(.Danger)
+                }
+                text(self.text.trim())
+                    .font(.Callout)
+                    .id("page-text")
+                references(links_in(self.text, 0), (target) => cx.send(.Follow(target)))
+            }
+            .padding(16)
+            .frame(max_width: ui.INFINITY, alignment: .TopLeading)
+        }
+        .id("wiki-page")
+    }
+}

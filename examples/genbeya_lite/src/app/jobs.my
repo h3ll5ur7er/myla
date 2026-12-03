@@ -1,0 +1,108 @@
+// The app's work that takes time, as jobs (D354: `update` never waits).
+// Loading posts as it goes: the settings and the files first, then the
+// tasks in batches, so the board fills while the rest is read; then the
+// board check. A save writes one file through the store and answers with
+// the result.
+
+import std.task as task
+import ui
+from ui import Job, Sender, job
+from core.settings import Settings
+from core.store import TaskFile, Loaded, Stamp, SaveError, read_settings, task_files, wiki_pages, read_task, read_sources, index_of, save
+from core.wiki import Page, tree_order
+from core.check import Report, check_board
+
+// How many tasks a batch carries: the board is rebuilt once a batch.
+pub const BATCH: int = 64
+
+// The start of a load: the settings, the files to read, the pages.
+pub struct Start {
+    settings: Settings,
+    files: [TaskFile],
+    pages: [Page],
+}
+
+// A batch of tasks read, and the files that didn't read as tasks.
+pub struct Batch {
+    loaded: [Loaded],
+    problems: [str],
+}
+
+// Where a load reports: what it found to read, each batch, the end (the
+// board check's report), or why it couldn't start.
+pub struct LoadReports {
+    started: Sender<Start>,
+    arrived: Sender<Batch>,
+    checked: Sender<Report>,
+    failed: Sender<str>,
+}
+
+// The board at `root` read, reported as it goes.
+pub fun load(root: str, to: LoadReports) -> Job {
+    return job(async () => {
+        await load_steps(root, to)
+    })
+}
+
+async fun load_steps(root: str, to: LoadReports) {
+    let s = match read_settings(root) {
+        Ok(s) => s
+        Err(e) => {
+            await to.failed.post(e)
+            return
+        }
+    }
+    let files = match task_files(root, s) {
+        Ok(fs) => fs
+        Err(e) => {
+            await to.failed.post(e)
+            return
+        }
+    }
+    let pages = tree_order(wiki_pages(root, s).unwrap_or([]))
+    await to.started.post(Start { settings: s, files: files, pages: pages })
+    var batch = Batch { loaded: [], problems: [] }
+    for f in files {
+        match read_task(root, f) {
+            Ok(l) => batch.loaded.push(l)
+            Err(e) => batch.problems.push(e)
+        }
+        if batch.loaded.len() + batch.problems.len() >= BATCH {
+            await to.arrived.post(batch)
+            batch = Batch { loaded: [], problems: [] }
+            // the UI task's turn, on a single worker too
+            await task.yield()
+        }
+    }
+    await to.arrived.post(batch)
+    await to.checked.post(check(root, s, files, pages))
+}
+
+// The board check of the files `files` at `root`.
+pub fun check(root: str, s: Settings, files: [TaskFile], pages: [Page]) -> Report {
+    return check_board(s, read_sources(root, files), index_of(root, s, pages))
+}
+
+// The board checked again (after a save), as a job: the latest wins.
+pub fun recheck(root: str, s: Settings, files: [TaskFile], pages: [Page], to: Sender<Report>) -> Job {
+    return ui.keyed_job("check", async () => {
+        await to.post(check(root, s, files, pages))
+    })
+}
+
+// What a save answers: the file, the text written (or meant to be), and
+// the new stamp or why it didn't happen.
+pub struct Saved {
+    path: str,
+    was: str,
+    text: str,
+    result: Result<Stamp, SaveError>,
+}
+
+// `text` written to the file `path` at `root`, which must still hold
+// `was`.
+pub fun save_file(root: str, path: str, was: str, text: str, to: Sender<Saved>) -> Job {
+    return job(async () => {
+        await to.post(Saved { path: path, was: was, text: text, result: save(root, path, was, text) })
+    })
+}
