@@ -315,7 +315,11 @@ class LanguageServer(LspRequestHelpers, unittest.TestCase):
         self.assertIn("ui", labels)
         uri = self.open("import ui.\n", "three.my")
         labels = [i["label"] for i in self.at("textDocument/completion", uri, 0, 10)["items"]]
-        self.assertEqual(sorted(labels), ["app", "view", "widgets"])
+        # the library given and the copy the server carries are both offered
+        # (as for std): since lib/ui exists, the carried one has modules of
+        # its own beside this fixture's three
+        self.assertLessEqual({"app", "view", "widgets"}, set(labels))
+        self.assertEqual(len(labels), len(set(labels)), "a module offered twice")
 
 
 def build_with_library(work: str, lib: str, relpath: str, name: str) -> str:
