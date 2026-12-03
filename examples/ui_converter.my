@@ -10,7 +10,7 @@ import std.process as process
 import std.num as num
 import std.window as window
 import ui
-from ui import Model, Context, Job, View, Color, vstack, hstack, text, button, text_field, spacer
+from ui import Model, Context, Job, View, Color, vstack, hstack, text, button, text_field, spacer, picker
 from ui import options, run_on, run_with, context_for_tests
 
 // What is converted: the units on the left and the right, and the
@@ -114,12 +114,8 @@ impl Model<Msg, ()> for Converter {
         return vstack(spacing: 12, alignment: .Leading) {
             text("Convert")
                 .font(.Title)
-            // a segmented picker is MYLA-1186; until then a row of buttons
-            hstack(spacing: 6) {
-                for q in [Quantity.Temperature, Quantity.Length, Quantity.Weight] {
-                    button(units(q).0 + " / " + units(q).1, cx.send(.Pick(q)))
-                        .disabled(q == self.quantity)
-                }
+            picker("Quantity", cx.bind(self.quantity, Msg.Pick), [Quantity.Temperature, Quantity.Length, Quantity.Weight]) { (q) =>
+                units(q).0 + " / " + units(q).1
             }
             hstack {
                 text_field(a, cx.bind(self.left, Msg.Left))
@@ -178,9 +174,8 @@ async fun main() {
         return
     }
     var w = window.headless(420, 200, 1.0)
-    // the first Tab focuses the first button that takes input (the disabled
-    // one doesn't), the third the left field
-    for line in ["key tab down", "key tab down", "key tab down", "text 100"] {
+    // the first Tab focuses the picker, the second the left field
+    for line in ["key tab down", "key tab down", "text 100"] {
         if let Ok(e) = window.parse_event(line) {
             w.inject(e)
         }
