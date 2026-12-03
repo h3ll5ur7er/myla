@@ -1,17 +1,32 @@
 # Decisions
 
-The locked design decisions, newest first: the first ones while the language was designed (June 2026), the later ones as it grew (to D348 in December 2026). They are the "why" behind the rules on the [[Language]] pages. A decision is settled: changing one means adding a new numbered decision that supersedes it, not editing the old entry, which gets an italic note naming the new one. An entry may gain a dated clause when a later task applies its decision to a case it left out, as D170 did for bounds.
+The locked design decisions, newest first: the first ones while the language was designed (June 2026), the later ones as it grew (to D363 in December 2026). They are the "why" behind the rules on the [[Language]] pages. A decision is settled: changing one means adding a new numbered decision that supersedes it, not editing the old entry, which gets an italic note naming the new one. An entry may gain a dated clause when a later task applies its decision to a case it left out, as D170 did for bounds.
 
 Links in the early entries point at the design documents in [[Archive]], where those decisions are discussed in detail; the later entries link their tasks.
 
 ## Adding a decision
 
-Add a row at the top with the next number (D349, …; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D364, …; D349 to D363 are round 9's, proposed until the owner accepts them; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
 | # | Date | Decision | Changed by |
 | --- | --- | --- | --- |
+| [D363](#d363) | 2026-12-03 | A variant as a function value has its own function type in a generic call |  |
+| [D362](#d362) | 2026-12-03 | Only the entry file's entry point is the program's |  |
+| [D361](#d361) | 2026-12-03 | A window's waker |  |
+| [D360](#d360) | 2026-12-03 | A list keeps its items and two closures and builds only the rows shown |  |
+| [D359](#d359) | 2026-12-03 | A scroll view's offset is interaction state kept by element, and scrolling moves pixels |  |
+| [D358](#d358) | 2026-12-03 | The text field's model |  |
+| [D357](#d357) | 2026-12-03 | A control's style is a function of its state |  |
+| [D356](#d356) | 2026-12-03 | `let _ = e` binds nothing |  |
+| [D355](#d355) | 2026-12-02 | The test driver runs a model without a window and without real time |  |
+| [D354](#d354) | 2026-12-02 | The app loop is a model with messages, owned by one UI task |  |
+| [D353](#d353) | 2026-12-02 | An element's identity is its key, else its position among the unkeyed siblings of its kind |  |
+| [D352](#d352) | 2026-12-02 | Layout is SwiftUI's propose, answer and place, in whole points at the API |  |
+| [D351](#d351) | 2026-12-02 | A view is one non-generic `View` struct |  |
+| [D350](#d350) | 2026-12-02 | The UI framework is a second library under the library root, `ui/` beside `std/`, without std's privileges |  |
+| [D349](#d349) | 2026-12-02 | `myla run` builds the program and runs it; `myla interp` interprets it |  |
 | [D348](#d348) | 2026-12-02 | std.term keeps its own character widths until strings are Unicode throughout |  |
 | [D346](#d346) | 2026-12-02 | The builtins are one table |  |
 | [D345](#d345) | 2026-12-02 | The page's loop: the browsers' promise integration first, a host-driven export once wasm modules have exports, a worker on a shared buffer only with cross-origin isolation |  |
@@ -350,6 +365,141 @@ Add a row at the top with the next number (D349, …; round 8 gave out D315 to D
 | [D1](#d1) | 2026-06-26 | v0.0 is statically typed, statement-oriented, value-semantics structs, … |  |
 
 ## December 2026
+
+<a id="d363"></a>
+### D363: A variant as a function value has its own function type in a generic call
+
+*2026-12-03*
+
+**Decision.** *(proposed)* ([[MYLA-1192]], extending D319): where a generic function's, method's, struct literal's or variant constructor's parameter is a function type of as many parameters as the variant's payload, and the arguments before it leave that type open, `E.V`, `.V` (its enum the function type's known result) and `Some`/`Ok`/`Err` are the function `(payload) -> E` and solve the type parameters as a named function does: `sender(Msg.Progress)` for `sender<T>(f: (T) -> Msg)`, `xs.map(Msg.Progress)`, `cx.sender(.Found)`. A generic enum's type arguments come from what the parameter's type knows (`apply(1, Some)` with `apply<T, U>(x: T, f: (T) -> U)` is `Option<int>`); what it leaves open is `cannot infer type argument(s) E for 'Result.Ok' as a function: the '(int32) -> U' expected here leaves them open; write a lambda with its parameter's type, or give the call its type arguments`, at the variant. Where no function type is expected (a bare `T`) it stays D319's error
+
+**Rationale.** D319's reading of a variant as "the lambda that calls it" needed a known function type, so the one place where a variant reads best, handing a message's constructor to a generic helper (`cx.sender(Msg.Progress)`), needed `<int>` or a lambda. A named function already solves type parameters by its type; a variant's payload is that type. Arguments still solve left to right, as for lambdas (MYLA-356)
+
+<a id="d362"></a>
+### D362: Only the entry file's entry point is the program's
+
+*2026-12-03*
+
+**Decision.** *(proposed)* ([[MYLA-1191]], refining D10, beside MYLA-360): in a module the program imports, a `#main` function, or one named `main`, is an ordinary function (callable where it is `pub`); `check`, `interp`, `build`/`run`, `test` (interpreted and native) and the language server read the entry point from the file they were given only. A file with no entry point of its own has none, whatever it imports. The attribute's own errors in an imported module (`'#main' takes no arguments`, a generic `#main`) are reported when that module is the entry
+
+**Rationale.** As an imported module's `#test` cases aren't the program's (MYLA-360): a module that runs on its own (an example, a tool with a `#main`) can be imported for its functions without its entry point colliding with the importer's
+
+<a id="d361"></a>
+### D361: A window's waker
+
+*2026-12-03*
+
+**Decision.** *(proposed)* ([[MYLA-1190]]). A window's waker (MYLA-1190): `w.waker()` gives a `Waker`, a handle any task or actor may keep; `wk.wake()` (synchronous) makes the window's waiting or next `next_event` return `Event.Wake`. Wakes coalesce (never more `Wake`s than `wake()`s, none without one, none lost); a `Wake` comes after events already there and a due frame. Built on `task.Notifier`'s `notify_all` and a listener's generation, the backend's wait a child task that notifies the same notifier: no primitive. lib/ui's senders, jobs and actions wake the UI loop, which sleeps until an event or a wake
+
+**Rationale.** The UI loop has to sleep until a window event or a message; no new primitive, and a wake between looking and waiting is not lost
+
+<a id="d360"></a>
+### D360: A list keeps its items and two closures and builds only the rows shown
+
+*2026-12-03*
+
+**Decision.** *(proposed)* ([[MYLA-1187]]). `list(items, key, row)` keeps its items and two closures (`key_at`, `row_at`), not views. The matcher builds only the rows shown plus a margin of 2, keyed by `f"{key(item)}"`, at one row height. Selection is by key text through `Binding<str>` or `Binding<[str]>`.
+
+**Rationale.** A list's cost must not grow with its length: 100,000 items keep the same 81 elements alive as 1,000
+
+<a id="d359"></a>
+### D359: A scroll view's offset is interaction state kept by element, and scrolling moves pixels
+
+*2026-12-03*
+
+**Decision.** *(proposed)* ([[MYLA-1187]]). A scroll view's offset is interaction state kept by element (`ScrollWorld` in the `Interaction`, lent to the matcher and the layout each rebuild), clamped and rounded to device pixels. A frame where only an offset moved by whole pixels over a plain background moves the pixels (`Canvas.scroll`) and paints the strip that comes in.
+
+**Rationale.** The offset is not the program's state unless it asks; moving pixels costs about a third less than painting the view
+
+<a id="d358"></a>
+### D358: The text field's model
+
+*2026-12-03*
+
+**Decision.** *(proposed)* ([[MYLA-1186]]). The text field's model: byte offsets snapped to grapheme-cluster stops, an anchor and a caret (a selection is their range), the caret blinking 530 ms on the frame clock through the runtime's wake/tick (reset by every edit or move), the model's value replacing the field's text only when it differs from both the last given and the edited value, and a secure field drawing a dot per cluster and moving by clusters only.
+
+**Rationale.** Carets at grapheme clusters as std.font lays them out (D341); a blink a test can advance
+
+<a id="d357"></a>
+### D357: A control's style is a function of its state
+
+*2026-12-03*
+
+**Decision.** *(proposed)* ([[MYLA-1186]]). A control's style is a function of its own state struct (`(ToggleState) -> View`, ...), all of them carried in one `Styles` value in `Env` and changed down the tree by `Mod.Style`; the defaults are written with the public API; a focusable control always keeps room for its focus ring so focus doesn't move the layout.
+
+**Rationale.** [[Project/GUI-plan/Styling]]: a program can read a built-in style and write its own with the same API
+
+<a id="d356"></a>
+### D356: `let _ = e` binds nothing
+
+*2026-12-03*
+
+**Decision.** *(proposed)* it evaluates `e` and drops its value, and may be written any number of times in one block, as D322's way to drop a `Result` on purpose; `var _` the same. `_` was already never readable (a call's placeholder, D104)
+
+**Rationale.** MYLA-1010: D322 names `let _ = …` as the idiom, but a second one in a block was `'_' is already declared in this scope`; Rust's `let _ = …` and Swift's `_ = …` repeat freely
+
+<a id="d355"></a>
+### D355: The test driver runs a model without a window and without real time
+
+*2026-12-02*
+
+**Decision.** *(proposed)* ([[MYLA-1185]]). The test driver runs a model without a window and without real time: actions apply their messages at once, jobs run only in `settle()`, pictures are compared exactly and natively against committed PNGs (`MYLA_PIN_PICTURES=1` accepts)
+
+**Rationale.** Tests that neither sleep nor need a display, with the same bytes on every target ([[Project/GUI-plan/Testing-and-automation]])
+
+<a id="d354"></a>
+### D354: The app loop is a model with messages, owned by one UI task
+
+*2026-12-02*
+
+**Decision.** *(proposed)* ([[MYLA-1184]]). The app loop: a model with messages (`Model<M, D>`: `update(var self, msg, cx) -> [Job]`, `body(self, cx) -> View`); one UI task owns the model and reads the window; one inbox takes messages from actions, senders and jobs; jobs run in a task group, keyed ones cancel their predecessor; dependencies are a value beside the model (`cx.deps`)
+
+**Rationale.** The owner, 2026-12-02: message based first, state local to a view later; closures can not change what they capture (D93), so changes go through messages
+
+<a id="d353"></a>
+### D353: An element's identity is its key, else its position among the unkeyed siblings of its kind
+
+*2026-12-02*
+
+**Decision.** *(proposed)* ([[MYLA-1183]]). Identity: a child with a key is the last frame's child with that key and kind; one without is the unkeyed child at the same position among the unkeyed siblings, if the same kind; else a new element. What an element keeps is stored by its number, not in the views
+
+**Rationale.** What an element keeps (focus, a caret, a scroll offset) has to follow it through a rebuild without the program naming every view
+
+<a id="d352"></a>
+### D352: Layout is SwiftUI's propose, answer and place, in whole points at the API
+
+*2026-12-02*
+
+**Decision.** *(proposed)* ([[MYLA-1182]]). Layout is SwiftUI's propose/answer/place with `Proposal { width, height: Option<float> }`; points are whole (`int`) at the API (`padding(8)`, `frame(width: 120)`, `INFINITY` as a maximum) and `float` inside; boxes snapped to device pixels; spacers are offered space after every other child
+
+**Rationale.** The protocol programs written for SwiftUI expect; whole points and pixel snapping keep pictures the same bytes on every target
+
+<a id="d351"></a>
+### D351: A view is one non-generic `View` struct
+
+*2026-12-02*
+
+**Decision.** *(proposed)* ([[MYLA-1182]]). One non-generic `View` struct (a `Kind` enum with children as `[View]`, a list of `Mod`s in the order applied, attributes); actions erased as `Action { fire: async () -> () }` closures that post to the UI task's inbox
+
+**Rationale.** A generic type per modifier, as SwiftUI has, runs into [[MYLA-624]] and needs trait objects Myla lacks; one type keeps a tree comparable and printable
+
+<a id="d350"></a>
+### D350: The UI framework is a second library under the library root, `ui/` beside `std/`, without std's privileges
+
+*2026-12-02*
+
+**Decision.** *(proposed)* ([[MYLA-1181]], D314, D255). (1) An import whose first segment is `std` or `ui` resolves under the library root only (`--stdlib`, MYLA_STDLIB or the copy the tools carry); a relative import inside `lib/ui` and an absolute `ui.…` reach one module. (2) A module of `ui` is a program's module: read and checked whole (D179 (3)), with the implicit modules, a raw-memory primitive an error in it also as the entry file, other primitives warning. (3) A program's own `ui/` folder or `ui.my` at its root is refused at the import that reaches it, as `std` is, and so is a package named `ui` (`--package`, the manifest, `myla new ui`). (4) The tools carry every `.my` file of `ui/` as text, read only when imported; no parse is carried, as the carried parse is the lazy one std's modules are read with (whether to carry one: [[MYLA-1205]]); files of `ui/` other than modules stay on disk. (5) A target's copies are listed by their path under the root (`std/path`), so a module of `ui` gets one by a line `ui/<name>`
+
+**Rationale.** One root and one rule keep `import ui.app` as plain as `import std.task` with nothing to fetch, and the program, the editor and the project tool find it where they find std. The privileges stay std's because only std talks to the system (D314); refusing the name keeps a program's own `ui/` from being taken for the library's. A parse carried for a module read whole would need the loader to read every body from it, and nothing measures yet what lexing `ui` costs
+
+<a id="d349"></a>
+### D349: `myla run` builds the program and runs it; `myla interp` interprets it
+
+*2026-12-02*
+
+**Decision.** *(proposed)* ([[MYLA-1180]]). `myla run <file> [args]` (and a project's `myla run`) builds as `myla build --checked` does, so that integer overflow traps as under the interpreter, into a cache, and runs the program with the arguments (its `args()[0]` the file as written), this process's standard streams and its exit status; a terminal's Ctrl-C reaches the program, and a program a signal ended ends `myla` with that signal. The cache is `$XDG_CACHE_HOME/myla/run` (else `~/.cache/myla/run`; `%LOCALAPPDATA%\myla\run` on Windows; the temporary directory's `myla-cache/run` without them), a project's `build/run`; an entry per program keyed by the working directory, the file, `--stdlib`, `--root`, `--package` and the target, valid while the tool (its path, size and time) and every source file (by a hash of its text) are unchanged; it keeps its 32 newest entries. A failed build leaves no program a run would take. Where the assembler or linker isn't on PATH, `myla run` says so in a line on stderr and interprets. `myla interp` is the interpreter `myla run` was (`MYLA_SCHED`, `MYLA_TIME`); `myla test` is unchanged, and the REPL and the playground interpret.
+
+**Rationale.** The owner, 2026-12-02: `myla run` as a shorthand for `myla build -o x x.my && ./x`, with another subcommand for the interpreter; a GUI program interpreted paints thousands of times slower than built ([[MYLA-1180]])
 
 <a id="d348"></a>
 ### D348: std.term keeps its own character widths until strings are Unicode throughout
