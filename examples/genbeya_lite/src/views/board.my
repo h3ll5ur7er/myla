@@ -62,6 +62,11 @@ impl Model<Msg, ()> for State {
             for i in 0..self.columns.len() {
                 self.columns[i].body(cx.map((c) => Msg.Column(i, c)))
                     .frame(width: COLUMN_WIDTH, max_height: INFINITY)
+                    // the sideways bar's zone (11 points along the bottom,
+                    // live while the pointer is over the board) stays
+                    // below the cards: a press there moves the board
+                    // (MYLA-1323)
+                    .padding(bottom: 12)
             }
         }
         .id("board")
