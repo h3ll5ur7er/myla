@@ -20,7 +20,7 @@ From this folder, with `build/myla` bootstrapped (`scripts/bootstrap.sh` at the 
 ../../build/myla test                      # every #test of src/ and tests/ (add --native for native code)
 ```
 
-The repository is the first argument without `--` (the working directory by default). The previews of each component are listed and shown with `myla preview` on the file that has them, for example `../../build/myla preview src/views/previews.my --list`, and in the VS Code extension's preview panel.
+The repository is the first argument without `--` (the working directory by default). The previews of each component are listed and shown with `myla preview` on the file that has them, for example `../../build/myla preview src/views/previews.my --root src --list` (the root by hand: MYLA-1325), and in the VS Code extension's preview panel.
 
 ## The code
 
