@@ -1,0 +1,161 @@
+// The app without a display: a headless run that prints a one-line
+// summary (what the burn suite checks), pictures of the window for people
+// who follow by pictures, and the measurements of MYLA-1301 (load, first
+// frame, a wheel's notch, a card selected).
+
+import std.fs as fs
+import std.path as path
+import std.png as png
+import std.font as font
+import std.time as time
+import std.window as window
+import ui
+from ui import TestApp, by, options, run_on
+from core.store import load_board
+from app.model import App, Msg, app_at, app_of
+import views.sidebar as sidebar
+
+// The test font of this repository, looked for from the working directory
+// up (`ui.test` finds it only from the repository's root: MYLA-1321).
+pub fun test_font() -> Option<font.Font> {
+    var dir = "."
+    for _ in 0..6 {
+        let p = path.join(dir, ui.TEST_FONT)
+        if fs.is_file(p) {
+            return font.parse(fs.read_bytes(p).unwrap_or([]), 0).ok()
+        }
+        dir = path.join(dir, "..")
+    }
+    return None
+}
+
+// The board at `root` in a headless window of `w` by `h` points, loaded by
+// the app's own job: the summary of what it shows.
+pub async fun summary(root: str, w: int, h: int) -> str {
+    let win = window.headless(w, h, 1.0)
+    let first = [Msg.Load]
+    let (a, _) = await run_on(app_at(root), (), options().size(w, h), first, win)
+    let epics = a.sidebar.epics.len()
+    let findings = a.findings.values().fold(0, (n, fs) => n + fs.len())
+    let cols = a.board.columns.map<str>((c) => f"{c.status} {c.cards.len()}").join(", ")
+    return f"{a.tasks.len()} tasks in {epics} epics ({cols}), {a.pages.len()} pages, {findings} findings"
+}
+
+// The driver over the board at `root`, loaded, the task in the file
+// `open` opened ("" for none), at `w` by `h` points and scale `k`, with the
+// test font where it is found. (A card is opened in the model, not by a
+// press: a list builds only the cards it shows, and the driver can't post
+// a message, MYLA-1241.)
+pub fun driver(root: str, open: str, w: int, h: int, k: float) -> Result<TestApp<App, Msg, ()>, str> {
+    let b = load_board(root)?
+    var a = app_of(b)
+    if open.len() > 0 {
+        a.open_task(open)
+    }
+    var t = ui.test(a, ())
+    if let Some(f) = test_font() {
+        t.face = Some(f)
+    }
+    return Ok(t.size(w, h).scale(k))
+}
+
+// A picture of the window written to `out`: the board (`what` "board"), a
+// task opened ("task:<file>"), the wiki ("wiki:<title>", a page shown in
+// the tree), in the
+// light or dark look.
+pub async fun picture(root: str, what: str, dark: bool, out: str) -> Result<(), str> {
+    let open = what.strip_prefix("task:").unwrap_or("")
+    var t = driver(root, open, 1280, 800, 2.0)?
+    // a list's first frame builds two rows (MYLA-1322): a frame, a resize
+    let first = t.picture()
+    await t.send(window.Event.Resize(2560, 1600, 2.0))
+    if dark {
+        await t.press(by.label("Dark"))
+    }
+    if what.starts_with("wiki") {
+        await t.press(by.label("Wiki"))
+        if let Some(p) = what.strip_prefix("wiki:") {
+            await t.press(by.text(p))
+        }
+        await t.settle()
+    }
+    return match fs.write_bytes(out, png.encode(t.picture())) {
+        Ok(()) => Ok(())
+        Err(e) => Err(f"{out}: {e}")
+    }
+}
+
+// The measurements, each a line: the load, the first frame, a wheel's
+// notch in the longest column, a card selected (natively; interpreted
+// they are thousands of times slower).
+pub async fun measure(root: str) -> Result<[str], str> {
+    var out: [str] = []
+    let t0 = time.now()
+    let b = load_board(root)?
+    out.push(f"load: {b.tasks.len()} tasks and {b.pages.len()} pages in {t0.elapsed().as_millis()} ms")
+    var t = driver(root, "", 1280, 800, 2.0)?
+    let t1 = time.now()
+    let first = t.picture()
+    out.push(f"first frame (1280x800 points at scale 2): {t1.elapsed().as_millis()} ms")
+    var longest = t.model().board.columns[0]
+    for c in t.model().board.columns {
+        if c.cards.len() > longest.cards.len() {
+            longest = c
+        }
+    }
+    // the board scrolled sideways to its end, so the last column is in view
+    await t.scroll(by.id("board"), 20.0, 0.0)
+    let q = by.id(f"column-{longest.status}")
+    await t.hover(q)
+    let f0 = t.picture()
+    var notch_ms: [int64] = []
+    for _ in 0..10 {
+        let t2 = time.now()
+        await t.send(window.Event.Scroll(0.0, 1.0))
+        let f = t.picture()
+        notch_ms.push(t2.elapsed().as_micros())
+    }
+    let offset = t.find(q).value
+    out.push(f"a wheel's notch in '{longest.status}' ({longest.cards.len()} cards, offset {offset} after 10): {spread(notch_ms)} ms")
+    var pick_ms: [int64] = []
+    let rows = t.nodes().filter((s) => s.role == ui.Role.Row).len()
+    // the selection moved with the arrow: a press after the wheel can land
+    // a row off (MYLA-1323)
+    await t.press(by.id(f"card-{longest.cards[10].key}"))
+    let start = t.model().open
+    for i in 0..5 {
+        let t3 = time.now()
+        await t.key(window.Key.Down)
+        let f = t.picture()
+        pick_ms.push(t3.elapsed().as_micros())
+    }
+    let moved = longest.cards.position((c) => c.key == t.model().open).unwrap_or(-1) - longest.cards.position((c) => c.key == start).unwrap_or(0)
+    out.push(f"a card selected by the arrow (the pane filled; {moved} cards on): {spread(pick_ms)} ms; {rows} rows built")
+    out.push(f"memory: {peak_memory()}")
+    return Ok(out)
+}
+
+// The process's peak resident memory as Linux reports it, or why not.
+pub fun peak_memory() -> str {
+    let Ok(status) = fs.read_to_string("/proc/self/status") else {
+        return "not known here"
+    }
+    for line in status.lines() {
+        if let Some(v) = line.strip_prefix("VmHWM:") {
+            return f"{v.trim()} at most"
+        }
+    }
+    return "not known here"
+}
+
+// Microsecond times as "least–most" milliseconds with one decimal.
+#test([1500i64, 2250i64, 1900i64])["1.5–2.2"]
+pub fun spread(us: [int64]) -> str {
+    let lo = us.fold(us[0], (a, b) => a.min(b))
+    let hi = us.fold(us[0], (a, b) => a.max(b))
+    return f"{tenths(lo)}–{tenths(hi)}"
+}
+
+fun tenths(us: int64) -> str {
+    return f"{us / 1000}.{us % 1000 / 100}"
+}

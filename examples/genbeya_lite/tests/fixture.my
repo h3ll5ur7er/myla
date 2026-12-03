@@ -1,0 +1,41 @@
+// The fixture repository for the tests: where it is (they run from the
+// project's folder, `myla test`, or from the repository's root, the burn
+// suite's `myla test` of a file), and a copy of it to change.
+
+import std.fs as fs
+import std.path as path
+import std.test as test
+
+// The fixture's root, `tests/fixtures/repo`.
+pub fun fixture_root() -> str {
+    for base in [".", "examples/genbeya_lite"] {
+        let p = path.join(base, "tests/fixtures/repo")
+        if fs.is_dir(p) {
+            return p
+        }
+    }
+    test.fail("the fixture repository isn't below the working directory")
+    return ""
+}
+
+// A copy of the fixture in a fresh scratch folder, removed when the case
+// ends: tests that write change the copy.
+pub fun fixture_copy() -> str {
+    let dir = path.join(test.temp_dir(), "repo")
+    copy_tree(fixture_root(), dir)
+    return dir
+}
+
+// The folder `from` copied to `to`, files and folders.
+pub fun copy_tree(from_dir: str, to: str) {
+    let made = fs.make_dir_all(to)
+    for name in fs.list_dir(from_dir).unwrap_or([]) {
+        let src = path.join(from_dir, name)
+        let dst = path.join(to, name)
+        if fs.is_dir(src) {
+            copy_tree(src, dst)
+        } else {
+            let w = fs.write_bytes(dst, fs.read_bytes(src).unwrap_or([]))
+        }
+    }
+}

@@ -1,0 +1,106 @@
+// genbeya_lite: a desktop client for a Genbeya board and wiki, the
+// example of lib/ui at the size of a real program (README.md).
+//
+//     myla run [repository] [mode]
+//
+// Without a mode it opens a window on the repository (the working
+// directory by default). The modes run without a display:
+//
+//     --headless        the app in a headless window: a one-line summary
+//     --check           the board check, printed as scripts/check_tasks.py prints it
+//     --measure         load, first frame, a wheel's notch, a card selected
+//     --picture=OUT     a PNG of the window (with --open=FILE, --wiki[=TITLE], --dark)
+
+import std.process as process
+import std.io as io
+from ui import options, run_with
+from core.store import read_settings, task_files, read_sources, wiki_pages, index_of
+from core.check import check_board, summary
+from app.model import Msg, app_at
+from app.headless import summary as headless_summary, picture, measure, test_font
+
+// The board check of the repository at `root`, printed as the script
+// prints it: the errors, the warnings, the summary. The exit status 1 when
+// there are errors.
+fun print_check(root: str) -> int {
+    let s = match read_settings(root) {
+        Ok(s) => s
+        Err(e) => {
+            io.eprintln(e)
+            return 2
+        }
+    }
+    let files = task_files(root, s).unwrap_or([])
+    let pages = wiki_pages(root, s).unwrap_or([])
+    let r = check_board(s, read_sources(root, files), index_of(root, s, pages))
+    for f in r.errors() {
+        print(f.text)
+    }
+    for f in r.warnings() {
+        print(f.text)
+    }
+    for line in summary(s, r) {
+        print(line)
+    }
+    return if r.errors().len() > 0 { 1 } else { 0 }
+}
+
+// The value of `--name=value` among `args`, "" when it isn't there; `on`
+// when it is there without a value.
+#test(["a", "--wiki=Home"], "wiki", "")["Home"]
+#test(["--dark"], "dark", "on")["on"]
+#test(["x"], "dark", "on")[""]
+fun option(args: [str], name: str, on: str) -> str {
+    for a in args {
+        if a == "--" + name {
+            return on
+        }
+        if let Some(v) = a.strip_prefix(f"--{name}=") {
+            return v
+        }
+    }
+    return ""
+}
+
+#main
+async fun main() {
+    let args = process.args()[1:]
+    let root = args.find((a) => !a.starts_with("--")).unwrap_or(".")
+    if option(args, "check", "on").len() > 0 {
+        process.exit(print_check(root))
+    }
+    if option(args, "headless", "on").len() > 0 {
+        print(await headless_summary(root, 1280, 800))
+        return
+    }
+    if option(args, "measure", "on").len() > 0 {
+        match await measure(root) {
+            Ok(lines) => {
+                for l in lines {
+                    print(l)
+                }
+            }
+            Err(e) => io.eprintln(e)
+        }
+        return
+    }
+    let out = option(args, "picture", "picture.png")
+    if out.len() > 0 {
+        let open = option(args, "open", "")
+        let wiki = option(args, "wiki", "Home")
+        let what = if open.len() > 0 { f"task:{open}" } else if wiki.len() > 0 { f"wiki:{wiki}" } else { "board" }
+        match await picture(root, what, option(args, "dark", "on").len() > 0, out) {
+            Ok(()) => print(f"wrote {out}")
+            Err(e) => io.eprintln(e)
+        }
+        return
+    }
+    var o = options().title("Genbeya Lite").size(1280, 800)
+    if let Some(f) = test_font() {
+        o = o.face(f)
+    }
+    match await run_with(app_at(root), (), o, [Msg.Load]) {
+        Ok(a) => print(f"closed with {a.tasks.len()} tasks")
+        Err(e) => io.eprintln(f"no window: {e} (--headless runs without one)")
+    }
+}

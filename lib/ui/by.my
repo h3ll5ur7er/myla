@@ -76,6 +76,10 @@ pub fun role_name(r: Role) -> str {
         List => "List"
         Row => "Row"
         TextArea => "TextArea"
+        Menu => "Menu"
+        MenuItem => "MenuItem"
+        Dialog => "Dialog"
+        Tooltip => "Tooltip"
     }
 }
 

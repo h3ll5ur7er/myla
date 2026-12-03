@@ -1,0 +1,163 @@
+// The wiki's pages and what a reference resolves to. A page is a Markdown
+// file below the wiki root; its title is its file name with dashes as
+// spaces, and `Guide.md` with the folder `Guide/` is a page with its
+// subpages. A reference resolves as `scripts/check_tasks.py` resolves it:
+// a task by id, a page by path or title (with dashes or spaces, any case),
+// else a file of the repository.
+
+from core.links import Target, target_of, is_id
+
+#derive(Eq)
+pub struct Page {
+    // below the wiki root, without `.md`: `Project/Genbeya-lite`
+    path: str,
+    title: str,
+    // how many folders down: 0 for a page at the root
+    depth: int,
+}
+
+// The page of a Markdown file's path below the wiki root.
+#test("Home.md")[Page { path: "Home", title: "Home", depth: 0 }]
+#test("Project/Genbeya-lite.md")[Page { path: "Project/Genbeya-lite", title: "Genbeya lite", depth: 1 }]
+pub fun page_of(md_path: str) -> Page {
+    let path = md_path.strip_suffix(".md").unwrap_or(md_path)
+    let parts = path.split("/")
+    return Page { path: path, title: parts[^1].replace("-", " "), depth: parts.len() - 1 }
+}
+
+// The pages in the order a tree shows them: by folder, a page just before
+// its subpages (`Guide`, `Guide/A`, `Guide-x`), each level by name.
+pub fun tree_order(pages: [Page]) -> [Page] {
+    return pages.sorted_by((a, b) => before(a.path, b.path))
+}
+
+// Whether the path `a` goes before `b` in a tree: component by component.
+#test("Guide", "Guide/A")[true]
+#test("Guide/A", "Guide-x")[true]
+#test("Guide-x", "Guide")[false]
+#test("A/B", "A/B")[false]
+pub fun before(a: str, b: str) -> bool {
+    let xs = a.split("/")
+    let ys = b.split("/")
+    var i = 0
+    while i < xs.len() && i < ys.len() {
+        if xs[i] != ys[i] {
+            return xs[i] < ys[i]
+        }
+        i += 1
+    }
+    return xs.len() < ys.len()
+}
+
+#test
+fun the_tree_puts_subpages_under_their_page() {
+    let ps = tree_order([page_of("Guide-x.md"), page_of("Guide/A.md"), page_of("Guide.md"), page_of("Home.md")])
+    assert(ps.map<str>((p) => p.path) == ["Guide", "Guide/A", "Guide-x", "Home"])
+}
+
+// Every name the pages answer to, lower-cased, with dashes and with
+// spaces: each page's path and its title. A path is kept over another
+// page's title of the same spelling.
+pub fun page_names(pages: [Page]) -> [str: str] {
+    var names: [str: str] = [:]
+    for p in pages {
+        for n in spellings(p.path) {
+            names[n] = p.path
+        }
+    }
+    for p in pages {
+        for n in spellings(p.path.split("/")[^1]) {
+            if !names.contains(n) {
+                names[n] = p.path
+            }
+        }
+    }
+    return names
+}
+
+// A name lower-cased, with its dashes and with spaces for them.
+#test("Getting-Started")[["getting-started", "getting started"]]
+pub fun spellings(name: str) -> [str] {
+    let lower = name.to_lower()
+    return [lower, lower.replace("-", " ")]
+}
+
+// What a reference resolved to.
+#derive(Eq)
+pub enum Resolved {
+    Task(str)
+    Page(str, str)
+    File(str, str)
+    Here(str)
+    Missing
+}
+
+// What a board knows to resolve references against: the task ids, the
+// pages' names (`page_names`) and whether a file is there.
+pub struct Index {
+    prefix: str,
+    ids: [str: bool],
+    names: [str: str],
+    exists: (str) -> bool,
+}
+
+// What the reference `target` (as written in `[[…]]`) points to.
+pub fun resolve(ix: Index, target: str) -> Resolved {
+    let t = target.trim()
+    if is_id(t, ix.prefix) {
+        return if ix.ids.contains(t) { Resolved.Task(t) } else { Resolved.Missing }
+    }
+    let parts = t.splitn("#", 2)
+    let anchor = if parts.len() > 1 { parts[1] } else { "" }
+    var name = parts[0].trim()
+    while name.ends_with("/") {
+        name = name[:name.len() - 1]
+    }
+    if name.len() == 0 {
+        return Resolved.Here(anchor)
+    }
+    for n in spellings(name) {
+        if let Some(path) = ix.names.get(n) {
+            return Resolved.Page(path, anchor)
+        }
+    }
+    if (ix.exists)(name) {
+        return Resolved.File(name, anchor)
+    }
+    return Resolved.Missing
+}
+
+#test
+fun references_resolve_to_tasks_pages_and_files() {
+    let pages = [page_of("Home.md"), page_of("Project/Genbeya-lite.md"), page_of("Getting-started.md")]
+    let ix = Index { prefix: "X", ids: ["X-1": true], names: page_names(pages), exists: (p) => p == "src/a.my" }
+    assert(resolve(ix, "X-1") == Resolved.Task("X-1"))
+    assert(resolve(ix, "X-2") == Resolved.Missing)
+    assert(resolve(ix, "Getting started") == Resolved.Page("Getting-started", ""))
+    assert(resolve(ix, "genbeya lite#waves") == Resolved.Page("Project/Genbeya-lite", "waves"))
+    assert(resolve(ix, "project/genbeya-lite/") == Resolved.Page("Project/Genbeya-lite", ""))
+    assert(resolve(ix, "src/a.my#L1") == Resolved.File("src/a.my", "L1"))
+    assert(resolve(ix, "#top") == Resolved.Here("top"))
+    assert(resolve(ix, "Nowhere") == Resolved.Missing)
+}
+
+// How a reference that resolves to nothing is reported: a task id names
+// no task (an error), a name with an extension a file that has gone (a
+// warning: history may name one), anything else names nothing (an error).
+#derive(Eq)
+pub enum Dangling {
+    NoTask
+    NoFile
+    Nothing
+}
+
+#test("X-9", "X")[Dangling.NoTask]
+#test("gone.py#L1", "X")[Dangling.NoFile]
+#test("Nowhere", "X")[Dangling.Nothing]
+pub fun dangling(target: str, prefix: str) -> Dangling {
+    return match target_of(target, prefix) {
+        Task(_) => Dangling.NoTask
+        File(_, _) => Dangling.NoFile
+        _ => Dangling.Nothing
+    }
+}

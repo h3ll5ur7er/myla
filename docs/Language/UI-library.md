@@ -19,6 +19,10 @@ Myla has no private fields or functions yet ([[MYLA-433]]), so the modules' `pub
 | `ui.textfield` | `caret_x`, `offset_at`, `BLINK_NS` |
 | `ui.scroll` | `scroll_view`, `ScrollAxes` |
 | `ui.list` | `list`, `grid` |
+| `ui.overlay` | `Placement`, `ButtonRole`, `AlertButton`, `alert_button`, `TOOLTIP_NS` |
+| `ui.menu` | `item`, `separator`, `submenu`, `menu_button`, `menu_picker`, `glyph`, `GlyphShape` |
+| `ui.shortcuts` | `Chord`, `Command`, `command`, `menu_from`, `parse_chord`, `chord_text` |
+| `ui.palette` | `fuzzy_score` |
 | `ui.binding` | `Binding`, `constant` |
 | `ui.app` | `Model`, `Context`, `Job`, `Sender`, `Options`, `job`, `keyed_job`, `options`, `run`, `run_with`, `run_on`, `context_for_tests` |
 | `ui.paint` | `picture` |
@@ -207,6 +211,36 @@ Many lines of a binding's text ([[MYLA-1302]], [[Architecture/UI#the-text-editor
 | `markdown(source: str, on_link: (str) -> Action = ignore_link, on_tick: (int) -> Action = ignore_tick) -> View` | A Markdown page that scrolls, of which only the rows that show are built: headings, paragraphs, emphasis, strong, strikethrough, code spans and fenced blocks (monospaced on a background), lists nested and numbered, task boxes (a `Toggle` labelled by its item, which fires `on_tick` with its line, from 1), quotes, rules, tables (columns sized by their content, cells wrapped), links, autolinks, `[[wiki links]]` (their target as written), `[TOC]` (the headings of levels 2 and 3, links to `#slug`), front matter as a code block, raw HTML as text |
 | `parse_markdown(source: str) -> [Block]` | The page as a tree: `enum Block { Heading(int, [Inline]), Para([Inline]), Code(str, [str]), Quote([Block]), List(bool, int, [Item]), Rule, Table([int], [[[Inline]]]), Html([str]), Toc }`, `struct Item { task: int, line: int, blocks: [Block] }`, `enum Inline { Text(str), Emph([Inline]), Strong([Inline]), Strike([Inline]), Code(str), Link(str, [Inline]), Wiki(str) }` |
 | `measured_rows(count: int, key: str, estimate: (int, float) -> float, build: (int) -> View, spacing: int = 0) -> View` | `count` rows that scroll, `build(i)` called only for those that show and two more each way; each measured at the view's width when built, `estimate(i, width)` standing in until then; the first row shown stays where it is while rows above it are measured; `key` names the rows (a change forgets the heights). Role `ScrollView` |
+## Overlays, menus and shortcuts: `ui.overlay`, `ui.menu`, `ui.shortcuts`, `ui.palette`
+
+Views above the window's content ([[MYLA-1303]], D372 and D373, proposed; [[Architecture/UI#overlays]]). A modifier on the view an overlay belongs to presents it while a binding is true (the framework sets it to false on Escape, a press outside a non-modal one, an alert's button); a menu opened by a button or a secondary click and a tooltip are the framework's own state. Their content is laid out above everything, at the anchor (flipped and shifted to stay inside the window) or the window's centre; the top one takes the keys and the pointer first, focus moves into it and back.
+
+| Item | Does |
+| --- | --- |
+| `popover(is_presented: Binding<bool>, placement: Placement = .Below, content: [View] = [])` | A method of `View`: `content` in a panel beside the view while the binding is true; not modal (a press outside closes it and is used up; the wheel reaches what is under it, and the popover follows its anchor) |
+| `enum Placement { Below, Above, Leading, Trailing, Center, Top }` | Where a popover goes: beside its anchor, flipped where it doesn't fit; or the window's centre, or its top |
+| `dialog(is_presented: Binding<bool>, content: [View] = [])`, `sheet(is_presented: Binding<bool>, content: [View] = [])` | Methods of `View`: `content` in a panel at the window's centre (a sheet: at its top), modal: the window behind is dimmed and takes no input, Tab stays inside, Escape closes it |
+| `alert(title: str, message: str, is_presented: Binding<bool>, buttons: [AlertButton] = [])` | A method of `View`: a modal alert, its buttons in a row (none: an OK); each closes it after its action; Enter presses the default one (the one so marked, else the last that doesn't cancel), Escape the cancel one. Role `Dialog` |
+| `alert_button(title: str, action: Action, role: ButtonRole = .Normal) -> AlertButton`, `struct AlertButton { title, action, role }` | An alert's button |
+| `enum ButtonRole { Normal, Default, Cancel, Destructive }` | The default button is drawn prominent and pressed by Enter, the cancel one by Escape, a destructive one is in the danger colour |
+| `menu_button(label: str, items: [View] = []) -> View` | A button with a chevron that opens a menu of `items` below it (the arrows, Home, End, Enter, Space, letters typed, Escape; the pointer). Roles `Menu` and `MenuItem` |
+| `context_menu(items: [View] = [])` | A method of `View`: a menu opened at the pointer by a secondary click on the view, or by the menu key or shift+F10 while the focus is inside it |
+| `item(title: str, action: Action) -> View` | A menu item; firing one closes every menu |
+| `checked(yes: bool = true)` | A method of `View`, on an item: a check mark before its title (its value `checked` in the tree) |
+| `separator() -> View` | A line between items |
+| `submenu(title: str, items: [View] = []) -> View` | An item that opens a menu beside it (the pointer resting on it, Right, Enter; Left closes it) |
+| `menu_picker(s: PickerState) -> View` | A picker's style (`.picker_style(menu_picker)`): a button showing the chosen title that opens a menu of the choices, the chosen one checked; Enter or Space opens it, the arrows still choose |
+| `glyph(shape: GlyphShape) -> View`, `enum GlyphShape { ChevronDown, ChevronRight, Check }` | A small shape drawn with lines in the foreground colour |
+| `tooltip(text: str)` | A method of `View`: `text` below the pointer once it has rested on the view `TOOLTIP_NS` (600 ms on the frame clock; tests `advance` it); gone when it moves or a button is pressed; it takes no input. Role `Tooltip` |
+| `shortcut(chord: str, action: Action = no_action())` | A method of `View`: the keys fire `action` while the view is placed and enabled, unless the focused control takes them itself (a field's typing, arrows and ctrl+a; a slider's arrows; a button's Enter); the deepest view's wins, only a modal layer's count while one is open. On a menu item: its keys, shown at its right and firing it while its menu is closed (a context menu's only while the focus is inside its view) |
+| `commands(list: [Command])` | A method of `View`: the enabled commands' shortcuts, a window's table on its root |
+| `command(id: str, title: str, action: Action) -> Command`, `struct Command { id, title, action, chord, enabled }` | A command, for the table, a menu and the palette; its methods `shortcut(chord: str)` and `enabled(yes: bool)` |
+| `menu_from(list: [Command]) -> [View]` | The commands as menu items, with their keys, disabled where they are |
+| `command_palette(is_presented: Binding<bool>, commands: [Command] = [])` | A method of `View`: while the binding is true, a field (`#palette-query`) over the enabled commands matching what is typed, the best first, ten rows around the one picked, each with its keys; Up and Down pick, Enter or a click fires and closes, Escape or a press outside closes. The commands' shortcuts are active all along |
+| `fuzzy_score(query: str, text: str) -> int` | -1 when `query`'s letters aren't in `text` in order (ignoring case), else higher the better: letters together and at a word's start count more, a late start and a long text less |
+| `parse_chord(text: str) -> Option<Chord>`, `chord_text(c: Chord) -> str`, `struct Chord { key: Key, mods: Modifiers }` | A chord in std.window's text form (`ctrl+shift+p`, `f2`, `alt+enter`, `ctrl++`; `cmd+` and `primary+` the platform's primary modifier, ctrl on Linux and Windows) and as a menu shows it (`Ctrl+Shift+P`) |
+
+The driver adds `secondary_press(q: Query)` (`async`: a press and release of the secondary button at the element's centre) and `shortcut_conflicts() -> [str]` (texts that aren't chords, and one chord given twice at one level among the shortcuts now active). Roles `Menu`, `MenuItem`, `Dialog` (popovers, dialogs, sheets, alerts, the palette) and `Tooltip` are `Role`'s.
 
 ## Bindings: `ui.binding`
 
@@ -260,11 +294,13 @@ Points are `float` inside the framework and whole at the API.
 | Item | Does |
 | --- | --- |
 | `trait Model<M, D> { fun update(var self, msg: M, cx: Context<M, D>) -> [Job]; fun body(self, cx: Context<M, D>) -> View }` | A program's model: `update` applies a message and may ask for jobs (it never waits); `body` describes the window. `M` is the message type, `D` the dependencies |
-| `struct Context<M, D> { inbox, deps: D }` | What `update` and `body` are given; `deps` the program's dependencies, `inbox` internal |
+| `struct Context<M, D> { inbox, deps: D, waker, relay }` | What `update` and `body` are given; `deps` the program's dependencies, the rest internal |
 | `cx.send(m: M) -> Action` | An action that posts `m` |
 | `cx.sender<T>(f: (T) -> M) -> Sender<T>` | A way back for a job, a task or an actor: posts `f(x)`: `cx.sender(Msg.Progress)` (`T` from the variant's payload) |
 | `cx.bind<T>(value: T, to: (T) -> M) -> Binding<T>` | The value and, for a new one, the action posting `to(new)`: `cx.bind(self.name, Msg.Rename)` |
 | `cx.perform<T>(f: async () -> T, to: (T) -> M) -> Job` | A job that runs `f` and posts `to(result)` |
+| `cx.map<C>(wrap: (C) -> M) -> Context<C, D>` | A component's context (D368, proposed): its actions, bindings, senders and jobs post `wrap(c)` here; `cx.map(Msg.Sidebar)`, `cx.map((c) => Msg.Column(i, c))` ([[Architecture/UI#components]]) |
+| `cx.poster() -> async (M) -> ()` | How a message of the context reaches the UI task (what `send`, `bind`, `sender`, `perform` and `map` use) |
 | `struct Sender<T> { post: async (T) -> () }` | `await s.post(x)` posts the message made of `x` |
 | `struct Job { key: str, run: async () -> () }` | Work `update` asks for, run as a task of the run's group |
 | `job(f: async () -> ()) -> Job` | A job |
@@ -276,6 +312,7 @@ Points are `float` inside the framework and whole at the API.
 | `run_with<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first: [M]) -> Result<S, window.WindowError>` | `async`: the same with options; `first` are messages applied before the first frame |
 | `run_on<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first: [M], win: Window) -> (S, Window)` | `async`: the model run in a window the program opened (a headless one, `window.headless(w, h, scale)`, ends when its events are used up and no job runs): the model and the window as they end |
 | `context_for_tests<M>() -> Context<M, ()>` | A context without dependencies whose inbox nobody reads, for `#test` cases of `update` and `body` |
+| `context_with<M, D>(deps: D) -> Context<M, D>` | The same with dependencies (`from ui.app import context_with`; not in the facade yet) |
 
 ## Testing: `ui.test` and `ui.by`
 
@@ -373,3 +410,7 @@ An `Env` for them comes from `env(theme, scale, face)` in `ui.view` (not in the 
 - `ui.textarea`: `Pos` and `pos` (a line and a byte offset, `Format` as `line:at`), `Edit` (an edit the history keeps), `split_lines`, `bounded` (the tree's value), `AreaSpec` (an editor's settings), `Area` (its parts, `Kind.TextArea`: `Whole`, `Port`, `Line`, `Caret`) and `area_tag`, `AreaState` (the editor's state by element) and `new_area`, `TextWorld` and `text_world` (the editors' and the rich text's state, in `ScrollWorld.text`), `cell_layout` (text on a grid as a std.font layout), `AreaPlaced`; `AreaState.span`, `end`, `clamp`, `reconcile` (the program's value taken in), `configure`, `line_layout`, `make_layout`, `rows_of`, `ensure_tops`, `top_row`, `total_rows`, `line_at_row`, `lines_shown`, `caret_box`, `row_in_line`, `pos_at`, `vertical`, `row_ends`, `back`, `forward`, `go`, `fire`, `replace`, `splice`, `undo_one`, `redo_one`, `indent_lines`, `line_ops`; `Matcher.area_resolve`; `Engine.area_size`, `place_area`, `place_port`; `Interaction.area_of`, `put_area`, `area_event` (the editors' events, before the scroll views'), `area_key`.
 - `ui.richtext`: `GlyphRun` and `glyph_run` (`Op.Glyphs`: a std.font layout drawn, with `moved`, `bounds`), `Painter.paint_glyphs`, `ParaSpec`, `ignore_link`, `RichPart` (`Kind.Rich`: `Para`, `LinkPart`, `Rows`, `Cells`) and `rich_tag`, `Piece`, `ParaLine`, `ParaLayout`, `run_layout_of`, `RichPlaced`, `RowsSpec`, `DocState` (with `height`, `top`, `row_at`, `shown`), `TableSpec`, `fitted` (columns' widths in a width), `table_row`; `Engine.run_layout`, `para_layout`, `place_para`, `table_widths`, `rich_size`, `place_rich`, `place_rows`; `Matcher.rich_resolve`.
 - `ui.markdown`: `inlines`, `plain`, `outline` and `outline_of` (a tree as text, for tests), `slug` (a heading's anchor); a page's views are made by its `para`, `block`, `item`, `table` and `row`.
+- `ui.overlay`: `LayerSpec` (a layer view's settings, `Kind.Layer`), `LayerKind`, `Presented`, `LayerInfo` (a layer as the last layout placed it), `Pending`, `Floating`, `OverlayWorld` and `overlay_world` (the layers' state, lent to the matcher and the layout), its `float` and `clear_floating` (a view painted above everything at a point, taking no input: lane D's dragged picture), `then` (one action, then another), `panel`, `presented`, `kind_name`, `layer_tag`, `layer_text`, `placed` (where a layer goes), `TOOLTIP_NS`; `Matcher.layer_view`, `tip_view`; `Engine.layer_size`, `place_layer_view`, `queue_layer`, `place_layers`, `node_of`, `first_focus`, `place_floating`; `Interaction.take_overlay`, `top_layer`, `chain_bottom`, `layer_with`, `dismiss`, `focus_in`, `tip_shown`, `rest_on`, `reenter`, `overlay_event`, `menu_opening`, `menu_event`.
+- `ui.menu`: `MenuSpec`, `ItemSpec`, `Opened`, `TYPE_AHEAD_NS`, `is_menu_key`, `type_ahead`; `Matcher.menu_view`; `Engine.place_menu`, `glyph_size`; `Interaction.open_menu`, `close_menus`, `close_menus_above`.
+- `ui.shortcuts`: `Shortcut`, `KeyEntry`, `primary_is_meta`, `shortcut_title`, `is_chord`, `takes_own` (whether a focused control takes a key itself), `shortcuts_of`, `chosen`, `conflicts`; `Engine.register_keys`; `Interaction.shortcut_for`.
+- `ui.palette`: `PaletteSpec`, `filtered`; `Matcher.palette_view`; `Engine.place_palette`; `Interaction.palette_event`.

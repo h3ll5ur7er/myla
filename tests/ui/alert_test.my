@@ -1,0 +1,133 @@
+// Alerts, dialogs and sheets (MYLA-1303): an alert's buttons by role
+// (Enter presses the default one, Escape the cancel one, each closes it),
+// the content behind taking no input; a sheet at the window's top; a menu
+// opened inside a dialog stacks over it. Trees and numbers on both runners.
+
+import std.test as t
+from std.window import Key, Event, Button
+import ui
+from ui import by, Model, Context, Job, View, Role, ButtonRole, vstack, hstack, text, button, text_field, picker, menu_picker, alert_button, no_action
+
+#derive(Eq)
+enum Msg { Ask(bool), Delete, Kept, Sheet(bool), Size(str), Name(str) }
+
+struct Form {
+    asking: bool,
+    deleted: int,
+    kept: int,
+    sheet: bool,
+    size: str,
+    name: str,
+}
+
+impl Model<Msg, ()> for Form {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Ask(b) => { self.asking = b }
+            Delete => { self.deleted += 1 }
+            Kept => { self.kept += 1 }
+            Sheet(b) => { self.sheet = b }
+            Size(s) => { self.size = s }
+            Name(s) => { self.name = s }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 8, alignment: .Leading) {
+            button("Delete", cx.send(.Ask(true)))
+                .id("delete")
+                .alert("Delete the note?", "It can't be undone.", is_presented: cx.bind(self.asking, Msg.Ask)) {
+                    alert_button("Cancel", cx.send(.Kept), role: .Cancel)
+                    alert_button("Delete", cx.send(.Delete), role: .Destructive)
+                }
+            button("Settings", cx.send(.Sheet(true)))
+                .id("settings")
+                .sheet(is_presented: cx.bind(self.sheet, Msg.Sheet)) {
+                    vstack(spacing: 8, alignment: .Leading) {
+                        text_field("Name", cx.bind(self.name, Msg.Name)).id("name")
+                        picker("Size", cx.bind(self.size, Msg.Size), ["S", "M", "L"], (s) => s)
+                            .picker_style(menu_picker)
+                            .id("size")
+                        button("Done", cx.send(.Sheet(false))).id("done")
+                    }
+                    .padding(12)
+                }
+            button("Behind", cx.send(.Kept)).id("behind")
+        }
+        .padding(10)
+        .frame(max_width: ui.INFINITY, max_height: ui.INFINITY, alignment: .TopLeading)
+    }
+}
+
+fun form() -> Form {
+    return Form { asking: false, deleted: 0, kept: 0, sheet: false, size: "M", name: "" }
+}
+
+#test
+async fun an_alert_shows_its_title_message_and_buttons() {
+    var app = ui.test(form(), ())
+    await app.press(by.id("delete"))
+    let a = app.find(by.role(Role.Dialog))
+    t.expect(app.exists(by.within(by.role(Role.Dialog), by.text("Delete the note?"))))
+    t.expect(app.exists(by.text("It can't be undone.")))
+    // the destructive button is the default (the last that doesn't
+    // cancel), focused when it opens
+    t.expect(app.find(by.within(by.role(Role.Dialog), by.label("Delete"))).focused)
+    t.expect((a.rect.x + a.rect.width / 2.0 - 160.0).abs() <= 1.0)
+}
+
+#test
+async fun enter_presses_the_default_and_escape_the_cancel() {
+    var app = ui.test(form(), ())
+    await app.press(by.id("delete"))
+    // focus on Cancel: Enter still presses the default
+    await app.key(.Tab)
+    t.expect(app.find(by.label("Cancel")).focused)
+    await app.key(.Enter)
+    t.expect_eq(app.model().deleted, 1)
+    t.expect(!app.model().asking)
+    t.expect(app.find(by.id("delete")).focused)
+    await app.press(by.id("delete"))
+    await app.key(.Escape)
+    t.expect_eq(app.model().kept, 1)
+    t.expect_eq(app.model().deleted, 1)
+    t.expect(!app.model().asking)
+}
+
+#test
+async fun a_button_pressed_closes_the_alert() {
+    var app = ui.test(form(), ())
+    await app.press(by.id("delete"))
+    await app.press(by.label("Cancel"))
+    t.expect_eq(app.model().kept, 1)
+    t.expect(!app.exists(by.role(Role.Dialog)))
+    // nothing behind takes a press while it is open
+    await app.press(by.id("delete"))
+    await app.press(by.id("behind"))
+    t.expect_eq(app.model().kept, 1)
+    t.expect(app.model().asking)
+}
+
+#test
+async fun a_sheet_at_the_top_and_a_menu_over_it() {
+    var app = ui.test(form(), ())
+    await app.press(by.id("settings"))
+    let s = app.find(by.role(Role.Dialog)).rect
+    t.expect_eq(s.y, 12.0)
+    t.expect(app.find(by.id("name")).focused)
+    await app.press(by.text("M"))
+    // a menu over the sheet: two layers, the menu on top
+    t.expect(app.exists(by.role(Role.Menu)))
+    await app.press(by.label("L"))
+    t.expect_eq(app.model().size, "L")
+    t.expect(!app.exists(by.role(Role.Menu)))
+    t.expect(app.exists(by.role(Role.Dialog)))
+    // Escape closes the menu first, then the sheet
+    await app.press(by.text("L"))
+    await app.key(.Escape)
+    t.expect(!app.exists(by.role(Role.Menu)))
+    t.expect(app.model().sheet)
+    await app.key(.Escape)
+    t.expect(!app.model().sheet)
+}

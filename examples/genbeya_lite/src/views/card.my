@@ -1,0 +1,116 @@
+// A task's card on the board: its id, type and priority, its title (two
+// lines at most), its labels as chips, how many boxes are ticked, and a
+// mark when the board check found something in its file. A card has no
+// state or messages of its own: it is a function of what it shows, and
+// the column it is in selects it.
+
+import ui
+from ui import View, Color, Font, vstack, hstack, text, spacer, circle, rounded, empty
+from core.task import Task
+
+// The height of a card in points; a column's rows are this plus their
+// padding (a list's rows have one height, MYLA-1226).
+pub const CARD_HEIGHT: int = 92
+
+// What a card shows, taken from a task once (not each frame).
+#derive(Eq)
+pub struct CardInfo {
+    // the task's file: unique, where an id may not be (two files can share one)
+    key: str,
+    id: str,
+    title: str,
+    type: str,
+    priority: str,
+    labels: [str],
+    ticked: int,
+    boxes: int,
+    findings: int,
+}
+
+pub fun card_of(t: Task, findings: int) -> CardInfo {
+    return CardInfo { key: t.path, id: t.id, title: t.title, type: t.type, priority: t.priority, labels: t.labels,
+                      ticked: t.ticked(), boxes: t.checks.len(), findings: findings }
+}
+
+// A tint per task type, translucent so it reads on light and dark cards.
+pub fun type_tint(t: str) -> Color {
+    return match t {
+        "bug" => Color.Rgba(215, 40, 40, 56)
+        "feature" => Color.Rgba(10, 132, 255, 56)
+        "improvement" => Color.Rgba(48, 176, 96, 56)
+        "chore" => Color.Rgba(142, 142, 147, 64)
+        _ => Color.Rgba(191, 90, 242, 56)
+    }
+}
+
+// A priority's colour: urgent and high stand out, low fades.
+pub fun priority_color(p: str) -> Color {
+    return match p {
+        "urgent" => Color.Rgb(230, 40, 40)
+        "high" => Color.Rgb(240, 140, 0)
+        "medium" => Color.Rgb(80, 150, 230)
+        "low" => Color.Rgb(150, 150, 155)
+        _ => Color.Clear
+    }
+}
+
+// A small rounded label: a task's type or one of its labels.
+pub fun chip(s: str, tint: Color) -> View {
+    return text(s)
+        .font(.Caption)
+        .line_limit(1)
+        .padding(h: 6, v: 1)
+        .background(tint)
+        .corner_radius(4)
+}
+
+// The card of `c`; `selected` draws it with the accent's border.
+pub fun card(c: CardInfo, selected: bool) -> View {
+    let title = if c.title.len() > 0 { c.title } else { "(no title)" }
+    return vstack(spacing: 5, alignment: .Leading) {
+        hstack(spacing: 6) {
+            text(c.id)
+                .font(.Caption)
+                .foreground(.SecondaryText)
+            if c.type.len() > 0 {
+                chip(c.type, type_tint(c.type))
+            }
+            spacer()
+            if c.findings > 0 {
+                text("!")
+                    .font(.Caption)
+                    .foreground(.OnAccent)
+                    .frame(width: 16, height: 16)
+                    .background(.Danger)
+                    .corner_radius(8)
+                    .id(f"finding-{c.key}")
+            }
+            if c.priority.len() > 0 {
+                circle()
+                    .foreground(priority_color(c.priority))
+                    .frame(width: 8, height: 8)
+            }
+        }
+        text(title)
+            .font(.Callout)
+            .line_limit(2)
+        spacer(min: 0)
+        hstack(spacing: 4) {
+            for l in c.labels[:3] {
+                chip(l, Color.Rgba(128, 128, 128, 40))
+            }
+            spacer()
+            if c.boxes > 0 {
+                text(f"{c.ticked}/{c.boxes}")
+                    .font(.Caption)
+                    .foreground(if c.ticked == c.boxes { Color.Success } else { Color.SecondaryText })
+            }
+        }
+    }
+    .padding(h: 10, v: 8)
+    .frame(height: CARD_HEIGHT, max_width: ui.INFINITY, alignment: .TopLeading)
+    .background(.Surface)
+    .border(if selected { Color.Accent } else { Color.Border }, width: if selected { 2 } else { 1 })
+    .corner_radius(8)
+    .id(f"card-{c.key}")
+}

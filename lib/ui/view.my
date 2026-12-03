@@ -14,6 +14,7 @@ from .scroll import ScrollSpec
 from .list import ListSpec
 from .textarea import Area, area_tag
 from .richtext import RichPart, rich_tag
+from .overlay import LayerSpec, layer_tag, layer_text
 
 // What a button holds: an async closure the program's typed code made
 // (`cx.send(msg)`), which posts a message to the UI task's inbox. Only the
@@ -36,7 +37,7 @@ pub enum Shape { Rectangle, Rounded(int), Capsule, Circle }
 
 // What an element is to the semantic tree (tests now, accessibility later).
 #derive(Eq, Hash)
-pub enum Role { Group, Text, Image, Shape, Button, Toggle, TextField, Slider, Separator, Stepper, Picker, Progress, Link, ScrollView, List, Row, TextArea }
+pub enum Role { Group, Text, Image, Shape, Button, Toggle, TextField, Slider, Separator, Stepper, Picker, Progress, Link, ScrollView, List, Row, Menu, MenuItem, Dialog, Tooltip, TextArea }
 
 // A stack's settings.
 #derive(Eq)
@@ -108,6 +109,7 @@ pub enum Kind {
     List(ListSpec, [View])
     TextArea(Area, [View])
     Rich(RichPart, [View])
+    Layer(LayerSpec, [View])
 }
 
 // A modifier. Those down to `Hidden` wrap the view (they see its box);
@@ -497,6 +499,7 @@ impl View {
             List(_, _) => "list"
             TextArea(a, _) => area_tag(a)
             Rich(r, _) => rich_tag(r)
+            Layer(s, _) => layer_tag(s)
         }
     }
 
@@ -515,6 +518,7 @@ impl View {
             List(_, rows) => rows
             TextArea(_, kids) => kids
             Rich(_, kids) => kids
+            Layer(_, kids) => kids
             _ => []
         }
     }
@@ -535,6 +539,7 @@ impl View {
             List(s, _) => Kind.List(s, kids)
             TextArea(a, _) => Kind.TextArea(a, kids)
             Rich(r, _) => Kind.Rich(r, kids)
+            Layer(s, _) => Kind.Layer(s, kids)
             other => other
         }
         return v
@@ -551,6 +556,7 @@ impl View {
             Toggle(l, _, _, _) => l
             Field(p, v, _, secure, _) => if v.len() == 0 { p } else if secure { dots(v) } else { v }
             Control(c, _) => control_text(c)
+            Layer(s, kids) => layer_text(s, kids)
             _ => {
                 var parts: [str] = []
                 for k in self.children() {

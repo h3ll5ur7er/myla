@@ -1,0 +1,45 @@
+// The window's frame: the sidebar on the left, the content in the middle
+// (the board or the wiki), the task pane on the right, a notice above the
+// content when something didn't go as asked. Fixed widths for the sidebar
+// and the pane (SEAM, wave 2, MYLA-1305: `split` panes the user resizes);
+// the content takes what is left, from 800 by 500 points up.
+
+import ui
+from ui import View, Color, INFINITY, hstack, vstack, text, divider, empty
+
+pub const SIDEBAR_WIDTH: int = 210
+pub const PANE_WIDTH: int = 380
+
+// The frame around the three parts; `pane` None leaves the content the
+// room.
+pub fun shell(sidebar: View, content: View, pane: Option<View>, notice: str) -> View {
+    return hstack(spacing: 0, alignment: .Top) {
+        sidebar
+            .frame(width: SIDEBAR_WIDTH, max_height: INFINITY, alignment: .TopLeading)
+            .background(.Surface)
+        divider()
+        vstack(spacing: 0, alignment: .Leading) {
+            if notice.len() > 0 {
+                text(notice)
+                    .font(.Callout)
+                    .line_limit(1)
+                    .padding(h: 12, v: 6)
+                    .frame(max_width: INFINITY, alignment: .Leading)
+                    .background(Color.Rgba(240, 160, 0, 48))
+                    .id("notice")
+            }
+            content
+                .frame(max_width: INFINITY, max_height: INFINITY, alignment: .TopLeading)
+        }
+        .frame(max_width: INFINITY, max_height: INFINITY, alignment: .TopLeading)
+        if let Some(p) = pane {
+            divider()
+            p.frame(width: PANE_WIDTH, max_height: INFINITY, alignment: .TopLeading)
+                .background(.Surface)
+        }
+    }
+    // the window's own background follows the theme set on the root
+    // (MYLA-1244)
+    .fill(alignment: .TopLeading)
+    .background(.Window)
+}

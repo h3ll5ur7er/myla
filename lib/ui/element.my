@@ -10,6 +10,7 @@
 from .view import View, Kind, Env, ButtonState, Mod, env_inside, view_of, vstack, hstack, text, rectangle, group, for_each, with_env, button, no_action, env
 from .theme import light, Color
 from .scroll import ScrollWorld, scroll_world
+from .overlay import OverlayWorld, overlay_world
 
 // An element: its number, its kind's name, its key, its children.
 #derive(Eq)
@@ -42,10 +43,11 @@ pub struct Matcher {
     marks: Marks,
     wake: int64,
     scroll: ScrollWorld,
+    overlay: OverlayWorld,
 }
 
 pub fun matcher(next: int, marks: Marks) -> Matcher {
-    return Matcher { next: next, marks: marks, wake: 9223372036854775807, scroll: scroll_world() }
+    return Matcher { next: next, marks: marks, wake: 9223372036854775807, scroll: scroll_world(), overlay: overlay_world() }
 }
 
 // The children of a container with groups joined into it: a group's
@@ -134,6 +136,7 @@ impl Matcher {
             List(spec, _) => { v = self.list_rows(v, spec, eid) }
             TextArea(a, _) => { v = self.area_resolve(v, a, eid, inside) }
             Rich(r, _) => { v = self.rich_resolve(v, r, eid, inside) }
+            Layer(spec, _) => { v = self.layer_view(v, spec, eid, inside) }
             _ => {}
         }
         let kids = flatten(v.children())
