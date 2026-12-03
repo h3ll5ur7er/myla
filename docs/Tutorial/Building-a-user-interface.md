@@ -306,6 +306,8 @@ async fun main() {
 
 A `vstack` of rows is cut off where the window ends. For more rows than fit, put them in `scroll_view { … }`, which the wheel, the keys and its scroll bar scroll; for many, use `list(self.items, (it) => it.id) { (it) => row(it) }.row_height(32)`, which builds only the rows on screen (100,000 items cost what 1,000 do) and selects rows through a binding: `.selection(cx.bind(self.selected, Msg.Select))`, with the key's text as the value ([[Language/UI-library#scroll-views-and-lists-uiscroll-uilist]]).
 
+Rows can be dragged: `.draggable("task", it.id)` on a row and `.drop_target(accepts: (p) => p.kind == "task", on_drop: (p, at) => cx.send(Msg.Move(p.text, i)))` on the place it goes make a drop a message like any other (`examples/ui_todo.my` reorders its rows so); a list reorders its own with `.reorderable(on_move: (key, to) => cx.send(Msg.Move(key, to)))`. For a window of several parts, `split { sidebar; detail }` puts a divider between two panes, `tabs(selection: b) { tab(v, "Title") { content } }` shows one of several, and `tree(roots, children, key) { (it) => row }` a list of nested items ([[Language/UI-library#drag-and-drop-uidnd]], [[Language/UI-library#split-panes-tabs-and-trees-uicontainers]]).
+
 ## Background work: jobs
 
 `update` never waits: it can't `await`, and it isn't async. Work that takes time (a file, the network, a timer) is a `Job` that `update` returns, which the framework runs as a task of its own; its result comes back as a message. `cx.perform(f, to)` runs the async function `f` and posts `to(result)`:
