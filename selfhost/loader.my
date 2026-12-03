@@ -1398,20 +1398,30 @@ fun std_module_name(path: str) -> str {
 
 // The dotted name of the module with id `id` (a standard library's: its
 // names have no `$` of their own); a program's own module of `ui`
-// (`own_tag`'s `ui$$view`) as it is imported.
+// (`own_tag`'s `ui$$view`) as it is imported; a package's root module
+// (`geo$geo`, `ui$$ui`) as `import geo` names it.
 #test("std$str")["std.str"]
 #test("std$io")["std.io"]
 #test("ui$$view")["ui.view"]
+#test("ui$$ui")["ui"]
+#test("geo$shapes$shapes")["geo.shapes"]
 fun dotted_id(id: str) -> str {
+    var names: [str] = []
     var sb = StringBuilder()
     var i = 0
     while i < id.len() {
         if id[i] == '$' {
-            if i == 0 || id[i - 1] != '$' { sb.append_byte('.') }
+            if i == 0 || id[i - 1] != '$' {
+                names.push(sb.build())
+                sb = StringBuilder()
+            }
         } else { sb.append_byte(id[i]) }
         i += 1
     }
-    return sb.build()
+    names.push(sb.build())
+    let n = names.len()
+    if n >= 2 && names[n - 1] == names[n - 2] { return join(names[:n - 1], ".") }
+    return join(names, ".")
 }
 
 #test(Binding { is_module: true, value: "m" }, Binding { is_module: true, value: "m" })[true]
