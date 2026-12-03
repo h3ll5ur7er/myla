@@ -355,3 +355,21 @@ U doesn't wait for P: inside `lib/ui` the modules import each other relatively, 
 | R | D349 | MYLA-1200 to 1204 |
 | P | D350 | MYLA-1205 to 1209 |
 | F | D356 | MYLA-1210 to 1214 |
+
+### Outcome (2026-12-03)
+
+Both waves are merged on the round's branch; the bootstrap reaches its fixed point, the committed seed builds the sources (no `Stage:` commit was needed), and the suites the round touches pass on the merged tree, run one at a time. Wave 2 ran as six lanes, the last of them merging the others into itself where nine files of `lib/ui` conflicted.
+
+| Package | Tasks | What it left |
+| --- | --- | --- |
+| U | [[MYLA-1182]] to [[MYLA-1185]], in review | `lib/ui`: views, layout, the element tree, painting, the app loop, the test driver; [[Architecture/UI]] |
+| R | [[MYLA-1180]], in review | `myla run` builds into a cache and runs; `myla interp` interprets (D349). A runtime error under `run` has no source line yet ([[MYLA-1201]]) |
+| P | [[MYLA-1181]], in review | `ui` is a library root beside `std` (D350). Its modules are read whole, dearer than std's ([[MYLA-1205]]) |
+| F | [[MYLA-1165]], [[MYLA-1010]], in review | Cases on methods of imported types run (none had been failing unseen); a dropped `Result` warns, and the 31 places are handled; `let _ =` may repeat (D356) |
+| UC | [[MYLA-1186]], in review | The text field (caret, selection, keys by grapheme cluster), styles as functions for every control (D357, D358), checkbox, stepper, segmented picker, progress, label, link. Waiting for std.window: the clipboard ([[MYLA-1215]]), click counts ([[MYLA-1216]]), cursors ([[MYLA-1219]]); popups ([[MYLA-1217]]) |
+| US | [[MYLA-1187]], [[MYLA-1245]], in review | `scroll_view`, `list` (100,000 items keep 81 elements alive; a wheel's notch about 2 ms), `grid` (D359, D360). Measured rows and sections are [[MYLA-1226]]; a scroll view still lays out all its content ([[MYLA-1229]]) |
+| UG | [[MYLA-1188]], in review | Four examples (`ui_converter`, `ui_settings`, `ui_timer`, `ui_notes`), [[Tutorial/Building-a-user-interface]], [[Language/UI-library]] kept complete by a test, the skill's `reference/ui.md`. A first user's notes: [[MYLA-1241]] to [[MYLA-1244]] |
+| W2 | [[MYLA-1190]], in review | `w.waker()` and `Event.Wake` (D361): the loop sleeps; a model with a running job went from 1,484 system calls a second to 13 |
+| C | [[MYLA-1191]], [[MYLA-1192]], in review | Only the entry file's `#main` counts (D362); a variant value solves a generic call's type parameters (D363) |
+
+**Open after the round.** Two native-code bugs with the same shape, an async lambda with an expression body of unit type that the interpreter runs and `myla build` refuses with an internal error ([[MYLA-1240]], [[MYLA-1235]]). A whole frame with a shadow at scale 2 costs about 45 ms, without one 6 ms, a frame after one change about 1 ms: the shadow is std.draw's ([[MYLA-1218]]), as are `Canvas.scroll` and fills copying a byte at a time ([[MYLA-1225]]). Nothing of `lib/ui` has run in a window on Windows or on a real display with real input: under Xvfb the loop and the waker were measured, the pictures are the headless window's. D349 to D363 are on [[Project/Decisions]] as proposed, for the owner.
