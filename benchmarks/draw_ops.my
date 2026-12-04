@@ -1,0 +1,204 @@
+// std.draw's operations timed one by one (MYLA-1225, MYLA-1218): what a
+// frame of lib/ui is made of. Natively, from the repository's root:
+//
+//     build/myla build benchmarks/draw_ops.my -o /tmp/draw_ops && /tmp/draw_ops
+//
+// `/tmp/draw_ops small` runs the small sizes only, and is what the
+// interpreter can do in a few seconds: `build/myla interp
+// benchmarks/draw_ops.my small`. Each line is the best of its runs, in
+// milliseconds an operation and, for the fills, nanoseconds a pixel. The
+// frame of lib/ui's gallery, with and without its card's shadow, is
+// tests/ui/gallery_bench.my's; a frame of the to-do example
+// tests/ui/frame_bench.my's.
+
+import std.time as time
+import std.fs as fs
+import std.process as process
+import std.font as font
+import std.image as image
+import std.draw as draw
+from std.draw import Canvas, Paint
+from std.image import Image8, Color, Rect, Layout
+
+// The best of the times `ns`.
+fun best(ns: [int64]) -> int64 {
+    var b = ns[0]
+    for t in ns {
+        if t < b {
+            b = t
+        }
+    }
+    return b
+}
+
+fun ms(ns: int64) -> str {
+    return f"{(ns as float) / 1000000.0:.3} ms"
+}
+
+fun show(name: str, ns: int64, pixels: int) {
+    if pixels > 0 {
+        let per = (ns as float) / (pixels as float)
+        print(f"{name:<48} {ms(ns):>12}   {per:.3} ns a pixel")
+    } else {
+        print(f"{name:<48} {ms(ns):>12}")
+    }
+}
+
+fun grey(v: int) -> Color {
+    return image.rgb(v as uint8, v as uint8, v as uint8)
+}
+
+// Clears a rectangle of `w` by `h` (inside a larger canvas, so the clear
+// writes its pixels rather than taking back a cleared image), `n` times.
+fun clears(w: int, h: int, n: int) {
+    var c = draw.blank(w + 2, h + 2, grey(200))
+    c.clip_to(image.rect(1, 1, w, h))
+    var ts: [int64] = []
+    for i in 0..n {
+        let t0 = time.now_ns()
+        c.clear(grey(i % 200))
+        ts.push(time.now_ns() - t0)
+    }
+    show(f"clear {w}x{h}", best(ts), w * h)
+}
+
+// Fills a rectangle of `w` by `h` at a fractional position (the
+// rasteriser's path), opaque or of alpha 128, `n` times.
+fun fills(w: int, h: int, alpha: int, n: int) {
+    var c = draw.blank(w + 4, h + 4, grey(200))
+    var ts: [int64] = []
+    for i in 0..n {
+        let col = image.rgba((i % 200) as uint8, 90u8, 30u8, alpha as uint8)
+        let t0 = time.now_ns()
+        c.fill_rect(1.5f32, 1.5f32, w as float32, h as float32, Paint.Solid(col))
+        ts.push(time.now_ns() - t0)
+    }
+    let kind = if alpha == 255 { "opaque" } else { "alpha 128" }
+    show(f"fill_rect {w}x{h} {kind}", best(ts), w * h)
+}
+
+// Scrolls a `w` by `h` canvas by `(dx, dy)` and back, `n` times.
+fun scrolls(w: int, h: int, dx: int, dy: int, n: int) {
+    var c = draw.blank(w, h, grey(200))
+    c.fill(draw.circle((w / 2) as float32, (h / 2) as float32, (h / 3) as float32), Paint.Solid(grey(20)))
+    let r = image.rect(0, 0, w, h)
+    var ts: [int64] = []
+    for i in 0..n {
+        let t0 = time.now_ns()
+        c.scroll(r, dx, dy)
+        ts.push(time.now_ns() - t0)
+        c.scroll(r, -dx, -dy)
+    }
+    show(f"scroll {w}x{h} by ({dx}, {dy})", best(ts), w * h)
+}
+
+// Draws a `w` by `h` opaque image onto a canvas, `n` times.
+fun blits(w: int, h: int, n: int) {
+    var img: Image8 = image.new(w, h, Layout.Rgba, 255u8)
+    for y in 0..h {
+        for x in 0..w {
+            img.set_color(x, y, image.rgba(x as uint8, y as uint8, 7u8, 255u8))
+        }
+    }
+    var c = draw.blank(w + 8, h + 8, grey(200))
+    var ts: [int64] = []
+    for i in 0..n {
+        let t0 = time.now_ns()
+        c.draw_image(img, 3, 4)
+        ts.push(time.now_ns() - t0)
+    }
+    show(f"draw_image {w}x{h}", best(ts), w * h)
+}
+
+fun rounded(w: int, h: int, n: int) {
+    var c = draw.blank(w + 4, h + 4, grey(200))
+    var ts: [int64] = []
+    for i in 0..n {
+        let t0 = time.now_ns()
+        c.fill(draw.rounded_rect(2.0f32, 2.0f32, w as float32, h as float32, 16.0f32), Paint.Solid(image.rgb(10u8, 132u8, 255u8)))
+        ts.push(time.now_ns() - t0)
+    }
+    show(f"rounded rect {w}x{h} r 16", best(ts), w * h)
+}
+
+// A paragraph of text laid out once and drawn through a kept glyph cache.
+fun paragraph(n: int) {
+    let path = "tests/burn/data/images/fonts/MylaTestSans.ttf"
+    let bytes = match fs.read_bytes(path) {
+        Ok(b) => b
+        Err(_) => {
+            print(f"text: {path} not found (run from the repository's root)")
+            return
+        }
+    }
+    let f = font.parse(bytes, 0).expect("a font")
+    var words: [str] = []
+    for i in 0..120 {
+        words.push(["the", "quick", "brown", "fox", "jumps", "over", "a", "lazy", "dog"][i % 9])
+    }
+    let text = words.join(" ")
+    let l = font.layout(f, text, 16.0f32, font.layout_options().with_max_width(760.0f32))
+    var cache = font.glyph_cache(f)
+    var c = draw.blank(800, 400, grey(255))
+    let paint = Paint.Solid(grey(20))
+    c.fill_masks(cache.masks(l, 8.0f32, 8.0f32), paint)
+    var ts: [int64] = []
+    for i in 0..n {
+        let t0 = time.now_ns()
+        c.fill_masks(cache.masks(l, 8.0f32, 8.0f32), paint)
+        ts.push(time.now_ns() - t0)
+    }
+    show(f"text: {text.len()} characters at 16 px, cached", best(ts), 0)
+}
+
+// The card of lib/ui's gallery (280 by 220 points, corners of 10) at
+// `scale`, its shadow of `radius` points (a blur of `radius * scale`
+// pixels, moved 2 points down), as lib/ui's painter draws it.
+fun shadows(radius: int, scale: int, n: int) {
+    let k = scale as float32
+    let w = 280 * scale + 200
+    let h = 220 * scale + 200
+    var c = draw.blank(w, h, grey(240))
+    let card = draw.rounded_rect(50.0f32, 50.0f32, 280.0f32 * k, 220.0f32 * k, 10.0f32 * k)
+    let col = image.rgba(0u8, 0u8, 0u8, 51u8)
+    var ts: [int64] = []
+    for i in 0..n {
+        let t0 = time.now_ns()
+        c.shadow(card, (radius as float32) * k, 0.0f32, 2.0f32 * k, col)
+        ts.push(time.now_ns() - t0)
+    }
+    show(f"shadow of the card, radius {radius} at scale {scale}", best(ts), 0)
+}
+
+fun main() {
+    let small = process.args().len() > 1 && process.args()[1] == "small"
+    let n = if small { 2 } else { 10 }
+    clears(64, 64, n * 10)
+    fills(64, 64, 255, n * 10)
+    fills(64, 64, 128, n * 10)
+    scrolls(160, 120, 0, 8, n)
+    shadows(2, 1, n)
+    if small {
+        return
+    }
+    clears(400, 300, n)
+    clears(1598, 1198, n)
+    fills(400, 300, 255, n)
+    fills(400, 300, 128, n)
+    fills(1598, 1198, 255, n)
+    fills(1598, 1198, 128, n)
+    scrolls(1600, 1200, 0, 80, n)
+    scrolls(1600, 1200, 0, -80, n)
+    scrolls(1600, 1200, 80, 0, n)
+    scrolls(1600, 1200, -80, 0, n)
+    blits(256, 256, n)
+    rounded(400, 300, n)
+    paragraph(n)
+    for scale in [1, 2] {
+        for radius in [2, 8, 24] {
+            // the widest blur is slow before MYLA-1218: one run of it
+            let runs = if radius * scale > 16 { 1 } else { 3 }
+            shadows(radius, scale, runs)
+        }
+    }
+}
