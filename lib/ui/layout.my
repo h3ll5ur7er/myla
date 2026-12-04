@@ -115,7 +115,7 @@ pub struct FieldState {
 // and the axis; 0 for an element), with how many of the view's modifiers,
 // to which proposal (its dimensions' bits); the answer, and the last
 // frame it was used in. A stack's answer holds its children's sizes.
-pub struct Answer {
+struct Answer {
     id: uint64,
     env: uint64,
     n: int,

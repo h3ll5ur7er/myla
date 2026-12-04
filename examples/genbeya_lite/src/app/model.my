@@ -200,9 +200,17 @@ impl App {
         self.bar.total = self.tasks.count((t) => self.settings.statuses.contains(t.status))
         let findings = self.findings
         let settings = self.settings
-        let tasks = self.tasks
+        // the tasks by their files: the columns judge each card's moves in
+        // every frame (a context menu's items), a search of the list each
+        // was 0.5 M instructions a frame (MYLA-1379)
+        var by_path: [str: Task] = [:]
+        for t in self.tasks {
+            if !by_path.contains(t.path) {
+                by_path[t.path] = t
+            }
+        }
         // the rules on moving the task in a file to a state, for the columns
-        let judge = (key: str, to: str) => match tasks.find((t) => t.path == key) {
+        let judge = (key: str, to: str) => match by_path.get(key) {
             Some(t) => can_move(settings, t, to)
             None => Verdict.Refused("not a task of this board")
         }

@@ -169,7 +169,7 @@ pub fun aligned(o: Outline, k: float) -> Option<image.Rect> {
 #test(Outline { rect: Rect { x: 0.0, y: 0.0, width: 100.0, height: 50.0 }, radius: 8.0, oval: false }, 2.0, image.rect(10, 10, 10, 10))[None]
 #test(Outline { rect: Rect { x: 0.0, y: 0.0, width: 100.0, height: 50.0 }, radius: 8.0, oval: false }, 2.0, image.rect(190, 90, 20, 20))[None]
 #test(Outline { rect: Rect { x: 0.0, y: 0.0, width: 100.0, height: 50.0 }, radius: 8.0, oval: true }, 2.0, image.rect(40, 20, 10, 10))[None]
-pub fun square_inside(o: Outline, k: float, region: image.Rect) -> Option<image.Rect> {
+fun square_inside(o: Outline, k: float, region: image.Rect) -> Option<image.Rect> {
     if o.oval || o.radius <= 0.0 {
         return None
     }
