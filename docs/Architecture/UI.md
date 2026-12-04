@@ -620,6 +620,8 @@ The toggle's frame copied the window's canvas (1.9 MB) every frame: `frame()` to
 
 Moving pixels is about a third cheaper than painting the view whole, not more, because `Canvas.scroll` itself costs about 1.5 ms for 800 by 600 pixels (a byte at a time in std.draw, [[MYLA-1225]]).
 
+On 2026-12-04 (round 10, lane D; the same benches, natively, a noisy shared machine, best runs, before and after at `e6b4b0b5` and the lane's tip): std.draw's scroll, clear and opaque fills became block copies (`list.copy_within`, [[MYLA-1225]]) and a shadow is blurred only where its windows differ, its mask kept by the painter ([[MYLA-1218]]), every picture the same bytes. The to-do example's whole frame 3.7 ms before, 2.3 ms after (a toggle's frame 1.66 ms, 1.36 ms); the gallery's whole frame with the card's shadow 71.5 ms, 7.8 ms (without it 8.3 ms, 6.4 ms); a notch's pixels moved and the strip painted 2.7 ms, 0.7 ms, the view painted whole 2.2 ms, 1.1 ms; opening a menu over the gallery, best 9.5 ms after; a menu's panel with its shadow of radius 2 2.8 ms, without 0.85 ms (16.2 and 1.7 ms on 2026-12-03). The card's shadow the first time is 3.8 ms (2.7 ms the mask), from the kept mask 1.1 ms; the rest is the compiler's code for these loops ([[MYLA-1400]], [[MYLA-1401]]).
+
 The list of 100,000 keeps 81 elements alive at most, the same as a list of 1,000 (`only_the_visible_rows_are_built` and `scrolling_builds_the_rows_that_come_in` in `tests/ui/list_test.my` assert it); its memory is the items (10.3 MB for 100,000 structs of an int, a string and a bool), 2.5 MB for the window and its first frame, and 1 MB more after 200 notches.
 
 ## The app loop

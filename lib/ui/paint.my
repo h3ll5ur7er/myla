@@ -26,7 +26,14 @@ pub struct Painter {
     face: Option<font.Font>,
     cache: Option<GlyphCache>,
     layouts: [(str, float32, float32, int): TextLayout],
+    shadows: [ShadowKey: draw.Mask],
 }
+
+// A shadow's blurred coverage is kept by its outline, blur and offset in
+// points, the scale and the canvas's size (MYLA-1218), up to this many
+// bytes of masks (a card's at scale 2 is about 300 KB).
+const SHADOWS: int = 4000000
+typealias ShadowKey = (float, float, float, float, float, bool, float, float, float, float, int, int)
 
 // A painter of `width` by `height` pixels at `scale`, cleared to `bg`.
 pub fun painter(width: int, height: int, scale: float, face: Option<font.Font>, bg: image.Color) -> Painter {
@@ -34,7 +41,7 @@ pub fun painter(width: int, height: int, scale: float, face: Option<font.Font>, 
         Some(f) => Some(font.glyph_cache(f).with_limit(GLYPHS))
         None => None
     }
-    return Painter { canvas: draw.blank(width, height, bg), scale: scale, face: face, cache: cache, layouts: [:] }
+    return Painter { canvas: draw.blank(width, height, bg), scale: scale, face: face, cache: cache, layouts: [:], shadows: [:] }
 }
 
 fun path_of(o: Outline, k: float) -> Path {
@@ -302,6 +309,27 @@ impl Painter {
         return l
     }
 
+    // A shadow: its blurred coverage, kept, filled with `c` through the
+    // clip (the same pixels as the canvas's `shadow`, MYLA-1218).
+    fun shadow(var self, o: Outline, blur: float, dx: float, dy: float, c: image.Color) {
+        let k = self.scale
+        let key = (o.rect.x, o.rect.y, o.rect.width, o.rect.height, o.radius, o.oval, blur, dx, dy, k, self.canvas.width(), self.canvas.height())
+        if let Some(m) = self.shadows.get(key) {
+            self.canvas.fill_mask(m, Paint.Solid(c))
+            return
+        }
+        let m = self.canvas.shadow_mask(path_of(o, k), (blur * k) as float32, (dx * k) as float32, (dy * k) as float32)
+        var held = m.image.data.len()
+        for (_, v) in self.shadows.items() {
+            held += v.image.data.len()
+        }
+        if held > SHADOWS {
+            self.shadows = [:]
+        }
+        self.shadows[key] = m
+        self.canvas.fill_mask(m, Paint.Solid(c))
+    }
+
     fun run_op(var self, op: Op) {
         let k = self.scale
         match op {
@@ -351,7 +379,7 @@ impl Painter {
                     self.canvas.draw_image_scaled(img, image.rect((r.x * k).round() as int, (r.y * k).round() as int, (r.width * k).round() as int, (r.height * k).round() as int))
                 }
             }
-            Shadow(o, blur, dx, dy, c) => { self.canvas.shadow(path_of(o, k), (blur * k) as float32, (dx * k) as float32, (dy * k) as float32, c) }
+            Shadow(o, blur, dx, dy, c) => { self.shadow(o, blur, dx, dy, c) }
             PushClip(o) => {
                 self.canvas.save()
                 if o.radius <= 0.0 && !o.oval {

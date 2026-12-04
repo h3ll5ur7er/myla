@@ -4414,6 +4414,10 @@ impl Lower {
         // `filled_bytes`, given the element's size too (MYLA-949)
         let fill_stride = self.plain_fill(cg, name, argv0, e)
         if fill_stride > 0 { sig = cg.sig_of("std$list$filled_bytes") }
+        // `xs.copy_within(dst, src, n)` likewise: `copy_within_bytes`
+        // (MYLA-1225)
+        let move_stride = self.plain_move(cg, name, argv0)
+        if move_stride > 0 { sig = cg.sig_of("__list.copy_within_bytes") }
         let ct = self.call_target(cg, sig, argv0, e)
         let target = ct.name
         let params = ct.params
@@ -4516,6 +4520,7 @@ impl Lower {
             i = i + 1
         }
         if fill_stride > 0 { vals.push(self.konst(Type.TInt(64, true), fill_stride as int64)) }
+        if move_stride > 0 { vals.push(self.konst(Type.TInt(64, true), move_stride as int64)) }
         // a `#track_caller` function's hidden last argument (MYLA-435)
         if sig.has_decl && tracks_caller(sig.decl) { vals.push(self.caller_position(Pos { line: e.line, col: e.col })) }
         if tail {
@@ -4568,6 +4573,20 @@ impl Lower {
         let targs = cg.solve_targs(cg.sig_of(name), argv, call.id, call_targs(call))
         if targs.len() != 1 || cg.owns_heap(targs[0]) { return 0 }
         return cg.elem_size(targs[0])
+    }
+
+    // The size of an element of the list whose std.list `copy_within`
+    // (`name`, the receiver first in `argv`) is called, when the element
+    // holds no heap cell, for `copy_within_bytes` to move as a block
+    // (MYLA-1225); 0 for any other call.
+    #test(lower_on(), codegen_on("fun list_sum() { print(1 + 2) }"), "list_sum", [expr_of("n")])[0]
+    fun plain_move(self, cg: CodeGen, name: str, argv: [Expr]) -> int32 {
+        if name != "__list.copy_within" || argv.len() != 4 || !cg.has_func("__list.copy_within_bytes") { return 0 }
+        let lt = cg.type_of(argv[0].id)
+        if !is_list_t(lt) { return 0 }
+        let et = list_elem(lt)
+        if cg.owns_heap(et) { return 0 }
+        return cg.elem_size(et)
     }
 
     // --- lists ------------------------------------------------------------------

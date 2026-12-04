@@ -4315,6 +4315,18 @@ impl Interp {
                 // (its keys found once: again only if they moved, MYLA-506)
                 place = self.settle(place, false)
                 let ok = !self.stop()
+                // std.list's `copy_within` done here at once, not by `n`
+                // interpreted steps (MYLA-1225); a bad range runs the method,
+                // which fails at the call as it should
+                if ok && key == "__list" && method == "copy_within" {
+                    match copied_within(self.value_at(place), argv) {
+                        Some(moved) => {
+                            self.write_place(place, moved)
+                            return Value.VUnit
+                        },
+                        None => {},
+                    }
+                }
                 self.receivers.push(if ok { self.value_at(place) } else { Value.VUnit })
                 if ok { self.update_place(place, PlaceOp.OSet(Value.VUnit)) }
                 // bound after `settle`: a key's written `hash` or `eq` it
@@ -7976,6 +7988,36 @@ fun join_parts(parts: [str]) -> str {
         i = i + 1
     }
     return sb.build()
+}
+
+// The list `xs` after std.list's `xs.copy_within(dst, src, n)` (`argv`):
+// the `n` elements from `src` over those from `dst` (read from the list as
+// it was, so overlaps either way are right); None for a range outside the
+// list or anything else, which the method itself then reports (MYLA-1225).
+#test(Value.VList([Value.VInt(0), Value.VInt(1), Value.VInt(2)]), [Value.VInt(1), Value.VInt(0), Value.VInt(2)])[Some(Value.VList([Value.VInt(0), Value.VInt(0), Value.VInt(1)]))]
+#test(Value.VList([Value.VInt(0), Value.VInt(1), Value.VInt(2)]), [Value.VInt(0), Value.VInt(1), Value.VInt(2)])[Some(Value.VList([Value.VInt(1), Value.VInt(2), Value.VInt(2)]))]
+#test(Value.VList([Value.VInt(0), Value.VInt(1), Value.VInt(2)]), [Value.VInt(2), Value.VInt(0), Value.VInt(2)])[None]
+#test(Value.VList([Value.VInt(0)]), [Value.VInt(0), Value.VInt(0), Value.VInt(-1)])[None]
+fun copied_within(xs: Value, argv: [Value]) -> Option<Value> {
+    if argv.len() != 3 { return None }
+    let (dst, src, n) = match (argv[0], argv[1], argv[2]) {
+        (Value.VInt(d), Value.VInt(s), Value.VInt(k)) => (d, s, k),
+        _ => { return None },
+    }
+    match xs {
+        Value.VList(old) => {
+            let len = old.len() as int64
+            if n < 0 || src < 0 || dst < 0 || src > len - n || dst > len - n { return None }
+            var out = old
+            var k: int64 = 0
+            while k < n {
+                out[(dst + k) as int] = old[(src + k) as int]
+                k += 1
+            }
+            return Some(Value.VList(out))
+        },
+        _ => { return None },
+    }
 }
 
 // The list std.list's `filled(n, v)` returns: `n` copies of `v`, none when

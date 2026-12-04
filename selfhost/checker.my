@@ -85,6 +85,8 @@ pub fun backend_std_functions() -> [str] {
         "std$slice$take", "std$slice$take_str", "std$slice$str_whole",
         // plain elements' fills and slices copied (`lower.my`, MYLA-949, MYLA-951)
         "std$list$filled_bytes", "std$slice$take_bytes",
+        // plain elements moved within a list (`lower.my`, MYLA-1225)
+        "__list.copy_within_bytes",
         "std$task$cancel",
         // the wasm32 start and its memory (`runtime_wasm.my`), Windows'
         // start (`runtime_x86.my`, MYLA-702); the handler of a signal while
