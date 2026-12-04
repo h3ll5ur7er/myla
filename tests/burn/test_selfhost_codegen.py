@@ -1350,6 +1350,47 @@ class SelfHostedCodegenParity(unittest.TestCase):
         self.assertIn("myla_std$list$filled__4.str", body)
         self.assertIn("myla_std$slice$take__4.str", body)
 
+    def test_plain_moves_within_a_list_copy_blocks(self) -> None:
+        # MYLA-1225: `copy_within` of elements that hold no heap cell is
+        # std.list's `copy_within_bytes` (the runtime's block copy, from the
+        # end in pieces or through a copy where the ranges overlap upwards);
+        # elements that hold cells keep the generic loop; the lists are the
+        # same either way, and a bad range fails at the call
+        src = (
+            "struct P { x: int, y: float32 }\n"
+            "fun main() {\n"
+            "    var a: [uint8] = []\n"
+            "    for i in 0..3000 { a.push((i % 251) as uint8) }\n"
+            "    var b = a\n"
+            "    b.copy_within(1000, 0, 2000)\n"
+            "    var c = a\n"
+            "    c.copy_within(0, 7, 2993)\n"
+            "    var d = a\n"
+            "    d.copy_within(2, 0, 2998)\n"
+            "    var p = [P { x: 1, y: 1.5f32 }, P { x: 2, y: 2.5f32 }, P { x: 3, y: 3.5f32 }]\n"
+            "    p.copy_within(1, 0, 2)\n"
+            "    var s = [\"a\", \"b\", \"c\"]\n"
+            "    s.copy_within(0, 1, 2)\n"
+            "    var w: [int64] = [1, 2, 3, 4, 5]\n"
+            "    w.copy_within(2, 0, 3)\n"
+            "    print(a[1000] as int + b[1000] as int + b[2999] as int + c[0] as int + c[2992] as int + d[2] as int + d[2999] as int)\n"
+            "    print(f\"{p[0].x}{p[1].x}{p[2].x} {p[2].y} {s[0]}{s[1]}{s[2]} {w[2]}{w[3]}{w[4]}\")\n"
+            "    w.copy_within(3, 0, 3)\n"
+            "}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "main.my")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            asm = self._emit_asm(path, STDLIB_ROOT)
+            out = self._build_and_run(asm)
+        # 247 + 0 + 242 + 7 + 238 + 0 + 236; then the bad range's exit
+        self.assertEqual(out, ("970\n112 2.5 bcc 123\n", 1))
+        self._x86_only()
+        body = self._whole_function_asm(asm, "main")
+        for name in ("__list.copy_within_bytes__3.u8", "__list.copy_within_bytes__1P", "__list.copy_within_bytes__4.i64"):
+            self.assertIn(f"myla_{name}", body)
+        self.assertIn("myla___list.copy_within__4.str", body)
+
     def _whole_function_asm(self, asm: str, name: str) -> str:
         """The lines of `myla_<name>`, up to the next function's label (its
         tail calls too, which `_function_asm`, stopping at a `ret`, can miss)."""
