@@ -109,6 +109,11 @@ def run_one(module: str) -> int:
     return 0 if result.wasSuccessful() else 1
 
 
+# Suites whose tests bound elapsed time (a server's time limits, the reactor's
+# scaling): run alone, after the suites that run side by side.
+QUIET = {"tests.burn.test_http", "tests.burn.test_reactor_scaling"}
+
+
 def main() -> int:
     # the suites' logs are UTF-8; a console in another code page (Windows'
     # cp1252) must not end the run before it prints them (MYLA-926)
@@ -166,13 +171,26 @@ def main() -> int:
             return module, code, time.monotonic() - start, log.read() + note
 
     failed = []
+
+    def report(result: tuple[str, int, float, str]) -> None:
+        module, code, secs, log = result
+        tail = log.strip().splitlines()[-1] if log.strip() else ""
+        print(f"{'ok  ' if code == 0 else 'FAIL'} {module} ({secs:.0f} s) {tail}", flush=True)
+        if code:
+            failed.append((module, log))
+
+    # The suites that assert wall-clock bounds run after the others, one at a
+    # time, when several suites run at once: beside a suite that keeps every
+    # CPU busy (test_genbeya_lite builds and paints for minutes) a server's
+    # keeper got so little time that 300 connections due within 4.5 s were
+    # closed in 12.4 (MYLA-863, CI's Windows runner, 2026-12-04). Their bounds
+    # are unchanged.
+    quiet = [m for m in modules if m in QUIET] if args.j > 1 and len(modules) > 1 else []
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.j)) as pool:
-        for future in concurrent.futures.as_completed([pool.submit(run, m) for m in modules]):
-            module, code, secs, log = future.result()
-            tail = log.strip().splitlines()[-1] if log.strip() else ""
-            print(f"{'ok  ' if code == 0 else 'FAIL'} {module} ({secs:.0f} s) {tail}", flush=True)
-            if code:
-                failed.append((module, log))
+        for future in concurrent.futures.as_completed([pool.submit(run, m) for m in modules if m not in quiet]):
+            report(future.result())
+    for m in quiet:
+        report(run(m))
     for module, log in failed:
         print(f"\n===== {module} =====\n{log}")
     print(f"\n{args.target}: {len(modules) - len(failed)} of {len(modules)} suites passed")

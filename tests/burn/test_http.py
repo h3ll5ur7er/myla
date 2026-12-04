@@ -999,6 +999,19 @@ class TimeLimits(unittest.TestCase):
                 proc.stderr.close()
         self.assertEqual((rest, err, proc.returncode), ("stopped\n", "", 0))
 
+    def closed_late(self, closed_at: list, t2: float) -> str:
+        """What a test whose server closed every connection, but late, knows
+        (MYLA-863): when the test saw each tenth socket closed (seconds after
+        its wait began at `t2`), and the server's trace of its keeper."""
+        lines = [f"{len(closed_at)} sockets closed; the wait began {t2 - self.trace_t0:.2f} s after the server's port came",
+                 "closed, seconds into the wait, every 30th socket: "
+                 + " ".join(f"{t:.2f}" for t in closed_at[::30]) + f" … {closed_at[-1]:.2f}"]
+        time.sleep(0.3)
+        keeper = [(t, line) for t, line in list(self.trace) if "keeper" in line]
+        lines.append(f"{len(keeper)} keeper lines, {len(self.trace)} trace lines in all; the keeper's:")
+        lines += [f"  [{t:7.2f}] {line}" for t, line in keeper[-60:]]
+        return "\n".join(lines)
+
     def kept_too_long(self, socks: list, i: int, t2: float, port: int) -> str:
         """What a test that found `socks[i]` still open 7 s after it began
         to wait for the server to close them all (at `t2`) knows (MYLA-863):
@@ -1366,13 +1379,19 @@ class TimeLimits(unittest.TestCase):
             # (MYLA-863: twice on CI's Windows one wasn't closed within 7 s;
             # the report then says what the server did with it)
             t2 = time.monotonic()
+            closed_at = []
             for i, s in enumerate(kept + silent):
                 try:
                     out, _ = end_of(s, 7)
                 except TimeoutError:
                     self.fail(self.kept_too_long(kept + silent, i, t2, port))
                 self.assertEqual(out, b"")
-            self.assertLess(time.monotonic() - t2, 4.5)
+                closed_at.append(time.monotonic() - t2)
+            took = time.monotonic() - t2
+            # (MYLA-863: once all were closed, but in 12.4 s, with other
+            # suites running beside this one: the report says when the
+            # sockets closed and when the keeper looked)
+            self.assertLess(took, 4.5, self.closed_late(closed_at, t2))
             for s in kept + silent:
                 s.close()
 
