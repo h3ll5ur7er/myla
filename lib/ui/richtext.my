@@ -107,17 +107,15 @@ impl Painter {
             }
             return
         }
-        let Some(cache) = self.cache else {
+        if self.cache.len() == 0 {
             return
         }
-        var gc = cache
-        let ms = gc.masks(g.layout, x, y)
+        let ms = self.cache[0].masks(g.layout, x, y)
         self.canvas.fill_masks(ms, paint)
         if g.bold > 0.0 {
-            let more = gc.masks(g.layout, x + (g.bold as float32), y)
+            let more = self.cache[0].masks(g.layout, x + (g.bold as float32), y)
             self.canvas.fill_masks(more, paint)
         }
-        self.cache = Some(gc)
     }
 }
 

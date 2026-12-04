@@ -19,20 +19,22 @@ from .controls import lines_path, lines_stroke, lines_bounds
 const GLYPHS: int = 4000000
 
 // A canvas and what painting on it keeps between frames (internal): the
-// glyph cache, the text layouts by text, size, width and lines.
+// glyph cache (none without a face; in a list, so that it is changed in
+// place: a copy taken out of an `Option` copied its maps at each text
+// drawn, MYLA-1379), the text layouts by text, size, width and lines.
 pub struct Painter {
     canvas: Canvas,
     scale: float,
     face: Option<font.Font>,
-    cache: Option<GlyphCache>,
+    cache: [GlyphCache],
     layouts: [(str, float32, float32, int): TextLayout],
 }
 
 // A painter of `width` by `height` pixels at `scale`, cleared to `bg`.
 pub fun painter(width: int, height: int, scale: float, face: Option<font.Font>, bg: image.Color) -> Painter {
     let cache = match face {
-        Some(f) => Some(font.glyph_cache(f).with_limit(GLYPHS))
-        None => None
+        Some(f) => [font.glyph_cache(f).with_limit(GLYPHS)]
+        None => []
     }
     return Painter { canvas: draw.blank(width, height, bg), scale: scale, face: face, cache: cache, layouts: [:] }
 }
@@ -156,6 +158,31 @@ pub fun aligned(o: Outline, k: float) -> Option<image.Rect> {
     let x0 = xs[0].round() as int
     let y0 = xs[1].round() as int
     return Some(image.rect(x0, y0, xs[2].round() as int - x0, xs[3].round() as int - y0))
+}
+
+// The device pixels of a rounded rectangle `o` on whole pixels whose
+// corners (each a square of the radius and a pixel more) the region
+// doesn't reach: there it lets through what its rectangle does. None for
+// any other outline.
+#test(Outline { rect: Rect { x: 0.0, y: 0.0, width: 100.0, height: 50.0 }, radius: 8.0, oval: false }, 2.0, image.rect(40, 20, 10, 10))[Some(image.rect(0, 0, 200, 100))]
+#test(Outline { rect: Rect { x: 0.0, y: 0.0, width: 100.0, height: 50.0 }, radius: 8.0, oval: false }, 2.0, image.rect(0, 20, 10, 10))[Some(image.rect(0, 0, 200, 100))]
+#test(Outline { rect: Rect { x: 0.0, y: 0.0, width: 100.0, height: 50.0 }, radius: 8.0, oval: false }, 2.0, image.rect(10, 10, 10, 10))[None]
+#test(Outline { rect: Rect { x: 0.0, y: 0.0, width: 100.0, height: 50.0 }, radius: 8.0, oval: false }, 2.0, image.rect(190, 90, 20, 20))[None]
+#test(Outline { rect: Rect { x: 0.0, y: 0.0, width: 100.0, height: 50.0 }, radius: 8.0, oval: true }, 2.0, image.rect(40, 20, 10, 10))[None]
+pub fun square_inside(o: Outline, k: float, region: image.Rect) -> Option<image.Rect> {
+    if o.oval || o.radius <= 0.0 {
+        return None
+    }
+    let Some(px) = aligned(Outline { rect: o.rect, radius: 0.0, oval: false }, k) else {
+        return None
+    }
+    let c = (o.radius * k).ceil() as int + 1
+    let corners = [image.rect(px.x, px.y, c, c), image.rect(px.x + px.w - c, px.y, c, c),
+                   image.rect(px.x, px.y + px.h - c, c, c), image.rect(px.x + px.w - c, px.y + px.h - c, c, c)]
+    if corners.any((q) => overlaps(q, region)) {
+        return None
+    }
+    return Some(px)
 }
 
 // The nodes' operations in painting order: a node's own, its children's,
@@ -332,10 +359,8 @@ impl Painter {
                 match self.face {
                     Some(f) => {
                         let l = self.text_layout(f, run)
-                        if let Some(cache) = self.cache {
-                            var gc = cache
-                            let ms = gc.masks(l, (run.rect.x * k) as float32, (run.rect.y * k) as float32)
-                            self.cache = Some(gc)
+                        if self.cache.len() > 0 {
+                            let ms = self.cache[0].masks(l, (run.rect.x * k) as float32, (run.rect.y * k) as float32)
                             self.canvas.fill_masks(ms, Paint.Solid(run.color))
                         }
                     }
@@ -401,6 +426,13 @@ impl Painter {
                 if !overlaps(device(o.rect, k, 0.0), region) {
                     self.canvas.save()
                     self.canvas.clip_to(image.rect(0, 0, 0, 0))
+                    continue
+                }
+                // a rounded clip whose corners the region doesn't reach
+                // is its rectangle there (MYLA-1379)
+                if let Some(px) = square_inside(o, k, region) {
+                    self.canvas.save()
+                    self.canvas.clip_to(px)
                     continue
                 }
             }
