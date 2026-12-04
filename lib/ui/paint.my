@@ -371,7 +371,25 @@ impl Painter {
 
     fun run_ops(var self, ops: [Op], region: image.Rect) {
         let k = self.scale
+        // each layer open: whether it was left out (apart from the region,
+        // it draws nothing there; a layer begun costs a copy, MYLA-1379)
+        var layers: [bool] = []
         for op in ops {
+            if let PushLayer(_, r) = op {
+                let apart = !overlaps(device(r, k, 0.0), region)
+                layers.push(apart)
+                if apart {
+                    self.canvas.save()
+                    self.canvas.clip_to(image.rect(0, 0, 0, 0))
+                    continue
+                }
+            }
+            if let PopLayer = op {
+                if layers.len() > 0 && layers.pop() {
+                    self.canvas.restore()
+                    continue
+                }
+            }
             if let Some(b) = op_bounds(op) {
                 if !overlaps(device(b, k, 0.0), region) {
                     continue

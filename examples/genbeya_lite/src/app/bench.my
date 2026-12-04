@@ -18,7 +18,8 @@ from app.searching import SEARCH_BATCH, docs_of
 from core.search import hit_of
 from core.store import load_board
 
-// `what` ("notch", "select", "first", "search") done `n` times on the board at
+// `what` ("notch", "select", "first", "search", "keys": a keystroke in a
+// task's source, "targets": the five numbers) done `n` times on the board at
 // `root`, 1280 by 800 points at scale 2: a line per phase.
 pub async fun bench(root: str, what: str, n: int) -> Result<[str], str> {
     if what == "search" {
@@ -26,6 +27,13 @@ pub async fun bench(root: str, what: str, n: int) -> Result<[str], str> {
     }
     if what == "targets" {
         return await targets(root, n)
+    }
+    if what == "keys" {
+        let copy = board_copy(root)?
+        defer {
+            let _ = fs.remove_dir_all(copy)
+        }
+        return await keystrokes(copy, n)
     }
     var t = driver(root, "", 1280, 800, 2.0)?
     let first = t.picture()
@@ -182,6 +190,9 @@ async fun targets(root: str, n: int) -> Result<[str], str> {
         await t.send(window.Event.Scroll(0.0, if i % 20 < 10 { 1.0 } else { -1.0 }))
         t.fresh()
         let px = damaged(t.rt.damage)
+        if i == n - 1 {
+            out.push(f"  the notch's damage: {rects(t.rt.damage)}")
+        }
         let t1 = time.now()
         let f = t.picture()
         notch_paint.push(t1.elapsed().as_micros())
@@ -189,7 +200,8 @@ async fun targets(root: str, n: int) -> Result<[str], str> {
         notch_px.push(px)
     }
     out.push(f"notch in '{longest.status}' ({longest.cards.len()} cards; event, rebuild, paint): {summed_up(notch)}; paint {summed_up(notch_paint)}; {median_count(notch_px)} px painted")
-    // the wheel's turns end where they began: the column's top
+    // back to the column's top, where the card is
+    await t.send(window.Event.Scroll(0.0, -1000.0))
     await t.press(by.id(f"card-{longest.cards[3].key}"))
     let f2 = t.picture()
     var pick: [int64] = []
@@ -200,6 +212,9 @@ async fun targets(root: str, n: int) -> Result<[str], str> {
         await t.key(if i % 10 < 5 { window.Key.Down } else { window.Key.Up })
         t.fresh()
         let px = damaged(t.rt.damage)
+        if i == n - 1 {
+            out.push(f"  the selection's damage: {rects(t.rt.damage)}")
+        }
         let t1 = time.now()
         let f = t.picture()
         pick_paint.push(t1.elapsed().as_micros())
@@ -229,6 +244,7 @@ async fun keystrokes(root: str, n: int) -> Result<[str], str> {
     }
     await t.key(.End)
     let f0 = t.picture()
+    var out: [str] = []
     var rb: [int64] = []
     var pt: [int64] = []
     var px: [int64] = []
@@ -238,12 +254,20 @@ async fun keystrokes(root: str, n: int) -> Result<[str], str> {
         t.rt.rebuild()
         rb.push(t1.elapsed().as_micros())
         px.push(damaged(t.rt.damage))
+        if i == n - 1 {
+            out.push(f"  the keystroke's damage: {rects(t.rt.damage)}")
+        }
         let t2 = time.now()
         let f = t.picture()
         pt.push(t2.elapsed().as_micros())
     }
     return Ok([f"keystroke in a {text.lines().len()}-line task's source: rebuild {summed_up(rb)}",
-               f"keystroke's paint: {summed_up(pt)}; {median_count(px)} px painted"])
+               f"keystroke's paint: {summed_up(pt)}; {median_count(px)} px painted"].concat(out))
+}
+
+// The rectangles `rs` as `w×h@x,y`, separated by spaces.
+fun rects(rs: [image.Rect]) -> str {
+    return rs.map((r) => f"{r.w}x{r.h}@{r.x},{r.y}").join(" ")
 }
 
 // The pixels the rectangles `rs` hold (overlaps counted twice).
