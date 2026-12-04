@@ -1597,7 +1597,10 @@ class RenameAcidScenarios:
         client.response(rid)
         opened, changed = {}, set()
         for rel, needle, offset, new in self.RENAMES:
-            path = os.path.join(self.tmp, rel)
+            # (normalized: on Windows the `/` of `rel` made `\`, the spelling
+            # of the targets below, or the opened document isn't recognised
+            # among them and never gets its didChange, MYLA-1383)
+            path = os.path.normpath(os.path.join(self.tmp, rel))
             with open(path, encoding="utf-8") as fh:
                 text = fh.read()
             if path not in opened:
@@ -1641,6 +1644,56 @@ class RenameAcidScenarios:
                 self.assertEqual((proc.returncode, proc.stdout.strip()), (0, "ok"), proc.stderr)
         for rel in self.PROGRAMS:
             self.assertEqual(self.run_program(rel), before[rel], rel)
+
+    def test_a_file_reached_through_a_link_is_one_file(self):
+        """MYLA-1383: the library and the workspace folders named through a
+        symbolic link, the documents opened one by its own path and one
+        through the link: a rename edits each file once, an open document
+        under the client's URI of it (a file in two edit lists is edited
+        twice: corrupted)."""
+        link = self.tmp + "_link"
+        try:
+            os.symlink(self.tmp, link, target_is_directory=True)
+        except (OSError, NotImplementedError) as e:  # Windows without the privilege
+            self.skipTest(f"no symbolic link here: {e}")
+        self.addCleanup(os.remove if os.name != "nt" else os.rmdir, link)
+
+        def raw_uri(path):  # (not `_uri`: the spelling as given, unresolved)
+            if os.name == "nt":
+                import pathlib
+                return pathlib.Path(path).as_uri()
+            return "file://" + path
+        client = _Client([self.binary, "--stdlib", os.path.join(link, "lib")])
+        self.addCleanup(client.close)
+        client.TIMEOUT = 120
+        rid = client.send("initialize", {"processId": None, "capabilities": {}, "workspaceFolders": [
+            {"uri": raw_uri(os.path.join(link, "examples")), "name": "examples"},
+            {"uri": raw_uri(os.path.join(link, "lib", "ui")), "name": "ui"}]}, request=True)
+        client.response(rid)
+        counter_path = os.path.join(self.tmp, "examples", "ui_counter.my")
+        counter = raw_uri(counter_path)
+        view_path = os.path.join(link, "lib", "ui", "view.my")
+        view = raw_uri(view_path)
+        for uri, path in ((counter, counter_path), (view, view_path)):
+            with open(path, encoding="utf-8") as fh:
+                client.send("textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": "myla",
+                                                                      "version": 1, "text": fh.read()}})
+        with open(view_path, encoding="utf-8") as fh:
+            line, ch = next((n, l.index("pub fun hstack")) for n, l in enumerate(fh.read().splitlines())
+                            if "pub fun hstack" in l)
+        rid = client.send("textDocument/rename", {"textDocument": {"uri": view}, "newName": "hrow",
+                                                  "position": {"line": line, "character": ch + 8}}, request=True)
+        reply = client.response(rid)
+        self.assertNotIn("error", reply)
+        uris = list(reply["result"]["changes"])
+
+        def target(uri):
+            return url2pathname(urlparse(uri).path) if os.name == "nt" else unquote(urlparse(uri).path)
+        files = [os.path.normcase(os.path.realpath(target(u))) for u in uris]
+        self.assertEqual(len(files), len(set(files)), "a file in two edit lists")
+        self.assertGreater(len(files), 10)
+        self.assertIn(counter, uris)
+        self.assertIn(view, uris)
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)

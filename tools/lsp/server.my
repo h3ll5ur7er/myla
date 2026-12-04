@@ -18,7 +18,7 @@
 
 from std.io import stdin
 from std.json import Json, field, to_string
-from std.fs import read_to_string
+from std.fs import read_to_string, canonical
 from ...selfhost.loader import load_program_opts, for_host, normalize, type_errors, warning_reports, source_text, in_stdlib, is_library_module
 from ...selfhost.stdroot import EMBEDDED_ROOT
 from ...selfhost.diag import Report, all_reports, caret_range, warning_name
@@ -56,6 +56,7 @@ pub struct Server {
     ch: Channel,
     stdlib: str,
     docs: [str: str],              // uri -> text of each open document
+    paths: [str: str],             // uri -> the path of each open document, resolved (resolved_path)
     dirty: [str],                  // uris to check
     urgent: bool,                  // check them without waiting (open, save)
     elsewhere: [str: [str]],       // checked uri -> other uris it published errors for
@@ -81,7 +82,10 @@ struct Good { text: str, symbols: [Symbol] }
 
 pub fun new_server(stdlib: str) -> Server {
     // a drive spelled as the documents' (MYLA-938): an editor may write `c:\`
-    return Server { ch: Channel { input: stdin() }, stdlib: drive_upper(stdlib, style.WINDOWS), docs: [:], dirty: [], urgent: false,
+    // and without a symbolic link, as the documents' and the roots' (MYLA-1383)
+    var lib = drive_upper(stdlib, style.WINDOWS)
+    if lib != EMBEDDED_ROOT { lib = resolved_path(lib) }
+    return Server { ch: Channel { input: stdin() }, stdlib: lib, docs: [:], paths: [:], dirty: [], urgent: false,
                     elsewhere: [:], shut_down: false, ws: new_workspace(), good: [:], resolved: [:], known: [:], stamp: 0,
                     pending: [], ended: false, index: new_index(), round_texts: [:], round_prints: [:], active: "" }
 }
@@ -201,6 +205,7 @@ impl Server {
         } else if method == "textDocument/didOpen" {
             let doc = field_or_null(params, "textDocument")
             self.docs[str_field(doc, "uri")] = str_field(doc, "text")
+            self.paths[str_field(doc, "uri")] = resolved_path(uri_path(str_field(doc, "uri")))
             self.active = str_field(doc, "uri")
             self.remember(str_field(doc, "uri"))
             self.mark(str_field(doc, "uri"), true)
@@ -229,6 +234,7 @@ impl Server {
         } else if method == "textDocument/didClose" {
             let uri = str_field(field_or_null(params, "textDocument"), "uri")
             self.docs.remove(uri)
+            if self.paths.contains(uri) { self.paths.remove(uri) }
             if self.good.contains(uri) { self.good.remove(uri) }
             if self.resolved.contains(uri) { self.resolved.remove(uri) }
             var still: [str] = []
@@ -313,10 +319,10 @@ impl Server {
 
     // Check the document `uri` and publish what was found.
     fun check(var self, uri: str) {
-        let path = uri_path(uri)
+        let path = self.doc_path(uri)
         if path == "" { return }
         if is_manifest(uri) {
-            self.check_manifest(uri, normalize(path))
+            self.check_manifest(uri, path)
             return
         }
         let ctx = self.context(path)
@@ -434,8 +440,8 @@ impl Server {
     fun overrides(self) -> [str: str] {
         var out: [str: str] = [:]
         for u in self.docs.keys() {
-            let p = uri_path(u)
-            if p != "" { out[normalize(p)] = self.docs[u] }
+            let p = self.doc_path(u)
+            if p != "" { out[p] = self.docs[u] }
         }
         return out
     }
@@ -452,7 +458,7 @@ impl Server {
             Some(t) => t,
             None => { return None },
         }
-        let path = normalize(uri_path(uri))
+        let path = self.doc_path(uri)
         match self.good.get(uri) {
             Some(g) => {
                 if g.text == text { return Some(Doc { uri: uri, path: path, text: text, symbols: g.symbols }) }
@@ -499,7 +505,7 @@ impl Server {
         var removed: [str] = []
         match field(event, "removed") {
             Some(Json.Array(fs)) => {
-                for f in fs { removed.push(normalize(uri_path(str_field(f, "uri")))) }
+                for f in fs { removed.push(resolved_path(uri_path(str_field(f, "uri")))) }
             },
             _ => {},
         }
@@ -514,8 +520,8 @@ impl Server {
         match field(event, "added") {
             Some(Json.Array(fs)) => {
                 for f in fs {
-                    let p = uri_path(str_field(f, "uri"))
-                    if p != "" { roots.push(normalize(p)) }
+                    let p = resolved_path(uri_path(str_field(f, "uri")))
+                    if p != "" { roots.push(p) }
                 }
             },
             _ => {},
@@ -700,7 +706,7 @@ impl Server {
         // parses; else by their neighbours
         var classes: [int64: int32] = [:]
         var symbols: Option<[Symbol]> = None
-        let path = normalize(uri_path(uri))
+        let path = self.doc_path(uri)
         let res = self.resolution(Doc { uri: uri, path: path, text: text, symbols: [] })
         if res.ok {
             symbols = Some(res.symbols)
@@ -1000,7 +1006,7 @@ impl Server {
         var here = ""
         var extra: [str] = []
         if self.active != "" {
-            let path = normalize(uri_path(self.active))
+            let path = self.doc_path(self.active)
             extra = self.context(path).package_dirs
             here = dirname_of(path)
             match project_manifest(path) {
@@ -1112,7 +1118,7 @@ impl Server {
     fun forget_resolution(var self, path: str) {
         var drop: [str] = []
         for u in self.resolved.keys() {
-            if normalize(uri_path(u)) == path { drop.push(u) }
+            if self.doc_path(u) == path { drop.push(u) }
         }
         for u in drop { self.resolved.remove(u) }
     }
@@ -1121,7 +1127,7 @@ impl Server {
     // document's, when it has one for that text, else made.
     fun resolution_of(var self, path: str, text: str) -> Resolution {
         for u in self.docs.keys() {
-            if self.docs[u] == text && normalize(uri_path(u)) == path {
+            if self.docs[u] == text && self.doc_path(u) == path {
                 return self.resolution(Doc { uri: u, path: path, text: text, symbols: [] })
             }
         }
@@ -1342,10 +1348,20 @@ impl Server {
     fun spellings(self) -> [str: str] {
         var out: [str: str] = [:]
         for u in self.docs.keys() {
-            let p = uri_path(u)
-            if p != "" { out[normalize(p)] = u }
+            let p = self.doc_path(u)
+            if p != "" { out[p] = u }
         }
         return out
+    }
+
+    // The path of the open document `uri` as the server names its file: the
+    // URI's path resolved when it was opened (resolved_path), so that the
+    // file is one whichever spelling reached it; "" for another scheme.
+    fun doc_path(self, uri: str) -> str {
+        return match self.paths.get(uri) {
+            Some(p) => p,
+            None => resolved_path(uri_path(uri)),
+        }
     }
 
     // The URI to publish an error in `file` under: the checked document's
@@ -1354,8 +1370,8 @@ impl Server {
         let f = normalize(file)
         if f == normalize(checked_path) { return checked_uri }
         for u in self.docs.keys() {
-            let p = uri_path(u)
-            if p != "" && normalize(p) == f { return u }
+            let p = self.doc_path(u)
+            if p != "" && p == f { return u }
         }
         return path_uri(f)
     }
@@ -1758,6 +1774,27 @@ fun initialize_result() -> Json {
 // and `symbols` its outline (both maybe the last good text's, see doc_of).
 struct Doc { uri: str, path: str, text: str, symbols: [Symbol] }
 
+// The path `p` normalized and without a symbolic link (fs.canonical), so that
+// a file reached through a link and by its own path is one file (MYLA-1383):
+// a rename that named it twice would edit it twice. A file not there yet is
+// its directory's resolved path and its name; a path that can't be resolved
+// (`<myla>/…`, a missing directory) only normalized; "" stays "". Windows'
+// 8.3 short names stay as written (MYLA-1382).
+fun resolved_path(p: str) -> str {
+    if p == "" { return "" }
+    let n = normalize(p)
+    match canonical(n) {
+        Ok(c) => { return normalize(drive_upper(c, style.WINDOWS)) },
+        Err(_) => {},
+    }
+    let dir = dirname_of(n)
+    if dir == "" { return n }
+    return match canonical(dir) {
+        Ok(c) => normalize(drive_upper(c, style.WINDOWS) + "/" + base_name(n)),
+        Err(_) => n,
+    }
+}
+
 // The workspace roots the client named: its folders, else rootUri, else
 // rootPath.
 fun workspace_roots(params: Json) -> [str] {
@@ -1765,18 +1802,18 @@ fun workspace_roots(params: Json) -> [str] {
     match field(params, "workspaceFolders") {
         Some(Json.Array(folders)) => {
             for f in folders {
-                let p = uri_path(str_field(f, "uri"))
-                if p != "" { roots.push(normalize(p)) }
+                let p = resolved_path(uri_path(str_field(f, "uri")))
+                if p != "" { roots.push(p) }
             }
         },
         _ => {},
     }
     if roots.len() == 0 {
-        let p = uri_path(str_field(params, "rootUri"))
-        if p != "" { roots.push(normalize(p)) }
+        let p = resolved_path(uri_path(str_field(params, "rootUri")))
+        if p != "" { roots.push(p) }
     }
     let root_path = str_field(params, "rootPath")
-    if roots.len() == 0 && root_path != "" { roots.push(normalize(drive_upper(root_path, style.WINDOWS))) }
+    if roots.len() == 0 && root_path != "" { roots.push(resolved_path(drive_upper(root_path, style.WINDOWS))) }
     return roots
 }
 
