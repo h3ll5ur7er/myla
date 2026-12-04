@@ -49,6 +49,8 @@ A lambda's parameter types can be left out: the receiver's element type gives th
 | `insert(var self, i: int, v: T)` | Puts `v` at `i`, moving the rest up; `i` may be the length. Another index is a runtime error |
 | `remove_at(var self, i: int) -> T` | Takes out the element at `i` and returns it (Rust's `remove`; a map's `remove(k)` takes a key) |
 | `swap(var self, i: int, j: int)` | Exchanges two elements |
+| `copy_within(var self, dst: int, src: int, n: int)` | Copies the `n` elements from `src` on over those from `dst` on, as if through a copy (the ranges may overlap either way, C's `memmove`); a range outside the list fails at the call. Natively, elements that hold no heap cell move as one block (MYLA-1225): 7.3 MB in about 0.3 ms |
+| `copy_within_bytes(var self, dst: int, src: int, n: int, stride: int64)` | What native code calls for `copy_within` of such elements, `stride` bytes each; not for programs (a wrong `stride` writes past the elements) |
 | `truncate(var self, n: int)` | Keeps the first `n` elements |
 | `dedup(var self)`, `T: Eq` | Removes each element equal to the one before it (every repeat, in a sorted list) |
 | `contains(v: T) -> bool`, `T: Eq` | Whether some element is `v` |

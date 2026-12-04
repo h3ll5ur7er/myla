@@ -68,6 +68,8 @@ Measured again on 2026-12-02, on the round's merged tree (lanes D, F, W, U, T, C
 | A 1920×1080 page of 5,680 glyphs | 16 to 17 ms | 5.3 ms |
 | The probe's picture | | the same bytes |
 
+On 2026-12-04 (round 10, lane D, `benchmarks/draw_ops.my`): a plain fill, 2 ns a pixel above, is now block copies, `clear` 0.17 ns a pixel and an opaque `fill_rect` 0.47 ns at 1598 × 1198 (2.1 and 7.4 ns before); moving a 1600 × 1200 canvas by 80 rows 0.32 ms (8.4 ms); the gallery card's shadow at scale 2 3.8 ms the first time and 1.1 ms from lib/ui's kept mask (about 63 ms before), the same bytes ([[MYLA-1225]], [[MYLA-1218]]).
+
 The gain is std.draw's ([[MYLA-982]]): a solid paint through no path clip blends row by row on the pixel list, with one clip test a mask, and a whole-canvas `clear` keeps its buffer. Every finding of the table below has been built since ([[MYLA-976]] to [[MYLA-982]]), std.window exists with a headless backend and X11 ([[MYLA-985]], [[MYLA-986]]), and std.unicode ([[MYLA-983]]); carets at grapheme clusters are [[MYLA-1050]].
 
 ## What fits as it is
