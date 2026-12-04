@@ -36,7 +36,7 @@
 import std.net as net
 from std.net import TcpStream, TcpListener, SocketAddr, IpAddr
 from std.ioerror import IoError, io_error_name, from_cause, WOULD_BLOCK
-from std.io import Read, Write
+from std.io import Read, Write, eprint
 import std.url as url_m
 import std.compress as compress
 from std.compress import CompressError
@@ -2797,20 +2797,27 @@ fun poll_ms(o: ServerOptions) -> int {
 // read in `pending` (MYLA-549); and one whose response its socket didn't
 // take at once, parked until it can send more, with the response's time
 // limit, and the response in `sends` (MYLA-833). `tally` is the server's
-// count of requests, which a response dropped gives back.
+// count of requests, which a response dropped gives back. With
+// MYLA_HTTP_TRACE set in the environment (`trace`), the lot writes what
+// happens to its sockets to the standard error, each line `http-trace`, the
+// milliseconds since `t0` and the event (`Lot.note`, MYLA-863): a test that
+// sets it reads the server's side of a connection kept too long.
 struct Lot {
     id: int,
     ready: task.Notifier,
     pending: Pending,
     sends: Sends,
     tally: Tally,
+    trace: bool,
+    t0: int64,
 }
 
 fun lot_made(o: ServerOptions, tally: Tally) -> Lot {
     let n = task.notifier()
     let pending = Pending { begun: [:], held: 0, room: body_room(o), order: [], first: 0, queued: [:] }
     let sends = Sends { kept: [:], held: 0, room: send_room(o), workers: worker_count(o), selves: 0 }
-    return Lot { id: __sock_lot(n.id), ready: n, pending: pending, sends: sends, tally: tally }
+    let trace = __getenv("MYLA_HTTP_TRACE") != ""
+    return Lot { id: __sock_lot(n.id), ready: n, pending: pending, sends: sends, tally: tally, trace: trace, t0: time.now_ms() }
 }
 
 impl Lot {
@@ -2823,7 +2830,24 @@ impl Lot {
     // The socket `h` parked until it is readable (`events` 1) or until it
     // can send (2), with `deadline` and `tag`: `park`'s.
     fun park_for(self, h: int, deadline: int64, tag: int64, events: int) -> int {
-        return __sock_park(self.id, h, deadline, tag, events)
+        let count = __sock_park(self.id, h, deadline, tag, events)
+        if self.trace {
+            self.note(f"park h={h} port={peer_port(h)} deadline={self.since(deadline)} tag={tag} events={events} count={count}")
+        }
+        return count
+    }
+
+    // The line `what` of the lot's trace (MYLA_HTTP_TRACE), at the time
+    // since the lot was made, in one write (workers on other threads write
+    // theirs meanwhile). Its callers build `what` only when `trace`.
+    fun note(self, what: str) {
+        eprint(f"http-trace {time.now_ms() - self.t0} {what}\n")
+    }
+
+    // The time `t` of `std.time.now_ms` since the lot was made (negative,
+    // none, as it is).
+    fun since(self, t: int64) -> int64 {
+        return if t < 0 { t } else { t - self.t0 }
     }
 
     // Every connection on it closed (not the listener `l`, which is only
@@ -2846,6 +2870,14 @@ impl Lot {
         }
         let gone = __sock_lot_close(self.id)
         self.ready.close()
+    }
+}
+
+// The port of the peer of the connected socket `h`, or -1 (a listener).
+fun peer_port(h: int) -> int {
+    return match stream_of(h).peer_addr() {
+        Ok(a) => a.port
+        Err(_) => -1
     }
 }
 
@@ -2923,6 +2955,16 @@ async fun dropped(lot: Lot, h: int, answer: Option<HttpError>) {
             }
             None => {}
         }
+    }
+    if lot.trace {
+        let port = peer_port(h)
+        var s = stream_of(h)
+        let how = match s.close() {
+            Ok(_) => "closed"
+            Err(e) => f"closed: {io_error_name(e)}"
+        }
+        lot.note(f"dropped h={h} port={port} {how}")
+        return
     }
     closed(h)
 }
@@ -3962,6 +4004,9 @@ async fun worker(l: TcpListener, o: ServerOptions, handler: async (Request) -> R
         if h < 0 {
             break
         }
+        if lot.trace && h != l.handle {
+            lot.note(f"ready h={h} port={peer_port(h)}")
+        }
         if h == l.handle {
             match await accept_waiting(l, o, lot) {
                 Ok(_) => {}
@@ -3993,16 +4038,24 @@ async fun worker(l: TcpListener, o: ServerOptions, handler: async (Request) -> R
 // poller, and a request sent in time was reset unread).
 async fun keeper(lot: Lot, tally: Tally, poll: int) -> Result<int, HttpError> {
     while true {
+        let slept = time.now_ms()
         await task.sleep(poll)
         if task.cancelled() || await tally.finished() {
             break
         }
         let now = time.now_ms()
+        if lot.trace {
+            lot.note(f"keeper woke after {now - slept} ms of {poll}")
+        }
         var h = __sock_expired(lot.id, now)
         while h > 0 {
             // (a response being sent waits for its socket to take more)
             let events = if __sock_tag(h) == SENDING { 2 } else { 1 }
-            if __sock_poll(h, events, 0) > 0 {
+            let ready = __sock_poll(h, events, 0)
+            if lot.trace {
+                lot.note(f"expired h={h} port={peer_port(h)} tag={__sock_tag(h)} poll={ready}")
+            }
+            if ready > 0 {
                 let count = lot.park_for(h, -1, __sock_tag(h), events)
                 if count < 0 {
                     closed(h)
@@ -4012,6 +4065,9 @@ async fun keeper(lot: Lot, tally: Tally, poll: int) -> Result<int, HttpError> {
             }
             h = __sock_expired(lot.id, now)
         }
+    }
+    if lot.trace {
+        lot.note("keeper stopped")
     }
     return Ok(0)
 }

@@ -960,17 +960,79 @@ class TimeLimits(unittest.TestCase):
             "built": run_argv(binary, binary, args),
         }
 
-    def serve(self, argv, exe, check, env=None):
+    def serve(self, argv, exe, check, env=None, trace=False):
+        """The server `argv` run, `check(port)` against it, and its output
+        checked once it stopped. With `trace`, the server writes its lot's
+        trace (MYLA_HTTP_TRACE, MYLA-863) to its standard error, which a
+        thread reads as it comes (`self.trace`: each line with the test's
+        time since the port came) and which isn't its output."""
+        if trace:
+            env = dict(env or {}, MYLA_HTTP_TRACE="1")
         proc = subprocess.Popen(argv, executable=exe, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                 env=dict(os.environ, **env) if env else None)
         self.server_pid = proc.pid
+        self.trace = []
+        reader = None
         try:
             port = int(proc.stdout.readline())
+            self.trace_t0 = time.monotonic()
+            if trace:
+                def read_trace():
+                    for line in proc.stderr:
+                        self.trace.append((time.monotonic() - self.trace_t0, line.rstrip("\n")))
+                reader = threading.Thread(target=read_trace, daemon=True)
+                reader.start()
             check(port)
-            rest, err = proc.communicate(timeout=60)
+            if trace:
+                rest = proc.stdout.read()
+                proc.wait(timeout=60)
+                reader.join(10)
+                err = "".join(line + "\n" for _, line in self.trace if not line.startswith("http-trace "))
+            else:
+                rest, err = proc.communicate(timeout=60)
         finally:
             stop(proc)
+            if trace:
+                if reader is not None:
+                    reader.join(10)
+                proc.stdout.close()
+                proc.stderr.close()
         self.assertEqual((rest, err, proc.returncode), ("stopped\n", "", 0))
+
+    def kept_too_long(self, socks: list, i: int, t2: float, port: int) -> str:
+        """What a test that found `socks[i]` still open 7 s after it began
+        to wait for the server to close them all (at `t2`) knows (MYLA-863):
+        which of `socks` are still open, whether the server still answers,
+        when `socks[i]` was closed if it was within 35 s more, and the
+        server's trace (`serve`'s `trace`) of those connections and of its
+        keeper."""
+        lines = [f"socket {i} of {len(socks)} not closed {time.monotonic() - t2:.2f} s after the wait began,"
+                 f" {t2 - self.trace_t0:.2f} s after the server's port came"]
+        still = []
+        for j in range(i, len(socks)):
+            socks[j].settimeout(0)
+            try:
+                state = "data" if socks[j].recv(65536) else "closed"
+            except BlockingIOError:
+                state = "open"
+            except OSError as e:
+                state = type(e).__name__
+            if state != "closed":
+                still.append(f"{j}@{socks[j].getsockname()[1]}:{state}")
+        lines.append(f"{len(still)} of sockets {i}.. not closed: {' '.join(still[:20])}")
+        try:
+            out, took = quick_get(port, timeout=5)
+            lines.append(f"a new request: {out[:15]!r} in {took:.2f} s")
+        except OSError as e:
+            lines.append(f"a new request: {type(e).__name__} {e}")
+        out, took = end_of(socks[i], 35)
+        lines.append(f"socket {i}: {'closed' if out == b'' else repr(out[:40])} after {took:.2f} s more")
+        time.sleep(0.3)   # (the server notes a close after it)
+        ports = {f"port={s.getsockname()[1]} " for s in socks[i:i + 3]}
+        for t, line in list(self.trace):
+            if "keeper" in line or any(p in line + " " for p in ports):
+                lines.append(f"  [{t:7.2f}] {line}")
+        return "\n".join(lines[:400])
 
     def test_idle_non_reading_and_slow_handled_connections(self):
         def check(port):
@@ -1301,9 +1363,15 @@ class TimeLimits(unittest.TestCase):
             self.assertLess(again, 10, "200 kept connections' next requests")
             # quiet from now on: closed by the server within idle_ms (3 s)
             # and a look of its keeper
+            # (MYLA-863: twice on CI's Windows one wasn't closed within 7 s;
+            # the report then says what the server did with it)
             t2 = time.monotonic()
-            for s in kept + silent:
-                self.assertEqual(end_of(s, 7)[0], b"")
+            for i, s in enumerate(kept + silent):
+                try:
+                    out, _ = end_of(s, 7)
+                except TimeoutError:
+                    self.fail(self.kept_too_long(kept + silent, i, t2, port))
+                self.assertEqual(out, b"")
             self.assertLess(time.monotonic() - t2, 4.5)
             for s in kept + silent:
                 s.close()
@@ -1311,7 +1379,7 @@ class TimeLimits(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             for name, (argv, exe) in self.forms(tmp, ["15000", "2", "-", "3000", "5000", "5000"]).items():
                 with self.subTest(server=name):
-                    self.serve(argv, exe, check)
+                    self.serve(argv, exe, check, trace=True)
 
     def test_requests_begun_wait_parked_on_a_default_server(self):
         # B7 of the review of 2026-11-12 (MYLA-549): 64 connections that
