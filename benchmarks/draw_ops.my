@@ -195,7 +195,7 @@ fun main() {
     rounded(400, 300, n)
     paragraph(n)
     for scale in [1, 2] {
-        for radius in [2, 8, 24] {
+        for radius in [2, 4, 8, 24] {
             // the widest blur is slow before MYLA-1218: one run of it
             let runs = if radius * scale > 16 { 1 } else { 3 }
             shadows(radius, scale, runs)
