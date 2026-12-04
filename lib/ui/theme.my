@@ -184,20 +184,21 @@ impl Theme {
     #test(light(), Color.Rgb(1, 2, 300))[image.rgb(1u8, 2u8, 255u8)]
     #test(dark(), Color.Clear)[image.rgba(0u8, 0u8, 0u8, 0u8)]
     fun color(self, c: Color) -> image.Color {
-        let k = self.colors
+        // the fields read where they are: a copy of `colors` holds twelve
+        // strings (MYLA-1379)
         return match c {
-            Window => hex(k.window)
-            Surface => hex(k.surface)
-            Control => hex(k.control)
-            Text => hex(k.text)
-            SecondaryText => hex(k.secondary_text)
-            Accent => hex(k.accent)
-            OnAccent => hex(k.on_accent)
-            Border => hex(k.border)
-            Separator => hex(k.separator)
-            Danger => hex(k.danger)
-            Success => hex(k.success)
-            Shadow => hex(k.shadow)
+            Window => hex(self.colors.window)
+            Surface => hex(self.colors.surface)
+            Control => hex(self.colors.control)
+            Text => hex(self.colors.text)
+            SecondaryText => hex(self.colors.secondary_text)
+            Accent => hex(self.colors.accent)
+            OnAccent => hex(self.colors.on_accent)
+            Border => hex(self.colors.border)
+            Separator => hex(self.colors.separator)
+            Danger => hex(self.colors.danger)
+            Success => hex(self.colors.success)
+            Shadow => hex(self.colors.shadow)
             Clear => image.rgba(0u8, 0u8, 0u8, 0u8)
             Rgb(r, g, b) => image.rgb(channel(r), channel(g), channel(b))
             Rgba(r, g, b, a) => image.rgba(channel(r), channel(g), channel(b), channel(a))

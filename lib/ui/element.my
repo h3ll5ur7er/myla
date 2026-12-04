@@ -168,6 +168,10 @@ fun layout_fp(v: View) -> uint64 {
     return if out == 0u64 { 1u64 } else { out }
 }
 
+fun has_key(v: View) -> bool {
+    return v.key.len() > 0
+}
+
 fun is_group(v: View) -> bool {
     return match v.kind {
         Group(_) => true
@@ -261,6 +265,24 @@ impl Matcher {
             return (v, Element { eid: eid, tag: tag, key: v.key, kids: [] })
         }
         let olds = if eid == old.eid { old.kids } else { [] }
+        var out_views: [View] = []
+        var out_elems: [Element] = []
+        if !kids.any(has_key) {
+            // children by position alone: no maps made (MYLA-1379)
+            var p = 0
+            for k in kids {
+                while p < olds.len() && olds[p].key.len() > 0 {
+                    p += 1
+                }
+                let (rv, re) = self.resolve(k, inside, if p < olds.len() { olds[p] } else { no_element() })
+                p += 1
+                out_views.push(rv)
+                out_elems.push(re)
+            }
+            v = v.with_children(out_views)
+            v.fp = layout_fp(v)
+            return (v, Element { eid: eid, tag: tag, key: v.key, kids: out_elems })
+        }
         var used: [int: bool] = [:]
         var unkeyed_old: [Element] = []
         // where each key first stands among the old children
@@ -273,8 +295,6 @@ impl Matcher {
                 first[o.key] = i
             }
         }
-        var out_views: [View] = []
-        var out_elems: [Element] = []
         var pos = 0
         for k in kids {
             var match_old = no_element()

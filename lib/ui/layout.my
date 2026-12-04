@@ -596,7 +596,9 @@ impl Engine {
         }
         // the view itself
         let th = env.theme
-        let fg = th.color(color_or(env.foreground, if env.disabled { Color.SecondaryText } else { Color.Text }))
+        // the colour a text or a shape is drawn in (theirs only: a theme's
+        // colour is parsed from its text, MYLA-1379)
+        let fg_role = color_or(env.foreground, if env.disabled { Color.SecondaryText } else { Color.Text })
         var role = Role.Group
         var label = ""
         var value = ""
@@ -608,7 +610,7 @@ impl Engine {
                 label = s
                 if !env.hidden {
                     let px = th.size_of(env.font) as float
-                    pre.push(Op.Text(TextRun { text: s, px: px, rect: cur, color: fg, wrap: cur.width, lines: env.line_limit }))
+                    pre.push(Op.Text(TextRun { text: s, px: px, rect: cur, color: th.color(fg_role), wrap: cur.width, lines: env.line_limit }))
                 }
             }
             Image(img) => {
@@ -629,7 +631,7 @@ impl Engine {
                             Outline { rect: rect(cur.x + (cur.width - d) / 2.0, cur.y + (cur.height - d) / 2.0, d, d), radius: d / 2.0, oval: true }
                         }
                     }
-                    pre.push(Op.Fill(o, fg))
+                    pre.push(Op.Fill(o, th.color(fg_role)))
                 }
             }
             Divider => {
