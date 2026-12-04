@@ -2,7 +2,7 @@
 id: MYLA-990
 title: "A call's trailing block"
 type: feature
-status: review
+status: done
 priority: high
 labels: [language, parser, checker, gui]
 ---
@@ -77,3 +77,5 @@ On the merged tree (L1's D315 and D316 beside this task), three things changed:
 - **The grammar's samples.** The coordinator made `block_call @call_expression = IDENT trailing_block` a rule of its own; the sampler's `@restrict cond … trailing_block` no longer reached it (a restriction keeps a rule's name out of an alternative, it doesn't look inside a rule it picks), so samples put `name { }` in `if`/`while`/`for`/`match` heads, where `{` starts the body. `block_call` was added to the `cond` and `guard` restrictions; both seeds' 5,000 samples parse.
 - **A truncated `Name { x`** (the parser-parity test's cut of `examples/traits.my` at `Vec2 { x`) read as a trailing block, "expected newline, ';' or '}'", where the recording has the struct literal's "expected ':'". `block_arg_ahead` now takes `{ name` followed by the end of the source as a struct literal, which says more; `#test` case added.
 - **A garbled line that ends in `) {`** (the garbling that appends ` {`, in `interpolation.my` and `lists.my`) now opens that call's trailing block, which runs to a later `}`: a legitimate new reading, still an error, but other errors after it. `test_selfhost_parser` holds such a source to erring as the recording did (`_opens_a_trailing_block`, beside the existing allowance for continued lines), changing nothing else of that machinery.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

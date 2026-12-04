@@ -19,6 +19,8 @@ interface Recorded {
   configProviders: [string, unknown][];
   adapterFactories: string[];
   contentProviders: string[];
+  serializers: string[];
+  codeLenses: unknown[];
   warnings: string[];
 }
 
@@ -40,8 +42,24 @@ function fakeVscode(rec: Recorded): unknown {
       showWarningMessage: async (m: string) => void rec.warnings.push(m),
       showErrorMessage: async (m: string) => void rec.warnings.push(m),
       activeTextEditor: undefined,
+      onDidChangeActiveColorTheme: () => disposable,
+      registerWebviewPanelSerializer: (viewType: string) => {
+        rec.serializers.push(viewType);
+        return disposable;
+      },
     },
-    languages: { createLanguageStatusItem: () => ({ dispose() {} }) },
+    languages: {
+      createLanguageStatusItem: () => ({ dispose() {} }),
+      registerCodeLensProvider: (selector: unknown) => {
+        rec.codeLenses.push(selector);
+        return disposable;
+      },
+    },
+    EventEmitter: class {
+      event = () => disposable;
+      fire() {}
+      dispose() {}
+    },
     LanguageStatusSeverity: { Information: 0, Warning: 1, Error: 2 },
     commands: {
       registerCommand: (id: string) => {
@@ -59,6 +77,11 @@ function fakeVscode(rec: Recorded): unknown {
         return disposable;
       },
       textDocuments: [],
+      isTrusted: true,
+      onDidOpenTextDocument: () => disposable,
+      onDidCloseTextDocument: () => disposable,
+      onDidSaveTextDocument: () => disposable,
+      onDidGrantWorkspaceTrust: () => disposable,
     },
     tasks: {
       registerTaskProvider: (type: string) => {
@@ -82,7 +105,7 @@ function fakeVscode(rec: Recorded): unknown {
 }
 
 test("the bundle activates and registers what package.json contributes", { skip: !fs.existsSync(BUNDLE) && "run npm run build first" }, async () => {
-  const rec: Recorded = { commands: [], taskProviders: [], configProviders: [], adapterFactories: [], contentProviders: [], warnings: [] };
+  const rec: Recorded = { commands: [], taskProviders: [], configProviders: [], adapterFactories: [], contentProviders: [], serializers: [], codeLenses: [], warnings: [] };
   const vscode = fakeVscode(rec);
   // hand the bundle our `vscode` when it requires it
   const original = (Module as unknown as { _load: (...a: unknown[]) => unknown })._load;
@@ -107,6 +130,14 @@ test("the bundle activates and registers what package.json contributes", { skip:
     assert.deepEqual(rec.adapterFactories, ["myla"]);
     // the standard library's documents, which the language server serves (MYLA-243)
     assert.deepEqual(rec.contentProviders, ["myla-std"]);
+    // the preview (MYLA-1265): its panels come back after a window reload,
+    // and "Preview" lenses sit above #preview functions
+    assert.deepEqual(rec.serializers, ["myla.preview"]);
+    assert.ok(manifest.activationEvents.includes("onWebviewPanel:myla.preview"));
+    assert.deepEqual(rec.codeLenses, [{ language: "myla", scheme: "file" }]);
+    assert.ok(rec.commands.includes("myla.openPreview") && rec.commands.includes("myla.openPreviewToSide"));
+    // deactivating ends every preview (none open here) and the client
+    await ext.deactivate();
     // the debug type and task type match the manifest
     assert.equal(manifest.contributes.debuggers[0].type, "myla");
     assert.equal(manifest.contributes.taskDefinitions[0].type, "myla");

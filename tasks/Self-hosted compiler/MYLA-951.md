@@ -2,7 +2,7 @@
 id: MYLA-951
 title: "List slices copy element by element: `a[1:]` of 36 MB takes 95 ms natively"
 type: improvement
-status: review
+status: done
 priority: low
 labels: [performance, native, images]
 ---
@@ -28,3 +28,5 @@ Round 8, lane S (2026-12-02), done together with [[MYLA-949]] (same test, same b
 | `a[1:]` of 36 MB of `int64` | 47.8–53.3 ms | 18.3–21.5 ms |
 
 Instructions (callgrind, `a[1:]` of 4 MB, the fills subtracted): `uint8` 117.4 M → 4.2 M, `int64` 22.0 M → 4.2 M. That is 28 and 42 instructions an element before; after, callgrind counts one for each byte `rep movsb` moves.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

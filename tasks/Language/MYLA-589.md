@@ -2,7 +2,7 @@
 id: MYLA-589
 title: "Long statements over several lines without parentheses: a line that starts with `.method` or a binary operator continues"
 type: feature
-status: review
+status: done
 priority: high
 labels: [language, parser]
 ---
@@ -51,3 +51,5 @@ Proposed, to be recorded with D104:
 - **Missed at this task's commit (89b49839), fixed with MYLA-988's.** A `#test` of `Parser.type_args_ahead` in [[selfhost/parser.my]] wrote a generic's `>` on the next line (`< b⏎> (c)`) to show type arguments stay on one line; since a line that starts with `>` continues, it reads as one line, so the case now breaks the line before a name (`< b⏎c> (c)`). `build/myla test selfhost/parser.my`: 226/226.
 - **Grammar.** `grammar/myla.ebnf` and [[Language/Grammar]]: `NL*` after `=`, `=>`, `->` and an import list's or `return`'s `,`, and `@conflict from_import` (a trailing comma before the next declaration). **The tree-sitter grammar must be regenerated** (`scripts/gen_treesitter.sh`, not committed: `grammar.js`, `src/`); until then `test_grammar`'s `test_generated_files_are_current` and `test_src_is_current` fail. A line break *before* `.` or an operator isn't in the EBNF: with the generator's `prec.left` on those rules tree-sitter always took the newline as a continuation (`print(x)⏎}` failed), so the editor grammar needs an external scanner: [[MYLA-993]].
 - **Docs.** [[Language/Lexical-structure]] (the rules, a tested example), [[Language/Statements]], [[Development/Conventions]] (where a long statement breaks), the skill's habits table and `reference/syntax.md` (both copies). Pages outside this lane that still show the parentheses: [[MYLA-995]].
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

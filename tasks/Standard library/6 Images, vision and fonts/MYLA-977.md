@@ -2,7 +2,7 @@
 id: MYLA-977
 title: "std.font: truncation with an ellipsis, and a line limit"
 type: feature
-status: review
+status: done
 priority: medium
 labels: [stdlib, fonts, gui]
 ---
@@ -19,3 +19,5 @@ Finding 3 of [[Project/GUI-plan/Rendering]]: a label that must fit a width can o
 - [x] `Font.md` (a section "Truncation and a line limit", the option list, "Not yet"), the skill's entry (both copies); cases on both runners: the test function `truncated_layouts`, written first (it failed to check: `type 'LayoutOptions' has no method 'with_max_lines'`), and `#test` cases on the three new methods and the new helpers; `build/myla test lib/std/font.my --stdlib lib` 83/83 interpreted, `--native`, `--target aarch64-linux`, `--target wasm32-wasi` 83/83; `tests.burn.test_font` OK unchanged (references, random layouts, fuzzing)
 
 Checked by eye: the label "The quick brown fox jumps over the lazy dog" at 16 px in 150 px renders as "The quick brown f…", "The quick…lazy dog" and "…over the lazy dog", and a two-line limit ends its second line in "…" within the width. `examples/text_field.my` prints the three cuts at 12 px in 110 px and a word broken into "Donau / dampfs / chiff".
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

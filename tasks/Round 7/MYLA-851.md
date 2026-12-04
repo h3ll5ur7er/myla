@@ -2,7 +2,7 @@
 id: MYLA-851
 title: "std.json writes a NaN float as `null`, which `decode` of a float refuses"
 type: bug
-status: review
+status: done
 priority: low
 labels: [stdlib, json, round-7]
 ---
@@ -54,3 +54,5 @@ Round 7's follow-ups, Numerics lane, over `3add216`.
 
 - **The test first**: `std.json`'s `non_finite_floats_round_trip` (`encode([nan, 1.5, inf])` is `[null,1.5,null]` and decodes to NaN, 1.5, NaN; a float32 NaN; `[null, 2.5]` as `[Option<float64>]` is `None` and `Some(2.5)`; a string is still `WrongType`) failed before (`$[0]: expected a number, found null`) and passes after; `float64.from_json`'s new cases. `std.json` 115/115 interpreted, `--native`, on aarch64 (qemu), wasm32 (Node) and x86_64-windows (Wine).
 - The task's program printed `{"x":null}` and `$.x: expected a number, found null` before, `{"x":null}` and `true` now; with a float32 and an infinity beside it, JSON gives `nan nan nan` and TOML `nan nan -inf`, the same interpreted and natively.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

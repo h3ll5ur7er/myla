@@ -2,7 +2,7 @@
 id: MYLA-862
 title: "Linux's run_with takes a failed read of a child's pipe for its end"
 type: bug
-status: review
+status: done
 priority: low
 labels: [platforms, stdlib]
 ---
@@ -21,3 +21,5 @@ Found by [[MYLA-798]], which made a read of a child's pipe that fails `Other` of
 
 - **Before** (BASE `3add216`): `FailedPipeRead` failed. The program printed `ok 4 0` (`Ok`, with the 4 bytes of stderr lost and nothing said) where `other 5` is expected. With every pipe read failing (`when=2+`) it printed `ok 0 0` twice.
 - **After**: it prints `other 5` and then `ok 4 0`, and `tests.burn.test_process` passes, 14 tests (3 skipped). `scripts/test-target.py aarch64-linux tests.burn.test_process` passes (4 skipped, the new test among them). The module cases pass: `build/myla test lib/std/platform.my` 54/54 (interpreted and `--native`), `platform_aarch64.my` 54/54 (interpreted and `--target aarch64-linux`), and `process.my` 53/53 (interpreted and `--native`).
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

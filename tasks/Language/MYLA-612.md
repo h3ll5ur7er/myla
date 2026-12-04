@@ -2,7 +2,7 @@
 id: MYLA-612
 title: Operators between different types (operator traits with type arguments)
 type: feature
-status: review
+status: done
 priority: high
 labels: [language, checker, design]
 ---
@@ -81,3 +81,5 @@ Reopened by [[Project/Review-2026-11-17]]: section 2 names the blocker, and its 
 
 - Before (BASE `fe30af6`): `repro-r6/checker/HIGH_op_impl_bound_unchecked_{index,mul,generic}.my` checked `ok`; `_index` printed `0` and `123456789` interpreted and segfaulted natively (exit 139).
 - After: `type 'W<A>' can't be indexed by 'int32': 'A' isn't Conv<str> (it implements 'Conv<int32>')`, `operator '*' is not defined for 'W<A>' and 'int32': 'A' isn't Name (it needs 'impl Name for A')`, `type 'W<A>' does not satisfy the bound 'T: Mul<float64>' required by 'scale': 'A' isn't Conv<str> (it implements 'Conv<int32>')`; five error-corpus files (`type_op_impl_bound_*`), the generic `*=` in `test_operator_traits`, and the parity program, the same output interpreted and natively before and after. The suites: [[MYLA-790]]'s evidence.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

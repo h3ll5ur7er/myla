@@ -2,7 +2,7 @@
 id: MYLA-950
 title: "Native float32 arithmetic goes through float64 and back on every operation"
 type: improvement
-status: in-progress
+status: review
 priority: medium
 labels: [performance, native, numerics, images]
 ---
@@ -28,3 +28,5 @@ Round 8, lane S (2026-12-02).
 **Done.** `emit_load` (`ir_x86.my`) loads with `movss`, a whole-register write, and widens in place. `emit_store` moves the value into %xmm0 and narrows it there. `emit_cast` (`codegen.my`) clears %xmm0 with `xorps` before `cvtsi2sd`. aarch64's `fcvt` and wasm32's conversions write whole registers, so neither has this problem. The output is unchanged. Test: `test_float_registers.test_a_float32_element_loads_into_a_whole_register` (no `cvtss2sd` from memory in a dot product's function; the interpreter and native code print the same). It failed before the change and passes after. `test_float_registers`, `test_float64`, `test_float_methods`, `test_float_print`, `test_float_keys` and `test_compiler_parity` pass.
 
 **Left: box 2, now [[MYLA-1020]].** What remains of the gap to `float64` (4× in the dot product, 2.7× in the convolution) is the rounding pair `cvtsd2ss`/`cvtss2sd` after each operation, about 8 cycles on a sum's dependency chain. Removing it means a `float32` temporary holds a single's bits instead of the double it converts to. The IR's contract fixes that representation for all three backends, the lowering's constants, float keys' hashes, printing, derived `==`, struct fields and DWARF, so the change goes in one piece, not in the float paths of one backend. This lane did not do it in this round.
+
+**Board audit, 2026-12-03:** moved from `in-progress` to `review`. Lane S's first step built (`movss` loads, `benchmarks/float32_std.my`: dot product 51 → 17.8 ms); its open box was moved explicitly to MYLA-1020. Remainder split: MYLA-1020.

@@ -1,0 +1,60 @@
+// The window's frame: the sidebar on the left, the content in the middle
+// (the board, the wiki or the search), the task pane on the right, a
+// notice above the content when something didn't go as asked. The three
+// are split panes whose dividers the user drags; their positions are the
+// model's (bindings), so they survive switching sections. Each pane has a
+// minimum: the content always shows one whole column of the board, so
+// in a narrow window the pane gives way first, then the sidebar.
+
+import ui
+from ui import View, Color, Binding, INFINITY, vstack, text, split, SplitKeep
+
+pub const SIDEBAR_WIDTH: int = 210
+pub const PANE_WIDTH: int = 380
+// the least each pane is given, in points: the board's one column and its
+// margins, a pane that still reads, a sidebar whose epics still show
+pub const CONTENT_MIN: int = 270
+pub const PANE_MIN: int = 240
+pub const SIDEBAR_MIN: int = 150
+
+// The frame around the three parts; `pane` None leaves the content the
+// room. `sidebar_at` and `pane_at` are the dividers' positions: the
+// sidebar's width and the pane's, in points.
+pub fun shell(sidebar: View, content: View, pane: Option<View>, notice: str, sidebar_at: Binding<float>, pane_at: Binding<float>) -> View {
+    let middle = vstack(spacing: 0, alignment: .Leading) {
+        if notice.len() > 0 {
+            text(notice)
+                .font(.Callout)
+                .line_limit(1)
+                .padding(h: 12, v: 6)
+                .frame(max_width: INFINITY, alignment: .Leading)
+                .background(Color.Rgba(240, 160, 0, 48))
+                .id("notice")
+        }
+        content
+            .frame(max_width: INFINITY, max_height: INFINITY, alignment: .TopLeading)
+    }
+    .frame(min_width: CONTENT_MIN, max_width: INFINITY, max_height: INFINITY, alignment: .TopLeading)
+    let right = match pane {
+        Some(p) => split(at: PANE_WIDTH as float, keep: .Trailing) {
+            middle
+            p.frame(min_width: PANE_MIN, max_width: INFINITY, max_height: INFINITY, alignment: .TopLeading)
+                .background(.Surface)
+        }
+        .split_position(pane_at)
+        .id("pane-split")
+        None => middle
+    }
+    return split(at: SIDEBAR_WIDTH as float, keep: .Leading) {
+        sidebar
+            .frame(min_width: SIDEBAR_MIN, max_width: INFINITY, max_height: INFINITY, alignment: .TopLeading)
+            .background(.Surface)
+        right
+    }
+    .split_position(sidebar_at)
+    .id("sidebar-split")
+    // the window's own background follows the theme set on the root
+    // (MYLA-1244)
+    .fill(alignment: .TopLeading)
+    .background(.Window)
+}

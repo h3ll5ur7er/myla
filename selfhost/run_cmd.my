@@ -47,8 +47,42 @@ const MANIFEST_HEAD: str = "myla run cache 1"
 // unless it holds it already, then run; its exit status, or the process
 // ends as the program did.
 pub fun cmd_run(file: str, opts: LoadOptions, prog_args: [str], root: str) -> int32 {
+    return match cached_build(file, opts, root, "") {
+        Built.Program(program) => run_program(program, file, prog_args),
+        Built.Interpret => cmd_interp(file, opts, prog_args),
+        Built.Failed(code) => code,
+        Built.Unmoved(program, scratch) => {
+            // (a program of this entry running on Windows, whose file can't
+            // be replaced): this one run from where it was built
+            let code = run_program_then(program, file, prog_args, scratch)
+            exit(code)
+            code
+        },
+    }
+}
+
+// What `cached_build` gives: the program's path in the cache; that the
+// program is to be interpreted (the target's tools are missing, or the
+// cache can't be written: said on stderr); that the build failed, with the
+// status to end with (its errors printed); or a program built that
+// couldn't take the cache's place (still running on Windows), and the
+// scratch directory to remove once it has run.
+pub enum Built {
+    Program(str)
+    Interpret
+    Failed(int32)
+    Unmoved(str, str)
+}
+
+// The program `file` built into the cache under `root` unless it holds it
+// already (as `myla build --checked` builds it), its warnings printed.
+// `variant` names another program made of the same file (`myla preview`'s,
+// whose `opts.overrides` give its text; "" for the file's own), which has
+// an entry of its own.
+pub fun cached_build(file: str, opts: LoadOptions, root: str, variant: str) -> Built {
     let target = host()
-    let key = entry_key(file, opts, target)
+    var key = entry_key(file, opts, target)
+    if variant != "" { key = key + " variant=" + variant }
     let entry = join(root, entry_name(file, key))
     let program = join(entry, "program" + target.exe_suffix)
     let tool = tool_identity()
@@ -58,7 +92,7 @@ pub fun cmd_run(file: str, opts: LoadOptions, prog_args: [str], root: str) -> in
             Ok(text) => {
                 if manifest_holds(text, head) {
                     show_warnings(entry)
-                    return run_program(program, file, prog_args)
+                    return Built.Program(program)
                 }
             },
             Err(e) => {},
@@ -68,7 +102,7 @@ pub fun cmd_run(file: str, opts: LoadOptions, prog_args: [str], root: str) -> in
     let missing = missing_tools(target)
     if missing != "" {
         eprintln(format("myla: '{}' was not found, so the program is interpreted (`myla interp`); building it needs {}", missing, toolchain(target, host()).needs))
-        return cmd_interp(file, opts, prog_args)
+        return Built.Interpret
     }
     // a build touches megabytes of fresh heap (MYLA-608)
     heap_huge_pages()
@@ -78,7 +112,7 @@ pub fun cmd_run(file: str, opts: LoadOptions, prog_args: [str], root: str) -> in
         Ok(c) => c,
         Err(e) => {
             eprintln(e)
-            return 1
+            return Built.Failed(1)
         },
     }
     for w in c.warnings { eprintln(w) }
@@ -92,30 +126,25 @@ pub fun cmd_run(file: str, opts: LoadOptions, prog_args: [str], root: str) -> in
         Ok(()) => {},
         Err(e) => {
             eprintln(format("myla: cannot create {}, so the program is interpreted (`myla interp`)", scratch))
-            return cmd_interp(file, opts, prog_args)
+            return Built.Interpret
         },
     }
     sweep_scratch(entry, scratch)
     let built = join(scratch, "program" + target.exe_suffix)
     if link_program(c, built, target, false) != 0 {
         let gone = remove_dir_all(scratch)
-        return 1
+        return Built.Failed(1)
     }
     match rename(built, program) {
         Ok(()) => {},
-        Err(e) => {
-            // (a program of this entry running on Windows, whose file can't
-            // be replaced): this one run from where it was built
-            let code = run_program_then(built, file, prog_args, scratch)
-            exit(code)
-        },
+        Err(e) => { return Built.Unmoved(built, scratch) },
     }
     let gone = remove_dir_all(scratch)
     if !save_manifest(entry, head, c.sources, c.warnings) {
         eprintln(format("myla: cannot write the cache's manifest in {}", entry))
     }
     prune(root, entry)
-    return run_program(program, file, prog_args)
+    return Built.Program(program)
 }
 
 // The cache root of a single file's programs: `%LOCALAPPDATA%\myla\run` on
@@ -143,11 +172,21 @@ fun env_or(name: str) -> str {
 }
 
 // `dir` and `name` joined with the separator of the machine the tools run
-// on (`\` on Windows).
-#test("a", "b")["a/b"]
-#test("a/", "b")["a/b"]
+// on (`\` on Windows): paths of the run cache, given to the file system,
+// never shown.
 fun join(dir: str, name: str) -> str {
-    let sep = if style.WINDOWS { "\\" } else { "/" }
+    return join_on(dir, name, style.WINDOWS)
+}
+
+// `dir` and `name` joined, with `\` when `win` (a `dir` that ends in either
+// separator keeps it).
+#test("a", "b", false)["a/b"]
+#test("a/", "b", false)["a/b"]
+#test("a", "b", true)["a\\b"]
+#test("a\\", "b", true)["a\\b"]
+#test("C:/t/", "b", true)["C:/t/b"]
+fun join_on(dir: str, name: str, win: bool) -> str {
+    let sep = if win { "\\" } else { "/" }
     if dir.ends_with("/") || dir.ends_with("\\") { return dir + name }
     return dir + sep + name
 }

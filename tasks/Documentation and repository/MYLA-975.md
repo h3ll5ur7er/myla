@@ -2,7 +2,7 @@
 id: MYLA-975
 title: Measure Myla on an FFT
 type: chore
-status: review
+status: done
 priority: low
 labels: [benchmarks]
 ---
@@ -22,3 +22,5 @@ How far Myla is from C on a fast Fourier transform, the textbook iterative radix
 A first measurement the same day with gcc 13.3 and whole-program times gave 4.0 and 5.5 times C at 4096 points.
 
 The large size again on 2026-11-24 (`benchmarks/fft/sweep.py`, the fastest of five runs at eleven sizes): Myla is slower than C at every size, 1.8 times at 1,048,576 points (two lists) and 2.6 (structs); the 0.95 above was noise. `benchmarks/fft/cache-boundary.html` is the page on it.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

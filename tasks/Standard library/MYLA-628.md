@@ -2,7 +2,7 @@
 id: MYLA-628
 title: "The other library panics that are the caller's mistake point at the caller"
 type: improvement
-status: review
+status: done
 priority: low
 labels: [std, diagnostics]
 ---
@@ -36,3 +36,5 @@ Checked 2026-12-02 (round 8, lane M, on `e70eda2`): it still held, e.g. `test.ex
   - Cost, natively: the hidden position argument on a tight accessor, best of three, 2026-12-02 under a load of about 5 on 4 CPUs: 20 M `grid.set` 60 → 68 ms, 5 M `uf.union` 73 → 76 ms, 10 M `put_bits` 43 → 44 ms.
 - [x] std.list (owned by another lane in round 8, for the coordinator to apply): `#track_caller` above `insert`, `remove_at`, `chunks` and `windows` in [[lib/std/list.my]]. Tried on a copy of the library: their `var self` receiver goes by address and the hidden argument after it on every target — `xs.insert(5, 3)` fails at the call (`--> ins.my:6:14`) under `myla run`, x86-64, aarch64 (qemu) and wasm32 (node); list's tests 24/24 both runners. With `chunks` tracked, [[tests/burn/test_std_cache.py]]'s `PANIC` program (`xs.chunks(0)`, expecting `std/list.my` in its position) needs another failure inside a library body. Then a corpus file `runtime_list_at_the_caller.my` like the others.
   - Done in round 8's wave 2 (lane L3, on `a4defa7b`): the four methods carry `#track_caller`. Test first: `examples/errors/runtime_list_at_the_caller.my` (`xs.insert(5, 3)`) failed before at `--> <myla>/std/list.my:72:34`; after, at `--> examples/errors/runtime_list_at_the_caller.my:8:14` under `myla run`, x86-64, aarch64 (qemu) and wasm32 (node); `xs.windows(0)` likewise at the caller. [[tests/burn/test_std_cache.py]]'s `PANIC` program now fails inside `swap` (`ys.swap(0, xs.len() + 4)`: `list index 7 out of bounds (len 3)` at `std/list.my`), an index std.list doesn't check for its caller. `type_duplicate_list_method_names_the_list.stderr` re-pinned (`list.my:106:5` → `109:5`, the lines the attributes add). `tests.burn.test_error_corpus` 430 OK, `tests.burn.test_std_cache` 3 OK, list's cases 24/24 both runners, the bootstrap's fixed point holds (37,964,581 bytes).
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

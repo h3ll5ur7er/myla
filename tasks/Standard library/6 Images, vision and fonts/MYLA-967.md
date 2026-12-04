@@ -2,7 +2,7 @@
 id: MYLA-967
 title: "std.imgproc, tier A: colour, geometry, filters, morphology, edges, regions"
 type: feature
-status: review
+status: done
 priority: medium
 labels: [stdlib, images, vision]
 ---
@@ -42,3 +42,5 @@ On branch `stdlib/MYLA-967` (from `claude/stdlib-image-vision-plan-gm6jy5`), 202
 - Measured natively at 1024×1024 gray, best of five, beside Pillow 13 on the same machine: `gray` of RGB 3.7 ms (Pillow 0.64); `resize` to 640×480 Nearest 0.8, Bilinear 12.6, Bicubic 15.3, Area 10.1, Lanczos3 22.1 ms (Pillow 0.08, 2.3, 3.7, 1.5 BOX, 5.4); RGB Bilinear 35.8 ms (5.5); `gaussian_blur` σ 2 47 ms (GaussianBlur(2) 9.0, approximate); `box_blur` r 2 27 ms (BoxBlur(2) 4.0); `median` r 2 102 ms (MedianFilter(5) 330); `erode` 5×5 33 ms (MinFilter(5) 228); `sobel` 33 ms; `canny` 37 ms; `components` 20 ms; `distance_transform` 87 ms; `warp_affine` 59 ms. Before the integer paths: Gaussian 85 ms, box 56, sobel 57, bilinear resize 21, warp 96.
 - Private helper to be replaced: none needed — std.image's skeleton had what was used (`Image`, `new`, `from_data`, `layout_of`, indexing, `Sample`); `gray` and `to_rgb` live here as the plan has them. When MYLA-959 adds `img.convert(Layout.Gray)` it should give the same luma as `gray` (Pillow's integer formula).
 - Outside the owned files: the `std.imgproc` row of [[Language/Standard-library]], the `std.imgproc` section of both copies of the skill's `reference/stdlib.md` (identical), `examples/edges.my` and its two registrations.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

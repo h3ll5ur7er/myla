@@ -2,7 +2,7 @@
 id: MYLA-983
 title: "std.unicode: grapheme clusters, line-break classes, case mapping"
 type: feature
-status: review
+status: done
 priority: medium
 labels: [stdlib, unicode, text]
 ---
@@ -62,3 +62,5 @@ Row #10 of [[Project/Standard-library-roadmap]], which had no task. [[selfhost/u
 
 - [[MYLA-1070]]: std.term's widths from the UCD (the choice above).
 - [[MYLA-1071]]: normalisation (NFC, NFD, NFKC, NFKD) in std.unicode, against `NormalizationTest.txt`.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

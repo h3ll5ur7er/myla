@@ -1,0 +1,52 @@
+// Files changed on disk (MYLA-1310): a look finds the task files whose
+// stamps changed and reads them again; the app shows what it found, checks
+// the board again, and an edit it made itself isn't lost. The look is
+// driven by hand here (`watch_ms` 0: a job that asks for the next one
+// never lets `settle` return, MYLA-1241); the end-to-end suite runs it on
+// its interval.
+
+import std.fs as fs
+import std.path as path
+import ui
+from ui import by, TestApp
+from core.store import TaskFile, load_board
+from app.model import App, Msg
+from app.headless import driver
+from app.watch import look
+from .fixture import fixture_copy
+
+fun app(root: str) -> TestApp<App, Msg, ()> {
+    return driver(root, "", 1920, 900, 1.0).expect("driver")
+}
+
+#test
+fun a_look_finds_the_files_that_changed() {
+    let root = fixture_copy()
+    let b = load_board(root).expect("board")
+    let files = b.tasks.map<TaskFile>((t) => TaskFile { path: t.path, epic: t.epic })
+    assert(look(root, files, b.stamps).loaded.len() == 0)
+    let rel = "tasks/Board/DEMO-4.md"
+    let w = fs.write_to_file(path.join(root, rel), fs.read_to_string(path.join(root, rel)).expect("read") + "More.\n")
+    let l = look(root, files, b.stamps)
+    assert(l.loaded.len() == 1 && l.loaded[0].task.path == rel && l.gone.len() == 0)
+    let gone = fs.remove_file(path.join(root, "tasks/Board/DEMO-5.md"))
+    assert(look(root, files, b.stamps).gone == ["tasks/Board/DEMO-5.md"])
+}
+
+#test
+async fun what_a_look_finds_shows_and_is_checked_again() {
+    let root = fixture_copy()
+    var t = app(root)
+    let rel = "tasks/Board/DEMO-4.md"
+    await t.press(by.id(f"card-{rel}"))
+    let text = fs.read_to_string(path.join(root, rel)).expect("read").replace("title: Filter the board by epic", "title: Filtered elsewhere")
+    let w = fs.write_to_file(path.join(root, rel), text)
+    let m = t.model()
+    // the driver can't post a message (MYLA-1241): the runtime takes it
+    t.rt.apply(Msg.Looked(look(root, m.files, m.stamps)))
+    assert(t.find(by.id("title")).label == "Filtered elsewhere")
+    assert(t.exists(by.within(by.id(f"card-{rel}"), by.text("Filtered elsewhere"))))
+    // the check runs again as a job
+    await t.settle()
+    assert(!t.model().loading)
+}

@@ -14,6 +14,9 @@ An attribute is written on the lines above a declaration: `#name`, optionally fo
 | `#derive(Eq)`, `#derive(Hash)`, `#derive(Eq, Hash)`, `#derive(Json)`, `#derive(Toml)` | a struct or enum, generic too (its impl bounded by the trait, [[MYLA-379]]) | Structural equality and hashing ([[Language/Methods-and-traits]], D163), a JSON form (std.json's `ToJson` and `FromJson`, [[Language/Standard-library/Json]], D172), a TOML form (std.toml's `ToToml` and `FromToml`, [[Language/Standard-library/Toml]], [[MYLA-407]]); `Eq`, `Hash`, `Json` and `Toml` are the traits that can be derived (`cannot derive 'Ord': only 'Eq', 'Hash', 'Json' and 'Toml' are derivable`) |
 | `#allow(name, …)` | a function, a method or an `impl` block | Silences the warnings of that name inside it (D161, below) |
 | `#track_caller` | a function or a method of a type's own `impl`, generic too; not async, not an actor's or a trait's method, not the entry point | Its `panic`, `assert` and `unreachable` report the position of its call ([[MYLA-435]], [below](#track_caller)) |
+| `#preview`, `#preview("Title", width: 380, height: 520, scale: 2)` | a non-generic, non-async function without parameters that returns lib/ui's `View` or `Preview` | A preview an editor shows (`myla preview`, [[MYLA-1263]], [below](#preview)); in a module the program imports, nothing |
+
+Arguments are values, in order; only `#preview` takes named ones (`width: 380`), and a named argument elsewhere is a type error (`'#test' takes no named argument ('n:')`).
 
 ## Warnings and #allow
 
@@ -49,7 +52,8 @@ Handle the error where it matters (`?` in a function that returns a `Result`, or
 
 ```myla
 from std.io import println
-from std.fs import write_to_file, read_to_string, remove_file, IoError
+from std.fs import write_to_file, read_to_string, remove_file, temp_root, IoError
+from std.path import join
 
 // `?` passes a failed write on: the caller sees it
 fun save(path: str, text: str) -> Result<(), IoError> {
@@ -58,7 +62,7 @@ fun save(path: str, text: str) -> Result<(), IoError> {
 }
 
 fun main() {
-    let path = "/tmp/myla-dropped-result.txt"
+    let path = join(temp_root(), "myla-dropped-result.txt")
     match save(path, "kept") {
         Ok(()) => println("saved")
         Err(e) => println(f"not saved: {e}")
@@ -307,6 +311,61 @@ With `print(percent(140))` in `main`, the program fails with `runtime error: a p
 - It can only be called: as a value (`let f = percent`) or partially applied (`percent(_)`) it is the type error `'percent' reports its caller's position ('#track_caller'): it can only be called`, with the help to call it in a lambda, `(p: int) => percent(p)`, whose call is then the position; `become percent(p)` is an error too, as the frame whose position it would report is gone.
 - What it costs: natively the caller's position travels as a hidden last argument, the address of a record of the call's file, line and column (one instruction at the call, [[Architecture/Native-backend#runtime-error-positions]]); the interpreter keeps the call in the function's frame.
 - It is open to any program: a helper that checks its arguments for its callers, such as a test's own `expect`, points at the line that called it.
+
+## #preview
+
+A function under `#preview` is a preview of a window of [[Language/UI-library]]: `myla preview file.my` builds the file and shows the preview in an editor's panel, where pointer and keys reach it ([[Architecture/UI#previews-and-the-host]], [[MYLA-1263]], the proposed D364). A preview of a `View` is drawn, its hover and focus work and nothing changes; a preview of a `Preview` (`ui.preview(model, deps)`) runs the whole app loop:
+
+```myla
+import ui
+from ui import Model, Context, Job, View, Preview, vstack, text, button
+
+enum Msg {
+    Add
+}
+
+struct Count {
+    n: int,
+}
+
+impl Model<Msg, ()> for Count {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        self.n += 1
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack {
+            text(f"{self.n}")
+            button("Add", cx.send(.Add))
+        }
+    }
+}
+
+#preview
+fun label() -> View {
+    return text("A label")
+}
+
+#preview("Counting, dark", width: 200, height: 120, scale: 2)
+fun counting() -> Preview {
+    return ui.preview(Count { n: 3 }, ())
+        .theme(ui.dark())
+}
+
+fun main() {
+    // a preview is an ordinary function too
+    let p = counting()
+    print(p.scale)
+}
+// output:
+// 0
+```
+
+- It stands on a function without parameters, neither generic nor async, whose result is lib/ui's `View` or `Preview`, known by the type, not by how it was imported: `ui.View`, `View` from `from ui import View` or `from ui.view import View` are the one type, a program's own `struct View` is another (the error's help says so). Anything else is a type error at the attribute.
+- Its arguments, all optional: a title (the function's name without one), a string literal, first; then `width:` and `height:`, whole points, and `scale:`, an integer or float literal, each above 0 and at most once. They are read without running anything (`myla preview --list`). They come before a `Preview`'s own `.size(w, h)` and `.scale(k)`; without either, 320 by 240 points at scale 1, as `ui.test`.
+- Only the entry file's previews count, as only its `#test` cases ([[MYLA-360]]) and its `#main` (D362) do: an imported module's are ordinary functions. `myla build`, `run`, `interp`, `test` and `check` check the attribute and do nothing else with it.
+- The command, its protocol and its listing: [[Getting-started#myla-preview]].
 
 ## Runtime errors
 

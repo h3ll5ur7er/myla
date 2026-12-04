@@ -2,7 +2,7 @@
 id: MYLA-843
 title: "std.num's parse_float takes bignum arithmetic for every number: JSON of `1e-300`s parses a thousand times slower than of strings"
 type: bug
-status: review
+status: done
 priority: medium
 labels: [stdlib, num, json, http, performance]
 ---
@@ -45,3 +45,5 @@ Round 7's follow-ups, Numerics lane, over `3add216`. `std.num` reads a decimal b
 - **Suites**: `test_selfhost_floatlit`, `test_json`, `test_float64`, `test_float_print`, `test_float_keys`, `test_toml` pass; the bootstrap reaches its fixed point and `scripts/check-seed.sh` passes.
 
 What still costs: a decimal within about 2^-64 of a halfway point (a crafted one) takes the big integers, whose time grows with the square of its digits; `std.json` bounds them to 800 ([[MYLA-795]]).
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

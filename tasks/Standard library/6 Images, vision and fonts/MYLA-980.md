@@ -2,7 +2,7 @@
 id: MYLA-980
 title: "std.draw: clip to a path"
 type: feature
-status: review
+status: done
 priority: medium
 labels: [stdlib, graphics, gui]
 ---
@@ -17,3 +17,5 @@ Finding 5 of [[Project/GUI-plan/Rendering]]: `Canvas.clip_to` takes a rectangle.
 - [x] Nested path clips intersect: their coverages multiply (`nested_clip_paths`: two half-pixel squares give 64, 128, 255 where the exact overlap is 1/4, 1/2, 1; even-odd the same; a `clip_to` after a path clip keeps the mask)
 - [x] The cost measured and written in `Draw.md` (a clip mask the size of its bounds): natively at 1920×1080, `clip_path` to a 1000×800 rounded rectangle 6.7 ms, a whole-canvas fill through it 10.3 ms against 5.3 ms through a rectangle clip of the same size (best of 10, 2026-12-02)
 - [x] Cases on both runners; the fuzz harness unchanged. Before: `build/myla test lib/std/draw.my --stdlib lib` failed with `type 'Canvas' has no method 'clip_path'`. After: 89/89 interpreted, 89/89 `--native`, 89/89 `--target wasm32-wasi` (`MYLA_EMULATOR="node tools/wasm/run.mjs"`); `--target aarch64-linux` checks (`check --target aarch64-linux`: ok) but can't run here (no `qemu-aarch64`). `python3 -m unittest tests.burn.test_draw`: 7 tests OK (the random exact-area corpus unchanged, plus the new clip case)
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

@@ -2,7 +2,7 @@
 id: MYLA-982
 title: "std.draw: what a window needs: moving pixels, BGRA words, a faster mask blend"
 type: improvement
-status: review
+status: done
 priority: medium
 labels: [stdlib, graphics, gui, performance]
 ---
@@ -25,3 +25,5 @@ Findings 7 and 10 of [[Project/GUI-plan/Rendering]]. A 1080p page of 5,680 glyph
 
   The target (under 1.5 µs a glyph for the page) is met. Where the time was (callgrind): a write through `self.image.data` and a method call a pixel cost several times the blend, with the backend's stack code. So `fill_mask` with a solid paint and no clip path goes to `mask_solid`: one clip test a mask, no shader (the old path inverted the transform's matrix for every glyph), the canvas's list taken out of it, a row at a time, `blend` written out with the opaque cases first. `clear` writes its rows the same way, and a clear of the whole image keeps the image it made (a second buffer) so the next whole clear to that colour takes it back and the list is copied once as a block (0.7 ms) at the next write. `fill`'s solid case and `end_layer`'s compositing use the taken-out list too. Nothing in `font.my` needs to change for this: its `fill_masks` calls `fill_mask` per mask, and the per-mask cost there is small beside the pixels
 - [x] The pictures unchanged to the byte (the burn suite's Pillow comparisons): the benchmark's page from the old and the new program is the same PNG (`cmp`); `fill_mask_is_blend` compares the fast path with `blend` pixel by pixel over opaque, translucent and transparent pixels, masks partly outside the canvas and the clip, colours of every alpha; `clearing_again` checks the cleared image taken back. `build/myla test lib/std/draw.my --stdlib lib`: 95/95, `--native` 95/95, `--target wasm32-wasi` 95/95; `lib/std/image.my` 128/128 on all three; `check --target aarch64-linux` ok for both (no `qemu-aarch64` here to run them). `tests.burn.test_draw` 9 OK, `tests.burn.test_font` 14 OK, `tests.burn.test_images` 74 of 75 OK: the failure is `test_pillow_decodes_to_the_expected_pixels [bmp/rle4.bmp]`, Pillow 12.3 on this machine reading the corpus file differently, which runs no Myla code. `scripts/bootstrap.sh`: byte-identical fixpoint
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

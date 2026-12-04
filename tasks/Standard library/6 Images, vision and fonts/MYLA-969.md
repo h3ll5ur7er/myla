@@ -2,7 +2,7 @@
 id: MYLA-969
 title: "std.font: TrueType parsing, glyph rendering and simple text layout"
 type: feature
-status: review
+status: done
 priority: medium
 labels: [stdlib, fonts, graphics]
 ---
@@ -43,3 +43,5 @@ Measured on 2026-11-25 in the lane's worktree (branch `stdlib/MYLA-969` over `08
 - A composite's `SCALED_COMPONENT_OFFSET` scaled x by the length of the matrix's column (xx, yx) and y by (xy, yy); FreeType scales x by its row (xx, xy) and y by (yx, yy). With a 2 by 2 that isn't symmetric, the component was hundreds of units off: FreeType 2.14 (through Pillow) puts the test's first composite at x 524, std.font put it at 400. `scaled_component_offsets` failed before.
 - `kerning(a, b)` with a glyph number past the font's could find another pair, its key `(a << 16) | b` shared (`kerning(0, 131075)` gave `(2, 3)`'s -50). Glyphs past the font now kern by 0.
 - Module cases 55/55 interpreted and `--native`.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

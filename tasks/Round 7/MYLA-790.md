@@ -2,7 +2,7 @@
 id: MYLA-790
 title: "R7-1 Checker: operator impl bounds (H1), a program's own std/ (H2), async operator methods (H3), left literals"
 type: bug
-status: review
+status: done
 priority: high
 labels: [checker, round-7]
 ---
@@ -55,3 +55,5 @@ Open points the decisions leave, each built as recommended:
 3. **The literal rule (D257's "the operators page states it").** Built and stated: a literal operand takes the type of the only impl of its kind (integer or float) on its side; with none or several of its kind it keeps its own type (`int32`, `float64`), which then needs an impl. Alternative: prefer the default type among several, or refuse several as ambiguous.
 4. **M15.** Built: a struct literal on the left is typed by itself only where the right operand's type picks an impl alone (one not by the target's own type); else by the right operand, as MYLA-544 has it. Alternative: try the right operand's type and fall back, which the checker can't undo cheaply.
 5. **D95 and `defer`.** Built: a deferred block is followed at its block's end, after every statement of the block, so a `defer` before an early `return` that precedes the `await` is taken as running after the `await` too (conservative: a warning, never a missed one). Alternative: follow it at each exit (`return`, `?`, `break`), more exact, more code.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

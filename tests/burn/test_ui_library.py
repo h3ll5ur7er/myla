@@ -349,7 +349,11 @@ class LanguageServer(LspRequestHelpers, unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.binary = myla_tool("tools/lsp/main.my", "lsp")
         cls._lib = tempfile.TemporaryDirectory(prefix="myla_ui_lsp_")
-        cls.lib = make_library(cls._lib.name)
+        # resolved, as the documents' URIs are (`_uri`): Windows' temporary
+        # directory is an 8.3 short name (`C:\Users\RUNNER~1\...`), and the
+        # server answers for a file not open in a URI of the path it was
+        # given, which `_uri` of the long name would never equal
+        cls.lib = make_library(os.path.realpath(cls._lib.name))
 
     @classmethod
     def tearDownClass(cls) -> None:

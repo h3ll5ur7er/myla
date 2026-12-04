@@ -2,7 +2,7 @@
 id: MYLA-985
 title: "std.window: windows, events and a surface; the headless backend"
 type: feature
-status: review
+status: done
 priority: high
 labels: [stdlib, gui, platforms, design]
 ---
@@ -82,3 +82,5 @@ The interface as proposed above, plus `id()` and `screenshot()` (X11's XID and G
 - [[Language/Standard-library/Window]], an index row on [[Language/Standard-library]], [[Language/Targets]]' row, the skill's section (both copies). Its tested block prints the same from both runners.
 - The lazy-loading guard: `python3 -m unittest tests.burn.test_lazy_std`, 11 tests OK (a hello world loads none of it).
 - `scripts/bootstrap.sh`: `OK: byte-identical fixpoint reached`.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

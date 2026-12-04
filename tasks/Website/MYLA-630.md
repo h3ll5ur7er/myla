@@ -2,7 +2,7 @@
 id: MYLA-630
 title: "The website's app: shell, design system, landing, downloads, quickstart, search"
 type: feature
-status: review
+status: done
 priority: high
 labels: [website, angular]
 ---
@@ -26,3 +26,5 @@ The Angular app in `website/` (D208): Angular 22, standalone components, signals
 Reopened by [[Project/Review-2026-11-17]]: section 2 names the blocker, and its round 7 package (section 5) the work.
 
 Reopened items, done in [[MYLA-799]] (round 8): the skip link stays on a deep route and moves the focus to the content (by keyboard, e2e); `/quickstart` fits a phone (every page is now in the phone test); CodeMirror's size is stated as measured, and pages without an editor no longer load it. `npm test` 23 + 43, `npm run e2e` 36/36.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

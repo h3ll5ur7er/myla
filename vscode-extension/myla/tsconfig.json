@@ -20,5 +20,8 @@
     "noImplicitOverride": true,
     "skipLibCheck": true
   },
-  "include": ["src", "test"]
+  "include": ["src", "test"],
+  // the preview page runs in the webview, with the DOM's types and not node's:
+  // src/preview/webview/tsconfig.json checks it
+  "exclude": ["src/preview/webview/main.ts"]
 }

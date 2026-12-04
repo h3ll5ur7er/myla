@@ -1,0 +1,988 @@
+// Markdown (MYLA-1306, docs/Architecture/UI.md): the subset this
+// repository's tasks and wiki use, parsed by a pure function into a small
+// document tree, and a view built from the tree as rows of measured
+// heights that scroll (ui/richtext.my), so a long page builds only the
+// rows that show.
+//
+// The subset: front matter (shown as a code block), ATX headings,
+// paragraphs, emphasis, strong, strikethrough, code spans, fenced code
+// blocks (monospaced on a background, not highlighted), lists (bullets and
+// numbers, nested) with task boxes `- [ ]` and `- [x]` that can be ticked,
+// block quotes, rules, tables (columns sized by their content, cells
+// wrapped), links, autolinks, `[[wiki links]]` (their target as written),
+// `[TOC]` (a list of the page's headings), and raw HTML shown as text.
+// Not: setext headings, indented code blocks, reference links, images,
+// footnotes, HTML rendered.
+
+import std.hash as hash
+from .theme import Color, Font
+from .view import View, Action, vstack, hstack, text, divider, rectangle, circle, empty, toggle_of, no_action
+from .controls import ToggleState, checkbox_toggle, mark, MarkShape
+from .richtext import Span, span, rich_text, measured_rows, table_row, TableSpec, ignore_link
+
+// ---- the tree ---------------------------------------------------------------
+
+// Text within a block.
+#derive(Eq)
+pub enum Inline {
+    Text(str)
+    Emph([Inline])
+    Strong([Inline])
+    Strike([Inline])
+    Code(str)
+    Link(str, [Inline])
+    Wiki(str)
+}
+
+// A block: a heading (its level), a paragraph, a code block (its info
+// string and lines), a quote, a list (ordered, its first number, its
+// items), a rule, a table (its columns' alignment, -1 left, 0 centre, 1
+// right; its rows, the header first), raw HTML (its lines), a table of
+// contents.
+#derive(Eq)
+pub enum Block {
+    Heading(int, [Inline])
+    Para([Inline])
+    Code(str, [str])
+    Quote([Block])
+    List(bool, int, [Item])
+    Rule
+    Table([int], [[[Inline]]])
+    Html([str])
+    Toc
+}
+
+// A list's item: its task box (-1: none, 0: open, 1: ticked), the line
+// its box is on (from 1), its blocks.
+#derive(Eq)
+pub struct Item {
+    task: int,
+    line: int,
+    blocks: [Block],
+}
+
+// ---- lines ------------------------------------------------------------------
+
+#test("   x")[3]
+#test("\tx")[4]
+fun indent_of(s: str) -> int {
+    var n = 0
+    for i in 0..s.len() {
+        if s[i] == ' ' {
+            n += 1
+        } else if s[i] == '\t' {
+            n += 4 - n % 4
+        } else {
+            return n
+        }
+    }
+    return n
+}
+
+// `s` without its first `n` columns of indentation.
+fun dedent(s: str, n: int) -> str {
+    var col = 0
+    var i = 0
+    while i < s.len() && col < n && (s[i] == ' ' || s[i] == '\t') {
+        col += if s[i] == '\t' { 4 - col % 4 } else { 1 }
+        i += 1
+    }
+    return s[i:]
+}
+
+// A list item's marker at the start of `t` (trimmed): its length with the
+// space after it, whether it is ordered, its number; None for none.
+#test("- a")[Some((2, false, 0))]
+#test("12. a")[Some((4, true, 12))]
+#test("-a")[None]
+#test("1.5")[None]
+fun marker(t: str) -> Option<(int, bool, int)> {
+    if t.len() >= 2 && (t[0] == '-' || t[0] == '*' || t[0] == '+') && t[1] == ' ' {
+        return Some((2, false, 0))
+    }
+    if t == "-" || t == "*" {
+        return Some((1, false, 0))
+    }
+    var i = 0
+    var n = 0
+    while i < t.len() && i < 9 && t[i] >= '0' && t[i] <= '9' {
+        n = n * 10 + ((t[i] - '0') as int)
+        i += 1
+    }
+    if i > 0 && i + 1 < t.len() && (t[i] == '.' || t[i] == ')') && t[i + 1] == ' ' {
+        return Some((i + 2, true, n))
+    }
+    return None
+}
+
+// Whether `t` (trimmed) is a rule: three or more of one of `-*_`.
+#test("---")[true]
+#test("* * *")[true]
+#test("--")[false]
+fun is_rule(t: str) -> bool {
+    if t.len() < 3 {
+        return false
+    }
+    let c = t[0]
+    if c != '-' && c != '*' && c != '_' {
+        return false
+    }
+    var n = 0
+    for i in 0..t.len() {
+        if t[i] == c {
+            n += 1
+        } else if t[i] != ' ' {
+            return false
+        }
+    }
+    return n >= 3
+}
+
+fun heading_level(t: str) -> int {
+    var n = 0
+    while n < t.len() && t[n] == '#' {
+        n += 1
+    }
+    if n == 0 || n > 6 || (n < t.len() && t[n] != ' ') {
+        return 0
+    }
+    return n
+}
+
+fun fence_of(t: str) -> str {
+    if t.starts_with("```") {
+        return "```"
+    }
+    if t.starts_with("~~~") {
+        return "~~~"
+    }
+    return ""
+}
+
+fun is_html(t: str) -> bool {
+    return t.len() > 1 && t[0] == '<' && ((t[1] >= 'a' && t[1] <= 'z') || (t[1] >= 'A' && t[1] <= 'Z') || t[1] == '!' || t[1] == '/')
+}
+
+// A table row's cells, the outer pipes dropped (a `\|` stays in its cell).
+#test("| a | b |")[["a", "b"]]
+#test("a|b")[["a", "b"]]
+fun cells_of(line: str) -> [str] {
+    var t = line.trim()
+    if t.starts_with("|") {
+        t = t[1:]
+    }
+    if t.ends_with("|") && !t.ends_with("\\|") {
+        t = t[:t.len() - 1]
+    }
+    var out: [str] = []
+    var sb = StringBuilder()
+    var i = 0
+    while i < t.len() {
+        if t[i] == '\\' && i + 1 < t.len() && t[i + 1] == '|' {
+            sb.append("|")
+            i += 2
+            continue
+        }
+        if t[i] == '|' {
+            out.push(sb.build().trim())
+            sb = StringBuilder()
+        } else {
+            sb.append_byte(t[i])
+        }
+        i += 1
+    }
+    out.push(sb.build().trim())
+    return out
+}
+
+// A table's delimiter row's alignments, or None for a line that isn't one.
+#test("|---|:-:|--:|")[Some([-1, 0, 1])]
+#test("| a |")[None]
+fun aligns_of(line: str) -> Option<[int]> {
+    if !line.contains("-") {
+        return None
+    }
+    var out: [int] = []
+    for c in cells_of(line) {
+        if c.len() == 0 {
+            return None
+        }
+        for i in 0..c.len() {
+            if c[i] != '-' && c[i] != ':' {
+                return None
+            }
+        }
+        let left = c.starts_with(":")
+        let right = c.ends_with(":")
+        out.push(if left && right { 0 } else if right { 1 } else { -1 })
+    }
+    return Some(out)
+}
+
+// Whether `t` (trimmed) starts a block other than a paragraph.
+fun starts_block(t: str) -> bool {
+    return heading_level(t) > 0 || fence_of(t).len() > 0 || t.starts_with(">") || is_rule(t) || is_html(t)
+        || (marker(t).is_some() && t.len() > 2)
+}
+
+// ---- blocks -----------------------------------------------------------------
+
+// The blocks of a Markdown text.
+pub fun parse_markdown(source: str) -> [Block] {
+    var ls: [str] = []
+    var ns: [int] = []
+    var n = 1
+    for raw in source.split("\n") {
+        ls.push(if raw.ends_with("\r") { raw[:raw.len() - 1] } else { raw })
+        ns.push(n)
+        n += 1
+    }
+    return blocks_of(ls, ns, true)
+}
+
+// The blocks of the lines `ls` (their numbers `ns`); `top`: the page's
+// own, where front matter may start it.
+fun blocks_of(ls: [str], ns: [int], top: bool) -> [Block] {
+    var out: [Block] = []
+    var i = 0
+    let n = ls.len()
+    if top && n > 1 && ls[0] == "---" {
+        var j = 1
+        while j < n && ls[j] != "---" {
+            j += 1
+        }
+        if j < n {
+            out.push(Block.Code("yaml", ls[1:j]))
+            i = j + 1
+        }
+    }
+    while i < n {
+        let line = ls[i]
+        let t = line.trim()
+        let ind = indent_of(line)
+        if t.len() == 0 {
+            i += 1
+            continue
+        }
+        let fence = fence_of(t)
+        if fence.len() > 0 {
+            let info = t[3:].trim()
+            var body: [str] = []
+            var j = i + 1
+            while j < n && !ls[j].trim().starts_with(fence) {
+                body.push(dedent(ls[j], ind))
+                j += 1
+            }
+            out.push(Block.Code(info, body))
+            i = j + 1
+            continue
+        }
+        let level = heading_level(t)
+        if level > 0 {
+            var h = t[level:].trim()
+            while h.ends_with("#") {
+                h = h[:h.len() - 1]
+            }
+            out.push(Block.Heading(level, inlines(h.trim())))
+            i += 1
+            continue
+        }
+        if is_rule(t) {
+            out.push(Block.Rule)
+            i += 1
+            continue
+        }
+        if t == "[TOC]" {
+            out.push(Block.Toc)
+            i += 1
+            continue
+        }
+        if t.starts_with(">") {
+            var inner: [str] = []
+            var nums: [int] = []
+            var j = i
+            while j < n && ls[j].trim().starts_with(">") {
+                let q = ls[j].trim()[1:]
+                inner.push(if q.starts_with(" ") { q[1:] } else { q })
+                nums.push(ns[j])
+                j += 1
+            }
+            out.push(Block.Quote(blocks_of(inner, nums, false)))
+            i = j
+            continue
+        }
+        if let Some((len, ordered, first)) = marker(t) {
+            let (b, next) = list_of(ls, ns, i, ind, ordered, first)
+            out.push(b)
+            i = next
+            continue
+        }
+        if t.contains("|") && i + 1 < n {
+            if let Some(aligns) = aligns_of(ls[i + 1]) {
+                var rows: [[[Inline]]] = []
+                var j = i
+                while j < n && ls[j].contains("|") && ls[j].trim().len() > 0 {
+                    if j != i + 1 {
+                        var row: [[Inline]] = []
+                        let cs = cells_of(ls[j])
+                        for c in 0..aligns.len() {
+                            row.push(if c < cs.len() { inlines(cs[c]) } else { [] })
+                        }
+                        rows.push(row)
+                    }
+                    j += 1
+                }
+                out.push(Block.Table(aligns, rows))
+                i = j
+                continue
+            }
+        }
+        if is_html(t) {
+            var body: [str] = []
+            var j = i
+            while j < n && ls[j].trim().len() > 0 {
+                body.push(ls[j])
+                j += 1
+            }
+            out.push(Block.Html(body))
+            i = j
+            continue
+        }
+        // a paragraph: until a blank line or another block
+        var words: [str] = [t]
+        var j = i + 1
+        while j < n {
+            let u = ls[j].trim()
+            if u.len() == 0 || starts_block(u) || (u.contains("|") && j + 1 < n && aligns_of(ls[j + 1]).is_some()) {
+                break
+            }
+            words.push(u)
+            j += 1
+        }
+        out.push(Block.Para(inlines(words.join(" "))))
+        i = j
+    }
+    return out
+}
+
+// The list that starts at line `i` (its marker at the indentation `ind`):
+// the block, and the line after it.
+fun list_of(ls: [str], ns: [int], i0: int, ind: int, ordered: bool, first: int) -> (Block, int) {
+    let n = ls.len()
+    var items: [Item] = []
+    var i = i0
+    while i < n {
+        let t = ls[i].trim()
+        if indent_of(ls[i]) != ind {
+            break
+        }
+        let Some((len, o, _)) = marker(t) else {
+            break
+        }
+        if o != ordered {
+            break
+        }
+        var head = t[len:]
+        var task = -1
+        if head.starts_with("[ ] ") || head == "[ ]" {
+            task = 0
+        } else if head.starts_with("[x] ") || head.starts_with("[X] ") || head == "[x]" || head == "[X]" {
+            task = 1
+        }
+        if task >= 0 {
+            head = if head.len() > 4 { head[4:] } else { "" }
+        }
+        let content = ind + len
+        var body: [str] = [head]
+        var nums: [int] = [ns[i]]
+        var j = i + 1
+        while j < n {
+            let line = ls[j]
+            let u = line.trim()
+            if u.len() == 0 {
+                // a blank line: the item goes on if the next line is inside it
+                var k = j + 1
+                while k < n && ls[k].trim().len() == 0 {
+                    k += 1
+                }
+                if k < n && indent_of(ls[k]) > ind {
+                    body.push("")
+                    nums.push(ns[j])
+                    j += 1
+                    continue
+                }
+                break
+            }
+            let li = indent_of(line)
+            if li > ind {
+                body.push(dedent(line, li.min(content)))
+                nums.push(ns[j])
+            } else if !starts_block(u) && body[^1].trim().len() > 0 {
+                // a lazy line of the item's paragraph
+                body.push(u)
+                nums.push(ns[j])
+            } else {
+                break
+            }
+            j += 1
+        }
+        items.push(Item { task: task, line: ns[i], blocks: blocks_of(body, nums, false) })
+        i = j
+        // blank lines between items
+        while i < n && ls[i].trim().len() == 0 {
+            var k = i
+            while k < n && ls[k].trim().len() == 0 {
+                k += 1
+            }
+            if k < n && indent_of(ls[k]) == ind && marker(ls[k].trim()).is_some() {
+                i = k
+            } else {
+                break
+            }
+        }
+    }
+    return (Block.List(ordered, first, items), i)
+}
+
+// ---- inlines ----------------------------------------------------------------
+
+fun punct(c: uint8) -> bool {
+    return (c >= '!' && c <= '/') || (c >= ':' && c <= '@') || (c >= '[' && c <= '`') || (c >= '{' && c <= '~')
+}
+
+fun alnum(c: uint8) -> bool {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c >= 128u8
+}
+
+// Where the run of `r` characters `c` that closes an emphasis opened before
+// `start` is (its first byte), or -1.
+fun closer(s: str, start: int, c: uint8, r: int) -> int {
+    var i = start
+    while i + r <= s.len() {
+        if s[i] == '`' {
+            // a code span inside is skipped whole
+            var m = 0
+            while i + m < s.len() && s[i + m] == '`' {
+                m += 1
+            }
+            let tick = "`".repeat(m)
+            match s.find_from(tick, i + m) {
+                Some(e) => {
+                    i = e + m
+                    continue
+                }
+                None => {}
+            }
+        }
+        var run = 0
+        while i + run < s.len() && s[i + run] == c {
+            run += 1
+        }
+        if run >= r && i > start && s[i - 1] != ' ' {
+            let after = i + r
+            if c != '_' || after >= s.len() || !alnum(s[after]) {
+                return i + run - r
+            }
+        }
+        i += if run > 0 { run } else { 1 }
+    }
+    return -1
+}
+
+// The inlines of a block's text.
+#test("a *b* **c**")[[Inline.Text("a "), Inline.Emph([Inline.Text("b")]), Inline.Text(" "), Inline.Strong([Inline.Text("c")])]]
+#test("`x*y*`")[[Inline.Code("x*y*")]]
+#test("see [[MYLA-12]]")[[Inline.Text("see "), Inline.Wiki("MYLA-12")]]
+#test("[t](u)")[[Inline.Link("u", [Inline.Text("t")])]]
+#test("snake_case_name")[[Inline.Text("snake_case_name")]]
+#test("2 * 3 * 4")[[Inline.Text("2 * 3 * 4")]]
+pub fun inlines(s: str) -> [Inline] {
+    var out: [Inline] = []
+    var sb = StringBuilder()
+    var i = 0
+    let n = s.len()
+    while i < n {
+        let c = s[i]
+        if c == '\\' && i + 1 < n && punct(s[i + 1]) {
+            sb.append_byte(s[i + 1])
+            i += 2
+            continue
+        }
+        if c == '`' {
+            var m = 0
+            while i + m < n && s[i + m] == '`' {
+                m += 1
+            }
+            if let Some(e) = s.find_from("`".repeat(m), i + m) {
+                var code = s[i + m:e]
+                if code.len() > 1 && code.starts_with(" ") && code.ends_with(" ") {
+                    code = code[1:code.len() - 1]
+                }
+                out = flushed(out, sb.build())
+                sb = StringBuilder()
+                out.push(Inline.Code(code))
+                i = e + m
+                continue
+            }
+            sb.append(s, i, i + m)
+            i += m
+            continue
+        }
+        if c == '[' && i + 1 < n && s[i + 1] == '[' {
+            if let Some(e) = s.find_from("]]", i + 2) {
+                out = flushed(out, sb.build())
+                sb = StringBuilder()
+                out.push(Inline.Wiki(s[i + 2:e]))
+                i = e + 2
+                continue
+            }
+        }
+        if c == '[' {
+            // a link: the label's bracket matched, then the target
+            var depth = 0
+            var j = i
+            while j < n {
+                if s[j] == '[' {
+                    depth += 1
+                } else if s[j] == ']' {
+                    depth -= 1
+                    if depth == 0 {
+                        break
+                    }
+                }
+                j += 1
+            }
+            if j + 1 < n && s[j + 1] == '(' {
+                if let Some(e) = s.find_from(")", j + 2) {
+                    out = flushed(out, sb.build())
+                    sb = StringBuilder()
+                    out.push(Inline.Link(s[j + 2:e].trim(), inlines(s[i + 1:j])))
+                    i = e + 1
+                    continue
+                }
+            }
+        }
+        if c == '<' && (s[i:].starts_with("<http://") || s[i:].starts_with("<https://")) {
+            if let Some(e) = s.find_from(">", i) {
+                let url = s[i + 1:e]
+                out = flushed(out, sb.build())
+                sb = StringBuilder()
+                out.push(Inline.Link(url, [Inline.Text(url)]))
+                i = e + 1
+                continue
+            }
+        }
+        if c == '~' && i + 1 < n && s[i + 1] == '~' {
+            if let Some(e) = s.find_from("~~", i + 2) {
+                if e > i + 2 {
+                    out = flushed(out, sb.build())
+                    sb = StringBuilder()
+                    out.push(Inline.Strike(inlines(s[i + 2:e])))
+                    i = e + 2
+                    continue
+                }
+            }
+        }
+        if c == '*' || c == '_' {
+            var r = 0
+            while i + r < n && s[i + r] == c {
+                r += 1
+            }
+            let opens = i + r < n && s[i + r] != ' ' && (c == '*' || i == 0 || !alnum(s[i - 1]))
+            let want = r.min(3)
+            if opens {
+                let e = closer(s, i + want, c, want)
+                if e > i + want {
+                    let inner = inlines(s[i + want:e])
+                    out = flushed(out, sb.build())
+                    sb = StringBuilder()
+                    out.push(if want == 1 { Inline.Emph(inner) } else if want == 2 { Inline.Strong(inner) } else { Inline.Strong([Inline.Emph(inner)]) })
+                    i = e + want
+                    continue
+                }
+            }
+            sb.append(s, i, i + r)
+            i += r
+            continue
+        }
+        sb.append_byte(c)
+        i += 1
+    }
+    return flushed(out, sb.build())
+}
+
+fun flushed(out: [Inline], text: str) -> [Inline] {
+    if text.len() == 0 {
+        return out
+    }
+    var o = out
+    o.push(Inline.Text(text))
+    return o
+}
+
+// The text of inlines, their marks dropped.
+pub fun plain(xs: [Inline]) -> str {
+    var sb = StringBuilder()
+    for x in xs {
+        match x {
+            Text(t) => { sb.append(t) }
+            Emph(ys) => { sb.append(plain(ys)) }
+            Strong(ys) => { sb.append(plain(ys)) }
+            Strike(ys) => { sb.append(plain(ys)) }
+            Code(t) => { sb.append(t) }
+            Link(_, ys) => { sb.append(plain(ys)) }
+            Wiki(t) => { sb.append(t) }
+        }
+    }
+    return sb.build()
+}
+
+// ---- the tree as text (for tests) -------------------------------------------
+
+fun inline_text(xs: [Inline]) -> str {
+    var sb = StringBuilder()
+    for x in xs {
+        match x {
+            Text(t) => { sb.append(t) }
+            Emph(ys) => { sb.append(f"*{inline_text(ys)}*") }
+            Strong(ys) => { sb.append(f"**{inline_text(ys)}**") }
+            Strike(ys) => { sb.append(f"~~{inline_text(ys)}~~") }
+            Code(t) => { sb.append(f"`{t}`") }
+            Link(u, ys) => { sb.append(f"[{inline_text(ys)}]({u})") }
+            Wiki(t) => { sb.append(f"[[{t}]]") }
+        }
+    }
+    return sb.build()
+}
+
+// A compact text of blocks: `h1(…)`, `p(…)`, `code[info](…)`, `quote(…)`,
+// `ul(…)`/`ol3(…)` of items (`[ ]@line …`), `hr`, `table(…)`, `html(…)`,
+// `toc`.
+pub fun outline(bs: [Block]) -> str {
+    var parts: [str] = []
+    for b in bs {
+        parts.push(match b {
+            Heading(n, xs) => f"h{n}({inline_text(xs)})"
+            Para(xs) => f"p({inline_text(xs)})"
+            Code(info, ls) => f"code[{info}]({ls.join("\\n")})"
+            Quote(inner) => f"quote({outline(inner)})"
+            List(o, first, items) => {
+                var its: [str] = []
+                for it in items {
+                    let box = if it.task == 0 { "[ ]" } else if it.task == 1 { "[x]" } else { "" }
+                    its.push(f"{box}@{it.line} {outline(it.blocks)}")
+                }
+                (if o { f"ol{first}" } else { "ul" }) + "(" + its.join(" | ") + ")"
+            }
+            Rule => "hr"
+            Table(al, rows) => {
+                var rs: [str] = []
+                for row in rows {
+                    var cs: [str] = []
+                    for c in row {
+                        cs.push(inline_text(c))
+                    }
+                    rs.push(cs.join(", "))
+                }
+                var a = ""
+                for x in al {
+                    a += if x < 0 { "<" } else if x == 0 { "^" } else { ">" }
+                }
+                f"table{a}({rs.join(" / ")})"
+            }
+            Html(ls) => f"html({ls.join("\\n")})"
+            Toc => "toc"
+        })
+    }
+    return parts.join(" ")
+}
+
+#test("# Title\n\nSome *text*\nwrapped.")["h1(Title) p(Some *text* wrapped.)"]
+#test("## Two ##")["h2(Two)"]
+#test("```myla\nfun f() {}\n```")["code[myla](fun f() {})"]
+#test("- [ ] open\n- [x] done\n  - nested")["ul([ ]@1 p(open) | [x]@2 p(done) ul(@3 p(nested)))"]
+#test("3. three\n4. four")["ol3(@1 p(three) | @2 p(four))"]
+#test("> quoted\n> more")["quote(p(quoted more))"]
+#test("a\n\n---\n\nb")["p(a) hr p(b)"]
+#test("| A | B |\n|:--|--:|\n| 1 | 2 |")["table<>(A, B / 1, 2)"]
+#test("<div>\nx\n</div>")["html(<div>\\nx\\n</div>)"]
+#test("[TOC]\n\ntext ~~gone~~ <https://x.y>")["toc p(text ~~gone~~ [https://x.y](https://x.y))"]
+#test("---\nid: 1\n---\nbody")["code[yaml](id: 1) p(body)"]
+#test("- a\n\n- b\n\nafter")["ul(@1 p(a) | @3 p(b)) p(after)"]
+#test("1. one\n   - inner\n2. two")["ol1(@1 p(one) ul(@2 p(inner)) | @3 p(two))"]
+#test("text\n- item")["p(text) ul(@2 p(item))"]
+pub fun outline_of(source: str) -> str {
+    return outline(parse_markdown(source))
+}
+
+// ---- the view ---------------------------------------------------------------
+
+// What a page shows as one row: a block, a table's row, a list's item at
+// the top level (so a long list or table builds only what shows).
+enum Row {
+    Whole(Block)
+    TableRow(TableSpec, int, bool)
+    ListItem(bool, int, Item)
+}
+
+// Inlines as spans, in the style `st` (bold, italic, strike) and size.
+fun spans_of(xs: [Inline], bold: bool, italic: bool, strike: bool, size: Option<Font>) -> [Span] {
+    var out: [Span] = []
+    for x in xs {
+        match x {
+            Text(t) => { out.push(styled(span(t), bold, italic, strike, size)) }
+            Emph(ys) => { out.extend(spans_of(ys, bold, true, strike, size)) }
+            Strong(ys) => { out.extend(spans_of(ys, true, italic, strike, size)) }
+            Strike(ys) => { out.extend(spans_of(ys, bold, italic, true, size)) }
+            // the window's font on its background: on the digits' grid, wide letters
+            // (m, w) would overlap in prose (there is no monospaced face yet)
+            Code(t) => { out.push(styled(span(t), bold, italic, strike, size).background(Color.Control)) }
+            Link(u, ys) => {
+                for s in spans_of(ys, bold, italic, strike, size) {
+                    out.push(s.link(u))
+                }
+            }
+            Wiki(t) => { out.push(styled(span(t), bold, italic, strike, size).link(t)) }
+        }
+    }
+    if out.len() == 0 {
+        out.push(span(""))
+    }
+    return out
+}
+
+fun styled(s: Span, bold: bool, italic: bool, strike: bool, size: Option<Font>) -> Span {
+    var o = s.bold(bold).italic(italic).strike(strike)
+    if let Some(f) = size {
+        o = o.font(f)
+    }
+    return o
+}
+
+// A heading's anchor: its text in lower case, letters and digits, words
+// joined by `-`, as GitHub and Genbeya make them.
+#test("What it is")["what-it-is"]
+#test("D352: Layout")["d352-layout"]
+pub fun slug(s: str) -> str {
+    var sb = StringBuilder()
+    for c in s.to_lower() {
+        if c.is_alnum() || (c as int) >= 128 || c == '-' || c == '_' {
+            sb.append_char(c)
+        } else if c == ' ' {
+            sb.append_char('-')
+        }
+    }
+    return sb.build()
+}
+
+// A checkbox's box alone, the item's text beside it being its own view.
+fun task_box(s: ToggleState) -> View {
+    return checkbox_toggle(ToggleState { label: empty(), on: s.on, pressed: s.pressed, hovered: s.hovered, focused: s.focused, enabled: s.enabled })
+}
+
+// The settings a page's views share: the actions, the page's headings
+// (for `[TOC]`).
+struct Page {
+    on_link: (str) -> Action,
+    on_tick: (int) -> Action,
+    headings: [(int, str)],
+}
+
+fun heading_font(level: int) -> Font {
+    return if level == 1 { Font.LargeTitle } else if level == 2 { Font.Title } else if level == 3 { Font.Headline } else { Font.Body }
+}
+
+impl Page {
+    fun para(self, spans: [Span]) -> View {
+        return rich_text(spans, on_link: self.on_link)
+    }
+
+    // A block's view, its space below it included.
+    fun block(self, b: Block) -> View {
+        match b {
+            Heading(n, xs) => {
+                let v = self.para(spans_of(xs, true, false, false, Some(heading_font(n))))
+                if n <= 2 {
+                    return vstack(spacing: 4, alignment: .Leading) {
+                        v
+                        divider()
+                    }
+                    .padding(0, top: 10, bottom: 8)
+                }
+                return v.padding(0, top: 6, bottom: 6)
+            }
+            Para(xs) => { return self.para(spans_of(xs, false, false, false, None)).padding(0, bottom: 10) }
+            Code(_, ls) => {
+                var spans: [Span] = []
+                for i in 0..ls.len() {
+                    spans.push(span(if i + 1 < ls.len() { ls[i] + "\n" } else { ls[i] }).monospaced())
+                }
+                return rich_text(spans)
+                    .padding(8)
+                    .fill_width(alignment: .Leading)
+                    .background(Color.Control)
+                    .corner_radius(5)
+                    .padding(0, bottom: 10)
+            }
+            Quote(inner) => {
+                var kids: [View] = []
+                for x in inner {
+                    kids.push(self.block(x))
+                }
+                return vstack(spacing: 0, alignment: .Leading, children: kids)
+                    .foreground(Color.SecondaryText)
+                    .padding(0, leading: 14)
+                    .overlay(alignment: .Leading) { rectangle().foreground(Color.Border).frame(width: 3) }
+                    .padding(0, bottom: 4)
+            }
+            List(o, first, items) => {
+                var kids: [View] = []
+                for i in 0..items.len() {
+                    kids.push(self.item(o, first + i, items[i]))
+                }
+                return vstack(spacing: 0, alignment: .Leading, children: kids)
+            }
+            Rule => { return divider().padding(0, v: 10) }
+            Table(al, rows) => {
+                // a table inside a quote or an item: kept by its text
+                let spec = self.table(al, rows, f"nested/{hash.new().add_str(outline([b])).finish()}")
+                var kids: [View] = []
+                for i in 0..rows.len() {
+                    kids.push(table_row(spec, i))
+                }
+                return vstack(spacing: 0, alignment: .Leading, children: kids).padding(0, bottom: 10)
+            }
+            Html(ls) => { return rich_text([span(ls.join("\n")).color(Color.SecondaryText)]).padding(0, bottom: 10) }
+            Toc => {
+                var kids: [View] = []
+                for (level, title) in self.headings {
+                    if level >= 2 && level <= 3 {
+                        kids.push(self.para([span(title).link("#" + slug(title))]).padding(0, leading: (level - 2) * 16))
+                    }
+                }
+                return vstack(spacing: 2, alignment: .Leading, children: kids).padding(0, bottom: 10)
+            }
+        }
+    }
+
+    // A list's item: its marker (a task box, a bullet, a number), its blocks.
+    fun item(self, ordered: bool, number: int, it: Item) -> View {
+        var body: [View] = []
+        for b in it.blocks {
+            // a list is tight: its paragraphs without a paragraph's space
+            body.push(match b {
+                Para(xs) => self.para(spans_of(xs, false, false, false, None)).padding(0, bottom: 4)
+                _ => self.block(b)
+            })
+        }
+        if it.task >= 0 && body.len() > 0 {
+            // a task: a checkbox whose label is its first block, the rest
+            // under it
+            let tick = self.on_tick
+            let line = it.line
+            let first = body[0]
+            var label = ""
+            if let Para(xs) = it.blocks[0] {
+                label = plain(xs)
+            }
+            let box = toggle_of(label, it.task == 1, (b: bool) => tick(line)).toggle_style((s: ToggleState) => hstack(spacing: 6, alignment: .Top) {
+                task_box(s)
+                first
+            })
+            return vstack(spacing: 0, alignment: .Leading, children: [box].concat(body[1:])).padding(0, leading: 4)
+        }
+        let content = vstack(spacing: 0, alignment: .Leading, children: body)
+        return hstack(spacing: 6, alignment: .Top) {
+            if ordered {
+                text(f"{number}.").frame(min_width: 14, alignment: .TopTrailing)
+            } else {
+                // a dot drawn (fonts may lack U+2022), about the x-height's middle
+                circle().foreground(Color.Text).frame(width: 5, height: 5).padding(0, top: 7, leading: 5, trailing: 4)
+            }
+            content
+        }
+        .padding(0, leading: 4)
+    }
+
+    fun table(self, al: [int], rows: [[[Inline]]], key: str) -> TableSpec {
+        var cells: [[[Span]]] = []
+        for i in 0..rows.len() {
+            var row: [[Span]] = []
+            for c in rows[i] {
+                row.push(spans_of(c, i == 0, false, false, None))
+            }
+            cells.push(row)
+        }
+        return TableSpec { key: key, cells: cells, aligns: al, on_link: self.on_link }
+    }
+
+    fun row(self, r: Row) -> View {
+        let v = match r {
+            Whole(b) => self.block(b)
+            TableRow(spec, i, last) => if last { table_row(spec, i).padding(0, bottom: 10) } else { table_row(spec, i) }
+            ListItem(o, n, it) => self.item(o, n, it)
+        }
+        return v.padding(0, h: 16).fill_width(alignment: .Leading)
+    }
+}
+
+fun ignore_tick(line: int) -> Action {
+    return no_action()
+}
+
+// A row's height before it is measured, at the width `w`.
+fun estimate(r: Row, w: float) -> float {
+    let per_line = ((w - 32.0) / 7.5).max(10.0)
+    let lines = (n: int) => ((n as float) / per_line).ceil().max(1.0)
+    return match r {
+        Whole(b) => match b {
+            Heading(n, xs) => if n <= 2 { 48.0 } else { 30.0 }
+            Para(xs) => lines(plain(xs).len()) * 19.0 + 10.0
+            Code(_, ls) => (ls.len() as float) * 19.0 + 26.0
+            Quote(inner) => 40.0
+            List(_, _, items) => (items.len() as float) * 20.0
+            Rule => 21.0
+            Table(_, rows) => (rows.len() as float) * 27.0
+            Html(ls) => (ls.len() as float) * 19.0 + 10.0
+            Toc => 120.0
+        }
+        TableRow(_, _, _) => 27.0
+        ListItem(_, _, it) => 20.0 * (it.blocks.len() as float).max(1.0)
+    }
+}
+
+// A Markdown page, scrolling, of which only the rows that show are built:
+// links (and `[[wiki links]]`, their target as written) fire `on_link`
+// with their target, a task box `on_tick` with its line's number (from 1).
+pub fun markdown(source: str, on_link: (str) -> Action = ignore_link, on_tick: (int) -> Action = ignore_tick) -> View {
+    let blocks = parse_markdown(source)
+    var headings: [(int, str)] = []
+    for b in blocks {
+        if let Heading(n, xs) = b {
+            headings.push((n, plain(xs)))
+        }
+    }
+    let page = Page { on_link: on_link, on_tick: on_tick, headings: headings }
+    let key = f"{source.len()}:{hash.new().add_str(source).finish()}"
+    var rows: [Row] = []
+    var tables = 0
+    for b in blocks {
+        match b {
+            Table(al, rs) => {
+                let spec = page.table(al, rs, f"{key}/{tables}")
+                tables += 1
+                for i in 0..rs.len() {
+                    rows.push(Row.TableRow(spec, i, i + 1 == rs.len()))
+                }
+            }
+            List(o, first, items) => {
+                for i in 0..items.len() {
+                    rows.push(Row.ListItem(o, first + i, items[i]))
+                }
+            }
+            other => { rows.push(Row.Whole(other)) }
+        }
+    }
+    return measured_rows(rows.len(), key, (i: int, w: float) => estimate(rows[i], w), (i: int) => page.row(rows[i]))
+        .padding(0, top: 8)
+}

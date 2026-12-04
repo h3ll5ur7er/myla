@@ -1350,18 +1350,19 @@ fun is_impl(d: Decl) -> bool {
     }
 }
 
-// `d` without its `#main` attribute: an imported module's entry point is
-// an ordinary function in the program that imports it, only the entry
-// file's is the program's (MYLA-1191, D362), as only the entry file's
-// `#test` cases are (MYLA-360).
+// `d` without its `#main` and `#preview` attributes: an imported module's
+// entry point is an ordinary function in the program that imports it, only
+// the entry file's is the program's (MYLA-1191, D362), as only the entry
+// file's `#test` cases are (MYLA-360) and its previews (MYLA-1263).
 #test(decl_of("#main fun f() { }"))[decl_of("      fun f() { }")]
+#test(decl_of("#preview fun f() { }"))[decl_of("         fun f() { }")]
 #test(decl_of("fun f() { }"))[decl_of("fun f() { }")]
 #test(decl_of("struct P { x: int }"))[decl_of("struct P { x: int }")]
 fun without_main(d: Decl) -> Decl {
     match d.kind {
         DeclKind.FunDecl(fd) => {
             var kept: [Attribute] = []
-            for a in fd.attributes { if a.name != "main" { kept.push(a) } }
+            for a in fd.attributes { if a.name != "main" && a.name != "preview" { kept.push(a) } }
             if kept.len() == fd.attributes.len() { return d }
             var f = fd
             f.attributes = kept

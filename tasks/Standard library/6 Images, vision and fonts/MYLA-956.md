@@ -2,7 +2,7 @@
 id: MYLA-956
 title: "Images, vision and fonts in std: the owner's decisions and the umbrella"
 type: chore
-status: review
+status: done
 priority: medium
 labels: [stdlib, images, design]
 ---
@@ -60,3 +60,5 @@ Every task of the plan, [[MYLA-957]] to [[MYLA-971]], is built, merged into the 
 - Module cases on aarch64 under qemu for the lanes that couldn't run it: all pass.
 
 Toolchain findings filed on the way: [[MYLA-972]], [[MYLA-947]], [[MYLA-948]], [[MYLA-949]], [[MYLA-950]], [[MYLA-951]], [[MYLA-952]], [[MYLA-953]], [[MYLA-954]], [[MYLA-955]].
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

@@ -1,0 +1,241 @@
+// Leaving with unsaved changes, in the whole app on a copy of the fixture:
+// every way of leaving what is shown (a card, Close, Escape, a link, the
+// sidebar's Wiki, the wiki's tree, back and forward, the palette) asks first, and each of the
+// alert's answers does what it says: Save writes and then goes, Discard
+// drops the edits and goes, Cancel (or Escape) stays with them. Then the
+// wiki's page edited the same way, and new tasks and pages made by the
+// dialog. Flows for the end-to-end harness to port.
+
+import std.fs as fs
+import std.path as path
+import ui
+from std.window import Event, Modifiers, modifiers
+from ui import by, Role, TestApp
+from app.model import App, Msg
+from app.commands import Do
+from app.headless import driver
+import views.sidebar as sidebar
+from .fixture import fixture_copy
+
+const FILE: str = "tasks/Board/DEMO-4.md"
+
+fun ctrl() -> Modifiers {
+    return modifiers(false, true, false, false)
+}
+
+fun read(root: str, file: str) -> str {
+    return fs.read_to_string(path.join(root, file)).expect("read")
+}
+
+// The app on `root` with DEMO-4 open and a line typed into its source,
+// not saved.
+async fun edited(root: str) -> TestApp<App, Msg, ()> {
+    var t = driver(root, FILE, 1600, 900, 1.0).expect("driver")
+    await t.key(.Char('e'), ctrl())
+    await t.press(by.role(Role.TextArea))
+    await t.key(.End, ctrl())
+    await t.send(Event.Text("Unsaved."))
+    assert(t.model().pane.editor.dirty())
+    return t
+}
+
+fun asking(t: TestApp<App, Msg, ()>) -> bool {
+    var a = t
+    return a.exists(by.within(by.role(Role.Dialog), by.text("Unsaved changes")))
+}
+
+// Each way of leaving is a case of its own: interpreted, a press in the
+// whole window costs seconds, and a case has 60.
+#test
+async fun picking_another_card_asks_first() {
+    var t = await edited(fixture_copy())
+    await t.press(by.id("card-tasks/Board/DEMO-2.md"))
+    assert(asking(t) && t.model().open == FILE)
+    // Escape is the alert's Cancel
+    await t.key(.Escape)
+    assert(!asking(t) && t.model().pane.editor.dirty())
+}
+
+#test
+async fun close_and_escape_ask_first() {
+    var t = await edited(fixture_copy())
+    await t.press(by.id("close"))
+    assert(asking(t))
+    await t.press(by.label("Cancel"))
+    await t.press(by.role(Role.TextArea))
+    await t.key(.Escape)
+    assert(asking(t) && t.model().open == FILE)
+}
+
+#test
+async fun the_sidebar_s_moves_ask_first() {
+    var t = await edited(fixture_copy())
+    await t.press(by.label("Wiki"))
+    assert(asking(t) && t.model().sidebar.section == sidebar.Section.Board)
+    await t.press(by.label("Cancel"))
+    // an epic picked on the board leaves nothing
+    await t.press(by.label("Editor 6"))
+    assert(!asking(t))
+    // a reload leaves nothing: the editor keeps its text
+    await t.press(by.label("Reload"))
+    await t.settle()
+    assert(!asking(t) && t.model().pane.editor.source.ends_with("Unsaved."))
+}
+
+#test
+async fun a_link_followed_asks_first() {
+    var t = await edited(fixture_copy())
+    await t.press(by.id("mode"))
+    await t.press(by.label("Rendered"))
+    await t.press(by.within(by.id("rendered"), by.label("Notes and ideas")))
+    assert(asking(t) && t.model().sidebar.section == sidebar.Section.Board)
+    await t.press(by.label("Cancel"))
+    assert(t.model().pane.editor.dirty() && t.model().dirty.contains(FILE))
+}
+
+#test
+async fun save_writes_then_goes() {
+    let root = fixture_copy()
+    var t = await edited(root)
+    let before = read(root, FILE)
+    await t.press(by.id("card-tasks/Board/DEMO-2.md"))
+    await t.press(by.within(by.role(Role.Dialog), by.label("Save")))
+    await t.settle()
+    assert(read(root, FILE).ends_with("Unsaved."))
+    assert(t.model().open == "tasks/Board/DEMO-2.md" && !t.model().pane.editor.dirty())
+    assert(read(root, FILE) != before)
+}
+
+#test
+async fun a_save_that_fails_stays() {
+    let root = fixture_copy()
+    var t = await edited(root)
+    let theirs = read(root, FILE) + "Theirs.\n"
+    let w = fs.write_to_file(path.join(root, FILE), theirs)
+    await t.press(by.id("close"))
+    await t.press(by.within(by.role(Role.Dialog), by.label("Save")))
+    await t.settle()
+    // not saved, so not left: the banner asks whose text to keep
+    assert(read(root, FILE) == theirs && t.model().open == FILE)
+    assert(t.exists(by.id("conflict")))
+}
+
+#test
+async fun discard_drops_the_edits_then_goes() {
+    let root = fixture_copy()
+    var t = await edited(root)
+    let before = read(root, FILE)
+    await t.press(by.label("Wiki"))
+    await t.press(by.label("Discard"))
+    await t.settle()
+    assert(t.model().sidebar.section == sidebar.Section.Wiki && read(root, FILE) == before)
+    assert(t.model().dirty.len() == 0)
+}
+
+#test
+async fun cancel_stays_with_the_edits() {
+    let root = fixture_copy()
+    var t = await edited(root)
+    let before = read(root, FILE)
+    await t.press(by.id("close"))
+    await t.press(by.label("Cancel"))
+    assert(t.model().open == FILE && t.model().pane.editor.source.ends_with("Unsaved.") && read(root, FILE) == before)
+}
+
+#test
+async fun a_page_is_edited_and_guarded_the_same_way() {
+    let root = fixture_copy()
+    var t = driver(root, FILE, 1600, 900, 1.0).expect("driver")
+    await t.press(by.label("Wiki"))
+    await t.settle()
+    assert(t.find(by.id("page-path")).label == "Home")
+    // the tree: the page's ancestors open when it is opened
+    await t.press(by.within(by.id("wiki-tree"), by.text("Guide")))
+    await t.settle()
+    let page = "docs/Guide.md"
+    let before = read(root, page)
+    await t.key(.Char('e'), ctrl())
+    await t.press(by.role(Role.TextArea))
+    await t.key(.End, ctrl())
+    await t.send(Event.Text("More."))
+    assert(t.model().dirty.contains(page))
+    await t.press(by.within(by.id("wiki-tree"), by.text("Home")))
+    assert(asking(t))
+    await t.press(by.within(by.role(Role.Dialog), by.label("Save")))
+    await t.settle()
+    assert(read(root, page) == before + "More." && t.find(by.id("page-path")).label == "Home")
+    // the task open on the board kept its own text
+    assert(t.model().tasks.find((x) => x.path == FILE).expect("task").text == read(root, FILE))
+}
+
+#test
+async fun the_wiki_s_tree_folds_and_opens_to_the_page() {
+    let root = fixture_copy()
+    var t = driver(root, "", 1600, 900, 1.0).expect("driver")
+    await t.press(by.label("Wiki"))
+    await t.settle()
+    assert(!t.exists(by.within(by.id("wiki-tree"), by.text("Keyboard"))))
+    // a link to a subpage opens the folders above it
+    var a = t.model()
+    let jobs = a.open_page("Guide/Keyboard", ui.context_for_tests())
+    assert(a.tree.expanded == ["Guide"])
+}
+
+#test
+async fun a_new_task_takes_the_next_id_and_opens() {
+    let root = fixture_copy()
+    var t = driver(root, "", 1600, 900, 1.0).expect("driver")
+    await t.press(by.label("New task"))
+    assert(t.exists(by.role(Role.Dialog)))
+    await t.type_into(by.id("new-title"), "Fold the tree")
+    await t.press(by.id("new-priority"))
+    await t.press(by.within(by.role(Role.Menu), by.label("high")))
+    await t.press(by.id("new-epic"))
+    await t.press(by.within(by.role(Role.Menu), by.label("Editor")))
+    await t.press(by.id("new-create"))
+    await t.settle()
+    let file = "tasks/Editor/DEMO-13.md"
+    assert(read(root, file) == "---\nid: DEMO-13\ntitle: Fold the tree\nstatus: backlog\npriority: high\n---\n\n- [ ] \n")
+    assert(t.model().open == file && !t.exists(by.role(Role.Dialog)))
+    assert(t.exists(by.id(f"card-{file}")))
+}
+
+#test
+async fun a_new_page_is_made_and_opened() {
+    let root = fixture_copy()
+    var t = driver(root, "", 1600, 900, 1.0).expect("driver")
+    await t.press(by.label("Wiki"))
+    await t.settle()
+    await t.press(by.id("new-page"))
+    await t.type_into(by.id("new-title"), "Release notes")
+    await t.key(.Enter)
+    await t.settle()
+    assert(read(root, "docs/Release-notes.md") == "# Release notes\n\n")
+    assert(t.find(by.id("page-path")).label == "Release-notes")
+    // a name taken is said, and nothing is written
+    await t.press(by.id("new-page"))
+    await t.type_into(by.id("new-title"), "Home")
+    await t.press(by.id("new-create"))
+    await t.settle()
+    assert(t.find(by.id("new-error")).label.contains("a file of that name is there already"))
+}
+
+#test
+async fun back_forward_and_the_palette_ask_first() {
+    let root = fixture_copy()
+    var t = driver(root, FILE, 1600, 900, 1.0).expect("driver")
+    // DEMO-2 opened from DEMO-4: back would lead to DEMO-4
+    await t.press(by.id("card-tasks/Board/DEMO-2.md"))
+    await t.key(.Char('e'), ctrl())
+    await t.press(by.role(Role.TextArea))
+    await t.key(.End, ctrl())
+    await t.send(Event.Text("Unsaved."))
+    await t.key(.Left, modifiers(false, false, true, false))
+    assert(asking(t) && t.model().open == "tasks/Board/DEMO-2.md")
+    await t.press(by.label("Cancel"))
+    // the palette's Open: the command's own action
+    t.rt.apply(Msg.Do(Do.Open("tasks/Board/DEMO-3.md")))
+    assert(asking(t))
+    await t.press(by.within(by.role(Role.Dialog), by.label("Discard")))
+    assert(t.model().open == "tasks/Board/DEMO-3.md" && t.model().dirty.len() == 0)
+}

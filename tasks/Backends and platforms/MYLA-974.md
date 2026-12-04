@@ -2,7 +2,7 @@
 id: MYLA-974
 title: Integers of at most 32 bits divide with the 32-bit instruction on x86-64
 type: improvement
-status: review
+status: done
 priority: medium
 labels: [performance, x86-64]
 ---
@@ -25,3 +25,5 @@ Not in this task: aarch64 (`sdiv`/`udiv` on `x` registers) and wasm (`i64.div_s`
 - `scripts/test.sh all`: "Ran 1548 tests … OK (skipped=365)".
 - The same `benchmarks/benchlang/bench.my`, compiled by the compiler before and after, pinned to one CPU of one machine, twice each: primes 1.600 s and 1.583 s before, 1.001 s and 0.991 s after; strings 1.69/1.75 s before, 1.53/1.62 s after; the other workloads within the noise.
 - benchLANG run again ([[Development/Benchmarks]]): Myla's primes at 1.07 times C's (1.67 before), its total at 2.79 times C's (3.23 before).
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

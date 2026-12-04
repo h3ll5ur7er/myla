@@ -2,7 +2,7 @@
 id: MYLA-794
 title: "R7-5 HTTP: eviction under a slow-request flood (H7), body memory and slow uploads (M8), the glance cliff (M1)"
 type: bug
-status: review
+status: done
 priority: high
 labels: [http, runtime, round-7]
 ---
@@ -69,3 +69,5 @@ M1's measurements (`rt_glance_pingbusy.my`, `rt_glance_busylat.my` and MYLA-755'
 A first run at lower load (load average 1 to 4, the candidate's and the 64 turns' library the same, this branch's then the candidate's rule with a separate count of turns): under Wine "watched" at T=1 81 ms for BASE, 1,441 for the 64 turns, 1,463 for the candidate, 1,459 for that rule; this branch's (3 runs) 73 to 88 ms. Wine's loopback round trips are a few thousand a second whatever the glance: what a Windows machine gives, only the `windows-latest` job can show.
 
 Suites (2026-11-17 and 18, this branch): `tests.burn.test_reactor_scaling`, `test_http` and `test_net` natively (44 tests, 2 skipped, OK); `scripts/test-target.py x86_64-windows` for the three and `test_term` (OK; under Wine the new round-trip test and the forged listener's test are excused, `tests/burn/_targets.py`: Wine's loopback round trips, Unix signals), `aarch64-linux` and `wasm32-wasi` for the three (OK); `test_term.Signals` natively (7 OK); `build/myla test --stdlib lib` for http (245), net (102), signal (11) interpreted, `--native`, on aarch64 and wasm32, and rt.my's 44 interpreted: all passed; the bootstrap's fixed point (29,433,653 bytes); `scripts/check-seed.sh` (every seed bootstraps the sources, none changed, the embedded library committed); `scripts/test.sh fast` (1,026 tests, 7 skipped, OK) and `scripts/test.sh` (1,797 tests, 390 skipped, OK).
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

@@ -1,0 +1,91 @@
+# Genbeya Lite
+
+A bigger example program for `lib/ui`: a desktop client for this repository's own task board and wiki, in `examples/genbeya_lite/`. Planned on 3 December 2026 at the owner's request, to see how the framework scales: nested controls, each with state and messages of its own, and a workflow with rules. It is a test, not a replacement for Genbeya. What `lib/ui` is today: [[Architecture/UI]].
+
+[TOC]
+
+## What it is
+
+One window over a repository that has a `.genbeya.yml`:
+
+```
+┌──────────┬───────────────────────────────────────────┬──────────────────┐
+│ Board    │ backlog   todo     review    done         │ MYLA-1275  bug   │
+│ Wiki     │ ┌──────┐ ┌──────┐ ┌──────┐  ┌──────┐      │ ui: damage …     │
+│ Search   │ │ card │ │ card │ │ card │  │ card │      │ status priority  │
+│──────────│ │ card │ │ card │ └──────┘  │ …    │      │ labels           │
+│ epics    │ │ …    │ └──────┘           └──────┘      │ ☑ box  ☐ box     │
+│ filters  │ └──────┘                                  │ body (Markdown)  │
+└──────────┴───────────────────────────────────────────┴──────────────────┘
+```
+
+- **The board**: the workflow's columns from `.genbeya.yml`, a card per task (id, title, type, priority, labels, how many boxes are ticked), grouped or filtered by epic (the folder), label, type and text; 760 tasks, so columns are lists that build only what shows.
+- **A task**: its front matter as controls, its checklist as checkboxes that write the file, its body rendered from Markdown with `[[links]]` that navigate, and an editor for the source.
+- **The wiki**: the tree of `docs/`, a page rendered, `[[links]]`, back and forward, an editor.
+- **The workflow**: a card dragged to another column changes `status`; to `review` only with an `## Evidence` heading; to `done` with unticked boxes only after a question; an editor with unsaved changes holds navigation back; the board check (`scripts/check_tasks.py`'s rules, in Myla) runs as a job and shows its findings where they belong; a file changed on disk by someone else is seen.
+- **Later**: the agent chat of `feature/agentic-harness` as a panel that acts on the task shown ([[MYLA-1311]]).
+
+## How it is built
+
+A project of its own (`examples/genbeya_lite/myla.toml`), in layers that don't know the ones above:
+
+| Folder | What | Tested by |
+| --- | --- | --- |
+| `src/core/` | The domain without any UI: front matter, tasks, pages, links, the workflow's rules, the board check, a store over a directory | `#test` cases beside the code; fixtures in `tests/fixtures/` |
+| `src/app/` | The app's model and messages, navigation, the jobs that load and save | The model's `update` as values; `ui.test` |
+| `src/views/` | Components: each a file with its view function, its own state and messages where it has any, and `#preview` functions | `ui.test`, pictures |
+| `tests/` | Integration tests (the app on a fixture repository, through the driver) and end-to-end tests (the built program driven through `myla preview`'s protocol, or the automation server when there is one) | `myla test`; a burn suite |
+
+**Components** are the question the example exists to answer: how a view with its own state and messages (a column, a card, the editor, the filter bar) nests in a parent without one giant message type. The app's first lane proposes the pattern (a child's message wrapped by the parent's variant, D319; whether `Context` needs a `map`), uses it everywhere, and writes down what hurts.
+
+## What the framework lacks for it
+
+| Gap | Task |
+| --- | --- |
+| A multi-line text editor | [[MYLA-1302]] |
+| Styled text in runs, with links, for rendered Markdown | [[MYLA-1306]] |
+| A layer above the window's content: menus, dialogs, a command palette; keyboard shortcuts | [[MYLA-1303]] |
+| Drag and drop | [[MYLA-1304]] |
+| Split panes, tabs, a tree | [[MYLA-1305]] |
+| The clipboard | [[MYLA-1042]], [[MYLA-1140]], [[MYLA-1215]] (not in this plan's waves) |
+
+## Waves
+
+| Wave | Lane | Tasks | Files |
+| --- | --- | --- | --- |
+| 1 | **APP** | [[MYLA-1300]] (the core), then [[MYLA-1301]] (the shell, the board and a task read-only, previews) | `examples/genbeya_lite/` |
+| 1 | **T** text | [[MYLA-1302]], then [[MYLA-1306]] | `lib/ui/textarea.my`, `lib/ui/richtext.my` (new) |
+| 1 | **O** overlays | [[MYLA-1303]] | `lib/ui/overlay.my`, `lib/ui/shortcuts.my` (new) |
+| 1 | **D** drag and containers | [[MYLA-1304]], then [[MYLA-1305]] | `lib/ui/dnd.my`, `lib/ui/containers.my` (new) |
+| 2 | APP lanes on the merged framework | [[MYLA-1307]] (editing), [[MYLA-1308]] (drag and the workflow's rules), [[MYLA-1309]] (search, filters, palette, history), [[MYLA-1310]] (end to end, files changing, the check job) | `examples/genbeya_lite/` |
+| later | | [[MYLA-1311]] (the agent panel) | |
+
+The framework lanes share `lib/ui`'s `view.my`, `element.my`, `events.my`, `layout.my` and `paint.my`: each keeps its code in its own new module and adds only a variant and a one-line arm at the end of an enum or a match there, as round 9's wave 2 did. The coordinator reviews, merges, runs the suites and sends the owner pictures of the app as it grows.
+
+| Lane | Decision numbers | Task IDs for follow-ups |
+| --- | --- | --- |
+| APP | D368, D369 | MYLA-1320 to 1329 |
+| T | D370, D371 | MYLA-1330 to 1339 |
+| O | D372, D373 | MYLA-1340 to 1349 |
+| D | D374, D375 | MYLA-1350 to 1359 |
+
+## Outcome (2026-12-03)
+
+Both waves were built in one day, by eight lanes (four in each wave: APP, T, O, D; then A and B on the app, the framework lanes integrating themselves), reviewed and merged by the coordinator, while the owner followed by pictures. The bootstrap's fixed point holds; the suites the work touches pass on the merged tree (`test_ui` on both runners, `test_genbeya_lite` with 16 tests of which the end-to-end class drives the built program, `test_examples_run`, `test_doc_blocks`, `test_website`, `test_preview`).
+
+| | Before | After |
+| --- | --- | --- |
+| `lib/ui` | about 7,000 lines | about 15,000 |
+| `examples/genbeya_lite` | | 55 files, about 8,600 lines of Myla; 264 test cases natively |
+
+**What the program does.** A board of the workflow's columns over this repository's own tasks (about 800), filtered by epic, label, type, priority and text; cards dragged between columns under the workflow's rules (review needs evidence; done with unticked boxes asks), several moved at once, a move undone; a task's fields as controls that each write one line of its file; its body rendered from Markdown with links that navigate and boxes that tick; its source edited beside the rendering, with an unsaved mark, a guard on every way of leaving, and a banner when the file changed on disk; the wiki as a tree with pages rendered and edited the same way; search over tasks and pages as a job; a command palette, shortcuts and a menu from one list of commands; back and forward; split panes; light and dark; new tasks and pages from a dialog.
+
+**What the framework gained** ([[Architecture/UI]]): a multi-line editor that lays out only what shows, styled text and Markdown, the overlay layer (popovers, dialogs, sheets, alerts, menus, tooltips), shortcuts and commands with a palette, drag and drop with reorderable lists, split panes, tabs and a tree, `Context.map` for components, a window title, and two painting fixes found by the board (columns never moved their pixels when scrolled; regions under an opaque fill were painted three times).
+
+**What the example showed about scale** (the first users' notes are in [[MYLA-1301]], [[MYLA-1307]] and [[MYLA-1309]]):
+
+- *Components work, with friction.* A component is a model whose parent wraps its messages (D368); the app nests three deep. But a child can't tell its parent anything except through variants the parent matches (D369, D376, [[MYLA-1324]]), the parent writes the child's data in, nothing can move the focus from the model ([[MYLA-1365]], [[MYLA-1370]]), and shortcuts belong to the window rather than to what has the focus ([[MYLA-1364]]). This is the evidence for state local to a view and private fields.
+- *Speed is the framework's, not the app's.* The app's `body` takes 0.1 to 0.4 ms a frame. A wheel's notch in the 626-card column went from 43–68 ms to 12–24 ms and a selection from 67–180 ms to 29–65 ms, against a target of 8: what is left is the layout rebuilding every node each frame ([[MYLA-1379]], [[MYLA-1229]]) and std.draw copying bytes one at a time ([[MYLA-1225]]). A keystroke in a 515-line task rebuilds in 9–21 ms and paints in 30–68 ms ([[MYLA-1367]]).
+- *Fonts.* One face only: bold is struck twice, italic sheared, code is the same face on a background, and box-drawing characters have no glyph ([[MYLA-1331]], [[MYLA-1283]]).
+
+**Not done**: the clipboard, so nothing can be copied ([[MYLA-1215]]); pane positions remembered between runs ([[MYLA-1377]]); a drag carrying several cards ([[MYLA-1371]]); anchors scrolled to ([[MYLA-1363]]); a new task can reuse an archived id ([[MYLA-1368]]); new files on disk noticed; a real window, Windows and aarch64 (every run here was headless); the agent panel ([[MYLA-1311]]). D368 to D377 are on [[Project/Decisions]] as proposed.

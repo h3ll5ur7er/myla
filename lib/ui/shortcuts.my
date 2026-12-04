@@ -1,0 +1,387 @@
+// Keyboard shortcuts and commands (MYLA-1303, docs/Architecture/UI.md,
+// "Shortcuts and commands", D373). A shortcut is a view's:
+// `.shortcut("ctrl+s", action)` is active while the view is placed and
+// enabled, `.commands(list)` gives a window its table, and a menu item's
+// `.shortcut("f2")` shows the keys and fires the item while its menu is
+// closed. A key goes to the focused control first when it is one that
+// control takes (a text field keeps its typing, arrows and ctrl+a), then
+// to the shortcuts: the deepest view's wins, and while a modal layer is
+// open only that layer's count. Two views of one level with one chord are
+// a mistake a test finds (`conflicts`), not the program at run time.
+//
+// A chord is written in std.window's text form, `ctrl+shift+p`, `f2`,
+// `alt+enter`; `cmd+…` and `primary+…` mean the platform's primary
+// modifier: ctrl on Linux and Windows (and meta on a macOS target, when
+// there is one: `primary_is_meta` is the one place that knows).
+//
+// Commands are values (`command(id, title, action).shortcut("ctrl+o")`)
+// that the window's table, a menu (`menu_from(commands)`) and the command
+// palette (ui/palette.my) share.
+
+from std.window import Key, Modifiers, no_modifiers, key_of_name, key_name
+from std.platform import TARGET
+from .view import View, Kind, Env, Role, Action, Mod, view_of, no_action
+from .layout import Engine, Node, Handler
+from .events import Interaction, find
+from .controls import Part, part
+from .overlay import LayerSpec
+from .menu import ItemSpec, item
+from .textarea import area_takes
+
+// A key with the modifiers held with it.
+#derive(Eq, Hash)
+pub struct Chord {
+    key: Key,
+    mods: Modifiers,
+}
+
+// A shortcut as a view holds it (internal): its text, its chord (None:
+// the text isn't one), its action.
+pub struct Shortcut {
+    text: str,
+    chord: Option<Chord>,
+    action: Action,
+}
+
+// A shortcut as a layout found it (internal): how deep its view is (a
+// layer's views deeper than the tree's), the layer it is in (-1: the
+// tree), whether its view is disabled.
+pub struct KeyEntry {
+    text: str,
+    chord: Option<Chord>,
+    action: Action,
+    depth: int,
+    layer: int,
+    disabled: bool,
+}
+
+// A command: what the window's table, a menu and the command palette
+// show and do. Its `id` names it (to a program and a test).
+pub struct Command {
+    id: str,
+    title: str,
+    action: Action,
+    chord: str,
+    enabled: bool,
+}
+
+// ---- chords -----------------------------------------------------------------
+
+// Whether the platform's primary modifier is meta (a macOS target's
+// command key) rather than ctrl.
+pub fun primary_is_meta() -> bool {
+    return TARGET.contains("macos") || TARGET.contains("darwin")
+}
+
+// The chord a text names (`ctrl+s`, `shift+f10`, `cmd+shift+p`, `ctrl++`),
+// None for a text that isn't one.
+#test("ctrl+s")[Some(Chord { key: Key.Char('s'), mods: Modifiers { shift: false, ctrl: true, alt: false, meta: false } })]
+#test("Ctrl+Shift+P")[Some(Chord { key: Key.Char('p'), mods: Modifiers { shift: true, ctrl: true, alt: false, meta: false } })]
+#test("cmd+o")[Some(Chord { key: Key.Char('o'), mods: Modifiers { shift: false, ctrl: true, alt: false, meta: false } })]
+#test("f2")[Some(Chord { key: Key.F(2), mods: Modifiers { shift: false, ctrl: false, alt: false, meta: false } })]
+#test("ctrl++")[Some(Chord { key: Key.Char('+'), mods: Modifiers { shift: false, ctrl: true, alt: false, meta: false } })]
+#test("alt+Enter")[Some(Chord { key: Key.Enter, mods: Modifiers { shift: false, ctrl: false, alt: true, meta: false } })]
+#test("hyper+x")[None]
+#test("ctrl+")[None]
+#test("")[None]
+pub fun parse_chord(text: str) -> Option<Chord> {
+    var m = no_modifiers()
+    var rest = text
+    while true {
+        let at = rest.find("+").unwrap_or(-1)
+        if at <= 0 || at == rest.len() - 1 {
+            break
+        }
+        let word = rest[0:at].to_lower()
+        if word == "ctrl" || word == "control" {
+            m.ctrl = true
+        } else if word == "alt" || word == "option" {
+            m.alt = true
+        } else if word == "shift" {
+            m.shift = true
+        } else if word == "meta" || word == "super" {
+            m.meta = true
+        } else if word == "cmd" || word == "command" || word == "primary" {
+            if primary_is_meta() {
+                m.meta = true
+            } else {
+                m.ctrl = true
+            }
+        } else {
+            return None
+        }
+        rest = rest[at + 1:]
+    }
+    if rest.len() == 0 || rest.ends_with("+") && rest.len() > 1 {
+        return None
+    }
+    let k = key_of_name(rest.to_lower())?
+    return Some(Chord { key: k, mods: m })
+}
+
+// A key's name as a menu shows it.
+#test(Key.Char('s'))["S"]
+#test(Key.PageDown)["PageDown"]
+#test(Key.F(2))["F2"]
+#test(Key.Char(' '))["Space"]
+fun key_title(k: Key) -> str {
+    return match k {
+        Char(c) => if c == ' ' { "Space" } else { f"{c}".to_upper() }
+        PageUp => "PageUp"
+        PageDown => "PageDown"
+        CapsLock => "CapsLock"
+        F(n) => f"F{n}"
+        _ => {
+            let n = key_name(k)
+            n[0:1].to_upper() + n[1:]
+        }
+    }
+}
+
+// A chord as a menu shows it: `Ctrl+Shift+P`.
+#test(Chord { key: Key.Char('p'), mods: Modifiers { shift: true, ctrl: true, alt: false, meta: false } })["Ctrl+Shift+P"]
+#test(Chord { key: Key.Delete, mods: Modifiers { shift: false, ctrl: false, alt: false, meta: false } })["Delete"]
+pub fun chord_text(c: Chord) -> str {
+    var parts: [str] = []
+    if c.mods.ctrl { parts.push("Ctrl") }
+    if c.mods.alt { parts.push("Alt") }
+    if c.mods.shift { parts.push("Shift") }
+    if c.mods.meta { parts.push(if primary_is_meta() { "Cmd" } else { "Meta" }) }
+    parts.push(key_title(c.key))
+    return parts.join("+")
+}
+
+// A shortcut's text as a menu shows it: the chord's, or the text as it
+// was written when it isn't one.
+#test("ctrl+shift+p")["Ctrl+Shift+P"]
+#test("nonsense+x")["nonsense+x"]
+pub fun shortcut_title(text: str) -> str {
+    return match parse_chord(text) {
+        Some(c) => chord_text(c)
+        None => text
+    }
+}
+
+// Whether the key `k` with `m` held is the chord `c`.
+pub fun is_chord(c: Chord, k: Key, m: Modifiers) -> bool {
+    return c.key == k && c.mods == m
+}
+
+// Whether a node handling input with `h` takes the key `k` with `m` held
+// itself, before any shortcut: a text field its typing, editing and
+// ctrl+a (and the clipboard's and undo's keys, for when they come); a
+// slider, a stepper, a picker, a scroll view or a list their arrows and
+// paging keys; a button or a toggle Enter and Space.
+pub fun takes_own(h: Handler, k: Key, m: Modifiers) -> bool {
+    let bare = !m.ctrl && !m.alt && !m.meta
+    let moving = match k {
+        Up | Down | Left | Right | Home | End | PageUp | PageDown => true
+        Char(c) => c == ' '
+        _ => false
+    }
+    return match h {
+        Edit(_, _) => {
+            if bare {
+                match k {
+                    F(_) | Enter | Escape | Tab | Insert | Unknown(_) => false
+                    _ => true
+                }
+            } else {
+                m.ctrl && !m.alt && !m.meta && match k {
+                    Char(c) => c == 'a' || c == 'c' || c == 'x' || c == 'v' || c == 'z' || c == 'y'
+                    Left | Right | Home | End | Backspace | Delete => true
+                    _ => false
+                }
+            }
+        }
+        Slide(_, _, _, _) | Keys(_) | Scroller(_) | Row(_) => bare && moving
+        Tap(_) | Switch(_, _) => bare && (k == Key.Enter || k == Key.Char(' '))
+        Inert => false
+    }
+}
+
+#test
+fun focused_controls_keep_their_keys() {
+    let none = no_modifiers()
+    let ctrl = Modifiers { shift: false, ctrl: true, alt: false, meta: false }
+    let field = Handler.Edit("", (s: str) => Action { fire: async () => {} })
+    assert(takes_own(field, Key.Char('a'), none))
+    assert(takes_own(field, Key.Char('a'), ctrl))
+    assert(takes_own(field, Key.Left, ctrl))
+    assert(!takes_own(field, Key.Char('s'), ctrl))
+    assert(!takes_own(field, Key.F(2), none))
+    assert(!takes_own(Handler.Inert, Key.Char('a'), none))
+    let tap = Handler.Tap(Action { fire: async () => {} })
+    assert(takes_own(tap, Key.Enter, none))
+    assert(!takes_own(tap, Key.Down, none))
+}
+
+// ---- views ------------------------------------------------------------------
+
+fun shortcut_of(text: str, action: Action) -> Shortcut {
+    return Shortcut { text: text, chord: parse_chord(text), action: action }
+}
+
+impl View {
+    // The keys `chord` (`"ctrl+s"`) fire `action` while the view is placed
+    // and enabled. On a menu item: the keys shown beside its title, firing
+    // the item (`action` is left out).
+    fun shortcut(self, chord: str, action: Action = no_action()) -> View {
+        var v = self
+        match self.kind {
+            Layer(s, kids) => {
+                match s {
+                    Item(it) => {
+                        var t = it
+                        t.chord = chord
+                        v.kind = Kind.Layer(LayerSpec.Item(t), kids)
+                        return v
+                    }
+                    Keys(list) => {
+                        var more = list
+                        more.push(shortcut_of(chord, action))
+                        v.kind = Kind.Layer(LayerSpec.Keys(more), kids)
+                        return v
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        return view_of(Kind.Layer(LayerSpec.Keys([shortcut_of(chord, action)]), [self]))
+    }
+
+    // The commands' shortcuts active while the view is placed: a window's
+    // table on its root view.
+    fun commands(self, list: [Command]) -> View {
+        return view_of(Kind.Layer(LayerSpec.Keys(shortcuts_of(list)), [self]))
+    }
+}
+
+// The enabled commands' shortcuts.
+pub fun shortcuts_of(list: [Command]) -> [Shortcut] {
+    var out: [Shortcut] = []
+    for c in list {
+        if c.enabled && c.chord.len() > 0 {
+            out.push(shortcut_of(c.chord, c.action))
+        }
+    }
+    return out
+}
+
+// A command: an id, a title, an action.
+pub fun command(id: str, title: str, action: Action) -> Command {
+    return Command { id: id, title: title, action: action, chord: "", enabled: true }
+}
+
+impl Command {
+    // The keys that fire the command (`"ctrl+o"`).
+    fun shortcut(self, chord: str) -> Command {
+        var c = self
+        c.chord = chord
+        return c
+    }
+
+    // A disabled command is shown dimmed and does nothing.
+    fun enabled(self, yes: bool) -> Command {
+        var c = self
+        c.enabled = yes
+        return c
+    }
+}
+
+// The commands as a menu's items, with their shortcuts, disabled where
+// they are.
+pub fun menu_from(list: [Command]) -> [View] {
+    var out: [View] = []
+    for c in list {
+        var v = item(c.title, c.action)
+        if c.chord.len() > 0 {
+            v = v.shortcut(c.chord)
+        }
+        out.push(v.disabled(!c.enabled))
+    }
+    return out
+}
+
+// ---- layout and events ------------------------------------------------------
+
+// A layer's views count deeper than any of the tree's.
+const LAYER_DEPTH: int = 100000
+
+impl Engine {
+    // The shortcuts `list` of a view at `depth`, where the environment is
+    // `e`, registered for the keys.
+    fun register_keys(var self, list: [Shortcut], e: Env, depth: int) {
+        let layer = self.overlay.placing
+        for s in list {
+            self.overlay.next_keys.push(KeyEntry { text: s.text, chord: s.chord, action: s.action,
+                                                   depth: depth + (layer + 1) * LAYER_DEPTH, layer: layer,
+                                                   disabled: e.disabled || e.hidden })
+        }
+    }
+}
+
+// The entry the key `k` with `m` held fires among `entries`: the deepest
+// enabled one with its chord, the later of two as deep; only the layer
+// `only`'s when it isn't -1. -1 for none.
+pub fun chosen(entries: [KeyEntry], k: Key, m: Modifiers, only: int) -> int {
+    var best = -1
+    for i in 0..entries.len() {
+        let en = entries[i]
+        if en.disabled || (only >= 0 && en.layer != only) {
+            continue
+        }
+        let Some(c) = en.chord else {
+            continue
+        }
+        if is_chord(c, k, m) && (best < 0 || en.depth >= entries[best].depth) {
+            best = i
+        }
+    }
+    return best
+}
+
+// What is wrong with the shortcuts of a layout: a text that isn't a chord,
+// and two enabled views of one depth (one level) with one chord.
+pub fun conflicts(entries: [KeyEntry]) -> [str] {
+    var out: [str] = []
+    var seen: [(Chord, int, int): str] = [:]
+    for en in entries {
+        match en.chord {
+            None => { out.push(f"'{en.text}' isn't a chord") }
+            Some(c) => {
+                if en.disabled {
+                    continue
+                }
+                let key = (c, en.depth, en.layer)
+                if seen.contains(key) {
+                    out.push(f"'{en.text}' is given twice at one level")
+                }
+                seen[key] = en.text
+            }
+        }
+    }
+    return out
+}
+
+impl Interaction {
+    // The action of the shortcut the key `k` with `m` held is, unless the
+    // focused element takes it itself; only the top layer's while it is
+    // modal (`top` its index, -1: none).
+    fun shortcut_for(self, nodes: [Node], k: Key, m: Modifiers, top: int) -> Option<[Action]> {
+        let fi = find(nodes, self.marks.focused)
+        if fi >= 0 && !nodes[fi].disabled && takes_own(nodes[fi].handler, k, m) {
+            return None
+        }
+        if fi >= 0 && !nodes[fi].disabled && self.area_of(nodes[fi].eid) >= 0 && area_takes(k, m) {
+            return None
+        }
+        let only = if top >= 0 && self.overlay.layers[top].modal { top } else { -1 }
+        let i = chosen(self.overlay.keys, k, m, only)
+        if i < 0 {
+            return None
+        }
+        return Some([self.overlay.keys[i].action])
+    }
+}

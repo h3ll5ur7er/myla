@@ -2,7 +2,7 @@
 id: MYLA-745
 title: "Timing tests that fail under a full run's load"
 type: bug
-status: review
+status: done
 priority: low
 labels: [testing]
 ---
@@ -29,3 +29,5 @@ Each now compares with a twin measured beside it, on the machine as loaded then,
 Each passes alone and beside the others' load here (2026-11-18): the suites `test_stdio`, `test_reactor_scaling`, `test_http`, and `test_selfhost_codegen`'s case.
 
 **Suites** (2026-11-18, this branch): `scripts/test.sh` 1,859 tests OK; `scripts/test-target.py` x86_64-windows 39 of 39 suites, aarch64-linux 38 of 39 then 39 (test_children_run_in_parallel, [[MYLA-745]]), wasm32-wasi 39 of 39; `tests.burn.test_windows` and `test_windows_runner` 73 tests OK under Wine; `scripts/windows-runner.py run --wine --runs 3`: 153 passed, 0 failed, 17 skipped of 170 cases (round 7's integration: 152 of 170, t15 failing); the bootstrap's fixed point, `scripts/check-seed.sh` and its Windows run.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

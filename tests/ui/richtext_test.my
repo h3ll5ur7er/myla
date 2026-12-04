@@ -1,0 +1,135 @@
+// Styled text and Markdown (MYLA-1306): spans of several sizes on one
+// baseline, words broken across spans, links that the pointer, Tab and
+// Enter reach, `[[wiki links]]` with their target as written, task boxes
+// ticked with their line, a long page that builds only the rows that show
+// and scrolls to its end. Through the test driver, on both runners; the
+// pictures are in tests/ui/richtext_pictures_test.my (natively).
+
+import std.test as t
+from std.window import Event, Key, Button, Modifiers, modifiers, no_modifiers
+import ui
+from ui import by, Model, Context, Job, View, TestApp, Role, vstack, text, rich_text, span, markdown
+from ui.layout import Op
+from ui.view import env
+from ui.theme import light
+from ui.test import test_face
+from ui.layout import engine
+from ui.richtext import ParaLayout
+
+#derive(Eq)
+enum Msg { Open(str), Tick(int) }
+
+struct Page {
+    source: str,
+    opened: [str],
+    ticked: [int],
+}
+
+impl Model<Msg, ()> for Page {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Open(s) => { self.opened.push(s) }
+            Tick(n) => { self.ticked.push(n) }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return markdown(self.source, on_link: (s: str) => cx.send(.Open(s)), on_tick: (n: int) => cx.send(.Tick(n)))
+            .id("page")
+    }
+}
+
+fun page(s: str) -> TestApp<Page, Msg, ()> {
+    return ui.test(Page { source: s, opened: [], ticked: [] }, ()).size(320, 240)
+}
+
+const SAMPLE: str = "# Title\n\nSee [the guide](https://example.org/guide) and [[MYLA-12]].\n\n- [ ] write the tests\n- [x] see them fail\n"
+
+#test
+async fun links_fire_with_their_target() {
+    var a = page(SAMPLE)
+    t.expect_eq(a.count(by.role(Role.Link)), 2)
+    await a.press(by.label("the guide"))
+    await a.press(by.label("MYLA-12"))
+    let m = a.model()
+    t.expect(m.opened == ["https://example.org/guide", "MYLA-12"])
+}
+
+#test
+async fun tab_reaches_each_link_and_enter_fires_it() {
+    var a = page(SAMPLE)
+    // the page scrolls (it takes focus first), then each link, then the boxes
+    await a.key(.Tab)
+    await a.key(.Tab)
+    t.expect(a.find(by.label("the guide")).focused)
+    await a.key(.Tab)
+    t.expect(a.find(by.label("MYLA-12")).focused)
+    await a.key(.Enter)
+    t.expect(a.model().opened == ["MYLA-12"])
+}
+
+#test
+async fun a_task_box_ticks_with_its_line() {
+    var a = page(SAMPLE)
+    t.expect_eq(a.find(by.label("write the tests")).value, "off")
+    t.expect_eq(a.find(by.label("see them fail")).value, "on")
+    await a.press(by.label("see them fail"))
+    await a.press(by.label("write the tests"))
+    t.expect(a.model().ticked == [6, 5])
+}
+
+#test
+async fun the_tree_shows_the_text_and_its_links() {
+    var a = page(SAMPLE)
+    let tree = a.tree()
+    t.expect(tree.contains("rich_text \"Title\""))
+    t.expect(tree.contains("link \"the guide\" = \"https://example.org/guide\""))
+}
+
+// A long page: only the rows that show are built, the end reached with
+// the keys.
+#test
+async fun a_long_page_builds_only_what_shows() {
+    var sb = StringBuilder()
+    for i in 0..2000 {
+        sb.append(f"Paragraph {i} of a long page.\n\n")
+    }
+    var a = page(sb.build())
+    let shown = a.count(by.role(Role.Text))
+    t.expect(shown > 3 && shown < 30)
+    await a.press(by.id("page"))
+    await a.key(.End)
+    a.fresh()
+    t.expect(a.exists(by.text("Paragraph 1999 of a long page.")))
+    t.expect(a.count(by.role(Role.Text)) < 30)
+}
+
+// Spans of two sizes stand on one baseline; words break across spans.
+#test
+fun spans_share_a_baseline_and_wrap_together() {
+    let e = env(light(), 1.0, test_face())
+    var g = engine()
+    let small = span("small and ")
+    let big = span("BIG").font(.Title)
+    let pl = g.para_layout([small, big, span(" then a few more words to wrap")], e, Some(160.0))
+    t.expect(pl.lines.len() >= 2)
+    let first = pl.lines[0]
+    t.expect_eq(first.pieces[0].span, 0)
+    t.expect_eq(first.pieces[1].span, 1)
+    // the line is as tall as its tallest span
+    let alone = g.para_layout([small], e, None)
+    t.expect(first.height > alone.lines[0].height)
+    // the drawing: each glyph run's baseline (its top plus its ascent) is the line's
+    let nodes = ui.layout_of(rich_text([small, big]), 300, 100, e)
+    var bases: [float] = []
+    for n in nodes {
+        for op in n.pre {
+            if let Glyphs(run) = op {
+                bases.push(run.y + (run.layout.ascent as float))
+            }
+        }
+    }
+    t.expect_eq(bases.len(), 2)
+    t.expect((bases[0] - bases[1]).abs() < 0.01)
+}

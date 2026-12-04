@@ -15,7 +15,8 @@ import std.time as time
 import std.window as window
 import ui
 from ui import Model, Context, Job, View, Color, vstack, hstack, text, button, progress, keyed_job
-from ui import options, run_on, run_with, context_for_tests
+from ui import options, run_on, run_with
+from ui.app import context_with
 
 // The time as the timer sees it: what it is now and a way to wait, in
 // milliseconds. The program runs on the system's; a test on a fake one.
@@ -169,7 +170,7 @@ impl Model<Msg, Clock> for Timer {
 
 #test
 fun ticks_count_down_and_stop() {
-    let cx: Context<Msg, Clock> = Context { inbox: context_for_tests<Msg>().inbox, deps: system_clock(), waker: None }
+    let cx: Context<Msg, Clock> = context_with(system_clock())
     var t = timer(1)
     let jobs = t.update(Msg.Start, cx)
     assert(jobs.len() == 1 && t.running)

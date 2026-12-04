@@ -1,0 +1,444 @@
+// A file's text, rendered and edited: the component the task pane and
+// the wiki page share. It shows the file rendered from Markdown, its
+// source in a text editor, or both side by side; the rendering follows
+// the source a short pause after typing stops. It owns the file's saving:
+// ctrl+s writes the source through the store (atomically, refused when
+// the file on disk isn't the text the edit was made to), a task box
+// ticked in the rendering and a change of a field are edits of the text
+// saved at once, and a file changed on disk (seen by the app's look at
+// the files, or by the store refusing a save) is reloaded when nothing is
+// unsaved, else shown in a banner that asks whose text to keep. What the parent must act on (a link followed, the
+// file now holding a new text) it finds in `out` (`take_out`): requests a
+// component can't send yet (MYLA-1324).
+
+import std.fs as fs
+import std.path as path
+import std.task as task
+import ui
+from ui import Model, Context, Job, View, Color, INFINITY, vstack, hstack, text, spacer, button, picker, menu_picker, circle, markdown, text_editor, constant, split
+from core.body import Shown, shown_of, file_line, marked
+from core.task import tick, box_of
+from core.frontmatter import lines_of
+from core.store import Stamp, SaveError, save_patiently
+
+// How long typing must stop before the rendering follows it, in ms.
+pub const PAUSE_MS: int = 300
+
+#derive(Eq)
+pub enum Mode {
+    Rendered
+    Source
+    Both
+}
+
+pub fun mode_title(m: Mode) -> str {
+    return match m {
+        Rendered => "Rendered"
+        Source => "Source"
+        Both => "Both"
+    }
+}
+
+// What the parent must do: follow a link, or take the file's new text
+// (saved, or read again from disk) as its copy.
+#derive(Eq)
+pub enum Out {
+    Follow(str)
+    Wrote(str)
+}
+
+pub struct State {
+    // the repository and the file below it, "" for none
+    root: str,
+    path: str,
+    // a task's file: the rendering shows the body below the front matter
+    task: bool,
+    // the file's text as last read or written: what is on disk as far as
+    // the editor knows, the text an edit is made to
+    base: str,
+    // the text being edited; unsaved while it isn't `base`
+    source: str,
+    // what the rendering shows: the source as it was at the last pause,
+    // and the Markdown made of it once (`show`), not at every rebuild
+    shown: str,
+    rendered: Shown,
+    mode: Mode,
+    // the file's text on disk when it changed under unsaved changes
+    theirs: Option<str>,
+    // the banner's side-by-side of the two texts open
+    comparing: bool,
+    // how many edits there were: a pause is the last edit's or nothing
+    edits: int,
+    saving: bool,
+    // what happened last: "Saved", "Reloaded…", "Not saved: …"
+    news: str,
+    // whether a reference names nothing (the parent knows the board)
+    names_nothing: (str) -> bool,
+    out: [Out],
+}
+
+pub fun closed() -> State {
+    return State { root: "", path: "", task: false, base: "", source: "", shown: "", rendered: Shown { text: "", start: 0 },
+                   mode: Mode.Rendered, theirs: None,
+                   comparing: false, edits: 0, saving: false, news: "", names_nothing: (t) => false, out: [] }
+}
+
+// The editor on the file `rel` below `root`, whose text is `text`, in the
+// mode `mode`; `nothing(t)` says whether the reference `t` names nothing.
+pub fun opened(root: str, rel: str, task: bool, text: str, mode: Mode, nothing: (str) -> bool) -> State {
+    var s = closed()
+    s.root = root
+    s.path = rel
+    s.task = task
+    s.mode = mode
+    s.names_nothing = nothing
+    s.loaded(text)
+    return s
+}
+
+#derive(Eq)
+pub enum Msg {
+    Edit(str)
+    Show(Mode)
+    // ctrl+e: the source and back
+    Toggle
+    // the pause after the edit `n` is over
+    Paused(int)
+    // what the file on disk holds, read after a save was refused
+    OnDisk(Result<str, str>)
+    // a task box of the rendering's line `n` (from 1) ticked
+    Tick(int)
+    Link(str)
+    Save
+    // a text to write as the file at once (a field changed)
+    Write(str)
+    Saved(str, Result<Stamp, SaveError>)
+    // unsaved changes dropped
+    Revert
+    // the banner's answers: the file's text, or the edits kept (the next
+    // save writes over theirs), and the two compared
+    Theirs
+    Mine
+    Compare(bool)
+}
+
+impl State {
+    // The file's text read: what the editor shows and edits.
+    fun loaded(var self, text: str) {
+        self.base = text
+        self.source = text
+        self.show(text)
+    }
+
+    // `text` as the rendering's: its body with the references that name
+    // nothing struck, made here once rather than in `body` at every
+    // rebuild (a keystroke rebuilds the window).
+    fun show(var self, text: str) {
+        self.shown = text
+        let s = shown_of(text, self.task)
+        self.rendered = Shown { text: marked(s.text, self.names_nothing), start: s.start }
+    }
+
+    // Whether the source has changes not saved.
+    fun dirty(self) -> bool {
+        return self.path.len() > 0 && self.source != self.base
+    }
+
+    // The requests for the parent since it last looked.
+    fun take_out(var self) -> [Out] {
+        let o = self.out
+        self.out = []
+        return o
+    }
+
+    // A text the file holds now, as the editor's own and the parent's.
+    fun took(var self, text: str, news: str) {
+        self.base = text
+        self.source = text
+        self.show(text)
+        self.theirs = None
+        self.comparing = false
+        self.news = news
+        self.out.push(Out.Wrote(text))
+    }
+
+    fun full(self) -> str {
+        return path.join(self.root, self.path)
+    }
+
+    // A job that writes `text` over the file, which must hold `base`
+    // (tried again for a moment while another program holds the file).
+    fun saving_job(var self, text: str, cx: Context<Msg, ()>) -> Job {
+        self.saving = true
+        self.news = "Saving…"
+        let root = self.root
+        let rel = self.path
+        let was = self.base
+        return cx.perform(async () => await save_patiently(root, rel, was, text), (r) => Msg.Saved(text, r))
+    }
+
+    fun look_job(self, cx: Context<Msg, ()>) -> Job {
+        let file = self.full()
+        return cx.perform(async () => read(file), Msg.OnDisk)
+    }
+}
+
+// A file's text, or why it can't be read.
+pub fun read(file: str) -> Result<str, str> {
+    return match fs.read_to_string(file) {
+        Ok(t) => Ok(t)
+        Err(e) => Err(f"{file}: {e}")
+    }
+}
+
+impl Model<Msg, ()> for State {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Edit(s) => {
+                self.source = s
+                self.edits += 1
+                let n = self.edits
+                let paused = cx.sender(Msg.Paused)
+                // the latest edit's pause wins: a keyed job cancels the one before
+                return [ui.keyed_job(f"pause {self.path}", async () => {
+                    await task.sleep(PAUSE_MS)
+                    await paused.post(n)
+                })]
+            }
+            Show(m) => { self.mode = m }
+            Toggle => { self.mode = if self.mode == Mode.Rendered { Mode.Source } else { Mode.Rendered } }
+            Paused(n) => {
+                if n == self.edits {
+                    self.show(self.source)
+                }
+            }
+            OnDisk(r) => {
+                match r {
+                    Ok(disk) => {
+                        if disk != self.base {
+                            if self.dirty() {
+                                self.theirs = Some(disk)
+                            } else {
+                                self.took(disk, "The file changed on disk: reloaded")
+                            }
+                        }
+                    }
+                    Err(e) => { self.news = e }
+                }
+            }
+            Tick(n) => {
+                if self.shown != self.source {
+                    // ticked in a rendering about to change: it follows the
+                    // source now, and the tick is dropped
+                    self.show(self.source)
+                    return []
+                }
+                let line = file_line(self.rendered, n)
+                let lines = lines_of(self.source)
+                if line < 0 || line >= lines.len() {
+                    return []
+                }
+                let Some((done, _)) = box_of(lines[line]) else {
+                    return []
+                }
+                let Ok(ticked) = tick(self.source, line, !done) else {
+                    return []
+                }
+                if self.dirty() {
+                    // among unsaved changes, the tick is one more
+                    self.source = ticked
+                    self.show(ticked)
+                    return []
+                }
+                return [self.saving_job(ticked, cx)]
+            }
+            Link(t) => { self.out.push(Out.Follow(t)) }
+            Save => {
+                if self.dirty() && !self.saving {
+                    return [self.saving_job(self.source, cx)]
+                }
+            }
+            Write(t) => {
+                if !self.dirty() && !self.saving {
+                    return [self.saving_job(t, cx)]
+                }
+                self.news = "Save or revert the source first"
+            }
+            Saved(t, r) => {
+                self.saving = false
+                match r {
+                    Ok(_) => {
+                        // typed while saving: those edits stay unsaved
+                        let typed = self.source != self.base && self.source != t
+                        let kept = self.source
+                        self.took(t, "Saved")
+                        if typed {
+                            self.source = kept
+                        }
+                    }
+                    Err(e) => {
+                        self.news = f"Not saved: {e}"
+                        if e == SaveError.ChangedOnDisk {
+                            return [self.look_job(cx)]
+                        }
+                    }
+                }
+            }
+            Revert => {
+                if let Some(t) = self.theirs {
+                    self.took(t, "Reverted to the file on disk")
+                } else {
+                    self.source = self.base
+                    self.show(self.base)
+                    self.news = ""
+                }
+            }
+            Theirs => {
+                if let Some(t) = self.theirs {
+                    self.took(t, "Their text is loaded: your changes are gone")
+                }
+            }
+            Mine => {
+                if let Some(t) = self.theirs {
+                    // the next save is made to their text, so it writes over it
+                    self.base = t
+                    self.theirs = None
+                    self.comparing = false
+                    self.news = "Your changes are kept: saving writes over theirs"
+                }
+            }
+            Compare(on) => { self.comparing = on }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 6, alignment: .Leading) {
+            self.toolbar(cx)
+            if let Some(t) = self.theirs {
+                banner(self.comparing, cx)
+                if self.comparing {
+                    side_by_side(self.source, t)
+                }
+            }
+            match self.mode {
+                Rendered => self.rendering(cx)
+                Source => self.source_view(cx)
+                // side by side, the divider the user's to move (the split
+                // keeps its position itself)
+                Both => split(axis: .Horizontal, at: 0.5) {
+                    self.source_view(cx).frame(min_width: 120)
+                    self.rendering(cx).frame(min_width: 120)
+                }
+            }
+        }
+        .shortcut("ctrl+s", cx.send(.Save))
+        .shortcut("ctrl+e", cx.send(.Toggle))
+        .frame(max_width: INFINITY, max_height: INFINITY, alignment: .TopLeading)
+    }
+}
+
+impl State {
+    fun source_view(self, cx: Context<Msg, ()>) -> View {
+        return text_editor(cx.bind(self.source, Msg.Edit), placeholder: "The file's text")
+            .line_numbers()
+            .id("source")
+    }
+
+    // The rendering of `shown`: references that name nothing struck.
+    fun rendering(self, cx: Context<Msg, ()>) -> View {
+        return markdown(self.rendered.text, on_link: (t) => cx.send(.Link(t)), on_tick: (n) => cx.send(.Tick(n)))
+            .id("rendered")
+    }
+
+    // The mode, the unsaved mark, Save and Revert, the last news.
+    fun toolbar(self, cx: Context<Msg, ()>) -> View {
+        return hstack(spacing: 8) {
+            picker("", cx.bind(self.mode, Msg.Show), [Mode.Rendered, Mode.Source, Mode.Both], mode_title)
+                .picker_style(menu_picker)
+                .frame(width: 130)
+                .id("mode")
+                .tooltip("ctrl+e: the source and back")
+            if self.dirty() {
+                // the mark alone, its word a tooltip: in a narrow pane the
+                // buttons need the room to keep their words whole
+                dot()
+                    .id("unsaved")
+                    .tooltip("Unsaved changes: ctrl+s saves")
+            }
+            spacer()
+            if self.news.len() > 0 {
+                text(self.news)
+                    .font(.Caption)
+                    .foreground(if self.news.starts_with("Not saved") { Color.Danger } else { Color.SecondaryText })
+                    .line_limit(1)
+                    .id("news")
+            }
+            if self.dirty() {
+                button("Revert", cx.send(.Revert))
+                    .button_style(ui.bordered)
+                    .id("revert")
+                button("Save", cx.send(.Save))
+                    .button_style(ui.prominent)
+                    .disabled(self.saving)
+                    .id("save")
+                    .tooltip("ctrl+s")
+            }
+        }
+    }
+}
+
+// The colour of unsaved changes.
+pub fun unsaved_color() -> Color {
+    return Color.Rgb(220, 130, 0)
+}
+
+fun dot() -> View {
+    return circle()
+        .foreground(unsaved_color())
+        .frame(width: 8, height: 8)
+}
+
+// The mark of a file with unsaved changes, beside its name.
+pub fun unsaved_mark() -> View {
+    return dot()
+        .id("dirty")
+        .tooltip("Unsaved changes")
+}
+
+// The banner of a file changed on disk under unsaved changes.
+fun banner(comparing: bool, cx: Context<Msg, ()>) -> View {
+    return vstack(spacing: 6, alignment: .Leading) {
+        text("The file changed on disk since you began editing: whose text is kept?")
+            .font(.Callout)
+        hstack(spacing: 8) {
+            button(if comparing { "Hide" } else { "Compare" }, cx.send(.Compare(!comparing)))
+                .id("compare")
+            spacer()
+            button("Reload theirs", cx.send(.Theirs))
+                .id("theirs")
+            button("Keep mine", cx.send(.Mine))
+                .id("mine")
+        }
+        .button_style(ui.bordered)
+    }
+    .padding(h: 10, v: 6)
+    .background(Color.Rgba(240, 160, 0, 48))
+    .corner_radius(6)
+    .id("conflict")
+}
+
+// The two texts beside each other, read only.
+fun side_by_side(mine: str, theirs: str) -> View {
+    return hstack(spacing: 8, alignment: .Top) {
+        vstack(spacing: 2, alignment: .Leading) {
+            text("Yours").font(.Caption).foreground(.SecondaryText)
+            text_editor(constant(mine)).read_only().line_numbers().id("yours")
+        }
+        vstack(spacing: 2, alignment: .Leading) {
+            text("On disk").font(.Caption).foreground(.SecondaryText)
+            text_editor(constant(theirs)).read_only().line_numbers().id("on-disk")
+        }
+    }
+    .frame(height: 220)
+}

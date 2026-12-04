@@ -2,7 +2,7 @@
 id: MYLA-800
 title: "R7-11 Docs, skill and CI: the skill's false claims, Known issues and README after Windows, the generated tests' full size"
 type: bug
-status: review
+status: done
 priority: medium
 labels: [documentation, ci, round-7]
 ---
@@ -40,3 +40,5 @@ Measured on the 4-core machine of round 7, shared with the integrator's checks (
 - **A checkout under a directory named `build`.** The first run of the suite at `e153ee0` was in `build/r800/base` and failed 269 tests (`… has no recording and no ….stderr`): `_golden._describe` keyed every file whose absolute path has `/build/` by its basename, the whole checkout's included. It now looks at the path below the repository: `TestPinnedDiagnostics` in a checkout at `build/r800/tipb` 192 failures before, OK after; in this worktree `test_error_corpus`, `test_doc_blocks` and `test_generated_reads` (394 tests) OK after.
 - **Workflow.** `yaml.safe_load` of `.github/workflows/ci.yml` after each change (the jobs, the concurrency expression, the `generated` job). What only GitHub can show: the `generated` job's first run, the concurrency rule on two quick merges, lldb on the runner.
 - **Suites.** `scripts/test.sh` (all) at `2a1a69c`: `Ran 1854 tests in 2011 s, OK (skipped=390)`; `scripts/test.sh fast` after the `_golden` change: `Ran 1071 tests in 885 s, OK (skipped=7)` (README's timings, pinned at 2026-11-06 to a minute and five, are these now). `scripts/bootstrap.sh`: byte-identical fixpoint (30,337,509 bytes); `scripts/check-seed.sh`: the seed bootstraps the sources, the embedded library is current. No seed or `selfhost/embedded_std.my` change: nothing in `selfhost/` or `lib/` changed.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

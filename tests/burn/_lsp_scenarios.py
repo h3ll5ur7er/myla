@@ -429,12 +429,16 @@ class LspRequestScenarios(LspRequestHelpers):
         uri = self.open(SOURCE)
         self.assertEqual(self.at("textDocument/definition", uri, 5, 11), {"uri": uri, "range": rng(0, 4, 6)})
 
-    def test_definition_falls_back_to_the_workspace(self):
+    def test_definition_falls_back_to_the_workspace_while_a_document_does_not_parse(self):
+        # MYLA-1260: by name only where nothing could resolve (MYLA-51); in
+        # a document that parses, a name nothing declares has no definition
         other = self.write("other.my", "fun helper() {}\n\n\npub fun other() {}\n")
-        uri = self.open("fun main() {\n    other()\n}\n")
+        uri = self.open("fun main() {\n    other(\n}\n")
         self.assertEqual(self.at("textDocument/definition", uri, 1, 5),
                          {"uri": _uri(other), "range": rng(3, 8, 13)})
         self.assertIsNone(self.at("textDocument/definition", uri, 1, 0))      # not on an identifier
+        uri = self.open("fun main() {\n    other()\n}\n", "doc2.my")
+        self.assertIsNone(self.at("textDocument/definition", uri, 1, 5))
 
     def test_references_skip_comments_and_strings(self):
         uri = self.open(SOURCE)
@@ -447,11 +451,13 @@ class LspRequestScenarios(LspRequestHelpers):
         self.assertEqual([r["range"] for r in refs], [rng(5, 10, 12), rng(5, 18, 20)])
 
     def test_references_include_other_files_once(self):
-        other = self.write("other.my", "fun g() {\n  un(3)\n}\n")
+        other = self.write("other.my", "from .doc import un\nfun g() {\n  un(3)\n}\n")
+        self.write("unrelated.my", "fun g() {\n  un(3)\n}\n")      # some other `un`: none of its
         uri = self.open(SOURCE)
         refs = self.at("textDocument/references", uri, 5, 11, context={"includeDeclaration": True})
-        self.assertEqual(len(refs), 4)                     # doc.my is in the workspace too: no duplicates
-        self.assertIn({"uri": _uri(other), "range": rng(1, 2, 4)}, refs)
+        self.assertEqual(len(refs), 5)                     # doc.my is in the workspace too: no duplicates
+        self.assertIn({"uri": _uri(other), "range": rng(2, 2, 4)}, refs)
+        self.assertIn({"uri": _uri(other), "range": rng(0, 17, 19)}, refs)
 
     def test_any_spelling_of_a_uri(self):
         # MYLA-938: a file has more than one URI (VS Code on Windows writes a
@@ -770,20 +776,19 @@ class WorkspaceScanScenarios(LspRequestHelpers):
         self.write(".myla/deps/x/src/x.my", "pub fun in_deps() {}\n")
         self.write(".git/hook.my", "pub fun in_git() {}\n")
         self.write("node_modules/mod.my", "pub fun in_node() {}\n")
-        line = "    in_sub(); in_build(); in_deps(); in_git(); in_node()"
-        uri = self.open("fun main() {\n" + line + "\n}\n")
-        self.assertEqual(self.at("textDocument/definition", uri, 1, 4),
-                         {"uri": _uri(os.path.join(self.root, "sub", "deeper", "ok.my")), "range": rng(0, 8, 14)})
-        for name in ("in_build", "in_deps", "in_git", "in_node"):
-            with self.subTest(name=name):
-                self.assertIsNone(self.at("textDocument/definition", uri, 1, line.index(name)))
+        self.open("fun main() {\n}\n")
+        rid = self.client.send("workspace/symbol", {"query": "in_"}, request=True)
+        found = [(s["name"], s["location"]) for s in self.client.response(rid)["result"]]
+        self.assertEqual(found, [("in_sub", {"uri": _uri(os.path.join(self.root, "sub", "deeper", "ok.my")),
+                                             "range": rng(0, 8, 14)})])
 
     def test_files_are_listed_in_sorted_order(self):
-        # the first declaration of a name in sorted path order wins
+        # the first declaration of a name in sorted path order wins, where a
+        # document that doesn't parse is looked up by name (MYLA-1260)
         os.makedirs(os.path.join(self.root, "a"))
         self.write("a/z.my", "\npub fun twin() {}\n")
         self.write("a.my", "pub fun twin() {}\n")
         self.write("b.my", "\n\npub fun twin() {}\n")
-        uri = self.open("fun main() {\n    twin()\n}\n", "main.my")
+        uri = self.open("fun main() {\n    twin(\n}\n", "main.my")
         self.assertEqual(self.at("textDocument/definition", uri, 1, 4),
                          {"uri": _uri(os.path.join(self.root, "a.my")), "range": rng(0, 8, 12)})

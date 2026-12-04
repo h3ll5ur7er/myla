@@ -2,7 +2,7 @@
 id: MYLA-953
 title: "A type named like a prelude trait can't implement it once its module is imported (`impl Format for Format`)"
 type: bug
-status: review
+status: done
 priority: medium
 labels: [loader, checker, traits]
 ---
@@ -44,3 +44,5 @@ fun main() {
 - **Fix** (`selfhost/loader.my`): `Renamer.trait_name`, used for an impl's trait and a bound's trait: a name in scope that declares a type (`is_type_kind`) is left bare, so the checker finds the prelude's trait; a trait of the module or an import is qualified as before. Three `#test` cases on it; `build/myla test selfhost/loader.my` 201/201.
 - **std.imageio:** `impl Format for Format` gives `f.name()` (the spec ignored), with a `#test`; `build/myla test lib/std/imageio.my --stdlib lib` 87/87, and with `--native` 87/87. The Imageio page's example prints `{f}`, its note on the bug replaced; the skill's line on it updated (both copies).
 - `test_modules` (11) and `test_error_corpus` (390) pass; `scripts/bootstrap.sh` reaches its fixed point. `selfhost/embedded_std.my` is not committed (the coordinator regenerates it).
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

@@ -2,7 +2,7 @@
 id: MYLA-986
 title: "std.window on Linux: X11"
 type: feature
-status: review
+status: done
 priority: medium
 labels: [stdlib, gui, platforms, linux]
 ---
@@ -38,3 +38,5 @@ The first real window ([[Project/GUI-plan/Architecture#platforms]]): the X11 cor
 - [[docs/Language/Standard-library/window-counter-x11.png]]: `examples/window_counter.my show` on Xvfb after three key presses, the screen grabbed with GetImage.
 - aarch64: the same code; `build/myla build examples/window_counter.my --target aarch64-linux` gives an aarch64 ELF; not run (no qemu or aarch64 machine here).
 - `scripts/bootstrap.sh`: `OK: byte-identical fixpoint reached`.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

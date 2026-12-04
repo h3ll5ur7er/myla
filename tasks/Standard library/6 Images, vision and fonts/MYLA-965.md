@@ -2,7 +2,7 @@
 id: MYLA-965
 title: "std.tiff: baseline TIFF, several pages, float samples"
 type: feature
-status: review
+status: done
 priority: low
 labels: [stdlib, images, tiff]
 ---
@@ -34,3 +34,5 @@ Step 3 of [[Project/Standard-library-roadmap/Images-vision-and-fonts]].
 - **Found:** natively a list slice (`b[a:b]`) costs as much as a loop of `push`es, about 2 ns a byte (50 MB in 108 to 114 ms either way, before and after rebasing on `2cbadce`), so decoding an uncompressed 50 MB file can't go much below 110 ms: [[MYLA-951]], already filed by [[MYLA-961]]. No private helpers of other lanes were needed.
 - **Review (R2, 2026-11-27):** two fixes, each with evidence. (1) A chain of IFDs that overlap made `info` (and `pages`, and a decoder asked for a late page) read every IFD in full: 20,000 IFDs of 20,000 entries each, 4 bytes apart in a 320 KB file, took `info` 9 s natively (`--checked`), quadratic in the file's size. IFDs a file holds don't overlap, so their bytes never add up past the file's: the chain now ends where they do (`ifds_fit`), and `info` and `nth_ifd` read only where each IFD before the page points (`ifd_span`). The same file: 2 ms. Case `overlapping_ifds_end_the_chain` (failed first: 4 frames, `Corrupt("no ImageWidth")` for page 2). (2) A tiled page allocated each plane before its first tile was read, so a 138-byte file claiming one 16384×16384 tile of 4 bytes of Deflate took 273 MB before `Truncated`, against the page's "a few bytes that stand for gigabytes can't take the memory"; the plane is now allocated once its first tile has come: 13 MB (no case: measured). Reported, not changed: a block that decompresses to more than a quarter over its size is `Corrupt` where libtiff reads its first bytes (needs a `max_output` that stops rather than fails, in std.compress, [[MYLA-958]]).
 - **Review (R2), a side of 0:** `encode` and `encode16` of an image 0 by 2^31 − 1 went through its 2^31 empty rows, and the strip count `(h + rps - 1) / rps` and `w * spp * bits` overflowed (`integer overflow` interpreted, for 0 × 2^31 − 1 and 2^31 − 1 × 0). Such an image is now written at once, without strips. Case `encoding_empty_images` (failed first: `integer overflow`). The decoder already refuses a side of 0 (`Corrupt`), a tile's too.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

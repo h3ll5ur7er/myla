@@ -1,0 +1,105 @@
+// The previews tests/burn/test_preview.py drives through `myla preview`
+// (MYLA-1264): a still view, a model, a model whose job ticks, and a model
+// with a theme of its own. pictures.my takes `ui.test`'s pictures of the
+// same views, which the frames must match.
+
+import std.task as task
+import ui
+from ui import Model, Context, Job, View, Preview, vstack, text, toggle, text_field, button, dark
+
+pub enum Msg {
+    Wifi(bool)
+    Name(str)
+    Start
+    Tick
+    Boom
+}
+
+pub struct Form {
+    wifi: bool,
+    name: str,
+    ticks: int,
+}
+
+pub fun form() -> Form {
+    return Form { wifi: false, name: "", ticks: 0 }
+}
+
+impl Model<Msg, ()> for Form {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Wifi(b) => { self.wifi = b }
+            Name(s) => { self.name = s }
+            Start => { return [tick(cx)] }
+            Tick => {
+                self.ticks += 1
+                return [tick(cx)]
+            }
+            Boom => {
+                // a runtime error, which the preview reports with its line
+                let xs: [int] = []
+                self.ticks = xs[self.ticks + 3]
+            }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 8, alignment: .Leading) {
+            toggle("Wi-Fi", cx.bind(self.wifi, Msg.Wifi))
+                .id("wifi")
+            text_field("Name", cx.bind(self.name, Msg.Name))
+                .id("name")
+            text(f"ticks {self.ticks}")
+                .id("ticks")
+            button("Boom", cx.send(.Boom))
+                .id("boom")
+        }
+        .padding(12)
+        .fill(alignment: .TopLeading)
+    }
+}
+
+// The next tick: a job that sleeps a tenth of a second, then posts `Tick`.
+fun tick(cx: Context<Msg, ()>) -> Job {
+    return cx.perform(async () => { await task.sleep(100) }, (u: ()) => Msg.Tick)
+}
+
+// A view without a model.
+pub fun card(title: str) -> View {
+    return vstack(spacing: 4, alignment: .Leading) {
+        text(title)
+            .font(.Headline)
+        text("A view without a model")
+    }
+    .padding(16)
+    .fill(alignment: .TopLeading)
+}
+
+#preview("A card", width: 240, height: 120)
+fun still() -> View {
+    return card("Hello")
+}
+
+#preview("The form", width: 240, height: 200)
+fun the_form() -> Preview {
+    return ui.preview(form(), ())
+}
+
+#preview(width: 160, height: 100, scale: 2)
+fun ticking() -> ui.Preview {
+    return ui.preview_with(form(), (), [Msg.Start])
+}
+
+#preview("At night")
+fun night() -> Preview {
+    return ui.preview(form(), ())
+        .theme(dark())
+        .size(240, 200)
+}
+
+fun main() {
+    // the previews are ordinary functions too
+    let p = night()
+    print("gallery")
+}

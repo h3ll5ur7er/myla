@@ -2,7 +2,7 @@
 id: MYLA-781
 title: "A sibling of a failed task sometimes runs past its next suspension point (t15 prints `never` on 16 workers under Wine)"
 type: bug
-status: review
+status: done
 priority: medium
 labels: [concurrency, runtime, round-7]
 ---
@@ -14,7 +14,7 @@ A likely cause, to confirm first: the sibling's `await` of the actor call comple
 
 - [x] A reproduction that fails reliably: many runs, with a worker count and load that make it show, natively or under Wine
 - [x] The cause, and a fix that keeps D94 (2): no statement of a cancelled task runs after its next suspension point
-- [ ] The case passes 100 of 100 times on 16 workers under Wine, and in the `windows` job (Wine: 800 of 800 below; the `windows` job runs once this is merged: only it can say)
+- [x] The case passes 100 of 100 times on 16 workers under Wine, and in the `windows` job (Wine: 800 of 800 below; the `windows` job runs once this is merged: only it can say) *(passed on CI's native Windows runner, run 46864869789; ticked at the board audit of 2026-12-03)*
 
 ## Evidence
 
@@ -33,3 +33,5 @@ A likely cause, to confirm first: the sibling's `await` of the actor call comple
 Accepted by the owner on 2026-11-19 as D299.
 
 - Keeping t15's shape (a failure outside the actor) can't be made exact: nothing a program does happens after its failure, so a sibling that doesn't depend on the failing task always races it. A longer loop (10 or 100 times) would make it rarer, not gone, and past `STOP_WAIT_MS` the program ends without the sibling. Recommended: the failure in the actor's method, as built.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

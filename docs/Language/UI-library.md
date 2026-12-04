@@ -19,12 +19,22 @@ Myla has no private fields or functions yet ([[MYLA-433]]), so the modules' `pub
 | `ui.textfield` | `caret_x`, `offset_at`, `BLINK_NS` |
 | `ui.scroll` | `scroll_view`, `ScrollAxes` |
 | `ui.list` | `list`, `grid` |
+| `ui.overlay` | `Placement`, `ButtonRole`, `AlertButton`, `alert_button`, `TOOLTIP_NS` |
+| `ui.menu` | `item`, `separator`, `submenu`, `menu_button`, `menu_picker`, `glyph`, `GlyphShape` |
+| `ui.shortcuts` | `Chord`, `Command`, `command`, `menu_from`, `parse_chord`, `chord_text` |
+| `ui.palette` | `fuzzy_score` |
 | `ui.binding` | `Binding`, `constant` |
-| `ui.app` | `Model`, `Context`, `Job`, `Sender`, `Options`, `job`, `keyed_job`, `options`, `run`, `run_with`, `run_on`, `context_for_tests` |
+| `ui.app` | `Model`, `Context`, `Job`, `Sender`, `Options`, `job`, `keyed_job`, `options`, `run`, `run_with`, `run_on`, `run_titled`, `context_for_tests` |
 | `ui.paint` | `picture` |
 | `ui.layout` | `layout_of`, `boxes` |
 | `ui.events` | `Semantic`, `tree_text` |
 | `ui.test` | `TestApp`, `test`, `TEST_FONT` |
+| `ui.preview` | `Preview`, `preview`, `preview_with`, `preview_view` |
+| `ui.textarea` | `text_editor`, `framed_editor`, `plain_editor`, `TextEditorState` |
+| `ui.richtext` | `Span`, `span`, `rich_text`, `measured_rows` |
+| `ui.markdown` | `markdown`, `parse_markdown`, `Block`, `Inline`, `Item` |
+| `ui.dnd` | `DragPayload`, `DropInfo`, `DragState`, `DropState`, `drag_payload`, `drag_source`, `drop_zone`, `dimmed_while_dragged`, `ringed_while_over` |
+| `ui.containers` | `SplitKeep`, `TabState`, `TabItem`, `split`, `tab`, `tabs`, `tree`, `underlined_tab` (and `Axis` of `ui.view`) |
 | `ui.by` | the module itself, as `by` (`ui.by.label("+")`, or `from ui import by`) |
 
 The driver's keys are std.window's: `from std.window import Key, modifiers` ([[MYLA-1242]]).
@@ -37,7 +47,7 @@ A `View` is one non-generic value (D351): what it is (`kind`), the modifiers app
 
 | Function | Does |
 | --- | --- |
-| `text(s: str) -> View` | Text in the environment's font and foreground, wrapped at the width it is offered |
+| `text(s: str) -> View` | Text in the environment's font and foreground, wrapped at the width it is offered; in prose (a text with a space) a word wider than that width breaks between clusters, a one-word label stays whole |
 | `image(img: Image8) -> View` | An image, a pixel to a point |
 | `rectangle() -> View`, `rounded(radius: int) -> View`, `capsule() -> View`, `circle() -> View` | Shapes: they take the space they are offered and fill it with the foreground colour |
 | `spacer(min: int = 0) -> View` | Flexible space along its stack's axis, at least `min` points |
@@ -107,7 +117,7 @@ Also methods of `View`, for the framework and for tests: `with(m: Mod) -> View` 
 
 `struct Env` is what flows down the tree: `theme: Theme`, `scale: float` (pixels a point), `face: Option<font.Font>`, `font: Font`, `foreground: Option<Color>`, `disabled: bool`, `line_limit: int`, `button_style: (ButtonState) -> View`, `values: [str: str]` (the program's, from `environment`), and `axis`, `hidden`, `styles: Styles` (the other controls' styles) and `now: int64` (the frame clock's time, ns) (internal). A program reads it in `with_env`.
 
-`enum Role { Group, Text, Image, Shape, Button, Toggle, TextField, Slider, Separator, Stepper, Picker, Progress, Link, ScrollView, List, Row }` is what an element is to the semantic tree: `by.role(Role.Button)`.
+`enum Role { Group, Text, Image, Shape, Button, Toggle, TextField, Slider, Separator, Stepper, Picker, Progress, Link, ScrollView, List, Row, Menu, MenuItem, Dialog, Tooltip, Tab, TabList }` is what an element is to the semantic tree: `by.role(Role.Button)`.
 
 ## Controls: `ui.controls`
 
@@ -178,6 +188,102 @@ Not yet: the clipboard ([[MYLA-1215]]), double clicks ([[MYLA-1216]]), an action
 
 `TestApp.scroll(q, dx, dy)` sends a wheel's steps over an element; `by.role(Role.Row)` finds a list's rows built.
 
+## The text editor: `ui.textarea`
+
+Many lines of a binding's text ([[MYLA-1302]], [[Architecture/UI#the-text-editor]]): kept as lines, of which only those shown are laid out and drawn; a caret and a selection across lines; the text field's keys and clicks, and Up and Down (keeping the wanted column), PgUp and PgDn, ctrl+Home and ctrl+End, Home and End on the row a line wraps to; Enter keeps the indentation; Tab inserts spaces to the next stop or indents the lines selected (shift+Tab outdents), and Escape then Tab moves the focus on (a read-only editor's Tab always does; in a modal dialog Tab moves inside it and Escape closes it, Enter still making a new line); a focused editor's keys come before a window's shortcuts but ctrl+s and the like; ctrl+z undoes, ctrl+shift+z and ctrl+y redo, typing grouped into words and pauses of a second.
+
+| Item | Does |
+| --- | --- |
+| `text_editor(b: Binding<str>, placeholder: str = "") -> View` | The editor. An edit sends the whole text; a value the program gives that isn't the one sent replaces it (the caret kept where it can be, the history dropped). Role `TextArea`, its label the placeholder, its value the text's first 1,000 bytes (then `…`); a child `caret` whose label is the caret's line and column, from 1 (`caret "3:7"`) |
+| `wraps(yes: bool = true)` | A method of `View`, on an editor: lines wrap at its width (the default), else it scrolls sideways, a quarter of the view at a time |
+| `line_numbers(yes: bool = true)` | On an editor: the lines' numbers in a gutter, the caret's line's darker |
+| `monospaced(yes: bool = true)` | On an editor: each grapheme cluster in a cell as wide as the font's digits (two for a wide one, a tab to the next fourth), its glyph centred: the window's font on a grid, there being no monospaced face in the environment yet |
+| `read_only(yes: bool = true)` | On an editor: selectable and focusable, not editable |
+| `keeps_indent(yes: bool = true)` | On an editor: whether Enter starts the new line with the indentation of the line before (it does by default) |
+| `text_editor_style(f: (TextEditorState) -> View)` | On an editor: its look. `TextEditorState { content: View, focused, hovered, enabled, editable, empty: bool }`; `content` is the text, its caret, selection and scroll bars. The built-in `framed_editor` (the default: the surface colour, a hairline border, the accent's 2 points while focused, the text 5 points in so that it scrolls by moving pixels) and `plain_editor` |
+
+## Styled text and Markdown: `ui.richtext`, `ui.markdown`
+
+[[MYLA-1306]], [[Architecture/UI#styled-text-and-markdown]].
+
+| Item | Does |
+| --- | --- |
+| `span(text: str) -> Span` | A span of text. Its methods give styled copies: `bold()`, `italic()`, `monospaced()`, `font(f: Font)` (a text style's size), `color(c: Color)`, `background(c: Color)`, `strike()`, `underline()`, `link(target: str)`. Bold and italic are synthesized (the glyphs struck twice a fraction of a pixel apart; the outlines sheared) while the environment has one face |
+| `rich_text(spans: [Span], on_link: (str) -> Action = ignore_link) -> View` | The spans broken into lines together, at std.unicode's line-break opportunities, a word longer than a line between clusters; each line's spans on one baseline. Role `Text` (its label the whole text); each link a `Link` node (its label the link's text, its value its target) that the pointer and Tab reach, a click and Enter firing `on_link(target)` |
+| `markdown(source: str, on_link: (str) -> Action = ignore_link, on_tick: (int) -> Action = ignore_tick) -> View` | A Markdown page that scrolls, of which only the rows that show are built: headings, paragraphs, emphasis, strong, strikethrough, code spans and fenced blocks (monospaced on a background), lists nested and numbered, task boxes (a `Toggle` labelled by its item, which fires `on_tick` with its line, from 1), quotes, rules, tables (columns sized by their content, cells wrapped), links, autolinks, `[[wiki links]]` (their target as written), `[TOC]` (the headings of levels 2 and 3, links to `#slug`), front matter as a code block, raw HTML as text |
+| `parse_markdown(source: str) -> [Block]` | The page as a tree: `enum Block { Heading(int, [Inline]), Para([Inline]), Code(str, [str]), Quote([Block]), List(bool, int, [Item]), Rule, Table([int], [[[Inline]]]), Html([str]), Toc }`, `struct Item { task: int, line: int, blocks: [Block] }`, `enum Inline { Text(str), Emph([Inline]), Strong([Inline]), Strike([Inline]), Code(str), Link(str, [Inline]), Wiki(str) }` |
+| `measured_rows(count: int, key: str, estimate: (int, float) -> float, build: (int) -> View, spacing: int = 0) -> View` | `count` rows that scroll, `build(i)` called only for those that show and two more each way; each measured at the view's width when built, `estimate(i, width)` standing in until then; the first row shown stays where it is while rows above it are measured; `key` names the rows (a change forgets the heights). Role `ScrollView` |
+## Overlays, menus and shortcuts: `ui.overlay`, `ui.menu`, `ui.shortcuts`, `ui.palette`
+
+Views above the window's content ([[MYLA-1303]], D372 and D373, proposed; [[Architecture/UI#overlays]]). A modifier on the view an overlay belongs to presents it while a binding is true (the framework sets it to false on Escape, a press outside a non-modal one, an alert's button); a menu opened by a button or a secondary click and a tooltip are the framework's own state. Their content is laid out above everything, at the anchor (flipped and shifted to stay inside the window) or the window's centre; the top one takes the keys and the pointer first, focus moves into it and back.
+
+| Item | Does |
+| --- | --- |
+| `popover(is_presented: Binding<bool>, placement: Placement = .Below, content: [View] = [])` | A method of `View`: `content` in a panel beside the view while the binding is true; not modal (a press outside closes it and is used up; the wheel reaches what is under it, and the popover follows its anchor) |
+| `enum Placement { Below, Above, Leading, Trailing, Center, Top }` | Where a popover goes: beside its anchor, flipped where it doesn't fit; or the window's centre, or its top |
+| `dialog(is_presented: Binding<bool>, content: [View] = [])`, `sheet(is_presented: Binding<bool>, content: [View] = [])` | Methods of `View`: `content` in a panel at the window's centre (a sheet: at its top), modal: the window behind is dimmed and takes no input, Tab stays inside, Escape closes it |
+| `alert(title: str, message: str, is_presented: Binding<bool>, buttons: [AlertButton] = [])` | A method of `View`: a modal alert, its buttons in a row (none: an OK); each closes it after its action; Enter presses the default one (the one so marked, else the last that doesn't cancel), Escape the cancel one. Role `Dialog` |
+| `alert_button(title: str, action: Action, role: ButtonRole = .Normal) -> AlertButton`, `struct AlertButton { title, action, role }` | An alert's button |
+| `enum ButtonRole { Normal, Default, Cancel, Destructive }` | The default button is drawn prominent and pressed by Enter, the cancel one by Escape, a destructive one is in the danger colour |
+| `menu_button(label: str, items: [View] = []) -> View` | A button with a chevron that opens a menu of `items` below it (the arrows, Home, End, Enter, Space, letters typed, Escape; the pointer). Roles `Menu` and `MenuItem` |
+| `context_menu(items: [View] = [])` | A method of `View`: a menu opened at the pointer by a secondary click on the view, or by the menu key or shift+F10 while the focus is inside it |
+| `item(title: str, action: Action) -> View` | A menu item; firing one closes every menu |
+| `checked(yes: bool = true)` | A method of `View`, on an item: a check mark before its title (its value `checked` in the tree) |
+| `separator() -> View` | A line between items |
+| `submenu(title: str, items: [View] = []) -> View` | An item that opens a menu beside it (the pointer resting on it, Right, Enter; Left closes it) |
+| `menu_picker(s: PickerState) -> View` | A picker's style (`.picker_style(menu_picker)`): a button showing the chosen title that opens a menu of the choices, the chosen one checked; Enter or Space opens it, the arrows still choose |
+| `glyph(shape: GlyphShape) -> View`, `enum GlyphShape { ChevronDown, ChevronRight, Check }` | A small shape drawn with lines in the foreground colour |
+| `tooltip(text: str)` | A method of `View`: `text` below the pointer once it has rested on the view `TOOLTIP_NS` (600 ms on the frame clock; tests `advance` it); gone when it moves or a button is pressed; it takes no input. Role `Tooltip` |
+| `shortcut(chord: str, action: Action = no_action())` | A method of `View`: the keys fire `action` while the view is placed and enabled, unless the focused control takes them itself (a field's typing, arrows and ctrl+a; a slider's arrows; a button's Enter); the deepest view's wins, only a modal layer's count while one is open. On a menu item: its keys, shown at its right and firing it while its menu is closed (a context menu's only while the focus is inside its view) |
+| `commands(list: [Command])` | A method of `View`: the enabled commands' shortcuts, a window's table on its root |
+| `command(id: str, title: str, action: Action) -> Command`, `struct Command { id, title, action, chord, enabled }` | A command, for the table, a menu and the palette; its methods `shortcut(chord: str)` and `enabled(yes: bool)` |
+| `menu_from(list: [Command]) -> [View]` | The commands as menu items, with their keys, disabled where they are |
+| `command_palette(is_presented: Binding<bool>, commands: [Command] = [])` | A method of `View`: while the binding is true, a field (`#palette-query`) over the enabled commands matching what is typed, the best first, ten rows around the one picked, each with its keys; Up and Down pick, Enter or a click fires and closes, Escape or a press outside closes. The commands' shortcuts are active all along |
+| `fuzzy_score(query: str, text: str) -> int` | -1 when `query`'s letters aren't in `text` in order (ignoring case), else higher the better: letters together and at a word's start count more, a late start and a long text less |
+| `parse_chord(text: str) -> Option<Chord>`, `chord_text(c: Chord) -> str`, `struct Chord { key: Key, mods: Modifiers }` | A chord in std.window's text form (`ctrl+shift+p`, `f2`, `alt+enter`, `ctrl++`; `cmd+` and `primary+` the platform's primary modifier, ctrl on Linux and Windows) and as a menu shows it (`Ctrl+Shift+P`) |
+
+The driver adds `secondary_press(q: Query)` (`async`: a press and release of the secondary button at the element's centre) and `shortcut_conflicts() -> [str]` (texts that aren't chords, and one chord given twice at one level among the shortcuts now active). Roles `Menu`, `MenuItem`, `Dialog` (popovers, dialogs, sheets, alerts, the palette) and `Tooltip` are `Role`'s.
+
+## Drag and drop: `ui.dnd`
+
+A view says what it carries, another what it takes, and a drop is a message ([[MYLA-1304]], [[Architecture/UI#drag-and-drop]]). A press that moves 4 points is a drag (one that doesn't stays a click); the picture of the dragged view follows the pointer above everything; Escape, or a release over nothing or over a target that refuses, changes nothing. The keyboard: Space picks a focused draggable up (a draggable takes the focus), the arrows move it between the targets (up and down: between a list's rows), Space or Enter drops it, Escape puts it back.
+
+| Item | Does |
+| --- | --- |
+| `draggable(kind: str, text: str)` | A method of `View`: the view can be dragged, carrying `kind` (what sort of thing) and `text` (which one: an id); faded while dragged, ringed while focused. In the semantic tree a `draggable` (role `Group`), its label the text, its value `draggable` or `dragging` |
+| `drop_target(accepts: (DragPayload) -> bool, on_drop: (DragPayload, DropInfo) -> Action)` | A method of `View`: the view takes what `accepts` answers yes to; a release over it fires `on_drop`'s action. Ringed in the accent colour while what is over it is taken, in the danger colour while refused. In the tree a `drop`, its value `accepts` or `refuses` during a drag. The innermost target that takes the payload wins, so a list that reorders inside a target that takes other lists' rows works |
+| `reorderable(on_move: (str, int) -> Action, kind: str = "row")` | A method of `View`, on a list: its rows can be dragged, carrying `kind` and their key; dropped in the list, `on_move(key, index)` fires with the index the row takes once moved; a gap opens where it would go, and the list scrolls while the pointer rests near its top or bottom edge. Space on the focused list picks its selected row up; up and down move it |
+| `struct DragPayload { kind: str, text: str }`, `drag_payload(kind: str, text: str) -> DragPayload` | What is dragged |
+| `struct DropInfo { x: float, y: float, index: int }` | Where a drop landed, in points from the target's top left; with a list inside the target, the index a row would take there (else -1) |
+| `drag_source(kind: str, text: str, look: (DragState) -> View) -> View` | A draggable whose look is a function of its state (`.draggable` is `drag_source(kind, text, (s) => dimmed_while_dragged(v, s))`) |
+| `drop_zone(accepts, on_drop, look: (DropState) -> View) -> View` | A target whose look is a function of its state |
+| `struct DragState { dragging: bool, lifted: bool, focused: bool }` | A draggable's state: the source left behind while dragged; `lifted` for the picture that follows the pointer |
+| `struct DropState { active: bool, over: bool, accepts: bool, index: int }` | A target's state: a drag under way, over this target, taken, the index a row would take |
+| `dimmed_while_dragged(v: View, s: DragState) -> View`, `ringed_while_over(v: View, s: DropState) -> View` | The built-in looks |
+
+| `TestApp` method (`ui.dnd`) | Does |
+| --- | --- |
+| `drag(source: Query, to: Query)` | `async`: pressed on `source`, moved past the slop and on to the centre of `to` in steps, released there: the same events a pointer makes |
+| `drag_over(source: Query, to: Query)`, `drop_held()` | The same, held before the release (for a picture of a drag in flight); the release where the pointer is |
+| `drag_to_index(source: Query, to: Query, index: int)`, `drag_over_index(…)` | To where a row would take `index` in the list `to` (a list, or a view around one) |
+| `drag_points(x: float, y: float, tx: float, ty: float)`, `pointer_to(x: float, y: float)` | From and to points; the pointer moved |
+
+## Split panes, tabs and trees: `ui.containers`
+
+[[MYLA-1305]], [[Architecture/UI#split-panes-tabs-and-trees]].
+
+| Item | Does |
+| --- | --- |
+| `split(axis: Axis = .Horizontal, at: float = 0.5, keep: SplitKeep = .Ratio, children: [View] = []) -> View` | Its first two children side by side (`.Vertical`: one over the other), each clipped, a divider of a point between them: the pointer drags it (its hit area 4 points each side), a focused one moves 10 points an arrow, Home and End go to its ends, a double click or Enter puts it back. A pane keeps its size for a proposal of none (`.frame(min_width: 120)`). The position starts at `at` and is the element's own; in the tree a `split` and a `splitter` (role `Separator`, its value the leading pane's points). Three panes: a split in a split |
+| `enum SplitKeep { Ratio, Leading, Trailing }` | What a split keeps when it is resized, and what its position means: the proportion of the leading pane (0 to 1), or the leading or the trailing pane's size in points |
+| `split_position(b: Binding<float>)` | A method of `View`, on a split: the position is the binding's, and the divider sets it |
+| `tabs<T: Eq>(selection: Binding<T>, children: [TabItem<T>]) -> View` | A tab bar over the selected tab's content; only that content is built, and what the others' elements kept is gone (D375, proposed). A press on a tab, or an arrow, Home or End while the bar has the focus, sets the binding. In the tree a `tablist` (role `TabList`, its value the selected title) with a `tab` each (role `Tab`, `selected`) |
+| `tab<T>(value: T, title: str, content: () -> View) -> TabItem<T>`, `struct TabItem<T>` | A tab: the value the selection takes, its title, its content as a function (made only while selected) |
+| `tab_style(f: (TabState) -> View)` | A method of `View`, on tabs: each tab's look |
+| `struct TabState { title: str, selected: bool, hovered: bool, pressed: bool, focused: bool }`, `underlined_tab(s: TabState) -> View` | A tab's state; the default look, the title over an accent line while selected |
+| `tree<T, K: Format>(roots: [T], children: (T) -> [T], key: (T) -> K, row: (T) -> View) -> View` | A list (all of a list's modifiers apply) of the roots and, under a node expanded, its children, indented 16 points a level with a disclosure mark; `children` is asked only for expanded nodes and the rows built. A press on a mark toggles its node; on a focused tree with a selection, right expands then goes to the first child, left collapses then goes to the parent, Enter and Space toggle. A mark is a `disclosure` in the tree, its label the node's key, its value `expanded` or `collapsed` |
+| `expansion(b: Binding<[str]>)` | A method of `View`, on a tree: the nodes expanded are the binding's keys (else the element's own) |
+
 ## Bindings: `ui.binding`
 
 | Item | Does |
@@ -230,11 +336,13 @@ Points are `float` inside the framework and whole at the API.
 | Item | Does |
 | --- | --- |
 | `trait Model<M, D> { fun update(var self, msg: M, cx: Context<M, D>) -> [Job]; fun body(self, cx: Context<M, D>) -> View }` | A program's model: `update` applies a message and may ask for jobs (it never waits); `body` describes the window. `M` is the message type, `D` the dependencies |
-| `struct Context<M, D> { inbox, deps: D }` | What `update` and `body` are given; `deps` the program's dependencies, `inbox` internal |
+| `struct Context<M, D> { inbox, deps: D, waker, relay }` | What `update` and `body` are given; `deps` the program's dependencies, the rest internal |
 | `cx.send(m: M) -> Action` | An action that posts `m` |
 | `cx.sender<T>(f: (T) -> M) -> Sender<T>` | A way back for a job, a task or an actor: posts `f(x)`: `cx.sender(Msg.Progress)` (`T` from the variant's payload) |
 | `cx.bind<T>(value: T, to: (T) -> M) -> Binding<T>` | The value and, for a new one, the action posting `to(new)`: `cx.bind(self.name, Msg.Rename)` |
 | `cx.perform<T>(f: async () -> T, to: (T) -> M) -> Job` | A job that runs `f` and posts `to(result)` |
+| `cx.map<C>(wrap: (C) -> M) -> Context<C, D>` | A component's context (D368, proposed): its actions, bindings, senders and jobs post `wrap(c)` here; `cx.map(Msg.Sidebar)`, `cx.map((c) => Msg.Column(i, c))` ([[Architecture/UI#components]]) |
+| `cx.poster() -> async (M) -> ()` | How a message of the context reaches the UI task (what `send`, `bind`, `sender`, `perform` and `map` use) |
 | `struct Sender<T> { post: async (T) -> () }` | `await s.post(x)` posts the message made of `x` |
 | `struct Job { key: str, run: async () -> () }` | Work `update` asks for, run as a task of the run's group |
 | `job(f: async () -> ()) -> Job` | A job |
@@ -245,7 +353,9 @@ Points are `float` inside the framework and whole at the API.
 | `run<S: Model<M, D>, M, D>(model: S, deps: D) -> Result<S, window.WindowError>` | `async`: the model run in a window of its own with the default options, until it is closed: the model as it ended |
 | `run_with<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first: [M]) -> Result<S, window.WindowError>` | `async`: the same with options; `first` are messages applied before the first frame |
 | `run_on<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first: [M], win: Window) -> (S, Window)` | `async`: the model run in a window the program opened (a headless one, `window.headless(w, h, scale)`, ends when its events are used up and no job runs): the model and the window as they end |
+| `run_titled<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first: [M], win: Window, title: (S) -> str) -> (S, Window)` | `async`: `run_on` with the window's title a function of the model, set again after each turn that changes it (genbeya_lite's filter, [[MYLA-1309]]) |
 | `context_for_tests<M>() -> Context<M, ()>` | A context without dependencies whose inbox nobody reads, for `#test` cases of `update` and `body` |
+| `context_with<M, D>(deps: D) -> Context<M, D>` | The same with dependencies (`from ui.app import context_with`; not in the facade yet) |
 
 ## Testing: `ui.test` and `ui.by`
 
@@ -284,6 +394,37 @@ Also `remake()`, `fresh()` (internal). `struct TestApp<S, M, D>`'s fields are in
 
 `struct Semantic { role: Role, tag: str, label: str, value: str, id: str, rect: Rect, depth: int, disabled: bool, focused: bool, pressed: bool, hovered: bool }` (in `ui.events`) is an element as a test sees it; `tree_text(ss: [Semantic]) -> str` writes a tree as `tree()` does.
 
+## Previews: `ui.preview` and `ui.host`
+
+A function marked `#preview` ([[Language/Attributes-and-testing#preview]], [[MYLA-1263]]) returns a `View` or a `Preview`; `myla preview file.my` shows it in an editor ([[Architecture/UI#previews-and-the-host]]).
+
+| Item | Does |
+| --- | --- |
+| `struct Preview { theme: Option<Theme>, width: int, height: int, scale: float, run: async (Session) -> () }` | A model and its dependencies, erased: `run` runs the model's app loop for a host; the rest is what the preview asks for (0: the host's choice) |
+| `preview<S: Model<M, D>, M, D>(model: S, deps: D) -> Preview` | The preview of a model: the whole app loop runs, controls work, jobs run |
+| `preview_with<S: Model<M, D>, M, D>(model: S, deps: D, first: [M]) -> Preview` | The same, `first` applied before the first frame (a job the model starts at once) |
+| `preview_view(v: View) -> Preview` | A view in a model that does nothing: drawn, hover and focus work. `myla preview` wraps a `#preview` that returns a `View` in it |
+| `p.theme(t: Theme)`, `p.size(w: int, h: int)`, `p.scale(k: float)` | Each a `Preview` changed: its own theme (the host's theme picker leaves it), size in points, scale. A `#preview`'s `width:`, `height:` and `scale:` come before `size` and `scale` |
+
+What a host gives a preview and gets back, in `ui.preview` (not in the facade):
+
+| Item | Does |
+| --- | --- |
+| `struct Session { commands: task.Channel<Command>, bell: Notifier, face: Option<font.Font>, theme: Theme, own_theme: bool, width: int, height: int, scale: float, show: async (Shown) -> () }` | The host's side: it posts commands and notifies `bell`; the loop shows frames and trees through `show` |
+| `enum Command { Input(Event), Resize(int, int, float), Retheme(Theme), Tree, Redraw, Quit }` | A window event (positions in points), a size in points and a scale (0: kept), a theme, the tree, the whole picture again, the end |
+| `enum Shown { Frame(Image8, image.Rect, float), Tree([Semantic]) }` | A frame's whole picture, the rectangle that changed (pixels, the union of the damage) and the scale; the semantic tree |
+| `serve_model<S: Model<M, D>, M, D>(model: S, deps: D, first: [M], s: Session)` | `async`: the loop `run` calls: the model on a headless window of the session's size, the frame clock in real time, until `Quit` |
+
+`ui.host` is `myla preview`'s host, which the program it builds calls (protocol 1, [[Project/Editor-plan#myla-preview]]):
+
+| Item | Does |
+| --- | --- |
+| `struct Entry { name: str, width: int, height: int, scale: float, make: () -> Preview }`, `entry(name: str, width: int, height: int, scale: float, make: () -> Preview) -> Entry` | A preview of the file: its name, its attribute's sizes (0: not given), the function that makes it |
+| `serve(listing: str, entries: [Entry])` | `async`: the preview `--only` names (else the first) served on the standard streams, with `--font`'s font; `listing` is `--list`'s JSON, which `hello` repeats. Ends the process |
+| `commands_of(line: str) -> Result<[Command], str>` | A line of the protocol as commands, or why it is none |
+| `frame_line(img: Image8, r: image.Rect, k: float) -> str` | A `frame` line: the rectangle `r` of `img` as a PNG in base64 |
+| `PROTOCOL` | The protocol's version, 1 |
+
 ## Pictures and layout without a model
 
 | Function | Does |
@@ -301,11 +442,20 @@ An `Env` for them comes from `env(theme, scale, face)` in `ui.view` (not in the 
 - `ui.app`: `Input` (a message or a job's end, as the inbox holds them), `Runtime` and `runtime` (a run's state, which the driver works step by step: its methods `dirty`, `stale`, `apply`, `drain`, `take`, `start_jobs`, `event`, `rebuild`, `frame`), `face_of` (the font a run uses); the runtime's `tick` (the frame clock moved on, a rebuild when something drawn by it is due).
 - `ui.view`: `Kind` and `Mod` (a view's kind and its modifiers), `Axis`, `Shape`, `StackSpec`, `FrameSpec`, `view_of`, `env`, `env_inside`, `env_with`, `toggle_of`, `field_of`, `slider_of` (the controls without a binding).
 - `ui.element`: `Element`, `Marks`, `Matcher` (with `resolve`), `no_marks`, `no_element`, `matcher`, `flatten`, `eids`: the element tree and matching (D353).
-- `ui.layout`: `Outline`, `TextRun`, `Op` and `Handler` (the display list), `Node`, `FieldState`, `Engine` (with `text_size`, `size_of`, `size_at`, `kind_size`, `look_size`, `stack_sizes`, `place`), `engine`, `bitmap_scale`, `lay_out`, `NEVER` (no time: nothing drawn changes with the clock).
-- `ui.paint`: `Painter` (with `text_layout`, `run_op`, `run_ops`, `paint_region`, `paint_all`), `painter`, `device`, `op_bounds`, `node_bounds`, `merged`, `damage`.
+- `ui.layout`: `breaks_words` (whether a text breaks a word wider than its width: prose, a text with a space, does), `Outline`, `TextRun`, `Op` and `Handler` (the display list), `Node`, `FieldState`, `Engine` (with `text_size`, `size_of`, `size_at`, `kind_size`, `look_size`, `stack_sizes`, `place`), `engine`, `bitmap_scale`, `lay_out`, `NEVER` (no time: nothing drawn changes with the clock).
+- `ui.paint`: `Painter` (with `text_layout`, `run_op`, `run_ops`, `paint_region`, `paint_ops`, `paint_all`), `painter`, `device`, `op_bounds`, `node_bounds`, `merged`, `damage`; `in_order` (the operations in painting order), `solid_pixels`, `aligned`, `hiding_fill` and `around` (a region's part an opaque rectangle hides, and the bands around it, MYLA-1326).
 - `ui.events`: `Interaction` (with `mark`, `field`, `edit`, `handle`, `key`), `interaction`, `hit`, `find`, `focus_order`, `next_focus`, `slider_value`, `insert`, `semantics`, `describe`.
 - `ui.test`: `test_face`, `difference`, `check_picture`; `ui.by`: `role_name`, `matches`.
 - `ui.controls`: `Styles` and `default_styles` (the styles in effect), `Ctl` (the kinds the module adds, `Kind.Control`), `StepperSpec`, `PickerSpec`, `control_tag`, `control_text`, `hides_inside`, `sweep` (an indeterminate bar's phase), `Part` and `part` (what placing a control gives its node), `lines_path`, `lines_stroke`, `lines_bounds`; `Matcher.look` (a control's look from its state), `Engine.control_size`, `Engine.place_look`, `Engine.place_part`.
 - `ui.textfield`: `new_field_state`, `editor_view`, `dots`, `stops_of`, `word_before`, `word_after`, `printable`; `Interaction.field_state`, `put_field`, `field_replace`, `field_move`, `field_press`, `field_drag`, `field_text`, `field_key`; `Engine.place_field`, `editor_ops`.
 - `ui.scroll`: `ScrollSpec` (a scroll view's settings), `ScrollState`, `ScrollWorld` and `scroll_world` (the offsets by element, D359), `ScrollInfo` (a scroll node's handler), `Placed`, `Blit` (pixels to move), `LINE` (a notch, 40 points), `fresh_state`, `clamped`, `revealed`, `bar` (a bar's track and thumb), `scroll_damage` (the damage and the blits between two frames); `Engine.scroll_size`, `rect_where`, `place_scroll`, `bars`; `ScrollWorld.track`, `move_to`, `move_by`, `wheel`, `drag_to`, `press_bar`; `Interaction.scroll_event`.
 - `ui.list`: `ListSpec` (a list's items as closures, D360), `ListInfo`, `RowInfo`; `Matcher.list_rows` (the rows shown built), `Engine.list_size`, `place_list`; `Interaction.pick_row`, `list_press`, `list_key`.
+- `ui.textarea`: `Pos` and `pos` (a line and a byte offset, `Format` as `line:at`), `Edit` (an edit the history keeps), `split_lines`, `bounded` (the tree's value), `AreaSpec` (an editor's settings), `Area` (its parts, `Kind.TextArea`: `Whole`, `Port`, `Line`, `Caret`) and `area_tag`, `AreaState` (the editor's state by element) and `new_area`, `TextWorld` and `text_world` (the editors' and the rich text's state, in `ScrollWorld.text`), `cell_layout` (text on a grid as a std.font layout), `AreaPlaced`; `AreaState.span`, `end`, `clamp`, `reconcile` (the program's value taken in), `configure`, `line_layout`, `make_layout`, `rows_of`, `ensure_tops`, `top_row`, `total_rows`, `line_at_row`, `lines_shown`, `caret_box`, `row_in_line`, `pos_at`, `vertical`, `row_ends`, `back`, `forward`, `go`, `fire`, `replace`, `splice`, `undo_one`, `redo_one`, `indent_lines`, `line_ops`; `Matcher.area_resolve`; `Engine.area_size`, `place_area`, `place_port`; `Interaction.area_of`, `put_area`, `area_event` (the editors' events, before the scroll views'), `area_key`; `area_takes` (the keys a focused editor takes before a shortcut).
+- `ui.richtext`: `GlyphRun` and `glyph_run` (`Op.Glyphs`: a std.font layout drawn, with `moved`, `bounds`), `Painter.paint_glyphs`, `ParaSpec`, `ignore_link`, `RichPart` (`Kind.Rich`: `Para`, `LinkPart`, `Rows`, `Cells`) and `rich_tag`, `Piece`, `ParaLine`, `ParaLayout`, `run_layout_of`, `RichPlaced`, `RowsSpec`, `DocState` (with `height`, `top`, `row_at`, `shown`), `TableSpec`, `fitted` (columns' widths in a width), `table_row`; `Engine.run_layout`, `para_layout`, `place_para`, `table_widths`, `rich_size`, `place_rich`, `place_rows`; `Matcher.rich_resolve`.
+- `ui.markdown`: `inlines`, `plain`, `outline` and `outline_of` (a tree as text, for tests), `slug` (a heading's anchor); a page's views are made by its `para`, `block`, `item`, `table` and `row`.
+- `ui.overlay`: `LayerSpec` (a layer view's settings, `Kind.Layer`), `LayerKind`, `Presented`, `LayerInfo` (a layer as the last layout placed it), `Pending`, `Floating`, `OverlayWorld` and `overlay_world` (the layers' state, lent to the matcher and the layout), its `float` and `clear_floating` (a view painted above everything at a point, taking no input: lane D's dragged picture), `then` (one action, then another), `panel`, `presented`, `kind_name`, `layer_tag`, `layer_text`, `placed` (where a layer goes), `TOOLTIP_NS`; `Matcher.layer_view`, `tip_view`; `Engine.layer_size`, `place_layer_view`, `queue_layer`, `place_layers`, `node_of`, `first_focus`, `place_floating`; `Interaction.take_overlay`, `top_layer`, `chain_bottom`, `layer_with`, `dismiss`, `focus_in`, `tip_shown`, `rest_on`, `reenter`, `overlay_event`, `menu_opening`, `menu_event`.
+- `ui.menu`: `MenuSpec`, `ItemSpec`, `Opened`, `TYPE_AHEAD_NS`, `is_menu_key`, `type_ahead`; `Matcher.menu_view`; `Engine.place_menu`, `glyph_size`; `Interaction.open_menu`, `close_menus`, `close_menus_above`.
+- `ui.shortcuts`: `Shortcut`, `KeyEntry`, `primary_is_meta`, `shortcut_title`, `is_chord`, `takes_own` (whether a focused control takes a key itself), `shortcuts_of`, `chosen`, `conflicts`; `Engine.register_keys`; `Interaction.shortcut_for`.
+- `ui.palette`: `PaletteSpec`, `filtered`; `Matcher.palette_view`; `Engine.place_palette`; `Interaction.palette_event`.
+- `ui.dnd`: `DndKind` (the kinds it adds, `Kind.Dnd`), `DragSpec`, `DropSpec`, `Reorder`, `dnd_tag`, `drag_row` (a list's row made draggable), `SourceInfo`, `TargetInfo`, `DragWorld` and `drag_world` (a drag's state, `ScrollWorld.dnd`; its `reset`), `insertion_index`; `Matcher.dnd_look`; `Engine.dnd_size`, `place_dnd`, `list_drag`, `last_pass`; `Interaction.drag_held`, `drag_over_with`, `lift` (the picture on the overlay layer), `source_bounds`, `drag_bounds`, `drag_event`, `source_at`, `holds_its_own_drag`, `drag_start`, `target_at`, `index_in`, `drag_move`, `drag_drop`, `dropped`, `drag_key`, `keyboard_targets`, `aim`, `drag_step`.
+- `ui.containers`: `PaneKind` (the kinds it adds, `Kind.Pane`), `SplitSpec`, `TabBarSpec`, `TabSpec`, `pane_tag`, `TreeSpec` and `TreeRows` (a tree's list, `ListSpec.tree`), `GripInfo`, `TreeInfo`, `PaneWorld` and `pane_world` (the panes' state, `ScrollWorld.panes`), `first_of`, `value_of`; `Matcher.pane_look`, `tree_spec`; `Engine.pane_size`, `place_pane`, `note_tree`, `panes_settled`; `Interaction.pane_held`, `pane_event`, `grip_at`, `move_grip`, `disclosure_press`, `toggle`, `tree_key`.

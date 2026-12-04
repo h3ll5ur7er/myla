@@ -214,3 +214,64 @@ async fun a_caret_blinking_in_a_scroll_view_neither_defeats_the_blit_nor_is_lost
     app.rt.full = true
     t.expect(app.picture() == again)
 }
+
+// ---- lists side by side in a sideways scroll view -------------------------
+
+// A board of two columns, each a header over a list, in a sideways scroll
+// view: genbeya_lite's (MYLA-1326). Each list is a clip of its own, and
+// painting order puts the first column's clip before the second's
+// content: a clip elsewhere is no reason to paint a view whole.
+struct Columns {
+    n: int,
+}
+
+impl Model<str, ()> for Columns {
+    fun update(var self, msg: str, cx: Context<str, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<str, ()>) -> View {
+        var ids: [int] = []
+        for i in 0..self.n {
+            ids.push(i)
+        }
+        return scroll_view(axes: .Horizontal, spacing: 8) {
+            for c in 0..2 {
+                ui.vstack(spacing: 4) {
+                    text(f"Column {c}").font(.Headline)
+                    list(ids, (i) => i) { (i) =>
+                        text(f"Card {c}.{i}")
+                            .padding(h: 8, v: 4)
+                            .frame(max_width: ui.INFINITY, alignment: .Leading)
+                            .background(.Surface)
+                            .border(.Border, width: 1)
+                            .corner_radius(6)
+                            .padding(4)
+                    }
+                    .row_height(40)
+                    .id(f"col-{c}")
+                }
+                .frame(width: 150, max_height: ui.INFINITY)
+            }
+        }
+        .fill(alignment: .TopLeading)
+        .background(.Window)
+    }
+}
+
+#test
+async fun a_list_beside_another_moves_its_pixels() {
+    var app = ui.test(Columns { n: 200 }, ()).size(320, 240).scale(2.0)
+    let first = app.picture()
+    for step in [1.0, 2.0, -1.0] {
+        await app.scroll(by.id("col-1"), 0.0, step)
+        app.fresh()
+        t.expect_eq(app.rt.blits.len(), 1)
+        let moved = app.picture()
+        app.rt.full = true
+        let whole = app.picture()
+        if moved != whole {
+            t.fail(f"step {step}: {app.find(by.id("col-1")).value} differs from a full repaint")
+        }
+    }
+}

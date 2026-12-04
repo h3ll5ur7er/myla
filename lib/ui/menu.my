@@ -1,0 +1,394 @@
+// Menus (MYLA-1303, MYLA-1217, docs/Architecture/UI.md, "Overlays"): a
+// menu is a layer (ui/overlay.my) whose being open is the framework's
+// state by element, as hover and focus are: `menu_button(label) { … }`
+// opens it from a button, `.context_menu { … }` from a secondary click or
+// the menu key, at the pointer; `picker_style(menu_picker)` makes a picker
+// a button that opens a menu of its choices. Its items are views: `item`
+// (with `.checked`, `.disabled`, `.shortcut`), `separator`, and `submenu`,
+// a menu beside its item. The arrows, Home and End move through the items,
+// Enter and Space fire one, Right and Left open and close a submenu,
+// Escape closes, letters typed find an item by its title's start; the
+// pointer highlights and fires. An item fired closes every menu.
+
+from std.window import Key
+from .geometry import Rect, Point, Proposal, Size, size, rect, point, INFINITY
+from .theme import Color
+from .view import View, Kind, Env, Role, Action, view_of, vstack, hstack, text, spacer, empty, divider, button_view, no_action, with_env
+from .layout import Engine, Op, Handler
+from .element import Matcher
+from .events import Interaction
+from .controls import PickerState, Part, part, focus_ring, faded, lines_bounds
+from .overlay import LayerSpec, LayerKind, Placement, panel
+from .shortcuts import Shortcut, shortcut_title, parse_chord
+
+// A menu's settings (internal): whether it opens at a secondary click
+// (else from its anchor, a button), and whether it is a submenu (beside
+// its item); the shortcuts of its items, which fire them while it is
+// closed (filled in by the matcher).
+pub struct MenuSpec {
+    context: bool,
+    sub: bool,
+    keys: [Shortcut],
+}
+
+// An item's settings (internal): its title and action, its shortcut's
+// text, whether it is checked, whether it opens a submenu and whether that
+// is open, or it is a palette's row picked (it stays highlighted).
+pub struct ItemSpec {
+    title: str,
+    action: Action,
+    chord: str,
+    checked: bool,
+    sub: bool,
+    lit: bool,
+}
+
+// A small drawn shape: a chevron down (a menu button's), right (a
+// submenu's item's), a check mark.
+#derive(Eq, Hash)
+pub enum GlyphShape { ChevronDown, ChevronRight, Check }
+
+// A menu open (internal): whether the keys opened it (its first item is
+// focused), and for a context menu the point it opened at.
+#derive(Eq)
+pub struct Opened {
+    by_key: bool,
+    at: Point,
+}
+
+// The menu key: X11's Menu key symbol and Windows' VK_APPS (std.window
+// has no name for it yet, MYLA-1340).
+const MENU_KEY_X11: int = 65383
+const MENU_KEY_WINDOWS: int = 93
+
+// Letters typed within this long find an item together, ns.
+pub const TYPE_AHEAD_NS: int64 = 1000000000
+
+// ---- views ----------------------------------------------------------------
+
+// A menu item: its title, and the action it fires (then every menu
+// closes).
+pub fun item(title: str, action: Action) -> View {
+    return view_of(Kind.Layer(LayerSpec.Item(ItemSpec { title: title, action: action, chord: "", checked: false, sub: false, lit: false }), []))
+}
+
+// A line between a menu's items.
+pub fun separator() -> View {
+    return divider().padding(h: 8, v: 4)
+}
+
+// The items in a menu's panel.
+fun menu_panel(items: [View]) -> View {
+    return panel(vstack(spacing: 0, alignment: .Leading, children: items).padding(4).frame(min_width: 160))
+}
+
+// A small shape drawn with lines in the foreground colour.
+pub fun glyph(shape: GlyphShape) -> View {
+    return view_of(Kind.Layer(LayerSpec.Glyph(shape), []))
+}
+
+// A button showing `label` and a chevron that opens a menu of `items`
+// below it.
+pub fun menu_button(label: str, items: [View] = []) -> View {
+    let anchor = button_view(hstack(spacing: 6) {
+        text(label)
+        glyph(GlyphShape.ChevronDown).frame(width: 8, height: 8)
+    }, no_action())
+    return view_of(Kind.Layer(LayerSpec.Menu(MenuSpec { context: false, sub: false, keys: keys_of_items(items) }), [anchor, menu_panel(items)]))
+}
+
+// An item that opens a menu of `items` beside it.
+pub fun submenu(title: str, items: [View] = []) -> View {
+    let anchor = view_of(Kind.Layer(LayerSpec.Item(ItemSpec { title: title, action: no_action(), chord: "", checked: false, sub: true, lit: false }), []))
+    return view_of(Kind.Layer(LayerSpec.Menu(MenuSpec { context: false, sub: true, keys: keys_of_items(items) }), [anchor, menu_panel(items)]))
+}
+
+impl View {
+    // A menu of `items` opened at the pointer by a secondary click on the
+    // view, or by the menu key (or shift+F10) while the focus is inside it.
+    fun context_menu(self, items: [View] = []) -> View {
+        return view_of(Kind.Layer(LayerSpec.Menu(MenuSpec { context: true, sub: false, keys: keys_of_items(items) }), [self, menu_panel(items)]))
+    }
+
+    // On a menu item: a check mark before its title while `yes`.
+    fun checked(self, yes: bool = true) -> View {
+        var v = self
+        match self.kind {
+            Layer(s, kids) => {
+                match s {
+                    Item(it) => {
+                        var t = it
+                        t.checked = yes
+                        v.kind = Kind.Layer(LayerSpec.Item(t), kids)
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        return v
+    }
+}
+
+// A picker's style: a button showing the chosen title and a chevron, which
+// opens a menu of the choices, the chosen one checked.
+pub fun menu_picker(s: PickerState) -> View {
+    return with_env((e) => {
+        let t = e.theme
+        let c = t.control
+        let r = t.radius.control
+        let chosen = if s.selected >= 0 && s.selected < s.options.len() { s.options[s.selected] } else { "" }
+        let face = hstack(spacing: 8) {
+            text(chosen)
+            spacer()
+            glyph(GlyphShape.ChevronDown).frame(width: 8, height: 8)
+        }
+        .padding(h: c.padding_h, v: c.padding_v)
+        .frame(min_width: 100, min_height: c.min_height)
+        .background(Color.Surface)
+        .border(Color.Border)
+        .corner_radius(r)
+        var items: [View] = []
+        for i in 0..s.options.len() {
+            items.push(item(s.options[i], s.choose[i]).checked(i == s.selected))
+        }
+        let anchor = focus_ring(face, s.focused, r).on_tap(no_action())
+        let m = view_of(Kind.Layer(LayerSpec.Menu(MenuSpec { context: false, sub: false, keys: [] }), [anchor, menu_panel(items)]))
+        let shown = s.label.text_content().len() > 0
+        return faded(hstack(spacing: 8) {
+            if shown {
+                s.label
+            }
+            if shown {
+                spacer()
+            }
+            m
+        }, s.enabled)
+    })
+}
+
+// An item's look: a check mark's column, the title, the shortcut, a
+// submenu's chevron; on the accent colour while highlighted.
+fun item_look(s: ItemSpec, lit: bool, enabled: bool) -> View {
+    let fg = if lit && enabled { Color.OnAccent } else if enabled { Color.Text } else { Color.SecondaryText }
+    return hstack(spacing: 6) {
+        if s.checked {
+            glyph(GlyphShape.Check).frame(width: 10, height: 10)
+        } else {
+            empty().frame(width: 10, height: 10)
+        }
+        text(s.title)
+        spacer(min: 16)
+        if s.chord.len() > 0 {
+            text(shortcut_title(s.chord)).foreground(if lit && enabled { Color.OnAccent } else { Color.SecondaryText })
+        }
+        if s.sub {
+            glyph(GlyphShape.ChevronRight).frame(width: 8, height: 8)
+        }
+    }
+    .padding(h: 8, v: 4)
+    .frame(max_width: INFINITY, alignment: .Leading)
+    .foreground(fg)
+    .background(if lit && enabled { Color.Accent } else { Color.Clear })
+    .corner_radius(4)
+}
+
+// ---- matching and placing ------------------------------------------------------
+
+impl Matcher {
+    // A menu view without its content while it is closed; an item with its
+    // look.
+    fun menu_view(self, v: View, spec: LayerSpec, eid: int, e: Env) -> View {
+        match spec {
+            Menu(m) => {
+                let kids = v.children()
+                if !self.overlay.open.contains(eid) && kids.len() > 1 {
+                    // closed: its items' shortcuts (in its spec) stand in
+                    // for them
+                    return v.with_children([kids[0]])
+                }
+                // a submenu's item stays highlighted while it is open
+                if m.sub && kids.len() > 1 {
+                    if let Layer(LayerSpec.Item(it), look) = kids[0].kind {
+                        var lit = it
+                        lit.lit = true
+                        var anchor = kids[0]
+                        anchor.kind = Kind.Layer(LayerSpec.Item(lit), look)
+                        return v.with_children([anchor, kids[1]])
+                    }
+                }
+                return v
+            }
+            Item(s) => { return v.with_children([item_look(s, self.marks.focused == eid || s.lit, !e.disabled)]) }
+            _ => { return v }
+        }
+    }
+}
+
+// The shortcuts of the enabled items among `items` (a menu's, as built):
+// an item's own, a submenu's items'.
+fun keys_of_items(items: [View]) -> [Shortcut] {
+    var out: [Shortcut] = []
+    for v in items {
+        var disabled = false
+        for m in v.mods {
+            if let Disabled(d) = m {
+                disabled = disabled || d
+            }
+        }
+        if disabled {
+            continue
+        }
+        match v.kind {
+            Layer(LayerSpec.Item(it), _) => {
+                if it.chord.len() > 0 && !it.sub {
+                    out.push(Shortcut { text: it.chord, chord: parse_chord(it.chord), action: it.action })
+                }
+            }
+            Layer(LayerSpec.Menu(m), _) => { out.extend(m.keys) }
+            Group(kids) => { out.extend(keys_of_items(kids)) }
+            _ => {}
+        }
+    }
+    return out
+}
+
+// A glyph's lines in the box `r`.
+fun glyph_points(g: GlyphShape, r: Rect) -> [[Point]] {
+    let at = (fx: float, fy: float) => Point { x: r.x + fx * r.width, y: r.y + fy * r.height }
+    return match g {
+        ChevronDown => [[at(0.0, 0.3), at(0.5, 0.8), at(1.0, 0.3)]]
+        ChevronRight => [[at(0.3, 0.0), at(0.8, 0.5), at(0.3, 1.0)]]
+        Check => [[at(0.1, 0.55), at(0.4, 0.85), at(0.92, 0.18)]]
+    }
+}
+
+impl Engine {
+    // A menu, an item or a glyph placed in `r` (the node `index`): what its
+    // node is.
+    fun place_menu(var self, v: View, spec: LayerSpec, kids: [View], e: Env, r: Rect, index: int, depth: int, clip: Rect) -> Part {
+        match spec {
+            Menu(m) => {
+                let anchor_index = self.nodes.len()
+                if kids.len() > 0 {
+                    self.place(kids[0], e, r, index, depth + 1, clip)
+                }
+                if m.context {
+                    self.overlay.next_contexts.push((v.eid, anchor_index))
+                } else if kids.len() > 0 {
+                    self.overlay.next_triggers[kids[0].eid] = v.eid
+                }
+                // a closed menu's items' shortcuts; a context menu's only
+                // while the focus is in its anchor
+                if m.keys.len() > 0 && kids.len() == 1 {
+                    var here = !m.context
+                    for i in anchor_index..self.nodes.len() {
+                        if self.focused > 0 && self.nodes[i].eid == self.focused {
+                            here = true
+                        }
+                    }
+                    if here {
+                        self.register_keys(m.keys, e, depth + 1)
+                    }
+                }
+                if kids.len() > 1 {
+                    let o = self.overlay.open.get(v.eid).unwrap_or(Opened { by_key: false, at: point(r.x, r.max_y()) })
+                    // a submenu's items line up with its item; a context
+                    // menu opens at the pointer
+                    let a = if m.sub { r.moved(0.0, -4.0) } else if m.context { rect(o.at.x, o.at.y, 0.0, 0.0) } else { r }
+                    self.queue_layer(v.eid, LayerKind.Menu, kids[1], e, a, if m.sub { Placement.Trailing } else { Placement.Below },
+                                     false, None, None, None, if o.by_key { "" } else { "-" })
+                }
+                return part(Role.Group, "", "", Handler.Inert, false)
+            }
+            Item(s) => {
+                for kid in kids {
+                    self.place(kid, e, r, index, depth + 1, clip)
+                }
+                return part(Role.MenuItem, s.title, if s.checked { "checked" } else { "" }, Handler.Tap(s.action), true)
+            }
+            Glyph(g) => {
+                var out = part(Role.Shape, "", "", Handler.Inert, false)
+                if !e.hidden {
+                    let c = e.theme.color(match e.foreground {
+                        Some(x) => x
+                        None => Color.Text
+                    })
+                    for line in glyph_points(g, r) {
+                        out.ops.push(Op.Lines(line, 1.5, c))
+                    }
+                }
+                return out
+            }
+            _ => { return part(Role.Group, "", "", Handler.Inert, false) }
+        }
+    }
+
+    fun glyph_size(self, p: Proposal) -> Size {
+        return size(p.width.unwrap_or(8.0), p.height.unwrap_or(8.0))
+    }
+}
+
+// ---- events -----------------------------------------------------------------
+
+// Whether the key opens the context menu where the focus is: the menu key,
+// or shift+F10.
+#test(Key.Unknown(65383), false)[true]
+#test(Key.F(10), true)[true]
+#test(Key.F(10), false)[false]
+pub fun is_menu_key(k: Key, shift: bool) -> bool {
+    return match k {
+        Unknown(code) => code == MENU_KEY_X11 || code == MENU_KEY_WINDOWS
+        F(n) => n == 10 && shift
+        _ => false
+    }
+}
+
+// The index in `titles` of the first one after `after` (-1: from the start)
+// that starts with `typed`, ignoring case and wrapping; -1 for none.
+#test(["Copy", "Cut", "Paste"], "c", 0)[1]
+#test(["Copy", "Cut", "Paste"], "c", 1)[0]
+#test(["Copy", "Cut", "Paste"], "pa", -1)[2]
+#test(["Copy", "Cut", "Paste"], "x", -1)[-1]
+pub fun type_ahead(titles: [str], typed: str, after: int) -> int {
+    let n = titles.len()
+    let want = typed.to_lower()
+    for j in 1..n + 1 {
+        let i = (after + j + n) % n
+        if titles[i].to_lower().starts_with(want) {
+            return i
+        }
+    }
+    return -1
+}
+
+impl Interaction {
+    // The menu of the layer view `eid` opened (by the keys: its first item
+    // focused), a context menu at `at`.
+    fun open_menu(var self, eid: int, by_key: bool, at: Point) {
+        self.overlay.open[eid] = Opened { by_key: by_key, at: at }
+        self.overlay.typed = ""
+        self.changed = true
+    }
+
+    // Every menu closed.
+    fun close_menus(var self) {
+        for l in self.overlay.layers {
+            if l.kind == LayerKind.Menu {
+                self.overlay.open.remove(l.eid)
+            }
+        }
+        self.changed = true
+    }
+
+    // The menus above the layer `i` closed.
+    fun close_menus_above(var self, i: int) {
+        for j in i + 1..self.overlay.layers.len() {
+            let l = self.overlay.layers[j]
+            if l.kind == LayerKind.Menu {
+                self.overlay.open.remove(l.eid)
+                self.changed = true
+            }
+        }
+    }
+}

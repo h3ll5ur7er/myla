@@ -2,7 +2,7 @@
 id: MYLA-296
 title: "Natively, every worker's loop top takes the timer lock while any timer is armed"
 type: improvement
-status: review
+status: done
 priority: low
 labels: [runtime, concurrency, performance]
 ---
@@ -23,3 +23,5 @@ Found by the review of 6 November 2026 ([[Project/Review-2026-11]]). 10,000 task
 - **Done without a new runtime variable** (2026-12-02, lane T of round 8). Each worker keeps in its loop's own locals (`exec_run`) the earliest deadline it found the last time it looked at the timers under their lock, and the timers' `__timer_seq` then. `__timer_seq` already counts every timer added (it orders the timers of one time); a cancelled sleeper, whose time `cancel_wait` brings forward to 0, now takes a count too, so between two counts the earliest deadline can only get later. The loop top takes the lock when the count changed (a new timer, a cancel: maybe due at once, so it is looked at on the next turn as before) or when the clock says the earliest is due; and it reads the clock for that only every few turns, about every 250 µs (`glance_every`, as the glances at the poller do), where it read it every turn, a system call on Linux. `timers_fire_at(now)` gives the earliest deadline left; `timers_fire` keeps its shape for its other callers. A change seen late (another worker's) only delays a fire by a turn; a timer that comes due by the clock while every worker is busy fires up to about 250 µs late, as the poller's glances do.
 - Measured on the same program as above (64 tasks yielding 2,000 times with 200 steps between, alone and beside 1,000 sleepers of 60 s, cancelled at the end; the machine's 4 CPUs shared with 13 other lanes, so medians of 8 interleaved runs): 1 worker, alone and armed, 184 and 219 ms before (the clock read at every turn), 184 and 185 after; 16 workers 138 and 142 before, 137 and 127 after (inside the noise, no penalty). Under `strace -f -c` on 16 workers armed: `clock_gettime` 131,248 calls before, 37,131 after (strace slows each turn, so natively the gap is wider); `futex` 5,160 before, 256 after; `sched_yield` (the lock's spin giving up) 38 to 111 before, 11 to 117 after (the lock showed little contention on 4 CPUs).
 - Tests: `tests.burn.test_concurrency_stress` (6 tests: every program interpreted, natively on 1, 4 and 16 workers three times each and in four orders, t35 included), `test_time` (13), `test_timer_scaling` and `test_task_yield` (4), `test_native_runtime` (11) pass; `myla test lib/std/rt.my` 44/44; std.task's cases natively on 1, 4, 16 workers 48/48; t22, t24, t25, t28 and t35 the same on aarch64 under qemu on 1, 4, 16 workers, and t24, t25, t35 on wasm32 under node as interpreted. Windows: checked and built (`--target x86_64-windows`), not run here (no runner).
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

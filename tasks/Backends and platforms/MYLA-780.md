@@ -2,7 +2,7 @@
 id: MYLA-780
 title: "Windows' runner: std.process's own cases on Windows itself"
 type: improvement
-status: review
+status: done
 priority: low
 labels: [platforms, windows, testing, ci]
 ---
@@ -18,3 +18,5 @@ Found by [[MYLA-727]]. std.process's 51 `#test` cases start the test tool (`<har
 - **Natively, on Windows itself**: since D296 CI's `burn-windows` job runs `test_std_modules.StdModuleCases.test_native` on `windows-latest`, every module's cases built for Windows and run there, std.process's among them: on `8b195805` (job 143305374251) only `font` failed (fixed since, `system_fonts`' separator), std.process passed. That is the first box's aim, reached through the burn suites rather than windows-runner's bundle.
 - **Interpreted**: [[MYLA-723]] gives an interpreted program the host's modules. A `myla.exe` built for Windows (`build/myla build selfhost/main.my --target x86_64-windows`) under Wine 9.0: `myla.exe test lib/std/process.my --stdlib lib` 53/53; every module of `lib/std` with cases, each `myla.exe test lib/std/<m>.my`, none failing (240 s).
 - So `test_std_modules.StdModuleCases.test_interpreted`, excused for x86_64-windows ("the interpreter's runs are the host's"), now runs on Windows itself: the excuse is in `_targets.WINE_ONLY` (under Wine the interpreter is Linux's, so it stays excused there). **Waits for the native runner**: the next `burn-windows` run shows it passing there.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

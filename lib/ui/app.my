@@ -51,12 +51,15 @@ pub struct Sender<T> {
 
 // What `update` and `body` are given: the way to make actions, senders,
 // bindings and jobs that post to the inbox, and the program's dependencies
-// (`deps`). `inbox` and `waker` (the window's, which every post wakes:
-// MYLA-1190) are internal.
+// (`deps`). `inbox`, `waker` (the window's, which every post wakes:
+// MYLA-1190) and `relay` are internal. A component's context, made by
+// `map`, posts through `relay` (its messages wrapped in the parent's),
+// and its `inbox` is one nobody reads.
 pub struct Context<M, D> {
     inbox: task.Channel<Input<M>>,
     deps: D,
     waker: Option<Waker>,
+    relay: Option<async (M) -> ()>,
 }
 
 // The UI task's window woken after a post to its inbox, so that its loop
@@ -68,53 +71,77 @@ fun wake(waker: Option<Waker>) {
 }
 
 impl<M, D> Context<M, D> {
-    // An action that posts `m`.
-    fun send(self, m: M) -> Action {
+    // How a message of this context reaches the UI task: into the inbox,
+    // the window woken; for a component's, wrapped and passed up.
+    fun poster(self) -> async (M) -> () {
+        if let Some(up) = self.relay {
+            return up
+        }
         let inbox = self.inbox
         let waker = self.waker
-        return Action { fire: async () => {
+        return async (m: M) => {
             let r = await inbox.send(Input.Message(m))
             wake(waker)
+        }
+    }
+
+    // An action that posts `m`.
+    fun send(self, m: M) -> Action {
+        let post = self.poster()
+        return Action { fire: async () => {
+            await post(m)
         } }
     }
 
     // A sender that posts the message `f` makes of what it is given.
     fun sender<T>(self, f: (T) -> M) -> Sender<T> {
-        let inbox = self.inbox
-        let waker = self.waker
+        let post = self.poster()
         return Sender { post: async (x: T) => {
-            let r = await inbox.send(Input.Message(f(x)))
-            wake(waker)
+            await post(f(x))
         } }
     }
 
     // The value `value` and, for a new one, the action posting `to(new)`.
     fun bind<T>(self, value: T, to: (T) -> M) -> Binding<T> {
-        let inbox = self.inbox
-        let waker = self.waker
+        let post = self.poster()
         return Binding { value: value, set: (x: T) => Action { fire: async () => {
-            let r = await inbox.send(Input.Message(to(x)))
-            wake(waker)
+            await post(to(x))
         } } }
     }
 
     // A job that runs `f` and posts the message `to` makes of its result.
     fun perform<T>(self, f: async () -> T, to: (T) -> M) -> Job {
-        let inbox = self.inbox
-        let waker = self.waker
+        let post = self.poster()
         return job(async () => {
             let v = await f()
-            let r = await inbox.send(Input.Message(to(v)))
-            wake(waker)
+            await post(to(v))
         })
+    }
+
+    // The context of a component whose messages are `C`s: what it posts
+    // reaches this context wrapped, `wrap(c)` (a variant, `Msg.Sidebar`,
+    // or a lambda, `(c) => Msg.Column(i, c)`), and its jobs are this
+    // context's jobs. The dependencies are the same.
+    fun map<C>(self, wrap: (C) -> M) -> Context<C, D> {
+        let post = self.poster()
+        let unread: task.Channel<Input<C>> = task.unbounded()
+        return Context { inbox: unread, deps: self.deps, waker: self.waker, relay: Some(async (c: C) => {
+            await post(wrap(c))
+        }) }
     }
 }
 
 // A context with no dependencies whose inbox nobody reads: for `#test`
 // cases of `update` and `body`.
 pub fun context_for_tests<M>() -> Context<M, ()> {
+    return context_with(())
+}
+
+// A context with the dependencies `deps` whose inbox nobody reads: for
+// `#test` cases of a model that has dependencies.
+pub fun context_with<M, D>(deps: D) -> Context<M, D> {
     let inbox: task.Channel<Input<M>> = task.unbounded()
-    return Context { inbox: inbox, deps: (), waker: None }
+    return Context { inbox: inbox, deps: deps, waker: None, relay: None }
 }
 
 // A program's model: `update` applies a message (and may ask for jobs),
@@ -226,6 +253,8 @@ pub struct Runtime<S, M, D> {
     clock: int64,
     wake: int64,
     blits: [Blit],
+    // the window's title as a function of the model (`run_titled`)
+    title: Option<(S) -> str>,
 }
 
 // A runtime for `model` with `deps`, in a window of `width` by `height`
@@ -233,11 +262,11 @@ pub struct Runtime<S, M, D> {
 pub fun runtime<S: Model<M, D>, M, D>(model: S, deps: D, theme: Theme, face: Option<font.Font>, width: int, height: int, scale: float) -> Runtime<S, M, D> {
     let inbox: task.Channel<Input<M>> = task.unbounded()
     let e = env(theme, scale, face)
-    return Runtime { model: model, cx: Context { inbox: inbox, deps: deps, waker: None }, env: e, body: empty(),
+    return Runtime { model: model, cx: Context { inbox: inbox, deps: deps, waker: None, relay: None }, env: e, body: empty(),
                      have_body: false, element: no_element(), next_eid: 0, engine: engine(), nodes: [], ui: interaction(),
                      painter: painter(width, height, scale, face, theme.color(Color.Window)), width: width, height: height,
                      model_dirty: true, look_dirty: true, full: true, damage: [], pending: [], running: [:], keyed: [:],
-                     next_job: 0, rebuilds: 0, frames: 0, clock: 0i64, wake: NEVER, blits: [] }
+                     next_job: 0, rebuilds: 0, frames: 0, clock: 0i64, wake: NEVER, blits: [], title: None }
 }
 
 impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
@@ -362,6 +391,7 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
         while passes < 2 {
             var m = matcher(self.next_eid, self.ui.marks)
             m.scroll = self.ui.scroll
+            m.overlay = self.ui.overlay // lane O
             let (rv, el) = m.resolve(self.body, self.env, self.element)
             self.next_eid = m.next
             self.element = el
@@ -370,10 +400,12 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
             g.fields = self.ui.fields
             g.scroll = self.ui.scroll
             g.scroll.again = false
+            g.overlay = self.ui.overlay // lane O
             g = lay_out(g, rv, (self.width as float) / k, (self.height as float) / k, self.env)
             self.engine = g
             self.ui.fields = g.fields
             self.ui.scroll = g.scroll
+            self.ui.take_overlay(g.overlay) // lane O
             self.wake = m.wake.min(g.wake)
             passes = if g.scroll.again { passes + 1 } else { 2 }
         }
@@ -493,6 +525,12 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
         }
         let n = await rt.drain()
         await rt.start_jobs(g)
+        if let Some(title) = rt.title {
+            let t = title(rt.model)
+            if t != w.title() {
+                w.set_title(t)
+            }
+        }
         if rt.dirty() {
             w.request_frame()
         }
@@ -507,6 +545,22 @@ pub async fun run_with<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, firs
     let w = window.open(o.title, o.width, o.height)?
     let (end, _) = await run_on(model, deps, o, first, w)
     return Ok(end)
+}
+
+// `run_on` with the window's title a function of the model, set again
+// whenever it changes (a filter, the page shown).
+pub async fun run_titled<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first: [M], win: Window, title: (S) -> str) -> (S, Window) {
+    let (w0, h0) = win.size()
+    var rt: Runtime<S, M, D> = runtime(model, deps, o.theme, face_of(o), w0, h0, win.scale())
+    rt.title = Some(title)
+    var w = win
+    w.set_title(title(rt.model))
+    rt.cx.waker = Some(w.waker())
+    for m in first {
+        rt.apply(m)
+    }
+    let done = await task.group(async (g: Group<()>) => await ui_loop<S, M, D>(rt, w, g))
+    return done
 }
 
 // The model run in a window of its own with the default options.

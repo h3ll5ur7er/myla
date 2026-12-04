@@ -2,7 +2,7 @@
 id: MYLA-227
 title: "Generic bodies checked against their trait bounds"
 type: feature
-status: backlog
+status: todo
 priority: low
 labels: [language, generics, traits]
 ---
@@ -12,3 +12,5 @@ Proposal: [[Project/Proposals/Generic-bodies-and-bounds]] (2026-12-02). It finds
 
 - [x] A design: what a bound provides (trait methods, operators), how the checker types a body with type parameters
 - [ ] Both diagnostics positions documented; [[Language]] pages
+
+**Board audit, 2026-12-03:** moved from `backlog` to `todo`. The proposal ([[Project/Proposals/Generic-bodies-and-bounds]]) found the premise already met (the checker checks generic bodies once); its bug part is built and accepted (D323, MYLA-1100). Left: one documentation box ("both diagnostic positions documented; Language pages"). Retitle to the documentation that is left, or close as done with a note once the owner accepts the proposal.

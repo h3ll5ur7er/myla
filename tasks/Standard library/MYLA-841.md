@@ -2,7 +2,7 @@
 id: MYLA-841
 title: "std.fs: where a symbolic link leads, so static_files can follow one that stays under its root"
 type: feature
-status: review
+status: done
 priority: low
 labels: [stdlib, fs, http]
 ---
@@ -34,3 +34,5 @@ Accepted by the owner on 2026-11-19 as D307.
 - **After**: `test_router.StaticFiles` passes with `/assets/inlink.css 200 body {}` and six new lines (a link to a directory beside it, one that leaves and comes back, to `.env` 404 and 200 under `dot_files`, to a FIFO 404, to the root itself), interpreted and native. `test_platform_primitives.Paths.test_read_link` (relative, dangling, `../`, a 4,001-byte target read in three rooms; a file, nothing and a NUL with their causes). `test_fs.DirectoryParity.test_where_links_lead` (23 lines: `read_link` and `canonical` through chains, absolute links, `..` after links, a loop, a dangling link). std.fs's `canonical_paths` and the helpers' cases: 93/93 interpreted, `--native`, aarch64 (qemu), wasm32 (Node) and x86-64 Windows (Wine 9.0).
 - **Targets**: `scripts/test-target.py` aarch64-linux and wasm32-wasi pass test_fs, test_router and test_platform_primitives; x86_64-windows passes them under Wine with the link tests excused (`_WINE_LINKS`: Wine shows a Unix link as what it names, and its `mklink` made no link here).
 - **Only Windows itself shows** `read_link` of a symbolic link and a junction, `canonical` through them and `static_files` following them: the Windows runner's new case `files/links` ([[scripts/windows-runner.py]], `test_windows.WINDOWS_LINKS`: links made by `mklink` and `mklink /J`) runs on CI's `windows-latest` job and is skipped under Wine. It needs `mklink`'s privilege for a symbolic link, which the runner's administrator has.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

@@ -1,0 +1,165 @@
+// The models the containers' tests share (MYLA-1305): a split with a
+// sidebar (its position the element's own, or a binding's), tabs whose
+// contents are built only when selected, and a tree of folders.
+
+import ui
+from ui import Model, Context, Job, View, Axis, SplitKeep, vstack, hstack, text, button, spacer, list, scroll_view, split, tabs, tab, tree, INFINITY
+
+// ---- a split --------------------------------------------------------------
+
+pub enum SMsg {
+    Side(float)
+}
+
+pub struct Panes {
+    bound: bool,
+    side: float,
+    keep: SplitKeep,
+    at: float,
+    three: bool,
+}
+
+pub fun panes(keep: SplitKeep, at: float) -> Panes {
+    return Panes { bound: false, side: at, keep: keep, at: at, three: false }
+}
+
+fun pane(name: str) -> View {
+    return text(name).padding(8).fill(alignment: .TopLeading).background(.Surface)
+}
+
+impl Model<SMsg, ()> for Panes {
+    fun update(var self, msg: SMsg, cx: Context<SMsg, ()>) -> [Job] {
+        match msg {
+            Side(x) => { self.side = x }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<SMsg, ()>) -> View {
+        let right = if self.three {
+            split(axis: .Vertical, at: 0.5) {
+                pane("detail")
+                pane("log")
+            }
+            .id("inner")
+        } else {
+            pane("detail")
+        }
+        var s = split(axis: .Horizontal, at: self.at, keep: self.keep) {
+            pane("sidebar").frame(min_width: 120)
+            right.frame(min_width: 100)
+        }
+        if self.bound {
+            s = s.split_position(cx.bind(self.side, SMsg.Side))
+        }
+        return s.id("split")
+    }
+}
+
+pub fun panes_app(p: Panes) -> ui.TestApp<Panes, SMsg, ()> {
+    return ui.test(p, ()).size(400, 200)
+}
+
+// ---- tabs -------------------------------------------------------------------
+
+#derive(Eq)
+pub enum Page { Board, Wiki, Search }
+
+pub enum TMsg {
+    Show(Page)
+}
+
+pub struct Tabbed {
+    page: Page,
+}
+
+impl Model<TMsg, ()> for Tabbed {
+    fun update(var self, msg: TMsg, cx: Context<TMsg, ()>) -> [Job] {
+        match msg {
+            Show(p) => { self.page = p }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<TMsg, ()>) -> View {
+        return tabs(selection: cx.bind(self.page, TMsg.Show)) {
+            tab(Page.Board, "Board") {
+                scroll_view(spacing: 0) {
+                    for i in 0..30 {
+                        text(f"Card {i}").frame(height: 30)
+                    }
+                }
+                .id("cards")
+            }
+            tab(Page.Wiki, "Wiki") { text("Home page") }
+            tab(Page.Search, "Search") { text("Find…") }
+        }
+        .id("tabs")
+    }
+}
+
+pub fun tabs_app() -> ui.TestApp<Tabbed, TMsg, ()> {
+    return ui.test(Tabbed { page: Page.Board }, ()).size(300, 200)
+}
+
+// ---- a tree -------------------------------------------------------------------
+
+pub struct Folder {
+    id: str,
+    name: str,
+    kids: [Folder],
+}
+
+pub enum FMsg {
+    Pick(str)
+    Open([str])
+}
+
+pub struct Files {
+    roots: [Folder],
+    selected: str,
+    open: [str],
+    bound: bool,
+}
+
+fun leaf(id: str) -> Folder {
+    return Folder { id: id, name: id, kids: [] }
+}
+
+// docs/ (Architecture/ (UI, Layout), Language/ (Types)), tasks/ (GUI/ (1304, 1305)), README
+pub fun folders() -> [Folder] {
+    let arch = Folder { id: "/docs/Architecture", name: "Architecture", kids: [leaf("UI"), leaf("Layout")] }
+    let lang = Folder { id: "/docs/Language", name: "Language", kids: [leaf("Types")] }
+    let gui = Folder { id: "/tasks/GUI", name: "GUI", kids: [leaf("MYLA-1304"), leaf("MYLA-1305")] }
+    return [Folder { id: "/docs", name: "docs", kids: [arch, lang] },
+            Folder { id: "/tasks", name: "tasks", kids: [gui] },
+            leaf("README")]
+}
+
+pub fun files(bound: bool) -> Files {
+    return Files { roots: folders(), selected: "", open: [], bound: bound }
+}
+
+impl Model<FMsg, ()> for Files {
+    fun update(var self, msg: FMsg, cx: Context<FMsg, ()>) -> [Job] {
+        match msg {
+            Pick(k) => { self.selected = k }
+            Open(ks) => { self.open = ks }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<FMsg, ()>) -> View {
+        var t = tree(self.roots, (f) => f.kids, (f) => f.id) { (f) => text(f.name) }
+            .row_height(26)
+            .selection(cx.bind(self.selected, FMsg.Pick))
+        if self.bound {
+            t = t.expansion(cx.bind(self.open, FMsg.Open))
+        }
+        return t.id("files").frame(width: 240, height: 240)
+    }
+}
+
+pub fun files_app(bound: bool) -> ui.TestApp<Files, FMsg, ()> {
+    return ui.test(files(bound), ()).size(240, 240)
+}

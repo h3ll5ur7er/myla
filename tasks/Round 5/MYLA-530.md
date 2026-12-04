@@ -2,7 +2,7 @@
 id: MYLA-530
 title: "std.http: a keep-alive request through the lot costs about a tenth more than a worker waiting on its connection"
 type: improvement
-status: review
+status: done
 priority: low
 labels: [std, http, runtime, concurrency, round-5]
 ---
@@ -38,3 +38,4 @@ The two are within the noise (the runs of each range from 13,600 to 36,700 under
 - [x] The notifier's hop: not needed; the poller's own changes ([[MYLA-531]], [[MYLA-885]]) are lane T's this round
 - [x] One keep-alive client within the noise of a worker waiting on its connection: yes, measured above (the programs in lane M's scratchpad: `server.my`, a copy with the waiting worker, `client.my`, an interleaving runner)
 
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

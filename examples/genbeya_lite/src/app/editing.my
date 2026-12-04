@@ -1,0 +1,287 @@
+// Editing as the app sees it: the guard on the app's one door (`go`,
+// and back and forward, `travel`: the doors of app/doors.my), asking
+// while a file has unsaved changes and carrying out the answer; a file
+// the board wrote (a card moved) or a look found changed on disk, taken
+// into the editor; what the editors ask for (a link followed, a file
+// written: the task made again from it, the board checked); the files
+// with unsaved changes (`dirty`, for the cards' mark); new tasks and
+// pages made from the dialog's form. Methods of `App` kept apart from
+// `model.my`, which holds the messages and their dispatch.
+
+import std.path as path
+from ui import Context, Job
+from core.task import parse_task
+from core.store import TaskFile, stamp_of
+from core.wiki import page_of, tree_order
+from core.edit import next_of, new_task, new_page
+from app.jobs import Saved, Created, recheck, create_file
+from app.nav import Leave, guard
+from app.history import Place
+from app.model import App, Msg
+import views.task_pane as task_pane
+import views.wiki_page as wiki_page
+import views.wiki_tree as wiki_tree
+import views.editor as editor
+import views.new_file as new_file
+import views.sidebar as sidebar
+from app.commands import Do
+
+// The pane's width in points while a task is shown beside its source.
+pub const BOTH_WIDTH: int = 760
+
+// The alert's answers about unsaved changes.
+#derive(Eq)
+pub enum Answer {
+    Save
+    Discard
+    Cancel
+}
+
+impl App {
+    // Whether a file shown has changes not saved.
+    fun unsaved(self) -> bool {
+        return self.pane.editor.dirty() || self.page.editor.dirty()
+    }
+
+    // The door every navigation goes through (history, the board, the
+    // pane's Close, the tree, links, search results, the palette): a place
+    // other than the one shown is left only after the question about
+    // unsaved changes.
+    fun go(var self, to: Place, cx: Context<Msg, ()>) -> [Job] {
+        if to == self.place() {
+            return self.pass(to, cx)
+        }
+        return self.guarded(Leave.Go(to), cx)
+    }
+
+    // Back (`back` true) or forward, through the same guard.
+    fun travel(var self, back: bool, cx: Context<Msg, ()>) -> [Job] {
+        return self.guarded(Leave.Travel(back), cx)
+    }
+
+    fun guarded(var self, to: Leave, cx: Context<Msg, ()>) -> [Job] {
+        match guard(self.unsaved(), to) {
+            Now(w) => { return self.leave(w, cx) }
+            Ask(w) => { self.leaving = Some(w) }
+        }
+        return []
+    }
+
+    // `to` carried out, unsaved changes or not.
+    fun leave(var self, to: Leave, cx: Context<Msg, ()>) -> [Job] {
+        return match to {
+            Go(p) => self.pass(p, cx)
+            Travel(back) => self.travel_now(back, cx)
+        }
+    }
+
+    // The alert's answer: save (and leave once saved), discard (and
+    // leave), or stay.
+    fun answer(var self, a: Answer, cx: Context<Msg, ()>) -> [Job] {
+        let Some(to) = self.leaving else {
+            return []
+        }
+        self.leaving = None
+        match a {
+            Save => {
+                self.after_save = Some(to)
+                var jobs = self.pane.update(task_pane.Msg.Editor(editor.Msg.Save), cx.map(Msg.Pane))
+                jobs.extend(self.page.update(wiki_page.Msg.Editor(editor.Msg.Save), cx.map(Msg.Page)))
+                return jobs
+            }
+            Discard => {
+                let p = self.pane.update(task_pane.Msg.Editor(editor.Msg.Revert), cx.map(Msg.Pane))
+                let w = self.page.update(wiki_page.Msg.Editor(editor.Msg.Revert), cx.map(Msg.Page))
+                return self.leave(to, cx)
+            }
+            Cancel => {}
+        }
+        return []
+    }
+
+    // What the editors asked for since: links followed (through the
+    // guard), files written (the app's copy of a task made again and the
+    // board checked); and a leave that waited for a save, carried out
+    // once nothing is unsaved (or dropped when the save failed).
+    fun after_editors(var self, cx: Context<Msg, ()>) -> [Job] {
+        var jobs: [Job] = []
+        for o in self.pane.take_out() {
+            match o {
+                Follow(t) => { jobs.extend(self.follow(t, cx)) }
+                Wrote(text) => { jobs.extend(self.wrote(text, cx)) }
+            }
+        }
+        // a page written needs nothing more: the app keeps no copy of it
+        for o in self.page.take_out() {
+            if let Follow(t) = o {
+                jobs.extend(self.follow(t, cx))
+            }
+        }
+        if let Some(to) = self.after_save {
+            if !self.pane.editor.saving && !self.page.editor.saving {
+                self.after_save = None
+                if !self.unsaved() {
+                    jobs.extend(self.leave(to, cx))
+                }
+            }
+        }
+        return jobs
+    }
+
+    // The open task's file now holds `text` (a page's needs nothing more).
+    fun wrote(var self, text: str, cx: Context<Msg, ()>) -> [Job] {
+        let Some(i) = self.tasks.position((t) => t.path == self.open) else {
+            return []
+        }
+        let t = self.tasks[i]
+        if let Ok(nt) = parse_task(t.path, t.epic, text) {
+            self.tasks[i] = nt
+            self.pane.show(nt)
+        }
+        if let Some(st) = stamp_of(self.root, t.path) {
+            self.stamps[t.path] = st
+        }
+        self.refresh()
+        return [recheck(self.root, self.settings, self.files, self.pages, cx.sender(Msg.Checked))]
+    }
+
+    // The files with unsaved changes, made again after a message.
+    fun mark_dirty(var self) {
+        var d: [str: bool] = [:]
+        for e in [self.pane.editor, self.page.editor] {
+            if e.dirty() {
+                d[e.path] = true
+            }
+        }
+        self.dirty = d
+    }
+
+    // What the new-file dialog asked for: a task's or a page's file made.
+    fun make_files(var self, cx: Context<Msg, ()>) -> [Job] {
+        var jobs: [Job] = []
+        for o in self.new_file.take_out() {
+            let made = match o {
+                MakeTask(form) => new_task(self.settings, next_of(self.settings, self.tasks.map<str>((t) => t.id)), form)
+                MakePage(title) => new_page(self.settings, title, "").map<(str, str)>((p) => (p.0, p.2))
+            }
+            match made {
+                Ok((rel, text)) => { jobs.push(create_file(self.root, rel, text, cx.sender(Msg.Created))) }
+                Err(e) => { self.new_file.failed(e) }
+            }
+        }
+        return jobs
+    }
+
+    // A file made: the task or page added and opened (through the guard).
+    fun created(var self, c: Created, cx: Context<Msg, ()>) -> [Job] {
+        match c.result {
+            Err(e) => {
+                self.new_file.failed(f"{c.path}: {e}")
+                return []
+            }
+            Ok(stamp) => { self.new_file.made() }
+        }
+        let wiki = self.settings.wiki_root + "/"
+        if let Some(below) = c.path.strip_prefix(wiki) {
+            self.pages = tree_order(self.pages.concat([page_of(below)]))
+            let open = self.tree.expanded
+            self.tree = wiki_tree.tree_of(self.pages)
+            self.tree.expanded = open
+            return self.go(Place.Wiki(below.strip_suffix(".md").unwrap_or(below)), cx)
+        }
+        let epic = path.parent(c.path.strip_prefix(self.settings.task_root + "/").unwrap_or(c.path)).unwrap_or("")
+        if let Ok(t) = parse_task(c.path, epic, c.text) {
+            self.tasks.push(t)
+            self.files.push(TaskFile { path: c.path, epic: epic })
+            self.refresh()
+        }
+        return self.go(Place.Board(c.path), cx)
+    }
+
+    // A task's source beside its rendering wants room: the pane widened to
+    // `BOTH_WIDTH` while it is shown so (the user may drag it), its width
+    // given back after.
+    fun fit_pane(var self) {
+        let both = self.pane.task != None && self.pane.editor.mode == editor.Mode.Both
+        if both && self.pane_before == 0.0 && self.pane_at < BOTH_WIDTH as float {
+            self.pane_before = self.pane_at
+            self.pane_at = BOTH_WIDTH as float
+        } else if !both && self.pane_before > 0.0 {
+            self.pane_at = self.pane_before
+            self.pane_before = 0.0
+        }
+    }
+
+    // The editor of what is shown: the wiki's page in the wiki, else the
+    // pane's task (closed: no path).
+    fun editing(self) -> editor.State {
+        return if self.sidebar.section == sidebar.Section.Wiki { self.page.editor } else { self.pane.editor }
+    }
+
+    // The editor's commands (the palette, the shortcuts, the menu): to the
+    // editor shown; a new task or page.
+    fun act_on_file(var self, d: Do, cx: Context<Msg, ()>) -> [Job] {
+        let m = match d {
+            Save => editor.Msg.Save
+            Revert => editor.Msg.Revert
+            ShowAs(mode) => editor.Msg.Show(mode)
+            NewTask => { return self.handle(Msg.NewTask, cx) }
+            NewPage => { return self.new_file.update(new_file.Msg.Open(.Page), cx.map(Msg.NewFile)) }
+            _ => { return [] }
+        }
+        var jobs = if self.sidebar.section == sidebar.Section.Wiki {
+            self.page.update(wiki_page.Msg.Editor(m), cx.map(Msg.Page))
+        } else {
+            self.pane.update(task_pane.Msg.Editor(m), cx.map(Msg.Pane))
+        }
+        jobs.extend(self.after_editors(cx))
+        return jobs
+    }
+
+    // The task `i` read again from `text`, everywhere it shows: the board,
+    // the pane, and its editor when nothing there is unsaved (else the
+    // editor's banner asks whose text to keep).
+    fun replace_text(var self, i: int, text: str) {
+        let t = self.tasks[i]
+        if let Ok(nt) = parse_task(t.path, t.epic, text) {
+            self.tasks[i] = nt
+        }
+        if self.open == t.path {
+            self.pane.show(self.tasks[i])
+            self.on_disk(t.path, text)
+        }
+        self.refresh()
+    }
+
+    // The open task's file holds `text` now, written by the board or seen
+    // on disk: one way into the editor for both.
+    fun on_disk(var self, rel: str, text: str) {
+        if self.pane.editor.path == rel && text != self.pane.editor.base {
+            if self.pane.editor.dirty() {
+                self.pane.editor.theirs = Some(text)
+            } else {
+                self.pane.editor.loaded(text)
+                self.pane.sync()
+            }
+        }
+    }
+
+    // A save of the board's (a card moved): the new stamp kept, or the
+    // change taken back.
+    fun saved(var self, s: Saved, cx: Context<Msg, ()>) -> [Job] {
+        let i = self.tasks.position((t) => t.path == s.path).unwrap_or(-1)
+        match s.result {
+            Ok(stamp) => {
+                self.stamps[s.path] = stamp
+                return [recheck(self.root, self.settings, self.files, self.pages, cx.sender(Msg.Checked))]
+            }
+            Err(e) => {
+                if i >= 0 {
+                    self.replace_text(i, s.was)
+                }
+                self.notice = f"Not saved: {e}"
+            }
+        }
+        return []
+    }
+}

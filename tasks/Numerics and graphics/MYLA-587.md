@@ -2,7 +2,7 @@
 id: MYLA-587
 title: std.vector, std.matrix and std.quaternion
 type: feature
-status: review
+status: done
 priority: high
 labels: [stdlib, numerics, graphics]
 ---
@@ -59,3 +59,5 @@ Reopened for H11 and the false box "`#test` cases on every value-returning funct
 - **M7**: `MatN.inverse` by the determinant, scaled by a power of two where it under- or overflows: the review's singular Mat4 is None, the identity times 1e-200 has its inverse.
 - **The cases**: written by `scripts/gen_std_linalg.py` from Python's numbers. Value-returning functions with a case: vector 20 of 133 → 132 of 134, matrix 10 of 120 → 128 of 129, quaternion 3 of 29 → 29 of 30 (left: the generic `with_spec`, and `Vector.map`, which a test function covers). Module cases, interpreted and `--native`: vector and vector32 176/176, matrix 197/197, matrix32 186/186, quaternion and quaternion32 43/43.
 - The Low items of the review's library list: `Format` takes its spec, `length` and `normalized` far from 1, a JSON `null` as NaN.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

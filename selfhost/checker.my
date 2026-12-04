@@ -10300,6 +10300,53 @@ fun allow_attrs(attrs: [Attribute]) -> [Attribute] {
     return out
 }
 
+// The types a `#preview` function returns (MYLA-1263): lib/ui's own, by
+// their names in the program (the library's modules are `ui$view`,
+// `ui$preview`; a program's own `ui/view.my` is `ui$$view`, loader `own_tag`).
+const PREVIEW_VIEW: str = "ui$view$View"
+const PREVIEW_PREVIEW: str = "ui$preview$Preview"
+
+// The value of a named argument `name: value` (D317), or `e` itself.
+#test(expr_of("y"))[expr_of("y")]
+fun named_arg_value(e: Expr) -> Expr {
+    return match e.kind {
+        ExprKind.Binary(op, n, v) => if op == "%named" { v } else { e },
+        _ => e,
+    }
+}
+
+// Whether `e` is what `#preview`'s argument `name:` takes (MYLA-1263): a
+// whole number above 0 for `width:` and `height:`, an integer or a float
+// literal above 0 for `scale:`.
+#test("width", expr_of("380"))[true]
+#test("width", expr_of("0"))[false]
+#test("width", expr_of("2.0"))[false]
+#test("height", expr_of("-5"))[false]
+#test("scale", expr_of("2"))[true]
+#test("scale", expr_of("1.5"))[true]
+#test("scale", expr_of("0.0"))[false]
+#test("scale", expr_of("'a'"))[false]
+#test("scale", expr_of("k"))[false]
+fun preview_size_ok(name: str, e: Expr) -> bool {
+    return match e.kind {
+        ExprKind.IntLit(v, suffix, is_char, big) => !is_char && big == "" && v > 0 && v <= 100000,
+        ExprKind.FloatLit(lexeme, suffix) => name == "scale" && nonzero_digits(lexeme),
+        _ => false,
+    }
+}
+
+// Whether a float literal's digits, before an exponent, are not all 0.
+#test("0.0")[false]
+#test("0.25")[true]
+#test("0e5")[false]
+fun nonzero_digits(lexeme: str) -> bool {
+    for c in lexeme {
+        if c == 'e' || c == 'E' { return false }
+        if c >= '1' && c <= '9' { return true }
+    }
+    return false
+}
+
 // The `#track_caller` attribute among `attrs`, if any (MYLA-435).
 #test([Attribute { line: 1, col: 1, sp: no_span(), name: "track_caller", args: [], outputs: None, label: "" }])[Some(Attribute { line: 1, col: 1, sp: no_span(), name: "track_caller", args: [], outputs: None, label: "" })]
 #test([Attribute { line: 1, col: 1, sp: no_span(), name: "test", args: [], outputs: None, label: "" }])[None]
@@ -10851,6 +10898,7 @@ impl Checker {
         let is_fun = match decl.kind { DeclKind.FunDecl(fd) => true, _ => false }
         let is_impl = match decl.kind { DeclKind.ImplDecl(a, b, c, d, e, f) => true, _ => false }
         for attr in attrs {
+            self.named_args_only_for_preview(attr)?
             if attr.name == "derive" { continue }
             if attr.name == "allow" {
                 if !is_fun && !is_impl { return Err(terr_at(attr.line, attr.col, attr.sp, "'#allow' stands on a function or an impl block (a struct's or actor's code is in its impl)")) }
@@ -10861,12 +10909,14 @@ impl Checker {
                 match decl.kind { DeclKind.FunDecl(fd) => { self.check_track_caller(fd, attr, "")? }, _ => {} }
                 continue
             }
-            if attr.name != "main" && attr.name != "test" && attr.name != "track_caller" { return Err(terr_at(attr.line, attr.col, attr.sp, format("unknown attribute '#{}'", attr.name))) }
+            if attr.name != "main" && attr.name != "test" && attr.name != "track_caller" && attr.name != "preview" { return Err(terr_at(attr.line, attr.col, attr.sp, format("unknown attribute '#{}'", attr.name))) }
             if !is_fun { return Err(terr_at(attr.line, attr.col, attr.sp, format("attribute '#{}' may only be applied to functions", attr.name))) }
             match decl.kind {
                 DeclKind.FunDecl(fd) => {
                     if fd.type_params.len() > 0 { return Err(terr_at(attr.line, attr.col, attr.sp, format("attribute '#{}' cannot be applied to a generic function (it has no single concrete instantiation)", attr.name))) }
-                    if attr.name == "main" {
+                    if attr.name == "preview" {
+                        self.check_preview(fd, attr)?
+                    } else if attr.name == "main" {
                         match attr.outputs { Some(x) => { return Err(terr_at(attr.line, attr.col, attr.sp, "'#main' takes no arguments")) }, None => {} }
                         if attr.args.len() > 0 { return Err(terr_at(attr.line, attr.col, attr.sp, "'#main' takes no arguments")) }
                         self.mains.push(MainAt { line: fd.line, col: fd.col, sp: fd.sp, name: fd.name, id: decl.id })
@@ -10885,6 +10935,7 @@ impl Checker {
     #test(checker_on("struct P { x: int, y: int }"), fun_of("fun g() { print(1) }"), "App")[Ok(0)]
     fun check_method_attributes(var self, fd: FunData, key: str) -> Result<int32, CheckErr> {
         for attr in fd.attributes {
+            self.named_args_only_for_preview(attr)?
             if attr.name == "allow" {
                 self.check_allow(attr)?
                 continue
@@ -10921,6 +10972,80 @@ impl Checker {
         if key != "" && self.actors.contains(key) { return Err(terr_at(attr.line, attr.col, attr.sp, "'#track_caller' can't stand on an actor's method")) }
         if fd.is_async { return Err(terr_at(attr.line, attr.col, attr.sp, "'#track_caller' can't stand on an async function")) }
         return Ok(0)
+    }
+
+    // A named argument (`width: 380`) is `#preview`'s only (MYLA-1263):
+    // every other attribute's arguments are values.
+    #test(checker_on(""), Attribute { line: 1, col: 1, sp: no_span(), name: "test", args: [expr_of("f(x: 1)")], outputs: None, label: "" })[Ok(0)]
+    fun named_args_only_for_preview(var self, attr: Attribute) -> Result<int32, CheckErr> {
+        if attr.name == "preview" { return Ok(0) }
+        for a in attr.args {
+            if named_arg_name(a) != "" { return Err(terr_at(a.line, a.col, a.sp, format("'#{}' takes no named argument ('{}:')", attr.name, named_arg_name(a)))) }
+        }
+        return Ok(0)
+    }
+
+    // `#preview` (MYLA-1263, the proposed D364) on the function `fd`: an
+    // optional title, a string, first; then `width:` and `height:`, whole
+    // points, and `scale:`, each at most once and above 0; once on a
+    // function without parameters, not async, whose result is lib/ui's
+    // `View` or `Preview`, known by its identity, not its spelling (the
+    // generic case is refused before). `myla preview` runs it; the other
+    // commands only check it.
+    #test(checker_on("struct View { n: int }\nfun v() -> View { return View { n: 1 } }"), fun_of("fun v() -> View { return View { n: 1 } }"), Attribute { line: 1, col: 1, sp: no_span(), name: "preview", args: [], outputs: None, label: "" })[Err(with_notes(terr_at(1, 1, no_span(), "'#preview' stands on a function that returns lib/ui's 'View' or 'Preview', not 'View'"), [Note { label: "help", msg: "this 'View' is the program's own type: lib/ui's is 'ui.View' ('import ui')", line: 0, col: 0, sp: no_span() }]))]
+    #test(checker_on("fun n() -> int { return 1 }"), fun_of("fun n() -> int { return 1 }"), Attribute { line: 1, col: 1, sp: no_span(), name: "preview", args: [], outputs: None, label: "" })[Err(terr_at(1, 1, no_span(), "'#preview' stands on a function that returns lib/ui's 'View' or 'Preview', not 'int32'"))]
+    #test(checker_on("fun n(k: int) -> int { return k }"), fun_of("fun n(k: int) -> int { return k }"), Attribute { line: 1, col: 1, sp: no_span(), name: "preview", args: [], outputs: None, label: "" })[Err(terr_at(1, 1, no_span(), "'#preview' stands on a function without parameters: 'n' takes 1"))]
+    fun check_preview(var self, fd: FunData, attr: Attribute) -> Result<int32, CheckErr> {
+        match attr.outputs {
+            Some(x) => { return Err(terr_at(attr.line, attr.col, attr.sp, "'#preview' takes no expected value: it is '#preview(\"Title\", width: 380, height: 520, scale: 2)'")) },
+            None => {},
+        }
+        for a in fd.attributes {
+            if a.name == "preview" && (a.line != attr.line || a.col != attr.col) {
+                if a.line < attr.line || (a.line == attr.line && a.col < attr.col) { return Err(terr_at(attr.line, attr.col, attr.sp, "'#preview' is given twice: a function is one preview")) }
+            }
+        }
+        var named: [str] = []
+        var i = 0
+        for a in attr.args {
+            let name = named_arg_name(a)
+            if name == "" {
+                if i > 0 { return Err(terr_at(a.line, a.col, a.sp, "'#preview' takes a title first, then 'width:', 'height:' and 'scale:'")) }
+                match a.kind {
+                    ExprKind.StrLit(s) => {},
+                    _ => { return Err(terr_at(a.line, a.col, a.sp, "'#preview''s title is a string literal: '#preview(\"Title\")'")) },
+                }
+            } else {
+                if name != "width" && name != "height" && name != "scale" { return Err(terr_at(a.line, a.col, a.sp, format("'#preview' has no argument '{}:': it takes a title, 'width:', 'height:' and 'scale:'", name))) }
+                if contains_str(named, name) { return Err(terr_at(a.line, a.col, a.sp, format("'#preview' is given '{}:' twice", name))) }
+                named.push(name)
+                if !preview_size_ok(name, named_arg_value(a)) {
+                    let what = if name == "scale" { "a number above 0 (a literal: 'scale: 2')" } else { "a whole number of points above 0" }
+                    return Err(terr_at(a.line, a.col, a.sp, format("'#preview''s '{}:' is {}", name, what)))
+                }
+            }
+            i += 1
+        }
+        if fd.params.len() > 0 { return Err(terr_at(attr.line, attr.col, attr.sp, format("'#preview' stands on a function without parameters: '{}' takes {}", fd.name, fd.params.len()))) }
+        if fd.is_async { return Err(terr_at(attr.line, attr.col, attr.sp, "'#preview' can't stand on an async function")) }
+        let fi = self.func_idx(fd.name)
+        if fi < 0 { return Ok(0) }
+        let ret = match self.functions[fi].ret {
+            Some(t) => t,
+            None => Type.TTuple([]),
+        }
+        if has_error(ret) { return Ok(0) }
+        let tn = match ret {
+            Type.TStruct(n, args) => n,
+            _ => "",
+        }
+        if tn == PREVIEW_VIEW || tn == PREVIEW_PREVIEW { return Ok(0) }
+        let e = terr_at(attr.line, attr.col, attr.sp, format("'#preview' stands on a function that returns lib/ui's 'View' or 'Preview', not '{}'", unqualified(type_name(ret))))
+        let shown = unqualified(tn)
+        if shown == "View" || shown == "Preview" {
+            return Err(with_notes(e, [Note { label: "help", msg: format("this '{}' is the program's own type: lib/ui's is 'ui.{}' ('import ui')", shown, shown), line: 0, col: 0, sp: no_span() }]))
+        }
+        return Err(e)
     }
 
     // `#allow(name, …)` (D161): each argument a warning's name, or

@@ -2,7 +2,7 @@
 id: MYLA-833
 title: "std.http: a response sent to a slow reader holds its worker; park it instead"
 type: bug
-status: review
+status: done
 priority: medium
 labels: [std, http, runtime]
 ---
@@ -36,3 +36,5 @@ Accepted by the owner on 2026-11-19 as D308.
 - **Suites**: test_http (with the new test), test_router and test_reactor_scaling pass (30 tests, 312 s); std.http's cases 312/312 interpreted and `--native`, 316/316 with MYLA-841's and -842's under Wine; `poll_ms`'s cases changed for `write_ms`.
 - **Targets**: `scripts/test-target.py aarch64-linux` passes test_http (321 s under qemu), test_router, test_reactor_scaling, test_net, test_fs and the primitives' suites (7 of 7). Under Wine (x86_64-windows), `test_idle_non_reading_and_slow_handled_connections` failed 3 of 3 (its built server's holders got the whole 8 MiB): the test waits until the server's process has one socket left (`/proc/<pid>/fd`) before its holders read, and Wine keeps a socket parked on the reactor (associated with the completion port) in its server, not always among the program's descriptors, so the count fell at once and the holders read while their responses waited parked, which is progress. A probe with the server's own log showed the parked responses dropped by the keeper at their time limit. Under Wine the test now waits 2 s instead (write_ms 300 and a keeper's look); BASE passed it 3 of 3 and this branch passes it 3 of 3 so. Windows has no `/proc`; what a parked send does there only CI's `windows-latest` job (the runner's `net/…` and `http/…` cases) shows.
 - The room past which a worker sends a response itself has no burn test: one would need slow readers that keep reading within `write_ms` for longer than the test should take.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

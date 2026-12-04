@@ -2,7 +2,7 @@
 id: MYLA-970
 title: "std.imgproc, tier B: contours, Hough, features, homographies, optical flow"
 type: feature
-status: review
+status: done
 priority: low
 labels: [stdlib, images, vision]
 ---
@@ -36,3 +36,5 @@ On branch `stdlib/MYLA-970` (from `claude/stdlib-image-vision-plan-gm6jy5` at fb
 - Private helpers to be replaced: none from other lanes. `pyr_down_gray` duplicates `pyr_down` for a gray `Image8` in integers (asserted equal in `motion`); tier A's generic `pyr_down` takes 60 ms at 1 MP where this takes about 4, so `pyr_down` could use it for `Image8` later.
 - Outside the owned files: the `std.imgproc` row of [[Language/Standard-library]], the `std.imgproc` section of both copies of the skill's `reference/stdlib.md` (identical), `examples/page_scan.my` and its registrations; and in `tests/burn/test_examples_run.py` a missing `),` after `draw_chart.my`'s expected output (lost in the MYLA-967 merge: the file didn't parse at fbfa00a), restored.
 - Left as they are: ORB's pattern is a seeded Gaussian one, not OpenCV's learnt table (documented); `hough_circles`' radius estimate and refinement are this module's own (Kåsa's fit), not OpenCV's; `approx_poly`'s start differs from OpenCV's (corners agree, the burn test checks them geometrically).
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

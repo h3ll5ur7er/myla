@@ -1,7 +1,7 @@
 {
   "name": "myla-language-support",
   "displayName": "Myla",
-  "description": "Myla for VS Code: highlighting, snippets, the Myla language server, run/test/build commands and a gdb debugger.",
+  "description": "Myla for VS Code: highlighting, snippets, the Myla language server, run/test/build commands, a gdb debugger and a live preview of lib/ui views.",
   "version": "0.1.0",
   "publisher": "h3ll5ur7er",
   "license": "MIT",
@@ -19,7 +19,8 @@
     "language server",
     "debugger",
     "gdb",
-    "syntax highlighting"
+    "syntax highlighting",
+    "preview"
   ],
   "engines": {
     "vscode": "^1.91.0"
@@ -32,12 +33,13 @@
   "main": "./out/extension.js",
   "activationEvents": [
     "onDebugResolve:myla",
-    "onDebugDynamicConfigurations:myla"
+    "onDebugDynamicConfigurations:myla",
+    "onWebviewPanel:myla.preview"
   ],
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "In an untrusted workspace, the settings that name programs to run (the language server, the myla CLI, gdb) are taken from your user settings only.",
+      "description": "In an untrusted workspace, the settings that name programs to run (the language server, the myla CLI, gdb) are taken from your user settings only, and the preview, which builds and runs the workspace's code, doesn't start.",
       "restrictedConfigurations": [
         "myla.serverPath",
         "myla.cliPath",
@@ -108,6 +110,18 @@
         "command": "myla.showOutput",
         "title": "Show Output",
         "category": "Myla"
+      },
+      {
+        "command": "myla.openPreview",
+        "title": "Open Preview",
+        "category": "Myla",
+        "icon": "$(open-preview)"
+      },
+      {
+        "command": "myla.openPreviewToSide",
+        "title": "Open Preview to the Side",
+        "category": "Myla",
+        "icon": "$(open-preview)"
       }
     ],
     "menus": {
@@ -144,6 +158,22 @@
         {
           "command": "myla.debugFile",
           "when": "editorLangId == myla"
+        },
+        {
+          "command": "myla.openPreview",
+          "when": "editorLangId == myla"
+        },
+        {
+          "command": "myla.openPreviewToSide",
+          "when": "editorLangId == myla"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "myla.openPreviewToSide",
+          "when": "resourceLangId == myla && resourceScheme == file",
+          "group": "navigation",
+          "alt": "myla.openPreview"
         }
       ]
     },
@@ -342,6 +372,46 @@
           ],
           "default": "off",
           "description": "Trace the communication between VS Code and the Myla language server."
+        },
+        "myla.preview.rebuildOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Check, build and restart an open preview when its file is saved."
+        },
+        "myla.preview.defaultScale": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "1",
+            "2"
+          ],
+          "enumDescriptions": [
+            "The display's pixel ratio, rounded to 1 or 2.",
+            "One pixel a point.",
+            "Two pixels a point: sharp on a high-density display."
+          ],
+          "default": "auto",
+          "description": "The pixels per point a new preview panel starts with; the panel's toolbar changes it."
+        },
+        "myla.preview.theme": {
+          "type": "string",
+          "enum": [
+            "follow",
+            "light",
+            "dark"
+          ],
+          "enumDescriptions": [
+            "Light or dark as VS Code's color theme is.",
+            "Always light.",
+            "Always dark."
+          ],
+          "default": "follow",
+          "description": "The theme a new preview panel shows its views in; the panel's toolbar changes it."
+        },
+        "myla.preview.font": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "A font file (`.ttf`, `.otf`, `.ttc`) the preview draws its text with (`myla preview --font`). Empty: the system's default family, else a bitmap font. `${workspaceFolder}`, `${userHome}` and `~` are expanded."
         }
       }
     }
@@ -350,11 +420,13 @@
     "vscode:prepublish": "npm run build",
     "build": "node esbuild.mjs",
     "watch": "node esbuild.mjs --watch",
-    "typecheck": "tsc -p .",
+    "typecheck": "tsc -p . && tsc -p src/preview/webview",
     "lint": "eslint .",
     "pretest": "npm run build",
     "test": "node --experimental-strip-types --test \"test/**/*.test.ts\"",
     "test:unit": "node --experimental-strip-types --test \"test/unit/*.test.ts\"",
+    "pretest:browser": "npm run build",
+    "test:browser": "node --experimental-strip-types --test test/browser/preview.browser.mjs",
     "package": "vsce package"
   },
   "dependencies": {

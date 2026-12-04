@@ -1,0 +1,167 @@
+// The components' previews (`myla preview src/views/previews.my`), on
+// sample data: a card in each of its states, a column short and long, the
+// sidebar, the task pane, the wiki's tree and a page, the whole window in
+// the light and dark looks on the fixture repository. The samples are
+// functions the picture tests use too.
+
+import ui
+from ui import View, Preview, vstack, hstack, light, dark, preview, preview_view, INFINITY
+from core.task import Task, parse_task
+from core.wiki import Page, page_of, tree_order
+from core.store import load_board
+from app.model import App, app_at, app_of
+import views.column as column
+import views.board as board
+import views.sidebar as sidebar
+import views.task_pane as task_pane
+import views.editor as editor
+from core.workflow import sample_settings
+import views.wiki_tree as wiki_tree
+from views.card import CardInfo, card, card_of
+
+// A task of the samples, read from text as a file would be.
+pub fun sample_task(id: str, title: str, type: str, status: str, priority: str, labels: str, boxes: str) -> Task {
+    let text = f"---\nid: {id}\ntitle: \"{title}\"\ntype: {type}\nstatus: {status}\npriority: {priority}\nlabels: [{labels}]\n---\nWhy it matters, in a sentence or two. See [[DEMO-2]] and [[Guide]].\n\n{boxes}\n"
+    return parse_task(f"tasks/Board/{id}.md", "Board", text).expect("sample")
+}
+
+// Cards in each of their states: plain, ticked through, with a finding,
+// with a long title and many labels, without type or priority.
+pub fun sample_cards() -> [CardInfo] {
+    return [
+        card_of(sample_task("DEMO-2", "Show the workflow's columns side by side", "feature", "todo", "high", "ui, board", "- [x] a\n- [ ] b"), 0),
+        card_of(sample_task("DEMO-3", "Build cards only where they show", "improvement", "todo", "medium", "performance", "- [x] a\n- [x] b"), 0),
+        card_of(sample_task("DEMO-5", "board: count the boxes on a card", "bug", "todo", "urgent", "", "- [ ] a"), 2),
+        card_of(sample_task("DEMO-6", "A very long title that a card has to cut somewhere, because it goes on and on about the board", "chore", "todo", "low", "board, docs, long-label-name, another", ""), 0),
+        card_of(sample_task("DEMO-9", "Neither a type nor a priority", "", "todo", "", "", ""), 0),
+    ]
+}
+
+// A column of `n` cards, the second selected.
+pub fun sample_column(n: int) -> column.State {
+    let base = sample_cards()
+    var cards: [CardInfo] = []
+    for i in 0..n {
+        var c = base[i % base.len()]
+        c.key = f"{c.key}#{i}"
+        c.id = f"DEMO-{100 + i}"
+        cards.push(c)
+    }
+    var s = column.column_of("todo", cards)
+    if n > 1 {
+        s.selected = [cards[1].key]
+    }
+    return s
+}
+
+pub fun sample_sidebar() -> sidebar.State {
+    var s = sidebar.sidebar_of("Demo")
+    s.epics = [("", 1), ("Board", 5), ("Editor", 6)]
+    s.total = 12
+    s.epic = Some("Board")
+    s.status = "12 tasks, 5 pages, 15 findings"
+    return s
+}
+
+pub fun sample_pane() -> task_pane.State {
+    var p = task_pane.empty_pane()
+    let t = sample_task("DEMO-5", "board: count the boxes on a card", "improvement", "done", "medium", "board", "- [x] Count them\n- [ ] Show them")
+    p.open("", t, sample_settings(), ["board", "docs", "ui"], editor.Mode.Rendered, (r) => r == "Guide")
+    p.findings = ["tasks/Board/DEMO-5.md: warning: done with 1 unticked item", "tasks/Board/DEMO-5.md: warning: done without an '## Evidence' heading"]
+    return p
+}
+
+pub fun sample_tree() -> wiki_tree.State {
+    var t = wiki_tree.tree_of(tree_order(["Home.md", "Guide.md", "Guide/Workflow.md", "Guide/Keyboard.md", "Notes-and-ideas.md"].map<Page>(page_of)))
+    t.reveal("Guide/Workflow")
+    return t
+}
+
+// The app on the fixture repository, from the project's folder or the
+// repository's root; an empty app where it isn't found.
+pub fun sample_app(open: str, wiki: bool) -> App {
+    for root in ["tests/fixtures/repo", "examples/genbeya_lite/tests/fixtures/repo"] {
+        if let Ok(b) = load_board(root) {
+            var a = app_of(b)
+            if open.len() > 0 {
+                a.open_task(open)
+            }
+            if wiki {
+                a.sidebar.section = sidebar.Section.Wiki
+                a.tree.reveal("Home")
+            }
+            return a
+        }
+    }
+    return app_at(".")
+}
+
+#preview("Cards", width: 260, height: 560)
+fun cards() -> View {
+    let cs = sample_cards()
+    return vstack(spacing: 8) {
+        for i in 0..cs.len() {
+            card(cs[i], i == 1)
+        }
+    }
+    .padding(10)
+    .fill(alignment: .Top)
+    .background(.Window)
+}
+
+#preview("A short column", width: 260, height: 400)
+fun short_column() -> Preview {
+    return preview(sample_column(2), ())
+}
+
+#preview("A long column", width: 260, height: 600)
+fun long_column() -> Preview {
+    return preview(sample_column(600), ())
+}
+
+#preview("The board", width: 900, height: 500)
+fun the_board() -> Preview {
+    var b = board.board_of(["todo", "in-progress", "review"])
+    b.columns[0] = sample_column(40)
+    b.columns[1] = sample_column(2)
+    b.columns[1].status = "in-progress"
+    b.columns[2].status = "review"
+    return preview(b, ())
+}
+
+#preview("The sidebar", width: 210, height: 600)
+fun the_sidebar() -> Preview {
+    return preview(sample_sidebar(), ())
+}
+
+#preview("The task pane", width: 380, height: 640)
+fun the_task_pane() -> Preview {
+    return preview(sample_pane(), ())
+}
+
+#preview("The task pane, dark", width: 380, height: 640)
+fun the_task_pane_dark() -> Preview {
+    return preview(sample_pane(), ()).theme(dark())
+}
+
+#preview("The wiki's tree", width: 240, height: 300)
+fun the_wiki_tree() -> Preview {
+    return preview(sample_tree(), ())
+}
+
+#preview("The window", width: 1280, height: 800)
+fun the_window() -> Preview {
+    return preview(sample_app("tasks/Editor/DEMO-7.md", false), ())
+}
+
+#preview("The window, dark", width: 1280, height: 800)
+fun the_window_dark() -> Preview {
+    var a = sample_app("tasks/Board/DEMO-2.md", false)
+    a.sidebar.dark = true
+    return preview(a, ())
+}
+
+#preview("The wiki", width: 1280, height: 800)
+fun the_wiki() -> Preview {
+    return preview(sample_app("", true), ())
+}

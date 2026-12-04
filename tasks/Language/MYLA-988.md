@@ -2,7 +2,7 @@
 id: MYLA-988
 title: "`if` and `for` as elements of a list literal"
 type: feature
-status: review
+status: done
 priority: medium
 labels: [language, parser, gui]
 ---
@@ -33,3 +33,5 @@ Proposed:
 - **Grammar.** `grammar/myla.ebnf` and [[Language/Grammar]]: `list_element`, `list_if`, `list_for`, `element_block`, with `@conflict list_if if_expr`, `@conflict list_if`, `@conflict statement element_block`, `@conflict block element_block`, and `@restrict element_block if_expr match_expr` (a sampled `{ if … else { } + 1 }` reads as a statement, as in any block). The self-hosted parser accepts 4 × 2,500 samples; `tree-sitter generate` takes the grammar and the generated parser reads the test's program (all but its leading-dot line, [[MYLA-993]]). **The tree-sitter files must be regenerated** (`scripts/gen_treesitter.sh`; `grammar.js`, `src/` not committed). `test_grammar` passes with them regenerated.
 - **Suites run** (2026-12-02, one at a time): `test_list_elements` 2/2, `test_line_continuation` 4/4, `test_grammar` 10, `test_selfhost_parser` 13, `test_error_corpus` 391, `test_doc_blocks` 5, `test_literal_columns`, `test_if_expression`: OK. `scripts/bootstrap.sh`: byte-identical fixed point; `selfhost/embedded_std.my` unchanged. The compiler and `lib/std/` don't use the form (D207).
 - **Docs.** [[Language/Collections-and-strings]] (the rules, a tested example, the two limits), the skill's habits table (`if` without `else`) and `reference/syntax.md`'s literal row, both copies. Follow-up: [[MYLA-996]] (the checker types the accumulator itself, which removes the witness and both limits).
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

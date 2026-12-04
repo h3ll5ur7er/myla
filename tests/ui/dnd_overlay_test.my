@@ -1,0 +1,311 @@
+// Drag and drop with the overlay layer (MYLA-1304, MYLA-1303, MYLA-1350):
+// a drag puts a tooltip away; a secondary click on a draggable opens its
+// context menu and drags nothing; a drag inside a modal dialog finds only
+// the dialog's targets, and one can't start behind it; Escape during a drag
+// over an open popover ends the drag and leaves the popover; no shortcut
+// fires during a drag; the picture of a drag is the layer's floating view,
+// above an open dialog. And split panes, tabs and a tree inside a dialog
+// and a popover (MYLA-1305). Trees and numbers, on both runners.
+
+import std.test as t
+from std.window import Event, Button, Key, modifiers
+import ui
+from ui.geometry import rect
+from ui import by, Role, Model, Context, Job, View, SplitKeep, vstack, hstack, text, button, item, split, tabs, tab, tree
+
+pub enum Msg {
+    Dialog(bool)
+    Pop(bool)
+    Moved(str)
+    Menu(str)
+    Hit
+    Page(int)
+    Pick(str)
+}
+
+pub struct Mix {
+    dialog: bool,
+    pop: bool,
+    moved: str,
+    menu: str,
+    hits: int,
+    page: int,
+    picked: str,
+}
+
+pub fun mix() -> Mix {
+    return Mix { dialog: false, pop: false, moved: "", menu: "", hits: 0, page: 0, picked: "" }
+}
+
+fun card(name: str) -> View {
+    return text(name).padding(6).background(.Control).id(name)
+}
+
+fun bin(name: str, cx: Context<Msg, ()>) -> View {
+    return text(name)
+        .frame(width: 90, height: 50)
+        .background(.Surface)
+        .drop_target(accepts: (p) => p.kind == "card", on_drop: (p, at) => cx.send(Msg.Moved(f"{name}:{p.text}")))
+        .id(name)
+}
+
+impl Model<Msg, ()> for Mix {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Dialog(b) => { self.dialog = b }
+            Pop(b) => { self.pop = b }
+            Moved(s) => { self.moved = s }
+            Menu(s) => { self.menu = s }
+            Hit => { self.hits += 1 }
+            Page(n) => { self.page = n }
+            Pick(k) => { self.picked = k }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 12, alignment: .Leading) {
+            hstack(spacing: 12, alignment: .Top) {
+                card("c1")
+                    .tooltip("A card")
+                    .context_menu() { item("Rename", cx.send(Msg.Menu("rename"))) }
+                    .draggable("card", "c1")
+                bin("bin", cx)
+                text("Anchor").id("anchor").popover(is_presented: cx.bind(self.pop, Msg.Pop)) {
+                    vstack(spacing: 8) {
+                        card("p1").draggable("card", "p1")
+                        text("In the popover")
+                    }
+                    .padding(8)
+                }
+            }
+            button("Open", cx.send(Msg.Dialog(true))).dialog(is_presented: cx.bind(self.dialog, Msg.Dialog)) {
+                vstack(spacing: 8, alignment: .Leading) {
+                    card("c2").draggable("card", "c2")
+                    bin("inner", cx)
+                    button("Close", cx.send(Msg.Dialog(false)))
+                }
+                .padding(12)
+            }
+        }
+        .padding(10)
+        .shortcut("ctrl+k", cx.send(Msg.Hit))
+        .fill(alignment: .TopLeading)
+    }
+}
+
+pub fun app_of(m: Mix) -> ui.TestApp<Mix, Msg, ()> {
+    return ui.test(m, ()).size(420, 300)
+}
+
+#test
+async fun a_drag_puts_a_tooltip_away() {
+    var app = app_of(mix())
+    await app.hover(by.id("c1"))
+    app.advance(600)
+    t.expect(app.exists(by.role(Role.Tooltip)))
+    await app.drag_over(by.id("c1"), by.id("bin"))
+    t.expect(!app.exists(by.role(Role.Tooltip)))
+    // resting during the drag shows none
+    app.advance(1000)
+    t.expect(!app.exists(by.role(Role.Tooltip)))
+    await app.drop_held()
+    t.expect_eq(app.model().moved, "bin:c1")
+    // a pending one goes too
+    var b = app_of(mix())
+    await b.hover(by.id("c1"))
+    app.advance(300)
+    await b.drag_over(by.id("c1"), by.id("bin"))
+    b.advance(1000)
+    t.expect(!b.exists(by.role(Role.Tooltip)))
+}
+
+#test
+async fun a_secondary_click_on_a_draggable_opens_its_menu() {
+    var app = app_of(mix())
+    await app.secondary_press(by.id("c1"))
+    t.expect(app.exists(by.role(Role.Menu)))
+    t.expect(!app.tree().contains("dragging"))
+    await app.press(by.label("Rename"))
+    t.expect_eq(app.model().menu, "rename")
+    t.expect_eq(app.model().moved, "")
+}
+
+#test
+async fun a_modal_dialog_confines_a_drag() {
+    var app = app_of(mix())
+    await app.press(by.label("Open"))
+    t.expect(app.exists(by.role(Role.Dialog)))
+    // over the bin behind the dialog: nothing takes it
+    await app.drag_over(by.id("c2"), by.id("bin"))
+    t.expect(app.tree().contains("dragging"))
+    t.expect_eq(app.rt.ui.scroll.dnd.over, 0)
+    // the picture is above the dialog: the last nodes drawn are its
+    let last = app.rt.nodes[app.rt.nodes.len() - 1]
+    t.expect(last.hidden && last.eid >= 1500000000)
+    await app.drop_held()
+    t.expect_eq(app.model().moved, "")
+    await app.drag(by.id("c2"), by.id("inner"))
+    t.expect_eq(app.model().moved, "inner:c2")
+    // a press behind the dialog starts nothing
+    await app.drag(by.id("c1"), by.id("inner"))
+    t.expect_eq(app.model().moved, "inner:c2")
+    t.expect(app.exists(by.role(Role.Dialog)))
+}
+
+#test
+async fun escape_during_a_drag_over_a_popover_ends_the_drag() {
+    var m = mix()
+    m.pop = true
+    var app = app_of(m)
+    t.expect(app.exists(by.text("In the popover")))
+    await app.drag_over(by.id("p1"), by.id("bin"))
+    t.expect(app.tree().contains("drop = \"accepts\" #bin"))
+    await app.key(.Escape)
+    t.expect(!app.tree().contains("dragging"))
+    t.expect(app.model().pop)
+    t.expect(app.exists(by.text("In the popover")))
+    await app.drop_held()
+    t.expect_eq(app.model().moved, "")
+    // a second Escape is the popover's
+    await app.key(.Escape)
+    t.expect(!app.model().pop)
+}
+
+#test
+async fun no_shortcut_fires_during_a_drag() {
+    var app = app_of(mix())
+    let ctrl = modifiers(false, true, false, false)
+    await app.key(.Char('k'), ctrl)
+    t.expect_eq(app.model().hits, 1)
+    await app.drag_over(by.id("c1"), by.id("bin"))
+    await app.key(.Char('k'), ctrl)
+    t.expect_eq(app.model().hits, 1)
+    await app.drop_held()
+    await app.key(.Char('k'), ctrl)
+    t.expect_eq(app.model().hits, 2)
+}
+
+// ---- containers in a dialog and a popover ---------------------------------------
+
+struct Folder {
+    id: str,
+    kids: [Folder],
+}
+
+fun folders() -> [Folder] {
+    return [Folder { id: "docs", kids: [Folder { id: "UI", kids: [] }, Folder { id: "Types", kids: [] }] }, Folder { id: "tasks", kids: [] }]
+}
+
+struct Shell {
+    dialog: bool,
+    pop: bool,
+    page: int,
+    picked: str,
+}
+
+impl Model<Msg, ()> for Shell {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Dialog(b) => { self.dialog = b }
+            Pop(b) => { self.pop = b }
+            Page(n) => { self.page = n }
+            Pick(k) => { self.picked = k }
+            _ => {}
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        let inside = split(axis: .Horizontal, at: 120.0, keep: SplitKeep.Leading) {
+            tree(folders(), (f) => f.kids, (f) => f.id) { (f) => text(f"{f.id}/") }
+                .row_height(24)
+                .selection(cx.bind(self.picked, Msg.Pick))
+                .id("files")
+                .frame(min_width: 80)
+            tabs(selection: cx.bind(self.page, Msg.Page)) {
+                tab(0, "One") { text("First page") }
+                tab(1, "Two") { text("Second page") }
+            }
+            .frame(min_width: 80)
+        }
+        .frame(width: 300, height: 160)
+        .id("inside")
+        return hstack(spacing: 20, alignment: .Top) {
+            button("Open", cx.send(Msg.Dialog(true))).dialog(is_presented: cx.bind(self.dialog, Msg.Dialog)) { inside }
+            text("Tabs").popover(is_presented: cx.bind(self.pop, Msg.Pop)) {
+                tabs(selection: cx.bind(self.page, Msg.Page)) {
+                    tab(0, "A") { text("Page A") }
+                    tab(1, "B") { text("Page B") }
+                }
+                .frame(width: 160, height: 80)
+                .id("poptabs")
+            }
+        }
+        .padding(10)
+        .fill(alignment: .TopLeading)
+    }
+}
+
+fun grip_rect(a: ui.TestApp<Shell, Msg, ()>) -> ui.Rect {
+    var app = a
+    for s in app.nodes() {
+        if s.tag == "splitter" {
+            return s.rect
+        }
+    }
+    t.fail("no splitter")
+    return rect(0.0, 0.0, 0.0, 0.0)
+}
+
+fun splitter(a: ui.TestApp<Shell, Msg, ()>) -> str {
+    var app = a
+    for s in app.nodes() {
+        if s.tag == "splitter" {
+            return s.value
+        }
+    }
+    return ""
+}
+
+#test
+async fun containers_in_a_dialog_and_a_popover() {
+    var app = ui.test(Shell { dialog: true, pop: false, page: 0, picked: "" }, ()).size(480, 320)
+    let d = app.find(by.role(Role.Dialog)).rect
+    let s = app.find(by.id("inside")).rect
+    t.expect(s.x >= d.x && s.y >= d.y && s.max_x() <= d.max_x() && s.max_y() <= d.max_y())
+    t.expect_eq(splitter(app), "120")
+    // the tree's mark, the tab and the divider take the pointer and the keys
+    await app.press(by.label("docs"))
+    t.expect_eq(app.count(by.role(Role.Row)), 4)
+    await app.press(by.text("UI/"))
+    t.expect_eq(app.model().picked, "UI")
+    await app.key(.Left)
+    t.expect_eq(app.model().picked, "docs")
+    await app.press(by.label("Two"))
+    t.expect_eq(app.model().page, 1)
+    t.expect(app.exists(by.text("Second page")))
+    // the tree has the focus; Tab (kept in the dialog) goes on to the bar
+    await app.key(.Tab)
+    t.expect(app.find(by.role(Role.TabList)).focused)
+    await app.key(.Left)
+    t.expect_eq(app.model().page, 0)
+    let g = grip_rect(app)
+    await app.pointer_to(g.x + g.width / 2.0, g.y + g.height / 2.0)
+    await app.send(Event.PointerButton(Button.Left, true, g.x + g.width / 2.0, g.y + g.height / 2.0))
+    await app.send(Event.PointerButton(Button.Left, false, g.x + g.width / 2.0, g.y + g.height / 2.0))
+    await app.key(.Right)
+    t.expect_eq(splitter(app), "130")
+    // Tab stays in the dialog
+    await app.key(.Tab)
+    await app.key(.Tab)
+    await app.key(.Tab)
+    t.expect(app.exists(by.role(Role.Dialog)))
+    // tabs in a popover
+    var p = ui.test(Shell { dialog: false, pop: true, page: 0, picked: "" }, ()).size(480, 320)
+    t.expect(p.exists(by.text("Page A")))
+    await p.press(by.label("B"))
+    t.expect_eq(p.model().page, 1)
+    t.expect(p.exists(by.text("Page B")))
+    t.expect(p.model().pop)
+}

@@ -1,0 +1,28 @@
+// The board check on the fixture repository against what
+// `scripts/check_tasks.py --root tests/fixtures/repo` printed for it
+// (`tests/fixtures/check_expected.txt`): the same errors and warnings, in
+// the same order, and the same count of tasks by state. The burn suite
+// compares the two on this repository's own board.
+
+import std.fs as fs
+import std.path as path
+from core.store import read_settings, task_files, read_sources, wiki_pages, index_of
+from core.check import check_board, summary
+from .fixture import fixture_root
+
+#test
+fun the_fixture_s_findings_are_the_script_s() {
+    let root = fixture_root()
+    let s = read_settings(root).expect("settings")
+    let files = task_files(root, s).expect("files")
+    let r = check_board(s, read_sources(root, files), index_of(root, s, wiki_pages(root, s).expect("pages")))
+    let want = fs.read_to_string(path.join(path.parent(root).unwrap_or("."), "check_expected.txt")).expect("pin").lines()
+    // the findings, then the script's summary
+    let got = r.findings.map<str>((f) => f.text).concat(summary(s, r))
+    for i in 0..got.len() {
+        assert(i < want.len() && got[i] == want[i], f"line {i + 1}: {got[i]}")
+    }
+    assert(got.len() == want.len())
+    assert(r.errors().len() == 9, f"{r.errors().len()} errors")
+    assert(r.warnings().len() == 6, f"{r.warnings().len()} warnings")
+}

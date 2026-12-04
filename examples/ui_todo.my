@@ -1,6 +1,7 @@
 // A to-do list (MYLA-1184): a text field bound to the model, rows keyed by
-// their item's id (each with a toggle and a remove button), a count, a
-// clear button disabled when there is nothing to clear. Run with `show` it
+// their item's id (each with a toggle and a remove button, dragged to
+// another row's place to reorder them, MYLA-1304), a count, a clear button
+// disabled when there is nothing to clear. Run with `show` it
 // opens a real window; with `png <file>` it writes the headless picture
 // after a scripted session; without, it prints the semantic tree.
 //
@@ -15,6 +16,9 @@ from ui.app import Model, Context, Job, context_for_tests
 from ui.view import View, text, vstack, hstack, button, spacer, divider, for_each
 from ui.controls import toggle, text_field
 from ui.theme import Font, Color
+from ui.preview import Preview, preview
+from ui.test import test as driver
+import ui.by as by
 
 #derive(Eq)
 pub struct Item {
@@ -30,6 +34,7 @@ pub enum Msg {
     SetDone(int, bool)
     Remove(int)
     ClearDone
+    Move(str, int)
 }
 
 #derive(Eq)
@@ -72,6 +77,7 @@ impl Model<Msg, ()> for Todo {
             }
             Remove(id) => { self.items = self.items.filter((it) => it.id != id) }
             ClearDone => { self.items = self.items.filter((it) => !it.done) }
+            Move(id, to) => { self.items = moved(self.items, id, to) }
         }
         return []
     }
@@ -87,11 +93,16 @@ impl Model<Msg, ()> for Todo {
                     .disabled(self.draft.trim().len() == 0)
             }
             divider()
-            for_each(self.items, (it) => it.id) { (it) =>
+            // each row dragged onto another takes that row's place
+            for i in 0..self.items.len() {
+                let it = self.items[i]
                 hstack {
                     toggle(it.title, cx.bind(it.done, (d) => Msg.SetDone(it.id, d)))
                     button("Remove", cx.send(Msg.Remove(it.id)))
                 }
+                .draggable("todo", f"{it.id}")
+                .drop_target(accepts: (p) => p.kind == "todo", on_drop: (p, at) => cx.send(Msg.Move(p.text, i)))
+                .key(f"{it.id}")
             }
             if self.items.len() == 0 {
                 text("Nothing to do").foreground(.SecondaryText)
@@ -110,6 +121,41 @@ impl Model<Msg, ()> for Todo {
     }
 }
 
+// The items with the one of id `id` (its text) moved to the index `to`.
+#test([Item { id: 1, title: "a", done: false }, Item { id: 2, title: "b", done: false }], "1", 1)[[Item { id: 2, title: "b", done: false }, Item { id: 1, title: "a", done: false }]]
+#test([Item { id: 1, title: "a", done: false }], "9", 0)[[Item { id: 1, title: "a", done: false }]] // no such item
+fun moved(items: [Item], id: str, to: int) -> [Item] {
+    var rest: [Item] = []
+    var found: [Item] = []
+    for it in items {
+        if f"{it.id}" == id {
+            found.push(it)
+        } else {
+            rest.push(it)
+        }
+    }
+    if found.len() == 0 {
+        return items
+    }
+    rest.insert(to.clamp(0, rest.len()), found[0])
+    return rest
+}
+
+// A preview (MYLA-1263) for `myla preview examples/ui_todo.my`.
+#preview("Two items", width: 320, height: 260)
+fun todo_preview() -> Preview {
+    return preview(todo(), ())
+}
+
+// Three items to drag about.
+#preview("Three items to reorder", width: 320, height: 300)
+fun reorder_preview() -> Preview {
+    var t = todo()
+    t.items.push(Item { id: 3, title: "Water the plants", done: false })
+    t.next = 4
+    return preview(t, ())
+}
+
 #test
 fun adding_and_clearing() {
     let cx: Context<Msg, ()> = context_for_tests()
@@ -119,6 +165,15 @@ fun adding_and_clearing() {
     assert(t.items.len() == 3 && t.items[2].title == "Tea" && t.draft == "")
     let c = t.update(Msg.ClearDone, cx)
     assert(t.items.len() == 2 && t.left() == 2)
+}
+
+// A row dragged onto the first takes its place, through the pointer.
+#test
+async fun dragging_a_row_reorders() {
+    var app = driver(todo(), ()).size(400, 300)
+    await app.drag(by.label("Write the UI guide"), by.label("Buy pears"))
+    assert(app.model().items[0].title == "Write the UI guide")
+    assert(app.model().items[1].title == "Buy pears")
 }
 
 #main

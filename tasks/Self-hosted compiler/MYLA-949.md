@@ -2,7 +2,7 @@
 id: MYLA-949
 title: "`list.filled` pushes one element at a time: allocating an image costs as much as a pass over it"
 type: improvement
-status: review
+status: done
 priority: medium
 labels: [performance, native, stdlib, images]
 ---
@@ -35,3 +35,5 @@ Round 8, lane S (2026-12-02), on the round's base `e70eda2`.
 At a canvas's size (`lists_std 8`: 8 MB, a 1920×1080 RGBA buffer, which lane D measured as most of an empty whole-canvas layer's 11.6 ms in std.draw): `uint8` 22.5 → 2.7 ms, `float32` 7.4 → 2.7 ms, `int64` 5.5 → 2.6 ms. Most of what remains is the kernel's page faults on a fresh 64 MB mapping. Instructions (callgrind, one `filled` of 4 MB, a program's own baseline subtracted): `uint8` 88.1 M → 4.4 M, `float32` 30.4 M → 4.4 M, `int64` 18.3 M → 4.4 M. Callgrind counts each byte `rep movsb` moves as one instruction, so 4.4 M is an upper bound. That is 21 instructions an element before and about one a byte after.
 
 Interpreted (`myla run benchmarks/lists_std.my 1`, 1 MB): `uint8` 1.18 s → 59.7 ms, `float32` 299 → 11.8 ms, `int64` 153 → 5.8 ms.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

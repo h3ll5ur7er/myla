@@ -2,7 +2,7 @@
 id: MYLA-968
 title: "std.draw: paths, a coverage rasteriser and an RGBA canvas"
 type: feature
-status: review
+status: done
 priority: medium
 labels: [stdlib, images, graphics]
 ---
@@ -40,3 +40,5 @@ Measured on 2026-11-25 in the lane's worktree (branch `stdlib/MYLA-968` over `0a
 - A dash offset far past the pattern's length (`with_dash([1.0, 2.0], 7.0e28)`) hung `dash_polys`: float32's remainder left 4.7e21, which subtracting the dashes never changed. A remainder outside the pattern (or of an offset that isn't finite) now starts the pattern at its beginning; `huge_dash_offsets` timed out before.
 - `c.stroke` flattened to `TOLERANCE / √|det|`, too coarse along the larger scale of a transform that stretches one way more than another (`scale(40, 4)`: 0.79 px instead of a quarter). It now divides by the matrix's larger singular value; `stroke_under_a_stretch` failed before.
 - Module cases 86/86 interpreted and `--native`.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

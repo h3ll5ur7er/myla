@@ -1,0 +1,43 @@
+// Files changed on disk by someone else, seen (MYLA-1310): a job that
+// waits an interval, then compares each task file's stamp (size and time)
+// with the one the app read it with, and posts the tasks read again. The
+// app takes them in and asks for the next look, so the job runs as long
+// as the window does; std has no file watcher to wait on instead. It is
+// a keyed job: a reload's look replaces the one waiting.
+
+import std.task as task
+import ui
+from ui import Job, Sender
+from core.store import TaskFile, Stamp, Loaded, read_task, changed_since
+
+// What a look found: the tasks read again, and the files that went.
+pub struct Looked {
+    loaded: [Loaded],
+    gone: [str],
+}
+
+// The files of `files` whose stamps differ from `stamps`, read again.
+pub fun look(root: str, files: [TaskFile], stamps: [str: Stamp]) -> Looked {
+    var out = Looked { loaded: [], gone: [] }
+    for f in files {
+        let Some(st) = stamps.get(f.path) else {
+            continue
+        }
+        if changed_since(root, f.path, st) {
+            match read_task(root, f) {
+                Ok(l) => out.loaded.push(l)
+                Err(_) => out.gone.push(f.path)
+            }
+        }
+    }
+    return out
+}
+
+// A look at the files after `ms` milliseconds, posted to `to` when it
+// found something or not (the app asks for the next one either way).
+pub fun watch(root: str, files: [TaskFile], stamps: [str: Stamp], ms: int, to: Sender<Looked>) -> Job {
+    return ui.keyed_job("watch", async () => {
+        await task.sleep(ms)
+        await to.post(look(root, files, stamps))
+    })
+}

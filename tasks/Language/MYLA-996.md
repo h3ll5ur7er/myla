@@ -2,7 +2,7 @@
 id: MYLA-996
 title: "The checker types a list literal with `if` and `for` elements itself"
 type: feature
-status: review
+status: done
 priority: low
 labels: [language, checker, parser]
 ---
@@ -25,3 +25,5 @@ Found by [[MYLA-988]] (D316). The parser rewrites `[a, if c { b }, for x in xs {
 - `test_selfhost_parser`, `test_selfhost_checker`, `test_error_corpus` pass; `test_compiler_parity` passes but for its Windows target, which this container's `wine` can't run at all (`free(): invalid pointer`, also with the tools built before this change). `scripts/bootstrap.sh` reaches its fixed point.
 - For the coordinator: D316's text in `docs/Project/Decisions.md` still describes the witness ("a witness that never runs: …"); it should say the checker types the list from its pushes and the expected type (MYLA-996).
 - Not covered: a list with `if`/`for` elements as an element of another literal that leaves a type parameter open (`[[if c { None }], [Some(1)]]`) is an error (`cannot infer type argument(s) for 'None'`), where a plain literal would take the outer list's type; rare, and the outer literal's column can't reach the inner pushes.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

@@ -1,0 +1,259 @@
+// Drag and drop (MYLA-1304): a card dragged between columns through the
+// pointer's events, a press that doesn't move staying a click, a target
+// that refuses, Escape and a release over nothing, the keyboard's way, the
+// semantic tree; lists reordered and rows moved between lists, the gap and
+// the scrolling at an edge, the elements alive kept bounded. Trees and
+// numbers, on both runners.
+
+import std.test as t
+from std.window import Event, Key, Button
+import ui
+from ui import by, Role
+from ui.element import Element
+from .dnd_model import Board, BMsg, Lists, LMsg, Knob, board_app, lists_app, knob_app, moved
+
+#test
+async fun a_slider_in_a_draggable_still_slides() {
+    var app = knob_app()
+    let s = app.find(by.id("level")).rect
+    await app.drag_points(s.x + 10.0, s.center().y, s.x + 150.0, s.center().y)
+    await app.drop_held()
+    t.expect(app.model().level > 8.0)
+    t.expect_eq(app.model().dropped, 0)
+    // from its label, the card is dragged
+    await app.drag(by.text("Volume"), by.id("bin"))
+    t.expect_eq(app.model().dropped, 1)
+}
+
+fun status(a: ui.TestApp<Board, BMsg, ()>, id: str) -> str {
+    return a.model().status_of(id)
+}
+
+#test
+async fun a_card_dragged_to_another_column_moves_there() {
+    var app = board_app()
+    await app.drag(by.id("t1"), by.id("doing"))
+    t.expect_eq(status(app, "t1"), "doing")
+    t.expect_eq(app.model().moves, 1)
+    // nothing pressed, nothing opened
+    t.expect_eq(app.model().opened, "")
+}
+
+#test
+async fun a_press_that_does_not_move_stays_a_click() {
+    var app = board_app()
+    await app.press(by.id("open-t2"))
+    t.expect_eq(app.model().opened, "t2")
+    t.expect_eq(status(app, "t2"), "todo")
+    // a drag that starts on the button doesn't fire it
+    await app.drag(by.id("open-t1"), by.id("doing"))
+    t.expect_eq(app.model().opened, "t2")
+    t.expect_eq(status(app, "t1"), "doing")
+}
+
+#test
+async fun a_small_movement_is_not_a_drag() {
+    var app = board_app()
+    let c = app.find(by.id("open-t2")).rect.center()
+    await app.pointer_to(c.x, c.y)
+    await app.send(Event.PointerButton(Button.Left, true, c.x, c.y))
+    await app.pointer_to(c.x + 3.0, c.y)
+    await app.send(Event.PointerButton(Button.Left, false, c.x + 3.0, c.y))
+    t.expect_eq(app.model().opened, "t2")
+}
+
+#test
+async fun a_refusing_target_changes_nothing() {
+    var app = board_app()
+    await app.drag_over(by.id("t1"), by.id("done"))
+    let tree = app.tree()
+    t.expect(tree.contains("drop = \"refuses\" #done"))
+    t.expect(tree.contains("drop = \"accepts\" #doing"))
+    t.expect(tree.contains("draggable \"t1\" = \"dragging\""))
+    await app.drop_held()
+    t.expect_eq(status(app, "t1"), "todo")
+    t.expect_eq(app.model().moves, 0)
+    // "done" takes a card from "doing"
+    await app.drag(by.id("t3"), by.id("done"))
+    t.expect_eq(status(app, "t3"), "done")
+}
+
+#test
+async fun escape_and_a_release_over_nothing_cancel() {
+    var app = board_app()
+    await app.drag_over(by.id("t1"), by.id("doing"))
+    await app.key(.Escape)
+    t.expect(!app.tree().contains("dragging"))
+    await app.drop_held()
+    t.expect_eq(status(app, "t1"), "todo")
+    // released outside every column
+    let a = app.find(by.id("t1")).rect.center()
+    await app.drag_points(a.x, a.y, 455.0, 5.0)
+    await app.drop_held()
+    t.expect_eq(status(app, "t1"), "todo")
+    t.expect_eq(app.model().moves, 0)
+}
+
+#test
+async fun the_source_and_the_targets_show_their_state() {
+    var app = board_app()
+    t.expect(app.tree().contains("draggable \"t1\" = \"draggable\""))
+    await app.drag_over(by.id("t2"), by.id("doing"))
+    let tree = app.tree()
+    t.expect(tree.contains("draggable \"t2\" = \"dragging\""))
+    t.expect(tree.contains("drop = \"accepts\" #todo"))
+    // the picture that follows the pointer isn't in the tree
+    t.expect_eq(app.count(by.text("Fix bug")), 1)
+}
+
+#test
+async fun the_drop_tells_where_it_landed() {
+    var app = board_app()
+    let col = app.find(by.id("doing")).rect
+    let a = app.find(by.id("t1")).rect.center()
+    await app.drag_points(a.x, a.y, col.x + 30.0, col.y + 50.0)
+    t.expect(app.tree().contains("drop = \"accepts\" #doing"))
+    let w = app.rt.ui.scroll.dnd
+    t.expect_eq(w.px, col.x + 30.0)
+    await app.drop_held()
+    t.expect_eq(status(app, "t1"), "doing")
+}
+
+#test
+async fun the_keys_pick_up_move_and_drop() {
+    var app = board_app()
+    // the cards take the focus: Tab to the first card
+    await app.key(.Tab)
+    t.expect(app.find(by.label("t1")).focused)
+    await app.key(.Char(' '))
+    t.expect(app.tree().contains("dragging"))
+    t.expect(app.tree().contains("drop = \"accepts\" #todo"))
+    await app.key(.Right)
+    await app.key(.Enter)
+    t.expect_eq(status(app, "t1"), "doing")
+    // Escape puts it back
+    await app.key(.Tab)
+    await app.key(.Char(' '))
+    await app.key(.Right)
+    await app.key(.Escape)
+    t.expect(!app.tree().contains("dragging"))
+    t.expect_eq(app.model().moves, 1)
+}
+
+// ---- lists -------------------------------------------------------------------
+
+fun lefts(a: ui.TestApp<Lists, LMsg, ()>) -> str {
+    return a.model().left.join(",")
+}
+
+fun alive(a: ui.TestApp<Lists, LMsg, ()>) -> int {
+    var app = a
+    app.fresh()
+    return count(app.rt.element)
+}
+
+fun count(e: Element) -> int {
+    var n = 1
+    for k in e.kids {
+        n += count(k)
+    }
+    return n
+}
+
+#test(["a", "b", "c", "d"], "b", 2)[["a", "c", "b", "d"]]
+#test(["a", "b", "c", "d"], "d", 0)[["d", "a", "b", "c"]]
+fun moved_case(xs: [str], key: str, to: int) -> [str] {
+    return moved(xs, key, to)
+}
+
+#test
+async fun a_row_dragged_in_its_list_moves_there() {
+    var app = lists_app(6)
+    // a0 to the place before a3: it takes index 2 once out of the way
+    await app.drag_to_index(by.text("a0"), by.id("left-list"), 3)
+    t.expect_eq(app.model().last, "reorder left a0 2")
+    t.expect_eq(lefts(app), "a1,a2,a0,a3,a4,a5")
+    // upwards
+    await app.drag_to_index(by.text("a4"), by.id("left-list"), 1)
+    t.expect_eq(app.model().last, "reorder left a4 1")
+    t.expect_eq(lefts(app), "a1,a4,a2,a0,a3,a5")
+}
+
+#test
+async fun a_row_dragged_to_another_list_goes_there() {
+    var app = lists_app(6)
+    await app.drag_to_index(by.text("a2"), by.id("right"), 1)
+    t.expect_eq(app.model().last, "transfer right a2 1")
+    t.expect_eq(app.model().right.join(","), "b0,a2,b1,b2")
+    t.expect_eq(lefts(app), "a0,a1,a3,a4,a5")
+}
+
+#test
+async fun a_gap_opens_where_the_row_would_go() {
+    var app = lists_app(6)
+    let before = app.find(by.text("a3")).rect
+    await app.drag_over_index(by.text("a0"), by.id("left-list"), 2)
+    // rows from the gap on are a row lower; those above stay
+    t.expect_eq(app.find(by.text("a3")).rect.y, before.y + 30.0)
+    t.expect_eq(app.find(by.text("a1")).rect.y, before.y - 60.0)
+    t.expect(app.tree().contains("drop = \"accepts\" #left"))
+    await app.key(.Escape)
+    t.expect_eq(app.find(by.text("a3")).rect.y, before.y)
+}
+
+#test
+async fun a_list_scrolls_while_the_pointer_rests_at_its_edge() {
+    var app = lists_app(100)
+    let l = app.find(by.id("left-list")).rect
+    let a = app.find(by.text("a1")).rect.center()
+    await app.drag_points(a.x, a.y, a.x, l.max_y() - 4.0)
+    t.expect_eq(app.find(by.id("left-list")).value, "0,0")
+    app.advance(100)
+    app.advance(100)
+    app.advance(100)
+    let y = app.find(by.id("left-list")).value
+    t.expect(y != "0,0")
+    // the drop lands at the row now under the pointer, further down
+    await app.drop_held()
+    t.expect(app.model().last.starts_with("reorder left a1 "))
+    t.expect(!app.model().last.ends_with(" 1") && !app.model().last.ends_with(" 0"))
+}
+
+#test
+async fun a_long_list_keeps_its_elements_bounded_while_dragging() {
+    var app = lists_app(100000)
+    let first = alive(app)
+    let l = app.find(by.id("left-list")).rect
+    let a = app.find(by.text("a1")).rect.center()
+    await app.drag_points(a.x, a.y, a.x, l.max_y() - 2.0)
+    for i in 0..5 {
+        app.advance(200)
+    }
+    // a scrolled list builds two more rows above what it shows (three
+    // elements a row): no more as it goes on
+    let during = alive(app)
+    t.expect(during <= first + 9)
+    for i in 0..20 {
+        app.advance(200)
+    }
+    t.expect(alive(app) <= first + 9)
+    t.expect(app.find(by.id("left-list")).value != "0,0")
+    await app.key(.Escape)
+    t.expect(alive(app) <= first + 9)
+}
+
+#test
+async fun the_keys_reorder_a_list() {
+    var app = lists_app(6)
+    await app.press(by.text("a1"))
+    t.expect_eq(app.model().selected, "a1")
+    // the list has the focus; Space picks the selected row up
+    await app.key(.Char(' '))
+    t.expect(app.tree().contains("dragging"))
+    await app.key(.Down)
+    await app.key(.Down)
+    await app.key(.Down)
+    await app.key(.Enter)
+    t.expect_eq(app.model().last, "reorder left a1 3")
+    t.expect_eq(lefts(app), "a0,a2,a3,a1,a4,a5")
+}

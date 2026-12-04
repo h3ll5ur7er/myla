@@ -228,6 +228,7 @@ async fun main() {
 - `.id("name")` names an element for tests; `by.id("name")` finds it. A text field is found by its placeholder too (`by.label("Your name")`), a text by what it shows (`by.text(…)`).
 - `type_into` clicks the field (giving it focus) and types; each change posts `Rename` with the whole new text.
 - The controls are `button`, `toggle`, `checkbox`, `text_field` and `secure_field` (one line, with a caret and a selection), `slider(binding, min:, max:)`, `stepper(label, binding, min:, max:)`, `picker(label, binding, choices) { (c) => title }`, `progress(x)`, `label(title, icon:)` and `link(title, action)`; each takes a binding or an action like the field, and a style of your own ([[Language/UI-library#controls-uicontrols]]).
+- For more than one line, `text_editor(cx.bind(self.notes, Msg.Notes))` edits a whole text: lines that wrap (or `.wraps(false)`), `.line_numbers()`, undo with ctrl+z; Escape then Tab leaves it, since its Tab indents ([[Language/UI-library#the-text-editor-uitextarea]]). To show text rather than edit it, `rich_text([span("Hello, "), span("world").bold()])` styles spans of one paragraph, and `markdown(source, on_link: (t) => cx.send(.Open(t)))` shows a Markdown page that builds only what is on screen ([[Language/UI-library#styled-text-and-markdown-uirichtext-uimarkdown]]).
 
 ## Lists and identity
 
@@ -305,6 +306,8 @@ async fun main() {
 `cx.send(.Remove(it.id))` builds a message with the row's id: the action holds the message, so each row's button removes its own item. The focus was on the button of the row that went, so nothing is focused afterwards; with keys, the second row's button stays the second row's element even though it moved up (without them it would take the first row's place, and with it the focus). `app.count(q)` counts what a query matches; `find` fails, printing the tree, unless it matches exactly one element.
 
 A `vstack` of rows is cut off where the window ends. For more rows than fit, put them in `scroll_view { … }`, which the wheel, the keys and its scroll bar scroll; for many, use `list(self.items, (it) => it.id) { (it) => row(it) }.row_height(32)`, which builds only the rows on screen (100,000 items cost what 1,000 do) and selects rows through a binding: `.selection(cx.bind(self.selected, Msg.Select))`, with the key's text as the value ([[Language/UI-library#scroll-views-and-lists-uiscroll-uilist]]).
+
+Rows can be dragged: `.draggable("task", it.id)` on a row and `.drop_target(accepts: (p) => p.kind == "task", on_drop: (p, at) => cx.send(Msg.Move(p.text, i)))` on the place it goes make a drop a message like any other (`examples/ui_todo.my` reorders its rows so); a list reorders its own with `.reorderable(on_move: (key, to) => cx.send(Msg.Move(key, to)))`. For a window of several parts, `split { sidebar; detail }` puts a divider between two panes, `tabs(selection: b) { tab(v, "Title") { content } }` shows one of several, and `tree(roots, children, key) { (it) => row }` a list of nested items ([[Language/UI-library#drag-and-drop-uidnd]], [[Language/UI-library#split-panes-tabs-and-trees-uicontainers]]).
 
 ## Background work: jobs
 
@@ -472,6 +475,20 @@ async fun main() {
 
 `ButtonState` has the `label` (a view), `pressed`, `hovered`, `focused` and `enabled`. A style that needs the theme's values rather than its roles reads them with `with_env((env) => …)`, as `prominent` does.
 
+## Menus, alerts and shortcuts
+
+Things that appear above the window are modifiers on the view they belong to. An alert, a dialog, a sheet or a popover is open while a binding of the model is true, and closes by setting it to false (Escape, a button of the alert, a press outside a popover):
+
+```myla fragment
+button("Delete", cx.send(.Asking(true)))
+    .alert("Delete the note?", "It can't be undone.", is_presented: cx.bind(self.asking, Msg.Asking)) {
+        alert_button("Cancel", no_action(), role: .Cancel)
+        alert_button("Delete", cx.send(.Delete), role: .Destructive)
+    }
+```
+
+Menus open by themselves: `menu_button("File") { item("New", cx.send(.New)).shortcut("ctrl+n"); separator(); submenu("Export") { … } }` from a button, `.context_menu() { item(…) }` from a secondary click (or the menu key) on a view, `.picker_style(menu_picker)` for a picker with many choices. `.shortcut("ctrl+s", cx.send(.Save))` on any view makes keys that work while it is shown, unless the focused control wants them (a text field keeps its ctrl+a); `cmd+` means ctrl on Linux and Windows. Commands bring it together: `command("save", "Save", cx.send(.Save)).shortcut("ctrl+s")` values, a list of which `.commands(list)` makes the window's shortcuts, `menu_from(list)` a menu, and `.command_palette(is_presented: …, commands: list)` a searchable palette. `.tooltip("Save the note")` shows a hint when the pointer rests on a view. In a test, `app.press(by.label("File"))` opens a menu, `app.press(by.label("New"))` presses an item, `app.secondary_press(q)` opens a context menu, `app.advance(600)` lets a tooltip show. `examples/ui_notes.my` asks before deleting and has a menu on its rows; [[Architecture/UI#overlays]] says how it all works.
+
 ## Testing it
 
 There are two levels, and a program uses both:
@@ -525,8 +542,26 @@ async fun main() {
 - Without a font file (`font_file`, or `face` for a parsed `font.Font`), the run looks for the system's default family, then falls back to std.draw's bitmap font.
 - `MYLA_WINDOW=headless` gives a window without a display; `MYLA_WINDOW_EVENTS=<file>` feeds it events, one a line (`key tab down`, `text Ada`, `button left down 40 30`). Such a run ends when its events are used up and no job runs. The examples use the same thing from their code (`window.headless`, `run_on`) to print a line when they're run without `show`.
 
-The examples in `examples/` are whole programs to read next: `ui_counter.my`, `ui_todo.my` (a text field and a keyed list), `ui_converter.my` (fields bound both ways), `ui_settings.my` (sections, toggles, sliders, themes), `ui_timer.my` (a ticking job, a clock as a dependency) and `ui_notes.my` (master and detail, a store that saves in the background). Each runs headless without an argument and opens a window with `show` (`build/myla run examples/ui_notes.my show`).
+The examples in `examples/` are whole programs to read next: `ui_counter.my`, `ui_todo.my` (a text field and a keyed list), `ui_converter.my` (fields bound both ways), `ui_settings.my` (sections, toggles, sliders, themes), `ui_timer.my` (a ticking job, a clock as a dependency) and `ui_notes.my` (master and detail, a store that saves in the background). Each runs headless without an argument and opens a window with `show` (`build/myla run examples/ui_notes.my show`). `examples/genbeya_lite/` is a project of a few thousand lines: a client for this repository's task board, built of components ([[Architecture/UI#components]]), with previews and integration tests.
+
+## Previews
+
+A function marked `#preview` is a picture an editor shows beside the code and redraws on each save: a view, or a whole model whose controls work ([[Language/Attributes-and-testing#preview]]):
+
+```myla fragment
+#preview("Counter at three", width: 240, height: 180)
+fun three() -> ui.Preview {
+    return ui.preview(Counter { count: 3 }, ())
+}
+
+#preview
+fun big_number() -> View {
+    return text("42").font(.LargeTitle)
+}
+```
+
+It takes no parameters and returns a `View` or a `ui.Preview`; the title, `width:` and `height:` (points) and `scale:` are optional, and `.theme(ui.dark())` on a `Preview` fixes its theme. Nothing else changes: `myla run` and `myla test` ignore the attribute, and a test may call the function. `build/myla preview counter.my --list` lists a file's previews; the VS Code extension's panel runs `myla preview` and draws its frames ([[Getting-started#myla-preview]]). `examples/ui_counter.my`, `ui_todo.my` and `ui_settings.my` have some.
 
 ## What isn't there yet
 
-State that belongs to a view (the model holds everything for now), list rows of different heights and sections ([[MYLA-1226]]), multi-line text, the clipboard ([[MYLA-1215]]), menus and other popups ([[MYLA-1217]]), animation, input methods and right-to-left text. [[Architecture/UI#what-it-doesnt-do-yet]] keeps the list.
+State that belongs to a view (the model holds everything for now), list rows of different heights and sections ([[MYLA-1226]]), multi-line text, the clipboard ([[MYLA-1215]]), animation, input methods and right-to-left text. [[Architecture/UI#what-it-doesnt-do-yet]] keeps the list.

@@ -2,7 +2,7 @@
 id: MYLA-957
 title: "std.bytes: ByteReader, BitReader and their writers"
 type: feature
-status: review
+status: done
 priority: medium
 labels: [stdlib, bytes, images]
 ---
@@ -40,3 +40,5 @@ Step 1 of [[Project/Standard-library-roadmap/Images-vision-and-fonts]]. Every co
   Why it isn't within 20 %, from an experiment (not committed: 50 MiB, LSB): the reader declared in the caller's own module took 217 to 267 ms, a variant without the `Option` 219 to 232 ms, and the fields used inline with no call per code 169 to 197 ms, against 90 ms by hand. So neither the `Option` nor the bounds checks cost the time: the state in a struct does, loaded and stored through `self`'s pointer (the IR shows `load [%t0 + 24]` and similar for each field), and the call, which isn't inlined across modules (`inline.my` copies only small scalar leaf functions of the same module). Fixing that is compiler work (cross-module inlining, or scalar replacement of a struct's fields through a loop), and there is no open task for it. Proposed as one.
 - **Check time** (`myla check` of a 3-line program importing std.bytes, 7 runs each): 8 ms before, 9 to 10 ms after; a program without imports takes 8 ms. About 1.5 ms more, which isn't noticeable, so the types stay in std.bytes and not a module of their own. `scripts/bootstrap.sh` passes with the new bytes.my.
 - **Found:** a call that leaves out a default argument inside a `#test(...)` argument (`#test(msb_reader([1u8]))[…]` with `start: int = 0`) crashes the interpreter's test runner: `runtime error: list index 1 out of bounds (len 1)` at `selfhost/interp.my:4867` (`enter_func`: the argument list isn't filled with the default). `--native` passes. Repro: a function `boxed(v: int, extra: int = 0)` and `#test(boxed(2))[2]` on a method. The cases here pass the argument explicitly.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

@@ -12,6 +12,7 @@ from .layout import Node, Handler, FieldState
 from .element import Marks, no_marks
 from .controls import hides_inside
 from .scroll import ScrollWorld, scroll_world
+from .overlay import OverlayWorld, overlay_world
 
 // The interaction state (internal): pressed, hovered, focused, the element
 // holding the pointer, the text fields' editing state.
@@ -23,10 +24,11 @@ pub struct Interaction {
     now: int64,
     shift: bool,
     scroll: ScrollWorld,
+    overlay: OverlayWorld,
 }
 
 pub fun interaction() -> Interaction {
-    return Interaction { marks: no_marks(), capture: 0, fields: [:], changed: false, now: 0i64, shift: false, scroll: scroll_world() }
+    return Interaction { marks: no_marks(), capture: 0, fields: [:], changed: false, now: 0i64, shift: false, scroll: scroll_world(), overlay: overlay_world() }
 }
 
 fun takes_input(n: Node) -> bool {
@@ -121,6 +123,16 @@ impl Interaction {
     // window's scale `k`: the actions to fire, in order. `changed` is set
     // when a look changed (pressed, hover, focus, a field).
     fun handle(var self, nodes: [Node], e: Event, k: float) -> [Action] {
+        // a drag under way first: it holds the pointer and the keys (Escape
+        // ends it, not a popover under it; no shortcut fires), and so does a
+        // divider held; a press on a draggable, a divider or a disclosure
+        // mark inside the top layer is theirs; then the layers; then the rest
+        if let Some(done) = self.drag_held(nodes, e, k) { return done }
+        if let Some(done) = self.pane_held(nodes, e, k) { return done }
+        if let Some(done) = self.overlay_event(nodes, e, k) { return done }
+        if let Some(done) = self.area_event(nodes, e, k) { return done }
+        if let Some(done) = self.drag_event(nodes, e, k) { return done }
+        if let Some(done) = self.pane_event(nodes, e, k) { return done }
         if let Some(done) = self.scroll_event(nodes, e, k) { return done }
         let m = self.marks
         match e {

@@ -155,6 +155,22 @@ impl Model<Msg, ()> for Settings {
     }
 }
 
+// Previews (MYLA-1263): `myla preview examples/ui_settings.my` shows one in
+// an editor; a test may call them as any function.
+#preview("Settings", width: 360, height: 520)
+fun settings_preview() -> ui.Preview {
+    return ui.preview(defaults(), ())
+}
+
+#preview("A section", width: 320, height: 140)
+fun section_preview() -> View {
+    return section("Sound") {
+        toggle("Sounds", ui.constant(true))
+        text("Volume 50 %")
+    }
+    .padding(12)
+}
+
 #test
 fun defaults_come_back() {
     let cx: Context<Msg, ()> = context_for_tests()

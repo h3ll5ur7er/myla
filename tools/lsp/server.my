@@ -18,8 +18,9 @@
 
 from std.io import stdin
 from std.json import Json, field, to_string
-from std.fs import read_to_string
-from ...selfhost.loader import load_program_opts, for_host, normalize, type_errors, warning_reports, source_text, in_stdlib
+from std.fs import read_to_string, canonical
+from ...selfhost.loader import load_program_opts, for_host, normalize, type_errors, warning_reports, source_text, in_stdlib, is_library_module
+from ...selfhost.stdroot import EMBEDDED_ROOT
 from ...selfhost.diag import Report, all_reports, caret_range, warning_name
 from ...selfhost.checker import build_checker_lazy
 from ...selfhost.tokens import SrcSpan
@@ -29,9 +30,11 @@ import std.path_style as style
 from .symbols import Symbol, SymKind, Range, document_symbols, outline, best_match, lsp_kind, start_key, is_member_kind, kind_eq
 from .features import Location, identifier_at, identifier_ranges, render, is_member_access, completion_keywords, lexes, completion_attempts
 from .workspace import Workspace, Entry, new_workspace
-from .semantic import semantic_tokens, token_types, token_modifiers
-from .resolve import Resolution, Outline, Completion, Def, DefKind, resolve, resolve_at, at_position, same_def, is_global, render_local
-from .projects import Context, context_of, manifest_problems
+from .semantic import semantic_tokens_by, tokens_of, def_class, token_types, token_modifiers
+from .resolve import Resolution, Outline, Completion, Def, DefKind, Use, resolve, resolve_at, at_position, same_def, render_local, outline_of
+from .projects import Context, context_of, manifest_problems, project_manifest
+from .index import Index, new_index, unparsed_entry, fingerprint, def_key, crosses_files
+from .rename import Edit, name_problem, apply, shifted, text_in, units
 from .imports import import_spot, module_candidates, module_exports
 from .calls import CallSpot, call_spot, param_labels, param_name
 
@@ -40,15 +43,20 @@ const DEBOUNCE_MS: int32 = 400
 // At most this many names of the workspace's other files in a completion.
 const WORKSPACE_PAGE: int32 = 100
 
+// At most this many workspace symbols (MYLA-1262, MYLA-188).
+const SYMBOL_PAGE: int32 = 100
+
 // JSON-RPC error codes.
 const PARSE_ERROR: int64 = -32700
 const METHOD_NOT_FOUND: int64 = -32601
 const REQUEST_CANCELLED: int64 = -32800
+const REQUEST_FAILED: int64 = -32803
 
 pub struct Server {
     ch: Channel,
     stdlib: str,
     docs: [str: str],              // uri -> text of each open document
+    paths: [str: str],             // uri -> the path of each open document, resolved (resolved_path)
     dirty: [str],                  // uris to check
     urgent: bool,                  // check them without waiting (open, save)
     elsewhere: [str: [str]],       // checked uri -> other uris it published errors for
@@ -60,6 +68,10 @@ pub struct Server {
     stamp: int,                    // counts notifications: any may change what a name means
     pending: [Json],               // messages read but not handled yet, in order
     ended: bool,                   // the input ended (after the pending messages)
+    index: Index,                  // what each file of the workspace refers to (MYLA-1260)
+    round_texts: [str: str],       // while the index is brought up to date: the files' texts
+    round_prints: [str: uint64],   // … and the fingerprints of those that are read
+    active: str,                   // the document a request or change was last about
 }
 
 // A document's resolution, while its text and the stamp are the same.
@@ -70,9 +82,12 @@ struct Good { text: str, symbols: [Symbol] }
 
 pub fun new_server(stdlib: str) -> Server {
     // a drive spelled as the documents' (MYLA-938): an editor may write `c:\`
-    return Server { ch: Channel { input: stdin() }, stdlib: drive_upper(stdlib, style.WINDOWS), docs: [:], dirty: [], urgent: false,
+    // and without a symbolic link, as the documents' and the roots' (MYLA-1383)
+    var lib = drive_upper(stdlib, style.WINDOWS)
+    if lib != EMBEDDED_ROOT { lib = resolved_path(lib) }
+    return Server { ch: Channel { input: stdin() }, stdlib: lib, docs: [:], paths: [:], dirty: [], urgent: false,
                     elsewhere: [:], shut_down: false, ws: new_workspace(), good: [:], resolved: [:], known: [:], stamp: 0,
-                    pending: [], ended: false }
+                    pending: [], ended: false, index: new_index(), round_texts: [:], round_prints: [:], active: "" }
 }
 
 impl Server {
@@ -153,6 +168,20 @@ impl Server {
         }
     }
 
+    // Answer the requests that are waiting while the index is built
+    // (MYLA-1260), up to the first notification or request that needs the
+    // index itself (it waits for this one to finish).
+    fun answer_between(var self) {
+        self.drain()
+        while self.pending.len() > 0 {
+            let method = str_field(self.pending[0], "method")
+            if !reads_only(method) || needs_index(method) || json_key(field(self.pending[0], "id")) == "" { return }
+            let msg = self.pending[0]
+            self.pending = self.pending[1:]
+            let more = self.handle(msg)
+        }
+    }
+
     // Handle one message; false for `exit`.
     fun handle(var self, msg: Json) -> bool {
         let method = str_field(msg, "method")
@@ -160,6 +189,9 @@ impl Server {
         let id = field(msg, "id")
         if method == "" { return true }                 // a response to us
         if method == "exit" { return false }
+        // the document the user is in, for workspace symbols
+        let about = str_field(field_or_null(params, "textDocument"), "uri")
+        if about != "" && self.docs.contains(about) { self.active = about }
         match id {
             Some(i) => {},
             None => { self.stamp = self.stamp + 1 },
@@ -173,6 +205,8 @@ impl Server {
         } else if method == "textDocument/didOpen" {
             let doc = field_or_null(params, "textDocument")
             self.docs[str_field(doc, "uri")] = str_field(doc, "text")
+            self.paths[str_field(doc, "uri")] = resolved_path(uri_path(str_field(doc, "uri")))
+            self.active = str_field(doc, "uri")
             self.remember(str_field(doc, "uri"))
             self.mark(str_field(doc, "uri"), true)
         } else if method == "textDocument/didChange" {
@@ -200,6 +234,7 @@ impl Server {
         } else if method == "textDocument/didClose" {
             let uri = str_field(field_or_null(params, "textDocument"), "uri")
             self.docs.remove(uri)
+            if self.paths.contains(uri) { self.paths.remove(uri) }
             if self.good.contains(uri) { self.good.remove(uri) }
             if self.resolved.contains(uri) { self.resolved.remove(uri) }
             var still: [str] = []
@@ -222,6 +257,12 @@ impl Server {
             self.reply(id, self.signature_help(params))
         } else if method == "textDocument/semanticTokens/full" {
             self.reply(id, self.semantic(params))
+        } else if method == "textDocument/prepareRename" {
+            self.reply_or_fail(id, self.prepare_rename(params))
+        } else if method == "textDocument/rename" {
+            self.reply_or_fail(id, self.rename(params))
+        } else if method == "workspace/symbol" {
+            self.reply(id, self.workspace_symbol(params))
         } else if method == "myla/stdSource" {
             self.reply(id, std_source(params))
         } else {
@@ -236,6 +277,20 @@ impl Server {
     fun reply(var self, id: Option<Json>, result: Json) {
         match id {
             Some(i) => { send(response(i, result)) },
+            None => {},
+        }
+    }
+
+    // The result, or the request failed with the message (a refused
+    // rename, MYLA-1261).
+    fun reply_or_fail(var self, id: Option<Json>, result: Result<Json, str>) {
+        match id {
+            Some(i) => {
+                match result {
+                    Ok(r) => { send(response(i, r)) },
+                    Err(m) => { send(error_response(i, REQUEST_FAILED, m)) },
+                }
+            },
             None => {},
         }
     }
@@ -264,10 +319,10 @@ impl Server {
 
     // Check the document `uri` and publish what was found.
     fun check(var self, uri: str) {
-        let path = uri_path(uri)
+        let path = self.doc_path(uri)
         if path == "" { return }
         if is_manifest(uri) {
-            self.check_manifest(uri, normalize(path))
+            self.check_manifest(uri, path)
             return
         }
         let ctx = self.context(path)
@@ -385,8 +440,8 @@ impl Server {
     fun overrides(self) -> [str: str] {
         var out: [str: str] = [:]
         for u in self.docs.keys() {
-            let p = uri_path(u)
-            if p != "" { out[normalize(p)] = self.docs[u] }
+            let p = self.doc_path(u)
+            if p != "" { out[p] = self.docs[u] }
         }
         return out
     }
@@ -403,7 +458,7 @@ impl Server {
             Some(t) => t,
             None => { return None },
         }
-        let path = normalize(uri_path(uri))
+        let path = self.doc_path(uri)
         match self.good.get(uri) {
             Some(g) => {
                 if g.text == text { return Some(Doc { uri: uri, path: path, text: text, symbols: g.symbols }) }
@@ -450,7 +505,7 @@ impl Server {
         var removed: [str] = []
         match field(event, "removed") {
             Some(Json.Array(fs)) => {
-                for f in fs { removed.push(normalize(uri_path(str_field(f, "uri")))) }
+                for f in fs { removed.push(resolved_path(uri_path(str_field(f, "uri")))) }
             },
             _ => {},
         }
@@ -465,8 +520,8 @@ impl Server {
         match field(event, "added") {
             Some(Json.Array(fs)) => {
                 for f in fs {
-                    let p = uri_path(str_field(f, "uri"))
-                    if p != "" { roots.push(normalize(p)) }
+                    let p = resolved_path(uri_path(str_field(f, "uri")))
+                    if p != "" { roots.push(p) }
                 }
             },
             _ => {},
@@ -490,13 +545,6 @@ impl Server {
         return res
     }
 
-    // The declaration the identifier at `pos` refers to, when resolved.
-    fun resolved_at(var self, d: Doc, pos: Pos) -> Option<Def> {
-        let r = self.resolution(d)
-        if !r.ok { return None }
-        return at_position(r, pos)
-    }
-
     fun document_symbol(var self, params: Json) -> Json {
         return match self.doc_of(params) {
             Some(d) => symbol_tree(d.symbols, -1),
@@ -515,9 +563,14 @@ impl Server {
             None => { return Json.Null },
         }
         let names = self.spellings()
-        match self.resolved_at(d, pos) {
-            Some(def) => { return location(def.path, def.range, names) },
-            None => {},
+        // what it resolves to; nothing in a document that parses, where
+        // nothing does (MYLA-1260), by name only in one that doesn't (MYLA-51)
+        let res = self.resolution(d)
+        if res.ok {
+            return match at_position(res, pos) {
+                Some(def) => location(def.path, def.range, names),
+                None => Json.Null,
+            }
         }
         match best_match(d.symbols, ident) {
             Some(s) => { return location(d.path, s.selection, names) },
@@ -539,7 +592,8 @@ impl Server {
             None => { return Json.Null },
         }
         var text = ""
-        match self.resolved_at(d, pos) {
+        let res = self.resolution(d)
+        match at_position(res, pos) {
             Some(def) => {
                 match def.kind {
                     DefKind.Global(k) => { text = render(def.name, k, def.detail) },
@@ -547,6 +601,7 @@ impl Server {
                 }
             },
             None => {
+                if res.ok { return Json.Null }
                 match best_match(d.symbols, ident) {
                     Some(s) => { text = render(s.name, s.kind, s.detail) },
                     None => {
@@ -577,46 +632,51 @@ impl Server {
             _ => true,
         }
         let res = self.resolution(d)
-        var target: Option<Def> = None
-        if res.ok { target = at_position(res, pos) }
         var found: [Location] = []
         var decls: [Location] = []
-        match target {
-            Some(def) => {
-                // by declaration: a local's uses are in this document; a
-                // global's occurrences are those of its name, less those that
-                // mean something else here and the locals of other files
-                var other: [int: bool] = [:]
+        if res.ok {
+            // by declaration (MYLA-1260): a local's uses are in this
+            // document; anything else's wherever the index finds them
+            let def = match at_position(res, pos) {
+                Some(x) => x,
+                None => { return Json.Array(none) },
+            }
+            let module = match def.kind {
+                DefKind.Module => true,
+                _ => false,
+            }
+            if !module { found.push(Location { path: def.path, range: def.range }) }
+            if !include_decl { decls.push(Location { path: def.path, range: def.range }) }
+            if !crosses_files(def.kind) {
                 for u in res.uses {
-                    if !same_def(u.def, def) { other[start_key(u.range)] = true }
+                    if same_def(u.def, def) { found.push(Location { path: d.path, range: u.range }) }
                 }
-                for x in res.defs {
-                    if !same_def(x, def) { other[start_key(x.range)] = true }
+            } else {
+                self.refresh_index(d.path)
+                // (bringing the index up to date may have found a module
+                // the document imports changed: what is there now)
+                match at_position(self.resolution(d), pos) {
+                    Some(now) => {
+                        if !same_def(now, def) {
+                            found = []
+                            decls = []
+                            found.push(Location { path: now.path, range: now.range })
+                            if !include_decl { decls.push(Location { path: now.path, range: now.range }) }
+                        }
+                        for at in self.index.uses_of(now) { found.push(Location { path: at.0, range: at.1 }) }
+                    },
+                    None => { return Json.Array(none) },
                 }
-                if !include_decl { decls.push(Location { path: def.path, range: def.range }) }
-                if !is_global(def) {
-                    found.push(Location { path: def.path, range: def.range })
-                    for u in res.uses {
-                        if same_def(u.def, def) { found.push(Location { path: d.path, range: u.range }) }
-                    }
-                } else {
-                    for r in identifier_ranges(d.text, ident) {
-                        if !other.contains(start_key(r)) { found.push(Location { path: d.path, range: r }) }
-                    }
-                    for l in self.ws.references(ident, self.overrides(), self.context(d.path).package_dirs) {
-                        if l.path != d.path { found.push(l) }
-                    }
+            }
+        } else {
+            // a document that doesn't parse: by name (MYLA-51)
+            for r in identifier_ranges(d.text, ident) { found.push(Location { path: d.path, range: r }) }
+            for l in self.ws.references(ident, self.overrides(), self.context(d.path).package_dirs) { found.push(l) }
+            if !include_decl {
+                for s in d.symbols {
+                    if s.name == ident { decls.push(Location { path: d.path, range: s.selection }) }
                 }
-            },
-            None => {
-                for r in identifier_ranges(d.text, ident) { found.push(Location { path: d.path, range: r }) }
-                for l in self.ws.references(ident, self.overrides(), self.context(d.path).package_dirs) { found.push(l) }
-                if !include_decl {
-                    for s in d.symbols {
-                        if s.name == ident { decls.push(Location { path: d.path, range: s.selection }) }
-                    }
-                }
-            },
+            }
         }
         var seen: [str: bool] = [:]
         for x in decls { seen[f"{x.path}:{start_key(x.range)}"] = true }
@@ -632,18 +692,494 @@ impl Server {
         return Json.Array(out)
     }
 
-    fun semantic(self, params: Json) -> Json {
+    fun semantic(var self, params: Json) -> Json {
         var data: [Json] = []
         // the current text, even when it doesn't lex (none then): the last
         // good text's tokens would be in the wrong places
         let uri = str_field(field_or_null(params, "textDocument"), "uri")
-        match self.docs.get(uri) {
-            Some(text) => {
-                if !is_manifest(uri) { for n in semantic_tokens(text) { data.push(Json.Int(n)) } }
+        let text = match self.docs.get(uri) {
+            Some(t) => t,
+            None => { return Json.Object([("data", Json.Array(data))]) },
+        }
+        if is_manifest(uri) { return Json.Object([("data", Json.Array(data))]) }
+        // identifiers by what they resolve to (MYLA-1262), where the text
+        // parses; else by their neighbours
+        var classes: [int64: int32] = [:]
+        var symbols: Option<[Symbol]> = None
+        let path = self.doc_path(uri)
+        let res = self.resolution(Doc { uri: uri, path: path, text: text, symbols: [] })
+        if res.ok {
+            symbols = Some(res.symbols)
+            // whether a file is the library's, once per file
+            var library: [str: bool] = [:]
+            for x in res.defs { classes[start_key(x.range)] = def_class(x, true, false) }
+            for u in res.uses {
+                let key = start_key(u.range)
+                if !classes.contains(key) {
+                    if !library.contains(u.def.path) { library[u.def.path] = self.is_library(u.def.path) }
+                    classes[key] = def_class(u.def, false, library[u.def.path])
+                }
+            }
+        }
+        let encoded = if res.ok { tokens_of(text, res.toks, classes, symbols) } else { semantic_tokens_by(text, classes, symbols) }
+        for n in encoded { data.push(Json.Int(n)) }
+        return Json.Object([("data", Json.Array(data))])
+    }
+
+    // Whether `path` is a file of the standard or the UI library: the
+    // carried copy, or the directory `--stdlib` names.
+    fun is_library(self, path: str) -> bool {
+        return path.starts_with(EMBEDDED_ROOT + "/") || (self.stdlib != EMBEDDED_ROOT && is_library_module(path, self.stdlib))
+    }
+
+    // Whether `path` is under a workspace root.
+    fun in_workspace(self, path: str) -> bool {
+        for r in self.ws.roots {
+            if path.starts_with(r + "/") { return true }
+        }
+        return false
+    }
+
+    // --- rename (MYLA-1261) --------------------------------------------------------
+
+    // What a rename at the request's position is about, or why there is
+    // nothing to rename there.
+    fun rename_target(var self, params: Json) -> Result<Target, str> {
+        let d = match self.doc_of(params) {
+            Some(x) => x,
+            None => { return Err("rename: the document isn't open") },
+        }
+        let current = match self.docs.get(d.uri) {
+            Some(t) => t,
+            None => d.text,
+        }
+        let res = self.resolution(d)
+        if !res.ok || d.text != current { return Err("the document doesn't parse: rename once it does") }
+        let pos = position_of(params)
+        let (range, def) = match spot_at(res, pos) {
+            Some(x) => x,
+            None => { return Err("nothing to rename here: no name the server can resolve") },
+        }
+        let token = text_in(d.text, range)
+        // an alias is the document's own name, whatever it names
+        var aliased = token != def.name
+        match def.kind {
+            DefKind.Module => {
+                if !self.has_alias(d, res, def, token) {
+                    return Err(f"'{token}' names the module {base_name(def.path)}: import it `as` a name to rename it here, or rename the file")
+                }
+                aliased = true
+            },
+            _ => {},
+        }
+        if !aliased && self.is_library(def.path) && !self.in_workspace(def.path) {
+            return Err(f"'{def.name}' is declared in {library_words(def.path)}, which can't be renamed")
+        }
+        return Ok(Target { doc: d, res: res, def: def, range: range, token: token })
+    }
+
+    // Whether the module `def` has the alias `token` in the document (`import
+    // a.b as token`).
+    fun has_alias(self, d: Doc, res: Resolution, def: Def, token: str) -> bool {
+        for u in res.uses {
+            match u.def.kind {
+                DefKind.Module => {
+                    if u.def.path == def.path && text_in(d.text, u.range) == token {
+                        let before = text_in(d.text, Range { start: Pos { line: u.range.start.line, character: 0 }, end: u.range.start })
+                        if before.trim().ends_with(" as") { return true }
+                    }
+                },
+                _ => {},
+            }
+        }
+        return false
+    }
+
+    fun prepare_rename(var self, params: Json) -> Result<Json, str> {
+        let t = self.rename_target(params)?
+        return Ok(Json.Object([("range", range_json(t.range)), ("placeholder", Json.Str(t.token))]))
+    }
+
+    // The edits that rename what the request's position names, as a
+    // WorkspaceEdit; refused with a message when the name isn't one, the
+    // declaration is the library's, or the renamed program would mean
+    // something else (a name declared twice, a use captured).
+    fun rename(var self, params: Json) -> Result<Json, str> {
+        let t = self.rename_target(params)?
+        let new = str_field(params, "newName")
+        let def = t.def
+        let d = t.doc
+        if new == t.token { return Ok(workspace_edit([], self.spellings())) }
+        let problem = name_problem(new, is_top_level(def.kind), names_a_type(def.kind))
+        if problem != "" { return Err(problem) }
+        var edits: [Edit] = []
+        var aliased = t.token != def.name
+        match def.kind {
+            DefKind.Module => { aliased = true },
+            _ => {},
+        }
+        if aliased {
+            // an alias (`import m as a`, `from m import f as g`): its own
+            // uses, in this document
+            for u in t.res.uses {
+                if same_def(u.def, def) && text_in(d.text, u.range) == t.token { edits.push(Edit { path: d.path, range: u.range, text: new }) }
+            }
+        } else if !crosses_files(def.kind) {
+            // a local, a type parameter: this document; a binding that is a
+            // field pattern's name too keeps the field's (`P { x: new }`)
+            var fields: [int64: bool] = [:]
+            for u in t.res.uses {
+                match u.def.kind {
+                    DefKind.Global(SymKind.Field) => { fields[start_key(u.range)] = true },
+                    _ => {},
+                }
+            }
+            var spots = [def.range]
+            for u in t.res.uses {
+                if same_def(u.def, def) { spots.push(u.range) }
+            }
+            for r in spots {
+                var text = new
+                if fields.contains(start_key(r)) { text = text_in(d.text, r) + ": " + new }
+                edits.push(Edit { path: d.path, range: r, text: text })
+            }
+        } else {
+            self.refresh_index(d.path)
+            // a trait's method renames the impls' that implement it; an
+            // impl's is renamed at the trait (D367)
+            var decls = [def]
+            for l in self.index.links() {
+                if def_key(l.method) == def_key(def) {
+                    return Err(f"'{def.name}' implements the method of the trait '{l.owner}' ({base_name(l.member.path)}:{l.member.range.start.line + 1}): rename it there, which renames every impl's")
+                }
+                if def_key(l.member) == def_key(def) { decls.push(l.method) }
+            }
+            if is_member(def.kind) {
+                match self.unknown_access(def) {
+                    Some(m) => { return Err(m) },
+                    None => {},
+                }
+            }
+            var seen: [str: bool] = [:]
+            for x in decls {
+                if !self.is_library(x.path) || self.in_workspace(x.path) {
+                    let at = f"{x.path}\t{start_key(x.range)}"
+                    if !seen.contains(at) {
+                        seen[at] = true
+                        edits.push(Edit { path: x.path, range: x.range, text: new })
+                    }
+                }
+                for u in self.index.uses_of(x) {
+                    let entry = self.index.files[u.0]
+                    // an alias's uses keep the alias
+                    if text_in(entry.text, u.1) == def.name {
+                        let at = f"{u.0}\t{start_key(u.1)}"
+                        if !seen.contains(at) {
+                            seen[at] = true
+                            var text = new
+                            if entry.shorthand.contains(start_key(u.1)) { text = new + ": " + def.name }
+                            edits.push(Edit { path: u.0, range: u.1, text: text })
+                        }
+                    }
+                }
+            }
+        }
+        match self.trial(edits, def, new) {
+            Some(m) => { return Err(m) },
+            None => {},
+        }
+        return Ok(workspace_edit(edits, self.spellings()))
+    }
+
+    // A use of the member `def`'s name in a file that could reach its type
+    // whose receiver's type the server can't tell: such a use might be one,
+    // and a rename would leave it behind (a message saying where), else None.
+    fun unknown_access(var self, def: Def) -> Option<str> {
+        let reach = self.index.dependents(def.path)
+        for p in reach.keys().sorted() {
+            match self.index.files.get(p) {
+                Some(e) => {
+                    match e.members.get(def.name) {
+                        Some(rs) => {
+                            if rs.len() > 0 {
+                                return Some(f"'{def.name}' at {base_name(p)}:{rs[0].start.line + 1} is reached through a value whose type the server can't tell, so it can't say whether that is this one: rename refused")
+                            }
+                        },
+                        None => {},
+                    }
+                },
+                None => {},
+            }
+        }
+        return None
+    }
+
+    // Why the edits would change what the program means (None when they
+    // don't): each changed file is resolved before and after, and every
+    // identifier has to refer to the same declaration (its position moved
+    // by the edits) and none newly to one; a name declared twice where the
+    // renamed one is.
+    fun trial(var self, edits: [Edit], def: Def, new: str) -> Option<str> {
+        var by_path: [str: [Edit]] = [:]
+        for e in edits {
+            if !by_path.contains(e.path) {
+                var none: [Edit] = []
+                by_path[e.path] = none
+            }
+            by_path[e.path].push(e)
+        }
+        let over = self.overrides()
+        var before_texts: [str: str] = [:]
+        var after_over = over
+        for p in by_path.keys() {
+            let old = file_text(p, over)
+            before_texts[p] = old
+            after_over[p] = apply(old, by_path[p])
+        }
+        for p in by_path.keys().sorted() {
+            let ctx = self.context(p)
+            var opts = ctx.opts
+            let before = resolve(p, before_texts[p], opts, self.known)
+            self.known = before.known
+            opts.overrides = after_over
+            let after = resolve(p, after_over[p], opts, self.known)
+            self.known = after.known
+            if !after.ok { return Some(f"{base_name(p)} wouldn't parse with the new name") }
+            var want: [int64: str] = [:]
+            var shown: [int64: Use] = [:]
+            for u in before.uses {
+                let at = start_key(Range { start: shifted(u.range.start, by_path[p]), end: u.range.end })
+                want[at] = moved_key(u.def, by_path)
+                shown[at] = u
+            }
+            for u in after.uses {
+                let at = start_key(u.range)
+                let lexeme = text_in(after_over[p], u.range)
+                match want.get(at) {
+                    Some(k) => {
+                        if k != def_key(u.def) {
+                            return Some(f"renaming to '{new}' would change what '{lexeme}' at {base_name(p)}:{u.range.start.line + 1} refers to: {describe_def(u.def)} instead")
+                        }
+                        want.remove(at)
+                    },
+                    None => {
+                        return Some(f"renaming to '{new}' would make '{lexeme}' at {base_name(p)}:{u.range.start.line + 1} refer to {describe_def(u.def)}")
+                    },
+                }
+            }
+            for at in want.keys() {
+                let u = shown[at]
+                return Some(f"renaming to '{new}' would leave '{text_in(before_texts[p], u.range)}' at {base_name(p)}:{u.range.start.line + 1} without its declaration")
+            }
+            // a name declared twice: at the top level of a file that
+            // declares the renamed name or imports it by name, or among the
+            // members of the same type
+            var parent = -2
+            if p == def.path {
+                var i = 0
+                while i < after.symbols.len() {
+                    let sym = after.symbols[i]
+                    if sym.selection.start.line == def.range.start.line && sym.selection.start.character == def.range.start.character { parent = sym.parent }
+                    i += 1
+                }
+            }
+            var top = is_top_level(def.kind) && (p == def.path || imports_by_name(after_over[p], by_path[p]))
+            var count = 0
+            for sym in after.symbols {
+                if sym.name == new && !kind_eq(sym.kind, SymKind.Impl) {
+                    if (top && sym.parent == -1) || (parent >= -1 && sym.parent == parent && !is_top_level(def.kind)) { count += 1 }
+                }
+            }
+            if p == def.path && count > 1 { return Some(f"'{new}' is already declared there, in {base_name(p)}") }
+            if p != def.path && count > 0 { return Some(f"'{new}' is already declared in {base_name(p)}, which imports '{def.name}'") }
+        }
+        return None
+    }
+
+    // --- workspace symbols (MYLA-1262) -----------------------------------------------
+
+    // The declarations whose names match the query (a subsequence of it,
+    // any case), the active document's project's first, then the closer
+    // matches; at most SYMBOL_PAGE.
+    fun workspace_symbol(var self, params: Json) -> Json {
+        let query = str_field(params, "query")
+        var here = ""
+        var extra: [str] = []
+        if self.active != "" {
+            let path = self.doc_path(self.active)
+            extra = self.context(path).package_dirs
+            here = dirname_of(path)
+            match project_manifest(path) {
+                Some(m) => { here = dirname_of(m) },
+                None => {},
+            }
+        }
+        var ranked: [(int, Entry)] = []
+        for e in self.ws.all_declarations(self.overrides(), extra) {
+            if !kind_eq(e.kind, SymKind.Impl) {
+                let score = fuzzy_score(e.name, query)
+                if score >= 0 {
+                    var rank = score * 1000 + e.name.len()
+                    if here == "" || !e.path.starts_with(here + "/") { rank += 1000000 }
+                    ranked.push((rank, e))
+                }
+            }
+        }
+        let sorted = ranked.sorted_by((a: (int, Entry), b: (int, Entry)) => a.0 < b.0)
+        let names = self.spellings()
+        var out: [Json] = []
+        for r in sorted {
+            if out.len() >= SYMBOL_PAGE { break }
+            let e = r.1
+            var members: [(str, Json)] = [("name", Json.Str(e.name)), ("kind", Json.Int(lsp_kind(e.kind))), ("location", location(e.path, e.range, names))]
+            if e.container != "" { members.push(("containerName", Json.Str(e.container))) }
+            out.push(Json.Object(members))
+        }
+        return Json.Array(out)
+    }
+
+    // --- the index (MYLA-1260) ---------------------------------------------------
+
+    // Bring the index up to date for a request about the document at
+    // `path`: read each file of the workspace (and of its packages, and the
+    // open documents), and resolve those whose text changed or whose
+    // imports now outline differently, answering the requests that wait
+    // between files.
+    fun refresh_index(var self, path: str) {
+        let overrides = self.overrides()
+        var files = self.ws.files(self.context(path).package_dirs)
+        var listed: [str: bool] = [:]
+        for f in files { listed[f] = true }
+        for p in overrides.keys() {
+            if !listed.contains(p) && !is_manifest(p) {
+                files.push(p)
+                listed[p] = true
+            }
+        }
+        // this round's texts and fingerprints
+        self.round_texts = [:]
+        self.round_prints = [:]
+        var stale: [str] = []
+        for f in files {
+            var text = ""
+            match overrides.get(f) {
+                Some(t) => { text = t },
+                None => {
+                    match read_to_string(f) {
+                        Ok(t) => { text = t },
+                        Err(e) => { continue },          // it went
+                    }
+                },
+            }
+            self.round_texts[f] = text
+            match self.index.files.get(f) {
+                Some(e) => {
+                    if e.text != text {
+                        stale.push(f)
+                    } else {
+                        var i = 0
+                        while i < e.deps.len() {
+                            if self.print_of(e.deps[i], overrides) != e.prints[i] {
+                                stale.push(f)
+                                // an open document's resolution too
+                                self.forget_resolution(f)
+                                break
+                            }
+                            i += 1
+                        }
+                    }
+                },
+                None => { stale.push(f) },
+            }
+        }
+        // the files that went
+        var gone: [str] = []
+        for f in self.index.files.keys() {
+            if !self.round_texts.contains(f) { gone.push(f) }
+        }
+        for f in gone { self.index.files.remove(f) }
+        for f in stale {
+            let text = self.round_texts[f]
+            let r = self.resolution_of(f, text)
+            if r.ok {
+                var ps: [uint64] = []
+                for dep in r.deps { ps.push(self.print_of(dep, overrides)) }
+                self.index.files[f] = self.index.entry(text, r, ps)
+            } else {
+                self.index.files[f] = unparsed_entry(text)
+            }
+            self.answer_between()
+        }
+        self.round_texts = [:]
+        self.round_prints = [:]
+    }
+
+    // Drop the kept resolution of the open document at `path`.
+    fun forget_resolution(var self, path: str) {
+        var drop: [str] = []
+        for u in self.resolved.keys() {
+            if self.doc_path(u) == path { drop.push(u) }
+        }
+        for u in drop { self.resolved.remove(u) }
+    }
+
+    // The resolution of the file `path` with the text `text`: an open
+    // document's, when it has one for that text, else made.
+    fun resolution_of(var self, path: str, text: str) -> Resolution {
+        for u in self.docs.keys() {
+            if self.docs[u] == text && self.doc_path(u) == path {
+                return self.resolution(Doc { uri: u, path: path, text: text, symbols: [] })
+            }
+        }
+        let r = resolve(path, text, self.context(path).opts, self.known)
+        self.known = r.known
+        return r
+    }
+
+    // The fingerprint of the file `path` this round (see index.my); 0 when it
+    // can't be read.
+    fun print_of(var self, path: str, overrides: [str: str]) -> uint64 {
+        match self.round_prints.get(path) {
+            Some(p) => { return p },
+            None => {},
+        }
+        var text = ""
+        match self.round_texts.get(path) {
+            Some(t) => { text = t },
+            None => {
+                match source_text(path, overrides) {
+                    Some(t) => { text = t },
+                    None => {
+                        match read_to_string(path) {
+                            Ok(t) => { text = t },
+                            Err(e) => {
+                                self.round_prints[path] = 0
+                                return 0
+                            },
+                        }
+                    },
+                }
+            },
+        }
+        var symbols: [Symbol] = []
+        var outlined = false
+        match self.known.get(path) {
+            Some(o) => {
+                if o.text == text {
+                    symbols = o.symbols
+                    outlined = true
+                }
             },
             None => {},
         }
-        return Json.Object([("data", Json.Array(data))])
+        if !outlined {
+            let o = outline_of(text)
+            symbols = o.symbols
+            self.known[path] = o
+        }
+        let p = fingerprint(text, symbols)
+        self.round_prints[path] = p
+        return p
     }
 
     fun completion(var self, params: Json) -> Json {
@@ -703,7 +1239,7 @@ impl Server {
         let member = is_member_access(d.text, pos.line, pos.character)
         var pool: [Entry] = []
         for s in d.symbols {
-            pool.push(Entry { name: s.name, kind: s.kind, detail: s.detail, path: d.path, range: s.selection })
+            pool.push(Entry { name: s.name, kind: s.kind, detail: s.detail, path: d.path, range: s.selection, container: "" })
         }
         // of the workspace's declarations, only those that start as the word
         // typed, a page at most; the client asks again as the word grows
@@ -812,10 +1348,20 @@ impl Server {
     fun spellings(self) -> [str: str] {
         var out: [str: str] = [:]
         for u in self.docs.keys() {
-            let p = uri_path(u)
-            if p != "" { out[normalize(p)] = u }
+            let p = self.doc_path(u)
+            if p != "" { out[p] = u }
         }
         return out
+    }
+
+    // The path of the open document `uri` as the server names its file: the
+    // URI's path resolved when it was opened (resolved_path), so that the
+    // file is one whichever spelling reached it; "" for another scheme.
+    fun doc_path(self, uri: str) -> str {
+        return match self.paths.get(uri) {
+            Some(p) => p,
+            None => resolved_path(uri_path(uri)),
+        }
     }
 
     // The URI to publish an error in `file` under: the checked document's
@@ -824,22 +1370,189 @@ impl Server {
         let f = normalize(file)
         if f == normalize(checked_path) { return checked_uri }
         for u in self.docs.keys() {
-            let p = uri_path(u)
-            if p != "" && normalize(p) == f { return u }
+            let p = self.doc_path(u)
+            if p != "" && p == f { return u }
         }
         return path_uri(f)
     }
 }
 
 // A request that changes nothing the checks use, which may be answered
-// while one runs.
+// while one runs (a rename only answers edits the client makes).
 #test("textDocument/hover")[true]
+#test("textDocument/rename")[true]
 #test("textDocument/didChange")[false]
 #test("shutdown")[false]
 fun reads_only(method: str) -> bool {
     return method == "textDocument/hover" || method == "textDocument/definition" || method == "textDocument/references"
         || method == "textDocument/completion" || method == "textDocument/signatureHelp" || method == "textDocument/documentSymbol"
-        || method == "textDocument/semanticTokens/full" || method == "myla/stdSource"
+        || method == "textDocument/semanticTokens/full" || method == "myla/stdSource" || method == "textDocument/prepareRename"
+        || method == "textDocument/rename" || method == "workspace/symbol"
+}
+
+// A request that reads the index (MYLA-1260): not answered while it is
+// being brought up to date.
+#test("textDocument/references")[true]
+#test("textDocument/hover")[false]
+fun needs_index(method: str) -> bool {
+    return method == "textDocument/references" || method == "textDocument/rename"
+}
+
+// What a rename is about: the document, its resolution, the declaration,
+// and the name token at the position with its text.
+struct Target { doc: Doc, res: Resolution, def: Def, range: Range, token: str }
+
+// The use or declaration at `pos` with its token's range.
+fun spot_at(r: Resolution, pos: Pos) -> Option<(Range, Def)> {
+    for u in r.uses {
+        if u.range.start.line == pos.line && u.range.start.character <= pos.character && pos.character <= u.range.end.character { return Some((u.range, u.def)) }
+    }
+    for d in r.defs {
+        if d.range.start.line == pos.line && d.range.start.character <= pos.character && pos.character <= d.range.end.character { return Some((d.range, d)) }
+    }
+    return None
+}
+
+// How a message names the library a file is of.
+#test("<myla>/ui/view.my")["the UI library"]
+#test("/r/lib/std/io.my")["the standard library"]
+fun library_words(path: str) -> str {
+    if path.contains("/ui/") { return "the UI library" }
+    return "the standard library"
+}
+
+// Whether `k` is a declaration at a file's top level (not a member, a local,
+// a parameter or a module).
+#test(DefKind.Global(SymKind.Function))[true]
+#test(DefKind.Global(SymKind.Field))[false]
+#test(DefKind.Param)[false]
+fun is_top_level(k: DefKind) -> bool {
+    return match k {
+        DefKind.Global(s) => !is_member_kind(s) && !kind_eq(s, SymKind.Impl),
+        _ => false,
+    }
+}
+
+// Whether `k` is a member of a type (a field, a method, a variant).
+fun is_member(k: DefKind) -> bool {
+    return match k {
+        DefKind.Global(s) => is_member_kind(s),
+        _ => false,
+    }
+}
+
+// Whether `k` names a type (whose name may not be a built-in type's).
+fun names_a_type(k: DefKind) -> bool {
+    return match k {
+        DefKind.Global(s) => kind_eq(s, SymKind.Struct) || kind_eq(s, SymKind.Enum) || kind_eq(s, SymKind.Interface) || kind_eq(s, SymKind.TypeAlias),
+        DefKind.TypeParam => true,
+        _ => false,
+    }
+}
+
+// Whether one of the edits `edits` of the file with the text `text` is an
+// imported name (`from m import name`), which then names the file's scope.
+fun imports_by_name(text: str, edits: [Edit]) -> bool {
+    let lines = lines_of(text)
+    for e in edits {
+        if e.range.start.line < lines.len() {
+            let l = lines[e.range.start.line].trim()
+            if l.starts_with("from ") || l.starts_with("pub from ") { return true }
+        }
+    }
+    return false
+}
+
+// `d`'s key with its position moved by the edits of its file.
+// A binding of a field pattern written short (`P { x }`) that an edit
+// spelled out (`P { w: x }`, `P { x: v }`) is after the `: `.
+fun moved_key(d: Def, edits: [str: [Edit]]) -> str {
+    let es = match edits.get(d.path) {
+        Some(x) => x,
+        None => { return def_key(d) },
+    }
+    match d.kind {
+        DefKind.Local(k) => {
+            for e in es {
+                if e.range.start.line == d.range.start.line && e.range.start.character == d.range.start.character && e.text.contains(": ") {
+                    let after = e.text[e.text.find(": ").unwrap_or(0) + 2:]
+                    return f"{d.path}\t{d.range.start.line}:{d.range.start.character + units(e.text) - units(after)}"
+                }
+            }
+        },
+        _ => {},
+    }
+    return f"{d.path}\t{start_key_str(shifted(d.range.start, es))}"
+}
+
+fun start_key_str(p: Pos) -> str {
+    return f"{p.line}:{p.character}"
+}
+
+// How a message names a declaration.
+fun describe_def(d: Def) -> str {
+    let place = f"{base_name(d.path)}:{d.range.start.line + 1}"
+    return match d.kind {
+        DefKind.Local(k) => f"the local '{d.name}' ({place})",
+        DefKind.Param => f"the parameter '{d.name}' ({place})",
+        DefKind.TypeParam => f"the type parameter '{d.name}' ({place})",
+        DefKind.Module => f"the module '{d.name}'",
+        DefKind.Global(k) => f"'{d.name}' ({place})",
+    }
+}
+
+// A WorkspaceEdit of `edits`, each file under the client's URI of it.
+fun workspace_edit(edits: [Edit], spellings: [str: str]) -> Json {
+    var by_uri: [str: [Json]] = [:]
+    var order: [str] = []
+    for e in edits {
+        let uri = match spellings.get(normalize(e.path)) {
+            Some(u) => u,
+            None => path_uri(e.path),
+        }
+        if !by_uri.contains(uri) {
+            var none: [Json] = []
+            by_uri[uri] = none
+            order.push(uri)
+        }
+        by_uri[uri].push(Json.Object([("range", range_json(e.range)), ("newText", Json.Str(e.text))]))
+    }
+    var changes: [(str, Json)] = []
+    for u in order { changes.push((u, Json.Array(by_uri[u]))) }
+    return Json.Object([("changes", Json.Object(changes))])
+}
+
+// The directory of a path.
+#test("/a/b/c.my")["/a/b"]
+fun dirname_of(p: str) -> str {
+    var last = -1
+    for i in 0..p.len() {
+        if p[i] == '/' { last = i }
+    }
+    if last <= 0 { return "" }
+    return p[:last]
+}
+
+// How well `name` matches the workspace symbol query `q`, any case: 0 when
+// it starts with it, 1 when it holds it, 2 when it holds its characters in
+// order; -1 when it doesn't match. An empty query matches all.
+#test("square_area", "sq")[0]
+#test("square_area", "area")[1]
+#test("square_area", "sqar")[2]
+#test("Square", "sq_ar")[-1]
+#test("anything", "")[0]
+fun fuzzy_score(name: str, q: str) -> int {
+    if q == "" { return 0 }
+    let n = name.to_lower()
+    let k = q.to_lower()
+    if n.starts_with(k) { return 0 }
+    if n.contains(k) { return 1 }
+    var j = 0
+    for i in 0..n.len() {
+        if j < k.len() && n[i] == k[j] { j += 1 }
+    }
+    if j == k.len() { return 2 }
+    return -1
 }
 
 // A request id as text, to compare ids ("" for none).
@@ -1050,6 +1763,7 @@ fun initialize_result() -> Json {
                             ("completionProvider", Json.Object([("triggerCharacters", strings(["."]))])), ("hoverProvider", Json.Bool(true)),
                             ("signatureHelpProvider", Json.Object([("triggerCharacters", strings(["(", ","]))])),
                             ("definitionProvider", Json.Bool(true)), ("referencesProvider", Json.Bool(true)),
+                            ("renameProvider", Json.Object([("prepareProvider", Json.Bool(true))])), ("workspaceSymbolProvider", Json.Bool(true)),
                             ("documentSymbolProvider", Json.Bool(true)), ("semanticTokensProvider", semantic_provider()),
                             ("workspace", Json.Object([("workspaceFolders", Json.Object([("supported", Json.Bool(true)), ("changeNotifications", Json.Bool(true))]))]))])
     let info = Json.Object([("name", Json.Str("myla")), ("version", Json.Str("0.1"))])
@@ -1060,6 +1774,27 @@ fun initialize_result() -> Json {
 // and `symbols` its outline (both maybe the last good text's, see doc_of).
 struct Doc { uri: str, path: str, text: str, symbols: [Symbol] }
 
+// The path `p` normalized and without a symbolic link (fs.canonical), so that
+// a file reached through a link and by its own path is one file (MYLA-1383):
+// a rename that named it twice would edit it twice. A file not there yet is
+// its directory's resolved path and its name; a path that can't be resolved
+// (`<myla>/…`, a missing directory) only normalized; "" stays "". Windows'
+// 8.3 short names stay as written (MYLA-1382).
+fun resolved_path(p: str) -> str {
+    if p == "" { return "" }
+    let n = normalize(p)
+    match canonical(n) {
+        Ok(c) => { return normalize(drive_upper(c, style.WINDOWS)) },
+        Err(_) => {},
+    }
+    let dir = dirname_of(n)
+    if dir == "" { return n }
+    return match canonical(dir) {
+        Ok(c) => normalize(drive_upper(c, style.WINDOWS) + "/" + base_name(n)),
+        Err(_) => n,
+    }
+}
+
 // The workspace roots the client named: its folders, else rootUri, else
 // rootPath.
 fun workspace_roots(params: Json) -> [str] {
@@ -1067,18 +1802,18 @@ fun workspace_roots(params: Json) -> [str] {
     match field(params, "workspaceFolders") {
         Some(Json.Array(folders)) => {
             for f in folders {
-                let p = uri_path(str_field(f, "uri"))
-                if p != "" { roots.push(normalize(p)) }
+                let p = resolved_path(uri_path(str_field(f, "uri")))
+                if p != "" { roots.push(p) }
             }
         },
         _ => {},
     }
     if roots.len() == 0 {
-        let p = uri_path(str_field(params, "rootUri"))
-        if p != "" { roots.push(normalize(p)) }
+        let p = resolved_path(uri_path(str_field(params, "rootUri")))
+        if p != "" { roots.push(p) }
     }
     let root_path = str_field(params, "rootPath")
-    if roots.len() == 0 && root_path != "" { roots.push(normalize(drive_upper(root_path, style.WINDOWS))) }
+    if roots.len() == 0 && root_path != "" { roots.push(resolved_path(drive_upper(root_path, style.WINDOWS))) }
     return roots
 }
 

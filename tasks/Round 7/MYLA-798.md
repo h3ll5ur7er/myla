@@ -2,7 +2,7 @@
 id: MYLA-798
 title: "R7-9 Windows: many-children's 393 of 400 (H12), env's case and batch names (M13), the deferred close, long paths"
 type: bug
-status: review
+status: done
 priority: high
 labels: [platforms, windows, round-7]
 ---
@@ -97,3 +97,5 @@ The rate on `e153ee08` and `1e6397ff` (the review asked for it): those commits' 
 ## net/sockets-and-children on Windows (run 44239811699)
 
 One run in 46 on real Windows failed: step 3, run 3 (16 workers), exit 2 after 201 s, `ask 19: connection failed: Cancelled` then `still running after 200 s, tasks:` (filed as [[MYLA-863]]). The suspect named first, the deferred close's new limit cancelling by handle a value reused by a new socket, is ruled out from the code: no `CancelIo` or `CancelIoEx` exists in std or the runtime; `ws_close_later`'s timeout runs `closesocket` on a handle that is still the program's own (closed only then, so no other socket can have its value), and the case's runs take a few seconds, never the 30 s. The output reads otherwise: the 20th HTTP request waited for an answer for the whole 200 s, and the time limit's cancel ended that wait as `Cancelled`. A reduced copy (a server that accepts and never answers, `get_async` inside `task.timeout`) prints exactly those two lines under Wine 9.0 and on Linux; every other task had ended (the list after `tasks:` is empty). What lost the request isn't known (MYLA-863). The program waited because nothing gave the request a limit: `SOCKETS`' `ask` now gives each request 30 s, so a recurrence says `ask N: timed out after … ms, K answered before` and the run ends with its count instead of waiting 200 s. Under Wine the case passes as before (`Sockets.test_many_sockets_and_children_at_once`).
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

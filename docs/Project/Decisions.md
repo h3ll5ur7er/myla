@@ -1,17 +1,31 @@
 # Decisions
 
-The locked design decisions, newest first: the first ones while the language was designed (June 2026), the later ones as it grew (to D363 in December 2026). They are the "why" behind the rules on the [[Language]] pages. A decision is settled: changing one means adding a new numbered decision that supersedes it, not editing the old entry, which gets an italic note naming the new one. An entry may gain a dated clause when a later task applies its decision to a case it left out, as D170 did for bounds.
+The locked design decisions, newest first: the first ones while the language was designed (June 2026), the later ones as it grew (to D377 in December 2026). They are the "why" behind the rules on the [[Language]] pages. A decision is settled: changing one means adding a new numbered decision that supersedes it, not editing the old entry, which gets an italic note naming the new one. An entry may gain a dated clause when a later task applies its decision to a case it left out, as D170 did for bounds.
 
 Links in the early entries point at the design documents in [[Archive]], where those decisions are discussed in detail; the later entries link their tasks.
 
 ## Adding a decision
 
-Add a row at the top with the next number (D364, …; D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D378, …; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, proposed; D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
 | # | Date | Decision | Changed by |
 | --- | --- | --- | --- |
+| [D377](#d377) | 2026-12-03 | A program is driven end to end by serving its own model over the preview protocol from its `main` |  |
+| [D376](#d376) | 2026-12-03 | Where a component decides what its parent must do (the fields judging a move, the editor following a link or h |  |
+| [D375](#d375) | 2026-12-03 | Split panes, tabs and trees keep their state by element or through a binding; a tab left drops its content's state |  |
+| [D374](#d374) | 2026-12-03 | A drag carries an erased payload and a drop is a message |  |
+| [D373](#d373) | 2026-12-03 | Shortcuts are views; commands are values |  |
+| [D372](#d372) | 2026-12-03 | An overlay is a modifier on its anchor, open while a binding is true |  |
+| [D371](#d371) | 2026-12-03 | Rich text breaks a paragraph of spans in `lib/ui` |  |
+| [D370](#d370) | 2026-12-03 | The text editor keeps its text as lines and lays out only what shows |  |
+| [D369](#d369) | 2026-12-03 | Until components can raise events ([[MYLA-1324]]), a component's requests to its parent are variants of its ow |  |
+| [D368](#d368) | 2026-12-03 | A component is a model; its parent wraps its messages and maps its context |  |
+| [D367](#d367) | 2026-12-03 | Rename refuses rather than guesses |  |
+| [D366](#d366) | 2026-12-03 | The language server answers by resolution across files |  |
+| [D365](#d365) | 2026-12-03 | The preview protocol, version 1 |  |
+| [D364](#d364) | 2026-12-03 | `#preview` marks a preview |  |
 | [D363](#d363) | 2026-12-03 | A variant as a function value has its own function type in a generic call |  |
 | [D362](#d362) | 2026-12-03 | Only the entry file's entry point is the program's |  |
 | [D361](#d361) | 2026-12-03 | A window's waker |  |
@@ -366,6 +380,132 @@ Add a row at the top with the next number (D364, …; D349 to D363 are round 9's
 
 ## December 2026
 
+<a id="d377"></a>
+### D377: A program is driven end to end by serving its own model over the preview protocol from its `main`
+
+*2026-12-03*
+
+**Decision.** *(proposed)* ([[MYLA-1309]]). `--automation` calls `ui.host.serve` with one entry that makes `ui.preview_with(model, deps, first)`; a test finds elements in the `tree` by role, label and id and waits by asking for it again ([[MYLA-1310]])
+
+**Rationale.** The host already runs the app loop on a headless window and speaks events in and pictures and trees out: the automation server of [[MYLA-1282]] needs no new code in `lib/ui` for one program; what it still lacks is a socket for a program not started by its test, `find` by query and `settle` on the server's side
+
+<a id="d376"></a>
+### D376: Where a component decides what its parent must do (the fields judging a move, the editor following a link or h
+
+*2026-12-03*
+
+**Decision.** *(proposed)* ([[MYLA-1307]]). aving written its file), it puts the request in a list field of its state, `out`, which the parent drains with `take_out()` after delegating; D369's variants matched around the delegation stay for requests the child doesn't judge (Close, New). Every write of a file goes through the editor component, the fields' changes included, so saving, conflicts and the pane's saved state have one path
+
+**Rationale.** The parent no longer needs to know which of the child's messages carry a request, nor to repeat the child's decision (the workflow's verdict); the list is plain state, tested as a value (`take_out()` in `tests/components_test.my`). Its cost: a child's state holds what is really an event, and a parent that forgets to drain it loses requests silently. The real answer is [[MYLA-1324]]
+
+<a id="d375"></a>
+### D375: Split panes, tabs and trees keep their state by element or through a binding; a tab left drops its content's state
+
+*2026-12-03*
+
+**Decision.** *(proposed)* ([[MYLA-1305]]): `split(axis:, at:, keep: .Ratio | .Leading | .Trailing) { a; b }` with `.split_position(b)`, the position otherwise kept by the split's element (as D359's offsets); a pane's minimum is its size for a proposal of none; `tabs(selection: b) { tab(value, title) { content } }` builds only the selected tab's content, keyed by its tab, so what the other tabs' elements kept is gone when they are left; `tree(roots, children, key) { row }` is a list whose expansion is a binding's keys (`.expansion(b)`) or the element's, `children` asked only for nodes expanded or shown
+
+**Rationale.** The matcher keeps no element that no view describes, anywhere; keeping hidden tabs alive would be the first such case and would cost what they hold. A program that wants a tab's scroll back keeps it in its model. A tree on a list inherits its laziness, selection and keys; `keep` covers the two ways a window's panes resize (a proportion, a fixed sidebar)
+
+<a id="d374"></a>
+### D374: A drag carries an erased payload and a drop is a message
+
+*2026-12-03*
+
+**Decision.** *(proposed)* ([[MYLA-1304]]): `.draggable(kind, text)` and `.drop_target(accepts: (DragPayload) -> bool, on_drop: (DragPayload, DropInfo) -> Action)`, the payload a kind and a text as a pasteboard holds (the program encodes an id); looks are functions of `DragState`/`DropState` (D357); a press becomes a drag after 4 points, Escape or a release where nothing accepts changes nothing; lists reorder with `.reorderable(on_move: (key, index) -> Action)` and report an insertion index as targets; the keyboard picks up with Space
+
+**Rationale.** `View` isn't generic (D351) and a source and its target are made apart, so no generic function can erase a typed payload between them; a kind and an id read well and keep the target's rule a plain function of the model. Messages, not callbacks that change state, because closures can't change what they capture (D93)
+
+<a id="d373"></a>
+### D373: Shortcuts are views; commands are values
+
+*2026-12-03*
+
+**Decision.** *(proposed)* ([[MYLA-1303]]). Shortcuts are views (`.shortcut(chord, action)`, `.commands(list)`), active while placed and enabled, dispatched after the focused control declines the key, innermost first, only the top modal layer's while one is open; chords in std.window's text form with `cmd`/`primary` for the platform's primary modifier
+
+**Rationale.** No window-level registry in the loop: the program's table is a function of its model like its views; the focused control's keys (a field's ctrl+a, arrows, typing) are never stolen
+
+<a id="d372"></a>
+### D372: An overlay is a modifier on its anchor, open while a binding is true
+
+*2026-12-03*
+
+**Decision.** *(proposed)* ([[MYLA-1303]]). Overlays (popovers, menus, alerts, dialogs, sheets, the command palette, tooltips) are views with a modifier on their anchor: open by a binding to the model, or by the framework's state by element for menus and tooltips; the layout lifts their content to a layer at the end of the display list, placed at the anchor or the window's centre and kept inside it
+
+**Rationale.** The overlay stays a function of the model, its open state the model's where the program cares; a layer at the end of the flat display list is painted last and hit first, so the painter, the damage, hit testing and the semantic tree need no new mechanism
+
+<a id="d371"></a>
+### D371: Rich text breaks a paragraph of spans in `lib/ui`
+
+*2026-12-03*
+
+**Decision.** *(proposed)* ([[MYLA-1306]]). Rich text breaks a paragraph of spans into lines in `lib/ui`; bold and italic are synthesized while the environment has one face; a Markdown page is rows of measured heights
+
+**Rationale.** std.font lays out one font at one size a call, so `lib/ui/richtext.my` joins the spans' texts, takes std.unicode's line-break opportunities across them, measures each word by the carets of the spans it crosses and puts each line's pieces on one baseline; what std.font would need is [[MYLA-1330]]. The environment carries one face (the test font's bold is in its `.ttc`, no italic is vendored), so bold is struck twice and italic sheared, named so ([[MYLA-1331]]). A page is parsed by a pure function to a small tree, and shown as rows (a block, a table's row, a top-level item) built only while they show and measured when built (`measured_rows`, which a list of measured rows, [[MYLA-1226]], can take over). Proposed
+
+<a id="d370"></a>
+### D370: The text editor keeps its text as lines and lays out only what shows
+
+*2026-12-03*
+
+**Decision.** *(proposed)* ([[MYLA-1302]]). The text editor keeps its text as lines and its state by element in the scroll views' world; it builds an element for each line shown and lays out only those; its program value is the whole text, compared with what it sent first
+
+**Rationale.** The model of [[Architecture/UI#the-text-editor]]. Lines rather than a piece table or a rope: measured, typing in the middle of 5,000 lines costs about what 50 cost, and what grows with the text is a memory copy (the join the binding needs, the list's copy). The state beside `ScrollState` in `ScrollWorld.text` (`TextWorld`), because that is what the matcher, the layout and the events are lent each frame, so the editor reaches its state as a scroll view does, and the scrolling part is a scroll view's node (the wheel, the bars, moving pixels). The editor's events run before the scroll views' (one line in `Interaction.handle`), so its arrows move the caret. Tab indents; Escape then Tab leaves, as editors do. The program's value is compared with the text sent first: the echo is the same string, one cell natively, so it costs nothing to compare. Proposed
+
+<a id="d369"></a>
+### D369: Until components can raise events ([[MYLA-1324]]), a component's requests to its parent are variants of its ow
+
+*2026-12-03*
+
+**Decision.** *(proposed)* ([[MYLA-1301]]). n `Msg` that its `update` ignores and the parent matches around the delegation; what a component shows of the parent's data is in its `State`, written by the parent (`refresh()`), and what is the component's own (a selection, a section) the parent reads
+
+**Rationale.** It works with the framework as it is, keeps every component a model that runs alone, and keeps the data in one place (the app owns the tasks); its costs are written down so the second app can decide
+
+<a id="d368"></a>
+### D368: A component is a model; its parent wraps its messages and maps its context
+
+*2026-12-03*
+
+**Decision.** *(proposed)* ([[MYLA-1300]]). A component is a model: a module with `State`, `Msg` and `impl Model<Msg, D> for State`; its parent keeps the state in a field, wraps the messages in a variant of its own (D319) and gives it `cx.map(wrap)`, a `Context<ChildMsg, D>` posting `wrap(m)` through the parent's context. `ui/app.my` gained `map`, `poster` and `context_with(deps)`
+
+**Rationale.** One message type a component keeps the parent's enum short and the child testable alone (`ui.test(state, ())`, `ui.preview(state, ())`); `map` costs a closure per post and needs no change to `View`, `Action` or the runtime. Worked out in genbeya_lite ([[MYLA-1301]])
+
+<a id="d367"></a>
+### D367: Rename refuses rather than guesses
+
+*2026-12-03*
+
+**Decision.** *(proposed)* ([[MYLA-1261]]). Rename refuses rather than guesses. Refused with the reason as the message: a declaration of the standard or UI library outside the workspace, a module imported without an alias, a keyword (the soft ones too) or anything but one identifier, `_`, a builtin's name for a top-level declaration and a built-in type's for a type, a name declared twice, a member some file that can reach its type uses through a value of unknown type, and any edit after which a name would mean another declaration (each changed file resolved before and after). A trait's method renames every impl's method that implements it and the calls through them; an impl's method that implements a trait is renamed at the trait (refused at the impl). At an alias only the alias and its uses change. A field pattern written short is spelled out. A `#derive(Json)`/`#derive(Toml)` field's rename changes its key: allowed, documented as a change of behaviour.
+
+**Rationale.** A rename that leaves one use behind or captures one breaks the program, or worse, changes what it does while it still compiles. Renaming the trait's method from an impl would surprise a reader of that impl; the trait is where the name is decided. A JSON key is data, not a name in the program: a refusal would block the common case.
+
+<a id="d366"></a>
+### D366: The language server answers by resolution across files
+
+*2026-12-03*
+
+**Decision.** *(proposed)* ([[MYLA-1260]]). The language server answers by resolution across files: references (and rename) read an index of what every workspace file's identifiers resolve to, a declaration being its file and its name token's start; a use that resolves to nothing is no reference of anything, and in a document that parses, definition and hover answer nothing where nothing resolves. The lookup by name stays only for a document that doesn't parse (MYLA-51).
+
+**Rationale.** Two modules' `update` (or `new`, `Msg`, `main`) were one; the first declaration of a name in sorted file order was a guess. LSP has no "possible reference": a guess shown as a reference is wrong, and a rename built on it breaks programs.
+
+<a id="d365"></a>
+### D365: The preview protocol, version 1
+
+*2026-12-03*
+
+**Decision.** *(proposed)* ([[MYLA-1264]]): `myla preview file.my --list` prints a file's previews as a JSON array (`name`, `title`, `line` and `column` of the attribute, `width`, `height`, `scale` or `null`, `kind` `view` or `model`) from the check alone; `myla preview file.my [--only name] [--font path]` builds the file with a generated main into the run cache (its own entry) and serves one preview on its standard streams, a JSON object a line. In: `pointer` (`move`/`down`/`up`, points, std.window's button names), `scroll` (points, notches), `key` (std.window's key names and modifier text form; without `down` a press and release), `text`, `resize` (points and a scale), `theme`, `tree`, `redraw`, `quit`; lines before the first frame count for it. Out: `hello` once, a `frame` after each frame that painted (the union of its damage as a PNG in base64, numbers in pixels), `tree` on request, `error` with an absolute file, line and column, after which the process ends with 1; it ends with 0 on `quit` or the input's end, and the built program ends within a second of `myla preview`. The font is `--font`'s, else the system's default family
+
+**Rationale.** The panel needs only stdio and PNG, which a webview draws; the damage keeps a toggle's frame under 2 KB; the same commands and answers are the automation server's core. A version number leaves room for raw pixels through a second pipe if encoding ever shows up
+
+<a id="d364"></a>
+### D364: `#preview` marks a preview
+
+*2026-12-03*
+
+**Decision.** *(proposed)* ([[MYLA-1263]]): `#preview`, `#preview("Title", width: w, height: h, scale: k)` on a function without parameters, neither generic nor async, whose result is lib/ui's `View` or `Preview` (by the type, not its spelling); anything else is a type error at the attribute. Its arguments are literals read without running anything: a title first, then `width:` and `height:` (whole points) and `scale:`, above 0, each once; they come before a `Preview`'s own `.size` and `.scale`, and 320×240 at scale 1 without either. An attribute's parentheses take named arguments in the grammar; only `#preview` accepts them. Only the entry file's previews count (as its `#test` cases and `#main`, D362); the other commands check the attribute and ignore it, and the function stays an ordinary function. `ui.Preview` is a model and its dependencies erased into an async closure run with a host's session (commands in, frames and trees out); `ui.preview_view(v)` hosts a plain view in a model that does nothing
+
+**Rationale.** The owner chose an attribute over a naming convention (2026-12-03); one attribute is checked by the compiler, listed without a build, and can't be mistaken for an ordinary function. Erasing the model in a closure keeps the host non-generic; a session instead of a window because values are copied into closures (D93)
+
 <a id="d363"></a>
 ### D363: A variant as a function value has its own function type in a generic call
 
@@ -488,7 +628,7 @@ Add a row at the top with the next number (D364, …; D349 to D363 are round 9's
 
 *2026-12-02*
 
-**Decision.** ([[MYLA-1181]], D314, D255). (1) An import whose first segment is `std` or `ui` resolves under the library root only (`--stdlib`, MYLA_STDLIB or the copy the tools carry); a relative import inside `lib/ui` and an absolute `ui.…` reach one module. (2) A module of `ui` is a program's module: read and checked whole (D179 (3)), with the implicit modules, a raw-memory primitive an error in it also as the entry file, other primitives warning. (3) Only `std` is reserved (D255): an import of `ui.…` is looked up as any other, in the program's root, then its packages, then the library root, each for the whole path, so that a program's own `ui/views.my` is `ui.views` while `ui.app` stays the library's; a program's own `ui/` folder or `ui.my` and a package named `ui` (`--package`, the manifest, `myla new ui`) are allowed. A program's module with the full name of a library module is the one the program's imports reach, a module of the program like any other; the library's modules import each other relatively, so both are in one program as two modules (`ui$$view` beside the library's `ui$view`), and an error at a name the program's module lacks carries a note saying where the library has it (revised 2026-12-03, the owner: a file or folder called `ui` is common, and refusing it is friction). (4) The tools carry every `.my` file of `ui/` as text, read only when imported; no parse is carried, as the carried parse is the lazy one std's modules are read with (whether to carry one: [[MYLA-1205]]); files of `ui/` other than modules stay on disk. (5) A target's copies are listed by their path under the root (`std/path`), so a module of `ui` gets one by a line `ui/<name>`
+**Decision.** ([[MYLA-1181]], D314, D255). (1) The library root (`--stdlib`, MYLA_STDLIB or the copy the tools carry) holds `ui/` beside `std/`; an import of `std.…` resolves there only, one of `ui.…` as part (3) says; a relative import inside `lib/ui` and an absolute `ui.…` reach one module. (2) A module of `ui` is a program's module: read and checked whole (D179 (3)), with the implicit modules, a raw-memory primitive an error in it also as the entry file, other primitives warning. (3) Only `std` is reserved (D255): an import of `ui.…` is looked up as any other, in the program's root, then its packages, then the library root, each for the whole path, so that a program's own `ui/views.my` is `ui.views` while `ui.app` stays the library's; a program's own `ui/` folder or `ui.my` and a package named `ui` (`--package`, the manifest, `myla new ui`) are allowed. A program's module with the full name of a library module is the one the program's imports reach, a module of the program like any other; the library's modules import each other relatively, so both are in one program as two modules (`ui$$view` beside the library's `ui$view`), and an error at a name the program's module lacks carries a note saying where the library has it (revised 2026-12-03, the owner: a file or folder called `ui` is common, and refusing it is friction). (4) The tools carry every `.my` file of `ui/` as text, read only when imported; no parse is carried, as the carried parse is the lazy one std's modules are read with (whether to carry one: [[MYLA-1205]]); files of `ui/` other than modules stay on disk. (5) A target's copies are listed by their path under the root (`std/path`), so a module of `ui` gets one by a line `ui/<name>`
 
 **Rationale.** One root and one rule keep `import ui.app` as plain as `import std.task` with nothing to fetch, and the program, the editor and the project tool find it where they find std. The privileges stay std's because only std talks to the system (D314); only `std` stays a reserved name, since `ui` has no privilege a program's own module could be taken to have. A parse carried for a module read whole would need the loader to read every body from it, and nothing measures yet what lexing `ui` costs
 

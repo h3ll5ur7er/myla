@@ -2,7 +2,7 @@
 id: MYLA-958
 title: "std.compress: LZW (GIF and TIFF) and PackBits"
 type: feature
-status: review
+status: done
 priority: medium
 labels: [stdlib, compression, images]
 ---
@@ -45,3 +45,5 @@ Decisions: one LZW core for both forms, parameterised by bit order and early cha
 **Outside the owned files:** the module's row in [[Language/Standard-library]], the std.compress section of both copies of the skill's `reference/stdlib.md`, `examples/lzw_and_packbits.my` and its registration in `tests/burn/test_examples_run.py` and `test_examples_compile.py`.
 
 **Toolchain bug found:** a `match` used as a value whose arm is a block ending in `process.exit(1)` (`let v = match r { Ok(b) => b, Err(_) => { print("x"); process.exit(1) } }`) passes `myla check` and runs under `myla run`, but `myla build` fails with `runtime error: internal error: main can't be lowered to the IR: a call without a value used as one` (selfhost/codegen.my:2863). The burn driver works around it.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

@@ -2,7 +2,7 @@
 id: MYLA-981
 title: "std.draw: layers, a group drawn with one opacity"
 type: feature
-status: review
+status: done
 priority: medium
 labels: [stdlib, graphics, gui]
 ---
@@ -18,3 +18,5 @@ Finding 6 of [[Project/GUI-plan/Rendering]]: a group of shapes can't be made tra
 - [x] `Draw.md`, with the cost of a layer (a buffer and a pass), natively at 1920×1080, best of 10: an empty whole-canvas layer 11.6 ms (nearly all making the 8 MB buffer, `image.new`'s `list.filled`, [[MYLA-949]]), a 300×200 layer with a rounded rectangle 1.8 ms; a 300×200 shadow blurred by 8 px 11.3 ms, without a blur 1.1 ms. The compositing pass is `blend` written out over the list taken out of the canvas (a method call a pixel cost more than the blend: a whole-canvas layer with a fill went from 50 to 38 ms)
 
 Tests first: `build/myla test lib/std/draw.my --stdlib lib` failed with `type 'Canvas' has no method 'begin_layer'` before the code; after, 92/92 interpreted, `--native`, `--target wasm32-wasi`; `check --target aarch64-linux` ok (no `qemu-aarch64` here to run it).
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

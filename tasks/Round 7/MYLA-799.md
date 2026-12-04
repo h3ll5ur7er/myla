@@ -2,7 +2,7 @@
 id: MYLA-799
 title: "R7-10 Website: the skip link, the phone layout, lost output, the storage value, the reference"
 type: bug
-status: review
+status: done
 priority: medium
 labels: [website, round-7]
 ---
@@ -42,3 +42,5 @@ Run here: `npm ci`, `npm run build:pages`, `npm test` (node --test 23/23, Vitest
 - `website/test-results/` is ignored and its `.last-run.json` removed from git.
 
 `learn/` was edited (the course's files) though the lane owns `website/`: no other lane touches it.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

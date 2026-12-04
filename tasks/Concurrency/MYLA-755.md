@@ -2,7 +2,7 @@
 id: MYLA-755
 title: "A busy worker glances at the poller every 64 frames, not by time: under load no worker polls for seconds"
 type: bug
-status: review
+status: done
 priority: medium
 labels: [concurrency, performance]
 ---
@@ -47,3 +47,5 @@ Reopened by [[Project/Review-2026-11-17]]: section 2 names the blocker, and its 
 - [x] M1: with the millisecond's glance alone, a loopback ping-pong beside a task that only yields made 499 round trips a second (98,942 with the 64-turn glance). A busy worker glances every 64 turns too while its glances wake frames, twice as many turns after each that wakes none (`glance_gap`): 93,121 a second, and the latency test `BusyWorkers` still passes (40 ms on 1 worker, where 64 turns gave 581 ms)
 
 The change, the proposal (D245 amended) and the measurements, natively and under Wine, are in [[MYLA-794]].
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

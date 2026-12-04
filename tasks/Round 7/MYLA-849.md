@@ -2,7 +2,7 @@
 id: MYLA-849
 title: "Printing a float of a random exponent takes 7 M instructions (M17)"
 type: bug
-status: review
+status: done
 priority: medium
 labels: [runtime, numerics, performance, round-7]
 ---
@@ -33,3 +33,5 @@ Round 7's follow-ups, Numerics lane, over `3add216`. The second box's "at least"
 - **Against Python's repr**: 0 differences in the random-bit and near-1 kinds and the powers of two; 7 of the 200,000 decimals' floats, all subnormal, print a farther candidate than repr (before and after alike: [[MYLA-910]]). `format_float` before: 46 of the 8,238 powers of two and neighbours differed from repr (17 digits where 16 read back); after: none, and the 7 subnormals of [[MYLA-910]], as `print`.
 - **Where the instructions went** (callgrind, the 200 floats): before, `std$num$f64_literal_bits` and its big integers 99.9 %; after, 1.9 M in all: about three quarters reading back (`eisel_lemire`, half of it reading the table's hex digits), the rest `decimal_digits`, `fscale` and the layout.
 - **Cases and suites**: `std.num` 252/252 (interpreted, `--native`, aarch64, wasm32, Windows), `std.json` 112/112 (all four), `std.toml`, `std.yaml`, `std.test`, `std.float`, `std.math`; `test_float_print`, `test_float64`, `test_selfhost_floatlit`, `test_json`.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

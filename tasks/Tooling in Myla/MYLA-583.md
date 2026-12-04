@@ -2,7 +2,7 @@
 id: MYLA-583
 title: Myla owns its keyword list, not the retired Python lexer
 type: improvement
-status: review
+status: done
 priority: medium
 labels: [grammar, tests]
 ---
@@ -35,3 +35,5 @@ The reference should be Myla's own: one place in the repository that the lexer, 
 | `selfhost_parser.ast` | the syntax trees of the recorded corpus | No: compared on the corpus as recorded (`RECORDED_CORPUS`, MYLA-240); the parser's own tests and the grammar's samples cover new syntax |
 | `test_debug_info.python_abbrev_table` | the Python backend's DWARF abbreviation table | No: a fixed format, and gdb's own reading is tested beside it |
 | `mutants.of_example` | the mutations made of each example | No: an input list, not an answer about the code |
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

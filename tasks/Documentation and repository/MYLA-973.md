@@ -2,7 +2,7 @@
 id: MYLA-973
 title: Compare Myla with other languages on benchLANG
 type: chore
-status: review
+status: done
 priority: medium
 labels: [benchmarks]
 ---
@@ -21,3 +21,5 @@ The run of 2026-11-12 (`benchmarks/benchlang/results-2026-11-12-before-974.txt`)
 Found on the way: `int32` division goes through the 64-bit `idiv`, behind checks of the divisor; the primes workload takes 1.16 s where most runtimes take 0.69 s. How much of the gap each part costs is not measured yet.
 
 The division was fixed by [[MYLA-974]], and the suite run again with it; the report shows that second run.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

@@ -2,7 +2,7 @@
 id: MYLA-930
 title: "The project commands don't work on Windows: selfhost/project.my takes only '/' for a path's root and separator"
 type: bug
-status: review
+status: done
 priority: high
 labels: [project, windows]
 ---
@@ -22,3 +22,5 @@ This breaks every project command on Windows (`run`, `build`, `test`, `fetch`, `
 - [x] Evidence: under Wine with a Windows-built `myla.exe`, in `myla new hello`'s directory and in `hello/src/sub`, `myla run` prints `Hello from hello!` and `myla test` passes 1/1 (before: `myla: Z:\…\hello/Z:\…\hello/myla.toml: cannot read the manifest`, from `sub` `myla: myla.toml: cannot read the manifest`); `myla build` resolves the project and writes `build/hello.exe.s`, then stops for want of clang (Wine has none); `project_main.exe` resolves a `..\\geo` path dependency (`--package geo=Z:/…/geo/src`); `myla test selfhost/project.my --target x86_64-windows` 114/114. On Linux `build/myla test selfhost/project.my` 114/114, the bootstrap's fixed point, test_project 47, test_project_commands 20, test_project_fetch 9, test_installed 5 (as before), test_selfhost_cases, test_lsp and check-seed.sh pass
 
 **Native run** (lane N, round 8 wave 2): CI's `burn-windows` job ("Burn suites on Windows (native, windows-latest)", job 143305374251) on `8b195805` (2026-12-02): `test_project` OK, `test_project_commands` OK, `test_project_fetch` OK, `test_installed` OK, none of them with a skip: the four suites pass on Windows itself. Done.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).
