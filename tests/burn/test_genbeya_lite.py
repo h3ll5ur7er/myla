@@ -104,6 +104,27 @@ class GenbeyaLite(unittest.TestCase):
 # --- end to end --------------------------------------------------------------------------
 
 
+def _patiently(do):
+    """`do()` (a read or a write of a file the app may be replacing right
+    now), tried again for a few seconds on Windows' PermissionError: a file
+    being renamed over can't be opened until the rename is done, and Python
+    opens a file without sharing its deletion, so its replacement waits for
+    us too (MYLA-1384). Elsewhere a PermissionError is the answer."""
+    end = time.monotonic() + 5
+    while True:
+        try:
+            return do()
+        except PermissionError:
+            if os.name != "nt" or time.monotonic() > end:
+                raise
+            time.sleep(0.02)
+
+
+def _read_file(p: str) -> str:
+    with open(p, encoding="utf-8", newline="") as f:
+        return f.read()
+
+
 def front_field(text: str, key: str) -> str | None:
     """A front matter field's value, as written (quotes taken off)."""
     m = re.match(r"---\r?\n(.*?)\r?\n---", text, re.S)
@@ -143,20 +164,18 @@ class EndToEnd(unittest.TestCase):
         for base, _, names in os.walk(self.root):
             for n in names:
                 p = os.path.join(base, n)
-                with open(p, encoding="utf-8", newline="") as f:
-                    out[os.path.relpath(p, self.root).replace(os.sep, "/")] = f.read()
+                out[os.path.relpath(p, self.root).replace(os.sep, "/")] = _patiently(lambda: _read_file(p))
         return out
 
     def read(self, rel: str) -> str:
-        with open(os.path.join(self.root, rel), encoding="utf-8", newline="") as f:
-            return f.read()
+        return _patiently(lambda: _read_file(os.path.join(self.root, rel)))
 
     def write(self, rel: str, text: str) -> None:
         # another program's save: a new file renamed over the old one
         p = os.path.join(self.root, rel)
         with open(p + ".tmp", "w", encoding="utf-8", newline="") as f:
             f.write(text)
-        os.replace(p + ".tmp", p)
+        _patiently(lambda: os.replace(p + ".tmp", p))
 
     def card(self, rel: str) -> Node:
         return self.app.find(id=f"card-{rel}")
@@ -213,6 +232,21 @@ class EndToEnd(unittest.TestCase):
         a.wait_until(lambda: front_field(self.read(rel), "status") == "in-progress", "status: in-progress on disk")
         a.key("z", "ctrl")
         a.wait_until(lambda: front_field(self.read(rel), "status") == "todo", "status: todo again")
+
+    def test_a_move_saved_while_another_program_reads_the_file(self) -> None:
+        # MYLA-1384: the file held open while the card moves (on Windows a
+        # plain open shares no deletion, so the app's rename over it fails
+        # until it is closed): the app tries again and the move is written,
+        # not dropped with "Not saved"
+        a = self.app
+        rel = "tasks/Board/DEMO-4.md"
+        with open(os.path.join(self.root, rel), encoding="utf-8", newline="") as held:
+            a.drag(self.card(rel), a.find(id="drop-in-progress"))
+            a.tree()
+            time.sleep(0.4)
+            held.read()
+        a.wait_until(lambda: front_field(self.read(rel), "status") == "in-progress", "status: in-progress on disk")
+        self.assertFalse(a.exists(contains="Not saved"))
 
     def test_a_file_changed_on_disk_shows_and_is_checked_again(self) -> None:
         a = self.app

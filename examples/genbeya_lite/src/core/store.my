@@ -7,6 +7,8 @@
 
 import std.fs as fs
 import std.path as path
+import std.task as task
+from std.ioerror import IoError
 from core.settings import Settings, parse_settings
 from core.task import Task, parse_task
 from core.wiki import Page, page_of, page_names, Index
@@ -137,6 +139,9 @@ pub enum SaveError {
     // the file on disk isn't the text the edit was made to
     ChangedOnDisk
     Io(str)
+    // another program holds the file so that it can't be replaced now
+    // (Windows: opened without sharing its deletion); worth another try
+    Busy(str)
     // a new file's name is taken
     Exists
 }
@@ -146,6 +151,7 @@ impl Format for SaveError {
         return match self {
             ChangedOnDisk => "the file changed on disk since it was read"
             Io(msg) => msg
+            Busy(msg) => msg
             Exists => "a file of that name is there already"
         }
     }
@@ -163,9 +169,52 @@ pub fun save(root: str, rel: str, was: str, text: str) -> Result<Stamp, SaveErro
                 return Err(SaveError.ChangedOnDisk)
             }
         }
-        Err(e) => { return Err(SaveError.Io(f"{rel}: {e}")) }
+        Err(e) => { return Err(io_or_busy(rel, e)) }
     }
     return write_beside(root, rel, text)
+}
+
+// How many times, and how far apart, a save is tried while the file is
+// busy (SaveError.Busy): a second in all, then the save says why it didn't
+// happen (MYLA-1384).
+pub const BUSY_TRIES: int = 20
+pub const BUSY_MS: int = 50
+
+// `attempt` (a save) tried again while it answers SaveError.Busy, at most
+// `tries` times `ms` apart: on Windows a reader that didn't share the file's
+// deletion (most programs' plain open) forbids renaming over it until it
+// closes it, a moment later.
+pub async fun patiently(tries: int, ms: int, attempt: () -> Result<Stamp, SaveError>) -> Result<Stamp, SaveError> {
+    var left = tries
+    var r = attempt()
+    while left > 1 && is_busy(r) {
+        await task.sleep(ms)
+        left -= 1
+        r = attempt()
+    }
+    return r
+}
+
+// `save`, tried again while the file is busy.
+pub async fun save_patiently(root: str, rel: str, was: str, text: str) -> Result<Stamp, SaveError> {
+    return await patiently(BUSY_TRIES, BUSY_MS, () => save(root, rel, was, text))
+}
+
+fun is_busy(r: Result<Stamp, SaveError>) -> bool {
+    return match r {
+        Err(SaveError.Busy(_)) => true
+        _ => false
+    }
+}
+
+// An I/O error of the file `rel` as a SaveError: PermissionDenied, which
+// Windows answers for a file another program holds (a sharing violation, a
+// file being replaced), Busy.
+fun io_or_busy(rel: str, e: IoError) -> SaveError {
+    if e == IoError.PermissionDenied {
+        return SaveError.Busy(f"{rel}: {e}")
+    }
+    return SaveError.Io(f"{rel}: {e}")
 }
 
 // `text` written as the file `rel` below `root`: beside it first, then
@@ -179,7 +228,7 @@ fun write_beside(root: str, rel: str, text: str) -> Result<Stamp, SaveError> {
     }
     if let Err(e) = fs.rename(beside, full) {
         let gone = fs.remove_file(beside)
-        return Err(SaveError.Io(f"{rel}: {e}"))
+        return Err(io_or_busy(rel, e))
     }
     return match stamp_of(root, rel) {
         Some(st) => Ok(st)

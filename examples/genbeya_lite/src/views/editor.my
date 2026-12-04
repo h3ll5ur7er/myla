@@ -19,7 +19,7 @@ from ui import Model, Context, Job, View, Color, INFINITY, vstack, hstack, text,
 from core.body import Shown, shown_of, file_line, marked
 from core.task import tick, box_of
 from core.frontmatter import lines_of
-from core.store import Stamp, SaveError, save
+from core.store import Stamp, SaveError, save_patiently
 
 // How long typing must stop before the rendering follows it, in ms.
 pub const PAUSE_MS: int = 300
@@ -166,14 +166,15 @@ impl State {
         return path.join(self.root, self.path)
     }
 
-    // A job that writes `text` over the file, which must hold `base`.
+    // A job that writes `text` over the file, which must hold `base`
+    // (tried again for a moment while another program holds the file).
     fun saving_job(var self, text: str, cx: Context<Msg, ()>) -> Job {
         self.saving = true
         self.news = "Saving…"
         let root = self.root
         let rel = self.path
         let was = self.base
-        return cx.perform(async () => save(root, rel, was, text), (r) => Msg.Saved(text, r))
+        return cx.perform(async () => await save_patiently(root, rel, was, text), (r) => Msg.Saved(text, r))
     }
 
     fun look_job(self, cx: Context<Msg, ()>) -> Job {
