@@ -68,12 +68,20 @@ class Session:
         return json.loads(line)
 
     def expect(self, kind: str, timeout: float = 60.0) -> dict:
-        msg = self.next(timeout)
-        if msg is None:
-            self.proc.wait(timeout=10)
-            raise AssertionError(f"the preview ended before a {kind!r}: {self.proc.stderr.read()}")
-        assert kind in msg, f"expected a {kind!r}, got {str(msg)[:300]}"
-        return msg[kind]
+        """The next message of `kind`. A model with a job sends frames at any
+        time (a `tick`), so while another kind is awaited, frames before it
+        are passed over: the protocol matches an answer by its kind, never by
+        its order among frames. Any other message is a failure."""
+        end = time.monotonic() + timeout
+        while True:
+            msg = self.next(max(end - time.monotonic(), 0.01))
+            if msg is None:
+                self.proc.wait(timeout=10)
+                raise AssertionError(f"the preview ended before a {kind!r}: {self.proc.stderr.read()}")
+            if kind != "frame" and "frame" in msg:
+                continue
+            assert kind in msg, f"expected a {kind!r}, got {str(msg)[:300]}"
+            return msg[kind]
 
     def frames_until_quiet(self, quiet: float = 0.6, timeout: float = 20.0) -> list[dict]:
         """The frames that come until none has come for `quiet` seconds."""
