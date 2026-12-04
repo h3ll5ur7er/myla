@@ -280,28 +280,48 @@ fun same_node(a: Node, b: Node) -> bool {
 // a canvas of `w` by `h` pixels at `scale`: a node whose drawing changed
 // damages its old and new bounds, a node that came or went its bounds.
 pub fun damage(old: [Node], new: [Node], scale: float, w: int, h: int) -> [image.Rect] {
+    // a node's old self is looked for where the last one found says (the
+    // lists mostly line up), and through a map of the old nodes by element
+    // only where it isn't (MYLA-1379)
     var by_eid: [int: int] = [:]
-    for i in 0..old.len() {
-        by_eid[old[i].eid] = i
+    var indexed = false
+    var shift = 0
+    var seen: [bool] = []
+    for _ in old {
+        seen.push(false)
     }
-    var seen: [int: bool] = [:]
     var rs: [image.Rect] = []
-    for n in new {
-        match by_eid.get(n.eid) {
-            Some(i) => {
-                seen[n.eid] = true
-                let o = old[i]
-                if !same_node(o, n) {
-                    rs.push(device(node_bounds(o), scale, 0.0))
-                    rs.push(device(node_bounds(n), scale, 0.0))
+    for i in 0..new.len() {
+        let n = new[i]
+        var at = i + shift
+        if n.eid <= 0 || at < 0 || at >= old.len() || old[at].eid != n.eid {
+            if !indexed {
+                for j in 0..old.len() {
+                    if old[j].eid > 0 {
+                        by_eid[old[j].eid] = j
+                    }
                 }
+                indexed = true
             }
-            None => { rs.push(device(node_bounds(n), scale, 0.0)) }
+            at = if n.eid > 0 { by_eid.get_or(n.eid, -1) } else { -1 }
+            if at >= 0 {
+                shift = at - i
+            }
+        }
+        if at >= 0 {
+            seen[at] = true
+            let o = old[at]
+            if !same_node(o, n) {
+                rs.push(device(node_bounds(o), scale, 0.0))
+                rs.push(device(node_bounds(n), scale, 0.0))
+            }
+        } else {
+            rs.push(device(node_bounds(n), scale, 0.0))
         }
     }
-    for o in old {
-        if !seen.contains(o.eid) {
-            rs.push(device(node_bounds(o), scale, 0.0))
+    for j in 0..old.len() {
+        if !seen[j] {
+            rs.push(device(node_bounds(old[j]), scale, 0.0))
         }
     }
     return merged(rs, w, h, 8)
