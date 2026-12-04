@@ -3,7 +3,7 @@
 
 import std.fs as fs
 import std.path as path
-from core.store import load_board, task_files, read_task, read_settings, wiki_pages, save, changed_since, stamp_of, SaveError, TaskFile
+from core.store import load_board, task_files, read_task, read_settings, wiki_pages, save, changed_since, stamp_of, SaveError, TaskFile, Stamp, patiently
 from core.task import tick
 from core.frontmatter import lines_of
 from .fixture import fixture_root, fixture_copy
@@ -77,4 +77,36 @@ fun a_file_changed_on_disk_is_seen_and_not_overwritten() {
 fun a_missing_repository_is_an_error() {
     assert(load_board("/nonexistent/repo").is_err())
     assert(wiki_pages("/nonexistent", read_settings(fixture_root()).expect("s")).is_err())
+}
+
+// MYLA-1384: a save that finds the file busy (on Windows another program
+// reading it without sharing its deletion: the rename over it fails) is
+// tried again a moment later; another error, or the last try, is the
+// answer. Each try is counted in a file, the attempt being a closure.
+fun counted(file: str, busy_for: int) -> Result<Stamp, SaveError> {
+    let n = fs.read_to_string(file).unwrap_or("").len() as int
+    let w = fs.write_to_file(file, "x".repeat(n + 1))
+    if busy_for < 0 {
+        return Err(SaveError.Io("f: not a directory"))
+    }
+    if n < busy_for {
+        return Err(SaveError.Busy("f: permission denied"))
+    }
+    return Ok(Stamp { size: (n + 1) as int64, modified_ns: 0i64 })
+}
+
+#test
+async fun a_busy_save_is_tried_again_for_a_moment() {
+    let root = fixture_copy()
+    let twice = path.join(root, "twice")
+    // busy twice, then written: the third try's
+    assert(await patiently(5, 1, () => counted(twice, 2)) == Ok(Stamp { size: 3i64, modified_ns: 0i64 }))
+    // busy throughout: the last try's answer, after five
+    let always = path.join(root, "always")
+    assert(await patiently(5, 1, () => counted(always, 100)) == Err(SaveError.Busy("f: permission denied")))
+    assert(fs.read_to_string(always).expect("count") == "xxxxx")
+    // another error isn't tried again
+    let other = path.join(root, "other")
+    assert(await patiently(5, 1, () => counted(other, -1)) == Err(SaveError.Io("f: not a directory")))
+    assert(fs.read_to_string(other).expect("count") == "x")
 }

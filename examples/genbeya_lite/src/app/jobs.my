@@ -8,7 +8,7 @@ import std.task as task
 import ui
 from ui import Job, Sender, job
 from core.settings import Settings
-from core.store import TaskFile, Loaded, Stamp, SaveError, read_settings, task_files, wiki_pages, read_task, read_sources, index_of, save, create
+from core.store import TaskFile, Loaded, Stamp, SaveError, read_settings, task_files, wiki_pages, read_task, read_sources, index_of, save_patiently, create
 from core.wiki import Page, tree_order
 from core.check import Report, check_board
 
@@ -100,10 +100,11 @@ pub struct Saved {
 }
 
 // `text` written to the file `path` at `root`, which must still hold
-// `was` (the board's moves; the editor saves its own).
+// `was` (the board's moves; the editor saves its own), tried again for a
+// moment while another program holds the file.
 pub fun save_file(root: str, path: str, was: str, text: str, to: Sender<Saved>) -> Job {
     return job(async () => {
-        await to.post(Saved { path: path, was: was, text: text, result: save(root, path, was, text) })
+        await to.post(Saved { path: path, was: was, text: text, result: await save_patiently(root, path, was, text) })
     })
 }
 
