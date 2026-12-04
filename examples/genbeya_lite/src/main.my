@@ -9,7 +9,8 @@
 //     --headless        the app in a headless window: a one-line summary
 //     --check           the board check, printed as scripts/check_tasks.py prints it
 //     --measure         load, first frame, a wheel's notch, a card selected
-//     --bench=WHAT:N    one of notch, select, first done N times, by phase (for a profiler)
+//     --bench=WHAT:N    one of notch, select, first done N times, by phase (for a profiler);
+//                       targets:N the five numbers of MYLA-1379 on a temporary copy of the board
 //     --automation      the app on a headless window driven over the preview
 //                       protocol on stdin and stdout (lib/ui/host.my; with
 //                       --font PATH, --size=WxH, --watch=MS): the end-to-end tests'
