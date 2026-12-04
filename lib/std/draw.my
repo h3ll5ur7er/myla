@@ -485,17 +485,26 @@ pub struct Mask {
 // the right border has somewhere to put its remainder. `lo` and `hi` are
 // the first cell of each row an edge changed and the one past the last:
 // before them the sum is 0, and after them too, as the outline is closed.
+// When `marks` isn't empty it has `nb` bytes a row, one for each run of 8
+// cells (`BLOCK_SHIFT`), not 0 where an edge changed a cell of the run:
+// across a run of 0 the sum holds, which a fill takes as one span
+// (MYLA-1225).
 struct Raster {
     w: int,
     h: int,
     acc: [float64],
     lo: [int],
     hi: [int],
+    marks: [uint8],
+    nb: int,
 }
+
+// The cells of a run that `Raster.marks` marks, as a shift.
+const BLOCK_SHIFT: int = 3
 
 fun raster(w: int, h: int) -> Raster {
     return Raster { w: w, h: h, acc: list_m.filled((w + 2) * h, 0.0), lo: list_m.filled(h, w + 2),
-        hi: list_m.filled(h, 0) }
+        hi: list_m.filled(h, 0), marks: [], nb: 0 }
 }
 
 impl Raster {
@@ -634,6 +643,14 @@ impl Raster {
             let past = if ib + 2 > stride { stride } else { ib + 2 }
             if past > self.hi[y] {
                 self.hi[y] = past
+            }
+            if self.nb > 0 {
+                // the cells written: `ia` to `ib`, or `ia + 1` in one cell
+                let top = if ib > ia + 1 { ib } else { ia + 1 }
+                let mrow = y * self.nb
+                for b in (ia >> BLOCK_SHIFT)..(top >> BLOCK_SHIFT) + 1 {
+                    self.marks[mrow + b] = 1u8
+                }
             }
             if ib <= ia + 1 {
                 // within one cell: the share right of the edge's middle
@@ -1310,24 +1327,28 @@ impl Canvas {
             self.image.data = self.cleared
             return
         }
-        // over the list taken out of the canvas, a row at a time (a write
-        // through `self.image` costs more than the write)
-        let cr = color.r
-        let cg = color.g
-        let cb = color.b
-        let ca = color.a
-        let iw = self.image.width
+        // over the list taken out of the canvas (a write through
+        // `self.image` costs more than the write): the first row's first
+        // pixel, copied over the row in doubling runs, the row over the
+        // others (block copies natively, MYLA-1225)
         var d = self.image.data
         self.image.data = []
-        for y in r.y..r.y + r.h {
-            var i = ((y - self.oy) * iw + r.x - self.ox) * 4
-            let end = i + r.w * 4
-            while i < end {
-                d[i] = cr
-                d[i + 1] = cg
-                d[i + 2] = cb
-                d[i + 3] = ca
-                i += 4
+        if r.w > 0 && r.h > 0 {
+            let first = self.index(r.x, r.y)
+            let n = r.w * 4
+            d[first] = color.r
+            d[first + 1] = color.g
+            d[first + 2] = color.b
+            d[first + 3] = color.a
+            var done = 4
+            while done < n {
+                let k = if done < n - done { done } else { n - done }
+                d.copy_within(first + done, first, k)
+                done += k
+            }
+            let stride = self.image.width * 4
+            for y in 1..r.h {
+                d.copy_within(first + y * stride, first, n)
             }
         }
         self.image.data = d
@@ -1361,21 +1382,17 @@ impl Canvas {
         let n = w * 4
         var d = self.image.data
         self.image.data = []
-        for k in 0..h {
-            // downwards from the bottom row, upwards from the top one
-            let row = if dy > 0 { h - 1 - k } else { k }
-            let t = ((ty + row - self.oy) * iw + tx - self.ox) * 4
-            let f = t - (dy * iw + dx) * 4
-            if dx > 0 {
-                var q = n - 1
-                while q >= 0 {
-                    d[t + q] = d[f + q]
-                    q -= 1
-                }
-            } else {
-                for q in 0..n {
-                    d[t + q] = d[f + q]
-                }
+        let t0 = self.index(tx, ty)
+        let shift = (dy * iw + dx) * 4
+        if w == iw {
+            // whole rows: one block (copy_within takes overlaps either way)
+            d.copy_within(t0, t0 - shift, h * n)
+        } else {
+            for k in 0..h {
+                // downwards from the bottom row, upwards from the top one
+                let row = if dy > 0 { h - 1 - k } else { k }
+                let t = t0 + row * iw * 4
+                d.copy_within(t, t - shift, n)
             }
         }
         self.image.data = d
@@ -1562,7 +1579,9 @@ impl Canvas {
         let w = x1 - x0
         let h = y1 - y0
         let stride = w + 2
-        var r = Raster { w: w, h: h, acc: self.scratch, lo: list_m.filled(h, stride), hi: list_m.filled(h, 0) }
+        let nb = (stride >> BLOCK_SHIFT) + 1
+        var r = Raster { w: w, h: h, acc: self.scratch, lo: list_m.filled(h, stride), hi: list_m.filled(h, 0),
+            marks: list_m.filled(h * nb, 0u8), nb: nb }
         self.scratch = []
         while r.acc.len() < stride * h {
             r.acc.push(0.0)
@@ -1585,9 +1604,20 @@ impl Canvas {
             dd = self.image.data
             self.image.data = []
         }
+        // the last span of the row before filled opaque, and of this one
+        // (cells; empty when `lo >= hi`): a span within it is copied
+        // from the row above
+        var above_lo = 0
+        var above_hi = 0
+        var span_lo = 0
+        var span_hi = 0
         for y in 0..h {
             let row = y * stride
             let out = ((y0 + y - self.oy) * iw + x0 - self.ox) * 4
+            above_lo = span_lo
+            above_hi = span_hi
+            span_lo = 0
+            span_hi = 0
             var sum: float64 = 0.0
             var cov = 0
             // a solid colour at this coverage: its alpha, the source's
@@ -1604,53 +1634,115 @@ impl Canvas {
             for x in end..hi {
                 r.acc[row + x] = 0.0
             }
-            for x in lo..end {
-                let d = r.acc[row + x]
-                if d != 0.0 {
-                    sum += d
-                    r.acc[row + x] = 0.0
-                    cov = coverage8(sum, even_odd)
-                    a = ((ca * cov + 128) * 257) >> 16
-                    ra = cr * a
-                    ga = cg * a
-                    ba = cb * a
-                    na = 255 - a
+            let mrow = y * nb
+            var x = lo
+            while x < end {
+                // a run of cells no edge changed keeps the coverage: a
+                // solid colour without a clip path fills it as a span
+                let blk = x >> BLOCK_SHIFT
+                var stop = (blk + 1) << BLOCK_SHIFT
+                let quiet = r.marks[mrow + blk] == 0u8
+                if quiet {
+                    while stop < end && r.marks[mrow + (stop >> BLOCK_SHIFT)] == 0u8 {
+                        stop += 1 << BLOCK_SHIFT
+                    }
                 }
-                if cov == 0 {
+                if stop > end {
+                    stop = end
+                }
+                if quiet && direct {
+                    if a == 255 {
+                        // the row above's pixels, or the first pixel copied
+                        // over the span in doubling runs (block copies
+                        // natively)
+                        let i = out + x * 4
+                        let n = (stop - x) * 4
+                        if x >= above_lo && stop <= above_hi {
+                            dd.copy_within(i, i - iw * 4, n)
+                        } else {
+                            dd[i] = cr as uint8
+                            dd[i + 1] = cg as uint8
+                            dd[i + 2] = cb as uint8
+                            dd[i + 3] = 255u8
+                            var done = 4
+                            while done < n {
+                                let k = if done < n - done { done } else { n - done }
+                                dd.copy_within(i + done, i, k)
+                                done += k
+                            }
+                        }
+                        span_lo = x
+                        span_hi = stop
+                    } else if a != 0 {
+                        for xs in x..stop {
+                            let i = out + xs * 4
+                            let da = dd[i + 3] as int
+                            if da == 255 {
+                                dd[i] = ((((dd[i] as int) * na + ra + 128) * 257) >> 16) as uint8
+                                dd[i + 1] = ((((dd[i + 1] as int) * na + ga + 128) * 257) >> 16) as uint8
+                                dd[i + 2] = ((((dd[i + 2] as int) * na + ba + 128) * 257) >> 16) as uint8
+                            } else {
+                                let oa = a * 255 + da * na
+                                let half = oa / 2
+                                let dw = da * na
+                                dd[i] = ((ra * 255 + (dd[i] as int) * dw + half) / oa) as uint8
+                                dd[i + 1] = ((ga * 255 + (dd[i + 1] as int) * dw + half) / oa) as uint8
+                                dd[i + 2] = ((ba * 255 + (dd[i + 2] as int) * dw + half) / oa) as uint8
+                                dd[i + 3] = ((oa + 127) / 255) as uint8
+                            }
+                        }
+                    }
+                    x = stop
                     continue
                 }
-                let i = out + x * 4
-                if masked {
-                    let k = div255(cov * self.clip_at(x0 + x, y0 + y))
-                    if k != 0 {
-                        let c = if solid { sh.solid } else { sh.at(x0 + x, y0 + y) }
-                        self.blend(i, c.r as int, c.g as int, c.b as int, c.a as int, k)
+                while x < stop {
+                    let d = r.acc[row + x]
+                    if d != 0.0 {
+                        sum += d
+                        r.acc[row + x] = 0.0
+                        cov = coverage8(sum, even_odd)
+                        a = ((ca * cov + 128) * 257) >> 16
+                        ra = cr * a
+                        ga = cg * a
+                        ba = cb * a
+                        na = 255 - a
                     }
-                } else if !solid {
-                    let k = sh.at(x0 + x, y0 + y)
-                    self.blend(i, k.r as int, k.g as int, k.b as int, k.a as int, cov)
-                } else if a == 255 {
-                    dd[i] = cr as uint8
-                    dd[i + 1] = cg as uint8
-                    dd[i + 2] = cb as uint8
-                    dd[i + 3] = 255u8
-                } else if a != 0 {
-                    let da = dd[i + 3] as int
-                    if da == 255 {
-                        // over an opaque pixel: div255 written out
-                        dd[i] = ((((dd[i] as int) * na + ra + 128) * 257) >> 16) as uint8
-                        dd[i + 1] = ((((dd[i + 1] as int) * na + ga + 128) * 257) >> 16) as uint8
-                        dd[i + 2] = ((((dd[i + 2] as int) * na + ba + 128) * 257) >> 16) as uint8
-                    } else {
-                        // over a translucent one: `blend`'s exact division
-                        let oa = a * 255 + da * na
-                        let half = oa / 2
-                        let dw = da * na
-                        dd[i] = ((ra * 255 + (dd[i] as int) * dw + half) / oa) as uint8
-                        dd[i + 1] = ((ga * 255 + (dd[i + 1] as int) * dw + half) / oa) as uint8
-                        dd[i + 2] = ((ba * 255 + (dd[i + 2] as int) * dw + half) / oa) as uint8
-                        dd[i + 3] = ((oa + 127) / 255) as uint8
+                    if cov != 0 {
+                        let i = out + x * 4
+                        if masked {
+                            let k = div255(cov * self.clip_at(x0 + x, y0 + y))
+                            if k != 0 {
+                                let c = if solid { sh.solid } else { sh.at(x0 + x, y0 + y) }
+                                self.blend(i, c.r as int, c.g as int, c.b as int, c.a as int, k)
+                            }
+                        } else if !solid {
+                            let k = sh.at(x0 + x, y0 + y)
+                            self.blend(i, k.r as int, k.g as int, k.b as int, k.a as int, cov)
+                        } else if a == 255 {
+                            dd[i] = cr as uint8
+                            dd[i + 1] = cg as uint8
+                            dd[i + 2] = cb as uint8
+                            dd[i + 3] = 255u8
+                        } else if a != 0 {
+                            let da = dd[i + 3] as int
+                            if da == 255 {
+                                // over an opaque pixel: div255 written out
+                                dd[i] = ((((dd[i] as int) * na + ra + 128) * 257) >> 16) as uint8
+                                dd[i + 1] = ((((dd[i + 1] as int) * na + ga + 128) * 257) >> 16) as uint8
+                                dd[i + 2] = ((((dd[i + 2] as int) * na + ba + 128) * 257) >> 16) as uint8
+                            } else {
+                                // over a translucent one: `blend`'s exact division
+                                let oa = a * 255 + da * na
+                                let half = oa / 2
+                                let dw = da * na
+                                dd[i] = ((ra * 255 + (dd[i] as int) * dw + half) / oa) as uint8
+                                dd[i + 1] = ((ga * 255 + (dd[i + 1] as int) * dw + half) / oa) as uint8
+                                dd[i + 2] = ((ba * 255 + (dd[i + 2] as int) * dw + half) / oa) as uint8
+                                dd[i + 3] = ((oa + 127) / 255) as uint8
+                            }
+                        }
                     }
+                    x += 1
                 }
             }
         }
