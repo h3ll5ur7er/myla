@@ -16,11 +16,12 @@ from std.image import Image8
 from .theme import Theme, Color, light
 from .view import View, Action, Env, env, empty
 from .element import Element, matcher, no_element
-from .layout import Node, Engine, engine, lay_out, NEVER
+from .layout import Node, Engine, engine, NEVER
+from .overlay import overlay_world
 from .paint import Painter, painter
 from .events import Interaction, interaction
 from .binding import Binding
-from .scroll import Blit, scroll_damage
+from .scroll import Blit, scroll_damage, scroll_world
 
 // What reaches the UI task: a message, or the end of a job (internal).
 pub enum Input<M> {
@@ -395,13 +396,22 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
             let (rv, el) = m.resolve(self.body, self.env, self.element)
             self.next_eid = m.next
             self.element = el
+            // the engine and the worlds it changes taken out while it lays
+            // out, so that each has one owner: shared, the first change of
+            // each map would copy it (MYLA-1379)
+            m.scroll = scroll_world()
+            m.overlay = overlay_world()
             var g = self.engine
+            self.engine = engine()
             g.focused = self.ui.marks.focused
             g.fields = self.ui.fields
+            self.ui.fields = [:]
             g.scroll = self.ui.scroll
+            self.ui.scroll = scroll_world()
             g.scroll.again = false
             g.overlay = self.ui.overlay // lane O
-            g = lay_out(g, rv, (self.width as float) / k, (self.height as float) / k, self.env)
+            self.ui.overlay = overlay_world()
+            g.lay_out_root(rv, (self.width as float) / k, (self.height as float) / k, self.env)
             self.engine = g
             self.ui.fields = g.fields
             self.ui.scroll = g.scroll

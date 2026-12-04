@@ -1,0 +1,408 @@
+// The scenes the layout's memo is checked on (MYLA-1379), each a script
+// of interactions run with the memo and without (tests/ui/memo_twin.my):
+// a card of controls whose theme and font change around children that
+// stay the same, a page of every control, a text editor, a scroll view
+// mid-scroll, a long list, menus, a drag in flight, split panes, tabs
+// and a tree, and the environment read by a view. `pictures` compares the
+// pictures too (natively: memo_pictures_test.my).
+
+import std.num as num
+from std.window import Event, Key, modifiers
+import ui
+from ui import by, Model, Context, Job, View, Role, Font, vstack, hstack, zstack, text, button, divider, spacer, toggle, text_field, slider, circle, light, dark,
+    scroll_view, list, menu_button, item, separator, submenu, text_editor, with_env, split, tabs, tab, tree, markdown, span, rich_text
+from .memo_twin import Twin, twin
+from .scroll_model import rows, app_of
+from .dnd_model import board_app
+
+// ---- a card of controls -----------------------------------------------------
+
+enum GMsg { Dark(bool), Name(str), Volume(float), Press, Bigger, Lines }
+
+struct Gallery {
+    dark: bool,
+    name: str,
+    volume: float,
+    presses: int,
+    big: bool,
+    lines: int,
+}
+
+impl Model<GMsg, ()> for Gallery {
+    fun update(var self, msg: GMsg, cx: Context<GMsg, ()>) -> [Job] {
+        match msg {
+            Dark(b) => { self.dark = b }
+            Name(s) => { self.name = s }
+            Volume(v) => { self.volume = v }
+            Press => { self.presses += 1 }
+            Bigger => { self.big = !self.big }
+            Lines => { self.lines = if self.lines == 0 { 1 } else { 0 } }
+        }
+        return []
+    }
+
+    // The card's font, line limit and theme change; what is inside them
+    // doesn't: its sizes must be answered again all the same.
+    fun body(self, cx: Context<GMsg, ()>) -> View {
+        return vstack(spacing: 10, alignment: .Leading) {
+            text("Settings").font(.Title)
+            toggle("Dark mode", cx.bind(self.dark, GMsg.Dark)).id("dark")
+            text_field("Your name", cx.bind(self.name, GMsg.Name)).id("name")
+            slider(cx.bind(self.volume, GMsg.Volume), max: 10.0).id("volume")
+            text("A sentence long enough to wrap once the font is larger than the body's").id("prose")
+            divider()
+            hstack {
+                circle().foreground(.Accent).frame(width: 10, height: 10)
+                text(f"{self.presses} presses").font(.Caption).foreground(.SecondaryText)
+                spacer()
+                button("Bigger", cx.send(.Bigger)).id("bigger")
+                button("Lines", cx.send(.Lines)).id("lines")
+                button("Press", cx.send(.Press)).id("press")
+            }
+        }
+        .font(if self.big { Font.Title } else { Font.Body })
+        .line_limit(self.lines)
+        .padding(16)
+        .frame(width: 300, alignment: .TopLeading)
+        .background(.Surface)
+        .corner_radius(10)
+        .fill(alignment: .TopLeading)
+        .background(.Window)
+        .theme(if self.dark { dark() } else { light() })
+    }
+}
+
+fun gallery_app() -> ui.TestApp<Gallery, GMsg, ()> {
+    return ui.test(Gallery { dark: false, name: "Ada", volume: 3.0, presses: 0, big: false, lines: 0 }, ()).size(340, 300)
+}
+
+pub async fun gallery_scene(pictures: bool) {
+    var t = twin("gallery", gallery_app, pictures)
+    await t.hover(by.id("press"))
+    await t.press(by.id("press"))
+    await t.press(by.id("bigger"))
+    await t.press(by.id("lines"))
+    await t.press(by.id("dark"))
+    await t.type_into(by.id("name"), " Lovelace")
+    t.advance(600)
+    await t.key(.Tab)
+    await t.key(.Right)
+    await t.press(by.id("bigger"))
+    await t.press(by.id("lines"))
+    await t.send(Event.Resize(300, 260, 1.0))
+    await t.press(by.id("dark"))
+}
+
+// ---- every control -------------------------------------------------------------
+
+enum EMsg { On(bool), Copies(int), Size(int), Link }
+
+struct Every {
+    on: bool,
+    copies: int,
+    size: int,
+    links: int,
+}
+
+impl Model<EMsg, ()> for Every {
+    fun update(var self, msg: EMsg, cx: Context<EMsg, ()>) -> [Job] {
+        match msg {
+            On(b) => { self.on = b }
+            Copies(n) => { self.copies = n }
+            Size(n) => { self.size = n }
+            Link => { self.links += 1 }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<EMsg, ()>) -> View {
+        return vstack(spacing: 10, alignment: .Leading) {
+            ui.checkbox("I agree", cx.bind(self.on, EMsg.On)).id("agree")
+            ui.secure_field("Password", cx.bind("secret", (s: str) => EMsg.Link))
+            ui.stepper("Copies", cx.bind(self.copies, EMsg.Copies), min: 0, max: 9).id("copies")
+            ui.picker("Size", cx.bind(self.size, EMsg.Size), choices: [0, 1, 2]) { (n) => f"Size {n}" }.id("size")
+            ui.progress(0.25 * (self.copies as float), label: "Uploading")
+            hstack {
+                ui.label("Saved", circle().frame(width: 8, height: 8))
+                ui.link(f"Learn more ({self.links})", cx.send(.Link)).id("more")
+                button("Cancel", cx.send(.Link)).button_style(ui.bordered).disabled(!self.on)
+            }
+        }
+        .padding(16)
+    }
+}
+
+fun every_app() -> ui.TestApp<Every, EMsg, ()> {
+    return ui.test(Every { on: false, copies: 1, size: 1, links: 0 }, ()).size(360, 320)
+}
+
+pub async fun every_scene(pictures: bool) {
+    var t = twin("every control", every_app, pictures)
+    await t.press(by.id("agree"))
+    await t.press(by.label("Size 2"))
+    await t.hover(by.id("more"))
+    await t.press(by.id("more"))
+    await t.key(.Tab)
+    await t.key(.Tab)
+    await t.key(.Right)
+    await t.key(.Tab, modifiers(true, false, false, false))
+    await t.press(by.id("agree"))
+}
+
+// ---- a text editor -------------------------------------------------------------
+
+struct Notes {
+    text: str,
+}
+
+impl Model<str, ()> for Notes {
+    fun update(var self, msg: str, cx: Context<str, ()>) -> [Job] {
+        self.text = msg
+        return []
+    }
+
+    fun body(self, cx: Context<str, ()>) -> View {
+        return vstack(spacing: 6, alignment: .Leading) {
+            text(f"{self.text.lines().len()} lines").id("count")
+            text_editor(cx.bind(self.text, (s) => s)).line_numbers().id("editor").frame(height: 160)
+        }
+        .padding(8)
+    }
+}
+
+fun notes_app() -> ui.TestApp<Notes, str, ()> {
+    var sb = StringBuilder()
+    for i in 0..40 {
+        sb.append(f"Line {i} of a note that is long enough to wrap in a narrow editor\n")
+    }
+    return ui.test(Notes { text: sb.build() }, ()).size(300, 220)
+}
+
+pub async fun editor_scene(pictures: bool) {
+    var t = twin("editor", notes_app, pictures)
+    await t.press(by.role(Role.TextArea))
+    await t.send(Event.Text("typed "))
+    for _ in 0..4 {
+        await t.key(.Down)
+    }
+    await t.key(.Enter)
+    await t.send(Event.Text("a new line"))
+    t.advance(600)
+    t.advance(600)
+    await t.key(.PageDown)
+    await t.scroll(by.role(Role.TextArea), 0.0, 2.0)
+    await t.key(.Home, modifiers(false, true, false, false))
+    await t.send(Event.Resize(260, 220, 1.0))
+}
+
+// ---- a scroll view mid-scroll ------------------------------------------------
+
+pub async fun scroll_scene(pictures: bool) {
+    var t = twin("scroll view", () => app_of(rows(30)), pictures)
+    await t.scroll(by.role(Role.ScrollView), 0.0, 1.0)
+    await t.scroll(by.role(Role.ScrollView), 0.0, 3.0)
+    await t.scroll(by.role(Role.ScrollView), 0.0, -1.0)
+    await t.key(.End)
+    await t.scroll(by.role(Role.ScrollView), 0.0, -0.5)
+    await t.send(Event.Resize(200, 120, 1.0))
+}
+
+// ---- a long list ----------------------------------------------------------------
+
+struct Inbox {
+    count: int,
+    selected: str,
+}
+
+impl Model<str, ()> for Inbox {
+    fun update(var self, msg: str, cx: Context<str, ()>) -> [Job] {
+        self.selected = msg
+        return []
+    }
+
+    fun body(self, cx: Context<str, ()>) -> View {
+        var ids: [int] = []
+        for i in 0..self.count {
+            ids.push(i)
+        }
+        return vstack(spacing: 4) {
+            text(f"Selected: {self.selected}")
+            list(ids, (i) => i) { (i) => text(f"Message {i}{if f"{i}" == self.selected { " (open)" } else { "" }}").padding(h: 8, v: 0) }
+                .row_height(30)
+                .separators()
+                .selection(cx.bind(self.selected, (s) => s))
+                .id("inbox")
+                .frame(width: 200, height: 150)
+        }
+    }
+}
+
+pub async fun list_scene(pictures: bool) {
+    var t = twin("list", () => ui.test(Inbox { count: 1000, selected: "" }, ()).size(220, 190), pictures)
+    await t.press(by.text("Message 2"))
+    await t.key(.Down)
+    await t.scroll(by.id("inbox"), 0.0, 1.0)
+    await t.scroll(by.id("inbox"), 0.0, 5.0)
+    await t.key(.PageDown)
+    await t.key(.End)
+    await t.key(.Home)
+}
+
+// ---- menus ---------------------------------------------------------------------
+
+struct Doc {
+    did: [str],
+}
+
+impl Model<str, ()> for Doc {
+    fun update(var self, msg: str, cx: Context<str, ()>) -> [Job] {
+        self.did.push(msg)
+        return []
+    }
+
+    fun body(self, cx: Context<str, ()>) -> View {
+        return vstack(spacing: 8, alignment: .Leading) {
+            hstack {
+                menu_button("File") {
+                    item("New", cx.send("new"))
+                    item("Open", cx.send("open"))
+                    separator()
+                    submenu("Export") {
+                        item("PDF", cx.send("pdf"))
+                        item("PNG", cx.send("png"))
+                    }
+                }
+                .id("file")
+                button("Other", cx.send("other")).id("other")
+            }
+            text(f"{self.did.len()} done").id("note").context_menu() {
+                item("Rename", cx.send("rename"))
+            }
+        }
+        .padding(10)
+        .frame(max_width: ui.INFINITY, max_height: ui.INFINITY, alignment: .TopLeading)
+    }
+}
+
+pub async fun menu_scene(pictures: bool) {
+    var t = twin("menus", () => ui.test(Doc { did: [] }, ()), pictures)
+    await t.press(by.label("File"))
+    await t.hover(by.label("Open"))
+    await t.key(.Down)
+    await t.hover(by.label("Export"))
+    await t.key(.Right)
+    await t.key(.Escape)
+    await t.key(.Escape)
+    await t.press(by.label("File"))
+    await t.press(by.label("New"))
+    await t.secondary_press(by.id("note"))
+    await t.key(.Escape)
+}
+
+// ---- a drag in flight ------------------------------------------------------------
+
+pub async fun drag_scene(pictures: bool) {
+    var t = twin("drag", board_app, pictures)
+    await t.drag_over(by.id("t1"), by.id("doing"))
+    await t.drop_held()
+    await t.drag_over(by.id("t2"), by.id("done"))
+    await t.drop_held()
+}
+
+// ---- panes, tabs and a tree --------------------------------------------------------
+
+#derive(Eq)
+enum Page { One, Two }
+
+struct Node {
+    name: str,
+    kids: [Node],
+}
+
+enum PMsg { Page(Page), Open([str]) }
+
+struct Panes {
+    page: Page,
+    open: [str],
+}
+
+fun nodes() -> [Node] {
+    return [Node { name: "a", kids: [Node { name: "a1", kids: [] }, Node { name: "a2", kids: [] }] }, Node { name: "b", kids: [] }]
+}
+
+impl Model<PMsg, ()> for Panes {
+    fun update(var self, msg: PMsg, cx: Context<PMsg, ()>) -> [Job] {
+        match msg {
+            Page(p) => { self.page = p }
+            Open(ks) => { self.open = ks }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<PMsg, ()>) -> View {
+        return split(at: 120.0) {
+            tree(nodes(), (n) => n.kids, (n) => n.name) { (n) => text(n.name) }
+                .expansion(cx.bind(self.open, PMsg.Open))
+                .id("tree")
+            tabs(selection: cx.bind(self.page, PMsg.Page)) {
+                tab(Page.One, "One") { text("The first page, a sentence that wraps in a narrow pane").padding(8) }
+                tab(Page.Two, "Two") { vstack { text("Second"); button("Go", cx.send(.Page(.One))) } }
+            }
+        }
+    }
+}
+
+pub async fun panes_scene(pictures: bool) {
+    var t = twin("panes", () => ui.test(Panes { page: Page.One, open: [] }, ()).size(360, 200), pictures)
+    // the tab bar focused, the second tab chosen by the arrow
+    await t.press(by.label("Two"))
+    await t.key(.Right)
+    await t.press(by.text("a"))
+    await t.key(.Right)
+    await t.key(.Down)
+    await t.key(.Tab)
+    await t.key(.Left)
+    await t.key(.Left)
+    await t.key(.Tab)
+    await t.key(.Right)
+    if t.on.exists(by.label("Go")) {
+        await t.press(by.label("Go"))
+    }
+}
+
+// ---- the environment read, rich text, Markdown --------------------------------------
+
+struct Reader {
+    tag: str,
+    source: str,
+}
+
+impl Model<str, ()> for Reader {
+    fun update(var self, msg: str, cx: Context<str, ()>) -> [Job] {
+        if msg == "tag" {
+            self.tag = self.tag + "!"
+        } else {
+            self.source = self.source + "\n\nAnother paragraph, *new*."
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<str, ()>) -> View {
+        return vstack(spacing: 6, alignment: .Leading) {
+            with_env((e) => text(f"value {e.values.get_or("k", "none")}")).environment("k", self.tag)
+            rich_text([span("bold ").bold(), span(self.tag).italic(), span(" plain")])
+            button("Tag", cx.send("tag")).id("tag")
+            button("More", cx.send("more")).id("more")
+            markdown(self.source).frame(height: 120)
+        }
+        .padding(8)
+    }
+}
+
+pub async fun reader_scene(pictures: bool) {
+    var t = twin("environment", () => ui.test(Reader { tag: "x", source: "# Title\n\nSome *text* and `code`.\n\n- one\n- two" }, ()), pictures)
+    await t.press(by.id("tag"))
+    await t.press(by.id("more"))
+    await t.press(by.id("tag"))
+    await t.press(by.id("more"))
+}

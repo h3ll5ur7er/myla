@@ -40,7 +40,7 @@ pub enum Font {
 }
 
 // The colours of a theme, as `#rrggbb` or `#rrggbbaa`.
-#derive(Eq, Toml)
+#derive(Eq, Hash, Toml)
 pub struct Colors {
     window: str,
     surface: str,
@@ -58,7 +58,7 @@ pub struct Colors {
 
 // The text styles' sizes in points, and the lines' height as a
 // percentage of the font's.
-#derive(Eq, Toml)
+#derive(Eq, Hash, Toml)
 pub struct TextStyles {
     large_title: int,
     title: int,
@@ -70,7 +70,7 @@ pub struct TextStyles {
 }
 
 // The spacing scale, in points.
-#derive(Eq, Toml)
+#derive(Eq, Hash, Toml)
 pub struct Spacing {
     xs: int,
     s: int,
@@ -80,14 +80,14 @@ pub struct Spacing {
 }
 
 // Corner radii, in points.
-#derive(Eq, Toml)
+#derive(Eq, Hash, Toml)
 pub struct Radii {
     control: int,
     card: int,
 }
 
 // A control's sizes: its padding across and down, its least height.
-#derive(Eq, Toml)
+#derive(Eq, Hash, Toml)
 pub struct ControlSizes {
     padding_h: int,
     padding_v: int,
@@ -96,7 +96,7 @@ pub struct ControlSizes {
 }
 
 // A theme: every token a view can name.
-#derive(Eq, Toml)
+#derive(Eq, Hash, Toml)
 pub struct Theme {
     name: str,
     colors: Colors,

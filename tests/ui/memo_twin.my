@@ -1,0 +1,150 @@
+// Two runs of one app, with the layout's memo and without (MYLA-1379):
+// what tests/ui/memo_test.my and memo_pictures_test.my drive. The memo
+// keeps sizes across frames by the views' fingerprints; without it
+// (`Engine.keep` false) sizes are kept one frame by element, as before it.
+// Each step is done to both, and then the two display lists must be the
+// same (every node's box, clip, drawing, role, label, value and states),
+// and with `pictures` the two pictures too, byte for byte.
+
+import std.test as test
+from std.window import Event, Key, Modifiers, no_modifiers
+import ui
+from ui import Model, TestApp
+from ui.by import Query
+from ui.layout import Node, Handler
+
+fun handler_kind(h: Handler) -> int {
+    return match h {
+        Inert => 0
+        Tap(_) => 1
+        Switch(_, _) => 2
+        Edit(_, _) => 3
+        Slide(_, _, _, _) => 4
+        Keys(_) => 5
+        Scroller(_) => 6
+        Row(_) => 7
+    }
+}
+
+// Whether two nodes are drawn and read the same (their handlers by kind:
+// functions can't be compared).
+fun same_node(a: Node, b: Node) -> bool {
+    return a.eid == b.eid && a.parent == b.parent && a.depth == b.depth && a.end == b.end && a.tag == b.tag && a.rect == b.rect
+        && a.clip == b.clip && a.pre == b.pre && a.post == b.post && a.role == b.role && a.label == b.label && a.value == b.value
+        && a.id == b.id && a.disabled == b.disabled && a.hidden == b.hidden && a.focusable == b.focusable
+        && handler_kind(a.handler) == handler_kind(b.handler)
+}
+
+// The first difference between two display lists, "" for none.
+pub fun differs(a: [Node], b: [Node]) -> str {
+    if a.len() != b.len() {
+        return f"{a.len()} nodes against {b.len()}"
+    }
+    for i in 0..a.len() {
+        if !same_node(a[i], b[i]) {
+            return f"node {i}: {a[i].tag} {a[i].rect} \"{a[i].label}\" against {b[i].tag} {b[i].rect} \"{b[i].label}\""
+        }
+    }
+    return ""
+}
+
+// One app run twice: `on` with the memo, `off` without.
+pub struct Twin<S, M, D> {
+    on: TestApp<S, M, D>,
+    off: TestApp<S, M, D>,
+    name: str,
+    pictures: bool,
+    steps: int,
+}
+
+// The app `make` makes, twice (each its own: a copy would share its inbox).
+pub fun twin<S: Model<M, D>, M, D>(name: str, make: () -> TestApp<S, M, D>, pictures: bool) -> Twin<S, M, D> {
+    var off = make()
+    off.rt.engine.keep = false
+    var t = Twin { on: make(), off: off, name: name, pictures: pictures, steps: 0 }
+    t.check("the first frame")
+    return t
+}
+
+impl<S: Model<M, D>, M, D> Twin<S, M, D> {
+    // The two compared after the step `what`.
+    fun check(var self, what: str) {
+        self.steps += 1
+        self.on.fresh()
+        self.off.fresh()
+        test.expect(self.on.rt.engine.keep && !self.off.rt.engine.keep)
+        let d = differs(self.on.rt.nodes, self.off.rt.nodes)
+        if d.len() > 0 {
+            test.fail(f"{self.name}, step {self.steps} ({what}): {d}")
+        }
+        if self.pictures && self.on.picture() != self.off.picture() {
+            test.fail(f"{self.name}, step {self.steps} ({what}): the pictures differ")
+        }
+    }
+
+    async fun press(var self, q: Query) {
+        await self.on.press(q)
+        await self.off.press(q)
+        self.check("a press")
+    }
+
+    async fun secondary_press(var self, q: Query) {
+        await self.on.secondary_press(q)
+        await self.off.secondary_press(q)
+        self.check("a secondary press")
+    }
+
+    async fun hover(var self, q: Query) {
+        await self.on.hover(q)
+        await self.off.hover(q)
+        self.check("a hover")
+    }
+
+    async fun key(var self, k: Key, mods: Modifiers = no_modifiers()) {
+        await self.on.key(k, mods)
+        await self.off.key(k, mods)
+        self.check("a key")
+    }
+
+    async fun type_into(var self, q: Query, s: str) {
+        await self.on.type_into(q, s)
+        await self.off.type_into(q, s)
+        self.check(f"typing '{s}'")
+    }
+
+    async fun send(var self, e: Event) {
+        await self.on.send(e)
+        await self.off.send(e)
+        self.check("an event")
+    }
+
+    async fun scroll(var self, q: Query, dx: float, dy: float) {
+        await self.on.scroll(q, dx, dy)
+        await self.off.scroll(q, dx, dy)
+        self.check(f"a scroll by {dy}")
+    }
+
+    fun advance(var self, ms: int) {
+        self.on.advance(ms)
+        self.off.advance(ms)
+        self.check(f"{ms} ms later")
+    }
+
+    async fun drag_over(var self, source: Query, to: Query) {
+        await self.on.drag_over(source, to)
+        await self.off.drag_over(source, to)
+        self.check("a drag held over")
+    }
+
+    async fun drop_held(var self) {
+        await self.on.drop_held()
+        await self.off.drop_held()
+        self.check("a drop")
+    }
+
+    async fun settle(var self) {
+        await self.on.settle()
+        await self.off.settle()
+        self.check("the jobs settled")
+    }
+}
