@@ -89,3 +89,5 @@ Both waves were built in one day, by eight lanes (four in each wave: APP, T, O, 
 - *Fonts.* One face only: bold is struck twice, italic sheared, code is the same face on a background, and box-drawing characters have no glyph ([[MYLA-1331]], [[MYLA-1283]]).
 
 **Not done**: the clipboard, so nothing can be copied ([[MYLA-1215]]); pane positions remembered between runs ([[MYLA-1377]]); a drag carrying several cards ([[MYLA-1371]]); anchors scrolled to ([[MYLA-1363]]); a new task can reuse an archived id ([[MYLA-1368]]); new files on disk noticed; a real window, Windows and aarch64 (every run here was headless); the agent panel ([[MYLA-1311]]). D368 to D377 are on [[Project/Decisions]] as proposed.
+
+**Accepted (2026-12-04).** The owner tested the result, merged it (PR #94) and accepted D364 to D377, unsure only about the single font face with synthesized bold and italic ([[MYLA-1331]], [[MYLA-1283]], now high). Next: the cheap speed-ups, [[MYLA-1379]] and [[MYLA-1229]] (layout), [[MYLA-1225]] (std.draw's copies and fills) and [[MYLA-1218]] (shadows).
