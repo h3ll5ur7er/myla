@@ -12,6 +12,7 @@ from std.image import Image8
 from .geometry import Rect, rect
 from .theme import Color
 from .view import View, Env
+from .fonts import Typeface, typeface
 from .layout import Node, Op, Outline, TextRun, layout_of, bitmap_scale, breaks_words
 from .controls import lines_path, lines_stroke, lines_bounds
 
@@ -26,6 +27,9 @@ pub struct Painter {
     canvas: Canvas,
     scale: float,
     face: Option<font.Font>,
+    bold: Option<font.Font>,
+    // the regular face's glyph cache, then the bold face's when the
+    // family has one
     cache: [GlyphCache],
     layouts: [(str, float32, float32, int): TextLayout],
     shadows: [ShadowKey: draw.Mask],
@@ -39,11 +43,19 @@ typealias ShadowKey = (float, float, float, float, float, bool, float, float, fl
 
 // A painter of `width` by `height` pixels at `scale`, cleared to `bg`.
 pub fun painter(width: int, height: int, scale: float, face: Option<font.Font>, bg: image.Color) -> Painter {
-    let cache = match face {
-        Some(f) => [font.glyph_cache(f).with_limit(GLYPHS)]
-        None => []
+    return painter_for(width, height, scale, typeface(face), bg)
+}
+
+// A painter drawing with the faces `tf`: a glyph cache for each.
+pub fun painter_for(width: int, height: int, scale: float, tf: Typeface, bg: image.Color) -> Painter {
+    var cache: [GlyphCache] = []
+    if let Some(f) = tf.regular {
+        cache.push(font.glyph_cache(f).with_limit(GLYPHS))
+        if let Some(b) = tf.bold {
+            cache.push(font.glyph_cache(b).with_limit(GLYPHS))
+        }
     }
-    return Painter { canvas: draw.blank(width, height, bg), scale: scale, face: face, cache: cache, layouts: [:], shadows: [:] }
+    return Painter { canvas: draw.blank(width, height, bg), scale: scale, face: tf.regular, bold: tf.bold, cache: cache, layouts: [:], shadows: [:] }
 }
 
 fun path_of(o: Outline, k: float) -> Path {
@@ -537,7 +549,7 @@ pub fun picture(v: View, width: int, height: int, e: Env) -> Image8 {
     let nodes = layout_of(v, width, height, e)
     let k = e.scale
     let bg = e.theme.color(Color.Window)
-    var p = painter(((width as float) * k).round() as int, ((height as float) * k).round() as int, k, e.face, bg)
+    var p = painter_for(((width as float) * k).round() as int, ((height as float) * k).round() as int, k, e.faces, bg)
     p.paint_all(nodes, bg)
     return p.canvas.image
 }

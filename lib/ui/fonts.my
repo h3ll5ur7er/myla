@@ -34,7 +34,7 @@ pub fun typeface(regular: Option<font.Font>, bold: Option<font.Font> = None) -> 
 }
 
 // Whether `f` gives "i", "M", "0" and " " one advance.
-fun is_monospaced(f: font.Font) -> bool {
+pub fun is_monospaced(f: font.Font) -> bool {
     let a = f.advance(f.glyph('M'))
     return a > 0 && f.advance(f.glyph('i')) == a && f.advance(f.glyph('0')) == a && f.advance(f.glyph(' ')) == a
 }
@@ -94,4 +94,23 @@ fun the_carried_faces_parse() {
     assert(t.monospaced)
     // box drawing and block elements have glyphs (0 is .notdef)
     assert(r.glyph('─') != 0 && r.glyph('│') != 0 && r.glyph('█') != 0 && r.glyph('→') != 0)
+}
+
+#test
+fun ligatures_keep_a_glyph_and_a_caret_a_character() {
+    let plain = carried_regular()
+    let f = plain.with_features(["calt"])
+    assert(plain.lookups.len() == 0 && f.lookups.len() > 0 && f.features().contains("calt"))
+    let text = "a -> b === c"
+    let l = font.layout(f, text, 20.0f32)
+    let p = font.layout(plain, text, 20.0f32)
+    let gs = font.glyphs_of(f, text)
+    // the same places and carets as without them, other glyphs at `->`
+    assert(l.glyphs.len() == p.glyphs.len() && l.stops == p.stops && l.width == p.width)
+    assert(l.glyphs[1].glyph != p.glyphs[1].glyph && l.glyphs[1].glyph == gs[2])
+    for i in 0..l.glyphs.len() {
+        assert(l.glyphs[i].x == p.glyphs[i].x && l.glyphs[i].offset == p.glyphs[i].offset)
+    }
+    // a face without the feature is the face
+    assert(plain.with_features(["zzzz"]).lookups.len() == 0)
 }

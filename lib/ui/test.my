@@ -15,7 +15,8 @@ from std.task import Group
 from std.window import Event, Key, Button, Modifiers, no_modifiers
 from std.image import Image8, Layout
 from .theme import Theme, Color, light
-from .app import Model, Runtime, runtime
+from .app import Model, Runtime, runtime_with
+from .fonts import Typeface, typeface
 from .events import Semantic, semantics, tree_text
 from .by import Query, matches
 from .shortcuts import conflicts
@@ -23,12 +24,14 @@ from .shortcuts import conflicts
 // The vendored test font, so pictures don't depend on the machine.
 pub const TEST_FONT: str = "tests/burn/data/images/fonts/MylaTestSans.ttf"
 
-// A model under test: its runtime (internal), the theme, the size in
-// points and the scale.
+// A model under test: its runtime (internal), the theme, the faces (the
+// regular one, and a bold one: None synthesizes bold), the size in points
+// and the scale.
 pub struct TestApp<S, M, D> {
     rt: Runtime<S, M, D>,
     theme: Theme,
     face: Option<font.Font>,
+    bold_face: Option<font.Font>,
     width: int,
     height: int,
     scale: float,
@@ -45,11 +48,13 @@ pub fun test_face() -> Option<font.Font> {
 }
 
 // `model` with `deps` in a window of 320 by 240 points at scale 1, light,
-// with the test font.
+// with the test font (its bold synthesized, so pictures pinned with it
+// stay as they were; `.typeface(ui.carried())` tests with the carried
+// font).
 pub fun test<S: Model<M, D>, M, D>(model: S, deps: D) -> TestApp<S, M, D> {
     let face = test_face()
-    return TestApp { rt: runtime(model, deps, light(), face, 320, 240, 1.0), theme: light(), face: face,
-                     width: 320, height: 240, scale: 1.0, clock_ms: 0i64 }
+    return TestApp { rt: runtime_with(model, deps, light(), typeface(face), 320, 240, 1.0), theme: light(), face: face,
+                     bold_face: None, width: 320, height: 240, scale: 1.0, clock_ms: 0i64 }
 }
 
 impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
@@ -57,8 +62,17 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
         var t = self
         let px = ((self.width as float) * self.scale) as int
         let py = ((self.height as float) * self.scale) as int
-        t.rt = runtime(self.rt.model, self.rt.cx.deps, self.theme, self.face, px, py, self.scale)
+        t.rt = runtime_with(self.rt.model, self.rt.cx.deps, self.theme, typeface(self.face, self.bold_face), px, py, self.scale)
         return t
+    }
+
+    // Drawn with the faces `tf` (`ui.carried()`: the font the tools carry,
+    // which a program that names none draws with).
+    fun typeface(self, tf: Typeface) -> TestApp<S, M, D> {
+        var t = self
+        t.face = tf.regular
+        t.bold_face = tf.bold
+        return t.remake()
     }
 
     // The window's size in points.

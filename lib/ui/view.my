@@ -6,6 +6,7 @@
 
 import std.font as font
 import std.hash as hash
+from .fonts import Typeface, typeface
 from std.image import Image8
 from .geometry import Insets, HAlign, VAlign, Alignment, INFINITY
 from .theme import Theme, Color, Font
@@ -72,12 +73,14 @@ pub struct ButtonState {
     enabled: bool,
 }
 
-// What flows down the tree: the theme, the display scale, the font, the
-// inherited attributes, and the values a program sets for a subtree.
+// What flows down the tree: the theme, the display scale, the font (the
+// regular face, and the family's faces), the inherited attributes, and the
+// values a program sets for a subtree.
 pub struct Env {
     theme: Theme,
     scale: float,
     face: Option<font.Font>,
+    faces: Typeface,
     font: Font,
     foreground: Option<Color>,
     disabled: bool,
@@ -166,9 +169,14 @@ pub fun view_of(k: Kind) -> View {
 }
 
 // The environment of a window: the theme at the scale, with the font
-// `face` (None: std.draw's bitmap font).
+// `face` (None: std.draw's bitmap font; its bold synthesized).
 pub fun env(t: Theme, scale: float, face: Option<font.Font>) -> Env {
-    return Env { theme: t, scale: scale, face: face, font: Font.Body, foreground: None, disabled: false,
+    return env_for(t, scale, typeface(face))
+}
+
+// The environment of a window whose text is drawn with the faces `tf`.
+pub fun env_for(t: Theme, scale: float, tf: Typeface) -> Env {
+    return Env { theme: t, scale: scale, face: tf.regular, faces: tf, font: Font.Body, foreground: None, disabled: false,
                  line_limit: 0, button_style: prominent, values: [:], axis: Axis.Vertical, hidden: false,
                  styles: default_styles(), now: 0i64, fp: 0u64 }
 }

@@ -431,7 +431,7 @@ pub struct AreaState {
 pub struct TextWorld {
     areas: [int: AreaState],
     docs: [int: DocState],
-    runs: [(str, float32, bool): font.TextLayout],
+    runs: [(str, float32, bool, bool): font.TextLayout],
     paras: [str: ParaLayout],
     tables: [str: [float]],
     link_owner: [int: (int, int)],

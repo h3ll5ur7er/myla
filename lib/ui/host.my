@@ -21,7 +21,6 @@ import std.json as json
 import std.png as png
 import std.encoding as encoding
 import std.task as task
-import std.font as font
 import std.process as process
 import std.num as num
 import std.fs as fs
@@ -32,7 +31,8 @@ from std.window import Event, Key, Button, Modifiers, modifiers, no_modifiers, k
 from std.image import Image8
 import std.image as image
 from .theme import Theme, light, dark
-from .app import options, face_of
+from .app import file_typeface
+from .fonts import Typeface, carried
 from .events import Semantic
 from .preview import Preview, Session, Command, Shown
 
@@ -81,19 +81,17 @@ fun first_set(a: int, b: int, c: int) -> int {
     return if a > 0 { a } else if b > 0 { b } else { c }
 }
 
-// The face a preview draws with: the file `path` names (`--font`), else
-// the one `ui.run` would take (the system's default family), else none
-// (std.draw's bitmap font).
-fun preview_face(path: str) -> Option<font.Font> {
+// The faces a preview draws with: the file `path` names (`--font`), else
+// the font the tools carry, as `ui.run` takes it (MYLA-1283): a preview's
+// picture is the same on every machine.
+fun preview_faces(path: str) -> Typeface {
     if path.len() > 0 {
-        let f = face_of(options().font_file(path))
-        if f.is_none() {
-            io.eprintln(f"myla preview: no font in {path}: the system's default is used")
-        } else {
-            return f
+        if let Some(t) = file_typeface(path) {
+            return t
         }
+        io.eprintln(f"myla preview: no font in {path}: the carried font is used")
     }
-    return face_of(options())
+    return carried()
 }
 
 // The file's previews served (the generated main's entry): the one
@@ -125,7 +123,7 @@ pub async fun serve(listing: str, entries: [Entry]) {
     say(hello_line(listing, e.name))
     let commands: task.Channel<Command> = task.unbounded()
     let bell = task.notifier()
-    let s = Session { commands: commands, bell: bell, face: preview_face(flag_value(argv, "--font")),
+    let s = Session { commands: commands, bell: bell, faces: preview_faces(flag_value(argv, "--font")),
                       theme: p.theme.unwrap_or(light()), own_theme: p.theme.is_some(), width: width, height: height,
                       scale: scale, show: async (x: Shown) => { show_line(x) } }
     let run = p.run

@@ -6,10 +6,11 @@
 // std.font lays out one font at one size a call, so a paragraph of runs is
 // broken into lines here: by std.unicode's line-break opportunities across
 // the whole paragraph, each run measured with its own font and size, the
-// pieces of a line placed on one baseline (the tallest ascent). The test
-// font has no italic face and the environment carries one face, so a bold
-// run is drawn twice a fraction of a pixel apart and an italic run's glyph
-// outlines are sheared ("synthesized", as a browser does without the face).
+// pieces of a line placed on one baseline (the tallest ascent). A bold run
+// is drawn with the family's bold face (the carried Fira Code has one,
+// MYLA-1331), else twice a fraction of a pixel apart; an italic run's
+// glyph outlines are sheared, as neither Fira Code nor the test font has an
+// italic face ("synthesized", as a browser does without the face).
 
 import std.draw as draw
 import std.font as font
@@ -27,13 +28,16 @@ from .element import Matcher
 from .paint import Painter
 from .scroll import ScrollAxes, ScrollInfo, fresh_state, clamped
 from .textarea import cell_layout
+from .fonts import is_monospaced
 
 // Glyphs laid out by std.font, drawn with their layout's top left corner at
 // `(x, y)` points (internal; `Op.Glyphs`). `layout` is at the device's
-// scale `scale`; `bold` draws them again that many device pixels to the
-// right, `slant` shears them (an italic: x moved by `slant` times the
-// height above the baseline). `text` is what the bitmap font draws when the
-// window has no font; `width` and `height` are the box in points.
+// scale `scale`, in the face `face` (0 the regular, 1 the family's bold
+// face); `bold` draws them again that many device pixels to the right (a
+// bold without its face), `slant` shears them (an italic: x moved by
+// `slant` times the height above the baseline). `text` is what the bitmap
+// font draws when the window has no font; `width` and `height` are the
+// box in points.
 #derive(Eq)
 pub struct GlyphRun {
     text: str,
@@ -42,6 +46,7 @@ pub struct GlyphRun {
     y: float,
     scale: float,
     color: image.Color,
+    face: int,
     bold: float,
     slant: float,
     width: float,
@@ -49,7 +54,7 @@ pub struct GlyphRun {
 }
 
 pub fun glyph_run(text: str, l: font.TextLayout, x: float, y: float, k: float, c: image.Color) -> GlyphRun {
-    return GlyphRun { text: text, layout: l, x: x, y: y, scale: k, color: c, bold: 0.0, slant: 0.0,
+    return GlyphRun { text: text, layout: l, x: x, y: y, scale: k, color: c, face: 0, bold: 0.0, slant: 0.0,
                       width: (l.width as float) / k, height: (l.height as float) / k }
 }
 
@@ -84,10 +89,12 @@ impl Painter {
         let x = (g.x * k) as float32
         let y = (g.y * k) as float32
         let paint = Paint.Solid(g.color)
-        let Some(f) = self.face else {
+        let Some(regular) = self.face else {
             self.canvas.text_bitmap(g.text, (g.x * k).round() as int, (g.y * k).round() as int, g.color, ((g.layout.px as float) / 10.0).round().max(1.0) as int)
             return
         }
+        let ci = if g.face == 1 && self.cache.len() > 1 { 1 } else { 0 }
+        let f = if ci == 1 { self.bold.unwrap_or(regular) } else { regular }
         if g.slant != 0.0 {
             let clip = self.canvas.clip_bounds()
             let s = f.scale(g.layout.px)
@@ -110,10 +117,10 @@ impl Painter {
         if self.cache.len() == 0 {
             return
         }
-        let ms = self.cache[0].masks(g.layout, x, y)
+        let ms = self.cache[ci].masks(g.layout, x, y)
         self.canvas.fill_masks(ms, paint)
         if g.bold > 0.0 {
-            let more = self.cache[0].masks(g.layout, x + (g.bold as float32), y)
+            let more = self.cache[ci].masks(g.layout, x + (g.bold as float32), y)
             self.canvas.fill_masks(more, paint)
         }
     }
@@ -287,12 +294,13 @@ fun span_px(sp: Span, e: Env) -> float {
 }
 
 // `text` at `px` points and the scale `k`, not wrapped: by the font, or
-// on a grid of the digits' width (`mono`, and the bitmap font's cells).
+// on a grid of the digits' width (`mono` in a face that isn't monospaced,
+// and the bitmap font's cells).
 pub fun run_layout_of(face: Option<font.Font>, text: str, px: float, k: float, mono: bool) -> font.TextLayout {
     let dpx = (px * k) as float32
     match face {
         Some(f) => {
-            if mono {
+            if mono && !is_monospaced(f) {
                 let probe = font.layout(f, "M\nM", dpx)
                 let (_, y0, _) = probe.caret(0)
                 let (_, y1, _) = probe.caret(2)
@@ -314,7 +322,7 @@ fun para_key(spans: [Span], e: Env, w: Option<float>) -> str {
     var sb = StringBuilder()
     for sp in spans {
         sb.append(sp.text)
-        sb.append(f"\u{1}{span_px(sp, e)}{if sp.mono { "m" } else { "" }}\u{2}")
+        sb.append(f"\u{1}{span_px(sp, e)}{if sp.mono { "m" } else { "" }}{if sp.bold { "b" } else { "" }}\u{2}")
     }
     let family = match e.face {
         Some(f) => f.family
@@ -434,13 +442,15 @@ fun tint(c: image.Color, a: uint8) -> image.Color {
 }
 
 impl Engine {
-    // A span's text (or a piece of it) laid out, kept.
-    fun run_layout(var self, text: str, px: float, mono: bool, e: Env) -> font.TextLayout {
-        let key = (text, (px * e.scale) as float32, mono)
+    // A span's text (or a piece of it) laid out, kept: in the bold face
+    // for a bold span when the family has one.
+    fun run_layout(var self, text: str, px: float, mono: bool, bold: bool, e: Env) -> font.TextLayout {
+        let real = bold && e.faces.bold.is_some()
+        let key = (text, (px * e.scale) as float32, mono, real)
         if let Some(l) = self.scroll.text.runs.get(key) {
             return l
         }
-        let l = run_layout_of(e.face, text, px, e.scale, mono)
+        let l = run_layout_of(if real { e.faces.bold } else { e.face }, text, px, e.scale, mono)
         if self.scroll.text.runs.len() >= RUNS_MOST {
             self.scroll.text.runs = [:]
         }
@@ -467,14 +477,14 @@ impl Engine {
             bases.push(sb.len())
             sb.append(sp.text)
             ends.push(sb.len())
-            let l = self.run_layout(sp.text, span_px(sp, e), sp.mono, e)
+            let l = self.run_layout(sp.text, span_px(sp, e), sp.mono, sp.bold, e)
             asc.push((l.ascent as float) / k)
             desc.push((l.descent as float) / k)
             ls.push(l)
         }
         let full = sb.build()
         let first = if spans.len() > 0 { spans[0] } else { span("") }
-        let probe = self.run_layout("M", span_px(first, e), first.mono, e)
+        let probe = self.run_layout("M", span_px(first, e), first.mono, false, e)
         var br = Breaker { ls: ls, bases: bases, ends: ends, k: k, lines: [], cur: [], x: 0.0, top: 0.0, asc: asc, desc: desc,
                            asc0: (probe.ascent as float) / k, desc0: (probe.descent as float) / k }
         let most = match w {
@@ -559,7 +569,7 @@ impl Engine {
                     let sp = spec.spans[p.span]
                     let px = span_px(sp, e)
                     let piece = sp.text[p.start:p.end]
-                    let l = self.run_layout(piece, px, sp.mono, e)
+                    let l = self.run_layout(piece, px, sp.mono, sp.bold, e)
                     let asc = (l.ascent as float) / k
                     let desc = (l.descent as float) / k
                     let x = r.x + p.x
@@ -573,7 +583,9 @@ impl Engine {
                     }
                     if piece.trim().len() > 0 {
                         var g = glyph_run(piece, l, x, base - asc, k, col)
-                        if sp.bold {
+                        if sp.bold && e.faces.bold.is_some() {
+                            g.face = 1
+                        } else if sp.bold {
                             g.bold = (px * k / 22.0).max(0.6)
                         }
                         if sp.italic {
