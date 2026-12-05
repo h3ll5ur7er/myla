@@ -33,7 +33,7 @@ fun settings_dark() -> ui.Preview {
 
 *Myla: Open Preview to the Side* (the preview button in the editor title of a `.my` file; with `Alt`, *Open Preview* in the same column) or the **Preview** code lens above a `#preview` function opens a panel. It runs `myla preview file.my` (built natively, the program's own window loop in memory) and draws its frames; pointer, wheel and keys go to the preview while the picture has the focus (VS Code keeps its own chords: `Ctrl`/`Cmd` with anything but editing keys, and `F1`). The toolbar picks the file's preview, light or dark or VS Code's theme, scale 1× or 2× (sharp on a high-density display) and a size; ⟳ starts it again.
 
-The theme picker reaches a view; a preview whose model sets its own theme (`.theme(t)`, as the Settings example's dark-mode toggle does) keeps it. Text is drawn with `myla.preview.font` if set, else the system's default family, else a bitmap font. Without a `myla` CLI that has `myla preview` (`build/myla` from `scripts/bootstrap.sh`, or `myla.cliPath`), the panel says how to get one.
+The theme picker reaches a view; a preview whose model sets its own theme (`.theme(t)`, as the Settings example's dark-mode toggle does) keeps it. Text is drawn with `myla.preview.font` if set, else the font the tools carry (Fira Code, as a program that names no font draws), so a preview looks the same on every machine. Without a `myla` CLI that has `myla preview` (`build/myla` from `scripts/bootstrap.sh`, or `myla.cliPath`), the panel says how to get one.
 
 On save the file is checked (`myla preview --list`, which also gives the previews' sizes), built and started again; the old picture stays until the new one's first frame, and an error (from the check, the build or the running program) shows over the dimmed picture with a link to its line. One process runs per panel and ends with it. The panel shows one file and doesn't follow the active editor; opening the preview of another file opens a panel of its own. Panels come back after a window reload. In Restricted Mode the preview doesn't start: it runs the workspace's code.
 
@@ -42,7 +42,7 @@ On save the file is checked (`myla preview --list`, which also gives the preview
 | `myla.preview.rebuildOnSave` | Rebuild an open preview when its file is saved (default on). |
 | `myla.preview.defaultScale` | `auto` (the display's pixel ratio, rounded to 1 or 2), `1` or `2`. |
 | `myla.preview.theme` | `follow` (VS Code's light or dark), `light` or `dark`. |
-| `myla.preview.font` | A font file (`.ttf`, `.otf`, `.ttc`) for the preview's text (`myla preview --font`). Empty: the system's default family. |
+| `myla.preview.font` | A font file (`.ttf`, `.ttc`) for the preview's text (`myla preview --font`). Empty (the default): the font the tools carry. |
 
 ## Requirements
 

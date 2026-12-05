@@ -137,7 +137,7 @@ async fun main() {
 // 12,58 78x10
 ```
 
-The rectangles are `x,y width x height` in points from the window's top left. The spacer pushed the button to the right edge, 12 points in (300 − 12 = 210 + 78), and the `hstack` centred its children down: the text's middle and the button's are both at 31. The caption comes 8 points (the `vstack`'s default spacing) under the row. The button is taller than its label: the default button style adds padding and room for a focus ring. These numbers come from the bitmap font a program falls back to without a font file; with a real font ([[#running-it]]) they differ.
+The rectangles are `x,y width x height` in points from the window's top left. The spacer pushed the button to the right edge, 12 points in (300 − 12 = 210 + 78), and the `hstack` centred its children down: the text's middle and the button's are both at 31. The caption comes 8 points (the `vstack`'s default spacing) under the row. The button is taller than its label: the default button style adds padding and room for a focus ring. These numbers come from std.draw's bitmap font, which the test driver uses where it doesn't find the repository's test font; with a real font, the test font or the one a run carries ([[#running-it]]), they differ.
 
 A view of the program's own is a function that returns a `View`. When its last parameter is a list of views, a call takes a trailing block too:
 
@@ -539,7 +539,7 @@ async fun main() {
 
 - `build/myla run counter.my` builds the program and runs it (`--stdlib lib` in a checkout, [[#before-you-start]]). On Linux the window is an X11 one; on Windows a user32 one ([[Language/Standard-library/Window]]). `run` returns when the window is closed, with the model as it ended.
 - `build/myla interp counter.my` interprets it: the same behaviour, but each frame is painted by interpreted code, which takes seconds for a large window. Use it for tests that compare trees, `myla run` to look at the window.
-- Without a font file (`font_file`, or `face` for a parsed `font.Font`), the run looks for the system's default family, then falls back to std.draw's bitmap font.
+- Without a font named, the run draws with the font the tools carry, Fira Code (Regular and Bold; monospaced, with ligatures in code; italics sheared), so the window looks the same on every machine. `ui.options().font_file(path)` takes a file, `.face(f, bold: b)` parsed faces, `.font_family("DejaVu Sans")` a family of the system's fonts with its bold face ([[Architecture/UI#fonts]]).
 - `MYLA_WINDOW=headless` gives a window without a display; `MYLA_WINDOW_EVENTS=<file>` feeds it events, one a line (`key tab down`, `text Ada`, `button left down 40 30`). Such a run ends when its events are used up and no job runs. The examples use the same thing from their code (`window.headless`, `run_on`) to print a line when they're run without `show`.
 
 The examples in `examples/` are whole programs to read next: `ui_counter.my`, `ui_todo.my` (a text field and a keyed list), `ui_converter.my` (fields bound both ways), `ui_settings.my` (sections, toggles, sliders, themes), `ui_timer.my` (a ticking job, a clock as a dependency) and `ui_notes.my` (master and detail, a store that saves in the background). Each runs headless without an argument and opens a window with `show` (`build/myla run examples/ui_notes.my show`). `examples/genbeya_lite/` is a project of a few thousand lines: a client for this repository's task board, built of components ([[Architecture/UI#components]]), with previews and integration tests.
