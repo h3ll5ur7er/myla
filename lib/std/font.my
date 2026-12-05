@@ -116,6 +116,14 @@ pub struct Font {
     // the first pair of the kern table's format 0 subtable, and their number
     kern: int,
     kern_pairs: int,
+    // the GSUB table (0 for none) and its end; the lookups of the features
+    // `with_features` chose (the offsets of their tables, in the lookup
+    // list's order; none by default), and for each a set of the glyphs it
+    // may start at (`glyph_count` bits a lookup)
+    gsub: int,
+    gsub_end: int,
+    lookups: [int],
+    starts: [uint32],
 }
 
 // --- reading big-endian numbers ------------------------------------------------
@@ -278,6 +286,7 @@ pub fun parse(b: [uint8], index: int = 0) -> Result<Font, FontError> {
     let (cmap_off, cmap_len) = t.need("cmap", 4)?
     let (sub, format) = pick_cmap(b, cmap_off, cmap_off + cmap_len)?
 
+    let (gsub_off, gsub_len) = t.find("GSUB")?
     let (kern_off, kern_len) = t.find("kern")?
     let (kern, pairs) = if kern_off >= 0 { kern_table(b, kern_off, kern_off + kern_len) } else { (0, 0) }
 
@@ -289,7 +298,9 @@ pub fun parse(b: [uint8], index: int = 0) -> Result<Font, FontError> {
     return Ok(Font { family: family, style: style, units_per_em: upem, ascender: ascender, descender: descender,
         line_gap: line_gap, glyph_count: glyphs, weight: weight, italic: italic, data: b, loca: loca, long_loca: loca_format == 1, glyf: glyf,
         glyf_end: glyf + glyf_len, hmtx: hmtx, hmtx_end: hmtx + hmtx_len, hmetrics: hmetrics, cmap: sub,
-        cmap_end: cmap_off + cmap_len, cmap_format: format, kern: kern, kern_pairs: pairs })
+        cmap_end: cmap_off + cmap_len, cmap_format: format, kern: kern, kern_pairs: pairs,
+        gsub: if gsub_off >= 0 { gsub_off } else { 0 }, gsub_end: if gsub_off >= 0 { gsub_off + gsub_len } else { 0 },
+        lookups: [], starts: [] })
 }
 
 // A face's weight class and slope: OS/2's `usWeightClass` (100 to 1000;
@@ -1126,6 +1137,511 @@ impl Pen {
     fun done(self) -> Path {
         return Path { segs: self.segs, start: self.start, current: self.start, open: self.segs.len() > 0 }
     }
+}
+
+// --- glyph substitution (GSUB) ---------------------------------------------------
+
+// OpenType's GSUB table, as far as substitutions that keep one glyph a
+// character go (MYLA-1283): Fira Code's ligatures (`calt`) replace each
+// character of `->` or `===` by a glyph of the same advance, the last one
+// drawing the whole ligature and the others empty, so a layout keeps a
+// glyph and a caret stop a character. Read: the script list (Latin's
+// default language system, else the default script's, else the first
+// script's), the feature list, the lookup list, extension subtables (type
+// 7), single substitutions (type 1, formats 1 and 2) and chained contexts
+// (type 6, formats 1 to 3) with coverage and class definition tables of
+// both formats. Not read: lookups that change the number of glyphs
+// (multiple, ligature: types 2 and 4), alternates (3), unchained contexts
+// (5) and reverse chaining (8), which are skipped, and lookup flags (a
+// lookup that skips marks or ligatures matches them here: Fira Code's
+// `calt` has no flags).
+
+// A 16-bit number at `o`, 0 past `end` (a broken table reads as empty).
+#test([1u8, 2u8], 0, 2)[258]
+#test([1u8, 2u8], 1, 2)[0]
+fun rd16(b: [uint8], o: int, end: int) -> int {
+    if o < 0 || o + 2 > end {
+        return 0
+    }
+    return u16at(b, o)
+}
+
+// The index of glyph `g` in the coverage table at `cov`, -1 when it isn't
+// covered.
+#test([0u8, 1u8, 0u8, 2u8, 0u8, 5u8, 0u8, 9u8], 8, 0, 9)[1] // format 1: glyphs 5 and 9
+#test([0u8, 1u8, 0u8, 2u8, 0u8, 5u8, 0u8, 9u8], 8, 0, 6)[-1]
+#test([0u8, 2u8, 0u8, 1u8, 0u8, 10u8, 0u8, 20u8, 0u8, 3u8], 10, 0, 12)[5] // format 2: 10 to 20 from index 3
+#test([0u8, 2u8, 0u8, 1u8, 0u8, 10u8, 0u8, 20u8, 0u8, 3u8], 10, 0, 21)[-1]
+fun coverage_index(b: [uint8], end: int, cov: int, g: int) -> int {
+    let format = rd16(b, cov, end)
+    let n = rd16(b, cov + 2, end)
+    var lo = 0
+    var hi = n - 1
+    if format == 1 {
+        while lo <= hi {
+            let mid = (lo + hi) / 2
+            let v = rd16(b, cov + 4 + 2 * mid, end)
+            if v == g {
+                return mid
+            }
+            if v < g {
+                lo = mid + 1
+            } else {
+                hi = mid - 1
+            }
+        }
+    } else if format == 2 {
+        while lo <= hi {
+            let mid = (lo + hi) / 2
+            let r = cov + 4 + 6 * mid
+            if g < rd16(b, r, end) {
+                hi = mid - 1
+            } else if g > rd16(b, r + 2, end) {
+                lo = mid + 1
+            } else {
+                return rd16(b, r + 4, end) + g - rd16(b, r, end)
+            }
+        }
+    }
+    return -1
+}
+
+// The glyphs of the coverage table at `cov`.
+#test([0u8, 1u8, 0u8, 2u8, 0u8, 5u8, 0u8, 9u8], 8, 0)[[5, 9]]
+#test([0u8, 2u8, 0u8, 1u8, 0u8, 10u8, 0u8, 12u8, 0u8, 0u8], 10, 0)[[10, 11, 12]]
+fun covered(b: [uint8], end: int, cov: int) -> [int] {
+    let format = rd16(b, cov, end)
+    let n = rd16(b, cov + 2, end)
+    var out: [int] = []
+    for k in 0..n {
+        if format == 1 {
+            out.push(rd16(b, cov + 4 + 2 * k, end))
+        } else if format == 2 {
+            let r = cov + 4 + 6 * k
+            for g in rd16(b, r, end)..rd16(b, r + 2, end) + 1 {
+                out.push(g)
+            }
+        }
+    }
+    return out
+}
+
+// The class of glyph `g` in the class definition table at `cd` (0 for a
+// glyph it doesn't name, and for no table, `cd` 0).
+#test([0u8, 1u8, 0u8, 4u8, 0u8, 2u8, 0u8, 7u8, 0u8, 8u8], 10, 0, 5)[8] // format 1: glyphs 4 and 5
+#test([0u8, 1u8, 0u8, 4u8, 0u8, 2u8, 0u8, 7u8, 0u8, 8u8], 10, 0, 6)[0]
+#test([0u8, 2u8, 0u8, 1u8, 0u8, 3u8, 0u8, 6u8, 0u8, 2u8], 10, 0, 6)[2] // format 2: 3 to 6 are class 2
+#test([0u8, 2u8, 0u8, 1u8, 0u8, 3u8, 0u8, 6u8, 0u8, 2u8], 10, 0, 7)[0]
+fun class_of(b: [uint8], end: int, cd: int, g: int) -> int {
+    let format = rd16(b, cd, end)
+    if format == 1 {
+        let first = rd16(b, cd + 2, end)
+        if g >= first && g < first + rd16(b, cd + 4, end) {
+            return rd16(b, cd + 6 + 2 * (g - first), end)
+        }
+    } else if format == 2 {
+        var lo = 0
+        var hi = rd16(b, cd + 2, end) - 1
+        while lo <= hi {
+            let mid = (lo + hi) / 2
+            let r = cd + 4 + 6 * mid
+            if g < rd16(b, r, end) {
+                hi = mid - 1
+            } else if g > rd16(b, r + 2, end) {
+                lo = mid + 1
+            } else {
+                return rd16(b, r + 4, end)
+            }
+        }
+    }
+    return 0
+}
+
+// What the substitution works on: the face's bytes and GSUB table, its
+// lookup list, and the glyphs (-1 for a character that isn't a glyph of
+// the face: no context matches across it).
+struct Substitution {
+    b: [uint8],
+    end: int,
+    list: int,
+    gs: [int],
+}
+
+impl Substitution {
+    // The table of lookup `index`.
+    fun lookup_at(self, index: int) -> int {
+        return self.list + rd16(self.b, self.list + 2 + 2 * index, self.end)
+    }
+
+    // The lookup at `lk` applied at glyph `i`: the glyphs it consumed (an
+    // input sequence's length), 0 when no subtable matched.
+    fun apply(var self, lk: int, i: int, depth: int) -> int {
+        if depth > 8 || i < 0 || i >= self.gs.len() || self.gs[i] < 0 {
+            return 0
+        }
+        let kind = rd16(self.b, lk, self.end)
+        let count = rd16(self.b, lk + 4, self.end)
+        for k in 0..count {
+            var st = lk + rd16(self.b, lk + 6 + 2 * k, self.end)
+            var t = kind
+            if t == 7 {
+                t = rd16(self.b, st + 2, self.end)
+                st = st + (u32at_or0(self.b, st + 4, self.end) as int)
+            }
+            let used = if t == 1 { self.single(st, i) } else if t == 6 { self.chained(st, i, depth) } else { 0 }
+            if used > 0 {
+                return used
+            }
+        }
+        return 0
+    }
+
+    // A single substitution at `st` applied at glyph `i`.
+    fun single(var self, st: int, i: int) -> int {
+        let g = self.gs[i]
+        let ci = coverage_index(self.b, self.end, st + rd16(self.b, st + 2, self.end), g)
+        if ci < 0 {
+            return 0
+        }
+        let format = rd16(self.b, st, self.end)
+        if format == 1 {
+            let d = rd16(self.b, st + 4, self.end)
+            self.gs[i] = (g + d) & 0xFFFF
+            return 1
+        }
+        if format == 2 && ci < rd16(self.b, st + 4, self.end) {
+            self.gs[i] = rd16(self.b, st + 6 + 2 * ci, self.end)
+            return 1
+        }
+        return 0
+    }
+
+    // Whether the glyph at `pos` is there and matches `want` by `how`: 0
+    // the glyph itself, else its class in the table at `how`, or its
+    // coverage by the table at `want` (`how` -1).
+    fun matches(self, pos: int, want: int, how: int) -> bool {
+        if pos < 0 || pos >= self.gs.len() || self.gs[pos] < 0 {
+            return false
+        }
+        let g = self.gs[pos]
+        if how == 0 {
+            return g == want
+        }
+        if how < 0 {
+            return coverage_index(self.b, self.end, want, g) >= 0
+        }
+        return class_of(self.b, self.end, how, g) == want
+    }
+
+    // A chained context's rule at `rule` (format 1 or 2: glyphs, or classes
+    // by the tables `back`, `input` and `ahead`; 0 for glyphs) tried at
+    // glyph `i`: its lookups applied and its input's length, or 0.
+    fun rule(var self, rule: int, i: int, back: int, input: int, ahead: int, depth: int) -> int {
+        let b = self.b
+        let e = self.end
+        let bc = rd16(b, rule, e)
+        let p = rule + 2 + 2 * bc
+        let ic = rd16(b, p, e)
+        let p2 = p + 2 + 2 * (if ic > 0 { ic - 1 } else { 0 })
+        let lc = rd16(b, p2, e)
+        let p3 = p2 + 2 + 2 * lc
+        for k in 1..ic {
+            if !self.matches(i + k, rd16(b, p + 2 + 2 * (k - 1), e), input) {
+                return 0
+            }
+        }
+        for k in 0..bc {
+            if !self.matches(i - 1 - k, rd16(b, rule + 2 + 2 * k, e), back) {
+                return 0
+            }
+        }
+        for k in 0..lc {
+            if !self.matches(i + ic + k, rd16(b, p2 + 2 + 2 * k, e), ahead) {
+                return 0
+            }
+        }
+        self.nested(p3, i, depth)
+        return if ic > 0 { ic } else { 1 }
+    }
+
+    // The lookup records at `recs` (a count, then a sequence index and a
+    // lookup index each) applied from glyph `i`.
+    fun nested(var self, recs: int, i: int, depth: int) {
+        let n = rd16(self.b, recs, self.end)
+        for k in 0..n {
+            let seq = rd16(self.b, recs + 2 + 4 * k, self.end)
+            let index = rd16(self.b, recs + 4 + 4 * k, self.end)
+            let used = self.apply(self.lookup_at(index), i + seq, depth + 1)
+        }
+    }
+
+    // A chained context substitution at `st` applied at glyph `i`.
+    fun chained(var self, st: int, i: int, depth: int) -> int {
+        let b = self.b
+        let e = self.end
+        let format = rd16(b, st, e)
+        let g = self.gs[i]
+        if format == 1 || format == 2 {
+            let ci = coverage_index(b, e, st + rd16(b, st + 2, e), g)
+            if ci < 0 {
+                return 0
+            }
+            var back = 0
+            var input = 0
+            var ahead = 0
+            var sets = st + 4
+            var which = ci
+            if format == 2 {
+                // a class definition offset of 0 is no table: every glyph class 0
+                back = class_table(b, e, st, st + 4)
+                input = class_table(b, e, st, st + 6)
+                ahead = class_table(b, e, st, st + 8)
+                sets = st + 10
+                which = class_of(b, e, input, g)
+            }
+            if which >= rd16(b, sets, e) {
+                return 0
+            }
+            let off = rd16(b, sets + 2 + 2 * which, e)
+            if off == 0 {
+                return 0
+            }
+            let set = st + off
+            for r in 0..rd16(b, set, e) {
+                let used = self.rule(set + rd16(b, set + 2 + 2 * r, e), i, back, input, ahead, depth)
+                if used > 0 {
+                    return used
+                }
+            }
+            return 0
+        }
+        if format == 3 {
+            let bc = rd16(b, st + 2, e)
+            let p = st + 4 + 2 * bc
+            let ic = rd16(b, p, e)
+            let p2 = p + 2 + 2 * ic
+            let lc = rd16(b, p2, e)
+            let p3 = p2 + 2 + 2 * lc
+            if ic == 0 {
+                return 0
+            }
+            for k in 0..ic {
+                if !self.matches(i + k, st + rd16(b, p + 2 + 2 * k, e), -1) {
+                    return 0
+                }
+            }
+            for k in 0..bc {
+                if !self.matches(i - 1 - k, st + rd16(b, st + 4 + 2 * k, e), -1) {
+                    return 0
+                }
+            }
+            for k in 0..lc {
+                if !self.matches(i + ic + k, st + rd16(b, p2 + 2 + 2 * k, e), -1) {
+                    return 0
+                }
+            }
+            self.nested(p3, i, depth)
+            return ic
+        }
+        return 0
+    }
+}
+
+// The class definition table whose offset from `st` is at `at`; for
+// none (offset 0), `end`, where nothing reads and every glyph is class 0.
+fun class_table(b: [uint8], end: int, st: int, at: int) -> int {
+    let off = rd16(b, at, end)
+    return if off == 0 { end } else { st + off }
+}
+
+// A 32-bit number at `o`, 0 past `end`.
+fun u32at_or0(b: [uint8], o: int, end: int) -> int64 {
+    if o < 0 || o + 4 > end {
+        return 0i64
+    }
+    return u32at(b, o)
+}
+
+impl Font {
+    // The feature tags of the face's GSUB table (`calt`, `liga`, `ss01`,
+    // …), each once, in the table's order; none without the table.
+    fun features(self) -> [str] {
+        let b = self.data
+        let e = self.gsub_end
+        let fl = self.gsub + rd16(b, self.gsub + 6, e)
+        var out: [str] = []
+        if self.gsub == 0 {
+            return out
+        }
+        for i in 0..rd16(b, fl, e) {
+            let r = fl + 2 + 6 * i
+            if r + 4 <= e {
+                let t = tag_text(b, r)
+                if !out.contains(t) {
+                    out.push(t)
+                }
+            }
+        }
+        return out
+    }
+
+    // The face with the GSUB features `tags` on (`["calt"]` for Fira Code's
+    // ligatures): `layout` and `substitute` then apply their lookups. A
+    // face without the table, or without the features, is the same face.
+    fun with_features(self, tags: [str]) -> Font {
+        var f = self
+        f.lookups = []
+        f.starts = []
+        if self.gsub == 0 || tags.len() == 0 {
+            return f
+        }
+        let b = self.data
+        let e = self.gsub_end
+        let g = self.gsub
+        if rd16(b, g, e) != 1 {
+            return f
+        }
+        let sl = g + rd16(b, g + 4, e)
+        let fl = g + rd16(b, g + 6, e)
+        let ll = g + rd16(b, g + 8, e)
+        // the script: Latin's, else the default one's, else the first
+        var script = 0
+        var dflt = 0
+        var first = 0
+        for i in 0..rd16(b, sl, e) {
+            let r = sl + 2 + 6 * i
+            let at = sl + rd16(b, r + 4, e)
+            if i == 0 {
+                first = at
+            }
+            if r + 6 <= e && tag_at(b, r, "latn") {
+                script = at
+            } else if r + 6 <= e && tag_at(b, r, "DFLT") {
+                dflt = at
+            }
+        }
+        if script == 0 {
+            script = if dflt != 0 { dflt } else { first }
+        }
+        if script == 0 {
+            return f
+        }
+        // its default language system, else its first
+        var ls = rd16(b, script, e)
+        if ls == 0 && rd16(b, script + 2, e) > 0 {
+            ls = rd16(b, script + 8, e)
+        }
+        if ls == 0 {
+            return f
+        }
+        let langsys = script + ls
+        var features: [int] = []
+        let required = rd16(b, langsys + 2, e)
+        if rd16(b, langsys + 2, e) != 0xFFFF && langsys + 4 <= e {
+            features.push(required)
+        }
+        for i in 0..rd16(b, langsys + 4, e) {
+            features.push(rd16(b, langsys + 6 + 2 * i, e))
+        }
+        var indices: [int] = []
+        for fi in features {
+            let r = fl + 2 + 6 * fi
+            if fi < rd16(b, fl, e) && r + 6 <= e && tags.contains(tag_text(b, r)) {
+                let ft = fl + rd16(b, r + 4, e)
+                for k in 0..rd16(b, ft + 2, e) {
+                    let li = rd16(b, ft + 4 + 2 * k, e)
+                    if li < rd16(b, ll, e) && !indices.contains(li) {
+                        indices.push(li)
+                    }
+                }
+            }
+        }
+        indices.sort()
+        let words = (self.glyph_count + 31) / 32
+        let s = Substitution { b: b, end: e, list: ll, gs: [] }
+        for li in indices {
+            let lk = s.lookup_at(li)
+            var bits: [uint32] = []
+            for _ in 0..words {
+                bits.push(0u32)
+            }
+            let kind = rd16(b, lk, e)
+            for k in 0..rd16(b, lk + 4, e) {
+                var st = lk + rd16(b, lk + 6 + 2 * k, e)
+                var t = kind
+                if t == 7 {
+                    t = rd16(b, st + 2, e)
+                    st = st + (u32at_or0(b, st + 4, e) as int)
+                }
+                var cov = -1
+                if t == 1 || (t == 6 && rd16(b, st, e) != 3) {
+                    cov = st + rd16(b, st + 2, e)
+                } else if t == 6 {
+                    let p = st + 4 + 2 * rd16(b, st + 2, e)
+                    if rd16(b, p, e) > 0 {
+                        cov = st + rd16(b, p + 2, e)
+                    }
+                }
+                if cov >= 0 && cov < e {
+                    for gl in covered(b, e, cov) {
+                        if gl < self.glyph_count {
+                            bits[gl >> 5] = bits[gl >> 5] | (1u32 << ((gl & 31) as uint32))
+                        }
+                    }
+                }
+            }
+            f.lookups.push(lk)
+            f.starts.extend(bits)
+        }
+        return f
+    }
+}
+
+// The four bytes at `o` as a tag.
+fun tag_text(b: [uint8], o: int) -> str {
+    var sb = StringBuilder()
+    for k in 0..4 {
+        sb.append_byte(b[o + k])
+    }
+    return sb.build()
+}
+
+// The glyphs `gs` (-1 for a character not in the face) with the lookups of
+// the face's features (`with_features`) applied in turn, each over the
+// whole sequence from its start, as OpenType's shaping does; without
+// features, `gs`.
+pub fun substitute(f: Font, gs: [int]) -> [int] {
+    if f.lookups.len() == 0 {
+        return gs
+    }
+    let words = (f.glyph_count + 31) / 32
+    var s = Substitution { b: f.data, end: f.gsub_end, list: 0, gs: gs }
+    let g = f.gsub
+    s.list = g + rd16(f.data, g + 8, f.gsub_end)
+    let n = gs.len()
+    for li in 0..f.lookups.len() {
+        let base = li * words
+        var i = 0
+        while i < n {
+            let gl = s.gs[i]
+            var used = 0
+            if gl >= 0 && gl < f.glyph_count && ((f.starts[base + (gl >> 5)] >> ((gl & 31) as uint32)) & 1u32) != 0u32 {
+                used = s.apply(f.lookups[li], i, 0)
+            }
+            i += if used > 0 { used } else { 1 }
+        }
+    }
+    return s.gs
+}
+
+// The glyphs of `text`'s characters in `f`, its features applied (-1 for a
+// character below U+0020).
+pub fun glyphs_of(f: Font, text: str) -> [int] {
+    var gs: [int] = []
+    for c in text {
+        gs.push(if (c as int) >= 0x20 { f.glyph(c) } else { -1 })
+    }
+    return substitute(f, gs)
 }
 
 // --- rendering -----------------------------------------------------------------
@@ -2110,6 +2626,16 @@ fun layout_faces(faces: [Font], text: str, px: float32, opts: LayoutOptions) -> 
     let offs = char_offsets(cs, text.len())
     l.cluster = cluster_starts(text, offs, n)
     let brk = if opts.max_width > 0.0f32 { break_points(text, offs, n) } else { space_breaks(cs) }
+    // the first face's glyphs with its GSUB features applied, when it has
+    // them on (`with_features`): one glyph a character still
+    var sub: [int] = []
+    if faces[0].lookups.len() > 0 {
+        for c in cs {
+            let g = if (c as int) >= 0x20 { faces[0].glyph(c) } else { 0 }
+            sub.push(if g != 0 { g } else { -1 })
+        }
+        sub = substitute(faces[0], sub)
+    }
     var i = 0
     while i < n {
         if cs[i] == '\n' {
@@ -2142,7 +2668,7 @@ fun layout_faces(faces: [Font], text: str, px: float32, opts: LayoutOptions) -> 
                 j = k
                 continue
             }
-            let g = if (cs[j] as int) >= 0x20 { l.lookup(cs[j]) } else { -1 }
+            let g = if sub.len() > 0 && sub[j] >= 0 { sub[j] } else if (cs[j] as int) >= 0x20 { l.lookup(cs[j]) } else { -1 }
             word.push(Item { off: offs[j], glyph: g, x: 0.0, stop: l.cluster[j] })
             j += 1
         }
@@ -2264,7 +2790,8 @@ impl FontSet {
 fun empty_font() -> Font {
     return Font { family: "", style: "", units_per_em: 1000, ascender: 0, descender: 0, line_gap: 0, glyph_count: 0,
         weight: 400, italic: false, data: [], loca: 0, long_loca: false, glyf: 0, glyf_end: 0, hmtx: 0, hmtx_end: 0,
-        hmetrics: 1, cmap: 0, cmap_end: 0, cmap_format: 4, kern: 0, kern_pairs: 0 }
+        hmetrics: 1, cmap: 0, cmap_end: 0, cmap_format: 4, kern: 0, kern_pairs: 0, gsub: 0, gsub_end: 0, lookups: [],
+        starts: [] }
 }
 
 // How far weight `w` is from the weight `want` asked for, as CSS chooses
@@ -3109,7 +3636,8 @@ fun scaled_component_offsets() {
     }
     let f = Font { family: "", style: "", units_per_em: 1000, ascender: 800, descender: -200, line_gap: 0,
         glyph_count: 3, weight: 400, italic: false, data: glyf.b, loca: end, long_loca: true, glyf: 0, glyf_end: end, hmtx: 0, hmtx_end: 0,
-        hmetrics: 1, cmap: 0, cmap_end: 0, cmap_format: 4, kern: 0, kern_pairs: 0 }
+        hmetrics: 1, cmap: 0, cmap_end: 0, cmap_format: 4, kern: 0, kern_pairs: 0, gsub: 0, gsub_end: 0, lookups: [],
+        starts: [] }
     let r2 = 1.41421356f32
     let want = [(vec2(100.0 + 300.0 * r2, 100.0), vec2(1200.0 + 300.0 * r2, 800.0)),
         (vec2(400.0, 100.0 * r2 + 100.0), vec2(800.0, 100.0 * r2 + 1200.0))]

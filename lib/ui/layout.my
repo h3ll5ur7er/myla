@@ -164,13 +164,20 @@ fun p_bits(p: Proposal, wide: bool) -> uint64 {
 const KEPT_FRAMES: int = 2
 
 // The environment's fingerprint for the layout (`Env.fp`) at the root:
-// the theme, the scale, the face, the font and the line limit.
+// the theme, the scale, the faces, the font and the line limit.
 fun env_fp(e: Env) -> uint64 {
     var h = hash.new().add(e.theme).add_u64(e.scale.to_bits()).add(e.font).add_i32(e.line_limit)
     if let Some(f) = e.face {
-        h = h.add_str(f.family).add_str(f.style).add_i32(f.units_per_em).add_i32(f.glyph_count).add_i32(f.weight).add_bool(f.italic).add_i32(f.data.len())
+        h = face_fp(h, f)
+    }
+    if let Some(b) = e.faces.bold {
+        h = face_fp(h.add_i32(1), b)
     }
     return h.finish()
+}
+
+fun face_fp(h: Hasher, f: font.Font) -> Hasher {
+    return h.add_str(f.family).add_str(f.style).add_i32(f.units_per_em).add_i32(f.glyph_count).add_i32(f.weight).add_bool(f.italic).add_i32(f.data.len())
 }
 
 const BIG: float = 1000000000.0

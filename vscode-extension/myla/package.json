@@ -411,7 +411,7 @@
         "myla.preview.font": {
           "type": "string",
           "default": "",
-          "markdownDescription": "A font file (`.ttf`, `.otf`, `.ttc`) the preview draws its text with (`myla preview --font`). Empty: the system's default family, else a bitmap font. `${workspaceFolder}`, `${userHome}` and `~` are expanded."
+          "markdownDescription": "A font file (`.ttf`, `.ttc`) the preview draws its text with (`myla preview --font`). Empty: the font the tools carry (Fira Code), the same on every machine. `${workspaceFolder}`, `${userHome}` and `~` are expanded."
         }
       }
     }

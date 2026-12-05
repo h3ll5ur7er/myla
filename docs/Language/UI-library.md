@@ -25,6 +25,7 @@ Myla has no private fields or functions yet ([[MYLA-433]]), so the modules' `pub
 | `ui.palette` | `fuzzy_score` |
 | `ui.binding` | `Binding`, `constant` |
 | `ui.app` | `Model`, `Context`, `Job`, `Sender`, `Options`, `job`, `keyed_job`, `options`, `run`, `run_with`, `run_on`, `run_titled`, `context_for_tests` |
+| `ui.fonts` | `Typeface`, `typeface`, `carried`, `CARRIED_FAMILY` |
 | `ui.paint` | `picture` |
 | `ui.layout` | `layout_of`, `boxes` |
 | `ui.events` | `Semantic`, `tree_text` |
@@ -106,6 +107,7 @@ Methods of `View`, each returning a changed copy. Those that wrap see the box of
 | `button_style(f: (ButtonState) -> View)` | inherits | The style of the buttons inside |
 | `theme(t: Theme)` | inherits | The theme inside (the window's own background stays the run's, [[MYLA-1244]]) |
 | `environment(name: str, value: str)` | inherits | A value for everything inside, read with `with_env` (`env.values`) |
+| `ligatures(on: bool = true)` | inherits | The face's ligatures (the carried Fira Code's `->`, `!=`, `===`, `//`, which keep a caret stop a character) on for every editor inside, or (`false`) off for everything inside. Without it, code takes them (Markdown's code spans and blocks, a span marked `code()`, a monospaced editor) and other text doesn't ([[MYLA-1283]]) |
 | `id(s: str)` | attribute | The test driver's name for the view (`by.id(s)`) |
 | `key(s: str)` | attribute | Identity among its siblings (D353) |
 | `on_tap(a: Action)` | attribute | An action fired by a tap on the view |
@@ -115,7 +117,7 @@ Also methods of `View`, for the framework and for tests: `with(m: Mod) -> View` 
 
 ### The environment
 
-`struct Env` is what flows down the tree: `theme: Theme`, `scale: float` (pixels a point), `face: Option<font.Font>`, `font: Font`, `foreground: Option<Color>`, `disabled: bool`, `line_limit: int`, `button_style: (ButtonState) -> View`, `values: [str: str]` (the program's, from `environment`), and `axis`, `hidden`, `styles: Styles` (the other controls' styles) and `now: int64` (the frame clock's time, ns) (internal). A program reads it in `with_env`.
+`struct Env` is what flows down the tree: `theme: Theme`, `scale: float` (pixels a point), `face: Option<font.Font>` (the regular face; None: std.draw's bitmap font), `faces: Typeface` (the family: its bold face, whether it is monospaced), `font: Font`, `foreground: Option<Color>`, `disabled: bool`, `line_limit: int`, `button_style: (ButtonState) -> View`, `values: [str: str]` (the program's, from `environment`), and `axis`, `hidden`, `styles: Styles` (the other controls' styles) and `now: int64` (the frame clock's time, ns) (internal). A program reads it in `with_env`.
 
 `enum Role { Group, Text, Image, Shape, Button, Toggle, TextField, Slider, Separator, Stepper, Picker, Progress, Link, ScrollView, List, Row, Menu, MenuItem, Dialog, Tooltip, Tab, TabList }` is what an element is to the semantic tree: `by.role(Role.Button)`.
 
@@ -197,7 +199,7 @@ Many lines of a binding's text ([[MYLA-1302]], [[Architecture/UI#the-text-editor
 | `text_editor(b: Binding<str>, placeholder: str = "") -> View` | The editor. An edit sends the whole text; a value the program gives that isn't the one sent replaces it (the caret kept where it can be, the history dropped). Role `TextArea`, its label the placeholder, its value the text's first 1,000 bytes (then `…`); a child `caret` whose label is the caret's line and column, from 1 (`caret "3:7"`) |
 | `wraps(yes: bool = true)` | A method of `View`, on an editor: lines wrap at its width (the default), else it scrolls sideways, a quarter of the view at a time |
 | `line_numbers(yes: bool = true)` | On an editor: the lines' numbers in a gutter, the caret's line's darker |
-| `monospaced(yes: bool = true)` | On an editor: each grapheme cluster in a cell as wide as the font's digits (two for a wide one, a tab to the next fourth), its glyph centred: the window's font on a grid, there being no monospaced face in the environment yet |
+| `monospaced(yes: bool = true)` | On an editor: each grapheme cluster in a cell as wide as the font's digits (two for a wide one, a tab to the next fourth), its glyph centred: in a monospaced face (the carried Fira Code) the face as it is, in another the window's font on a grid. A monospaced editor takes the face's ligatures unless `.ligatures(false)` is above it; any editor does under `.ligatures(true)` |
 | `read_only(yes: bool = true)` | On an editor: selectable and focusable, not editable |
 | `keeps_indent(yes: bool = true)` | On an editor: whether Enter starts the new line with the indentation of the line before (it does by default) |
 | `text_editor_style(f: (TextEditorState) -> View)` | On an editor: its look. `TextEditorState { content: View, focused, hovered, enabled, editable, empty: bool }`; `content` is the text, its caret, selection and scroll bars. The built-in `framed_editor` (the default: the surface colour, a hairline border, the accent's 2 points while focused, the text 5 points in so that it scrolls by moving pixels) and `plain_editor` |
@@ -208,7 +210,7 @@ Many lines of a binding's text ([[MYLA-1302]], [[Architecture/UI#the-text-editor
 
 | Item | Does |
 | --- | --- |
-| `span(text: str) -> Span` | A span of text. Its methods give styled copies: `bold()`, `italic()`, `monospaced()`, `font(f: Font)` (a text style's size), `color(c: Color)`, `background(c: Color)`, `strike()`, `underline()`, `link(target: str)`. Bold and italic are synthesized (the glyphs struck twice a fraction of a pixel apart; the outlines sheared) while the environment has one face |
+| `span(text: str) -> Span` | A span of text. Its methods give styled copies: `bold()`, `italic()`, `monospaced()`, `code()` (the face's ligatures, unless `.ligatures(false)` is above), `font(f: Font)` (a text style's size), `color(c: Color)`, `background(c: Color)`, `strike()`, `underline()`, `link(target: str)`. Bold is the family's bold face where it has one (the carried font has), else synthesized (the glyphs struck twice a fraction of a pixel apart); italic is always the outlines sheared (Fira Code and the test font have no italic face) |
 | `rich_text(spans: [Span], on_link: (str) -> Action = ignore_link) -> View` | The spans broken into lines together, at std.unicode's line-break opportunities, a word longer than a line between clusters; each line's spans on one baseline. Role `Text` (its label the whole text); each link a `Link` node (its label the link's text, its value its target) that the pointer and Tab reach, a click and Enter firing `on_link(target)` |
 | `markdown(source: str, on_link: (str) -> Action = ignore_link, on_tick: (int) -> Action = ignore_tick) -> View` | A Markdown page that scrolls, of which only the rows that show are built: headings, paragraphs, emphasis, strong, strikethrough, code spans and fenced blocks (monospaced on a background), lists nested and numbered, task boxes (a `Toggle` labelled by its item, which fires `on_tick` with its line, from 1), quotes, rules, tables (columns sized by their content, cells wrapped), links, autolinks, `[[wiki links]]` (their target as written), `[TOC]` (the headings of levels 2 and 3, links to `#slug`), front matter as a code block, raw HTML as text |
 | `parse_markdown(source: str) -> [Block]` | The page as a tree: `enum Block { Heading(int, [Inline]), Para([Inline]), Code(str, [str]), Quote([Block]), List(bool, int, [Item]), Rule, Table([int], [[[Inline]]]), Html([str]), Toc }`, `struct Item { task: int, line: int, blocks: [Block] }`, `enum Inline { Text(str), Emph([Inline]), Strong([Inline]), Strike([Inline]), Code(str), Link(str, [Inline]), Wiki(str) }` |
@@ -347,15 +349,33 @@ Points are `float` inside the framework and whole at the API.
 | `struct Job { key: str, run: async () -> () }` | Work `update` asks for, run as a task of the run's group |
 | `job(f: async () -> ()) -> Job` | A job |
 | `keyed_job(key: str, f: async () -> ()) -> Job` | A job that first cancels the running job with the same key (the latest wins) |
-| `struct Options { title: str, width: int, height: int, theme: Theme, face: Option<font.Font>, font_path: str }` | How a run starts |
-| `options() -> Options` | Title `"Myla"`, 480 by 320 points, light, the system's default font |
-| `o.title(t: str)`, `o.size(w: int, h: int)`, `o.theme(t: Theme)`, `o.face(f: font.Font)`, `o.font_file(path: str)` | Each an `Options` changed |
+| `struct Options { title: str, width: int, height: int, theme: Theme, face: Option<font.Font>, bold_face: Option<font.Font>, font_path: str, family: Option<str> }` | How a run starts |
+| `options() -> Options` | Title `"Myla"`, 480 by 320 points, light, the font the tools carry (Fira Code Regular and Bold, `ui.fonts`): the same pictures on every machine ([[MYLA-1283]]) |
+| `o.title(t: str)`, `o.size(w: int, h: int)`, `o.theme(t: Theme)` | Each an `Options` changed |
+| `o.face(f: font.Font, bold: Option<font.Font> = None)` | Faces given: `f`, and `bold` for bold text (None: bold synthesized from `f`) |
+| `o.font_file(path: str)` | The font of a file: a `.ttf`, or a `.ttc` whose first face is the regular one and whose face of weight 600 or more of the same family is the bold one |
+| `o.font_family(name: str)` | A family of the system's fonts by name (`""`: the system's sans serif, std.font's `default_families`), its face nearest weight 400 and, when there is one of 600 or more, its bold face. A file or a family not found leaves the carried font |
 | `run<S: Model<M, D>, M, D>(model: S, deps: D) -> Result<S, window.WindowError>` | `async`: the model run in a window of its own with the default options, until it is closed: the model as it ended |
 | `run_with<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first: [M]) -> Result<S, window.WindowError>` | `async`: the same with options; `first` are messages applied before the first frame |
 | `run_on<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first: [M], win: Window) -> (S, Window)` | `async`: the model run in a window the program opened (a headless one, `window.headless(w, h, scale)`, ends when its events are used up and no job runs): the model and the window as they end |
 | `run_titled<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first: [M], win: Window, title: (S) -> str) -> (S, Window)` | `async`: `run_on` with the window's title a function of the model, set again after each turn that changes it (genbeya_lite's filter, [[MYLA-1309]]) |
 | `context_for_tests<M>() -> Context<M, ()>` | A context without dependencies whose inbox nobody reads, for `#test` cases of `update` and `body` |
 | `context_with<M, D>(deps: D) -> Context<M, D>` | The same with dependencies (`from ui.app import context_with`; not in the facade yet) |
+| `typeface_of(o: Options) -> Typeface` | The faces a run with `o` draws with (`face_of(o)` its regular face) |
+| `file_typeface(path: str) -> Option<Typeface>` | A file's faces as `font_file` takes them; None when it can't be read or parsed |
+
+## Fonts: `ui.fonts`
+
+The faces lib/ui draws text with ([[MYLA-1283]], [[MYLA-1331]], [[Architecture/UI#fonts]]). The tools carry a subset of Fira Code 6.2, Regular and Bold (`ui.firacode`, written by `scripts/gen_ui_font.py`; sources and the SIL Open Font License in `lib/ui/fonts/`): a program that names no font draws with it. It has no italic face (an italic is sheared) and is monospaced.
+
+| Item | Does |
+| --- | --- |
+| `struct Typeface { regular: Option<font.Font>, bold: Option<font.Font>, monospaced: bool }` | A family as the environment carries it: the regular face (None: std.draw's bitmap font), a bold face (None: bold synthesized), whether the regular face gives every character one advance |
+| `typeface(regular: Option<font.Font>, bold: Option<font.Font> = None) -> Typeface` | The faces, `monospaced` worked out (`is_monospaced(f: font.Font) -> bool`: "i", "M", "0" and " " of one advance) |
+| `carried() -> Typeface`, `carried_regular() -> font.Font` | The carried font, decoded at the call (about 1 ms a face natively, 0.45 s interpreted): keep it |
+| `CARRIED_FAMILY` | `"Fira Code"` |
+| `decode95(s: str, n: int) -> [uint8]` | `n` bytes from base-95 digits as the generator writes them (five digits, the byte `32 + digit`, for four bytes, big-endian) |
+| `REGULAR`, `REGULAR_LEN`, `BOLD`, `BOLD_LEN` (`ui.firacode`) | The faces' digits and lengths in bytes |
 
 ## Testing: `ui.test` and `ui.by`
 
@@ -364,6 +384,7 @@ Points are `float` inside the framework and whole at the API.
 | `TestApp` method | Does |
 | --- | --- |
 | `size(w: int, h: int)`, `scale(k: float)`, `theme(th: Theme)` | The driver with another window (the model kept) |
+| `typeface(tf: Typeface)` | The driver drawing with the faces `tf`: `.typeface(ui.carried())` tests a program as it runs, in the carried font (the test font's bold is synthesized, so the pictures pinned with it stay as they were) |
 | `model() -> S` | The model now |
 | `tree() -> str` | The semantic tree as text, a line an element: `button "Save" #save [disabled, focused]` |
 | `nodes() -> [Semantic]` | The semantic tree |
@@ -410,7 +431,7 @@ What a host gives a preview and gets back, in `ui.preview` (not in the facade):
 
 | Item | Does |
 | --- | --- |
-| `struct Session { commands: task.Channel<Command>, bell: Notifier, face: Option<font.Font>, theme: Theme, own_theme: bool, width: int, height: int, scale: float, show: async (Shown) -> () }` | The host's side: it posts commands and notifies `bell`; the loop shows frames and trees through `show` |
+| `struct Session { commands: task.Channel<Command>, bell: Notifier, faces: Typeface, theme: Theme, own_theme: bool, width: int, height: int, scale: float, show: async (Shown) -> () }` | The host's side: it posts commands and notifies `bell`; the loop shows frames and trees through `show` |
 | `enum Command { Input(Event), Resize(int, int, float), Retheme(Theme), Tree, Redraw, Quit }` | A window event (positions in points), a size in points and a scale (0: kept), a theme, the tree, the whole picture again, the end |
 | `enum Shown { Frame(Image8, image.Rect, float), Tree([Semantic]) }` | A frame's whole picture, the rectangle that changed (pixels, the union of the damage) and the scale; the semantic tree |
 | `serve_model<S: Model<M, D>, M, D>(model: S, deps: D, first: [M], s: Session)` | `async`: the loop `run` calls: the model on a headless window of the session's size, the frame clock in real time, until `Quit` |
@@ -420,7 +441,7 @@ What a host gives a preview and gets back, in `ui.preview` (not in the facade):
 | Item | Does |
 | --- | --- |
 | `struct Entry { name: str, width: int, height: int, scale: float, make: () -> Preview }`, `entry(name: str, width: int, height: int, scale: float, make: () -> Preview) -> Entry` | A preview of the file: its name, its attribute's sizes (0: not given), the function that makes it |
-| `serve(listing: str, entries: [Entry])` | `async`: the preview `--only` names (else the first) served on the standard streams, with `--font`'s font; `listing` is `--list`'s JSON, which `hello` repeats. Ends the process |
+| `serve(listing: str, entries: [Entry])` | `async`: the preview `--only` names (else the first) served on the standard streams, with `--font`'s font, else the carried one (as `ui.run` draws: the picture is the same on every machine); `listing` is `--list`'s JSON, which `hello` repeats. Ends the process |
 | `commands_of(line: str) -> Result<[Command], str>` | A line of the protocol as commands, or why it is none |
 | `frame_line(img: Image8, r: image.Rect, k: float) -> str` | A `frame` line: the rectangle `r` of `img` as a PNG in base64 |
 | `PROTOCOL` | The protocol's version, 1 |
@@ -433,24 +454,24 @@ What a host gives a preview and gets back, in `ui.preview` (not in the facade):
 | `layout_of(v: View, width: int, height: int, e: Env) -> [Node]` (`ui.layout`) | The nodes of a view laid out in such a window |
 | `boxes(nodes: [Node]) -> [str]` (`ui.layout`) | Each node as `tag x,y wxh` |
 
-An `Env` for them comes from `env(theme, scale, face)` in `ui.view` (not in the facade).
+An `Env` for them comes from `env(theme, scale, face)` or `env_for(theme, scale, faces: Typeface)` in `ui.view` (not in the facade).
 
 ## Internal
 
 `pub` only because Myla has no private items yet ([[MYLA-433]]); they change without notice. By module:
 
-- `ui.app`: `Input` (a message or a job's end, as the inbox holds them), `Runtime` and `runtime` (a run's state, which the driver works step by step: its methods `dirty`, `stale`, `apply`, `drain`, `take`, `start_jobs`, `event`, `rebuild`, `frame`), `face_of` (the font a run uses); the runtime's `tick` (the frame clock moved on, a rebuild when something drawn by it is due).
+- `ui.app`: `Input` (a message or a job's end, as the inbox holds them), `Runtime`, `runtime` and `runtime_with` (a run's state, with a face or with a `Typeface`, which the driver works step by step: its methods `dirty`, `stale`, `apply`, `drain`, `take`, `start_jobs`, `event`, `rebuild`, `frame`), `face_of` (the font a run uses); the runtime's `tick` (the frame clock moved on, a rebuild when something drawn by it is due).
 - `ui.view`: `Kind` and `Mod` (a view's kind and its modifiers), `Axis`, `Shape`, `StackSpec`, `FrameSpec`, `view_of`, `env`, `env_inside`, `env_with`, `toggle_of`, `field_of`, `slider_of` (the controls without a binding).
 - `ui.element`: `Element`, `Marks`, `Matcher` (with `resolve`), `no_marks`, `no_element`, `matcher`, `flatten`, `eids`: the element tree and matching (D353).
 - `ui.layout`: `breaks_words` (whether a text breaks a word wider than its width: prose, a text with a space, does), `Outline`, `TextRun`, `Op` and `Handler` (the display list), `Node`, `FieldState`, `Engine` (with `text_size`, `size_of`, `measure` and `recall` (the memo: sizes kept across frames by the views' and the environment's fingerprints, MYLA-1379), `size_at`, `kind_size`, `look_size`, `stack_sizes`, `place`, `lay_out_root`), `engine`, `bitmap_scale`, `lay_out`, `NEVER` (no time: nothing drawn changes with the clock).
-- `ui.paint`: `Painter` (with `text_layout`, `run_op`, `run_ops`, `paint_region`, `paint_ops`, `paint_all`), `painter`, `device`, `op_bounds`, `node_bounds`, `merged`, `damage`; `in_order` (the operations in painting order), `solid_pixels`, `aligned`, `hiding_fill` and `around` (a region's part an opaque rectangle hides, and the bands around it, MYLA-1326).
+- `ui.paint`: `Painter` (with `text_layout`, `run_op`, `run_ops`, `paint_region`, `paint_ops`, `paint_all`; a glyph cache for each face), `painter`, `painter_for` (with a `Typeface`), `device`, `op_bounds`, `node_bounds`, `merged`, `damage`; `in_order` (the operations in painting order), `solid_pixels`, `aligned`, `hiding_fill` and `around` (a region's part an opaque rectangle hides, and the bands around it, MYLA-1326).
 - `ui.events`: `Interaction` (with `mark`, `field`, `edit`, `handle`, `key`), `interaction`, `hit`, `find`, `focus_order`, `next_focus`, `slider_value`, `insert`, `semantics`, `describe`.
 - `ui.test`: `test_face`, `difference`, `check_picture`; `ui.by`: `role_name`, `matches`.
 - `ui.controls`: `Styles` and `default_styles` (the styles in effect), `Ctl` (the kinds the module adds, `Kind.Control`), `StepperSpec`, `PickerSpec`, `control_tag`, `control_text`, `hides_inside`, `sweep` (an indeterminate bar's phase), `Part` and `part` (what placing a control gives its node), `lines_path`, `lines_stroke`, `lines_bounds`; `Matcher.look` (a control's look from its state), `Engine.control_size`, `Engine.place_look`, `Engine.place_part`.
 - `ui.textfield`: `new_field_state`, `editor_view`, `dots`, `stops_of`, `word_before`, `word_after`, `printable`; `Interaction.field_state`, `put_field`, `field_replace`, `field_move`, `field_press`, `field_drag`, `field_text`, `field_key`; `Engine.place_field`, `editor_ops`.
 - `ui.scroll`: `ScrollSpec` (a scroll view's settings), `ScrollState`, `ScrollWorld` and `scroll_world` (the offsets by element, D359), `ScrollInfo` (a scroll node's handler), `Placed`, `Blit` (pixels to move), `LINE` (a notch, 40 points), `fresh_state`, `clamped`, `revealed`, `bar` (a bar's track and thumb), `scroll_damage` (the damage and the blits between two frames); `Engine.scroll_size`, `rect_where`, `place_scroll`, `bars`; `ScrollWorld.track`, `move_to`, `move_by`, `wheel`, `drag_to`, `press_bar`; `Interaction.scroll_event`.
 - `ui.list`: `ListSpec` (a list's items as closures, D360), `ListInfo`, `RowInfo`; `Matcher.list_rows` (the rows shown built), `Engine.list_size`, `place_list`; `Interaction.pick_row`, `list_press`, `list_key`.
-- `ui.textarea`: `Pos` and `pos` (a line and a byte offset, `Format` as `line:at`), `Edit` (an edit the history keeps), `split_lines`, `bounded` (the tree's value), `AreaSpec` (an editor's settings), `Area` (its parts, `Kind.TextArea`: `Whole`, `Port`, `Line`, `Caret`) and `area_tag`, `AreaState` (the editor's state by element) and `new_area`, `TextWorld` and `text_world` (the editors' and the rich text's state, in `ScrollWorld.text`), `cell_layout` (text on a grid as a std.font layout), `AreaPlaced`; `AreaState.span`, `end`, `clamp`, `reconcile` (the program's value taken in), `configure`, `line_layout`, `make_layout`, `rows_of`, `ensure_tops`, `top_row`, `total_rows`, `line_at_row`, `lines_shown`, `caret_box`, `row_in_line`, `pos_at`, `vertical`, `row_ends`, `back`, `forward`, `go`, `fire`, `replace`, `splice`, `undo_one`, `redo_one`, `indent_lines`, `line_ops`; `Matcher.area_resolve`; `Engine.area_size`, `place_area`, `place_port`; `Interaction.area_of`, `put_area`, `area_event` (the editors' events, before the scroll views'), `area_key`; `area_takes` (the keys a focused editor takes before a shortcut).
+- `ui.textarea`: `Pos` and `pos` (a line and a byte offset, `Format` as `line:at`), `Edit` (an edit the history keeps), `split_lines`, `bounded` (the tree's value), `AreaSpec` (an editor's settings), `Area` (its parts, `Kind.TextArea`: `Whole`, `Port`, `Line`, `Caret`) and `area_tag`, `AreaState` (the editor's state by element) and `new_area`, `TextWorld` and `text_world` (the editors' and the rich text's state, in `ScrollWorld.text`; `TextWorld.code_face`, a face with `calt` on, made once), `ligatures_on` and `LIGATURES` (whether text takes ligatures, the environment's key of `.ligatures`), `cell_layout` (text on a grid as a std.font layout, a ligature face's glyphs substituted), `AreaPlaced`; `AreaState.span`, `end`, `clamp`, `reconcile` (the program's value taken in), `configure`, `line_layout`, `make_layout`, `rows_of`, `ensure_tops`, `top_row`, `total_rows`, `line_at_row`, `lines_shown`, `caret_box`, `row_in_line`, `pos_at`, `vertical`, `row_ends`, `back`, `forward`, `go`, `fire`, `replace`, `splice`, `undo_one`, `redo_one`, `indent_lines`, `line_ops`; `Matcher.area_resolve`; `Engine.area_size`, `place_area`, `place_port`; `Interaction.area_of`, `put_area`, `area_event` (the editors' events, before the scroll views'), `area_key`; `area_takes` (the keys a focused editor takes before a shortcut).
 - `ui.richtext`: `GlyphRun` and `glyph_run` (`Op.Glyphs`: a std.font layout drawn, with `moved`, `bounds`), `Painter.paint_glyphs`, `ParaSpec`, `ignore_link`, `RichPart` (`Kind.Rich`: `Para`, `LinkPart`, `Rows`, `Cells`) and `rich_tag`, `Piece`, `ParaLine`, `ParaLayout`, `run_layout_of`, `RichPlaced`, `RowsSpec`, `DocState` (with `height`, `top`, `row_at`, `shown`), `TableSpec`, `fitted` (columns' widths in a width), `table_row`; `Engine.run_layout`, `para_layout`, `place_para`, `table_widths`, `rich_size`, `place_rich`, `place_rows`; `Matcher.rich_resolve`.
 - `ui.markdown`: `inlines`, `plain`, `outline` and `outline_of` (a tree as text, for tests), `slug` (a heading's anchor); a page's views are made by its `para`, `block`, `item`, `table` and `row`.
 - `ui.overlay`: `LayerSpec` (a layer view's settings, `Kind.Layer`), `LayerKind`, `Presented`, `LayerInfo` (a layer as the last layout placed it), `Pending`, `Floating`, `OverlayWorld` and `overlay_world` (the layers' state, lent to the matcher and the layout), its `float` and `clear_floating` (a view painted above everything at a point, taking no input: lane D's dragged picture), `then` (one action, then another), `panel`, `presented`, `kind_name`, `layer_tag`, `layer_text`, `placed` (where a layer goes), `TOOLTIP_NS`; `Matcher.layer_view`, `tip_view`; `Engine.layer_size`, `place_layer_view`, `queue_layer`, `place_layers`, `node_of`, `first_focus`, `place_floating`; `Interaction.take_overlay`, `top_layer`, `chain_bottom`, `layer_with`, `dismiss`, `focus_in`, `tip_shown`, `rest_on`, `reenter`, `overlay_event`, `menu_opening`, `menu_event`.

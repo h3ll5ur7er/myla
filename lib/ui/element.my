@@ -86,7 +86,7 @@ pub fun flatten(kids: [View]) -> [View] {
 fun spans_fp(h: Hasher, ss: [Span]) -> Hasher {
     var out = h.add_i32(ss.len())
     for s in ss {
-        out = out.add_str(s.text).add(s.size).add_bool(s.bold).add_bool(s.italic).add_bool(s.mono).add(s.color).add(s.background)
+        out = out.add_str(s.text).add(s.size).add_bool(s.bold).add_bool(s.italic).add_bool(s.mono).add_bool(s.code).add(s.color).add(s.background)
             .add_bool(s.strike).add_bool(s.underline).add_str(s.link)
     }
     return out

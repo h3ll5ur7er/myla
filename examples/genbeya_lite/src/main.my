@@ -14,8 +14,8 @@
 //     --automation      the app on a headless window driven over the preview
 //                       protocol on stdin and stdout (lib/ui/host.my; with
 //                       --font PATH, --size=WxH, --watch=MS): the end-to-end tests'
-//     --picture=OUT     a PNG of the window (with --open=FILE, --wiki[=TITLE], --scene=WHAT, --dark, --size=WxH;
-//                       WHAT as app/headless.my's `picture` takes it)
+//     --picture=OUT     a PNG of the window (with --open=FILE, --wiki[=TITLE], --scene=WHAT, --dark, --size=WxH,
+//                       --test-font; WHAT as app/headless.my's `picture` takes it)
 //     --edit-pictures=DIR   PNGs of editing the task --open=FILE (writes nothing else)
 //     --measure-edit    typing into a 500-line task (writes tasks/MYLA-99999.md: use a copy)
 
@@ -29,7 +29,7 @@ from ui import options, run_titled
 from core.store import read_settings, task_files, read_sources, wiki_pages, index_of
 from core.check import check_board, summary
 from app.model import Msg, app_at, window_title
-from app.headless import summary as headless_summary, picture, measure, test_font
+from app.headless import summary as headless_summary, picture, measure
 from app.edit_headless import edit_pictures, measure_editing
 from app.bench import bench
 
@@ -171,16 +171,14 @@ async fun main() {
         let size = option(args, "size", "1280x800").split("x")
         let w = if size.len() == 2 { num.parse_int32(size[0]).unwrap_or(1280) } else { 1280 }
         let h = if size.len() == 2 { num.parse_int32(size[1]).unwrap_or(800) } else { 800 }
-        match await picture(root, open, what, option(args, "dark", "on").len() > 0, out, w, h) {
+        match await picture(root, open, what, option(args, "dark", "on").len() > 0, option(args, "test-font", "on").len() > 0, out, w, h) {
             Ok(()) => print(f"wrote {out}")
             Err(e) => io.eprintln(e)
         }
         return
     }
-    var o = options().title("Genbeya Lite").size(1280, 800)
-    if let Some(f) = test_font() {
-        o = o.face(f)
-    }
+    // the font the tools carry (Fira Code, MYLA-1283)
+    let o = options().title("Genbeya Lite").size(1280, 800)
     match window.open(o.title, o.width, o.height) {
         Ok(w) => {
             // the title says where the window is and what the board shows

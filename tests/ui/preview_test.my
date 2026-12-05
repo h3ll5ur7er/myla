@@ -71,7 +71,7 @@ async fun a_preview_paints_then_answers_its_host() {
     let commands: task.Channel<Command> = task.unbounded()
     let shown: task.Channel<Shown> = task.unbounded()
     let bell = task.notifier()
-    let s = Session { commands: commands, bell: bell, face: None, theme: ui.light(), own_theme: false, width: 120,
+    let s = Session { commands: commands, bell: bell, faces: ui.typeface(None), theme: ui.light(), own_theme: false, width: 120,
                       height: 80, scale: 1.0, show: async (x: Shown) => {
                           let r = await shown.send(x)
                       } }

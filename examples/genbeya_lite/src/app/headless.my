@@ -64,9 +64,13 @@ pub fun driver(root: str, open: str, w: int, h: int, k: float) -> Result<TestApp
 // opened ("" for none): the board (`what` "board"), the wiki ("wiki:<title>", a page shown in
 // the tree), the filter ("filter:<text>[,<label>[,<type>]]"), a search
 // ("search:<text>"), the palette ("palette:<typed>"), in the light or dark
-// look, the window `w` by `h` points at scale 2.
-pub async fun picture(root: str, open: str, what: str, dark: bool, out: str, w: int, h: int) -> Result<(), str> {
+// look, the window `w` by `h` points at scale 2, in the font the tools
+// carry (as the window draws), or the test font (`test_font`).
+pub async fun picture(root: str, open: str, what: str, dark: bool, test_font: bool, out: str, w: int, h: int) -> Result<(), str> {
     var t = driver(root, open, w, h, 2.0)?
+    if !test_font {
+        t = t.typeface(ui.carried())
+    }
     if dark {
         await t.press(by.label("Dark"))
     }
