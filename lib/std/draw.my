@@ -3796,30 +3796,35 @@ fun summed_blur(m: Mask, sigma: float32, r: int, within: Rect) -> Mask {
     return Mask { image: Image { width: ow, height: oh, layout: Layout.Gray, data: out }, x: o.x, y: o.y }
 }
 
-#test
-fun blurs_as_summed() {
-    // shapes with straight edges, curves and corners, and a mask with
-    // holes; blurs whose kernels are wider than the shape too; clips
-    // that cut the result
-    var shapes: [Path] = [
+// `blurred` gives what the plain sums give, for the shape numbered `which`:
+// shapes with straight edges, curves and corners, and a mask with holes;
+// blurs whose kernels are wider than the shape too; clips that cut the result.
+// (A case a shape: interpreted, all five in one case took 27 s on x86-64 and
+// passed a case's 60 s on CI's ARM runner.)
+#test(0)[true]
+#test(1)[true]
+#test(2)[true]
+#test(3)[true]
+#test(4)[true]
+fun blurs_as_summed(which: int) -> bool {
+    var ring = circle(16.0f32, 16.0f32, 12.0f32)
+    ring.append(circle(16.0f32, 16.0f32, 5.0f32))
+    let shapes: [Path] = [
         rounded_rect(3.0f32, 4.0f32, 40.0f32, 23.0f32, 6.0f32),
         rect(2.5f32, 2.25f32, 17.0f32, 9.5f32),
         circle(15.0f32, 12.0f32, 9.3f32),
         polygon([vec2(1.0, 1.0), vec2(30.0, 4.0), vec2(9.0, 27.0)]),
+        ring,
     ]
-    var ring = circle(16.0f32, 16.0f32, 12.0f32)
-    ring.append(circle(16.0f32, 16.0f32, 5.0f32))
-    shapes.push(ring)
     let clips = [Rect { x: -100, y: -100, w: 300, h: 300 }, Rect { x: 5, y: 7, w: 21, h: 9 }, Rect { x: -3, y: 20, w: 80, h: 60 }]
-    for p in shapes {
-        let m = rasterize(p, FillRule.EvenOdd)
-        for sigma in [0.6f32, 2.0f32, 5.5f32, 13.0f32] {
-            let r = ((sigma as float64) * 3.0).ceil() as int
-            for within in clips {
-                assert(blurred(m, sigma, r, within) == summed_blur(m, sigma, r, within), f"sigma {sigma} within {within.x}, {within.y}")
-            }
+    let m = rasterize(shapes[which], FillRule.EvenOdd)
+    for sigma in [0.6f32, 2.0f32, 5.5f32, 13.0f32] {
+        let r = ((sigma as float64) * 3.0).ceil() as int
+        for within in clips {
+            assert(blurred(m, sigma, r, within) == summed_blur(m, sigma, r, within), f"shape {which} sigma {sigma} within {within.x}, {within.y}")
         }
     }
+    return true
 }
 
 #test

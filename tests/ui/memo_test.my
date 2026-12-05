@@ -3,11 +3,16 @@
 // compared after every step, on both runners (the pictures natively:
 // memo_pictures_test.my).
 
-from .memo_scenes import gallery_scene, every_scene, editor_scene, scroll_scene, list_scene, menu_scene, drag_scene, panes_scene, reader_scene
+from .memo_scenes import gallery_steps, every_scene, editor_scene, scroll_scene, list_scene, menu_scene, drag_scene, panes_scene, reader_scene
 
 #test
 async fun a_card_whose_theme_font_and_line_limit_change() {
-    await gallery_scene(false)
+    await gallery_steps(false, true, false)
+}
+
+#test
+async fun a_card_typed_in_resized_and_themed_again() {
+    await gallery_steps(false, false, true)
 }
 
 #test

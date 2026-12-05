@@ -77,20 +77,31 @@ fun gallery_app() -> ui.TestApp<Gallery, GMsg, ()> {
 }
 
 pub async fun gallery_scene(pictures: bool) {
+    await gallery_steps(pictures, true, true)
+}
+
+// The gallery's steps in two halves, each on a scene of its own: interpreted,
+// the whole scene takes 21 s on x86-64 (the card's shadow is blurred at every
+// rebuild that repaints it) and passed a case's 60 s on CI's ARM runner.
+pub async fun gallery_steps(pictures: bool, first: bool, second: bool) {
     var t = twin("gallery", gallery_app, pictures)
-    await t.hover(by.id("press"))
-    await t.press(by.id("press"))
-    await t.press(by.id("bigger"))
-    await t.press(by.id("lines"))
-    await t.press(by.id("dark"))
-    await t.type_into(by.id("name"), " Lovelace")
-    t.advance(600)
-    await t.key(.Tab)
-    await t.key(.Right)
-    await t.press(by.id("bigger"))
-    await t.press(by.id("lines"))
-    await t.send(Event.Resize(300, 260, 1.0))
-    await t.press(by.id("dark"))
+    if first {
+        await t.hover(by.id("press"))
+        await t.press(by.id("press"))
+        await t.press(by.id("bigger"))
+        await t.press(by.id("lines"))
+        await t.press(by.id("dark"))
+        await t.type_into(by.id("name"), " Lovelace")
+    }
+    if second {
+        t.advance(600)
+        await t.key(.Tab)
+        await t.key(.Right)
+        await t.press(by.id("bigger"))
+        await t.press(by.id("lines"))
+        await t.send(Event.Resize(300, 260, 1.0))
+        await t.press(by.id("dark"))
+    }
 }
 
 // ---- every control -------------------------------------------------------------
