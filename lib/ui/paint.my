@@ -19,12 +19,14 @@ from .controls import lines_path, lines_stroke, lines_bounds
 const GLYPHS: int = 4000000
 
 // A canvas and what painting on it keeps between frames (internal): the
-// glyph cache, the text layouts by text, size, width and lines.
+// glyph cache (none without a face; in a list, so that it is changed in
+// place: a copy taken out of an `Option` copied its maps at each text
+// drawn, MYLA-1379), the text layouts by text, size, width and lines.
 pub struct Painter {
     canvas: Canvas,
     scale: float,
     face: Option<font.Font>,
-    cache: Option<GlyphCache>,
+    cache: [GlyphCache],
     layouts: [(str, float32, float32, int): TextLayout],
     shadows: [ShadowKey: draw.Mask],
 }
@@ -38,8 +40,8 @@ typealias ShadowKey = (float, float, float, float, float, bool, float, float, fl
 // A painter of `width` by `height` pixels at `scale`, cleared to `bg`.
 pub fun painter(width: int, height: int, scale: float, face: Option<font.Font>, bg: image.Color) -> Painter {
     let cache = match face {
-        Some(f) => Some(font.glyph_cache(f).with_limit(GLYPHS))
-        None => None
+        Some(f) => [font.glyph_cache(f).with_limit(GLYPHS)]
+        None => []
     }
     return Painter { canvas: draw.blank(width, height, bg), scale: scale, face: face, cache: cache, layouts: [:], shadows: [:] }
 }
@@ -165,6 +167,31 @@ pub fun aligned(o: Outline, k: float) -> Option<image.Rect> {
     return Some(image.rect(x0, y0, xs[2].round() as int - x0, xs[3].round() as int - y0))
 }
 
+// The device pixels of a rounded rectangle `o` on whole pixels whose
+// corners (each a square of the radius and a pixel more) the region
+// doesn't reach: there it lets through what its rectangle does. None for
+// any other outline.
+#test(Outline { rect: Rect { x: 0.0, y: 0.0, width: 100.0, height: 50.0 }, radius: 8.0, oval: false }, 2.0, image.rect(40, 20, 10, 10))[Some(image.rect(0, 0, 200, 100))]
+#test(Outline { rect: Rect { x: 0.0, y: 0.0, width: 100.0, height: 50.0 }, radius: 8.0, oval: false }, 2.0, image.rect(0, 20, 10, 10))[Some(image.rect(0, 0, 200, 100))]
+#test(Outline { rect: Rect { x: 0.0, y: 0.0, width: 100.0, height: 50.0 }, radius: 8.0, oval: false }, 2.0, image.rect(10, 10, 10, 10))[None]
+#test(Outline { rect: Rect { x: 0.0, y: 0.0, width: 100.0, height: 50.0 }, radius: 8.0, oval: false }, 2.0, image.rect(190, 90, 20, 20))[None]
+#test(Outline { rect: Rect { x: 0.0, y: 0.0, width: 100.0, height: 50.0 }, radius: 8.0, oval: true }, 2.0, image.rect(40, 20, 10, 10))[None]
+fun square_inside(o: Outline, k: float, region: image.Rect) -> Option<image.Rect> {
+    if o.oval || o.radius <= 0.0 {
+        return None
+    }
+    let Some(px) = aligned(Outline { rect: o.rect, radius: 0.0, oval: false }, k) else {
+        return None
+    }
+    let c = (o.radius * k).ceil() as int + 1
+    let corners = [image.rect(px.x, px.y, c, c), image.rect(px.x + px.w - c, px.y, c, c),
+                   image.rect(px.x, px.y + px.h - c, c, c), image.rect(px.x + px.w - c, px.y + px.h - c, c, c)]
+    if corners.any((q) => overlaps(q, region)) {
+        return None
+    }
+    return Some(px)
+}
+
 // The nodes' operations in painting order: a node's own, its children's,
 // then what it draws after them.
 pub fun in_order(nodes: [Node]) -> [Op] {
@@ -260,28 +287,48 @@ fun same_node(a: Node, b: Node) -> bool {
 // a canvas of `w` by `h` pixels at `scale`: a node whose drawing changed
 // damages its old and new bounds, a node that came or went its bounds.
 pub fun damage(old: [Node], new: [Node], scale: float, w: int, h: int) -> [image.Rect] {
+    // a node's old self is looked for where the last one found says (the
+    // lists mostly line up), and through a map of the old nodes by element
+    // only where it isn't (MYLA-1379)
     var by_eid: [int: int] = [:]
-    for i in 0..old.len() {
-        by_eid[old[i].eid] = i
+    var indexed = false
+    var shift = 0
+    var seen: [bool] = []
+    for _ in old {
+        seen.push(false)
     }
-    var seen: [int: bool] = [:]
     var rs: [image.Rect] = []
-    for n in new {
-        match by_eid.get(n.eid) {
-            Some(i) => {
-                seen[n.eid] = true
-                let o = old[i]
-                if !same_node(o, n) {
-                    rs.push(device(node_bounds(o), scale, 0.0))
-                    rs.push(device(node_bounds(n), scale, 0.0))
+    for i in 0..new.len() {
+        let n = new[i]
+        var at = i + shift
+        if n.eid <= 0 || at < 0 || at >= old.len() || old[at].eid != n.eid {
+            if !indexed {
+                for j in 0..old.len() {
+                    if old[j].eid > 0 {
+                        by_eid[old[j].eid] = j
+                    }
                 }
+                indexed = true
             }
-            None => { rs.push(device(node_bounds(n), scale, 0.0)) }
+            at = if n.eid > 0 { by_eid.get_or(n.eid, -1) } else { -1 }
+            if at >= 0 {
+                shift = at - i
+            }
+        }
+        if at >= 0 {
+            seen[at] = true
+            let o = old[at]
+            if !same_node(o, n) {
+                rs.push(device(node_bounds(o), scale, 0.0))
+                rs.push(device(node_bounds(n), scale, 0.0))
+            }
+        } else {
+            rs.push(device(node_bounds(n), scale, 0.0))
         }
     }
-    for o in old {
-        if !seen.contains(o.eid) {
-            rs.push(device(node_bounds(o), scale, 0.0))
+    for j in 0..old.len() {
+        if !seen[j] {
+            rs.push(device(node_bounds(old[j]), scale, 0.0))
         }
     }
     return merged(rs, w, h, 8)
@@ -360,10 +407,8 @@ impl Painter {
                 match self.face {
                     Some(f) => {
                         let l = self.text_layout(f, run)
-                        if let Some(cache) = self.cache {
-                            var gc = cache
-                            let ms = gc.masks(l, (run.rect.x * k) as float32, (run.rect.y * k) as float32)
-                            self.cache = Some(gc)
+                        if self.cache.len() > 0 {
+                            let ms = self.cache[0].masks(l, (run.rect.x * k) as float32, (run.rect.y * k) as float32)
                             self.canvas.fill_masks(ms, Paint.Solid(run.color))
                         }
                     }
@@ -399,7 +444,25 @@ impl Painter {
 
     fun run_ops(var self, ops: [Op], region: image.Rect) {
         let k = self.scale
+        // each layer open: whether it was left out (apart from the region,
+        // it draws nothing there; a layer begun costs a copy, MYLA-1379)
+        var layers: [bool] = []
         for op in ops {
+            if let PushLayer(_, r) = op {
+                let apart = !overlaps(device(r, k, 0.0), region)
+                layers.push(apart)
+                if apart {
+                    self.canvas.save()
+                    self.canvas.clip_to(image.rect(0, 0, 0, 0))
+                    continue
+                }
+            }
+            if let PopLayer = op {
+                if layers.len() > 0 && layers.pop() {
+                    self.canvas.restore()
+                    continue
+                }
+            }
             if let Some(b) = op_bounds(op) {
                 if !overlaps(device(b, k, 0.0), region) {
                     continue
@@ -411,6 +474,13 @@ impl Painter {
                 if !overlaps(device(o.rect, k, 0.0), region) {
                     self.canvas.save()
                     self.canvas.clip_to(image.rect(0, 0, 0, 0))
+                    continue
+                }
+                // a rounded clip whose corners the region doesn't reach
+                // is its rectangle there (MYLA-1379)
+                if let Some(px) = square_inside(o, k, region) {
+                    self.canvas.save()
+                    self.canvas.clip_to(px)
                     continue
                 }
             }

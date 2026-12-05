@@ -1,0 +1,51 @@
+// The layout's memo (MYLA-1379) never changes what is drawn: each scene of
+// tests/ui/memo_scenes.my run with the memo and without, the display lists
+// compared after every step, on both runners (the pictures natively:
+// memo_pictures_test.my).
+
+from .memo_scenes import gallery_scene, every_scene, editor_scene, scroll_scene, list_scene, menu_scene, drag_scene, panes_scene, reader_scene
+
+#test
+async fun a_card_whose_theme_font_and_line_limit_change() {
+    await gallery_scene(false)
+}
+
+#test
+async fun every_control() {
+    await every_scene(false)
+}
+
+#test
+async fun a_text_editor() {
+    await editor_scene(false)
+}
+
+#test
+async fun a_scroll_view_mid_scroll() {
+    await scroll_scene(false)
+}
+
+#test
+async fun a_long_list() {
+    await list_scene(false)
+}
+
+#test
+async fun menus_open_and_closed() {
+    await menu_scene(false)
+}
+
+#test
+async fun a_drag_in_flight() {
+    await drag_scene(false)
+}
+
+#test
+async fun panes_tabs_and_a_tree() {
+    await panes_scene(false)
+}
+
+#test
+async fun the_environment_read_rich_text_and_markdown() {
+    await reader_scene(false)
+}

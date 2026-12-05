@@ -110,6 +110,17 @@ fun a_changed_label_under_a_shadow_repaints_the_same() {
     test.expect(repaint_matches(one.background(.Surface).corner_radius(8).shadow(), two.background(.Surface).corner_radius(8).shadow(), 90, 60, with_font(1.0)))
 }
 
+// A label that changes beside and inside layers (a disabled button's
+// opacity): the layer apart from the damage is left out (MYLA-1379: each
+// layer begun copied the canvas), the one the damage meets is painted.
+#test
+fun a_changed_label_beside_a_layer_repaints_the_same() {
+    let one = vstack(spacing: 4) { text("Count: 1"); button("Add", no_action()).disabled(); text("x").opacity(0.5) }
+    let two = vstack(spacing: 4) { text("Count: 22"); button("Add", no_action()).disabled(); text("y").opacity(0.5) }
+    test.expect(repaint_matches(one, two, 90, 70, at(1.0)))
+    test.expect(repaint_matches(one, two, 90, 70, at(2.0)))
+}
+
 // A pane's opaque background hides most of a region: the part it hides is
 // painted from that fill on, the bands around it as usual, and the picture
 // is the one painting every operation gives (MYLA-1326). Under the pane:

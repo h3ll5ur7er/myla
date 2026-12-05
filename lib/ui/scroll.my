@@ -857,7 +857,10 @@ pub fun scroll_damage(old: [Node], new: [Node], k: float, w: int, h: int, pendin
             continue
         }
         let o = old[j]
-        if o.rect == n.rect && o.clip == n.clip && o.hidden == n.hidden && o.pre == n.pre && scroller(o) == scroller(n) {
+        // (one whose bars didn't change either is no different: the
+        // damage below finds nothing in it, without the lists copied for
+        // it, MYLA-1379)
+        if o.rect == n.rect && o.clip == n.clip && o.hidden == n.hidden && o.pre == n.pre && o.post != n.post && scroller(o) == scroller(n) {
             in_new[q] = true
             in_old[j] = true
             bars_only += 1

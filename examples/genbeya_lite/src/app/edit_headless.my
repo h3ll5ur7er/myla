@@ -22,13 +22,13 @@ from app.commands import Do
 import views.wiki_tree as wiki_tree
 import views.editor as editor
 
-fun ctrl() -> window.Modifiers {
+pub fun ctrl() -> window.Modifiers {
     return modifiers(false, true, false, false)
 }
 
 // The driver on `root` at 1280 by 800 points, scale 2, the task `open`
 // opened, after a first frame and a resize (MYLA-1322).
-async fun window_on(root: str, open: str) -> Result<TestApp<App, Msg, ()>, str> {
+pub async fun window_on(root: str, open: str) -> Result<TestApp<App, Msg, ()>, str> {
     var t = driver(root, open, 1280, 800, 2.0)?
     let first = t.picture()
     await t.send(Event.Resize(2560, 1600, 2.0))
