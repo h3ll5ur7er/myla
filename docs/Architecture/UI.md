@@ -131,7 +131,7 @@ Points are the unit; the window's scale (from its `Resize`) turns them into pixe
 
 ## Painting and damage
 
-Placing a view also writes its *display list*: a flat list of `Node`s in painting order, each with its element, box, clip, the operations drawn before its children (`pre`: shadow, background, a pushed clip or layer, its own content) and after (`post`: border, popped clip). `Op` is plain data with `Eq` (`Fill`, `Stroke`, `Text`, `Image`, `Shadow`, `PushClip`, `PopClip`, `PushLayer`, `PopLayer`). A frame compares its nodes with the last frame's by element: a node whose operations changed damages its old and new bounds, a new or removed one its bounds. Only the damaged rectangles are cleared and repainted (`Canvas.clip_to`) and presented (`Window.present(img, damage)`); a test checks that a damaged repaint gives the picture a full one gives. Within a region, the part that the last opaque rectangle hides (a pane's background, within the clips open there, none in a layer or a rounded clip) is painted from that fill on, the bands around it as usual (`hiding_fill`); a clip apart from the region is an empty rectangle, not a rounded mask; an opaque rectangle on whole pixels is a `clear` of them, a row at a time, rather than a rasterised path ([[MYLA-1326]]: a task opened in genbeya_lite painted its pane three times).
+Placing a view also writes its *display list*: a flat list of `Node`s in painting order, each with its element, box, clip, the operations drawn before its children (`pre`: shadow, background, a pushed clip or layer, its own content) and after (`post`: border, popped clip). `Op` is plain data with `Eq` (`Fill`, `Stroke`, `Text`, `Image`, `Shadow`, `PushClip`, `PopClip`, `PushLayer`, `PopLayer`). A frame compares its nodes with the last frame's by element: a node whose operations changed damages its old and new bounds, a new or removed one its bounds. Only the damaged rectangles are cleared and repainted (`Canvas.clip_to`) and presented (`Window.present(img, damage)`); a test checks that a damaged repaint gives the picture a full one gives. Within a region, the part that the last opaque rectangle hides (a pane's background, within the clips open there, none in a layer or a rounded clip) is painted from that fill on, the bands around it as usual (`hiding_fill`); a clip apart from the region is an empty rectangle, not a rounded mask; an opaque rectangle on whole pixels is a `clear` of them, a row at a time, rather than a rasterised path ([[MYLA-1326]]: a task opened in genbeya_lite painted its pane three times). A layer (an opacity) apart from the region is left out, and a rounded clip whose corners the region doesn't reach is clipped as its rectangle ([[MYLA-1379]]). Which node is which in the last frame's list is found at its index where the lists line up, through a map of the old nodes only where they don't.
 
 Text is laid out at the size times the scale and drawn through a `font.GlyphCache` with a size limit; layouts are cached by text, size and width.
 
@@ -604,10 +604,10 @@ Natively, with the test font, in a window of 400 by 300 points at scale 2 (800 b
 | What | Time |
 | --- | --- |
 | The to-do example, a whole frame (body, matching, layout, a full paint) | 1.6–2.1 ms |
-| … a frame after one toggle (rebuild, the damage painted) | 0.86–1.07 ms (0.58–0.68 ms before the controls' styles and focus ring; 0.83–0.89 ms before the canvas copy went) |
+| … a frame after one toggle (rebuild, the damage painted) | 0.86–1.07 ms (0.58–0.68 ms before the controls' styles and focus ring; 0.83–0.89 ms before the canvas copy went); with the memo 0.56–0.58 ms, the rebuild 135–143 µs, against 1.29–1.73 ms and 473–681 µs before it on the same machine ([[MYLA-1379]], 2026-12-04, `04925351`) |
 | The controls' gallery, a whole frame | 47 ms with the card's `.shadow()`, 5.8 ms without ([[MYLA-1218]]) |
 | A page of every control, a whole frame | 10.6 ms |
-| A wheel's notch in a scroll view of 200 rows: the rebuild (all the content is laid out, [[MYLA-1229]]) | 4.0–4.9 ms |
+| A wheel's notch in a scroll view of 200 rows: the rebuild (all the content is laid out, [[MYLA-1229]]) | 4.0–4.9 ms; with the memo (nothing measured again) 1.55–1.57 ms, against 6.2–9.3 ms before it on the same machine (2026-12-04, `04925351`) |
 | … then its pixels moved and the strip painted (64,700 of 480,000 pixels) | 1.8–2.2 ms |
 | … or the view painted whole | 2.7–3.3 ms |
 | A list of 100,000 items: the first frame | 4.1–6.9 ms (one run of four: 11.7 ms) |
@@ -628,6 +628,18 @@ A drag's step costs what a whole frame does because a large picture's old and ne
 The toggle's frame copied the window's canvas (1.9 MB) every frame: `frame()` took the painter out of the runtime to paint, and the copy shared its pixel buffer, so the first pixel written cloned it (30% of the frame's instructions under callgrind). It paints in place now. What is left is std.draw's rasterising (about 70% of the bench's instructions under callgrind, the styles' rounded shapes, lines and focus ring among them) and the layout's cache of answers ([[MYLA-1229]]).
 
 Moving pixels is about a third cheaper than painting the view whole, not more, because `Canvas.scroll` itself costs about 1.5 ms for 800 by 600 pixels (a byte at a time in std.draw, [[MYLA-1225]]).
+
+**genbeya_lite on this repository's board** (823 tasks, 1280 by 800 points at scale 2, natively; `myla run ../.. --bench=targets:40` in `examples/genbeya_lite/`, medians of 40 frames, two runs each, the library before round 10's lane L and after, on the same machine, 2026-12-04, `04925351`; [[MYLA-1379]]):
+
+| What | Before | After |
+| --- | --- | --- |
+| The first frame | 141.0–230.8 ms | 134.8–142.1 ms |
+| A wheel's notch in `done` (626 cards; the event, the rebuild, the paint) | 18.9–20.5 ms | 11.2–11.5 ms (the paint 6.7–6.9 ms, `Canvas.scroll` of 472 by 1520 pixels and a strip of 38,460) |
+| A card selected by the arrow | 52.0–52.1 ms | 38.4–54.9 ms (the paint 25–44 ms: 1.31 million pixels, the task pane, std.draw's) |
+| A keystroke in a 515-line task's source: the rebuild | 16.9–18.1 ms | 4.7–6.8 ms |
+| … its paint (80,230 pixels) | 46.5–49.9 ms | 2.6–4.3 ms |
+
+In instructions (callgrind): a notch's rebuild 77 M before, 20 M after; a keystroke's 67 M, 18 M; what is left of a rebuild is the matching (8 M: the views built again, a list's rows by the program's closures among them), placing every element (6 M) and comparing every node for the damage (2 M), which keeping the nodes of subtrees that didn't change would cut ([[MYLA-1393]]). Before, a keystroke's paint was a copy of the canvas: a disabled button's opacity is a layer, every layer of the window was begun and ended for each region painted, and std.draw's `end_layer` copies the canvas it composites onto ([[MYLA-1391]]); a layer apart from the region is now left out.
 
 The list of 100,000 keeps 81 elements alive at most, the same as a list of 1,000 (`only_the_visible_rows_are_built` and `scrolling_builds_the_rows_that_come_in` in `tests/ui/list_test.my` assert it); its memory is the items (10.3 MB for 100,000 structs of an int, a string and a bool), 2.5 MB for the window and its first frame, and 1 MB more after 200 notches.
 
