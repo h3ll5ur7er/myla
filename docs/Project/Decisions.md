@@ -1,17 +1,18 @@
 # Decisions
 
-The locked design decisions, newest first: the first ones while the language was designed (June 2026), the later ones as it grew (to D380 in December 2026). They are the "why" behind the rules on the [[Language]] pages. A decision is settled: changing one means adding a new numbered decision that supersedes it, not editing the old entry, which gets an italic note naming the new one. An entry may gain a dated clause when a later task applies its decision to a case it left out, as D170 did for bounds.
+The locked design decisions, newest first: the first ones while the language was designed (June 2026), the later ones as it grew (to D381 in December 2026). They are the "why" behind the rules on the [[Language]] pages. A decision is settled: changing one means adding a new numbered decision that supersedes it, not editing the old entry, which gets an italic note naming the new one. An entry may gain a dated clause when a later task applies its decision to a case it left out, as D170 did for bounds.
 
 Links in the early entries point at the design documents in [[Archive]], where those decisions are discussed in detail; the later entries link their tasks.
 
 ## Adding a decision
 
-Add a row at the top with the next number (D381, …; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D382, …; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
 | # | Date | Decision | Changed by |
 | --- | --- | --- | --- |
+| [D381](#d381) | 2026-12-05 | The tools carry Fira Code as lib/ui's default face |  |
 | [D380](#d380) | 2026-12-04 | A shadow stays the exact Gaussian, made cheap by reuse and a cache |  |
 | [D379](#d379) | 2026-12-04 | A move inside a list is `xs.copy_within(dst, src, n)` |  |
 | [D378](#d378) | 2026-12-04 | The layout keeps sizes across frames by fingerprints |  |
@@ -382,6 +383,15 @@ Add a row at the top with the next number (D381, …; D378 to D380 are the perfo
 | [D1](#d1) | 2026-06-26 | v0.0 is statically typed, statement-oriented, value-semantics structs, … |  |
 
 ## December 2026
+
+<a id="d381"></a>
+### D381: The tools carry Fira Code as lib/ui's default face
+
+*2026-12-05*
+
+**Decision.** ([[MYLA-1283]], [[MYLA-1331]]): a subset of Fira Code 6.2's Regular and Bold (`lib/ui/firacode.my`, base-95 literals made by `scripts/gen_ui_font.py` from the release, checked by SHA-256; the OFL with it, the name kept as no Reserved Font Name is declared), the face a program draws with when it names none (`ui.run`, `myla preview`); bold is its real Bold, italic sheared (it has none); code takes its `calt` ligatures through std.font's GSUB; `ui.test` keeps the test font
+
+**Rationale.** The owner's choice (2026-12-05); pictures the same on every machine; 81 KB a face, a UI program's binary +229 KB and its check +1.7 %, a hello world nothing
 
 <a id="d380"></a>
 ### D380: A shadow stays the exact Gaussian, made cheap by reuse and a cache
