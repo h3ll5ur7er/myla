@@ -6,7 +6,7 @@ Links in the early entries point at the design documents in [[Archive]], where t
 
 ## Adding a decision
 
-Add a row at the top with the next number (D381, …; D378 to D380 are the performance round's of 2026-12-04, proposed; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D381, …; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
@@ -388,7 +388,7 @@ Add a row at the top with the next number (D381, …; D378 to D380 are the perfo
 
 *2026-12-04*
 
-**Decision.** *(proposed)* ([[MYLA-1218]]). A shadow stays the exact separable Gaussian, its bytes unchanged; it is made cheap by summing only the windows that differ (a window whose inputs, and the one before it, are one value gives the value before it, to the bit; a mask row equal to the one above, and a column across equal to the one before it, are taken whole), by `fill_mask` reusing a row whose coverage and pixels are the row above's and a run of one coverage over pixels all alike, and by lib/ui's painter keeping the blurred mask (`Canvas.shadow_mask`) by outline, blur, offset, scale and canvas size, up to 4 MB
+**Decision.** ([[MYLA-1218]]). A shadow stays the exact separable Gaussian, its bytes unchanged; it is made cheap by summing only the windows that differ (a window whose inputs, and the one before it, are one value gives the value before it, to the bit; a mask row equal to the one above, and a column across equal to the one before it, are taken whole), by `fill_mask` reusing a row whose coverage and pixels are the row above's and a run of one coverage over pixels all alike, and by lib/ui's painter keeping the blurred mask (`Canvas.shadow_mask`) by outline, blur, offset, scale and canvas size, up to 4 MB
 
 **Rationale.** Each value is the same sum in the same order as before, so no picture moves; a shape with straight edges is mostly such runs, so the work is near its edges and corners; a damaged repaint that touches the card fills the kept mask instead of blurring again
 
@@ -397,7 +397,7 @@ Add a row at the top with the next number (D381, …; D378 to D380 are the perfo
 
 *2026-12-04*
 
-**Decision.** *(proposed)* ([[MYLA-1225]]). A move inside a list is std.list's `xs.copy_within(dst, src, n)` (memmove's order, overlap either way, checked once, failing at the call). Its body is a plain loop, which the interpreter and lists of heap-holding elements run; natively, for elements holding no heap cell, the lowering calls `copy_within_bytes` (as `list.filled` calls `filled_bytes`, [[MYLA-949]]), which moves them with the runtime's `__copy_bytes`. No new primitive, no Stage commit
+**Decision.** ([[MYLA-1225]]). A move inside a list is std.list's `xs.copy_within(dst, src, n)` (memmove's order, overlap either way, checked once, failing at the call). Its body is a plain loop, which the interpreter and lists of heap-holding elements run; natively, for elements holding no heap cell, the lowering calls `copy_within_bytes` (as `list.filled` calls `filled_bytes`, [[MYLA-949]]), which moves them with the runtime's `__copy_bytes`. No new primitive, no Stage commit
 
 **Rationale.** Everything it needs (`__copy_bytes`, `__list_addr`) is a primitive every seed knows, so the seed-built stage 1 just runs the loop and the use needs no seed round trip; a fill of a pattern is the first element copied in doubling runs, so one operation serves the scroll, the clear and the fills
 
@@ -406,7 +406,7 @@ Add a row at the top with the next number (D381, …; D378 to D380 are the perfo
 
 *2026-12-04*
 
-**Decision.** *(proposed)* ([[MYLA-1379]]). lib/ui's layout keeps sizes across frames by fingerprints: the matcher writes each resolved view's (`View.fp`: its kind's data a size reads, its modifiers, its children's), the environment carries one of what sizes read of it (`Env.fp`: theme, scale, face, font, line limit), and an answer is kept by both, the axis, the modifiers counted and the proposal; anything a size reads must be in one of them, per-element state never decides a size, and `Engine.keep` false (the memo off) must draw the same, which tests compare scene by scene
+**Decision.** ([[MYLA-1379]]). lib/ui's layout keeps sizes across frames by fingerprints: the matcher writes each resolved view's (`View.fp`: its kind's data a size reads, its modifiers, its children's), the environment carries one of what sizes read of it (`Env.fp`: theme, scale, face, font, line limit), and an answer is kept by both, the axis, the modifiers counted and the proposal; anything a size reads must be in one of them, per-element state never decides a size, and `Engine.keep` false (the memo off) must draw the same, which tests compare scene by scene
 
 **Rationale.** A size is a pure function of those; keyed by element and cleared each frame, the layout measured every element of genbeya_lite's board again at each keystroke (59 M instructions of a 77 M rebuild); kept by fingerprint it measures what changed (6 M). Fingerprints rather than versions: the views are rebuilt every frame and carry closures, so they can't be compared, and nothing tells the framework what the program changed
 
