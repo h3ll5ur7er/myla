@@ -80,5 +80,49 @@ class HelloWorldCost(unittest.TestCase):
                                          "or the start dearer? (D258)")
 
 
+# A modest scene painted under the interpreter (MYLA-1225): a clear through a
+# clip, an opaque fill, two scrolls and a small shadow on a 400 by 300
+# canvas. std.draw moves rows with `list.copy_within`, which the interpreter
+# does on the host; when that copied the whole list at each call (the list
+# shared with a copy the host kept), each row cost the canvas's 480,000
+# elements and genbeya_lite's interpreted headless run went from 177 s to
+# past 30 minutes, while the small benchmarks stayed fast. 3,545,357,188
+# instructions by callgrind on 2026-12-05 (most of it loading and checking
+# std.draw); that copying would more than double it. The bound is about 15
+# percent over the count.
+SCENE = """import std.draw as draw
+import std.image as image
+from std.draw import Paint
+
+fun main() {
+    var c = draw.blank(400, 300, image.rgb(240u8, 240u8, 240u8))
+    c.save()
+    c.clip_to(image.rect(10, 10, 380, 280))
+    c.clear(image.rgb(250u8, 250u8, 250u8))
+    c.restore()
+    c.fill_rect(20.0f32, 20.0f32, 300.0f32, 200.0f32, Paint.Solid(image.rgb(10u8, 132u8, 255u8)))
+    c.scroll(image.rect(0, 0, 400, 300), 0, 12)
+    c.scroll(image.rect(0, 0, 400, 300), -8, 0)
+    c.shadow(draw.rounded_rect(40.0f32, 40.0f32, 60.0f32, 40.0f32, 6.0f32), 2.0f32, 0.0f32, 2.0f32, image.rgba(0u8, 0u8, 0u8, 51u8))
+    print(c.image.data[(150 * 400 + 200) * 4] as int)
+}
+"""
+SCENE_BOUND = 4_100_000_000
+
+
+@unittest.skipUnless(COUNTER, "no instruction counter (valgrind or perf) here")
+class InterpretedPaintCost(unittest.TestCase):
+    def test_a_scene_painted_interpreted_stays_within_its_bound(self) -> None:
+        myla = selfhost_tool("main")
+        lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, os.pardir, "lib")
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "scene.my"), "w", encoding="utf-8") as fh:
+                fh.write(SCENE)
+            n = instructions([myla, "interp", "scene.my", "--stdlib", os.path.abspath(lib)], tmp)
+        self.assertLessEqual(n, SCENE_BOUND, f"an interpreted paint of 400 by 300 pixels ran {n:,} instructions "
+                             f"(bound {SCENE_BOUND:,}, by {COUNTER}): does a std.draw row operation copy the "
+                             "canvas under the interpreter? (MYLA-1225)")
+
+
 if __name__ == "__main__":
     unittest.main()
