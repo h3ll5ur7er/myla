@@ -91,3 +91,23 @@ Both waves were built in one day, by eight lanes (four in each wave: APP, T, O, 
 **Not done**: the clipboard, so nothing can be copied ([[MYLA-1215]]); pane positions remembered between runs ([[MYLA-1377]]); a drag carrying several cards ([[MYLA-1371]]); anchors scrolled to ([[MYLA-1363]]); a new task can reuse an archived id ([[MYLA-1368]]); new files on disk noticed; a real window, Windows and aarch64 (every run here was headless); the agent panel ([[MYLA-1311]]). D368 to D377 are on [[Project/Decisions]] as proposed.
 
 **Accepted (2026-12-04).** The owner tested the result, merged it (PR #94) and accepted D364 to D377, unsure only about the single font face with synthesized bold and italic ([[MYLA-1331]], [[MYLA-1283]], now high). Next: the cheap speed-ups, [[MYLA-1379]] and [[MYLA-1229]] (layout), [[MYLA-1225]] (std.draw's copies and fills) and [[MYLA-1218]] (shadows).
+
+## The cheap speed-ups (2026-12-04)
+
+Two lanes, measured on this repository's board (830 tasks, 1280 by 800 points at scale 2, natively, medians of 40 frames; `myla run ../.. --bench=targets:40` in `examples/genbeya_lite/`; a shared machine, so the spreads are wide):
+
+| | Before | After | Target |
+| --- | --- | --- | --- |
+| A wheel's notch in `done` (626 cards) | 18.9–20.5 ms | 5.8 ms | under 8 |
+| A keystroke in a 515-line task: the rebuild | 16.9–18.1 ms | 4.3 ms | under 5 |
+| … its paint | 46.5–49.9 ms | 1.3 ms | under 8 |
+| The first frame | 141–231 ms | 94 ms | no worse |
+| A card selected | 52 ms | 35 ms | under 8: not met |
+| `Canvas.scroll`, 1600 by 1200 | 8.4 ms | 0.32 ms | 0.3 |
+| A card's shadow at scale 2 | about 63 ms | 3.8 ms, 1.1 ms kept | 2 and 0.3: not met |
+| The gallery's frame with its shadow | 71.5 ms | 7.8 ms | under 10 |
+
+- **The framework** ([[MYLA-1379]], [[MYLA-1229]], [[MYLA-1367]]; D378, proposed): sizes kept across frames by fingerprints of the view and the environment; layers and rounded clips that miss the painted region skipped (a disabled button's opacity had copied the 16 MB canvas for every painted region: the keystroke's 40 ms); the glyph cache changed in place. Tested by drawing nine scenes and the example under random events with the memo on and off, byte for byte.
+- **std.draw** ([[MYLA-1225]], [[MYLA-1218]]; D379, D380, proposed): `list.copy_within` moves blocks (no new primitive, no seed stage), used by the scroll, the clear and the fills; the shadow is the same Gaussian to the bit, summed only where windows differ, and its mask kept by the painter. No picture changed.
+- **A slip and its guard.** The interpreter's first `copy_within` cloned the whole list at every call, so the example's interpreted headless run went from 177 s to over 30 minutes; the lanes' own benchmarks used canvases too small to show it, and it was merged before the whole suite had run on the combined tree. It is an update in place now (112–125 s), and `test_check_cost.InterpretedPaintCost` bounds an interpreted paint's instructions.
+- **Left**: a selection repaints the task pane, 1.3 million pixels at about 350 instructions each in std.draw (fills over fills, clip paths, blends: [[MYLA-1401]], [[MYLA-1402]]); list equality byte by byte ([[MYLA-1400]], which would bring the kept shadow to about 0.4 ms); the nodes of unchanged subtrees kept ([[MYLA-1393]]); the compiler copying a receiver's list ([[MYLA-1390]]).
