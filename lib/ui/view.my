@@ -14,7 +14,7 @@ from .controls import Ctl, Styles, default_styles, control_tag, control_text
 from .textfield import dots
 from .scroll import ScrollSpec
 from .list import ListSpec
-from .textarea import Area, area_tag
+from .textarea import Area, area_tag, LIGATURES
 from .richtext import RichPart, rich_tag
 from .overlay import LayerSpec, layer_tag, layer_text
 from .dnd import DndKind, dnd_tag
@@ -227,7 +227,13 @@ pub fun env_with(e: Env, m: Mod) -> Env {
             out.theme = t
             out.fp = hash.new().add_u64(e.fp).add(t).finish()
         }
-        Environment(k, val) => { out.values[k] = val }
+        Environment(k, val) => {
+            out.values[k] = val
+            if k == LIGATURES {
+                // a ligature may have another advance than its characters
+                out.fp = hash.new().add_u64(e.fp).add_str(k).add_str(val).finish()
+            }
+        }
         Style(f) => { out.styles = f(out.styles) }
         _ => {}
     }
@@ -487,6 +493,15 @@ impl View {
     // A value a program sets for everything inside, read with `with_env`.
     fun environment(self, name: str, value: str) -> View {
         return self.with(Mod.Environment(name, value))
+    }
+
+    // Ligatures on or off for the text inside (MYLA-1283): by default code
+    // (Markdown's code spans and blocks, a monospaced editor) takes the
+    // face's ligatures (the carried Fira Code's `->`, `!=`, `===`, which
+    // keep a caret stop a character) and other text doesn't; `on` gives
+    // every editor inside them, `false` none.
+    fun ligatures(self, on: bool = true) -> View {
+        return self.environment(LIGATURES, if on { "on" } else { "off" })
     }
 
     // The test driver's name for the view.

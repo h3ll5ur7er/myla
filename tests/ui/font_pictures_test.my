@@ -1,0 +1,154 @@
+// Pictures with the font the tools carry (MYLA-1283, MYLA-1331), natively
+// only (tests/burn/test_ui.py's NATIVE_ONLY): Fira Code's Regular and real
+// Bold, its ligatures in code, its box-drawing glyphs. A gallery of
+// controls, a Markdown page (bold headings, code spans and a fenced block
+// with ligatures, a sketch in box-drawing characters) and the editor with
+// line numbers, monospaced, light and dark at scales 1 and 2.
+// `build/myla test tests/ui/font_pictures_test.my --stdlib lib --native`;
+// `MYLA_PIN_PICTURES=1` accepts new pictures. With MYLA_FONT_SHOTS set to a
+// directory, each picture is written there too.
+
+import std.fs as fs
+import std.png as png
+import std.process as process
+import ui
+from ui import Model, Context, Job, View, TestApp, Theme, light, dark, vstack, hstack, text, button, toggle, text_field,
+    slider, divider, spacer, circle, markdown, text_editor
+
+enum Msg {
+    On(bool)
+    Name(str)
+    Level(float)
+    Text(str)
+    Press
+}
+
+struct Gallery {
+    on: bool,
+    name: str,
+    level: float,
+}
+
+impl Model<Msg, ()> for Gallery {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            On(b) => { self.on = b }
+            Name(s) => { self.name = s }
+            Level(x) => { self.level = x }
+            _ => {}
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 10, alignment: .Leading) {
+            text("Settings")
+                .font(.Title)
+            toggle("Dark mode", cx.bind(self.on, Msg.On))
+            text_field("Your name", cx.bind(self.name, Msg.Name))
+            slider(cx.bind(self.level, Msg.Level), max: 10.0)
+            ui.checkbox("I agree to the terms", cx.bind(true, Msg.On))
+            ui.stepper("Copies", cx.bind(2, (n: int) => Msg.Press))
+            ui.picker("Size", cx.bind(1, (n: int) => Msg.Press), choices: [0, 1, 2]) { (n) => f"Size {n}" }
+            ui.progress(0.65, label: "Uploading")
+            divider()
+            hstack {
+                circle().foreground(.Accent).frame(width: 10, height: 10)
+                text("3 presses").font(.Caption).foreground(.SecondaryText)
+                spacer()
+                button("Cancel", cx.send(.Press)).button_style(ui.bordered)
+                button("Save", cx.send(.Press))
+            }
+        }
+        .padding(16)
+        .frame(width: 340, alignment: .TopLeading)
+        .background(.Surface)
+        .corner_radius(10)
+        .padding(12)
+        .fill(alignment: .TopLeading)
+        .background(.Window)
+    }
+}
+
+const PAGE: str = "# Fira Code in lib/ui\n\nText in the **carried font**, *italic sheared*, ~~struck~~ and `a -> b != c` in code.\n\n## Ligatures\n\n```myla\nfun f(a: int) -> bool {\n    return a >= 0 && a != 10 // www\n}\nlet c = a -> b => c != d >= e === f\n```\n\n### A sketch\n\n```\n┌──────────┐    ┌──────────┐\n│  model   │───▶│   view   │\n└──────────┘    └────┬─────┘\n      ▲              ▼\n      └── update ◀── event\n░▒▓█ blocks\n```\n\n- one\n- [x] ticked\n"
+
+struct Doc {
+    source: str,
+}
+
+impl Model<Msg, ()> for Doc {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return markdown(self.source, on_link: (s: str) => cx.send(.Press))
+            .fill(alignment: .TopLeading)
+            .background(.Window)
+    }
+}
+
+const SOURCE: str = "// an editor with Fira Code\nfun clamp(x: int, lo: int, hi: int) -> int {\n    if x <= lo { return lo }\n    if x >= hi { return hi }\n    return x // lo < x < hi\n}\n\nlet ok = a != b && c == d || e === f\nlet f = (x) => x |> g\n"
+
+struct Editor {
+    text: str,
+}
+
+impl Model<Msg, ()> for Editor {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        if let Text(s) = msg {
+            self.text = s
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return text_editor(cx.bind(self.text, Msg.Text))
+            .line_numbers()
+            .monospaced()
+            .padding(10)
+            .fill(alignment: .TopLeading)
+            .background(.Window)
+    }
+}
+
+fun carried<S: Model<M, ()>, M>(a: TestApp<S, M, ()>, w: int, h: int, th: Theme, k: float) -> TestApp<S, M, ()> {
+    return a.typeface(ui.carried()).size(w, h).scale(k).theme(th)
+}
+
+// The picture pinned as `name`, and written to MYLA_FONT_SHOTS's directory.
+fun check<S: Model<M, ()>, M>(app: TestApp<S, M, ()>, name: str) {
+    var a = app
+    let dir = process.env("MYLA_FONT_SHOTS").unwrap_or("")
+    if dir.len() > 0 {
+        let written = fs.write_bytes(f"{dir}/{name}.png", png.encode(a.picture()))
+    }
+    a.expect_picture(f"tests/ui/pictures/{name}.png")
+}
+
+#test
+fun the_gallery() {
+    for (th, tn) in [(light(), "light"), (dark(), "dark")] {
+        for k in [1.0, 2.0] {
+            check(carried(ui.test(Gallery { on: false, name: "Ada", level: 3.0 }, ()), 364, 440, th, k), f"font-gallery-{tn}-{k as int}x")
+        }
+    }
+}
+
+#test
+fun a_markdown_page() {
+    for (th, tn) in [(light(), "light"), (dark(), "dark")] {
+        for k in [1.0, 2.0] {
+            check(carried(ui.test(Doc { source: PAGE }, ()), 520, 640, th, k), f"font-markdown-{tn}-{k as int}x")
+        }
+    }
+}
+
+#test
+fun the_editor() {
+    for (th, tn) in [(light(), "light"), (dark(), "dark")] {
+        for k in [1.0, 2.0] {
+            check(carried(ui.test(Editor { text: SOURCE }, ()), 520, 260, th, k), f"font-editor-{tn}-{k as int}x")
+        }
+    }
+}

@@ -27,7 +27,7 @@ from .layout import Engine, Op, Outline, Handler, bitmap_scale
 from .element import Matcher
 from .paint import Painter
 from .scroll import ScrollAxes, ScrollInfo, fresh_state, clamped
-from .textarea import cell_layout
+from .textarea import cell_layout, ligatures_on
 from .fonts import is_monospaced
 
 // Glyphs laid out by std.font, drawn with their layout's top left corner at
@@ -130,8 +130,9 @@ impl Painter {
 // ---- spans -------------------------------------------------------------
 
 // A span of text and its style: a size (a text style of the theme; None:
-// the environment's), bold, italic, monospaced, a colour (None: the
-// environment's, the accent for a link), a background, a strike, an
+// the environment's), bold, italic, monospaced, code (ligatures where the
+// face has them, unless `.ligatures(false)` is above), a colour (None:
+// the environment's, the accent for a link), a background, a strike, an
 // underline, and a link's target ("": none).
 #derive(Eq)
 pub struct Span {
@@ -140,6 +141,7 @@ pub struct Span {
     bold: bool,
     italic: bool,
     mono: bool,
+    code: bool,
     color: Option<Color>,
     background: Option<Color>,
     strike: bool,
@@ -149,7 +151,7 @@ pub struct Span {
 
 // A span of plain text; its methods give styled copies.
 pub fun span(text: str) -> Span {
-    return Span { text: text, size: None, bold: false, italic: false, mono: false, color: None, background: None,
+    return Span { text: text, size: None, bold: false, italic: false, mono: false, code: false, color: None, background: None,
                   strike: false, underline: false, link: "" }
 }
 
@@ -166,10 +168,20 @@ impl Span {
         return s
     }
 
-    // Each character in a cell of one width (the window's font on a grid).
+    // Each character in a cell of one width (the window's font as it is
+    // when it is monospaced, else on a grid).
     fun monospaced(self, yes: bool = true) -> Span {
         var s = self
         s.mono = yes
+        return s
+    }
+
+    // Code: drawn with the face's ligatures (Fira Code's `->`, `!=`, `===`)
+    // unless `.ligatures(false)` is above; Markdown's code spans and blocks
+    // are.
+    fun code(self, yes: bool = true) -> Span {
+        var s = self
+        s.code = yes
         return s
     }
 
@@ -322,7 +334,7 @@ fun para_key(spans: [Span], e: Env, w: Option<float>) -> str {
     var sb = StringBuilder()
     for sp in spans {
         sb.append(sp.text)
-        sb.append(f"\u{1}{span_px(sp, e)}{if sp.mono { "m" } else { "" }}{if sp.bold { "b" } else { "" }}\u{2}")
+        sb.append(f"\u{1}{span_px(sp, e)}{if sp.mono { "m" } else { "" }}{if sp.bold { "b" } else { "" }}{if ligatures_on(e, sp.code) { "l" } else { "" }}\u{2}")
     }
     let family = match e.face {
         Some(f) => f.family
@@ -443,14 +455,22 @@ fun tint(c: image.Color, a: uint8) -> image.Color {
 
 impl Engine {
     // A span's text (or a piece of it) laid out, kept: in the bold face
-    // for a bold span when the family has one.
-    fun run_layout(var self, text: str, px: float, mono: bool, bold: bool, e: Env) -> font.TextLayout {
-        let real = bold && e.faces.bold.is_some()
-        let key = (text, (px * e.scale) as float32, mono, real)
+    // for a bold span when the family has one, with its ligatures for code
+    // (`ligatures_on`).
+    fun run_layout(var self, text: str, px: float, sp: Span, e: Env) -> font.TextLayout {
+        let real = sp.bold && e.faces.bold.is_some()
+        var face = if real { e.faces.bold } else { e.face }
+        let liga = ligatures_on(e, sp.code)
+        if liga {
+            if let Some(f) = face {
+                face = Some(self.scroll.text.code_face(f))
+            }
+        }
+        let key = (text, (px * e.scale) as float32, sp.mono, real, liga)
         if let Some(l) = self.scroll.text.runs.get(key) {
             return l
         }
-        let l = run_layout_of(if real { e.faces.bold } else { e.face }, text, px, e.scale, mono)
+        let l = run_layout_of(face, text, px, e.scale, sp.mono)
         if self.scroll.text.runs.len() >= RUNS_MOST {
             self.scroll.text.runs = [:]
         }
@@ -477,14 +497,14 @@ impl Engine {
             bases.push(sb.len())
             sb.append(sp.text)
             ends.push(sb.len())
-            let l = self.run_layout(sp.text, span_px(sp, e), sp.mono, sp.bold, e)
+            let l = self.run_layout(sp.text, span_px(sp, e), sp, e)
             asc.push((l.ascent as float) / k)
             desc.push((l.descent as float) / k)
             ls.push(l)
         }
         let full = sb.build()
         let first = if spans.len() > 0 { spans[0] } else { span("") }
-        let probe = self.run_layout("M", span_px(first, e), first.mono, false, e)
+        let probe = self.run_layout("M", span_px(first, e), first.bold(false), e)
         var br = Breaker { ls: ls, bases: bases, ends: ends, k: k, lines: [], cur: [], x: 0.0, top: 0.0, asc: asc, desc: desc,
                            asc0: (probe.ascent as float) / k, desc0: (probe.descent as float) / k }
         let most = match w {
@@ -569,7 +589,7 @@ impl Engine {
                     let sp = spec.spans[p.span]
                     let px = span_px(sp, e)
                     let piece = sp.text[p.start:p.end]
-                    let l = self.run_layout(piece, px, sp.mono, sp.bold, e)
+                    let l = self.run_layout(piece, px, sp, e)
                     let asc = (l.ascent as float) / k
                     let desc = (l.descent as float) / k
                     let x = r.x + p.x
