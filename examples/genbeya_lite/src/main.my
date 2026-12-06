@@ -16,7 +16,7 @@
 //                       --font PATH, --size=WxH, --watch=MS): the end-to-end tests'
 //     --picture=OUT     a PNG of the window (with --open=FILE, --wiki[=TITLE], --scene=WHAT, --dark, --size=WxH,
 //                       --test-font; WHAT as app/headless.my's `picture` takes it)
-//     --edit-pictures=DIR   PNGs of editing the task --open=FILE (writes nothing else)
+//     --edit-pictures=DIR   PNGs of editing the task --open=FILE (writes nothing else; --test-font)
 //     --measure-edit    typing into a 500-line task (writes tasks/MYLA-99999.md: use a copy)
 
 import std.process as process
@@ -132,7 +132,7 @@ async fun main() {
     }
     let edit_dir = option(args, "edit-pictures", ".")
     if edit_dir.len() > 0 {
-        print_lines(await edit_pictures(root, option(args, "open", ""), edit_dir))
+        print_lines(await edit_pictures(root, option(args, "open", ""), edit_dir, option(args, "test-font", "on").len() > 0))
         return
     }
     if option(args, "measure-edit", "on").len() > 0 {

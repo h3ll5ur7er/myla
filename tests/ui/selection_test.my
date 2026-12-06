@@ -1,0 +1,296 @@
+// Double and triple clicks (MYLA-1216), selecting rich text (MYLA-1333) and
+// the selection in the semantic tree (MYLA-1221): through the test driver,
+// on both runners. The pictures are in tests/ui/selection_pictures_test.my
+// (natively).
+
+import std.test as t
+from std.window import Event, Key, Button, Modifiers, no_modifiers
+import ui
+from ui import by, Model, Context, Job, View, TestApp, Role, vstack, hstack, text, button, text_field, secure_field, text_editor, rich_text, span, markdown
+
+fun ctrl() -> Modifiers {
+    return Modifiers { shift: false, ctrl: true, alt: false, meta: false }
+}
+
+// ---- the text field and the editor -----------------------------------------
+
+#derive(Eq)
+enum FMsg { Name(str), Code(str), Notes(str), Twice }
+
+struct Form {
+    name: str,
+    code: str,
+    notes: str,
+    twice: int,
+}
+
+impl Model<FMsg, ()> for Form {
+    fun update(var self, msg: FMsg, cx: Context<FMsg, ()>) -> [Job] {
+        match msg {
+            Name(s) => { self.name = s }
+            Code(s) => { self.code = s }
+            Notes(s) => { self.notes = s }
+            Twice => { self.twice += 1 }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<FMsg, ()>) -> View {
+        return vstack(spacing: 8, alignment: .Leading) {
+            text_field("Name", cx.bind(self.name, FMsg.Name)).id("name")
+            secure_field("Code", cx.bind(self.code, FMsg.Code)).id("code")
+            text_editor(cx.bind(self.notes, FMsg.Notes)).frame(height: 80).id("notes")
+            text("open me").padding(4).on_double_click(cx.send(.Twice)).id("row")
+        }
+        .padding(8)
+    }
+}
+
+fun form() -> TestApp<Form, FMsg, ()> {
+    return ui.test(Form { name: "one two three", code: "secret", notes: "alpha beta\ngamma delta\nlast", twice: 0 }, ()).size(320, 260)
+}
+
+#test
+async fun a_double_click_selects_the_word_a_triple_click_all() {
+    var a = form()
+    let r = a.find(by.id("name")).rect
+    // "one two three" starts near the field's left: the middle word is
+    // about a third in
+    let x = r.x + 40.0
+    let y = r.y + r.height / 2.0
+    await a.pointer_drag(x, y, x, y, steps: 0, n: 2)
+    t.expect_eq(a.selected_text(by.id("name")), "two")
+    t.expect(a.selection(by.id("name")) == (4, 7))
+    a.advance(600)
+    await a.pointer_drag(x, y, x, y, steps: 0, n: 3)
+    t.expect_eq(a.selected_text(by.id("name")), "one two three")
+    // the tree shows what is selected
+    t.expect(a.tree().contains("selected \"one two three\""))
+}
+
+#test
+async fun presses_apart_in_time_or_space_are_single_clicks() {
+    var a = form()
+    let r = a.find(by.id("name")).rect
+    let x = r.x + 40.0
+    let y = r.y + r.height / 2.0
+    await a.pointer_drag(x, y, x, y, steps: 0)
+    a.advance(600)
+    await a.pointer_drag(x, y, x, y, steps: 0)
+    t.expect_eq(a.selected_text(by.id("name")), "")
+    // typing between two presses: two clicks
+    await a.pointer_drag(x, y, x, y, steps: 0)
+    await a.send(Event.Text("x"))
+    await a.pointer_drag(x, y, x, y, steps: 0)
+    t.expect_eq(a.selected_text(by.id("name")), "")
+    // 10 points away: two clicks
+    await a.pointer_drag(x + 10.0, y, x + 10.0, y, steps: 0)
+    t.expect_eq(a.selected_text(by.id("name")), "")
+}
+
+#test
+async fun a_drag_after_a_double_click_extends_by_words() {
+    var a = form()
+    let r = a.find(by.id("name")).rect
+    let y = r.y + r.height / 2.0
+    // from "two" to just inside "three": all of "three"
+    await a.pointer_drag(r.x + 40.0, y, r.x + 70.0, y, n: 2)
+    t.expect_eq(a.selected_text(by.id("name")), "two three")
+    // back to "one": from the start of "one" to the end of "two"
+    a.advance(600)
+    await a.pointer_drag(r.x + 40.0, y, r.x + 8.0, y, n: 2)
+    t.expect_eq(a.selected_text(by.id("name")), "one two")
+    t.expect(a.selection(by.id("name")) == (7, 0))
+}
+
+#test
+async fun a_secure_field_selects_all_on_a_double_click() {
+    var a = form()
+    await a.double_click(by.id("code"))
+    t.expect(a.selection(by.id("code")) == (0, 6))
+    // its selected text is dots, never the secret
+    t.expect_eq(a.selected_text(by.id("code")), "••••••")
+}
+
+#test
+async fun the_editor_selects_a_word_and_a_line() {
+    var a = form()
+    let r = a.find(by.role(Role.TextArea)).rect
+    // the first line, its second word
+    let x = r.x + 60.0
+    let y = r.y + 8.0
+    await a.pointer_drag(x, y, x, y, steps: 0, n: 2)
+    t.expect_eq(a.selected_text(by.role(Role.TextArea)), "beta")
+    a.advance(600)
+    await a.pointer_drag(x, y, x, y, steps: 0, n: 3)
+    t.expect_eq(a.selected_text(by.role(Role.TextArea)), "alpha beta\n")
+    t.expect(a.selection(by.role(Role.TextArea)) == (0, 11))
+    // a triple click's drag goes by lines
+    a.advance(600)
+    await a.pointer_drag(x, y, x, y + 18.0, n: 3)
+    t.expect_eq(a.selected_text(by.role(Role.TextArea)), "alpha beta\ngamma delta\n")
+}
+
+#test
+async fun a_double_click_fires_on_double_click_once() {
+    var a = form()
+    await a.press(by.text("open me"))
+    t.expect_eq(a.model().twice, 0)
+    await a.press(by.text("open me"))
+    t.expect_eq(a.model().twice, 1)
+    // the third press is a triple click's: no second double
+    await a.press(by.text("open me"))
+    t.expect_eq(a.model().twice, 1)
+    // its wrapper isn't an element of the tree
+    t.expect(!a.tree().contains("on_double_click"))
+}
+
+// ---- rich text ---------------------------------------------------------------
+
+#derive(Eq)
+enum RMsg { Open(str), Tick(int), Pressed }
+
+struct Doc {
+    source: str,
+    opened: [str],
+    ticked: [int],
+    presses: int,
+}
+
+impl Model<RMsg, ()> for Doc {
+    fun update(var self, msg: RMsg, cx: Context<RMsg, ()>) -> [Job] {
+        match msg {
+            Open(s) => { self.opened.push(s) }
+            Tick(n) => { self.ticked.push(n) }
+            Pressed => { self.presses += 1 }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<RMsg, ()>) -> View {
+        if self.source.len() == 0 {
+            return vstack(spacing: 8, alignment: .Leading) {
+                rich_text([span("Plain and "), span("bold").bold(), span(" with "), span("a link").link("L"), span(" end.")],
+                          on_link: (s: str) => cx.send(.Open(s)))
+                    .id("para")
+                rich_text([span("Not this one")]).selectable(false).id("off")
+                text("A label").id("label")
+                text("Selectable label").selectable().id("label2")
+                button("Copy", cx.send(.Pressed))
+            }
+            .padding(8)
+        }
+        return markdown(self.source, on_link: (s: str) => cx.send(.Open(s)), on_tick: (n: int) => cx.send(.Tick(n)))
+            .id("page")
+    }
+}
+
+fun doc(s: str) -> TestApp<Doc, RMsg, ()> {
+    return ui.test(Doc { source: s, opened: [], ticked: [], presses: 0 }, ()).size(320, 240)
+}
+
+#test
+async fun a_drag_selects_across_spans() {
+    var a = doc("")
+    let r = a.find(by.id("para")).rect
+    let y = r.y + 4.0
+    await a.pointer_drag(r.x + 1.0, y, r.x + 200.0, y)
+    let picked = a.selected_text(by.id("para"))
+    t.expect(picked.starts_with("Plain and bold with"))
+    t.expect_eq(a.rich_selection(), picked)
+    // a click elsewhere in it collapses it
+    await a.pointer_drag(r.x + 30.0, y, r.x + 30.0, y, steps: 0)
+    t.expect_eq(a.selected_text(by.id("para")), "")
+}
+
+#test
+async fun a_double_click_selects_a_word_shift_extends() {
+    var a = doc("")
+    let r = a.find(by.id("para")).rect
+    let y = r.y + 4.0
+    await a.pointer_drag(r.x + 3.0, y, r.x + 3.0, y, steps: 0, n: 2)
+    t.expect_eq(a.selected_text(by.id("para")), "Plain")
+    a.advance(600)
+    await a.pointer_drag(r.x + 90.0, y, r.x + 90.0, y, steps: 0, shift: true)
+    t.expect(a.selected_text(by.id("para")).starts_with("Plain and bo"))
+    a.advance(600)
+    await a.pointer_drag(r.x + 3.0, y, r.x + 3.0, y, steps: 0, n: 3)
+    t.expect_eq(a.selected_text(by.id("para")), "Plain and bold with a link end.")
+}
+
+#test
+async fun a_link_fires_on_a_click_and_selects_on_a_drag() {
+    var a = doc("")
+    await a.press(by.label("a link"))
+    t.expect(a.model().opened == ["L"])
+    let r = a.find(by.label("a link")).rect
+    a.advance(600)
+    await a.pointer_drag(r.x + 2.0, r.y + 4.0, r.x - 60.0, r.y + 4.0)
+    t.expect(a.model().opened == ["L"])
+    t.expect(a.selected_text(by.id("para")).ends_with(" with "))
+}
+
+#test
+async fun labels_and_switched_off_text_dont_select() {
+    var a = doc("")
+    let off = a.find(by.id("off")).rect
+    await a.pointer_drag(off.x + 1.0, off.y + 4.0, off.x + 60.0, off.y + 4.0)
+    t.expect_eq(a.rich_selection(), "")
+    let l = a.find(by.id("label")).rect
+    await a.pointer_drag(l.x + 1.0, l.y + 4.0, l.x + 40.0, l.y + 4.0)
+    t.expect_eq(a.rich_selection(), "")
+    let l2 = a.find(by.id("label2")).rect
+    await a.pointer_drag(l2.x + 1.0, l2.y + 4.0, l2.x + 300.0, l2.y + 4.0)
+    t.expect_eq(a.rich_selection(), "Selectable label")
+    // a button pressed keeps it (a copy button needs it)
+    await a.press(by.label("Copy"))
+    t.expect_eq(a.model().presses, 1)
+    t.expect_eq(a.rich_selection(), "Selectable label")
+}
+
+const PAGE: str = "# Title\n\nFirst paragraph here.\n\nSecond one, longer.\n\n- [ ] a task\n- item two\n\n| A | B |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n"
+
+#test
+async fun a_drag_across_paragraphs_and_into_a_list() {
+    var a = doc(PAGE)
+    let p1 = a.find(by.text("First paragraph here.")).rect
+    let it = a.find(by.text("item two")).rect
+    await a.pointer_drag(p1.x + 1.0, p1.y + 4.0, it.x + 30.0, it.y + 4.0)
+    let s = a.rich_selection()
+    t.expect(s.starts_with("First paragraph here.\nSecond one, longer.\na task\nite"))
+    t.expect(a.selected_text(by.id("page")) == s)
+    // the page took the focus: ctrl+a selects all of it
+    await a.key(.Char('a'), ctrl())
+    t.expect_eq(a.rich_selection(), "Title\nFirst paragraph here.\nSecond one, longer.\na task\nitem two\nA\tB\n1\t2\n3\t4")
+}
+
+#test
+async fun a_task_box_still_ticks_and_a_table_selects_by_cells() {
+    var a = doc(PAGE)
+    await a.press(by.role(Role.Toggle))
+    t.expect(a.model().ticked == [7])
+    let c1 = a.find(by.text("1")).rect
+    let c4 = a.find(by.text("4")).rect
+    await a.pointer_drag(c1.x, c1.y + 4.0, c4.max_x() + 1.0, c4.y + 4.0)
+    t.expect_eq(a.rich_selection(), "1\t2\n3\t4")
+}
+
+#test
+async fun a_selection_knows_the_text_of_rows_not_built() {
+    var sb = StringBuilder()
+    for i in 0..300 {
+        sb.append(f"Paragraph number {i}.\n\n")
+    }
+    var a = doc(sb.build())
+    // only some rows are built
+    t.expect(a.count(by.role(Role.Text)) < 40)
+    let p = a.find(by.text("Paragraph number 0.")).rect
+    await a.pointer_drag(p.x + 1.0, p.y + 4.0, p.x + 1.0, p.y + 4.0, steps: 0)
+    await a.key(.Char('a'), ctrl())
+    let s = a.rich_selection()
+    t.expect(s.starts_with("Paragraph number 0.\nParagraph number 1.\n"))
+    t.expect(s.ends_with("\nParagraph number 299."))
+    t.expect_eq(s.split("\n").len(), 300)
+    // the tree shows it bounded
+    t.expect(a.selected_text(by.id("page")).ends_with("…"))
+}

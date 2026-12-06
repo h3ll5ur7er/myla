@@ -503,7 +503,7 @@ impl CodeGen {
     // to take, 56 the next to put, 64 the records dropped, 72 the picture,
     // 80 and 88 its size, 96 its BITMAPINFOHEADER, 136 the class's name,
     // 144 the title, 152 and 160 the window's size, 168 the module, 176
-    // the style).
+    // the style, 192 the cursor asked for).
     //
     // `__win_window_thread` (the record in %rcx, CreateThread's parameter):
     // CreateWindowExW with the record as its last argument; the window (or
@@ -517,8 +517,11 @@ impl CodeGen {
     // WM_NCCREATE keeps CREATESTRUCTW's first word, the record, in the
     // window's GWLP_USERDATA; then, for a window with a record: WM_PAINT
     // is answered from the record's picture (BeginPaint, SetDIBitsToDevice
-    // under the lock, EndPaint); WM_CLOSE is recorded only (the program
-    // decides); WM_APP + 1 destroys the window; WM_DESTROY is recorded and
+    // under the lock, EndPaint); WM_SETCURSOR in the client area
+    // (HTCLIENT in lParam's low word) is answered with the record's cursor
+    // (word 192, a HCURSOR of LoadCursorW's) when it has one, else
+    // DefWindowProcW's, which shows the class's arrow (MYLA-1141); WM_CLOSE
+    // is recorded only (the program decides); WM_APP + 1 destroys the window; WM_DESTROY is recorded and
     // ends the loop (PostQuitMessage); size, focus, keys, WM_CHAR and the
     // pointer's messages (WM_MOUSEMOVE to WM_MOUSEHWHEEL) are recorded and
     // passed on, a button pressed capturing the pointer until it is
@@ -621,7 +624,7 @@ impl CodeGen {
         self.raw("\ttestq %rax, %rax")
         self.raw("\tjz .Lwin_wp_default")
         self.raw("\tmovq %rax, %rbx")
-        for (msg, label) in [(15, "paint"), (16, "close"), (2, "destroy"), (32769, "app_destroy"), (5, "pass"), (7, "pass"), (8, "pass"), (261, "swallow"), (262, "no_pass")] {
+        for (msg, label) in [(15, "paint"), (16, "close"), (2, "destroy"), (32769, "app_destroy"), (5, "pass"), (7, "pass"), (8, "pass"), (261, "swallow"), (262, "no_pass"), (32, "setcursor")] {
             self.raw(f"\tcmpl ${msg}, %r13d")
             self.raw(f"\tje .Lwin_wp_{label}")
         }
@@ -659,6 +662,15 @@ impl CodeGen {
         self.raw("\tmovq %r14, %r8")
         self.raw("\tmovq %r15, %r9")
         self.win_call("DefWindowProcW")
+        self.raw("\tjmp .Lwin_wp_ret")
+        self.raw(".Lwin_wp_setcursor:")
+        self.raw("\tcmpw $1, %r15w")
+        self.raw("\tjne .Lwin_wp_default")
+        self.raw("\tmovq 192(%rbx), %rcx")
+        self.raw("\ttestq %rcx, %rcx")
+        self.raw("\tjz .Lwin_wp_default")
+        self.win_call("SetCursor")
+        self.raw("\tmovl $1, %eax")
         self.raw("\tjmp .Lwin_wp_ret")
         self.raw(".Lwin_wp_swallow:")
         self.raw("\tcall .Lwin_wp_put")

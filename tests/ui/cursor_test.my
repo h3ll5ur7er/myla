@@ -1,0 +1,119 @@
+// The pointer's shape over each kind of view (MYLA-1219) through the test
+// driver, and with the window's frame in the theme's colours (MYLA-1432)
+// and the clipboard (MYLA-1215) through a headless window's run, on both
+// runners.
+
+import std.test as t
+import std.window as window
+from std.window import Event, Key, Button, Modifiers, Cursor
+import ui
+from ui import by, Model, Context, Job, View, TestApp, Role, vstack, hstack, text, button, text_field, text_editor, markdown, link, split, rich_text, span, dark
+from .dnd_model import board_app
+
+#derive(Eq)
+enum Msg { Name(str), Off(str), Go }
+
+struct Gallery {
+    name: str,
+}
+
+impl Model<Msg, ()> for Gallery {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Name(s) => { self.name = s }
+            _ => {}
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return split(axis: .Horizontal, at: 150.0, keep: .Leading) {
+            vstack(spacing: 6, alignment: .Leading) {
+                text_field("Name", cx.bind(self.name, Msg.Name)).id("name")
+                text_field("Off", cx.bind("x", Msg.Off)).disabled().id("off")
+                button("Go", cx.send(.Go))
+                link("Help", cx.send(.Go))
+                text("A label").id("label")
+                text("Aim").padding(4).cursor(.Crosshair).id("aim")
+            }
+            .padding(8)
+            .frame(min_width: 100)
+            vstack(alignment: .Leading) {
+                rich_text([span("Some words to select")]).id("words")
+                text_editor(cx.bind(self.name, Msg.Name)).frame(height: 60)
+            }
+            .padding(8)
+        }
+    }
+}
+
+fun gallery() -> TestApp<Gallery, Msg, ()> {
+    return ui.test(Gallery { name: "" }, ()).size(400, 260)
+}
+
+#test
+async fun the_shape_follows_what_is_under_the_pointer() {
+    var a = gallery()
+    t.expect(a.cursor() == Cursor.Arrow)
+    await a.hover(by.id("name"))
+    t.expect(a.cursor() == Cursor.Text)
+    await a.hover(by.id("off"))
+    t.expect(a.cursor() == Cursor.Arrow)
+    await a.hover(by.label("Go"))
+    t.expect(a.cursor() == Cursor.Arrow)
+    await a.hover(by.label("Help"))
+    t.expect(a.cursor() == Cursor.Hand)
+    await a.hover(by.id("label"))
+    t.expect(a.cursor() == Cursor.Arrow)
+    await a.hover(by.id("aim"))
+    t.expect(a.cursor() == Cursor.Crosshair)
+    await a.hover(by.id("words"))
+    t.expect(a.cursor() == Cursor.Text)
+    await a.hover(by.role(Role.TextArea))
+    t.expect(a.cursor() == Cursor.Text)
+    // the split's divider, at 150 points (its hit area 4 points each side)
+    await a.send(Event.PointerMove(151.0, 200.0))
+    t.expect(a.cursor() == Cursor.ResizeHorizontal)
+}
+
+// A headless window's run: the frame takes the theme's colours, the shape
+// is given to the window when it changes, the clipboard works.
+#test
+async fun a_run_tints_its_frame_and_gives_the_shape() {
+    var w = window.headless(400, 260, 1.0)
+    // over the field (its box is 8,36 134x29), a click,
+    // ctrl+a and ctrl+c
+    let ctrl = Modifiers { shift: false, ctrl: true, alt: false, meta: false }
+    w.inject(Event.PointerMove(60.0, 50.0))
+    w.inject(Event.PointerButton(Button.Left, true, 60.0, 50.0))
+    w.inject(Event.PointerButton(Button.Left, false, 60.0, 50.0))
+    w.inject(Event.Text("copied"))
+    w.inject(Event.Key(Key.Char('a'), ctrl, true))
+    w.inject(Event.Key(Key.Char('c'), ctrl, true))
+    let first: [Msg] = []
+    let (end, after) = await ui.run_on(Gallery { name: "" }, (), ui.options().theme(dark()), first, w)
+    t.expect_eq(end.name, "copied")
+    t.expect(after.cursor() == Cursor.Text)
+    let f = after.frame_colors()
+    t.expect(f.dark)
+    t.expect(f == ui.frame_colors_of(dark()))
+    var back = after
+    t.expect(await back.clipboard() == Ok("copied"))
+    // the system's frame kept
+    var w2 = window.headless(400, 260, 1.0)
+    let (_, after2) = await ui.run_on(Gallery { name: "" }, (), ui.options().theme(dark()).system_frame(), first, w2)
+    t.expect(!after2.frame_colors().dark)
+}
+
+// A drag: the move shape, not-allowed over a target that refuses.
+#test
+async fun a_drag_moves_and_a_refusal_is_not_allowed() {
+    var app = board_app()
+    await app.drag_over(by.id("t1"), by.id("doing"))
+    t.expect(app.cursor() == Cursor.Move)
+    await app.drop_held()
+    t.expect(app.cursor() != Cursor.Move)
+    await app.drag_over(by.id("t2"), by.id("done"))
+    t.expect(app.cursor() == Cursor.NotAllowed)
+    await app.drop_held()
+}

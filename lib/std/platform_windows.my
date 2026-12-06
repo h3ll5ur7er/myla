@@ -5931,7 +5931,8 @@ fun workers_started() {
 // its capacity (a power of two), the next record to take and the next to
 // put, how many were dropped while it was full, the picture and its size,
 // its BITMAPINFOHEADER (top-down), the class's name and the title (UTF-16),
-// the window's size with its frame, the module, the style, the thread.
+// the window's size with its frame, the module, the style, the thread, the
+// cursor asked for.
 
 const WB_HWND: int64 = 0
 const WB_STATE: int64 = 8
@@ -5953,7 +5954,10 @@ const WB_OUTER_H: int64 = 160
 const WB_INSTANCE: int64 = 168
 const WB_STYLE: int64 = 176
 const WB_THREAD: int64 = 184
-const WB_SIZE: int64 = 192
+// the cursor WM_SETCURSOR shows in the client area, 0 for the class's
+// (MYLA-1141)
+const WB_CURSOR: int64 = 192
+const WB_SIZE: int64 = 200
 // a record's bytes, and the records a ring holds
 const WREC: int64 = 32
 const WRING: int64 = 1024
@@ -6294,4 +6298,126 @@ pub fun window_close(w: int64) {
     if r == 0 {
         window_free(w)
     }
+}
+
+// --- a window's cursor, the clipboard, the frame (MYLA-1141, MYLA-1140,
+// MYLA-1432) ---------------------------------------------------------------------
+
+// CF_UNICODETEXT, GMEM_MOVEABLE
+const CF_UNICODETEXT: int64 = 13
+const GMEM_MOVEABLE: int64 = 2
+
+// The pointer's shape over the window `w`'s client area: the system's
+// cursor `id` (IDC_ARROW, IDC_IBEAM, …, LoadCursorW's), which the window
+// procedure gives WM_SETCURSOR from the record (word 192). Shown at once
+// when the pointer is over the window: SetCursorPos to where it is makes
+// Windows ask again. 0, or minus the cause.
+pub fun window_set_cursor(w: int64, id: int64) -> int64 {
+    let c = __syscall(__rt_get("__imp_LoadCursorW"), 0, id, 0)
+    if c == 0 {
+        return failed()
+    }
+    __store_rel64(w + WB_CURSOR, c)
+    let pt = __alloc(8)
+    __store64(pt, 0)
+    if ok(__syscall(__rt_get("__imp_GetCursorPos"), pt, 0, 0)) {
+        // POINT by value: x and y in one register
+        let under = __syscall(__rt_get("__imp_WindowFromPoint"), __load64(pt), 0, 0)
+        if under == __load64(w + WB_HWND) {
+            let m = __syscall(__rt_get("__imp_SetCursorPos"), int32_at(pt), int32_at(pt + 4), 0)
+        }
+    }
+    __free(pt)
+    return 0
+}
+
+// The clipboard opened for the window `w` (OpenClipboard of its HWND):
+// whether it was; another program holding it open is the usual failure.
+fun clipboard_open(w: int64) -> bool {
+    return ok(__syscall(__rt_get("__imp_OpenClipboard"), __load64(w + WB_HWND), 0, 0))
+}
+
+fun clipboard_close() {
+    let c = __syscall(__rt_get("__imp_CloseClipboard"), 0, 0, 0)
+}
+
+// `text` on the clipboard as CF_UNICODETEXT (UTF-16, NUL-terminated, in
+// memory of GlobalAlloc's that the clipboard owns from then on), the
+// window `w` its owner: 0, minus WOULD_BLOCK when another program holds
+// the clipboard open (to try again), or minus the cause.
+pub fun window_set_clipboard(w: int64, text: str) -> int64 {
+    var units = units_of(text)
+    units.push(0)
+    let n = (units.len() as int64) * 2
+    let h = __syscall(__rt_get("__imp_GlobalAlloc"), GMEM_MOVEABLE, n, 0)
+    if h == 0 {
+        return failed()
+    }
+    let p = __syscall(__rt_get("__imp_GlobalLock"), h, 0, 0)
+    if p == 0 {
+        let f = failed()
+        let g = __syscall(__rt_get("__imp_GlobalFree"), h, 0, 0)
+        return f
+    }
+    let src = units_mem(units)
+    __copy_bytes(p, src, n)
+    __free(src)
+    let u = __syscall(__rt_get("__imp_GlobalUnlock"), h, 0, 0)
+    if !clipboard_open(w) {
+        let g = __syscall(__rt_get("__imp_GlobalFree"), h, 0, 0)
+        return -WOULD_BLOCK
+    }
+    var r: int64 = 0
+    if !ok(__syscall(__rt_get("__imp_EmptyClipboard"), 0, 0, 0)) {
+        r = failed()
+    } else if __syscall(__rt_get("__imp_SetClipboardData"), CF_UNICODETEXT, h, 0) == 0 {
+        r = failed()
+        if r == 0 {
+            r = -OTHER
+        }
+    }
+    if r != 0 {
+        let g = __syscall(__rt_get("__imp_GlobalFree"), h, 0, 0)
+    }
+    clipboard_close()
+    return r
+}
+
+// The clipboard's text (CF_UNICODETEXT, which Windows makes of the other
+// text formats too) as UTF-8, opened for the window `w`: 0 and the text
+// ("" when it holds none), minus WOULD_BLOCK when another program holds
+// it open (to try again), or minus the cause.
+pub fun window_clipboard(w: int64) -> (int64, str) {
+    if !clipboard_open(w) {
+        return (-WOULD_BLOCK, "")
+    }
+    var text = ""
+    let h = __syscall(__rt_get("__imp_GetClipboardData"), CF_UNICODETEXT, 0, 0)
+    if h != 0 {
+        let p = __syscall(__rt_get("__imp_GlobalLock"), h, 0, 0)
+        if p != 0 {
+            // up to its NUL, within the memory's size
+            let size = __syscall(__rt_get("__imp_GlobalSize"), h, 0, 0) / 2
+            var n: int64 = 0
+            while n < size && unit(p + 2 * n) != 0 {
+                n += 1
+            }
+            let units = units_at(p, n)
+            text = utf8_of(units, 0, units.len())
+            let u = __syscall(__rt_get("__imp_GlobalUnlock"), h, 0, 0)
+        }
+    }
+    clipboard_close()
+    return (0, text)
+}
+
+// The window `w`'s DWM attribute `attr` set to the 32-bit `value`
+// (DwmSetWindowAttribute): 0, or the HRESULT's low 32 bits (an older
+// Windows refuses the attributes it doesn't know).
+pub fun window_frame(w: int64, attr: int64, value: int64) -> int64 {
+    let v = __alloc(8)
+    __store64(v, value & LOW32)
+    let r = win_call(__rt_get("__imp_DwmSetWindowAttribute"), [__load64(w + WB_HWND), attr, v, 4])
+    __free(v)
+    return r & LOW32
 }

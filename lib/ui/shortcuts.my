@@ -22,7 +22,7 @@ from std.window import Key, Modifiers, no_modifiers, key_of_name, key_name
 from std.platform import TARGET
 from .view import View, Kind, Env, Role, Action, Mod, view_of, no_action
 from .layout import Engine, Node, Handler
-from .events import Interaction, find
+from .events import Interaction, find, EditCommand, edit_bit, edit_action
 from .controls import Part, part
 from .overlay import LayerSpec
 from .menu import ItemSpec, item
@@ -183,13 +183,15 @@ pub fun takes_own(h: Handler, k: Key, m: Modifiers) -> bool {
         Edit(_, _) => {
             if bare {
                 match k {
-                    F(_) | Enter | Escape | Tab | Insert | Unknown(_) => false
+                    F(_) | Enter | Escape | Tab | Unknown(_) => false
+                    // shift+Insert pastes
+                    Insert => m.shift
                     _ => true
                 }
             } else {
                 m.ctrl && !m.alt && !m.meta && match k {
                     Char(c) => c == 'a' || c == 'c' || c == 'x' || c == 'v' || c == 'z' || c == 'y'
-                    Left | Right | Home | End | Backspace | Delete => true
+                    Left | Right | Home | End | Backspace | Delete | Insert => true
                     _ => false
                 }
             }
@@ -272,6 +274,22 @@ pub fun shortcuts_of(list: [Command]) -> [Shortcut] {
 // A command: an id, a title, an action.
 pub fun command(id: str, title: str, action: Action) -> Command {
     return Command { id: id, title: title, action: action, chord: "", enabled: true }
+}
+
+// The editing commands of the focused text view (a field, an editor,
+// selected rich text: MYLA-1215), for a program's menu or palette, read
+// from the environment (`with_env((e) => menu_from(edit_commands(e)))`):
+// `edit.cut`, `edit.copy`, `edit.paste`, `edit.select_all`, each enabled
+// as the view can (none of the clipboard's where the window has none).
+pub fun edit_commands(e: Env) -> [Command] {
+    let port = e.edit
+    let on = (c: EditCommand) => (port.can & edit_bit(c)) != 0
+    return [
+        command("edit.cut", "Cut", edit_action(port, .Cut)).shortcut("ctrl+x").enabled(on(.Cut)),
+        command("edit.copy", "Copy", edit_action(port, .Copy)).shortcut("ctrl+c").enabled(on(.Copy)),
+        command("edit.paste", "Paste", edit_action(port, .Paste)).shortcut("ctrl+v").enabled(on(.Paste)),
+        command("edit.select_all", "Select all", edit_action(port, .SelectAll)).shortcut("ctrl+a").enabled(on(.SelectAll)),
+    ]
 }
 
 impl Command {

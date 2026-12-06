@@ -33,7 +33,7 @@ from .element import Matcher
 from .events import Interaction, hit, find
 from .controls import Part, part
 from .scroll import ScrollState, ScrollAxes, fresh_state, clamped
-from .list import ListSpec
+from .list import ListSpec, info_of, insertion_at, row_top
 from .app import Model
 from .test import TestApp
 from .by import Query
@@ -393,7 +393,6 @@ impl Engine {
             }
             return (st, -1)
         }
-        let h = spec.row_height as float
         // near an edge: scrolled by the time since the last frame
         if !w.keyboard && w.px >= cur.x && w.px < cur.max_x() {
             let up = (cur.y + EDGE - w.py).min(EDGE + 16.0)
@@ -416,7 +415,7 @@ impl Engine {
         if !w.accepted {
             return (st, -1)
         }
-        let gap = if w.keyboard { w.index.clamp(0, spec.count) } else { insertion_index(st, h, spec.count, w.py) }
+        let gap = if w.keyboard { w.index.clamp(0, spec.count) } else { insertion_at(self.scroll, eid, info_of(spec), st, w.py) }
         self.scroll.dnd.index = gap
         return (st, gap)
     }
@@ -490,7 +489,7 @@ impl Interaction {
                 if let Some(st) = self.scroll.states.get(w.over_list) {
                     if let Some(info) = self.scroll.lists.get(w.over_list) {
                         x = st.view.x + INSET
-                        y = st.view.y + (w.index as float) * info.height - st.y - src.rect.height / 2.0
+                        y = st.view.y + row_top(self.scroll, w.over_list, info, w.index) - st.y - src.rect.height / 2.0
                     }
                 }
             }
@@ -698,7 +697,7 @@ impl Interaction {
         let Some(info) = self.scroll.lists.get(list) else {
             return -1
         }
-        return insertion_index(st, info.height, info.count, y)
+        return insertion_at(self.scroll, list, info, st, y)
     }
 
     fun drag_move(var self, nodes: [Node], x: float, y: float) {
@@ -952,7 +951,7 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
                     if let Some(info) = sw.lists.get(n.eid) {
                         found = true
                         x = st.view.center().x
-                        y = (st.view.y + (index as float) * info.height - st.y).clamp(st.view.y + 1.0, st.view.max_y() - 1.0)
+                        y = (st.view.y + row_top(sw, n.eid, info, index) - st.y).clamp(st.view.y + 1.0, st.view.max_y() - 1.0)
                     }
                 }
             }

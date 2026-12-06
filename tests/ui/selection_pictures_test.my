@@ -1,0 +1,92 @@
+// Selected rich text's pictures (MYLA-1333, MYLA-1216), natively only
+// (tests/burn/test_ui.py's NATIVE_ONLY): a word selected by a double
+// click, a selection from a paragraph across another into a list, and one
+// across a table's cells; with the test font and the carried font, light
+// and dark, at scales 1 and 2. `build/myla test
+// tests/ui/selection_pictures_test.my --stdlib lib --native`;
+// `MYLA_PIN_PICTURES=1` accepts new pictures.
+
+import ui
+from ui import by, Model, Context, Job, View, TestApp, Theme, light, dark, markdown
+
+const PAGE: str = "## Selecting\n\nA first paragraph, long enough to wrap onto a second line of the page.\n\nA second one with **bold** and `code`.\n\n- one item\n- [ ] a task\n\n| Name | Count |\n|:--|--:|\n| apples | 12 |\n| pears | 3 |\n"
+
+struct Doc {
+    source: str,
+}
+
+impl Model<str, ()> for Doc {
+    fun update(var self, msg: str, cx: Context<str, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<str, ()>) -> View {
+        return markdown(self.source)
+            .fill(alignment: .TopLeading)
+            .background(.Window)
+    }
+}
+
+fun page(th: Theme, k: float, carried: bool) -> TestApp<Doc, str, ()> {
+    let a = ui.test(Doc { source: PAGE }, ()).size(320, 360).scale(k).theme(th)
+    return if carried { a.typeface(ui.carried()) } else { a }
+}
+
+async fun word(a: TestApp<Doc, str, ()>) -> TestApp<Doc, str, ()> {
+    var t = a
+    let r = t.find(by.text("A second one with bold and code.")).rect
+    await t.pointer_drag(r.x + 60.0, r.y + 6.0, r.x + 60.0, r.y + 6.0, steps: 0, n: 2)
+    return t
+}
+
+async fun across(a: TestApp<Doc, str, ()>) -> TestApp<Doc, str, ()> {
+    var t = a
+    let r = t.find(by.text("A first paragraph, long enough to wrap onto a second line of the page.")).rect
+    let it = t.find(by.text("one item")).rect
+    await t.pointer_drag(r.x + 40.0, r.y + 6.0, it.x + 30.0, it.y + 6.0)
+    return t
+}
+
+async fun cells(a: TestApp<Doc, str, ()>) -> TestApp<Doc, str, ()> {
+    var t = a
+    let r = t.find(by.text("Name")).rect
+    let c = t.find(by.text("12")).rect
+    await t.pointer_drag(r.x + 1.0, r.y + 4.0, c.max_x(), c.y + 4.0)
+    return t
+}
+
+#test
+async fun a_word_double_clicked_light_1x() {
+    var a = await word(page(light(), 1.0, false))
+    a.expect_picture("tests/ui/pictures/select-word-light-1x.png")
+}
+
+#test
+async fun a_word_double_clicked_carried_dark_2x() {
+    var a = await word(page(dark(), 2.0, true))
+    a.expect_picture("tests/ui/pictures/select-word-carried-dark-2x.png")
+}
+
+#test
+async fun across_paragraphs_into_a_list_light_2x() {
+    var a = await across(page(light(), 2.0, false))
+    a.expect_picture("tests/ui/pictures/select-across-light-2x.png")
+}
+
+#test
+async fun across_paragraphs_into_a_list_carried_light_1x() {
+    var a = await across(page(light(), 1.0, true))
+    a.expect_picture("tests/ui/pictures/select-across-carried-light-1x.png")
+}
+
+#test
+async fun a_table_s_cells_dark_1x() {
+    var a = await cells(page(dark(), 1.0, false))
+    a.expect_picture("tests/ui/pictures/select-table-dark-1x.png")
+}
+
+#test
+async fun a_table_s_cells_carried_light_2x() {
+    var a = await cells(page(light(), 2.0, true))
+    a.expect_picture("tests/ui/pictures/select-table-carried-light-2x.png")
+}

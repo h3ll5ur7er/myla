@@ -16,10 +16,14 @@
 //   same on every target, where `#test` checks them; on a target other
 //   than Windows std.platform's `window_*` functions are `UNSUPPORTED`.
 //
-// Not here (their own tasks): the clipboard, the cursor's shape, input
-// methods, drag and drop (MYLA-1140 to MYLA-1143).
+// - The clipboard as CF_UNICODETEXT (`Win.set_clipboard`, `Win.clipboard`,
+//   MYLA-1140), the cursor WM_SETCURSOR shows (`Win.set_cursor`,
+//   MYLA-1141), the frame's DWM attributes (`Win.frame`, MYLA-1432).
+//
+// Not here (their own tasks): input methods, drag and drop (MYLA-1142,
+// MYLA-1143).
 
-from .image import Image, Image8, Rect, Layout
+from .image import Image, Image8, Rect, Layout, Color
 import .image as image
 import .platform as os
 from .ioerror import IoError
@@ -55,6 +59,45 @@ pub const MOD_CTRL: int64 = 2
 pub const MOD_ALT: int64 = 4
 pub const MOD_META: int64 = 8
 pub const MOD_CAPS: int64 = 16
+
+// The DWM attributes of the frame (dwmapi.h): a dark title bar (20; 19
+// before Windows 10's 20H1), and on Windows 11 the border's, the title
+// bar's and its text's colours; DWMWA_COLOR_DEFAULT puts the system's back.
+pub const DWMWA_USE_IMMERSIVE_DARK_MODE: int64 = 20
+pub const DWMWA_DARK_MODE_BEFORE_20H1: int64 = 19
+pub const DWMWA_BORDER_COLOR: int64 = 34
+pub const DWMWA_CAPTION_COLOR: int64 = 35
+pub const DWMWA_TEXT_COLOR: int64 = 36
+pub const DWMWA_COLOR_DEFAULT: int64 = 4294967295i64
+
+// The system cursor (IDC_*, winuser.h) of a shape's number, in std.window's
+// `Cursor` order: arrow, I-beam, hand, size WE, size NS, size NWSE, size
+// NESW, size all, no, wait, app starting (busy but answering), cross.
+#test(0)[32512i64]
+#test(1)[32513i64]
+#test(2)[32649i64]
+#test(5)[32642i64]
+#test(10)[32650i64]
+#test(11)[32515i64]
+#test(99)[32512i64]
+pub fun cursor_id(shape: int) -> int64 {
+    let ids = [32512i64, 32513i64, 32649i64, 32644i64, 32645i64, 32642i64, 32643i64, 32646i64, 32648i64, 32514i64, 32650i64,
+               32515i64]
+    if shape < 0 || shape >= ids.len() {
+        return 32512
+    }
+    return ids[shape]
+}
+
+// A colour as a COLORREF (0x00BBGGRR), or DWMWA_COLOR_DEFAULT for none.
+#test(Some(Color { r: 1u8, g: 2u8, b: 3u8, a: 255u8 }))[197121i64]
+#test(None)[4294967295i64]
+pub fun colorref(c: Option<Color>) -> int64 {
+    return match c {
+        Some(k) => (k.r as int64) | ((k.g as int64) << 8) | ((k.b as int64) << 16)
+        None => DWMWA_COLOR_DEFAULT
+    }
+}
 
 // A wheel's notch (WHEEL_DELTA).
 const NOTCH: float = 120.0
@@ -342,6 +385,42 @@ impl Win {
         os.window_close(self.rec)
         __close(self.fd as int32)
         self.rec = 0
+    }
+
+    // The system cursor `id` (`cursor_id`'s) shown over the client area:
+    // 0, or minus a cause.
+    fun set_cursor(self, id: int64) -> int64 {
+        if self.rec == 0 {
+            return -os.BAD_HANDLE
+        }
+        return os.window_set_cursor(self.rec, id)
+    }
+
+    // `text` on the clipboard, this window its owner: 0, minus WOULD_BLOCK
+    // while another program holds the clipboard open, or minus a cause.
+    fun set_clipboard(self, text: str) -> int64 {
+        if self.rec == 0 {
+            return -os.BAD_HANDLE
+        }
+        return os.window_set_clipboard(self.rec, text)
+    }
+
+    // The clipboard's text: 0 and the text, minus WOULD_BLOCK while another
+    // program holds it open, or minus a cause.
+    fun clipboard(self) -> (int64, str) {
+        if self.rec == 0 {
+            return (-os.BAD_HANDLE, "")
+        }
+        return os.window_clipboard(self.rec)
+    }
+
+    // The frame's DWM attribute `attr` set to `value`: 0, or the system's
+    // error (an older Windows refuses what it doesn't know).
+    fun frame(self, attr: int64, value: int64) -> int64 {
+        if self.rec == 0 {
+            return -os.BAD_HANDLE
+        }
+        return os.window_frame(self.rec, attr, value)
     }
 
     // The system's id of the window (its HWND).

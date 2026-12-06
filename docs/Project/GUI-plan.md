@@ -41,6 +41,39 @@ The framework's core was built in round 9 ([[MYLA-1182]] to [[MYLA-1185]], at `7
 - **Jobs** run in the run's `task.group` as `job`, `keyed_job` (the latest wins) and `cx.perform`, not through `task.workers`; under the test driver they run only in `settle()` (D355).
 - **Not built yet:** state that belongs to a view (decisions 3 and 4, with private fields, [[MYLA-433]]), tier 3's `view` declaration, scroll views and lists ([[MYLA-1187]]), most controls ([[MYLA-1186]]), named styles and the platform look, animation, level 5 of testing (the automation server), record and replay, accessibility, input methods; the targets past X11 and Windows' user32 (decision 7).
 
+## Where the plan stands (2026-12-06)
+
+Read again at the owner's request, after rounds 8 to 10, the editor plan and Genbeya Lite ([[Project/Follow-up-plan]], [[Project/Editor-plan]], [[Project/Genbeya-lite]]). What was built is on [[Architecture/UI]]; this section only maps the plan onto it.
+
+| The plan's phase | State |
+| --- | --- |
+| 1. Decisions and prerequisites | Done: decisions 1 to 8 taken (D314 to D321, D349 to D355); tier 1 and tier 2 of the grammar built; tier 3 (a `view` declaration) not |
+| 2. The declarative core | Done and well past it: views, layout, the element tree, events, focus, the semantic tree, controls with styles as functions, a text field and editor, styled text and Markdown, scroll views, lists, grids, overlays, shortcuts and commands, drag and drop, split panes, tabs, a tree, components by `cx.map`; a carried font (D381) |
+| 3. The display list and the interpreter | Done differently: damage and a display list exist; `myla run` builds (D349) instead of a display-list primitive; interpreted, a UI is for tests only |
+| 4. The first window: X11 | Done, and run by the owner under WSL |
+| 5. Windows, then the browser | Windows done and run by the owner. The browser: designed (D344, D345), probed, `lib/ui` runs headless on wasm32; the window in a page is not built ([[MYLA-1145]], [[MYLA-1146]]) |
+| 6. Later | Not started: Wayland, macOS ([[MYLA-164]]), the system's accessibility interface, input methods, animation beyond the caret and the progress bar, a GPU renderer |
+
+**Of the subpages:**
+
+- *Testing and automation*: levels 1 to 4 built (model, view, interaction, pictures), level 5 for one program (Genbeya Lite serves the preview's protocol on its own model, D377); the general automation server ([[MYLA-1282]]), record and replay, the audit (unlabelled controls, contrast) and the "every view at every size" generator are open. The preview in VS Code ([[Project/Editor-plan]]) wasn't in the plan and is built.
+- *Styling*: the theme's tokens, inherited attributes and control styles built (D357); named styles, the platform look and animated style changes open; a theme naming its font families is [[MYLA-1415]].
+- *Data bindings*: bindings with conversions built; validation and formatting helpers, and undo as a framework service, open (the editor has its own undo).
+- *Concurrency*: built as planned (one UI task, an inbox, jobs in a group, a waker, D354, D361).
+- *Dependency injection*: the record of functions beside the model is what is used (`cx.deps`); context parameters (the page's proposal A) not decided.
+- *Gaps*: L5 (named arguments) closed; L1 (type-erased storage), with it state that belongs to a view, and private fields ([[MYLA-433]]) open by the owner's choice, and Genbeya Lite collected the evidence for them ([[MYLA-1324]], [[MYLA-1365]]); L6's embedding is [[MYLA-1410]]; R2 (a host-driven loop on wasm) is the browser's open half; R3 (bulk memory) closed by `list.copy_within` (D379); the clipboard ([[MYLA-1042]], [[MYLA-1140]], [[MYLA-1215]]) and pointer shapes ([[MYLA-1219]]) open.
+
+**The browser.** The plan covers it as a target (decision 7, phase 5, [[Project/GUI-plan/Gaps#r2-a-host-driven-loop-on-wasm]], the Platforms table of [[Project/GUI-plan/Architecture]]), not the website's playground. The VS Code preview is not a step toward it: its webview only shows pictures that a natively built program sends over a pipe. What a page needs is std.window's canvas backend and loop ([[MYLA-1145]], [[MYLA-1146]]); the playground interprets programs, which is far too slow for a UI, so the first use on the web is prebuilt examples as live demos, and editing a UI in the playground needs the compiler in the page.
+
+**A suggested order for what is open:**
+
+1. What a user meets first: the clipboard ([[MYLA-1042]], [[MYLA-1140]], [[MYLA-1215]]), pointer shapes ([[MYLA-1219]]), click counts ([[MYLA-1216]]), list rows of measured heights ([[MYLA-1226]]), and sizes that follow the font's metrics (the spacing found on 2026-12-06). With them, at the owner's request of the same day: the system's title bar tinted in the theme's colours where a platform allows ([[MYLA-1432]]).
+   *Built on 2026-12-06 (three lanes, merged and tested on the branch):* the clipboard, the pointer's shape and the frame's colours in std.window on X11 and Windows with a headless backend (D383, D384; the Windows half ran under Wine only until CI's runner has), copy, cut and paste with a default context menu, click counts, rich text that can be selected, pointer shapes over controls and the frame tinted from the theme in `lib/ui` (D386, D387), list rows of measured heights (D385) and sizes from the font's metrics (D382). Left of this step: sections and sticky headers ([[MYLA-1444]], [[MYLA-1445]]), X11's `PRIMARY` in lib/ui ([[MYLA-1456]]), the preview's cursor and clipboard in the VS Code panel ([[MYLA-1454]], [[MYLA-1455]]).
+2. The browser: [[MYLA-1145]], then [[MYLA-1146]] and live demos on the website.
+3. State that belongs to a view, with private fields: one design round (decisions 3 and 4, [[MYLA-433]], tier 3), now that there is a program that shows what it would save.
+4. The automation server ([[MYLA-1282]]) with record and replay, then the system's accessibility interface on top of the same semantic tree.
+5. Animation and input methods, and a title bar of the program's own on a window without the system's frame ([[MYLA-1430]], [[MYLA-1431]]: the owner, 2026-12-06: "ultimately both, but first, tint is enough"); then Wayland and macOS; a GPU renderer last.
+
 ## The short answers
 
 **1. Planned tasks to finish first** ([[Project/GUI-plan/Prerequisites]]). Before any GUI code: round 7's review queue closed (the native memory and place-write bugs are in exactly the code shapes a view tree uses; the fixes are in master and wave A's proposals were accepted as D263 to D278, but the tasks still wait in review), the design round on what std is and how code is chosen per target ([[MYLA-245]]), leading-dot continuation ([[MYLA-589]]) and private fields ([[MYLA-433]]). Before the first real window: one Linux platform layer ([[MYLA-758]], built since and in review) and the poller in Myla's terms ([[MYLA-265]], [[MYLA-885]]). The C FFI ([[MYLA-166]]), macOS ([[MYLA-164]]) and wasm exports ([[MYLA-241]]) gate single platforms, not the start.

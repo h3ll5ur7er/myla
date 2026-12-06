@@ -1,0 +1,446 @@
+// Lists of rows of their own heights (MYLA-1226, the proposed D385): each
+// row measured as it is built, the rows not measured estimated, the first
+// row shown kept where it is when rows above it are measured, the end
+// reached, items inserted above the view, on both runners. The numbers at
+// 100,000 rows are measured_list_bench.my's (natively).
+
+import std.test as t
+from std.window import Event, Key, Modifiers, modifiers, no_modifiers
+import ui
+from ui import by, Model, Context, Job, View, Role, vstack, text
+from ui.element import Element
+from ui.layout import Node
+from ui.list import list
+
+#derive(Eq)
+pub struct Item {
+    id: int,
+    name: str,
+}
+
+#derive(Eq)
+enum MMsg { Select(str), SelectMany([str]), Move(str, int) }
+
+struct Tall {
+    items: [Item],
+    selected: str,
+    many: [str],
+    multiple: bool,
+    reorder: bool,
+    target: str,
+}
+
+fun items(n: int) -> [Item] {
+    var out: [Item] = []
+    for i in 0..n {
+        out.push(Item { id: i, name: f"Item {i}" })
+    }
+    return out
+}
+
+// Row `id`'s height: 20 to 60 points, by fives.
+#test(0)[20]
+#test(7)[40]
+fun height_of(id: int) -> int {
+    return 20 + 10 * (id % 5)
+}
+
+fun tall(n: int) -> Tall {
+    return Tall { items: items(n), selected: "", many: [], multiple: false, reorder: false, target: "" }
+}
+
+impl Model<MMsg, ()> for Tall {
+    fun update(var self, msg: MMsg, cx: Context<MMsg, ()>) -> [Job] {
+        match msg {
+            Select(k) => { self.selected = k }
+            SelectMany(ks) => { self.many = ks }
+            Move(k, to) => {
+                var at = -1
+                for i in 0..self.items.len() {
+                    if f"{self.items[i].id}" == k {
+                        at = i
+                    }
+                }
+                if at >= 0 {
+                    let it = self.items[at]
+                    let gone = self.items.remove_at(at)
+                    self.items.insert(to, it)
+                }
+            }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<MMsg, ()>) -> View {
+        var l = list(self.items, (it) => it.id) { (it) =>
+            text(it.name)
+                .frame(height: height_of(it.id), alignment: .TopLeading)
+                .padding(h: 8, v: 0)
+        }
+        .row_height(estimated: 30)
+        .scroll_to(self.target)
+        if self.multiple {
+            l = l.selections(cx.bind(self.many, MMsg.SelectMany))
+        } else {
+            l = l.selection(cx.bind(self.selected, MMsg.Select))
+        }
+        if self.reorder {
+            l = l.reorderable((k, to) => cx.send(MMsg.Move(k, to)))
+        }
+        return vstack(spacing: 0) {
+            text("Header")
+            l.id("list").frame(width: 200, height: 150)
+        }
+        .frame(width: 220, height: 200, alignment: .TopLeading)
+    }
+}
+
+fun app_of(m: Tall) -> ui.TestApp<Tall, MMsg, ()> {
+    return ui.test(m, ()).size(220, 200)
+}
+
+fun offset(a: ui.TestApp<Tall, MMsg, ()>) -> str {
+    var app = a
+    return app.find(by.id("list")).value
+}
+
+fun count(e: Element) -> int {
+    var n = 1
+    for k in e.kids {
+        n += count(k)
+    }
+    return n
+}
+
+fun alive(a: ui.TestApp<Tall, MMsg, ()>) -> int {
+    var app = a
+    app.fresh()
+    return count(app.rt.element)
+}
+
+// The rows built: their element, label (the text inside) and box.
+fun rows(a: ui.TestApp<Tall, MMsg, ()>) -> [Node] {
+    var app = a
+    app.fresh()
+    var out: [Node] = []
+    for n in app.rt.nodes {
+        if n.role == Role.Row {
+            out.push(n)
+        }
+    }
+    return out
+}
+
+// The height of the list's content, as its scroll bar shows it.
+fun content(a: ui.TestApp<Tall, MMsg, ()>) -> float {
+    var app = a
+    app.fresh()
+    for n in app.rt.nodes {
+        if n.role == Role.List {
+            return app.rt.ui.scroll.states.get(n.eid).expect("the list's state").content.height
+        }
+    }
+    return -1.0
+}
+
+// The list's viewport.
+fun viewport(a: ui.TestApp<Tall, MMsg, ()>) -> ui.Rect {
+    var app = a
+    return app.find(by.id("list")).rect
+}
+
+// The first row the viewport shows: its element and its top on the screen.
+fun first_shown(a: ui.TestApp<Tall, MMsg, ()>) -> (int, float) {
+    let vp = viewport(a)
+    for n in rows(a) {
+        if n.rect.max_y() > vp.y {
+            return (n.eid, n.rect.y)
+        }
+    }
+    return (0, 0.0)
+}
+
+// The top of the row `eid` on the screen (-1e9: not built).
+fun top_of(a: ui.TestApp<Tall, MMsg, ()>, eid: int) -> float {
+    for n in rows(a) {
+        if n.eid == eid {
+            return n.rect.y
+        }
+    }
+    return -1000000000.0
+}
+
+#test
+async fun each_row_takes_its_own_height() {
+    let app = app_of(tall(1000))
+    let rs = rows(app)
+    // 150 points: rows of 20, 30, 40, 50 and 60 (0 to 4) fill 200, so five
+    // are shown, and two more below; the first frame built the rows its
+    // estimate showed (two rows measured: 25 points a row), two more
+    t.expect_eq(rs.len(), 9)
+    var y = 17.0
+    for i in 0..rs.len() {
+        t.expect_eq(rs[i].rect.y, y)
+        t.expect_eq(rs[i].rect.height, height_of(i) as float)
+        y += height_of(i) as float
+    }
+    // the content: nine rows measured (340 points) and 991 of their mean,
+    // 38 on whole pixels
+    t.expect_eq(content(app), 340.0 + 991.0 * 38.0)
+    // scrolled a notch: five shown, two more each way
+    var b = app
+    await b.scroll(by.id("list"), 0.0, 1.0)
+    t.expect_eq(rows(b).len(), 7)
+}
+
+#test
+async fun only_the_rows_shown_are_built() {
+    var small = app_of(tall(1000))
+    var big = app_of(tall(20000))
+    t.expect_eq(alive(small), alive(big))
+    // the first frame builds two rows more than the rows shown need (see
+    // above), then the rows shown and two each way
+    let before = alive(big)
+    await big.scroll(by.id("list"), 0.0, 3.0)
+    let after = alive(big)
+    t.expect(after <= before)
+    await big.scroll(by.id("list"), 0.0, 3000.0)
+    t.expect(alive(big) <= before)
+    await big.scroll(by.id("list"), 0.0, 100000.0)
+    t.expect(alive(big) <= before)
+    t.expect(big.exists(by.text("Item 19999")))
+}
+
+#test
+async fun the_first_row_shown_stays_put_when_rows_above_are_measured() {
+    var app = app_of(tall(1000))
+    // down slowly: each notch moves what is shown by 40 points
+    for i in 0..8 {
+        let (eid, y) = first_shown(app)
+        await app.scroll(by.id("list"), 0.0, 1.0)
+        t.expect_eq(top_of(app, eid), y - 40.0)
+    }
+    // a jump to the middle, where nothing is measured
+    await app.scroll(by.id("list"), 0.0, 400.0)
+    let (mid, _) = first_shown(app)
+    t.expect(mid > 0)
+    // then up slowly: every row above it is measured as it comes in, and
+    // corrected from the estimate, yet what is shown moves 40 points a
+    // notch
+    for i in 0..10 {
+        let (eid, y) = first_shown(app)
+        await app.scroll(by.id("list"), 0.0, -1.0)
+        t.expect_eq(top_of(app, eid), y + 40.0)
+    }
+}
+
+#test
+async fun a_jump_to_the_end_lands_at_the_end() {
+    var app = app_of(tall(1000))
+    await app.scroll(by.id("list"), 0.0, 100000.0)
+    let rs = rows(app)
+    let vp = viewport(app)
+    // the last row's bottom is the viewport's
+    t.expect_eq(rs[^1].rect.max_y(), vp.max_y())
+    t.expect(app.exists(by.text("Item 999")))
+    // and the content is what the rows measured and estimated make
+    await app.scroll(by.id("list"), 0.0, -1.0)
+    await app.scroll(by.id("list"), 0.0, 1.0)
+    t.expect_eq(rows(app)[^1].rect.max_y(), vp.max_y())
+}
+
+#test
+async fun an_insert_above_keeps_what_is_shown() {
+    var app = app_of(tall(1000))
+    await app.scroll(by.id("list"), 0.0, 5.0)
+    let (eid, y) = first_shown(app)
+    var m = app.rt.model
+    m.items.insert(0, Item { id: 5000, name: "New" })
+    app.rt.model = m
+    app.rt.model_dirty = true
+    t.expect(first_shown(app) == (eid, y))
+    // and two removed above
+    let a = m.items.remove_at(1)
+    let b = m.items.remove_at(0)
+    app.rt.model = m
+    app.rt.model_dirty = true
+    t.expect(first_shown(app) == (eid, y))
+}
+
+// ---- drag-reorder -----------------------------------------------------------------
+
+#test
+async fun a_dragged_row_opens_a_gap_of_its_height() {
+    var m = tall(100)
+    m.reorder = true
+    var app = app_of(m)
+    // rows' tops 0, 20, 50, 90, 140: row 1 (30 high) held over the
+    // boundary above row 4
+    await app.drag_over_index(by.text("Item 1"), by.id("list"), 4)
+    t.expect_eq(app.find(by.text("Item 4")).rect.y, 17.0 + 140.0 + 30.0)
+    t.expect_eq(app.find(by.text("Item 3")).rect.y, 17.0 + 90.0)
+    await app.drop_held()
+    var ids: [int] = []
+    for it in app.model().items[:5] {
+        ids.push(it.id)
+    }
+    t.expect(ids == [0, 2, 3, 1, 4])
+    // the heights follow the rows: row 1 is now the fourth, 30 high
+    t.expect_eq(app.find(by.text("Item 1")).rect.y, 17.0 + 20.0 + 40.0 + 50.0)
+    t.expect_eq(app.find(by.text("Item 4")).rect.y, 17.0 + 140.0)
+}
+
+#test
+async fun the_keys_move_a_row_too() {
+    var m = tall(100)
+    m.reorder = true
+    var app = app_of(m)
+    await app.press(by.text("Item 0"))
+    await app.key(Key.Char(' '))
+    await app.key(Key.Down)
+    await app.key(Key.Down)
+    await app.key(Key.Enter)
+    t.expect_eq(app.model().items[1].id, 0)
+}
+
+// ---- a tree -----------------------------------------------------------------------
+
+struct Grove {
+    open: [str],
+}
+
+impl Model<str, ()> for Grove {
+    fun update(var self, msg: str, cx: Context<str, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<str, ()>) -> View {
+        var rs: [int] = []
+        for i in 0..200 {
+            rs.push(i)
+        }
+        let kids = (n: int) => if n < 1000 { [1000 + 3 * n, 1001 + 3 * n, 1002 + 3 * n] } else { [] }
+        return ui.tree(rs, kids, (n) => n) { (n) => text(f"Node {n}").frame(height: height_of(n), alignment: .TopLeading) }
+            .row_height(estimated: 30)
+            .expansion(ui.constant(self.open))
+            .id("grove")
+            .frame(width: 200, height: 150)
+    }
+}
+
+#test
+async fun a_tree_of_measured_rows_keeps_what_is_shown_when_a_node_above_opens() {
+    var app = ui.test(Grove { open: [] }, ()).size(200, 150)
+    await app.scroll(by.id("grove"), 0.0, 3.0)
+    app.fresh()
+    var before: (int, float) = (0, 0.0)
+    var found = false
+    for n in app.rt.nodes {
+        if !found && n.role == Role.Row && n.rect.max_y() > 0.0 {
+            before = (n.eid, n.rect.y)
+            found = true
+        }
+    }
+    // root 0, above the view, opens: three rows come in above
+    var m = app.rt.model
+    m.open = ["0"]
+    app.rt.model = m
+    app.rt.model_dirty = true
+    app.fresh()
+    var after: (int, float) = (0, 0.0)
+    found = false
+    for n in app.rt.nodes {
+        if !found && n.role == Role.Row && n.rect.max_y() > 0.0 {
+            after = (n.eid, n.rect.y)
+            found = true
+        }
+    }
+    t.expect(after == before)
+    // a row's height is its own: node 1001's (20 + 10 · 1), up there
+    t.expect(!app.exists(by.text("Node 1001")))
+    await app.scroll(by.id("grove"), 0.0, -10.0)
+    t.expect_eq(app.find(by.text("Node 1001")).rect.height, 30.0)
+}
+
+// ---- selection and keys -----------------------------------------------------------
+
+#test
+async fun keys_move_the_selection_and_keep_it_in_view() {
+    var app = app_of(tall(1000))
+    await app.press(by.text("Item 2"))
+    t.expect_eq(app.model().selected, "2")
+    // rows' tops: 0, 20, 50, 90, 140, 200 (20 high), 220, 250, 290 (50
+    // high), 340
+    for i in 0..3 {
+        await app.key(Key.Down)
+    }
+    t.expect_eq(app.model().selected, "5")
+    t.expect_eq(offset(app), "0,70")
+    await app.key(Key.Home)
+    t.expect_eq(app.model().selected, "0")
+    t.expect_eq(offset(app), "0,0")
+    // a page: the row a viewport's height (150) below the row's top
+    await app.key(Key.PageDown)
+    t.expect_eq(app.model().selected, "4")
+    await app.key(Key.PageDown)
+    t.expect_eq(app.model().selected, "8")
+    // row 8 (290 to 340) at the bottom
+    t.expect_eq(offset(app), "0,190")
+    // and back: the row a viewport above its bottom
+    await app.key(Key.PageUp)
+    t.expect_eq(app.model().selected, "4")
+    await app.key(Key.End)
+    t.expect_eq(app.model().selected, "999")
+    let rs = rows(app)
+    t.expect_eq(rs[^1].rect.max_y(), viewport(app).max_y())
+    t.expect_eq(rs[^1].value, "selected")
+    await app.key(Key.Up)
+    t.expect_eq(app.model().selected, "998")
+    await app.key(Key.Home)
+    t.expect_eq(offset(app), "0,0")
+}
+
+#test
+async fun a_selection_set_far_away_is_brought_into_view_once_measured() {
+    var app = app_of(tall(1000))
+    // the program selects row 503 (50 high): not measured yet
+    var m = app.rt.model
+    m.selected = "503"
+    app.rt.model = m
+    app.rt.model_dirty = true
+    var found = false
+    let vp = viewport(app)
+    for r in rows(app) {
+        if r.value == "selected" {
+            found = true
+            // wholly in view
+            t.expect(r.rect.y >= vp.y && r.rect.max_y() <= vp.max_y())
+            t.expect_eq(r.rect.height, 50.0)
+        }
+    }
+    t.expect(found)
+}
+
+#test
+async fun several_selected_with_shift() {
+    var m = tall(100)
+    m.multiple = true
+    var app = app_of(m)
+    await app.press(by.text("Item 1"))
+    await app.key(Key.Down, modifiers(true, false, false, false))
+    await app.key(Key.Down, modifiers(true, false, false, false))
+    t.expect_eq(app.model().many.join(","), "1,2,3")
+}
+
+#test
+async fun scroll_to_brings_a_row_into_view() {
+    var app = app_of(tall(1000))
+    var m = app.rt.model
+    m.target = "700"
+    app.rt.model = m
+    app.rt.model_dirty = true
+    t.expect(app.exists(by.text("Item 700")))
+    let r = app.find(by.text("Item 700")).rect
+    let vp = viewport(app)
+    t.expect(r.y >= vp.y && r.max_y() <= vp.max_y())
+}

@@ -18,6 +18,7 @@ from .list import ListInfo
 from .textarea import TextWorld, text_world
 from .dnd import DragWorld, drag_world
 from .containers import PaneWorld, pane_world
+from .heights import RowHeights
 
 // Which ways a scroll view scrolls.
 #derive(Eq, Hash)
@@ -56,6 +57,8 @@ pub struct ScrollState {
 // the modifier keys held; `again` asks for a second layout when a list's
 // rows don't cover what it shows. `dnd` is a drag's state (ui/dnd.my),
 // `panes` the splits' and trees' (ui/containers.my): lent with the rest.
+// `heights` are the rows' heights of the lists of measured rows, by
+// element (ui/heights.my, MYLA-1226).
 pub struct ScrollWorld {
     states: [int: ScrollState],
     px: float,
@@ -72,11 +75,13 @@ pub struct ScrollWorld {
     text: TextWorld,
     dnd: DragWorld,
     panes: PaneWorld,
+    heights: [int: RowHeights],
 }
 
 pub fun scroll_world() -> ScrollWorld {
     return ScrollWorld { states: [:], px: -1.0, py: -1.0, drag: 0, drag_y: true, grab: 0.0, grab_offset: 0.0, hot: [],
-                         lists: [:], picks: [:], mods: no_modifiers(), again: false, text: text_world(), dnd: drag_world(), panes: pane_world() }
+                         lists: [:], picks: [:], mods: no_modifiers(), again: false, text: text_world(), dnd: drag_world(), panes: pane_world(),
+                         heights: [:] }
 }
 
 // A scroll view's node's handler: its element and offset (internal).
@@ -134,7 +139,8 @@ pub fun scroll_view(axes: ScrollAxes = ScrollAxes.Vertical, bars: bool = true, s
 
 impl View {
     // On a scroll view: brings the element with the id `id` (`.id(s)`) into
-    // view whenever `id` changes ("" for none).
+    // view whenever `id` changes ("" for none). On a list: the row whose
+    // key's text is `id`.
     fun scroll_to(self, id: str) -> View {
         var v = self
         match self.kind {
@@ -142,6 +148,11 @@ impl View {
                 var t = s
                 t.target = id
                 v.kind = Kind.Scroll(t, kids)
+            }
+            List(s, rows) => {
+                var t = s
+                t.target = id
+                v.kind = Kind.List(t, rows)
             }
             _ => {}
         }

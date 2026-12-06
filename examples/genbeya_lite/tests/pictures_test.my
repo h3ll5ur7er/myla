@@ -11,7 +11,7 @@ import ui
 from std.window import Event
 from ui import TestApp, Model, by, dark
 from app.headless import test_font
-from views.previews import sample_column, sample_sidebar, sample_pane, sample_tree, sample_app
+from views.previews import sample_column, sample_sidebar, sample_pane, sample_tree, sample_app, cards
 import views.sidebar as sidebar
 from views.board_previews import sample_bar, sample_search, sample_palette, sample_asking, refusing_column
 
@@ -144,5 +144,48 @@ async fun the_palette_and_the_alert_over_the_board() {
         p.expect_picture(pinned("palette"))
         var a = await sized(ui.test(sample_asking(), ()), 1280, 800)
         a.expect_picture(pinned("alert_done"))
+    }
+}
+
+// ---- in the font the tools carry (MYLA-1420) --------------------------------
+// The pictures above use the test font, which every layout was tuned with;
+// a window draws with Fira Code, wider and with taller lines, so its main
+// states and a card in each state are pinned in it too (`carried_*.png`).
+
+// `start` in the carried font, as `sized` makes it in the test font.
+async fun carried<S: Model<M, ()>, M>(start: TestApp<S, M, ()>, w: int, h: int) -> TestApp<S, M, ()> {
+    var t = start.typeface(ui.carried()).size(w, h).scale(2.0)
+    let first = t.picture()
+    await t.send(Event.Resize(w * 2, h * 2, 2.0))
+    return t
+}
+
+#test
+async fun the_window_in_the_carried_font_light_and_dark() {
+    if wanted() {
+        var t = await carried(ui.test(sample_app("tasks/Editor/DEMO-7.md", false), ()), 1280, 800)
+        t.expect_picture(pinned("carried_window"))
+        await t.press(by.label("Dark"))
+        t.expect_picture(pinned("carried_window_dark"))
+    }
+}
+
+#test
+async fun cards_in_the_carried_font_light_and_dark() {
+    if wanted() {
+        var t = await carried(ui.test(Still { view: cards() }, ()), 300, 600)
+        t.expect_picture(pinned("carried_cards"))
+        var d = await carried(ui.test(Still { view: cards() }, ()).theme(dark()), 300, 600)
+        d.expect_picture(pinned("carried_cards_dark"))
+    }
+}
+
+#test
+async fun a_task_and_the_search_in_the_carried_font() {
+    if wanted() {
+        var p = await carried(ui.test(sample_pane(), ()), 380, 560)
+        p.expect_picture(pinned("carried_task_pane"))
+        var s = await carried(ui.test(sample_search(), ()), 600, 320)
+        s.expect_picture(pinned("carried_search"))
     }
 }

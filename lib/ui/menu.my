@@ -16,7 +16,7 @@ from .theme import Color
 from .view import View, Kind, Env, Role, Action, view_of, vstack, hstack, text, spacer, empty, divider, button_view, no_action, with_env
 from .layout import Engine, Op, Handler
 from .element import Matcher
-from .events import Interaction
+from .events import Interaction, EditPort, EditCommand, edit_bit, edit_action
 from .controls import PickerState, Part, part, focus_ring, faded, lines_bounds
 from .overlay import LayerSpec, LayerKind, Placement, panel
 from .shortcuts import Shortcut, shortcut_title, parse_chord
@@ -29,6 +29,9 @@ pub struct MenuSpec {
     context: bool,
     sub: bool,
     keys: [Shortcut],
+    // the framework's own context menu of a text (Cut, Copy, Paste, Select
+    // all): a program's `.context_menu` around it replaces it
+    fallback: bool,
 }
 
 // An item's settings (internal): its title and action, its shortcut's
@@ -72,6 +75,29 @@ pub fun item(title: str, action: Action) -> View {
     return view_of(Kind.Layer(LayerSpec.Item(ItemSpec { title: title, action: action, chord: "", checked: false, sub: false, lit: false }), []))
 }
 
+// The framework's context menu of a text view around `v` (MYLA-1215):
+// Cut, Copy, Paste and Select all (`all`; else Copy and Select all, for
+// text that can't be edited), each enabled as `port.can` says, firing the
+// command on the focused text view. `v` itself without a runtime to take
+// the commands.
+pub fun text_menu(v: View, port: EditPort, all: bool) -> View {
+    if port.requests.is_none() {
+        return v
+    }
+    let off = (c: EditCommand) => (port.can & edit_bit(c)) == 0
+    var items: [View] = []
+    if all {
+        items.push(item("Cut", edit_action(port, .Cut)).shortcut("ctrl+x").disabled(off(.Cut)))
+    }
+    items.push(item("Copy", edit_action(port, .Copy)).shortcut("ctrl+c").disabled(off(.Copy)))
+    if all {
+        items.push(item("Paste", edit_action(port, .Paste)).shortcut("ctrl+v").disabled(off(.Paste)))
+    }
+    items.push(separator())
+    items.push(item("Select all", edit_action(port, .SelectAll)).shortcut("ctrl+a").disabled(off(.SelectAll)))
+    return v.edit_context_menu(items)
+}
+
 // A line between a menu's items.
 pub fun separator() -> View {
     return divider().padding(h: 8, v: 4)
@@ -94,20 +120,28 @@ pub fun menu_button(label: str, items: [View] = []) -> View {
         text(label)
         glyph(GlyphShape.ChevronDown).frame(width: 8, height: 8)
     }, no_action())
-    return view_of(Kind.Layer(LayerSpec.Menu(MenuSpec { context: false, sub: false, keys: keys_of_items(items) }), [anchor, menu_panel(items)]))
+    return view_of(Kind.Layer(LayerSpec.Menu(MenuSpec { context: false, sub: false, keys: keys_of_items(items), fallback: false }), [anchor, menu_panel(items)]))
 }
 
 // An item that opens a menu of `items` beside it.
 pub fun submenu(title: str, items: [View] = []) -> View {
     let anchor = view_of(Kind.Layer(LayerSpec.Item(ItemSpec { title: title, action: no_action(), chord: "", checked: false, sub: true, lit: false }), []))
-    return view_of(Kind.Layer(LayerSpec.Menu(MenuSpec { context: false, sub: true, keys: keys_of_items(items) }), [anchor, menu_panel(items)]))
+    return view_of(Kind.Layer(LayerSpec.Menu(MenuSpec { context: false, sub: true, keys: keys_of_items(items), fallback: false }), [anchor, menu_panel(items)]))
 }
 
 impl View {
     // A menu of `items` opened at the pointer by a secondary click on the
     // view, or by the menu key (or shift+F10) while the focus is inside it.
     fun context_menu(self, items: [View] = []) -> View {
-        return view_of(Kind.Layer(LayerSpec.Menu(MenuSpec { context: true, sub: false, keys: keys_of_items(items) }), [self, menu_panel(items)]))
+        return view_of(Kind.Layer(LayerSpec.Menu(MenuSpec { context: true, sub: false, keys: keys_of_items(items), fallback: false }), [self, menu_panel(items)]))
+    }
+
+    // The framework's context menu of a text view (internal, MYLA-1215):
+    // its items' shortcuts are shown, not registered (the view takes the
+    // keys itself), and a program's own `.context_menu` around the view
+    // replaces it.
+    fun edit_context_menu(self, items: [View]) -> View {
+        return view_of(Kind.Layer(LayerSpec.Menu(MenuSpec { context: true, sub: false, keys: [], fallback: true }), [self, menu_panel(items)]))
     }
 
     // On a menu item: a check mark before its title while `yes`.
@@ -153,7 +187,7 @@ pub fun menu_picker(s: PickerState) -> View {
             items.push(item(s.options[i], s.choose[i]).checked(i == s.selected))
         }
         let anchor = focus_ring(face, s.focused, r).on_tap(no_action())
-        let m = view_of(Kind.Layer(LayerSpec.Menu(MenuSpec { context: false, sub: false, keys: [] }), [anchor, menu_panel(items)]))
+        let m = view_of(Kind.Layer(LayerSpec.Menu(MenuSpec { context: false, sub: false, keys: [], fallback: false }), [anchor, menu_panel(items)]))
         let shown = s.label.text_content().len() > 0
         return faded(hstack(spacing: 8) {
             if shown {
@@ -201,7 +235,15 @@ impl Matcher {
     fun menu_view(self, v: View, spec: LayerSpec, eid: int, e: Env) -> View {
         match spec {
             Menu(m) => {
-                let kids = v.children()
+                var kids = v.children()
+                var v = v
+                if m.fallback && v.id.len() > 0 && kids.len() > 0 && kids[0].id.len() == 0 {
+                    // a text's own menu isn't an element of the tree: an id
+                    // set on it is the view's it wraps
+                    kids[0].id = v.id
+                    v.id = ""
+                    v = v.with_children(kids)
+                }
                 if !self.overlay.open.contains(eid) && kids.len() > 1 {
                     // closed: its items' shortcuts (in its spec) stand in
                     // for them

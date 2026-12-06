@@ -12,7 +12,14 @@
   them a surrogate pair, a button, the wheel, the pointer, a size, the
   close) printed by the program in order; then the close. And a window's
   waker (MYLA-1190): 1,000 wakes from another task none lost, before and
-  during the wait, on 1, 4 and 16 workers.
+  during the wait, on 1, 4 and 16 workers. And the clipboard, the cursor
+  and the frame (MYLA-1140, MYLA-1141, MYLA-1432): text round trips
+  through CF_UNICODETEXT (ASCII, non-ASCII past the BMP, empty, 1 MiB),
+  the selection apart, every cursor set and the DWM attributes asked for
+  without a failure, and the clipboard's text kept after the program that
+  set it exited, read by another.
+- `Imports` also: a program that sets the frame's colours imports
+  dwmapi.dll, a window that doesn't, doesn't.
 
 Posted messages don't change the keyboard's state, so the modifiers are
 none, and `TranslateMessage` may add a `text a` of its own for the key: the
@@ -88,6 +95,90 @@ async fun main() {
 }
 """
 
+# The clipboard, the cursor and the frame on Windows (MYLA-1140, MYLA-1141,
+# MYLA-1432): `all` by default; `set TEXT` sets the clipboard and exits;
+# `get` prints it. Under Wine the same lines (2026-12-06, lane W of step 1).
+CLIP_PROGRAM = """import std.window as window
+import std.image as image
+import std.process as process
+import std.checksum as checksum
+from std.window import Window, Cursor
+
+fun brief(r: Result<str, window.WindowError>) -> str {
+    return match r {
+        Ok(t) => {
+            let head = if t.len() <= 24 { t } else { t[0:12] }
+            f"{t.len()} bytes {checksum.crc32(t)} '{head}'"
+        }
+        Err(e) => f"error: {e}"
+    }
+}
+
+fun big(n: int) -> str {
+    var sb = StringBuilder()
+    var line = 0
+    while sb.len() < n - 40 {
+        sb.append(f"line {line} of the big text, grüße 😀\\r\\n")
+        line += 1
+    }
+    while sb.len() < n {
+        sb.append("x")
+    }
+    return sb.build()
+}
+
+#main
+async fun main() {
+    let args = process.args()
+    let mode = if args.len() > 1 { args[1] } else { "all" }
+    var w = match window.open("clipboard", 64, 32) {
+        Ok(w) => w
+        Err(e) => {
+            print(f"{e}")
+            return
+        }
+    }
+    if mode == "set" {
+        let r = await w.set_clipboard(args[2])
+        print(brief(match r { Ok(()) => Ok(args[2]), Err(e) => Err(e) }))
+        w.close()
+        return
+    }
+    if mode == "get" {
+        print(brief(await w.clipboard()))
+        w.close()
+        return
+    }
+    // the frame in a dark theme's colours, then back: nothing fails
+    w.set_frame_colors(true, caption: Some(image.rgb(32u8, 33u8, 36u8)), text: Some(image.rgb(230u8, 230u8, 230u8)),
+                       border: Some(image.rgb(80u8, 80u8, 90u8)))
+    w.set_frame_colors(false)
+    for c in [Cursor.Arrow, Cursor.Text, Cursor.Hand, Cursor.ResizeHorizontal, Cursor.ResizeVertical, Cursor.ResizeTopLeft,
+              Cursor.ResizeTopRight, Cursor.Move, Cursor.NotAllowed, Cursor.Wait, Cursor.Progress, Cursor.Crosshair, Cursor.Text] {
+        w.set_cursor(c)
+    }
+    print(f"cursor text {w.cursor() == Cursor.Text}")
+    for text in ["hello", "grüße, 世界 😀", "", big(1048576)] {
+        let r = await w.set_clipboard(text)
+        let got = await w.clipboard()
+        print(f"{brief(got)} {got == Ok(text)}")
+    }
+    let s = await w.set_selection("picked")
+    print(f"{brief(await w.selection())} / {brief(await w.clipboard())}")
+    w.close()
+    print(brief(await w.clipboard()))
+}
+"""
+CLIP_OUT = """cursor text true
+5 bytes 907060870 'hello' true
+20 bytes 307832350 'grüße, 世界 😀' true
+0 bytes 0 '' true
+1048576 bytes 2420661961 'line 0 of th' true
+6 bytes 294059985 'picked' / 1048576 bytes 2420661961 'line 0 of th'
+error: the window is closed
+"""
+CLIP_KEPT = "29 bytes 1223305016 'from another'\n"
+
 HELLO = 'fun main() {\n    print("hi")\n}\n'
 
 # (message, wParam, lParam) posted, in order
@@ -141,6 +232,14 @@ class Imports(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             dlls = self.build(tmp, HELLO)
             self.assertEqual(dlls, ["kernel32.dll"])
+
+    def test_the_frame_s_colours_import_dwmapi_and_only_they(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertNotIn("dwmapi.dll", self.build(tmp, PROGRAM))
+        with tempfile.TemporaryDirectory() as tmp:
+            dlls = self.build(tmp, CLIP_PROGRAM)
+            self.assertIn("dwmapi.dll", dlls)
+            self.assertIn("user32.dll", dlls)
 
 
 @unittest.skipUnless(ON_WINDOWS and CAN_BUILD_NATIVE, "a window of user32's needs Windows itself (CI's burn-windows job, D296)")
@@ -198,6 +297,22 @@ class OnWindows(unittest.TestCase):
                     proc = subprocess.run([exe], capture_output=True, text=True, encoding="utf-8", timeout=120,
                                           env=dict(env, MYLA_THREADS=threads))
                     self.assertEqual((proc.stdout.replace("\r\n", "\n"), proc.stderr, proc.returncode), (want, "", 0))
+
+    def test_the_clipboard_the_cursor_and_the_frame(self):
+        env = {k: v for k, v in os.environ.items() if k != "MYLA_WINDOW"}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_program(tmp, CLIP_PROGRAM)
+            exe = os.path.join(tmp, "prog.exe")
+            native_build(Program(path), exe)
+
+            def run(*args: str) -> tuple[str, str, int]:
+                proc = subprocess.run([exe, *args], capture_output=True, text=True, encoding="utf-8", timeout=120, env=env)
+                return proc.stdout.replace("\r\n", "\n"), proc.stderr, proc.returncode
+
+            self.assertEqual(run(), (CLIP_OUT, "", 0))
+            # the text outlives the program that set it (Windows keeps it)
+            self.assertEqual(run("set", "from another program: grüße"), (CLIP_KEPT, "", 0))
+            self.assertEqual(run("get"), (CLIP_KEPT, "", 0))
 
 
 if __name__ == "__main__":

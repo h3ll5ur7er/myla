@@ -144,6 +144,41 @@ fun a_markdown_page() {
     }
 }
 
+// A list and a tree whose rows take their default height, which comes
+// from the body font's line (MYLA-1420): 34 and 30 points here.
+struct Rows {
+    picked: str,
+}
+
+impl Model<Msg, ()> for Rows {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return hstack(spacing: 12, alignment: .Top) {
+            ui.list([1, 2, 3, 4, 5, 6], (i) => i) { (i) => hstack { text(f"Row {i}"); spacer(); text(f"{i * 7}").foreground(.SecondaryText) }.padding(h: 8, v: 0) }
+                .separators()
+                .selection(cx.bind("3", (s: str) => Msg.Press))
+                .frame(width: 200, height: 220)
+            ui.tree(["docs", "tasks"], (s: str) => if s == "docs" { ["docs/UI", "docs/Layout"] } else { [] }, (s: str) => s) { (s) => text(s) }
+                .expansion(cx.bind(["docs"], (ks: [str]) => Msg.Press))
+                .selection(cx.bind("docs/UI", (s: str) => Msg.Press))
+                .frame(width: 200, height: 220)
+        }
+        .padding(12)
+        .fill(alignment: .TopLeading)
+        .background(.Window)
+    }
+}
+
+#test
+fun a_list_and_a_tree() {
+    for (th, tn) in [(light(), "light"), (dark(), "dark")] {
+        check(carried(ui.test(Rows { picked: "" }, ()), 448, 244, th, 2.0), f"font-rows-{tn}-2x")
+    }
+}
+
 #test
 fun the_editor() {
     for (th, tn) in [(light(), "light"), (dark(), "dark")] {

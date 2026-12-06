@@ -9,9 +9,9 @@
 // requests (a drop, a move, open) are the app's to carry out.
 
 import ui
-from ui import Model, Context, Job, View, Color, DropState, DragPayload, DropInfo, vstack, hstack, text, spacer, list, item, separator, submenu, drop_zone
+from ui import Model, Context, Job, View, Color, DropState, DragPayload, DropInfo, vstack, hstack, text, spacer, list, item, separator, submenu, drop_zone, with_env
 from core.workflow import Verdict
-from views.card import CardInfo, CARD_HEIGHT, card
+from views.card import CardInfo, CardSize, card, card_size
 
 // The column's state: its workflow state, its cards (the parent sets them
 // when the tasks or the filter change), the keys of the selected cards,
@@ -53,8 +53,8 @@ pub fun column_of(status: str, cards: [CardInfo]) -> State {
     return State { status: status, cards: cards, selected: [], before: [], statuses: [], judge: anything, open: "" }
 }
 
-// A row's height: a card and the space between two.
-pub const ROW: int = CARD_HEIGHT + 8
+// The space around a card in its row: between two cards, twice this.
+pub const ROW_PAD: int = 4
 
 impl State {
     // Why the card open can't come here, "" when it can (or none is).
@@ -112,12 +112,16 @@ impl Model<Msg, ()> for State {
             }
             // its rows drag as tasks (Space on the list picks the selected
             // one up); their order is the files', so a drop in the column
-            // they are in changes nothing
-            list(self.cards, (c) => c.key) { (c) => self.row(c, sel.contains(c.key), cx) }
-                .row_height(ROW)
-                .selections(cx.bind(self.selected, Msg.Pick))
-                .reorderable((key, at) => ui.no_action(), kind: "task")
-                .id(f"column-{self.status}")
+            // they are in changes nothing. The cards' sizes come from the
+            // fonts where the column is (MYLA-1420).
+            with_env((e) => {
+                let size = card_size(e)
+                return list(self.cards, (c) => c.key) { (c) => self.row(c, sel.contains(c.key), size, cx) }
+                    .row_height(estimated: size.height + 2 * ROW_PAD)
+                    .selections(cx.bind(self.selected, Msg.Pick))
+                    .reorderable((key, at) => ui.no_action(), kind: "task")
+                    .id(f"column-{self.status}")
+            })
         }
         return drop_zone(accepts, dropped, (s) => looked(content, s, why))
             .id(f"drop-{self.status}")
@@ -126,11 +130,12 @@ impl Model<Msg, ()> for State {
 
 impl State {
     // A card in its row, with its menu.
-    fun row(self, c: CardInfo, selected: bool, cx: Context<Msg, ()>) -> View {
+    fun row(self, c: CardInfo, selected: bool, size: CardSize, cx: Context<Msg, ()>) -> View {
         let key = c.key
         let judge = self.judge
-        return card(c, selected)
-            .padding(h: 4, v: 4)
+        let id = c.id
+        return card(c, selected, size)
+            .padding(ROW_PAD)
             .context_menu() {
                 item("Open", cx.send(.Open(key)))
                 submenu("Move to") {
@@ -140,9 +145,9 @@ impl State {
                     }
                 }
                 separator()
-                // no clipboard yet (MYLA-1215)
-                item(f"Copy {c.id}", ui.no_action())
-                    .disabled()
+                // the id on the clipboard (MYLA-1215), through the runtime
+                // the environment names
+                ui.with_env((e) => item(f"Copy {id}", ui.copy_action(e, id)))
             }
     }
 }
