@@ -171,8 +171,10 @@ A text field keeps, by element, its text, its caret and selection (byte offsets 
 | `BLINK_NS: int64` | Half a blink: the caret shows 530 ms, then hides as long, from its last move |
 | `caret_x(st: FieldState, offset: int) -> float` | Where the caret before byte `offset` stands, in points from the text's start, by the field's last layout |
 | `offset_at(st: FieldState, x: float) -> int` | The offset a click at `x` points lands on |
+| `word_at(t: str, at: int) -> (int, int)` | The word a double click at byte `at` selects: the run of letters, digits and `_` around it, or of spaces, or of other characters (std.unicode has no UAX #29 word boundaries yet, [[MYLA-1453]]) |
+| `by_words(t: str, lo: int, hi: int, to: int) -> (int, int)` | The anchor and caret of a drag to `to` after a double click selected `lo` to `hi`: from that word to the word at the pointer |
 
-Not yet: the clipboard ([[MYLA-1215]]), double clicks ([[MYLA-1216]]), an action on Enter ([[MYLA-1220]]), more than one line.
+A double click selects a word, a triple click all (a secure field: all on a double click), a drag after a double click extends by words ([[MYLA-1216]]). ctrl+c, ctrl+x and ctrl+v (and ctrl+Insert, shift+Delete, shift+Insert) copy, cut and paste through the window's clipboard, a paste's line breaks and tabs turned into spaces; a secure field neither copies nor cuts, and pastes ([[MYLA-1215]]). A secondary click opens the field's own context menu (Cut, Copy, Paste, Select all), which a program's `.context_menu` around it replaces. Not yet: an action on Enter ([[MYLA-1220]]), more than one line.
 
 ## Scroll views and lists: `ui.scroll`, `ui.list`
 
@@ -214,7 +216,18 @@ Many lines of a binding's text ([[MYLA-1302]], [[Architecture/UI#the-text-editor
 | `rich_text(spans: [Span], on_link: (str) -> Action = ignore_link) -> View` | The spans broken into lines together, at std.unicode's line-break opportunities, a word longer than a line between clusters; each line's spans on one baseline. Role `Text` (its label the whole text); each link a `Link` node (its label the link's text, its value its target) that the pointer and Tab reach, a click and Enter firing `on_link(target)` |
 | `markdown(source: str, on_link: (str) -> Action = ignore_link, on_tick: (int) -> Action = ignore_tick) -> View` | A Markdown page that scrolls, of which only the rows that show are built: headings, paragraphs, emphasis, strong, strikethrough, code spans and fenced blocks (monospaced on a background), lists nested and numbered, task boxes (a `Toggle` labelled by its item, which fires `on_tick` with its line, from 1), quotes, rules, tables (columns sized by their content, cells wrapped), links, autolinks, `[[wiki links]]` (their target as written), `[TOC]` (the headings of levels 2 and 3, links to `#slug`), front matter as a code block, raw HTML as text |
 | `parse_markdown(source: str) -> [Block]` | The page as a tree: `enum Block { Heading(int, [Inline]), Para([Inline]), Code(str, [str]), Quote([Block]), List(bool, int, [Item]), Rule, Table([int], [[[Inline]]]), Html([str]), Toc }`, `struct Item { task: int, line: int, blocks: [Block] }`, `enum Inline { Text(str), Emph([Inline]), Strong([Inline]), Strike([Inline]), Code(str), Link(str, [Inline]), Wiki(str) }` |
+| `selectable(yes: bool = true)` | A method of `View`: whether the rich text inside can be selected with the pointer ([[MYLA-1333]]; it can by default, `false` turns it off). On a `text` view itself, `true` makes it a paragraph of one span that can be selected: plain text is a label and isn't selectable by default. `SELECTABLE` is the environment's key it sets |
 | `measured_rows(count: int, key: str, estimate: (int, float) -> float, build: (int) -> View, spacing: int = 0) -> View` | `count` rows that scroll, `build(i)` called only for those that show and two more each way; each measured at the view's width when built, `estimate(i, width)` standing in until then; the first row shown stays where it is while rows above it are measured; `key` names the rows (a change forgets the heights). Role `ScrollView` |
+**Selecting rich text** ([[MYLA-1333]], [[Architecture/UI#selecting-rich-text]]): a press and a drag select within a paragraph across its spans and, in a `markdown` page, across its paragraphs and blocks, rows not built included; a double click selects a word, a triple click a paragraph, shift and a click extend; ctrl+a in the focused page (or with nothing focused) selects all of it, ctrl+c copies. A click on a link still fires it (a press that moves selects from it), a task box still ticks, a draggable still drags. What is copied is the visible text: paragraphs and list items a line each, a table's cells separated by tabs, links as their text. A `markdown` page's context menu has Copy and Select all.
+
+| Item | Does |
+| --- | --- |
+| `struct TextPos { row: int, para: int, at: int }`, `text_pos(row: int, para: int, at: int) -> TextPos`, `pos_less(a: TextPos, b: TextPos) -> bool` | A place in a document of rich text: a page's row (0 for a paragraph alone), a paragraph of the row, a byte offset in it; `TextPos` prints as `row.para:at`; their order |
+| `paragraph_at(spans: [Span], on_link: (str) -> Action, row: int, para: int) -> View` | `rich_text` that is the paragraph `para` of the row `row` of its page's document (how `markdown` numbers its paragraphs) |
+| `document_rows(count: int, key: str, estimate: (int, float) -> float, build: (int) -> View, doc: DocText) -> View` | `measured_rows` that are one document: a selection goes across their paragraphs, its text from `doc` |
+| `struct DocText { count: int, paras: (int) -> [(str, str)] }` | A document's text by rows: row `i`'s paragraphs, each as what separates it from the one before (`"\n"`, a `"\t"` between a table's cells) and its text, from the parsed tree, so a selection over rows not built knows its text |
+| `doc_between(d: DocText, a: TextPos, b: TextPos, limit: int) -> str` | A document's text from `a` to `b`, at most about `limit` bytes |
+
 ## Overlays, menus and shortcuts: `ui.overlay`, `ui.menu`, `ui.shortcuts`, `ui.palette`
 
 Views above the window's content ([[MYLA-1303]], D372 and D373, proposed; [[Architecture/UI#overlays]]). A modifier on the view an overlay belongs to presents it while a binding is true (the framework sets it to false on Escape, a press outside a non-modal one, an alert's button); a menu opened by a button or a secondary click and a tooltip are the framework's own state. Their content is laid out above everything, at the anchor (flipped and shifted to stay inside the window) or the window's centre; the top one takes the keys and the pointer first, focus moves into it and back.
@@ -240,6 +253,11 @@ Views above the window's content ([[MYLA-1303]], D372 and D373, proposed; [[Arch
 | `commands(list: [Command])` | A method of `View`: the enabled commands' shortcuts, a window's table on its root |
 | `command(id: str, title: str, action: Action) -> Command`, `struct Command { id, title, action, chord, enabled }` | A command, for the table, a menu and the palette; its methods `shortcut(chord: str)` and `enabled(yes: bool)` |
 | `menu_from(list: [Command]) -> [View]` | The commands as menu items, with their keys, disabled where they are |
+| `edit_commands(e: Env) -> [Command]` | The editing commands of the focused text view ([[MYLA-1215]]): `edit.cut`, `edit.copy`, `edit.paste`, `edit.select_all` with their chords, each enabled as the view can (the clipboard's off where the window has none), for a program's menu or palette: `with_env((e) => menu_button("Edit") { menu_from(edit_commands(e)) })`. While a menu (or its button) has the focus they act on the text view in use before it |
+| `copy_action(e: Env, text: str) -> Action` | The action that puts `text` on the clipboard: a menu's "Copy id" (`with_env((e) => item("Copy id", copy_action(e, id)))`) |
+| `enum EditCommand { Cut, Copy, Paste, SelectAll, CopyText(str) }` (`ui.events`) | The commands; `struct EditPort { requests, can: int }` in `Env.edit` is where they go and what the focused view can do (`edit_bit(c)`), `edit_action(port, c)` the action, `no_edit_port()` none |
+| `on_double_click(action: Action)` | A method of `View` (`ui.controls`): `action` on a double click inside the view ([[MYLA-1216]]: two presses within 500 ms on the frame clock, `CLICK_NS`, and 4 points, `CLICK_SLOP`), after what the presses do; the wrapper isn't in the semantic tree (an `.id` on it is the view's) |
+| `cursor(c: Cursor)` | A method of `View`: the pointer's shape over the view ([[MYLA-1219]]), in place of the framework's (an I-beam over text that can be edited or selected, a hand over a link, the resize arrows over a split's divider, the move shape during a drag and not-allowed over a target that refuses it, the arrow over buttons and disabled controls); the innermost wins |
 | `command_palette(is_presented: Binding<bool>, commands: [Command] = [])` | A method of `View`: while the binding is true, a field (`#palette-query`) over the enabled commands matching what is typed, the best first, ten rows around the one picked, each with its keys; Up and Down pick, Enter or a click fires and closes, Escape or a press outside closes. The commands' shortcuts are active all along |
 | `fuzzy_score(query: str, text: str) -> int` | -1 when `query`'s letters aren't in `text` in order (ignoring case), else higher the better: letters together and at a word's start count more, a late start and a long text less |
 | `parse_chord(text: str) -> Option<Chord>`, `chord_text(c: Chord) -> str`, `struct Chord { key: Key, mods: Modifiers }` | A chord in std.window's text form (`ctrl+shift+p`, `f2`, `alt+enter`, `ctrl++`; `cmd+` and `primary+` the platform's primary modifier, ctrl on Linux and Windows) and as a menu shows it (`Ctrl+Shift+P`) |
@@ -349,7 +367,9 @@ Points are `float` inside the framework and whole at the API.
 | `struct Job { key: str, run: async () -> () }` | Work `update` asks for, run as a task of the run's group |
 | `job(f: async () -> ()) -> Job` | A job |
 | `keyed_job(key: str, f: async () -> ()) -> Job` | A job that first cancels the running job with the same key (the latest wins) |
-| `struct Options { title: str, width: int, height: int, theme: Theme, face: Option<font.Font>, bold_face: Option<font.Font>, font_path: str, family: Option<str> }` | How a run starts |
+| `struct Options { title: str, width: int, height: int, theme: Theme, face: Option<font.Font>, bold_face: Option<font.Font>, font_path: str, family: Option<str>, system_frame: bool }` | How a run starts |
+| `o.system_frame(yes: bool = true)` | The window's frame (title bar, border) left in the system's colours; by default a run gives it the theme's ([[MYLA-1432]]): dark for a dark theme, the title bar in its surface colour, where the platform takes them |
+| `frame_colors_of(t: Theme) -> FrameColors` | The frame colours a run gives the window for the theme `t` (std.window's `FrameColors`): dark when its window colour is darker than its text, the surface's, the text's and the border's colours |
 | `options() -> Options` | Title `"Myla"`, 480 by 320 points, light, the font the tools carry (Fira Code Regular and Bold, `ui.fonts`): the same pictures on every machine ([[MYLA-1283]]) |
 | `o.title(t: str)`, `o.size(w: int, h: int)`, `o.theme(t: Theme)` | Each an `Options` changed |
 | `o.face(f: font.Font, bold: Option<font.Font> = None)` | Faces given: `f`, and `bold` for bold text (None: bold synthesized from `f`) |
@@ -400,6 +420,13 @@ The faces lib/ui draws text with ([[MYLA-1283]], [[MYLA-1331]], [[Architecture/U
 | `settle()` | `async`: the jobs asked for run, and the messages they post applied, until none runs and the inbox is empty |
 | `advance(ms: int)` | The frame clock moved on, a frame painted |
 | `picture() -> Image8` | The window's picture now |
+| `double_click(q: Query)`, `triple_click(q: Query)` | `async`: two (three) presses and releases at the element's centre at one time on the frame clock ([[MYLA-1216]]); `clicks(q, n)` for `n`. Presses apart in time (`advance`) or more than 4 points apart, or with a key or text between, are separate clicks |
+| `pointer_drag(x0: float, y0: float, x1: float, y1: float, steps: int = 4, n: int = 1, shift: bool = false)` | `async`: the pointer pressed at `(x0, y0)` points (after `n - 1` clicks: 2 is a double click's drag), moved to `(x1, y1)` in `steps` steps, released; shift held with `shift` |
+| `selection(q: Query) -> (int, int)`, `selected_text(q: Query) -> str` | The element's selection as `Semantic` holds it: anchor and caret, its text selected ([[MYLA-1221]]) |
+| `rich_selection() -> str` | The whole text of the rich text selected now: what a copy takes |
+| `clipboard() -> str`, `set_clipboard(t: str)` | `async`: the clipboard of the driver's headless window, read or set as another program would ([[MYLA-1215]]) |
+| `clipboard_window() -> Window`, `share_clipboard(w: Window)` | The window holding the app's clipboard; the clipboard shared with another's (`b.share_clipboard(a.clipboard_window())`: a copy in one pastes in the other) |
+| `cursor() -> Cursor` | The pointer's shape now, std.window's `Cursor` ([[MYLA-1219]]): what the window was given |
 | `expect_picture(path: str)` | The picture compared with the PNG at `path`; a failure, with `<path>.new.png` and `<path>.diff.png` written, when it differs or is missing; `MYLA_PIN_PICTURES=1` accepts. Natively (`myla test --native`): painting interpreted takes seconds |
 
 Also `remake()`, `fresh()` (internal). `struct TestApp<S, M, D>`'s fields are internal.
@@ -413,7 +440,7 @@ Also `remake()`, `fresh()` (internal). `struct TestApp<S, M, D>`'s fields are in
 | `within(outer: Query, inner: Query) -> Query` | What `inner` matches inside an element `outer` matches |
 | `struct Query` | A query (fields internal); prints as it was written (`impl Format`, `format`): `by.label("+")` |
 
-`struct Semantic { role: Role, tag: str, label: str, value: str, id: str, rect: Rect, depth: int, disabled: bool, focused: bool, pressed: bool, hovered: bool }` (in `ui.events`) is an element as a test sees it; `tree_text(ss: [Semantic]) -> str` writes a tree as `tree()` does.
+`struct Semantic { role: Role, tag: str, label: str, value: str, id: str, rect: Rect, depth: int, disabled: bool, focused: bool, pressed: bool, hovered: bool, selection: (int, int), selected: str }` (in `ui.events`) is an element as a test sees it; `selection` a field's or an editor's anchor and caret as byte offsets in its value ((-1, -1): none, and for rich text), `selected` the text selected, its first 1,000 bytes (a field's, an editor's `textarea`, a paragraph's, a `markdown` page's `rows`), which `tree()` shows as `selected "…"`. `tree_text(ss: [Semantic]) -> str` writes a tree as `tree()` does; `semantics_of(nodes: [Node], ui: Interaction) -> [Semantic]` is the tree with the selections (`semantics_with(nodes, marks, sel)` with a function of each node).
 
 ## Previews: `ui.preview` and `ui.host`
 
@@ -433,7 +460,7 @@ What a host gives a preview and gets back, in `ui.preview` (not in the facade):
 | --- | --- |
 | `struct Session { commands: task.Channel<Command>, bell: Notifier, faces: Typeface, theme: Theme, own_theme: bool, width: int, height: int, scale: float, show: async (Shown) -> () }` | The host's side: it posts commands and notifies `bell`; the loop shows frames and trees through `show` |
 | `enum Command { Input(Event), Resize(int, int, float), Retheme(Theme), Tree, Redraw, Quit }` | A window event (positions in points), a size in points and a scale (0: kept), a theme, the tree, the whole picture again, the end |
-| `enum Shown { Frame(Image8, image.Rect, float), Tree([Semantic]) }` | A frame's whole picture, the rectangle that changed (pixels, the union of the damage) and the scale; the semantic tree |
+| `enum Shown { Frame(Image8, image.Rect, float), Tree([Semantic]), Pointer(Cursor) }` | A frame's whole picture, the rectangle that changed (pixels, the union of the damage) and the scale; the semantic tree; the pointer's shape changed |
 | `serve_model<S: Model<M, D>, M, D>(model: S, deps: D, first: [M], s: Session)` | `async`: the loop `run` calls: the model on a headless window of the session's size, the frame clock in real time, until `Quit` |
 
 `ui.host` is `myla preview`'s host, which the program it builds calls (protocol 1, [[Project/Editor-plan#myla-preview]]):
@@ -444,6 +471,7 @@ What a host gives a preview and gets back, in `ui.preview` (not in the facade):
 | `serve(listing: str, entries: [Entry])` | `async`: the preview `--only` names (else the first) served on the standard streams, with `--font`'s font, else the carried one (as `ui.run` draws: the picture is the same on every machine); `listing` is `--list`'s JSON, which `hello` repeats. Ends the process |
 | `commands_of(line: str) -> Result<[Command], str>` | A line of the protocol as commands, or why it is none |
 | `frame_line(img: Image8, r: image.Rect, k: float) -> str` | A `frame` line: the rectangle `r` of `img` as a PNG in base64 |
+| `cursor_line(c: Cursor) -> str` | A `cursor` line (optional in protocol 1, [[MYLA-1219]]): `{"cursor":"text"}`, CSS's names (`default`, `pointer`, `not-allowed`; `resize-horizontal` and the like) |
 | `PROTOCOL` | The protocol's version, 1 |
 
 ## Pictures and layout without a model
@@ -465,7 +493,9 @@ An `Env` for them comes from `env(theme, scale, face)` or `env_for(theme, scale,
 - `ui.element`: `Element`, `Marks`, `Matcher` (with `resolve`), `no_marks`, `no_element`, `matcher`, `flatten`, `eids`: the element tree and matching (D353).
 - `ui.layout`: `breaks_words` (whether a text breaks a word wider than its width: prose, a text with a space, does), `Outline`, `TextRun`, `Op` and `Handler` (the display list), `Node`, `FieldState`, `Engine` (with `text_size`, `size_of`, `measure` and `recall` (the memo: sizes kept across frames by the views' and the environment's fingerprints, MYLA-1379), `size_at`, `kind_size`, `look_size`, `stack_sizes`, `place`, `lay_out_root`), `engine`, `bitmap_scale`, `lay_out`, `NEVER` (no time: nothing drawn changes with the clock).
 - `ui.paint`: `Painter` (with `text_layout`, `run_op`, `run_ops`, `paint_region`, `paint_ops`, `paint_all`; a glyph cache for each face), `painter`, `painter_for` (with a `Typeface`), `device`, `op_bounds`, `node_bounds`, `merged`, `damage`; `in_order` (the operations in painting order), `solid_pixels`, `aligned`, `hiding_fill` and `around` (a region's part an opaque rectangle hides, and the bands around it, MYLA-1326).
-- `ui.events`: `Interaction` (with `mark`, `field`, `edit`, `handle`, `key`), `interaction`, `hit`, `find`, `focus_order`, `next_focus`, `slider_value`, `insert`, `semantics`, `describe`.
+- `ui.events`: `Interaction` (with `mark`, `field`, `edit`, `handle`, `dispatch`, `key`; the multiple click: `double_click_at`, `click_count`; the selections in the tree: `selection_of`; editing commands and the clipboard: `with_edits`, `edit_can`, `edit_target`, `edit_key`, `refresh_edits`, `paste`, `focus_for_menu`; the pointer's shape: `cursor_at`, `scrolls`), `interaction`, `hit`, `find`, `focus_order`, `next_focus`, `slider_value`, `insert`, `semantics`, `describe`, `one_line` and `many_lines` (a pasted text for a field and for an editor), `CLICKS_TAG`, `CURSOR_TAG` and `EDIT_MENU_TAG` (`ui.controls`, `ui.overlay`: the wrappers the tree passes over).
+- `ui.richtext` (selection, [[MYLA-1333]]): `RichSel`, `ParaPlaced` (with `pos`, `offset_at`, `x_of`, `distance`), `PlacedLine`, `PlacedPiece`, `selection_ops`; `TextWorld.selected_text`, `select_all` and `fresh_frame`; `Interaction.rich_event`, `para_under`, `nearest_in`, `put_sel`, `select_press`, `select_to`, `drop_selection`, `rich_selected`.
+- `ui.textarea`: `AreaState.selection_info`, `offset_of`, `selected`, `put_text`, `select_everything`, `unit_at`; `Matcher.edit_port`; `ui.menu`: `text_menu` (a text view's context menu) and `View.edit_context_menu`; `ui.app`: the runtime's `run_edits`, `clip_with` and `clipboard_failed`; `ui.test`: `clicks`.
 - `ui.test`: `test_face`, `difference`, `check_picture`; `ui.by`: `role_name`, `matches`.
 - `ui.controls`: `Styles` and `default_styles` (the styles in effect), `Ctl` (the kinds the module adds, `Kind.Control`), `StepperSpec`, `PickerSpec`, `control_tag`, `control_text`, `hides_inside`, `sweep` (an indeterminate bar's phase), `Part` and `part` (what placing a control gives its node), `lines_path`, `lines_stroke`, `lines_bounds`; `Matcher.look` (a control's look from its state), `Engine.control_size`, `Engine.place_look`, `Engine.place_part`.
 - `ui.textfield`: `new_field_state`, `editor_view`, `dots`, `stops_of`, `word_before`, `word_after`, `printable`; `Interaction.field_state`, `put_field`, `field_replace`, `field_move`, `field_press`, `field_drag`, `field_text`, `field_key`; `Engine.place_field`, `editor_ops`.
