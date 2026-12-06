@@ -15,6 +15,7 @@ sources changes.
 """
 from __future__ import annotations
 
+import re
 import functools
 import glob
 import hashlib
@@ -207,6 +208,16 @@ def measure_script(exe_first: bool, newline_first: bool) -> str:
             f"sys.stderr.write(f'{nl}{{p.returncode}} {{c.peak // 1024}}\\n')\n")
 
 
+def measured(stderr: str) -> tuple[int, int]:
+    """(exit code, peak KB) from the helper's report line in `stderr`: the
+    last line that is two integers. Not simply the last line: under Wine a
+    program's own last words (a panic's position) have arrived after the
+    helper's line."""
+    lines = re.findall(r"^(-?\d+) (\d+)$", stderr, re.M)
+    assert lines, f"no report line of the measuring helper in: {stderr!r}"
+    return int(lines[-1][0]), int(lines[-1][1])
+
+
 _MEASURE = measure_script(exe_first=True, newline_first=True)
 
 
@@ -217,6 +228,6 @@ def peak_memory(argv: list[str], exe: str | None = None) -> tuple[str, int]:
     import sys
     r = subprocess.run([sys.executable, "-I", "-c", _MEASURE, exe or argv[0], *argv],
                        capture_output=True, text=True)
-    code, kb = r.stderr.rstrip("\n").rsplit("\n", 1)[-1].split()
-    assert int(code) == 0, r.stderr
-    return r.stdout, int(kb)
+    code, kb = measured(r.stderr)
+    assert code == 0, r.stderr
+    return r.stdout, kb
