@@ -2,7 +2,8 @@
 // (D314, MYLA-985).
 //
 // - `open(title, width, height)` gives the system's window (X11 on Linux,
-//   MYLA-986; user32 on Windows, MYLA-1106), or a headless one when
+//   MYLA-986; user32 on Windows, MYLA-1106; a page's canvas on wasm32,
+//   std.window_page, MYLA-1145), or a headless one when
 //   `MYLA_WINDOW=headless`;
 //   `headless(width, height, scale)` always gives one in memory, on every
 //   target and under the interpreter.
@@ -801,7 +802,8 @@ pub fun headless(width: int, height: int, scale: float) -> Window {
 }
 
 // A window titled `title`, of `width` by `height` pixels: the system's
-// (X11 on Linux, from `DISPLAY`; user32 on Windows), or a headless one
+// (X11 on Linux, from `DISPLAY`; user32 on Windows; on wasm32 the host's
+// canvas, of `width` by `height` CSS pixels at the page's scale), or a headless one
 // when the environment says `MYLA_WINDOW=headless` (at the scale
 // `MYLA_WINDOW_SCALE`, 1 by default, with the events of the file
 // `MYLA_WINDOW_EVENTS`, if set, in `parse_events`' form). `NoDisplay` when there is no display,

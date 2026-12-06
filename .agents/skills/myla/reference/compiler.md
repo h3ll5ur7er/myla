@@ -69,7 +69,7 @@ Attributes are checked in `Checker.check_attributes`/`check_method_attributes` (
 | `ir_wasm.my` | 1499 | `impl CodeGen`: `emit_wasm`, LLVM wasm asm, locals, `br_table` dispatch loop, shadow stack |
 | `runtime_x86.my` | 608 | `emit_runtime_prelude`: `_start`, traps/`__panic`, `__syscall*`, `__copy_bytes`, workers, frame jumps, `__fmod` |
 | `runtime_a64.my` | 500 | `emit_runtime_prelude_a64`: same for aarch64 |
-| `runtime_wasm.my` | 485 | `emit_runtime_prelude_wasm`, WASI dispatcher, `wasm_module` (aliases resolved, types declared, data sized) |
+| `runtime_wasm.my` | 530 | `emit_runtime_prelude_wasm`; the dispatcher `__syscall` (`emit_syscall_wasm`, emitted after the functions): the WASI imports numbered 1 to 21 by `wasi_calls()`, `memory.grow` 22, and module `myla_window`'s imports from 32 (`window_calls()`, D344, MYLA-1145) only when the program reaches std.platform's `window_open` (`wasm_window`); `wasm_module` (imports declared, aliases resolved, types declared, data sized). A new import is a line in one of the lists and a `W_` number in `lib/std/platform_wasm.my`: no seed compiles that module (there is no wasm seed), so no staging |
 | `dwarf.my` | 248 | LEB128, abbreviation table, `read_gdb_script` (for `-g`, x86-64 only) |
 | `driver.my` | 600 | Command implementations; native test harness runs; assembler/linker invocation |
 | `main.my` | 234 | CLI argument parsing and dispatch |
