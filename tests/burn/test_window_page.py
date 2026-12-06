@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -263,6 +264,111 @@ class Canvas(unittest.TestCase):
         self.assertEqual(out.splitlines(), ["resize 120 60 1", "move 1 1", "close",
                                             "closed, 1 pictures, title 'std.window in a page'"])
         self.same_pictures(page, head, 1)
+
+
+def _have_playwright() -> bool:
+    try:
+        return subprocess.run(["node", "-e", "require('playwright')"], capture_output=True, timeout=60).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+# Where the examples' controls are, in CSS pixels of their windows (from
+# their pictures at scale 1): the counter's "+", the settings' name field
+# and its dark-mode toggle.
+POINTS = {"plus": [143, 88], "name": [200, 116], "toggle": [305, 212]}
+PAGE_FILES = ("window.html", "window_host.mjs", "canvas.mjs", "wasi.mjs", "mem_fs.mjs")
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+@unittest.skipUnless(HAVE_WASM, WASM_SKIP)
+@unittest.skipUnless(_have_playwright(), "the browser test needs Node's playwright with its Chromium")
+class PageInBrowser(unittest.TestCase):
+    """tools/wasm/window.html in Chromium (MYLA-1146): examples/ui_counter.my
+    and examples/ui_settings.my built for wasm32-wasi in their `show` mode,
+    run on the page's thread through JSPI. The counter's canvas, read back,
+    is the picture the same module presents on the fake canvas under Node
+    (whose pictures `Canvas` holds to the headless window's), before and
+    after a click on "+" made of the browser's own pointer events, at device
+    scale factors 1 and 2; the settings form takes typed text, its toggle
+    flips the theme, a resize of its frame lays it out again; nothing is
+    logged as an error; an idle counter costs the page next to no CPU.
+    MYLA_WINDOW_SHOTS names a directory for the screenshots."""
+
+    def reference(self, wasm: str, scale: int, events) -> list[bytes]:
+        """The pictures `wasm` presents on the fake canvas fed `events`, run
+        where the examples' test font isn't (as on a page: the carried
+        font)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            records = os.path.join(tmp, "events.json")
+            with open(records, "w", encoding="utf-8") as fh:
+                json.dump(events, fh)
+            env = {k: v for k, v in os.environ.items() if not k.startswith(("MYLA_WINDOW", "MYLA_CANVAS"))}
+            p = subprocess.run([*NODE, wasm, "show"], capture_output=True, text=True, timeout=120, cwd=tmp,
+                               env={**env, "MYLA_CANVAS_EVENTS": records, "MYLA_CANVAS_FRAMES": tmp,
+                                    "MYLA_CANVAS_SCALE": str(scale)})
+            self.assertEqual(p.returncode, 0, p.stderr)
+            frames = []
+            n = 1
+            while os.path.exists(os.path.join(tmp, f"page-{n}.rgba")):
+                with open(os.path.join(tmp, f"page-{n}.rgba"), "rb") as fh:
+                    frames.append(fh.read())
+                n += 1
+            return frames
+
+    def test_the_examples_in_a_page(self):
+        import base64
+        with tempfile.TemporaryDirectory() as tmp:
+            for f in PAGE_FILES:
+                shutil.copy(os.path.join(_REPO, "tools", "wasm", f), tmp)
+            counter = os.path.join(tmp, "counter.wasm")
+            build_wasm("examples/ui_counter.my", counter)
+            build_wasm("examples/ui_settings.my", os.path.join(tmp, "settings.wasm"))
+            with open(os.path.join(tmp, "points.json"), "w", encoding="utf-8") as fh:
+                json.dump(POINTS, fh)
+            refs = {}
+            for scale in (1, 2):
+                x, y = POINTS["plus"][0] * scale * 8, POINTS["plus"][1] * scale * 8
+                first = self.reference(counter, scale, [[0], [8, 0, 0, 0]])
+                clicked = self.reference(counter, scale, [[0], [4, x, y, 0], [5, 257, x, y], [5, 1, x, y], [0], [8, 0, 0, 0]])
+                refs[scale] = (first[-1], clicked[-1])
+            shots = os.environ.get("MYLA_WINDOW_SHOTS", "")
+            p = subprocess.run(["node", os.path.join(_REPO, "tests", "burn", "data", "window_browser.js"), tmp,
+                                *([shots] if shots else [])], capture_output=True, text=True, timeout=600)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            got = json.loads(p.stdout)
+        self.assertNotIn("failure", got, got.get("failure"))
+        self.assertIn("can’t run the demo yet", got["unsupported"])
+        if shots:
+            with open(os.path.join(shots, "window-measurements.json"), "w", encoding="utf-8") as fh:
+                json.dump({"browser": got["version"], **got["measure"],
+                           **{f"counter{s}": {k: got[f"counter{s}"][k] for k in ("firstFrameMs", "idleCpuMs", "loadMs")}
+                              for s in (1, 2)}}, fh, indent=1)
+        pixels = lambda shot: base64.b64decode(shot["rgba"])
+        for scale in (1, 2):
+            c = got[f"counter{scale}"]
+            with self.subTest(what="counter", scale=scale):
+                self.assertEqual((c["first"]["width"], c["first"]["height"]), (240 * scale, 180 * scale))
+                self.assertTrue(pixels(c["first"]) == refs[scale][0], "the canvas isn't the picture presented")
+                self.assertTrue(pixels(c["after"]) == refs[scale][1], "the click on + didn't show the count of 1")
+                self.assertNotEqual(pixels(c["after"]), pixels(c["first"]))
+                self.assertEqual(c["title"], "Counter")
+                self.assertEqual(c["errors"], [])
+                # an idle program waits on a promise: next to nothing a second
+                self.assertLess(c["idleCpuMs"], 100)
+            s = got[f"settings{scale}"]
+            with self.subTest(what="settings", scale=scale):
+                self.assertEqual((s["first"]["width"], s["first"]["height"]), (360 * scale, 520 * scale))
+                self.assertNotEqual(s["typed"]["rgba"], s["first"]["rgba"])
+                self.assertNotEqual(s["toggled"]["rgba"], s["typed"]["rgba"])
+                self.assertEqual((s["resized"]["width"], s["resized"]["height"]), (300 * scale, 600 * scale))
+                self.assertEqual(s["errors"], [])
+                self.assertEqual(s["log"], "")
+                # the dark theme's background at the bottom left, after the
+                # toggle; the light one's before it
+                bottom = lambda shot: pixels(shot)[((shot["height"] - 4) * shot["width"] + 4) * 4:][:3]
+                self.assertGreater(sum(bottom(s["typed"])), 600)
+                self.assertLess(sum(bottom(s["toggled"])), 150)
 
 
 if __name__ == "__main__":

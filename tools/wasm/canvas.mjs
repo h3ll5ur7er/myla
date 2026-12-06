@@ -54,6 +54,8 @@ export const NAMED_KEYS = ["Enter", "Tab", "Backspace", "Escape", "ArrowUp", "Ar
 // std.window's cursors, in `Cursor`'s order, as CSS cursors
 export const CURSORS = ["default", "text", "pointer", "ew-resize", "ns-resize", "nwse-resize", "nesw-resize", "move",
   "not-allowed", "wait", "progress", "crosshair"];
+// a FakeCanvas script's pause until a picture is shown
+export const WAIT = 0;
 export const NAMED = 0x110000;
 export const F_KEYS = 0x120000;
 export const UNKNOWN = 0x130000;
@@ -142,7 +144,9 @@ export class WindowImports {
     for (const f of w) f();
   }
   stalled() {
-    throw new Error("std.window: the program waits for an event and its host has none to give");
+    // (`fatal`: wasi.mjs passes it through instead of making it an errno)
+    throw Object.assign(new Error("std.window: the program waits for an event and its host has none to give"),
+      { fatal: true });
   }
 
   takeInto(buf, cap, out) {
@@ -257,7 +261,9 @@ export class WindowImports {
 // `scale` times the size asked for (white at first), the events `events`
 // queued after the first RESIZE, a FRAME given when one was asked for and
 // no event waits (as std.window's headless window does), a clipboard of its
-// own. `frames` keeps the picture after each `present`.
+// own. `frames` keeps the picture after each `present`. A scripted event
+// `[WAIT]` (kind 0, the fake's own) holds the events after it until the
+// program shows a picture: a script's "close once the window is drawn".
 export class FakeCanvas extends WindowImports {
   constructor({ scale = 1, events = [], keepFrames = false } = {}) {
     super();
@@ -281,18 +287,26 @@ export class FakeCanvas extends WindowImports {
       this.picture.set(rgba.subarray(row * w * 4, (row + 1) * w * 4), ((y + row) * this.width + x) * 4);
     }
     if (this.keepFrames) this.frames.push(this.picture.slice());
+    // a picture shown lets the events after a WAIT through
+    if (this.queue.length > 0 && this.queue[0][0] === WAIT) this.queue.shift();
   }
 
   pixels() { return this.picture; }
 
-  ready() { return this.queue.length > 0 || this.frameAsked; }
+  // How many events can be given now: those before a WAIT.
+  available() {
+    const i = this.queue.findIndex((e) => e[0] === WAIT);
+    return i < 0 ? this.queue.length : i;
+  }
+
+  ready() { return this.available() > 0 || this.frameAsked; }
 
   takeInto(buf, cap, out) {
-    if (this.queue.length === 0 && this.frameAsked) {
+    if (this.available() === 0 && this.frameAsked) {
       this.frameAsked = false;
-      this.queue.push([KIND.FRAME, 0, 0, 0]);
+      this.queue.unshift([KIND.FRAME, 0, 0, 0]);
     }
-    return super.takeInto(buf, cap, out);
+    return super.takeInto(buf, Math.min(cap, this.available()), out);
   }
 
   // The picture made `width` by `height`: what fits kept, the rest white

@@ -62,9 +62,16 @@ let code;
 try {
   code = wasi.start(instance);
 } catch (e) {
-  if (!(e instanceof WebAssembly.RuntimeError || e instanceof RangeError)) throw e;
-  process.stderr.write(/call stack/i.test(e.message) ? "runtime error: stack overflow\n" : `runtime error: ${e.message}\n`);
-  code = 1;
+  if (e.fatal) {
+    // the fake canvas's: a window waited for with no event left to give
+    process.stderr.write(`${e.message}\n`);
+    code = 3;
+  } else if (e instanceof WebAssembly.RuntimeError || e instanceof RangeError) {
+    process.stderr.write(/call stack/i.test(e.message) ? "runtime error: stack overflow\n" : `runtime error: ${e.message}\n`);
+    code = 1;
+  } else {
+    throw e;
+  }
 }
 // MYLA_WASM_MEMORY_OUT: a file to write the program's linear memory size
 // to, in bytes, at its end: its peak, as a wasm memory only grows (the test

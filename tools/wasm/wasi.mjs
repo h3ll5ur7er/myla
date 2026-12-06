@@ -186,7 +186,7 @@ export class Wasi {
       try {
         return f(...a);
       } catch (e) {
-        if (e instanceof ProcExit) throw e;
+        if (e instanceof ProcExit || e.fatal) throw e;
         return errnoOf(e);
       }
     };
@@ -431,7 +431,7 @@ export class Wasi {
       }
       return this.pollWrite(events, count, p.ready);
     } catch (e) {
-      if (e instanceof ProcExit) throw e;
+      if (e instanceof ProcExit || e.fatal) throw e;
       return errnoOf(e);
     }
   }

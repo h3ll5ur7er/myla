@@ -205,7 +205,8 @@ jobs:
   wasm-page:
     # the playground page (tools/wasm/page.html) in Chromium through
     # Playwright: its example run, a type error shown, a runtime error and
-    # an endless recursion (D158, MYLA-297)
+    # an endless recursion (D158, MYLA-297); and tools/wasm/window.html,
+    # examples with a window run on a canvas through JSPI (MYLA-1146)
     name: The wasm playground page in a browser
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -229,7 +230,7 @@ jobs:
       - name: The page's test (fails, not skips, without Playwright)
         env:
           MYLA_REQUIRE_BROWSER: "1"
-        run: python3 -m unittest tests.burn.test_wasm.WasmBrowser tests.burn.test_wasm.BrowserTools -v
+        run: python3 -m unittest tests.burn.test_wasm.WasmBrowser tests.burn.test_wasm.BrowserTools tests.burn.test_window_page.PageInBrowser -v
 
   bootstrap:
     name: Bootstrap fixed point
