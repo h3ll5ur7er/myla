@@ -2347,6 +2347,9 @@ impl CodeGen {
         // a window's routines, in a Windows program that registers a window
         // class (std.platform's `window_open`, MYLA-1106) and no other
         if self.windows && self.imports.contains("RegisterClassExW") { self.emit_windows_window() }
+        // wasm32's dispatcher of the imports, the window's among them in a
+        // program that opens one (MYLA-1145)
+        if self.wasm { self.emit_syscall_wasm() }
         if self.uses_float && !self.a64 && !self.wasm { self.raw(self.fmod_text()) }
         if self.fn_seen.contains("std$rt$float_to_str") { self.raw("\t.set __float_to_str, myla_std$rt$float_to_str") }
         // nothing to assemble for a refused program (MYLA-272)

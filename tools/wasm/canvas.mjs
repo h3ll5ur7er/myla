@@ -1,49 +1,80 @@
-// tools/wasm/canvas.mjs — std.window's imports in a page, and a fake canvas
-// that serves them under Node (MYLA-1107): what a wasm program's window
-// asks of its host, whichever way the host drives its loop (the three
-// candidates of tasks/GUI/MYLA-1107.md differ only in how the program
-// waits, not in these).
+// tools/wasm/canvas.mjs — std.window's imports for a wasm program, and a
+// fake canvas that serves them under Node (MYLA-1107, MYLA-1145, D344):
+// what a program's window asks of its host. `WindowImports` holds what
+// every host shares (the event queue, the waitable descriptor the program's
+// poller watches, the imports themselves); `FakeCanvas` keeps the picture
+// in memory for the suites (run.mjs serves it to a module that imports
+// `myla_window`); a page's `PageCanvas` (window_host.mjs) wraps a real
+// <canvas>.
 //
-// The imports, module `myla_window` (every number an i32, pointers into
-// the program's memory):
+// The imports, module `myla_window` (every number an i32, pointers into the
+// program's memory; each gives WASI's errno, 0 when it went well), in
+// lib/std/platform_wasm.my's order (W_WIN_OPEN = 32 on):
 //
-//   size(out)                       the canvas's width, height and scale
-//                                   (dots per CSS pixel, times 1000) at out
-//   present(ptr, x, y, w, h, width) the rectangle (x, y, w, h) of the RGBA
-//                                   picture at ptr, `width` pixels a row,
-//                                   shown (putImageData of it)
-//   take(buf, cap)                  up to `cap` events written at buf, four
-//                                   i32 words each [kind][a][b][c]: how many
-//   title(ptr, len)                 the page's title, UTF-8
-//   frame()                         one frame asked for: a FRAME event at
-//                                   the next animation frame
+//   open(width, height, out)        the canvas of width x height CSS pixels
+//                                   made; the descriptor the program's
+//                                   poller watches written at out (ready
+//                                   while events wait); its first event a
+//                                   RESIZE with its size in pixels
+//   size(out)                       its width, height (pixels) and scale
+//                                   (device pixels per CSS pixel, x 1000)
+//   present(ptr, x, y, w, h, width, height)  the rectangle (x, y, w, h)
+//                                   of the width x height RGBA picture at
+//                                   ptr shown (a canvas's putImageData),
+//                                   the canvas's pixels made the picture's
+//                                   size first if they aren't (what fits
+//                                   kept): the program's picture decides
+//   take(buf, cap, out)             up to `cap` events written at buf, four
+//                                   i32 words each [kind][a][b][c]; how
+//                                   many at out
+//   title(ptr, len)                 the title, UTF-8 (a page's document's)
+//   frame()                         one FRAME event at the next animation
+//                                   frame
+//   cursor(shape)                   std.window's `Cursor` number: CURSORS
+//   clipboard_set(ptr, len)         the clipboard's text (ENOTSUP when the
+//                                   browser refuses)
+//   clipboard_get(buf, cap, out)    the clipboard's text at buf, its whole
+//                                   length at out; a text longer than cap
+//                                   kept for the next call
+//   grab(buf, width, height)        the canvas's pixels, RGBA, at buf
+//   close()                         no more events
 //
-// The events' kinds (std.window's `Event`s; positions in pixels, times 8
-// for an eighth of a pixel): RESIZE (w, h, scale*1000), KEY (code, mods,
-// pressed: the key's `KeyboardEvent.key` as a code point when it is one
-// character, else NAMED_KEYS' index + 0x110000), TEXT (a code point), MOVE
-// (x*8, y*8), BUTTON (button, pressed, x*8 | y*8 << 16), WHEEL (dx*120,
-// dy*120), FOCUS (on), CLOSE, FRAME (ms).
-//
-// `FakeCanvas` keeps the picture and queues what `inject` gives, so that a
-// burn test can compare the "browser's" picture with the headless one; a
-// page's `PageCanvas` (later, with the candidate chosen) wraps a real
-// <canvas>. `node tools/wasm/canvas.mjs` runs the fake's own checks.
+// The events' kinds (lib/std/window_page.my decodes them; positions in
+// pixels times 8): RESIZE (w, h, scale x 1000), KEY (code, mods, pressed:
+// `keyCode`'s code of the DOM's `key`), TEXT (a code point), MOVE (x, y),
+// BUTTON (button | pressed << 8, x, y; 1 left, 2 middle, 3 right, 4 back,
+// 5 forward), WHEEL (dx x 120, dy x 120, in notches right and down),
+// FOCUS (on), CLOSE, FRAME (ms). `node tools/wasm/canvas.mjs` runs the
+// fake's own checks.
 
 export const KIND = { RESIZE: 1, KEY: 2, TEXT: 3, MOVE: 4, BUTTON: 5, WHEEL: 6, FOCUS: 7, CLOSE: 8, FRAME: 9 };
+// the DOM's names of std.window's named keys, in `Key`'s order
 export const NAMED_KEYS = ["Enter", "Tab", "Backspace", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home",
   "End", "PageUp", "PageDown", "Insert", "Delete", "Shift", "Control", "Alt", "Meta", "CapsLock"];
+// std.window's cursors, in `Cursor`'s order, as CSS cursors
+export const CURSORS = ["default", "text", "pointer", "ew-resize", "ns-resize", "nwse-resize", "nesw-resize", "move",
+  "not-allowed", "wait", "progress", "crosshair"];
+export const NAMED = 0x110000;
+export const F_KEYS = 0x120000;
+export const UNKNOWN = 0x130000;
+// WASI's errnos the imports give
+const EBADF = 8;
+const EBUSY = 10;
+const EINVAL = 28;
+export const ENOTSUP = 58;
 
 // A DOM KeyboardEvent's `key` as the KEY event's code: one character its
-// code point, a named key 0x110000 plus its index, F1 to F24 0x120000 + n.
-export function keyCode(key) {
+// code point, lower case (shift is in the modifiers); a named key NAMED plus
+// its index; F1 to F24 F_KEYS + n; else UNKNOWN plus the event's `keyCode`.
+// A space is " " (std.window's `space`).
+export function keyCode(key, code = 0) {
   const cps = [...key];
-  if (cps.length === 1) return cps[0].codePointAt(0);
+  if (cps.length === 1) return cps[0].toLowerCase().codePointAt(0);
   const i = NAMED_KEYS.indexOf(key);
-  if (i >= 0) return 0x110000 + i;
+  if (i >= 0) return NAMED + i;
   const f = /^F([0-9]+)$/.exec(key);
-  if (f) return 0x120000 + Number(f[1]);
-  return 0x130000;
+  if (f) return F_KEYS + Number(f[1]);
+  return UNKNOWN + (code & 0xffff);
 }
 
 // A modifier mask of a DOM event: shift 1, control 2, alt 4, meta 8.
@@ -51,92 +82,277 @@ export function mods(e) {
   return (e.shiftKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0);
 }
 
-export class FakeCanvas {
-  constructor(width, height, scale = 1) {
-    this.width = width;
-    this.height = height;
-    this.scale = scale;
-    this.picture = new Uint8ClampedArray(width * height * 4).fill(255);
-    this.queue = [[KIND.RESIZE, width, height, Math.round(scale * 1000)]];
+// What a host of std.window's imports shares. A subclass gives `makeCanvas
+// (width, height)` the canvas's [pixel width, pixel height, scale],
+// `refit(width, height)` its pixels made that size (what fits kept, `width`
+// and `height` set), `draw(rgba, x, y, w, h)` (the rectangle's pixels,
+// copied out of the program's memory), `pixels()` the whole picture, and
+// may give
+// `requestFrame()`, `showTitle(text)`, `showCursor(css)`, `writeClipboard(text)`
+// and `readClipboard()` (a page's are promises: JSPI suspends the program
+// for them), `closed()`.
+export class WindowImports {
+  constructor() {
+    this.wasi = null;
+    this.fd = null;
+    this.queue = [];
+    this.waiters = [];
+    this.width = 0;
+    this.height = 0;
+    this.scale = 1;
     this.titleText = "";
-    this.frameWanted = false;
+    this.cursorName = CURSORS[0];
+    this.frameAsked = false;
+    this.isClosed = false;
     this.presented = 0;
-    this.memory = null;          // the program's, once it runs
+    this.clip = null;           // a text longer than the program's buffer, kept
+    this.enc = new TextEncoder();
+    this.dec = new TextDecoder();
   }
+
+  // Serve the program of `wasi` (the program's memory and its descriptors).
+  attach(wasi) {
+    this.wasi = wasi;
+    return this;
+  }
+
+  get memory() { return this.wasi.memory; }
+  view() { return new DataView(this.memory.buffer); }
 
   // An event given to the program after those before it: [kind, a, b, c].
-  inject(event) {
-    this.queue.push(event);
+  push(event) {
+    if (this.isClosed) return;
+    this.queue.push(event.map((w) => w | 0));
+    this.wake();
   }
 
-  view() { return new DataView(this.memory.buffer); }
+  // The size changed: the canvas's pixels and the scale, a RESIZE.
+  // (The canvas's own pixels follow at the program's next present.)
+  resized(width, height, scale) {
+    this.scale = scale;
+    this.push([KIND.RESIZE, width, height, Math.round(scale * 1000)]);
+  }
+
+  // The program's poller asks (wasi.mjs `addWaitable`).
+  ready() { return this.queue.length > 0; }
+  whenReady() { return new Promise((resolve) => this.waiters.push(resolve)); }
+  wake() {
+    const w = this.waiters;
+    this.waiters = [];
+    for (const f of w) f();
+  }
+  stalled() {
+    throw new Error("std.window: the program waits for an event and its host has none to give");
+  }
+
+  takeInto(buf, cap, out) {
+    const n = Math.min(cap, this.queue.length);
+    const v = this.view();
+    for (let i = 0; i < n; i++) {
+      this.queue[i].forEach((word, k) => v.setInt32(buf + 16 * i + 4 * k, word, true));
+    }
+    this.queue.splice(0, n);
+    v.setInt32(out, n, true);
+    return 0;
+  }
+
+  // The clipboard's text written for the program: its length at out, the
+  // text kept when it doesn't fit.
+  clipInto(bytes, buf, cap, out) {
+    this.view().setInt32(out, bytes.length, true);
+    if (bytes.length <= cap) {
+      new Uint8Array(this.memory.buffer, buf, bytes.length).set(bytes);
+      this.clip = null;
+    } else {
+      this.clip = bytes;
+    }
+    return 0;
+  }
 
   imports() {
     return {
       myla_window: {
+        open: (width, height, out) => {
+          if (this.fd !== null) return EBUSY;
+          if (width < 1 || height < 1) return EINVAL;
+          this.fd = this.wasi.addWaitable(this);
+          const [pw, ph, scale] = this.makeCanvas(width, height);
+          this.queue.unshift([KIND.RESIZE, pw, ph, Math.round(scale * 1000)]);
+          this.width = pw;
+          this.height = ph;
+          this.scale = scale;
+          this.view().setInt32(out, this.fd, true);
+          return 0;
+        },
         size: (out) => {
           const v = this.view();
           v.setInt32(out, this.width, true);
           v.setInt32(out + 4, this.height, true);
           v.setInt32(out + 8, Math.round(this.scale * 1000), true);
+          return 0;
         },
-        present: (ptr, x, y, w, h, width) => {
-          const src = new Uint8Array(this.memory.buffer);
+        present: (ptr, x, y, w, h, width, height) => {
+          if (this.fd === null) return EBADF;
+          if (x < 0 || y < 0 || x + w > width || y + h > height) return EINVAL;
+          if (width !== this.width || height !== this.height) this.refit(width, height);
+          const src = new Uint8ClampedArray(this.memory.buffer);
+          const rgba = new Uint8ClampedArray(w * h * 4);
           for (let row = 0; row < h; row++) {
             const from = ptr + ((y + row) * width + x) * 4;
-            this.picture.set(src.subarray(from, from + w * 4), ((y + row) * this.width + x) * 4);
+            rgba.set(src.subarray(from, from + w * 4), row * w * 4);
           }
+          this.draw(rgba, x, y, w, h);
           this.presented++;
+          return 0;
         },
-        take: (buf, cap) => {
-          if (this.queue.length === 0 && this.frameWanted) {
-            this.frameWanted = false;
-            this.queue.push([KIND.FRAME, 0, 0, 0]);
-          }
-          const n = Math.min(cap, this.queue.length);
-          const v = this.view();
-          for (let i = 0; i < n; i++) {
-            this.queue[i].forEach((word, k) => v.setInt32(buf + 16 * i + 4 * k, word, true));
-          }
-          this.queue.splice(0, n);
-          return n;
-        },
+        take: (buf, cap, out) => this.takeInto(buf, cap, out),
         title: (ptr, len) => {
-          this.titleText = new TextDecoder().decode(new Uint8Array(this.memory.buffer, ptr, len));
+          this.titleText = this.dec.decode(new Uint8Array(this.memory.buffer, ptr, len).slice());
+          this.showTitle(this.titleText);
+          return 0;
         },
-        frame: () => { this.frameWanted = true; },
+        frame: () => {
+          this.frameAsked = true;
+          this.requestFrame();
+          return 0;
+        },
+        cursor: (shape) => {
+          this.cursorName = CURSORS[shape] ?? CURSORS[0];
+          this.showCursor(this.cursorName);
+          return 0;
+        },
+        clipboard_set: (ptr, len) => {
+          this.writeClipboard(this.dec.decode(new Uint8Array(this.memory.buffer, ptr, len).slice()));
+          return 0;
+        },
+        clipboard_get: (buf, cap, out) => {
+          const bytes = this.clip ?? this.enc.encode(this.readClipboard());
+          return this.clipInto(bytes, buf, cap, out);
+        },
+        grab: (buf, width, height) => {
+          if (width !== this.width || height !== this.height) return EINVAL;
+          new Uint8Array(this.memory.buffer, buf, width * height * 4).set(this.pixels());
+          return 0;
+        },
+        close: () => {
+          this.isClosed = true;
+          this.queue = [];
+          this.closed();
+          return 0;
+        },
       },
     };
   }
+
+  // What a subclass may give.
+  requestFrame() {}
+  showTitle(_text) {}
+  showCursor(_css) {}
+  writeClipboard(_text) {}
+  readClipboard() { return ""; }
+  closed() {}
+}
+
+// The canvas in memory, for the suites under Node: a picture of the scale
+// `scale` times the size asked for (white at first), the events `events`
+// queued after the first RESIZE, a FRAME given when one was asked for and
+// no event waits (as std.window's headless window does), a clipboard of its
+// own. `frames` keeps the picture after each `present`.
+export class FakeCanvas extends WindowImports {
+  constructor({ scale = 1, events = [], keepFrames = false } = {}) {
+    super();
+    this.scale = scale;
+    this.queue = events.map((e) => e.map((w) => w | 0));
+    this.picture = null;
+    this.keepFrames = keepFrames;
+    this.frames = [];
+    this.clipboardText = "";
+  }
+
+  makeCanvas(width, height) {
+    const pw = Math.round(width * this.scale);
+    const ph = Math.round(height * this.scale);
+    this.picture = new Uint8ClampedArray(pw * ph * 4).fill(255);
+    return [pw, ph, this.scale];
+  }
+
+  draw(rgba, x, y, w, h) {
+    for (let row = 0; row < h; row++) {
+      this.picture.set(rgba.subarray(row * w * 4, (row + 1) * w * 4), ((y + row) * this.width + x) * 4);
+    }
+    if (this.keepFrames) this.frames.push(this.picture.slice());
+  }
+
+  pixels() { return this.picture; }
+
+  ready() { return this.queue.length > 0 || this.frameAsked; }
+
+  takeInto(buf, cap, out) {
+    if (this.queue.length === 0 && this.frameAsked) {
+      this.frameAsked = false;
+      this.queue.push([KIND.FRAME, 0, 0, 0]);
+    }
+    return super.takeInto(buf, cap, out);
+  }
+
+  // The picture made `width` by `height`: what fits kept, the rest white
+  // (as std.window's headless window does on a resize).
+  refit(width, height) {
+    const old = this.picture;
+    this.picture = new Uint8ClampedArray(width * height * 4).fill(255);
+    const n = Math.min(width, this.width) * 4;
+    for (let row = 0; row < Math.min(height, this.height); row++) {
+      this.picture.set(old.subarray(row * this.width * 4, row * this.width * 4 + n), row * width * 4);
+    }
+    this.width = width;
+    this.height = height;
+  }
+
+  writeClipboard(text) { this.clipboardText = text; }
+  readClipboard() { return this.clipboardText; }
 }
 
 // The fake's own checks, on a memory of its own standing for a program's.
 function selfTest() {
   const assert = (c, what) => { if (!c) throw new Error(what); };
-  const c = new FakeCanvas(4, 2, 2);
-  c.memory = new WebAssembly.Memory({ initial: 1 });
-  const m = new Uint8Array(c.memory.buffer);
+  const fds = [];
+  const wasi = { memory: new WebAssembly.Memory({ initial: 1 }), addWaitable: (w) => { fds.push(w); return 7; } };
+  const c = new FakeCanvas({ scale: 2, events: [[KIND.KEY, keyCode("A"), mods({ ctrlKey: true }), 1]] }).attach(wasi);
+  const m = new Uint8Array(wasi.memory.buffer);
   const imp = c.imports().myla_window;
-  imp.size(0);
   const v = c.view();
+  assert(imp.open(2, 1, 0) === 0 && v.getInt32(0, true) === 7 && fds[0] === c, "open");
+  assert(imp.open(2, 1, 0) === EBUSY, "one window");
+  imp.size(0);
   assert(v.getInt32(0, true) === 4 && v.getInt32(4, true) === 2 && v.getInt32(8, true) === 2000, "size");
   // a 2x1 rectangle at (1, 1) of a 4x2 picture of the program's
   for (let i = 0; i < 32; i++) m[100 + i] = i;
-  imp.present(100, 1, 1, 2, 1, 4);
+  imp.present(100, 1, 1, 2, 1, 4, 2);
   assert(c.picture[(1 * 4 + 1) * 4] === 20 && c.picture[(1 * 4 + 2) * 4 + 3] === 27 && c.picture[0] === 255, "present");
-  c.inject([KIND.KEY, keyCode("a"), mods({ ctrlKey: true }), 1]);
-  c.inject([KIND.KEY, keyCode("Escape"), 0, 1]);
+  c.push([KIND.KEY, keyCode("Escape"), 0, 1]);
   imp.frame();
-  assert(imp.take(200, 2) === 2 && v.getInt32(200, true) === KIND.RESIZE && v.getInt32(216 + 4, true) === 97 &&
-    v.getInt32(216 + 8, true) === 2, "take the first two");
-  assert(imp.take(200, 8) === 1 && v.getInt32(204, true) === 0x110003, "take the rest");
-  assert(imp.take(200, 8) === 1 && v.getInt32(200, true) === KIND.FRAME, "a frame once nothing waits");
-  assert(imp.take(200, 8) === 0, "nothing left");
+  assert(c.ready(), "ready");
+  assert(imp.take(200, 2, 196) === 0 && v.getInt32(196, true) === 2 && v.getInt32(200, true) === KIND.RESIZE &&
+    v.getInt32(216 + 4, true) === 97 && v.getInt32(216 + 8, true) === 2, "take the first two");
+  imp.take(200, 8, 196);
+  assert(v.getInt32(196, true) === 1 && v.getInt32(204, true) === NAMED + 3, "take the rest");
+  imp.take(200, 8, 196);
+  assert(v.getInt32(196, true) === 1 && v.getInt32(200, true) === KIND.FRAME, "a frame once nothing waits");
+  imp.take(200, 8, 196);
+  assert(v.getInt32(196, true) === 0 && !c.ready(), "nothing left");
   m.set(new TextEncoder().encode("héllo"), 300);
   imp.title(300, 6);
   assert(c.titleText === "héllo", "title");
-  assert(keyCode("F5") === 0x120005 && keyCode("😀") === 0x1f600 && keyCode("Dead") === 0x130000, "keyCode");
+  imp.clipboard_set(300, 6);
+  assert(imp.clipboard_get(400, 3, 396) === 0 && v.getInt32(396, true) === 6 && c.clip !== null, "a long text kept");
+  assert(imp.clipboard_get(400, 6, 396) === 0 && new TextDecoder().decode(m.subarray(400, 406)) === "héllo", "clipboard");
+  imp.cursor(2);
+  assert(c.cursorName === "pointer", "cursor");
+  imp.grab(500, 4, 2);
+  assert(m[500 + (1 * 4 + 1) * 4] === 20, "grab");
+  assert(keyCode("F5") === F_KEYS + 5 && keyCode("😀") === 0x1f600 && keyCode("Dead", 229) === UNKNOWN + 229 &&
+    keyCode(" ") === 32, "keyCode");
   console.log("canvas.mjs: ok");
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) selfTest();
+if (typeof process !== "undefined" && import.meta.url === `file://${process.argv[1]}`) selfTest();

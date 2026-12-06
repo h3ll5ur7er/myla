@@ -71,8 +71,10 @@ def named_by(path: str) -> dict[str, int]:
 # Names a back end only compares a call's name with, to recognise the call:
 # it writes no call of them, so the checker needn't mark them as called.
 # `std$list$filled` is how the lowering knows a `list.filled` it may turn
-# into `filled_bytes` (MYLA-949).
-COMPARED_ONLY = {"std$list$filled"}
+# into `filled_bytes` (MYLA-949). `std$platform$window_open` is how
+# wasm32's back end knows a program opens a window, so that its module
+# imports `myla_window` (MYLA-1145).
+COMPARED_ONLY = {"std$list$filled", "std$platform$window_open"}
 
 
 class BackEndNames(unittest.TestCase):

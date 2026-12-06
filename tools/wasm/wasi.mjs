@@ -12,7 +12,10 @@
 // resolves its relative paths against `PWD` itself
 // (lib/std/platform_wasm.my). A descriptor watched by `poll_oneoff` counts
 // as ready at once (a host can't wait for input without blocking), so a
-// read blocks the program as a blocking one would.
+// read blocks the program as a blocking one would; but a descriptor a host
+// added with `addWaitable` (a window's canvas, MYLA-1145) is ready when
+// it says so. With `jspi` (a page's host, D345) `poll_oneoff` suspends the
+// program until then or until the clock's time, and `startAsync` runs it.
 //
 // A file system gives: `open(path, {create, trunc, excl, dir, read, write,
 // append, nofollow, nonblock})` a handle (`nofollow`: a link at the end is
@@ -102,7 +105,8 @@ function sleepMs(ms) {
 }
 
 export class Wasi {
-  constructor({ args = [], env = {}, fs, stdin, stdout, stderr, root = "/" }) {
+  constructor({ args = [], env = {}, fs, stdin, stdout, stderr, root = "/", jspi = false }) {
+    this.jspi = jspi;
     this.args = args;
     this.env = Object.entries(env).map(([k, v]) => `${k}=${v}`);
     this.fs = fs;
@@ -325,42 +329,111 @@ export class Wasi {
           this.fs.rename(this.resolve(fd1, p1, l1), this.resolve(fd2, p2, l2));
           return 0;
         }),
-        poll_oneoff: g(function (subs, events, n, count) {
-          // descriptors: ready at once; else the nearest clock, slept for
-          const ready = [];
-          let nearest = null;
-          for (let i = 0; i < n; i++) {
-            const s = subs + 48 * i;
-            const v = this.view();
-            const user = v.getBigUint64(s, true);
-            const tag = v.getUint8(s + 8);
-            if (tag === 0) {
-              const ns = v.getBigUint64(s + 24, true);
-              if (nearest === null || ns < nearest.ns) nearest = { user, ns };
-            } else {
-              ready.push({ user, type: tag });
+        // a page's host (`jspi`): a wait that suspends the program's
+        // stack until a descriptor it waits for is ready or the clock's
+        // time came, so that the page goes on meanwhile (D345)
+        poll_oneoff: this.jspi
+          ? new WebAssembly.Suspending((subs, events, n, count) => this.pollAsync(subs, events, n, count))
+          : g(function (subs, events, n, count) {
+            // descriptors: ready at once (a window's when it has events);
+            // else the nearest clock, slept for
+            const p = this.pollScan(subs, n);
+            if (p.ready.length === 0 && p.nearest !== null) {
+              const ms = Number(p.nearest.ns / 1000000n);
+              if (ms > 0) sleepMs(ms);
+              p.ready.push({ user: p.nearest.user, type: 0 });
+            } else if (p.ready.length === 0 && p.waiting.length > 0) {
+              p.waiting[0].stalled();
             }
-          }
-          if (ready.length === 0 && nearest !== null) {
-            const ms = Number(nearest.ns / 1000000n);
-            if (ms > 0) sleepMs(ms);
-            ready.push({ user: nearest.user, type: 0 });
-          }
-          ready.forEach((r, i) => {
-            const e = events + 32 * i;
-            const v = this.view();
-            v.setBigUint64(e, r.user, true);
-            v.setUint16(e + 8, 0, true);
-            v.setUint8(e + 10, r.type);
-            v.setBigUint64(e + 16, 1n, true);
-            v.setUint16(e + 24, 0, true);
-          });
-          this.view().setUint32(count, ready.length, true);
-          return 0;
-        }),
+            return this.pollWrite(events, count, p.ready);
+          }),
         sched_yield: () => 0,
       },
     };
+  }
+
+  // A descriptor whose readiness `w` says (a window's: `ready()` whether it
+  // has events, `whenReady()` a promise of the next, `stalled()` what a
+  // host that can't wait does when the program waits for it alone):
+  // its number.
+  addWaitable(w) {
+    const fd = this.next++;
+    this.fds.set(fd, { waitable: w });
+    return fd;
+  }
+
+  // poll_oneoff's `n` subscriptions at `subs`: those ready now (a
+  // descriptor at once, a waitable one when it says so), the nearest clock
+  // and the waitables not ready.
+  pollScan(subs, n) {
+    const ready = [];
+    const waiting = [];
+    let nearest = null;
+    for (let i = 0; i < n; i++) {
+      const s = subs + 48 * i;
+      const v = this.view();
+      const user = v.getBigUint64(s, true);
+      const tag = v.getUint8(s + 8);
+      if (tag === 0) {
+        const ns = v.getBigUint64(s + 24, true);
+        if (nearest === null || ns < nearest.ns) nearest = { user, ns };
+        continue;
+      }
+      const d = this.fds.get(v.getUint32(s + 16, true));
+      if (d && d.waitable && !d.waitable.ready()) waiting.push(d.waitable);
+      else ready.push({ user, type: tag });
+    }
+    return { ready, waiting, nearest };
+  }
+
+  // The events `ready` written at `events`, their number at `count`.
+  pollWrite(events, count, ready) {
+    ready.forEach((r, i) => {
+      const e = events + 32 * i;
+      const v = this.view();
+      v.setBigUint64(e, r.user, true);
+      v.setUint16(e + 8, 0, true);
+      v.setUint8(e + 10, r.type);
+      v.setBigUint64(e + 16, 1n, true);
+      v.setUint16(e + 24, 0, true);
+    });
+    this.view().setUint32(count, ready.length, true);
+    return 0;
+  }
+
+  // poll_oneoff on a page: nothing ready, the program's stack suspended
+  // until a waitable is ready or the nearest clock's time came (a timer,
+  // not a busy wait: an idle page costs nothing).
+  async pollAsync(subs, events, n, count) {
+    try {
+      let p = this.pollScan(subs, n);
+      if (p.ready.length > 0) return this.pollWrite(events, count, p.ready);
+      const until = p.nearest === null ? null : globalThis.performance.now() + Number(p.nearest.ns / 1000000n);
+      while (p.ready.length === 0) {
+        const waits = p.waiting.map((w) => w.whenReady());
+        let timer = null;
+        if (until !== null) {
+          const ms = until - globalThis.performance.now();
+          if (ms <= 0) {
+            p.ready.push({ user: p.nearest.user, type: 0 });
+            break;
+          }
+          waits.push(new Promise((resolve) => { timer = setTimeout(resolve, ms); }));
+        }
+        if (waits.length === 0) break;
+        await Promise.race(waits);
+        if (timer !== null) clearTimeout(timer);
+        const user = p.nearest;
+        p = this.pollScan(subs, n);
+        if (p.ready.length === 0 && until !== null && globalThis.performance.now() >= until) {
+          p.ready.push({ user: user.user, type: 0 });
+        }
+      }
+      return this.pollWrite(events, count, p.ready);
+    } catch (e) {
+      if (e instanceof ProcExit) throw e;
+      return errnoOf(e);
+    }
   }
 
   // The module's `_start` run: its exit code.
@@ -368,6 +441,19 @@ export class Wasi {
     this.memory = instance.exports.memory;
     try {
       instance.exports._start();
+      return 0;
+    } catch (e) {
+      if (e instanceof ProcExit) return e.code;
+      throw e;
+    }
+  }
+
+  // `start` on a page with `jspi`: `_start` run as a promise, its waits
+  // suspending it (WebAssembly.promising): its exit code.
+  async startAsync(instance) {
+    this.memory = instance.exports.memory;
+    try {
+      await WebAssembly.promising(instance.exports._start)();
       return 0;
     } catch (e) {
       if (e instanceof ProcExit) return e.code;
