@@ -10,5 +10,6 @@ Language designs written for the owner to decide, one page each: the problem wit
 | [[Project/Proposals/Async-trait-methods]] | [[MYLA-434]] | Async methods in traits, resolved per instance as every trait call is; then actors implementing all-async traits. std.io gets `AsyncRead` and `AsyncWrite` and one buffered reader |
 | [[Project/Proposals/Generic-bodies-and-bounds]] | [[MYLA-227]] | Already met: the checker checks generic bodies once. Record it, document what an instance still decides, refuse `impl Format for` a list (a bug found here) |
 | [[Project/Proposals/Non-reentrant-actor-methods]] | [[MYLA-274]] | No method kind: a turn in std.task (a notifier with one permit), which works today, and the pattern documented |
+| [[Project/Proposals/View-local-state]] | [[MYLA-433]], [[MYLA-1324]] | A view's own state in slots kept by element (`local`), erased as std.json's `Json` with no language change; components without jobs as functions; private fields first, a library root a package; tier 3 later (step 3 of the GUI plan, 2026-12-06) |
 
 Written on 2 December 2026 at `e70eda2`, for round 8 ([[Project/Follow-up-plan]]). The measurements of [[Project/Proposals/Private-fields-and-methods]] come from a copy of the checker that logged every member reached across modules; the copy isn't part of the repository.
