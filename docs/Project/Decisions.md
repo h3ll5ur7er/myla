@@ -1,17 +1,18 @@
 # Decisions
 
-The locked design decisions, newest first: the first ones while the language was designed (June 2026), the later ones as it grew (to D381 in December 2026). They are the "why" behind the rules on the [[Language]] pages. A decision is settled: changing one means adding a new numbered decision that supersedes it, not editing the old entry, which gets an italic note naming the new one. An entry may gain a dated clause when a later task applies its decision to a case it left out, as D170 did for bounds.
+The locked design decisions, newest first: the first ones while the language was designed (June 2026), the later ones as it grew (to D382 in December 2026). They are the "why" behind the rules on the [[Language]] pages. A decision is settled: changing one means adding a new numbered decision that supersedes it, not editing the old entry, which gets an italic note naming the new one. An entry may gain a dated clause when a later task applies its decision to a case it left out, as D170 did for bounds.
 
 Links in the early entries point at the design documents in [[Archive]], where those decisions are discussed in detail; the later entries link their tasks.
 
 ## Adding a decision
 
-Add a row at the top with the next number (D382, …; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D383, …; D382 is proposed; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
 | # | Date | Decision | Changed by |
 | --- | --- | --- | --- |
+| [D382](#d382) | 2026-12-06 | A size that holds text is made of the text's metrics |  |
 | [D381](#d381) | 2026-12-05 | The tools carry Fira Code as lib/ui's default face |  |
 | [D380](#d380) | 2026-12-04 | A shadow stays the exact Gaussian, made cheap by reuse and a cache |  |
 | [D379](#d379) | 2026-12-04 | A move inside a list is `xs.copy_within(dst, src, n)` |  |
@@ -383,6 +384,15 @@ Add a row at the top with the next number (D382, …; D381 is the owner's own ch
 | [D1](#d1) | 2026-06-26 | v0.0 is statically typed, statement-oriented, value-semantics structs, … |  |
 
 ## December 2026
+
+<a id="d382"></a>
+### D382: A size that holds text is made of the text's metrics
+
+*2026-12-06*
+
+**Decision.** *(proposed)* `Env.text_height(f, lines:)` and `Env.text_width(s, f)` (whole points, never less than the text measures) are what a program writes where a size must hold text (`e.text_height(.Callout, lines: 2) + 30`), read in `with_env`; lib/ui's own defaults that hold text are stated relative to the body font's line (a list's rows a body line and 15 points, a tree's a body line and 11), chosen so the test font's numbers stay; a row of a list still has one height ([[MYLA-1226]]), which a program makes of its content's lines and lays out so it can't overflow
+
+**Rationale.** The carried font (D381) has taller lines and wider characters than the test font every layout was tuned with; constants ate their padding and no test failed. Metrics keep layouts right in any face, and the pinned pictures of the test font stay
 
 <a id="d381"></a>
 ### D381: The tools carry Fira Code as lib/ui's default face
