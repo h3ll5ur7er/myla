@@ -50,6 +50,18 @@ pub fun ancestors(p: str) -> [str] {
     return out
 }
 
+// The keys `ks` with `k` added, or taken out when it is there.
+#test(["A"], "B")[["A", "B"]]
+#test(["A", "B"], "A")[["B"]]
+pub fun toggled(ks: [str], k: str) -> [str] {
+    if ks.contains(k) {
+        return ks.filter((x) => x != k)
+    }
+    var out = ks
+    out.push(k)
+    return out
+}
+
 pub fun tree_of(pages: [Page]) -> State {
     let paths = pages.map<str>((p) => p.path)
     var kids: [str: [Page]] = [:]
@@ -85,7 +97,11 @@ impl Model<Msg, ()> for State {
 
     fun body(self, cx: Context<Msg, ()>) -> View {
         let kids = self.kids
-        return tree(kids.get_or("", []), (p) => kids.get_or(p.path, []), (p) => p.path) { (p) => row(p) }
+        let open = self.expanded
+        // a double click on a page with subpages opens or folds it
+        return tree(kids.get_or("", []), (p) => kids.get_or(p.path, []), (p) => p.path) { (p) =>
+            if kids.get_or(p.path, []).len() > 0 { row(p).on_double_click(cx.send(.Expand(toggled(open, p.path)))) } else { row(p) }
+        }
             .selection(cx.bind(self.selected, Msg.Open))
             .expansion(cx.bind(self.expanded, Msg.Expand))
             .id("wiki-tree")

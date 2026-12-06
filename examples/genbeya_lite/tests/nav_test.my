@@ -175,6 +175,14 @@ async fun the_wiki_s_tree_folds_and_opens_to_the_page() {
     await t.press(by.label("Wiki"))
     await t.settle()
     assert(!t.exists(by.within(by.id("wiki-tree"), by.text("Keyboard"))))
+    // a double click on a page with subpages opens it, another folds it
+    await t.double_click(by.within(by.id("wiki-tree"), by.text("Guide")))
+    await t.settle()
+    assert(t.exists(by.within(by.id("wiki-tree"), by.text("Keyboard"))))
+    t.advance(600)
+    await t.double_click(by.within(by.id("wiki-tree"), by.text("Guide")))
+    await t.settle()
+    assert(!t.exists(by.within(by.id("wiki-tree"), by.text("Keyboard"))))
     // a link to a subpage opens the folders above it
     var a = t.model()
     let jobs = a.open_page("Guide/Keyboard", ui.context_for_tests())
