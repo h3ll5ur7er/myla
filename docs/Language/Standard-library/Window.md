@@ -61,6 +61,7 @@ A frame asked for comes once no other event waits: here the key came first, then
 | `Window`: `close(var self)` | The window closed: `next_event` gives `None` from then on, `present` `Closed` |
 | `Window`: `set_clock(var self, now_ns: () -> int64)`, `now() -> int64` | The frame clock injected: `Frame` events carry its time. By default the system's monotonic clock, and a headless window's virtual one |
 | `FRAME_NS: int64` | A frame's length, 16,666,667 ns |
+| `CLIPBOARD_WAIT_MS: int` | How long `clipboard()` waits for the clipboard's owner, 2,000 ms ([[#the-clipboard-the-pointers-shape-and-the-frame]]) |
 
 A `Window` is a struct the program owns, changed by `var self` methods, as a `TcpStream` is. A copy reaches the same connection but keeps its own size, title and queue: keep one, in one task.
 
@@ -109,6 +110,53 @@ The contract of a wake:
 - **Harmless after the close.** A `wake()` after `close()` does nothing (a job that ends late doesn't fail).
 
 How it waits: the window's task parks on the waker's notifier, and the backend's own wait (X11's socket, Windows' event) runs as a task of its own that notifies the same notifier when the window has something; the window's task then cancels it and takes what it read. A `wake()` is `notify_all()`, which the window tells from its own notification by the notifier's generation (`task.Listener.notified()`). No primitive is involved, and a window nobody asked a waker of waits as before. A headless window never waits: with nothing left (no event, no frame, no wake) `next_event` is `None`.
+
+## The clipboard, the pointer's shape and the frame
+
+What a framework asks of the system around its window beside pictures and events ([[MYLA-1042]], [[MYLA-1140]], [[MYLA-1043]], [[MYLA-1141]], [[MYLA-1432]]; D383, D384, proposed): text to copy and paste, the pointer's shape over a control, the title bar in the theme's colours.
+
+```myla
+import std.window as window
+import std.image as image
+from std.window import Cursor
+
+#main
+async fun main() {
+    var w = window.headless(32, 16, 1.0)
+    var other = window.headless(32, 16, 1.0)
+    other.share_clipboard(w)
+    let copied = await w.set_clipboard("grüße")
+    match await other.clipboard() {
+        Ok(text) => print(f"pasted {text}")
+        Err(e) => print(f"{e}")
+    }
+    w.set_cursor(Cursor.Text)
+    w.set_frame_colors(true, caption: Some(image.rgb(32u8, 33u8, 36u8)))
+    print(f"{w.cursor() == Cursor.Text} {w.frame_colors().dark}")
+}
+// output:
+// pasted grüße
+// true true
+```
+
+| Item | Meaning |
+| --- | --- |
+| `Window`: `async set_clipboard(var self, text: str) -> Result<(), WindowError>` | `text` on the system's clipboard (X11's `CLIPBOARD`) for this and other programs, until another puts something there. `Closed` after `close` |
+| `Window`: `async clipboard(var self) -> Result<str, WindowError>` | The clipboard's text, whoever put it there; `""` when there is none or it holds no text. The task waits for its owner's answer, at most `CLIPBOARD_WAIT_MS` (2,000), then `Protocol` |
+| `Window`: `async set_selection(var self, text)`, `async selection(var self)` | The same for the selection a middle click pastes (X11's `PRIMARY`); where the system has none (Windows, headless), the program's own |
+| `Window`: `share_clipboard(var self, other: Window)` | A headless window's clipboard and selection shared with the headless window `other`'s (else nothing changes) |
+| `Window`: `set_cursor(var self, c: Cursor)`, `cursor() -> Cursor` | The pointer's shape while it is over the window, until the next call; the shape asked for last (`Arrow` at first) |
+| `enum Cursor { Arrow, Text, Hand, ResizeHorizontal, ResizeVertical, ResizeTopLeft, ResizeTopRight, Move, NotAllowed, Wait, Progress, Crosshair }` | The shapes: the arrow, an I-beam, a pointing hand, double arrows (`ResizeTopLeft` from the top left to the bottom right, `ResizeTopRight` the other diagonal), four arrows, a refusal, busy, busy but answering, a crosshair. `Eq`, `Hash` |
+| `Window`: `set_frame_colors(var self, dark: bool, caption: Option<Color> = None, text: Option<Color> = None, border: Option<Color> = None)`, `frame_colors() -> FrameColors` | The system's frame in a theme's colours where the platform takes them: a dark title bar, and the title bar's, its text's and the border's colours (std.image's `Color`, alpha ignored; `None`: the system's). What was asked last |
+| `struct FrameColors { dark: bool, caption: Option<Color>, text: Option<Color>, border: Option<Color> }`, `no_frame_colors()` | The colours asked for; the frame as it comes (light, the system's colours). `Eq` |
+
+**Why the clipboard is awaited** (D383). Reading another program's clipboard is a conversation on X11 (ConvertSelection, then the owner's answer as a `SelectionNotify`, a large text in pieces), and a wait for a program that holds it open on Windows, so `clipboard()` is `async`, and `set_clipboard` too, as it may wait for the same. A framework's window belongs to one task that awaits `next_event`; it reads the clipboard in that task, where a paste is handled (ctrl+v on the focused field): while it waits, the window goes on reading its connection, the events that come are kept in its queue, in order, for the next `next_event`, a wake stays pending, and the requests of other programs for this window's own clipboard are answered. Nothing is swallowed, and the paste goes to the field that asked, with no state to keep across events. The cost: no frame is painted during the wait, which is a few milliseconds from a live program, instant from the window's own clipboard (no round trip), and at most `CLIPBOARD_WAIT_MS` from one that doesn't answer. An event answering a request (`Event.Clipboard(text)`) would have made every program keep where the paste goes while focus can move, and added a variant to `Event`, which every exhaustive `match` of it would have to name.
+
+**Text only, for now.** UTF-8 in and out. Other formats (images, file lists, rich text) would come as `set_clipboard_data(format: str, data: [uint8])` and `clipboard_data(format) -> Result<Option<[uint8]>, WindowError>` with MIME names, beside `clipboard_formats()`; X11 names its targets by MIME type already, Windows registers formats by name.
+
+**The pointer's shape and the frame are hints** (D384): they return nothing. A shape the system lacks is shown as the nearest it has, and a frame colour the platform or the window manager ignores leaves the frame as it was; a program has nothing to do differently either way, and `cursor()` and `frame_colors()` say what was asked, which a test reads.
+
+**Headless.** The clipboard is a window's own and its copies' (an actor's), shared with another headless window by `share_clipboard`: Myla has no global variables (D28), so two windows made apart can't meet otherwise. Its cursor and frame colours are only recorded. A test driver copies and pastes without a display.
 
 ## Events
 
