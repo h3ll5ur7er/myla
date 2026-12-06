@@ -8,6 +8,7 @@
 import std.test as t
 import ui
 from ui import by, Model, Context, Job, View, text, list
+from ui.element import Element
 
 const WORDS: str = "the quick brown fox jumps over the lazy dog while seven wizards quietly hex a jovial bunch of kings and their merry band of vexed jesters"
 
@@ -91,6 +92,43 @@ async fun moving_measured_rows_paints_what_a_full_repaint_paints() {
             }
         }
     }
+}
+
+fun alive(e: Element) -> int {
+    var n = 1
+    for k in e.kids {
+        n += alive(k)
+    }
+    return n
+}
+
+// At 100,000 rows (natively: interpreted it is measured_list_test.my's
+// 20,000): the elements alive stay what the rows shown need, through a
+// slow scroll, a jump to the end and an item added there (the list stays
+// at its end).
+#test
+async fun a_hundred_thousand_measured_rows_keep_what_they_show_alive() {
+    var app = notes(100000, 2.0)
+    app.fresh()
+    let first = alive(app.rt.element)
+    var most = first
+    for i in 0..40 {
+        await app.scroll(by.id("notes"), 0.0, 1.0)
+        app.fresh()
+        most = most.max(alive(app.rt.element))
+    }
+    await app.scroll(by.id("notes"), 0.0, 10000000.0)
+    t.expect(app.exists(by.text(note(99999))))
+    app.fresh()
+    most = most.max(alive(app.rt.element))
+    var m = app.rt.model
+    m.n = 100001
+    app.rt.model = m
+    app.rt.model_dirty = true
+    app.fresh()
+    most = most.max(alive(app.rt.element))
+    t.expect(app.exists(by.text(note(100000))))
+    t.expect(most <= first + 4)
 }
 
 #test
