@@ -13,8 +13,11 @@
 // events call `Interaction.field_*` here, its layout `Engine.place_field`
 // and `Engine.editor_ops`.
 //
-// Not yet: the clipboard (std.window has none, MYLA-1215), double and
-// triple clicks (MYLA-1216), input methods (MYLA-1044, MYLA-1142).
+// A double click selects a word (`word_at`), a triple click all, and a
+// drag after a double click extends by words (MYLA-1216).
+//
+// Not yet: the clipboard (std.window has none, MYLA-1215), input methods
+// (MYLA-1044, MYLA-1142).
 
 import std.draw as draw
 import std.font as font
@@ -122,6 +125,61 @@ pub fun word_after(t: str, at: int) -> int {
         i = unicode.next_grapheme(t, i)
     }
     return i
+}
+
+// What the cluster starting at `at` is, for a double click: 1 a word's (a
+// letter, a digit, `_`), 0 a space's, 2 anything else's.
+fun class_at(t: str, at: int) -> int {
+    if wordy(t, at) {
+        return 1
+    }
+    let c = t[at]
+    return if c == ' ' || c == '\t' { 0 } else { 2 }
+}
+
+// The word a double click at `at` selects, as its start and end: the run
+// of word clusters (letters, digits, `_`) around it, or of spaces, or of
+// other characters; at the text's end, the run before it. std.unicode has
+// no word boundaries yet (UAX #29's, MYLA-1453), so a word is what ctrl
+// and an arrow move over.
+#test("one two, three", 5)[(4, 7)]
+#test("one two, three", 7)[(7, 8)] // the comma
+#test("one two, three", 3)[(3, 4)] // the space after one
+#test("one two", 7)[(4, 7)] // the end: the word before it
+#test("", 0)[(0, 0)]
+#test("naïve x", 2)[(0, 6)]
+pub fun word_at(t: str, at: int) -> (int, int) {
+    if t.len() == 0 {
+        return (0, 0)
+    }
+    var i = at.clamp(0, t.len())
+    if i == t.len() {
+        i = unicode.prev_grapheme(t, i)
+    }
+    let c = class_at(t, i)
+    var a = i
+    while a > 0 && class_at(t, unicode.prev_grapheme(t, a)) == c {
+        a = unicode.prev_grapheme(t, a)
+    }
+    var b = unicode.next_grapheme(t, i)
+    while b < t.len() && class_at(t, b) == c {
+        b = unicode.next_grapheme(t, b)
+    }
+    return (a, b)
+}
+
+// The selection a drag to `to` makes after a double click selected the
+// word `lo` to `hi` (in `t`): from that word, by words, to the word at the
+// pointer, as anchor and caret.
+#test("one two three", 4, 7, 10)[(4, 13)]
+#test("one two three", 4, 7, 1)[(7, 0)]
+#test("one two three", 4, 7, 5)[(4, 7)]
+pub fun by_words(t: str, lo: int, hi: int, to: int) -> (int, int) {
+    let (a, b) = word_at(t, to)
+    if to < lo {
+        return (hi, a)
+    }
+    return (lo, b.max(hi))
 }
 
 // The text without control characters (a field has one line).
@@ -250,17 +308,48 @@ impl Interaction {
     }
 
     // A press at `x` points on the field `n`: the caret there (with shift
-    // held, the selection extended to it).
+    // held, the selection extended to it); the second of a double click
+    // selects the word there (a secure field: all), the third all.
     fun field_press(var self, n: Node, x: float) -> [Action] {
-        let st = self.field_state(n)
-        return self.field_move(n, offset_at(st, x), self.shift)
+        var st = self.field_state(n)
+        let at = offset_at(st, x)
+        self.by = 1
+        if self.shift || self.clicks <= 1 {
+            return self.field_move(n, at, self.shift)
+        }
+        if self.clicks == 2 && st.dot <= 0.0 {
+            let (a, b) = word_at(st.text, at)
+            st.anchor = a
+            st.caret = b
+            self.by = 2
+            self.by_lo = a
+            self.by_hi = b
+        } else {
+            st.anchor = 0
+            st.caret = st.text.len()
+            self.by = 3
+        }
+        return self.put_field(n, st)
     }
 
     // The pointer moved to `x` while pressed on the field: the selection
-    // drawn out to it.
+    // drawn out to it, by words after a double click (none after a triple
+    // click: all is selected).
     fun field_drag(var self, n: Node, x: float) -> [Action] {
-        let st = self.field_state(n)
+        var st = self.field_state(n)
         let to = offset_at(st, x)
+        if self.by == 3 {
+            return []
+        }
+        if self.by == 2 {
+            let (a, c) = by_words(st.text, self.by_lo, self.by_hi, to)
+            if a == st.anchor && c == st.caret {
+                return []
+            }
+            st.anchor = a
+            st.caret = c
+            return self.put_field(n, st)
+        }
         if to == st.caret {
             return []
         }

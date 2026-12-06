@@ -18,7 +18,7 @@ import std.hash as hash
 from .theme import Color, Font
 from .view import View, Action, vstack, hstack, text, divider, rectangle, circle, empty, toggle_of, no_action
 from .controls import ToggleState, checkbox_toggle, mark, MarkShape
-from .richtext import Span, span, rich_text, measured_rows, table_row, TableSpec, ignore_link
+from .richtext import Span, span, rich_text, paragraph_at, document_rows, DocText, table_row, TableSpec, ignore_link
 
 // ---- the tree ---------------------------------------------------------------
 
@@ -794,16 +794,101 @@ fun heading_font(level: int) -> Font {
 }
 
 impl Page {
-    fun para(self, spans: [Span]) -> View {
-        return rich_text(spans, on_link: self.on_link)
+    // A paragraph, the paragraph `n` of the page's row `row` (a selection's
+    // position in the page's document).
+    fun para(self, spans: [Span], row: int, n: int) -> View {
+        return paragraph_at(spans, self.on_link, row, n)
     }
 
-    // A block's view, its space below it included.
-    fun block(self, b: Block) -> View {
+    // The headings `[TOC]` lists.
+    fun toc(self) -> [(int, str)] {
+        var out: [(int, str)] = []
+        for (level, title) in self.headings {
+            if level >= 2 && level <= 3 {
+                out.push((level, title))
+            }
+        }
+        return out
+    }
+
+    // A block's paragraphs, in the order its view numbers them, each as
+    // what separates it from the one before (a line break, a tab between a
+    // table's cells) and its text: what a selection takes of it.
+    fun block_paras(self, b: Block) -> [(str, str)] {
+        return match b {
+            Heading(_, xs) => [("\n", plain(xs))]
+            Para(xs) => [("\n", plain(xs))]
+            Code(_, ls) => [("\n", ls.join("\n"))]
+            Quote(inner) => {
+                var out: [(str, str)] = []
+                for x in inner {
+                    out.extend(self.block_paras(x))
+                }
+                out
+            }
+            List(_, _, items) => {
+                var out: [(str, str)] = []
+                for it in items {
+                    out.extend(self.item_paras(it))
+                }
+                out
+            }
+            Rule => []
+            Table(_, rows) => {
+                var out: [(str, str)] = []
+                for row in rows {
+                    for c in 0..row.len() {
+                        out.push((if c == 0 { "\n" } else { "\t" }, plain(row[c])))
+                    }
+                }
+                out
+            }
+            Html(ls) => [("\n", ls.join("\n"))]
+            Toc => {
+                var out: [(str, str)] = []
+                for (_, title) in self.toc() {
+                    out.push(("\n", title))
+                }
+                out
+            }
+        }
+    }
+
+    fun item_paras(self, it: Item) -> [(str, str)] {
+        var out: [(str, str)] = []
+        for b in it.blocks {
+            out.extend(self.block_paras(b))
+        }
+        return out
+    }
+
+    // A row's paragraphs (`block_paras`).
+    fun row_paras(self, r: Row) -> [(str, str)] {
+        return match r {
+            Whole(b) => self.block_paras(b)
+            TableRow(spec, i, _) => {
+                var out: [(str, str)] = []
+                let cs = spec.cells[i]
+                for c in 0..cs.len() {
+                    var sb = StringBuilder()
+                    for sp in cs[c] {
+                        sb.append(sp.text)
+                    }
+                    out.push((if c == 0 { "\n" } else { "\t" }, sb.build()))
+                }
+                out
+            }
+            ListItem(_, _, it) => self.item_paras(it)
+        }
+    }
+
+    // A block's view, its space below it included; its paragraphs are the
+    // row `row`'s from `n` on.
+    fun block(self, b: Block, row: int, n: int) -> View {
         match b {
-            Heading(n, xs) => {
-                let v = self.para(spans_of(xs, true, false, false, Some(heading_font(n))))
-                if n <= 2 {
+            Heading(level, xs) => {
+                let v = self.para(spans_of(xs, true, false, false, Some(heading_font(level))), row, n)
+                if level <= 2 {
                     return vstack(spacing: 4, alignment: .Leading) {
                         v
                         divider()
@@ -812,13 +897,13 @@ impl Page {
                 }
                 return v.padding(0, top: 6, bottom: 6)
             }
-            Para(xs) => { return self.para(spans_of(xs, false, false, false, None)).padding(0, bottom: 10) }
+            Para(xs) => { return self.para(spans_of(xs, false, false, false, None), row, n).padding(0, bottom: 10) }
             Code(_, ls) => {
                 var spans: [Span] = []
                 for i in 0..ls.len() {
                     spans.push(span(if i + 1 < ls.len() { ls[i] + "\n" } else { ls[i] }).monospaced().code())
                 }
-                return rich_text(spans)
+                return paragraph_at(spans, ignore_link, row, n)
                     .padding(8)
                     .fill_width(alignment: .Leading)
                     .background(Color.Control)
@@ -827,8 +912,10 @@ impl Page {
             }
             Quote(inner) => {
                 var kids: [View] = []
+                var at = n
                 for x in inner {
-                    kids.push(self.block(x))
+                    kids.push(self.block(x, row, at))
+                    at += self.block_paras(x).len()
                 }
                 return vstack(spacing: 0, alignment: .Leading, children: kids)
                     .foreground(Color.SecondaryText)
@@ -838,8 +925,10 @@ impl Page {
             }
             List(o, first, items) => {
                 var kids: [View] = []
+                var at = n
                 for i in 0..items.len() {
-                    kids.push(self.item(o, first + i, items[i]))
+                    kids.push(self.item(o, first + i, items[i], row, at))
+                    at += self.item_paras(items[i]).len()
                 }
                 return vstack(spacing: 0, alignment: .Leading, children: kids)
             }
@@ -848,33 +937,38 @@ impl Page {
                 // a table inside a quote or an item: kept by its text
                 let spec = self.table(al, rows, f"nested/{hash.new().add_str(outline([b])).finish()}")
                 var kids: [View] = []
+                var at = n
                 for i in 0..rows.len() {
-                    kids.push(table_row(spec, i))
+                    kids.push(table_row(spec, i, doc_row: row, first: at))
+                    at += rows[i].len()
                 }
                 return vstack(spacing: 0, alignment: .Leading, children: kids).padding(0, bottom: 10)
             }
-            Html(ls) => { return rich_text([span(ls.join("\n")).color(Color.SecondaryText)]).padding(0, bottom: 10) }
+            Html(ls) => { return paragraph_at([span(ls.join("\n")).color(Color.SecondaryText)], ignore_link, row, n).padding(0, bottom: 10) }
             Toc => {
                 var kids: [View] = []
-                for (level, title) in self.headings {
-                    if level >= 2 && level <= 3 {
-                        kids.push(self.para([span(title).link("#" + slug(title))]).padding(0, leading: (level - 2) * 16))
-                    }
+                var at = n
+                for (level, title) in self.toc() {
+                    kids.push(self.para([span(title).link("#" + slug(title))], row, at).padding(0, leading: (level - 2) * 16))
+                    at += 1
                 }
                 return vstack(spacing: 2, alignment: .Leading, children: kids).padding(0, bottom: 10)
             }
         }
     }
 
-    // A list's item: its marker (a task box, a bullet, a number), its blocks.
-    fun item(self, ordered: bool, number: int, it: Item) -> View {
+    // A list's item: its marker (a task box, a bullet, a number), its
+    // blocks, their paragraphs the row `row`'s from `n` on.
+    fun item(self, ordered: bool, number: int, it: Item, row: int, n: int) -> View {
         var body: [View] = []
+        var at = n
         for b in it.blocks {
             // a list is tight: its paragraphs without a paragraph's space
             body.push(match b {
-                Para(xs) => self.para(spans_of(xs, false, false, false, None)).padding(0, bottom: 4)
-                _ => self.block(b)
+                Para(xs) => self.para(spans_of(xs, false, false, false, None), row, at).padding(0, bottom: 4)
+                _ => self.block(b, row, at)
             })
+            at += self.block_paras(b).len()
         }
         if it.task >= 0 && body.len() > 0 {
             // a task: a checkbox whose label is its first block, the rest
@@ -917,11 +1011,12 @@ impl Page {
         return TableSpec { key: key, cells: cells, aligns: al, on_link: self.on_link }
     }
 
-    fun row(self, r: Row) -> View {
+    // The page's row `i`, `r`.
+    fun row(self, r: Row, i: int) -> View {
         let v = match r {
-            Whole(b) => self.block(b)
-            TableRow(spec, i, last) => if last { table_row(spec, i).padding(0, bottom: 10) } else { table_row(spec, i) }
-            ListItem(o, n, it) => self.item(o, n, it)
+            Whole(b) => self.block(b, i, 0)
+            TableRow(spec, t, last) => if last { table_row(spec, t, doc_row: i).padding(0, bottom: 10) } else { table_row(spec, t, doc_row: i) }
+            ListItem(o, n, it) => self.item(o, n, it, i, 0)
         }
         return v.padding(0, h: 16).fill_width(alignment: .Leading)
     }
@@ -984,6 +1079,9 @@ pub fun markdown(source: str, on_link: (str) -> Action = ignore_link, on_tick: (
             other => { rows.push(Row.Whole(other)) }
         }
     }
-    return measured_rows(rows.len(), key, (i: int, w: float) => estimate(rows[i], w), (i: int) => page.row(rows[i]))
+    // the page's text by rows, from the tree: a selection over rows not
+    // built knows its text (MYLA-1333)
+    let doc = DocText { count: rows.len(), paras: (i: int) => page.row_paras(rows[i]) }
+    return document_rows(rows.len(), key, (i: int, w: float) => estimate(rows[i], w), (i: int) => page.row(rows[i], i), doc)
         .padding(0, top: 8)
 }

@@ -10,12 +10,18 @@ from .geometry import Rect, num
 from .view import Action, Role
 from .layout import Node, Handler, FieldState
 from .element import Marks, no_marks
-from .controls import hides_inside
+from .controls import hides_inside, CLICKS_TAG
 from .scroll import ScrollWorld, scroll_world
 from .overlay import OverlayWorld, overlay_world
+from .textfield import dots
+from .textarea import bounded
 
 // The interaction state (internal): pressed, hovered, focused, the element
-// holding the pointer, the text fields' editing state.
+// holding the pointer, the text fields' editing state. `clicks` counts the
+// presses of a double or triple click (MYLA-1216): 1, 2, 3, then 1 again,
+// the last one's time and place in `click_at`, `click_x`, `click_y`;
+// `by`, `by_lo` and `by_hi` are what a text field's drag extends by (1 a
+// cluster, 2 a word, 3 all) and the word a double click selected.
 pub struct Interaction {
     marks: Marks,
     capture: int,
@@ -25,10 +31,40 @@ pub struct Interaction {
     shift: bool,
     scroll: ScrollWorld,
     overlay: OverlayWorld,
+    clicks: int,
+    click_at: int64,
+    click_x: float,
+    click_y: float,
+    by: int,
+    by_lo: int,
+    by_hi: int,
 }
 
 pub fun interaction() -> Interaction {
-    return Interaction { marks: no_marks(), capture: 0, fields: [:], changed: false, now: 0i64, shift: false, scroll: scroll_world(), overlay: overlay_world() }
+    return Interaction { marks: no_marks(), capture: 0, fields: [:], changed: false, now: 0i64, shift: false, scroll: scroll_world(), overlay: overlay_world(),
+                         clicks: 0, click_at: 0i64, click_x: 0.0, click_y: 0.0, by: 1, by_lo: 0, by_hi: 0 }
+}
+
+// A press is the next of a double or triple click when it comes within
+// this long of the last one on the frame clock (ns; later a platform's
+// setting), within `CLICK_SLOP` points of it.
+pub const CLICK_NS: int64 = 500000000
+pub const CLICK_SLOP: float = 4.0
+
+// The count of a press at `(x, y)` points at `now` after one counted
+// `last` at `(lx, ly)` at `then`: the next of a multiple click, or 1.
+#test(1, 0i64, 10.0, 10.0, 100000000i64, 11.0, 12.0)[2]
+#test(2, 0i64, 10.0, 10.0, 100000000i64, 10.0, 10.0)[3]
+#test(3, 0i64, 10.0, 10.0, 100000000i64, 10.0, 10.0)[1] // a fourth starts again
+#test(1, 0i64, 10.0, 10.0, 600000000i64, 10.0, 10.0)[1] // too late
+#test(1, 0i64, 10.0, 10.0, 100000000i64, 20.0, 10.0)[1] // too far
+#test(0, 0i64, 10.0, 10.0, 0i64, 10.0, 10.0)[1] // reset by a key
+pub fun click_count(last: int, then: int64, lx: float, ly: float, now: int64, x: float, y: float) -> int {
+    let near = (x - lx).abs() <= CLICK_SLOP && (y - ly).abs() <= CLICK_SLOP
+    if last <= 0 || last >= 3 || !near || now - then > CLICK_NS || now < then {
+        return 1
+    }
+    return last + 1
 }
 
 fun takes_input(n: Node) -> bool {
@@ -121,8 +157,58 @@ impl Interaction {
 
     // What the event `e` does to the nodes of the frame shown, at the
     // window's scale `k`: the actions to fire, in order. `changed` is set
-    // when a look changed (pressed, hover, focus, a field).
+    // when a look changed (pressed, hover, focus, a field). A press is
+    // counted first (a double or triple click); a second one inside an
+    // `.on_double_click` view adds its action after what the press does.
     fun handle(var self, nodes: [Node], e: Event, k: float) -> [Action] {
+        var double: [Action] = []
+        match e {
+            PointerButton(Left, true, px, py) => {
+                let x = px / k
+                let y = py / k
+                self.clicks = click_count(self.clicks, self.click_at, self.click_x, self.click_y, self.now, x, y)
+                self.click_at = self.now
+                self.click_x = x
+                self.click_y = y
+                if self.clicks == 2 {
+                    double = self.double_click_at(nodes, x, y)
+                }
+            }
+            // typing between two presses makes them two clicks
+            Key(_, _, true) | Text(_) => { self.clicks = 0 }
+            _ => {}
+        }
+        let acts = self.dispatch(nodes, e, k)
+        return if double.len() > 0 { acts.concat(double) } else { acts }
+    }
+
+    // The action of the innermost `.on_double_click` view under `(x, y)`
+    // points that what the pointer hits is inside of (or around), none
+    // while a layer (a menu, a dialog) is open.
+    fun double_click_at(self, nodes: [Node], x: float, y: float) -> [Action] {
+        if self.overlay.layers.len() > 0 {
+            return []
+        }
+        let h = hit(nodes, x, y)
+        var i = nodes.len()
+        while i > 0 {
+            i -= 1
+            let n = nodes[i]
+            if n.tag != CLICKS_TAG || n.hidden || n.disabled || !n.rect.contains(x, y) || !n.clip.contains(x, y) {
+                continue
+            }
+            let Some(a) = self.scroll.text.doubles.get(n.eid) else {
+                continue
+            }
+            if h < 0 || (i <= h && h <= n.end) || (h < i && i <= nodes[h].end) {
+                return [a]
+            }
+        }
+        return []
+    }
+
+    // The event `e` taken by the first part of the framework that wants it.
+    fun dispatch(var self, nodes: [Node], e: Event, k: float) -> [Action] {
         // a drag under way first: it holds the pointer and the keys (Escape
         // ends it, not a popover under it; no shortcut fires), and so does a
         // divider held; a press on a draggable, a divider or a disclosure
@@ -130,6 +216,7 @@ impl Interaction {
         if let Some(done) = self.drag_held(nodes, e, k) { return done }
         if let Some(done) = self.pane_held(nodes, e, k) { return done }
         if let Some(done) = self.overlay_event(nodes, e, k) { return done }
+        if let Some(done) = self.rich_event(nodes, e, k) { return done }
         if let Some(done) = self.area_event(nodes, e, k) { return done }
         if let Some(done) = self.drag_event(nodes, e, k) { return done }
         if let Some(done) = self.pane_event(nodes, e, k) { return done }
@@ -267,7 +354,11 @@ impl Interaction {
 
 // ---- the semantic tree ---------------------------------------------------
 
-// An element as a test or an assistive tool sees it.
+// An element as a test or an assistive tool sees it. `selection` is a
+// text's selection, its anchor and its caret as byte offsets in its value
+// (a field's, an editor's text; (-1, -1) for an element without one, and
+// for rich text, whose positions are in its document), `selected` the text
+// selected, its first 1,000 bytes (MYLA-1221).
 #derive(Eq)
 pub struct Semantic {
     role: Role,
@@ -281,11 +372,22 @@ pub struct Semantic {
     focused: bool,
     pressed: bool,
     hovered: bool,
+    selection: (int, int),
+    selected: str,
 }
 
 // The semantic tree of a frame's nodes, in order: hidden nodes left out,
 // and what is inside a control (its look) too.
 pub fun semantics(nodes: [Node], marks: Marks) -> [Semantic] {
+    return semantics_with(nodes, marks, no_selection)
+}
+
+fun no_selection(n: Node) -> ((int, int), str) {
+    return ((-1, -1), "")
+}
+
+// The semantic tree with each element's selection (`sel`, by its node).
+pub fun semantics_with(nodes: [Node], marks: Marks, sel: (Node) -> ((int, int), str)) -> [Semantic] {
     var out: [Semantic] = []
     var skip_until = -1
     var depth_of: [int: int] = [:]
@@ -300,15 +402,46 @@ pub fun semantics(nodes: [Node], marks: Marks) -> [Semantic] {
         }
         // depth among the nodes kept
         let d = if n.parent >= 0 { depth_of.get_or(n.parent, -1) + 1 } else { 0 }
+        if n.tag == CLICKS_TAG {
+            // `.on_double_click`'s wrapper isn't an element of its own here
+            depth_of[i] = d - 1
+            continue
+        }
         depth_of[i] = d
+        let (range, picked) = sel(n)
         out.push(Semantic { role: n.role, tag: n.tag, label: n.label, value: n.value, id: n.id, rect: n.rect, depth: d,
                             disabled: n.disabled, focused: marks.focused == n.eid && n.eid > 0,
-                            pressed: marks.pressed == n.eid && n.eid > 0, hovered: marks.hovered == n.eid && n.eid > 0 })
+                            pressed: marks.pressed == n.eid && n.eid > 0, hovered: marks.hovered == n.eid && n.eid > 0,
+                            selection: range, selected: picked })
         if hides_inside(n.role) {
             skip_until = n.end
         }
     }
     return out
+}
+
+// The semantic tree with the selections: a text field's, an editor's (on
+// its scrolling part, role `TextArea`) and rich text's (on the paragraph
+// alone, or on the page of a `markdown` view).
+pub fun semantics_of(nodes: [Node], ui: Interaction) -> [Semantic] {
+    return semantics_with(nodes, ui.marks, (n: Node) => ui.selection_of(n))
+}
+
+impl Interaction {
+    // The selection of the element of the node `n`, as `Semantic` holds it.
+    fun selection_of(self, n: Node) -> ((int, int), str) {
+        if let Some(st) = self.fields.get(n.eid) {
+            let lo = st.anchor.min(st.caret).clamp(0, st.text.len())
+            let hi = st.anchor.max(st.caret).clamp(0, st.text.len())
+            let picked = st.text[lo:hi]
+            return ((st.anchor, st.caret), if st.dot > 0.0 { dots(picked) } else { bounded([picked]) })
+        }
+        let w = self.area_of(n.eid)
+        if w >= 0 {
+            return self.scroll.text.areas[w].selection_info()
+        }
+        return ((-1, -1), self.scroll.text.selected_text(n.eid, true))
+    }
 }
 
 fun quoted(s: str) -> str {
@@ -334,6 +467,9 @@ pub fun describe(s: Semantic) -> str {
     if s.pressed { states.push("pressed") }
     if states.len() > 0 {
         line = line + " [" + states.join(", ") + "]"
+    }
+    if s.selected.len() > 0 {
+        line = line + " selected " + quoted(s.selected)
     }
     return line
 }

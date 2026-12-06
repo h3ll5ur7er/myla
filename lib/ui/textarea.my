@@ -40,9 +40,9 @@ from .layout import Engine, Node, Op, Outline, TextRun, Handler, bitmap_scale
 from .element import Matcher
 from .events import Interaction, hit, find
 from .scroll import ScrollState, ScrollInfo, ScrollAxes, fresh_state, clamped, revealed
-from .textfield import word_before, word_after, printable, BLINK_NS
+from .textfield import word_before, word_after, word_at, printable, BLINK_NS
 from .controls import faded
-from .richtext import GlyphRun, glyph_run, DocState, ParaLayout
+from .richtext import GlyphRun, glyph_run, DocState, ParaLayout, ParaPlaced, RichSel, TextPos, DocText
 
 // ---- positions and edits ------------------------------------------------
 
@@ -421,6 +421,11 @@ pub struct AreaState {
     kept: int,
     escaped: bool,
     reveal: bool,
+    // what a drag extends by (1 a cluster, 2 a word, 3 a line: after a
+    // double or a triple click), and the word or line it selected first
+    by: int,
+    by_lo: Pos,
+    by_hi: Pos,
 }
 
 // What the editors and the documents keep, by element (internal; in
@@ -437,13 +442,44 @@ pub struct TextWorld {
     link_owner: [int: (int, int)],
     // faces with their ligatures on (`code_face`), by `face_key`
     code: [str: font.Font],
+    // what the last layout (`frame`, the engine's count) placed: the
+    // paragraphs where their text is, by element, and the actions of
+    // `.on_double_click` views (ui/controls.my)
+    frame: int,
+    placed: [int: ParaPlaced],
+    doubles: [int: Action],
+    // rich text's selections by their scope's element (a paragraph alone,
+    // or a `markdown` page), the scope pressed last (`active`), the one a
+    // drag is selecting in (`held`), the page whose rows are being placed
+    // (`scope`), the pages' text by their element, and a press on a link
+    // that becomes a selection if the pointer moves (`pending`, at
+    // `pend_x`, `pend_y`)
+    sels: [int: RichSel],
+    active: int,
+    held: int,
+    scope: int,
+    texts: [int: DocText],
+    pending: Option<(int, TextPos)>,
+    pend_x: float,
+    pend_y: float,
 }
 
 pub fun text_world() -> TextWorld {
-    return TextWorld { areas: [:], docs: [:], runs: [:], paras: [:], tables: [:], link_owner: [:], code: [:] }
+    return TextWorld { areas: [:], docs: [:], runs: [:], paras: [:], tables: [:], link_owner: [:], code: [:],
+                       frame: -1, placed: [:], doubles: [:], sels: [:], active: 0, held: 0, scope: 0, texts: [:],
+                       pending: None, pend_x: 0.0, pend_y: 0.0 }
 }
 
 impl TextWorld {
+    // What the layout `frame` places replaces what an earlier one did.
+    fun fresh_frame(var self, frame: int) {
+        if self.frame != frame {
+            self.frame = frame
+            self.placed = [:]
+            self.doubles = [:]
+        }
+    }
+
     // `f` with its contextual alternates on (`calt`: Fira Code's
     // ligatures, which keep a glyph and a caret stop a character), made
     // once a face.
@@ -488,7 +524,7 @@ pub fun new_area(value: str) -> AreaState {
                        row: 17.0, cell: 8.0, gutter: 0.0, wrap_w: 0.0, wrap_px: 0, params: "", rows: list_m.filled(ls.len(), 0),
                        tops: [], tops_ok: false, avg: 7.0, measured_w: 0.0, measured_b: 0, widest: 0.0, cache: [:],
                        text_x: 0.0, text_y: 0.0, view: rect(0.0, 0.0, 0.0, 0.0), since: 0i64, undo: [], redo: [], kept: 0,
-                       escaped: false, reveal: false }
+                       escaped: false, reveal: false, by: 1, by_lo: end, by_hi: end }
 }
 
 // Lines built beyond each edge of the viewport, and on a first frame.
@@ -519,6 +555,23 @@ fun digits(n: int) -> int {
 }
 
 impl AreaState {
+    // The selection as the semantic tree holds it: its anchor and caret as
+    // byte offsets in the text, and the text selected (bounded).
+    fun selection_info(self) -> ((int, int), str) {
+        let (lo, hi) = self.span()
+        let picked = if lo == hi { "" } else { bounded([text_between(self.lines, lo, hi)]) }
+        return ((self.offset_of(self.anchor), self.offset_of(self.caret)), picked)
+    }
+
+    // The byte offset of `p` in the text joined.
+    fun offset_of(self, p: Pos) -> int {
+        var n = 0
+        for i in 0..p.line.min(self.lines.len()) {
+            n += self.lines[i].len() + 1
+        }
+        return n + p.at
+    }
+
     // The selection's ends, first first.
     fun span(self) -> (Pos, Pos) {
         return ordered(self.anchor, self.caret)
@@ -812,6 +865,18 @@ impl AreaState {
             end = unicode.prev_grapheme(s, end)
         }
         return (tl.start, end)
+    }
+
+    // What a double click (`n` 2: the word, `word_at`'s) or a triple click
+    // (the line, with its line break) at `p` selects, its start first.
+    fun unit_at(self, p: Pos, n: int) -> (Pos, Pos) {
+        let s = self.lines[p.line]
+        if n == 2 {
+            let (a, b) = word_at(s, p.at)
+            return (pos(p.line, a), pos(p.line, b))
+        }
+        let end = if p.line + 1 < self.lines.len() { pos(p.line + 1, 0) } else { pos(p.line, s.len()) }
+        return (pos(p.line, 0), end)
     }
 
     // A cluster (or with `word`, a word) back from `p`, across lines.
@@ -1489,7 +1554,20 @@ impl Interaction {
                 self.capture = n.eid
                 self.mark(n.eid, n.eid, n.eid)
                 var st = self.scroll.text.areas[w]
-                st.go(st.pos_at(px / k - st.text_x, py / k - st.text_y), self.scroll.mods.shift || self.shift, self.now)
+                let p = st.pos_at(px / k - st.text_x, py / k - st.text_y)
+                let shift = self.scroll.mods.shift || self.shift
+                st.by = 1
+                if shift || self.clicks <= 1 {
+                    st.go(p, shift, self.now)
+                } else {
+                    // a double click selects the word, a triple click the line
+                    let (lo, hi) = st.unit_at(p, self.clicks)
+                    st.go(lo, false, self.now)
+                    st.go(hi, true, self.now)
+                    st.by = self.clicks
+                    st.by_lo = lo
+                    st.by_hi = hi
+                }
                 st.goal = -1.0
                 st.escaped = false
                 self.put_area(w, st)
@@ -1520,7 +1598,20 @@ impl Interaction {
                     }
                 }
                 let p = st.pos_at(x - st.text_x, y - st.text_y)
-                if p != st.caret {
+                if st.by > 1 {
+                    // by words or lines from what the click selected
+                    let (lo, hi) = st.unit_at(p, st.by)
+                    if before(p, st.by_lo) {
+                        st.anchor = st.by_hi
+                        st.caret = lo
+                    } else {
+                        st.anchor = st.by_lo
+                        st.caret = if before(hi, st.by_hi) { st.by_hi } else { hi }
+                    }
+                    st.since = self.now
+                    st.reveal = true
+                    st.goal = -1.0
+                } else if p != st.caret {
                     st.go(p, true, self.now)
                     st.goal = -1.0
                 }

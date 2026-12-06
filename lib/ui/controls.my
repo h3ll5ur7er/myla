@@ -154,7 +154,12 @@ pub enum Ctl {
     Picker(PickerSpec)
     Progress(Option<float>, str)
     Link(str, Action)
+    Clicks(Action)
 }
+
+// The tag of `.on_double_click`'s wrapper, which the semantic tree passes
+// over.
+pub const CLICKS_TAG: str = "on_double_click"
 
 pub fun control_tag(c: Ctl) -> str {
     return match c {
@@ -166,6 +171,7 @@ pub fun control_tag(c: Ctl) -> str {
         Picker(_) => "picker"
         Progress(_, _) => "progress"
         Link(_, _) => "link"
+        Clicks(_) => CLICKS_TAG
     }
 }
 
@@ -287,6 +293,14 @@ fun styled(v: View, f: (Styles) -> Styles) -> View {
 }
 
 impl View {
+    // `action` on a double click inside the view (MYLA-1216): two presses
+    // of the primary button within 500 ms on the frame clock and 4 points
+    // of each other. What the presses do anyway (a row selected, a button
+    // fired twice) stays; the action comes after the second one's.
+    fun on_double_click(self, action: Action) -> View {
+        return view_of(Kind.Control(Ctl.Clicks(action), [self]))
+    }
+
     fun toggle_style(self, f: (ToggleState) -> View) -> View {
         return styled(self, (s: Styles) => {
             var o = s
@@ -871,6 +885,14 @@ impl Engine {
                     Link(l, a) => {
                         self.place_look(kids, e, r, index, depth, clip)
                         return part(Role.Link, l, "", Handler.Tap(a), true)
+                    }
+                    Clicks(a) => {
+                        self.place_look(kids, e, r, index, depth, clip)
+                        self.scroll.text.fresh_frame(self.frame)
+                        if v.eid > 0 && !e.disabled {
+                            self.scroll.text.doubles[v.eid] = a
+                        }
+                        return part(Role.Group, "", "", Handler.Inert, false)
                     }
                 }
             }

@@ -272,7 +272,10 @@ async fun preview_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Windo
                             Close => { going = false }
                             Frame(t) => {}
                             Wake => {}
-                            _ => { await rt.event(e) }
+                            _ => {
+                                rt.tick(w.now())
+                                await rt.event(e)
+                            }
                         }
                     }
                     let n = await rt.drain()

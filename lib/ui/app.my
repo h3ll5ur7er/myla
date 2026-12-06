@@ -602,7 +602,12 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
                             }
                         }
                     }
-                    _ => { await rt.event(e) }
+                    _ => {
+                        // input at the frame clock's time: a double click
+                        // is counted on it (MYLA-1216)
+                        rt.tick(w.now())
+                        await rt.event(e)
+                    }
                 }
             }
         }
