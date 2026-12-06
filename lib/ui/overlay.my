@@ -381,11 +381,15 @@ pub fun kind_name(k: LayerKind) -> str {
     }
 }
 
+// The tag of the framework's context menu of a text (Cut, Copy, Paste,
+// Select all), which the semantic tree passes over.
+pub const EDIT_MENU_TAG: str = "edit_menu"
+
 // A layer view's tag (`View.tag`).
 pub fun layer_tag(s: LayerSpec) -> str {
     return match s {
         Present(p) => kind_name(p.kind)
-        Menu(m) => if m.context { "context_menu" } else if m.sub { "submenu" } else { "menu_button" }
+        Menu(m) => if m.fallback { EDIT_MENU_TAG } else if m.context { "context_menu" } else if m.sub { "submenu" } else { "menu_button" }
         Item(_) => "item"
         Glyph(_) => "glyph"
         Keys(_) => "shortcut"
@@ -986,11 +990,19 @@ impl Interaction {
                 let blocked = top >= 0 && self.overlay.layers[top].modal
                 var best = -1
                 var which = 0
+                var own = false
                 for (eid, i) in self.overlay.contexts {
-                    if i < nodes.len() && i > best && !nodes[i].hidden && nodes[i].rect.contains(x, y) && nodes[i].clip.contains(x, y) {
-                        if !blocked || in_layer(self.overlay.layers[top], i) {
-                            best = i
-                            which = eid
+                    if i < nodes.len() && !nodes[i].hidden && nodes[i].rect.contains(x, y) && nodes[i].clip.contains(x, y) {
+                        // the innermost, a program's before the framework's
+                        // text menu (MYLA-1215)
+                        let up = nodes[i].parent
+                        let mine = up < 0 || nodes[up].tag != EDIT_MENU_TAG
+                        if (i > best && (mine || !own)) || (mine && !own) {
+                            if !blocked || in_layer(self.overlay.layers[top], i) {
+                                best = i
+                                which = eid
+                                own = mine
+                            }
                         }
                     }
                 }

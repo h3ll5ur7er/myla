@@ -275,6 +275,7 @@ async fun preview_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Windo
                             _ => {
                                 rt.tick(w.now())
                                 await rt.event(e)
+                                await rt.clip_with(w)
                             }
                         }
                     }

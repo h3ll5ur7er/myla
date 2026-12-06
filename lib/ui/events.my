@@ -12,8 +12,9 @@ from .layout import Node, Handler, FieldState
 from .element import Marks, no_marks
 from .controls import hides_inside, CLICKS_TAG
 from .scroll import ScrollWorld, scroll_world
-from .overlay import OverlayWorld, overlay_world
-from .textfield import dots
+import std.task as task
+from .overlay import OverlayWorld, overlay_world, EDIT_MENU_TAG
+from .textfield import dots, printable
 from .textarea import bounded
 
 // The interaction state (internal): pressed, hovered, focused, the element
@@ -38,12 +39,283 @@ pub struct Interaction {
     by: int,
     by_lo: int,
     by_hi: int,
+    // what the last event asks of the clipboard, which the runtime does
+    // through its window (MYLA-1215): a text to copy, the element a paste
+    // goes to (0: none)
+    copy_out: Option<str>,
+    paste_into: int,
 }
 
 pub fun interaction() -> Interaction {
     return Interaction { marks: no_marks(), capture: 0, fields: [:], changed: false, now: 0i64, shift: false, scroll: scroll_world(), overlay: overlay_world(),
-                         clicks: 0, click_at: 0i64, click_x: 0.0, click_y: 0.0, by: 1, by_lo: 0, by_hi: 0 }
+                         clicks: 0, click_at: 0i64, click_x: 0.0, click_y: 0.0, by: 1, by_lo: 0, by_hi: 0,
+                         copy_out: None, paste_into: 0 }.with_edits()
 }
+
+// The editing commands a text view takes (MYLA-1215), for a program's
+// menu or palette (`edit_commands`) and the framework's context menu.
+#derive(Eq)
+pub enum EditCommand { Cut, Copy, Paste, SelectAll }
+
+// A command's bit in an `EditPort`'s `can`.
+#test(EditCommand.Paste)[4]
+pub fun edit_bit(c: EditCommand) -> int {
+    return match c {
+        Cut => 1
+        Copy => 2
+        Paste => 4
+        SelectAll => 8
+    }
+}
+
+// Where a program's editing commands go, in the environment (`Env.edit`):
+// the runtime's queue of them (None: no runtime, the commands do nothing)
+// and what the focused view can do now (`edit_bit`s; none of the
+// clipboard's where the platform has none).
+pub struct EditPort {
+    requests: Option<task.Channel<EditCommand>>,
+    can: int,
+}
+
+pub fun no_edit_port() -> EditPort {
+    return EditPort { requests: None, can: 0 }
+}
+
+// The action that asks for the command `c` on the focused text view.
+pub fun edit_action(port: EditPort, c: EditCommand) -> Action {
+    let Some(ch) = port.requests else {
+        return Action { fire: async () => {} }
+    }
+    return Action { fire: async () => {
+        let r = await ch.send(c)
+    } }
+}
+
+// A copied text for a field of one line: its line breaks and tabs spaces,
+// its other control characters dropped.
+#test("a\r\nb\tc")["a b c"]
+pub fun one_line(s: str) -> str {
+    return printable(s.replace("\r\n", " ").replace("\n", " ").replace("\t", " "))
+}
+
+// A pasted text for an editor: its line breaks kept (a `\r\n` as `\n`),
+// its tabs too, other control characters dropped.
+#test("a\r\nb\u{7}\tc")["a\nb\tc"]
+pub fun many_lines(s: str) -> str {
+    let t = s.replace("\r\n", "\n")
+    var clean = true
+    for i in 0..t.len() {
+        let c = t[i]
+        if (c < 32u8 && c != '\n' && c != '\t') || c == 127u8 {
+            clean = false
+            break
+        }
+    }
+    if clean {
+        return t
+    }
+    var sb = StringBuilder()
+    for c in t {
+        if ((c as int) >= 32 && c != '\u{7f}') || c == '\n' || c == '\t' {
+            sb.append_char(c)
+        }
+    }
+    return sb.build()
+}
+
+impl Interaction {
+    // With the queue that editing commands come through.
+    fun with_edits(self) -> Interaction {
+        var out = self
+        let ch: task.Channel<EditCommand> = task.unbounded()
+        out.scroll.text.edits = Some(ch)
+        return out
+    }
+
+    // What the text view of the element `eid` can do now (`edit_bit`s): a
+    // field (a secure one neither cuts nor copies), an editor (a read-only
+    // one only copies), a page or paragraph of rich text (it only copies);
+    // the clipboard's commands only where the platform has a clipboard.
+    fun edit_can(self, nodes: [Node], eid: int) -> int {
+        let clip = self.scroll.text.clip
+        var can = 0
+        if let Some(st) = self.fields.get(eid) {
+            let some = st.anchor != st.caret && st.dot <= 0.0
+            can = (if some { 3 } else { 0 }) + 4 + 8
+        } else {
+            let w = self.area_of(eid)
+            if w >= 0 {
+                let st = self.scroll.text.areas[w]
+                let (lo, hi) = st.span()
+                let some = lo != hi
+                can = (if some && st.editable { 1 } else { 0 }) + (if some { 2 } else { 0 }) + (if st.editable { 4 } else { 0 }) + 8
+            } else if self.scroll.text.texts.contains(eid) || self.scroll.text.placed.contains(eid) {
+                can = (if self.scroll.text.selected_text(eid, true).len() > 0 { 2 } else { 0 }) + 8
+            }
+        }
+        return if clip { can } else { can & 8 }
+    }
+
+    // What each text view's context menu can do, by element (fields, and
+    // editors by their whole's element), and the port of the focused one.
+    fun refresh_edits(var self, nodes: [Node]) -> EditPort {
+        var can: [int: int] = [:]
+        for (eid, _) in self.fields.items() {
+            can[eid] = self.edit_can(nodes, eid)
+        }
+        for (w, st) in self.scroll.text.areas.items() {
+            can[w] = self.edit_can(nodes, st.port)
+        }
+        self.scroll.text.can = can
+        let fi = find(nodes, self.marks.focused)
+        if fi >= 0 && (self.fields.contains(nodes[fi].eid) || self.area_of(nodes[fi].eid) >= 0) {
+            self.scroll.text.last_text = nodes[fi].eid
+        }
+        return EditPort { requests: self.scroll.text.edits, can: self.edit_can(nodes, self.edit_target(nodes)) }
+    }
+
+    // The element the editing commands act on: the focused field or
+    // editor, else the rich text selected last.
+    fun edit_target(self, nodes: [Node]) -> int {
+        let i = find(nodes, self.marks.focused)
+        if i >= 0 && !nodes[i].disabled {
+            let eid = nodes[i].eid
+            if self.fields.contains(eid) || self.area_of(eid) >= 0 {
+                return eid
+            }
+        }
+        // a menu or its button focused: the text view in use before it
+        let last = self.scroll.text.last_text
+        if last > 0 && last != self.scroll.text.active {
+            let j = find(nodes, last)
+            if j >= 0 && !nodes[j].disabled {
+                return last
+            }
+        }
+        return self.scroll.text.active
+    }
+
+    // The editing command `c` on the focused text view: a copy and a cut
+    // leave their text for the runtime to put on the clipboard (the cut
+    // text removed), a paste asks it for the clipboard's text (`paste`).
+    fun edit(var self, nodes: [Node], c: EditCommand) -> [Action] {
+        let eid = self.edit_target(nodes)
+        if eid <= 0 || (self.edit_can(nodes, eid) & edit_bit(c)) == 0 {
+            return []
+        }
+        if self.fields.contains(eid) {
+            let i = find(nodes, eid)
+            if i < 0 {
+                return []
+            }
+            let n = nodes[i]
+            let st = self.field_state(n)
+            let lo = st.anchor.min(st.caret).clamp(0, st.text.len())
+            let hi = st.anchor.max(st.caret).clamp(0, st.text.len())
+            return match c {
+                Copy => {
+                    self.copy_out = Some(st.text[lo:hi])
+                    []
+                }
+                Cut => {
+                    self.copy_out = Some(st.text[lo:hi])
+                    self.field_replace(n, lo, hi, "")
+                }
+                Paste => {
+                    self.paste_into = eid
+                    []
+                }
+                SelectAll => {
+                    var all = st
+                    all.anchor = 0
+                    all.caret = st.text.len()
+                    self.put_field(n, all)
+                }
+            }
+        }
+        let w = self.area_of(eid)
+        if w >= 0 {
+            var st = self.scroll.text.areas[w]
+            var acts: [Action] = []
+            match c {
+                Copy => { self.copy_out = Some(st.selected()) }
+                Cut => {
+                    self.copy_out = Some(st.selected())
+                    let (lo, hi) = st.span()
+                    acts = st.put_text(lo, hi, "", self.now)
+                }
+                Paste => { self.paste_into = eid }
+                SelectAll => { st.select_everything(self.now) }
+            }
+            self.put_area(w, st)
+            return acts
+        }
+        match c {
+            Copy => { self.copy_out = Some(self.scroll.text.selected_text(eid, false)) }
+            SelectAll => {
+                self.scroll.text.select_all(eid)
+                self.changed = true
+            }
+            _ => {}
+        }
+        return []
+    }
+
+    // The clipboard's text `t` pasted where `paste_into` asked: into a
+    // field as one line, into an editor with its lines (one step of the
+    // history), replacing the selection.
+    fun paste(var self, nodes: [Node], t: str) -> [Action] {
+        let eid = self.paste_into
+        self.paste_into = 0
+        if eid <= 0 || t.len() == 0 {
+            return []
+        }
+        if self.fields.contains(eid) {
+            let i = find(nodes, eid)
+            if i < 0 || nodes[i].disabled {
+                return []
+            }
+            let st = self.field_state(nodes[i])
+            return self.field_replace(nodes[i], st.anchor, st.caret, one_line(t))
+        }
+        let w = self.area_of(eid)
+        if w < 0 {
+            return []
+        }
+        var st = self.scroll.text.areas[w]
+        if !st.editable {
+            return []
+        }
+        let (lo, hi) = st.span()
+        let acts = st.put_text(lo, hi, many_lines(t), self.now)
+        self.put_area(w, st)
+        return acts
+    }
+
+    // The editing command a key is, for a text view: ctrl+x or shift+Delete
+    // cut, ctrl+c or ctrl+Insert copy, ctrl+v or shift+Insert paste.
+    fun edit_key(self, key: Key, m: Modifiers) -> Option<EditCommand> {
+        if m.alt || m.meta {
+            return None
+        }
+        if m.ctrl && !m.shift {
+            return match key {
+                Char(c) => if c == 'x' { Some(EditCommand.Cut) } else if c == 'c' { Some(EditCommand.Copy) } else if c == 'v' { Some(EditCommand.Paste) } else { None }
+                Insert => Some(EditCommand.Copy)
+                _ => None
+            }
+        }
+        if m.shift && !m.ctrl {
+            return match key {
+                Delete => Some(EditCommand.Cut)
+                Insert => Some(EditCommand.Paste)
+                _ => None
+            }
+        }
+        return None
+    }
+}
+
 
 // A press is the next of a double or triple click when it comes within
 // this long of the last one on the frame clock (ns; later a platform's
@@ -174,12 +446,35 @@ impl Interaction {
                     double = self.double_click_at(nodes, x, y)
                 }
             }
+            PointerButton(Right, true, px, py) => { self.focus_for_menu(nodes, px / k, py / k) }
             // typing between two presses makes them two clicks
             Key(_, _, true) | Text(_) => { self.clicks = 0 }
             _ => {}
         }
         let acts = self.dispatch(nodes, e, k)
         return if double.len() > 0 { acts.concat(double) } else { acts }
+    }
+
+    // A secondary press at `(x, y)` points on a field or an editor gives it
+    // the focus (the caret stays), so that its context menu's commands act
+    // on it; on a page of rich text, the page takes it.
+    fun focus_for_menu(var self, nodes: [Node], x: float, y: float) {
+        if self.overlay.layers.len() > 0 {
+            return
+        }
+        let h = hit(nodes, x, y)
+        if h < 0 || nodes[h].disabled {
+            return
+        }
+        let n = nodes[h]
+        let text = match n.handler {
+            Edit(_, _) => true
+            _ => self.area_of(n.eid) >= 0
+        }
+        if text && n.focusable {
+            let m = self.marks
+            self.mark(m.pressed, m.hovered, n.eid)
+        }
     }
 
     // The action of the innermost `.on_double_click` view under `(x, y)`
@@ -342,7 +637,12 @@ impl Interaction {
                     return [f(if key == Key.Home { lo } else { hi })]
                 }
             }
-            Edit(_, _) => { return self.field_key(n, key, mods) }
+            Edit(_, _) => {
+                if let Some(cmd) = self.edit_key(key, mods) {
+                    return self.edit(nodes, cmd)
+                }
+                return self.field_key(n, key, mods)
+            }
             Inert => {}
             Keys(f) => { return f(key, mods) }
             Scroller(_) => {}
@@ -389,6 +689,7 @@ fun no_selection(n: Node) -> ((int, int), str) {
 // The semantic tree with each element's selection (`sel`, by its node).
 pub fun semantics_with(nodes: [Node], marks: Marks, sel: (Node) -> ((int, int), str)) -> [Semantic] {
     var out: [Semantic] = []
+    var carried: [int: str] = [:]
     var skip_until = -1
     var depth_of: [int: int] = [:]
     for i in 0..nodes.len() {
@@ -402,14 +703,20 @@ pub fun semantics_with(nodes: [Node], marks: Marks, sel: (Node) -> ((int, int), 
         }
         // depth among the nodes kept
         let d = if n.parent >= 0 { depth_of.get_or(n.parent, -1) + 1 } else { 0 }
-        if n.tag == CLICKS_TAG {
-            // `.on_double_click`'s wrapper isn't an element of its own here
+        if n.tag == CLICKS_TAG || n.tag == EDIT_MENU_TAG {
+            // `.on_double_click`'s wrapper and a text's own menu aren't
+            // elements of their own here: an id set on them is their
+            // first child's (the view they wrap)
             depth_of[i] = d - 1
+            if n.id.len() > 0 {
+                carried[i + 1] = n.id
+            }
             continue
         }
         depth_of[i] = d
         let (range, picked) = sel(n)
-        out.push(Semantic { role: n.role, tag: n.tag, label: n.label, value: n.value, id: n.id, rect: n.rect, depth: d,
+        let id = if n.id.len() > 0 { n.id } else { carried.get_or(i, "") }
+        out.push(Semantic { role: n.role, tag: n.tag, label: n.label, value: n.value, id: id, rect: n.rect, depth: d,
                             disabled: n.disabled, focused: marks.focused == n.eid && n.eid > 0,
                             pressed: marks.pressed == n.eid && n.eid > 0, hovered: marks.hovered == n.eid && n.eid > 0,
                             selection: range, selected: picked })

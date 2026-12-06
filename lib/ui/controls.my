@@ -20,6 +20,8 @@ from .binding import Binding
 from .layout import Engine, Handler, Op
 from .element import Matcher
 from .textfield import editor_view
+from .events import EditPort
+from .menu import text_menu
 
 // ---- what a style is given ----------------------------------------------
 
@@ -592,7 +594,19 @@ fun stepped(s: StepperSpec, by: int) -> int {
     return (v.clamp(s.min as int64, s.max as int64)) as int
 }
 
+// A field's look with the framework's context menu (Cut, Copy, Paste,
+// Select all: MYLA-1215).
+fun text_menu_of(m: Matcher, eid: int, look: View, all: bool) -> View {
+    return text_menu(look, m.edit_port(eid), all)
+}
+
 impl Matcher {
+    // Where the editing commands of the element `eid`'s context menu go,
+    // and what it can do (`TextWorld.can`, written each rebuild).
+    fun edit_port(self, eid: int) -> EditPort {
+        return EditPort { requests: self.scroll.text.edits, can: self.scroll.text.can.get_or(eid, 0) }
+    }
+
     // The view `v` of the element `eid`, placed where the environment is
     // `e`, with its look from its state; `v` itself for a view without one.
     fun look(var self, v: View, eid: int, e: Env) -> View {
@@ -608,8 +622,8 @@ impl Matcher {
             }
             Field(p, val, _, secure, _) => {
                 let f = s.field
-                return v.with_children([f(TextFieldState { content: editor_view(eid, p, secure), focused: focused, hovered: hovered,
-                                                           enabled: enabled, empty: val.len() == 0 })])
+                return v.with_children([text_menu_of(self, eid, f(TextFieldState { content: editor_view(eid, p, secure), focused: focused, hovered: hovered,
+                                                           enabled: enabled, empty: val.len() == 0 }), true)])
             }
             Slider(x, lo, hi, _, _) => {
                 let f = s.slider

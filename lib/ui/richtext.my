@@ -30,7 +30,7 @@ from .paint import Painter
 from .scroll import ScrollAxes, ScrollInfo, fresh_state, clamped
 from .textarea import cell_layout, ligatures_on, bounded, TextWorld
 from .textfield import word_at
-from .events import Interaction, hit, find
+from .events import Interaction, hit, find, EditCommand
 from .fonts import is_monospaced
 
 // Glyphs laid out by std.font, drawn with their layout's top left corner at
@@ -1518,6 +1518,7 @@ impl Interaction {
         }
         self.put_sel(scope, s)
         self.scroll.text.held = scope
+        self.scroll.text.last_text = scope
         let si = find(nodes, scope)
         let m = self.marks
         self.mark(0, m.hovered, if si >= 0 && nodes[si].focusable { scope } else { 0 })
@@ -1660,6 +1661,11 @@ impl Interaction {
                     self.scroll.text.select_all(scope)
                     self.changed = true
                     return Some(none)
+                }
+                if let Some(cmd) = self.edit_key(key, mods) {
+                    if cmd == EditCommand.Copy {
+                        return Some(self.edit(nodes, cmd))
+                    }
                 }
                 return None
             }

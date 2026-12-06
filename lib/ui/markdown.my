@@ -16,7 +16,8 @@
 
 import std.hash as hash
 from .theme import Color, Font
-from .view import View, Action, vstack, hstack, text, divider, rectangle, circle, empty, toggle_of, no_action
+from .menu import text_menu
+from .view import View, Action, with_env, vstack, hstack, text, divider, rectangle, circle, empty, toggle_of, no_action
 from .controls import ToggleState, checkbox_toggle, mark, MarkShape
 from .richtext import Span, span, rich_text, paragraph_at, document_rows, DocText, table_row, TableSpec, ignore_link
 
@@ -1082,6 +1083,8 @@ pub fun markdown(source: str, on_link: (str) -> Action = ignore_link, on_tick: (
     // the page's text by rows, from the tree: a selection over rows not
     // built knows its text (MYLA-1333)
     let doc = DocText { count: rows.len(), paras: (i: int) => page.row_paras(rows[i]) }
-    return document_rows(rows.len(), key, (i: int, w: float) => estimate(rows[i], w), (i: int) => page.row(rows[i], i), doc)
+    let shown = document_rows(rows.len(), key, (i: int, w: float) => estimate(rows[i], w), (i: int) => page.row(rows[i], i), doc)
+    // its context menu copies what is selected (MYLA-1215)
+    return with_env((e) => text_menu(shown, e.edit, false))
         .padding(0, top: 8)
 }

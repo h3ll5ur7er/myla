@@ -447,7 +447,77 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
                 for a in actions {
                     await a.fire()
                 }
+                await self.run_edits()
             }
+        }
+    }
+
+    // The editing commands the actions just fired asked for (a context
+    // menu's Copy, a program's `edit_commands`), done on the focused text
+    // view (MYLA-1215).
+    async fun run_edits(var self) {
+        let Some(ch) = self.ui.scroll.text.edits else {
+            return
+        }
+        while true {
+            match await ch.try_recv() {
+                Ok(c) => {
+                    var ui = self.ui
+                    let acts = ui.edit(self.nodes, c)
+                    self.ui = ui
+                    self.look_dirty = true
+                    for a in acts {
+                        await a.fire()
+                    }
+                }
+                Err(_) => { return }
+            }
+        }
+    }
+
+    // What the last event asked of the clipboard, done through the window
+    // `win` (MYLA-1215): a copy put on it, a paste read from it (awaited:
+    // the window keeps its events meanwhile, D383) and given to the view
+    // that asked. A window without a clipboard leaves copy and paste off,
+    // quietly: their commands show disabled.
+    async fun clip_with(var self, win: Window) {
+        if self.ui.copy_out.is_none() && self.ui.paste_into <= 0 {
+            return
+        }
+        var w = win
+        if let Some(t) = self.ui.copy_out {
+            self.ui.copy_out = None
+            match await w.set_clipboard(t) {
+                Ok(()) => {}
+                Err(e) => { self.clipboard_failed(e) }
+            }
+        }
+        if self.ui.paste_into > 0 {
+            match await w.clipboard() {
+                Ok(t) => {
+                    if self.stale() {
+                        self.rebuild()
+                    }
+                    var ui = self.ui
+                    let acts = ui.paste(self.nodes, t)
+                    self.ui = ui
+                    self.look_dirty = true
+                    for a in acts {
+                        await a.fire()
+                    }
+                }
+                Err(e) => {
+                    self.ui.paste_into = 0
+                    self.clipboard_failed(e)
+                }
+            }
+        }
+    }
+
+    fun clipboard_failed(var self, e: window.WindowError) {
+        if let Unsupported(_) = e {
+            self.ui.scroll.text.clip = false
+            self.look_dirty = true
         }
     }
 
@@ -459,6 +529,8 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
             self.have_body = true
         }
         self.env.now = self.clock
+        // what the text views' menus and a program's editing commands can do
+        self.env.edit = self.ui.refresh_edits(self.nodes)
         let k = self.env.scale
         // twice when a list's rows didn't cover what it shows (ui/list.my)
         var passes = 0
@@ -607,6 +679,7 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
                         // is counted on it (MYLA-1216)
                         rt.tick(w.now())
                         await rt.event(e)
+                        await rt.clip_with(w)
                     }
                 }
             }

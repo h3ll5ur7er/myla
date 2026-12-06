@@ -12,7 +12,8 @@ import std.image as image
 import std.process as process
 import std.test as stdtest
 from std.task import Group
-from std.window import Event, Key, Button, Modifiers, no_modifiers
+import std.window as window
+from std.window import Window, Event, Key, Button, Modifiers, no_modifiers
 from std.image import Image8, Layout
 from .theme import Theme, Color, light
 from .app import Model, Runtime, runtime_with
@@ -36,6 +37,9 @@ pub struct TestApp<S, M, D> {
     height: int,
     scale: float,
     clock_ms: int64,
+    // a headless window for the clipboard (MYLA-1215): the app's own, or
+    // shared with another's (`share_clipboard`)
+    win: Window,
 }
 
 // The test font if it is where tests run (the repository's root), else
@@ -54,7 +58,7 @@ pub fun test_face() -> Option<font.Font> {
 pub fun test<S: Model<M, D>, M, D>(model: S, deps: D) -> TestApp<S, M, D> {
     let face = test_face()
     return TestApp { rt: runtime_with(model, deps, light(), typeface(face), 320, 240, 1.0), theme: light(), face: face,
-                     bold_face: None, width: 320, height: 240, scale: 1.0, clock_ms: 0i64 }
+                     bold_face: None, width: 320, height: 240, scale: 1.0, clock_ms: 0i64, win: window.headless(1, 1, 1.0) }
 }
 
 impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
@@ -141,6 +145,7 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
     // actions posted applied (their jobs wait for `settle`).
     async fun send(var self, e: Event) {
         await self.rt.event(e)
+        await self.rt.clip_with(self.win)
         let n = await self.rt.drain()
     }
 
@@ -248,6 +253,30 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
 
     async fun release(var self) {
         await self.send(Event.PointerButton(Button.Left, false, -1.0, -1.0))
+    }
+
+    // The clipboard's text now.
+    async fun clipboard(var self) -> str {
+        return match await self.win.clipboard() {
+            Ok(t) => t
+            Err(_) => ""
+        }
+    }
+
+    // `t` put on the clipboard, as another program would.
+    async fun set_clipboard(var self, t: str) {
+        let r = await self.win.set_clipboard(t)
+    }
+
+    // The window that holds the app's clipboard (to share it: `share_clipboard`).
+    fun clipboard_window(self) -> Window {
+        return self.win
+    }
+
+    // The clipboard shared with the headless window `w` (another test
+    // app's `clipboard_window()`): a copy in one pastes in the other.
+    fun share_clipboard(var self, w: Window) {
+        self.win.share_clipboard(w)
     }
 
     // The pointer moved over the element `q`.
