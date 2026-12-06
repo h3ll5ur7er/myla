@@ -19,7 +19,7 @@ pub from .app import Model, Context, Job, Sender, Options, job, keyed_job, optio
 pub from .fonts import Typeface, typeface, carried, CARRIED_FAMILY
 pub from .paint import picture
 pub from .layout import layout_of, boxes
-pub from .events import Semantic, tree_text, EditCommand
+pub from .events import Semantic, tree_text, EditCommand, copy_action
 pub from .test import TestApp, test, TEST_FONT
 pub import .by as by
 pub from .preview import Preview, preview, preview_with, preview_view

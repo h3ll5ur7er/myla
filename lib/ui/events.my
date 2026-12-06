@@ -9,6 +9,7 @@ from std.window import Event, Key, Button, Modifiers, Cursor
 from .geometry import Rect, num
 from .view import Action, Role, Axis
 from .layout import Node, Handler, FieldState
+from .view import Env
 from .element import Marks, no_marks
 from .controls import hides_inside, CLICKS_TAG, CURSOR_TAG
 from .scroll import ScrollWorld, scroll_world
@@ -57,8 +58,9 @@ pub fun interaction() -> Interaction {
 
 // The editing commands a text view takes (MYLA-1215), for a program's
 // menu or palette (`edit_commands`) and the framework's context menu.
+// `CopyText(t)` puts `t` itself on the clipboard (`copy_action`).
 #derive(Eq)
-pub enum EditCommand { Cut, Copy, Paste, SelectAll }
+pub enum EditCommand { Cut, Copy, Paste, SelectAll, CopyText(str) }
 
 // A command's bit in an `EditPort`'s `can`.
 #test(EditCommand.Paste)[4]
@@ -68,7 +70,14 @@ pub fun edit_bit(c: EditCommand) -> int {
         Copy => 2
         Paste => 4
         SelectAll => 8
+        CopyText(_) => 16
     }
+}
+
+// The action that puts `text` on the clipboard (MYLA-1215: a menu's "Copy
+// id"), through the runtime of the environment `e` (`with_env`).
+pub fun copy_action(e: Env, text: str) -> Action {
+    return edit_action(e.edit, EditCommand.CopyText(text))
 }
 
 // Where a program's editing commands go, in the environment (`Env.edit`):
@@ -202,6 +211,10 @@ impl Interaction {
     // leave their text for the runtime to put on the clipboard (the cut
     // text removed), a paste asks it for the clipboard's text (`paste`).
     fun edit(var self, nodes: [Node], c: EditCommand) -> [Action] {
+        if let CopyText(t) = c {
+            self.copy_out = Some(t)
+            return []
+        }
         let eid = self.edit_target(nodes)
         if eid <= 0 || (self.edit_can(nodes, eid) & edit_bit(c)) == 0 {
             return []
@@ -234,6 +247,7 @@ impl Interaction {
                     all.caret = st.text.len()
                     self.put_field(n, all)
                 }
+                CopyText(_) => []
             }
         }
         let w = self.area_of(eid)
@@ -249,6 +263,7 @@ impl Interaction {
                 }
                 Paste => { self.paste_into = eid }
                 SelectAll => { st.select_everything(self.now) }
+                CopyText(_) => {}
             }
             self.put_area(w, st)
             return acts

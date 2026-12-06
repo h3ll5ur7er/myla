@@ -133,6 +133,7 @@ impl State {
     fun row(self, c: CardInfo, selected: bool, size: CardSize, cx: Context<Msg, ()>) -> View {
         let key = c.key
         let judge = self.judge
+        let id = c.id
         return card(c, selected, size)
             .padding(ROW_PAD)
             .context_menu() {
@@ -144,9 +145,9 @@ impl State {
                     }
                 }
                 separator()
-                // no clipboard yet (MYLA-1215)
-                item(f"Copy {c.id}", ui.no_action())
-                    .disabled()
+                // the id on the clipboard (MYLA-1215), through the runtime
+                // the environment names
+                ui.with_env((e) => item(f"Copy {id}", ui.copy_action(e, id)))
             }
     }
 }
