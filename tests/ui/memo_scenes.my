@@ -259,6 +259,60 @@ pub async fun list_scene(pictures: bool) {
     await t.key(.Home)
 }
 
+// ---- a list of measured rows (MYLA-1226) ------------------------------------------
+
+struct Jottings {
+    count: int,
+    selected: str,
+    wide: bool,
+}
+
+impl Model<str, ()> for Jottings {
+    fun update(var self, msg: str, cx: Context<str, ()>) -> [Job] {
+        if msg == "wide" {
+            self.wide = !self.wide
+        } else {
+            self.selected = msg
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<str, ()>) -> View {
+        var ids: [int] = []
+        for i in 0..self.count {
+            ids.push(i)
+        }
+        // rows of one to three lines; the one selected says more, so a row
+        // shown changes its height; the list's width changes
+        return vstack(spacing: 4) {
+            button("Wider", cx.send("wide"))
+            list(ids, (i) => i) { (i) =>
+                text(f"Note {i}{if i % 3 == 1 { " with a second line of words" } else { "" }}{if f"{i}" == self.selected { ", open and with more to say here" } else { "" }}")
+                    .padding(h: 8, v: 4)
+            }
+                .row_height(estimated: 30)
+                .separators()
+                .selection(cx.bind(self.selected, (s) => s))
+                .id("notes")
+                .frame(width: if self.wide { 200 } else { 150 }, height: 150)
+        }
+    }
+}
+
+pub async fun measured_scene(pictures: bool) {
+    var t = twin("measured", () => ui.test(Jottings { count: 1000, selected: "", wide: false }, ()).size(220, 190), pictures)
+    await t.press(by.text("Note 2"))
+    await t.key(.Down)
+    await t.scroll(by.id("notes"), 0.0, 1.0)
+    await t.scroll(by.id("notes"), 0.0, 50.0)
+    await t.scroll(by.id("notes"), 0.0, -1.0)
+    await t.key(.PageDown)
+    await t.press(by.label("Wider"))
+    await t.key(.End)
+    await t.scroll(by.id("notes"), 0.0, -2.0)
+    await t.key(.Home)
+}
+
 // ---- menus ---------------------------------------------------------------------
 
 struct Doc {

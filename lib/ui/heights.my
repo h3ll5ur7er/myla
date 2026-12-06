@@ -1,0 +1,265 @@
+// Rows of their own heights (MYLA-1226, the proposed D385,
+// docs/Architecture/UI.md, "Lists and grids"): what a list of measured
+// rows keeps by element, and the index that makes a row's top and the row
+// at an offset cost O(log n) at 100,000 rows.
+//
+// `RowIndex` is two Fenwick trees (binary indexed trees) over the rows by
+// index: the heights measured and how many are measured. A row not
+// measured is the estimate `E`, the mean of those measured on the device's
+// pixels (the list's guess before any), so a row's top is
+// `i·E + S(i) − E·C(i)`, `S` and `C` the trees' prefix sums: the estimate
+// can change without touching the trees. A measurement is two point
+// updates, the row at an offset a binary lifting over the trees' blocks.
+// `RowHeights` is the rest of a list's state: the width and environment
+// the heights hold for, the heights by key (so they follow the items when
+// items come or go), the keys of the rows built last, the row to bring
+// into view, the corrections made under the anchor (ui/list.my).
+
+import std.list as list_m
+
+// Two Fenwick trees over `n` rows (1-based, `sum` and `cnt`), the height
+// measured of each row (`at`, -1 for none), their total and number, the
+// guess before any is measured, and the device pixel (`px`: heights and
+// the estimate are whole pixels, so every row's top is).
+pub struct RowIndex {
+    n: int,
+    sum: [float],
+    cnt: [int],
+    at: [float],
+    total: float,
+    measured: int,
+    guess: float,
+    px: float,
+}
+
+// `x` rounded up to the device pixels of the size `px` (a hair under a
+// pixel more doesn't count), at least a pixel.
+#test(16.8, 0.5)[17.0]
+#test(17.0, 0.5)[17.0]
+#test(17.2, 0.5)[17.5]
+#test(0.0, 1.0)[1.0]
+pub fun snapped_up(x: float, px: float) -> float {
+    return ((x / px - 0.001).ceil() * px).max(px)
+}
+
+// `n` rows, none measured, `guess` points each until some are, on the
+// pixels of the scale `k`.
+pub fun row_index(n: int, guess: float, k: float) -> RowIndex {
+    return RowIndex { n: n, sum: list_m.filled(n + 1, 0.0), cnt: list_m.filled(n + 1, 0), at: list_m.filled(n, -1.0),
+                      total: 0.0, measured: 0, guess: guess, px: 1.0 / k }
+}
+
+// The index of the heights `at` (-1: not measured), built in one pass.
+pub fun index_from(at: [float], guess: float, k: float) -> RowIndex {
+    let n = at.len()
+    var sum = list_m.filled(n + 1, 0.0)
+    var cnt = list_m.filled(n + 1, 0)
+    var total = 0.0
+    var measured = 0
+    for i in 0..n {
+        let h = at[i]
+        if h >= 0.0 {
+            sum[i + 1] = h
+            cnt[i + 1] = 1
+            total += h
+            measured += 1
+        }
+    }
+    for i in 1..n + 1 {
+        let j = i + (i & -i)
+        if j <= n {
+            sum[j] = sum[j] + sum[i]
+            cnt[j] = cnt[j] + cnt[i]
+        }
+    }
+    return RowIndex { n: n, sum: sum, cnt: cnt, at: at, total: total, measured: measured, guess: guess, px: 1.0 / k }
+}
+
+impl RowIndex {
+    // A row not measured: the mean of those measured, on whole pixels, or
+    // the guess.
+    fun estimate(self) -> float {
+        if self.measured == 0 {
+            return self.guess
+        }
+        return snapped_up(self.total / (self.measured as float) - self.px / 2.0, self.px)
+    }
+
+    // The height of row `i`: measured, or the estimate.
+    fun height(self, i: int) -> float {
+        let h = self.at[i]
+        return if h >= 0.0 { h } else { self.estimate() }
+    }
+
+    // Row `i` measured `h` points high.
+    fun set(var self, i: int, h: float) {
+        let old = self.at[i]
+        if old == h {
+            return
+        }
+        let dh = if old >= 0.0 { h - old } else { h }
+        let dc = if old >= 0.0 { 0 } else { 1 }
+        self.at[i] = h
+        self.total += dh
+        self.measured += dc
+        var j = i + 1
+        while j <= self.n {
+            self.sum[j] = self.sum[j] + dh
+            self.cnt[j] = self.cnt[j] + dc
+            j += j & -j
+        }
+    }
+
+    // The heights measured and how many among rows `0` to `i - 1`.
+    fun prefix(self, i: int) -> (float, int) {
+        var s = 0.0
+        var c = 0
+        var j = i.min(self.n)
+        while j > 0 {
+            s += self.sum[j]
+            c += self.cnt[j]
+            j -= j & -j
+        }
+        return (s, c)
+    }
+
+    // Row `i`'s top from the first row's (`i` = n: the bottom of the last).
+    fun top(self, i: int) -> float {
+        let (s, c) = self.prefix(i)
+        let e = self.estimate()
+        return (i as float) * e + s - e * (c as float)
+    }
+
+    // The height of all the rows.
+    fun content(self) -> float {
+        let e = self.estimate()
+        return (self.n as float) * e + self.total - e * (self.measured as float)
+    }
+
+    // The row at `y` points from the first row's top: the last whose top is
+    // at most `y` (0 above the first, the last below the end).
+    fun row_at(self, y: float) -> int {
+        if self.n == 0 {
+            return 0
+        }
+        let e = self.estimate()
+        var step = 1
+        while step * 2 <= self.n {
+            step *= 2
+        }
+        var pos = 0
+        var acc = 0.0
+        while step > 0 {
+            let next = pos + step
+            if next <= self.n {
+                let block = (step as float) * e + self.sum[next] - e * (self.cnt[next] as float)
+                if acc + block <= y {
+                    pos = next
+                    acc += block
+                }
+            }
+            step /= 2
+        }
+        return pos.min(self.n - 1)
+    }
+}
+
+// What a list of measured rows keeps by element (internal; in
+// `ScrollWorld.heights`): the width and the environment's number its
+// heights were measured at, its index, the heights by key, the first row
+// built at the last layout and the keys of those built, the key of the row
+// to bring into view (`reveal`, at the index `reveal_at` if known, -1 to
+// find) and the target of `.scroll_to` last seen, and `shift`, the
+// corrections the anchor made to the offset (the pixels didn't move for
+// them: the blit's offset is the offset less this).
+pub struct RowHeights {
+    width: float,
+    env: uint64,
+    index: RowIndex,
+    by_key: [str: float],
+    seen_first: int,
+    seen: [str],
+    reveal: str,
+    reveal_at: int,
+    target: str,
+    shift: float,
+}
+
+pub fun row_heights(n: int, guess: float, k: float, width: float, env: uint64) -> RowHeights {
+    return RowHeights { width: width, env: env, index: row_index(n, guess, k), by_key: [:], seen_first: 0, seen: [],
+                        reveal: "", reveal_at: -1, target: "", shift: 0.0 }
+}
+
+impl RowHeights {
+    // The key of row `i` if it was built at the last layout, else "".
+    fun key_seen(self, i: int) -> str {
+        let j = i - self.seen_first
+        return if j >= 0 && j < self.seen.len() { self.seen[j] } else { "" }
+    }
+}
+
+// ---- tests ----------------------------------------------------------------------
+
+// The naive top of row `i`: the heights before it summed, the estimate for
+// those not measured.
+fun naive_top(x: RowIndex, i: int) -> float {
+    var y = 0.0
+    for j in 0..i {
+        y += x.height(j)
+    }
+    return y
+}
+
+// The naive row at `y`.
+fun naive_row_at(x: RowIndex, y: float) -> int {
+    var acc = 0.0
+    for j in 0..x.n {
+        acc += x.height(j)
+        if acc > y {
+            return j
+        }
+    }
+    return (x.n - 1).max(0)
+}
+
+#test
+fun the_index_agrees_with_the_naive_sums_under_random_updates() {
+    // a little linear congruential generator: the same numbers each run
+    var seed: uint64 = 12345u64
+    var x = row_index(37, 40.0, 2.0)
+    for round in 0..200 {
+        seed = seed.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
+        let i = ((seed >> 33u64) % 37u64) as int
+        let h = snapped_up((((seed >> 20u64) % 2000u64) as float) / 10.0, x.px)
+        x.set(i, h)
+        for j in 0..x.n + 1 {
+            assert(x.top(j) == naive_top(x, j))
+        }
+        let probe = (((seed >> 40u64) % 3000u64) as float) - 100.0
+        assert(x.row_at(probe) == naive_row_at(x, probe))
+        assert(x.content() == naive_top(x, x.n))
+    }
+    // built in one pass from the heights: the same index
+    let y = index_from(x.at, 40.0, 2.0)
+    for j in 0..x.n + 1 {
+        assert(y.top(j) == x.top(j))
+    }
+    assert(y.sum == x.sum && y.cnt == x.cnt)
+}
+
+#test
+fun rows_at_their_boundaries() {
+    var x = row_index(4, 10.0, 1.0)
+    assert(x.top(3) == 30.0)
+    x.set(1, 20.0)
+    x.set(2, 40.0)
+    // tops 0, 30, 50, 90: the rows not measured the mean of those measured
+    assert(x.estimate() == 30.0)
+    assert(x.top(2) == 50.0)
+    assert(x.content() == 120.0)
+    assert(x.row_at(49.0) == 1)
+    assert(x.row_at(50.0) == 2)
+    assert(x.row_at(-5.0) == 0)
+    assert(x.row_at(1000.0) == 3)
+    assert(row_index(0, 10.0, 1.0).row_at(5.0) == 0)
+}

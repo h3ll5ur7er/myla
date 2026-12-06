@@ -117,7 +117,7 @@ impl Model<Msg, ()> for State {
             with_env((e) => {
                 let size = card_size(e)
                 return list(self.cards, (c) => c.key) { (c) => self.row(c, sel.contains(c.key), size, cx) }
-                    .row_height(size.height + 2 * ROW_PAD)
+                    .row_height(estimated: size.height + 2 * ROW_PAD)
                     .selections(cx.bind(self.selected, Msg.Pick))
                     .reorderable((key, at) => ui.no_action(), kind: "task")
                     .id(f"column-{self.status}")

@@ -17,10 +17,10 @@ pub const MARK: int = 16
 
 // A card's heights in points, made of its fonts' lines where it is shown
 // (MYLA-1420): its header (the id, the type's chip, the finding mark), its
-// title's two lines, its chips' line, and the whole card, padding
-// included. A column's rows are the card and their own padding (a list's
-// rows have one height, MYLA-1226), so every card has room for two lines
-// of title whatever its title, and its padding whatever the font.
+// title's two lines at most, its chips' line, and the whole card with a
+// title of two lines, padding included. A column's rows are measured
+// (MYLA-1226), so a card is as tall as its title needs: one line or two,
+// and `height` is the column's estimate.
 #derive(Eq)
 pub struct CardSize {
     header: int,
@@ -92,9 +92,10 @@ pub fun chip(s: str, tint: Color) -> View {
 }
 
 // The card of `c` at the sizes `s` (`card_size` of where it is shown);
-// `selected` draws it with the accent's border. Its rows are as high as
-// `s` says, so the bottom padding is always there: the title cut after two
-// lines, the chips on one line, cut too, the first ones kept whole first.
+// `selected` draws it with the accent's border. Its header and chips are
+// as high as `s` says and its title takes the lines it needs, cut after
+// two, so the bottom padding is always there; the chips on one line, cut
+// too, the first ones kept whole first.
 pub fun card(c: CardInfo, selected: bool, s: CardSize) -> View {
     let title = if c.title.len() > 0 { c.title } else { "(no title)" }
     let labels = c.labels[:3]
@@ -126,7 +127,7 @@ pub fun card(c: CardInfo, selected: bool, s: CardSize) -> View {
         text(title)
             .font(.Callout)
             .line_limit(2)
-            .frame(height: s.title, max_width: ui.INFINITY, alignment: .TopLeading)
+            .frame(max_width: ui.INFINITY, max_height: s.title, alignment: .TopLeading)
         hstack(spacing: 4) {
             for i in 0..labels.len() {
                 chip(labels[i], Color.Rgba(128, 128, 128, 40))
@@ -143,7 +144,7 @@ pub fun card(c: CardInfo, selected: bool, s: CardSize) -> View {
         .frame(height: s.chips)
     }
     .padding(h: PAD_H, v: PAD_V)
-    .frame(height: s.height, max_width: ui.INFINITY, alignment: .TopLeading)
+    .frame(max_width: ui.INFINITY, alignment: .TopLeading)
     .background(.Surface)
     .border(if selected { Color.Accent } else { Color.Border }, width: if selected { 2 } else { 1 })
     .corner_radius(8)

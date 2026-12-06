@@ -3,7 +3,7 @@
 // compared after every step, on both runners (the pictures natively:
 // memo_pictures_test.my).
 
-from .memo_scenes import gallery_steps, every_scene, editor_scene, scroll_scene, list_scene, menu_scene, drag_scene, panes_scene, reader_scene
+from .memo_scenes import gallery_steps, every_scene, editor_scene, scroll_scene, list_scene, measured_scene, menu_scene, drag_scene, panes_scene, reader_scene
 
 #test
 async fun a_card_whose_theme_font_and_line_limit_change() {
@@ -33,6 +33,11 @@ async fun a_scroll_view_mid_scroll() {
 #test
 async fun a_long_list() {
     await list_scene(false)
+}
+
+#test
+async fun a_list_of_measured_rows() {
+    await measured_scene(false)
 }
 
 #test

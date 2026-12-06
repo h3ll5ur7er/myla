@@ -134,7 +134,7 @@ fun layout_fp(v: View) -> uint64 {
         Stack(sp, _) => { h = h.add_i32(sp.spacing).add(sp.h).add(sp.v) }
         ZStack(al, _) => { h = h.add(al) }
         Scroll(sp, _) => { h = h.add(sp.axes) }
-        List(sp, _) => { h = h.add_i32(sp.count).add_i32(sp.row_height) }
+        List(sp, _) => { h = h.add_i32(sp.count).add_i32(sp.row_height).add_bool(sp.measured) }
         Rich(r, _) => {
             match r {
                 Para(sp) => { h = spans_fp(h, sp.spans) }
