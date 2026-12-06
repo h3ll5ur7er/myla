@@ -271,7 +271,7 @@ fun current(info: ListInfo, cursor: int) -> int {
     return info.find(info.selected[^1])
 }
 
-fun info_of(spec: ListSpec) -> ListInfo {
+pub fun info_of(spec: ListSpec) -> ListInfo {
     return ListInfo { count: spec.count, height: spec.row_height as float, measured: spec.measured, key_at: spec.key_at, find: spec.find,
                       selected: spec.selected, pick: spec.pick, multiple: spec.multiple }
 }
@@ -695,7 +695,7 @@ impl Interaction {
         let at = current(info, cursor)
         let page = ((st.view.height / info.height).floor() as int).max(1)
         let last = info.count - 1
-        let to = match key {
+        var to = match key {
             Up => if at < 0 { 0 } else { (at - 1).max(0) }
             Down => if at < 0 { 0 } else { (at + 1).min(last) }
             PageUp => (at - page).max(0)
@@ -704,14 +704,28 @@ impl Interaction {
             End => last
             _ => -1
         }
+        if info.measured && at >= 0 && (key == Key.PageUp || key == Key.PageDown) {
+            // rows of their own heights: the row a viewport's height below
+            // the current row's top, or above its bottom; at least one row
+            let w = self.scroll
+            let top = row_top(w, eid, info, at)
+            to = if key == Key.PageDown {
+                row_under(w, eid, info, top + st.view.height).max(at + 1).min(last)
+            } else {
+                row_under(w, eid, info, top + row_span(w, eid, info, at) - st.view.height - 0.001).min(at - 1).max(0)
+            }
+        } else if info.measured && key == Key.PageDown {
+            to = row_under(self.scroll, eid, info, st.view.height)
+        }
         if to < 0 {
             return None
         }
         let acts = self.pick_row(eid, info, to, shift, false)
         // the row picked brought into view now, so the rows built next
-        // frame are the ones it shows
-        let h = info.height
-        let r = rect(st.view.x, st.view.y + (to as float) * h - st.y, st.view.width, h)
+        // frame are the ones it shows (a measured row not built yet again
+        // once it is measured: `RowHeights.reveal`)
+        let h = row_span(self.scroll, eid, info, to)
+        let r = rect(st.view.x, st.view.y + row_top(self.scroll, eid, info, to) - st.y, st.view.width, h)
         let (nx, ny) = revealed(st, r, k)
         let moved = self.scroll.move_to(eid, nx, ny, k)
         self.changed = true

@@ -266,3 +266,122 @@ async fun an_insert_above_keeps_what_is_shown() {
     app.rt.model_dirty = true
     t.expect(first_shown(app) == (eid, y))
 }
+
+// ---- drag-reorder -----------------------------------------------------------------
+
+#test
+async fun a_dragged_row_opens_a_gap_of_its_height() {
+    var m = tall(100)
+    m.reorder = true
+    var app = app_of(m)
+    // rows' tops 0, 20, 50, 90, 140: row 1 (30 high) held over the
+    // boundary above row 4
+    await app.drag_over_index(by.text("Item 1"), by.id("list"), 4)
+    t.expect_eq(app.find(by.text("Item 4")).rect.y, 17.0 + 140.0 + 30.0)
+    t.expect_eq(app.find(by.text("Item 3")).rect.y, 17.0 + 90.0)
+    await app.drop_held()
+    var ids: [int] = []
+    for it in app.model().items[:5] {
+        ids.push(it.id)
+    }
+    t.expect(ids == [0, 2, 3, 1, 4])
+    // the heights follow the rows: row 1 is now the fourth, 30 high
+    t.expect_eq(app.find(by.text("Item 1")).rect.y, 17.0 + 20.0 + 40.0 + 50.0)
+    t.expect_eq(app.find(by.text("Item 4")).rect.y, 17.0 + 140.0)
+}
+
+#test
+async fun the_keys_move_a_row_too() {
+    var m = tall(100)
+    m.reorder = true
+    var app = app_of(m)
+    await app.press(by.text("Item 0"))
+    await app.key(Key.Char(' '))
+    await app.key(Key.Down)
+    await app.key(Key.Down)
+    await app.key(Key.Enter)
+    t.expect_eq(app.model().items[1].id, 0)
+}
+
+// ---- selection and keys -----------------------------------------------------------
+
+#test
+async fun keys_move_the_selection_and_keep_it_in_view() {
+    var app = app_of(tall(1000))
+    await app.press(by.text("Item 2"))
+    t.expect_eq(app.model().selected, "2")
+    // rows' tops: 0, 20, 50, 90, 140, 200 (20 high), 220, 250, 290 (50
+    // high), 340
+    for i in 0..3 {
+        await app.key(Key.Down)
+    }
+    t.expect_eq(app.model().selected, "5")
+    t.expect_eq(offset(app), "0,70")
+    await app.key(Key.Home)
+    t.expect_eq(app.model().selected, "0")
+    t.expect_eq(offset(app), "0,0")
+    // a page: the row a viewport's height (150) below the row's top
+    await app.key(Key.PageDown)
+    t.expect_eq(app.model().selected, "4")
+    await app.key(Key.PageDown)
+    t.expect_eq(app.model().selected, "8")
+    // row 8 (290 to 340) at the bottom
+    t.expect_eq(offset(app), "0,190")
+    // and back: the row a viewport above its bottom
+    await app.key(Key.PageUp)
+    t.expect_eq(app.model().selected, "4")
+    await app.key(Key.End)
+    t.expect_eq(app.model().selected, "999")
+    let rs = rows(app)
+    t.expect_eq(rs[^1].rect.max_y(), viewport(app).max_y())
+    t.expect_eq(rs[^1].value, "selected")
+    await app.key(Key.Up)
+    t.expect_eq(app.model().selected, "998")
+    await app.key(Key.Home)
+    t.expect_eq(offset(app), "0,0")
+}
+
+#test
+async fun a_selection_set_far_away_is_brought_into_view_once_measured() {
+    var app = app_of(tall(1000))
+    // the program selects row 503 (50 high): not measured yet
+    var m = app.rt.model
+    m.selected = "503"
+    app.rt.model = m
+    app.rt.model_dirty = true
+    var found = false
+    let vp = viewport(app)
+    for r in rows(app) {
+        if r.value == "selected" {
+            found = true
+            // wholly in view
+            t.expect(r.rect.y >= vp.y && r.rect.max_y() <= vp.max_y())
+            t.expect_eq(r.rect.height, 50.0)
+        }
+    }
+    t.expect(found)
+}
+
+#test
+async fun several_selected_with_shift() {
+    var m = tall(100)
+    m.multiple = true
+    var app = app_of(m)
+    await app.press(by.text("Item 1"))
+    await app.key(Key.Down, modifiers(true, false, false, false))
+    await app.key(Key.Down, modifiers(true, false, false, false))
+    t.expect_eq(app.model().many.join(","), "1,2,3")
+}
+
+#test
+async fun scroll_to_brings_a_row_into_view() {
+    var app = app_of(tall(1000))
+    var m = app.rt.model
+    m.target = "700"
+    app.rt.model = m
+    app.rt.model_dirty = true
+    t.expect(app.exists(by.text("Item 700")))
+    let r = app.find(by.text("Item 700")).rect
+    let vp = viewport(app)
+    t.expect(r.y >= vp.y && r.max_y() <= vp.max_y())
+}
