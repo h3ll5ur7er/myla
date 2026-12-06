@@ -255,3 +255,31 @@ test('Import refuses a damaged progress file', async ({ page }) => {
   await page.locator('input[type=file]').setInputFiles({ name: 'progress.json', mimeType: 'application/json', buffer: Buffer.from('{"version":1,"solved":null}') });
   await expect(page.getByText("That file isn't a Myla progress file.")).toBeVisible();
 });
+
+test('a UI demo starts on click, not on load, and its "+" counts (MYLA-1146)', async ({ page }) => {
+  const errors = watchErrors(page);
+  const wasm: string[] = [];
+  page.on('request', (r) => { if (r.url().endsWith('.wasm')) wasm.push(r.url()); });
+  await page.goto('demos');
+  await expect(page.getByRole('heading', { name: 'UI demos' })).toBeVisible();
+  const demo = page.locator('section[data-demo=counter]');
+  await expect(demo.locator('pre')).toContainText('enum Msg { Increment, Decrement, Reset }');
+  await page.waitForTimeout(300);
+  expect(wasm).toEqual([]);
+  await demo.getByRole('button', { name: /Start the demo/ }).click();
+  await expect(demo.locator('.status')).toContainText('first frame', { timeout: 30_000 });
+  const canvas = demo.locator('canvas');
+  const sum = () => canvas.evaluate((c: HTMLCanvasElement) => {
+    const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+    let s = 0;
+    for (let i = 0; i < d.length; i += 4) s += d[i];
+    return s;
+  });
+  const before = await sum();
+  // "+" is at (143, 88) of the counter's 240 x 180 window
+  const box = (await canvas.boundingBox())!;
+  await page.mouse.click(box.x + 143 * box.width / 240, box.y + 88 * box.height / 180);
+  await expect.poll(sum, { timeout: 10_000 }).not.toBe(before);
+  expect(wasm.filter((u) => u.endsWith('counter.wasm')).length).toBe(1);
+  expect(errors).toEqual([]);
+});

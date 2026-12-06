@@ -42,6 +42,32 @@ if (!skipWasm || !fs.existsSync(path.join(play, "play.wasm"))) {
 for (const f of ["myla.mjs", "wasi.mjs", "mem_fs.mjs"]) fs.copyFileSync(path.join(REPO_ROOT, "tools", "wasm", f), path.join(play, f));
 fs.copyFileSync(path.join(SITE, "src", "worker", "myla.worker.mjs"), path.join(play, "worker.mjs"));
 
+// --- the live UI demos (MYLA-1146) ---------------------------------------------------
+// Programs with a window, built for wasm32-wasi and run on a canvas in the
+// page (tools/wasm/window_host.mjs, JSPI) when the visitor starts one; their
+// sources shown beside them (demos.json).
+const demos = path.join(SITE, "public", "demos");
+fs.mkdirSync(demos, { recursive: true });
+const DEMOS = [
+  { name: "counter", file: "examples/ui_counter.my", title: "A counter",
+    about: "The smallest program with a model, messages and a window: two buttons and a label." },
+  { name: "settings", file: "examples/ui_settings.my", title: "A settings form",
+    about: "Toggles, sliders and a text field bound to the model's fields, and a switch to the dark theme." },
+  { name: "todo", file: "examples/ui_todo.my", title: "A to-do list",
+    about: "A text field, a list that grows, check boxes and a button that clears what is done." },
+];
+const shown = [];
+for (const d of DEMOS) {
+  const out = path.join(demos, `${d.name}.wasm`);
+  if (!skipWasm || !fs.existsSync(out)) myla(["build", d.file, "--target", "wasm32-wasi", "-o", out]);
+  shown.push({ ...d, wasm: `${d.name}.wasm`, bytes: fs.statSync(out).size,
+    source: fs.readFileSync(path.join(REPO_ROOT, d.file), "utf8") });
+}
+fs.writeFileSync(path.join(demos, "demos.json"), JSON.stringify(shown));
+for (const f of ["window_host.mjs", "canvas.mjs", "wasi.mjs", "mem_fs.mjs"]) {
+  fs.copyFileSync(path.join(REPO_ROOT, "tools", "wasm", f), path.join(demos, f));
+}
+
 // --- the API reference ------------------------------------------------------------------
 const doc = path.join(BUILD, "doc");
 myla(["build", "tools/doc/main.my", "-o", doc]);
