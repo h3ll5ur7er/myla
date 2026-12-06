@@ -63,6 +63,25 @@ fun a_text_height_holds_the_text_at_every_scale() {
     }
 }
 
+#test
+fun a_text_width_holds_the_text_on_one_line() {
+    for k in [1.0, 1.5, 2.0] {
+        for e in [with_test_font(k), with_carried(k), env(light(), k, None)] {
+            for s in ["", "Labels", "genbeya_lite: the shell, the board"] {
+                for f in [Font.Caption, Font.Callout, Font.Title] {
+                    let w = e.text_width(s, f) as float
+                    let nodes = layout_of(text(s).font(f), 2000, 100, e)
+                    assert(w >= nodes[0].rect.width && w < nodes[0].rect.width + 1.0)
+                }
+            }
+        }
+    }
+    // a monospaced face is wider: ten characters of the carried font's
+    // callout against the test font's
+    test.expect_eq(with_test_font(2.0).text_width("abcdefghij", .Callout), 64)
+    test.expect_eq(with_carried(2.0).text_width("abcdefghij", .Callout), 87)
+}
+
 // The rows of a list of three without a height given, laid out at the
 // top of a window: each row's box.
 fun rows_of(v: View, e: Env) -> [Node] {

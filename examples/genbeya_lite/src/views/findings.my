@@ -50,7 +50,9 @@ impl Model<Msg, ()> for State {
                     .button_style(ui.plain)
                     .id("findings-hide")
             }
-            list(rows, (r) => row_key(r.0, r.1)) { (r) =>
+            // a caption line, its padding and 4 points between two (22
+            // points with the test font, MYLA-1420)
+            ui.with_env((e) => list(rows, (r) => row_key(r.0, r.1)) { (r) =>
                 text(r.1.1)
                     .font(.Caption)
                     .line_limit(1)
@@ -58,8 +60,8 @@ impl Model<Msg, ()> for State {
                     .frame(max_width: INFINITY, alignment: .Leading)
                     .on_tap(cx.send(.Open(r.1.0)))
             }
-            .row_height(22)
-            .id("findings")
+            .row_height(e.text_height(.Caption) + 8)
+            .id("findings"))
         }
         .padding(h: 10, v: 6)
         .frame(height: 200)

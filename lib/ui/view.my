@@ -356,6 +356,25 @@ impl Env {
         }
         return (device / k - 0.001).ceil() as int
     }
+
+    // The whole points the text `s` takes across on one line in the style
+    // `f` in this environment, as `text_height` takes down: for a width
+    // that must hold some text (a column a title's line of characters
+    // wide, a label column).
+    fun text_width(self, s: str, f: Font = Font.Body) -> int {
+        let px = self.theme.size_of(f) as float
+        let k = self.scale
+        var device = 0.0
+        match self.face {
+            Some(face) => { device = ((font.layout(face, s, (px * k) as float32).width as float) - 0.001).ceil() }
+            None => {
+                let b = (px * k / 10.0).round() as int
+                let (tw, _) = draw.text_size(s, if b < 1 { 1 } else { b })
+                device = tw as float
+            }
+        }
+        return (device / k - 0.001).ceil() as int
+    }
 }
 
 // ---- controls -----------------------------------------------------------

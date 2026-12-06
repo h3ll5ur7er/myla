@@ -5,12 +5,38 @@
 // the column it is in selects it.
 
 import ui
-from ui import View, Color, Font, vstack, hstack, text, spacer, circle, rounded, empty
+from ui import View, Env, Color, Font, vstack, hstack, text, spacer, circle, rounded, empty
 from core.task import Task
 
-// The height of a card in points; a column's rows are this plus their
-// padding (a list's rows have one height, MYLA-1226).
-pub const CARD_HEIGHT: int = 92
+// A card's padding down and across, the space between its three rows,
+// the finding mark's size (in points).
+pub const PAD_V: int = 8
+pub const PAD_H: int = 10
+pub const GAP: int = 6
+pub const MARK: int = 16
+
+// A card's heights in points, made of its fonts' lines where it is shown
+// (MYLA-1420): its header (the id, the type's chip, the finding mark), its
+// title's two lines, its chips' line, and the whole card, padding
+// included. A column's rows are the card and their own padding (a list's
+// rows have one height, MYLA-1226), so every card has room for two lines
+// of title whatever its title, and its padding whatever the font.
+#derive(Eq)
+pub struct CardSize {
+    header: int,
+    title: int,
+    chips: int,
+    height: int,
+}
+
+// The sizes of a card in `e`: 92 points with the test font, as the card
+// was drawn before, 97 with the carried one.
+pub fun card_size(e: Env) -> CardSize {
+    let chips = e.text_height(.Caption) + 2
+    let header = chips.max(MARK)
+    let title = e.text_height(.Callout, lines: 2)
+    return CardSize { header: header, title: title, chips: chips, height: PAD_V + header + GAP + title + GAP + chips + PAD_V }
+}
 
 // What a card shows, taken from a task once (not each frame).
 #derive(Eq)
@@ -54,7 +80,8 @@ pub fun priority_color(p: str) -> Color {
     }
 }
 
-// A small rounded label: a task's type or one of its labels.
+// A small rounded label: a task's type or one of its labels (a caption
+// line and a point above and below it: `CardSize.chips`).
 pub fun chip(s: str, tint: Color) -> View {
     return text(s)
         .font(.Caption)
@@ -64,10 +91,14 @@ pub fun chip(s: str, tint: Color) -> View {
         .corner_radius(4)
 }
 
-// The card of `c`; `selected` draws it with the accent's border.
-pub fun card(c: CardInfo, selected: bool) -> View {
+// The card of `c` at the sizes `s` (`card_size` of where it is shown);
+// `selected` draws it with the accent's border. Its rows are as high as
+// `s` says, so the bottom padding is always there: the title cut after two
+// lines, the chips on one line, cut too, the first ones kept whole first.
+pub fun card(c: CardInfo, selected: bool, s: CardSize) -> View {
     let title = if c.title.len() > 0 { c.title } else { "(no title)" }
-    return vstack(spacing: 5, alignment: .Leading) {
+    let labels = c.labels[:3]
+    return vstack(spacing: GAP, alignment: .Leading) {
         hstack(spacing: 6) {
             text(c.id)
                 .font(.Caption)
@@ -80,9 +111,9 @@ pub fun card(c: CardInfo, selected: bool) -> View {
                 text("!")
                     .font(.Caption)
                     .foreground(.OnAccent)
-                    .frame(width: 16, height: 16)
+                    .frame(width: MARK, height: MARK)
                     .background(.Danger)
-                    .corner_radius(8)
+                    .corner_radius(MARK / 2)
                     .id(f"finding-{c.key}")
             }
             if c.priority.len() > 0 {
@@ -91,24 +122,28 @@ pub fun card(c: CardInfo, selected: bool) -> View {
                     .frame(width: 8, height: 8)
             }
         }
+        .frame(height: s.header)
         text(title)
             .font(.Callout)
             .line_limit(2)
-        spacer(min: 0)
+            .frame(height: s.title, max_width: ui.INFINITY, alignment: .TopLeading)
         hstack(spacing: 4) {
-            for l in c.labels[:3] {
-                chip(l, Color.Rgba(128, 128, 128, 40))
+            for i in 0..labels.len() {
+                chip(labels[i], Color.Rgba(128, 128, 128, 40))
+                    .layout_priority(labels.len() - i)
             }
             spacer()
             if c.boxes > 0 {
                 text(f"{c.ticked}/{c.boxes}")
                     .font(.Caption)
                     .foreground(if c.ticked == c.boxes { Color.Success } else { Color.SecondaryText })
+                    .layout_priority(labels.len() + 1)
             }
         }
+        .frame(height: s.chips)
     }
-    .padding(h: 10, v: 8)
-    .frame(height: CARD_HEIGHT, max_width: ui.INFINITY, alignment: .TopLeading)
+    .padding(h: PAD_H, v: PAD_V)
+    .frame(height: s.height, max_width: ui.INFINITY, alignment: .TopLeading)
     .background(.Surface)
     .border(if selected { Color.Accent } else { Color.Border }, width: if selected { 2 } else { 1 })
     .corner_radius(8)

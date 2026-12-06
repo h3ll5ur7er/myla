@@ -102,10 +102,10 @@ impl Model<Msg, ()> for State {
                 .font(.Caption)
                 .foreground(.SecondaryText)
                 .id("search-status")
-            list(self.hits, row_key) { (h) => hit_row(h, row_key(h) == sel, cx.send(.Open(row_key(h)))) }
-                .row_height(58)
+            ui.with_env((e) => list(self.hits, row_key) { (h) => hit_row(h, row_key(h) == sel, cx.send(.Open(row_key(h)))) }
+                .row_height(hit_height(e))
                 .selection(cx.bind(self.selected, Msg.Pick))
-                .id("search-hits")
+                .id("search-hits"))
         }
         .padding(12)
         .shortcut("down", cx.send(.Next))
@@ -119,6 +119,15 @@ impl Model<Msg, ()> for State {
 #test(0, "task")["0 tasks"]
 pub fun counted(n: int, word: str) -> str {
     return if n == 1 { f"1 {word}" } else { f"{n} {word}s" }
+}
+
+// A hit's row's height in `e`, from its lines (MYLA-1420): its padding
+// (6 points above and below), its first line (a chip or the title,
+// whichever is taller), 3 points, the line it was found on, and 13 points
+// between two hits: 58 points with the test font, 61 with the carried one.
+pub fun hit_height(e: ui.Env) -> int {
+    let first = e.text_height(.Callout).max(e.text_height(.Caption) + 2)
+    return 6 + first + 3 + e.text_height(.Caption) + 6 + 13
 }
 
 // A hit: its kind, id or path and title, and the line it was found on.

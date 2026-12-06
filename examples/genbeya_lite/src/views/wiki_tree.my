@@ -86,7 +86,6 @@ impl Model<Msg, ()> for State {
     fun body(self, cx: Context<Msg, ()>) -> View {
         let kids = self.kids
         return tree(kids.get_or("", []), (p) => kids.get_or(p.path, []), (p) => p.path) { (p) => row(p) }
-            .row_height(28)
             .selection(cx.bind(self.selected, Msg.Open))
             .expansion(cx.bind(self.expanded, Msg.Expand))
             .id("wiki-tree")
