@@ -550,6 +550,155 @@ async fun main() {
 """
 
 
+# The clipboard, the selection, the cursor and the theme variant on X11
+# (MYLA-1042, MYLA-1043, MYLA-1432), one program in several modes:
+# `pair` (two windows of one program: the owner's task serves while the
+# other reads; ASCII, non-ASCII, empty, 1 MiB by INCR, PRIMARY apart, the
+# reader's own text, the owner gone), `own TEXT` (owns both selections and
+# serves until its close), `read` (prints both), `stall` (owns the
+# clipboard and never reads its events), `cursors` (every shape set, the
+# dark variant, the server's errors counted after a round trip).
+CLIP_X11 = """import std.window as window
+import std.checksum as checksum
+import std.process as process
+import std.task as task
+from std.window import Window, Event, Cursor
+
+// The selection's text in short: its bytes and CRC-32, its start.
+fun brief(r: Result<str, window.WindowError>) -> str {
+    return match r {
+        Ok(t) => {
+            let head = if t.len() <= 24 { t } else { t[0:12] }
+            f"{t.len()} bytes {checksum.crc32(t)} '{head}'"
+        }
+        Err(e) => f"error: {e}"
+    }
+}
+
+// A text of `n` bytes: ASCII lines with a non-ASCII character in each.
+fun big(n: int) -> str {
+    var sb = StringBuilder()
+    var line = 0
+    while sb.len() < n - 40 {
+        sb.append(f"line {line} of the big text, grüße\\n")
+        line += 1
+    }
+    while sb.len() < n {
+        sb.append("x")
+    }
+    return sb.build()
+}
+
+// The window's events until a wake or a close: a window that owns a
+// selection answers for it only while its task reads them.
+async fun serve(win: Window) -> int {
+    var w = win
+    var n = 0
+    while let Some(e) = await w.next_event() {
+        n += 1
+        if e == Event.Wake || e == Event.Close {
+            break
+        }
+    }
+    w.close()
+    return n
+}
+
+fun open(title: str) -> Window {
+    return match window.open(title, 32, 16) {
+        Ok(w) => w
+        Err(e) => panic(f"{e}")
+    }
+}
+
+#main
+async fun main() {
+    let args = process.args()
+    let mode = if args.len() > 1 { args[1] } else { "pair" }
+    var a = open("a")
+    if mode == "own" {
+        // the owner of the clipboard for another program, until its close
+        let r = await a.set_clipboard(if args[2] == "big" { big(1048576) } else { args[2] })
+        let s = await a.set_selection("primary " + args[2])
+        print(f"ready {a.id()}")
+        let n = await serve(a)
+        print("served")
+        return
+    }
+    if mode == "stall" {
+        // an owner that never reads its events: a reader must not hang
+        let r = await a.set_clipboard("never served")
+        print(f"ready {a.id()}")
+        await task.sleep(6000)
+        return
+    }
+    if mode == "read" {
+        print(brief(await a.clipboard()))
+        print(brief(await a.selection()))
+        return
+    }
+    if mode == "cursors" {
+        for c in [Cursor.Arrow, Cursor.Text, Cursor.Hand, Cursor.ResizeHorizontal, Cursor.ResizeVertical, Cursor.ResizeTopLeft,
+                  Cursor.ResizeTopRight, Cursor.Move, Cursor.NotAllowed, Cursor.Wait, Cursor.Progress, Cursor.Crosshair,
+                  Cursor.Text] {
+            a.set_cursor(c)
+        }
+        a.set_frame_colors(true)
+        print(f"errors {a.protocol_errors()}")
+        print(f"ready {a.id()}")
+        let n = await serve(a)
+        return
+    }
+    // two windows of one program: `a` owns, `b` reads while `a`'s task serves
+    var b = open("b")
+    print(brief(await b.clipboard()))
+    for text in ["hello", "grüße, 世界 😀", "", big(1048576)] {
+        let r = await a.set_clipboard(text)
+        let wk = a.waker()
+        async let s = serve(a)
+        let got = await b.clipboard()
+        print(f"{brief(got)} {got == Ok(text)}")
+        wk.wake()
+        let n = await s
+        a = open("a")
+    }
+    // the selection apart from the clipboard, and the reader's own text
+    let r = await a.set_selection("picked")
+    let wk = a.waker()
+    async let s = serve(a)
+    print(f"{brief(await b.selection())} / {brief(await b.clipboard())}")
+    let own = await b.set_clipboard("b's own")
+    print(brief(await b.clipboard()))
+    wk.wake()
+    let n = await s
+    // the owner gone: its text with it
+    print(brief(await b.clipboard()))
+    print(brief(await b.selection()))
+}
+"""
+CLIP_PAIR_OUT = """0 bytes 0 ''
+5 bytes 907060870 'hello' true
+20 bytes 307832350 'grüße, 世界 😀' true
+0 bytes 0 '' true
+1048576 bytes 2052474761 'line 0 of th' true
+6 bytes 294059985 'picked' / 0 bytes 0 ''
+7 bytes 206810478 'b's own'
+7 bytes 206810478 'b's own'
+0 bytes 0 ''
+"""
+
+
+def big_text() -> bytes:
+    """CLIP_X11's `big(1048576)`."""
+    parts, size, line = [], 0, 0
+    while size < 1048576 - 40:
+        part = f"line {line} of the big text, grüße\n".encode()
+        parts.append(part)
+        size += len(part)
+        line += 1
+    return b"".join(parts) + b"x" * (1048576 - size)
+
+
 class _X:
     """A tiny X11 client in Python, to send the program's window events
     (SendEvent) as a user would cause them."""
@@ -740,6 +889,116 @@ class X11(unittest.TestCase):
             x.sync()
             x.s.close()
         self.assertEqual(self.first_event(f":{self.display}.0"), ("resize 64 32 1\n", "", 0))
+
+    def x_env(self) -> dict[str, str]:
+        env = dict(os.environ, DISPLAY=f":{self.display}", XAUTHORITY="/nonexistent")
+        env.pop("MYLA_WINDOW", None)
+        return env
+
+    def test_the_clipboard_between_two_windows_of_one_program(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_program(tmp, CLIP_X11)
+            binary = os.path.join(tmp, "prog")
+            native_build(Program(path), binary)
+            runs = {"built": [binary], "interpreted": [selfhost_tool("main"), "interp", path, "--stdlib", STDLIB_ROOT]}
+            for name, argv in runs.items():
+                with self.subTest(runner=name):
+                    proc = subprocess.run(argv, capture_output=True, text=True, timeout=300, env=self.x_env())
+                    self.assertEqual((proc.stdout, proc.stderr, proc.returncode), (CLIP_PAIR_OUT, "", 0))
+
+    def test_the_clipboard_between_programs_and_with_xclip(self):
+        import zlib
+        env = self.x_env()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_program(tmp, CLIP_X11)
+            binary = os.path.join(tmp, "prog")
+            native_build(Program(path), binary)
+
+            def read() -> str:
+                return subprocess.run([binary, "read"], capture_output=True, text=True, timeout=60, env=env).stdout
+
+            owner = subprocess.Popen([binary, "own", "big"], stdout=subprocess.PIPE, text=True, env=env)
+            try:
+                ready = owner.stdout.readline()
+                self.assertTrue(ready.startswith("ready "), repr(ready))
+                big = big_text()
+                self.assertEqual(read(), f"1048576 bytes {zlib.crc32(big)} 'line 0 of th'\n11 bytes 3478571375 'primary big'\n")
+                if shutil.which("xclip"):
+                    with self.subTest(other="xclip reads"):
+                        got = subprocess.run(["xclip", "-o", "-selection", "clipboard"], capture_output=True, timeout=30, env=env)
+                        self.assertEqual(got.stdout, big)
+                        got = subprocess.run(["xclip", "-o", "-selection", "clipboard", "-t", "TARGETS"], capture_output=True,
+                                             text=True, timeout=30, env=env)
+                        self.assertEqual(got.stdout.split(), ["TARGETS", "UTF8_STRING", "STRING", "TEXT",
+                                                              "text/plain;charset=utf-8", "text/plain"])
+                        got = subprocess.run(["xclip", "-o", "-selection", "primary", "-t", "STRING"], capture_output=True,
+                                             timeout=30, env=env)
+                        self.assertEqual(got.stdout, b"primary big")
+                # the owner closed: its text goes with it
+                x = _X(self.display)
+                protocols, delete = x.atom("WM_PROTOCOLS"), x.atom("WM_DELETE_WINDOW")
+                wid = int(ready.split()[1])
+                x.send(wid, 0, x.struct.pack("<BBHII5I", 33, 32, 0, wid, protocols, delete, 0, 0, 0, 0))
+                x.sync()
+                x.s.close()
+                self.assertEqual(owner.stdout.read(), "served\n")
+                owner.wait(30)
+                self.assertEqual(read(), "0 bytes 0 ''\n0 bytes 0 ''\n")
+            finally:
+                owner.kill()
+                owner.wait(10)
+                owner.stdout.close()
+
+            if shutil.which("xclip"):
+                for text in ["grüße 😀".encode(), "".join(f"{i} ünïcode line\n" for i in range(60000)).encode()]:
+                    with self.subTest(other="xclip owns", size=len(text)):
+                        clip = subprocess.Popen(["xclip", "-i", "-selection", "clipboard", "-loops", "1"],
+                                                stdin=subprocess.PIPE, env=env)
+                        clip.stdin.write(text)
+                        clip.stdin.close()
+                        time.sleep(0.3)
+                        head = (text[:12] if len(text) > 24 else text).decode()
+                        self.assertEqual(read().splitlines()[0], f"{len(text)} bytes {zlib.crc32(text)} '{head}'")
+                        clip.wait(30)
+
+            # an owner that never answers: the reader gives up after CLIPBOARD_WAIT_MS
+            staller = subprocess.Popen([binary, "stall"], stdout=subprocess.PIPE, text=True, env=env)
+            try:
+                self.assertTrue(staller.stdout.readline().startswith("ready "))
+                t0 = time.monotonic()
+                self.assertEqual(read().splitlines()[0],
+                                 "error: protocol error: the selection's owner didn't answer in 2000 ms")
+                self.assertLess(time.monotonic() - t0, 10)
+            finally:
+                staller.kill()
+                staller.wait(10)
+                staller.stdout.close()
+
+    def test_every_cursor_shape_and_the_dark_variant(self):
+        env = self.x_env()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_program(tmp, CLIP_X11)
+            binary = os.path.join(tmp, "prog")
+            native_build(Program(path), binary)
+            proc = subprocess.Popen([binary, "cursors"], stdout=subprocess.PIPE, text=True, env=env)
+            try:
+                self.assertEqual(proc.stdout.readline(), "errors 0\n")
+                wid = int(proc.stdout.readline().split()[1])
+                x = _X(self.display)
+                variant = x.atom("_GTK_THEME_VARIANT")
+                x.request(x.struct.pack("<BBHIIIII", 20, 0, 0, wid, variant, 0, 0, 16))   # GetProperty
+                r = x.reply()
+                n, = x.struct.unpack_from("<I", r, 16)
+                self.assertEqual(r[32:32 + n], b"dark")
+                protocols, delete = x.atom("WM_PROTOCOLS"), x.atom("WM_DELETE_WINDOW")
+                x.send(wid, 0, x.struct.pack("<BBHII5I", 33, 32, 0, wid, protocols, delete, 0, 0, 0, 0))
+                x.sync()
+                x.s.close()
+                proc.wait(30)
+            finally:
+                proc.kill()
+                proc.wait(10)
+                proc.stdout.close()
 
     def test_a_display_over_tcp_and_one_that_isnt_there(self):
         n = xvfb_display()
