@@ -63,7 +63,8 @@ pub fun driver(root: str, open: str, w: int, h: int, k: float) -> Result<TestApp
 // A picture of the window written to `out`, the task in the file `open`
 // opened ("" for none): the board (`what` "board"), the wiki ("wiki:<title>", a page shown in
 // the tree), the filter ("filter:<text>[,<label>[,<type>]]"), a search
-// ("search:<text>"), the palette ("palette:<typed>"), in the light or dark
+// ("search:<text>"), the palette ("palette:<typed>"), the board check's
+// findings ("findings"), in the light or dark
 // look, the window `w` by `h` points at scale 2, in the font the tools
 // carry (as the window draws), or the test font (`test_font`).
 pub async fun picture(root: str, open: str, what: str, dark: bool, test_font: bool, out: str, w: int, h: int) -> Result<(), str> {
@@ -125,6 +126,11 @@ pub async fun picture(root: str, open: str, what: str, dark: bool, test_font: bo
         if want_ask {
             await t.drop_held()
         }
+    }
+    // the board check's findings in their panel
+    if what == "findings" {
+        await t.settle()
+        await t.key(window.Key.Char('f'), window.modifiers(true, true, false, false))
     }
     if let Some(q) = what.strip_prefix("palette:") {
         await t.key(window.Key.Char('k'), window.modifiers(false, true, false, false))

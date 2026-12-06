@@ -15,7 +15,7 @@
 import std.image as image
 import std.list as list_m
 from std.window import Key
-from .geometry import Rect, Size, Proposal, INFINITY, rect, size, num
+from .geometry import Rect, Size, Proposal, Alignment, INFINITY, rect, size, num
 from .theme import Color
 from .view import View, Kind, Env, Role, Action, view_of, zstack, hstack, vstack, empty
 from .binding import Binding
@@ -238,7 +238,9 @@ impl Matcher {
         }
         var rows: [View] = []
         for i in first..last {
-            var r = zstack(alignment: .Leading, children: [spec.build(i)])
+            // (a measured row is its content's height rounded up to a whole
+            // point: at its top, not centred a fraction of a point lower)
+            var r = zstack(alignment: if spec.measured { Alignment.TopLeading } else { Alignment.Leading }, children: [spec.build(i)])
             r.key = spec.key_at(i)
             if let Some(ro) = spec.reorder {
                 r = drag_row(r, ro.kind)
@@ -378,6 +380,9 @@ impl Engine {
     fun place_measured(var self, v: View, spec: ListSpec, kids: [View], e: Env, cur: Rect, index: int, depth: int, clip: Rect) -> Placed {
         let k = e.scale
         let px = 1.0 / k
+        // heights are whole points, as sizes are at the API (D352): every
+        // row's top is one, at any scale
+        let unit = 1.0
         let eid = v.eid
         let n = spec.count
         let guess = spec.row_height as float
@@ -391,7 +396,7 @@ impl Engine {
         // have one owner (shared, the first change would copy them)
         var hs = match self.scroll.heights.get(eid) {
             Some(known) => known
-            None => row_heights(n, guess, k, cur.width, e.fp)
+            None => row_heights(n, guess, unit, cur.width, e.fp)
         }
         self.scroll.heights.remove(eid)
         let a0 = hs.index.row_at(st.y)
@@ -401,10 +406,10 @@ impl Engine {
         var anchor = a0
         // a new width or environment (a resize, the scale, the font, the
         // theme): every height is stale, and measured again as rows are built
-        let stale = hs.width != cur.width || hs.env != e.fp || hs.index.guess != guess || hs.index.px != px
+        let stale = hs.width != cur.width || hs.env != e.fp || hs.index.guess != guess
         if stale {
             let was = hs
-            hs = row_heights(n, guess, k, cur.width, e.fp)
+            hs = row_heights(n, guess, unit, cur.width, e.fp)
             hs.shift = was.shift
             hs.target = was.target
             hs.reveal = was.reveal
@@ -437,7 +442,7 @@ impl Engine {
                     anchor = i
                 }
             }
-            hs.index = index_from(at, guess, k)
+            hs.index = index_from(at, guess, unit)
             hs.by_key = by_key
         } else if n != hs.index.n {
             var at = hs.index.at
@@ -446,13 +451,13 @@ impl Engine {
             } else {
                 at.extend(list_m.filled(n - at.len(), -1.0))
             }
-            hs.index = index_from(at, guess, k)
+            hs.index = index_from(at, guess, unit)
         }
         // the rows built measured (each kept by the memo by its fingerprint)
         for j in 0..kids.len() {
             let i = spec.first + j
             if i < n {
-                let h = snapped_up(self.size_of(kids[j], e, Proposal { width: Some(cur.width), height: None }).height, px)
+                let h = snapped_up(self.size_of(kids[j], e, Proposal { width: Some(cur.width), height: None }).height, unit)
                 hs.index.set(i, h)
                 hs.by_key[kids[j].key] = h
             }
@@ -524,7 +529,7 @@ impl Engine {
         var gap_h = 0.0
         if gap >= 0 {
             gap_h = match self.scroll.dnd.lifted {
-                Some(src) => snapped_up(src.rect.height, px)
+                Some(src) => snapped_up(src.rect.height, unit)
                 None => hs.index.estimate()
             }
             st.content = size(cur.width, st.content.height + gap_h)
