@@ -27,22 +27,24 @@
 // `Engine.place_area`.
 
 import std.font as font
+import std.task as task
 from std.font import TextLine, CaretStop, Placed, TextLayout
 import std.image as image
 import std.unicode as unicode
 import std.list as list_m
-from std.window import Event, Key, Button, Modifiers
+from std.window import Event, Key, Button, Modifiers, Cursor
 from .geometry import Rect, Size, Proposal, rect, size, num
 from .theme import Color, Theme
 from .view import View, Kind, Env, Action, Role, view_of, zstack
 from .binding import Binding
 from .layout import Engine, Node, Op, Outline, TextRun, Handler, bitmap_scale
 from .element import Matcher
-from .events import Interaction, hit, find
+from .events import Interaction, hit, find, EditCommand, EditPort
+from .menu import text_menu
 from .scroll import ScrollState, ScrollInfo, ScrollAxes, fresh_state, clamped, revealed
-from .textfield import word_before, word_after, printable, BLINK_NS
+from .textfield import word_before, word_after, word_at, printable, BLINK_NS
 from .controls import faded
-from .richtext import GlyphRun, glyph_run, DocState, ParaLayout
+from .richtext import GlyphRun, glyph_run, DocState, ParaLayout, ParaPlaced, RichSel, TextPos, DocText
 
 // ---- positions and edits ------------------------------------------------
 
@@ -421,6 +423,11 @@ pub struct AreaState {
     kept: int,
     escaped: bool,
     reveal: bool,
+    // what a drag extends by (1 a cluster, 2 a word, 3 a line: after a
+    // double or a triple click), and the word or line it selected first
+    by: int,
+    by_lo: Pos,
+    by_hi: Pos,
 }
 
 // What the editors and the documents keep, by element (internal; in
@@ -437,13 +444,58 @@ pub struct TextWorld {
     link_owner: [int: (int, int)],
     // faces with their ligatures on (`code_face`), by `face_key`
     code: [str: font.Font],
+    // what the last layout (`frame`, the engine's count) placed: the
+    // paragraphs where their text is, by element, and the actions of
+    // `.on_double_click` views (ui/controls.my)
+    frame: int,
+    placed: [int: ParaPlaced],
+    doubles: [int: Action],
+    // rich text's selections by their scope's element (a paragraph alone,
+    // or a `markdown` page), the scope pressed last (`active`), the one a
+    // drag is selecting in (`held`), the page whose rows are being placed
+    // (`scope`), the pages' text by their element, and a press on a link
+    // that becomes a selection if the pointer moves (`pending`, at
+    // `pend_x`, `pend_y`)
+    sels: [int: RichSel],
+    active: int,
+    held: int,
+    scope: int,
+    texts: [int: DocText],
+    pending: Option<(int, TextPos)>,
+    pend_x: float,
+    pend_y: float,
+    // the queue of editing commands from menus (the runtime's: None in a
+    // world made for a test of the layout alone), and whether the window
+    // has a clipboard (MYLA-1215)
+    edits: Option<task.Channel<EditCommand>>,
+    clip: bool,
+    // what each text view's context menu can do (`edit_bit`s), by its
+    // element: written by the runtime before each rebuild
+    can: [int: int],
+    // the text view focused or selected in last: what a menu's editing
+    // commands act on while the menu (or its button) has the focus
+    last_text: int,
+    // the shapes `.cursor` asked for, by its wrapper's element
+    cursors: [int: Cursor],
 }
 
 pub fun text_world() -> TextWorld {
-    return TextWorld { areas: [:], docs: [:], runs: [:], paras: [:], tables: [:], link_owner: [:], code: [:] }
+    return TextWorld { areas: [:], docs: [:], runs: [:], paras: [:], tables: [:], link_owner: [:], code: [:],
+                       frame: -1, placed: [:], doubles: [:], sels: [:], active: 0, held: 0, scope: 0, texts: [:],
+                       pending: None, pend_x: 0.0, pend_y: 0.0, edits: None, clip: true, can: [:], last_text: 0, cursors: [:] }
 }
 
 impl TextWorld {
+    // What the layout `frame` places replaces what an earlier one did.
+    fun fresh_frame(var self, frame: int) {
+        if self.frame != frame {
+            self.frame = frame
+            self.placed = [:]
+            self.doubles = [:]
+            self.cursors = [:]
+        }
+    }
+
     // `f` with its contextual alternates on (`calt`: Fira Code's
     // ligatures, which keep a glyph and a caret stop a character), made
     // once a face.
@@ -488,7 +540,7 @@ pub fun new_area(value: str) -> AreaState {
                        row: 17.0, cell: 8.0, gutter: 0.0, wrap_w: 0.0, wrap_px: 0, params: "", rows: list_m.filled(ls.len(), 0),
                        tops: [], tops_ok: false, avg: 7.0, measured_w: 0.0, measured_b: 0, widest: 0.0, cache: [:],
                        text_x: 0.0, text_y: 0.0, view: rect(0.0, 0.0, 0.0, 0.0), since: 0i64, undo: [], redo: [], kept: 0,
-                       escaped: false, reveal: false }
+                       escaped: false, reveal: false, by: 1, by_lo: end, by_hi: end }
 }
 
 // Lines built beyond each edge of the viewport, and on a first frame.
@@ -519,6 +571,42 @@ fun digits(n: int) -> int {
 }
 
 impl AreaState {
+    // The selection as the semantic tree holds it: its anchor and caret as
+    // byte offsets in the text, and the text selected (bounded).
+    fun selection_info(self) -> ((int, int), str) {
+        let (lo, hi) = self.span()
+        let picked = if lo == hi { "" } else { bounded([text_between(self.lines, lo, hi)]) }
+        return ((self.offset_of(self.anchor), self.offset_of(self.caret)), picked)
+    }
+
+    // The text selected.
+    fun selected(self) -> str {
+        let (lo, hi) = self.span()
+        return text_between(self.lines, lo, hi)
+    }
+
+    // The text from `a` to `b` replaced by `s` as one step of the history
+    // (a cut, a paste).
+    fun put_text(var self, a: Pos, b: Pos, s: str, now: int64) -> [Action] {
+        return self.replace(a, b, s, OTHER, now)
+    }
+
+    // All of the text selected.
+    fun select_everything(var self, now: int64) {
+        self.anchor = pos(0, 0)
+        self.caret = self.end()
+        self.since = now
+    }
+
+    // The byte offset of `p` in the text joined.
+    fun offset_of(self, p: Pos) -> int {
+        var n = 0
+        for i in 0..p.line.min(self.lines.len()) {
+            n += self.lines[i].len() + 1
+        }
+        return n + p.at
+    }
+
     // The selection's ends, first first.
     fun span(self) -> (Pos, Pos) {
         return ordered(self.anchor, self.caret)
@@ -812,6 +900,18 @@ impl AreaState {
             end = unicode.prev_grapheme(s, end)
         }
         return (tl.start, end)
+    }
+
+    // What a double click (`n` 2: the word, `word_at`'s) or a triple click
+    // (the line, with its line break) at `p` selects, its start first.
+    fun unit_at(self, p: Pos, n: int) -> (Pos, Pos) {
+        let s = self.lines[p.line]
+        if n == 2 {
+            let (a, b) = word_at(s, p.at)
+            return (pos(p.line, a), pos(p.line, b))
+        }
+        let end = if p.line + 1 < self.lines.len() { pos(p.line + 1, 0) } else { pos(p.line, s.len()) }
+        return (pos(p.line, 0), end)
     }
 
     // A cluster (or with `word`, a word) back from `p`, across lines.
@@ -1122,7 +1222,7 @@ impl Matcher {
                 // in a stack of its own, so the style's chrome (a border, a
                 // background) is another node's, and a scroll bar showing
                 // repaints the bar, not the frame
-                let content = zstack(alignment: .TopLeading, children: [port_view])
+                let content = text_menu(zstack(alignment: .TopLeading, children: [port_view]), self.edit_port(eid), true)
                 var out = v
                 out.id = ""
                 let f = spec.style
@@ -1444,7 +1544,7 @@ impl Interaction {
                 if w < 0 {
                     return None
                 }
-                return self.area_key(w, key, mods, k)
+                return self.area_key(nodes, w, key, mods, k)
             }
             Text(s) => {
                 let i = find(nodes, self.marks.focused)
@@ -1489,7 +1589,20 @@ impl Interaction {
                 self.capture = n.eid
                 self.mark(n.eid, n.eid, n.eid)
                 var st = self.scroll.text.areas[w]
-                st.go(st.pos_at(px / k - st.text_x, py / k - st.text_y), self.scroll.mods.shift || self.shift, self.now)
+                let p = st.pos_at(px / k - st.text_x, py / k - st.text_y)
+                let shift = self.scroll.mods.shift || self.shift
+                st.by = 1
+                if shift || self.clicks <= 1 {
+                    st.go(p, shift, self.now)
+                } else {
+                    // a double click selects the word, a triple click the line
+                    let (lo, hi) = st.unit_at(p, self.clicks)
+                    st.go(lo, false, self.now)
+                    st.go(hi, true, self.now)
+                    st.by = self.clicks
+                    st.by_lo = lo
+                    st.by_hi = hi
+                }
                 st.goal = -1.0
                 st.escaped = false
                 self.put_area(w, st)
@@ -1520,7 +1633,20 @@ impl Interaction {
                     }
                 }
                 let p = st.pos_at(x - st.text_x, y - st.text_y)
-                if p != st.caret {
+                if st.by > 1 {
+                    // by words or lines from what the click selected
+                    let (lo, hi) = st.unit_at(p, st.by)
+                    if before(p, st.by_lo) {
+                        st.anchor = st.by_hi
+                        st.caret = lo
+                    } else {
+                        st.anchor = st.by_lo
+                        st.caret = if before(hi, st.by_hi) { st.by_hi } else { hi }
+                    }
+                    st.since = self.now
+                    st.reveal = true
+                    st.goal = -1.0
+                } else if p != st.caret {
                     st.go(p, true, self.now)
                     st.goal = -1.0
                 }
@@ -1543,7 +1669,7 @@ impl Interaction {
     // A key pressed while the editor `w` has the focus; None for one it
     // leaves to the rest (a Tab after Escape, in a read-only editor or with
     // ctrl, and keys it has no use for).
-    fun area_key(var self, w: int, key: Key, m: Modifiers, k: float) -> Option<[Action]> {
+    fun area_key(var self, nodes: [Node], w: int, key: Key, m: Modifiers, k: float) -> Option<[Action]> {
         var st = self.scroll.text.areas[w]
         let now = self.now
         if key == Key.Tab && (st.escaped || !st.editable || m.ctrl || m.alt || m.meta) {
@@ -1552,6 +1678,10 @@ impl Interaction {
             return None
         }
         st.escaped = false
+        if let Some(cmd) = self.edit_key(key, m) {
+            self.put_area(w, st)
+            return Some(self.edit(nodes, cmd))
+        }
         let c = st.caret
         let (lo, hi) = st.span()
         let selected = lo != hi
@@ -1651,14 +1781,16 @@ impl Interaction {
 pub fun area_takes(k: Key, m: Modifiers) -> bool {
     if !m.ctrl && !m.alt && !m.meta {
         return match k {
-            F(_) | Escape | Insert | Unknown(_) => false
+            F(_) | Escape | Unknown(_) => false
+            // shift+Insert pastes
+            Insert => m.shift
             _ => true
         }
     }
     if m.ctrl && !m.alt && !m.meta {
         return match k {
             Char(c) => c == 'a' || c == 'c' || c == 'x' || c == 'v' || c == 'z' || c == 'y'
-            Left | Right | Up | Down | Home | End | Backspace | Delete => true
+            Left | Right | Up | Down | Home | End | Backspace | Delete | Insert => true
             _ => false
         }
     }

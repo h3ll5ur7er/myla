@@ -124,6 +124,18 @@ impl<S: Model<M, D>, M, D> Twin<S, M, D> {
         self.check(f"a scroll by {dy}")
     }
 
+    async fun double_click(var self, q: Query) {
+        await self.on.double_click(q)
+        await self.off.double_click(q)
+        self.check("a double click")
+    }
+
+    async fun pointer_drag(var self, x0: float, y0: float, x1: float, y1: float) {
+        await self.on.pointer_drag(x0, y0, x1, y1)
+        await self.off.pointer_drag(x0, y0, x1, y1)
+        self.check("a drag")
+    }
+
     fun advance(var self, ms: int) {
         self.on.advance(ms)
         self.off.advance(ms)

@@ -1,17 +1,23 @@
 # Decisions
 
-The locked design decisions, newest first: the first ones while the language was designed (June 2026), the later ones as it grew (to D381 in December 2026). They are the "why" behind the rules on the [[Language]] pages. A decision is settled: changing one means adding a new numbered decision that supersedes it, not editing the old entry, which gets an italic note naming the new one. An entry may gain a dated clause when a later task applies its decision to a case it left out, as D170 did for bounds.
+The locked design decisions, newest first: the first ones while the language was designed (June 2026), the later ones as it grew (to D387 in December 2026). They are the "why" behind the rules on the [[Language]] pages. A decision is settled: changing one means adding a new numbered decision that supersedes it, not editing the old entry, which gets an italic note naming the new one. An entry may gain a dated clause when a later task applies its decision to a case it left out, as D170 did for bounds.
 
 Links in the early entries point at the design documents in [[Archive]], where those decisions are discussed in detail; the later entries link their tasks.
 
 ## Adding a decision
 
-Add a row at the top with the next number (D382, …; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D388, …; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-07; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
 | # | Date | Decision | Changed by |
 | --- | --- | --- | --- |
+| [D387](#d387) | 2026-12-06 | Editing commands are requests the runtime carries out |  |
+| [D386](#d386) | 2026-12-06 | A selection in rich text is two positions in its document, not in elements |  |
+| [D385](#d385) | 2026-12-06 | A list's rows may have their own heights |  |
+| [D384](#d384) | 2026-12-06 | The pointer's shape and the frame's colours are hints that return nothing |  |
+| [D383](#d383) | 2026-12-06 | The clipboard is read by awaiting it |  |
+| [D382](#d382) | 2026-12-06 | A size that holds text is made of the text's metrics |  |
 | [D381](#d381) | 2026-12-05 | The tools carry Fira Code as lib/ui's default face |  |
 | [D380](#d380) | 2026-12-04 | A shadow stays the exact Gaussian, made cheap by reuse and a cache |  |
 | [D379](#d379) | 2026-12-04 | A move inside a list is `xs.copy_within(dst, src, n)` |  |
@@ -383,6 +389,60 @@ Add a row at the top with the next number (D382, …; D381 is the owner's own ch
 | [D1](#d1) | 2026-06-26 | v0.0 is statically typed, statement-oriented, value-semantics structs, … |  |
 
 ## December 2026
+
+<a id="d387"></a>
+### D387: Editing commands are requests the runtime carries out
+
+*2026-12-06*
+
+**Decision.** a key or a menu leaves a copy's text or a paste's target on the interaction (or posts an `EditCommand` through a queue the environment carries, `Env.edit`), and the runtime does the window's part after the event (awaiting `set_clipboard` or `clipboard()`, D383) and gives a paste to the element that asked. The framework's context menu of a text view is a fallback a program's own `.context_menu` around the view replaces; `edit_commands(e)` gives a program the same commands for its own menu or palette
+
+**Rationale.** The interaction has no window and the window is the UI task's; awaiting where the event is handled keeps the paste's target without state across events. A program that sets its own menu on a field wants it, not two menus; listing `edit_commands` in it gives both. A menu's actions are closures that can't reach the framework, so the commands go through a queue they can post to, as messages go through the inbox
+
+<a id="d386"></a>
+### D386: A selection in rich text is two positions in its document, not in elements
+
+*2026-12-06*
+
+**Decision.** `TextPos { row, para, at }` (a page's row, a paragraph of it, a byte offset in its text), kept by the document's element (a `markdown` page's, or a paragraph's own); the page numbers its paragraphs as it builds a row and hands the framework its text by rows from the parsed tree (`DocText`), so a selection over rows not built knows its text. Plain `text` is a label, not selectable unless `.selectable()`; `rich_text` and `markdown` are, unless `.selectable(false)`
+
+**Rationale.** A page builds only what shows, so elements can't hold the ends of a selection that runs past them, and building rows to read their text would cost what virtualising saved; the tree is the source of the text anyway. Labels in controls, cards and rows must not start a selection on a drag or a click, as on the platforms (SwiftUI's `Text` needs `.textSelection`, GTK's labels aren't); documents are content to copy
+
+<a id="d385"></a>
+### D385: A list's rows may have their own heights
+
+*2026-12-06*
+
+**Decision.** ([[MYLA-1226]]). A list's rows may have their own heights: `list(…).row_height(estimated: h)` measures each row as it is built (its ideal height at the list's width) and keeps the heights by key in the list's element state (`ScrollWorld.heights`, beside its offset, D359), indexed by two Fenwick trees (the measured heights and how many are measured, by index), so a row's top and the row at an offset are O(log n) and a measurement an O(log n) update; rows not measured are the mean of those measured (`h` before any). The first row shown is the anchor: its key and how far the viewport's top is into it are kept across a layout, so corrections above it never move what the user sees. `.row_height(h)` and the default (no call) stay one height, exactly as before.
+
+**Rationale.** A measured list must cost what the rows shown cost at 100,000 rows, and keep the list's keyed identity, selection, keys, drag-reorder and tree; per-element state may place rows but never decide a size (D378), so the list's own size stays a function of its spec (count × the estimate) and the heights only place. Opt-in, because the default rows (a body line and 15 points, MYLA-1420) are what existing programs look like: measuring by default would shrink every list without a `row_height` to its text.
+
+<a id="d384"></a>
+### D384: The pointer's shape and the frame's colours are hints that return nothing
+
+*2026-12-06*
+
+**Decision.** `set_cursor(Cursor)` and `set_frame_colors(dark, caption:, text:, border:)` record what was asked (`cursor()`, `frame_colors()`), and each backend shows what it can (X11's cursor font and `_GTK_THEME_VARIANT`, Windows' system cursors and DWM attributes); a shape or a colour the platform lacks is no error
+
+**Rationale.** A program would do nothing differently when a title bar stays light or a cursor is the nearest one; errors there would only be dropped. What was asked stays readable for tests
+
+<a id="d383"></a>
+### D383: The clipboard is read by awaiting it
+
+*2026-12-06*
+
+**Decision.** `await w.clipboard() -> Result<str, WindowError>` and `await w.set_clipboard(text)` (both async, text only, `""` for none), called in the window's own task; during the wait the window keeps reading its connection, queueing the events that come for `next_event` and answering requests for its own selection, for at most `CLIPBOARD_WAIT_MS` (2 s); not a request answered by an event
+
+**Rationale.** A paste is handled where the key is, in the task that owns the window, so awaiting keeps the target without state across events and swallows nothing; an `Event.Clipboard` would make every program remember where a paste goes while focus moves, and a new `Event` variant breaks every exhaustive match. The wait is bounded, instant for the window's own clipboard
+
+<a id="d382"></a>
+### D382: A size that holds text is made of the text's metrics
+
+*2026-12-06*
+
+**Decision.** `Env.text_height(f, lines:)` and `Env.text_width(s, f)` (whole points, never less than the text measures) are what a program writes where a size must hold text (`e.text_height(.Callout, lines: 2) + 30`), read in `with_env`; lib/ui's own defaults that hold text are stated relative to the body font's line (a list's rows a body line and 15 points, a tree's a body line and 11), chosen so the test font's numbers stay; a row of a list still has one height ([[MYLA-1226]]), which a program makes of its content's lines and lays out so it can't overflow
+
+**Rationale.** The carried font (D381) has taller lines and wider characters than the test font every layout was tuned with; constants ate their padding and no test failed. Metrics keep layouts right in any face, and the pinned pictures of the test font stay
 
 <a id="d381"></a>
 ### D381: The tools carry Fira Code as lib/ui's default face

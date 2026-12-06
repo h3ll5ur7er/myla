@@ -341,8 +341,8 @@ async fun control_characters_are_not_typed() {
     var a = app()
     await a.type_into(by.id("name"), "a\tb\nc\u{7f}")
     t.expect_eq(a.model().name, "abc")
-    // the clipboard's keys do nothing yet (std.window has no clipboard)
+    // ctrl+x cuts what is selected (MYLA-1215; tests/ui/clipboard_test.my)
     await a.key(Key.Char('a'), ctrl())
     await a.key(Key.Char('x'), ctrl())
-    t.expect_eq(a.model().name, "abc")
+    t.expect_eq(a.model().name, "")
 }

@@ -45,10 +45,15 @@ fun write(t: TestApp<App, Msg, ()>, out: str) -> Result<(), str> {
 
 // The nine pictures of editing the task `open` at `root` (whose file gets
 // a line, as someone else would write it: give it a copy), written to the
-// folder `dir` as `edit-<n>-<what>.png`; the files written.
-pub async fun edit_pictures(root: str, open: str, dir: str) -> Result<[str], str> {
+// folder `dir` as `edit-<n>-<what>.png`, in the font the tools carry (as
+// the window draws) or the test font (`test_font`); the files written.
+pub async fun edit_pictures(root: str, open: str, dir: str, test_font: bool) -> Result<[str], str> {
     var names: [str] = []
     var t = (await window_on(root, open))?
+    if !test_font {
+        t = t.typeface(ui.carried())
+        await t.send(Event.Resize(2560, 1600, 2.0))
+    }
     let rendered = path.join(dir, "edit-1-rendered.png")
     write(t, rendered)?
     names.push(rendered)

@@ -49,13 +49,13 @@ impl Model<Msg, ()> for State {
         // size at width 0 as their least); it would take all the height it
         // is offered, so its rows' height is given
         let rows = if f.is_empty() { 1 } else { 2 }
-        return ui.scroll_view(axes: .Horizontal, bars: false, spacing: 0) { ui.vstack(spacing: 6, alignment: .Leading) {
+        return ui.with_env((e) => ui.scroll_view(axes: .Horizontal, bars: false, spacing: 0) { ui.vstack(spacing: 6, alignment: .Leading) {
             hstack(spacing: 6) {
-                // wide enough for its placeholder: a monospaced face (the
-                // carried Fira Code) is wider than a proportional one
-                ui.with_env((e) => text_field("Filter by id or title", cx.bind(f.text, Msg.Text))
-                    .frame(width: if e.faces.monospaced { 232 } else { 200 })
-                    .id("filter-text"))
+                // wide enough for its placeholder in the face it is
+                // drawn in (MYLA-1420)
+                text_field(PLACEHOLDER, cx.bind(f.text, Msg.Text))
+                    .frame(width: field_width(e))
+                    .id("filter-text")
                 menu_button("Labels") {
                     for l in self.labels {
                         item(l, cx.send(.Label(l))).checked(f.labels.contains(l))
@@ -104,8 +104,24 @@ impl Model<Msg, ()> for State {
             }
         }
         .padding(h: 10, v: 6) }
-        .frame(height: 12 + rows * 36)
+        .frame(height: 12 + rows * row_height(e)))
     }
+}
+
+pub const PLACEHOLDER: str = "Filter by id or title"
+
+// The text field's width in `e`: its placeholder, the field's padding on
+// both sides and the caret's room, at least 200 points (MYLA-1420): 200
+// with the test font, 220 with the carried one.
+pub fun field_width(e: ui.Env) -> int {
+    return (e.text_width(PLACEHOLDER) + 2 * e.theme.control.padding_h + 2).max(200)
+}
+
+// A row of the bar's height in `e`: a control's (a body line, its padding,
+// the focus ring's room of 3 points each side) and a point (MYLA-1420): 36
+// points with the test font, 38 with the carried one.
+pub fun row_height(e: ui.Env) -> int {
+    return e.text_height(.Body) + 2 * e.theme.control.padding_v + 6 + 1
 }
 
 // A part of the filter and the × that removes it: the whole chip a

@@ -1,0 +1,140 @@
+// A list of rows of their own heights (MYLA-1226), natively only
+// (tests/burn/test_ui.py's NATIVE_ONLY): a scroll moves the pixels drawn
+// and paints the strip that comes in, also while rows above are measured
+// and the offset corrected under the anchor, checked against a full
+// repaint at two scales; a golden picture mid-scroll. `build/myla test
+// tests/ui/measured_list_pictures_test.my --stdlib lib --native`.
+
+import std.test as t
+import ui
+from ui import by, Model, Context, Job, View, text, list
+from ui.element import Element
+
+const WORDS: str = "the quick brown fox jumps over the lazy dog while seven wizards quietly hex a jovial bunch of kings and their merry band of vexed jesters"
+
+// Note `i`'s text: one to five lines in the list's width.
+#test(0)["Note 0: the quick"]
+fun note(i: int) -> str {
+    let ws = WORDS.split(" ")
+    var parts: [str] = [f"Note {i}:"]
+    for j in 0..2 + (i % 5) * 7 {
+        parts.push(ws[(i + j) % ws.len()])
+    }
+    return parts.join(" ")
+}
+
+struct Notes {
+    n: int,
+    selected: str,
+}
+
+impl Model<str, ()> for Notes {
+    fun update(var self, msg: str, cx: Context<str, ()>) -> [Job] {
+        self.selected = msg
+        return []
+    }
+
+    fun body(self, cx: Context<str, ()>) -> View {
+        var ids: [int] = []
+        for i in 0..self.n {
+            ids.push(i)
+        }
+        return list(ids, (i) => i) { (i) => text(note(i)).padding(h: 12, v: 6) }
+            .row_height(estimated: 30)
+            .separators()
+            .selection(cx.bind(self.selected, (s) => s))
+            .id("notes")
+            .frame(width: 220, height: 200)
+            .padding(10)
+            .background(.Surface)
+    }
+}
+
+fun notes(n: int, k: float) -> ui.TestApp<Notes, str, ()> {
+    return ui.test(Notes { n: n, selected: "" }, ()).size(240, 220).scale(k)
+}
+
+// The blits and the pixels painted at the next frame.
+fun damaged(a: ui.TestApp<Notes, str, ()>) -> (int, int) {
+    var app = a
+    app.fresh()
+    var n = 0
+    for r in app.rt.damage {
+        n += r.w * r.h
+    }
+    return (app.rt.blits.len(), n)
+}
+
+#test
+async fun moving_measured_rows_paints_what_a_full_repaint_paints() {
+    for k in [1.0, 2.0] {
+        var app = notes(2000, k)
+        let first = app.picture()
+        // down slowly, a jump to the middle, then up slowly into rows not
+        // measured: each corrected under the anchor, the pixels still moved
+        for step in [1.0, 1.0, 0.5, 300.0, -1.0, -1.0, -0.5, -1.0, -1.0] {
+            await app.scroll(by.id("notes"), 0.0, step)
+            let (blits, painted) = damaged(app)
+            if step.abs() <= 1.0 {
+                t.expect_eq(blits, 1)
+                // the strip that comes in, the bar's column, a row built
+                // where it shows: never the whole view (200 by 220)
+                let most = ((100.0 * k) * (220.0 * k)) as int
+                if painted > most {
+                    t.fail(f"scale {k}, step {step}: {painted} pixels painted, more than {most}")
+                }
+            }
+            let moved = app.picture()
+            app.rt.full = true
+            let whole = app.picture()
+            if moved != whole {
+                t.fail(f"scale {k}, step {step}: {app.find(by.id("notes")).value} differs from a full repaint")
+            }
+        }
+    }
+}
+
+fun alive(e: Element) -> int {
+    var n = 1
+    for k in e.kids {
+        n += alive(k)
+    }
+    return n
+}
+
+// At 100,000 rows (natively: interpreted it is measured_list_test.my's
+// 20,000): the elements alive stay what the rows shown need, through a
+// slow scroll, a jump to the end and an item added there (the list stays
+// at its end).
+#test
+async fun a_hundred_thousand_measured_rows_keep_what_they_show_alive() {
+    var app = notes(100000, 2.0)
+    app.fresh()
+    let first = alive(app.rt.element)
+    var most = first
+    for i in 0..40 {
+        await app.scroll(by.id("notes"), 0.0, 1.0)
+        app.fresh()
+        most = most.max(alive(app.rt.element))
+    }
+    await app.scroll(by.id("notes"), 0.0, 10000000.0)
+    t.expect(app.exists(by.text(note(99999))))
+    app.fresh()
+    most = most.max(alive(app.rt.element))
+    var m = app.rt.model
+    m.n = 100001
+    app.rt.model = m
+    app.rt.model_dirty = true
+    app.fresh()
+    most = most.max(alive(app.rt.element))
+    t.expect(app.exists(by.text(note(100000))))
+    t.expect(most <= first + 4)
+}
+
+#test
+async fun a_picture_of_measured_rows_mid_scroll() {
+    var app = notes(2000, 2.0)
+    await app.scroll(by.id("notes"), 0.0, 2.6)
+    await app.press(by.text(note(3)))
+    app.expect_picture("tests/ui/pictures/measured-list-2x.png")
+}

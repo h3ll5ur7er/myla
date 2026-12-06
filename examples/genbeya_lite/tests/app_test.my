@@ -7,6 +7,7 @@ import std.fs as fs
 import std.path as path
 import ui
 from ui import by, TestApp
+from std.window import Modifiers
 from core.frontmatter import lines_of
 from app.model import App, Msg, app_at
 from app.headless import driver, test_font
@@ -30,6 +31,22 @@ async fun pressing_a_card_opens_its_task() {
     assert(t.find(by.within(by.id("column-todo"), by.id("card-tasks/Board/DEMO-4.md"))).label.len() == 0)
     await t.press(by.label("Close"))
     assert(t.model().open == "" && t.exists(by.text("Select a card to see its task here.")))
+}
+
+// A card's menu copies its id; a task's rendered body copies what is
+// selected in it (MYLA-1215).
+#test
+async fun a_card_s_id_and_a_task_s_text_copy() {
+    var t = app(fixture_root())
+    await t.secondary_press(by.id("card-tasks/Board/DEMO-4.md"))
+    await t.press(by.label("Copy DEMO-4"))
+    assert(await t.clipboard() == "DEMO-4")
+    await t.press(by.id("card-tasks/Board/DEMO-4.md"))
+    let r = t.find(by.within(by.id("rendered"), by.text("Pick an epic in the sidebar and the board shows its tasks alone. Written up in Notes and ideas."))).rect
+    t.advance(600)
+    await t.pointer_drag(r.x + 1.0, r.y + 4.0, r.x + 1.0, r.y + 4.0, steps: 0, n: 3)
+    await t.key(.Char('c'), Modifiers { shift: false, ctrl: true, alt: false, meta: false })
+    assert(await t.clipboard() == "Pick an epic in the sidebar and the board shows its tasks alone. Written up in Notes and ideas.")
 }
 
 #test

@@ -24,7 +24,7 @@
 // No primitive: the headless backend is Myla, X11 is std.net's Unix socket,
 // Windows' windows are std.platform's (`window_*`, std.window_windows).
 
-from .image import Image8, Rect, Layout
+from .image import Image8, Rect, Layout, Color
 from .ioerror import IoError
 import .image as image
 import .term as term
@@ -33,11 +33,13 @@ import .num as num
 import .str as str_m // find, split, trim, starts_with, ends_with
 import .option as option_m // unwrap_or
 from .platform import TARGET
+import .platform as os
 from .window_x11 import Conn, XError
 import .window_x11 as x11
 from .window_windows import Win, WinEvent
 import .window_windows as win32
 import .task as task
+import .bytes as bytes_m // from_str
 
 // --- events ----------------------------------------------------------------------
 
@@ -548,6 +550,29 @@ pub fun term_key(k: Key, m: Modifiers) -> Option<term.Key> {
 // How long a frame lasts: a sixtieth of a second, in nanoseconds.
 pub const FRAME_NS: int64 = 16666667
 
+// How long `clipboard()` waits for the program that owns the clipboard to
+// answer, in milliseconds (MYLA-1042): a program that is busy or gone can't
+// hang the window for longer.
+pub const CLIPBOARD_WAIT_MS: int = 2000
+
+// How often, and how far apart, a Windows window tries to open the
+// clipboard while another program holds it open (MYLA-1140): for about
+// half a second.
+const CLIPBOARD_TRIES: int = 50
+const CLIPBOARD_RETRY_MS: int = 10
+
+// A Windows clipboard call's result (0, or minus a cause): a clipboard still
+// held open by another program after the tries is `Protocol`.
+fun clipboard_result(r: int64) -> Result<(), WindowError> {
+    if r == 0 {
+        return Ok(())
+    }
+    if r == -os.WOULD_BLOCK {
+        return Err(WindowError.Protocol("another program holds the clipboard open"))
+    }
+    return Err(WindowError.Io(win32.cause_error(-r)))
+}
+
 // Where frames' times come from.
 enum Clock {
     // the headless window's virtual time, which `advance` and each frame move
@@ -563,6 +588,9 @@ struct Headless {
     queue: [Event],
     picture: Image8,
     presented: int,
+    // the clipboard and the selection (MYLA-1042): its own, or another
+    // headless window's after `share_clipboard`
+    board: Board,
 }
 
 // An X11 window (MYLA-986): the connection, the events decoded and not
@@ -594,6 +622,8 @@ struct Win32Window {
     next_frame: int64,
     presented: int,
     high: int,
+    // the selection: Windows has none, so it is the window's own (MYLA-1140)
+    primary: str,
 }
 
 // A window's wakes (MYLA-1190): the notifier its wakers notify (all), and
@@ -621,6 +651,75 @@ impl Waker {
     }
 }
 
+// --- the clipboard, the pointer's shape, the frame's colours ---------------------
+
+// The pointer's shape over a window (MYLA-1043, MYLA-1141): what a control
+// under it asks for. X11 draws them from its cursor font, Windows from its
+// system cursors; a headless window keeps the last one.
+#derive(Eq, Hash)
+pub enum Cursor {
+    // the usual arrow
+    Arrow
+    // an I-beam, over text that can be selected or typed in
+    Text
+    // a pointing hand, over a link
+    Hand
+    // a double arrow left and right, up and down
+    ResizeHorizontal
+    ResizeVertical
+    // a diagonal double arrow: from the top left to the bottom right, and
+    // from the top right to the bottom left (a corner's handle)
+    ResizeTopLeft
+    ResizeTopRight
+    // four arrows: something that is moved or dragged
+    Move
+    // a control that won't take what is dragged or clicked
+    NotAllowed
+    // busy: nothing can be done
+    Wait
+    // busy, but the window still answers
+    Progress
+    Crosshair
+}
+
+// The colours of the system's frame around a window (MYLA-1432): a dark
+// frame, and the title bar's, its text's and the border's colours where
+// the platform takes them (`None`: the system's own). Alpha is ignored.
+#derive(Eq)
+pub struct FrameColors {
+    dark: bool,
+    caption: Option<Color>,
+    text: Option<Color>,
+    border: Option<Color>,
+}
+
+// The system's frame as it comes: light, the system's colours.
+pub fun no_frame_colors() -> FrameColors {
+    return FrameColors { dark: false, caption: None, text: None, border: None }
+}
+
+// A headless window's clipboard and selection (MYLA-1042): an actor, so
+// that the headless windows that share it (`share_clipboard`; Myla has no
+// global variables, D28) and the copies of one window see one text.
+actor Board {
+    clipboard: str,
+    selection: str,
+}
+
+impl Board {
+    fun put(var self, primary: bool, text: str) {
+        if primary {
+            self.selection = text
+        } else {
+            self.clipboard = text
+        }
+    }
+
+    fun get(self, primary: bool) -> str {
+        return if primary { self.selection } else { self.clipboard }
+    }
+}
+
 // Which backend a window has.
 enum Backend {
     InMemory(Headless)
@@ -640,6 +739,10 @@ pub struct Window {
     clock: Clock,
     closed: bool,
     wakes: Option<Wakes>,
+    // the pointer's shape asked for, and the frame's colours (MYLA-1043,
+    // MYLA-1432)
+    cursor: Cursor,
+    colors: FrameColors,
 }
 
 // A picture of `w` by `h` RGBA pixels, white.
@@ -656,9 +759,11 @@ pub fun headless(width: int, height: int, scale: float) -> Window {
     if width < 1 || height < 1 {
         panic(f"headless: a window of {width}x{height}")
     }
-    let h = Headless { queue: [Event.Resize(width, height, scale)], picture: blank_picture(width, height), presented: 0 }
+    let h = Headless { queue: [Event.Resize(width, height, scale)], picture: blank_picture(width, height), presented: 0,
+                       board: Board { clipboard: "", selection: "" } }
     return Window { backend: Backend.InMemory(h), width: width, height: height, scale: scale, title: "",
-                    frame_wanted: false, clock: Clock.Virtual(0), closed: false, wakes: None }
+                    frame_wanted: false, clock: Clock.Virtual(0), closed: false, wakes: None, cursor: Cursor.Arrow,
+                    colors: no_frame_colors() }
 }
 
 // A window titled `title`, of `width` by `height` pixels: the system's
@@ -699,7 +804,8 @@ pub fun open(title: str, width: int, height: int) -> Result<Window, WindowError>
     let xw = X11Window { conn: conn, pending: [Event.Resize(width, height, scale)], shown: blank_picture(width, height),
                          width: width, height: height, scale: scale, next_frame: 0, presented: 0 }
     return Ok(Window { backend: Backend.X11(xw), width: width, height: height, scale: scale, title: title,
-                       frame_wanted: false, clock: Clock.System, closed: false, wakes: None })
+                       frame_wanted: false, clock: Clock.System, closed: false, wakes: None, cursor: Cursor.Arrow,
+                       colors: no_frame_colors() })
 }
 
 // A window of Windows' own (std.window_windows over std.platform):
@@ -717,9 +823,11 @@ fun open_win32(title: str, width: int, height: int) -> Result<Window, WindowErro
     }
     let scale = w.scale()
     let ww = Win32Window { win: w, pending: [Event.Resize(width, height, scale)], shown: blank_picture(width, height),
-                           width: width, height: height, scale: scale, next_frame: 0, presented: 0, high: 0 }
+                           width: width, height: height, scale: scale, next_frame: 0, presented: 0, high: 0,
+                           primary: "" }
     return Ok(Window { backend: Backend.Win32(ww), width: width, height: height, scale: scale, title: title,
-                       frame_wanted: false, clock: Clock.System, closed: false, wakes: None })
+                       frame_wanted: false, clock: Clock.System, closed: false, wakes: None, cursor: Cursor.Arrow,
+                       colors: no_frame_colors() })
 }
 
 // std.window_x11's error as a window's.
@@ -793,6 +901,124 @@ async fun win32_ready(w: Win, n: task.Notifier) {
     if !task.cancelled() {
         n.notify_one()
     }
+}
+
+// The number of a cursor's shape, in `Cursor`'s order (std.window_x11's
+// `cursor_glyph` reads it).
+#test(Cursor.Arrow)[0]
+#test(Cursor.Crosshair)[11]
+fun cursor_number(c: Cursor) -> int {
+    return match c {
+        Arrow => 0
+        Text => 1
+        Hand => 2
+        ResizeHorizontal => 3
+        ResizeVertical => 4
+        ResizeTopLeft => 5
+        ResizeTopRight => 6
+        Move => 7
+        NotAllowed => 8
+        Wait => 9
+        Progress => 10
+        Crosshair => 11
+    }
+}
+
+// The X11 window `xw`'s selection (`PRIMARY` or `CLIPBOARD`) read
+// (MYLA-1042), and the window again: its own text if it owns it, else asked
+// of the owner (ConvertSelection as UTF8_STRING, then as STRING if the
+// owner refuses), its answer read from this window's property, by INCR's
+// pieces when it is large. Meanwhile the window's other events are
+// absorbed as `next_event` would (kept in `pending`, requests for its own
+// selections answered). No answer, or no piece, in `CLIPBOARD_WAIT_MS` is
+// `Protocol`; none at all (no owner, no text) is `""`.
+async fun x11_selection(xw: X11Window, primary: bool) -> (X11Window, Result<str, WindowError>) {
+    var st = xw
+    if let Some(d) = st.conn.owned(primary) {
+        return (st, Ok(x11.text_of(d, false)))
+    }
+    let atoms = match st.conn.selection_atoms() {
+        Ok(a) => a
+        Err(e) => { return (st, Err(window_error(e))) }
+    }
+    let sel = if primary { 1i64 } else { atoms.clipboard }
+    let win = st.conn.window
+    match st.conn.send(x11.convert_selection(win, sel, st.conn.utf8_string, atoms.landing)) {
+        Ok(_) => {}
+        Err(e) => { return (st, Err(window_error(e))) }
+    }
+    let wait_ns = (CLIPBOARD_WAIT_MS as int64) * 1000000
+    var deadline = __clock_ns() + wait_ns
+    var incr = false
+    var latin1 = false
+    var got: [uint8] = []
+    while true {
+        while let Some(p) = st.conn.next_packet() {
+            match x11.decode_event(p) {
+                SelectionNotify(req, s, target, prop) if req == win && s == sel && !incr => {
+                    if prop == 0 {
+                        if target == st.conn.utf8_string {
+                            // an owner of the old kind: as STRING
+                            match st.conn.send(x11.convert_selection(win, sel, 31, atoms.landing)) {
+                                Ok(_) => {}
+                                Err(e) => { return (st, Err(window_error(e))) }
+                            }
+                            deadline = __clock_ns() + wait_ns
+                            continue
+                        }
+                        return (st, Ok(""))
+                    }
+                    let f = match st.conn.fetch(prop) {
+                        Ok(f) => f
+                        Err(e) => { return (st, Err(window_error(e))) }
+                    }
+                    if f.kind != atoms.incr {
+                        return (st, Ok(x11.text_of(f.data, f.kind == 31)))
+                    }
+                    // INCR: deleting the property (fetch did) asks for the
+                    // first piece
+                    incr = true
+                    deadline = __clock_ns() + wait_ns
+                }
+                PropertyNotify(w, a, state) if incr && w == win && a == atoms.landing && state == 0 => {
+                    let f = match st.conn.fetch(a) {
+                        Ok(f) => f
+                        Err(e) => { return (st, Err(window_error(e))) }
+                    }
+                    if f.data.len() == 0 {
+                        return (st, Ok(x11.text_of(got, latin1)))
+                    }
+                    latin1 = f.kind == 31
+                    for x in f.data {
+                        got.push(x)
+                    }
+                    deadline = __clock_ns() + wait_ns
+                }
+                _ => { st.absorb(p) }
+            }
+        }
+        let left = deadline - __clock_ns()
+        if left <= 0 {
+            return (st, Err(WindowError.Protocol(f"the selection's owner didn't answer in {CLIPBOARD_WAIT_MS} ms")))
+        }
+        // a read, at most until the deadline: by a task of its own, which
+        // the wait's end cancels; what it read is kept
+        let n = task.notifier()
+        let l = n.listen()
+        async let read = x11.read_then_notify(st.conn.stream, n)
+        let rang = await l.wait_timeout(frame_wait_ms(left, 0))
+        task.cancel(read)
+        let r = await read
+        n.close()
+        match st.conn.took_read(r) {
+            Ok(()) => {}
+            Err(e) => { return (st, Err(window_error(e))) }
+        }
+        if task.cancelled() {
+            return (st, Err(WindowError.Closed))
+        }
+    }
+    unreachable()
 }
 
 // --- X11's events as std.window's ------------------------------------------------
@@ -1078,9 +1304,14 @@ impl Win32Window {
 impl X11Window {
     // The event in the packet `p` taken: its events added to `pending`
     // (a pointer's motion coalesced with the one before it), an Expose
-    // answered from the picture shown.
+    // answered from the picture shown, a selection's request answered
+    // (MYLA-1042).
     fun absorb(var self, p: [uint8]) {
-        match x11.decode_event(p) {
+        let ev = x11.decode_event(p)
+        if self.conn.serve(ev) {
+            return
+        }
+        match ev {
             Key(code, state, pressed) => {
                 let k = key_of_keysym(self.conn.keysym(code, 0))
                 self.pending.push(Event.Key(k, modifiers_of_state(state), pressed))
@@ -1138,7 +1369,7 @@ impl X11Window {
             MappingChanged => {
                 let r = self.conn.load_keymap()
             }
-            Other(_) => {}
+            _ => {}
         }
     }
 }
@@ -1200,7 +1431,9 @@ impl Window {
             InMemory(h) => {
                 if h.queue.len() > 0 {
                     let e = h.queue[0]
-                    self.backend = Backend.InMemory(Headless { queue: h.queue[1:], picture: h.picture, presented: h.presented })
+                    var hl = h
+                    hl.queue = h.queue[1:]
+                    self.backend = Backend.InMemory(hl)
                     self.took(e)
                     return Some(e)
                 }
@@ -1379,9 +1612,10 @@ impl Window {
                 self.scale = s
                 match self.backend {
                     InMemory(hl) => {
-                        var p = blank_picture(w, h)
-                        p.paste(hl.picture, 0, 0)
-                        self.backend = Backend.InMemory(Headless { queue: hl.queue, picture: p, presented: hl.presented })
+                        var st = hl
+                        st.picture = blank_picture(w, h)
+                        st.picture.paste(hl.picture, 0, 0)
+                        self.backend = Backend.InMemory(st)
                     }
                     X11(_) => {}
                     Win32(_) => {}
@@ -1427,11 +1661,12 @@ impl Window {
         }
         match self.backend {
             InMemory(h) => {
-                var p = h.picture
+                var st = h
                 for cut in rects {
-                    p.paste(src.crop(cut), cut.x, cut.y)
+                    st.picture.paste(src.crop(cut), cut.x, cut.y)
                 }
-                self.backend = Backend.InMemory(Headless { queue: h.queue, picture: p, presented: h.presented + 1 })
+                st.presented += 1
+                self.backend = Backend.InMemory(st)
             }
             X11(xw) => {
                 var st = xw
@@ -1497,6 +1732,214 @@ impl Window {
                 let r = ww.win.set_title(title)
             }
             InMemory(_) => {}
+        }
+    }
+
+    // `text` put on the system's clipboard (X11's `CLIPBOARD`), for this
+    // and other programs to paste, until another program puts something
+    // there (MYLA-1042, MYLA-1140; D383, proposed). Async because it may
+    // have to wait: on Windows for another program that holds the clipboard
+    // open, on a headless window for the clipboard it shares. `Closed`
+    // after `close`.
+    async fun set_clipboard(var self, text: str) -> Result<(), WindowError> {
+        let r = await self.put_text(false, text)
+        return r
+    }
+
+    // The text on the system's clipboard, whoever put it there: `""` when
+    // there is none or it holds no text. The task waits for the program
+    // that owns it to answer (on X11 a conversation through the server),
+    // at most `CLIPBOARD_WAIT_MS`: the events that come meanwhile are kept
+    // for `next_event`, in order, and the window goes on answering for its
+    // own clipboard (D383). A program that doesn't answer in time is
+    // `Protocol`.
+    async fun clipboard(var self) -> Result<str, WindowError> {
+        let r = await self.get_text(false)
+        return r
+    }
+
+    // The selection a middle click pastes (X11's `PRIMARY`): `set_clipboard`
+    // and `clipboard` of the other one. Where the system has none (Windows,
+    // headless) it is the program's own, shared by its windows as the
+    // clipboard is.
+    async fun set_selection(var self, text: str) -> Result<(), WindowError> {
+        let r = await self.put_text(true, text)
+        return r
+    }
+
+    async fun selection(var self) -> Result<str, WindowError> {
+        let r = await self.get_text(true)
+        return r
+    }
+
+    // The clipboard and selection of the headless window `other` shared by
+    // this one, which must be headless too (else nothing changes): what
+    // one puts there the other reads, as two windows of a program on a
+    // display would. A headless window's clipboard is its own (and its
+    // copies') until then: Myla has no global variables (D28).
+    fun share_clipboard(var self, other: Window) {
+        match (self.backend, other.backend) {
+            (InMemory(h), InMemory(o)) => {
+                var st = h
+                st.board = o.board
+                self.backend = Backend.InMemory(st)
+            }
+            _ => {}
+        }
+    }
+
+    async fun put_text(var self, primary: bool, text: str) -> Result<(), WindowError> {
+        if self.closed {
+            return Err(WindowError.Closed)
+        }
+        match self.backend {
+            InMemory(h) => {
+                await h.board.put(primary, text)
+                return Ok(())
+            }
+            X11(xw) => {
+                var st = xw
+                let r = st.conn.own(primary, bytes_m.from_str(text))
+                self.backend = Backend.X11(st)
+                return match r {
+                    Ok(()) => Ok(())
+                    Err(e) => Err(window_error(e))
+                }
+            }
+            Win32(ww) => {
+                if primary {
+                    var st = ww
+                    st.primary = text
+                    self.backend = Backend.Win32(st)
+                    return Ok(())
+                }
+                var r: int64 = 0
+                for attempt in 0..CLIPBOARD_TRIES {
+                    r = ww.win.set_clipboard(text)
+                    if r != -os.WOULD_BLOCK {
+                        break
+                    }
+                    await task.sleep(CLIPBOARD_RETRY_MS)
+                }
+                return clipboard_result(r)
+            }
+        }
+    }
+
+    async fun get_text(var self, primary: bool) -> Result<str, WindowError> {
+        if self.closed {
+            return Err(WindowError.Closed)
+        }
+        match self.backend {
+            InMemory(h) => {
+                let t = await h.board.get(primary)
+                return Ok(t)
+            }
+            X11(xw) => {
+                let (st, r) = await x11_selection(xw, primary)
+                self.backend = Backend.X11(st)
+                return r
+            }
+            Win32(ww) => {
+                if primary {
+                    return Ok(ww.primary)
+                }
+                var r: int64 = 0
+                var text = ""
+                for attempt in 0..CLIPBOARD_TRIES {
+                    let (code, t) = ww.win.clipboard()
+                    r = code
+                    text = t
+                    if r != -os.WOULD_BLOCK {
+                        break
+                    }
+                    await task.sleep(CLIPBOARD_RETRY_MS)
+                }
+                return match clipboard_result(r) {
+                    Ok(()) => Ok(text)
+                    Err(e) => Err(e)
+                }
+            }
+        }
+    }
+
+    // The pointer's shape while it is over the window (MYLA-1043,
+    // MYLA-1141; D384, proposed): from now on, until the next call. A
+    // shape the system can't show is shown as the nearest it has; nothing
+    // fails.
+    fun set_cursor(var self, c: Cursor) {
+        self.cursor = c
+        if self.closed {
+            return
+        }
+        match self.backend {
+            X11(xw) => {
+                var st = xw
+                let r = st.conn.set_cursor(x11.cursor_glyph(cursor_number(c)))
+                self.backend = Backend.X11(st)
+            }
+            Win32(ww) => {
+                let r = ww.win.set_cursor(win32.cursor_id(cursor_number(c)))
+            }
+            InMemory(_) => {}
+        }
+    }
+
+    // The shape `set_cursor` asked for last (`Arrow` at first).
+    fun cursor(self) -> Cursor {
+        return self.cursor
+    }
+
+    // The system's frame around the window in a theme's colours, where the
+    // platform takes them (MYLA-1432; D384, proposed): `dark` for a dark
+    // title bar, and on Windows 11 the title bar's, its text's and the
+    // border's colours (`None`: the system's). A hint: a platform or a
+    // window manager that doesn't take it leaves the frame as it was, and
+    // nothing fails. `frame_colors()` gives what was asked.
+    fun set_frame_colors(var self, dark: bool, caption: Option<Color> = None, text: Option<Color> = None,
+                         border: Option<Color> = None) {
+        self.colors = FrameColors { dark: dark, caption: caption, text: text, border: border }
+        if self.closed {
+            return
+        }
+        match self.backend {
+            X11(xw) => {
+                var st = xw
+                let r = st.conn.set_theme_variant(dark)
+                self.backend = Backend.X11(st)
+            }
+            Win32(ww) => {
+                // each attribute on its own: an older Windows refuses those
+                // it doesn't know, which is no error
+                let on: int64 = if dark { 1 } else { 0 }
+                if ww.win.frame(win32.DWMWA_USE_IMMERSIVE_DARK_MODE, on) != 0 {
+                    let old = ww.win.frame(win32.DWMWA_DARK_MODE_BEFORE_20H1, on)
+                }
+                let c = ww.win.frame(win32.DWMWA_CAPTION_COLOR, win32.colorref(caption))
+                let t = ww.win.frame(win32.DWMWA_TEXT_COLOR, win32.colorref(text))
+                let b = ww.win.frame(win32.DWMWA_BORDER_COLOR, win32.colorref(border))
+            }
+            InMemory(_) => {}
+        }
+    }
+
+    // What `set_frame_colors` asked for last (`no_frame_colors()` at first).
+    fun frame_colors(self) -> FrameColors {
+        return self.colors
+    }
+
+    // How many errors the display server reported for requests nobody
+    // waited for (X11: a cursor it couldn't make, a property it refused),
+    // after a round trip; 0 elsewhere. For tests.
+    fun protocol_errors(var self) -> int {
+        match self.backend {
+            X11(xw) => {
+                var st = xw
+                let r = st.conn.sync()
+                self.backend = Backend.X11(st)
+                return st.conn.errors
+            }
+            _ => { return 0 }
         }
     }
 
@@ -1613,9 +2056,9 @@ impl Window {
     fun inject(var self, e: Event) {
         match self.backend {
             InMemory(h) => {
-                var q = h.queue
-                q.push(e)
-                self.backend = Backend.InMemory(Headless { queue: q, picture: h.picture, presented: h.presented })
+                var st = h
+                st.queue.push(e)
+                self.backend = Backend.InMemory(st)
             }
             X11(_) => {}
             Win32(_) => {}
