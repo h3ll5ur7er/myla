@@ -117,7 +117,7 @@ Also methods of `View`, for the framework and for tests: `with(m: Mod) -> View` 
 
 ### The environment
 
-`struct Env` is what flows down the tree: `theme: Theme`, `scale: float` (pixels a point), `face: Option<font.Font>` (the regular face; None: std.draw's bitmap font), `faces: Typeface` (the family: its bold face, whether it is monospaced), `font: Font`, `foreground: Option<Color>`, `disabled: bool`, `line_limit: int`, `button_style: (ButtonState) -> View`, `values: [str: str]` (the program's, from `environment`), and `axis`, `hidden`, `styles: Styles` (the other controls' styles) and `now: int64` (the frame clock's time, ns) (internal). A program reads it in `with_env`.
+`struct Env` is what flows down the tree: `theme: Theme`, `scale: float` (pixels a point), `face: Option<font.Font>` (the regular face; None: std.draw's bitmap font), `faces: Typeface` (the family: its bold face, whether it is monospaced), `font: Font`, `foreground: Option<Color>`, `disabled: bool`, `line_limit: int`, `button_style: (ButtonState) -> View`, `values: [str: str]` (the program's, from `environment`), and `axis`, `hidden`, `styles: Styles` (the other controls' styles) and `now: int64` (the frame clock's time, ns) (internal). A program reads it in `with_env`, where `e.text_height(f: Font = .Body, lines: int = 1) -> int` is the whole points that many lines of a text style take in its face, theme and scale (never less than such a text measures, less than a point more): a size that holds text is made of it, not of a number tuned for one font (`e.text_height(.Callout, lines: 2) + 16`, MYLA-1420).
 
 `enum Role { Group, Text, Image, Shape, Button, Toggle, TextField, Slider, Separator, Stepper, Picker, Progress, Link, ScrollView, List, Row, Menu, MenuItem, Dialog, Tooltip, Tab, TabList }` is what an element is to the semantic tree: `by.role(Role.Button)`.
 
@@ -182,7 +182,7 @@ Not yet: the clipboard ([[MYLA-1215]]), double clicks ([[MYLA-1216]]), an action
 | `enum ScrollAxes { Vertical, Horizontal, Both }` | Which ways a scroll view scrolls |
 | `scroll_to(id: str)` | A method of `View`, on a scroll view: brings the descendant with that `.id` into view when `id` changes. A descendant that takes the focus is brought into view the same way |
 | `list<T, K: Format>(items: [T], key: (T) -> K, row: (T) -> View) -> View` | A scroll view of rows that builds only the rows shown and 2 more each way, each keyed by `f"{key(it)}"`: 100,000 items cost what 1,000 do. Roles `List` (its value the offset) and `Row` |
-| `row_height(h: int)` | On a list: the rows' height in points (32 by default; every row has it) |
+| `row_height(h: int)` | On a list: the rows' height in points (every row has it; by default a body line and 15 points, a tree's a body line and 11: 32 and 28 with the test font, 34 and 30 with the carried one) |
 | `separators(yes: bool = true)` | On a list: a line under each row but the last |
 | `selection(b: Binding<str>)` | On a list: one row selected, by its key's text; a press selects, a focused list's Up, Down, PgUp, PgDn, Home and End move the selection and keep it in view. A selected row reads `selected` |
 | `selections(b: Binding<[str]>)` | On a list: several rows selected; shift and a press (or an arrow) select a range, ctrl or command and a press add or remove one |

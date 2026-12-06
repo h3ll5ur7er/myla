@@ -1,0 +1,96 @@
+// Sizes that hold text come from the text's metrics (MYLA-1420): an
+// environment's `text_height(font, lines)` is the whole points that many
+// lines of a text style take in its face, theme and scale, never less than
+// a text of that many lines measures; a list's and a tree's rows, when no
+// height is given, are a body line and a margin. Checked with the test
+// font (the numbers the pictures were pinned with), the font the tools
+// carry (taller lines) and std.draw's bitmap font.
+
+import std.test as test
+import ui
+from ui.view import View, Env, text, env, env_for, empty
+from ui.theme import light, Font
+from ui.layout import layout_of, Node
+from ui.test import test_face
+
+fun with_test_font(k: float) -> Env {
+    return env(light(), k, test_face())
+}
+
+fun with_carried(k: float) -> Env {
+    return env_for(light(), k, ui.carried())
+}
+
+// The height a text of `lines` lines of `f` measures in `e`.
+fun measured(e: Env, f: Font, lines: int) -> float {
+    var s = "Mg"
+    for _ in 1..lines {
+        s = s + "\nMg"
+    }
+    let nodes = layout_of(text(s).font(f), 400, 400, e)
+    return nodes[0].rect.height
+}
+
+#test
+fun the_test_fonts_heights_are_the_numbers_its_layouts_were_tuned_with() {
+    let e = with_test_font(2.0)
+    test.expect_eq(e.text_height(.Body), 17)
+    test.expect_eq(e.text_height(.Caption), 14)
+    test.expect_eq(e.text_height(.Callout, lines: 2), 32)
+}
+
+#test
+fun the_carried_fonts_lines_are_taller() {
+    let e = with_carried(2.0)
+    test.expect_eq(e.text_height(.Body), 19)
+    test.expect_eq(e.text_height(.Caption), 15)
+    test.expect_eq(e.text_height(.Callout, lines: 2), 35)
+}
+
+#test
+fun a_text_height_holds_the_text_at_every_scale() {
+    for k in [1.0, 1.5, 2.0, 3.0] {
+        for e in [with_test_font(k), with_carried(k), env(light(), k, None)] {
+            for f in [Font.Caption, Font.Body, Font.Title, Font.Size(9)] {
+                for n in [1, 2, 3] {
+                    let h = e.text_height(f, lines: n) as float
+                    assert(h >= measured(e, f, n))
+                    // and not a point more than it needs
+                    assert(h < measured(e, f, n) + 1.0)
+                }
+            }
+        }
+    }
+}
+
+// The rows of a list of three without a height given, laid out at the
+// top of a window: each row's box.
+fun rows_of(v: View, e: Env) -> [Node] {
+    return layout_of(v, 200, 400, e).filter((n) => n.tag == "row")
+}
+
+fun three() -> View {
+    return ui.list([1, 2, 3], (i) => i) { (i) => text(f"Row {i}") }
+}
+
+#test
+fun a_lists_rows_are_a_body_line_and_a_margin() {
+    // 32 points with the test font, as they were
+    let r = rows_of(three(), with_test_font(2.0))
+    test.expect_eq(r[1].rect.y - r[0].rect.y, 32.0)
+    let c = rows_of(three(), with_carried(2.0))
+    test.expect_eq(c[1].rect.y - c[0].rect.y, 34.0)
+    // a height given wins
+    let g = rows_of(three().row_height(40), with_carried(2.0))
+    test.expect_eq(g[1].rect.y - g[0].rect.y, 40.0)
+}
+
+#test
+fun a_trees_rows_are_a_body_line_and_a_smaller_margin() {
+    let roots = ["a", "b", "c"]
+    let t = ui.tree(roots, (s: str) => [], (s: str) => s) { (s) => text(s) }
+    let r = rows_of(t, with_test_font(2.0))
+    test.expect_eq(r[1].rect.y - r[0].rect.y, 28.0)
+    let c = rows_of(t, with_carried(2.0))
+    test.expect_eq(c[1].rect.y - c[0].rect.y, 30.0)
+}

@@ -245,7 +245,7 @@ pub fun tree<T, K: Format>(roots: [T], children: (T) -> [T], key: (T) -> K, row:
 
 // A list whose rows the tree `t` makes (the matcher writes its closures).
 fun tree_list(t: TreeSpec) -> View {
-    let ls = ListSpec { count: 0, row_height: 28, build: (i: int) => empty(), key_at: (i: int) => "", find: (k: str) => -1,
+    let ls = ListSpec { count: 0, row_height: 0, build: (i: int) => empty(), key_at: (i: int) => "", find: (k: str) => -1,
                         selected: [], pick: None, multiple: false, separators: false, first: 0, reorder: None, tree: Some(t) }
     return view_of(Kind.List(ls, []))
 }

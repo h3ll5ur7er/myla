@@ -63,8 +63,22 @@ pub struct RowInfo {
 // Rows built beyond each edge of the viewport.
 const MARGIN: int = 2
 
-// A row's height when none is given.
-const ROW: int = 32
+// A row's height when none is given (MYLA-1420): a body line and this
+// margin, shared above and below, so rows grow with the face's lines (32
+// points with the test font, 34 with the carried one). A tree's rows
+// (ui/containers.my) are tighter.
+const ROW_MARGIN: int = 15
+const TREE_ROW_MARGIN: int = 11
+
+// The height of the rows of `spec` in `e`: the one given, else a body
+// line and the margin.
+fun row_height_in(spec: ListSpec, e: Env) -> int {
+    if spec.row_height > 0 {
+        return spec.row_height
+    }
+    let margin = if spec.tree.is_some() { TREE_ROW_MARGIN } else { ROW_MARGIN }
+    return e.text_height(.Body) + margin
+}
 
 // ---- views --------------------------------------------------------------
 
@@ -81,7 +95,7 @@ pub fun list<T, K: Format>(items: [T], key: (T) -> K, row: (T) -> View) -> View 
         }
         return -1
     }
-    let spec = ListSpec { count: n, row_height: ROW, build: (i: int) => row(items[i]), key_at: key_at, find: find,
+    let spec = ListSpec { count: n, row_height: 0, build: (i: int) => row(items[i]), key_at: key_at, find: find,
                           selected: [], pick: None, multiple: false, separators: false, first: 0, reorder: None, tree: None }
     return view_of(Kind.List(spec, []))
 }
@@ -179,10 +193,12 @@ fun rows_shown(y: float, view: float, h: float, count: int) -> (int, int) {
 }
 
 impl Matcher {
-    // The list `v` (element `eid`) with the rows its viewport shows: each
-    // keyed by its item, in a row of its own.
-    fun list_rows(self, v: View, given: ListSpec, eid: int) -> View {
-        let spec = self.tree_spec(given, eid)
+    // The list `v` (element `eid`, in the environment `e`) with the rows
+    // its viewport shows: each keyed by its item, in a row of its own; its
+    // rows' height decided.
+    fun list_rows(self, v: View, given: ListSpec, eid: int, e: Env) -> View {
+        var spec = self.tree_spec(given, eid)
+        spec.row_height = row_height_in(spec, e)
         let st = self.scroll.states.get(eid).unwrap_or(fresh_state(ScrollAxes.Vertical))
         let (first, last) = rows_shown(st.y, st.view.height, spec.row_height as float, spec.count)
         var rows: [View] = []
