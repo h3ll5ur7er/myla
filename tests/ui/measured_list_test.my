@@ -303,6 +303,65 @@ async fun the_keys_move_a_row_too() {
     t.expect_eq(app.model().items[1].id, 0)
 }
 
+// ---- a tree -----------------------------------------------------------------------
+
+struct Grove {
+    open: [str],
+}
+
+impl Model<str, ()> for Grove {
+    fun update(var self, msg: str, cx: Context<str, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<str, ()>) -> View {
+        var rs: [int] = []
+        for i in 0..200 {
+            rs.push(i)
+        }
+        let kids = (n: int) => if n < 1000 { [1000 + 3 * n, 1001 + 3 * n, 1002 + 3 * n] } else { [] }
+        return ui.tree(rs, kids, (n) => n) { (n) => text(f"Node {n}").frame(height: height_of(n), alignment: .TopLeading) }
+            .row_height(estimated: 30)
+            .expansion(ui.constant(self.open))
+            .id("grove")
+            .frame(width: 200, height: 150)
+    }
+}
+
+#test
+async fun a_tree_of_measured_rows_keeps_what_is_shown_when_a_node_above_opens() {
+    var app = ui.test(Grove { open: [] }, ()).size(200, 150)
+    await app.scroll(by.id("grove"), 0.0, 3.0)
+    app.fresh()
+    var before: (int, float) = (0, 0.0)
+    var found = false
+    for n in app.rt.nodes {
+        if !found && n.role == Role.Row && n.rect.max_y() > 0.0 {
+            before = (n.eid, n.rect.y)
+            found = true
+        }
+    }
+    // root 0, above the view, opens: three rows come in above
+    var m = app.rt.model
+    m.open = ["0"]
+    app.rt.model = m
+    app.rt.model_dirty = true
+    app.fresh()
+    var after: (int, float) = (0, 0.0)
+    found = false
+    for n in app.rt.nodes {
+        if !found && n.role == Role.Row && n.rect.max_y() > 0.0 {
+            after = (n.eid, n.rect.y)
+            found = true
+        }
+    }
+    t.expect(after == before)
+    // a row's height is its own: node 1001's (20 + 10 · 1), up there
+    t.expect(!app.exists(by.text("Node 1001")))
+    await app.scroll(by.id("grove"), 0.0, -10.0)
+    t.expect_eq(app.find(by.text("Node 1001")).rect.height, 30.0)
+}
+
 // ---- selection and keys -----------------------------------------------------------
 
 #test
