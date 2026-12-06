@@ -338,6 +338,76 @@ async fun main() {
 """
 
 
+# The clipboard, the selection, the pointer's shape and the frame's colours
+# of headless windows (MYLA-1042, MYLA-1043, MYLA-1432): a window's own
+# clipboard, its copies', another window's after `share_clipboard`, the
+# selection apart from it, the text kept exactly (non-ASCII, empty, a line
+# break); the cursor and the frame colours recorded; a closed window's
+# clipboard `Closed`.
+CLIPBOARD_HEADLESS = """import std.window as window
+import std.image as image
+from std.window import Window, Cursor, FrameColors
+
+fun said(r: Result<str, window.WindowError>) -> str {
+    return match r {
+        Ok(t) => f"'{t}'"
+        Err(e) => f"error: {e}"
+    }
+}
+
+#main
+async fun main() {
+    var a = window.headless(8, 8, 1.0)
+    var b = window.headless(8, 8, 1.0)
+    print(said(await a.clipboard()))
+    let put = await a.set_clipboard("grüße, 世界 😀")
+    print(said(await a.clipboard()))
+    print(said(await b.clipboard()))
+    b.share_clipboard(a)
+    print(said(await b.clipboard()))
+    let again = await b.set_clipboard("two\\nlines")
+    print(said(await a.clipboard()))
+    var copy = a
+    let empty = await copy.set_clipboard("")
+    print(said(await b.clipboard()))
+    let sel = await a.set_selection("picked")
+    print(f"{said(await b.selection())} {said(await b.clipboard())}")
+
+    print(a.cursor() == Cursor.Arrow)
+    a.set_cursor(Cursor.Text)
+    a.set_cursor(Cursor.ResizeTopLeft)
+    print(a.cursor() == Cursor.ResizeTopLeft)
+    print(a.frame_colors() == window.no_frame_colors())
+    let ink = image.rgb(32u8, 33u8, 36u8)
+    a.set_frame_colors(true, caption: Some(ink))
+    let f = a.frame_colors()
+    print(f"{f.dark} {f.caption == Some(ink)} {f.text == None} {f.border == None}")
+
+    a.close()
+    print(said(await a.clipboard()))
+    match await a.set_clipboard("late") {
+        Ok(()) => print("set when closed")
+        Err(e) => print(f"{e}")
+    }
+}
+"""
+CLIPBOARD_HEADLESS_OUT = """''
+'grüße, 世界 😀'
+''
+'grüße, 世界 😀'
+'two
+lines'
+''
+'picked' ''
+true
+true
+true
+true true true true
+error: the window is closed
+the window is closed
+"""
+
+
 def run_both(source: str, env: dict[str, str]) -> tuple[str, str, int]:
     with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env):
         path = write_program(tmp, source)
@@ -354,6 +424,9 @@ class Headless(unittest.TestCase):
 
     def test_a_waker(self):
         self.assertEqual(run_both(WAKER_HEADLESS, {}), (WAKER_HEADLESS_OUT, "", 0))
+
+    def test_the_clipboard_the_cursor_and_the_frame_colours(self):
+        self.assertEqual(run_both(CLIPBOARD_HEADLESS, {}), (CLIPBOARD_HEADLESS_OUT, "", 0))
 
     def test_a_thousand_wakes_from_another_task_none_lost(self):
         out = run_both(WAKER_STORM, {"MYLA_WINDOW": "headless"})
