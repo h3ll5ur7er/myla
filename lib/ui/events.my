@@ -5,12 +5,12 @@
 // typed text go to the focused element. And the semantic tree: what each
 // element is to a test or an assistive tool.
 
-from std.window import Event, Key, Button, Modifiers
+from std.window import Event, Key, Button, Modifiers, Cursor
 from .geometry import Rect, num
-from .view import Action, Role
+from .view import Action, Role, Axis
 from .layout import Node, Handler, FieldState
 from .element import Marks, no_marks
-from .controls import hides_inside, CLICKS_TAG
+from .controls import hides_inside, CLICKS_TAG, CURSOR_TAG
 from .scroll import ScrollWorld, scroll_world
 import std.task as task
 from .overlay import OverlayWorld, overlay_world, EDIT_MENU_TAG
@@ -44,12 +44,15 @@ pub struct Interaction {
     // goes to (0: none)
     copy_out: Option<str>,
     paste_into: int,
+    // the pointer's shape now (MYLA-1219), which the runtime gives the
+    // window when it changes
+    cursor: Cursor,
 }
 
 pub fun interaction() -> Interaction {
     return Interaction { marks: no_marks(), capture: 0, fields: [:], changed: false, now: 0i64, shift: false, scroll: scroll_world(), overlay: overlay_world(),
                          clicks: 0, click_at: 0i64, click_x: 0.0, click_y: 0.0, by: 1, by_lo: 0, by_hi: 0,
-                         copy_out: None, paste_into: 0 }.with_edits()
+                         copy_out: None, paste_into: 0, cursor: Cursor.Arrow }.with_edits()
 }
 
 // The editing commands a text view takes (MYLA-1215), for a program's
@@ -452,7 +455,80 @@ impl Interaction {
             _ => {}
         }
         let acts = self.dispatch(nodes, e, k)
+        match e {
+            PointerMove(px, py) => { self.cursor = self.cursor_at(nodes, px / k, py / k) }
+            PointerButton(_, _, px, py) => {
+                if px >= 0.0 {
+                    self.cursor = self.cursor_at(nodes, px / k, py / k)
+                }
+            }
+            Key(_, _, _) => { self.cursor = self.cursor_at(nodes, self.overlay.px, self.overlay.py) }
+            Focus(false) => { self.cursor = Cursor.Arrow }
+            _ => {}
+        }
         return if double.len() > 0 { acts.concat(double) } else { acts }
+    }
+
+    // The pointer's shape at `(x, y)` points: while a drag is under way the
+    // move shape, not-allowed over a target that refuses it; a split's
+    // divider's resize arrows (held or under the pointer); a `.cursor`
+    // view's own; over a disabled control the arrow; a text field, an
+    // editor and text that can be selected the I-beam; a link the hand;
+    // anything else (buttons too, as desktop toolkits do) the arrow.
+    fun cursor_at(self, nodes: [Node], x: float, y: float) -> Cursor {
+        let d = self.scroll.dnd
+        if d.active && !d.keyboard {
+            return if d.over > 0 && !d.accepted { Cursor.NotAllowed } else { Cursor.Move }
+        }
+        let g = if self.scroll.panes.held > 0 { self.scroll.panes.held } else { self.grip_at(nodes, x, y) }
+        if g > 0 {
+            if let Some(info) = self.scroll.panes.grips.get(g) {
+                return if info.axis == Axis.Horizontal { Cursor.ResizeHorizontal } else { Cursor.ResizeVertical }
+            }
+        }
+        let h = hit(nodes, x, y)
+        // a `.cursor` view around what is hit (or the point)
+        var i = nodes.len()
+        while i > 0 {
+            i -= 1
+            let n = nodes[i]
+            if n.tag != CURSOR_TAG || n.hidden || !n.rect.contains(x, y) || !n.clip.contains(x, y) {
+                continue
+            }
+            if h < 0 || (i <= h && h <= n.end) || (h < i && i <= nodes[h].end) {
+                if let Some(c) = self.scroll.text.cursors.get(n.eid) {
+                    return if h >= 0 && nodes[h].disabled { Cursor.Arrow } else { c }
+                }
+            }
+        }
+        if h >= 0 {
+            let n = nodes[h]
+            if n.disabled {
+                return Cursor.Arrow
+            }
+            match n.handler {
+                Edit(_, _) => { return Cursor.Text }
+                _ => {}
+            }
+            if self.area_of(n.eid) >= 0 {
+                return Cursor.Text
+            }
+            if n.role == Role.Link {
+                return Cursor.Hand
+            }
+        }
+        let pi = self.para_under(nodes, x, y)
+        if pi >= 0 && (h < 0 || h == pi || (h < pi && nodes[h].end >= pi && self.scrolls(nodes[h]))) {
+            return Cursor.Text
+        }
+        return Cursor.Arrow
+    }
+
+    fun scrolls(self, n: Node) -> bool {
+        return match n.handler {
+            Scroller(_) => true
+            _ => false
+        }
     }
 
     // A secondary press at `(x, y)` points on a field or an editor gives it
@@ -703,7 +779,7 @@ pub fun semantics_with(nodes: [Node], marks: Marks, sel: (Node) -> ((int, int), 
         }
         // depth among the nodes kept
         let d = if n.parent >= 0 { depth_of.get_or(n.parent, -1) + 1 } else { 0 }
-        if n.tag == CLICKS_TAG || n.tag == EDIT_MENU_TAG {
+        if n.tag == CLICKS_TAG || n.tag == CURSOR_TAG || n.tag == EDIT_MENU_TAG {
             // `.on_double_click`'s wrapper and a text's own menu aren't
             // elements of their own here: an id set on them is their
             // first child's (the view they wrap)

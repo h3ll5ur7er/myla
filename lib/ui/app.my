@@ -11,7 +11,7 @@ import std.fs as fs
 import std.image as image
 import std.window as window
 from std.task import Group, TaskId
-from std.window import Window, Event, Waker
+from std.window import Window, Event, Waker, FrameColors
 from std.image import Image8
 from .theme import Theme, Color, light
 from .view import View, Action, Env, env_for, empty
@@ -167,11 +167,14 @@ pub struct Options {
     bold_face: Option<font.Font>,
     font_path: str,
     family: Option<str>,
+    // the system's frame left as it is (`system_frame()`), not tinted with
+    // the theme (MYLA-1432)
+    system_frame: bool,
 }
 
 pub fun options() -> Options {
     return Options { title: "Myla", width: 480, height: 320, theme: light(), face: None, bold_face: None, font_path: "",
-                     family: None }
+                     family: None, system_frame: false }
 }
 
 impl Options {
@@ -213,6 +216,15 @@ impl Options {
 
     // The system's family `name` ("" for its sans serif, std.font's
     // `default_families`), with its bold face if it has one.
+    // The window's frame (its title bar and border) left in the system's
+    // colours: by default it takes the theme's, dark with a dark theme,
+    // where the platform allows (MYLA-1432).
+    fun system_frame(self, yes: bool = true) -> Options {
+        var o = self
+        o.system_frame = yes
+        return o
+    }
+
     fun font_family(self, name: str) -> Options {
         var o = self
         o.family = Some(name)
@@ -324,6 +336,8 @@ pub struct Runtime<S, M, D> {
     blits: [Blit],
     // the window's title as a function of the model (`run_titled`)
     title: Option<(S) -> str>,
+    // the window's frame in the theme's colours (MYLA-1432)
+    tint: bool,
 }
 
 // A runtime for `model` with `deps`, in a window of `width` by `height`
@@ -340,7 +354,7 @@ pub fun runtime_with<S: Model<M, D>, M, D>(model: S, deps: D, theme: Theme, tf: 
                      have_body: false, element: no_element(), next_eid: 0, engine: engine(), nodes: [], ui: interaction(),
                      painter: painter_for(width, height, scale, tf, theme.color(Color.Window)), width: width, height: height,
                      model_dirty: true, look_dirty: true, full: true, damage: [], pending: [], running: [:], keyed: [:],
-                     next_job: 0, rebuilds: 0, frames: 0, clock: 0i64, wake: NEVER, blits: [], title: None }
+                     next_job: 0, rebuilds: 0, frames: 0, clock: 0i64, wake: NEVER, blits: [], title: None, tint: false }
 }
 
 impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
@@ -628,11 +642,23 @@ pub async fun run_on<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first:
     // every post wakes the window's wait (MYLA-1190)
     var w = win
     rt.cx.waker = Some(w.waker())
+    rt.tint = !o.system_frame
     for m in first {
         rt.apply(m)
     }
     let done = await task.group(async (g: Group<()>) => await ui_loop<S, M, D>(rt, w, g))
     return done
+}
+
+// The frame colours of a window showing the theme `t` (MYLA-1432): dark
+// for a dark theme (its window's colour darker than its text's), the title
+// bar in its surface's colour, its title in its text's, the border its
+// border's.
+pub fun frame_colors_of(t: Theme) -> FrameColors {
+    let bg = t.color(Color.Window)
+    let fg = t.color(Color.Text)
+    let lum = (c: image.Color) => (c.r as int) * 299 + (c.g as int) * 587 + (c.b as int) * 114
+    return FrameColors { dark: lum(bg) < lum(fg), caption: Some(t.color(Color.Surface)), text: Some(fg), border: Some(t.color(Color.Border)) }
 }
 
 // The UI task's loop in the group `g`.
@@ -641,6 +667,14 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
     var w = win
     await rt.start_jobs(g)
     while true {
+        if rt.tint {
+            // the frame in the theme's colours, at the start and when it
+            // changes
+            let f = frame_colors_of(rt.env.theme)
+            if f != w.frame_colors() {
+                w.set_frame_colors(f.dark, caption: f.caption, text: f.text, border: f.border)
+            }
+        }
         // the wait ends at a window event, a frame due or a post to the
         // inbox (each wakes the window: `Event.Wake`)
         if rt.wake < NEVER && !w.is_headless() {
@@ -680,6 +714,10 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
                         rt.tick(w.now())
                         await rt.event(e)
                         await rt.clip_with(w)
+                        // the pointer's shape, given when it changes
+                        if rt.ui.cursor != w.cursor() {
+                            w.set_cursor(rt.ui.cursor)
+                        }
                     }
                 }
             }
@@ -717,6 +755,7 @@ pub async fun run_titled<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, fi
     var w = win
     w.set_title(title(rt.model))
     rt.cx.waker = Some(w.waker())
+    rt.tint = !o.system_frame
     for m in first {
         rt.apply(m)
     }

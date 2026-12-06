@@ -27,7 +27,7 @@ import std.fs as fs
 from std.ioerror import IoError
 from std.json import Json
 from std.task import Group, Notifier
-from std.window import Event, Key, Button, Modifiers, modifiers, no_modifiers, key_of_name
+from std.window import Event, Key, Button, Modifiers, Cursor, modifiers, no_modifiers, key_of_name
 from std.image import Image8
 import std.image as image
 from .theme import Theme, light, dark
@@ -389,6 +389,33 @@ fun show_line(x: Shown) {
     match x {
         Frame(img, r, k) => { say(frame_line(img, r, k)) }
         Tree(ns) => { say(tree_line(ns)) }
+        Pointer(c) => { say(cursor_line(c)) }
+    }
+}
+
+// A `cursor`: the pointer's shape over the preview changed (MYLA-1219;
+// optional, protocol 1: a client that doesn't know it passes it over).
+#test(Cursor.ResizeHorizontal)["{\"cursor\":\"resize-horizontal\"}"]
+#test(Cursor.Text)["{\"cursor\":\"text\"}"]
+pub fun cursor_line(c: Cursor) -> str {
+    return f"{{\"cursor\":\"{cursor_name(c)}\"}}"
+}
+
+// A shape's name in the protocol: CSS's where it has one.
+fun cursor_name(c: Cursor) -> str {
+    return match c {
+        Arrow => "default"
+        Text => "text"
+        Hand => "pointer"
+        ResizeHorizontal => "resize-horizontal"
+        ResizeVertical => "resize-vertical"
+        ResizeTopLeft => "resize-top-left"
+        ResizeTopRight => "resize-top-right"
+        Move => "move"
+        NotAllowed => "not-allowed"
+        Wait => "wait"
+        Progress => "progress"
+        Crosshair => "crosshair"
     }
 }
 

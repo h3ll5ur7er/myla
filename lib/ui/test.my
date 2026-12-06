@@ -13,7 +13,7 @@ import std.process as process
 import std.test as stdtest
 from std.task import Group
 import std.window as window
-from std.window import Window, Event, Key, Button, Modifiers, no_modifiers
+from std.window import Window, Event, Key, Button, Modifiers, Cursor, no_modifiers
 from std.image import Image8, Layout
 from .theme import Theme, Color, light
 from .app import Model, Runtime, runtime_with
@@ -253,6 +253,11 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
 
     async fun release(var self) {
         await self.send(Event.PointerButton(Button.Left, false, -1.0, -1.0))
+    }
+
+    // The pointer's shape now (MYLA-1219): what the window was given.
+    fun cursor(var self) -> Cursor {
+        return self.rt.ui.cursor
     }
 
     // The clipboard's text now.

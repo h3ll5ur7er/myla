@@ -20,7 +20,7 @@ import std.image as image
 import std.window as window
 import std.time as time
 from std.task import Group, Notifier
-from std.window import Window, Event, Waker
+from std.window import Window, Event, Waker, Cursor
 from std.image import Image8
 from .theme import Theme, Color, light
 from .view import View
@@ -53,6 +53,8 @@ pub enum Shown {
     Frame(Image8, image.Rect, float)
     // the semantic tree, in points
     Tree([Semantic])
+    // the pointer's shape changed (std.window's `Cursor`, MYLA-1219)
+    Pointer(Cursor)
 }
 
 // What a host gives a preview it runs: the commands it posts (then it
@@ -276,6 +278,10 @@ async fun preview_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Windo
                                 rt.tick(w.now())
                                 await rt.event(e)
                                 await rt.clip_with(w)
+                                if rt.ui.cursor != w.cursor() {
+                                    w.set_cursor(rt.ui.cursor)
+                                    await show(Shown.Pointer(rt.ui.cursor))
+                                }
                             }
                         }
                     }

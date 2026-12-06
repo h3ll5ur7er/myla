@@ -32,7 +32,7 @@ from std.font import TextLine, CaretStop, Placed, TextLayout
 import std.image as image
 import std.unicode as unicode
 import std.list as list_m
-from std.window import Event, Key, Button, Modifiers
+from std.window import Event, Key, Button, Modifiers, Cursor
 from .geometry import Rect, Size, Proposal, rect, size, num
 from .theme import Color, Theme
 from .view import View, Kind, Env, Action, Role, view_of, zstack
@@ -475,12 +475,14 @@ pub struct TextWorld {
     // the text view focused or selected in last: what a menu's editing
     // commands act on while the menu (or its button) has the focus
     last_text: int,
+    // the shapes `.cursor` asked for, by its wrapper's element
+    cursors: [int: Cursor],
 }
 
 pub fun text_world() -> TextWorld {
     return TextWorld { areas: [:], docs: [:], runs: [:], paras: [:], tables: [:], link_owner: [:], code: [:],
                        frame: -1, placed: [:], doubles: [:], sels: [:], active: 0, held: 0, scope: 0, texts: [:],
-                       pending: None, pend_x: 0.0, pend_y: 0.0, edits: None, clip: true, can: [:], last_text: 0 }
+                       pending: None, pend_x: 0.0, pend_y: 0.0, edits: None, clip: true, can: [:], last_text: 0, cursors: [:] }
 }
 
 impl TextWorld {
@@ -490,6 +492,7 @@ impl TextWorld {
             self.frame = frame
             self.placed = [:]
             self.doubles = [:]
+            self.cursors = [:]
         }
     }
 

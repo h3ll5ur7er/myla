@@ -12,7 +12,7 @@
 // is ui/textfield.my.
 
 import std.draw as draw
-from std.window import Key, Modifiers
+from std.window import Key, Modifiers, Cursor
 from .geometry import Rect, Point, Proposal, Alignment, rect, size, Size, aligned, fractions, num
 from .theme import Color
 from .view import View, Kind, Mod, Env, Action, Role, ButtonState, no_action, view_of, toggle_of, field_of, slider_of, text, rectangle, rounded, capsule, circle, hstack, vstack, zstack, spacer, empty, with_env
@@ -157,7 +157,11 @@ pub enum Ctl {
     Progress(Option<float>, str)
     Link(str, Action)
     Clicks(Action)
+    Pointer(Cursor)
 }
+
+// The tag of `.cursor`'s wrapper, which the semantic tree passes over.
+pub const CURSOR_TAG: str = "cursor"
 
 // The tag of `.on_double_click`'s wrapper, which the semantic tree passes
 // over.
@@ -174,6 +178,7 @@ pub fun control_tag(c: Ctl) -> str {
         Progress(_, _) => "progress"
         Link(_, _) => "link"
         Clicks(_) => CLICKS_TAG
+        Pointer(_) => CURSOR_TAG
     }
 }
 
@@ -301,6 +306,13 @@ impl View {
     // fired twice) stays; the action comes after the second one's.
     fun on_double_click(self, action: Action) -> View {
         return view_of(Kind.Control(Ctl.Clicks(action), [self]))
+    }
+
+    // The pointer's shape over the view (MYLA-1219), in place of the one
+    // the framework chooses (an I-beam over text, a hand over a link, the
+    // arrow over a disabled control): the innermost `.cursor` wins.
+    fun cursor(self, c: Cursor) -> View {
+        return view_of(Kind.Control(Ctl.Pointer(c), [self]))
     }
 
     fun toggle_style(self, f: (ToggleState) -> View) -> View {
@@ -899,6 +911,14 @@ impl Engine {
                     Link(l, a) => {
                         self.place_look(kids, e, r, index, depth, clip)
                         return part(Role.Link, l, "", Handler.Tap(a), true)
+                    }
+                    Pointer(c) => {
+                        self.place_look(kids, e, r, index, depth, clip)
+                        self.scroll.text.fresh_frame(self.frame)
+                        if v.eid > 0 {
+                            self.scroll.text.cursors[v.eid] = c
+                        }
+                        return part(Role.Group, "", "", Handler.Inert, false)
                     }
                     Clicks(a) => {
                         self.place_look(kids, e, r, index, depth, clip)

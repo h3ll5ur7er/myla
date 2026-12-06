@@ -15,7 +15,7 @@ pub from .menu import item, separator, submenu, menu_button, menu_picker, glyph,
 pub from .shortcuts import Chord, Command, command, menu_from, parse_chord, chord_text, edit_commands
 pub from .palette import fuzzy_score
 pub from .binding import Binding, constant
-pub from .app import Model, Context, Job, Sender, Options, job, keyed_job, options, run, run_with, run_on, run_titled, context_for_tests
+pub from .app import Model, Context, Job, Sender, Options, job, keyed_job, options, run, run_with, run_on, run_titled, context_for_tests, frame_colors_of
 pub from .fonts import Typeface, typeface, carried, CARRIED_FAMILY
 pub from .paint import picture
 pub from .layout import layout_of, boxes
