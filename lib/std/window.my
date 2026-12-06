@@ -38,6 +38,8 @@ from .window_x11 import Conn, XError
 import .window_x11 as x11
 from .window_windows import Win, WinEvent
 import .window_windows as win32
+from .window_page import Page, PageEvent
+import .window_page as page_m
 import .task as task
 import .bytes as bytes_m // from_str
 
@@ -573,6 +575,19 @@ fun clipboard_result(r: int64) -> Result<(), WindowError> {
     return Err(WindowError.Io(win32.cause_error(-r)))
 }
 
+// A page's clipboard call's result (0, or minus a cause): the browser's
+// refusal (no permission, no secure context, no clipboard) is
+// `Unsupported` (MYLA-1145).
+fun page_clipboard_result(r: int64) -> Result<(), WindowError> {
+    if r == 0 {
+        return Ok(())
+    }
+    if r == -os.UNSUPPORTED {
+        return Err(WindowError.Unsupported("the browser didn't allow the clipboard"))
+    }
+    return Err(WindowError.Io(win32.cause_error(-r)))
+}
+
 // Where frames' times come from.
 enum Clock {
     // the headless window's virtual time, which `advance` and each frame move
@@ -623,6 +638,24 @@ struct Win32Window {
     presented: int,
     high: int,
     // the selection: Windows has none, so it is the window's own (MYLA-1140)
+    primary: str,
+}
+
+// A window in a web page (MYLA-1145): the host's canvas, the events decoded
+// and not yet given, the picture shown, the size the host last said,
+// whether a frame was asked of the host and not yet come (`asked`) and
+// whether one came for the frame wanted (`due`).
+struct PageWindow {
+    page: Page,
+    pending: [Event],
+    shown: Image8,
+    width: int,
+    height: int,
+    scale: float,
+    presented: int,
+    asked: bool,
+    due: bool,
+    // the selection: a page has none, so it is the window's own
     primary: str,
 }
 
@@ -725,6 +758,7 @@ enum Backend {
     InMemory(Headless)
     X11(X11Window)
     Win32(Win32Window)
+    Web(PageWindow)
 }
 
 // A window: made by `open` or `headless`, owned by the program. A copy
@@ -782,6 +816,9 @@ pub fun open(title: str, width: int, height: int) -> Result<Window, WindowError>
     if TARGET == "x86_64-windows" {
         return open_win32(title, width, height)
     }
+    if TARGET == "wasm32-wasi" {
+        return open_page(title, width, height)
+    }
     if TARGET != "x86_64-linux" && TARGET != "aarch64-linux" {
         return Err(WindowError.Unsupported(f"windows on {TARGET}"))
     }
@@ -826,6 +863,36 @@ fun open_win32(title: str, width: int, height: int) -> Result<Window, WindowErro
                            width: width, height: height, scale: scale, next_frame: 0, presented: 0, high: 0,
                            primary: "" }
     return Ok(Window { backend: Backend.Win32(ww), width: width, height: height, scale: scale, title: title,
+                       frame_wanted: false, clock: Clock.System, closed: false, wakes: None, cursor: Cursor.Arrow,
+                       colors: no_frame_colors() })
+}
+
+// A window in a web page (std.window_page over std.platform's imports of
+// `myla_window`): the canvas the host made, its size and scale its first
+// record's (`width` by `height` CSS pixels times the display's scale).
+// `Unsupported` where the host has no canvas.
+fun open_page(title: str, width: int, height: int) -> Result<Window, WindowError> {
+    let p = match page_m.open(title, width, height) {
+        Ok(p) => p
+        Err(cause) => {
+            let e = win32.cause_error(cause)
+            if e == IoError.Unsupported {
+                return Err(WindowError.Unsupported(f"windows on {TARGET} (the host has no canvas)"))
+            }
+            return Err(WindowError.Io(e))
+        }
+    }
+    // no size yet, so that the host's first is the first event
+    var pw = PageWindow { page: p, pending: [], shown: blank_picture(1, 1), width: 0, height: 0, scale: 1.0,
+                          presented: 0, asked: false, due: false, primary: "" }
+    let framed = pw.absorb(p.take())
+    if pw.width == 0 {
+        pw.width = width
+        pw.height = height
+        pw.pending.insert(0, Event.Resize(width, height, 1.0))
+    }
+    pw.shown = blank_picture(pw.width, pw.height)
+    return Ok(Window { backend: Backend.Web(pw), width: pw.width, height: pw.height, scale: pw.scale, title: title,
                        frame_wanted: false, clock: Clock.System, closed: false, wakes: None, cursor: Cursor.Arrow,
                        colors: no_frame_colors() })
 }
@@ -1245,6 +1312,115 @@ fun button_of_win(b: int) -> Button {
     }
 }
 
+// A page's key code (std.window_page's) as a key: a character's code
+// point, a named key's index in `Key`'s order, a function key's number.
+#test(97)[Key.Char('a')]
+#test(1114112)[Key.Enter]
+#test(1114115)[Key.Escape]
+#test(1114125)[Key.Delete]
+#test(1114126)[Key.Shift]
+#test(1114130)[Key.CapsLock]
+#test(1179653)[Key.F(5)]
+#test(1245413)[Key.Unknown(229)]
+#test(1114200)[Key.Unknown(88)]
+pub fun key_of_page(code: int) -> Key {
+    if code >= 0 && code < page_m.NAMED && (code < 55296 || code > 57343) {
+        return Key.Char(code as char)
+    }
+    if code >= page_m.F_KEYS && code < page_m.UNKNOWN {
+        return Key.F(code - page_m.F_KEYS)
+    }
+    if code >= page_m.UNKNOWN {
+        return Key.Unknown(code - page_m.UNKNOWN)
+    }
+    let named = [Key.Enter, Key.Tab, Key.Backspace, Key.Escape, Key.Up, Key.Down, Key.Left, Key.Right, Key.Home, Key.End,
+                 Key.PageUp, Key.PageDown, Key.Insert, Key.Delete, Key.Shift, Key.Control, Key.Alt, Key.Meta, Key.CapsLock]
+    let i = code - page_m.NAMED
+    if i >= 0 && i < named.len() {
+        return named[i]
+    }
+    return Key.Unknown(i)
+}
+
+impl PageWindow {
+    // The canvas's records `es` turned into `pending`'s events (a pointer's
+    // motion coalesced with the one before it, text typed in a row joined):
+    // whether an animation frame came.
+    fun absorb(var self, es: [PageEvent]) -> bool {
+        var framed = false
+        for m in es {
+            match m {
+                Size(w, h, s) => {
+                    if (w != self.width || h != self.height || s != self.scale) && w > 0 && h > 0 {
+                        self.width = w
+                        self.height = h
+                        self.scale = s
+                        self.pending.push(Event.Resize(w, h, s))
+                    }
+                }
+                Focus(on) => { self.pending.push(Event.Focus(on)) }
+                Close => { self.pending.push(Event.Close) }
+                Key(code, mods, pressed) => {
+                    let m = modifiers((mods & page_m.MOD_SHIFT) != 0, (mods & page_m.MOD_CTRL) != 0,
+                                      (mods & page_m.MOD_ALT) != 0, (mods & page_m.MOD_META) != 0)
+                    self.pending.push(Event.Key(key_of_page(code), m, pressed))
+                }
+                Char(cp) => {
+                    if let Some(t) = page_m.char_text(cp) {
+                        let n = self.pending.len()
+                        var joined = false
+                        if n > 0 {
+                            match self.pending[n - 1] {
+                                Text(before) => {
+                                    self.pending[n - 1] = Event.Text(before + t)
+                                    joined = true
+                                }
+                                _ => {}
+                            }
+                        }
+                        if !joined {
+                            self.pending.push(Event.Text(t))
+                        }
+                    }
+                }
+                Move(x, y) => {
+                    let e = Event.PointerMove(x, y)
+                    let n = self.pending.len()
+                    var merged = false
+                    if n > 0 {
+                        match self.pending[n - 1] {
+                            PointerMove(_, _) => {
+                                self.pending[n - 1] = e
+                                merged = true
+                            }
+                            _ => {}
+                        }
+                    }
+                    if !merged {
+                        self.pending.push(e)
+                    }
+                }
+                Button(b, pressed, x, y) => {
+                    self.pending.push(Event.PointerButton(button_of_win(b), pressed, x, y))
+                }
+                Wheel(dx, dy) => { self.pending.push(Event.Scroll(dx, dy)) }
+                Frame => { framed = true }
+                Other(_) => {}
+            }
+        }
+        return framed
+    }
+}
+
+// The page's window `p` waited for, then `n` notified: `win32_ready`'s
+// counterpart (MYLA-1190).
+async fun page_ready(p: Page, n: task.Notifier) {
+    await p.wait()
+    if !task.cancelled() {
+        n.notify_one()
+    }
+}
+
 impl Win32Window {
     // The messages recorded since the last take turned into `pending`'s
     // events (a pointer's motion coalesced with the one before it): whether
@@ -1453,7 +1629,64 @@ impl Window {
                 let e = await self.next_win32(ww)
                 return e
             }
+            Web(pw) => {
+                let e = await self.next_page(pw)
+                return e
+            }
         }
+    }
+
+    // `next_event` of the page's window `pw`, the window's backend again
+    // when it returns: the records taken, then the frame asked for once the
+    // host's animation frame came (asked of the host when the program wants
+    // one), then a wake; else the task waits for records (the canvas's
+    // descriptor, through the poller: on a page the host's `poll_oneoff`
+    // suspends the program until the page has an event for it).
+    async fun next_page(var self, pw: PageWindow) -> Option<Event> {
+        var st = pw
+        while true {
+            let bell = self.bell()
+            if st.absorb(st.page.take()) {
+                st.asked = false
+                st.due = self.frame_wanted
+            }
+            if st.pending.len() > 0 {
+                let e = st.pending[0]
+                st.pending = st.pending[1:]
+                self.backend = Backend.Web(st)
+                self.took(e)
+                return Some(e)
+            }
+            if self.frame_wanted && st.due {
+                st.due = false
+                self.backend = Backend.Web(st)
+                return Some(self.frame())
+            }
+            if self.woken() {
+                self.backend = Backend.Web(st)
+                return Some(Event.Wake)
+            }
+            if self.frame_wanted && !st.asked {
+                let r = st.page.request_frame()
+                st.asked = true
+            }
+            match bell {
+                Some(b) => {
+                    async let ready = page_ready(st.page, b.n)
+                    let rang = await b.seen.wait()
+                    task.cancel(ready)
+                    await ready
+                    if task.cancelled() {
+                        st.page.close()
+                        self.backend = Backend.Web(st)
+                        self.closed = true
+                        return None
+                    }
+                }
+                None => { await st.page.wait() }
+            }
+        }
+        unreachable()
     }
 
     // `next_event` of Windows' window `ww`, the window's backend again when
@@ -1619,6 +1852,7 @@ impl Window {
                     }
                     X11(_) => {}
                     Win32(_) => {}
+                    Web(_) => {}
                 }
             }
             _ => {}
@@ -1710,6 +1944,27 @@ impl Window {
                     return Err(WindowError.Io(win32.cause_error(failed)))
                 }
             }
+            Web(pw) => {
+                var st = pw
+                if st.shown.width != self.width || st.shown.height != self.height {
+                    var p = blank_picture(self.width, self.height)
+                    p.paste(st.shown, 0, 0)
+                    st.shown = p
+                }
+                var failed: int64 = 0
+                for cut in rects {
+                    st.shown.paste(src.crop(cut), cut.x, cut.y)
+                    let r = st.page.show(src, cut)
+                    if r < 0 {
+                        failed = -r
+                    }
+                }
+                st.presented += 1
+                self.backend = Backend.Web(st)
+                if failed != 0 {
+                    return Err(WindowError.Io(win32.cause_error(failed)))
+                }
+            }
         }
         return Ok(())
     }
@@ -1730,6 +1985,9 @@ impl Window {
             }
             Win32(ww) => {
                 let r = ww.win.set_title(title)
+            }
+            Web(pw) => {
+                let r = pw.page.set_title(title)
             }
             InMemory(_) => {}
         }
@@ -1823,6 +2081,15 @@ impl Window {
                 }
                 return clipboard_result(r)
             }
+            Web(pw) => {
+                if primary {
+                    var st = pw
+                    st.primary = text
+                    self.backend = Backend.Web(st)
+                    return Ok(())
+                }
+                return page_clipboard_result(pw.page.set_clipboard(text))
+            }
         }
     }
 
@@ -1860,6 +2127,16 @@ impl Window {
                     Err(e) => Err(e)
                 }
             }
+            Web(pw) => {
+                if primary {
+                    return Ok(pw.primary)
+                }
+                let (code, text) = pw.page.clipboard()
+                return match page_clipboard_result(code) {
+                    Ok(()) => Ok(text)
+                    Err(e) => Err(e)
+                }
+            }
         }
     }
 
@@ -1880,6 +2157,9 @@ impl Window {
             }
             Win32(ww) => {
                 let r = ww.win.set_cursor(win32.cursor_id(cursor_number(c)))
+            }
+            Web(pw) => {
+                let r = pw.page.set_cursor(cursor_number(c))
             }
             InMemory(_) => {}
         }
@@ -1919,6 +2199,8 @@ impl Window {
                 let t = ww.win.frame(win32.DWMWA_TEXT_COLOR, win32.colorref(text))
                 let b = ww.win.frame(win32.DWMWA_BORDER_COLOR, win32.colorref(border))
             }
+            // a page's canvas has no frame of the system's
+            Web(_) => {}
             InMemory(_) => {}
         }
     }
@@ -1960,6 +2242,11 @@ impl Window {
                 st.win.close()
                 self.backend = Backend.Win32(st)
             }
+            Web(pw) => {
+                var st = pw
+                st.page.close()
+                self.backend = Backend.Web(st)
+            }
             InMemory(_) => {}
         }
     }
@@ -1984,6 +2271,7 @@ impl Window {
             InMemory(_) => true
             X11(_) => false
             Win32(_) => false
+            Web(_) => false
         }
     }
 
@@ -1994,6 +2282,7 @@ impl Window {
             InMemory(_) => 0
             X11(xw) => xw.conn.window
             Win32(ww) => ww.win.id()
+            Web(pw) => pw.page.id()
         }
     }
 
@@ -2019,6 +2308,15 @@ impl Window {
             }
             Win32(ww) => {
                 return match ww.win.grab(self.width, self.height) {
+                    Ok(data) => match image.from_data<uint8>(self.width, self.height, Layout.Rgba, data) {
+                        Ok(img) => Ok(img)
+                        Err(e) => Err(WindowError.Protocol(f"{e}"))
+                    }
+                    Err(cause) => Err(WindowError.Io(win32.cause_error(cause)))
+                }
+            }
+            Web(pw) => {
+                return match pw.page.grab(self.width, self.height) {
                     Ok(data) => match image.from_data<uint8>(self.width, self.height, Layout.Rgba, data) {
                         Ok(img) => Ok(img)
                         Err(e) => Err(WindowError.Protocol(f"{e}"))
@@ -2062,6 +2360,7 @@ impl Window {
             }
             X11(_) => {}
             Win32(_) => {}
+            Web(_) => {}
         }
     }
 
@@ -2071,6 +2370,7 @@ impl Window {
             InMemory(h) => h.picture
             X11(xw) => xw.shown
             Win32(ww) => ww.shown
+            Web(pw) => pw.shown
         }
     }
 
@@ -2080,6 +2380,7 @@ impl Window {
             InMemory(h) => h.presented
             X11(xw) => xw.presented
             Win32(ww) => ww.presented
+            Web(pw) => pw.presented
         }
     }
 }
