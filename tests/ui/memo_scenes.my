@@ -414,6 +414,13 @@ pub async fun reader_scene(pictures: bool) {
     var t = twin("environment", () => ui.test(Reader { tag: "x", source: "# Title\n\nSome *text* and `code`.\n\n- one\n- two" }, ()), pictures)
     await t.press(by.id("tag"))
     await t.press(by.id("more"))
+    // a word of the rich text selected, then a drag across the page's
+    // paragraphs into its list: a selection never decides a size
+    await t.double_click(by.text("bold x! plain"))
+    t.advance(600)
+    let r = t.on.find(by.text("Some text and code.")).rect
+    await t.pointer_drag(r.x + 2.0, r.y + 4.0, r.x + 20.0, r.y + 60.0)
+    assert(t.on.rich_selection().starts_with("Some text and code.\n"))
     await t.press(by.id("tag"))
     await t.press(by.id("more"))
 }
