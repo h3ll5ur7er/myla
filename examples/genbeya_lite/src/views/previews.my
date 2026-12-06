@@ -97,7 +97,7 @@ pub fun sample_app(open: str, wiki: bool) -> App {
 }
 
 #preview("Cards", width: 260, height: 560)
-fun cards() -> View {
+pub fun cards() -> View {
     let cs = sample_cards()
     return with_env((e) => vstack(spacing: 8) {
         for i in 0..cs.len() {

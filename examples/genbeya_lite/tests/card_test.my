@@ -1,0 +1,109 @@
+// A card's padding as numbers, with the test font and with the font the
+// tools carry (MYLA-1420): whatever its title, labels and marks, what a
+// card shows ends at least `PAD_V` points above its bottom edge and starts
+// `PAD_V` below its top; in a column, cards are `2 * ROW_PAD` apart. When a
+// font or a metric changes, these fail with the numbers, not a picture.
+// Interpreted and native alike (no pictures).
+
+import std.test as test
+import ui
+from ui import by, TestApp
+from ui.view import Env, env, env_for
+from ui.layout import layout_of, Node
+from ui.theme import light, dark
+from std.window import Event
+from app.headless import test_font
+from views.card import CardInfo, CardSize, card, card_size, PAD_V
+from views.column import ROW_PAD
+import views.column as column
+import views.board as board
+from views.previews import sample_cards, sample_column
+
+fun fonts() -> [(str, Env)] {
+    return [("test font", env(light(), 2.0, test_font())), ("carried font", env_for(light(), 2.0, ui.carried()))]
+}
+
+// The lowest and highest edges of what the card at `nodes[0]` shows (its
+// descendants: texts, chips, marks).
+fun content_edges(nodes: [Node]) -> (float, float) {
+    var top = 1000000.0
+    var bottom = 0.0
+    let root = nodes[0]
+    for i in 1..root.end + 1 {
+        let r = nodes[i].rect
+        // a stack or a spacer stretched across the card has no ink
+        if nodes[i].tag == "text" || nodes[i].tag == "shape" {
+            top = top.min(r.y)
+            bottom = bottom.max(r.y + r.height)
+        }
+    }
+    return (top, bottom)
+}
+
+#test
+fun the_test_fonts_card_is_as_tall_as_it_was() {
+    let (_, e) = fonts()[0]
+    assert(card_size(e) == CardSize { header: 16, title: 32, chips: 16, height: 92 })
+    let (_, c) = fonts()[1]
+    assert(card_size(c) == CardSize { header: 17, title: 35, chips: 17, height: 97 })
+}
+
+
+// What fails: a card of the samples in `e` at `w` points whose content
+// comes closer than `PAD_V` to its top or bottom, or that isn't as tall as
+// its size says; "" when none does.
+fun crowded(name: str, e: Env, w: int, selected: bool) -> str {
+    let s = card_size(e)
+    for c in sample_cards() {
+        let nodes = layout_of(card(c, selected, s), w, 400, e)
+        let box = nodes[0].rect
+        let (top, bottom) = content_edges(nodes)
+        let room = box.y + box.height - bottom
+        if room < PAD_V as float || top - box.y < PAD_V as float || box.height != s.height as float {
+            return f"{name}, {c.id} at {w} points: the card {box}, its content from {top} to {bottom}: {room} points below it"
+        }
+    }
+    return ""
+}
+
+#test
+fun every_card_keeps_its_padding_with_the_test_font() {
+    let (name, e) = fonts()[0]
+    test.expect_eq(crowded(name, e, board.column_width(e) - 2 * ROW_PAD, false), "")
+    test.expect_eq(crowded(name, e, 200, true), "")
+}
+
+#test
+fun every_card_keeps_its_padding_with_the_carried_font() {
+    let (name, e) = fonts()[1]
+    test.expect_eq(crowded(name, e, board.column_width(e) - 2 * ROW_PAD, true), "")
+    test.expect_eq(crowded(name, e, 200, false), "")
+}
+
+// A column of five cards in a window, in the carried font or the test font.
+async fun column_in(carried: bool) -> TestApp<column.State, column.Msg, ()> {
+    var t = ui.test(sample_column(5), ())
+    if carried {
+        t = t.typeface(ui.carried())
+    } else {
+        t.face = test_font()
+    }
+    t = t.size(260, 600).scale(2.0)
+    // a list builds two rows in its first frame (MYLA-1322), the next the rest
+    t.fresh()
+    await t.send(Event.Resize(520, 1200, 2.0))
+    return t
+}
+
+#test
+async fun a_columns_rows_are_its_cards_and_their_padding() {
+    for carried in [false, true] {
+        var t = await column_in(carried)
+        // a card's element is its row's (the row's padding its last
+        // modifier): rows follow one another, each a card and its padding
+        let a = t.find(by.id(f"card-{t.model().cards[0].key}")).rect
+        let b = t.find(by.id(f"card-{t.model().cards[1].key}")).rect
+        test.expect_eq(b.y, a.y + a.height)
+        test.expect_eq(a.height, ((if carried { 97 } else { 92 }) + 2 * ROW_PAD) as float)
+    }
+}
