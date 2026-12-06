@@ -735,8 +735,9 @@ fun spans_of(xs: [Inline], bold: bool, italic: bool, strike: bool, size: Option<
             Strong(ys) => { out.extend(spans_of(ys, true, italic, strike, size)) }
             Strike(ys) => { out.extend(spans_of(ys, bold, italic, true, size)) }
             // the window's font on its background: on the digits' grid, wide letters
-            // (m, w) would overlap in prose (there is no monospaced face yet)
-            Code(t) => { out.push(styled(span(t), bold, italic, strike, size).background(Color.Control)) }
+            // (m, w) would overlap in prose in a proportional face; the
+            // carried Fira Code is monospaced, and its ligatures are code's
+            Code(t) => { out.push(styled(span(t), bold, italic, strike, size).code().background(Color.Control)) }
             Link(u, ys) => {
                 for s in spans_of(ys, bold, italic, strike, size) {
                     out.push(s.link(u))
@@ -815,7 +816,7 @@ impl Page {
             Code(_, ls) => {
                 var spans: [Span] = []
                 for i in 0..ls.len() {
-                    spans.push(span(if i + 1 < ls.len() { ls[i] + "\n" } else { ls[i] }).monospaced())
+                    spans.push(span(if i + 1 < ls.len() { ls[i] + "\n" } else { ls[i] }).monospaced().code())
                 }
                 return rich_text(spans)
                     .padding(8)

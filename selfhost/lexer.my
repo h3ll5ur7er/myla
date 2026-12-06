@@ -704,6 +704,11 @@ impl Lexer {
                 let cp = self.scan_escape(el, ec, "string")
                 if cp < 0 { return }
                 sb.append(cp_utf8(cp))
+            } else if c < 128 {
+                // ASCII as a byte, without a string a character: a long
+                // literal of data (lib/ui's font, MYLA-1283) lexed at
+                // about a third of the cost
+                sb.append_byte(c as uint8)
             } else {
                 sb.append(cp_utf8(c))
             }

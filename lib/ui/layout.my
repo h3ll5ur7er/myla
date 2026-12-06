@@ -6,6 +6,7 @@
 
 import std.draw as draw
 import std.font as font
+import std.hash as hash
 import std.image as image
 from std.image import Image8
 from std.window import Key, Modifiers
@@ -109,10 +110,30 @@ pub struct FieldState {
     bitmap: int,
 }
 
-// The layout engine of one frame (internal): answers kept per element and
-// proposal, text sizes kept across frames, the nodes written.
+// A size answered: to whom (a view's fingerprint, or its element's
+// number for a view without one), in what environment (its fingerprint
+// and the axis; 0 for an element), with how many of the view's modifiers,
+// to which proposal (its dimensions' bits); the answer, and the last
+// frame it was used in. A stack's answer holds its children's sizes.
+struct Answer {
+    id: uint64,
+    env: uint64,
+    n: int,
+    w: uint64,
+    h: uint64,
+    size: Size,
+    sizes: [Size],
+    frame: int,
+}
+
+// The layout engine (internal): the sizes answered (`memo`, kept across
+// frames by the views' fingerprints: MYLA-1379), text sizes kept across
+// frames, the nodes written. `keep` keeps answers across frames (tests
+// compare pictures without it); `frame` counts layouts.
 pub struct Engine {
-    memo: [(int, Option<float>, Option<float>): Size],
+    memo: [uint64: Answer],
+    keep: bool,
+    frame: int,
     texts: [(str, float, Option<float>, int, float): Size],
     nodes: [Node],
     focused: int,
@@ -126,7 +147,37 @@ pub struct Engine {
 pub const NEVER: int64 = 9223372036854775807
 
 pub fun engine() -> Engine {
-    return Engine { memo: [:], texts: [:], nodes: [], focused: 0, fields: [:], wake: NEVER, scroll: scroll_world(), overlay: overlay_world() }
+    return Engine { memo: [:], keep: true, frame: 0, texts: [:], nodes: [], focused: 0, fields: [:], wake: NEVER, scroll: scroll_world(),
+                    overlay: overlay_world() }
+}
+
+// A proposal's width (`wide`) or height as bits: a number's, or a NaN's
+// for none.
+fun p_bits(p: Proposal, wide: bool) -> uint64 {
+    return match if wide { p.width } else { p.height } {
+        Some(v) => v.to_bits()
+        None => 0x7ff8000000000bd5u64
+    }
+}
+
+// How many layouts an answer not used is kept for.
+const KEPT_FRAMES: int = 2
+
+// The environment's fingerprint for the layout (`Env.fp`) at the root:
+// the theme, the scale, the faces, the font and the line limit.
+fun env_fp(e: Env) -> uint64 {
+    var h = hash.new().add(e.theme).add_u64(e.scale.to_bits()).add(e.font).add_i32(e.line_limit)
+    if let Some(f) = e.face {
+        h = face_fp(h, f)
+    }
+    if let Some(b) = e.faces.bold {
+        h = face_fp(h.add_i32(1), b)
+    }
+    return h.finish()
+}
+
+fun face_fp(h: Hasher, f: font.Font) -> Hasher {
+    return h.add_str(f.family).add_str(f.style).add_i32(f.units_per_em).add_i32(f.glyph_count).add_i32(f.weight).add_bool(f.italic).add_i32(f.data.len())
 }
 
 const BIG: float = 1000000000.0
@@ -258,17 +309,47 @@ impl Engine {
 
     // The size `v` answers to `p`, placed where the environment is `e`.
     fun size_of(var self, v: View, e: Env, p: Proposal) -> Size {
-        let key = (v.eid, p.width, p.height)
-        if v.eid > 0 {
-            if let Some(known) = self.memo.get(key) {
-                return known
+        return self.measure(v, v.mods.len(), e, p)
+    }
+
+    // The size of `v` with only its first `n` modifiers, answered once a
+    // frame per element and proposal, and across frames per fingerprint:
+    // a view's (what its size can depend on within it, the matcher's) and
+    // its environment's (MYLA-1379). A view with neither isn't kept.
+    fun measure(var self, v: View, n: int, e: Env, p: Proposal) -> Size {
+        let by_fp = self.keep && v.fp != 0u64
+        if !by_fp && v.eid <= 0 {
+            return self.size_at(v, n, e, p)
+        }
+        let id = if by_fp { v.fp } else { (v.eid as uint64) | 0x8000000000000000u64 }
+        let ev = if by_fp { if e.axis == Axis.Vertical { e.fp } else { e.fp ^ 0x9e3779b97f4a7c15u64 } } else { 0u64 }
+        let (key, known) = self.recall(id, ev, n, p, by_fp)
+        if let Some(a) = known {
+            return a.size
+        }
+        let s = self.size_at(v, n, e, p)
+        self.memo[key] = Answer { id: id, env: ev, n: n, w: p_bits(p, true), h: p_bits(p, false), size: s, sizes: [], frame: self.frame }
+        return s
+    }
+
+    // The memo's key for an answer to `id` in `ev` with `n` modifiers for
+    // `p`, and the answer if it is known: from any frame for a
+    // fingerprint (`lasting`), else from this one.
+    fun recall(var self, id: uint64, ev: uint64, n: int, p: Proposal, lasting: bool) -> (uint64, Option<Answer>) {
+        let w = p_bits(p, true)
+        let h = p_bits(p, false)
+        let key = hash.new().add_u64(id).add_u64(ev).add_i32(n).add_u64(w).add_u64(h).finish()
+        if let Some(a) = self.memo.get(key) {
+            if a.id == id && a.env == ev && a.n == n && a.w == w && a.h == h && (lasting || a.frame == self.frame) {
+                if a.frame != self.frame {
+                    var b = a
+                    b.frame = self.frame
+                    self.memo[key] = b
+                }
+                return (key, Some(a))
             }
         }
-        let s = self.size_at(v, v.mods.len(), e, p)
-        if v.eid > 0 {
-            self.memo[key] = s
-        }
-        return s
+        return (key, None)
     }
 
     // The size of `v` with only its first `n` modifiers.
@@ -289,6 +370,9 @@ impl Engine {
                 let w = if f.width >= 0 { f.width as float } else { frame_length(child.width, p.width, f.min_width, f.max_width) }
                 let h = if f.height >= 0 { f.height as float } else { frame_length(child.height, p.height, f.min_height, f.max_height) }
                 return size(w, h)
+            }
+            Background(_) | Border(_, _) | CornerRadius(_) | Shadow(_, _, _, _) | Opacity(_) | Clipped | Offset(_, _) => {
+                return self.size_at(v, n - 1, e, p)
             }
             _ => { return self.size_at(v, n - 1, env_with(e, m), p) }
         }
@@ -315,7 +399,7 @@ impl Engine {
                 return size(1.0, offer(p.height, 0.0))
             }
             Stack(spec, kids) => {
-                let sizes = self.stack_sizes(spec, kids, e, p)
+                let sizes = self.stack_sizes(v.fp, spec, kids, e, p)
                 var main = 0.0
                 var cross = 0.0
                 for s in sizes {
@@ -339,7 +423,7 @@ impl Engine {
             }
             Group(kids) => {
                 return self.kind_size(View { kind: Kind.Stack(StackSpec { axis: Axis.Vertical, spacing: 8, h: HAlign.Center, v: VAlign.Center }, kids),
-                                             mods: [], key: "", id: "", tap: None, priority: 0, eid: 0 }, e, p)
+                                             mods: [], key: "", id: "", tap: None, priority: 0, eid: 0, fp: 0u64 }, e, p)
             }
             Reader(_) => { return size(0.0, 0.0) }
             Button(_, _, look) => { return self.look_size(look, e, p) }
@@ -366,7 +450,18 @@ impl Engine {
 
     // The sizes a stack gives its children for the proposal `p`: space
     // along the axis offered in order of priority, then of flexibility.
-    fun stack_sizes(var self, spec: StackSpec, kids: [View], e0: Env, p: Proposal) -> [Size] {
+    fun stack_sizes(var self, fp: uint64, spec: StackSpec, kids: [View], e0: Env, p: Proposal) -> [Size] {
+        // kept by the stack's fingerprint (MYLA-1379): placing asks again
+        if self.keep && fp != 0u64 {
+            let (key, known) = self.recall(fp, e0.fp, -1, p, true)
+            if let Some(a) = known {
+                return a.sizes
+            }
+            let sizes = self.stack_sizes(0u64, spec, kids, e0, p)
+            self.memo[key] = Answer { id: fp, env: e0.fp, n: -1, w: p_bits(p, true), h: p_bits(p, false), size: size(0.0, 0.0), sizes: sizes,
+                                      frame: self.frame }
+            return sizes
+        }
         var e = e0
         e.axis = spec.axis
         let a = spec.axis
@@ -462,7 +557,7 @@ impl Engine {
                 Frame(f) => {
                     let cw = if f.width >= 0 { Some(f.width as float) } else { clamp_offer(Some(cur.width), f.min_width, f.max_width) }
                     let ch = if f.height >= 0 { Some(f.height as float) } else { clamp_offer(Some(cur.height), f.min_height, f.max_height) }
-                    let child = self.size_at(v, level - 1, env, Proposal { width: cw, height: ch })
+                    let child = self.measure(v, level - 1, env, Proposal { width: cw, height: ch })
                     let (fx, fy) = fractions(f.alignment)
                     cur = rect(cur.x + aligned(cur.width, child.width, fx), cur.y + aligned(cur.height, child.height, fy), child.width, child.height).snapped(k)
                 }
@@ -508,7 +603,9 @@ impl Engine {
         }
         // the view itself
         let th = env.theme
-        let fg = th.color(color_or(env.foreground, if env.disabled { Color.SecondaryText } else { Color.Text }))
+        // the colour a text or a shape is drawn in (theirs only: a theme's
+        // colour is parsed from its text, MYLA-1379)
+        let fg_role = color_or(env.foreground, if env.disabled { Color.SecondaryText } else { Color.Text })
         var role = Role.Group
         var label = ""
         var value = ""
@@ -520,7 +617,7 @@ impl Engine {
                 label = s
                 if !env.hidden {
                     let px = th.size_of(env.font) as float
-                    pre.push(Op.Text(TextRun { text: s, px: px, rect: cur, color: fg, wrap: cur.width, lines: env.line_limit }))
+                    pre.push(Op.Text(TextRun { text: s, px: px, rect: cur, color: th.color(fg_role), wrap: cur.width, lines: env.line_limit }))
                 }
             }
             Image(img) => {
@@ -541,7 +638,7 @@ impl Engine {
                             Outline { rect: rect(cur.x + (cur.width - d) / 2.0, cur.y + (cur.height - d) / 2.0, d, d), radius: d / 2.0, oval: true }
                         }
                     }
-                    pre.push(Op.Fill(o, fg))
+                    pre.push(Op.Fill(o, th.color(fg_role)))
                 }
             }
             Divider => {
@@ -551,7 +648,7 @@ impl Engine {
                 }
             }
             Stack(spec, kids) => {
-                let sizes = self.stack_sizes(spec, kids, env, Proposal { width: Some(cur.width), height: Some(cur.height) })
+                let sizes = self.stack_sizes(v.fp, spec, kids, env, Proposal { width: Some(cur.width), height: Some(cur.height) })
                 var ce = env
                 ce.axis = spec.axis
                 var pos = if spec.axis == Axis.Vertical { cur.y } else { cur.x }
@@ -628,15 +725,37 @@ impl Engine {
 // points: its size answered to the window's, centred in it.
 pub fun lay_out(eng: Engine, v: View, w: float, h: float, e: Env) -> Engine {
     var g = eng
-    g.memo = [:]
-    g.nodes = []
-    g.wake = NEVER
-    let s = g.size_of(v, e, Proposal { width: Some(w), height: Some(h) })
-    let window = rect(0.0, 0.0, w, h)
-    g.place(v, e, rect((w - s.width) / 2.0, (h - s.height) / 2.0, s.width, s.height), -1, 0, window)
-    g.place_layers(e, w, h)
-    g.last_pass(e, w, h)
+    g.lay_out_root(v, w, h, e)
     return g
+}
+
+impl Engine {
+    // `lay_out` in place: the runtime's engine is its own, so the memo
+    // and the worlds it holds aren't copied on their first change.
+    fun lay_out_root(var self, v: View, w: float, h: float, e: Env) {
+        self.frame += 1
+        if !self.keep {
+            self.memo = [:]
+        } else if self.frame % 16 == 0 {
+            // the answers no layout used lately go
+            var fresh: [uint64: Answer] = [:]
+            for (key, a) in self.memo.items() {
+                if a.frame >= self.frame - KEPT_FRAMES {
+                    fresh[key] = a
+                }
+            }
+            self.memo = fresh
+        }
+        self.nodes = []
+        self.wake = NEVER
+        var re = e
+        re.fp = env_fp(e)
+        let s = self.size_of(v, re, Proposal { width: Some(w), height: Some(h) })
+        let window = rect(0.0, 0.0, w, h)
+        self.place(v, re, rect((w - s.width) / 2.0, (h - s.height) / 2.0, s.width, s.height), -1, 0, window)
+        self.place_layers(re, w, h)
+        self.last_pass(re, w, h)
+    }
 }
 
 // The nodes of `v` in a window of `width` by `height` points, matched

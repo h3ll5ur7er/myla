@@ -343,11 +343,13 @@ impl Engine {
         for kid in kids {
             self.place(kid, e, r, index, depth, clip)
         }
-        let w = self.scroll.dnd
+        // what the drag is read before the world is written: a copy of it
+        // held would copy its maps at the write (MYLA-1379)
+        let active = self.scroll.dnd.active
         match d {
             Source(s) => {
+                let value = if active && self.scroll.dnd.source == v.eid { "dragging" } else { "draggable" }
                 self.scroll.dnd.next_sources[v.eid] = SourceInfo { payload: s.payload, look: s.look, env: e, rect: r }
-                let value = if w.active && w.source == v.eid { "dragging" } else { "draggable" }
                 return part(Role.Group, s.payload.text, value, Handler.Inert, s.focusable && !e.disabled)
             }
             Target(t) => {
@@ -358,9 +360,9 @@ impl Engine {
                         list = self.nodes[i].eid
                     }
                 }
-                self.scroll.dnd.next_targets[v.eid] = TargetInfo { accepts: t.accepts, on_drop: t.on_drop, list: list }
                 let f = t.accepts
-                let value = if !w.active { "" } else if f(w.payload) { "accepts" } else { "refuses" }
+                let value = if !active { "" } else if f(self.scroll.dnd.payload) { "accepts" } else { "refuses" }
+                self.scroll.dnd.next_targets[v.eid] = TargetInfo { accepts: t.accepts, on_drop: t.on_drop, list: list }
                 return part(Role.Group, "", value, Handler.Inert, false)
             }
         }

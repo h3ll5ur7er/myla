@@ -24,8 +24,9 @@ from std.window import Window, Event, Waker
 from std.image import Image8
 from .theme import Theme, Color, light
 from .view import View
-from .app import Model, Context, Job, Runtime, runtime
-from .paint import painter
+from .app import Model, Context, Job, Runtime, runtime_with
+from .fonts import Typeface
+from .paint import painter_for
 from .layout import NEVER
 from .events import Semantic, semantics
 
@@ -55,13 +56,13 @@ pub enum Shown {
 }
 
 // What a host gives a preview it runs: the commands it posts (then it
-// notifies `bell`), the font, the theme, the size in points and the scale
+// notifies `bell`), the faces, the theme, the size in points and the scale
 // to start with, whether the theme is the preview's own (a `Retheme` is
 // ignored then), and where the preview's frames and trees go.
 pub struct Session {
     commands: task.Channel<Command>,
     bell: Notifier,
-    face: Option<font.Font>,
+    faces: Typeface,
     theme: Theme,
     own_theme: bool,
     width: int,
@@ -210,7 +211,7 @@ pub async fun serve_model<S: Model<M, D>, M, D>(model: S, deps: D, first: [M], s
     // progress bar moves)
     let t0 = time.now_ns()
     w.set_clock(() => time.now_ns() - t0)
-    var rt: Runtime<S, M, D> = runtime(model, deps, s.theme, s.face, px, py, s.scale)
+    var rt: Runtime<S, M, D> = runtime_with(model, deps, s.theme, s.faces, px, py, s.scale)
     // the window's first event, its size, is the runtime's already
     let sized = await w.next_event()
     // every post to the inbox wakes the loop as the host's commands do
@@ -250,7 +251,7 @@ async fun preview_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Windo
                         Retheme(t) => {
                             if !s.own_theme {
                                 rt.env.theme = t
-                                rt.painter = painter(rt.width, rt.height, rt.env.scale, rt.env.face, t.color(Color.Window))
+                                rt.painter = painter_for(rt.width, rt.height, rt.env.scale, rt.env.faces, t.color(Color.Window))
                                 rt.full = true
                                 rt.look_dirty = true
                             }

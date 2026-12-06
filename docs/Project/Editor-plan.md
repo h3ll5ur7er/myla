@@ -115,5 +115,5 @@ L, P and X share no files and run side by side; X starts against the protocol as
 
 ## Open questions
 
-- Fonts: a preview needs a font file as a program does; whether the tools should carry a default UI font is [[Project/GUI-plan/Gaps#l6-smaller-ones]]'s embedding question, and the preview makes it more pressing. For now ([[MYLA-1264]]): `--font path`, else the system's default family as `ui.run` finds it, else std.draw's bitmap font, so a file that does nothing special shows; a picture then depends on the machine's fonts, as a run does. The options are in [[MYLA-1264]]; carrying a font is [[MYLA-1283]].
+- Fonts: `--font path`, else the font the tools carry (Fira Code, [[MYLA-1283]], [[Architecture/UI#fonts]]), as `ui.run` draws: a preview's picture is the same on every machine. (Until December 2026 it was the system's default family, so a picture depended on the machine's fonts.)
 - Whether `#preview` functions may take the environment (`fun p(env: ui.Env) -> View`) so the panel's theme picker reaches a plain view without a model. The plan assumes the host wraps the view in the theme instead.

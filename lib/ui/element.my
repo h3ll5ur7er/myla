@@ -7,8 +7,10 @@
 // groups join their container, `with_env` views are made, and a control
 // gets its look from its state.
 
+import std.hash as hash
 from .view import View, Kind, Env, ButtonState, Mod, env_inside, view_of, vstack, hstack, text, rectangle, group, for_each, with_env, button, no_action, env
 from .theme import light, Color
+from .richtext import Span
 from .scroll import ScrollWorld, scroll_world
 from .overlay import OverlayWorld, overlay_world
 
@@ -53,6 +55,9 @@ pub fun matcher(next: int, marks: Marks) -> Matcher {
 // The children of a container with groups joined into it: a group's
 // children take its modifiers (outside their own) and its key as a prefix.
 pub fun flatten(kids: [View]) -> [View] {
+    if !kids.any(is_group) {
+        return kids
+    }
     var out: [View] = []
     for k in kids {
         match k.kind {
@@ -75,6 +80,112 @@ pub fun flatten(kids: [View]) -> [View] {
         }
     }
     return out
+}
+
+// The spans `ss` added to the hash `h`: what a paragraph's size depends on.
+fun spans_fp(h: Hasher, ss: [Span]) -> Hasher {
+    var out = h.add_i32(ss.len())
+    for s in ss {
+        out = out.add_str(s.text).add(s.size).add_bool(s.bold).add_bool(s.italic).add_bool(s.mono).add_bool(s.code).add(s.color).add(s.background)
+            .add_bool(s.strike).add_bool(s.underline).add_str(s.link)
+    }
+    return out
+}
+
+// The modifier `m` added to the hash `h` (one that holds a function by its
+// kind alone: a style is applied by the matcher, so its result is in the
+// children's).
+fun mod_fp(h: Hasher, m: Mod) -> Hasher {
+    return match m {
+        Padding(i) => h.add_u64(1u64).add_u64(i.top.to_bits()).add_u64(i.leading.to_bits()).add_u64(i.bottom.to_bits()).add_u64(i.trailing.to_bits())
+        Frame(f) => h.add_u64(2u64).add_i32(f.width).add_i32(f.height).add_i32(f.min_width).add_i32(f.max_width).add_i32(f.min_height).add_i32(f.max_height).add(f.alignment)
+        Background(c) => h.add_u64(3u64).add(c)
+        Border(c, w) => h.add_u64(4u64).add(c).add_i32(w)
+        CornerRadius(r) => h.add_u64(5u64).add_i32(r)
+        Shadow(r, x, y, c) => h.add_u64(6u64).add_i32(r).add_i32(x).add_i32(y).add(c)
+        Opacity(x) => h.add_u64(7u64).add_u64(x.to_bits())
+        Clipped => h.add_u64(8u64)
+        Offset(x, y) => h.add_u64(9u64).add_i32(x).add_i32(y)
+        Hidden => h.add_u64(10u64)
+        SetFont(f) => h.add_u64(11u64).add(f)
+        Foreground(c) => h.add_u64(12u64).add(c)
+        Disabled(d) => h.add_u64(13u64).add_bool(d)
+        LineLimit(n) => h.add_u64(14u64).add_i32(n)
+        ButtonStyle(_) => h.add_u64(15u64)
+        SetTheme(t) => h.add_u64(16u64).add(t)
+        Environment(k, x) => h.add_u64(17u64).add_str(k).add_str(x)
+        Style(_) => h.add_u64(18u64)
+    }
+}
+
+// What the size of the resolved view `v` (its children's `fp` written) can
+// depend on within it, as a number (MYLA-1379): its kind and the data its
+// size reads, its modifiers, its children's numbers. Never 0, which is a
+// view the matcher didn't see. Functions (actions, bindings, a style)
+// aren't in it: they don't change a size; what a size reads of the
+// environment is the environment's own number (`Env.fp`).
+fun layout_fp(v: View) -> uint64 {
+    var h = hash.new().add_str(v.tag())
+    match v.kind {
+        Text(s) => { h = h.add_str(s) }
+        Image(img) => { h = h.add_i32(img.width).add_i32(img.height) }
+        Shape(sh) => { h = h.add(sh) }
+        Spacer(n) => { h = h.add_i32(n) }
+        Stack(sp, _) => { h = h.add_i32(sp.spacing).add(sp.h).add(sp.v) }
+        ZStack(al, _) => { h = h.add(al) }
+        Scroll(sp, _) => { h = h.add(sp.axes) }
+        List(sp, _) => { h = h.add_i32(sp.count).add_i32(sp.row_height) }
+        Rich(r, _) => {
+            match r {
+                Para(sp) => { h = spans_fp(h, sp.spans) }
+                LinkPart(a, b) => { h = h.add_i32(a).add_i32(b) }
+                Rows(rs) => { h = h.add_i32(rs.count).add_str(rs.key).add_i32(rs.spacing) }
+                Cells(t, row) => {
+                    h = h.add_str(t.key).add_i32(row).add_i32(t.aligns.len())
+                    for a in t.aligns {
+                        h = h.add_i32(a)
+                    }
+                    for cells in t.cells {
+                        h = h.add_i32(cells.len())
+                        for c in cells {
+                            h = spans_fp(h, c)
+                        }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    for m in v.mods {
+        h = mod_fp(h, m)
+    }
+    let kids = v.children()
+    h = h.add_i32(kids.len())
+    for k in kids {
+        h = h.add_u64(k.fp)
+    }
+    let out = h.finish()
+    return if out == 0u64 { 1u64 } else { out }
+}
+
+fun has_key(v: View) -> bool {
+    return v.key.len() > 0
+}
+
+fun is_group(v: View) -> bool {
+    return match v.kind {
+        Group(_) => true
+        _ => false
+    }
+}
+
+// Whether the matcher reads the environment inside a view of the kind
+// `k` with no children: a leaf's look needs none.
+fun needs_env(k: Kind) -> bool {
+    return match k {
+        Empty | Text(_) | Image(_) | Shape(_) | Spacer(_) | Divider => false
+        _ => true
+    }
 }
 
 // `v` with its `with_env` made (the reader's modifiers outside the
@@ -123,6 +234,10 @@ impl Matcher {
             eid = self.next
         }
         v.eid = eid
+        if !needs_env(v.kind) {
+            v.fp = layout_fp(v)
+            return (v, Element { eid: eid, tag: tag, key: v.key, kids: [] })
+        }
         let inside = env_inside(v, e)
         // a control's look, from its state
         match v.kind {
@@ -146,26 +261,52 @@ impl Matcher {
             if v.children().len() > 0 {
                 v = v.with_children([])
             }
+            v.fp = layout_fp(v)
             return (v, Element { eid: eid, tag: tag, key: v.key, kids: [] })
         }
         let olds = if eid == old.eid { old.kids } else { [] }
-        var used: [int: bool] = [:]
-        var unkeyed_old: [Element] = []
-        for o in olds {
-            if o.key.len() == 0 {
-                unkeyed_old.push(o)
-            }
-        }
         var out_views: [View] = []
         var out_elems: [Element] = []
+        if !kids.any(has_key) {
+            // children by position alone: no maps made (MYLA-1379)
+            var p = 0
+            for k in kids {
+                while p < olds.len() && olds[p].key.len() > 0 {
+                    p += 1
+                }
+                let (rv, re) = self.resolve(k, inside, if p < olds.len() { olds[p] } else { no_element() })
+                p += 1
+                out_views.push(rv)
+                out_elems.push(re)
+            }
+            v = v.with_children(out_views)
+            v.fp = layout_fp(v)
+            return (v, Element { eid: eid, tag: tag, key: v.key, kids: out_elems })
+        }
+        var used: [int: bool] = [:]
+        var unkeyed_old: [Element] = []
+        // where each key first stands among the old children
+        var first: [str: int] = [:]
+        for i in 0..olds.len() {
+            let o = olds[i]
+            if o.key.len() == 0 {
+                unkeyed_old.push(o)
+            } else if !first.contains(o.key) {
+                first[o.key] = i
+            }
+        }
         var pos = 0
         for k in kids {
             var match_old = no_element()
             if k.key.len() > 0 {
-                for o in olds {
-                    if o.key == k.key && !used.contains(o.eid) {
-                        match_old = o
-                        break
+                if let Some(at) = first.get(k.key) {
+                    var i = at
+                    while i < olds.len() {
+                        if olds[i].key == k.key && !used.contains(olds[i].eid) {
+                            match_old = olds[i]
+                            break
+                        }
+                        i += 1
                     }
                 }
             } else {
@@ -182,6 +323,7 @@ impl Matcher {
             out_elems.push(re)
         }
         v = v.with_children(out_views)
+        v.fp = layout_fp(v)
         return (v, Element { eid: eid, tag: tag, key: v.key, kids: out_elems })
     }
 }

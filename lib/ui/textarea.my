@@ -431,15 +431,50 @@ pub struct AreaState {
 pub struct TextWorld {
     areas: [int: AreaState],
     docs: [int: DocState],
-    runs: [(str, float32, bool): font.TextLayout],
+    runs: [(str, float32, bool, bool, bool): font.TextLayout],
     paras: [str: ParaLayout],
     tables: [str: [float]],
     link_owner: [int: (int, int)],
+    // faces with their ligatures on (`code_face`), by `face_key`
+    code: [str: font.Font],
 }
 
 pub fun text_world() -> TextWorld {
-    return TextWorld { areas: [:], docs: [:], runs: [:], paras: [:], tables: [:], link_owner: [:] }
+    return TextWorld { areas: [:], docs: [:], runs: [:], paras: [:], tables: [:], link_owner: [:], code: [:] }
 }
+
+impl TextWorld {
+    // `f` with its contextual alternates on (`calt`: Fira Code's
+    // ligatures, which keep a glyph and a caret stop a character), made
+    // once a face.
+    fun code_face(var self, f: font.Font) -> font.Font {
+        let key = face_key(f)
+        if let Some(known) = self.code.get(key) {
+            return known
+        }
+        let made = f.with_features(["calt"])
+        self.code[key] = made
+        return made
+    }
+}
+
+fun face_key(f: font.Font) -> str {
+    return f"{f.family}|{f.style}|{f.weight}|{f.data.len()}"
+}
+
+// Whether text drawn in the environment `e` takes ligatures: as the
+// nearest `.ligatures(on)` above says, else `code` (code in Markdown and a
+// monospaced editor do, other text doesn't).
+pub fun ligatures_on(e: Env, code: bool) -> bool {
+    return match e.values.get(LIGATURES) {
+        Some(v) => v == "on"
+        None => code
+    }
+}
+
+// The environment's key of `.ligatures(on)`.
+pub const LIGATURES: str = "ligatures"
+
 
 fun no_set(s: str) -> Action {
     return Action { fire: async () => {} }
@@ -526,7 +561,7 @@ impl AreaState {
     // The metrics of the environment `e` for a scrolling part `width`
     // points wide; the layouts and the rows measured forgotten when they
     // change.
-    fun configure(var self, e: Env, spec: AreaSpec, width: float) {
+    fun configure(var self, e: Env, spec: AreaSpec, width: float, code: Option<font.Font>) {
         let t = e.theme
         let px = t.size_of(e.font) as float
         let k = e.scale
@@ -537,8 +572,11 @@ impl AreaState {
             Some(f) => f.family
             None => ""
         }
-        if px != self.px || k != self.scale || family != self.params.split("|")[0] || self.face.is_none() != e.face.is_none() {
-            self.face = e.face
+        // with ligatures, the face with them on (the same glyphs and metrics)
+        let face = if code.is_some() { code } else { e.face }
+        let liga = code.is_some()
+        if px != self.px || k != self.scale || family != self.params.split("|")[0] || self.face.is_none() != e.face.is_none() || liga != self.params.ends_with("|l") {
+            self.face = face
             self.px = px
             self.scale = k
             match e.face {
@@ -559,7 +597,7 @@ impl AreaState {
         self.gutter = if spec.numbers { ((digits(self.lines.len()) as float) * self.cell + 16.0).round() } else { 0.0 }
         self.wrap_w = if spec.wrap && self.face.is_some() { (width - self.gutter - 2.0 * INSET).max(self.cell) } else { 0.0 }
         self.wrap_px = (self.wrap_w * k).floor() as int
-        let params = f"{family}|{px}|{k}|{self.wrap_px}|{self.mono}|{self.line_height}"
+        let params = f"{family}|{px}|{k}|{self.wrap_px}|{self.mono}|{self.line_height}|{if liga { "l" } else { "" }}"
         if params != self.params {
             self.params = params
             self.cache = [:]
@@ -946,10 +984,26 @@ fun word_starts(before: str, s: str) -> bool {
 // wide (two for a wide one, a tab to the next multiple of four), its glyph
 // centred in them, wrapped at `cols` columns (0: not) at the line-break
 // opportunities, a cluster at a time within a word longer than a row; rows
-// `spacing` pixels apart, the first baseline `ascent` below the top. The
-// result is a std.font layout, so its carets, clicks and selections work
-// as for any other.
+// `spacing` pixels apart, the first baseline `ascent` below the top. A
+// face with features on (`with_features`: ligatures) gives each character
+// its substituted glyph. The result is a std.font layout, so its carets,
+// clicks and selections work as for any other.
 pub fun cell_layout(face: Option<font.Font>, text: str, px: float32, cell: float32, cols: int, spacing: float32, ascent: float32, descent: float32) -> font.TextLayout {
+    // the substituted glyph of the character at each byte (-1: the face's own)
+    var sub: [int] = []
+    if let Some(f) = face {
+        if f.lookups.len() > 0 {
+            sub = list_m.filled(text.len() + 1, -1)
+            let gs = font.glyphs_of(f, text)
+            var at = 0
+            var ci = 0
+            for c in text {
+                sub[at] = gs[ci]
+                at += c_len(c)
+                ci += 1
+            }
+        }
+    }
     var starts: [int] = []
     var widths: [int] = []
     for (a, b) in unicode.grapheme_ranges(text) {
@@ -1026,7 +1080,7 @@ pub fun cell_layout(face: Option<font.Font>, text: str, px: float32, cell: float
                 var off = starts[q]
                 for c in text[starts[q]:end_q] {
                     if (c as int) > 32 {
-                        let g = f.glyph(c)
+                        let g = if sub.len() > 0 && sub[off] >= 0 { sub[off] } else { f.glyph(c) }
                         let a = (f.advance(g) as float32) * f.scale(px)
                         glyphs.push(Placed { glyph: g, x: x + ((w as float32) * cell - a) / 2.0f32, y: ascent + (r as float32) * spacing, offset: off, face: 0 })
                     }
@@ -1190,7 +1244,13 @@ impl Engine {
         st.editable = !spec.read_only && !e.disabled
         st.indent = spec.indent
         st.reconcile(spec.value)
-        st.configure(e, spec, r.width)
+        var code: Option<font.Font> = None
+        if let Some(f) = e.face {
+            if ligatures_on(e, spec.mono) {
+                code = Some(self.scroll.text.code_face(f))
+            }
+        }
+        st.configure(e, spec, r.width, code)
         let focused = self.focused == eid && !e.disabled
         let axes = if st.wrap_w > 0.0 { ScrollAxes.Vertical } else { ScrollAxes.Both }
         var ss = self.scroll.states.get(eid).unwrap_or(fresh_state(axes))

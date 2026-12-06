@@ -5,6 +5,8 @@
 // are methods that return a changed copy.
 
 import std.font as font
+import std.hash as hash
+from .fonts import Typeface, typeface
 from std.image import Image8
 from .geometry import Insets, HAlign, VAlign, Alignment, INFINITY
 from .theme import Theme, Color, Font
@@ -12,7 +14,7 @@ from .controls import Ctl, Styles, default_styles, control_tag, control_text
 from .textfield import dots
 from .scroll import ScrollSpec
 from .list import ListSpec
-from .textarea import Area, area_tag
+from .textarea import Area, area_tag, LIGATURES
 from .richtext import RichPart, rich_tag
 from .overlay import LayerSpec, layer_tag, layer_text
 from .dnd import DndKind, dnd_tag
@@ -71,12 +73,14 @@ pub struct ButtonState {
     enabled: bool,
 }
 
-// What flows down the tree: the theme, the display scale, the font, the
-// inherited attributes, and the values a program sets for a subtree.
+// What flows down the tree: the theme, the display scale, the font (the
+// regular face, and the family's faces), the inherited attributes, and the
+// values a program sets for a subtree.
 pub struct Env {
     theme: Theme,
     scale: float,
     face: Option<font.Font>,
+    faces: Typeface,
     font: Font,
     foreground: Option<Color>,
     disabled: bool,
@@ -87,6 +91,10 @@ pub struct Env {
     hidden: bool,
     styles: Styles,
     now: int64,
+    // what a size can depend on (the theme, the scale, the face, the font,
+    // the line limit) as a number: the layout's memo keys answers by it
+    // (MYLA-1379; written by the layout and `env_with`, internal)
+    fp: uint64,
 }
 
 // The kind of a view. A control's `[View]` is its look, which the
@@ -151,23 +159,36 @@ pub struct View {
     tap: Option<Action>,
     priority: int,
     eid: int,
+    // what its size can depend on within it, as a number (0: not known),
+    // written by the matcher for the layout's memo (MYLA-1379)
+    fp: uint64,
 }
 
 pub fun view_of(k: Kind) -> View {
-    return View { kind: k, mods: [], key: "", id: "", tap: None, priority: 0, eid: 0 }
+    return View { kind: k, mods: [], key: "", id: "", tap: None, priority: 0, eid: 0, fp: 0u64 }
 }
 
 // The environment of a window: the theme at the scale, with the font
-// `face` (None: std.draw's bitmap font).
+// `face` (None: std.draw's bitmap font; its bold synthesized).
 pub fun env(t: Theme, scale: float, face: Option<font.Font>) -> Env {
-    return Env { theme: t, scale: scale, face: face, font: Font.Body, foreground: None, disabled: false,
+    return env_for(t, scale, typeface(face))
+}
+
+// The environment of a window whose text is drawn with the faces `tf`.
+pub fun env_for(t: Theme, scale: float, tf: Typeface) -> Env {
+    return Env { theme: t, scale: scale, face: tf.regular, faces: tf, font: Font.Body, foreground: None, disabled: false,
                  line_limit: 0, button_style: prominent, values: [:], axis: Axis.Vertical, hidden: false,
-                 styles: default_styles(), now: 0i64 }
+                 styles: default_styles(), now: 0i64, fp: 0u64 }
 }
 
 // The environment inside `v`, placed where the environment is `e`: its
 // inherited modifiers applied, the innermost winning.
 pub fun env_inside(v: View, e: Env) -> Env {
+    // most views set nothing: the environment isn't copied for each of
+    // their modifiers then (MYLA-1379)
+    if !v.mods.any(inherits) {
+        return e
+    }
     var out = e
     var i = v.mods.len()
     while i > 0 {
@@ -177,19 +198,42 @@ pub fun env_inside(v: View, e: Env) -> Env {
     return out
 }
 
+// Whether the modifier `m` sets something for everything inside.
+fun inherits(m: Mod) -> bool {
+    return match m {
+        Padding(_) | Frame(_) | Background(_) | Border(_, _) | CornerRadius(_) | Shadow(_, _, _, _) | Opacity(_) | Clipped | Offset(_, _) => false
+        _ => true
+    }
+}
+
 // The environment `e` with the modifier `m` applied (a wrapping one leaves
 // it, but `Hidden`).
 pub fun env_with(e: Env, m: Mod) -> Env {
     var out = e
     match m {
         Hidden => { out.hidden = true }
-        SetFont(f) => { out.font = f }
+        SetFont(f) => {
+            out.font = f
+            out.fp = hash.new().add_u64(e.fp).add(f).finish()
+        }
         Foreground(c) => { out.foreground = Some(c) }
         Disabled(d) => { out.disabled = out.disabled || d }
-        LineLimit(n) => { out.line_limit = n }
+        LineLimit(n) => {
+            out.line_limit = n
+            out.fp = hash.new().add_u64(e.fp).add_u64(0x4c494e45u64).add_i32(n).finish()
+        }
         ButtonStyle(f) => { out.button_style = f }
-        SetTheme(t) => { out.theme = t }
-        Environment(k, val) => { out.values[k] = val }
+        SetTheme(t) => {
+            out.theme = t
+            out.fp = hash.new().add_u64(e.fp).add(t).finish()
+        }
+        Environment(k, val) => {
+            out.values[k] = val
+            if k == LIGATURES {
+                // a ligature may have another advance than its characters
+                out.fp = hash.new().add_u64(e.fp).add_str(k).add_str(val).finish()
+            }
+        }
         Style(f) => { out.styles = f(out.styles) }
         _ => {}
     }
@@ -449,6 +493,15 @@ impl View {
     // A value a program sets for everything inside, read with `with_env`.
     fun environment(self, name: str, value: str) -> View {
         return self.with(Mod.Environment(name, value))
+    }
+
+    // Ligatures on or off for the text inside (MYLA-1283): by default code
+    // (Markdown's code spans and blocks, a monospaced editor) takes the
+    // face's ligatures (the carried Fira Code's `->`, `!=`, `===`, which
+    // keep a caret stop a character) and other text doesn't; `on` gives
+    // every editor inside them, `false` none.
+    fun ligatures(self, on: bool = true) -> View {
+        return self.environment(LIGATURES, if on { "on" } else { "off" })
     }
 
     // The test driver's name for the view.

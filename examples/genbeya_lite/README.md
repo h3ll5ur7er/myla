@@ -19,6 +19,7 @@ From this folder, with `build/myla` bootstrapped (`scripts/bootstrap.sh` at the 
 ../../build/myla run COPY --measure-edit          # typing in a 500-line task (writes a task into COPY: a copy of tasks/, docs/, .genbeya.yml)
 ../../build/myla run COPY --edit-pictures=DIR --open=tasks/GUI/MYLA-1188.md   # four PNGs of editing that task
 ../../build/myla run ../.. --bench=notch:20  # a frame by phase (body, rebuild, paint); also select, first, search
+../../build/myla run ../.. --bench=targets:40 # MYLA-1379's five numbers (first frame, notch, selection, a keystroke's rebuild and paint), medians, on a temporary copy of the board
 ../../build/myla run ../.. --picture=out.png --scene=search:drag --size=1280x800   # also filter:…, palette:…, drag:refused, drag:ask
 build/genbeya_lite tests/fixtures/repo --automation --font ../../tests/burn/data/images/fonts/MylaTestSans.ttf
                                            # served over the preview protocol on stdin/stdout: the end-to-end tests'

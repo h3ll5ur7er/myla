@@ -597,6 +597,7 @@ enum PlaceOp {
     ORemove(Value, Option<Type>),   // (the key and its type: `key_place`)
     OAppend(str),
     OAppendByte(int64),
+    OCopyWithin(int64, int64, int64),   // std.list's `copy_within(dst, src, n)`
 }
 
 // An interpreter for the checked program `c`, run as `argv` (argv[0] is the
@@ -1601,6 +1602,33 @@ impl Interp {
                 self.cell = Value.VUnit
                 b.append_byte((byte & 255) as uint8)
                 self.cell = Value.VSB(b)
+            },
+            PlaceOp.OCopyWithin(dst, src, n) => {
+                if !is_vlist(self.cell) { return Value.VBool(false) }
+                var xs = list_values(self.cell)
+                self.cell = Value.VUnit
+                // (written here, not in a function the list is passed to,
+                // which would hold a second reference and copy it)
+                let len = xs.len() as int64
+                if !in_list_range(len, dst, src, n) {
+                    self.cell = Value.VList(xs)
+                    return Value.VBool(false)
+                }
+                if dst < src {
+                    var k: int64 = 0
+                    while k < n {
+                        xs[(dst + k) as int] = xs[(src + k) as int]
+                        k += 1
+                    }
+                } else if dst > src {
+                    var k = n - 1
+                    while k >= 0 {
+                        xs[(dst + k) as int] = xs[(src + k) as int]
+                        k -= 1
+                    }
+                }
+                self.cell = Value.VList(xs)
+                return Value.VBool(true)
             },
         }
         return Value.VUnit
@@ -4315,6 +4343,22 @@ impl Interp {
                 // (its keys found once: again only if they moved, MYLA-506)
                 place = self.settle(place, false)
                 let ok = !self.stop()
+                // std.list's `copy_within` done here at once, not by `n`
+                // interpreted steps (MYLA-1225); a bad range runs the method,
+                // which fails at the call as it should. In place: the list
+                // taken out of its variable, so nothing else holds it and it
+                // isn't copied (a copy a call cost the whole list's length)
+                if ok && key == "__list" && method == "copy_within" && argv.len() == 3 {
+                    match (argv[0], argv[1], argv[2]) {
+                        (Value.VInt(d), Value.VInt(s), Value.VInt(n)) => {
+                            match self.update_place(place, PlaceOp.OCopyWithin(d, s, n)) {
+                                Value.VBool(done) => { if done { return Value.VUnit } },
+                                _ => {},
+                            }
+                        },
+                        _ => {},
+                    }
+                }
                 self.receivers.push(if ok { self.value_at(place) } else { Value.VUnit })
                 if ok { self.update_place(place, PlaceOp.OSet(Value.VUnit)) }
                 // bound after `settle`: a key's written `hash` or `eq` it
@@ -7976,6 +8020,16 @@ fun join_parts(parts: [str]) -> str {
         i = i + 1
     }
     return sb.build()
+}
+
+// Whether std.list's `copy_within(dst, src, n)` stays within a list of
+// `len` elements (MYLA-1225); otherwise the method itself reports it.
+#test(3, 0, 1, 2)[true]
+#test(3, 2, 0, 2)[false]
+#test(1, 0, 0, -1)[false]
+#test(3, 3, 0, 0)[true]
+fun in_list_range(len: int64, dst: int64, src: int64, n: int64) -> bool {
+    return n >= 0 && src >= 0 && dst >= 0 && src <= len - n && dst <= len - n
 }
 
 // The list std.list's `filled(n, v)` returns: `n` copies of `v`, none when

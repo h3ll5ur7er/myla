@@ -51,9 +51,11 @@ impl Model<Msg, ()> for State {
         let rows = if f.is_empty() { 1 } else { 2 }
         return ui.scroll_view(axes: .Horizontal, bars: false, spacing: 0) { ui.vstack(spacing: 6, alignment: .Leading) {
             hstack(spacing: 6) {
-                text_field("Filter by id or title", cx.bind(f.text, Msg.Text))
-                    .frame(width: 200)
-                    .id("filter-text")
+                // wide enough for its placeholder: a monospaced face (the
+                // carried Fira Code) is wider than a proportional one
+                ui.with_env((e) => text_field("Filter by id or title", cx.bind(f.text, Msg.Text))
+                    .frame(width: if e.faces.monospaced { 232 } else { 200 })
+                    .id("filter-text"))
                 menu_button("Labels") {
                     for l in self.labels {
                         item(l, cx.send(.Label(l))).checked(f.labels.contains(l))

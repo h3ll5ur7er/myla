@@ -93,6 +93,69 @@ impl<T> [T] {
         return v
     }
 
+    // Copies the `n` elements from index `src` on over those from `dst` on,
+    // as if through a copy of them: the two ranges may overlap, in either
+    // direction (C's `memmove`). Both ranges must lie in the list (a range
+    // of none may start at the length); a bad one fails at the call
+    // (`#track_caller`). Native code moves elements that hold no heap cell
+    // as one block (`copy_within_bytes`, MYLA-1225).
+    #track_caller
+    fun copy_within(var self, dst: int, src: int, n: int) {
+        let len = self.len()
+        if n < 0 || src < 0 || dst < 0 || src > len - n || dst > len - n {
+            panic(f"copy_within: {n} elements from {src} to {dst} out of bounds for a list of {len}")
+        }
+        if dst < src {
+            for k in 0..n { self[dst + k] = self[src + k] }
+        } else if dst > src {
+            var k = n - 1
+            while k >= 0 {
+                self[dst + k] = self[src + k]
+                k -= 1
+            }
+        }
+    }
+
+    // What native code calls for `copy_within` when the elements hold no
+    // heap cell (MYLA-1225), `stride` bytes each: the same checks, then
+    // the runtime's block copy. It copies forwards, which is right unless
+    // the destination starts inside the source: then from the end in
+    // pieces no longer than the distance (the pieces don't overlap), or
+    // through a copy of the source when that would take many pieces.
+    // The interpreter never calls it.
+    #track_caller
+    fun copy_within_bytes(var self, dst: int, src: int, n: int, stride: int64) {
+        let len = self.len()
+        if n < 0 || src < 0 || dst < 0 || src > len - n || dst > len - n {
+            panic(f"copy_within: {n} elements from {src} to {dst} out of bounds for a list of {len}")
+        }
+        if n == 0 || dst == src {
+            return
+        }
+        // a write through the list makes it unshared first
+        self[dst] = self[dst]
+        let at = __list_addr(self) + 16
+        let size = (n as int64) * stride
+        let to = at + (dst as int64) * stride
+        let start = at + (src as int64) * stride
+        if dst < src || dst >= src + n {
+            __copy_bytes(to, start, size)
+            return
+        }
+        let gap = ((dst - src) as int64) * stride
+        if gap * 16 < size {
+            let held = self[src:src + n]
+            __copy_bytes(to, __list_addr(held) + 16, size)
+            return
+        }
+        var left = size
+        while left > 0 {
+            let k = if left < gap { left } else { gap }
+            left -= k
+            __copy_bytes(to + left, start + left, k)
+        }
+    }
+
     // Exchanges the elements at `i` and `j`.
     fun swap(var self, i: int, j: int) {
         let t = self[i]
@@ -779,6 +842,57 @@ fun shown_opt<T: Format>(o: Option<T>) -> str {
 // Fail the case unless `got` is `want`, naming both.
 fun same(got: str, want: str) {
     assert(got == want, f"expected {want}, got {got}")
+}
+
+// `xs` after `copy_within(dst, src, n)`, shown.
+#test([0, 1, 2, 3, 4, 5], 0, 2, 3)["[2, 3, 4, 3, 4, 5]"] // down, overlapping
+#test([0, 1, 2, 3, 4, 5], 2, 0, 3)["[0, 1, 0, 1, 2, 5]"] // up, overlapping
+#test([0, 1, 2, 3, 4, 5], 1, 0, 5)["[0, 0, 1, 2, 3, 4]"] // up by one: all of it
+#test([0, 1, 2, 3, 4, 5], 4, 0, 2)["[0, 1, 2, 3, 0, 1]"] // apart
+#test([0, 1, 2, 3, 4, 5], 0, 0, 6)["[0, 1, 2, 3, 4, 5]"] // onto itself
+#test([0, 1, 2, 3, 4, 5], 6, 0, 0)["[0, 1, 2, 3, 4, 5]"] // none, at the length
+#test([0, 1, 2, 3, 4, 5], 2, 3, 4)[panic("copy_within: 4 elements from 3 to 2 out of bounds for a list of 6")]
+#test([0, 1, 2, 3, 4, 5], 3, 2, 4)[panic("copy_within: 4 elements from 2 to 3 out of bounds for a list of 6")]
+#test([0, 1, 2], 0, 1, -1)[panic("copy_within: -1 elements from 1 to 0 out of bounds for a list of 3")]
+#test([0, 1, 2], -1, 0, 1)[panic("copy_within: 1 elements from 0 to -1 out of bounds for a list of 3")]
+fun copied(xs: [int], dst: int, src: int, n: int) -> str {
+    var ys = xs
+    ys.copy_within(dst, src, n)
+    return shown(ys)
+}
+
+#test
+fun copies_within() {
+    // every distance and length over bytes, words and strings, against a
+    // copy made through another list; the original list not changed
+    let bytes: [uint8] = [10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8, 26u8, 27u8, 28u8, 29u8, 30u8]
+    let words = bytes.map((b: uint8) => (b as int64) * 1000000007i64)
+    let strs = bytes.map((b: uint8) => f"s{b}")
+    let len = bytes.len()
+    for n in 0..len + 1 {
+        for src in 0..len - n + 1 {
+            for dst in 0..len - n + 1 {
+                var b = bytes
+                b.copy_within(dst, src, n)
+                var w = words
+                w.copy_within(dst, src, n)
+                var s = strs
+                s.copy_within(dst, src, n)
+                for i in 0..len {
+                    let j = if i >= dst && i < dst + n { src + i - dst } else { i }
+                    assert(b[i] == bytes[j] && w[i] == words[j] && s[i] == strs[j], f"copy_within({dst}, {src}, {n}) at {i}")
+                }
+            }
+        }
+    }
+    assert(bytes[0] == 10u8 && words[0] == 10000000070i64 && strs[0] == "s10", "the copied lists are values")
+    // a long overlapping move up by little goes through a copy natively
+    var long: [uint8] = filled(5000, 0u8)
+    for i in 0..5000 { long[i] = (i % 251) as uint8 }
+    long.copy_within(3, 0, 4997)
+    var ok = long[0] == 0u8 && long[1] == 1u8 && long[2] == 2u8
+    for i in 3..5000 { ok = ok && long[i] == ((i - 3) % 251) as uint8 }
+    assert(ok, "a long move up by three")
 }
 
 #test
