@@ -67,11 +67,11 @@ Read again at the owner's request, after rounds 8 to 10, the editor plan and Gen
 
 **A suggested order for what is open:**
 
-1. What a user meets first: the clipboard ([[MYLA-1042]], [[MYLA-1140]], [[MYLA-1215]]), pointer shapes ([[MYLA-1219]]), click counts ([[MYLA-1216]]), list rows of measured heights ([[MYLA-1226]]), and sizes that follow the font's metrics (the spacing found on 2026-12-06). With them, at the owner's request of the same day: the window's frame in the framework's look, the system's bar tinted where a platform allows ([[MYLA-1432]]) and a title bar of the program's own on a window without the system's frame ([[MYLA-1430]], [[MYLA-1431]]).
+1. What a user meets first: the clipboard ([[MYLA-1042]], [[MYLA-1140]], [[MYLA-1215]]), pointer shapes ([[MYLA-1219]]), click counts ([[MYLA-1216]]), list rows of measured heights ([[MYLA-1226]]), and sizes that follow the font's metrics (the spacing found on 2026-12-06). With them, at the owner's request of the same day: the system's title bar tinted in the theme's colours where a platform allows ([[MYLA-1432]]).
 2. The browser: [[MYLA-1145]], then [[MYLA-1146]] and live demos on the website.
 3. State that belongs to a view, with private fields: one design round (decisions 3 and 4, [[MYLA-433]], tier 3), now that there is a program that shows what it would save.
 4. The automation server ([[MYLA-1282]]) with record and replay, then the system's accessibility interface on top of the same semantic tree.
-5. Animation and input methods; then Wayland and macOS; a GPU renderer last.
+5. Animation and input methods, and a title bar of the program's own on a window without the system's frame ([[MYLA-1430]], [[MYLA-1431]]: the owner, 2026-12-06: "ultimately both, but first, tint is enough"); then Wayland and macOS; a GPU renderer last.
 
 ## The short answers
 
