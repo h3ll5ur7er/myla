@@ -85,7 +85,7 @@ To open a window: `match await ui.run_with(model, deps, ui.options().title("T").
 | Shortcuts and commands | `.shortcut("ctrl+s", action)` (`cmd+` is ctrl on Linux and Windows; a focused text field keeps its own keys), `.commands(list)`, `command(id, title, action).shortcut("ctrl+o").enabled(b)`, `menu_from(list)`, `.command_palette(is_presented: b, commands: list)` |
 | Context | `cx.send(m)` an `Action`; `cx.bind(value, Msg.Variant)` a `Binding`; `cx.sender(Msg.V)` a `Sender` (`await s.post(x)`; `T` from the variant); `cx.perform(async () => await f(), Msg.Done)` a job posting its result; `job(f)`, `keyed_job(key, f)`; `cx.deps` the dependencies |
 
-Sizes are whole points (`int`). `.background(.Surface).corner_radius(8)` rounds the background; `.padding(8).background(…)` puts it behind the padding.
+Sizes are whole points (`int`). A size that must hold text is made of the font's metrics, not a number tuned for one font (MYLA-1420): `with_env((e) => list(…).row_height(e.text_height(.Callout, lines: 2) + 30))`, `e.text_width("Filter by id")`; a list's rows by default are a body line and 15 points. `.background(.Surface).corner_radius(8)` rounds the background; `.padding(8).background(…)` puts it behind the padding.
 
 ## Fonts
 

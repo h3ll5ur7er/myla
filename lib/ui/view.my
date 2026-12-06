@@ -324,6 +324,15 @@ pub fun with_env(f: (Env) -> View) -> View {
     return view_of(Kind.Reader(f))
 }
 
+// std.draw's bitmap font's scale for text of `px` points at `scale`: the
+// layout's `bitmap_scale` (ui.layout imports this module, so a copy).
+#test(15.0, 2.0)[3]
+#test(5.0, 1.0)[1]
+fun bitmap_px(px: float, scale: float) -> int {
+    let s = (px * scale / 10.0).round() as int
+    return if s < 1 { 1 } else { s }
+}
+
 impl Env {
     // The whole points that `lines` lines of text in the style `f` take
     // in this environment (its face, its theme's sizes and line height, its
@@ -348,9 +357,7 @@ impl Env {
                 device = ((font.layout(face, sample, (px * k) as float32, opts).height as float) - 0.001).ceil()
             }
             None => {
-                // std.draw's bitmap font, at the layout's `bitmap_scale`
-                let s = (px * k / 10.0).round() as int
-                let (_, th) = draw.text_size(sample, if s < 1 { 1 } else { s })
+                let (_, th) = draw.text_size(sample, bitmap_px(px, k))
                 device = th as float
             }
         }
@@ -368,8 +375,7 @@ impl Env {
         match self.face {
             Some(face) => { device = ((font.layout(face, s, (px * k) as float32).width as float) - 0.001).ceil() }
             None => {
-                let b = (px * k / 10.0).round() as int
-                let (tw, _) = draw.text_size(s, if b < 1 { 1 } else { b })
+                let (tw, _) = draw.text_size(s, bitmap_px(px, k))
                 device = tw as float
             }
         }
