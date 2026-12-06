@@ -1,0 +1,2 @@
+(fun "positive" [(param "x" (tref "int" []))] (tref "int" []) (block [(exprstmt (call (name "assert") [(binary ">" (name "x") (int 0 nil false)) (str "not positive")])) (return (name "x"))]) [(attr "track_caller" [] nil)] [] nil false)
+(fun "main" [] nil (block [(vardecl "let" "f" (ftype [(tref "int" [])] (tref "int" [])) (name "positive")) (exprstmt (call (name "print") [(call (name "f") [(int 3 nil false)])]))]) [] [] nil false)

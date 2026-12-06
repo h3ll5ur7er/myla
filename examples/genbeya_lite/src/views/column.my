@@ -1,0 +1,192 @@
+// A column of the board: one workflow state, its count, and its cards as
+// a list that builds only the cards it shows (760 tasks, 600 of them done:
+// D360's list). Cards are selected by a click (ctrl or shift: several),
+// dragged to another column (MYLA-1308) and moved from a context menu.
+// The column takes a drag the workflow's rules allow (ringed in the
+// accent colour) and refuses one they don't (ringed in red, with the
+// rules' reason under its header). A component: its state is the cards
+// it is given, the rules it is given (`judge`) and its selection; its
+// requests (a drop, a move, open) are the app's to carry out.
+
+import ui
+from ui import Model, Context, Job, View, Color, DropState, DragPayload, DropInfo, vstack, hstack, text, spacer, list, item, separator, submenu, drop_zone, with_env
+from core.workflow import Verdict
+from views.card import CardInfo, CardSize, card, card_size
+
+// The column's state: its workflow state, its cards (the parent sets them
+// when the tasks or the filter change), the keys of the selected cards,
+// the last picked last, and the rules: the verdict on moving the task in
+// a file to a state.
+pub struct State {
+    status: str,
+    cards: [CardInfo],
+    selected: [str],
+    // the selection before the last pick: a press on a card of a
+    // selection picks that card alone, and a drag that starts with it
+    // carries the selection it was in
+    before: [str],
+    statuses: [str],
+    judge: (str, str) -> Verdict,
+    // the card open on the board (in any column): what a drag carries,
+    // as a drag starts with a press, which opens it
+    open: str,
+}
+
+#derive(Eq)
+pub enum Msg {
+    // the selection, as the list makes it
+    Pick([str])
+    // requests: a card (file) dropped here, a card moved to a state from
+    // its menu, a card opened
+    Dropped(str)
+    MoveTo(str, str)
+    Open(str)
+}
+
+// No rules: every move allowed (previews, tests of the column alone).
+#test("tasks/X-1.md", "done")[Verdict.Allowed]
+pub fun anything(key: str, to: str) -> Verdict {
+    return Verdict.Allowed
+}
+
+pub fun column_of(status: str, cards: [CardInfo]) -> State {
+    return State { status: status, cards: cards, selected: [], before: [], statuses: [], judge: anything, open: "" }
+}
+
+// The space around a card in its row: between two cards, twice this.
+pub const ROW_PAD: int = 4
+
+impl State {
+    // Why the card open can't come here, "" when it can (or none is).
+    fun refusal(self) -> str {
+        let key = self.open
+        if key.len() == 0 || self.cards.any((c) => c.key == key) {
+            return ""
+        }
+        return match self.judge(key, self.status) {
+            Refused(why) => why
+            _ => ""
+        }
+    }
+}
+
+impl Model<Msg, ()> for State {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Pick(keys) => {
+                self.before = self.selected
+                self.selected = keys
+            }
+            // the app's
+            Dropped(_) | MoveTo(_, _) | Open(_) => {}
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        let sel = self.selected
+        let status = self.status
+        let judge = self.judge
+        let why = self.refusal()
+        // a card is taken unless the rules refuse it here
+        let accepts = (p: DragPayload) => p.kind == "task" && !refused(judge(p.text, status))
+        let dropped = (p: DragPayload, at: DropInfo) => cx.send(.Dropped(p.text))
+        let content = vstack(spacing: 6, alignment: .Leading) {
+            hstack(spacing: 6) {
+                text(self.status)
+                    .font(.Headline)
+                text(f"{self.cards.len()}")
+                    .font(.Caption)
+                    .foreground(.SecondaryText)
+                    .padding(h: 6, v: 1)
+                    .background(.Control)
+                    .corner_radius(8)
+                spacer()
+            }
+            .padding(h: 6, v: 4)
+            if self.cards.len() == 0 {
+                text("No tasks")
+                    .font(.Callout)
+                    .foreground(.SecondaryText)
+                    .padding(h: 6, v: 8)
+            }
+            // its rows drag as tasks (Space on the list picks the selected
+            // one up); their order is the files', so a drop in the column
+            // they are in changes nothing. The cards' sizes come from the
+            // fonts where the column is (MYLA-1420).
+            with_env((e) => {
+                let size = card_size(e)
+                return list(self.cards, (c) => c.key) { (c) => self.row(c, sel.contains(c.key), size, cx) }
+                    .row_height(estimated: size.height + 2 * ROW_PAD)
+                    .selections(cx.bind(self.selected, Msg.Pick))
+                    .reorderable((key, at) => ui.no_action(), kind: "task")
+                    .id(f"column-{self.status}")
+            })
+        }
+        return drop_zone(accepts, dropped, (s) => looked(content, s, why))
+            .id(f"drop-{self.status}")
+    }
+}
+
+impl State {
+    // A card in its row, with its menu.
+    fun row(self, c: CardInfo, selected: bool, size: CardSize, cx: Context<Msg, ()>) -> View {
+        let key = c.key
+        let judge = self.judge
+        let id = c.id
+        return card(c, selected, size)
+            .padding(ROW_PAD)
+            .context_menu() {
+                item("Open", cx.send(.Open(key)))
+                submenu("Move to") {
+                    for to in self.statuses {
+                        item(to, cx.send(.MoveTo(key, to)))
+                            .disabled(to == self.status || refused(judge(key, to)))
+                    }
+                }
+                separator()
+                // the id on the clipboard (MYLA-1215), through the runtime
+                // the environment names
+                ui.with_env((e) => item(f"Copy {id}", ui.copy_action(e, id)))
+            }
+    }
+}
+
+#test(Verdict.Refused("no"))[true]
+#test(Verdict.Ask("sure?"))[false]
+fun refused(v: Verdict) -> bool {
+    return match v {
+        Refused(_) => true
+        _ => false
+    }
+}
+
+// The column as a drag shows it: while one is under way, a column that
+// refuses it says why under its header (the pointer may be over its list,
+// the innermost target, so not over the column itself); the one under the
+// pointer ringed, in the accent colour when it takes the card, in red
+// when it refuses.
+pub fun looked(content: View, s: DropState, why: str) -> View {
+    if !s.active {
+        return content
+    }
+    let note = !s.accepts && why.len() > 0
+    if !note && !s.over {
+        return content
+    }
+    return vstack(spacing: 4, alignment: .Leading) {
+        if note {
+            text(why)
+                .font(.Caption)
+                .foreground(.OnAccent)
+                .padding(h: 8, v: 4)
+                .background(.Danger)
+                .corner_radius(6)
+                .padding(h: 6)
+                .id("refusal")
+        }
+        content
+    }
+    .border(if !s.over { Color.Clear } else if s.accepts { Color.Accent } else { Color.Danger }, width: 2)
+    .corner_radius(8)
+}

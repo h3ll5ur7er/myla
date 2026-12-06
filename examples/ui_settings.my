@@ -1,0 +1,237 @@
+// A settings form (MYLA-1188): sections of toggles, sliders and a text
+// field, each bound to a field of the model; a switch between the light
+// and the dark theme; a button that puts the defaults back. Run with
+// `show` it opens a real window; without, it runs in a headless window fed
+// a few keys (Tab to the dark-mode toggle and flip it, Tab to the volume
+// slider and move it) and prints the settings as they end.
+//
+//     build/myla run examples/ui_settings.my --stdlib lib [show]
+
+import std.process as process
+import std.window as window
+from std.window import Key
+import ui
+from ui import Model, Context, Job, View, Theme, vstack, hstack, text, button, toggle, slider, text_field, spacer, divider
+from ui import light, dark, plain, options, run_on, run_with, context_for_tests
+
+#derive(Eq)
+enum Msg {
+    Name(str)
+    Dark(bool)
+    Notifications(bool)
+    Sounds(bool)
+    Volume(float)
+    TextSize(float)
+    Defaults
+}
+
+#derive(Eq)
+struct Settings {
+    name: str,
+    dark: bool,
+    notifications: bool,
+    sounds: bool,
+    volume: float,
+    text_size: float,
+}
+
+#test()[Settings { name: "Ada", dark: false, notifications: true, sounds: true, volume: 50.0, text_size: 15.0 }]
+fun defaults() -> Settings {
+    return Settings { name: "Ada", dark: false, notifications: true, sounds: true, volume: 50.0, text_size: 15.0 }
+}
+
+impl Settings {
+    // The theme the settings ask for.
+    #test(defaults())["light"]
+    fun theme(self) -> str {
+        return if self.dark { "dark" } else { "light" }
+    }
+
+    // How the settings print.
+    #test(defaults())["Ada: light, notifications on, sounds on at 50 %, text 15 pt"]
+    fun summary(self) -> str {
+        let n = if self.notifications { "on" } else { "off" }
+        let s = if self.sounds { f"on at {self.volume as int} %" } else { "off" }
+        return f"{self.name}: {self.theme()}, notifications {n}, sounds {s}, text {self.text_size as int} pt"
+    }
+}
+
+// A titled group of rows on a card: a container of the program's own. Its
+// last parameter is a list of views, so a trailing block collects them.
+pub fun section(title: str, rows: [View]) -> View {
+    return vstack(spacing: 6, alignment: .Leading) {
+        text(title)
+            .font(.Headline)
+            .foreground(.SecondaryText)
+        vstack(spacing: 8, alignment: .Leading, children: rows)
+            .padding(12)
+            .fill_width(alignment: .Leading)
+            .background(.Surface)
+            .corner_radius(10)
+    }
+}
+
+// A slider with a label before it and its value after it.
+pub fun labelled_slider(label: str, shown: str, b: ui.Binding<float>, lo: float, hi: float) -> View {
+    return hstack {
+        text(label)
+        slider(b, min: lo, max: hi)
+            .id(label)
+        text(shown)
+            .font(.Caption)
+    }
+}
+
+impl Model<Msg, ()> for Settings {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Name(s) => { self.name = s }
+            Dark(on) => { self.dark = on }
+            Notifications(on) => {
+                self.notifications = on
+                // no notifications, no sounds for them
+                if !on {
+                    self.sounds = false
+                }
+            }
+            Sounds(on) => { self.sounds = on }
+            Volume(x) => { self.volume = x.round() }
+            TextSize(x) => { self.text_size = x.round() }
+            Defaults => {
+                // `self = defaults()` is refused in a struct's method: field by field
+                let d = defaults()
+                self.name = d.name
+                self.dark = d.dark
+                self.notifications = d.notifications
+                self.sounds = d.sounds
+                self.volume = d.volume
+                self.text_size = d.text_size
+            }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        let theme = if self.dark { dark() } else { light() }
+        return vstack(spacing: 16, alignment: .Leading) {
+            hstack {
+                text("Settings")
+                    .font(.Title)
+                spacer()
+                button("Defaults", cx.send(.Defaults))
+                    .button_style(plain)
+                    .disabled(self == defaults())
+            }
+            section("Account") {
+                hstack {
+                    text("Name")
+                    text_field("Your name", cx.bind(self.name, Msg.Name))
+                        .id("name")
+                }
+                if self.name.trim().len() == 0 {
+                    text("A name is needed")
+                        .font(.Caption)
+                        .foreground(.Danger)
+                }
+            }
+            section("Appearance") {
+                toggle("Dark mode", cx.bind(self.dark, Msg.Dark))
+                labelled_slider("Text size", f"{self.text_size as int} pt", cx.bind(self.text_size, Msg.TextSize), 10.0, 24.0)
+            }
+            section("Sound") {
+                toggle("Notifications", cx.bind(self.notifications, Msg.Notifications))
+                toggle("Sounds", cx.bind(self.sounds, Msg.Sounds))
+                    .disabled(!self.notifications)
+                labelled_slider("Volume", f"{self.volume as int} %", cx.bind(self.volume, Msg.Volume), 0.0, 100.0)
+                    .disabled(!self.sounds)
+            }
+        }
+        .padding(20)
+        // the window's own background is the run's theme, so the whole
+        // window is filled with this one's
+        .fill(alignment: .TopLeading)
+        .background(.Window)
+        .theme(theme)
+    }
+}
+
+// Previews (MYLA-1263): `myla preview examples/ui_settings.my` shows one in
+// an editor; a test may call them as any function.
+#preview("Settings", width: 360, height: 520)
+fun settings_preview() -> ui.Preview {
+    return ui.preview(defaults(), ())
+}
+
+#preview("A section", width: 320, height: 140)
+fun section_preview() -> View {
+    return section("Sound") {
+        toggle("Sounds", ui.constant(true))
+        text("Volume 50 %")
+    }
+    .padding(12)
+}
+
+#test
+fun defaults_come_back() {
+    let cx: Context<Msg, ()> = context_for_tests()
+    var s = defaults()
+    let a = s.update(Msg.Notifications(false), cx)
+    assert(!s.sounds)
+    let b = s.update(Msg.Volume(33.4), cx)
+    assert(s.volume == 33.0)
+    let c = s.update(Msg.Defaults, cx)
+    assert(s == defaults())
+}
+
+#test
+async fun a_user_changes_settings() {
+    var app = ui.test(defaults(), ()).size(360, 520)
+    await app.press(ui.by.label("Dark mode"))
+    assert(app.model().dark)
+    await app.press(ui.by.label("Notifications"))
+    assert(!app.model().sounds)
+    assert(app.find(ui.by.label("Sounds")).disabled)
+    // the defaults button takes input now that something changed
+    assert(!app.find(ui.by.label("Defaults")).disabled)
+    await app.press(ui.by.label("Defaults"))
+    assert(app.model() == defaults())
+    await app.type_into(ui.by.id("name"), "!")
+    assert(app.model().name == "Ada!")
+}
+
+#test
+async fun a_slider_moves_by_keys() {
+    var app = ui.test(defaults(), ()).size(360, 520)
+    // a press on a slider sets the value under the pointer, its middle
+    await app.press(ui.by.id("Volume"))
+    assert(app.model().volume == 50.0)
+    await app.key(Key.Right)
+    assert(app.model().volume == 55.0)
+    assert(app.exists(ui.by.text("55 %")))
+}
+
+#main
+async fun main() {
+    let args = process.args()
+    let first: [Msg] = []
+    let o = options().title("Settings").size(360, 520).font_file("tests/burn/data/images/fonts/MylaTestSans.ttf")
+    if args.len() > 1 && args[1] == "show" {
+        match await run_with(defaults(), (), o, first) {
+            Ok(s) => print(s.summary())
+            Err(e) => print(f"no window: {e}")
+        }
+        return
+    }
+    var w = window.headless(360, 520, 1.0)
+    // focus order: the name field, the dark-mode toggle, the text size,
+    // notifications, sounds, the volume (the disabled Defaults is skipped)
+    var lines = ["key tab down", "key tab down", "key space down"]
+    lines.extend(["key tab down", "key tab down", "key tab down", "key tab down", "key left down", "key left down"])
+    for line in lines {
+        if let Ok(e) = window.parse_event(line) {
+            w.inject(e)
+        }
+    }
+    let (end, done) = await run_on(defaults(), (), o, first, w)
+    print(f"{end.summary()}, {done.presented()} pictures")
+}

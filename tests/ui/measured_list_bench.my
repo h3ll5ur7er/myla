@@ -1,0 +1,167 @@
+// A list of 100,000 rows of their own heights (MYLA-1226): rows of one to
+// five lines of wrapped text, measured as they are built, against the same
+// list with one row height (list_bench.my's numbers are that list's). The
+// time to the first frame, a frame per wheel's notch, a jump to the end, an
+// item inserted at the top, and the elements alive. A window of 400 by 300
+// points at scale 2 with the test font. Natively:
+//
+//     build/myla build tests/ui/measured_list_bench.my --stdlib lib -o /tmp/mlb && /tmp/mlb
+
+import std.time as time
+import std.font as font
+import std.fs as fs
+import std.num as num
+import std.process as process
+from std.window import Event, Key, no_modifiers
+from ui.app import Model, Context, Job, Runtime, runtime
+from ui.view import View, Role, text, vstack
+from ui.geometry import rect
+from ui.theme import light
+from ui.element import Element
+from ui.list import list
+
+#derive(Eq)
+struct Item {
+    id: int,
+    name: str,
+}
+
+struct Inbox {
+    items: [Item],
+    measured: bool,
+}
+
+const WORDS: str = "the quick brown fox jumps over the lazy dog while seven wizards quietly hex a jovial bunch of kings and their merry band of vexed jesters in the old hall"
+
+// Item `i`'s text: one to five lines at 400 points.
+fun words(i: int) -> str {
+    let n = 6 + (i % 5) * 11
+    let ws = WORDS.split(" ")
+    var parts: [str] = [f"Item {i}:"]
+    for j in 0..n {
+        parts.push(ws[(i + j) % ws.len()])
+    }
+    return parts.join(" ")
+}
+
+impl Model<str, ()> for Inbox {
+    fun update(var self, msg: str, cx: Context<str, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<str, ()>) -> View {
+        let l = list(self.items, (it) => it.id) { (it) => text(it.name).padding(h: 12, v: 6) }
+            .separators()
+        return if self.measured { l.row_height(estimated: 40) } else { l.row_height(84) }
+    }
+}
+
+fun count(e: Element) -> int {
+    var n = 1
+    for k in e.kids {
+        n += count(k)
+    }
+    return n
+}
+
+fun ms(ns: int64) -> str {
+    return f"{(ns as float) / 1000000.0:.2} ms"
+}
+
+fun scrolled(given: Runtime<Inbox, str, ()>, dy: float) -> (Runtime<Inbox, str, ()>, int64) {
+    var rt = given
+    var ui = rt.ui
+    let acts = ui.handle(rt.nodes, Event.Scroll(0.0, dy), 2.0)
+    rt.ui = ui
+    rt.look_dirty = true
+    let a = time.now_ns()
+    let shown = rt.frame().1.len()
+    return (rt, time.now_ns() - a)
+}
+
+fun measure(f: font.Font, n: int, measured: bool) {
+    var items: [Item] = []
+    for i in 0..n {
+        items.push(Item { id: i, name: words(i) })
+    }
+    let t0 = time.now_ns()
+    var rt: Runtime<Inbox, str, ()> = runtime(Inbox { items: items, measured: measured }, (), light(), Some(f), 800, 600, 2.0)
+    let first = rt.frame().1.len()
+    let t1 = time.now_ns()
+    // the content's height (the scroll bar's) after the first frame, then
+    // as the rows are measured: the thumb drifts by its change
+    var contents: [float] = [content(rt)]
+    rt.ui.scroll.px = 200.0
+    rt.ui.scroll.py = 150.0
+    var frames: [int64] = []
+    var most = 0
+    for i in 0..200 {
+        let (r, dt) = scrolled(rt, if i < 150 { 1.0 } else { -1.0 })
+        rt = r
+        frames.push(dt)
+        most = most.max(count(rt.element))
+        contents.push(content(rt))
+    }
+    var sorted = frames.sorted()
+    // a jump to the end: the wheel far past it
+    let (r1, jump) = scrolled(rt, 10000000.0)
+    rt = r1
+    most = most.max(count(rt.element))
+    contents.push(content(rt))
+    var step = 0.0
+    for i in 1..contents.len() {
+        step = step.max((contents[i] - contents[i - 1]).abs() / contents[i - 1])
+    }
+    let drift = (contents[^1] - contents[0]) / contents[0]
+    let at_end = end_gap(rt)
+    // back up 20 notches, then an item inserted at the top
+    for i in 0..20 {
+        let (r, dt) = scrolled(rt, -1.0)
+        rt = r
+    }
+    var m = rt.model
+    m.items.insert(0, Item { id: n, name: words(3) })
+    rt.model = m
+    rt.model_dirty = true
+    let a = time.now_ns()
+    let shown = rt.frame().1.len()
+    let insert = time.now_ns() - a
+    most = most.max(count(rt.element))
+    let mode = if measured { "measured" } else { "one height" }
+    print(f"{n} rows, {mode}: first frame {ms(t1 - t0)}; a notch: median {ms(sorted[sorted.len() / 2])}, worst {ms(sorted[^1])}; a jump to the end {ms(jump)}; an insert at the top {ms(insert)}; elements alive at most {most}")
+    print(f"  the content {contents[0]:.0} points after the first frame, {contents[^1]:.0} after the scroll and the jump ({drift * 100.0:.2} %), at most {step * 100.0:.3} % a frame; the last row's bottom {at_end:.1} points from the viewport's at the end")
+}
+
+// The list's content height.
+fun content(rt: Runtime<Inbox, str, ()>) -> float {
+    for n in rt.nodes {
+        if n.role == Role.List {
+            return rt.ui.scroll.states.get(n.eid).expect("its state").content.height
+        }
+    }
+    return 0.0
+}
+
+// How far the last row's bottom is from the list's viewport's bottom.
+fun end_gap(rt: Runtime<Inbox, str, ()>) -> float {
+    var list = rect(0.0, 0.0, 0.0, 0.0)
+    var bottom = 0.0
+    for n in rt.nodes {
+        if n.role == Role.List {
+            list = n.rect
+        }
+        if n.role == Role.Row {
+            bottom = bottom.max(n.rect.max_y())
+        }
+    }
+    return bottom - list.max_y()
+}
+
+fun main() {
+    let bytes = fs.read_bytes("tests/burn/data/images/fonts/MylaTestSans.ttf").expect("the test font")
+    let f = font.parse(bytes, 0).expect("a font")
+    let args = process.args()
+    let n = if args.len() > 1 { num.parse_int32(args[1]).unwrap_or(100000) } else { 100000 }
+    measure(f, n, false)
+    measure(f, n, true)
+}

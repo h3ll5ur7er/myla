@@ -1,5 +1,5 @@
-import { StringStream } from '@codemirror/language';
-import { MylaState, token } from './myla-language';
+import { StringStream } from '@codemirror/streamparser';
+import { MylaState, token } from './myla-tokens';
 
 const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ESC[c]);

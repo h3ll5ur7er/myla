@@ -1,0 +1,26 @@
+IMPORT 6 1 "import" end=6:7
+IDENT 6 8 "std" end=6:11
+DOT 6 11 "." end=6:12
+IDENT 6 12 "test" end=6:16
+AS 6 17 "as" end=6:19
+IDENT 6 20 "test" end=6:24
+NEWLINE 7 1 "\\n" end=7:1
+FUN 8 1 "fun" end=8:4
+IDENT 8 5 "main" end=8:9
+LPAREN 8 9 "(" end=8:10
+RPAREN 8 10 ")" end=8:11
+LBRACE 8 12 "{" end=8:13
+NEWLINE 9 1 "\\n" end=9:1
+IDENT 9 5 "test" end=9:9
+DOT 9 9 "." end=9:10
+IDENT 9 10 "expect_eq" end=9:19
+LPAREN 9 19 "(" end=9:20
+INT 9 20 "1" int=1 end=9:21
+PLUS 9 22 "+" end=9:23
+INT 9 24 "1" int=1 end=9:25
+COMMA 9 25 "," end=9:26
+INT 9 27 "3" int=3 end=9:28
+RPAREN 9 28 ")" end=9:29
+NEWLINE 10 1 "\\n" end=10:1
+RBRACE 10 1 "}" end=10:2
+EOF 11 1 "" end=11:1

@@ -9,6 +9,7 @@ import {
   levelProgress,
   newAchievements,
   Progress,
+  readProgress,
   reward,
   streaks,
   totalXp,
@@ -42,8 +43,8 @@ export class ProgressService {
   constructor(private toasts: ToastService) {}
 
   private restore(): Progress {
-    const p = load<Progress | null>(STORE, null);
-    return p && p.version === 1 ? { ...emptyProgress(), ...p } : emptyProgress();
+    // what can be read of it: a damaged value must not break the learn area
+    return readProgress(load<unknown>(STORE, null))?.progress ?? emptyProgress();
   }
 
   private commit(p: Progress): void {
@@ -179,9 +180,10 @@ export class ProgressService {
 
   import(text: string): boolean {
     try {
-      const p = JSON.parse(text) as Progress;
-      if (p.version !== 1 || typeof p.solved !== 'object') return false;
-      this.commit({ ...emptyProgress(), ...p });
+      // a file is taken whole or not at all
+      const r = readProgress(JSON.parse(text));
+      if (!r?.clean) return false;
+      this.commit(r.progress);
       return true;
     } catch {
       return false;

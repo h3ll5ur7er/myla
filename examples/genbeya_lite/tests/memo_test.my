@@ -1,0 +1,120 @@
+// The layout's memo (MYLA-1379: sizes kept across frames by the views'
+// fingerprints) never changes what the app draws: the board run twice on
+// a copy of the fixture, with the memo and without, the same seeded
+// random events given to both (presses, keys, text, wheel turns); after
+// each, the two display lists must be the same, and the pictures too.
+// A board's frames take seconds interpreted, so it runs with
+// `GENBEYA_PICTURES=1` (the burn suite's native run) or
+// `GENBEYA_MEMO_STEPS=n`; tests/ui/memo_test.my checks the memo on both
+// runners. `GENBEYA_MEMO_ROOT` runs it on another board (a copy: it may
+// write), `GENBEYA_MEMO_SEED` with other events.
+
+import std.num as num
+import std.process as process
+import std.random as random
+import std.test as test
+from std.window import Event, Key, Button, Modifiers, modifiers
+import ui
+from ui import TestApp
+from ui.layout import Node, Handler
+from app.model import App, Msg
+from app.headless import driver
+from .fixture import fixture_copy
+
+fun handler_kind(h: Handler) -> int {
+    return match h {
+        Inert => 0
+        Tap(_) => 1
+        Switch(_, _) => 2
+        Edit(_, _) => 3
+        Slide(_, _, _, _) => 4
+        Keys(_) => 5
+        Scroller(_) => 6
+        Row(_) => 7
+    }
+}
+
+// The first difference between two display lists, "" for none.
+fun differs(a: [Node], b: [Node]) -> str {
+    if a.len() != b.len() {
+        return f"{a.len()} nodes against {b.len()}"
+    }
+    for i in 0..a.len() {
+        let x = a[i]
+        let y = b[i]
+        let same = x.eid == y.eid && x.parent == y.parent && x.end == y.end && x.tag == y.tag && x.rect == y.rect && x.clip == y.clip
+            && x.pre == y.pre && x.post == y.post && x.role == y.role && x.label == y.label && x.value == y.value && x.id == y.id
+            && x.disabled == y.disabled && x.hidden == y.hidden && x.focusable == y.focusable && handler_kind(x.handler) == handler_kind(y.handler)
+        if !same {
+            return f"node {i}: {x.tag} {x.rect} \"{x.label}\" against {y.tag} {y.rect} \"{y.label}\""
+        }
+    }
+    return ""
+}
+
+fun setting(name: str, fallback: int) -> int {
+    return num.parse_int32(process.env(name).unwrap_or("")).unwrap_or(fallback)
+}
+
+// A random event in a window of `w` by `h` pixels.
+fun event(r: random.Rng, w: int, h: int) -> (random.Rng, [Event]) {
+    var g = r
+    let x = g.float() * (w as float)
+    let y = g.float() * (h as float)
+    let pick = g.int_in(0, 100)
+    let none = modifiers(false, false, false, false)
+    if pick < 40 {
+        let b = if g.int_in(0, 10) == 0 { Button.Right } else { Button.Left }
+        return (g, [Event.PointerMove(x, y), Event.PointerButton(b, true, x, y), Event.PointerButton(b, false, x, y)])
+    }
+    if pick < 75 {
+        let keys = [Key.Tab, Key.Enter, Key.Escape, Key.Up, Key.Down, Key.Left, Key.Right, Key.Char(' '), Key.Home, Key.End, Key.PageDown]
+        let k = keys[g.int_in(0, keys.len())]
+        let shift = g.int_in(0, 5) == 0
+        let m = modifiers(shift, false, false, false)
+        return (g, [Event.Key(k, m, true), Event.Key(k, m, false)])
+    }
+    if pick < 85 {
+        let words = ["a", "drag", "1307", " "]
+        return (g, [Event.Text(words[g.int_in(0, words.len())])])
+    }
+    if pick < 92 {
+        return (g, [Event.PointerMove(x, y)])
+    }
+    let dys = [1.0, -1.0, 3.0]
+    return (g, [Event.PointerMove(x, y), Event.Scroll(0.0, dys[g.int_in(0, dys.len())])])
+}
+
+#test
+async fun the_board_draws_the_same_with_the_memo_and_without() {
+    let root = process.env("GENBEYA_MEMO_ROOT").unwrap_or("")
+    let board = if root.len() > 0 { root } else { fixture_copy() }
+    let pictures = process.env("GENBEYA_PICTURES").unwrap_or("") == "1"
+    let steps = setting("GENBEYA_MEMO_STEPS", if pictures { 120 } else { 0 })
+    if steps == 0 {
+        return
+    }
+    var on: TestApp<App, Msg, ()> = driver(board, "", 900, 600, 1.0).expect("the board")
+    var off: TestApp<App, Msg, ()> = driver(board, "", 900, 600, 1.0).expect("the board")
+    off.rt.engine.keep = false
+    await on.settle()
+    await off.settle()
+    var r = random.seeded(setting("GENBEYA_MEMO_SEED", 1379) as uint64)
+    for step in 0..steps {
+        let (g, es) = event(r, 900, 600)
+        r = g
+        for e in es {
+            await on.send(e)
+            await off.send(e)
+        }
+        on.fresh()
+        off.fresh()
+        let d = differs(on.rt.nodes, off.rt.nodes)
+        if d.len() > 0 {
+            test.fail(f"step {step} ({es.len()} events): {d}")
+        }
+        if pictures && on.picture() != off.picture() {
+            test.fail(f"step {step}: the pictures differ")
+        }
+    }
+}

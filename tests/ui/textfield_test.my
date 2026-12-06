@@ -1,0 +1,348 @@
+// The text field (MYLA-1186): the caret, selection by keys, clicks and
+// drags, editing by grapheme cluster and by word, horizontal scrolling,
+// the placeholder, the disabled state, the secure field and the caret's
+// blinking on the test clock, each through the test driver's events.
+// Trees and numbers compare on both runners; the pictures of the caret and
+// a selection are in tests/ui/controls_pictures_test.my (natively).
+
+import std.test as t
+from std.window import Event, Key, Button, Modifiers, modifiers, no_modifiers
+import ui
+from ui import by, Model, Context, Job, View, TestApp, vstack, text, text_field, secure_field, Role
+from ui.layout import Node, FieldState, Op
+
+#derive(Eq)
+enum Msg { Name(str), Code(str), Note(str) }
+
+struct Form {
+    name: str,
+    code: str,
+    note: str,
+    edits: int,
+}
+
+impl Model<Msg, ()> for Form {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Name(s) => { self.name = s }
+            Code(s) => { self.code = s }
+            Note(s) => { self.note = s }
+        }
+        self.edits += 1
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 8, alignment: .Leading) {
+            text_field("Your name", cx.bind(self.name, Msg.Name))
+                .id("name")
+            secure_field("Password", cx.bind(self.code, Msg.Code))
+                .id("code")
+            text_field("Locked", cx.bind(self.note, Msg.Note))
+                .id("note")
+                .disabled()
+        }
+        .padding(8)
+        .frame(width: 200)
+    }
+}
+
+fun form() -> Form {
+    return Form { name: "", code: "", note: "", edits: 0 }
+}
+
+fun app() -> TestApp<Form, Msg, ()> {
+    return ui.test(form(), ()).size(240, 160)
+}
+
+fun ctrl() -> Modifiers {
+    return modifiers(false, true, false, false)
+}
+
+fun shift() -> Modifiers {
+    return modifiers(true, false, false, false)
+}
+
+fun ctrl_shift() -> Modifiers {
+    return modifiers(true, true, false, false)
+}
+
+// The node of the element with the id `id`, in the tree as it is now.
+fun node_of(a: TestApp<Form, Msg, ()>, id: str) -> Node {
+    var b = a
+    b.fresh()
+    for n in b.rt.nodes {
+        if n.id == id {
+            return n
+        }
+    }
+    panic(f"no node #{id}")
+}
+
+// The editing state of the field with the id `id`, laid out as it is now.
+fun state(a: TestApp<Form, Msg, ()>, id: str) -> FieldState {
+    var b = a
+    b.fresh()
+    let n = node_of(b, id)
+    return b.rt.ui.fields.get(n.eid).expect(f"no state for #{id}")
+}
+
+// "anchor,caret" of the field `id`.
+fun sel(a: TestApp<Form, Msg, ()>, id: str) -> str {
+    let s = state(a, id)
+    return f"{s.anchor},{s.caret}"
+}
+
+// Whether the frame shown draws the caret in the field `id`: an accent
+// rectangle one point wide inside it.
+fun caret_drawn(a: TestApp<Form, Msg, ()>, id: str) -> bool {
+    var b = a
+    b.fresh()
+    let n = node_of(b, id)
+    for m in b.rt.nodes {
+        if m.parent >= 0 && m.rect.x >= n.rect.x && m.rect.max_x() <= n.rect.max_x() && m.tag == "editor" {
+            for op in m.pre {
+                match op {
+                    Fill(o, _) => {
+                        if o.rect.width == 1.0 {
+                            return true
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    return false
+}
+
+// A press and release at `x` points from the field's left edge, half way
+// down, with the window's scale 1.
+async fun click(a: TestApp<Form, Msg, ()>, id: str, x: float) -> TestApp<Form, Msg, ()> {
+    var b = a
+    let r = b.find(by.id(id)).rect
+    await b.send(Event.PointerMove(r.x + x, r.y + r.height / 2.0))
+    await b.send(Event.PointerButton(Button.Left, true, r.x + x, r.y + r.height / 2.0))
+    await b.send(Event.PointerButton(Button.Left, false, r.x + x, r.y + r.height / 2.0))
+    return b
+}
+
+#test
+async fun typing_puts_the_caret_after_the_text() {
+    var a = app()
+    await a.type_into(by.id("name"), "Hello")
+    t.expect_eq(a.model().name, "Hello")
+    t.expect_eq(sel(a, "name"), "5,5")
+    t.expect(caret_drawn(a, "name"))
+}
+
+#test
+async fun editing_in_the_middle_keeps_the_caret_there() {
+    var a = app()
+    await a.type_into(by.id("name"), "Hello")
+    await a.key(Key.Left)
+    await a.key(Key.Left)
+    await a.send(Event.Text("X"))
+    t.expect_eq(a.model().name, "HelXlo")
+    // the model's new value doesn't move the caret to the end
+    t.expect_eq(sel(a, "name"), "4,4")
+    await a.send(Event.Text("Y"))
+    t.expect_eq(a.model().name, "HelXYlo")
+}
+
+#test
+async fun shift_and_arrows_select_and_typing_replaces_the_selection() {
+    var a = app()
+    await a.type_into(by.id("name"), "Hello")
+    await a.key(Key.Left, shift())
+    await a.key(Key.Left, shift())
+    t.expect_eq(sel(a, "name"), "5,3")
+    await a.send(Event.Text("p!"))
+    t.expect_eq(a.model().name, "Help!")
+    t.expect_eq(sel(a, "name"), "5,5")
+    // an arrow without shift collapses a selection to its side
+    await a.key(Key.Home, shift())
+    t.expect_eq(sel(a, "name"), "5,0")
+    await a.key(Key.Right)
+    t.expect_eq(sel(a, "name"), "5,5")
+    await a.key(Key.Home)
+    t.expect_eq(sel(a, "name"), "0,0")
+    await a.key(Key.End, shift())
+    await a.key(Key.Left)
+    t.expect_eq(sel(a, "name"), "0,0")
+}
+
+#test
+async fun select_all_and_delete() {
+    var a = app()
+    await a.type_into(by.id("name"), "Hello world")
+    await a.key(Key.Char('a'), ctrl())
+    t.expect_eq(sel(a, "name"), "0,11")
+    await a.key(Key.Delete)
+    t.expect_eq(a.model().name, "")
+    await a.send(Event.Text("abc"))
+    await a.key(Key.Char('a'), ctrl())
+    await a.send(Event.Text("z"))
+    t.expect_eq(a.model().name, "z")
+}
+
+#test
+async fun ctrl_moves_and_deletes_by_word() {
+    var a = app()
+    await a.type_into(by.id("name"), "one two, three")
+    await a.key(Key.Left, ctrl())
+    t.expect_eq(sel(a, "name"), "9,9")
+    await a.key(Key.Left, ctrl())
+    t.expect_eq(sel(a, "name"), "4,4")
+    await a.key(Key.Right, ctrl())
+    t.expect_eq(sel(a, "name"), "7,7")
+    await a.key(Key.Right, ctrl_shift())
+    t.expect_eq(sel(a, "name"), "7,14")
+    await a.key(Key.End)
+    await a.key(Key.Backspace, ctrl())
+    t.expect_eq(a.model().name, "one two, ")
+    await a.key(Key.Home)
+    await a.key(Key.Delete, ctrl())
+    t.expect_eq(a.model().name, " two, ")
+}
+
+#test
+async fun backspace_and_delete_go_by_grapheme_cluster() {
+    var a = app()
+    // an e with a combining acute, then a flag: two clusters of 3 and 8 bytes
+    await a.type_into(by.id("name"), "ae\u{301}\u{1F1E9}\u{1F1EA}b")
+    await a.key(Key.Left)
+    await a.key(Key.Backspace)
+    t.expect_eq(a.model().name, "ae\u{301}b")
+    await a.key(Key.Left)
+    t.expect_eq(sel(a, "name"), "1,1")
+    await a.key(Key.Delete)
+    t.expect_eq(a.model().name, "ab")
+}
+
+#test
+async fun a_click_places_the_caret_and_a_drag_selects() {
+    var a = app()
+    await a.type_into(by.id("name"), "Hello world")
+    // the text starts 12 points in (the style's padding)
+    a = await click(a, "name", 12.0)
+    t.expect_eq(sel(a, "name"), "0,0")
+    a = await click(a, "name", 170.0)
+    t.expect_eq(sel(a, "name"), "11,11")
+    // a click between the letters lands on the nearer side
+    let s = state(a, "name")
+    let x5 = s.origin + caret_x(s, 5)
+    let r = a.find(by.id("name")).rect
+    a = await click(a, "name", x5 - r.x + 1.0)
+    t.expect_eq(sel(a, "name"), "5,5")
+    // drag from the start to past the end
+    await a.send(Event.PointerMove(r.x + 12.0, r.y + 10.0))
+    await a.send(Event.PointerButton(Button.Left, true, r.x + 12.0, r.y + 10.0))
+    await a.send(Event.PointerMove(r.x + 60.0, r.y + 10.0))
+    await a.send(Event.PointerMove(r.x + 300.0, r.y + 10.0))
+    await a.send(Event.PointerButton(Button.Left, false, r.x + 300.0, r.y + 10.0))
+    t.expect_eq(sel(a, "name"), "0,11")
+    // shift and a click extend the selection
+    await a.key(Key.Home)
+    await a.send(Event.Key(Key.Shift, shift(), true))
+    a = await click(a, "name", x5 - r.x + 1.0)
+    await a.send(Event.Key(Key.Shift, no_modifiers(), false))
+    t.expect_eq(sel(a, "name"), "0,5")
+}
+
+fun caret_x(s: FieldState, offset: int) -> float {
+    return ui.caret_x(s, offset)
+}
+
+#test
+async fun a_long_text_scrolls_to_keep_the_caret_in_view() {
+    var a = app()
+    await a.type_into(by.id("name"), "The quick brown fox jumps over the lazy dog")
+    let s = state(a, "name")
+    let r = a.find(by.id("name")).rect
+    t.expect(s.scroll > 0.0)
+    // the caret is inside the field
+    let cx = s.origin + caret_x(s, s.caret)
+    t.expect(cx > r.x && cx < r.max_x())
+    await a.key(Key.Home)
+    t.expect(state(a, "name").scroll == 0.0)
+    await a.key(Key.End)
+    t.expect(state(a, "name").scroll == s.scroll)
+    // deleting the end scrolls back: no space left empty on the right
+    await a.key(Key.Char('a'), ctrl())
+    await a.send(Event.Text("short"))
+    t.expect(state(a, "name").scroll == 0.0)
+}
+
+#test
+async fun the_placeholder_and_the_tree() {
+    var a = app()
+    t.expect_eq(a.tree(), "vstack\n  field \"Your name\" #name\n  field \"Password\" #code\n  field \"Locked\" #note [disabled]")
+    await a.type_into(by.id("name"), "Ada")
+    t.expect_eq(a.find(by.id("name")).value, "Ada")
+    t.expect_eq(a.count(by.role(Role.TextField)), 3)
+    t.expect(a.exists(by.text("Ada")))
+}
+
+#test
+async fun a_disabled_field_takes_no_input_and_no_focus() {
+    var a = app()
+    await a.type_into(by.id("note"), "x")
+    t.expect_eq(a.model().note, "")
+    t.expect(!a.find(by.id("note")).focused)
+    await a.key(Key.Tab)
+    await a.key(Key.Tab)
+    await a.key(Key.Tab)
+    t.expect(a.find(by.id("name")).focused)
+}
+
+#test
+async fun a_secure_field_shows_dots() {
+    var a = app()
+    await a.type_into(by.id("code"), "s3cret")
+    t.expect_eq(a.model().code, "s3cret")
+    // the tree doesn't show the text
+    t.expect_eq(a.find(by.id("code")).value, "••••••")
+    t.expect(!a.exists(by.text("s3cret")))
+    // words aren't told apart: ctrl and an arrow go to the end
+    await a.key(Key.Left, ctrl())
+    t.expect_eq(sel(a, "code"), "0,0")
+    await a.key(Key.Right)
+    await a.key(Key.Right)
+    await a.key(Key.Backspace)
+    t.expect_eq(a.model().code, "scret")
+}
+
+#test
+async fun the_caret_blinks_on_the_test_clock() {
+    var a = app()
+    await a.type_into(by.id("name"), "Hi")
+    a.advance(100)
+    t.expect(caret_drawn(a, "name"))
+    a.advance(500)
+    t.expect(!caret_drawn(a, "name"))
+    a.advance(530)
+    t.expect(caret_drawn(a, "name"))
+    a.advance(530)
+    t.expect(!caret_drawn(a, "name"))
+    // typing shows it again at once
+    await a.send(Event.Text("!"))
+    a.advance(10)
+    t.expect(caret_drawn(a, "name"))
+    // no caret while a selection shows, nor in a field without focus
+    await a.key(Key.Left, shift())
+    t.expect(!caret_drawn(a, "name"))
+    await a.key(Key.Tab)
+    t.expect(!caret_drawn(a, "name"))
+}
+
+#test
+async fun control_characters_are_not_typed() {
+    var a = app()
+    await a.type_into(by.id("name"), "a\tb\nc\u{7f}")
+    t.expect_eq(a.model().name, "abc")
+    // ctrl+x cuts what is selected (MYLA-1215; tests/ui/clipboard_test.my)
+    await a.key(Key.Char('a'), ctrl())
+    await a.key(Key.Char('x'), ctrl())
+    t.expect_eq(a.model().name, "")
+}

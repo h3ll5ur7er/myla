@@ -1,0 +1,17 @@
+HASH 4 1 "#" end=4:2
+IDENT 4 2 "allow" end=4:7
+LPAREN 4 7 "(" end=4:8
+IDENT 4 8 "primitive" end=4:17
+LPAREN 4 17 "(" end=4:18
+IDENT 4 18 "__load64" end=4:26
+RPAREN 4 26 ")" end=4:27
+RPAREN 4 27 ")" end=4:28
+NEWLINE 5 1 "\\n" end=5:1
+FUN 5 1 "fun" end=5:4
+IDENT 5 5 "main" end=5:9
+LPAREN 5 9 "(" end=5:10
+RPAREN 5 10 ")" end=5:11
+LBRACE 5 12 "{" end=5:13
+NEWLINE 6 1 "\\n" end=6:1
+RBRACE 6 1 "}" end=6:2
+EOF 7 1 "" end=7:1

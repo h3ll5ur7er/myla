@@ -39,6 +39,15 @@ test("slugs as GitHub makes them", () => {
   assert.equal(slugify("Function types"), "function-types");
   assert.equal(slugify("`Option` and `Result`!"), "option-and-result");
   assert.equal(slugify("D89: async/await"), "d89-asyncawait");
+  // GitHub keeps an underscore (MYLA-799)
+  assert.equal(slugify("#track_caller"), "track_caller");
+  assert.equal(slugify("`max_output`"), "max_output");
+});
+
+test("a module's wiki page links to its reference only when the site has one (MYLA-799)", () => {
+  const p = { ...pages, byPath: new Set([...pages.byPath, "Language/Standard-library/Rt"]), modules: new Set(["json"]) };
+  assert.equal(wikiHref("Language/Standard-library/Json#Values", p), "/reference/json#values");
+  assert.equal(wikiHref("Language/Standard-library/Rt", p), `${BLOB}/docs/Language/Standard-library/Rt.md`);
 });
 
 test("a myla block: its output and its kind", () => {

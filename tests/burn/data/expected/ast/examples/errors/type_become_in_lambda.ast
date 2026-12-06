@@ -1,0 +1,2 @@
+(fun "count" [(param "n" (tref "int" []))] (tref "int" []) (block [(return (name "n"))]) [] [] nil false)
+(fun "main" [] nil (block [(vardecl "let" "f" nil (lambda [(param "n" (tref "int" []))] nil (block [(become (call (name "count") [(binary "-" (name "n") (int 1 nil false))]))]))) (exprstmt (call (name "print") [(call (name "f") [(int 2 nil false)])]))]) [] [] nil false)

@@ -1,0 +1,31 @@
+IMPORT 6 1 "import" end=6:7
+IDENT 6 8 "std" end=6:11
+DOT 6 11 "." end=6:12
+IDENT 6 12 "imgproc" end=6:19
+AS 6 20 "as" end=6:22
+IDENT 6 23 "imgproc" end=6:30
+NEWLINE 7 1 "\\n" end=7:1
+FUN 8 1 "fun" end=8:4
+IDENT 8 5 "main" end=8:9
+LPAREN 8 9 "(" end=8:10
+RPAREN 8 10 ")" end=8:11
+LBRACE 8 12 "{" end=8:13
+NEWLINE 9 1 "\\n" end=9:1
+LET 9 5 "let" end=9:8
+IDENT 9 9 "k" end=9:10
+ASSIGN 9 11 "=" end=9:12
+IDENT 9 13 "imgproc" end=9:20
+DOT 9 20 "." end=9:21
+IDENT 9 21 "kernel" end=9:27
+LPAREN 9 27 "(" end=9:28
+INT 9 28 "2" int=2 end=9:29
+COMMA 9 29 "," end=9:30
+INT 9 31 "2" int=2 end=9:32
+COMMA 9 32 "," end=9:33
+LBRACKET 9 34 "[" end=9:35
+FLOAT 9 35 "1.0f32" suf=f32 end=9:41
+RBRACKET 9 41 "]" end=9:42
+RPAREN 9 42 ")" end=9:43
+NEWLINE 10 1 "\\n" end=10:1
+RBRACE 10 1 "}" end=10:2
+EOF 11 1 "" end=11:1

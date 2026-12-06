@@ -1,0 +1,56 @@
+// A paste of 1 MB into the text editor (MYLA-1215), natively: the event
+// (the clipboard read from the test driver's headless window, the text
+// spliced into the lines, the binding's action), the frame after it, and
+// a keystroke after it. `build/myla run tests/ui/paste_bench.my --stdlib
+// lib` from the repository's root; not a test.
+
+import std.time as time
+import std.num as num
+from std.window import Event, Key, Modifiers
+import ui
+from ui import Model, Context, Job, View, Role, by, text_editor
+
+struct Notes {
+    text: str,
+}
+
+impl Model<str, ()> for Notes {
+    fun update(var self, msg: str, cx: Context<str, ()>) -> [Job] {
+        self.text = msg
+        return []
+    }
+
+    fun body(self, cx: Context<str, ()>) -> View {
+        return text_editor(cx.bind(self.text, (s: str) => s)).line_numbers().id("notes")
+    }
+}
+
+fun ms(ns: int64) -> str {
+    return num.format_float((ns as float) / 1000000.0)
+}
+
+#main
+async fun main() {
+    var sb = StringBuilder()
+    var i = 0
+    while sb.len() < 1000000 {
+        sb.append(f"Line {i} of prose that goes on for a while, like a paragraph.\n")
+        i += 1
+    }
+    let big = sb.build()
+    var a = ui.test(Notes { text: "start" }, ()).size(700, 500).scale(2.0)
+    let f0 = a.picture()
+    await a.press(by.role(Role.TextArea))
+    await a.set_clipboard(big)
+    let ctrl = Modifiers { shift: false, ctrl: true, alt: false, meta: false }
+    let t0 = time.now_ns()
+    await a.key(.Char('v'), ctrl)
+    let t1 = time.now_ns()
+    let f1 = a.picture()
+    let t2 = time.now_ns()
+    await a.send(Event.Text("x"))
+    let t3 = time.now_ns()
+    let f2 = a.picture()
+    let t4 = time.now_ns()
+    print(f"pasted {big.len()} bytes, {i} lines: the event {ms(t1 - t0)} ms, its frame {ms(t2 - t1)} ms; a keystroke after it {ms(t3 - t2)} ms, its frame {ms(t4 - t3)} ms; the model holds {a.model().text.len()} bytes")
+}

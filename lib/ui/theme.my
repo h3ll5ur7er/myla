@@ -1,0 +1,230 @@
+// The theme: tokens a view names by role (MYLA-1182, docs/Architecture/UI.md,
+// docs/Project/GUI-plan/Styling.md). A view never holds a colour or a size
+// of its own unless it asks for one: it says `.Accent` or `.Title`, and the
+// theme in its environment gives the value. Light and dark are two themes;
+// a theme is data, read from TOML with `theme_from_toml`.
+
+import std.image as image
+import std.toml as toml
+
+// A colour by its role, or a literal one (0 to 255 a channel).
+#derive(Eq, Hash)
+pub enum Color {
+    Window
+    Surface
+    Control
+    Text
+    SecondaryText
+    Accent
+    OnAccent
+    Border
+    Separator
+    Danger
+    Success
+    Shadow
+    Clear
+    Rgb(int, int, int)
+    Rgba(int, int, int, int)
+}
+
+// A text style by its role, or a size in points.
+#derive(Eq, Hash)
+pub enum Font {
+    LargeTitle
+    Title
+    Headline
+    Body
+    Callout
+    Caption
+    Size(int)
+}
+
+// The colours of a theme, as `#rrggbb` or `#rrggbbaa`.
+#derive(Eq, Hash, Toml)
+pub struct Colors {
+    window: str,
+    surface: str,
+    control: str,
+    text: str,
+    secondary_text: str,
+    accent: str,
+    on_accent: str,
+    border: str,
+    separator: str,
+    danger: str,
+    success: str,
+    shadow: str,
+}
+
+// The text styles' sizes in points, and the lines' height as a
+// percentage of the font's.
+#derive(Eq, Hash, Toml)
+pub struct TextStyles {
+    large_title: int,
+    title: int,
+    headline: int,
+    body: int,
+    callout: int,
+    caption: int,
+    line_height: int,
+}
+
+// The spacing scale, in points.
+#derive(Eq, Hash, Toml)
+pub struct Spacing {
+    xs: int,
+    s: int,
+    m: int,
+    l: int,
+    xl: int,
+}
+
+// Corner radii, in points.
+#derive(Eq, Hash, Toml)
+pub struct Radii {
+    control: int,
+    card: int,
+}
+
+// A control's sizes: its padding across and down, its least height.
+#derive(Eq, Hash, Toml)
+pub struct ControlSizes {
+    padding_h: int,
+    padding_v: int,
+    min_height: int,
+    field_width: int,
+}
+
+// A theme: every token a view can name.
+#derive(Eq, Hash, Toml)
+pub struct Theme {
+    name: str,
+    colors: Colors,
+    text: TextStyles,
+    spacing: Spacing,
+    radius: Radii,
+    control: ControlSizes,
+}
+
+fun text_styles() -> TextStyles {
+    return TextStyles { large_title: 28, title: 22, headline: 15, body: 15, callout: 14, caption: 12, line_height: 100 }
+}
+
+fun spacing() -> Spacing {
+    return Spacing { xs: 2, s: 4, m: 8, l: 16, xl: 24 }
+}
+
+fun radii() -> Radii {
+    return Radii { control: 6, card: 10 }
+}
+
+fun control_sizes() -> ControlSizes {
+    return ControlSizes { padding_h: 12, padding_v: 6, min_height: 28, field_width: 160 }
+}
+
+// Myla's light theme, the default.
+pub fun light() -> Theme {
+    return Theme {
+        name: "light",
+        colors: Colors {
+            window: "#f5f5f7", surface: "#ffffff", control: "#e5e5ea", text: "#1c1c1e", secondary_text: "#6e6e73",
+            accent: "#0a64d8", on_accent: "#ffffff", border: "#c7c7cc", separator: "#d1d1d6",
+            danger: "#d70015", success: "#248a3d", shadow: "#00000040",
+        },
+        text: text_styles(), spacing: spacing(), radius: radii(), control: control_sizes(),
+    }
+}
+
+// Myla's dark theme.
+pub fun dark() -> Theme {
+    return Theme {
+        name: "dark",
+        colors: Colors {
+            window: "#1c1c1e", surface: "#2c2c2e", control: "#3a3a3c", text: "#f2f2f7", secondary_text: "#a1a1a6",
+            accent: "#409cff", on_accent: "#000000", border: "#48484a", separator: "#38383a",
+            danger: "#ff6961", success: "#30d158", shadow: "#00000080",
+        },
+        text: text_styles(), spacing: spacing(), radius: radii(), control: control_sizes(),
+    }
+}
+
+// A theme read from TOML (every key named, as `light()` would write it
+// with `theme_to_toml`), or why not.
+#test("name = 1")[Err("theme: expected a string, found the integer 1")]
+pub fun theme_from_toml(text: str) -> Result<Theme, str> {
+    return match toml.decode<Theme>(text) {
+        Ok(t) => Ok(t)
+        Err(e) => Err(f"theme: {e.message()}")
+    }
+}
+
+// A theme as TOML.
+pub fun theme_to_toml(t: Theme) -> str {
+    return match toml.encode(t) {
+        Ok(s) => s
+        Err(e) => panic(f"theme_to_toml: {e.message()}")
+    }
+}
+
+// A colour of the form `#rrggbb` or `#rrggbbaa`; magenta for anything else,
+// so a mistake shows.
+#test("#0a64d8")[image.rgb(10u8, 100u8, 216u8)]
+#test("blue")[image.rgb(255u8, 0u8, 255u8)]
+pub fun hex(s: str) -> image.Color {
+    return image.parse_color(s).unwrap_or(image.rgb(255u8, 0u8, 255u8))
+}
+
+fun channel(v: int) -> uint8 {
+    return v.clamp(0, 255) as uint8
+}
+
+impl Theme {
+    // The colour a role has in this theme.
+    #test(light(), Color.Accent)[image.rgb(10u8, 100u8, 216u8)]
+    #test(light(), Color.Rgb(1, 2, 300))[image.rgb(1u8, 2u8, 255u8)]
+    #test(dark(), Color.Clear)[image.rgba(0u8, 0u8, 0u8, 0u8)]
+    fun color(self, c: Color) -> image.Color {
+        // the fields read where they are: a copy of `colors` holds twelve
+        // strings (MYLA-1379)
+        return match c {
+            Window => hex(self.colors.window)
+            Surface => hex(self.colors.surface)
+            Control => hex(self.colors.control)
+            Text => hex(self.colors.text)
+            SecondaryText => hex(self.colors.secondary_text)
+            Accent => hex(self.colors.accent)
+            OnAccent => hex(self.colors.on_accent)
+            Border => hex(self.colors.border)
+            Separator => hex(self.colors.separator)
+            Danger => hex(self.colors.danger)
+            Success => hex(self.colors.success)
+            Shadow => hex(self.colors.shadow)
+            Clear => image.rgba(0u8, 0u8, 0u8, 0u8)
+            Rgb(r, g, b) => image.rgb(channel(r), channel(g), channel(b))
+            Rgba(r, g, b, a) => image.rgba(channel(r), channel(g), channel(b), channel(a))
+        }
+    }
+
+    // A text style's size in points.
+    #test(light(), Font.Title)[22]
+    #test(light(), Font.Size(9))[9]
+    fun size_of(self, f: Font) -> int {
+        let t = self.text
+        return match f {
+            LargeTitle => t.large_title
+            Title => t.title
+            Headline => t.headline
+            Body => t.body
+            Callout => t.callout
+            Caption => t.caption
+            Size(n) => n
+        }
+    }
+}
+
+#test
+fun a_theme_goes_through_toml() {
+    let back = theme_from_toml(theme_to_toml(dark()))
+    assert(back == Ok(dark()))
+    assert(theme_from_toml(theme_to_toml(light())) == Ok(light()))
+}

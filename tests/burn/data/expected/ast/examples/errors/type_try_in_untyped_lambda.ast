@@ -1,0 +1,2 @@
+(fun "half" [(param "x" (tref "int" []))] (tref "Option" [(tref "int" [])]) (block [(return (call (name "Some") [(binary "/" (name "x") (int 2 nil false))]))]) [] [] nil false)
+(fun "main" [] nil (block [(vardecl "let" "g" nil (lambda [(param "x" (tref "int" []))] nil (call (name "Some") [(binary "+" (try (call (name "half") [(name "x")])) (int 1 nil false))])))]) [] [] nil false)

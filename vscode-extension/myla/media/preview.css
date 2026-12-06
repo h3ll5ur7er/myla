@@ -1,0 +1,220 @@
+/* The preview page (src/preview/html.ts): VS Code's theme variables, with
+   fallbacks for a page shown outside VS Code (the browser test). */
+:root {
+  --bg: var(--vscode-editor-background, #ffffff);
+  --fg: var(--vscode-foreground, #3b3b3b);
+  --muted: var(--vscode-descriptionForeground, #717171);
+  --bar-bg: var(--vscode-editorWidget-background, var(--vscode-sideBar-background, #f3f3f3));
+  --border: var(--vscode-panel-border, var(--vscode-widget-border, #e5e5e5));
+  --input-bg: var(--vscode-dropdown-background, #ffffff);
+  --input-fg: var(--vscode-dropdown-foreground, #3b3b3b);
+  --input-border: var(--vscode-dropdown-border, #cecece);
+  --focus: var(--vscode-focusBorder, #005fb8);
+  --button-bg: var(--vscode-button-secondaryBackground, #e5e5e5);
+  --button-fg: var(--vscode-button-secondaryForeground, #3b3b3b);
+  --button-hover: var(--vscode-button-secondaryHoverBackground, #cccccc);
+  --error-bg: var(--vscode-inputValidation-errorBackground, #f2dede);
+  --error-fg: var(--vscode-errorForeground, #a1260d);
+  --error-border: var(--vscode-inputValidation-errorBorder, #be1100);
+  --link: var(--vscode-textLink-foreground, #005fb8);
+  --font: var(--vscode-font-family, system-ui, -apple-system, "Segoe UI", sans-serif);
+  --font-size: var(--vscode-font-size, 13px);
+  --mono: var(--vscode-editor-font-family, ui-monospace, monospace);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font);
+  font-size: var(--font-size);
+  overflow: hidden;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  padding: 4px 8px;
+  background: var(--bar-bg);
+  border-bottom: 1px solid var(--border);
+  flex: none;
+}
+
+.toolbar select,
+.toolbar input,
+.toolbar button {
+  font: inherit;
+  color: var(--input-fg);
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  border-radius: 2px;
+  height: 24px;
+  padding: 0 4px;
+  min-width: 0;
+}
+
+.toolbar select {
+  max-width: 16em;
+}
+
+.toolbar select:disabled {
+  opacity: 1;
+}
+
+.toolbar input {
+  width: 5.5em;
+}
+
+.toolbar button {
+  color: var(--button-fg);
+  background: var(--button-bg);
+  border-color: transparent;
+  width: 28px;
+  cursor: pointer;
+}
+
+.toolbar button:hover {
+  background: var(--button-hover);
+}
+
+.toolbar :focus-visible {
+  outline: 1px solid var(--focus);
+  outline-offset: -1px;
+}
+
+.custom {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.custom[hidden] {
+  display: none;
+}
+
+.status {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.status[data-kind="error"] {
+  color: var(--error-fg);
+}
+
+.stage {
+  flex: 1;
+  overflow: auto;
+  padding: 12px;
+  position: relative;
+}
+
+.frame {
+  position: relative;
+  display: inline-block;
+  line-height: 0;
+  outline: 1px solid var(--border);
+}
+
+.frame.focused {
+  outline-color: var(--focus);
+}
+
+canvas {
+  display: block;
+  /* the backing store is the picture's pixels and its CSS size the points:
+     at a scale equal to the devicePixelRatio, one pixel is one device pixel */
+  touch-action: none;
+}
+
+.frame.dimmed canvas {
+  opacity: 0.5;
+  filter: grayscale(0.4);
+}
+
+/* the focus target that turns keys into key and text messages: off screen
+   for the eye, but focusable, so input methods and dead keys work */
+.keys {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  padding: 0;
+  border: 0;
+  resize: none;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.error {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  /* over the picture, but within the panel when the picture is wider */
+  width: max-content;
+  max-width: min(calc(100% - 16px), calc(100vw - 48px));
+  max-height: calc(100% - 16px);
+  overflow: auto;
+  line-height: 1.4;
+  padding: 8px 10px;
+  background: var(--error-bg);
+  color: var(--fg);
+  border: 1px solid var(--error-border);
+  border-radius: 3px;
+  min-width: 220px;
+}
+
+/* no picture yet (a first build failed): the error stands on its own */
+.frame.nopicture {
+  display: block;
+  outline: none;
+}
+
+.frame.nopicture .error {
+  position: static;
+  max-height: none;
+}
+
+.error[hidden],
+.empty[hidden],
+[hidden] {
+  display: none;
+}
+
+.error-message {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.error-place {
+  display: inline-block;
+  margin-top: 4px;
+  color: var(--link);
+}
+
+.error-detail {
+  margin: 6px 0 0;
+  font-family: var(--mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.empty {
+  color: var(--muted);
+  padding: 8px 0;
+}

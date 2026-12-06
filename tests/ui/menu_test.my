@@ -1,0 +1,252 @@
+// Menus (MYLA-1303, MYLA-1217): a menu button's menu below it, a context
+// menu at the pointer or from the menu key, a submenu beside its item, a
+// menu-style picker; the pointer and the keys (arrows, Home, End, Enter,
+// Escape, Right and Left, letters typed); roles in the semantic tree.
+// Trees and numbers on both runners.
+
+import std.test as t
+from std.window import Key, Event, Button, modifiers
+import ui
+from ui import by, Model, Context, Job, View, Role, vstack, hstack, text, button, picker, menu_button, item, separator, submenu, menu_picker
+
+#derive(Eq)
+enum Msg { Did(str), Size(str) }
+
+struct Doc {
+    did: [str],
+    size: str,
+    locked: bool,
+}
+
+impl Model<Msg, ()> for Doc {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Did(s) => { self.did.push(s) }
+            Size(s) => { self.size = s }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 8, alignment: .Leading) {
+            hstack {
+                menu_button("File") {
+                    item("New", cx.send(.Did("new")))
+                    item("Open", cx.send(.Did("open")))
+                    separator()
+                    item("Lock", cx.send(.Did("lock"))).disabled(self.locked)
+                    submenu("Export") {
+                        item("PDF", cx.send(.Did("pdf")))
+                        item("PNG", cx.send(.Did("png")))
+                    }
+                    item("Print", cx.send(.Did("print")))
+                }
+                .id("file")
+                button("Other", cx.send(.Did("other"))).id("other")
+            }
+            text("A note")
+                .id("note")
+                .context_menu() {
+                    item("Rename", cx.send(.Did("rename")))
+                    item("Delete", cx.send(.Did("delete")))
+                }
+            button("Row", cx.send(.Did("row")))
+                .id("row")
+                .context_menu() {
+                    item("Copy", cx.send(.Did("copy")))
+                }
+            picker("Size", cx.bind(self.size, Msg.Size), ["Small", "Medium", "Large"], (s) => s)
+                .picker_style(menu_picker)
+                .id("size")
+        }
+        .padding(10)
+        .frame(max_width: ui.INFINITY, max_height: ui.INFINITY, alignment: .TopLeading)
+    }
+}
+
+fun doc() -> Doc {
+    return Doc { did: [], size: "Medium", locked: true }
+}
+
+fun last(a: [str]) -> str {
+    return if a.len() > 0 { a[a.len() - 1] } else { "" }
+}
+
+#test
+async fun a_menu_button_opens_its_menu_below_it() {
+    var app = ui.test(doc(), ())
+    t.expect(!app.exists(by.role(Role.Menu)))
+    await app.press(by.label("File"))
+    let b = app.find(by.label("File")).rect
+    let menu = app.find(by.role(Role.Menu))
+    t.expect(menu.rect.y >= b.y + b.height)
+    t.expect_eq(menu.rect.x, b.x)
+    t.expect_eq(app.count(by.role(Role.MenuItem)), 5)
+    // opened by the pointer: no item is highlighted yet
+    t.expect(!app.find(by.label("New")).focused)
+    t.expect(app.find(by.label("Lock")).disabled)
+}
+
+#test
+async fun pressing_an_item_fires_it_and_closes_the_menu() {
+    var app = ui.test(doc(), ())
+    await app.press(by.label("File"))
+    await app.press(by.label("Open"))
+    t.expect_eq(last(app.model().did), "open")
+    t.expect(!app.exists(by.role(Role.Menu)))
+    t.expect(app.find(by.label("File")).focused)
+    // a disabled item does nothing and keeps the menu open
+    await app.press(by.label("File"))
+    await app.press(by.label("Lock"))
+    t.expect_eq(app.model().did.len(), 1)
+    t.expect(app.exists(by.role(Role.Menu)))
+}
+
+#test
+async fun the_button_again_or_a_press_outside_closes_it() {
+    var app = ui.test(doc(), ())
+    await app.press(by.label("File"))
+    await app.press(by.label("File"))
+    t.expect(!app.exists(by.role(Role.Menu)))
+    await app.press(by.label("File"))
+    await app.press(by.id("other"))
+    t.expect(!app.exists(by.role(Role.Menu)))
+    // the press that closed it did nothing else
+    t.expect_eq(app.model().did.len(), 0)
+}
+
+#test
+async fun the_keys_open_move_and_fire() {
+    var app = ui.test(doc(), ())
+    await app.key(.Tab)
+    t.expect(app.find(by.label("File")).focused)
+    await app.key(.Enter)
+    // opened by the keys: the first item is focused
+    t.expect(app.find(by.label("New")).focused)
+    await app.key(.Down)
+    t.expect(app.find(by.label("Open")).focused)
+    // the disabled item is passed over
+    await app.key(.Down)
+    t.expect(app.find(by.label("Export")).focused)
+    await app.key(.End)
+    t.expect(app.find(by.label("Print")).focused)
+    await app.key(.Down)
+    t.expect(app.find(by.label("New")).focused)
+    await app.key(.Up)
+    t.expect(app.find(by.label("Print")).focused)
+    await app.key(.Home)
+    t.expect(app.find(by.label("New")).focused)
+    await app.key(.Enter)
+    t.expect_eq(last(app.model().did), "new")
+    t.expect(!app.exists(by.role(Role.Menu)))
+    t.expect(app.find(by.label("File")).focused)
+    // Down opens a menu button's menu too, and Escape closes it
+    await app.key(.Down)
+    t.expect(app.exists(by.role(Role.Menu)))
+    await app.key(.Escape)
+    t.expect(!app.exists(by.role(Role.Menu)))
+    t.expect(app.find(by.label("File")).focused)
+}
+
+#test
+async fun letters_typed_find_an_item() {
+    var app = ui.test(doc(), ())
+    await app.key(.Tab)
+    await app.key(.Enter)
+    await app.send(Event.Text("p"))
+    t.expect(app.find(by.label("Print")).focused)
+    await app.key(.Escape)
+    await app.key(.Enter)
+    await app.send(Event.Text("e"))
+    t.expect(app.find(by.label("Export")).focused)
+}
+
+#test
+async fun a_submenu_opens_beside_its_item() {
+    var app = ui.test(doc(), ()).size(480, 300)
+    await app.press(by.label("File"))
+    await app.hover(by.label("Export"))
+    t.expect_eq(app.count(by.role(Role.Menu)), 2)
+    let it = app.find(by.label("Export")).rect
+    t.expect(app.find(by.label("PDF")).rect.x >= it.x + it.width)
+    await app.press(by.label("PNG"))
+    t.expect_eq(last(app.model().did), "png")
+    t.expect(!app.exists(by.role(Role.Menu)))
+    // with the keys: Right opens it, Left closes it
+    await app.key(.Enter)
+    await app.key(.Down)
+    await app.key(.Down)
+    t.expect(app.find(by.label("Export")).focused)
+    await app.key(.Right)
+    t.expect(app.find(by.label("PDF")).focused)
+    await app.key(.Left)
+    t.expect_eq(app.count(by.role(Role.Menu)), 1)
+    t.expect(app.find(by.label("Export")).focused)
+    // hovering another item closes the submenu
+    await app.key(.Right)
+    await app.hover(by.label("New"))
+    t.expect_eq(app.count(by.role(Role.Menu)), 1)
+}
+
+#test
+async fun a_context_menu_opens_at_the_pointer() {
+    var app = ui.test(doc(), ())
+    // the primary button does nothing there
+    await app.press(by.id("note"))
+    t.expect(!app.exists(by.role(Role.Menu)))
+    await app.secondary_press(by.id("note"))
+    let n = app.find(by.id("note")).rect
+    let menu = app.find(by.role(Role.Menu)).rect
+    t.expect_eq(menu.x, (n.x + n.width / 2.0).round())
+    t.expect_eq(menu.y, (n.y + n.height / 2.0).round())
+    await app.press(by.label("Delete"))
+    t.expect_eq(last(app.model().did), "delete")
+}
+
+#test
+async fun the_menu_key_opens_the_context_menu_around_the_focus() {
+    var app = ui.test(doc(), ())
+    // the note takes no focus: the menu key where the focus is in nothing
+    await app.key(.Unknown(65383))
+    t.expect(!app.exists(by.role(Role.Menu)))
+    // a row that takes focus: the menu key opens its menu below it, the
+    // first item focused; shift+F10 does the same
+    await app.key(.Tab)
+    await app.key(.Tab)
+    await app.key(.Tab)
+    t.expect(app.find(by.id("row")).focused)
+    await app.key(.Unknown(65383))
+    t.expect(app.find(by.label("Copy")).focused)
+    let r = app.find(by.id("row")).rect
+    t.expect(app.find(by.role(Role.Menu)).rect.y >= r.y + r.height)
+    await app.key(.Escape)
+    t.expect(app.find(by.id("row")).focused)
+    await app.key(.F(10), modifiers(true, false, false, false))
+    t.expect(app.find(by.label("Copy")).focused)
+    await app.key(.Enter)
+    t.expect_eq(last(app.model().did), "copy")
+}
+
+#test
+async fun a_menu_picker_shows_the_choice_and_opens_a_menu() {
+    var app = ui.test(doc(), ())
+    t.expect_eq(app.find(by.id("size")).value, "Medium")
+    await app.press(by.text("Medium"))
+    t.expect_eq(app.find(by.within(by.role(Role.Menu), by.label("Medium"))).value, "checked")
+    await app.press(by.label("Large"))
+    t.expect_eq(app.model().size, "Large")
+    t.expect(!app.exists(by.role(Role.Menu)))
+    // the keys: the arrows still choose, Enter opens
+    await app.key(.Tab)
+    await app.key(.Tab)
+    await app.key(.Tab)
+    await app.key(.Tab)
+    t.expect(app.find(by.id("size")).focused)
+    await app.key(.Up)
+    t.expect_eq(app.model().size, "Medium")
+    await app.key(.Enter)
+    t.expect(app.exists(by.role(Role.Menu)))
+    await app.key(.Home)
+    await app.key(.Enter)
+    t.expect_eq(app.model().size, "Small")
+}

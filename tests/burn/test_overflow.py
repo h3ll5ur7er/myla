@@ -1,7 +1,7 @@
 """Burn tests: integer overflow (D175, MYLA-395). `+`, `-`, `*`, unary `-` and
 the signed minimum divided by -1 trap with `integer overflow`, and a shift whose
 count isn't below the width with `shift amount out of range`, where overflow is
-checked: the interpreter (`myla run`), `myla build --checked`, and `myla test`
+checked: the interpreter (`myla interp`), `myla build --checked`, and `myla test`
 interpreted and natively. A plain `myla build` wraps (D4), and the
 `wrapping_*` methods wrap everywhere. On every target (MYLA_TEST_TARGET)."""
 import os
@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 from tests.burn._native import (CAN_BUILD_NATIVE, SKIP_REASON, TEST_TARGET, run_argv, selfhost_run, target_flags,
-                                write_program)
+                                shown, write_program, READS_X86, X86_REASON)
 from tests.burn._tools import STDLIB_ROOT, selfhost_tool
 
 _RUN_MJS = os.path.join(os.path.dirname(STDLIB_ROOT), "tools", "wasm", "run.mjs")
@@ -321,6 +321,7 @@ class TestOverflow(unittest.TestCase):
                 self.assertEqual((code, err.split("\n")[0]), (1, f"runtime error: {OVER}"))
                 k += 1
 
+    @unittest.skipUnless(READS_X86, X86_REASON)
     def test_64_bit_checks_take_the_flags(self):
         # MYLA-430 (M27): a checked 64-bit `*` divided to find an overflow
         # (std.rt's `mul_overflows_i64`); now the target's flags, or on
@@ -367,6 +368,22 @@ class TestOverflow(unittest.TestCase):
             if CAN_BUILD_NATIVE:
                 self.assertEqual(build_and_run(path, True), ("12499900000\n", "", 0))
 
+    def test_a_function_past_a_branchs_reach_builds_checked(self):
+        # M3 (MYLA-551): aarch64's branch to an out-of-line trap reaches
+        # 1 MiB; the traps of a function past that (5,000 checked
+        # statements) go in islands in its code, or it doesn't assemble
+        # (`fixup value out of range: b.vs`)
+        src = ("fun big(a: int64, b: int64) -> int64 {\n    var s: int64 = 0\n" + "    s = s + a - b\n" * 5000
+               + "    return s + a\n}\nfun main() {\n    print(big(3, 2))\n    print(big(9223372036854775807, 0))\n}\n")
+        want = ("5003\n", "runtime error: integer overflow\n  --> {}:4:11\n", 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_program(tmp, src)
+            out, err, code = selfhost_run(path)
+            self.assertEqual((out, err.splitlines(True)[:2], code), (want[0], want[1].format(shown(path)).splitlines(True), 1))
+            if CAN_BUILD_NATIVE:
+                out, err, code = build_and_run(path, True)
+                self.assertEqual((out, err.splitlines(True)[:2], code), (want[0], want[1].format(shown(path)).splitlines(True), 1))
+
     def test_what_fits_is_the_same_everywhere(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = write_program(tmp, FITS)
@@ -383,10 +400,10 @@ class TestOverflow(unittest.TestCase):
             path = write_program(tmp, src)
             out, err, code = selfhost_run(path)
             self.assertEqual((out, code), ("", 1))
-            self.assertTrue(err.startswith(f"runtime error: {OVER}\n  --> {path}:2:29\n"), err)
+            self.assertTrue(err.startswith(f"runtime error: {OVER}\n  --> {shown(path)}:2:29\n"), err)
             if CAN_BUILD_NATIVE:
                 self.assertEqual(build_and_run(path, False), ("-2147483648\n", "", 0))
-                self.assertEqual(build_and_run(path, True), ("", f"runtime error: {OVER}\n  --> {path}:2:29\n", 1))
+                self.assertEqual(build_and_run(path, True), ("", f"runtime error: {OVER}\n  --> {shown(path)}:2:29\n", 1))
 
     def test_compound_assignment_traps(self):
         src = ("fun main() {\n    var x: uint8 = 250\n    var i = 0\n    while i < 10 {\n"
@@ -395,7 +412,7 @@ class TestOverflow(unittest.TestCase):
             path = write_program(tmp, src)
             out, err, code = selfhost_run(path)
             self.assertEqual((out, code), ("", 1))
-            self.assertTrue(err.startswith(f"runtime error: {OVER}\n  --> {path}:5:"), err)
+            self.assertTrue(err.startswith(f"runtime error: {OVER}\n  --> {shown(path)}:5:"), err)
             if CAN_BUILD_NATIVE:
                 self.assertEqual(build_and_run(path, False), ("4\n", "", 0))
                 nout, nerr, ncode = build_and_run(path, True)
@@ -460,7 +477,7 @@ def _make_generic(name: str, case):
     def test(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = write_program(tmp, generic_program(ty, expr, args))
-            where = f"  --> {path}:2:{12 + col}"
+            where = f"  --> {shown(path)}:2:{12 + col}"
             out, err, code = selfhost_run(path)
             self.assertEqual((out, code), ("", 1), err)
             self.assertTrue(err.startswith(f"runtime error: {msg}\n{where}\n"), err)
@@ -477,7 +494,7 @@ def _make(name: str, case):
     def test(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = write_program(tmp, program(ty, expr, args))
-            where = f"  --> {path}:2:{12 + col}"
+            where = f"  --> {shown(path)}:2:{12 + col}"
             out, err, code = selfhost_run(path)
             self.assertEqual((out, code), ("", 1), err)
             self.assertTrue(err.startswith(f"runtime error: {msg}\n{where}\n"), err)

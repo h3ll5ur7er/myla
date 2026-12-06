@@ -1,0 +1,164 @@
+// Painting and damage (MYLA-1183). Interpreted painting is about 3,000
+// times slower than native, so the pictures here are small; the same
+// cases run natively (`--native`), and the larger ones only there.
+
+import std.test as test
+import std.fs as fs
+import std.font as font
+import std.image as image
+from ui.view import View, Env, text, env, vstack, hstack, rectangle, button, no_action
+from ui.theme import light, Color
+from ui.geometry import Rect
+from ui.layout import Node, layout_of
+from ui.paint import painter, damage, picture, merged, hiding_fill, in_order
+
+fun at(k: float) -> Env {
+    return env(light(), k, None)
+}
+
+fun with_font(k: float) -> Env {
+    let bytes = fs.read_bytes("tests/burn/data/images/fonts/MylaTestSans.ttf").expect("the test font")
+    return env(light(), k, Some(font.parse(bytes, 0).expect("a font")))
+}
+
+// Two squares, the second's colour changing.
+fun squares(c: Color) -> View {
+    return hstack(spacing: 0) {
+        rectangle().foreground(.Accent).frame(width: 8, height: 8)
+        rectangle().foreground(c).frame(width: 8, height: 8)
+    }
+}
+
+#test
+fun a_picture_has_the_shapes_where_layout_put_them() {
+    let img = picture(squares(.Danger), 16, 8, at(1.0))
+    test.expect_eq(img.width, 16)
+    test.expect_eq(img.color_at(2, 2), light().color(Color.Accent))
+    test.expect_eq(img.color_at(12, 6), light().color(Color.Danger))
+}
+
+#test
+fun the_damage_of_a_changed_view_is_its_box() {
+    let e = at(1.0)
+    let a = layout_of(squares(.Danger), 16, 8, e)
+    let b = layout_of(squares(.Success), 16, 8, e)
+    // the second square, with a pixel of spill each side, within the canvas
+    test.expect(damage(a, b, 1.0, 16, 8) == [image.rect(7, 0, 9, 8)])
+    test.expect(damage(a, a, 1.0, 16, 8).len() == 0)
+}
+
+#test
+fun a_new_or_removed_view_damages_its_box() {
+    let e = at(1.0)
+    let a = layout_of(vstack(spacing: 0) { rectangle().frame(width: 4, height: 4) }, 4, 8, e)
+    let b = layout_of(vstack(spacing: 0) { rectangle().frame(width: 4, height: 4); rectangle().frame(width: 4, height: 4) }, 4, 8, e)
+    test.expect(damage(a, b, 1.0, 4, 8).len() > 0)
+}
+
+#test
+fun overlapping_damage_is_joined() {
+    let rs = merged([image.rect(0, 0, 4, 4), image.rect(2, 2, 4, 4), image.rect(10, 10, 2, 2)], 16, 16, 8)
+    test.expect(rs == [image.rect(0, 0, 6, 6), image.rect(10, 10, 2, 2)])
+    test.expect(merged([image.rect(0, 0, 1, 1), image.rect(4, 4, 1, 1)], 16, 16, 1) == [image.rect(0, 0, 5, 5)])
+}
+
+// The second frame painted only in its damage gives the picture a full
+// repaint gives.
+fun repaint_matches(v1: View, v2: View, w: int, h: int, e: Env) -> bool {
+    let k = e.scale
+    let bg = e.theme.color(Color.Window)
+    let pw = ((w as float) * k) as int
+    let ph = ((h as float) * k) as int
+    let a = layout_of(v1, w, h, e)
+    let b = layout_of(v2, w, h, e)
+    var p = painter(pw, ph, k, e.face, bg)
+    p.paint_all(a, bg)
+    for r in damage(a, b, k, pw, ph) {
+        p.paint_region(b, bg, r)
+    }
+    var full = painter(pw, ph, k, e.face, bg)
+    full.paint_all(b, bg)
+    return p.canvas.image == full.canvas.image
+}
+
+#test
+fun a_damaged_repaint_is_a_full_repaint() {
+    test.expect(repaint_matches(squares(.Danger), squares(.Success), 16, 8, at(1.0)))
+}
+
+// A label that changes beside a button, before and after.
+fun counters() -> (View, View) {
+    return (vstack(spacing: 4) { text("Count: 1"); button("Add", no_action()) },
+            vstack(spacing: 4) { text("Count: 22"); button("Add", no_action()) })
+}
+
+// A button and a label at both scales with the test font (about 3 s
+// interpreted on x86-64).
+#test
+fun a_changed_label_repaints_the_same_with_text() {
+    let (one, two) = counters()
+    test.expect(repaint_matches(one, two, 90, 60, with_font(1.0)))
+    test.expect(repaint_matches(one.background(.Surface).corner_radius(8), two.background(.Surface).corner_radius(8), 90, 60, with_font(2.0)))
+}
+
+// The same under a shadow, whose blur reaches past the box (about 6 s
+// interpreted on x86-64; at scale 2 a shadow's blur is 10 s a paint
+// interpreted, so that one is in paint_native_test.my).
+#test
+fun a_changed_label_under_a_shadow_repaints_the_same() {
+    let (one, two) = counters()
+    test.expect(repaint_matches(one.background(.Surface).corner_radius(8).shadow(), two.background(.Surface).corner_radius(8).shadow(), 90, 60, with_font(1.0)))
+}
+
+// A label that changes beside and inside layers (a disabled button's
+// opacity): the layer apart from the damage is left out (MYLA-1379: each
+// layer begun copied the canvas), the one the damage meets is painted.
+#test
+fun a_changed_label_beside_a_layer_repaints_the_same() {
+    let one = vstack(spacing: 4) { text("Count: 1"); button("Add", no_action()).disabled(); text("x").opacity(0.5) }
+    let two = vstack(spacing: 4) { text("Count: 22"); button("Add", no_action()).disabled(); text("y").opacity(0.5) }
+    test.expect(repaint_matches(one, two, 90, 70, at(1.0)))
+    test.expect(repaint_matches(one, two, 90, 70, at(2.0)))
+}
+
+// A pane's opaque background hides most of a region: the part it hides is
+// painted from that fill on, the bands around it as usual, and the picture
+// is the one painting every operation gives (MYLA-1326). Under the pane:
+// a translucent fill, a rounded clip and an opacity layer, none of which
+// may show; beside it the window's colour and a shape, which must.
+fun panes() -> View {
+    return hstack(spacing: 0) {
+        rectangle().foreground(.Accent).frame(width: 10, height: 30)
+        vstack(spacing: 0) {
+            text("under").frame(width: 30, height: 10).background(Color.Rgba(200, 0, 0, 90)).corner_radius(4)
+            rectangle().foreground(.Danger).frame(width: 30, height: 10).opacity(0.5)
+        }
+        .frame(width: 30, height: 30)
+        .padding(2)
+        .background(.Surface)
+    }
+    .padding(3)
+    .background(.Window)
+}
+
+#test
+fun a_region_a_pane_hides_is_painted_as_painting_everything_paints_it() {
+    for k in [1.0, 2.0] {
+        let e = with_font(k)
+        let nodes = layout_of(panes(), 50, 40, e)
+        let bg = light().color(Color.Window)
+        let w = (50.0 * k) as int
+        let h = (40.0 * k) as int
+        let ops = in_order(nodes)
+        var every = painter(w, h, k, e.face, bg)
+        every.paint_ops(ops, 0, 0, bg, image.rect(0, 0, w, h))
+        // the pane's part and a little more: its background hides most
+        let region = image.rect((12.0 * k) as int, 0, (36.0 * k) as int, h)
+        test.expect(hiding_fill(ops, region, k).is_some())
+        var parts = painter(w, h, k, e.face, bg)
+        parts.paint_region(nodes, bg, region)
+        parts.paint_region(nodes, bg, image.rect(0, 0, (12.0 * k) as int, h))
+        parts.paint_region(nodes, bg, image.rect((48.0 * k) as int, 0, (2.0 * k) as int, h))
+        test.expect(parts.canvas.image == every.canvas.image)
+    }
+}

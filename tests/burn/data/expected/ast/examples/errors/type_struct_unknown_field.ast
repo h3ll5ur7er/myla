@@ -1,0 +1,3 @@
+(struct "P" [(field "x" (tref "int" [])) (field "y" (tref "int" []))] [] [] false)
+(fun "f" [(param "p" (tref "P" []))] (tref "int" []) (block [(return (getfield (name "p") "z"))]) [] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

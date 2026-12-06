@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import unittest
 
-from tests.burn._native import CAN_BUILD_NATIVE, SKIP_REASON
+from tests.burn._native import CAN_BUILD_NATIVE, READS_X86, SKIP_REASON, X86_REASON
 from tests.burn._tools import selfhost_tool
 
 _PROGRAM = """fun piece(n: int) -> str {
@@ -60,6 +60,7 @@ fun main() {
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+@unittest.skipUnless(READS_X86, X86_REASON)
 class ByteCopies(unittest.TestCase):
     def test_copies_of_every_length_print_the_same(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -67,7 +68,7 @@ class ByteCopies(unittest.TestCase):
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(_PROGRAM)
             myla = selfhost_tool("main")
-            ran = subprocess.run([myla, "run", path], capture_output=True, text=True)
+            ran = subprocess.run([myla, "interp", path], capture_output=True, text=True)
             self.assertEqual(ran.returncode, 0, ran.stderr)
             exe = os.path.join(tmp, "copies")
             built = subprocess.run([myla, "build", path, "-o", exe], capture_output=True, text=True)

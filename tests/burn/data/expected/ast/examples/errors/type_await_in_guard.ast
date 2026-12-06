@@ -1,0 +1,3 @@
+(async-fun "big" [(param "n" (tref "int" []))] (tref "bool" []) (block [(return (binary ">" (name "n") (int 10 nil false)))]) [] [] nil false)
+(async-fun "size" [(param "n" (tref "int" []))] (tref "str" []) (block [(return (match (name "n") [(arm (pbind "x") (await (call (name "big") [(name "x")])) (str "big")) (arm (pwild) nil (str "small"))]))]) [] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

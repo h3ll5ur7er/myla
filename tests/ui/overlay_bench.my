@@ -1,0 +1,173 @@
+// What overlays cost (MYLA-1303): opening and closing a menu over the
+// controls' gallery (tests/ui/gallery_bench.my's card), a keystroke in a
+// command palette of 500 commands, and a menu panel's small shadow, in a
+// window of 400 by 300 points at scale 2 (800 by 600 pixels), with the test
+// font. Natively, from the repository's root:
+//
+//     build/myla build tests/ui/overlay_bench.my --stdlib lib -o /tmp/ob && /tmp/ob
+
+import std.time as time
+import ui
+from std.window import Event, Button, Key, modifiers, no_modifiers
+from ui.view import env
+from ui.test import test_face
+from ui import by, Model, Context, Job, View, TestApp, Command, vstack, hstack, text, button, divider, spacer, toggle, text_field, slider, circle, menu_button, item, separator, command, light, picture
+
+enum GMsg { Dark(bool), Name(str), Volume(float), Press, Palette(bool) }
+
+struct Gallery {
+    dark: bool,
+    name: str,
+    volume: float,
+    presses: int,
+    palette: bool,
+    commands: int,
+}
+
+impl Model<GMsg, ()> for Gallery {
+    fun update(var self, msg: GMsg, cx: Context<GMsg, ()>) -> [Job] {
+        match msg {
+            Dark(b) => { self.dark = b }
+            Name(s) => { self.name = s }
+            Volume(v) => { self.volume = v }
+            Press => { self.presses += 1 }
+            Palette(b) => { self.palette = b }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<GMsg, ()>) -> View {
+        var cmds: [Command] = []
+        for i in 0..self.commands {
+            cmds.push(command(f"c{i}", f"Command number {i} of the editor", cx.send(.Press)))
+        }
+        return vstack(spacing: 10, alignment: .Leading) {
+            hstack {
+                text("Settings")
+                    .font(.Title)
+                spacer()
+                menu_button("Edit") {
+                    item("Undo", cx.send(.Press)).shortcut("ctrl+z")
+                    item("Redo", cx.send(.Press)).shortcut("ctrl+shift+z")
+                    separator()
+                    item("Cut", cx.send(.Press)).shortcut("ctrl+x")
+                    item("Copy", cx.send(.Press)).shortcut("ctrl+c")
+                    item("Paste", cx.send(.Press)).shortcut("ctrl+v")
+                    separator()
+                    item("Select all", cx.send(.Press)).shortcut("ctrl+a")
+                }
+                .id("edit")
+            }
+            toggle("Dark mode", cx.bind(self.dark, GMsg.Dark))
+            text_field("Your name", cx.bind(self.name, GMsg.Name))
+            slider(cx.bind(self.volume, GMsg.Volume), max: 10.0)
+            divider()
+            hstack {
+                circle().foreground(.Accent).frame(width: 10, height: 10)
+                text(f"{self.presses} presses").font(.Caption).foreground(.SecondaryText)
+                spacer()
+                button("Press", cx.send(.Press))
+            }
+        }
+        .padding(16)
+        .frame(width: 280, alignment: .TopLeading)
+        .background(.Surface)
+        .corner_radius(10)
+        .command_palette(is_presented: cx.bind(self.palette, GMsg.Palette), commands: cmds)
+    }
+}
+
+fun best(xs: [int64]) -> int64 {
+    var b = xs[0]
+    for x in xs {
+        if x < b {
+            b = x
+        }
+    }
+    return b
+}
+
+fun median(xs: [int64]) -> int64 {
+    let s = xs.sorted()
+    return s[s.len() / 2]
+}
+
+fun ms(ns: int64) -> str {
+    return f"{(ns as float) / 1000000.0:.2} ms"
+}
+
+fun gallery(n: int) -> TestApp<Gallery, GMsg, ()> {
+    return ui.test(Gallery { dark: false, name: "Ada", volume: 4.0, presses: 0, palette: false, commands: n }, ()).size(400, 300).scale(2.0)
+}
+
+#main
+async fun main() {
+    // a menu opened by a click and closed by Escape, each the event and the
+    // frame painting its damage
+    var a = gallery(0)
+    let first = a.picture()
+    let r = a.find(by.id("edit")).rect
+    let x = (r.x + r.width / 2.0) * 2.0
+    let y = (r.y + r.height / 2.0) * 2.0
+    var opens: [int64] = []
+    var closes: [int64] = []
+    var whole: [int64] = []
+    for i in 0..20 {
+        let t0 = time.now_ns()
+        await a.send(Event.PointerButton(Button.Left, true, x, y))
+        await a.send(Event.PointerButton(Button.Left, false, x, y))
+        let open = a.picture()
+        opens.push(time.now_ns() - t0)
+        let t1 = time.now_ns()
+        a.rt.full = true
+        let all = a.picture()
+        whole.push(time.now_ns() - t1)
+        let t2 = time.now_ns()
+        await a.key(.Escape)
+        let closed = a.picture()
+        closes.push(time.now_ns() - t2)
+    }
+    print(f"opening a menu over the gallery (event, rebuild, its damage painted): best {ms(best(opens))}, median {ms(median(opens))}")
+    print(f"closing it (Escape): best {ms(best(closes))}, median {ms(median(closes))}")
+    print(f"the window with the menu open, painted whole: best {ms(best(whole))}, median {ms(median(whole))}")
+
+    // a keystroke in a palette of 500 commands: the event, the filter, the
+    // rebuild and the damage painted
+    var p = gallery(500)
+    let p0 = p.picture()
+    await p.send(Event.PointerMove(1.0, 1.0))
+    p.rt.model.palette = true
+    p.rt.model_dirty = true
+    let p1 = p.picture()
+    var keys: [int64] = []
+    let letters = ["c", "o", "m", "4", "2"]
+    for round in 0..4 {
+        for l in letters {
+            let t0 = time.now_ns()
+            await p.send(Event.Text(l))
+            let img = p.picture()
+            keys.push(time.now_ns() - t0)
+        }
+        for l in letters {
+            await p.key(.Backspace)
+        }
+        let back = p.picture()
+    }
+    print(f"a keystroke in a palette of 500 commands: best {ms(best(keys))}, median {ms(median(keys))}")
+
+    // a menu panel's look painted alone, 180 by 200 points at scale 2, with
+    // its small shadow and without
+    let e = env(light(), 2.0, test_face())
+    var with: [int64] = []
+    var without: [int64] = []
+    for i in 0..20 {
+        let box = ui.rectangle().foreground(.Clear).frame(width: 180, height: 200).background(.Surface).border(.Border)
+        let t0 = time.now_ns()
+        let s = picture(box.shadow(radius: 2, y: 1).corner_radius(10), 200, 220, e)
+        with.push(time.now_ns() - t0)
+        let t1 = time.now_ns()
+        let n = picture(box.corner_radius(10), 200, 220, e)
+        without.push(time.now_ns() - t1)
+    }
+    print(f"a menu panel painted with its shadow: best {ms(best(with))}; without: best {ms(best(without))}")
+}

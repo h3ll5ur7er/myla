@@ -1,0 +1,13 @@
+FUN 5 1 "fun" end=5:4
+IDENT 5 5 "main" end=5:9
+LPAREN 5 9 "(" end=5:10
+RPAREN 5 10 ")" end=5:11
+LBRACE 5 12 "{" end=5:13
+NEWLINE 6 1 "\\n" end=6:1
+IDENT 6 5 "pirnt" end=6:10
+LPAREN 6 10 "(" end=6:11
+STRING 6 11 "hi" end=6:15
+RPAREN 6 15 ")" end=6:16
+NEWLINE 7 1 "\\n" end=7:1
+RBRACE 7 1 "}" end=7:2
+EOF 8 1 "" end=8:1

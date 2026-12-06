@@ -8,7 +8,7 @@ widths), `time` (durations and dates), `cont` (deque, grid, bitset,
 union-find, cache, graph, iter, btree, heap) and `seq` (lists, slices,
 strings, text, random, fmt, bigint, io). Each case returns a text; the
 runners must agree on it, or on the runtime error it ends with (D184: a
-function given an argument it can't take reports it, the same in `myla run`,
+function given an argument it can't take reports it, the same in `myla interp`,
 `--checked` and a plain build)."""
 from __future__ import annotations
 

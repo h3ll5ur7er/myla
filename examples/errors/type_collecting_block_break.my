@@ -1,0 +1,18 @@
+//~ type error: a collecting block can't 'break' out of a loop around it
+// A collecting block runs inside the call that takes its list: a loop
+// around the call can't be left from inside it (D321).
+fun rows(xs: [int]) -> [int] {
+    return xs
+}
+
+fun main() {
+    for i in 0..3 {
+        let r = rows() {
+            if i == 1 {
+                break
+            }
+            i
+        }
+        print(r.len())
+    }
+}

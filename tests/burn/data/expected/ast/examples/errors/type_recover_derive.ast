@@ -1,0 +1,3 @@
+(struct "Pair" [(field "a" (tref "int" [])) (field "f" (ftype [(tref "int" [])] (tref "int" [])))] [(attr "derive" [(name "Eq")] nil)] [] false)
+(fun "main" [] nil (block [(vardecl "let" "p" nil (structlit "Pair" [(finit "a" (int 1 nil false)) (finit "f" (lambda [(param "x" (tref "int" []))] nil (name "x")))])) (exprstmt (call (name "print") [(binary "==" (name "p") (name "p"))]))]) [] [] nil false)
+(fun "other" [] (tref "int" []) (block [(return (str "x"))]) [] [] nil false)

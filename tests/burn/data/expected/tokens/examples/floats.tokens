@@ -1,0 +1,202 @@
+HASH 3 1 "#" end=3:2
+IDENT 3 2 "test" end=3:6
+LPAREN 3 6 "(" end=3:7
+LBRACKET 3 7 "[" end=3:8
+FLOAT 3 8 "2.0f64" suf=f64 end=3:14
+COMMA 3 14 "," end=3:15
+FLOAT 3 16 "4.0f64" suf=f64 end=3:22
+RBRACKET 3 22 "]" end=3:23
+RPAREN 3 23 ")" end=3:24
+LBRACKET 3 24 "[" end=3:25
+FLOAT 3 25 "3.0f64" suf=f64 end=3:31
+RBRACKET 3 31 "]" end=3:32
+NEWLINE 4 1 "\\n" end=4:1
+HASH 4 1 "#" end=4:2
+IDENT 4 2 "test" end=4:6
+LPAREN 4 6 "(" end=4:7
+LBRACKET 4 7 "[" end=4:8
+FLOAT 4 8 "1.0f64" suf=f64 end=4:14
+COMMA 4 14 "," end=4:15
+FLOAT 4 16 "2.0f64" suf=f64 end=4:22
+COMMA 4 22 "," end=4:23
+FLOAT 4 24 "6.0f64" suf=f64 end=4:30
+RBRACKET 4 30 "]" end=4:31
+RPAREN 4 31 ")" end=4:32
+LBRACKET 4 32 "[" end=4:33
+FLOAT 4 33 "3.0f64" suf=f64 end=4:39
+RBRACKET 4 39 "]" end=4:40
+NEWLINE 5 1 "\\n" end=5:1
+FUN 5 1 "fun" end=5:4
+IDENT 5 5 "average" end=5:12
+LPAREN 5 12 "(" end=5:13
+IDENT 5 13 "xs" end=5:15
+COLON 5 15 ":" end=5:16
+LBRACKET 5 17 "[" end=5:18
+IDENT 5 18 "float64" end=5:25
+RBRACKET 5 25 "]" end=5:26
+RPAREN 5 26 ")" end=5:27
+ARROW 5 28 "->" end=5:30
+IDENT 5 31 "float64" end=5:38
+LBRACE 5 39 "{" end=5:40
+NEWLINE 6 1 "\\n" end=6:1
+VAR 6 5 "var" end=6:8
+IDENT 6 9 "sum" end=6:12
+ASSIGN 6 13 "=" end=6:14
+FLOAT 6 15 "0.0f64" suf=f64 end=6:21
+NEWLINE 7 1 "\\n" end=7:1
+FOR 7 5 "for" end=7:8
+IDENT 7 9 "x" end=7:10
+IN 7 11 "in" end=7:13
+IDENT 7 14 "xs" end=7:16
+LBRACE 7 17 "{" end=7:18
+NEWLINE 8 1 "\\n" end=8:1
+IDENT 8 9 "sum" end=8:12
+ASSIGN 8 13 "=" end=8:14
+IDENT 8 15 "sum" end=8:18
+PLUS 8 19 "+" end=8:20
+IDENT 8 21 "x" end=8:22
+NEWLINE 9 1 "\\n" end=9:1
+RBRACE 9 5 "}" end=9:6
+NEWLINE 10 1 "\\n" end=10:1
+RETURN 10 5 "return" end=10:11
+IDENT 10 12 "sum" end=10:15
+SLASH 10 16 "/" end=10:17
+LPAREN 10 18 "(" end=10:19
+IDENT 10 19 "xs" end=10:21
+DOT 10 21 "." end=10:22
+IDENT 10 22 "len" end=10:25
+LPAREN 10 25 "(" end=10:26
+RPAREN 10 26 ")" end=10:27
+AS 10 28 "as" end=10:30
+IDENT 10 31 "float64" end=10:38
+RPAREN 10 38 ")" end=10:39
+NEWLINE 11 1 "\\n" end=11:1
+RBRACE 11 1 "}" end=11:2
+NEWLINE 12 1 "\\n" end=12:1
+FUN 13 1 "fun" end=13:4
+IDENT 13 5 "main" end=13:9
+LPAREN 13 9 "(" end=13:10
+RPAREN 13 10 ")" end=13:11
+LBRACE 13 12 "{" end=13:13
+NEWLINE 14 1 "\\n" end=14:1
+LET 15 5 "let" end=15:8
+IDENT 15 9 "half" end=15:13
+ASSIGN 15 14 "=" end=15:15
+FLOAT 15 16 "0.5" end=15:19
+NEWLINE 16 1 "\\n" end=16:1
+IDENT 16 5 "print" end=16:10
+LPAREN 16 10 "(" end=16:11
+IDENT 16 11 "half" end=16:15
+RPAREN 16 15 ")" end=16:16
+NEWLINE 17 1 "\\n" end=17:1
+LET 19 5 "let" end=19:8
+IDENT 19 9 "pi" end=19:11
+COLON 19 11 ":" end=19:12
+IDENT 19 13 "float64" end=19:20
+ASSIGN 19 21 "=" end=19:22
+FLOAT 19 23 "3.141592653589793f64" suf=f64 end=19:43
+NEWLINE 20 1 "\\n" end=20:1
+IDENT 20 5 "print" end=20:10
+LPAREN 20 10 "(" end=20:11
+IDENT 20 11 "pi" end=20:13
+RPAREN 20 13 ")" end=20:14
+NEWLINE 21 1 "\\n" end=21:1
+IDENT 23 5 "print" end=23:10
+LPAREN 23 10 "(" end=23:11
+FLOAT 23 11 "1.5f64" suf=f64 end=23:17
+PLUS 23 18 "+" end=23:19
+FLOAT 23 20 "2.25f64" suf=f64 end=23:27
+RPAREN 23 27 ")" end=23:28
+NEWLINE 24 1 "\\n" end=24:1
+IDENT 24 5 "print" end=24:10
+LPAREN 24 10 "(" end=24:11
+FLOAT 24 11 "7.0f64" suf=f64 end=24:17
+SLASH 24 18 "/" end=24:19
+FLOAT 24 20 "2.0f64" suf=f64 end=24:26
+RPAREN 24 26 ")" end=24:27
+NEWLINE 25 1 "\\n" end=25:1
+IDENT 25 5 "print" end=25:10
+LPAREN 25 10 "(" end=25:11
+FLOAT 25 11 "5.5f64" suf=f64 end=25:17
+PERCENT 25 18 "%" end=25:19
+FLOAT 25 20 "2.0f64" suf=f64 end=25:26
+RPAREN 25 26 ")" end=25:27
+NEWLINE 26 1 "\\n" end=26:1
+IDENT 26 5 "print" end=26:10
+LPAREN 26 10 "(" end=26:11
+MINUS 26 11 "-" end=26:12
+IDENT 26 12 "pi" end=26:14
+RPAREN 26 14 ")" end=26:15
+NEWLINE 27 1 "\\n" end=27:1
+IDENT 29 5 "print" end=29:10
+LPAREN 29 10 "(" end=29:11
+FLOAT 29 11 "0.1f64" suf=f64 end=29:17
+PLUS 29 18 "+" end=29:19
+FLOAT 29 20 "0.2f64" suf=f64 end=29:26
+RPAREN 29 26 ")" end=29:27
+NEWLINE 30 1 "\\n" end=30:1
+IDENT 30 5 "print" end=30:10
+LPAREN 30 10 "(" end=30:11
+FLOAT 30 11 "0.1f32" suf=f32 end=30:17
+PLUS 30 18 "+" end=30:19
+FLOAT 30 20 "0.2f32" suf=f32 end=30:26
+RPAREN 30 26 ")" end=30:27
+NEWLINE 31 1 "\\n" end=31:1
+IDENT 33 5 "print" end=33:10
+LPAREN 33 10 "(" end=33:11
+FLOAT 33 11 "1.0f64" suf=f64 end=33:17
+SLASH 33 18 "/" end=33:19
+FLOAT 33 20 "0.0f64" suf=f64 end=33:26
+RPAREN 33 26 ")" end=33:27
+NEWLINE 34 1 "\\n" end=34:1
+LET 36 5 "let" end=36:8
+IDENT 36 9 "nan" end=36:12
+ASSIGN 36 13 "=" end=36:14
+FLOAT 36 15 "0.0f64" suf=f64 end=36:21
+SLASH 36 22 "/" end=36:23
+FLOAT 36 24 "0.0f64" suf=f64 end=36:30
+NEWLINE 37 1 "\\n" end=37:1
+IDENT 37 5 "print" end=37:10
+LPAREN 37 10 "(" end=37:11
+FLOAT 37 11 "2.0f64" suf=f64 end=37:17
+LT 37 18 "<" end=37:19
+FLOAT 37 20 "3.0f64" suf=f64 end=37:26
+RPAREN 37 26 ")" end=37:27
+NEWLINE 38 1 "\\n" end=38:1
+IDENT 38 5 "print" end=38:10
+LPAREN 38 10 "(" end=38:11
+IDENT 38 11 "nan" end=38:14
+EQ 38 15 "==" end=38:17
+IDENT 38 18 "nan" end=38:21
+RPAREN 38 21 ")" end=38:22
+NEWLINE 39 1 "\\n" end=39:1
+IDENT 41 5 "print" end=41:10
+LPAREN 41 10 "(" end=41:11
+INT 41 11 "9" int=9 end=41:12
+AS 41 13 "as" end=41:15
+IDENT 41 16 "float64" end=41:23
+RPAREN 41 23 ")" end=41:24
+NEWLINE 42 1 "\\n" end=42:1
+IDENT 42 5 "print" end=42:10
+LPAREN 42 10 "(" end=42:11
+FLOAT 42 11 "3.9f64" suf=f64 end=42:17
+AS 42 18 "as" end=42:20
+INT32 42 21 "int32" end=42:26
+RPAREN 42 26 ")" end=42:27
+NEWLINE 43 1 "\\n" end=43:1
+IDENT 44 5 "print" end=44:10
+LPAREN 44 10 "(" end=44:11
+IDENT 44 11 "average" end=44:18
+LPAREN 44 18 "(" end=44:19
+LBRACKET 44 19 "[" end=44:20
+FLOAT 44 20 "1.0f64" suf=f64 end=44:26
+COMMA 44 26 "," end=44:27
+FLOAT 44 28 "2.0f64" suf=f64 end=44:34
+COMMA 44 34 "," end=44:35
+FLOAT 44 36 "6.0f64" suf=f64 end=44:42
+RBRACKET 44 42 "]" end=44:43
+RPAREN 44 43 ")" end=44:44
+RPAREN 44 44 ")" end=44:45
+NEWLINE 45 1 "\\n" end=45:1
+RBRACE 45 1 "}" end=45:2
+EOF 46 1 "" end=46:1

@@ -2,8 +2,9 @@
 //
 // The second backend, with `ir_x86.my` as its template, on purpose simple in
 // one respect: register allocation. Every temporary and every slot has a
-// cell in the frame, and each instruction loads its operands into scratch
-// registers (x10 to x15), computes, and stores its result back. D123's
+// cell in the frame (shared by those never live at once, MYLA-826), and
+// each instruction loads its operands into scratch registers (x10 to x15),
+// computes, and stores its result back. D123's
 // allocator (MYLA-257) is to replace this and x86-64's together, so nothing
 // here is worth tuning. What stays is the instruction selection, the calls
 // and frames, and the runtime's entry points.
@@ -16,13 +17,17 @@
 // temporaries, the slots and one scratch cell.
 
 from .checker import Type, subst_type
-from .codegen import CodeGen, is_aggregate, int_signed, int_width_cg, is_tfloat32, is_aggregate_opt, is_cell_t, is_tfunc, is_actor_t, tls_offset, TLS_SIZE
-from .ir import IrFunc, Inst, Term, Slot, ENV_WORD, ends_in_call, Intrinsic, is_xchg, is_rc_dec, is_rc_atomic, Pos, touches, use_counts
-from .ir_x86 import slots_at, frame_size, tail_call_at, drops_after_free, passes_frame_address, frame_addresses
+from .codegen import CodeGen, codegen_on, is_aggregate, int_signed, int_width_cg, is_tfloat32, is_aggregate_opt, is_cell_t, is_tfunc, is_actor_t, tls_offset, TLS_SIZE
+from .ir import IrFunc, Inst, Term, Slot, ENV_WORD, ends_in_call, Intrinsic, is_xchg, is_rc_dec, is_rc_atomic, Pos, touches, use_counts, inst_uses, inst_defs, term_uses, IrBlock, ir_func_of  // the last two: IR for #test cases (MYLA-184)
+from .ir_x86 import slots_at, cell_positions, frame_size, tail_call_at, drops_after_free, passes_frame_address, frame_addresses
+from .ir_wasm import wasm_locals
 from .ir_util import int_in, is_char_type, is_float_type, reachable_blocks, wrapped
 
 // The argument words that come in registers (x0 to x7).
 const A64_WORDS: int32 = 8
+// `a64_island`'s distance, in lines of 4 bytes at most: 800 KB, short of a
+// conditional branch's 1 MiB by more than an instruction's lines can be
+const A64_ISLAND_LINES: int32 = 200000
 
 // Where a function's cells are: the temporaries' and the slots' offsets
 // above sp, the scratch cell's, the frame's size below x29. An async
@@ -30,7 +35,158 @@ const A64_WORDS: int32 = 8
 // x28 holds (`soff` from there, after the frame's header), x28 itself saved
 // in the cell `save28`, and the blocks its states resume at (`resumes`,
 // state k + 1 the k-th).
-struct A64Frame { toff: [int32], soff: [int32], scratch: int32, size: int32, frame: bool, save28: int32, resumes: [int32] }
+// `once`: by temporary, whether its one use is the instruction (or the
+// terminator) right after a definition of it, so that a store of it that the
+// next line's load forwards is dead (`a64_forward`, MYLA-929).
+struct A64Frame { toff: [int32], soff: [int32], scratch: int32, size: int32, frame: bool, save28: int32, resumes: [int32], once: [bool] }
+
+// By temporary of `f`, whether its one use (`uses`) is the instruction, or
+// the terminator, right after a definition of it in a block `reach` marks:
+// every path to that use then passes that definition just before, so its
+// frame cell is read only there (`A64Frame.once`).
+#test(ir_func_of([], [Type.TInt(64, true), Type.TInt(64, true), Type.TInt(64, true)], [IrBlock { insts: [Inst.Const(0, Type.TInt(64, true), 1), Inst.Mov(1, 0), Inst.Const(2, Type.TInt(64, true), 2)], term: Term.Ret(2) }]), [true], [1, 0, 1])[[true, false, true]] // read right after: by the next instruction, or the terminator
+#test(ir_func_of([], [Type.TInt(64, true), Type.TInt(64, true), Type.TInt(64, true)], [IrBlock { insts: [Inst.Const(0, Type.TInt(64, true), 1), Inst.Mov(1, 0), Inst.Mov(2, 0)], term: Term.Ret(2) }]), [true], [2, 0, 1])[[false, false, true]] // %t0 is read twice
+#test(ir_func_of([], [Type.TInt(64, true)], [IrBlock { insts: [Inst.Const(0, Type.TInt(64, true), 1)], term: Term.Ret(0) }]), [false], [1])[[false]] // a block no path reaches
+fun a64_once(f: IrFunc, reach: [bool], uses: [int32]) -> [bool] {
+    var once: [bool] = []
+    for t in f.temps { once.push(false) }
+    var bi = 0
+    while bi < f.blocks.len() {
+        if reach[bi] {
+            let insts = f.blocks[bi].insts
+            var k = 0
+            while k < insts.len() {
+                let next = if k + 1 < insts.len() { inst_uses(insts[k + 1]) } else { term_uses(f.blocks[bi].term) }
+                for d in inst_defs(insts[k]) {
+                    if d >= 0 && uses[d] == 1 && int_in(next, d) { once[d] = true }
+                }
+                k += 1
+            }
+        }
+        bi += 1
+    }
+    return once
+}
+
+// The marker `a64_st` puts after the store of a temporary whose one use is
+// the next instruction (`A64Frame.once`); `a64_forward` takes it off.
+const ONCE_MARK: str = "\t// once"
+
+// The instructions that add the offset `n` (0 to 2^24 - 1) to the register
+// `r`: one `add` up to 4095, else the high 12 bits shifted and the low ones
+// (MYLA-887: a thread block's offsets pass 4095).
+#test("x10", 8)[["add x10, x10, #8"]]
+#test("x10", 4095)[["add x10, x10, #4095"]]
+#test("x10", 4096)[["add x10, x10, #1, lsl #12"]]
+#test("x9", 4800)[["add x9, x9, #1, lsl #12", "add x9, x9, #704"]]
+fun add_offset_lines(r: str, n: int) -> [str] {
+    if n <= 4095 {
+        return [format("add {}, {}, #{}", r, r, n)]
+    }
+    var out = [format("add {}, {}, #{}, lsl #12", r, r, n >> 12)]
+    if n & 4095 != 0 {
+        out.push(format("add {}, {}, #{}", r, r, n & 4095))
+    }
+    return out
+}
+
+// The register and the frame cell of `line` when it is `<op> xN, [sp…]`
+// (a temporary's load or store, `ONCE_MARK` after a store allowed), and
+// whether the marker is there; ("", "", false) otherwise.
+#test("\tstr x12, [sp, #24]", "str")[("x12", "[sp, #24]", false)]
+#test("\tstr x12, [sp, #24]\t// once", "str")[("x12", "[sp, #24]", true)]
+#test("\tldr x0, [sp]", "ldr")[("x0", "[sp]", false)]
+#test("\tldr x0, [x11]", "ldr")[("", "", false)]
+#test("\tstr w10, [sp, #8]", "str")[("", "", false)]
+fun a64_cell_access(line: str, op: str) -> (str, str, bool) {
+    let none = ("", "", false)
+    if !line.starts_with("\t" + op + " x") { return none }
+    var text = line
+    var once = false
+    if line.ends_with(ONCE_MARK) {
+        text = line[0:line.len() - ONCE_MARK.len()]
+        once = true
+    }
+    let rest = text[op.len() + 2:]
+    let comma = match rest.find(", ") {
+        Some(k) => k,
+        None => { return none },
+    }
+    let mem = rest[comma + 2:]
+    if !mem.starts_with("[sp") || !mem.ends_with("]") { return none }
+    return (rest[0:comma], mem, once)
+}
+
+// `lines` (a function's assembly) with each load of a frame cell that comes
+// right after a store into it (only loads of other cells into other
+// registers between) turned into a register move, or dropped when it loads
+// the register stored; the store goes too when it carries `ONCE_MARK`: its
+// temporary's one use is that load (MYLA-929). Every temporary has a frame
+// cell on aarch64, so most instructions' operands were the previous one's
+// result, stored and loaded back.
+#test(["\tmov x10, #1", "\tstr x10, [sp, #8]\t// once", "\tldr x0, [sp, #8]", "\tbl f"])[["\tmov x10, #1", "\tmov x0, x10", "\tbl f"]]
+#test(["\tstr x12, [sp, #24]", "\tldr x11, [sp, #16]", "\tldr x12, [sp, #24]", "\tcmp x11, x12"])[["\tstr x12, [sp, #24]", "\tldr x11, [sp, #16]", "\tcmp x11, x12"]]
+#test(["\tstr x12, [sp, #24]\t// once", "\tldr x12, [sp, #16]", "\tldr x10, [sp, #24]"])[["\tstr x12, [sp, #24]", "\tldr x12, [sp, #16]", "\tldr x10, [sp, #24]"]]
+#test(["\tstr x12, [sp, #24]\t// once", ".L1:", "\tldr x10, [sp, #24]"])[["\tstr x12, [sp, #24]", ".L1:", "\tldr x10, [sp, #24]"]]
+#test(["\tstr x12, [sp, #24]\t// once", "\tldr x10, [sp, #24]", "\tldr x11, [sp, #24]"])[["\tstr x12, [sp, #24]", "\tmov x10, x12", "\tldr x11, [sp, #24]"]]
+pub fun a64_forward(lines: [str]) -> [str] {
+    var out: [str] = []
+    var gone: [bool] = []
+    for l in lines { gone.push(false) }
+    var moves: [int32: str] = [:]
+    // by line, for a load of a cell: whether a later line loads the cell
+    // before one stores into it (a marked store is kept then: what the next
+    // instruction reads is not all its code reads)
+    var again: [bool] = []
+    for l in lines { again.push(false) }
+    var loaded: [str: bool] = [:]
+    var i = lines.len() - 1
+    while i >= 0 {
+        let (sr, sm, so) = a64_cell_access(lines[i], "str")
+        if sr != "" { loaded[sm] = false }
+        let (lr, lm, lo) = a64_cell_access(lines[i], "ldr")
+        if lr != "" {
+            again[i] = loaded.get_or(lm, false)
+            loaded[lm] = true
+        }
+        i -= 1
+    }
+    i = 0
+    while i < lines.len() {
+        let (a, mem, once) = a64_cell_access(lines[i], "str")
+        if a != "" {
+            var j = i + 1
+            var found = -1
+            while j < lines.len() && j <= i + 3 && found < 0 {
+                let (b, m2, o2) = a64_cell_access(lines[j], "ldr")
+                if b == "" { break }
+                if m2 == mem { found = j }
+                else if b == a { break }
+                j += 1
+            }
+            if found >= 0 {
+                let (b, m2, o2) = a64_cell_access(lines[found], "ldr")
+                if b == a { gone[found] = true } else { moves[found] = format("\tmov {}, {}", b, a) }
+                if once && !again[found] { gone[i] = true }
+            }
+        }
+        i += 1
+    }
+    i = 0
+    while i < lines.len() {
+        if !gone[i] {
+            match moves.get(i) {
+                Some(m) => { out.push(m) },
+                None => {
+                    let l = lines[i]
+                    if l.ends_with(ONCE_MARK) { out.push(l[0:l.len() - ONCE_MARK.len()]) } else { out.push(l) }
+                },
+            }
+        }
+        i += 1
+    }
+    return out
+}
 
 impl CodeGen {
     // `f` as `myla_<mangled>` for aarch64.
@@ -47,22 +203,25 @@ impl CodeGen {
                 if n > out { out = n }
             }
         }
+        // a cell per temporary, shared by those of one block that aren't
+        // live at once, as wasm32's locals are (MYLA-826)
+        let (cells, ncells) = wasm_locals(f)
         var toff: [int32] = []
         var cur = 8 * out
-        for t in f.temps {
-            toff.push(cur)
-            cur = cur + 8
-        }
+        for c in cells { toff.push(cur + 8 * c) }
+        cur = cur + 8 * ncells
         var soff: [int32] = []
         var words = 0
         if f.frame {
             // as x86-64 lays the heap frame out (`__new` fills it)
             soff = slots_at(f, 0, [])
         } else {
+            // the locals of two scopes never open at once share cells, as
+            // on x86-64 (MYLA-183, MYLA-826)
+            let (pos, extent) = cell_positions(f, false, [], true)
+            for p in pos { soff.push(cur + p) }
+            cur = cur + extent
             for s in f.slots {
-                soff.push(cur)
-                cur = cur + (s.size + 7) / 8 * 8
-                if s.size == 0 { cur = cur + 8 }
                 if s.word >= 0 && s.word + (s.size + 7) / 8 > words { words = s.word + (s.size + 7) / 8 }
             }
         }
@@ -81,7 +240,8 @@ impl CodeGen {
                 bi = bi + 1
             }
         }
-        let fr = A64Frame { toff: toff, soff: soff, scratch: scratch, size: size, frame: f.frame, save28: save28, resumes: resumes }
+        let fr = A64Frame { toff: toff, soff: soff, scratch: scratch, size: size, frame: f.frame, save28: save28, resumes: resumes, once: a64_once(f, reach, self.temp_uses) }
+        let start = self.text.len()
         self.arg_words = 0
         if words > A64_WORDS { self.arg_words = words - A64_WORDS }
         self.epilogue = self.epilogue_label(mangled)
@@ -177,6 +337,7 @@ impl CodeGen {
                         self.a64_inst(f, fr, insts[i])
                         i = i + 1
                     }
+                    self.a64_island()
                 }
                 if becomes {
                     if resume_at >= 0 { self.a64_state(fr, resume_at) }
@@ -196,6 +357,17 @@ impl CodeGen {
         for line in self.cold_traps { self.emit(line) }
         self.cold_traps = []
         self.cold_keys = [:]
+        // the stores and loads of temporaries that follow each other, as
+        // register moves (MYLA-929)
+        var body: [str] = []
+        while self.text.len() > start { body.push(self.text.pop()) }
+        var lines: [str] = []
+        var bi = body.len() - 1
+        while bi >= 0 {
+            lines.push(body[bi])
+            bi -= 1
+        }
+        for line in a64_forward(lines) { self.text.push(line) }
         if f.frame { self.emit_frame_new_ir(f, mangled) }
     }
 
@@ -216,6 +388,8 @@ impl CodeGen {
 
     // The memory operand of slot `s`: its cell, or its place in the heap
     // frame.
+    #test(codegen_on("fun main() {}"), A64Frame { toff: [], soff: [16, 24], scratch: 0, size: 32, frame: false, save28: 0, resumes: [], once: [] }, 1)["[sp, #24]"]
+    #test(codegen_on("fun main() {}"), A64Frame { toff: [], soff: [16, 24], scratch: 0, size: 32, frame: true, save28: 0, resumes: [], once: [] }, 0)["[x28, #16]"] // a frame function's heap frame
     fun a64_slot(var self, fr: A64Frame, s: int32) -> str {
         if fr.frame { return self.a64_mem("x28", fr.soff[s]) }
         return self.a64_cell(fr.soff[s])
@@ -225,12 +399,19 @@ impl CodeGen {
 
     // The memory operand of the cell `off` bytes above sp (x16 holding the
     // address when the offset is too large for one instruction).
+    #test(codegen_on("fun main() {}"), 0)["[sp]"]
+    #test(codegen_on("fun main() {}"), 24)["[sp, #24]"]
     fun a64_cell(var self, off: int32) -> str {
         return self.a64_mem("sp", off)
     }
 
     // The memory operand `off` bytes from the register `base` (through x16
     // when the offset doesn't fit an instruction).
+    #test(codegen_on("fun main() {}"), "x28", 32752)["[x28, #32752]"] // scaled by 8
+    #test(codegen_on("fun main() {}"), "x0", 12)["[x0, #12]"] // unscaled, within ±256
+    #test(codegen_on("fun main() {}"), "x0", -256)["[x0, #-256]"]
+    #test(codegen_on("fun main() {}"), "x0", 260)["[x16]"] // neither: the address in x16
+    #test(codegen_on("fun main() {}"), "sp", 32760)["[x16]"]
     fun a64_mem(var self, base: str, off: int32) -> str {
         if off == 0 { return format("[{}]", base) }
         if off > 0 && off % 8 == 0 && off < 32760 { return format("[{}, #{}]", base, off) }
@@ -242,6 +423,10 @@ impl CodeGen {
 
     // The memory operand for a load or store of `width` bytes `off` bytes
     // from `base` (scaled offsets want a multiple of the width).
+    #test(codegen_on("fun main() {}"), "x1", 0, 4)["[x1]"]
+    #test(codegen_on("fun main() {}"), "x1", 16380, 4)["[x1, #16380]"] // scaled by the width
+    #test(codegen_on("fun main() {}"), "x1", 4096, 1)["[x16]"]
+    #test(codegen_on("fun main() {}"), "x1", 255, 2)["[x1, #255]"] // unscaled, within ±256
     fun a64_mem_w(var self, base: str, off: int32, width: int32) -> str {
         if off == 0 { return format("[{}]", base) }
         if off > 0 && off % width == 0 && off < 4096 * width { return format("[{}, #{}]", base, off) }
@@ -258,7 +443,8 @@ impl CodeGen {
 
     fun a64_st(var self, r: str, fr: A64Frame, t: int32) {
         if t < 0 { return }
-        self.emit(format("str {}, {}", r, self.a64_cell(fr.toff[t])))
+        if fr.once[t] { self.emit(format("str {}, {}{}", r, self.a64_cell(fr.toff[t]), ONCE_MARK)) }
+        else { self.emit(format("str {}, {}", r, self.a64_cell(fr.toff[t]))) }
     }
 
     // The 64-bit value `v` into register `r`.
@@ -305,12 +491,21 @@ impl CodeGen {
         self.emit("sub sp, sp, x16")
     }
 
+    // `r` plus the offset `n` of a thread's block, in `r` (MYLA-887): an
+    // `add`'s immediate holds 12 bits, and a block is longer than 4095
+    // bytes since `__clock_ts` at 4800.
+    fun a64_add_offset(var self, r: str, n: int) {
+        for line in add_offset_lines(r, n) {
+            self.emit(line)
+        }
+    }
+
     // The address of a runtime variable `sym` into `r`: its symbol, or the
     // running worker's state block with tasks.
     fun a64_rt_var(var self, r: str, sym: str) {
         if self.frames && tls_offset(sym) != 0 {
             self.emit(format("mrs {}, tpidr_el0", r))
-            self.emit(format("add {}, {}, #{}", r, r, tls_offset(sym)))
+            self.a64_add_offset(r, tls_offset(sym))
             return
         }
         self.a64_adr(r, sym)
@@ -361,6 +556,7 @@ impl CodeGen {
             None => {},
         }
         let lab = self.label()
+        if self.cold_traps.len() == 0 { self.cold_from = self.text.len() }
         self.cold_keys[key] = lab
         self.cold_traps.push(lab + ":")
         if p.line <= 0 { self.cold_traps.push("mov x1, #0") }
@@ -371,6 +567,23 @@ impl CodeGen {
         }
         self.cold_traps.push("bl __trap_" + kind)
         return lab
+    }
+
+    // The traps pending (`a64_cold_trap`) as an island in the function's
+    // code, behind a branch over them, when the first branch to them would
+    // otherwise get out of its reach: a `b.vs` or a `cbz` reaches 1 MiB
+    // either way (M3, MYLA-551: a function of 5,000 checked statements
+    // didn't assemble). Counted in lines of `text`, none more than one
+    // instruction; the traps after them start the next island, or go after
+    // the function's `ret`.
+    fun a64_island(var self) {
+        if self.cold_traps.len() == 0 || self.text.len() - self.cold_from + self.cold_traps.len() < A64_ISLAND_LINES { return }
+        let over = self.label()
+        self.emit("b " + over)
+        for line in self.cold_traps { self.emit(line) }
+        self.emit(over + ":")
+        self.cold_traps = []
+        self.cold_keys = [:]
     }
 
     // A checked build's check at `insts[i]` with what it checks (D175,
@@ -1026,7 +1239,7 @@ impl CodeGen {
                 self.a64_adr("x10", "__tls_blocks")
                 self.a64_imm("x12", TLS_SIZE as int64)
                 self.emit("madd x10, x11, x12, x10")
-                self.emit(format("add x10, x10, #{}", tls_offset(sym)))
+                self.a64_add_offset("x10", tls_offset(sym))
                 self.a64_st("x10", fr, d)
             },
             Intrinsic.Rotl => {

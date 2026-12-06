@@ -1,0 +1,145 @@
+// The multi-line editor's pictures (MYLA-1302), natively only
+// (tests/burn/test_ui.py's NATIVE_ONLY): a caret in the middle of the
+// text, a selection over three lines, wrapped lines, line numbers, the
+// monospaced grid, light and dark, at scales 1 and 2; and a wheel's notch
+// over the editor moving its pixels, the picture the one a full repaint
+// gives. `build/myla test tests/ui/textarea_pictures_test.my --stdlib lib
+// --native`; `MYLA_PIN_PICTURES=1` accepts new pictures.
+
+import std.test as t
+from std.window import Event, Key, Button, Modifiers, modifiers, no_modifiers
+import ui
+from ui import by, Model, Context, Job, View, TestApp, Theme, vstack, text, text_editor, light, dark
+
+#derive(Eq)
+enum Msg { Edit(str), Code(str) }
+
+struct Doc {
+    text: str,
+    code: str,
+}
+
+impl Model<Msg, ()> for Doc {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Edit(s) => { self.text = s }
+            Code(s) => { self.code = s }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 8, alignment: .Leading) {
+            text_editor(cx.bind(self.text, Msg.Edit), placeholder: "Notes")
+                .line_numbers()
+                .id("ed")
+                .frame(height: 110)
+            text_editor(cx.bind(self.code, Msg.Code))
+                .monospaced()
+                .wraps(false)
+                .id("code")
+                .frame(height: 64)
+        }
+        .padding(10)
+        .fill(alignment: .TopLeading)
+        .background(.Window)
+    }
+}
+
+fun sample() -> Doc {
+    return Doc { text: "Lines wrap at the editor's width, and the numbers stay with their line.\nShort one.\n\tA tab, then the end.\nThe last line of the notes.",
+                 code: "fun main() {\n    print(\"hi\")\n}" }
+}
+
+fun app(th: Theme, k: float) -> TestApp<Doc, Msg, ()> {
+    return ui.test(sample(), ()).size(300, 210).scale(k).theme(th)
+}
+
+fun ctrl() -> Modifiers {
+    return modifiers(false, true, false, false)
+}
+
+// The caret after "Short", the code editor's caret on its second line.
+async fun caret_in_the_middle(a: TestApp<Doc, Msg, ()>) -> TestApp<Doc, Msg, ()> {
+    var b = a
+    await b.press(by.id("code"))
+    await b.key(.Home, ctrl())
+    await b.key(.Down)
+    await b.key(.End)
+    await b.press(by.id("ed"))
+    await b.key(.Home, ctrl())
+    await b.key(.Down)
+    for _ in 0..5 {
+        await b.key(.Right)
+    }
+    return b
+}
+
+// A selection from the middle of the first line to the middle of the third.
+async fun three_lines_selected(a: TestApp<Doc, Msg, ()>) -> TestApp<Doc, Msg, ()> {
+    var b = a
+    await b.press(by.id("ed"))
+    await b.key(.Home, ctrl())
+    await b.key(.Right, ctrl())
+    await b.key(.Down, modifiers(true, false, false, false))
+    await b.key(.Down, modifiers(true, false, false, false))
+    await b.key(.Down, modifiers(true, false, false, false))
+    return b
+}
+
+#test
+async fun a_caret_in_the_middle_light_1x() {
+    var a = await caret_in_the_middle(app(light(), 1.0))
+    a.expect_picture("tests/ui/pictures/editor-caret-light-1x.png")
+}
+
+#test
+async fun a_caret_in_the_middle_dark_2x() {
+    var a = await caret_in_the_middle(app(dark(), 2.0))
+    a.expect_picture("tests/ui/pictures/editor-caret-dark-2x.png")
+}
+
+#test
+async fun a_selection_over_lines_light_2x() {
+    var a = await three_lines_selected(app(light(), 2.0))
+    a.expect_picture("tests/ui/pictures/editor-selection-light-2x.png")
+}
+
+#test
+async fun a_selection_over_lines_dark_1x() {
+    var a = await three_lines_selected(app(dark(), 1.0))
+    a.expect_picture("tests/ui/pictures/editor-selection-dark-1x.png")
+}
+
+// A wheel's notch over a long text moves the pixels drawn and paints the
+// strip that comes in: the picture is the one a full repaint gives.
+#test
+async fun scrolling_moves_pixels_and_paints_what_a_full_repaint_paints() {
+    for k in [1.0, 2.0] {
+        var lines: [str] = []
+        for i in 0..80 {
+            lines.push(f"line {i} of the notes")
+        }
+        var a = ui.test(Doc { text: lines.join("\n"), code: "" }, ()).size(300, 210).scale(k)
+        let first = a.picture()
+        // the pointer over it shows its bar: that frame first
+        await a.hover(by.id("ed"))
+        let shown = a.picture()
+        await a.send(Event.Scroll(0.0, 1.0))
+        a.fresh()
+        t.expect_eq(a.rt.blits.len(), 1)
+        var painted = 0
+        for r in a.rt.damage {
+            painted += r.w * r.h
+        }
+        let moved = a.picture()
+        var full = a
+        full.rt.full = true
+        full.rt.look_dirty = true
+        let whole = full.picture()
+        t.expect(moved == whole)
+        // the strip that came in (a notch is 40 of its 100 points) and the
+        // bar's column: not the whole editor
+        t.expect(painted < ((300.0 * k) as int) * ((110.0 * k) as int) / 2)
+    }
+}

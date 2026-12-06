@@ -22,11 +22,13 @@ from std.json import Json
 // Where the model is. std.http speaks plain HTTP; the host's name goes
 // through /etc/hosts and DNS (without search domains), so an IP always works.
 const SERVER: str = "http://jarvis:9293"
-const MODEL: str = "nvidia/Qwen3.6-35B-A3B-NVFP4"
+// the model's id, as `GET /v1/models` on the server lists it
+const MODEL: str = "qwen4-35b-a3b-uncensored"
 // the server's --api-key, if it has one
 const API_KEY: str = ""
-// what one reply may take of the model's 32,768-token context
-const MAX_TOKENS: int = 4096
+// what one reply may take (its reasoning included) of the model's
+// 1M-token context
+const MAX_TOKENS: int = 16384
 const MAX_TURNS: int = 20
 const SYSTEM: str = "You work in a directory through the tools. Paths are relative to it. When the task is done, say in one sentence what you did."
 
@@ -157,7 +159,7 @@ fun tool_message(id: str, result: (str, bool)) -> str {
 }
 
 // The request: the model, the tools and the whole conversation so far.
-#test("m", ["{\"role\":\"user\",\"content\":\"Hi\"}"])["{\"model\":\"m\",\"max_tokens\":4096,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"list_files\",\"description\":\"List the names in a directory of the workspace; directories end with /.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}}},{\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"description\":\"Read a text file of the workspace.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}}},{\"type\":\"function\",\"function\":{\"name\":\"write_file\",\"description\":\"Create or replace a text file of the workspace.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"path\",\"content\"]}}}],\"tool_choice\":\"auto\",\"messages\":[{\"role\":\"user\",\"content\":\"Hi\"}]}"]
+#test("m", ["{\"role\":\"user\",\"content\":\"Hi\"}"])["{\"model\":\"m\",\"max_tokens\":16384,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"list_files\",\"description\":\"List the names in a directory of the workspace; directories end with /.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}}},{\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"description\":\"Read a text file of the workspace.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}}},{\"type\":\"function\",\"function\":{\"name\":\"write_file\",\"description\":\"Create or replace a text file of the workspace.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"path\",\"content\"]}}}],\"tool_choice\":\"auto\",\"messages\":[{\"role\":\"user\",\"content\":\"Hi\"}]}"]
 fun request_body(model: str, messages: [str]) -> str {
     return json.to_string(json.obj([
         ("model", json.text(model)),
@@ -206,7 +208,7 @@ fun read_turn(text: str) -> Result<Turn, str> {
     return Ok(Turn { text: text, calls: calls, finish: s(j, "choices[0].finish_reason"), message: json.to_string(json.obj(back)) })
 }
 
-// What a reply says, without the reasoning a model like Qwen3 writes
+// What a reply says, without the reasoning a model like Qwen writes
 // first between <think> tags (when the server doesn't take it out).
 #test("<think>Hmm.</think>\n\nDone.")["Done."]
 #test("Done.")["Done."]

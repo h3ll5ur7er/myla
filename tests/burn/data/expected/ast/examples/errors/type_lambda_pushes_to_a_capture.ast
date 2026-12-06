@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(vardecl "var" "xs" nil (list [(int 1 nil false)])) (vardecl "let" "add" nil (lambda [(param "n" (tref "int" []))] nil (block [(exprstmt (call (getfield (name "xs") "push") [(name "n")])) (return (call (getfield (name "xs") "len") []))]))) (exprstmt (call (name "print") [(call (name "add") [(int 2 nil false)])]))]) [] [] nil false)

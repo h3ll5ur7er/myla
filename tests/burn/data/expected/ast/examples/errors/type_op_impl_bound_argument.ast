@@ -1,0 +1,7 @@
+(trait "Conv" [(fun "conv" [] (tref "T" []) nil [] [] "self" false)] [(tp "T" [])] false)
+(struct "A" [(field "n" (tref "int" []))] [] [] false)
+(impl (tref "A" []) [(fun "conv" [] (tref "int" []) (block [(return (int 123456789 nil false))]) [] [] "self" false)] [] "Conv" [(tref "int" [])])
+(struct "W" [(field "v" (tref "C" []))] [] [(tp "C" [])] false)
+(impl (tref "W" [(tref "C" [])]) [(fun "mul" [(param "k" (tref "float" []))] (tref "W" [(tref "C" [])]) (block [(vardecl "let" "s" nil (call (getfield (getfield (name "self") "v") "conv") [])) (exprstmt (call (name "print") [(name "s")])) (return (name "self"))]) [] [] "self" false)] [(tp "C" [(bound "Conv" [(tref "str" [])])])] "Mul" [(tref "float" [])])
+(fun "scale" [(param "x" (tref "T" []))] (tref "T" []) (block [(return (binary "*" (name "x") (float nil)))]) [] [(tp "T" [(bound "Mul" [(tref "float" [])])])] nil false)
+(fun "main" [] nil (block [(vardecl "let" "r" nil (call (name "scale") [(structlit "W" [(finit "v" (structlit "A" [(finit "n" (int 1 nil false))]))])]))]) [] [] nil false)

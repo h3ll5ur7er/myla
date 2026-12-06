@@ -1,0 +1,2 @@
+(fun "pick" [(param "a" (tref "T" [])) (param "b" (tref "T" []))] (tref "T" []) (block [(return (call (getfield (name "a") "nope") []))]) [] [(tp "T" ["Nope"])] nil false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (name "pick") [(int 1 nil false) (int 2 nil false)])])) (vardecl "let" "s" (tref "str" []) (int 3 nil false))]) [] [] nil false)

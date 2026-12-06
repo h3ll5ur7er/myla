@@ -27,7 +27,7 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 
-from ._native import CAN_BUILD_NATIVE
+from ._native import CAN_BUILD_NATIVE, EXE, ON_WINDOWS
 from ._tools import STDLIB_ROOT, selfhost_tool
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir, os.pardir))
@@ -68,6 +68,15 @@ def named_by(path: str) -> dict[str, int]:
     return out
 
 
+# Names a back end only compares a call's name with, to recognise the call:
+# it writes no call of them, so the checker needn't mark them as called.
+# `std$list$filled` is how the lowering knows a `list.filled` it may turn
+# into `filled_bytes` (MYLA-949). `std$platform$window_open` is how
+# wasm32's back end knows a program opens a window, so that its module
+# imports `myla_window` (MYLA-1145).
+COMPARED_ONLY = {"std$list$filled", "std$platform$window_open"}
+
+
 class BackEndNames(unittest.TestCase):
     def test_every_name_a_back_end_writes_is_listed(self) -> None:
         listed = listed_names()
@@ -76,6 +85,8 @@ class BackEndNames(unittest.TestCase):
         seen: set[str] = set()
         for f in BACK_END_FILES:
             for name, line in named_by(os.path.join(_SELFHOST, f)).items():
+                if name in COMPARED_ONLY:
+                    continue
                 seen.add(name)
                 if name not in listed:
                     missing.append(f"selfhost/{f}:{line}: {name}")
@@ -90,6 +101,17 @@ class BackEndNames(unittest.TestCase):
         self.assertIn("std$fmt$fmt_int", names)
         self.assertIn("std$slice$take", names)
         self.assertNotIn("std$list$sum", names)  # only in a `#test` case of `checked_code`
+
+
+def _head(stderr: str) -> list[str]:
+    """An error's first five lines: its message, place and source line. On
+    Windows the place's `\\` as `/`: a file checked itself is named as given
+    (`lib\\std\\text.my`), one imported by the library's root and `/`
+    (`lib/std/text.my`, MYLA-926)."""
+    lines = stderr.split("\n")[:5]
+    if ON_WINDOWS:
+        lines = [line.replace("\\", "/") if line.lstrip().startswith("--> ") else line for line in lines]
+    return lines
 
 
 class ImportedStdBodies(unittest.TestCase):
@@ -136,11 +158,11 @@ class ImportedStdBodies(unittest.TestCase):
     def test_a_body_nobody_calls_is_not_read(self) -> None:
         for lib in (self.lib, self.plib):
             path = self.calling('text.fill("a b c", 3)')
-            for cmd in ("check", "run"):
+            for cmd in ("check", "interp"):
                 proc = self.myla_cmd(cmd, path, lib=lib)
                 self.assertEqual((proc.stderr, proc.returncode), ("", 0), (cmd, lib))
             if CAN_BUILD_NATIVE:
-                exe = os.path.join(self.work, "uncalled")
+                exe = os.path.join(self.work, "uncalled" + EXE)
                 proc = self.myla_cmd("build", path, "-o", exe, lib=lib)
                 self.assertEqual((proc.stderr, proc.returncode), ("", 0))
                 self.assertEqual(subprocess.run([exe], capture_output=True, text=True).stdout, "a b\nc\n")
@@ -150,21 +172,72 @@ class ImportedStdBodies(unittest.TestCase):
         # read late gives the same error, place and source line
         eager = self.myla_cmd("check", os.path.join(self.lib, "std", "text.my"))
         self.assertEqual(eager.returncode, 1)
-        first = eager.stderr.split("\n")[:5]
+        first = _head(eager.stderr)
         self.assertEqual(first[0], "type error: return type mismatch: expected 'int32', found 'str'", eager.stderr)
         for call in ("text.broken_413()", "text.calls_broken_413()"):
             proc = self.myla_cmd("check", self.calling(call))
             self.assertEqual(proc.returncode, 1, call)
-            self.assertEqual(proc.stderr.split("\n")[:5], first, call)
+            self.assertEqual(_head(proc.stderr), first, call)
 
     def test_a_called_body_has_the_eager_parse_error(self) -> None:
         eager = self.myla_cmd("check", os.path.join(self.plib, "std", "text.my"), lib=self.plib)
         self.assertEqual(eager.returncode, 1)
-        first = eager.stderr.split("\n")[:5]
+        first = _head(eager.stderr)
         self.assertEqual(first[0], "parse error: expected variable name, found '='", eager.stderr)
         proc = self.myla_cmd("check", self.calling("text.garbled_413()"), lib=self.plib)
         self.assertEqual(proc.returncode, 1)
-        self.assertEqual(proc.stderr.split("\n")[:5], first)
+        self.assertEqual(_head(proc.stderr), first)
+
+    # a body with a brace too many or missing: the skipped body ends short or
+    # long, and what is left reads as declarations (MYLA-413's follow-up in
+    # the review of 2026-11-17, 116 of its 3,000 mutants)
+    BRACES = (
+        ("extra_close", "pub fun f_793(x: int) -> int {\n    if x > 0 }{\n        return 1\n    }\n    return 0\n}\n"),
+        ("missing_open", "pub fun f_793(x: int) -> int {\n    var t = 0\n    for y in [x]\n        t += y\n    }\n    return t\n}\n"),
+        ("extra_open", "pub struct P { a: int }\n\nimpl P {\n    fun get(self) -> int {\n        while self.a < 0 {{\n        }\n        return self.a\n    }\n}\n\npub fun f_793(x: int) -> int {\n    let p = P { a: x }\n    return p.get()\n}\n"),
+    )
+
+    def test_a_brace_too_many_or_missing_has_the_eager_error(self) -> None:
+        for name, text in self.BRACES:
+            with self.subTest(name=name):
+                with open(os.path.join(self.lib, "std", f"brace_{name}.my"), "w", encoding="utf-8") as fh:
+                    fh.write(text)
+                eager = self.myla_cmd("check", os.path.join(self.lib, "std", f"brace_{name}.my"))
+                self.assertEqual(eager.returncode, 1)
+                self.assertTrue(eager.stderr.startswith("parse error: "), eager.stderr)
+                path = self.write("braces.my", f"import std.brace_{name} as b\n\nfun main() {{\n    print(b.f_793(1))\n}}\n")
+                proc = self.myla_cmd("check", path)
+                self.assertEqual(_head(proc.stderr), _head(eager.stderr))
+
+    def test_a_test_attribute_in_a_body_is_an_error(self) -> None:
+        # M9 of the review of 2026-11-17: a `#test` in a function's body is
+        # lexed, and an error, in an imported module of std and in a
+        # program's own module as in the module checked itself; it was
+        # skipped unparsed, with the statements in its brackets (D179)
+        text = ("pub fun twice_793(x: int) -> int {\n    let y = x + x\n    #test(1)[2]\n"
+                "    #test(\"the next statement never runs\")[\n    let z = y + 1000\n    ]\n    return y\n}\n")
+        with open(os.path.join(self.lib, "std", "attr_793.my"), "w", encoding="utf-8") as fh:
+            fh.write(text)
+        eager = self.myla_cmd("check", os.path.join(self.lib, "std", "attr_793.my"))
+        first = eager.stderr.split("\n")[:5]
+        self.assertEqual(first[0], "parse error: expected an expression, found '#'", eager.stderr)
+        self.assertTrue(first[1].endswith("attr_793.my:3:5"), first)
+        os.makedirs(os.path.join(self.work, "own_attr"), exist_ok=True)
+        self.write("own_attr/attr_793.my", text)
+        for path in (self.write("attr.my", "import std.attr_793 as a\n\nfun main() {\n    print(a.twice_793(21))\n}\n"),
+                     self.write("own_attr/main.my", "from .attr_793 import twice_793\n\nfun main() {\n    print(twice_793(21))\n}\n")):
+            for cmd in ("check", "interp"):
+                with self.subTest(path=path, cmd=cmd):
+                    proc = self.myla_cmd(cmd, path)
+                    self.assertEqual((proc.stdout, proc.returncode), ("", 1))
+                    self.assertEqual(proc.stderr.split("\n")[0], first[0])
+                    self.assertTrue(proc.stderr.split("\n")[1].endswith("attr_793.my:3:5"), proc.stderr)
+        # one above a method in an impl, and at the top level, is still skipped
+        self.write("own_attr/ok_793.my", "pub struct P { a: int }\n\nimpl P {\n    #test(P { a: 1 })[1]\n    fun get(self) -> int {\n"
+                   "        return self.a\n    }\n}\n\n#test(2)[4]\npub fun twice(x: int) -> int {\n    return x + x\n}\n")
+        path = self.write("own_attr/ok.my", "from .ok_793 import twice\n\nfun main() {\n    print(twice(21))\n}\n")
+        proc = self.myla_cmd("interp", path)
+        self.assertEqual((proc.stdout, proc.stderr), ("42\n", ""))
 
     def test_a_programs_own_module_is_read_whole(self) -> None:
         # D179 (3): `myla check` means every function of the program's own
@@ -181,17 +254,19 @@ class ImportedStdBodies(unittest.TestCase):
         # MYLA-413 (C4 of the review of 2026-11-12): laziness goes by the
         # file's root, not by a module id that starts `std$`: a program's own
         # `std/helper.my` is read whole, its type error and its parse error
-        # reported as those of `other/helper.my` are
+        # reported as those of `other/helper.my` are. Since D255 a `std/` at
+        # the program's root is refused, so `sub/std/` stands for it
         bad_type = "pub fun ok() -> int {\n    return 1\n}\n\npub fun broken() -> int {\n    return \"no\"\n}\n"
         bad_parse = "pub fun ok() -> int {\n    return 1\n}\n\npub fun garbled() -> int {\n    let = 1\n    return 2\n}\n"
         for text, want in ((bad_type, "type error: return type mismatch"), (bad_parse, "parse error: expected variable name")):
-            for d in ("std", "other"):
+            for d in ("sub/std", "other"):
                 with self.subTest(dir=d, want=want):
-                    root = os.path.join(self.work, "own_" + d)
+                    own = "own_" + d.replace("/", "_")
+                    root = os.path.join(self.work, own)
                     os.makedirs(os.path.join(root, d), exist_ok=True)
-                    self.write(f"own_{d}/{d}/helper.my", text)
-                    path = self.write(f"own_{d}/main.my", f"from .{d}.helper import ok\n\nfun main() {{\n    print(ok())\n}}\n")
-                    for cmd in ("check", "run"):
+                    self.write(f"{own}/{d}/helper.my", text)
+                    path = self.write(f"{own}/main.my", f"from .{d.replace('/', '.')}.helper import ok\n\nfun main() {{\n    print(ok())\n}}\n")
+                    for cmd in ("check", "interp"):
                         proc = self.myla_cmd(cmd, path)
                         self.assertEqual(proc.returncode, 1, (cmd, proc.stdout))
                         self.assertTrue(proc.stderr.startswith(want), proc.stderr)

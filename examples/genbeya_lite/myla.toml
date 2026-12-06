@@ -1,0 +1,4 @@
+[package]
+name = "genbeya_lite"
+version = "0.1.0"
+description = "A desktop client for a Genbeya task board and wiki: lib/ui at the size of a real program"

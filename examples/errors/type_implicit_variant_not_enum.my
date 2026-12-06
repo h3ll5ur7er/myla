@@ -1,0 +1,12 @@
+//~ type error: '.Title' is a variant of the enum its context expects, but a 'str' is expected here
+//~ help: write 'Font.Title'
+// Where the context expects another type than an enum, `.Name` means
+// nothing (D318).
+enum Font {
+    Body
+    Title
+}
+
+fun main() {
+    let s: str = .Title
+}

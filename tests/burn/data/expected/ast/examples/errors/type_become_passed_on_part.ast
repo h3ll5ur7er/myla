@@ -1,0 +1,5 @@
+(struct "Named" [(field "name" (tref "str" [])) (field "n" (tref "int" []))] [] [] false)
+(fun "relay" [(param "p" (tref "Named" [])) (param "g" (ftype [(tref "str" [])] (tref "int" [])))] (tref "int" []) (block [(become (call (name "g") [(getfield (name "p") "name")]))]) [] [] nil false)
+(fun "start" [(param "s" (tref "str" [])) (param "g" (ftype [(tref "str" [])] (tref "int" [])))] (tref "int" []) (block [(become (call (name "relay") [(structlit "Named" [(finit "name" (binary "+" (str "a") (name "s"))) (finit "n" (int 1 nil false))]) (name "g")]))]) [] [] nil false)
+(fun "size" [(param "s" (tref "str" []))] (tref "int" []) (block [(return (call (getfield (name "s") "len") []))]) [] [] nil false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (name "start") [(str "b") (name "size")])]))]) [] [] nil false)

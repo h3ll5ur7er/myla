@@ -62,6 +62,7 @@ const MOST: int64 = 9223372036854775807
 // The cost `d + w` of a path `d` and an edge `w` from the edges `next` of
 // the search `name` gave: a failure for a negative `w` or a sum past
 // `int64`'s range.
+#track_caller
 fun step_cost(name: str, d: int64, w: int64) -> int64 {
     if w < 0 {
         panic(f"{name}: edge weight {w} is negative")
@@ -147,6 +148,7 @@ pub fun dfs<T: Eq + Hash>(start: T, next: (T) -> [T]) -> [T] {
 // The cost of a cheapest path from `start` to each node it reaches, in the
 // order Dijkstra's algorithm settles them, cheapest first. `next(u)` gives
 // the edges from `u` with their weights.
+#track_caller
 pub fun dijkstra<T: Eq + Hash>(start: T, next: (T) -> [(T, int64)]) -> [T: int64] {
     var dist: [T: int64] = [:]
     // The cheapest cost found so far of each node reached, settled or not.
@@ -176,6 +178,7 @@ pub fun dijkstra<T: Eq + Hash>(start: T, next: (T) -> [(T, int64)]) -> [T: int64
 
 // A cheapest path from `start` to a node for which `goal` is true, if one
 // is reachable. Dijkstra's algorithm, stopping at the first goal it settles.
+#track_caller
 pub fun dijkstra_path<T: Eq + Hash>(start: T, goal: (T) -> bool, next: (T) -> [(T, int64)]) -> Option<Path<T>> {
     return search("dijkstra_path", start, goal, next, (u: T) => 0i64)
 }
@@ -185,11 +188,13 @@ pub fun dijkstra_path<T: Eq + Hash>(start: T, goal: (T) -> bool, next: (T) -> [(
 // goal, and the path is cheapest when it never estimates more than the true
 // cost (the Manhattan distance on a grid of steps that cost at least 1).
 // With `h` always 0 it is Dijkstra's algorithm.
+#track_caller
 pub fun astar<T: Eq + Hash>(start: T, goal: (T) -> bool, next: (T) -> [(T, int64)], h: (T) -> int64) -> Option<Path<T>> {
     return search("astar", start, goal, next, h)
 }
 
 // `astar`, its failures named `name`.
+#track_caller
 fun search<T: Eq + Hash>(name: str, start: T, goal: (T) -> bool, next: (T) -> [(T, int64)], h: (T) -> int64) -> Option<Path<T>> {
     // The cheapest cost found so far of each node reached, and the node it
     // was reached from. A node goes on the heap with its cost then, so an
@@ -305,6 +310,7 @@ pub fun components<T: Eq + Hash>(nodes: [T], next: (T) -> [T]) -> [[T]] {
 
 // A failure of the search `name` over `n` nodes from `start` if `n` is
 // negative or `start` isn't a node; with no nodes, any start is none.
+#track_caller
 fun check_dense(name: str, n: int, start: int) {
     if n < 0 {
         panic(f"{name}: a negative number of nodes {n}")
@@ -317,12 +323,14 @@ fun check_dense(name: str, n: int, start: int) {
 // The failure of the search `name` over `n` nodes whose node `u` has the
 // neighbour `v`, which isn't a node (checked where it is met: a call an
 // edge cost a third of `bfs_dense`'s time).
+#track_caller
 fun bad_neighbour(name: str, n: int, u: int, v: int) {
     panic(f"{name}: node {u} has a neighbour {v}, out of range for {n} nodes")
 }
 
 // `bfs` over the nodes 0 to `n` - 1: the number of edges of a shortest path
 // from `start` to each node, -1 for one it doesn't reach.
+#track_caller
 pub fun bfs_dense(n: int, start: int, next: (int) -> [int]) -> [int] {
     check_dense("bfs_dense", n, start)
     if n == 0 {
@@ -349,6 +357,7 @@ pub fun bfs_dense(n: int, start: int, next: (int) -> [int]) -> [int] {
 
 // `dijkstra` over the nodes 0 to `n` - 1: the cost of a cheapest path from
 // `start` to each node, -1 for one it doesn't reach.
+#track_caller
 pub fun dijkstra_dense(n: int, start: int, next: (int) -> [(int, int64)]) -> [int64] {
     check_dense("dijkstra_dense", n, start)
     if n == 0 {

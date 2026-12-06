@@ -26,15 +26,32 @@ woken and all but one watched again.
 - `Readers`: 500 tasks read one pipe to its end (`read_to_end_async`), each
   woken in turn as the input comes and ends; every byte is read once and
   every task ends (on every target: wasm32's poller too).
+- `PollerTakesMany`: one wait of the Linux poller takes every descriptor
+  ready, up to 64 (MYLA-531: it took four, so 64 connections ready at once
+  needed 16 waits); a case appended to a copy of `lib/std/platform.my`, run
+  natively (it reads raw memory, which the interpreter doesn't). Before: `one
+  wait: 4 events`. A server of 64 connections echoing 400 round trips each
+  on one worker made 12,785 `epoll_pwait` calls before, 1,627 after.
+- `BusyWorkers`: as many tasks as workers, each running frames of 20 ms, the
+  first writing a byte after 200 ms to a socket a task waits on: the reader
+  is woken within 200 ms on 1 and 2 workers (MYLA-755: a busy worker
+  glances at the poller once a millisecond has passed). Before the fix:
+  1,060 and 1,040 ms (a glance every 64 frames). And a ping-pong beside as
+  many tasks that only yield (short turns) makes more than 5,000 round trips
+  a second: a busy worker glances every 64 turns too (MYLA-794). With the
+  millisecond alone: 499 a second.
 """
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
-from ._native import CAN_BUILD_NATIVE, SKIP_REASON, Program, native_build, run_argv, selfhost_run, write_program
+from ._native import (CAN_BUILD_NATIVE, ON_WINDOWS, SKIP_REASON, Program, linux_only, native_build, run_argv, selfhost_run,
+                      write_program)
 
 # A lot's primitives (MYLA-468, std.http's parked connections) on both
 # runners: sockets parked with deadlines and tags, two made readable in
@@ -62,7 +79,7 @@ async fun main() {
     // parked with deadlines 300, 100, -1, 200 and tags 10..13
     let ds = [300i64, 100i64, -1i64, 200i64]
     for i in 0..4 {
-        print(__sock_park(lot, cs[i].1.handle, ds[i], 10i64 + i as int64))
+        print(__sock_park(lot, cs[i].1.handle, ds[i], 10i64 + i as int64, 1))
     }
     print(__sock_ready(lot))
     // the third and the first get bytes
@@ -198,10 +215,11 @@ async fun timed_rounds(s: TcpStream, rounds: int, times: int) -> int64 {
 }
 
 // The µs of 1,000 round trips alone, then beside `idle` tasks waiting to
-// accept (the best of 5 tries each), in one line.
+// accept, then alone again once they are cancelled (the best of 5 tries
+// each), in one line.
 async fun round_trips(idle: int) -> str {
     let l = listener()
-    async let e = echo(l, 10000)
+    async let e = echo(l, 15000)
     let c = connected(port_of(l))
     let alone = await timed_rounds(c, 1000, 5)
     let quiet = listener()
@@ -219,9 +237,6 @@ async fun round_trips(idle: int) -> str {
     }
     await task.sleep(1000)
     let crowded = await timed_rounds(c, 1000, 5)
-    if await e != 10000 {
-        panic("echo")
-    }
     task.cancel(idlers)
     var none = 0
     for g in await idlers {
@@ -230,7 +245,11 @@ async fun round_trips(idle: int) -> str {
     if none != 0 {
         panic("an idle task accepted")
     }
-    return f"{alone} {crowded}"
+    let again = await timed_rounds(c, 1000, 5)
+    if await e != 15000 {
+        panic("echo")
+    }
+    return f"{alone} {crowded} {again}"
 }
 
 // `waiting` tasks waiting to accept, `n` connections made one at a time,
@@ -313,21 +332,149 @@ async fun readers(n: int) -> int {
     return total
 }
 
+// `frames` frames of 20 ms, each a yield after it, so the worker that runs
+// it stays busy; after frame `write_at` a byte written on `s`: when.
+async fun busy_frames(s: TcpStream, frames: int, write_at: int) -> int64 {
+    var c = s
+    var wrote: int64 = 0
+    for f in 0..frames {
+        let end = time.now_ns() + 20000000
+        while time.now_ns() < end {
+        }
+        if f == write_at {
+            let w = c.write([1u8])
+            wrote = time.now_ns()
+        }
+        await task.yield()
+    }
+    return wrote
+}
+
+// When a read waiting on `s` was woken.
+async fun woken_at(s: TcpStream) -> int64 {
+    var c = s
+    return match await c.read_async(1) {
+        Ok(b) => time.now_ns()
+        Err(e) => { panic(f"read: {e}") }
+    }
+}
+
+// `n` tasks busy for 2 s, frames of 20 ms (as many as the workers: none is
+// idle to poll), the first writing a byte after 200 ms to a socket a task
+// waits to read: the ms from the write to the reader's wake-up.
+async fun busy(n: int) -> int64 {
+    let l = listener()
+    let a = connected(port_of(l))
+    let b = match l.accept() { Ok(s) => s, Err(e) => { panic(f"accept: {e}") } }
+    async let r = woken_at(b)
+    var hs: [async () -> int64] = []
+    for i in 0..n {
+        let at = if i == 0 { 10 } else { -1 }
+        hs.push(async () => await busy_frames(a, 100, at))
+    }
+    let wrote = (await task.all(hs))[0]
+    return (await r - wrote) / 1000000
+}
+
+// A task that only yields until `until` (ms): how many times.
+async fun spinner(until: int64) -> int {
+    var n = 0
+    while time.now_ms() < until {
+        for i in 0..100 {
+            await task.yield()
+        }
+        n += 100
+    }
+    return n
+}
+
+// A byte read and written back until the other side closes: how many.
+async fun echo_bytes(l: TcpListener) -> int {
+    var c = match await l.accept_async() {
+        Ok(s) => s
+        Err(e) => { return 0 }
+    }
+    var n = 0
+    while true {
+        match await c.read_async(1) {
+            Ok(b) => {
+                if b.len() == 0 {
+                    break
+                }
+                let w = await c.write_async(b)
+                n += 1
+            }
+            Err(e) => { break }
+        }
+    }
+    let gone = c.close()
+    return n
+}
+
+// The round trips of a byte in 500 ms on a connection, both sides in
+// `read_async` and `write_async`, beside `n` tasks that only yield: every
+// turn is short and no worker is idle, so only a busy worker's glance at
+// the poller wakes either side (MYLA-794).
+async fun ping_busy(n: int) -> int {
+    let l = listener()
+    async let e = echo_bytes(l)
+    var c = connected(port_of(l))
+    let until = time.now_ms() + 500
+    var hs: [async () -> int] = []
+    for i in 0..n {
+        hs.push(async () => await spinner(until))
+    }
+    async let spun = task.all(hs)
+    var trips = 0
+    while time.now_ms() < until {
+        let w = await c.write_async([1u8])
+        match await c.read_async(1) {
+            Ok(b) => { trips += 1 }
+            Err(e) => { panic(f"read: {e}") }
+        }
+    }
+    let gone = c.close()
+    let s = await spun
+    if await e != trips {
+        panic("echo")
+    }
+    return trips
+}
+
 #main
 async fun main() {
     let a = args()
     let n = match num.parse_int(a[2]) { Some(v) => v as int, None => 0 }
-    if a[1] == "round-trips" {
+    if a[1] == "busy" {
+        print(await busy(n))
+    } else if a[1] == "ping-busy" {
+        print(await ping_busy(n))
+    } else if a[1] == "round-trips" {
         print(await round_trips(n))
     } else if a[1] == "closed" {
         print(await closed())
     } else if a[1] == "accepts" {
         print(await accepts(n, 200))
+    } else if a[1] == "accepts-none" {
+        print(await accepts(n, 0))
     } else {
         print(await readers(n))
     }
 }
 """
+
+
+def _ended_cpu_seconds(p: subprocess.Popen) -> float:
+    """The CPU time (user and kernel) of the ended Windows process `p`,
+    from its handle (GetProcessTimes; MYLA-926: Windows has no wait4)."""
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+    times = [wintypes.FILETIME() for _ in range(4)]   # created, exited, kernel, user
+    if not k32.GetProcessTimes(int(p._handle), *(ctypes.byref(t) for t in times)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return sum(t.dwHighDateTime << 32 | t.dwLowDateTime for t in times[2:]) / 1e7   # 100 ns units
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
@@ -359,33 +506,71 @@ class RoundTrips(_Built):
     def test_round_trips_beside_many_waiting_frames(self):
         # alone and then crowded in one process, the best of five tries
         # each: the machine may be shared
-        alone, crowded = (int(w) for w in self.run_text("round-trips", 50000, workers=1).split())
+        alone, crowded, again = (int(w) for w in self.run_text("round-trips", 50000, workers=1).split())
         # µs for 1,000: about the same (colder caches), not several times
-        # as much
-        self.assertLess(crowded, 1.5 * alone + 5000, f"{crowded} µs beside 50,000 waiting frames, {alone} µs alone")
+        # as much. Alone measured before and after (the slower of the two):
+        # a machine that a full run loads more meanwhile slows all three
+        # (MYLA-745: 45,470 µs beside the frames, 25,423 µs alone before
+        # them, on aarch64 under qemu in CI)
+        base = max(alone, again)
+        # the three times in the log whether it passes or not, so a runner's
+        # margin can be compared between commits (a failure on the native
+        # aarch64 runner had no passing run's numbers to compare with)
+        sys.stderr.write(f"\nRoundTrips: {alone} µs alone, {crowded} µs beside 50,000 waiting frames, "
+                         f"{again} µs alone again; limit {1.5 * base + 5000:.0f} µs\n")
+        self.assertLess(crowded, 1.5 * base + 5000,
+                        f"{crowded} µs beside 50,000 waiting frames, {alone} µs alone before, {again} µs after")
 
 
 class Accepts(_Built):
-    def cpu(self, waiting: int) -> float:
+    def cpu(self, waiting: int, connections: bool = True) -> float:
         """The CPU seconds of 200 connections taken beside `waiting` tasks
-        accepting, each by exactly one."""
-        argv, exe = run_argv(self.binary, self.binary, ["accepts", str(waiting)])
+        accepting, each by exactly one; without `connections`, of the same
+        tasks started and cancelled with none made (the twin)."""
+        mode = "accepts" if connections else "accepts-none"
+        argv, exe = run_argv(self.binary, self.binary, [mode, str(waiting)])
         env = dict(os.environ, MYLA_THREADS="2")
         with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
             p = subprocess.Popen(argv, executable=exe, stdout=out, stderr=err, env=env)
-            _, status, usage = os.wait4(p.pid, 0)
-            p.returncode = os.waitstatus_to_exitcode(status)
+            if ON_WINDOWS:
+                p.wait()
+                cpu = _ended_cpu_seconds(p)
+            else:
+                _, status, usage = os.wait4(p.pid, 0)
+                p.returncode = os.waitstatus_to_exitcode(status)
+                cpu = usage.ru_utime + usage.ru_stime
             out.seek(0)
             err.seek(0)
-            self.assertEqual((err.read().decode(), p.returncode, out.read().decode().strip()), ("", 0, "200"))
-        return usage.ru_utime + usage.ru_stime
+            want = "200" if connections else "0"
+            self.assertEqual((err.read().decode(), p.returncode, out.read().decode().strip()), ("", 0, want))
+        return cpu
+
+    def connections_cpu(self, waiting: int) -> tuple[float, float]:
+        """(the CPU seconds the 200 connections took beside `waiting`
+        accepting tasks, the run's whole): the best of three runs less the
+        best of three of its twin, which starts and cancels the same tasks
+        and makes no connection. What starting and cancelling the tasks
+        costs grows with their number, and on windows-latest it can be most
+        of the run (0.109 s beside 2,000 against 0.016 s beside 200 failed
+        the bound there, 0.125 s against 0.047 s on master), which counts
+        CPU time in 15.6 ms ticks."""
+        whole = min(self.cpu(waiting) for _ in range(3))
+        twin = min(self.cpu(waiting, connections=False) for _ in range(3))
+        return max(whole - twin, 0.0), whole
 
     def test_a_connection_wakes_one_accepting_task(self):
-        few = min(self.cpu(200) for _ in range(3))
-        many = min(self.cpu(2000) for _ in range(3))
-        # CPU seconds: about the same, where each connection woke every task
-        # waiting and all but one watched the listener again
-        self.assertLess(many, 1.5 * few + 0.05, f"{many:.3f} s beside 2,000 accepting, {few:.3f} s beside 200")
+        few, few_whole = self.connections_cpu(200)
+        many, many_whole = self.connections_cpu(2000)
+        # CPU seconds the connections took: about the same, where each
+        # connection woke every task waiting and all but one watched the
+        # listener again (200 connections times 2,000 wakes). The figures
+        # in the log whether it passes or not, so a runner's margin can be
+        # compared between commits (Windows counts CPU time in 15.6 ms ticks)
+        sys.stderr.write(f"\nAccepts: {many:.3f} s for the connections beside 2,000 accepting ({many_whole:.3f} s "
+                         f"the run), {few:.3f} s beside 200 ({few_whole:.3f} s); limit {1.5 * few + 0.05:.3f} s\n")
+        self.assertLess(many, 1.5 * few + 0.05,
+                        f"{many:.3f} s for the connections beside 2,000 accepting ({many_whole:.3f} s the run), "
+                        f"{few:.3f} s beside 200 ({few_whole:.3f} s)")
 
 
 class Closed(_Built):
@@ -394,6 +579,32 @@ class Closed(_Built):
         # descriptor started with the closed one's watch (EBADF, as
         # interpreted)
         self.assertEqual(self.run_text("closed", 0), "error error 9 (Other(9)), read 3\n")
+
+
+class BusyWorkers(_Built):
+    def test_a_ready_socket_waits_a_turn_with_every_worker_busy(self):
+        # every worker busy with frames of 20 ms: a busy worker glances at
+        # the poller once a millisecond has passed (MYLA-755), where it did
+        # every 64 frames, 1.28 s of these
+        for workers in [1, 2]:
+            with self.subTest(workers=workers):
+                waited = int(self.run_text("busy", workers, workers=workers))
+                self.assertLess(waited, 200, f"a ready socket waited {waited} ms on {workers} busy workers")
+
+    def test_round_trips_beside_tasks_that_only_yield(self):
+        # every worker busy with short turns (tasks that only yield): a busy
+        # worker glances every 64 turns as well as once a millisecond has
+        # passed (MYLA-794). With the millisecond alone a round trip took
+        # two of them: 499 a second on 1 worker, where 64 turns gave 98,942
+        for workers in [1, 2]:
+            with self.subTest(workers=workers):
+                trips = int(self.run_text("ping-busy", workers, workers=workers))
+                # in 500 ms: the cliff is bound by the millisecond, about
+                # 250 on any machine (BASE: 250 and 445); 1,000 is four
+                # times that, which an emulator's slower turns still pass
+                # (2,136 to 2,260 under CI's qemu-aarch64, about 46,000
+                # natively, 2026-11-18 at e659342)
+                self.assertGreater(trips, 1000, f"{trips} round trips in 500 ms beside {workers} yielding tasks")
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
@@ -435,6 +646,72 @@ class Readers(_Built):
                 if fd >= 0:
                     os.close(fd)
         self.assertEqual((err.decode(), p.returncode, out.decode().strip()), ("", 0, str(len(data))))
+
+
+# MYLA-531: appended to a copy of Linux's std.platform (it uses its private
+# names), run with `myla test --native`
+POLLER_TAKES_MANY = """
+// One wait takes every descriptor ready, up to `POLL_EVENTS` (MYLA-531: it
+// took four, and the rest waited for the next waits): 40 pipes with a byte
+// each, then the wake-up, each given once.
+#test
+fun poller_takes_many() {
+    let p = poller_new()
+    assert(p >= 0, "a poller")
+    let pipes = __alloc(8 * 40)
+    let byte = __alloc(8)
+    __store64(byte, 7)
+    var k: int64 = 0
+    while k < 40 {
+        assert(sys(SYS_PIPE2, pipes + 8 * k, 524288, 0) == 0, "a pipe")
+        let r = __load32(pipes + 8 * k) as int64
+        let w = __load32(pipes + 8 * k + 4) as int64
+        sys(SYS_WRITE, w, byte, 1)
+        assert(poller_watch(p, r, k + 1, false) == 0, "watched")
+        k += 1
+    }
+    poller_wake(p)
+    let n = poller_wait(p, 0)
+    var seen: [bool] = []
+    while seen.len() <= 40 {
+        seen.push(false)
+    }
+    var distinct = 0
+    var i: int64 = 0
+    while i < n {
+        let tok = poller_event(i)
+        if tok >= 0 && tok <= 40 && !seen[tok as int] && poller_event_ready(i) == 1 {
+            seen[tok as int] = true
+            distinct += 1
+        }
+        i += 1
+    }
+    assert(n == 41 && distinct == 41, f"one wait: {n} events, {distinct} distinct")
+    assert(poller_wait(p, 0) == 0, "each once")
+    k = 0
+    while k < 80 {
+        sys(SYS_CLOSE, __load32(pipes + 4 * k) as int64, 0, 0)
+        k += 1
+    }
+    sys(SYS_CLOSE, p & LOW32, 0, 0)
+    sys(SYS_CLOSE, p >> 32, 0, 0)
+}
+"""
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+@linux_only("Linux's poller, epoll")
+class PollerTakesMany(unittest.TestCase):
+    def test_one_wait_takes_every_ready_descriptor(self):
+        from ._tools import STDLIB_ROOT, selfhost_tool
+        with tempfile.TemporaryDirectory() as tmp:
+            shutil.copytree(os.path.join(STDLIB_ROOT, "std"), os.path.join(tmp, "std"))
+            module = os.path.join(tmp, "std", "platform.my")
+            with open(module, "a", encoding="utf-8") as fh:
+                fh.write(POLLER_TAKES_MANY)
+            ran = subprocess.run([selfhost_tool("main"), "test", module, "--native", "--stdlib", tmp,
+                                  "--only", "poller_takes_many"], capture_output=True, text=True, timeout=600)
+        self.assertEqual((ran.stdout, ran.stderr, ran.returncode), ("PASS  poller_takes_many\n\n1/1 passed.\n", "", 0))
 
 
 del _Built

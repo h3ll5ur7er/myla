@@ -1,0 +1,3 @@
+(actor "Tally" [(field "n" (tref "int" []))] [] [] false)
+(impl (tref "Tally" []) [(fun "count" [] (tref "int" []) (block [(return (getfield (name "self") "n"))]) [(attr "test" [(structlit "Tally" [(finit "n" (int 1 nil false))])] [(int 1 nil false)])] [] "self" false)] [] nil [])
+(fun "main" [] nil (block []) [] [] nil false)

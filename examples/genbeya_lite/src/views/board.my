@@ -1,0 +1,113 @@
+// The board: a column per workflow state, side by side, scrolled sideways
+// when the window is narrower than they are. A component that holds its
+// columns' states and passes each column's messages to it, wrapped with
+// the column's place (`Msg.Column(i, m)`): two levels of nesting, the app
+// above it the third.
+
+import ui
+from ui import Model, Context, Job, View, Env, INFINITY, hstack, scroll_view, ScrollAxes, with_env
+from views.card import CardInfo
+from core.workflow import Verdict
+import views.column as column
+
+// A column's least width in points: the panes around the board are split
+// panes the user resizes (views/shell.my), the board scrolls sideways to
+// its columns.
+pub const COLUMN_WIDTH: int = 236
+
+// A line of a title as long as a card's should hold (28 characters).
+pub const TITLE_LINE: str = "the board and a task read-on"
+
+// A column's width in `e`: wide enough for a card's title line of
+// `TITLE_LINE`'s characters (the card's row and its own padding and border
+// around it, 30 points), at least `COLUMN_WIDTH` (MYLA-1420): 236 points
+// with the test font, 266 with the carried, wider, one.
+pub fun column_width(e: Env) -> int {
+    return (e.text_width(TITLE_LINE, .Callout) + 30).max(COLUMN_WIDTH)
+}
+
+pub struct State {
+    columns: [column.State],
+}
+
+#derive(Eq)
+pub enum Msg {
+    Column(int, column.Msg)
+}
+
+// A board of the states `statuses`, empty.
+pub fun board_of(statuses: [str]) -> State {
+    return State { columns: statuses.map<column.State>((s) => column.column_of(s, [])) }
+}
+
+impl State {
+    // The cards of each column set from `cards_of(status)`, the rules from
+    // `judge`, the selection kept where its cards still are.
+    fun fill(var self, cards_of: (str) -> [CardInfo], judge: (str, str) -> Verdict) {
+        let statuses = self.columns.map<str>((c) => c.status)
+        for i in 0..self.columns.len() {
+            let cards = cards_of(self.columns[i].status)
+            self.columns[i].selected = self.columns[i].selected.filter((k) => cards.any((c) => c.key == k))
+            self.columns[i].cards = cards
+            self.columns[i].judge = judge
+            self.columns[i].statuses = statuses
+        }
+    }
+
+    // The card `key` selected in its column and in no other ("": none).
+    fun select(var self, key: str) {
+        for i in 0..self.columns.len() {
+            self.columns[i].open = key
+            let here = self.columns[i].cards.any((c) => c.key == key)
+            if !here {
+                self.columns[i].selected = []
+            } else if !self.columns[i].selected.contains(key) {
+                self.columns[i].selected = [key]
+            }
+        }
+    }
+
+    // The keys selected, in every column.
+    fun selected(self) -> [str] {
+        return self.columns.flat_map<str>((c) => c.selected)
+    }
+
+    // What a drag of the card `key` carries: the selection it was in
+    // before the press that started the drag picked it alone, else itself.
+    fun carried(self, key: str) -> [str] {
+        for c in self.columns {
+            if c.before.len() > 1 && c.before.contains(key) && c.selected == [key] {
+                return c.before
+            }
+        }
+        let sel = self.selected()
+        return if sel.contains(key) { sel } else { [key] }
+    }
+}
+
+impl Model<Msg, ()> for State {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Column(i, m) => { return self.columns[i].update(m, cx.map((c) => Msg.Column(i, c))) }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return with_env((e) => {
+            let w = column_width(e)
+            return scroll_view(axes: .Horizontal, spacing: 8) {
+                for i in 0..self.columns.len() {
+                    self.columns[i].body(cx.map((c) => Msg.Column(i, c)))
+                        .frame(width: w, max_height: INFINITY)
+                        // the sideways bar's zone (11 points along the
+                        // bottom, live while the pointer is over the board)
+                        // stays below the cards: a press there moves the
+                        // board (MYLA-1323)
+                        .padding(bottom: 12)
+                }
+            }
+        })
+        .id("board")
+    }
+}

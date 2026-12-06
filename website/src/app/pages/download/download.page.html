@@ -12,8 +12,8 @@
         <h2>{{ p.title }}</h2>
         <p>{{ p.body }}</p>
         @if (file(p.id); as f) {
-          <a class="btn primary" [href]="'downloads/' + f.name" download>Download {{ f.name }}</a>
-          <span class="meta">{{ mb(f.size) | number: '1.1-1' }} MB · sha256 <code>{{ f.sha256.slice(0, 16) }}…</code></span>
+          <a class="btn primary" [href]="'downloads/' + f.name" download [attr.aria-label]="'Download ' + f.name">Download</a>
+          <span class="meta"><code>{{ f.name }}</code>, {{ mb(f.size) | number: '1.1-1' }} MB · sha256 <code>{{ f.sha256.slice(0, 16) }}…</code></span>
         } @else {
           <span class="meta">
             @if (manifest.isLoading()) {
@@ -27,7 +27,7 @@
     }
   </div>
   @if (manifest.value(); as m) {
-    <p class="built">Built from <a [href]="repo + '/commit/' + m.commit" target="_blank" rel="noopener"><code>{{ m.commit.slice(0, 7) }}</code></a> on {{ m.date }}. Extract with <code>tar xzf</code>, then put <code>myla</code> on your <code>PATH</code>.</p>
+    <p class="built">Built from <a [href]="repo + '/commit/' + m.commit" target="_blank" rel="noopener"><code>{{ m.commit.slice(0, 7) }}</code></a> on {{ m.date }}. Extract with <code>tar xzf</code> (on Windows, unzip), then put <code>myla</code> on your <code>PATH</code>.</p>
   }
 
   <section class="source">

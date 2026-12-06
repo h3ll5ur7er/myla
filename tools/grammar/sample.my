@@ -16,7 +16,7 @@
 // by a line break), so the lexer splits them as the grammar does.
 
 from .ebnf import Grammar, GRule, GExpr, rule_index, directive_args, arg_text, refs_of, children, canon
-from .treesitter import rule_kinds, start_rule, list_has, is_newline_token, join_strs
+from .treesitter import rule_kinds, start_rule, list_has, is_newline_token
 from ...selfhost.parser import parse_source
 from std.io import println
 

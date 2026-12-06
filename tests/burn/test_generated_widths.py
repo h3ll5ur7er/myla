@@ -7,11 +7,11 @@ lazy iterators, trait functions without `self` and tail calls, each
 instantiated with an integer width or a float width and a second type, at
 the type's limits.
 
-- The safe program of each type prints the same under `myla run`,
+- The safe program of each type prints the same under `myla interp`,
   `--checked` and a plain build, without a runtime error.
 - Each trap statement (44 or 45 per integer type: a sum, a product, a
   negation, a division of the minimum by -1, each through another of those
-  generic paths) is the runtime error `integer overflow` under `myla run`,
+  generic paths) is the runtime error `integer overflow` under `myla interp`,
   the same text and exit status under `--checked`. (A plain build wraps, and
   some of the statements then never end, so it doesn't run them.)
 

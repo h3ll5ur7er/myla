@@ -1,0 +1,138 @@
+// Search over the board and the wiki as plain functions: a document (a
+// task's file or a page) matched against a query, ignoring case, gives a
+// hit with a score and the line it was found on. Ranking: a match in the
+// id or the page's path first, then in the title (more at a word's
+// start), then in the text (more for an earlier line and for more
+// matches). The app runs it as a job over batches (app/searching.my).
+
+// What is searched: a task (`kind` "task", `key` its file, `label` its
+// id) or a page ("page", its path below the wiki root, the same).
+#derive(Eq)
+pub struct Doc {
+    kind: str,
+    key: str,
+    label: str,
+    title: str,
+    text: str,
+}
+
+// A document found: where (`line`, from 1; 0 the title or the label) and
+// what the line says around the match.
+#derive(Eq)
+pub struct Hit {
+    kind: str,
+    key: str,
+    label: str,
+    title: str,
+    line: int,
+    snippet: str,
+    score: int,
+}
+
+// How much of a line a hit shows, in bytes around the match.
+pub const SNIPPET: int = 90
+
+// The part of `line` around the byte offset `at`, cut at characters, with
+// "…" where it is cut.
+#test("a short line", 2)["a short line"]
+#test("0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789MATCH here", 100)["…01234567890123456789012345678901234567890123456789012345678901234567890123456789MATCH here"]
+pub fun around(line: str, at: int) -> str {
+    let t = line.trim()
+    if t.len() <= SNIPPET {
+        return t
+    }
+    let shift = line.len() - line.trim_start().len()
+    var start = (at - shift - SNIPPET + 10).max(0)
+    while start > 0 && start < t.len() && (t[start] & 0xC0u8) == 0x80u8 {
+        start -= 1
+    }
+    var end = (start + SNIPPET).min(t.len())
+    while end < t.len() && (t[end] & 0xC0u8) == 0x80u8 {
+        end += 1
+    }
+    return (if start > 0 { "…" } else { "" }) + t[start:end] + (if end < t.len() { "…" } else { "" })
+}
+
+// Whether `at` in `s` is a word's start.
+fun word_start(s: str, at: int) -> bool {
+    return at == 0 || !(s[at - 1] as char).is_alnum()
+}
+
+// The hit of `d` for `query` (lower case, not empty), None when it isn't
+// there.
+pub fun hit_of(d: Doc, query: str) -> Option<Hit> {
+    let label = d.label.to_lower()
+    let title = d.title.to_lower()
+    var score = 0
+    var line = 0
+    var snippet = ""
+    if let Some(at) = label.find(query) {
+        score = if label == query { 400 } else { 300 } + (if word_start(label, at) { 20 } else { 0 })
+        snippet = d.title
+    }
+    if let Some(at) = title.find(query) {
+        let s = 200 + (if word_start(title, at) { 50 } else { 0 })
+        if s > score {
+            score = s
+            snippet = d.title
+        } else {
+            score += 10
+        }
+    }
+    // the text: the first line it is on, and how often
+    var n = 0
+    var lines = d.text.lines()
+    for i in 0..lines.len() {
+        let l = lines[i].to_lower()
+        if let Some(at) = l.find(query) {
+            n += 1
+            if line == 0 && score < 200 {
+                line = i + 1
+                snippet = around(lines[i], at)
+            }
+        }
+    }
+    if n > 0 {
+        let s = 100 + (n * 5).min(40) - ((line - 1).min(50) / 5)
+        score = if score > 0 { score + (n * 2).min(20) } else { s }
+    }
+    if score == 0 {
+        return None
+    }
+    return Some(Hit { kind: d.kind, key: d.key, label: d.label, title: d.title, line: line, snippet: snippet, score: score })
+}
+
+// The hits in the order shown: tasks before pages, each group by score,
+// then by label.
+pub fun ranked(hits: [Hit]) -> [Hit] {
+    return hits.sorted_by((a, b) => {
+        if a.kind != b.kind {
+            return a.kind == "task"
+        }
+        if a.score != b.score {
+            return a.score > b.score
+        }
+        return a.label < b.label
+    })
+}
+
+fun doc(kind: str, label: str, title: str, text: str) -> Doc {
+    return Doc { kind: kind, key: label, label: label, title: title, text: text }
+}
+
+#test
+fun hits_are_ranked_id_title_then_text() {
+    let by_id = hit_of(doc("task", "MYLA-1307", "Editing", "body"), "1307").expect("by id")
+    let by_title = hit_of(doc("task", "MYLA-9", "Drag the cards", "body"), "drag").expect("by title")
+    let in_text = hit_of(doc("task", "MYLA-8", "Other", "---\nid: MYLA-8\n---\nYou can drag it.\n"), "drag").expect("in the text")
+    assert(by_id.score > by_title.score && by_title.score > in_text.score)
+    assert(in_text.line == 4 && in_text.snippet == "You can drag it.")
+    assert(by_title.line == 0 && by_title.snippet == "Drag the cards")
+    assert(hit_of(doc("task", "MYLA-7", "Nothing", "here"), "drag") == None)
+    // a word's start counts more than its middle
+    let start = hit_of(doc("page", "Guide", "The drag guide", ""), "drag").expect("start")
+    let middle = hit_of(doc("page", "Guide", "Undragged", ""), "drag").expect("middle")
+    assert(start.score > middle.score)
+    let order = ranked([middle, in_text, start, by_title, by_id]).map<str>((h) => h.label + ":" + h.title)
+    assert(order == ["MYLA-1307:Editing", "MYLA-9:Drag the cards", "MYLA-8:Other", "Guide:The drag guide", "Guide:Undragged"])
+}

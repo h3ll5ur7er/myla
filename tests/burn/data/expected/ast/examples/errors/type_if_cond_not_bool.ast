@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(if (int 1 nil false) (block [(exprstmt (call (name "print") [(int 1 nil false)]))]) nil)]) [] [] nil false)

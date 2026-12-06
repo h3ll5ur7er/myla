@@ -1,0 +1,19 @@
+name: Demo
+wikiRoot: docs
+wikiHome: Home.md
+taskRoot: tasks
+taskPrefix: DEMO
+statuses:
+  - backlog
+  - todo
+  - name: in-progress
+    tone: blue
+  - review
+  - done
+types:
+  - name: bug
+    icon: bug
+    tone: red
+  - feature
+  - improvement
+  - chore

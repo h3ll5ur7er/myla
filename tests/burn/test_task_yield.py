@@ -83,7 +83,7 @@ class TaskYield(unittest.TestCase):
         """(stdout, stderr's first line, exit) of the interpreter, then of the
         native binary on each number of workers."""
         runs = []
-        proc = subprocess.run([self.myla, "run", path, "--stdlib", STDLIB_ROOT], capture_output=True,
+        proc = subprocess.run([self.myla, "interp", path, "--stdlib", STDLIB_ROOT], capture_output=True,
                               text=True, timeout=30)
         runs.append(("interpreter", proc))
         exe = path[:-3]

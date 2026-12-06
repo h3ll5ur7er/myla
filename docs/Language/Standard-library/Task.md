@@ -1,6 +1,6 @@
 # std.task
 
-Child tasks whose number is known only at run time, notifiers that park a task until another wakes it, and on them channels between tasks, worker pools and the first of several (D89, [[Language/Concurrency]], [[MYLA-387]], [[MYLA-351]]).
+Child tasks whose number is known only at run time, notifiers that park a task until another wakes it, and on them channels between tasks, worker pools, the first of several and task groups that tasks are added to while they run (D89, [[Language/Concurrency]], [[MYLA-387]], [[MYLA-351]], [[MYLA-992]]).
 
 ```myla
 import std.task as task
@@ -84,6 +84,29 @@ async fun main() {
 | `pool<J, R>(n: int, jobs: [J], f: async (J) -> R) -> [R]` (async) | `f` of every job by `n` workers at once (at least 1, at most one a job), each taking the next job when it finished one: the results **in the order of `jobs`** |
 | `workers<J, R>(n: int, jobs: Channel<J>, results: Channel<R>, f: async (J) -> R) -> int` (async) | `n` workers taking jobs from `jobs` until it is closed and drained, sending `f` of each to `results` **as they finish**; `results` is closed when the last one ends. The number of results sent |
 | `first<T>(fs: [async () -> T]) -> Option<(int, T)>` (async) | Runs each function of `fs` as a child task, all at once: the index and the result of the one that finished first; the others are cancelled and awaited, their results dropped. `None` for no functions |
+| `group<T, R>(body: async (Group<T>) -> R) -> R` (async) | Runs `body` with a [task group](#task-groups): tasks started, cancelled and collected one by one while it runs; the group's tasks are waited for when it ends |
+| `group_with<T, R>(o: GroupOptions, body: async (Group<T>) -> R) -> R` (async) | `group` with options: `group_options().limit(n)`, `.discard()` |
+
+The function `timeout` and the others take can be written as a block after the call (D320): one expression is the function's result, more statements its body.
+
+```myla
+import std.task as task
+
+async fun slow() -> int {
+    await task.sleep(1000)
+    return 1
+}
+
+async fun main() {
+    let quick = await task.timeout(500) { 2 + 3 }
+    let late = await task.timeout(10) { await slow() }
+    print(quick.unwrap_or(0))
+    print(late == None)
+}
+// output:
+// 5
+// true
+```
 
 `all` is written in Myla with `async let` alone, halving the list until one function is left, so the tasks nest about log2(len(fs)) deep. Cancelling is cooperative: the child decides where to stop ([[Language/Concurrency]]).
 
@@ -99,6 +122,7 @@ A task that waits for a condition another task makes true parks on a notifier un
 | `n.wait() -> bool` (async) | Parks the running task until it is woken (true), at once if a permit is there; false when the task is asked to stop (D96), which ends the wait at once |
 | `n.wait_timeout(ms: int) -> bool` (async) | `wait` for at most `ms` milliseconds: false when they passed first; with `ms <= 0`, whether a permit was there to take |
 | `n.listen() -> Listener` | `n` from now on: `l.wait()` and `l.wait_timeout(ms)` also end at once (true) when a `notify_all` came after the `listen`, so a broadcast between looking at a condition and waiting isn't missed |
+| `l.notified() -> bool` | Whether a `notify_all` came since the `listen`, without waiting and without taking a permit (`notify_one`'s don't count); false on a closed notifier ([[MYLA-1190]]: how a window tells its waker's wakes from its own notifications) |
 | `n.close()` | Frees `n` (D181): the tasks waiting on it are woken, their waits giving false. A later wait or `listen` through any copy of it gives false at once (its listener's waits do), and so does a wait that was starting as it closed (D195); a later `notify_one` or `notify_all` and a second `close` are the runtime error `use of a closed notifier`, as is any use of a `Notifier` built by hand |
 
 A wait may end while the condition is still false (another task took the value first): wait in a loop that looks again. A program whose every task waits on a notifier, with nobody left to wake one, ends with the runtime error `every task waits for another one`. A notifier is a handle into the runtime's table with a generation (D181), and lives until `close`: one made per request and never closed keeps its few dozen bytes, which a channel avoids by closing the notifier it made for each waiter once the waiter is served (the 2026-11-09 review's M10). Parking and waking take a lock shared by the executor's timers; a wait's time limit is a timer that a wake takes off in O(log n), however many there are (M11).
@@ -181,6 +205,84 @@ Eight tasks waiting 2 s on empty channels take no measurable CPU (0 to 1 ms, on 
 `task.pool(n, jobs, f)` runs `n` workers over a list of jobs: each takes the next job's index from a small actor when it finished one, so a slow job holds up one worker only, and the results come back in the order of `jobs`. Each worker gets a copy of `jobs` (D89). A worker waits for that actor as for any actor's call; nothing looks again. The pool doesn't look at `cancelled()` itself: when it is cancelled, `f` sees it and decides what to return, and the results stay one a job.
 
 `task.workers(n, jobs, results, f)` runs `n` workers over a channel of jobs, until it is closed and drained, and sends each result to the channel `results` as it is finished, closing it when the last worker ends. It gives the number of results sent. Cancelled, a worker takes no further job: every job was then done once (its result sent) or is still in `jobs`. A result whose `send` gave up (`results` closed, or the task cancelled while `results` was full) is dropped and not counted; with `results` unbounded, none is.
+
+## Task groups
+
+`async let` names one child in the source; `all`, `pool` and `first` take a list known up front; `workers` has a fixed number of slots. A program that starts and stops tasks one by one for as long as it lives, a UI's jobs or a server's connections, uses a group ([[MYLA-992]], [[Project/GUI-plan/Concurrency]]). `await task.group(body)` runs `body` with a handle `g`; while `body` runs, `g.spawn(f)` starts the async function `f` as a task of the group and gives its `TaskId` at once, `g.cancel(id)` asks that task to stop, and `g.next()` gives the results as the tasks finish. When `body` returns, the group waits for its tasks still running, as every scope waits for its children (D89): no task outlives it. Its tasks may spawn more until then.
+
+```myla
+import std.task as task
+from std.task import Group, TaskId
+
+// A search per keystroke, debounced: it sleeps first, and gives up when a
+// newer one cancelled it meanwhile
+async fun search(q: str) -> str {
+    await task.sleep(30)
+    if task.cancelled() {
+        return ""
+    }
+    return f"results for {q}"
+}
+
+#main
+async fun main() {
+    let shown = await task.group(async (g: Group<str>) => {
+        // keyed jobs: the latest for a key wins, the older one is cancelled
+        var latest: [str: TaskId] = [:]
+        for q in ["c", "ca", "cat"] {
+            if latest.contains("search") {
+                let stale = await g.cancel(latest["search"])
+            }
+            latest["search"] = await g.spawn(async () => await search(q))
+            await task.sleep(2)
+        }
+        var out: [str] = []
+        while let Some((id, text)) = await g.next() {
+            // a result that came all the same is dropped unless it is the latest
+            if latest["search"] == id {
+                out.push(text)
+            }
+        }
+        return out
+    })
+    print(shown.join(", "))
+
+    let sizes = await task.group_with(task.group_options().limit(2), async (g: Group<int>) => {
+        for name in ["a", "bb", "ccc", "dddd"] {
+            let id = await g.spawn(async () => name.len())
+        }
+        var total = 0
+        while let Some((id, n)) = await g.next() {
+            total += n
+        }
+        return total
+    })
+    print(sizes)
+}
+// output:
+// results for cat
+// 10
+```
+
+| Function or method | Result |
+| --- | --- |
+| `group<T, R>(body: async (Group<T>) -> R) -> R` (async) | `body` run with a new group; when it returns, the group's tasks still running are waited for (not cancelled), and the results nobody took are dropped. `body`'s result |
+| `group_with<T, R>(o: GroupOptions, body: async (Group<T>) -> R) -> R` (async) | `group` with options |
+| `group_options() -> GroupOptions` | No limit, results kept |
+| `o.limit(n: int) -> GroupOptions` | At most `n` tasks of the group run at once (none for `n <= 0`); the others wait for a turn in the order they were spawned |
+| `o.discard() -> GroupOptions` | Results aren't kept, so `next` gives none: for a group that runs long and spawns jobs whose results it doesn't want |
+| `g.spawn(f: async () -> T) -> TaskId` (async) | `f` started as a task of the group: its id, at once. After the group has ended, the runtime error `spawn on a task group that has ended` |
+| `g.cancel(id: TaskId) -> bool` (async) | Asks the task to stop (D96): its `task.cancelled()` turns true, its sleeps and waits end. One waiting for a turn (under a limit) starts so. False when it had already finished. It still runs to its end, and its result comes out of `next` |
+| `g.cancel_all()` (async) | Every task of the group there is now asked to stop, not those spawned later |
+| `g.next() -> Option<(TaskId, T)>` (async) | The next result as the tasks finish, oldest first, waiting while some still run; `None` when none runs or waits and every result was taken |
+| `g.wait()` (async) | Waits until no task of the group runs or waits, dropping the results not taken |
+| `g.len() -> int` (async) | Tasks running or waiting to start now |
+
+- `Group<T>` is a handle: copies reach the same group, so a task of the group, a struct or an actor may keep one and spawn on it while the group runs. `TaskId` is `Eq`, `Hash` and `Format` (`task 3`), so it keys a map, as the keyed jobs above do.
+- **Why a body.** A handle that outlived its statement would need a task that nobody waits for, against D89, or a supervisor the program starts and stops by hand, which a program forgets, and then its scope waits for ever. Swift's `withTaskGroup` has the same shape.
+- **Cancelling** a task of the group is D96's request, as `task.cancel` makes it. Cancelling the task that runs `group` reaches every task of the group, and every wait in it ends at once: the group then runs what `spawn` is given in the spawning task itself (cancelled, so it should end soon), and `next` and `wait` look again with a `task.yield()` between looks. A failure in any task ends the program (D97).
+- **How it works.** It is written in Myla over what this module has, no primitive of its own. An actor holds the group's state. A task of the group runs as the `async let` of a *slot*, a task that takes a job from the actor and parks on its own notifier while the job runs; `cancel` marks the job and wakes its slot, which cancels its `async let`, and the job hands its result to the actor and wakes its slot when it ends. A grower starts slots when a job finds none free, in batches of 1, 2, 4 and so on, each a halving tree of `async let`s, so the tasks nest O(log n) deep. Slots are reused: a group holds as many as tasks ever ran in it at once (at most twice that), not one per task it ran.
+- **Cost**, natively (x86-64, 4 cores shared with other work, 2026-12-02): 100,000 tasks that each yield once, spawned one by one and collected with `next`, take 90 to 190 ms on one worker and 160 to 490 ms on four, at 13 MB of peak memory; `task.all` over the same functions takes 215 to 300 ms either way. About 1 to 5 µs a task: five calls of the group's actor and a notifier wake.
 
 ## The first of several
 

@@ -102,6 +102,7 @@ impl char {
     #test('é', 36)[None]
     #test('1', 1)[panic("to_digit: radix must be from 2 to 36, not 1")]
     #test('1', 37)[panic("to_digit: radix must be from 2 to 36, not 37")]
+    #track_caller
     fun to_digit(self, radix: int) -> Option<int> {
         if radix < 2 || radix > 36 {
             panic(f"to_digit: radix must be from 2 to 36, not {radix}")
@@ -158,6 +159,7 @@ impl char {
 #test(2, 2)[None]
 #test(0, 1)[panic("from_digit: radix must be from 2 to 36, not 1")]
 #test(0, 40)[panic("from_digit: radix must be from 2 to 36, not 40")]
+#track_caller
 pub fun from_digit(d: int, radix: int) -> Option<char> {
     if radix < 2 || radix > 36 {
         panic(f"from_digit: radix must be from 2 to 36, not {radix}")

@@ -2,16 +2,19 @@
 //
 // With a file, the commands mirror the Python `myla` CLI:
 //
-//   myla run   <file.my> [options] [args...]          interpret a program
+//   myla run   <file.my> [options] [args...]          build a program and run it (run_cmd.my)
+//   myla interp <file.my> [options] [args...]         interpret a program
 //   myla test  <file.my> [options]                    run its #test cases
 //   myla build <file.my> [-o <out>] [-g] [options]    compile to a native binary
-//   myla check <file.my> [options]                    type-check it (prints `ok`)
+//   myla check <file.my> [--target <t>] [options]     type-check it (prints `ok`), with <t>'s modules
+//   myla preview <file.my> [--list] [--only <name>] [--font <path>]  its #preview functions (preview_cmd.my)
 //   myla repl  [options]                              the interactive interpreter (repl.my)
 //
 // Without a file (the first argument after the command doesn't end in `.my`)
 // they work on the project around the working directory, found by its
 // `myla.toml` (project_cmd.my, MYLA-94, D73): `myla build [-g]` writes
-// `build/<name>`, `myla run [args...]` interprets `src/main.my`, `myla test` and
+// `build/<name>`, `myla run [args...]` builds `src/main.my` into `build/run/` and
+// runs it, `myla interp [args...]` interprets it, `myla test` and
 // `myla check` take every file under `src/`; and `myla new <name>` creates a
 // project, `myla clean [--deps]` removes `build/` (and `.myla/`), `myla fetch
 // [--update]` resolves the Git dependencies and writes `myla.lock` (MYLA-95).
@@ -19,8 +22,8 @@
 // The options, before or after the file: `--stdlib <dir>`, `--package
 // name=dir` (repeatable), a dependency whose modules `import name…` finds in
 // `dir` (MYLA-92), and `--root <dir>`, the project root (D162: `myla test`
-// runs a project's test programs through this tool with it). `run` passes the other arguments after the file to the
-// program (its argv is the file, then those), as the Python `myla run` does.
+// runs a project's test programs through this tool with it). `run` and `interp` pass the other arguments after the file to the
+// program (its argv is the file, then those), as the Python `myla run` did.
 // What the commands do with a file is in driver.my. The standard library is
 // the one this binary carries, unless `--stdlib` or MYLA_STDLIB name a
 // directory (`default_stdlib_root`, MYLA-243).
@@ -28,34 +31,44 @@
 from std.process import args, exit
 from std.io import eprintln, println
 from std.rt import heap_huge_pages
+from std.test import tool_mode
 from .repl import repl
 from .loader import load_options, LoadOptions, parse_package_flag
 from .stdroot import default_stdlib_root
 from .diag import render
 from .target import Target, host, parse_target, target_names
-from .driver import cmd_build, cmd_interp, cmd_test, cmd_test_native, load_and_check
-from .interp import TestOptions, all_tests
-from .project_cmd import project_build, project_run, project_test, project_check, project_clean, project_new, project_fetch, ends_with
+from .driver import cmd_build, cmd_interp, cmd_test, cmd_test_native, load_for_host, load_for_target
+from .run_cmd import cmd_run, user_cache_root
+from .preview_cmd import cmd_preview
+from .interp import TestOptions, all_tests, DEFAULT_TIMEOUT
+from .project_cmd import project_build, project_run, project_interp, project_test, project_check, project_clean, project_new, project_fetch, ends_with
 
 // The usage text, a line each (MYLA-178: `--help` prints it on stdout).
 fun usage_lines() -> [str] {
     return [
         "usage: myla <command> [<file.my>] [options]",
         "commands on a file:",
-        "  run   <file.my> [options] [args...]  interpret a program with these arguments",
-        "  test  <file.my> [--only <text>] [--list] [--native] [--target <t>] [options]  run its #test cases (--only: those whose",
-        "                                       function's name has the text; --list: name them without running them; --native:",
-        "                                       natively, through a harness built for this machine or --target's)",
+        "  run   <file.my> [options] [args...]  build a program (as build --checked does, into a cache) and run it with these",
+        "                                       arguments; interpreted where the assembler or linker is missing",
+        "  interp <file.my> [options] [args...] interpret a program with these arguments",
+        "  test  <file.my> [--only <text>] [--list] [--native] [--target <t>] [--timeout <s>] [options]  run its #test cases",
+        "                                       (--only: those whose function's name has the text; --list: name them without",
+        "                                       running them; --native: natively, through a harness built for this machine or",
+        "                                       --target's; --timeout: a case's time limit in seconds, 0 for none, default " + f"{DEFAULT_TIMEOUT})",
         "  build <file.my> [-o <out>] [-g] [--checked] [--target <t>] [options]  compile to a binary (-g: debug information for gdb;",
-        "                                       --checked: integer overflow is a runtime error, as in run and test;",
+        "                                       --checked: integer overflow is a runtime error, as in run, interp and test;",
         "                                       <t>: " + target_names() + "; the default " + host().name + ", this machine's)",
-        "  check <file.my> [options]            type-check it",
+        "  check <file.my> [--target <t>] [options]  type-check it (--target: with <t>'s std.platform, std.path, …)",
+        "  preview <file.my> [--list] [--only <name>] [--font <path>] [options]  its #preview functions: --list prints them",
+        "                                       as JSON; else one (the first, or --only's) is built and served to an editor",
+        "                                       on stdin and stdout, JSON lines (--font: its font, else the system's)",
         "  repl  [options]                      the interactive interpreter",
         "commands on the project around the working directory (myla.toml):",
         "  new   [--lib] <name>                 create a project in the directory <name> (--lib: a library)",
         "  build [-g] [--checked] [--target <t>] [options]  compile src/main.my to build/<name>",
-        "  run   [options] [args...]            interpret src/main.my with these arguments",
-        "  test  [--only <text>] [--list] [--native] [--target <t>] [options]  run the #test cases of every file under src/,",
+        "  run   [options] [args...]            build src/main.my (into build/run/) and run it with these arguments",
+        "  interp [options] [args...]           interpret src/main.my with these arguments",
+        "  test  [--only <text>] [--list] [--native] [--target <t>] [--timeout <s>] [options]  run the #test cases of every file under src/,",
         "                                       then the test programs and test files of tests/",
         "  check [options]                      type-check every file under src/",
         "  clean [--deps]                       remove build/ (--deps: and the fetched dependencies, .myla/)",
@@ -72,10 +85,27 @@ fun usage() {
     for l in usage_lines() { eprintln(l) }
 }
 
+// The whole seconds `s` writes in decimal, at most a day's; -1 for none.
+#test("60")[60]
+#test("0")[0]
+#test("")[-1]
+#test("1.5")[-1]
+#test("86401")[-1]
+fun seconds_of(s: str) -> int32 {
+    if s.len() == 0 || s.len() > 5 { return -1 }
+    var n = 0
+    for c in s {
+        if c < '0' || c > '9' { return -1 }
+        n = n * 10 + (c - '0')
+    }
+    if n > 86400 { return -1 }
+    return n
+}
+
 // A command's arguments: its file ("" in project mode), the load options,
 // `build`'s output and `-g`, `clean`'s `--deps`, `fetch`'s `--update`, `new`'s
-// name, `test`'s selection (D162), and the program's arguments (`run`).
-struct CommandLine { file: str, opts: LoadOptions, output: str, debug: bool, checked: bool, target: Target, deps: bool, update: bool, name: str, lib: bool, tests: TestOptions, native: bool, rest: [str] }
+// name, `test`'s selection (D162), and the program's arguments (`run`, `interp`).
+struct CommandLine { file: str, opts: LoadOptions, output: str, debug: bool, checked: bool, target: Target, deps: bool, update: bool, name: str, lib: bool, tests: TestOptions, native: bool, font: str, rest: [str] }
 
 // A command line that can't be run: the message, and whether the usage
 // follows it (exit status 2; else 1).
@@ -84,14 +114,14 @@ struct CliError { msg: str, usage: bool }
 // The arguments after the command; `--stdlib`, `--package` and `--root` anywhere, `-o`
 // and `-g` for `build` (without `-o`, `a.out`, or `a` and the target's
 // suffix where it has one: `a.exe`), `--target` for `build` and `test`, `--deps` for
-// `clean`, `--update` for `fetch`, `--only`, `--list` and `--native` for
-// `test`. The first other argument is the file if
-// it ends in `.my` (else there is none: project mode); then `run` passes the
-// rest to the program, `new` takes one name, and other commands reject them.
+// `clean`, `--update` for `fetch`, `--only`, `--list`, `--native` and
+// `--timeout` for `test`. The first other argument is the file if
+// it ends in `.my` (else there is none: project mode); then `run` and `interp`
+// pass the rest to the program, `new` takes one name, and other commands reject them.
 #test(["/work/myla/selfhost/main.my", "new", "freshlib", "more"])[Err(CliError { msg: "myla: unknown option 'more'", usage: true })]
 fun parse_command_line(argv: [str]) -> Result<CommandLine, CliError> {
     let cmd = argv[1]
-    var cl = CommandLine { file: "", opts: load_options(default_stdlib_root()), output: "", debug: false, checked: false, target: host(), deps: false, update: false, name: "", lib: false, tests: all_tests(), native: false, rest: [] }
+    var cl = CommandLine { file: "", opts: load_options(default_stdlib_root()), output: "", debug: false, checked: false, target: host(), deps: false, update: false, name: "", lib: false, tests: all_tests(), native: false, font: "", rest: [] }
     var positional = 0
     var j = 2
     while j < argv.len() {
@@ -116,25 +146,35 @@ fun parse_command_line(argv: [str]) -> Result<CommandLine, CliError> {
             cl.debug = true
             j = j + 1
         } else if cmd == "build" && a == "--checked" {
-            // integer overflow traps, as under `myla run` and `myla test` (D175)
+            // integer overflow traps, as under `myla run`, `interp` and `test` (D175)
             cl.checked = true
             j = j + 1
         } else if cmd == "test" && a == "--native" {
             cl.native = true
             j = j + 1
-        } else if (cmd == "build" || cmd == "test") && a == "--target" && has_value {
+        } else if (cmd == "build" || cmd == "test" || cmd == "check") && a == "--target" && has_value {
             cl.target = match parse_target(argv[j + 1]) {
                 Some(t) => t,
                 None => { return Err(CliError { msg: "myla: unknown target '" + argv[j + 1] + "' (" + target_names() + ")", usage: false }) },
             }
             cl.native = true
             j = j + 2
-        } else if cmd == "test" && a == "--only" && has_value {
+        } else if (cmd == "test" || cmd == "preview") && a == "--only" && has_value {
+            // (`preview`'s: the preview of that name, MYLA-1264)
             cl.tests.only = argv[j + 1]
             j = j + 2
-        } else if cmd == "test" && a == "--list" {
+        } else if (cmd == "test" || cmd == "preview") && a == "--list" {
             cl.tests.list = true
             j = j + 1
+        } else if cmd == "preview" && a == "--font" && has_value {
+            cl.font = argv[j + 1]
+            j = j + 2
+        } else if cmd == "test" && a == "--timeout" && has_value {
+            // a case's time limit (D259)
+            let secs = seconds_of(argv[j + 1])
+            if secs < 0 { return Err(CliError { msg: "myla: --timeout takes whole seconds, 0 for none, not '" + argv[j + 1] + "'", usage: false }) }
+            cl.tests.timeout = secs
+            j = j + 2
         } else if cmd == "clean" && a == "--deps" {
             cl.deps = true
             j = j + 1
@@ -152,7 +192,7 @@ fun parse_command_line(argv: [str]) -> Result<CommandLine, CliError> {
             cl.file = a
             positional = 1
             j = j + 1
-        } else if cmd == "run" {
+        } else if cmd == "run" || cmd == "interp" {
             cl.rest.push(a)
             positional = positional + 1
             j = j + 1
@@ -171,11 +211,14 @@ fun main() {
         exit(2)
     }
     let cmd = argv[1]
+    // `myla --test-tool <step>…`: the child that the cases `myla test`
+    // interprets start (std.test's `tool_mode`, MYLA-727)
+    tool_mode(argv)
     if cmd == "--help" || cmd == "-h" || cmd == "help" {
         for l in usage_lines() { println(l) }
         exit(0)
     }
-    let known = ["run", "test", "build", "check", "repl", "new", "clean", "fetch"]
+    let known = ["run", "interp", "test", "build", "check", "repl", "preview", "new", "clean", "fetch"]
     var ok = false
     for k in known { if k == cmd { ok = true } }
     if !ok {
@@ -186,9 +229,10 @@ fun main() {
     // huge pages for the heap of a check or a build, which touch megabytes
     // of it at once (MYLA-608); not for a program the interpreter runs,
     // whose heap may grow to hundreds of MB in 2 MB pages that are each
-    // zeroed whole, with an occasional stall
+    // zeroed whole, with an occasional stall (`run` asks for them once it
+    // builds, run_cmd.my)
     if cmd == "check" || cmd == "build" { heap_huge_pages() }
-    var cl = CommandLine { file: "", opts: load_options(""), output: "", debug: false, checked: false, target: host(), deps: false, update: false, name: "", lib: false, tests: all_tests(), native: false, rest: [] }
+    var cl = CommandLine { file: "", opts: load_options(""), output: "", debug: false, checked: false, target: host(), deps: false, update: false, name: "", lib: false, tests: all_tests(), native: false, font: "", rest: [] }
     match parse_command_line(argv) {
         Ok(c) => { cl = c },
         Err(e) => {
@@ -212,10 +256,20 @@ fun main() {
     }
     if cmd == "clean" { exit(project_clean(cl.deps)) }
     if cmd == "fetch" { exit(project_fetch(cl.update)) }
+    if cmd == "preview" {
+        // a file's previews (MYLA-1264); a project has no command of them
+        if cl.file == "" {
+            eprintln("myla: preview takes a file: myla preview <file.my> [--list] [--only <name>]")
+            usage()
+            exit(2)
+        }
+        exit(cmd_preview(cl.file, cl.opts, cl.tests.list, cl.tests.only, cl.font))
+    }
     if cl.file == "" {
         // project mode (MYLA-94)
         if cmd == "build" { exit(project_build(cl.opts, cl.debug, cl.checked, cl.target)) }
         if cmd == "run" { exit(project_run(cl.opts, cl.rest)) }
+        if cmd == "interp" { exit(project_interp(cl.opts, cl.rest)) }
         if cmd == "test" { exit(project_test(cl.opts, cl.tests, cl.native, cl.target)) }
         exit(project_check(cl.opts))
     }
@@ -223,7 +277,10 @@ fun main() {
         exit(cmd_build(cl.file, cl.output, cl.opts, cl.debug, cl.checked, cl.target))
     }
     if cmd == "check" {
-        match load_and_check(cl.file, cl.opts) {
+        // (`--target` set `native`: the target's modules, as its build
+        // takes them, MYLA-798; else the machine's)
+        let loaded = if cl.native { load_for_target(cl.file, cl.opts, cl.target) } else { load_for_host(cl.file, cl.opts) }
+        match loaded {
             Ok(ch) => {
                 print("ok")
                 exit(0)
@@ -238,5 +295,6 @@ fun main() {
         if cl.native && !cl.tests.list { exit(cmd_test_native(cl.file, cl.opts, cl.tests, cl.target)) }
         exit(cmd_test(cl.file, cl.opts, cl.tests))
     }
-    exit(cmd_interp(cl.file, cl.opts, cl.rest))
+    if cmd == "interp" { exit(cmd_interp(cl.file, cl.opts, cl.rest)) }
+    exit(cmd_run(cl.file, cl.opts, cl.rest, user_cache_root()))
 }

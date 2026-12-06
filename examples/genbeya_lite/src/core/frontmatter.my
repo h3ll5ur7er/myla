@@ -1,0 +1,239 @@
+// Front matter: the `---` block at the top of a task file, read the way
+// `scripts/check_tasks.py` reads it (so the app and the board check agree
+// on every file) and written back one line at a time. A change touches the
+// line of its key and nothing else: the other keys, their order, their
+// quoting, comments, unknown keys and the body stay byte for byte, so a
+// save is a one-line diff.
+
+// A file's text as lines and back. Splitting at "\n" alone keeps a "\r" at
+// the end of its line, so a file with CRLF endings is written as it was.
+#test("a\nb")[["a", "b"]]
+#test("a\r\nb\n")[["a\r", "b", ""]]
+#test("")[[""]]
+pub fun lines_of(text: str) -> [str] {
+    return text.split("\n")
+}
+
+#test(["a\r", "b", ""])["a\r\nb\n"]
+pub fun text_of(lines: [str]) -> str {
+    return lines.join("\n")
+}
+
+// One `key: value` line of the block: the key, the value as the script
+// reads it (trimmed, outer quotes taken off), and its line (0 is the
+// opening `---`).
+#derive(Eq)
+pub struct Field {
+    key: str,
+    value: str,
+    line: int,
+}
+
+// The block: its fields in file order, and the line of the closing `---`
+// (the body starts on the next one).
+#derive(Eq)
+pub struct Front {
+    fields: [Field],
+    end: int,
+}
+
+// A value without its quotes: "a" and 'a' are a, with \" and '' inside
+// them read as the quote; anything else trimmed, as written.
+#test("  plain  ")["plain"]
+#test("\"a: \\\"b\\\"\"")["a: \"b\""]
+#test("'it''s'")["it's"]
+#test("\"")["\""]
+#test("'a\"")["'a\""]
+pub fun unquote(raw: str) -> str {
+    let v = raw.trim()
+    if v.len() >= 2 && v[0] == v[v.len() - 1] && (v[0] == '"' || v[0] == '\'') {
+        let inner = v[1:v.len() - 1]
+        if v[0] == '"' {
+            return inner.replace("\\\"", "\"")
+        }
+        return inner.replace("''", "'")
+    }
+    return v
+}
+
+// The front matter of `text`, or None when the first line isn't `---` or
+// no line closes the block. A line holds a field when it has a `:` and
+// doesn't start with a space (a nested line or a list item is kept as
+// text, not read); a key given twice is the last one's.
+pub fun front_of(text: str) -> Option<Front> {
+    let lines = lines_of(text)
+    if lines[0].trim() != "---" {
+        return None
+    }
+    var fields: [Field] = []
+    for i in 1..lines.len() {
+        let line = lines[i]
+        if line.trim() == "---" {
+            return Some(Front { fields: fields, end: i })
+        }
+        if line.len() == 0 || line[0] == ' ' || line[0] == '\t' {
+            continue
+        }
+        if let Some(at) = line.find(":") {
+            fields.push(Field { key: line[:at].trim(), value: unquote(line[at + 1:]), line: i })
+        }
+    }
+    return None
+}
+
+#test
+fun the_block_is_read_as_the_script_reads_it() {
+    let f = front_of("---\nid: X-1\ntitle: \"a: b\"\n  nested: no\nlabels: [a, b]\n---\nbody\n").expect("front")
+    assert(f.end == 5)
+    assert(f.fields.len() == 3)
+    assert(get(f, "title") == Some("a: b"))
+    assert(get(f, "nested") == None)
+    assert(front_of("no block") == None)
+    assert(front_of("---\nid: X\n") == None)
+}
+
+// The value of `key`, the last if it is there twice.
+pub fun get(f: Front, key: str) -> Option<str> {
+    var found: Option<str> = None
+    for field in f.fields {
+        if field.key == key {
+            found = Some(field.value)
+        }
+    }
+    return found
+}
+
+#test
+fun get_takes_the_last_of_a_repeated_key() {
+    let f = front_of("---\nid: A\nid: B\n---\n").expect("front")
+    assert(get(f, "id") == Some("B"))
+    assert(get(f, "title") == None)
+}
+
+// The items of a flow list, `[a, "b c"]`; a plain value is one item, an
+// empty one none.
+#test("[docs, genbeya]")[["docs", "genbeya"]]
+#test("[ \"a b\" , 'c' ]")[["a b", "c"]]
+#test("[]")[[]]
+#test("solo")[["solo"]]
+#test("")[[]]
+pub fun list_items(value: str) -> [str] {
+    let v = value.trim()
+    var out: [str] = []
+    if v.len() == 0 {
+        return out
+    }
+    if v[0] != '[' || v[v.len() - 1] != ']' {
+        out.push(v)
+        return out
+    }
+    for part in v[1:v.len() - 1].split(",") {
+        let item = unquote(part)
+        if item.len() > 0 {
+            out.push(item)
+        }
+    }
+    return out
+}
+
+// `value` written as `old` was: in the same quotes if it had them, plain
+// if it was plain and plain is safe, else in double quotes.
+#test("\"x\"", "a \"b\"")["\"a \\\"b\\\"\""]
+#test("'x'", "it's")["'it''s'"]
+#test("x", "review")["review"]
+#test("x", "a: b")["\"a: b\""]
+#test("x", "#hash")["\"#hash\""]
+#test("x", "")["\"\""]
+pub fun quote_like(old: str, value: str) -> str {
+    let o = old.trim()
+    if o.len() >= 2 && o[0] == '\'' && o[o.len() - 1] == '\'' {
+        return "'" + value.replace("'", "''") + "'"
+    }
+    let quoted = o.len() >= 2 && o[0] == '"' && o[o.len() - 1] == '"'
+    if quoted || needs_quotes(value) {
+        return "\"" + value.replace("\"", "\\\"") + "\""
+    }
+    return value
+}
+
+// Whether a plain scalar would read back as something else.
+#test("todo")[false]
+#test("a: b")[true]
+#test(" lead")[true]
+#test("[x]")[true]
+#test("x #y")[true]
+pub fun needs_quotes(v: str) -> bool {
+    if v.len() == 0 || v != v.trim() || v.contains(": ") || v.contains(" #") || v.ends_with(":") {
+        return true
+    }
+    return "[]{}#&*!|>'\"%@`,-?".contains(v[:1])
+}
+
+// `text` with the field `key` set to `value`: its line rewritten in place
+// (the text after the colon replaced, the quoting kept), or a new line
+// before the closing `---` when the key isn't there. Every other byte is
+// kept. An error for a file without front matter.
+pub fun set_field(text: str, key: str, value: str) -> Result<str, str> {
+    return set_value(text, key, (old) => quote_like(old, value))
+}
+
+// `text` with the field `key` set to `raw`, written as it is (a flow list,
+// `[a, b]`, that quoting would make a string): as `set_field` writes.
+pub fun set_raw(text: str, key: str, raw: str) -> Result<str, str> {
+    return set_value(text, key, (old) => raw)
+}
+
+// `text` with the field `key`'s value written as `value(old)` makes it of
+// the old value as written ("" for a new key).
+fun set_value(text: str, key: str, value: (str) -> str) -> Result<str, str> {
+    let Some(f) = front_of(text) else {
+        return Err("no front matter")
+    }
+    var lines = lines_of(text)
+    var at = -1
+    for field in f.fields {
+        if field.key == key {
+            at = field.line
+        }
+    }
+    if at < 0 {
+        // a new key goes last, with the line ending the block's lines use
+        let cr = if lines[f.end].ends_with("\r") { "\r" } else { "" }
+        lines.insert(f.end, f"{key}: {value("")}{cr}")
+        return Ok(text_of(lines))
+    }
+    let line = lines[at]
+    let colon = line.find(":").unwrap_or(0)
+    let rest = line[colon + 1:]
+    let cr = if rest.ends_with("\r") { "\r" } else { "" }
+    let old = if cr.len() > 0 { rest[:rest.len() - 1] } else { rest }
+    lines[at] = f"{line[:colon]}: {value(old)}{cr}"
+    return Ok(text_of(lines))
+}
+
+#test
+fun setting_a_field_changes_only_its_line() {
+    let before = "---\nid: X-1\n# a comment\ntitle: \"Old\"\nstatus: todo\nextra: kept\n---\nbody\n"
+    let after = set_field(before, "status", "review").expect("set")
+    assert(after == "---\nid: X-1\n# a comment\ntitle: \"Old\"\nstatus: review\nextra: kept\n---\nbody\n")
+    let titled = set_field(before, "title", "New: \"one\"").expect("set")
+    assert(titled == "---\nid: X-1\n# a comment\ntitle: \"New: \\\"one\\\"\"\nstatus: todo\nextra: kept\n---\nbody\n")
+}
+
+#test
+fun a_missing_field_is_added_last() {
+    let after = set_field("---\r\nid: X\r\n---\r\nbody", "priority", "low").expect("set")
+    assert(after == "---\r\nid: X\r\npriority: low\r\n---\r\nbody")
+    assert(set_field("body only", "id", "X").is_err())
+}
+
+// The body: every line after the block, as written (the whole text when
+// there is no block).
+#test("---\nid: X\n---\nline 1\nline 2\n")["line 1\nline 2\n"]
+#test("no block")["no block"]
+pub fun body_of(text: str) -> str {
+    let Some(f) = front_of(text) else {
+        return text
+    }
+    return text_of(lines_of(text)[f.end + 1:])
+}

@@ -1,0 +1,4 @@
+(trait "Shape" [(fun "area" [] (tref "Nope" []) nil [] [] "self" false)] [] false)
+(struct "Sq" [(field "s" (tref "int" []))] [] [] false)
+(impl (tref "Sq" []) [(fun "area" [] (tref "int" []) (block [(return (binary "*" (getfield (name "self") "s") (getfield (name "self") "s")))]) [] [] "self" false)] [] "Shape" [])
+(fun "main" [] nil (block [(vardecl "let" "q" nil (structlit "Sq" [(finit "s" (int 2 nil false))])) (exprstmt (call (name "print") [(call (getfield (name "q") "area") [])])) (vardecl "let" "b" (tref "bool" []) (int 1 nil false))]) [] [] nil false)

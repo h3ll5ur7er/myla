@@ -1,0 +1,2 @@
+(fun "f" [] (tref "int" []) (block [(defer (block [(return (int 1 nil false))])) (return (int 2 nil false))]) [] [] nil false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (name "f") [])]))]) [] [] nil false)

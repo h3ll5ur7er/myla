@@ -1,0 +1,2 @@
+(import (ipath 0 ["std" "http"]) nil "http" false)
+(fun "main" [] nil (block [(vardecl "let" "r" nil (call (getfield (call (getfield (name "http") "request") [(str "GET") (str "http://localhost/")]) "with_limits") [(unary "-" (int 1 nil false)) (int 0 nil false)]))]) [] [] nil false)

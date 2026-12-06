@@ -1,0 +1,2 @@
+(fun "bad" [] (tref "int32" []) (block [(return (cast (str "42") (tref "int32" [])))]) [] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

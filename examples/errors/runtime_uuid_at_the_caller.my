@@ -1,0 +1,12 @@
+//~ runtime error: v7: the time -1 ms is outside 0 to 281474976710655
+//~ native: runtime error: v7: the time -1 ms is outside 0 to 281474976710655
+//~ span: g.v7(-1)
+// A mistake in the call of std.uuid points at the call, not into the
+// library (`#track_caller`, MYLA-628).
+import std.uuid as uuid
+import std.random as random
+
+fun main() {
+    var g = uuid.generator(random.seeded(1u64))
+    let u = g.v7(-1)
+}

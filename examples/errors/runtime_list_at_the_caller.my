@@ -1,0 +1,9 @@
+//~ runtime error: insert: index 5 out of bounds for a list of 2
+//~ native: runtime error: insert: index 5 out of bounds for a list of 2
+//~ span: xs.insert(5, 3)
+// A mistake in the call of std.list points at the call, not into the
+// library (`#track_caller`, MYLA-628).
+fun main() {
+    var xs = [1, 2]
+    xs.insert(5, 3)
+}

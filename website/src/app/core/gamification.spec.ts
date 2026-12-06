@@ -11,6 +11,7 @@ import {
   levelOf,
   levelProgress,
   newAchievements,
+  readProgress,
   reward,
   streaks,
   totalXp,
@@ -164,5 +165,34 @@ describe('achievements', () => {
   it('can all be earned in the real course', () => {
     // the top level is reachable with some hints: 83 % of the course's XP
     expect(LEVELS[LEVELS.length - 1].xp).toBeLessThan(1875 * 0.85);
+  });
+});
+
+describe('a stored progress (MYLA-799)', () => {
+  const solve = { at: 1, xp: 10, hints: 0, attempts: 0, ms: null, withSolution: false };
+
+  it('reads a well-formed one as it is, filling what an older one lacks', () => {
+    const p = { ...emptyProgress(), solved: { 'a/1': solve }, days: ['2026-11-14'] };
+    expect(readProgress(p)).toEqual({ progress: p, clean: true });
+    const { sudo: _s, playgroundRuns: _r, ...old } = p;
+    expect(readProgress(old)).toEqual({ progress: p, clean: true });
+  });
+
+  it('refuses what is not a version 1 progress', () => {
+    for (const v of [null, 42, 'x', [], {}, { version: 2, solved: {} }]) expect(readProgress(v)).toBeNull();
+  });
+
+  it('keeps what it can of a damaged one and says it was damaged', () => {
+    const r = readProgress({ version: 1, solved: null, hints: { 'a/1': 'two', 'a/2': 1 }, days: 'today', drafts: { 'a/1': 3 }, sudo: 'yes' });
+    expect(r?.clean).toBe(false);
+    expect(r?.progress).toEqual({ ...emptyProgress(), hints: { 'a/2': 1 } });
+    // and the rules work on it
+    expect(totalXp(r!.progress)).toBe(0);
+    expect(streaks(r!.progress.days, Date.now()).current).toBe(0);
+  });
+
+  it('drops a malformed solve', () => {
+    const r = readProgress({ ...emptyProgress(), solved: { 'a/1': solve, 'a/2': { xp: 'lots' }, 'a/3': null } });
+    expect(r).toEqual({ progress: { ...emptyProgress(), solved: { 'a/1': solve } }, clean: false });
   });
 });

@@ -1,0 +1,4 @@
+(import (ipath 0 ["std" "png"]) nil "png" false)
+(import (ipath 0 ["std" "image"]) nil "image" false)
+(import (ipath 0 ["std" "image"]) [(iitem "Indexed" nil)] nil false)
+(fun "main" [] nil (block [(vardecl "var" "pal" (ltype (tref "image.Color" [])) (list [])) (for "i" (int 0 nil false) (int 257 nil false) (block [(exprstmt (call (getfield (name "pal") "push") [(call (getfield (name "image") "rgb") [(int 0 "u8" false) (int 0 "u8" false) (int 0 "u8" false)])]))]) nil) (vardecl "let" "b" nil (call (getfield (name "png") "encode_indexed") [(structlit "Indexed" [(finit "width" (int 1 nil false)) (finit "height" (int 1 nil false)) (finit "palette" (name "pal")) (finit "indices" (list [(int 0 "u8" false)]))])]))]) [] [] nil false)

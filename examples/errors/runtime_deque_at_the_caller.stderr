@@ -1,0 +1,5 @@
+runtime error: deque.with_capacity: capacity -1 is negative
+  --> examples/errors/runtime_deque_at_the_caller.my:9:37
+  |
+9 |     let d = deque.with_capacity<int>(-1)
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^

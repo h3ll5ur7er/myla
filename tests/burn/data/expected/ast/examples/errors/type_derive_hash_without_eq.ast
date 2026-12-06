@@ -1,0 +1,2 @@
+(struct "Pos" [(field "x" (tref "int" [])) (field "y" (tref "int" []))] [(attr "derive" [(name "Hash")] nil)] [] false)
+(fun "main" [] nil (block [(vardecl "let" "p" nil (structlit "Pos" [(finit "x" (int 0 nil false)) (finit "y" (int 0 nil false))])) (exprstmt (call (name "print") [(getfield (name "p") "x")]))]) [(attr "main" [] nil)] [] nil false)

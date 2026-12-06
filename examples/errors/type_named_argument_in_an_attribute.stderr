@@ -1,0 +1,5 @@
+type error: '#test' takes no named argument ('n:')
+  --> examples/errors/type_named_argument_in_an_attribute.my:5:7
+  |
+5 | #test(n: 2)[4]
+  |       ^^^^

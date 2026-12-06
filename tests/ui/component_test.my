@@ -1,0 +1,133 @@
+// Components (D368, proposed; docs/Architecture/UI.md, "Components"): a
+// view with its own state and messages nested in a parent's. The child is
+// a model of its own (`Counter` here, with `CMsg`); the parent keeps its
+// state and wraps its messages in a variant of its own
+// (`Msg.Left(CMsg)`, `Msg.Row(int, CMsg)`), and hands it `cx.map(wrap)`, a
+// context whose actions, bindings, senders and jobs post the child's
+// messages wrapped. The child also runs alone (`ui.test(counter, ())`),
+// which is how its previews and tests work.
+
+import std.task as task
+import ui
+from ui import by, Model, Context, Job, View, vstack, hstack, text, button, text_field, context_for_tests
+
+#derive(Eq)
+enum CMsg {
+    Inc
+    Name(str)
+    // a job's answer: the count it was given, doubled
+    Doubled(int)
+    Double
+}
+
+struct Counter {
+    name: str,
+    count: int,
+}
+
+impl Model<CMsg, ()> for Counter {
+    fun update(var self, msg: CMsg, cx: Context<CMsg, ()>) -> [Job] {
+        match msg {
+            Inc => { self.count += 1 }
+            Name(s) => { self.name = s }
+            Double => {
+                let n = self.count
+                return [cx.perform(async () => n * 2, CMsg.Doubled)]
+            }
+            Doubled(n) => { self.count = n }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<CMsg, ()>) -> View {
+        return hstack {
+            text_field("Name", cx.bind(self.name, CMsg.Name))
+                .id(f"{self.name}-field")
+            text(f"{self.name} {self.count}")
+            button(f"+ {self.name}", cx.send(.Inc))
+            button(f"x2 {self.name}", cx.send(.Double))
+        }
+    }
+}
+
+// Two counters by name and a list of them by position.
+#derive(Eq)
+enum Msg {
+    Left(CMsg)
+    Row(int, CMsg)
+}
+
+struct Pair {
+    left: Counter,
+    rows: [Counter],
+}
+
+impl Model<Msg, ()> for Pair {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Left(m) => { return self.left.update(m, cx.map(Msg.Left)) }
+            Row(i, m) => { return self.rows[i].update(m, cx.map((c) => Msg.Row(i, c))) }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack {
+            self.left.body(cx.map(Msg.Left))
+            for i in 0..self.rows.len() {
+                self.rows[i].body(cx.map((c) => Msg.Row(i, c)))
+            }
+        }
+    }
+}
+
+fun pair() -> Pair {
+    return Pair { left: Counter { name: "a", count: 0 }, rows: [Counter { name: "b", count: 10 }, Counter { name: "c", count: 20 }] }
+}
+
+#test
+async fun a_child_s_actions_reach_the_parent_wrapped() {
+    var app = ui.test(pair(), ()).size(400, 200)
+    await app.press(by.label("+ a"))
+    await app.press(by.label("+ c"))
+    await app.press(by.label("+ c"))
+    let m = app.model()
+    assert(m.left.count == 1 && m.rows[0].count == 10 && m.rows[1].count == 22)
+    assert(app.exists(by.text("c 22")))
+}
+
+#test
+async fun a_child_s_bindings_and_jobs_post_through_the_parent() {
+    var app = ui.test(pair(), ()).size(400, 200)
+    await app.type_into(by.id("b-field"), "x")
+    assert(app.model().rows[0].name == "bx")
+    await app.press(by.label("x2 bx"))
+    // the job runs at `settle`, and its answer comes back wrapped
+    assert(app.model().rows[0].count == 10)
+    await app.settle()
+    assert(app.model().rows[0].count == 20)
+}
+
+#test
+async fun a_child_runs_alone_as_a_model() {
+    var app = ui.test(Counter { name: "solo", count: 1 }, ())
+    await app.press(by.label("+ solo"))
+    assert(app.model().count == 2)
+}
+
+#test
+async fun a_mapped_sender_wraps_what_it_posts() {
+    let cx: Context<Msg, ()> = context_for_tests()
+    let child: Context<CMsg, ()> = cx.map((c) => Msg.Row(1, c))
+    let s = child.sender(CMsg.Doubled)
+    await s.post(7)
+    match await cx.inbox.try_recv() {
+        Ok(i) => {
+            match i {
+                Message(m) => assert(m == Msg.Row(1, CMsg.Doubled(7)))
+                Done(_) => panic("a message, not a job's end")
+            }
+        }
+        Err(_) => panic("nothing posted")
+    }
+}

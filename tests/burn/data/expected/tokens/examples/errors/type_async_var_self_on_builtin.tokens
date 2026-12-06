@@ -1,0 +1,23 @@
+IMPL 5 1 "impl" end=5:5
+IDENT 5 6 "int" end=5:9
+LBRACE 5 10 "{" end=5:11
+NEWLINE 6 1 "\\n" end=6:1
+ASYNC 6 5 "async" end=6:10
+FUN 6 11 "fun" end=6:14
+IDENT 6 15 "inc" end=6:18
+LPAREN 6 18 "(" end=6:19
+VAR 6 19 "var" end=6:22
+SELF 6 23 "self" end=6:27
+RPAREN 6 27 ")" end=6:28
+LBRACE 6 29 "{" end=6:30
+NEWLINE 7 1 "\\n" end=7:1
+SELF 7 9 "self" end=7:13
+ASSIGN 7 14 "=" end=7:15
+SELF 7 16 "self" end=7:20
+PLUS 7 21 "+" end=7:22
+INT 7 23 "1" int=1 end=7:24
+NEWLINE 8 1 "\\n" end=8:1
+RBRACE 8 5 "}" end=8:6
+NEWLINE 9 1 "\\n" end=9:1
+RBRACE 9 1 "}" end=9:2
+EOF 10 1 "" end=10:1

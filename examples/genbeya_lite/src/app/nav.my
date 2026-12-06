@@ -1,0 +1,104 @@
+// Navigation: where following a reference leads, and the one guard every
+// way of leaving goes through. A task opens on the board (by its file: ids
+// can be shared), a page in the wiki; a file or a reference that names
+// nothing leaves the window where it is and says why.
+
+import std.fs as fs
+import std.path as path
+from core.task import Task
+from core.wiki import Index, Resolved, Page, page_names, resolve
+from core.body import is_external
+from app.history import Place
+
+#derive(Eq)
+pub enum Destination {
+    // the task's file
+    Task(str)
+    // the page's path below the wiki root
+    Page(str)
+    // nowhere, and why
+    Stay(str)
+}
+
+// Where `target` (a reference as written) leads on a board whose task ids
+// start with `prefix`, with the tasks `tasks` and pages `pages`; `exists`
+// says whether a file of the repository is there.
+pub fun destination(prefix: str, tasks: [Task], pages: [Page], exists: (str) -> bool, target: str) -> Destination {
+    var ids: [str: bool] = [:]
+    for t in tasks {
+        ids[t.id] = true
+    }
+    let ix = Index { prefix: prefix, ids: ids, names: page_names(pages), exists: exists }
+    return match resolve(ix, target) {
+        Task(id) => Destination.Task(tasks.find((t) => t.id == id).map<str>((t) => t.path).unwrap_or(""))
+        Page(p, _) => Destination.Page(p)
+        // SEAM (MYLA-1362): a file of the repository opens in the editor
+        File(f, _) => Destination.Stay(f"{f} is a file: files open in a later version")
+        // SEAM (MYLA-1363): the rendering can't scroll to a heading yet
+        Here(_) => Destination.Stay("a heading of this page: the rendering can't scroll to it yet")
+        Missing => Destination.Stay(f"[[{target}]] names no task, page or file")
+    }
+}
+
+// Where a link of a rendering leads: an external one nowhere (std can't
+// open a browser), anything else as a reference does.
+pub fun link_destination(prefix: str, tasks: [Task], pages: [Page], exists: (str) -> bool, target: str) -> Destination {
+    if is_external(target) {
+        return Destination.Stay(f"{target} is outside the repository: the app can't open a browser")
+    }
+    return destination(prefix, tasks, pages, exists, target)
+}
+
+// The ways of leaving what the window shows, each carried out through one
+// guard (`guard`): while a file has unsaved changes, it asks first. Every
+// navigation is a place gone to through the app's door (a card, the
+// pane's Close and Escape, the sidebar, an epic from the wiki, the tree,
+// a link, a search's hit, the palette's Open) or a step back or forward.
+#derive(Eq)
+pub enum Leave {
+    Go(Place)
+    // back (true) or forward
+    Travel(bool)
+}
+
+// Every way of leaving, for the tests that each is guarded.
+pub fun every_way() -> [Leave] {
+    return [Leave.Go(Place.Board("tasks/X-1.md")), Leave.Go(Place.Board("")), Leave.Go(Place.Wiki("Home")),
+            Leave.Go(Place.Search("x")), Leave.Travel(true), Leave.Travel(false)]
+}
+
+// What the guard decides: go now, or ask about the unsaved changes first.
+#derive(Eq)
+pub enum Go {
+    Now(Leave)
+    Ask(Leave)
+}
+
+pub fun guard(unsaved: bool, to: Leave) -> Go {
+    return if unsaved { Go.Ask(to) } else { Go.Now(to) }
+}
+
+#test
+fun with_unsaved_changes_every_way_of_leaving_asks() {
+    for w in every_way() {
+        assert(guard(true, w) == Go.Ask(w))
+        assert(guard(false, w) == Go.Now(w))
+    }
+}
+
+// Whether the file `rel` is there below `root`.
+pub fun exists_below(root: str) -> (str) -> bool {
+    return (rel) => fs.exists(path.join(root, rel))
+}
+
+#test
+fun references_lead_to_tasks_pages_or_nowhere() {
+    let tasks = [Task { id: "X-1", title: "", type: "", status: "todo", priority: "", labels: [], epic: "", path: "tasks/X-1.md",
+                        checks: [], headings: [], body_line: 0, text: "" }]
+    let pages = [Page { path: "Guide/Keys", title: "Keys", depth: 1 }]
+    let no_files = (p: str) => p == "README.md"
+    assert(destination("X", tasks, pages, no_files, "X-1") == Destination.Task("tasks/X-1.md"))
+    assert(destination("X", tasks, pages, no_files, "keys#tab") == Destination.Page("Guide/Keys"))
+    assert(destination("X", tasks, pages, no_files, "README.md") == Destination.Stay("README.md is a file: files open in a later version"))
+    assert(destination("X", tasks, pages, no_files, "X-2") == Destination.Stay("[[X-2]] names no task, page or file"))
+}

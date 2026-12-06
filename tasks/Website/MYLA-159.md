@@ -2,7 +2,7 @@
 id: MYLA-159
 title: A website for Myla - an Angular webapp with docs, an online editor and a tutorial
 type: feature
-status: in-progress
+status: review
 priority: high
 labels: [website, docs, tutorial, wasm]
 ---
@@ -46,3 +46,7 @@ The work, one task each:
 - [x] Landing, getting started, reference, editor and tutorial pages, all static, data in the browser only (localStorage, D208)
 - [x] Every code example on the site checked by the toolchain in CI (the wiki's blocks by test_doc_blocks, the samples and the course by test_website and check-course)
 - [ ] Deployed, with load times within the budget
+
+## Evidence
+
+**Board audit, 2026-12-03:** moved from `in-progress` to `review`. All children done (MYLA-631..636) or in review (MYLA-630); deployed by CI's `pages` job (`.github/workflows/ci.yml` l. 633ff). The last box's "within the budget" has no budget defined anywhere ([[Architecture/Website]] gives chunk sizes only). Umbrella; the owner should either define a load budget (new task) or drop that half of the box.

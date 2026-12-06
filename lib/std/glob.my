@@ -745,7 +745,7 @@ fun backslashes() {
 #test
 fun walks() -> Result<(), IoError> {
     let root = tree("walk")?
-    defer { fs.remove_dir_all(root) }
+    defer { let _ = fs.remove_dir_all(root) }  // a scratch tree left behind fails no case
     same(walk(root)?, ".hidden, a, a/b, a-c, a.txt, b.my, src, src/.git, src/.git/h.my, src/lib, src/lib/x.my, src/lib/y.txt, src/main.my")
     same(walk(root + "/src/lib")?, "x.my, y.txt")
     same(walk(root + "/a/b")?, "")
@@ -765,7 +765,7 @@ fun walks() -> Result<(), IoError> {
 #test
 fun globs() -> Result<(), IoError> {
     let root = tree("glob")?
-    defer { fs.remove_dir_all(root) }
+    defer { let _ = fs.remove_dir_all(root) }  // a scratch tree left behind fails no case
     same(glob_in(root, "*.my")?, "b.my")
     same(glob_in(root, "*")?, "a, a-c, a.txt, b.my, src")
     same(glob_in(root, ".*")?, ".hidden")

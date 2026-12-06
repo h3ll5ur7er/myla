@@ -1,0 +1,501 @@
+// run_cmd.my -- `myla run`: the program built and run (MYLA-1180, the
+// proposed D349). `myla interp` is the interpreter (driver.my's
+// `cmd_interp`), which `myla run` was until then.
+//
+// The program is built as `myla build --checked` builds it (integer overflow
+// traps, as under the interpreter, D175) into a cache, and run with the
+// arguments (its `args()[0]` the file as written, as the interpreter gives
+// it), this process's standard streams, and its exit status passed on.
+//
+// The cache: a directory per program under a root (`user_cache_root`, or a
+// project's `build/run/`), named after the file and a hash of what the build
+// depends on besides the sources (`entry_key`): the working directory, the
+// file and the options as written, the target. It holds the program and a
+// manifest, `deps`, written last: the tool that built it (its path, size and
+// time, `tool_identity`), the key, and a hash of each file the program's
+// modules were read from (the embedded library's are the tool's). A run whose
+// manifest still holds builds nothing. A build removes the manifest first and
+// builds in a scratch directory of the entry, so a build that fails or is
+// killed leaves nothing a later run would take for the program. A root keeps
+// its `KEPT` newest entries.
+//
+// Where the target's assembler or linker isn't found, the program is
+// interpreted, after a line on stderr that says so; so is it when the cache
+// can't be written.
+
+from std.fs import exists, is_dir, list_dir, make_dir_all, write_to_file, read_to_string, remove_dir_all, remove_file, rename, metadata, read_link, canonical, current_dir, temp_root
+from std.io import eprintln, write
+from std.process import args, env, exit, command, Stdio, ExitStatus
+from std.time import now_ns
+from std.rt import heap_huge_pages
+import std.hash as hash
+import std.signal as signal
+import std.path_style as style
+from .loader import LoadOptions
+from .target import Target, host, toolchain
+from .driver import compile_program, link_program, cmd_interp, absolute
+
+// How many programs a cache root keeps: the newest built, the others removed
+// when a program is built.
+const KEPT: int32 = 32
+
+// The first line of a manifest, the version of its format.
+const MANIFEST_HEAD: str = "myla run cache 1"
+
+// `myla run <file> [args]` (and a project's `myla run`, whose cache is the
+// project's `build/run`): the program built into the cache under `root`
+// unless it holds it already, then run; its exit status, or the process
+// ends as the program did.
+pub fun cmd_run(file: str, opts: LoadOptions, prog_args: [str], root: str) -> int32 {
+    return match cached_build(file, opts, root, "") {
+        Built.Program(program) => run_program(program, file, prog_args),
+        Built.Interpret => cmd_interp(file, opts, prog_args),
+        Built.Failed(code) => code,
+        Built.Unmoved(program, scratch) => {
+            // (a program of this entry running on Windows, whose file can't
+            // be replaced): this one run from where it was built
+            let code = run_program_then(program, file, prog_args, scratch)
+            exit(code)
+            code
+        },
+    }
+}
+
+// What `cached_build` gives: the program's path in the cache; that the
+// program is to be interpreted (the target's tools are missing, or the
+// cache can't be written: said on stderr); that the build failed, with the
+// status to end with (its errors printed); or a program built that
+// couldn't take the cache's place (still running on Windows), and the
+// scratch directory to remove once it has run.
+pub enum Built {
+    Program(str)
+    Interpret
+    Failed(int32)
+    Unmoved(str, str)
+}
+
+// The program `file` built into the cache under `root` unless it holds it
+// already (as `myla build --checked` builds it), its warnings printed.
+// `variant` names another program made of the same file (`myla preview`'s,
+// whose `opts.overrides` give its text; "" for the file's own), which has
+// an entry of its own.
+pub fun cached_build(file: str, opts: LoadOptions, root: str, variant: str) -> Built {
+    let target = host()
+    var key = entry_key(file, opts, target)
+    if variant != "" { key = key + " variant=" + variant }
+    let entry = join(root, entry_name(file, key))
+    let program = join(entry, "program" + target.exe_suffix)
+    let tool = tool_identity()
+    let head = manifest_head(tool, key)
+    if tool != "" && exists(program) {
+        match read_to_string(join(entry, "deps")) {
+            Ok(text) => {
+                if manifest_holds(text, head) {
+                    show_warnings(entry)
+                    return Built.Program(program)
+                }
+            },
+            Err(e) => {},
+        }
+    }
+    // the tools a build needs, found before anything is built
+    let missing = missing_tools(target)
+    if missing != "" {
+        eprintln(format("myla: '{}' was not found, so the program is interpreted (`myla interp`); building it needs {}", missing, toolchain(target, host()).needs))
+        return Built.Interpret
+    }
+    // a build touches megabytes of fresh heap (MYLA-608)
+    heap_huge_pages()
+    // compiled before the cache is touched: a program with an error leaves
+    // nothing there
+    let c = match compile_program(file, opts, false, true, target) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln(e)
+            return Built.Failed(1)
+        },
+    }
+    for w in c.warnings { eprintln(w) }
+    // the manifest goes first: from here on the entry holds no program a
+    // run would take, until the new one is in place; then the old program
+    // (still running elsewhere on Windows, it stays, without a manifest)
+    if exists(join(entry, "deps")) { let gone = remove_file(join(entry, "deps")) }
+    if exists(program) { let gone = remove_file(program) }
+    let scratch = join(entry, format("tmp-{}", now_ns()))
+    match make_dir_all(scratch) {
+        Ok(()) => {},
+        Err(e) => {
+            eprintln(format("myla: cannot create {}, so the program is interpreted (`myla interp`)", scratch))
+            return Built.Interpret
+        },
+    }
+    sweep_scratch(entry, scratch)
+    let built = join(scratch, "program" + target.exe_suffix)
+    if link_program(c, built, target, false) != 0 {
+        let gone = remove_dir_all(scratch)
+        return Built.Failed(1)
+    }
+    match rename(built, program) {
+        Ok(()) => {},
+        Err(e) => { return Built.Unmoved(built, scratch) },
+    }
+    let gone = remove_dir_all(scratch)
+    if !save_manifest(entry, head, c.sources, c.warnings) {
+        eprintln(format("myla: cannot write the cache's manifest in {}", entry))
+    }
+    prune(root, entry)
+    return Built.Program(program)
+}
+
+// The cache root of a single file's programs: `%LOCALAPPDATA%\myla\run` on
+// Windows, else `$XDG_CACHE_HOME/myla/run` or `$HOME/.cache/myla/run`; the
+// temporary directory's `myla-cache/run` without them.
+pub fun user_cache_root() -> str {
+    if style.WINDOWS {
+        let local = env_or("LOCALAPPDATA")
+        if local != "" { return join(join(local, "myla"), "run") }
+    } else {
+        let xdg = env_or("XDG_CACHE_HOME")
+        if xdg != "" && xdg[0] == '/' { return join(join(xdg, "myla"), "run") }
+        let home = env_or("HOME")
+        if home != "" { return join(join(join(home, ".cache"), "myla"), "run") }
+    }
+    return join(join(temp_root(), "myla-cache"), "run")
+}
+
+// The environment variable `name`, "" when it isn't set.
+fun env_or(name: str) -> str {
+    return match env(name) {
+        Some(v) => v,
+        None => "",
+    }
+}
+
+// `dir` and `name` joined with the separator of the machine the tools run
+// on (`\` on Windows): paths of the run cache, given to the file system,
+// never shown.
+fun join(dir: str, name: str) -> str {
+    return join_on(dir, name, style.WINDOWS)
+}
+
+// `dir` and `name` joined, with `\` when `win` (a `dir` that ends in either
+// separator keeps it).
+#test("a", "b", false)["a/b"]
+#test("a/", "b", false)["a/b"]
+#test("a", "b", true)["a\\b"]
+#test("a\\", "b", true)["a\\b"]
+#test("C:/t/", "b", true)["C:/t/b"]
+fun join_on(dir: str, name: str, win: bool) -> str {
+    let sep = if win { "\\" } else { "/" }
+    if dir.ends_with("/") || dir.ends_with("\\") { return dir + name }
+    return dir + sep + name
+}
+
+// What a build of `file` depends on besides its sources and the tool, as
+// one line: the working directory (a relative file, root or library is read
+// from it, and a runtime error names the file as written), the file and the
+// options as written, and the target.
+fun entry_key(file: str, opts: LoadOptions, target: Target) -> str {
+    let cwd = match current_dir() {
+        Ok(d) => d,
+        Err(e) => "",
+    }
+    var sb = StringBuilder()
+    sb.append(format("cwd={} file={} stdlib={} root={} target={}", cwd, file, opts.stdlib_root, opts.root, target.name))
+    for (name, dir) in opts.packages { sb.append(format(" package={}={}", name, dir)) }
+    return one_line(sb.build())
+}
+
+// `s` with each line break a space: a manifest's line.
+#test("a\nb\rc")["a b c"]
+fun one_line(s: str) -> str {
+    return s.replace("\n", " ").replace("\r", " ")
+}
+
+// The directory of the program `file` keyed `key` in the cache: the file's
+// name without `.my` (its letters, digits, `-` and `_`), then `-` and 16
+// hexadecimal digits of the key's hash.
+#test
+fun entries_are_named_after_the_file() {
+    let h = hex(hash.wyhash("k", 0u64))
+    assert(entry_name("src/main.my", "k") == "main-" + h, "the file's name, then the key's hash")
+    assert(entry_name("C:\\w\\a b.my", "k") == "a_b-" + h, "Windows' separators; a space as _")
+    assert(entry_name("src/main.my", "k2") != "main-" + h, "another key, another entry")
+}
+
+fun entry_name(file: str, key: str) -> str {
+    var start = 0
+    var i = 0
+    while i < file.len() {
+        if file[i] == '/' || file[i] == '\\' { start = i + 1 }
+        i += 1
+    }
+    var end = file.len()
+    if file.ends_with(".my") { end = end - 3 }
+    var sb = StringBuilder()
+    i = start
+    while i < end && i - start < 40 {
+        let c = file[i]
+        let plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_'
+        if plain { sb.append_byte(c) } else { sb.append("_") }
+        i += 1
+    }
+    return sb.build() + "-" + hex(hash.wyhash(key, 0u64))
+}
+
+#test(255u64)["00000000000000ff"]
+fun hex(h: uint64) -> str {
+    return f"{h:016x}"
+}
+
+// The tool running: its file's path, size and time, which change when it
+// is rebuilt or replaced; "" when it can't be told (nothing is taken from
+// the cache then).
+fun tool_identity() -> str {
+    var path = ""
+    match read_link("/proc/self/exe") {
+        Ok(p) => { path = p },
+        Err(e) => {
+            match canonical(args()[0]) {
+                Ok(p) => { path = p },
+                Err(e2) => { return "" },
+            }
+        },
+    }
+    return match metadata(path) {
+        Ok(m) => one_line(format("{} {} {}", path, m.size, m.modified_ns)),
+        Err(e) => "",
+    }
+}
+
+// The lines a manifest of the tool `tool` and the key `key` starts with.
+#test("t", "k")["myla run cache 1\ntool t\nkey k\n"]
+fun manifest_head(tool: str, key: str) -> str {
+    return format("{}\ntool {}\nkey {}\n", MANIFEST_HEAD, tool, key)
+}
+
+// Whether the manifest `text` starts with `head` and each file it names
+// after it still hashes as it says.
+#test("myla run cache 1\ntool t\nkey k\n", "myla run cache 1\ntool t\nkey k\n")[true]
+#test("myla run cache 1\ntool u\nkey k\n", "myla run cache 1\ntool t\nkey k\n")[false]
+#test("myla run cache 1\ntool t\nkey k\n0000000000000000 /no/such/file.my\n", "myla run cache 1\ntool t\nkey k\n")[false]
+#test("", "myla run cache 1\ntool t\nkey k\n")[false]
+fun manifest_holds(text: str, head: str) -> bool {
+    if !text.starts_with(head) { return false }
+    let rest = text[head.len():]
+    for line in rest.lines() {
+        if line.len() < 18 || line[16] != ' ' { return false }
+        let path = line[17:]
+        let now = match read_to_string(path) {
+            Ok(t) => hex(hash.wyhash(t, 0u64)),
+            Err(e) => { return false },
+        }
+        if now != line[0:16] { return false }
+    }
+    return true
+}
+
+// The manifest of a program just built in `entry`: `head`, then each
+// source's hash and absolute path; and the warnings its check gave, which
+// a later run prints again. Written to a scratch name, then renamed: a
+// manifest is whole or not there. Whether it was written.
+fun save_manifest(entry: str, head: str, sources: [str], warnings: [str]) -> bool {
+    var sb = StringBuilder()
+    sb.append(head)
+    for path in sources {
+        let text = match read_to_string(path) {
+            Ok(t) => t,
+            Err(e) => { return false },
+        }
+        sb.append(hex(hash.wyhash(text, 0u64)) + " " + one_line(absolute(path)) + "\n")
+    }
+    let shown = join(entry, "warnings")
+    if warnings.len() > 0 {
+        var ws = StringBuilder()
+        for w in warnings { ws.append(w + "\n") }
+        match write_to_file(shown, ws.build()) {
+            Ok(()) => {},
+            Err(e) => { return false },
+        }
+    } else if exists(shown) {
+        let gone = remove_file(shown)
+    }
+    let tmp = join(entry, format("deps.tmp-{}", now_ns()))
+    match write_to_file(tmp, sb.build()) {
+        Ok(()) => {},
+        Err(e) => { return false },
+    }
+    return match rename(tmp, join(entry, "deps")) {
+        Ok(()) => true,
+        Err(e) => {
+            let gone = remove_file(tmp)
+            false
+        },
+    }
+}
+
+// The warnings the cached program's check gave, printed again.
+fun show_warnings(entry: str) {
+    let shown = join(entry, "warnings")
+    if !exists(shown) { return }
+    match read_to_string(shown) {
+        Ok(t) => { let w = write(2, t) },
+        Err(e) => {},
+    }
+}
+
+// The scratch files and directories of builds of `entry` that didn't
+// finish (killed) removed: those an hour older than `scratch`, this build's
+// (younger ones may be another run's build of the same program).
+fun sweep_scratch(entry: str, scratch: str) {
+    let now = match metadata(scratch) {
+        Ok(m) => m.modified_ns,
+        Err(e) => { return },
+    }
+    let names = match list_dir(entry) {
+        Ok(ns) => ns,
+        Err(e) => { return },
+    }
+    for n in names {
+        if !n.starts_with("tmp-") && !n.starts_with("deps.tmp-") { continue }
+        let p = join(entry, n)
+        let old = match metadata(p) {
+            Ok(m) => m.modified_ns < now - 3600000000000i64,
+            Err(e) => false,
+        }
+        if old {
+            if is_dir(p) { let gone = remove_dir_all(p) } else { let gone = remove_file(p) }
+        }
+    }
+}
+
+// The entries of the cache `root` past its `KEPT` newest (by their
+// manifest's time, or the directory's without one) removed, but never
+// `keep`, the one just built.
+fun prune(root: str, keep: str) {
+    let names = match list_dir(root) {
+        Ok(ns) => ns,
+        Err(e) => { return },
+    }
+    var aged: [(int64, str)] = []
+    for n in names {
+        let d = join(root, n)
+        if d == keep || !is_dir(d) { continue }
+        let stamp = match metadata(join(d, "deps")) {
+            Ok(m) => m.modified_ns,
+            Err(e) => match metadata(d) {
+                Ok(m) => m.modified_ns,
+                Err(e2) => 0i64,
+            },
+        }
+        aged.push((stamp, d))
+    }
+    if aged.len() < KEPT { return }
+    aged.sort_by_key((e: (int64, str)) => e.0)
+    // the oldest go, until the newest KEPT - 1 and `keep` are left
+    var i = 0
+    while i < aged.len() - (KEPT - 1) {
+        let gone = remove_dir_all(aged[i].1)
+        i += 1
+    }
+}
+
+// The first of the target's tools a build needs that isn't on PATH, or "".
+fun missing_tools(target: Target) -> str {
+    let tools = toolchain(target, host())
+    var needed = [tools.assemble[0], tools.link[0]]
+    if tools.imports.len() > 0 { needed.push(tools.imports[0]) }
+    for t in needed {
+        if !on_path(t) { return t }
+    }
+    return ""
+}
+
+// Whether the program `name` is found as running it would find it: a name
+// with a separator as it is, else in a directory of PATH (with `.exe` on
+// Windows; an empty entry the working directory).
+fun on_path(name: str) -> bool {
+    if name.contains("/") || (style.WINDOWS && name.contains("\\")) { return exists(name) }
+    let path = env_or("PATH")
+    let sep = if style.WINDOWS { 59u8 } else { 58u8 }   // ";", ":"
+    var dirs: [str] = []
+    var start = 0
+    var i = 0
+    while i <= path.len() {
+        if i == path.len() || path[i] == sep {
+            dirs.push(path[start:i])
+            start = i + 1
+        }
+        i += 1
+    }
+    for d in dirs {
+        let dir = if d == "" { "." } else { d }
+        if exists(join(dir, name)) && !is_dir(join(dir, name)) { return true }
+        if style.WINDOWS && exists(join(dir, name + ".exe")) { return true }
+    }
+    return false
+}
+
+// `run_program`, then the directory `scratch` removed: the exit status.
+fun run_program_then(program: str, file: str, prog_args: [str], scratch: str) -> int32 {
+    let code = run_status(program, file, prog_args)
+    let gone = remove_dir_all(scratch)
+    return code
+}
+
+// The built program run with the arguments, `file` its `args()[0]`, on this
+// process's standard streams; the process ends as it did.
+fun run_program(program: str, file: str, prog_args: [str]) -> int32 {
+    exit(run_status(program, file, prog_args))
+    return 0
+}
+
+// The built program run (`run_program`): its exit status. The interrupt and
+// the terminate signal are caught meanwhile, so that this process waits
+// for the program, which gets a terminal's Ctrl-C itself and may catch it;
+// one that a signal ended ends this process with that signal again
+// (`end_by_signal`), as the interpreter would have ended.
+fun run_status(program: str, file: str, prog_args: [str]) -> int32 {
+    var c = command(program).stdin_from(Stdio.Inherit).stdout_from(Stdio.Inherit).stderr_from(Stdio.Inherit)
+    c.argv[0] = file
+    c = c.args(prog_args)
+    let caught = signal.listen()
+    var child = match c.spawn() {
+        Ok(ch) => ch,
+        Err(e) => {
+            eprintln(format("myla: cannot run the program built at {}", program))
+            return 1
+        },
+    }
+    let status = child.wait()
+    match caught {
+        Ok(s) => { s.close() },
+        Err(e) => {},
+    }
+    return match status {
+        Ok(ExitStatus.Exited(code)) => code,
+        Ok(ExitStatus.Signaled(sig)) => end_by_signal(sig),
+        Err(e) => {
+            eprintln("myla: cannot wait for the program")
+            1
+        },
+    }
+}
+
+// This process ended by the signal `sig`, as the program was; where that
+// can't be done, the status a shell gives a program it ended, 128 + `sig`.
+#allow(primitive)
+fun end_by_signal(sig: int32) -> int32 {
+    match read_link("/proc/self") {
+        Ok(pid) => {
+            var n = 0
+            for ch in pid {
+                if ch < '0' || ch > '9' { return 128 + sig }
+                n = n * 10 + (ch - '0')
+            }
+            if n > 0 { __kill(n, sig) }
+        },
+        Err(e) => {},
+    }
+    return 128 + sig
+}

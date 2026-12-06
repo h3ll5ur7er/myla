@@ -1,0 +1,424 @@
+// The element tree (MYLA-1183, docs/Architecture/UI.md, D353): what
+// survives a rebuild. Each frame's views are matched with the last frame's
+// elements, by key among siblings or else by position among the unkeyed
+// siblings of the same kind; a matched view takes the element's number
+// (`eid`), which keys everything an element keeps (its box, pressed,
+// hovered, focused, a field's text). Matching also resolves the tree:
+// groups join their container, `with_env` views are made, and a control
+// gets its look from its state.
+
+import std.hash as hash
+from .view import View, Kind, Env, ButtonState, Mod, env_inside, view_of, vstack, hstack, text, rectangle, group, for_each, with_env, button, no_action, env
+from .theme import light, Color
+from .richtext import Span
+from .scroll import ScrollWorld, scroll_world
+from .overlay import OverlayWorld, overlay_world
+
+// An element: its number, its kind's name, its key, its children.
+#derive(Eq)
+pub struct Element {
+    eid: int,
+    tag: str,
+    key: str,
+    kids: [Element],
+}
+
+// The states a control's look depends on, by element.
+#derive(Eq)
+pub struct Marks {
+    pressed: int,
+    hovered: int,
+    focused: int,
+}
+
+pub fun no_marks() -> Marks {
+    return Marks { pressed: 0, hovered: 0, focused: 0 }
+}
+
+pub fun no_element() -> Element {
+    return Element { eid: 0, tag: "", key: "", kids: [] }
+}
+
+// Matches views with the last tree and numbers new elements (internal).
+pub struct Matcher {
+    next: int,
+    marks: Marks,
+    wake: int64,
+    scroll: ScrollWorld,
+    overlay: OverlayWorld,
+}
+
+pub fun matcher(next: int, marks: Marks) -> Matcher {
+    return Matcher { next: next, marks: marks, wake: 9223372036854775807, scroll: scroll_world(), overlay: overlay_world() }
+}
+
+// The children of a container with groups joined into it: a group's
+// children take its modifiers (outside their own) and its key as a prefix.
+pub fun flatten(kids: [View]) -> [View] {
+    if !kids.any(is_group) {
+        return kids
+    }
+    var out: [View] = []
+    for k in kids {
+        match k.kind {
+            Group(inner) => {
+                for c in flatten(inner) {
+                    var v = c
+                    for m in k.mods {
+                        v.mods.push(m)
+                    }
+                    if k.key.len() > 0 {
+                        v.key = if v.key.len() > 0 { k.key + "/" + v.key } else { k.key }
+                    }
+                    if v.id.len() == 0 {
+                        v.id = k.id
+                    }
+                    out.push(v)
+                }
+            }
+            _ => { out.push(k) }
+        }
+    }
+    return out
+}
+
+// The spans `ss` added to the hash `h`: what a paragraph's size depends on.
+fun spans_fp(h: Hasher, ss: [Span]) -> Hasher {
+    var out = h.add_i32(ss.len())
+    for s in ss {
+        out = out.add_str(s.text).add(s.size).add_bool(s.bold).add_bool(s.italic).add_bool(s.mono).add_bool(s.code).add(s.color).add(s.background)
+            .add_bool(s.strike).add_bool(s.underline).add_str(s.link)
+    }
+    return out
+}
+
+// The modifier `m` added to the hash `h` (one that holds a function by its
+// kind alone: a style is applied by the matcher, so its result is in the
+// children's).
+fun mod_fp(h: Hasher, m: Mod) -> Hasher {
+    return match m {
+        Padding(i) => h.add_u64(1u64).add_u64(i.top.to_bits()).add_u64(i.leading.to_bits()).add_u64(i.bottom.to_bits()).add_u64(i.trailing.to_bits())
+        Frame(f) => h.add_u64(2u64).add_i32(f.width).add_i32(f.height).add_i32(f.min_width).add_i32(f.max_width).add_i32(f.min_height).add_i32(f.max_height).add(f.alignment)
+        Background(c) => h.add_u64(3u64).add(c)
+        Border(c, w) => h.add_u64(4u64).add(c).add_i32(w)
+        CornerRadius(r) => h.add_u64(5u64).add_i32(r)
+        Shadow(r, x, y, c) => h.add_u64(6u64).add_i32(r).add_i32(x).add_i32(y).add(c)
+        Opacity(x) => h.add_u64(7u64).add_u64(x.to_bits())
+        Clipped => h.add_u64(8u64)
+        Offset(x, y) => h.add_u64(9u64).add_i32(x).add_i32(y)
+        Hidden => h.add_u64(10u64)
+        SetFont(f) => h.add_u64(11u64).add(f)
+        Foreground(c) => h.add_u64(12u64).add(c)
+        Disabled(d) => h.add_u64(13u64).add_bool(d)
+        LineLimit(n) => h.add_u64(14u64).add_i32(n)
+        ButtonStyle(_) => h.add_u64(15u64)
+        SetTheme(t) => h.add_u64(16u64).add(t)
+        Environment(k, x) => h.add_u64(17u64).add_str(k).add_str(x)
+        Style(_) => h.add_u64(18u64)
+    }
+}
+
+// What the size of the resolved view `v` (its children's `fp` written) can
+// depend on within it, as a number (MYLA-1379): its kind and the data its
+// size reads, its modifiers, its children's numbers. Never 0, which is a
+// view the matcher didn't see. Functions (actions, bindings, a style)
+// aren't in it: they don't change a size; what a size reads of the
+// environment is the environment's own number (`Env.fp`).
+fun layout_fp(v: View) -> uint64 {
+    var h = hash.new().add_str(v.tag())
+    match v.kind {
+        Text(s) => { h = h.add_str(s) }
+        Image(img) => { h = h.add_i32(img.width).add_i32(img.height) }
+        Shape(sh) => { h = h.add(sh) }
+        Spacer(n) => { h = h.add_i32(n) }
+        Stack(sp, _) => { h = h.add_i32(sp.spacing).add(sp.h).add(sp.v) }
+        ZStack(al, _) => { h = h.add(al) }
+        Scroll(sp, _) => { h = h.add(sp.axes) }
+        List(sp, _) => { h = h.add_i32(sp.count).add_i32(sp.row_height).add_bool(sp.measured) }
+        Rich(r, _) => {
+            match r {
+                Para(sp) => { h = spans_fp(h, sp.spans) }
+                LinkPart(a, b) => { h = h.add_i32(a).add_i32(b) }
+                Rows(rs) => { h = h.add_i32(rs.count).add_str(rs.key).add_i32(rs.spacing) }
+                Cells(t, row) => {
+                    h = h.add_str(t.key).add_i32(row).add_i32(t.aligns.len())
+                    for a in t.aligns {
+                        h = h.add_i32(a)
+                    }
+                    for cells in t.cells {
+                        h = h.add_i32(cells.len())
+                        for c in cells {
+                            h = spans_fp(h, c)
+                        }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    for m in v.mods {
+        h = mod_fp(h, m)
+    }
+    let kids = v.children()
+    h = h.add_i32(kids.len())
+    for k in kids {
+        h = h.add_u64(k.fp)
+    }
+    let out = h.finish()
+    return if out == 0u64 { 1u64 } else { out }
+}
+
+fun has_key(v: View) -> bool {
+    return v.key.len() > 0
+}
+
+fun is_group(v: View) -> bool {
+    return match v.kind {
+        Group(_) => true
+        _ => false
+    }
+}
+
+// Whether the matcher reads the environment inside a view of the kind
+// `k` with no children: a leaf's look needs none.
+fun needs_env(k: Kind) -> bool {
+    return match k {
+        Empty | Text(_) | Image(_) | Shape(_) | Spacer(_) | Divider => false
+        _ => true
+    }
+}
+
+// `v` with its `with_env` made (the reader's modifiers outside the
+// result's), and a group alone turned into a vertical stack.
+fun made(v: View, e: Env) -> View {
+    match v.kind {
+        Reader(f) => {
+            var r = made(f(env_inside(v, e)), e)
+            for m in v.mods {
+                r.mods.push(m)
+            }
+            if r.key.len() == 0 {
+                r.key = v.key
+            }
+            if r.id.len() == 0 {
+                r.id = v.id
+            }
+            if r.tap.is_none() {
+                r.tap = v.tap
+            }
+            return r
+        }
+        Group(kids) => {
+            var s = vstack(children: kids)
+            s.mods = v.mods
+            s.key = v.key
+            s.id = v.id
+            s.tap = v.tap
+            return s
+        }
+        _ => { return v }
+    }
+}
+
+impl Matcher {
+    // The view `v`, placed where the environment is `e`, matched with the
+    // element `old` (`eid` 0: none): the view resolved, with its element.
+    fun resolve(var self, given: View, e: Env, old: Element) -> (View, Element) {
+        var v = made(given, e)
+        let tag = v.tag()
+        var eid = 0
+        if old.eid > 0 && old.tag == tag {
+            eid = old.eid
+        } else {
+            self.next += 1
+            eid = self.next
+        }
+        v.eid = eid
+        if !needs_env(v.kind) {
+            v.fp = layout_fp(v)
+            return (v, Element { eid: eid, tag: tag, key: v.key, kids: [] })
+        }
+        let inside = env_inside(v, e)
+        // a control's look, from its state
+        match v.kind {
+            Button(label, a, _) => {
+                let st = ButtonState { label: label, pressed: self.marks.pressed == eid, hovered: self.marks.hovered == eid,
+                                       focused: self.marks.focused == eid, enabled: !inside.disabled }
+                let f = inside.button_style
+                v = v.with_children([f(st)])
+            }
+            Toggle(_, _, _, _) | Field(_, _, _, _, _) | Slider(_, _, _, _, _) | Control(_, _) => { v = self.look(v, eid, inside) }
+            List(spec, _) => { v = self.list_rows(v, spec, eid, inside) }
+            TextArea(a, _) => { v = self.area_resolve(v, a, eid, inside) }
+            Rich(r, _) => { v = self.rich_resolve(v, r, eid, inside) }
+            Layer(spec, _) => { v = self.layer_view(v, spec, eid, inside) }
+            Dnd(_, _) => { v = self.dnd_look(v, eid, inside) }
+            Pane(_, _) => { v = self.pane_look(v, eid, inside) }
+            _ => {}
+        }
+        let kids = flatten(v.children())
+        if kids.len() == 0 {
+            if v.children().len() > 0 {
+                v = v.with_children([])
+            }
+            v.fp = layout_fp(v)
+            return (v, Element { eid: eid, tag: tag, key: v.key, kids: [] })
+        }
+        let olds = if eid == old.eid { old.kids } else { [] }
+        var out_views: [View] = []
+        var out_elems: [Element] = []
+        if !kids.any(has_key) {
+            // children by position alone: no maps made (MYLA-1379)
+            var p = 0
+            for k in kids {
+                while p < olds.len() && olds[p].key.len() > 0 {
+                    p += 1
+                }
+                let (rv, re) = self.resolve(k, inside, if p < olds.len() { olds[p] } else { no_element() })
+                p += 1
+                out_views.push(rv)
+                out_elems.push(re)
+            }
+            v = v.with_children(out_views)
+            v.fp = layout_fp(v)
+            return (v, Element { eid: eid, tag: tag, key: v.key, kids: out_elems })
+        }
+        var used: [int: bool] = [:]
+        var unkeyed_old: [Element] = []
+        // where each key first stands among the old children
+        var first: [str: int] = [:]
+        for i in 0..olds.len() {
+            let o = olds[i]
+            if o.key.len() == 0 {
+                unkeyed_old.push(o)
+            } else if !first.contains(o.key) {
+                first[o.key] = i
+            }
+        }
+        var pos = 0
+        for k in kids {
+            var match_old = no_element()
+            if k.key.len() > 0 {
+                if let Some(at) = first.get(k.key) {
+                    var i = at
+                    while i < olds.len() {
+                        if olds[i].key == k.key && !used.contains(olds[i].eid) {
+                            match_old = olds[i]
+                            break
+                        }
+                        i += 1
+                    }
+                }
+            } else {
+                if pos < unkeyed_old.len() {
+                    match_old = unkeyed_old[pos]
+                }
+                pos += 1
+            }
+            if match_old.eid > 0 {
+                used[match_old.eid] = true
+            }
+            let (rv, re) = self.resolve(k, inside, match_old)
+            out_views.push(rv)
+            out_elems.push(re)
+        }
+        v = v.with_children(out_views)
+        v.fp = layout_fp(v)
+        return (v, Element { eid: eid, tag: tag, key: v.key, kids: out_elems })
+    }
+}
+
+// Every element's number in the tree, in order.
+pub fun eids(e: Element) -> [int] {
+    var out = [e.eid]
+    for k in e.kids {
+        out.extend(eids(k))
+    }
+    return out
+}
+
+// ---- cases -------------------------------------------------------------
+
+fun rows(names: [str], keyed: bool) -> View {
+    if keyed {
+        return vstack { for_each(names, (n) => n) { (n) => text(n) } }
+    }
+    return vstack { for n in names { text(n) } }
+}
+
+// The elements of the row "b" before and after inserting "new" at the top.
+fun eid_after_insert(keyed: bool) -> (int, int) {
+    let e = env(light(), 1.0, None)
+    var m = matcher(0, no_marks())
+    let (_, first) = m.resolve(rows(["a", "b"], keyed), e, no_element())
+    let (_, second) = m.resolve(rows(["new", "a", "b"], keyed), e, first)
+    return (first.kids[1].eid, second.kids[2].eid)
+}
+
+#test
+fun keys_keep_identity_under_insertion() {
+    let (before, after) = eid_after_insert(true)
+    assert(before == after)
+}
+
+#test
+fun without_keys_identity_goes_by_position() {
+    let (before, after) = eid_after_insert(false)
+    assert(before != after)
+    // the second row's element went to the row now second, "a"
+    let e = env(light(), 1.0, None)
+    var m = matcher(0, no_marks())
+    let (_, first) = m.resolve(rows(["a", "b"], false), e, no_element())
+    let (_, second) = m.resolve(rows(["new", "a", "b"], false), e, first)
+    assert(second.kids[1].eid == first.kids[1].eid)
+}
+
+#test
+fun a_changed_kind_is_a_new_element() {
+    let e = env(light(), 1.0, None)
+    var m = matcher(0, no_marks())
+    let (_, first) = m.resolve(vstack { text("a") }, e, no_element())
+    let (_, second) = m.resolve(vstack { rectangle() }, e, first)
+    assert(first.eid == second.eid)
+    assert(first.kids[0].eid != second.kids[0].eid)
+}
+
+#test
+fun groups_join_and_readers_are_made() {
+    let e = env(light(), 2.0, None)
+    var m = matcher(0, no_marks())
+    let v = hstack {
+        group { text("a"); text("b") }.font(.Title)
+        with_env((en) => text(f"scale {en.scale}"))
+    }
+    let (rv, el) = m.resolve(v, e, no_element())
+    assert(el.kids.len() == 3)
+    assert(rv.children()[2].text_content() == "scale 2")
+    assert(rv.children()[0].mods.len() == 1)
+}
+
+#test
+fun a_button_gets_its_look_from_its_state() {
+    let e = env(light(), 1.0, None)
+    var m = matcher(0, no_marks())
+    let (rv, el) = m.resolve(button("ok", no_action()), e, no_element())
+    assert(el.kids.len() == 1)
+    assert(rv.children()[0].text_content() == "ok")
+    m.marks = Marks { pressed: el.eid, hovered: 0, focused: el.eid }
+    let (pv, pel) = m.resolve(button("ok", no_action()), e, el)
+    assert(pel.eid == el.eid)
+    // focused: the ring is the accent colour
+    assert(ring(pv.children()[0]) == Some(Color.Accent))
+    assert(ring(rv.children()[0]) == Some(Color.Clear))
+}
+
+fun ring(v: View) -> Option<Color> {
+    var found: Option<Color> = None
+    for m in v.mods {
+        match m {
+            Border(c, _) => { found = Some(c) }
+            _ => {}
+        }
+    }
+    return found
+}

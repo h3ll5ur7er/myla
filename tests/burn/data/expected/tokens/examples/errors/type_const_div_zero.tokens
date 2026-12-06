@@ -1,0 +1,29 @@
+CONST 4 1 "const" end=4:6
+IDENT 4 7 "BAD" end=4:10
+COLON 4 10 ":" end=4:11
+INT32 4 12 "int32" end=4:17
+ASSIGN 4 18 "=" end=4:19
+INT 4 20 "100" int=100 end=4:23
+SLASH 4 24 "/" end=4:25
+LPAREN 4 26 "(" end=4:27
+INT 4 27 "5" int=5 end=4:28
+MINUS 4 29 "-" end=4:30
+INT 4 31 "5" int=5 end=4:32
+RPAREN 4 32 ")" end=4:33
+NEWLINE 5 1 "\\n" end=5:1
+HASH 6 1 "#" end=6:2
+IDENT 6 2 "main" end=6:6
+NEWLINE 7 1 "\\n" end=7:1
+FUN 7 1 "fun" end=7:4
+IDENT 7 5 "main" end=7:9
+LPAREN 7 9 "(" end=7:10
+RPAREN 7 10 ")" end=7:11
+LBRACE 7 12 "{" end=7:13
+NEWLINE 8 1 "\\n" end=8:1
+IDENT 8 5 "print" end=8:10
+LPAREN 8 10 "(" end=8:11
+IDENT 8 11 "BAD" end=8:14
+RPAREN 8 14 ")" end=8:15
+NEWLINE 9 1 "\\n" end=9:1
+RBRACE 9 1 "}" end=9:2
+EOF 10 1 "" end=10:1

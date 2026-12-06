@@ -1,0 +1,2 @@
+(fun "both" [(param "p" (tref "bool" [])) (param "q" (tref "bool" []))] (tref "int" []) (block [(if (binary "&&" (name "p") (name "q")) (block [(return (int 2 nil false))]) nil) (return (int 0 nil false))]) [] [] nil false)
+(fun "main" [] nil (block [(vardecl "let" "a" nil (int 1 nil false)) (vardecl "let" "b" nil (int 2 nil false)) (vardecl "let" "c" nil (int 3 nil false)) (vardecl "let" "d" nil (int 0 nil false)) (exprstmt (call (name "print") [(call (name "both") [(call (name "a") [(name "d")] [(tref "b" []) (tref "c" [])])])]))]) [] [] nil false)

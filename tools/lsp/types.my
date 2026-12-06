@@ -48,14 +48,31 @@ pub fun type_args(t: str) -> [str] {
     return split_top(part(t, i + 1, t.len() - 1), ',')
 }
 
-// The element of a list type, the value of a map type: what indexing gives.
+// The element of a list type, the value of a map type, a string's byte:
+// what indexing gives.
 #test("[P]")["P"]
 #test("[str: [int]]")["[int]"]
+#test("str")["uint8"]
 #test("P")[""]
 pub fun index_of(t: str) -> str {
+    if t == "str" { return "uint8" }
     if t.len() < 2 || t[0] != '[' || t[t.len() - 1] != ']' { return "" }
     let parts = split_top(part(t, 1, t.len() - 1), ':')
     return parts[parts.len() - 1]
+}
+
+// The type a literal's suffix names (`5i64`, `2.0f32`).
+#test("i64")["int64"]
+#test("u8")["uint8"]
+#test("f32")["float32"]
+#test("f64")["float64"]
+pub fun suffix_type(s: str) -> str {
+    if s.len() < 2 { return s }
+    let bits = s[1:]
+    if s[0] == 'i' { return "int" + bits }
+    if s[0] == 'u' { return "uint" + bits }
+    if s[0] == 'f' { return "float" + bits }
+    return s
 }
 
 // What `for x in` a value of type `t` binds: a list's element, a map's key.
@@ -84,25 +101,14 @@ pub fun success_of(t: str) -> str {
 #test("pub fun first<T: Eq>(xs: [T]) -> T")["T"]
 #test("fun run(self)")[""]
 #test("(int) -> [str]")["[str]"]
+#test("async fun sized<S: Model<M, ()>, M>(start: TestApp<S, M, ()>) -> TestApp<S, M, ()>")["TestApp<S, M, ()>"]
 pub fun result_of(sig: str) -> str {
-    var i = 0
-    while i < sig.len() && sig[i] != '(' { i = i + 1 }
-    var depth = 0
-    while i < sig.len() {
-        let c = sig[i]
-        if c == '(' || c == '[' || c == '<' {
-            depth = depth + 1
-        } else if c == ')' || c == ']' || c == '>' {
-            // the `>` of an arrow isn't a bracket
-            if !(c == '>' && i > 0 && sig[i - 1] == '-') { depth = depth - 1 }
-            if depth == 0 {
-                let rest = part(sig, i + 1, sig.len())
-                if starts_with(rest, " -> ") { return part(rest, 4, rest.len()) }
-                return ""
-            }
-        }
-        i = i + 1
+    let i = closing(sig, params_open(sig))
+    if i >= sig.len() {
+        return ""
     }
+    let rest = part(sig, i + 1, sig.len())
+    if rest.starts_with(" -> ") { return part(rest, 4, rest.len()) }
     return ""
 }
 
@@ -165,15 +171,17 @@ pub fun tuple_elems(t: str) -> [str] {
 // The type parameters of a function signature, without bounds.
 #test("pub fun sum<T: Add, U>(xs: [T]) -> T")[["T", "U"]]
 #test("fun f(x: int)")[[]]
+#test("async fun sized<S: Model<M, ()>, M>(start: TestApp<S, M, ()>) -> int")[["S", "M"]]
+#test("fun f<F: Fn(int) -> int>(f: F)")[["F"]]
+#test("fun f<T")[[]]
 pub fun sig_type_params(sig: str) -> [str] {
     var i = 0
     while i < sig.len() && sig[i] != '(' && sig[i] != '<' { i = i + 1 }
     if i >= sig.len() || sig[i] != '<' { return [] }
-    var j = i
-    while j < sig.len() && sig[j] != '(' { j = j + 1 }
-    while j > i && sig[j - 1] != '>' { j = j - 1 }
+    let j = closing(sig, i)
+    if j >= sig.len() { return [] }
     var out: [str] = []
-    for p in split_top(part(sig, i + 1, j - 1), ',') {
+    for p in split_top(part(sig, i + 1, j), ',') {
         var k = 0
         while k < p.len() && p[k] != ':' { k = k + 1 }
         out.push(trim(part(p, 0, k)))
@@ -181,27 +189,54 @@ pub fun sig_type_params(sig: str) -> [str] {
     return out
 }
 
+// Where the bracket opened at `i` of `s` closes, past the brackets inside
+// it (the `>` of an arrow isn't one); `s.len()` when it doesn't.
+#test("<S: Model<M, ()>, M>(x)", 0)[19]
+#test("f(g: (int) -> int) -> P", 1)[17]
+#test("(a", 0)[2]
+fun closing(s: str, i: int32) -> int32 {
+    var depth = 0
+    var j = i
+    while j < s.len() {
+        let c = s[j]
+        if c == '(' || c == '[' || c == '<' {
+            depth = depth + 1
+        } else if c == ')' || c == ']' || (c == '>' && !(j > 0 && s[j - 1] == '-')) {
+            depth = depth - 1
+            if depth == 0 { return j }
+        }
+        j = j + 1
+    }
+    return s.len()
+}
+
+// Where a function signature's parameter list opens: its first `(` past
+// the type parameters (whose bounds may hold one: `S: Model<M, ()>`);
+// `sig.len()` without one.
+#test("fun f<S: Model<M, ()>>(x: S)")[22]
+#test("fun f(x: int)")[5]
+#test("(int) -> int")[0]
+#test("fun f")[5]
+fun params_open(sig: str) -> int32 {
+    var i = 0
+    while i < sig.len() && sig[i] != '(' && sig[i] != '<' { i = i + 1 }
+    if i < sig.len() && sig[i] == '<' {
+        i = closing(sig, i)
+        while i < sig.len() && sig[i] != '(' { i = i + 1 }
+    }
+    return i
+}
+
 // The parameter types of a function signature (a receiver has none).
 #test("fun sum<T: Add>(xs: [T], zero: T) -> T")[["[T]", "T"]]
 #test("fun get(self, f: (int) -> int) -> int")[["(int) -> int"]]
 #test("fun none()")[[]]
+#test("async fun sized<S: Model<M, ()>, M>(start: TestApp<S, M, ()>, w: int) -> int")[["TestApp<S, M, ()>", "int"]]
 pub fun sig_param_types(sig: str) -> [str] {
-    var i = 0
-    while i < sig.len() && sig[i] != '(' { i = i + 1 }
-    var depth = 0
-    var j = i
-    while j < sig.len() {
-        let c = sig[j]
-        if c == '(' || c == '[' || c == '<' {
-            depth = depth + 1
-        } else if c == ')' || c == ']' || (c == '>' && !(j > 0 && sig[j - 1] == '-')) {
-            depth = depth - 1
-            if depth == 0 { break }
-        }
-        j = j + 1
-    }
+    let i = params_open(sig)
+    let j = closing(sig, i)
     var out: [str] = []
-    if j <= i + 1 { return out }
+    if j >= sig.len() || j <= i + 1 { return out }
     for p in split_top(part(sig, i + 1, j), ',') {
         var k = 0
         while k < p.len() && p[k] != ':' { k = k + 1 }
@@ -282,14 +317,6 @@ fun is_name_start(c: uint8) -> bool {
 
 fun is_name_char(c: uint8) -> bool {
     return is_name_start(c) || (c >= '0' && c <= '9')
-}
-
-fun starts_with(s: str, prefix: str) -> bool {
-    if prefix.len() > s.len() { return false }
-    for i in 0..prefix.len() {
-        if s[i] != prefix[i] { return false }
-    }
-    return true
 }
 
 #test("  a b ")["a b"]

@@ -1,0 +1,56 @@
+// tests/ui/memo_test.my with the pictures (natively only): each scene of
+// tests/ui/memo_scenes.my run with the layout's memo and without
+// (MYLA-1379), the display lists and the pictures, painted where the
+// damage says, compared byte for byte after every step.
+
+from .memo_scenes import gallery_scene, every_scene, editor_scene, scroll_scene, list_scene, measured_scene, menu_scene, drag_scene, panes_scene, reader_scene
+
+#test
+async fun a_card_whose_theme_font_and_line_limit_change() {
+    await gallery_scene(true)
+}
+
+#test
+async fun every_control() {
+    await every_scene(true)
+}
+
+#test
+async fun a_text_editor() {
+    await editor_scene(true)
+}
+
+#test
+async fun a_scroll_view_mid_scroll() {
+    await scroll_scene(true)
+}
+
+#test
+async fun a_long_list() {
+    await list_scene(true)
+}
+
+#test
+async fun a_list_of_measured_rows() {
+    await measured_scene(true)
+}
+
+#test
+async fun menus_open_and_closed() {
+    await menu_scene(true)
+}
+
+#test
+async fun a_drag_in_flight() {
+    await drag_scene(true)
+}
+
+#test
+async fun panes_tabs_and_a_tree() {
+    await panes_scene(true)
+}
+
+#test
+async fun the_environment_read_rich_text_and_markdown() {
+    await reader_scene(true)
+}

@@ -1,0 +1,5 @@
+// Not a case of its own: the program's own `ui.theme`, which hides the UI
+// library's module of that name (`module_ui_hides_a_library_module.my`).
+pub fun mine() -> int {
+    return 1
+}

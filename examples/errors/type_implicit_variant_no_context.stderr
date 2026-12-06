@@ -1,0 +1,6 @@
+type error: '.Title' is a variant of the enum its context expects, but none is expected here
+  --> examples/errors/type_implicit_variant_no_context.my:11:13
+   |
+11 |     let f = .Title
+   |             ^^^^^^
+help: write 'Font.Title'

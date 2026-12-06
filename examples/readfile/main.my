@@ -15,14 +15,22 @@ fun describe(e: IoError) -> str {
     }
 }
 
+// The file at `path` echoed verbatim to stdout: reading it and writing it
+// may each fail, and either error is told.
+#test("/nonexistent/poem.txt")[Err(IoError.NotFound)]
+fun echo(path: str) -> Result<(), IoError> {
+    write(1, read_to_string(path)?)?
+    return Ok(())
+}
+
 fun main() {
     let argv = args()
     if argv.len() < 2 {
         eprintln("usage: readfile <path>")
         exit(2)
     }
-    match read_to_string(argv[1]) {
-        Ok(contents) => write(1, contents),   // echo the file verbatim to stdout
+    match echo(argv[1]) {
+        Ok(()) => {}
         Err(e) => {
             eprintln(describe(e))
             exit(1)

@@ -1,6 +1,6 @@
 # std.net
 
-TCP and UDP sockets, IP addresses and name lookup ([[MYLA-346]]). A socket is an opaque handle inside a `TcpListener`, `TcpStream` or `UdpSocket`, an index into the runtime's table of handles with a generation (D181): once a socket is closed, every copy of it fails with `Other(9)` (EBADF) and never reaches the socket that gets its descriptor next, nor does a handle built by hand; an address is a Myla value; a failure is an `IoError` with a portable cause. Nothing here is a file descriptor, so a port to another system (Windows next) changes the platform layer only ([[#porting-sockets-to-another-system]]). On wasm32 every operation is `Unsupported`: WASI preview 1 has no sockets. A lookup there finds an address itself and `localhost`, and nothing else (`NotFound`: no hosts file, no name server).
+TCP and UDP sockets, Unix-domain streams ([[#unix-domain-sockets]]), IP addresses and name lookup ([[MYLA-346]]). A socket is an opaque handle inside a `TcpListener`, `TcpStream`, `UdpSocket`, `UnixListener` or `UnixStream`, an index into the runtime's table of handles with a generation (D181): once a socket is closed, every copy of it fails with `Other(9)` (EBADF) and never reaches the socket that gets its descriptor next, nor does a handle built by hand; an address is a Myla value; a failure is an `IoError` with a portable cause. Nothing here is a file descriptor, so a port to another system (Windows next) changes the platform layer only ([[#porting-sockets-to-another-system]]). On wasm32 every operation is `Unsupported`: WASI preview 1 has no sockets. A lookup there finds an address itself and `localhost`, and nothing else (`NotFound`: no hosts file, no name server).
 
 [TOC]
 
@@ -53,7 +53,7 @@ fun main() {
 | `TcpStream`: `read_async(n)`, `write_async(b)` (async) | The read and the write, the task waiting; bytes, as `Read` and `Write` deal in (D177) |
 | `TcpStream`: `peer_addr()`, `local_addr()`, `shutdown(how)`, `set_nodelay(on)`, `set_read_timeout(ms)`, `set_write_timeout(ms)`, `close()` | `how` is `Shutdown.Read`, `Write` or `Both`; after `Write` the peer reads the end. A timeout (negative: none, the default) makes a blocking wait `TimedOut` |
 | `line_reader(s: TcpStream) -> LineReader` | Lines of text from `s` (D180), of any length: a peer that never sends `"\n"` makes it hold all it sends, about three times its size (a 512 MiB line: 1.59 GB) |
-| `line_reader_with(s, max_line: int) -> LineReader` | Lines of at most `max_line` bytes, without their `"\n"` ([[MYLA-548]]): a longer one is `InvalidData` once more than `max_line` bytes of it are there, and so is every read after it, so the reader holds no more than about `max_line` and a read's 4 KiB (a peer sending 64 MiB without `"\n"` to a limit of 1 MiB: 5.9 MB, where `line_reader` peaked at 230 MB). A negative `max_line` is a runtime error (D184) |
+| `line_reader_with(s, max_line: int) -> LineReader` | Lines of at most `max_line` bytes, without their `"\n"` ([[MYLA-548]]): a longer one is `InvalidData` once more than `max_line` bytes of it are there, and so is every read after it, so the reader holds no more than about `max_line` and a read's 4 KiB (a peer sending 64 MiB without `"\n"` to a limit of 1 MiB: 5.9 MB, where `line_reader` peaked at 230 MB). A negative `max_line` is a runtime error (D184); the largest `int` is a limit like another (it overflowed, [[MYLA-794]]) |
 | `LineReader`: `read_line_async()` (async), `read_line()` | The next line without its `"\n"` (a `"\r"` before it kept, as `io.Buffered.read_line` keeps it), a last line without one too, which `cut_off()` then tells apart; `None` at the end of the stream. The async form waits with the task suspended, as `read_async` does; a cancelled task gets `Cancelled`, the bytes read so far kept. Each byte is copied a bounded number of times, however long its line |
 | `LineReader`: `cut_off()` | Whether the line given last ended at the end of the stream without a `"\n"`: a peer that closed in the middle of a line ([[MYLA-548]]) |
 | `LineReader`: `rest()` | The bytes read past the last line given (a body after a protocol's header lines), taken out of the reader |
@@ -178,6 +178,50 @@ async fun main() {
 
 Every blocking call of this module (a read, a write, an accept, `connect_timeout`) holds its worker that way while it waits. In a program with tasks it waits in slices of 100 ms, and once it has held its worker for a second while another task waits for a worker (one queued, or none idle to look at the timers and the reactor; interpreted, another task ready, asleep or waiting for input), it writes `warning: a blocking wait for a socket has held its worker for a second while other tasks wait for one; in a task, use the async calls (lines: 'net.line_reader(s)' and 'await r.read_line_async()')` on stderr, once per wait, and goes on waiting: a program that waits for good still does, but no longer silently ([[MYLA-548]]). A program without tasks waits in one piece, as before.
 
+## Unix-domain sockets
+
+A stream between programs of one machine, named by a path ([[MYLA-984]]): X11 and Wayland listen on one, so do Docker and many databases. A path is a file the listener makes, or on Linux a name in the abstract namespace, written with a leading NUL (`"\0name"`), which no file holds and which goes away with its socket. Linux only: on Windows and wasm32 every operation is `Unsupported` (Windows has `AF_UNIX` streams, but its sockets connect and accept through `ConnectEx` and `AcceptEx`, made for TCP; [[MYLA-1040]]).
+
+| Item | Meaning |
+| --- | --- |
+| `unix_listen(path: str) -> Result<UnixListener, IoError>` | Listening at `path`, whose socket file it makes: `AddrInUse` when the file exists, `NotFound` when its directory doesn't, `InvalidInput` for an empty path or one past 107 bytes (108 for an abstract name with its NUL). The file stays when the listener closes: remove it with `fs.remove_file`. Up to 128 connections wait to be accepted |
+| `UnixListener`: `accept()`, `accept_async()` (async), `path()`, `set_timeout(ms)`, `close()` | As `TcpListener`'s; `path()` is where it listens |
+| `unix_connect(path)`, `unix_connect_async(path)` (async) | A connection: `NotFound` for no such file, `ConnectionRefused` when nobody listens on it any more (and for an abstract name nobody holds), `PermissionDenied` |
+| `UnixStream` | A `Read` and a `Write`, as a `TcpStream` is, with `read_async(n)`, `write_async(b)`, `shutdown(how)`, `set_read_timeout(ms)`, `set_write_timeout(ms)`, `close()`; `peer_path()` is the path it was connected to, `""` for a stream a listener accepted (its peer is usually unnamed). `TcpStream`'s code: both call the same functions over a handle |
+
+The path crosses the platform layer as an address record of its own family, so no primitive was added: the record is the byte 1 and the path's bytes, which `std.platform` turns into a `sockaddr_un`. Passing descriptors (`SCM_RIGHTS`, which Wayland needs) and datagrams over a path aren't here yet.
+
+```myla
+import std.net as net
+from std.net import UnixListener
+import std.bytes as bytes
+import std.fs as fs
+
+async fun shout(l: UnixListener) {
+    var s = (await l.accept_async()).expect("accept")
+    let got = (await s.read_async(64)).expect("read")
+    let w = await s.write_async(bytes.from_str(bytes.to_str(got).to_upper()))
+    let c = s.close()
+}
+
+#main
+async fun main() {
+    var l = net.unix_listen("demo.sock").expect("listen")
+    async let served = shout(l)
+    var c = (await net.unix_connect_async("demo.sock")).expect("connect")
+    let w = await c.write_async(bytes.from_str("hello"))
+    print(bytes.to_str((await c.read_async(64)).expect("read")))
+    await served
+    let a = c.close()
+    let b = l.close()
+    print(fs.exists(l.path()))
+    let r = fs.remove_file("demo.sock")
+}
+// output:
+// HELLO
+// true
+```
+
 ## Names
 
 Without libc there is no getaddrinfo: `lookup` reads the hosts file, then asks the name servers over UDP (RFC 1035), an A query and then an AAAA one.
@@ -198,7 +242,7 @@ The module rests on these ([[MYLA-346]]), each a function of `std.rt` over `std.
 
 | Primitive | x86-64 and aarch64 Linux | Result |
 | --- | --- | --- |
-| `__sock_open(family, kind) -> int` | socket(2), `SOCK_CLOEXEC`; family 4 or 6, kind 1 (TCP) or 2 (UDP) | A handle, blocking; -1 (EAFNOSUPPORT, EINVAL) |
+| `__sock_open(family, kind) -> int` | socket(2), `SOCK_CLOEXEC`; family 4 or 6, or 1 for a Unix-domain socket ([[MYLA-984]]: its address record is the byte 1 and the path, `__sock_addr` of one gives the byte 1 alone), kind 1 (TCP) or 2 (UDP) | A handle, blocking; -1 (EAFNOSUPPORT, EINVAL) |
 | `__sock_set_nonblocking(h, on) -> int` | ioctl(`FIONBIO`) | 0 or -1 |
 | `__sock_bind(h, addr: str)`, `__sock_connect(h, addr)`, `__sock_listen(h, backlog)` | bind(2), connect(2), listen(2) | 0 or -1; a non-blocking connect is EINPROGRESS (115), done once writable |
 | `__sock_accept(h) -> int` | accept4(2), `SOCK_CLOEXEC` | A new handle, blocking; EAGAIN when none is queued on a non-blocking one |
@@ -209,7 +253,7 @@ The module rests on these ([[MYLA-346]]), each a function of `std.rt` over `std.
 | `__sock_shutdown(h, how)`, `__sock_option(h, opt, v)`, `__sock_close(h)` | shutdown(2) (1 read, 2 write, 3 both), setsockopt(2) (1 `TCP_NODELAY`, 2 `SO_BROADCAST`, 3 `SO_REUSEADDR`), close(2) | 0 or -1 |
 | `__sock_poll(h, events, ms) -> int` | poll(2) (ppoll(2) on aarch64) | The events ready (1 receive or accept, 2 send or a connect's end; an error or a hang-up counts as both), 0 when `ms` ran out |
 | `await __wait_socket(h, events)` | The reactor: epoll, the socket armed once with what its waiters wait for | The task waits; without tasks, `__sock_poll(h, events, -1)` |
-| `__sock_lot(n: int64) -> int`, `__sock_park(lot, h, deadline: int64, tag: int64) -> int` | The reactor: a watch with no frame ([[MYLA-468]], std.http's kept connections) | A lot, whose sockets once readable notify the notifier `n` (a `Notifier`'s id) once each; `h` parked on it with its deadline and tag: how many are parked |
+| `__sock_lot(n: int64) -> int`, `__sock_park(lot, h, deadline: int64, tag: int64, events) -> int` | The reactor: a watch with no frame ([[MYLA-468]], std.http's kept connections, and its responses that wait for a slow client, [[MYLA-833]]) | A lot, whose sockets once ready notify the notifier `n` (a `Notifier`'s id) once each; `h` parked on it until readable (`events` 1) or writable (2), with its deadline and tag: how many are parked |
 | `__sock_ready(lot) -> int`, `__sock_expired(lot, now: int64) -> int`, `__sock_tag(h) -> int64`, `__sock_lot_close(lot) -> int` | std.rt's (the interpreter's own) | The first socket that became ready; one whose deadline is `now` or before, the earliest (`now` negative: whatever its deadline); `h`'s tag; the lot closed (its sockets unwatched, not closed). 0 for none, -1 (EBADF) for a lot that isn't open |
 | `__net_config(which) -> str` | `/etc/hosts` (0); `/etc/resolv.conf`'s text (1) | `""` for none |
 

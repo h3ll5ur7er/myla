@@ -1,0 +1,33 @@
+IMPORT 6 1 "import" end=6:7
+IDENT 6 8 "std" end=6:11
+DOT 6 11 "." end=6:12
+IDENT 6 12 "bytes" end=6:17
+AS 6 18 "as" end=6:20
+IDENT 6 21 "bytes" end=6:26
+NEWLINE 7 1 "\\n" end=7:1
+FUN 8 1 "fun" end=8:4
+IDENT 8 5 "main" end=8:9
+LPAREN 8 9 "(" end=8:10
+RPAREN 8 10 ")" end=8:11
+LBRACE 8 12 "{" end=8:13
+NEWLINE 9 1 "\\n" end=9:1
+VAR 9 5 "var" end=9:8
+IDENT 9 9 "w" end=9:10
+ASSIGN 9 11 "=" end=9:12
+IDENT 9 13 "bytes" end=9:18
+DOT 9 18 "." end=9:19
+IDENT 9 19 "msb_writer" end=9:29
+LPAREN 9 29 "(" end=9:30
+RPAREN 9 30 ")" end=9:31
+NEWLINE 10 1 "\\n" end=10:1
+IDENT 10 5 "w" end=10:6
+DOT 10 6 "." end=10:7
+IDENT 10 7 "put_bits" end=10:15
+LPAREN 10 15 "(" end=10:16
+INT 10 16 "1u32" int=1 suf=u32 end=10:20
+COMMA 10 20 "," end=10:21
+INT 10 22 "33" int=33 end=10:24
+RPAREN 10 24 ")" end=10:25
+NEWLINE 11 1 "\\n" end=11:1
+RBRACE 11 1 "}" end=11:2
+EOF 12 1 "" end=12:1

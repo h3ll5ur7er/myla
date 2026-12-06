@@ -13,6 +13,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { Wasi } from "./wasi.mjs";
 import { NodeFs, nodeStdio } from "./node_fs.mjs";
+import { FakeCanvas } from "./canvas.mjs";
 
 // `--argv0 NAME` first: the name the program sees as its argv[0] (the test
 // harness gives the native binaries' one, MYLA-268), else the file's.
@@ -36,20 +37,51 @@ try {
 } catch {
   pwd = process.env.PWD ?? "";
 }
+// on Windows the program's `/` is the root of the working directory's drive
+// (Node reads a path from `/` there), so its working directory is the same
+// path without the drive and with `/` (MYLA-940)
+if (process.platform === "win32") pwd = pwd.replace(/^[A-Za-z]:/, "").replaceAll("\\", "/");
 const wasi = new Wasi({ args: [argv0 ?? file, ...rest], env: { ...process.env, PWD: pwd }, fs: new NodeFs(), ...nodeStdio });
 const module = new WebAssembly.Module(readFileSync(file));
-const instance = new WebAssembly.Instance(module, wasi.imports());
+// a program that opens a window (MYLA-1145) gets canvas.mjs's fake: at the
+// scale MYLA_CANVAS_SCALE (1), with the events of the JSON file
+// MYLA_CANVAS_EVENTS (a list of [kind, a, b, c]) after its first RESIZE;
+// MYLA_CANVAS_FRAMES names a directory for the picture after each present
+// (`page-<n>.rgba`, from 1) and its title, cursor and clipboard at the end
+// (`page.json`)
+let canvas = null;
+let imports = wasi.imports();
+if (WebAssembly.Module.imports(module).some((i) => i.module === "myla_window")) {
+  const events = process.env.MYLA_CANVAS_EVENTS ? JSON.parse(readFileSync(process.env.MYLA_CANVAS_EVENTS, "utf8")) : [];
+  canvas = new FakeCanvas({ scale: Number(process.env.MYLA_CANVAS_SCALE || "1"), events,
+    keepFrames: !!process.env.MYLA_CANVAS_FRAMES }).attach(wasi);
+  imports = { ...imports, ...canvas.imports() };
+}
+const instance = new WebAssembly.Instance(module, imports);
 let code;
 try {
   code = wasi.start(instance);
 } catch (e) {
-  if (!(e instanceof WebAssembly.RuntimeError || e instanceof RangeError)) throw e;
-  process.stderr.write(/call stack/i.test(e.message) ? "runtime error: stack overflow\n" : `runtime error: ${e.message}\n`);
-  code = 1;
+  if (e.fatal) {
+    // the fake canvas's: a window waited for with no event left to give
+    process.stderr.write(`${e.message}\n`);
+    code = 3;
+  } else if (e instanceof WebAssembly.RuntimeError || e instanceof RangeError) {
+    process.stderr.write(/call stack/i.test(e.message) ? "runtime error: stack overflow\n" : `runtime error: ${e.message}\n`);
+    code = 1;
+  } else {
+    throw e;
+  }
 }
 // MYLA_WASM_MEMORY_OUT: a file to write the program's linear memory size
 // to, in bytes, at its end: its peak, as a wasm memory only grows (the test
 // harness's peak-memory bounds, MYLA-297; Node's own peak RSS is no measure)
+if (canvas && process.env.MYLA_CANVAS_FRAMES) {
+  const dir = process.env.MYLA_CANVAS_FRAMES;
+  canvas.frames.forEach((f, i) => writeFileSync(`${dir}/page-${i + 1}.rgba`, f));
+  writeFileSync(`${dir}/page.json`, JSON.stringify({ title: canvas.titleText, cursor: canvas.cursorName,
+    clipboard: canvas.clipboardText, width: canvas.width, height: canvas.height, presented: canvas.presented }));
+}
 if (process.env.MYLA_WASM_MEMORY_OUT) {
   writeFileSync(process.env.MYLA_WASM_MEMORY_OUT, `${instance.exports.memory.buffer.byteLength}\n`);
 }

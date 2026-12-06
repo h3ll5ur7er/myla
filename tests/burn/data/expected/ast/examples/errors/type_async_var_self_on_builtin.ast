@@ -1,0 +1,1 @@
+(impl (tref "int" []) [(async-fun "inc" [] nil (block [(assign (name "self") (binary "+" (name "self") (int 1 nil false)))]) [] [] "var self" false)] [] nil [])

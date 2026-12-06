@@ -61,22 +61,24 @@ export function findCompilerEntry(
  * `scripts/bootstrap.sh`).
  */
 export function chooseCli(
-  settings: { cliPath: string; compilerEntry: string | null | undefined; searchPath?: string[] },
+  settings: { cliPath: string; compilerEntry: string | null | undefined; searchPath?: string[]; platform?: NodeJS.Platform },
   exists: (p: string) => boolean,
 ): Toolchain | ToolMissing {
   const configured = settings.cliPath;
   if (configured) {
     // a bare name such as `myla` is looked up on PATH when it runs
-    if (!configured.includes("/") || exists(configured)) return { command: configured, args: [] };
+    if (!/[\\/]/.test(configured) || exists(configured)) return { command: configured, args: [] };
     return { missing: `The myla CLI set in 'myla.cliPath' doesn't exist: ${configured}` };
   }
+  // the Windows build is myla.exe (MYLA-708); spawn finds no binary without it
+  const name = (settings.platform ?? process.platform) === "win32" ? "myla.exe" : "myla";
   const entry = settings.compilerEntry ?? undefined;
   if (entry) {
-    const built = path.join(repoRootOf(entry), "build", "myla");
+    const built = path.join(repoRootOf(entry), "build", name);
     if (exists(built)) return { command: built, args: [] };
   }
   // an installed myla, which carries its standard library (MYLA-243)
-  const installed = onPath("myla", settings.searchPath ?? [], exists);
+  const installed = onPath(name, settings.searchPath ?? [], exists);
   if (installed) return { command: installed, args: [] };
   return {
     missing:

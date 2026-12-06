@@ -1,0 +1,3 @@
+(struct "Holder" [(field "v" (tref "T" []))] [] [(tp "T" [])] false)
+(impl (tref "Holder" [(tref "T" [])]) [(fun "value" [] (tref "T" []) (block [(return (getfield (name "self") "v"))]) [(attr "test" [(structlit "Holder" [(finit "v" (int 1 nil false))])] [(int 1 nil false)])] [] "self" false)] [(tp "T" [])] nil [])
+(fun "main" [] nil (block []) [] [] nil false)

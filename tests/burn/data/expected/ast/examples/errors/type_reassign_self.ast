@@ -1,0 +1,2 @@
+(struct "P" [(field "x" (tref "int" []))] [] [] false)
+(impl (tref "P" []) [(fun "reset" [] nil (block [(assign (name "self") (structlit "P" [(finit "x" (int 0 nil false))]))]) [] [] "var self" false)] [] nil [])

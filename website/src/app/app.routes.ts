@@ -14,5 +14,6 @@ export const routes: Routes = [
   { path: 'learn/:chapter', loadComponent: () => import('./pages/learn/chapter.page').then((m) => m.ChapterPage) },
   { path: 'learn/:chapter/:exercise', loadComponent: () => import('./pages/learn/exercise.page').then((m) => m.ExercisePage) },
   { path: 'playground', loadComponent: () => import('./pages/playground/playground.page').then((m) => m.PlaygroundPage), title: 'Playground · Myla' },
+  { path: 'demos', loadComponent: () => import('./pages/demos/demos.page').then((m) => m.DemosPage), title: 'UI demos · Myla' },
   { path: '**', loadComponent: () => import('./pages/not-found/not-found.page').then((m) => m.NotFoundPage), title: '404 · Myla' },
 ];

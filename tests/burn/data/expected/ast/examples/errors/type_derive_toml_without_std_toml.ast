@@ -1,0 +1,2 @@
+(struct "Point" [(field "x" (tref "int" [])) (field "y" (tref "int" []))] [(attr "derive" [(name "Toml")] nil)] [] false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(getfield (structlit "Point" [(finit "x" (int 1 nil false)) (finit "y" (int 2 nil false))]) "x")]))]) [] [] nil false)

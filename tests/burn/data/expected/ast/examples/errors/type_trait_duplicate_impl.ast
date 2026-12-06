@@ -1,0 +1,5 @@
+(trait "Show" [(fun "show" [] (tref "int" []) nil [] [] "self" false)] [] false)
+(struct "S" [(field "x" (tref "int" []))] [] [] false)
+(impl (tref "S" []) [(fun "show" [] (tref "int" []) (block [(return (getfield (name "self") "x"))]) [] [] "self" false)] [] "Show" [])
+(impl (tref "S" []) [(fun "show" [] (tref "int" []) (block [(return (int 0 nil false))]) [] [] "self" false)] [] "Show" [])
+(fun "main" [] nil (block []) [] [] nil false)

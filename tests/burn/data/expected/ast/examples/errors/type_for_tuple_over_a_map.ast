@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(vardecl "let" "m" nil (map [(pair (str "a") (int 1 nil false))])) (for "%for4" nil nil (block [(destruct "let" (btuple [(bname "k") (bname "v")]) nil (name "%for4")) (exprstmt (call (name "print") [(name "v")]))]) (name "m"))]) [] [] nil false)

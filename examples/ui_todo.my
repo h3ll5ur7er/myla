@@ -1,0 +1,205 @@
+// A to-do list (MYLA-1184): a text field bound to the model, rows keyed by
+// their item's id (each with a toggle and a remove button, dragged to
+// another row's place to reorder them, MYLA-1304), a count, a clear button
+// disabled when there is nothing to clear. Run with `show` it
+// opens a real window; with `png <file>` it writes the headless picture
+// after a scripted session; without, it prints the semantic tree.
+//
+//     build/myla run examples/ui_todo.my --stdlib lib [show | png out.png]
+
+import std.process as process
+import std.fs as fs
+import std.png as png
+import std.window as window
+from ui.app import run_on, run_with, options
+from ui.app import Model, Context, Job, context_for_tests
+from ui.view import View, text, vstack, hstack, button, spacer, divider, for_each
+from ui.controls import toggle, text_field
+from ui.theme import Font, Color
+from ui.preview import Preview, preview
+from ui.test import test as driver
+import ui.by as by
+
+#derive(Eq)
+pub struct Item {
+    id: int,
+    title: str,
+    done: bool,
+}
+
+#derive(Eq)
+pub enum Msg {
+    Draft(str)
+    Add
+    SetDone(int, bool)
+    Remove(int)
+    ClearDone
+    Move(str, int)
+}
+
+#derive(Eq)
+pub struct Todo {
+    items: [Item],
+    draft: str,
+    next: int,
+}
+
+pub fun todo() -> Todo {
+    return Todo { items: [Item { id: 1, title: "Buy pears", done: true }, Item { id: 2, title: "Write the UI guide", done: false }],
+                  draft: "", next: 3 }
+}
+
+impl Todo {
+    #test(todo())[1]
+    fun left(self) -> int {
+        return self.items.count((it) => !it.done)
+    }
+}
+
+impl Model<Msg, ()> for Todo {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Draft(s) => { self.draft = s }
+            Add => {
+                let t = self.draft.trim()
+                if t.len() > 0 {
+                    self.items.push(Item { id: self.next, title: t, done: false })
+                    self.next += 1
+                    self.draft = ""
+                }
+            }
+            SetDone(id, d) => {
+                for i in 0..self.items.len() {
+                    if self.items[i].id == id {
+                        self.items[i].done = d
+                    }
+                }
+            }
+            Remove(id) => { self.items = self.items.filter((it) => it.id != id) }
+            ClearDone => { self.items = self.items.filter((it) => !it.done) }
+            Move(id, to) => { self.items = moved(self.items, id, to) }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 12, alignment: .Leading) {
+            text("To do")
+                .font(.Title)
+            hstack {
+                text_field("New item", cx.bind(self.draft, Msg.Draft))
+                    .id("draft")
+                button("Add", cx.send(.Add))
+                    .disabled(self.draft.trim().len() == 0)
+            }
+            divider()
+            // each row dragged onto another takes that row's place
+            for i in 0..self.items.len() {
+                let it = self.items[i]
+                hstack {
+                    toggle(it.title, cx.bind(it.done, (d) => Msg.SetDone(it.id, d)))
+                    button("Remove", cx.send(Msg.Remove(it.id)))
+                }
+                .draggable("todo", f"{it.id}")
+                .drop_target(accepts: (p) => p.kind == "todo", on_drop: (p, at) => cx.send(Msg.Move(p.text, i)))
+                .key(f"{it.id}")
+            }
+            if self.items.len() == 0 {
+                text("Nothing to do").foreground(.SecondaryText)
+            }
+            hstack {
+                text(f"{self.left()} left")
+                    .font(.Caption)
+                    .foreground(.SecondaryText)
+                spacer()
+                button("Clear done", cx.send(.ClearDone))
+                    .disabled(self.items.len() == self.left())
+            }
+        }
+        .padding(20)
+        .frame(max_width: 1000000000, max_height: 1000000000, alignment: .TopLeading)
+    }
+}
+
+// The items with the one of id `id` (its text) moved to the index `to`.
+#test([Item { id: 1, title: "a", done: false }, Item { id: 2, title: "b", done: false }], "1", 1)[[Item { id: 2, title: "b", done: false }, Item { id: 1, title: "a", done: false }]]
+#test([Item { id: 1, title: "a", done: false }], "9", 0)[[Item { id: 1, title: "a", done: false }]] // no such item
+fun moved(items: [Item], id: str, to: int) -> [Item] {
+    var rest: [Item] = []
+    var found: [Item] = []
+    for it in items {
+        if f"{it.id}" == id {
+            found.push(it)
+        } else {
+            rest.push(it)
+        }
+    }
+    if found.len() == 0 {
+        return items
+    }
+    rest.insert(to.clamp(0, rest.len()), found[0])
+    return rest
+}
+
+// A preview (MYLA-1263) for `myla preview examples/ui_todo.my`.
+#preview("Two items", width: 320, height: 260)
+fun todo_preview() -> Preview {
+    return preview(todo(), ())
+}
+
+// Three items to drag about.
+#preview("Three items to reorder", width: 320, height: 300)
+fun reorder_preview() -> Preview {
+    var t = todo()
+    t.items.push(Item { id: 3, title: "Water the plants", done: false })
+    t.next = 4
+    return preview(t, ())
+}
+
+#test
+fun adding_and_clearing() {
+    let cx: Context<Msg, ()> = context_for_tests()
+    var t = todo()
+    let a = t.update(Msg.Draft("  Tea "), cx)
+    let b = t.update(Msg.Add, cx)
+    assert(t.items.len() == 3 && t.items[2].title == "Tea" && t.draft == "")
+    let c = t.update(Msg.ClearDone, cx)
+    assert(t.items.len() == 2 && t.left() == 2)
+}
+
+// A row dragged onto the first takes its place, through the pointer.
+#test
+async fun dragging_a_row_reorders() {
+    var app = driver(todo(), ()).size(400, 300)
+    await app.drag(by.label("Write the UI guide"), by.label("Buy pears"))
+    assert(app.model().items[0].title == "Write the UI guide")
+    assert(app.model().items[1].title == "Buy pears")
+}
+
+#main
+async fun main() {
+    let args = process.args()
+    let first: [Msg] = []
+    let o = options().title("To do").size(400, 300).font_file("tests/burn/data/images/fonts/MylaTestSans.ttf")
+    if args.len() > 1 && args[1] == "show" {
+        match await run_with(todo(), (), o, first) {
+            Ok(t) => print(f"ended with {t.items.len()} items")
+            Err(e) => print(f"no window: {e}")
+        }
+        return
+    }
+    let scale = if args.len() > 3 { 2.0 } else { 1.0 }
+    var w = window.headless((400.0 * scale) as int, (300.0 * scale) as int, scale)
+    // focus the field (Tab), type, press Enter on... the field has no
+    // submit yet: Tab to Add and press it
+    for line in ["key tab down", "text Tea", "key tab down", "key enter down"] {
+        if let Ok(e) = window.parse_event(line) {
+            w.inject(e)
+        }
+    }
+    let (end, done) = await run_on(todo(), (), o, first, w)
+    print(f"{end.items.len()} items, {end.left()} left, {done.presented()} pictures")
+    if args.len() > 2 && args[1] == "png" {
+        let wr = fs.write_bytes(args[2], png.encode(done.picture()))
+    }
+}

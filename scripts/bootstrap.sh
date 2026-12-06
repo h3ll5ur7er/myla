@@ -93,18 +93,18 @@ fi
 echo "==> cli: stage3 builds the myla command-line tool"
 run_tool "$OUT_DIR/stage3$EXE" selfhost/main.my "$STDLIB_ROOT" > "$OUT_DIR/myla.s"
 asm_to_bin "$OUT_DIR/myla.s" "$OUT_DIR/myla$EXE"
-echo "Self-hosted CLI: $OUT_DIR/myla$EXE (run / test / build)"
+echo "Self-hosted CLI: $OUT_DIR/myla$EXE (run / interp / test / build)"
 
 echo "==> cli: it reports a type error with exit status 1"
 # (MYLA-80: `build` crashed here, as only the self-compiled CLI handles `?` in
 # its own code generator, which no other test runs)
 err_file=examples/errors/type_str_index_assign.my
-for cmd in build run; do
+for cmd in build interp; do
     set +e
     if [ "$cmd" = build ]; then
         run_tool "$OUT_DIR/myla$EXE" build "$err_file" -o "$OUT_DIR/err_out$EXE" > /dev/null 2> "$OUT_DIR/err.txt"
     else
-        run_tool "$OUT_DIR/myla$EXE" run "$err_file" > /dev/null 2> "$OUT_DIR/err.txt"
+        run_tool "$OUT_DIR/myla$EXE" interp "$err_file" > /dev/null 2> "$OUT_DIR/err.txt"
     fi
     code=$?
     set -e
@@ -114,7 +114,7 @@ for cmd in build run; do
         exit 1
     fi
 done
-echo "OK: build and run report it and exit with 1"
+echo "OK: build and interp report it and exit with 1"
 
 echo "==> lsp: stage3 builds the language server (MYLA-80)"
 run_tool "$OUT_DIR/stage3$EXE" tools/lsp/main.my "$STDLIB_ROOT" > "$OUT_DIR/myla-lsp.s"

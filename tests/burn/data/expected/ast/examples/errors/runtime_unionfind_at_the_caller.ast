@@ -1,0 +1,2 @@
+(import (ipath 0 ["std" "unionfind"]) nil "unionfind" false)
+(fun "main" [] nil (block [(vardecl "var" "u" nil (call (getfield (name "unionfind") "new") [(int 3 nil false)])) (vardecl "let" "r" nil (call (getfield (name "u") "find") [(int 9 nil false)]))]) [] [] nil false)

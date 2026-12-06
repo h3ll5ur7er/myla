@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(vardecl "let" "s" nil (call (getfield (str "ab") "pad_start") [(int 2147483647 nil false) (int 233 nil true)]))]) [] [] nil false)

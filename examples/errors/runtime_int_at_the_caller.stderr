@@ -1,0 +1,5 @@
+runtime error: clamp: the minimum 3 is above the maximum 1
+  --> examples/errors/runtime_int_at_the_caller.my:7:20
+  |
+7 |     let x = 5.clamp(3, 1)
+  |             ^^^^^^^^^^^^^

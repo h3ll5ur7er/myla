@@ -1,0 +1,2 @@
+(enum "Shape" [(variant "Dot" []) (variant "Line" [])] [] [] false)
+(fun "main" [] nil (block [(vardecl "let" "x" (tref "Shape.Dot" []) (getfield (name "Shape") "Dot"))]) [] [] nil false)

@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(str "hi")] [(tref "str" [])]))]) [] [] nil false)

@@ -14,13 +14,21 @@
 //                                          after a `// sample <i>` line, or with
 //                                          `parse` checks that the self-hosted
 //                                          parser accepts each of them
+//   grammar keywords <grammar>             prints `keyword w` for each word of
+//                                          @keywords and `soft w` for each
+//                                          soft keyword (MYLA-583)
+//   grammar textmate <grammar> <template> <out>
+//                                          writes the VS Code TextMate grammar:
+//                                          the template with the grammar's
+//                                          keyword and operator lists (MYLA-154)
 
 from std.fs import read_to_string, write_to_file
 from std.io import println, eprintln
 from std.process import args, exit
-from .ebnf import Grammar, parse_grammar, ebnf_blocks, canon_rule, ends_with
-from .treesitter import grammar_js, highlights, check_grammar
+from .ebnf import Grammar, parse_grammar, ebnf_blocks, canon_rule
+from .treesitter import grammar_js, highlights, check_grammar, directive_words, soft_words
 from .sample import samples, check_samples
+from .textmate import textmate
 
 fun read_or_exit(path: str) -> str {
     match read_to_string(path) {
@@ -47,7 +55,7 @@ fun write_or_exit(path: str, text: str) {
 // error.
 fun load(path: str) -> Grammar {
     var src = read_or_exit(path)
-    if ends_with(path, ".md") { src = ebnf_blocks(src) }
+    if path.ends_with(".md") { src = ebnf_blocks(src) }
     match parse_grammar(src) {
         Ok(g) => { return g },
         Err(msg) => {
@@ -83,6 +91,8 @@ fun usage() {
     eprintln("usage: grammar canon <file>")
     eprintln("       grammar treesitter <grammar.ebnf> <highlights.scm> <dir>")
     eprintln("       grammar sample <grammar.ebnf> <seed> <count> [parse]")
+    eprintln("       grammar keywords <grammar.ebnf>")
+    eprintln("       grammar textmate <grammar.ebnf> <template.json> <out.json>")
     exit(2)
 }
 
@@ -93,6 +103,19 @@ fun main() {
     if cmd == "canon" {
         let g = load(argv[2])
         for r in g.rules { println(canon_rule(r)) }
+    } else if cmd == "keywords" {
+        let g = load_checked(argv[2])
+        for w in directive_words(g, "keywords") { println("keyword " + w) }
+        for w in soft_words(g) { println("soft " + w) }
+    } else if cmd == "textmate" && argv.len() == 5 {
+        let g = load_checked(argv[2])
+        match textmate(g, read_or_exit(argv[3])) {
+            Ok(text) => write_or_exit(argv[4], text),
+            Err(errors) => {
+                for msg in errors { eprintln(format("{}: {}", argv[3], msg)) }
+                exit(1)
+            },
+        }
     } else if cmd == "treesitter" && argv.len() == 5 {
         let g = load_checked(argv[2])
         let template = read_or_exit(argv[3])

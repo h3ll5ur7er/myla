@@ -1,0 +1,2 @@
+(fun "twice" [(param "x" (tref "T" []))] (tref "T" []) (block [(return (binary "+" (name "x") (name "x")))]) [] [(tp "T" [])] nil false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (name "twice") [(int 3 nil false)])]))]) [] [] nil false)

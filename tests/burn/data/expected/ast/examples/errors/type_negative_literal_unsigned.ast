@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(vardecl "let" "w" (tref "uint8" []) (unary "-" (int 1 nil false))) (exprstmt (call (name "print") [(name "w")]))]) [] [] nil false)

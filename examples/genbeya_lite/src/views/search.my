@@ -1,0 +1,157 @@
+// The search: a field, then the hits as they come, tasks before pages,
+// each with its id or path, its title and the line the text was found on.
+// The arrows move the selection (from the field too), Enter or a click
+// opens it. A component: the hits and the selection are its own; the
+// query and opening a hit are requests the app answers (it runs the
+// search job and goes where a hit leads).
+
+import ui
+from ui import Model, Context, Job, View, Color, INFINITY, vstack, hstack, text, spacer, text_field, list, empty
+from core.search import Hit, ranked
+from views.card import chip
+
+pub struct State {
+    query: str,
+    hits: [Hit],
+    // whether the search of `query` is over
+    done: bool,
+    // the selected hit's row key ("" for none), and whether the user
+    // chose it (else the best hit stays selected as batches come)
+    selected: str,
+    chosen: bool,
+}
+
+#derive(Eq)
+pub enum Msg {
+    // the field changed: the app searches again
+    Query(str)
+    Pick(str)
+    Next
+    Previous
+    // a hit opened: its row key
+    Open(str)
+}
+
+pub fun search_of(query: str) -> State {
+    return State { query: query, hits: [], done: true, selected: "", chosen: false }
+}
+
+// A hit's row key: its kind and its key (a task's file, a page's path).
+#test(Hit { kind: "task", key: "tasks/X-1.md", label: "X-1", title: "", line: 0, snippet: "", score: 1 })["task:tasks/X-1.md"]
+pub fun row_key(h: Hit) -> str {
+    return f"{h.kind}:{h.key}"
+}
+
+impl State {
+    // The hits of a batch taken in, ranked with those before; the best
+    // selected until the user chooses another.
+    fun take(var self, hits: [Hit], done: bool) {
+        self.hits = ranked(self.hits.concat(hits))
+        self.done = done
+        if !self.chosen && self.hits.len() > 0 {
+            self.selected = row_key(self.hits[0])
+        }
+    }
+
+    // A search of `q` begun: nothing found yet.
+    fun restart(var self, q: str) {
+        self.query = q
+        self.hits = []
+        self.selected = ""
+        self.chosen = false
+        self.done = q.trim().len() == 0
+    }
+
+    // The selection moved by `by` rows, within the hits.
+    fun step(var self, by: int) {
+        if self.hits.len() == 0 {
+            return
+        }
+        let at = self.hits.position((h) => row_key(h) == self.selected).unwrap_or(-1)
+        let to = (at + by).max(0).min(self.hits.len() - 1)
+        self.selected = row_key(self.hits[to])
+        self.chosen = true
+    }
+}
+
+impl Model<Msg, ()> for State {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Pick(k) => {
+                self.selected = k
+                self.chosen = true
+            }
+            Next => self.step(1)
+            Previous => self.step(-1)
+            // the app's
+            Query(_) | Open(_) => {}
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        let tasks = self.hits.count((h) => h.kind == "task")
+        let pages = self.hits.len() - tasks
+        let found = f"{counted(tasks, "task")}, {counted(pages, "page")}"
+        let status = if self.query.trim().len() == 0 { "Type to search the tasks and the wiki" } else if self.done { found } else { f"Searching… {found} so far" }
+        let sel = self.selected
+        return vstack(spacing: 8, alignment: .Leading) {
+            text_field("Search tasks and pages", cx.bind(self.query, Msg.Query))
+                .id("search-field")
+            text(status)
+                .font(.Caption)
+                .foreground(.SecondaryText)
+                .id("search-status")
+            ui.with_env((e) => list(self.hits, row_key) { (h) => hit_row(h, row_key(h) == sel, cx.send(.Open(row_key(h)))) }
+                .row_height(hit_height(e))
+                .selection(cx.bind(self.selected, Msg.Pick))
+                .id("search-hits"))
+        }
+        .padding(12)
+        .shortcut("down", cx.send(.Next))
+        .shortcut("up", cx.send(.Previous))
+        .shortcut("enter", cx.send(.Open(sel)))
+    }
+}
+
+// `n` of `word`, in the plural but for one.
+#test(1, "page")["1 page"]
+#test(0, "task")["0 tasks"]
+pub fun counted(n: int, word: str) -> str {
+    return if n == 1 { f"1 {word}" } else { f"{n} {word}s" }
+}
+
+// A hit's row's height in `e`, from its lines (MYLA-1420): its padding
+// (6 points above and below), its first line (a chip or the title,
+// whichever is taller), 3 points, the line it was found on, and 13 points
+// between two hits: 58 points with the test font, 61 with the carried one.
+pub fun hit_height(e: ui.Env) -> int {
+    let first = e.text_height(.Callout).max(e.text_height(.Caption) + 2)
+    return 6 + first + 3 + e.text_height(.Caption) + 6 + 13
+}
+
+// A hit: its kind, id or path and title, and the line it was found on.
+pub fun hit_row(h: Hit, selected: bool, open: ui.Action) -> View {
+    let where_ = if h.line > 0 { f"line {h.line}: {h.snippet}" } else { "in its id or title" }
+    return vstack(spacing: 3, alignment: .Leading) {
+        hstack(spacing: 6) {
+            chip(h.kind, if h.kind == "task" { Color.Rgba(10, 132, 255, 56) } else { Color.Rgba(48, 176, 96, 56) })
+            text(h.label)
+                .font(.Caption)
+                .foreground(.SecondaryText)
+                .line_limit(1)
+            text(h.title)
+                .font(.Callout)
+                .line_limit(1)
+            spacer()
+        }
+        text(where_)
+            .font(.Caption)
+            .foreground(.SecondaryText)
+            .line_limit(1)
+    }
+    .padding(h: 8, v: 6)
+    .frame(max_width: INFINITY, alignment: .Leading)
+    .on_tap(open)
+    .id(f"hit-{row_key(h)}")
+}

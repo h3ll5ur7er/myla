@@ -1,0 +1,4 @@
+(trait "Take" [(fun "take" [(param "x" (tref "int" []))] (tref "int" []) nil [] [] "self" false)] [] false)
+(struct "S" [(field "x" (tref "int" []))] [] [] false)
+(impl (tref "S" []) [(fun "take" [(param "x" (tref "str" []))] (tref "int" []) (block [(return (getfield (name "self") "x"))]) [] [] "self" false)] [] "Take" [])
+(fun "main" [] nil (block []) [] [] nil false)

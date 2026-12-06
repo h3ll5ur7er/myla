@@ -25,12 +25,14 @@
 // directory as if that were `<name>/` in the project root, anything else in
 // the project root and then the stdlib root.
 
-from std.fs import read_to_string, exists, is_dir, current_dir
+from std.fs import read_to_string, exists, is_dir, current_dir, list_dir
 from std.process import env
+import std.path_style as style   // `WINDOWS`: the machine the tools run on (MYLA-931)
 from .stdroot import is_embedded, embedded_text, embedded_parse, EMBEDDED_ROOT
-from .target import Target
+from .embedded_std import embedded_paths
+from .target import Target, host
 from .astcache import decode, body_part, cached_body, no_bodies, Cached, Bodies
-from .parser import parse_source_with, parse_source_lazy, parse_body, BodySite, LazyParsed, expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of
+from .parser import parse_source_with, parse_source_lazy, parse_body, BodySite, LazyParsed, expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of, decl_of
 from .diag import Report, reports, type_report, chain
 from .checker import CheckErr, DeclOrigin, LazyBodies, body_key, no_lazy_bodies, unread_key, primitive_type_names
 from .tokens import SrcSpan, no_span, keywords, TokenKind, Diag, Token, Note
@@ -79,6 +81,9 @@ pub struct Span { first_id: int32, path: str }
 
 // The file of node `id` (a declaration a type error names); the entry file for
 // an unknown one (-1).
+#test(Loaded { decls: [], next_id: 0, spans: [Span { first_id: 0, path: "m.my" }, Span { first_id: 100, path: "io.my" }], std_impls: [:], bodies: no_lazy_bodies() }, 99)["m.my"]
+#test(Loaded { decls: [], next_id: 0, spans: [Span { first_id: 0, path: "m.my" }, Span { first_id: 100, path: "io.my" }], std_impls: [:], bodies: no_lazy_bodies() }, 100)["io.my"] // a module's first id is its
+#test(Loaded { decls: [], next_id: 0, spans: [Span { first_id: 0, path: "m.my" }, Span { first_id: 100, path: "io.my" }], std_impls: [:], bodies: no_lazy_bodies() }, -1)["m.my"] // unknown: the entry file
 pub fun file_of(prog: Loaded, id: int32) -> str {
     var path = prog.spans[0].path
     for sp in prog.spans {
@@ -89,6 +94,7 @@ pub fun file_of(prog: Loaded, id: int32) -> str {
 
 // The type errors `errs` (not empty) of the linked program `prog`, each in its
 // declaration's file, as one report (MYLA-65, D80).
+#test(Loaded { decls: [], next_id: 0, spans: [Span { first_id: 0, path: "" }, Span { first_id: 100, path: "" }], std_impls: [:], bodies: no_lazy_bodies() }, [CheckErr { line: 0, col: 0, sp: no_span(), msg: "x", decl: 5, notes: [] }, CheckErr { line: 0, col: 0, sp: no_span(), msg: "module error: y", decl: 100, notes: [] }])[Report { kind: "type error", msg: "x", path: "", line: 0, col: 0, sp: no_span(), more: [at("", 0, 0, no_span(), "y")], notes: [] }] // a kind in the message is the report's
 pub fun type_errors(prog: Loaded, errs: [CheckErr]) -> Report {
     var rs: [Report] = []
     for e in errs {
@@ -108,6 +114,8 @@ pub fun type_errors(prog: Loaded, errs: [CheckErr]) -> Report {
 // two comparisons, so the error is about something else (`unknown module
 // 'p'` for `a < p.x, c > (d)`). Found in the tokens of the error's file,
 // read again: only on an error's way, so a program that checks pays nothing.
+#test(type_report(2, 20, SrcSpan { sline: 2, scol: 20, eline: 2, ecol: 23 }, "unknown module 'p'", "/v/m.my"), ["/v/m.my": "fun main() {\n    print(both(a < p.x, c > (d)))\n}"])[Report { kind: "type error", msg: "unknown module 'p'", path: "/v/m.my", line: 2, col: 20, sp: SrcSpan { sline: 2, scol: 20, eline: 2, ecol: 23 }, more: [], notes: [Note { label: "note", msg: "in a call's arguments `a < p.x, c > (d)` is a call of 'a' with the type arguments `p.x, c` (D186); for two comparisons, write `(a < p.x), c > (d)`", line: 2, col: 16, sp: SrcSpan { sline: 2, scol: 16, eline: 2, ecol: 32 } }] }]
+#test(type_report(1, 1, no_span(), "m", "/nonexistent/m.my"), [:])[type_report(1, 1, no_span(), "m", "/nonexistent/m.my")] // a file that doesn't read: no note
 pub fun with_reading_notes(r: Report, overrides: [str: str]) -> Report {
     var all = [r]
     for m in r.more { all.push(m) }
@@ -138,6 +146,9 @@ pub fun with_reading_notes(r: Report, overrides: [str: str]) -> Report {
 
 // The text of `path` (an editor's buffer, the carried library's or the
 // disk's) and its tokens; none where it doesn't read or lex.
+#test("/v/m.my", ["/v/m.my": "x"])[("x", tokens_of("x"))] // an editor's buffer first
+#test("/v/m.my", ["/v/m.my": "\"x"])[("\"x", [])] // a text that doesn't lex: no tokens
+#test("/nonexistent/m.my", [:])[("", [])]
 fun lexed_file(path: str, overrides: [str: str]) -> (str, [Token]) {
     var src = ""
     match source_text(path, overrides) {
@@ -162,6 +173,9 @@ fun lexed_file(path: str, overrides: [str: str]) -> (str, [Token]) {
 #test("fun main() {\n    print(both(a < p.x, c > (d)))\n}", 2, 20, SrcSpan { sline: 2, scol: 20, eline: 2, ecol: 23 })[Some(Note { label: "note", msg: "in a call's arguments `a < p.x, c > (d)` is a call of 'a' with the type arguments `p.x, c` (D186); for two comparisons, write `(a < p.x), c > (d)`", line: 2, col: 16, sp: SrcSpan { sline: 2, scol: 16, eline: 2, ecol: 32 } })]
 #test("fun main() {\n    let v = [pair<P, Q>(p, q)]\n}", 2, 14, SrcSpan { sline: 2, scol: 14, eline: 2, ecol: 18 })[Some(Note { label: "note", msg: "in a list, map or tuple literal `pair<P, Q>(p, q)` is two comparisons, `pair < P` and `Q > (p, q)` (D186); for a call with type arguments, give it a `let` of its own: `let v = pair<P, Q>(p, q)`", line: 2, col: 14, sp: SrcSpan { sline: 2, scol: 14, eline: 2, ecol: 30 } })]
 #test("fun main() {\n    let v = (idt<int, str>(7))\n}", 2, 23, SrcSpan { sline: 2, scol: 23, eline: 2, ecol: 26 })[Some(Note { label: "note", msg: "in a list, map or tuple literal `idt<int, str>(7)` is two comparisons, `idt < int` and `str > (7)` (D186); for a call with type arguments, give it a `let` of its own: `let v = idt<int, str>(7)`", line: 2, col: 14, sp: SrcSpan { sline: 2, scol: 14, eline: 2, ecol: 30 } })]
+// a call's error in its arguments alone (a plain type error): none
+#test("fun main() {\n    print(first(pair<int, str>(1, 2)))\n}", 2, 35, SrcSpan { sline: 2, scol: 35, eline: 2, ecol: 36 })[None]
+#test("fun main() {\n    print(first(pair<int, str>(1, 2)))\n}", 2, 26, SrcSpan { sline: 2, scol: 26, eline: 2, ecol: 29 })[Some(Note { label: "note", msg: "in a call's arguments `pair<int, str>(1, 2)` is a call of 'pair' with the type arguments `int, str` (D186); for two comparisons, write `(pair < int), str > (1, 2)`", line: 2, col: 17, sp: SrcSpan { sline: 2, scol: 17, eline: 2, ecol: 37 } })]
 // one type argument, an index, a block, or elsewhere on the line: none
 #test("fun main() {\n    let v = [mk<int>(1)]\n}", 2, 14, SrcSpan { sline: 2, scol: 14, eline: 2, ecol: 16 })[None]
 #test("fun main() {\n    let v = xs[pair<P, Q>(p, q)]\n}", 2, 16, SrcSpan { sline: 2, scol: 16, eline: 2, ecol: 20 })[None]
@@ -197,7 +211,11 @@ fun note_at(src: str, toks: [Token], line: int32, col: int32, sp: SrcSpan) -> Op
                     let last = toks[end]
                     let overlaps = place_before(first.line, first.column, el, ec) && place_before(sl, sc, last.eline, last.ecol)
                     let how = if overlaps { reading_of(toks, k) } else { "" }
-                    if how != "" {
+                    // read as a call, its arguments are its own either way:
+                    // an error in them alone is no misreading (the review
+                    // of 2026-11-17)
+                    let read = how == "literal" || (how == "call" && place_before(sl, sc, toks[close].eline, toks[close].ecol))
+                    if read {
                         let lines = src.split("\n")
                         let whole = text_between(lines, toks, k, end)
                         let callee = toks[k].lexeme
@@ -223,6 +241,10 @@ fun note_at(src: str, toks: [Token], line: int32, col: int32, sp: SrcSpan) -> Op
 }
 
 // Whether the place `al`, `ac` is before `bl`, `bc`.
+#test(1, 5, 1, 6)[true]
+#test(1, 5, 1, 5)[false] // strictly before
+#test(1, 9, 2, 1)[true]
+#test(2, 1, 1, 9)[false]
 fun place_before(al: int32, ac: int32, bl: int32, bc: int32) -> bool {
     return al < bl || (al == bl && ac < bc)
 }
@@ -232,6 +254,10 @@ fun place_before(al: int32, ac: int32, bl: int32, bc: int32) -> bool {
 // the call after it, when the tokens can be such type arguments (as the
 // parser's scan, `type_args_then`, takes them in a call's arguments) and
 // there are two or more.
+#test(tokens_of("f(a < b, c > (d))"), 2)[Some((5, 7, 10))] // the comma, the `>`, the call's `)`
+#test(tokens_of("f(a < b > (d))"), 2)[None] // one type argument
+#test(tokens_of("f(a < b, c > d)"), 2)[None] // no call after it
+#test(tokens_of("f(a < b + 1, c > (d))"), 2)[None] // no type
 fun type_args_form(toks: [Token], k: int32) -> Option<(int32, int32, int32)> {
     var angles = 0
     var brackets = 0
@@ -280,6 +306,11 @@ fun type_args_form(toks: [Token], k: int32) -> Option<(int32, int32, int32)> {
 // directly in: "call" in a call's arguments, "literal" in an element of a
 // list, map or tuple literal (or parentheses), "" elsewhere (an index, a
 // block, a struct literal's fields, a statement).
+#test(tokens_of("f(a < b, c > (d))"), 2)["call"]
+#test(tokens_of("[a < b, c > (d)]"), 1)["literal"]
+#test(tokens_of("(a < b, c > (d))"), 1)["literal"]
+#test(tokens_of("xs[a < b, c > (d)]"), 2)[""] // an index
+#test(tokens_of("{ a < b }"), 1)[""] // a block
 fun reading_of(toks: [Token], k: int32) -> str {
     var depth = 0
     var i = k - 1
@@ -305,6 +336,9 @@ fun reading_of(toks: [Token], k: int32) -> str {
 
 // The text of `toks[a]` to `toks[b]` as written, from the lines of their
 // file; with the tokens on more than one line, their lexemes.
+#test(["f(a  <  b)"], tokens_of("f(a  <  b)"), 2, 4)["a  <  b"] // as written
+#test(["f(a <", "b)"], tokens_of("f(a <\nb)"), 2, 4)["a < b"] // over two lines: the lexemes
+#test(["f(a)"], tokens_of("f(a)"), 3, 2)[""]
 fun text_between(lines: [str], toks: [Token], a: int32, b: int32) -> str {
     if b < a { return "" }
     let first = toks[a]
@@ -332,6 +366,7 @@ fun text_between(lines: [str], toks: [Token], a: int32, b: int32) -> str {
 
 // The warnings `ws` of the linked program `prog` (D95), each in its
 // declaration's file, as reports of their own.
+#test(Loaded { decls: [], next_id: 0, spans: [Span { first_id: 0, path: "m.my" }], std_impls: [:], bodies: no_lazy_bodies() }, [CheckErr { line: 3, col: 1, sp: no_span(), msg: "w", decl: 0, notes: [] }])[[Report { kind: "warning", msg: "w", path: "m.my", line: 3, col: 1, sp: no_span(), more: [], notes: [] }]]
 pub fun warning_reports(prog: Loaded, ws: [CheckErr]) -> [Report] {
     var rs: [Report] = []
     for w in ws {
@@ -359,20 +394,46 @@ pub fun load_options(stdlib_root: str) -> LoadOptions {
     return LoadOptions { stdlib_root: stdlib_root, packages: [], root: "", overrides: [:], runtime: false }
 }
 
-// `opts` for the target `t`: aarch64 Linux takes the standard library's
-// `std/platform_aarch64.my` for its `std/platform.my` (MYLA-163), wasm32 on
-// WASI `std/platform_wasm.my` (MYLA-158), the file the target's record
-// names (`Target.platform_file`, "" for x86-64 Linux's own, MYLA-700): the
-// smallest form of choosing a module per target (MYLA-245). The copy the
-// tools carry is chosen too, for the runtime a library without its own
-// takes from them (MYLA-268), and a library without the target's file takes
-// theirs. A module may have a copy for a target too, named after the
-// platform module's: x86-64 Windows takes `std/path_windows.my` for
-// `std/path.my` and `std/path_style_windows.my` for `std/path_style.my`
-// (MYLA-704, Windows' paths, D215).
+// `opts` for the target `t`: wasm32 on WASI takes the standard library's
+// `std/platform_wasm.my` for its `std/platform.my` (MYLA-158), the file the
+// target's record names (`Target.platform_file`, "" for Linux's own on both
+// architectures, MYLA-700, MYLA-758): the smallest form of choosing a
+// module per target (MYLA-245). The copy the tools carry is chosen too, for
+// the runtime a library without its own takes from them (MYLA-268), and a
+// library without the target's file takes theirs. A module may have a copy
+// for a target too, its name ending as the record's `copies` says (D223):
+// x86-64 Windows takes `std/path_windows.my` for `std/path.my` and
+// `std/path_style_windows.my` for `std/path_style.my` (MYLA-704, Windows'
+// paths, D215), and `std/system_error_windows.my` for `std/system_error.my`
+// (MYLA-716, the words for Windows' error codes); aarch64 Linux
+// `std/linux_calls_aarch64.my` for `std/linux_calls.my` (MYLA-758, the
+// system calls' numbers std.platform makes). A module of `ui` may have one
+// the same way (D350), once it is on `copied_modules`' list.
 pub fun for_target(opts: LoadOptions, t: Target) -> LoadOptions {
-    let file = t.platform_file
-    if file == "" { return opts }
+    var o = opts
+    if t.platform_file != "" { o = platform_copy(opts, t.platform_file) }
+    // the other modules a target may have a copy of its own of, each taken
+    // where there is one (`own_copy`)
+    if t.copies != "" {
+        for rel in copied_modules() {
+            o = own_copy(o, opts, rel, rel + t.copies)
+        }
+    }
+    return o
+}
+
+// The modules besides std.platform a target may have a copy of its own of
+// (`for_target`), by their path under the library root without `.my`:
+// `<path><copies>` for `<path>.my`. A module of `ui` would be listed as
+// `ui/<name>` (D350); none has one.
+#test()[["std/path", "std/path_style", "std/system_error", "std/linux_calls"]]
+pub fun copied_modules() -> [str] {
+    return ["std/path", "std/path_style", "std/system_error", "std/linux_calls"]
+}
+
+// `opts` with the target's platform module `file` read for
+// `std/platform.my` (`for_target`).
+fun platform_copy(opts: LoadOptions, file: str) -> LoadOptions {
     var o = opts
     var carried = ""
     match embedded_text(EMBEDDED_ROOT + "/std/" + file) {
@@ -392,20 +453,80 @@ pub fun for_target(opts: LoadOptions, t: Target) -> LoadOptions {
         },
     }
     o.overrides[opts.stdlib_root + "/std/platform.my"] = text
-    // the other modules a target may have a copy of its own of, named as
-    // its platform module is (`path_windows.my` beside `platform_windows.my`,
-    // MYLA-704): taken where there is one
-    let own = file[8:]
-    return own_copy(own_copy(o, opts, "path", "path" + own), opts, "path_style", "path_style" + own)
+    return o
 }
 
-// `o` with `std/<name>.my` read from the target's own copy `file` of it,
-// in the library the tools carry and in `opts`' (where a library without
-// one takes theirs); as it was where neither has one, or where `opts` gives
-// the module a text of its own (a test harness built of it: `myla test
-// lib/std/path.my --target x86_64-windows` runs that module's cases).
-fun own_copy(o: LoadOptions, opts: LoadOptions, name: str, file: str) -> LoadOptions {
-    let own = normalize(opts.stdlib_root + "/std/" + name + ".my")
+// `opts` for the program `entry` run, tested or checked on the machine the
+// tools run on (`myla run`, `myla test` interpreted, `myla check`, the REPL,
+// the language server): the host's own modules, as `for_target` gives a
+// native build its target's, so that a `myla.exe` built for Windows reads
+// Windows' std.path and std.platform (MYLA-723), and a `myla` built for
+// aarch64 Linux aarch64's std.linux_calls (MYLA-758); as they are on x86-64
+// Linux. The modules a copy replaces (std.system_error's too, MYLA-716)
+// are themselves when one is `entry`: `myla test lib/std/path.my` runs
+// path.my's cases on every host. `opts` is rooted where the program is
+// loaded from (the driver's `own_library`).
+pub fun for_host(entry: str, opts: LoadOptions) -> LoadOptions {
+    var o = for_target(opts, host())
+    var rels = ["std/platform"]
+    for r in copied_modules() { rels.push(r) }
+    for rel in rels {
+        let key = opts.stdlib_root + "/" + rel + ".my"
+        if o.overrides.contains(key) && same_file(entry, key) {
+            let text = match override_text(entry, opts.overrides) {
+                Some(t) => Some(t),
+                None => match read_to_string(entry) {
+                    Ok(t) => Some(t),
+                    Err(e) => None,
+                },
+            }
+            match text {
+                Some(t) => {
+                    // under both spellings: the loader reads a key spelled
+                    // as the path is before another spelling of it
+                    o.overrides[key] = t
+                    o.overrides[entry] = t
+                },
+                // (the loader reports the file it can't read)
+                None => { o.overrides.remove(key) },
+            }
+        }
+    }
+    return o
+}
+
+// Whether the paths `a` and `b` name the same file: normalized, from the
+// working directory where one is relative and the other isn't.
+#test("lib/std/path.my", "lib/./std/path.my")[true]
+#test("lib/std/path.my", "lib/std/path_windows.my")[false]
+#test("/w/lib/std/path.my", "/w/lib/std//path.my")[true]
+fun same_file(a: str, b: str) -> bool {
+    var x = normalize(a)
+    var y = normalize(b)
+    let xa = is_absolute(x)
+    let ya = is_absolute(y)
+    if xa != ya {
+        let here = match current_dir() {
+            Ok(d) => d,
+            Err(e) => { return false },
+        }
+        if !xa { x = normalize(here + "/" + x) }
+        if !ya { y = normalize(here + "/" + y) }
+    }
+    return x == y
+}
+
+// `o` with the module `rel` of the library root (`std/path` for
+// `std/path.my`) read from the target's own copy `file` of it (a path under
+// the root too), in the library the tools carry and in `opts`' (where a
+// library without one takes theirs); as it was where neither has one, or
+// where `opts` gives the module a text of its own (a test harness built of
+// it: `myla test lib/std/path.my --target x86_64-windows` runs that
+// module's cases).
+#test(load_options("/x"), LoadOptions { stdlib_root: "/x", packages: [], root: "", overrides: ["/x/std/./path.my": "t"], runtime: false }, "std/path", "std/path_windows.my")[load_options("/x")] // the module has a text of its own: kept
+#test(load_options("/x"), LoadOptions { stdlib_root: "/x", packages: [], root: "", overrides: ["/x/ui/w_windows.my": "t"], runtime: false }, "ui/w", "ui/w_windows.my")[LoadOptions { stdlib_root: "/x", packages: [], root: "", overrides: ["/x/ui/w.my": "t"], runtime: false }] // a module of `ui` the same way (D350)
+fun own_copy(o: LoadOptions, opts: LoadOptions, rel: str, file: str) -> LoadOptions {
+    let own = normalize(opts.stdlib_root + "/" + rel + ".my")
     for k in opts.overrides.keys() {
         if normalize(k) == own {
             return o
@@ -413,14 +534,14 @@ fun own_copy(o: LoadOptions, opts: LoadOptions, name: str, file: str) -> LoadOpt
     }
     var out = o
     var text = ""
-    match embedded_text(EMBEDDED_ROOT + "/std/" + file) {
+    match embedded_text(EMBEDDED_ROOT + "/" + file) {
         Some(t) => {
             text = t
-            out.overrides[EMBEDDED_ROOT + "/std/" + name + ".my"] = t
+            out.overrides[EMBEDDED_ROOT + "/" + rel + ".my"] = t
         },
         None => {},
     }
-    let path = opts.stdlib_root + "/std/" + file
+    let path = opts.stdlib_root + "/" + file
     match override_text(path, opts.overrides) {
         Some(t) => { text = t },
         None => {
@@ -431,7 +552,7 @@ fun own_copy(o: LoadOptions, opts: LoadOptions, name: str, file: str) -> LoadOpt
         },
     }
     if text != "" {
-        out.overrides[opts.stdlib_root + "/std/" + name + ".my"] = text
+        out.overrides[opts.stdlib_root + "/" + rel + ".my"] = text
     }
     return out
 }
@@ -454,21 +575,52 @@ fun override_text(path: str, overrides: [str: str]) -> Option<str> {
     return None
 }
 
-// With the library the tools carry, the root of the copy of the standard
-// library on disk that `path` is a module of (`in_std_tree`: under a
-// directory `std` that holds `rt.my`), written as `path` is, relative or
-// absolute; "" for none, or for a root not written in `path` (`yaml.my` in
-// `lib/std`). `myla test lib/std/yaml.my` loads the library from `lib`, as
-// `--stdlib lib` would: one copy of each module, where the file's `.json`
-// and the `std.json` of a module it imports were two.
+// The normalized `path`, absolute where it is a file on disk that is
+// written as the library the tools carry names its own (`<myla>/…`, a
+// program in a directory of that name): else its modules were taken for
+// the library's, read lazily, and its own `std/` wasn't refused (D255; the
+// review of 2026-11-17, path identity).
+#test("<myla>/std/nowhere_at_all.my")["<myla>/std/nowhere_at_all.my"]
+#test("examples/hello.my")["examples/hello.my"]
+fun on_disk(path: str) -> str {
+    if !starts_with_text(path, EMBEDDED_ROOT + "/") || !exists(path) { return path }
+    return match current_dir() {
+        Ok(here) => normalize(here + "/" + path),
+        Err(e) => path,
+    }
+}
+
+// Whether the directories `a` and `b` are one, however they are written:
+// through a symbolic link, or relative and absolute (the review of
+// 2026-11-17, path identity). Their device and file number, as std.glob's
+// `dir_id` compares them; false where either is none.
+#test("lib", "./lib/")[true]
+#test("lib", "lib/std")[false]
+#test("lib", "nowhere/at/all")[false]
+#allow(primitive)
+pub fun same_dir(a: str, b: str) -> bool {
+    let x = __path_stat(a, true)
+    let y = __path_stat(b, true)
+    return x.len() == 6 && y.len() == 6 && x[4] == y[4] && x[5] == y[5]
+}
+
+// With the library the tools carry, the root of the copy of the libraries
+// on disk that `path` is a module of (under its `std/`, which holds
+// `rt.my`, or the `ui/` beside it, D350), written as `path` is, relative
+// or absolute; "" for none, or for a root not written in `path` (`yaml.my`
+// in `lib/std`). `myla test lib/std/yaml.my` loads the library from `lib`,
+// as `--stdlib lib` would: one copy of each module, where the file's
+// `.json` and the `std.json` of a module it imports were two; and so does
+// `myla test lib/ui/app.my`, whose `.view` and a module's `ui.view` are one.
 #test("/nowhere/std/x.my")[""]
+#test("/nowhere/ui/x.my")[""]
 #test("x.my")[""]
 pub fun std_tree_root(path: str) -> str {
     let p = normalize(path)
     let segs = segments(p)
     var i = segs.len() - 2
     while i >= 0 {
-        if segs[i] == "std" {
+        if is_library_name(segs[i]) {
             var parts: [str] = []
             var k = 0
             while k < i {
@@ -476,7 +628,12 @@ pub fun std_tree_root(path: str) -> str {
                 k += 1
             }
             var root = join(parts, "/")
-            if p[0] == '/' { root = "/" + root } else if root == "" { root = "." }
+            if p[0] == '/' {
+                // (a Windows share keeps its two, MYLA-931)
+                root = (if p.len() > 1 && p[1] == '/' { "//" } else { "/" }) + root
+            } else if root == "" {
+                root = "."
+            }
             if exists(join_path(root, "std/rt.my")) { return root }
         }
         i -= 1
@@ -513,6 +670,216 @@ fun is_builtin_type_word(n: str) -> bool {
 #test()[["str", "char", "int", "float", "list", "option", "map", "hash"]]
 pub fun implicit_modules() -> [str] {
     return ["str", "char", "int", "float", "list", "option", "map", "hash"]
+}
+
+// The libraries a library root holds, each in a folder of its own: `std`,
+// the standard library, and `ui`, the UI framework beside it (MYLA-1181,
+// D350). Only `std` is reserved (`is_reserved_name`); an import of `ui.…`
+// is looked up as any other, the program's root first. A module is the
+// library's by where it was found (`in_library_dir`), never by its name.
+// Only `std` has privileges (raw memory, bodies read once called, no
+// implicit modules): a module of `ui` is checked as a program's is.
+#test("ui")[true]
+#test("std")[true]
+#test("uix")[false]
+pub fun is_library_name(name: str) -> bool {
+    return name == "std" || name == "ui"
+}
+
+// The names a program may not give a module or package of its own: `std`,
+// whose modules have the library's privileges and whose names the checker
+// knows (D255). `ui` has none, so it is an ordinary name (the owner's
+// decision of 2026-12-03, replacing D350 (3)).
+#test("std")[true]
+#test("ui")[false]
+pub fun is_reserved_name(name: str) -> bool {
+    return name == "std"
+}
+
+// A module id of the program's or a package's for its segments `parts`
+// (`module_tag`'s): one whose first folder is named as a library at the
+// library root (`ui/view.my`) gets `$$` after it, `ui$$view`, where the
+// library's own module is `ui$view`, so that the two, which may both be in
+// one program (the program imports its `ui.view`, the library's facade its
+// own `.view`), have distinct ids and names (`ui$$view$label`, a symbol
+// `myla_ui$$view$label`); `module_tag` never writes two `$` together.
+#test(["ui", "view.my"])["ui$$view"]
+#test(["ui", "ui.my"])["ui$$ui"]
+#test(["ui.my"])["ui"]
+#test(["geo", "x.my"])["geo$x"]
+fun own_tag(parts: [str]) -> str {
+    let tag = module_tag(parts)
+    if parts.len() > 1 && is_library_name(parts[0]) && tag.len() > parts[0].len() { return parts[0] + "$" + tag[parts[0].len():] }
+    return tag
+}
+
+// The full name a module's segments under its root are imported by:
+// `ui/theme.my` is `ui.theme`, a package root `ui/ui.my` is `ui`.
+#test(["ui", "theme.my"])["ui.theme"]
+#test(["ui", "ui.my"])["ui"]
+#test(["ui", "widgets", "widgets.my"])["ui.widgets"]
+#test(["ui.my"])["ui"]
+fun module_name_of(parts: [str]) -> str {
+    var names: [str] = []
+    for p in parts { names.push(strip_ext(p)) }
+    let n = names.len()
+    if n >= 2 && names[n - 1] == names[n - 2] {
+        var shorter: [str] = []
+        var i = 0
+        while i < n - 1 {
+            shorter.push(names[i])
+            i += 1
+        }
+        return join(shorter, ".")
+    }
+    return join(names, ".")
+}
+
+// The `.my` files under the directory `dir`, its folders' too.
+fun modules_under(dir: str) -> [str] {
+    var out: [str] = []
+    let names = match list_dir(dir) {
+        Ok(ns) => ns,
+        Err(e) => { return out },
+    }
+    for n in names {
+        if n.len() == 0 || n[0] == '.' { continue }
+        let full = join_path(dir, n)
+        if is_dir(full) {
+            for f in modules_under(full) { out.push(f) }
+        } else if n.ends_with(".my") {
+            out.push(full)
+        }
+    }
+    return out
+}
+
+// The public declarations of the module `text` (its bodies unread).
+fun public_names(text: str) -> [str: bool] {
+    var out: [str: bool] = [:]
+    let decls = match parse_source_lazy(text, 0) {
+        Ok(lp) => lp.parsed.program.decls,
+        Err(e) => { return out },
+    }
+    for d in decls {
+        match named(d) {
+            Some(nd) => { if nd.is_pub { out[nd.name] = true } },
+            None => {},
+        }
+    }
+    return out
+}
+
+// Whether the module `text` declares `name` public.
+#test("pub fun text() {}", "text")[true]
+#test("fun text() {}", "text")[false]
+#test("pub from .view import text", "text")[false]
+fun module_declares(text: str, name: str) -> bool {
+    return public_names(text).contains(name)
+}
+
+// Whether the module `text` exports `name`: declares it public or
+// re-exports it (`pub from .view import text`, `pub import .by as by`).
+#test("pub from .view import text, image as picture", "picture")[true]
+#test("pub import .by as by", "by")[true]
+#test("from .view import text", "text")[false]
+#test("pub struct Colors {}", "Colors")[true]
+fun module_offers(text: str, name: str) -> bool {
+    if module_declares(text, name) { return true }
+    let decls = match parse_source_lazy(text, 0) {
+        Ok(lp) => lp.parsed.program.decls,
+        Err(e) => { return false },
+    }
+    for d in decls {
+        match d.kind {
+            DeclKind.ImportDecl(p, items, alias, isp) => {
+                if isp {
+                    match items {
+                        Some(its) => {
+                            for it in its {
+                                if alias_or(it.alias, it.name) == name { return true }
+                            }
+                        },
+                        None => { if alias_or(alias, "") == name { return true } },
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
+    return false
+}
+
+// What a library folder is, for messages.
+#test("ui")["the UI library"]
+#test("std")["the standard library"]
+fun library_words(name: str) -> str {
+    if name == "ui" { return "the UI library" }
+    return "the standard library"
+}
+
+// The names of std.float's methods (D199), the same at both widths
+// (`test_float_methods` holds the list to lib/std/float.my): a program that
+// calls none of them as a method, and has no impl on a float type, is
+// loaded without std.float and the std.math it imports, which would cost
+// its check 4.2 M instructions (D258, `Loader.without_unused_float`).
+pub fun float_method_names() -> [str] {
+    return ["abs", "acos", "approx_eq", "asin", "atan", "atan2", "cbrt", "ceil", "clamp", "copysign", "cos", "cosh", "exp", "floor", "fract", "hypot", "is_finite", "is_infinite", "is_nan", "lerp", "ln", "log", "log10", "log2", "max", "min", "pow", "powi", "round", "signum", "sin", "sinh", "sqrt", "tan", "tanh", "to_bits", "to_degrees", "to_radians", "total_cmp", "trunc"]
+}
+
+// Whether `b` may be in an identifier: an ASCII letter, a digit, `_`, or a
+// byte of a character past ASCII.
+#test('a')[true]
+#test('_')[true]
+#test('(')[false]
+fun ident_byte(b: uint8) -> bool {
+    return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b >= 0x80
+}
+
+// Whether the text `src` may call a method named in `names` (a set), `.name(` or
+// `.name<…>(` with any spaces between, or has an impl on a float type
+// (`impl float64`, whose methods' names a duplicate of std.float's needs
+// it for, D199). Read as bytes, comments and strings included (an f-string's
+// holes hold calls), so it errs on the side of loading (D258).
+#test("fun main() {\n    print(\"hello\")\n}\n", ["sqrt": true])[false]
+#test("let y = x.sqrt()", ["sqrt": true])[true]
+#test("let y = x . sqrt ()", ["sqrt": true])[true]
+#test("let y = x.sqrtx() + x.sqrt", ["sqrt": true])[false]
+#test("print(f\"{x.abs()}\")", ["abs": true])[true]
+#test("import std.float as float\nlet n = float.PI", ["float": true])[false]
+#test("impl float64 {", ["sqrt": true])[true]
+#test("impl   float {", ["sqrt": true])[true]
+#test("impl floaty {", ["sqrt": true])[false]
+#test("x.", ["sqrt": true])[false]
+fun may_call_method(src: str, names: [str: bool]) -> bool {
+    let n = src.len()
+    var i = 0
+    while i < n {
+        let b = src[i]
+        if b == '.' {
+            var j = i + 1
+            while j < n && (src[j] == ' ' || src[j] == '\t') { j += 1 }
+            let start = j
+            while j < n && ident_byte(src[j]) { j += 1 }
+            let end = j
+            while j < n && (src[j] == ' ' || src[j] == '\t') { j += 1 }
+            if end > start && j < n && (src[j] == '(' || src[j] == '<') && names.contains(src[start:end]) { return true }
+            i = if end > i + 1 { end } else { i + 1 }
+            continue
+        }
+        if b == 'i' && i + 4 <= n && src[i + 1] == 'm' && src[i + 2] == 'p' && src[i + 3] == 'l' && (i == 0 || !ident_byte(src[i - 1])) {
+            var j = i + 4
+            while j < n && (src[j] == ' ' || src[j] == '\t') { j += 1 }
+            let start = j
+            while j < n && ident_byte(src[j]) { j += 1 }
+            let w = src[start:j]
+            if w == "float" || w == "float64" || w == "float32" { return true }
+            i = if j > i + 4 { j } else { i + 4 }
+            continue
+        }
+        i += 1
+    }
+    return false
 }
 
 #test([0, 2], 2)[true]
@@ -596,47 +963,98 @@ fun join(parts: [str], sep: str) -> str {
     return sb.build()
 }
 
-// `p` with `.` segments, empty segments and `x/..` pairs removed.
+// `p` with `/` for each `\` on Windows, where both separate a path's parts
+// (MYLA-931: a path Windows gives, `C:\w\main.my`, was one part, so its
+// directory was `.` and its relative imports weren't found); as it is
+// elsewhere. The loader compares and joins paths so: Windows reads `/` too.
+fun slashed(p: str) -> str {
+    if !style.WINDOWS { return p }
+    var sb = StringBuilder()
+    var i = 0
+    while i < p.len() {
+        if p[i] == '\\' { sb.append_byte('/') } else { sb.append_byte(p[i]) }
+        i += 1
+    }
+    return sb.build()
+}
+
+// Whether the slashed path `p` starts with a drive (`C:`), on Windows.
+fun has_drive(p: str) -> bool {
+    if !style.WINDOWS || p.len() < 2 || p[1] != ':' { return false }
+    return (p[0] >= 'a' && p[0] <= 'z') || (p[0] >= 'A' && p[0] <= 'Z')
+}
+
+// Whether `p` names a place from a root: `/`, and on Windows a drive (`C:/`)
+// or a share (`//server/share`) too, `\` as `/` (MYLA-931).
+#test("/w/main.my")[true]
+#test("w/main.my")[false]
+#test("")[false]
+pub fun is_absolute(p: str) -> bool {
+    let q = slashed(p)
+    return (q.len() > 0 && q[0] == '/') || has_drive(q)
+}
+
+// `p` with `.` segments, empty segments and `x/..` pairs removed (on
+// Windows its `\` read as `/`, a drive kept as its root, MYLA-931).
 #test("examples/maps.my/..")["examples"]
 #test("examples/errors/runtime_map_key_absent.my")["examples/errors/runtime_map_key_absent.my"]
 #test("examples/errors/type_literal_past_int8_max_annotated.my")["examples/errors/type_literal_past_int8_max_annotated.my"]
-pub fun normalize(p: str) -> str {
-    let absolute = p.len() > 0 && p[0] == '/'
+#test("/a/../..")["/"]
+pub fun normalize(path: str) -> str {
+    let p = slashed(path)
+    let drive = has_drive(p)
+    let rooted = p.len() > 0 && p[0] == '/'
+    let absolute = rooted || drive
     var out: [str] = []
     for seg in split_on(p, '/') {
         if seg == "" || seg == "." {
             continue
         }
-        if seg == ".." && out.len() > 0 && out[out.len() - 1] != ".." {
+        if seg == ".." && out.len() > 0 && out[out.len() - 1] != ".." && !(drive && out.len() == 1) {
             out.pop()
         } else if seg != ".." || !absolute {
             out.push(seg)
         }
     }
     let joined = join(out, "/")
-    if absolute { return "/" + joined }
+    if rooted {
+        // (a Windows share keeps its two)
+        if style.WINDOWS && p.len() > 1 && p[1] == '/' { return "//" + joined }
+        return "/" + joined
+    }
+    if drive && out.len() == 1 { return joined + "/" }
     if joined == "" { return "." }
     return joined
 }
 
-// Whether `path` is a file of the standard library at `root`: their raw
-// memory is the library's own (D152), so a check of one as the entry (`myla
-// test lib/std/rt.my`, an editor) allows it. Both relative to the working
-// directory when they aren't absolute; both made absolute when one is, or
-// climbs with a leading `..` (`option.my` under `..`, MYLA-545), which the
-// text alone can't compare.
+// Whether `path` is a file of the standard library at `root` (under its
+// `std/`): their raw memory is the library's own (D152), so a check of one
+// as the entry (`myla test lib/std/rt.my`, an editor) allows it; a module
+// of `ui` beside it has no such privilege (D350). Both relative to the
+// working directory when they aren't absolute; both made absolute when one
+// is, or climbs with a leading `..` (`option.my` under `..`, MYLA-545),
+// which the text alone can't compare.
 #test("lib/std/rt.my", "lib")[true]
 #test("./lib/std/rt.my", "lib/")[true]
 #test("lib2/std/rt.my", "lib")[false]
 #test("prog.my", "lib")[false]
 #test("../lib/std/rt.my", "../lib")[true]
 #test("../lib2/std/rt.my", "../lib")[false]
+#test("lib/ui/raw.my", "lib")[false] // the UI library's: no privilege
 pub fun in_stdlib(path: str, root: str) -> bool {
-    if root == EMBEDDED_ROOT { return in_std_tree(path) }
+    return is_std_module(path, root)
+}
+
+// Whether `path` is under the directory `dir`, compared as `in_stdlib`
+// says.
+#test("lib/std/rt.my", "lib/std")[true]
+#test("lib/std", "lib/std")[false]
+#test("lib/ui/a.my", "lib/std")[false]
+fun under_dir(path: str, dir: str) -> bool {
     var p = normalize(path)
-    var r = normalize(root)
-    let pa = p.len() > 0 && p[0] == '/'
-    let ra = r.len() > 0 && r[0] == '/'
+    var r = normalize(dir)
+    let pa = is_absolute(p)
+    let ra = is_absolute(r)
     if pa != ra || climbs(p) || climbs(r) {
         let here = match current_dir() {
             Ok(d) => d,
@@ -661,12 +1079,37 @@ fun climbs(p: str) -> bool {
 // Whether `path` is a module of the standard library rooted at `root`: a
 // file under its `std` directory, or with the embedded library under a copy
 // of it on disk (in_std_tree). Such an entry file gets no implicit modules
-// (MYLA-320); `in_stdlib` takes the whole root, for D152's primitives.
+// (MYLA-320), and may use D152's primitives (`in_stdlib`).
 #test("lib/std/json.my", "lib")[true]
 #test("lib/prog.my", "lib")[false]
+#test("lib/ui/app.my", "lib")[false]
 pub fun is_std_module(path: str, root: str) -> bool {
     if root == EMBEDDED_ROOT { return in_std_tree(path) }
-    return in_stdlib(path, join_path(root, "std"))
+    return under_dir(path, join_path(root, "std"))
+}
+
+// Whether `path` is a module of one of the libraries at `root` (std's or
+// ui's, `is_library_name`), or with the embedded library of a copy of them
+// on disk (`std_tree_root`): the driver loads such an entry file with
+// its own root, so that its relative imports and the absolute ones of the
+// modules it imports reach one copy of each module (D350).
+#test("lib/std/json.my", "lib")[true]
+#test("lib/ui/app.my", "lib")[true]
+#test("lib/prog.my", "lib")[false]
+pub fun is_library_module(path: str, root: str) -> bool {
+    if root == EMBEDDED_ROOT { return std_tree_root(path) != "" || std_tree_root(absolute_path(path)) != "" }
+    return under_dir(path, join_path(root, "std")) || under_dir(path, join_path(root, "ui"))
+}
+
+// `path` made absolute from the working directory, normalized.
+#test("/a/./b")["/a/b"]
+fun absolute_path(path: str) -> str {
+    let p = normalize(path)
+    if is_absolute(p) { return p }
+    return match current_dir() {
+        Ok(here) => normalize(here + "/" + p),
+        Err(e) => p,
+    }
 }
 
 // With the embedded library, whether `path` is in a copy of the standard
@@ -675,7 +1118,7 @@ pub fun is_std_module(path: str, root: str) -> bool {
 // would.
 fun in_std_tree(path: str) -> bool {
     var p = normalize(path)
-    if p.len() == 0 || p[0] != '/' {
+    if !is_absolute(p) {
         let here = match current_dir() {
             Ok(d) => d,
             Err(e) => { return false },
@@ -704,6 +1147,9 @@ fun ends_with_std(dir: str) -> bool {
     return n >= 4 && dir[n - 4] == '/' && dir[n - 3] == 's' && dir[n - 2] == 't' && dir[n - 1] == 'd'
 }
 
+#test("abc", "ab")[true]
+#test("ab", "abc")[false]
+#test("abc", "")[true]
 fun starts_with_text(s: str, prefix: str) -> bool {
     if prefix.len() > s.len() { return false }
     var i = 0
@@ -760,6 +1206,8 @@ fun dotted(p: ImportPath) -> str {
 // The segments of normalized `path` below normalized `root`, if it is below.
 #test("/work/myla/lib/std/task.my", "/work/myla/lib")[Some(["std", "task.my"])]
 #test("/work/myla/lib/std/process.my", "/work/myla/lib")[Some(["std", "process.my"])]
+#test("../a/x.my", ".")[None] // climbs out of the root
+#test("a/x.my", ".")[Some(["a", "x.my"])]
 fun rel_under(path: str, root: str) -> Option<[str]> {
     let ps = segments(path)
     let rs = segments(root)
@@ -769,12 +1217,33 @@ fun rel_under(path: str, root: str) -> Option<[str]> {
         if ps[i] != rs[i] { return None }
         i = i + 1
     }
+    // a relative path that climbs out of the root `.` (`../a/x.my`) isn't
+    // below it (R8-4, MYLA-1104)
+    if i < ps.len() && ps[i] == ".." { return None }
     var rest: [str] = []
     while i < ps.len() {
         rest.push(ps[i])
         i = i + 1
     }
     return Some(rest)
+}
+
+// `path` and `root` normalized, each made absolute from the working
+// directory unless both already are (as they are compared by `module_id`
+// above its root: a relative `..` can't be compared by its text alone).
+#test("/w/idt/a/x.my", "/w/idt/sub")[("/w/idt/a/x.my", "/w/idt/sub")]
+#test("/w/idt/sub/../a/x.my", "/w/idt/sub/.")[("/w/idt/a/x.my", "/w/idt/sub")]
+fun absolute_pair(path: str, root: str) -> (str, str) {
+    var p = normalize(path)
+    var r = normalize(root)
+    if is_absolute(p) && is_absolute(r) { return (p, r) }
+    let here = match current_dir() {
+        Ok(d) => d,
+        Err(e) => { return (p, r) },
+    }
+    if !is_absolute(p) { p = normalize(here + "/" + p) }
+    if !is_absolute(r) { r = normalize(here + "/" + r) }
+    return (p, r)
 }
 
 // The module id for path segments `parts` (`.my` dropped): every run of
@@ -826,6 +1295,10 @@ fun qualify(mid: str, name: str) -> str {
 // and imports).
 struct NamedDecl { name: str, is_pub: bool }
 
+#test(decl_of("pub struct P { }"))[Some(NamedDecl { name: "P", is_pub: true })]
+#test(decl_of("fun f() { }"))[Some(NamedDecl { name: "f", is_pub: false })]
+#test(decl_of("impl P { }"))[None]
+#test(decl_of("import std.io"))[None]
 fun named(d: Decl) -> Option<NamedDecl> {
     return match d.kind {
         DeclKind.StructDecl(n, f, a, t, p, act) => Some(NamedDecl { name: n, is_pub: p }),
@@ -868,6 +1341,8 @@ fun with_article(kind: str) -> str {
     return "a " + kind
 }
 
+#test(decl_of("impl Eq for P { }"))[true]
+#test(decl_of("trait T { }"))[false]
 fun is_impl(d: Decl) -> bool {
     return match d.kind {
         DeclKind.ImplDecl(t, ms, tps, tn, ta, attrs) => true,
@@ -875,6 +1350,30 @@ fun is_impl(d: Decl) -> bool {
     }
 }
 
+// `d` without its `#main` and `#preview` attributes: an imported module's
+// entry point is an ordinary function in the program that imports it, only
+// the entry file's is the program's (MYLA-1191, D362), as only the entry
+// file's `#test` cases are (MYLA-360) and its previews (MYLA-1263).
+#test(decl_of("#main fun f() { }"))[decl_of("      fun f() { }")]
+#test(decl_of("#preview fun f() { }"))[decl_of("         fun f() { }")]
+#test(decl_of("fun f() { }"))[decl_of("fun f() { }")]
+#test(decl_of("struct P { x: int }"))[decl_of("struct P { x: int }")]
+fun without_main(d: Decl) -> Decl {
+    match d.kind {
+        DeclKind.FunDecl(fd) => {
+            var kept: [Attribute] = []
+            for a in fd.attributes { if a.name != "main" && a.name != "preview" { kept.push(a) } }
+            if kept.len() == fd.attributes.len() { return d }
+            var f = fd
+            f.attributes = kept
+            return Decl { id: d.id, line: d.line, col: d.col, sp: d.sp, kind: DeclKind.FunDecl(f) }
+        },
+        _ => { return d },
+    }
+}
+
+#test(decl_of("fun f() { }"))[true]
+#test(decl_of("impl P { fun f() { } }"))[false]
 fun is_fun(d: Decl) -> bool {
     return match d.kind {
         DeclKind.FunDecl(fd) => true,
@@ -899,32 +1398,95 @@ fun std_module_name(path: str) -> str {
 }
 
 // The dotted name of the module with id `id` (a standard library's: its
-// names have no `$` of their own).
+// names have no `$` of their own); a program's own module of `ui`
+// (`own_tag`'s `ui$$view`) as it is imported; a package's root module
+// (`geo$geo`, `ui$$ui`) as `import geo` names it.
 #test("std$str")["std.str"]
 #test("std$io")["std.io"]
+#test("ui$$view")["ui.view"]
+#test("ui$$ui")["ui"]
+#test("geo$shapes$shapes")["geo.shapes"]
 fun dotted_id(id: str) -> str {
+    var names: [str] = []
     var sb = StringBuilder()
     var i = 0
     while i < id.len() {
-        if id[i] == '$' { sb.append_byte('.') } else { sb.append_byte(id[i]) }
+        if id[i] == '$' {
+            if i == 0 || id[i - 1] != '$' {
+                names.push(sb.build())
+                sb = StringBuilder()
+            }
+        } else { sb.append_byte(id[i]) }
         i += 1
     }
-    return sb.build()
+    names.push(sb.build())
+    let n = names.len()
+    if n >= 2 && names[n - 1] == names[n - 2] { return join(names[:n - 1], ".") }
+    return join(names, ".")
 }
 
+#test(Binding { is_module: true, value: "m" }, Binding { is_module: true, value: "m" })[true]
+#test(Binding { is_module: true, value: "m" }, Binding { is_module: false, value: "m" })[false] // a module and a declaration of one name
 fun same_binding(a: Binding, b: Binding) -> bool {
     return a.is_module == b.is_module && a.value == b.value
 }
 
+#test("m.my", 2, 3, no_span(), "x")[Report { kind: "module error", msg: "x", path: "m.my", line: 2, col: 3, sp: no_span(), more: [], notes: [] }]
 fun at(path: str, line: int32, col: int32, sp: SrcSpan, msg: str) -> Report {
     return Report { kind: "module error", msg: msg, path: path, line: line, col: col, sp: sp, more: [], notes: [] }
 }
 
+// The receivers and arguments of cases (MYLA-184): the tokens of `src`
+// (none where it doesn't lex); a loader of the entry `/p/a.my` in the
+// project `/p`, the library `/l` and the package `dep` in `/d`, with
+// `files` given as editors' buffers, so nothing is read from the disk; a
+// module `id` that exports the functions `names`; a renamer with the
+// modules `aliases` and their `exports`.
+#test("\"")[[]]
+#test("a")[[Token { kind: TokenKind.IDENT, lexeme: "a", line: 1, column: 1, eline: 1, ecol: 2, ival: 0, suffix: "", big: "" }, Token { kind: TokenKind.EOF, lexeme: "", line: 1, column: 2, eline: 1, ecol: 2, ival: 0, suffix: "", big: "" }]]
+fun tokens_of(src: str) -> [Token] {
+    return match lex(src) {
+        Ok(toks) => toks,
+        Err(d) => [],
+    }
+}
+
+#test(["/p/b.my"])[Loader { stdlib_root: "/l", project_root: "/p", packages: [("dep", "/d")], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: ["/p/b.my": ""], lazy: [:] }]
+fun loader_on(files: [str]) -> Loader {
+    var overrides: [str: str] = [:]
+    for f in files { overrides[f] = "" }
+    return Loader { stdlib_root: "/l", project_root: "/p", packages: [("dep", "/d")], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: overrides, lazy: [:] }
+}
+
+#test("m", ["f"])[Module { id: "m", path: "", imports: [], targets: [], decls: [], exports: ["f": Binding { is_module: false, value: "m$f" }], bindings: [:], sites: [], cps: [], src: "", bytes: [], bodies: no_bodies() }]
+fun module_exporting(id: str, names: [str]) -> Module {
+    var exports: [str: Binding] = [:]
+    for n in names { exports[n] = Binding { is_module: false, value: qualify(id, n) } }
+    return Module { id: id, path: "", imports: [], targets: [], decls: [], exports: exports, bindings: [:], sites: [], cps: [], src: "", bytes: [], bodies: no_bodies() }
+}
+
+#test([:], [:])[Renamer { env: [:], aliases: [:], exports: [:], vals: [], tys: [], path: "m.my", err: None, missed: ("", ""), kinds: [:] }]
+fun renamer_on(aliases: [str: str], exports: [str: [str: Binding]]) -> Renamer {
+    return Renamer { env: [:], aliases: aliases, exports: exports, vals: [], tys: [], path: "m.my", err: None, missed: ("", ""), kinds: [:] }
+}
+
 impl Loader {
+    #test(loader_on(["/p/b.my"]), "/p/b.my")[true] // an editor's buffer
+    #test(loader_on(["/p/b.my"]), "<myla>/std/io.my")[true] // the library the tools carry
+    #test(loader_on(["/p/b.my"]), "/p/z.my")[false]
     fun readable(self, path: str) -> bool {
         return self.overrides.contains(path) || is_embedded(path) || readable(path)
     }
 
+    #test(loader_on([]), "/p/a.my")[""] // the entry
+    #test(loader_on([]), "/l/std/io.my")["std$io"]
+    #test(loader_on([]), "<myla>/std/text/scan.my")["std$text$scan"]
+    #test(loader_on([]), "/d/x/y.my")["dep$x$y"] // a package's, as if in the project root
+    #test(loader_on([]), "/p/c/c.my")["c$c"]
+    #test(loader_on([]), "/q/z.my")["up$q$z"] // above the project root
+    #test(loader_on([]), "/p/ui/view.my")["ui$$view"] // the program's own `ui.view`, beside the library's
+    #test(loader_on([]), "/l/ui/view.my")["ui$view"]
+    #test(loader_on([]), "/p/ui.my")["ui"]
     fun module_id(self, path: str) -> str {
         if path == self.entry { return "" }
         // the standard library the tools carry (the runtime's fallback)
@@ -952,14 +1514,18 @@ impl Loader {
                 None => {},
             }
         }
-        if best.len() > 0 { return module_tag(best) }
+        if best.len() > 0 { return own_tag(best) }
         match rel_under(path, self.project_root) {
-            Some(rest) => { return module_tag(rest) },
+            Some(rest) => { return own_tag(rest) },
             None => {},
         }
-        // above the project root (`..` imports): one `up` per level climbed
-        let ps = segments(path)
-        let rs = segments(self.project_root)
+        // above the project root (`..` imports): one `up` per level climbed,
+        // counted on the paths made absolute, so that the id is the same
+        // from every working directory (R8-4, MYLA-1104: `../a/x.my` from
+        // the root `.` was `a$x`, the id of `a/x.my`)
+        let (ap, ar) = absolute_pair(path, self.project_root)
+        let ps = segments(ap)
+        let rs = segments(ar)
         var common = 0
         while common < ps.len() && common < rs.len() && ps[common] == rs[common] {
             common = common + 1
@@ -979,6 +1545,8 @@ impl Loader {
     }
 
     // The directory of package `name`, if there is one.
+    #test(loader_on([]), "dep")[Some("/d")]
+    #test(loader_on([]), "std")[None]
     fun package_dir(self, name: str) -> Option<str> {
         for pkg in self.packages {
             if pkg.0 == name { return Some(pkg.1) }
@@ -986,14 +1554,28 @@ impl Loader {
         return None
     }
 
+    #test(loader_on(["/p/b.my"]), "/p/b.my")[true]
+    #test(loader_on(["/p/b.my"]), "/p/q.my")[false]
     fun exists(self, path: str) -> bool {
         return self.overrides.contains(path) || is_embedded(path) || exists(path)
     }
 
     // The module file for `p` imported from `importer`: `x.my`, or the package
-    // root `x/x.my`. No dots: the project root, then the stdlib root (`std.*`
-    // only the stdlib root, a package's name only its directory); one dot:
+    // root `x/x.my`. No dots: the project root, then the stdlib root, each
+    // for the whole path, so that a folder of the program without the
+    // module falls through to the library's (`std.*` only the stdlib root,
+    // D255; a package's name its directory, then the stdlib root); one dot:
     // the importer's directory; more dots climb one level each.
+    #test(loader_on(["/p/b.my"]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["b"] })[Ok("/p/b.my")]
+    #test(loader_on(["/p/c/c.my"]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["c"] })[Ok("/p/c/c.my")] // a package root
+    #test(loader_on(["/p/s/b.my"]), "/p/s/t/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 2, segments: ["b"] })[Ok("/p/s/b.my")] // two dots: one level up
+    #test(loader_on(["/l/std/io.my"]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["std", "io"] })[Ok("/l/std/io.my")]
+    #test(loader_on(["/p/std/io.my", "/l/std/io.my"]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["std", "io"] })[Ok("/l/std/io.my")] // `std` only from the library's root
+    #test(loader_on(["/p/ui/view.my", "/l/ui/view.my"]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["ui", "view"] })[Ok("/p/ui/view.my")] // `ui` is an ordinary name: the program's first (the owner, 2026-12-03)
+    #test(loader_on(["/p/ui/views.my", "/l/ui/view.my"]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["ui", "view"] })[Ok("/l/ui/view.my")] // the program's `ui/` without the module: the library's
+    #test(loader_on(["/d/dep.my"]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["dep"] })[Ok("/d/dep.my")]
+    #test(loader_on([]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["std", "nowhere"] })[Err(at("/p/a.my", 1, 6, no_span(), "cannot resolve import 'std.nowhere': the standard library root '/l' (from --stdlib or MYLA_STDLIB) is not a directory"))]
+    #test(loader_on([]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 1, segments: ["nowhere"] })[Err(at("/p/a.my", 1, 6, no_span(), "cannot resolve import '.nowhere'"))]
     fun resolve(self, importer: str, p: ImportPath) -> Result<str, Report> {
         var bases: [str] = []
         if p.dots == 0 {
@@ -1002,7 +1584,10 @@ impl Loader {
                 Some(dir) => { return self.resolve_in_package(importer, p, dir) },
                 None => {},
             }
-            if first != "std" { bases.push(self.project_root) }
+            // `std` only under the library root (D255); `ui`, the other
+            // library there, is looked up as any name (the owner's decision
+            // of 2026-12-03, replacing D350 (3))
+            if !is_reserved_name(first) { bases.push(self.project_root) }
             if self.stdlib_root != "" { bases.push(self.stdlib_root) }
         } else {
             var base = dirname(importer)
@@ -1019,12 +1604,13 @@ impl Loader {
                 None => {},
             }
         }
-        if p.dots == 0 && p.segments[0] == "std" && self.stdlib_root == "" {
+        let library = p.dots == 0 && is_library_name(p.segments[0])
+        if library && self.stdlib_root == "" {
             return Err(at(importer, p.line, p.col, p.sp, format("cannot resolve import '{}': no standard library root was given", dotted(p))))
         }
         // a root named by `--stdlib` or MYLA_STDLIB that isn't there says so
         // (the review of 2026-11-06)
-        if p.dots == 0 && p.segments[0] == "std" && self.stdlib_root != EMBEDDED_ROOT && !is_dir(self.stdlib_root) {
+        if library && self.stdlib_root != EMBEDDED_ROOT && !is_dir(self.stdlib_root) {
             return Err(at(importer, p.line, p.col, p.sp, format("cannot resolve import '{}': the standard library root '{}' (from --stdlib or MYLA_STDLIB) is not a directory", dotted(p), self.stdlib_root)))
         }
         return Err(at(importer, p.line, p.col, p.sp, format("cannot resolve import '{}'", dotted(p))))
@@ -1034,6 +1620,10 @@ impl Loader {
     // directory `<name>/` in the project root, which therefore may not have
     // one (MYLA-92): `name` is `dir/name.my`, `name.b.c` is `dir/b/c.my` or
     // `dir/b/c/c.my`.
+    #test(loader_on(["/d/x/y.my"]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["dep", "x", "y"] }, "/d")[Ok("/d/x/y.my")]
+    #test(loader_on(["/d/dep.my", "/p/dep.my"]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["dep"] }, "/d")[Err(at("/p/a.my", 1, 6, no_span(), "'dep' is a dependency and cannot be shadowed by a project file or directory"))]
+    #test(loader_on([]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["dep"] }, "/d")[Err(at("/p/a.my", 1, 6, no_span(), "package 'dep' has no root module 'dep.my' in /d"))]
+    #test(loader_on(["/l/dep/x.my"]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["dep", "x"] }, "/d")[Ok("/l/dep/x.my")] // the package hasn't it: the library root's
     fun resolve_in_package(self, importer: str, p: ImportPath, dir: str) -> Result<str, Report> {
         let name = p.segments[0]
         if self.exists(join_path(self.project_root, name)) || self.exists(join_path(self.project_root, name + ".my")) {
@@ -1042,17 +1632,32 @@ impl Loader {
         if p.segments.len() == 1 {
             let root = join_path(dir, name + ".my")
             if self.readable(root) { return Ok(root) }
+        } else {
+            match self.descend(importer, p, dir, 1)? {
+                Some(file) => { return Ok(file) },
+                None => {},
+            }
+        }
+        // a module the package hasn't: the library's of that path, as for
+        // the project root (a package named `ui` beside the UI library)
+        if self.stdlib_root != "" {
+            match self.descend(importer, p, self.stdlib_root, 0)? {
+                Some(file) => { return Ok(file) },
+                None => {},
+            }
+        }
+        if p.segments.len() == 1 {
             return Err(at(importer, p.line, p.col, p.sp, format("package '{}' has no root module '{}.my' in {}", name, name, dir)))
         }
-        return match self.descend(importer, p, dir, 1)? {
-            Some(file) => Ok(file),
-            None => Err(at(importer, p.line, p.col, p.sp, format("cannot resolve import '{}'", dotted(p)))),
-        }
+        return Err(at(importer, p.line, p.col, p.sp, format("cannot resolve import '{}'", dotted(p))))
     }
 
     // The module `base/seg/…/last` for the segments of `p` from index
     // `first`: the file `last.my` or the package root `last/last.my`, None if
     // neither exists; both is an error.
+    #test(loader_on(["/p/m/n.my"]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["m", "n"] }, "/p", 0)[Ok(Some("/p/m/n.my"))]
+    #test(loader_on([]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["m"] }, "/p", 0)[Ok(None)]
+    #test(loader_on(["/p/e.my", "/p/e/e.my"]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["e"] }, "/p", 0)[Err(at("/p/a.my", 1, 6, no_span(), "ambiguous import 'e': both 'e.my' and a package 'e/' exist in /p"))]
     fun descend(self, importer: str, p: ImportPath, base: str, first: int32) -> Result<Option<str>, Report> {
         var dir = base
         var i = first
@@ -1087,6 +1692,24 @@ impl Loader {
         return Ok(out)
     }
 
+    // `files`, the implicit modules', without std.float's where no module
+    // of the program may call one of its methods (`may_call_method`): its
+    // methods and the std.math it imports cost nothing until they are used
+    // (D258). The program's modules are loaded by now; the library's own
+    // import what they use.
+    fun without_unused_float(self, files: [str]) -> [str] {
+        var names: [str: bool] = [:]
+        for name in float_method_names() { names[name] = true }
+        for m in self.modules {
+            if !self.in_std_root(m.path) && may_call_method(m.src, names) { return files }
+        }
+        var out: [str] = []
+        for f in files {
+            if self.module_id(f) != "std$float" { out.push(f) }
+        }
+        return out
+    }
+
     // The files of the implicit modules the standard library in use has.
     fun implicit_files(self) -> Result<[str], Report> {
         var out: [str] = []
@@ -1118,7 +1741,14 @@ impl Loader {
             }
             return match parse_source_lazy(src, self.next_id) {
                 Ok(lp) => Ok(Cached { parsed: lp, bytes: [], bodies: no_bodies() }),
-                Err(ds) => Err(reports(ds, path)),
+                // a body skipped short or long by a brace missing or one
+                // too many leaves text that reads as declarations: the
+                // errors are those of the module read whole, where `myla
+                // check` of it puts them (MYLA-413's follow-up)
+                Err(ds) => match parse_source_with(src, self.next_id, true) {
+                    Err(whole) => Err(reports(whole, path)),
+                    Ok(x) => Err(reports(ds, path)),
+                },
             }
         }
         return match parse_source_with(src, self.next_id, path != self.entry) {
@@ -1185,6 +1815,17 @@ impl Loader {
     #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/std/fs.my")[false]
     #test(Loader { stdlib_root: "/l", project_root: "/l/app", packages: [], entry: "/l/app/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/l/app/std/fs.my")[false]
     fun in_std_root(self, path: str) -> bool {
+        return self.in_library_dir(path, "std")
+    }
+
+    // Whether `path` is a file of the library folder `name` (`std`, `ui`)
+    // under the library root or in the copy the tools carry
+    // (`in_std_root`'s rule).
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/l/ui/app.my", "ui")[true]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "<myla>/ui/app.my", "ui")[true]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/l/ui/app.my", "std")[false]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/ui/app.my", "ui")[false]
+    fun in_library_dir(self, path: str, name: str) -> bool {
         var rest: [str] = []
         match rel_under(path, EMBEDDED_ROOT) {
             Some(r) => { rest = r },
@@ -1196,7 +1837,238 @@ impl Loader {
                 }
             },
         }
-        return rest.len() > 1 && rest[0] == "std"
+        return rest.len() > 1 && rest[0] == name
+    }
+
+    // The reserved library (`std`, `is_reserved_name`) a module of the
+    // program at `path` would be named as, `std$…`: its own folder or file
+    // of that name at its root, which is refused (D255), as the library's
+    // names would make it the library's module and give it std's
+    // privileges (MYLA-584); "" for any other module, a program's own `ui`
+    // among them (the owner's decision of 2026-12-03).
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/std/process.my")["std"]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/std.my")["std"]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/ui/view.my")[""]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/ui.my")[""]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/uix.my")[""]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/sub/std/process.my")[""]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/l/std/process.my")[""]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/l/ui/view.my")[""]
+    fun own_library(self, path: str) -> str {
+        let id = self.module_id(path)
+        var name = id
+        var i = 0
+        while i < id.len() {
+            if id[i] == '$' {
+                name = id[:i]
+                break
+            }
+            i += 1
+        }
+        if !is_reserved_name(name) || self.in_library_dir(path, name) { return "" }
+        return name
+    }
+
+    // The note of an error at `name`, which the module `k` doesn't export,
+    // when the module is the program's own and has the full name of a
+    // library's module (its `ui.my` against the facade `ui`, its
+    // `ui/theme.my` against `ui.theme`), which it hides there (the owner's
+    // decision of 2026-12-03): where the library has `name` and what to
+    // write. None for any other module.
+    fun shadow_notes(self, k: int32, name: str) -> [Note] {
+        var out: [Note] = []
+        let m = self.modules[k]
+        let (dotted_name, whose) = self.own_module_name(m.path)
+        if dotted_name == "" { return out }
+        let lib = self.library_module(dotted_name)
+        if lib == "" { return out }
+        let first = split_on(dotted_name, '.')[0]
+        let words = library_words(first)
+        let here = format("'{}' here is {}", dotted_name, whose)
+        // the module the library's of this name takes it from (the facade's
+        // `pub from .view import text`), else another module of the library
+        // that declares it, else one that re-exports it (the facade), and
+        // that the program doesn't hide
+        var found = self.reexport_source(lib, name)
+        if found != "" && self.program_has(found) { found = "" }
+        var offered = ""
+        for cand in self.library_modules(first) {
+            let (q, qpath) = cand
+            if q == dotted_name || self.program_has(q) { continue }
+            let text = self.text_of(qpath)
+            if found == "" && module_declares(text, name) { found = q }
+            if offered == "" && module_offers(text, name) { offered = q }
+        }
+        if found == "" { found = offered }
+        if found != "" {
+            out.push(Note { label: "note", msg: format("{}; {}'s '{}' is in '{}'", here, words, name, found), line: 0, col: 0, sp: no_span() })
+        } else if module_offers(self.text_of(lib), name) {
+            out.push(Note { label: "note", msg: format("{}; {}'s '{}', which has '{}', can't be reached under this name: rename {}", here, words, dotted_name, name, self.own_file(m.path)), line: 0, col: 0, sp: no_span() })
+        } else {
+            out.push(Note { label: "note", msg: format("{}, not {}'s module of that name", here, words), line: 0, col: 0, sp: no_span() })
+        }
+        return out
+    }
+
+    // The full name a module of the program or of a package at `path` is
+    // imported by, when its first segment names a library at the library
+    // root (`ui`, `ui.theme`; a package root `ui/ui.my` is `ui`), and whose
+    // it is in words ("this program's ui/theme.my"); ("", "") for any other
+    // module, the library's own among them.
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/ui/theme.my")[("ui.theme", "this program's ui/theme.my")]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/ui/ui.my")[("ui", "this program's ui/ui.my")]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/ui.my")[("ui", "this program's ui.my")]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [("ui", "/d")], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/d/x.my")[("ui.x", "x.my of the package 'ui'")]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/l/ui/theme.my")[("", "")]
+    #test(Loader { stdlib_root: "/l", project_root: "/p", packages: [], entry: "/p/a.my", modules: [], next_id: 0, spans: [], overrides: [:], lazy: [:] }, "/p/geo.my")[("", "")]
+    fun own_module_name(self, path: str) -> (str, str) {
+        if rel_under(path, EMBEDDED_ROOT) != None || (self.stdlib_root != "" && rel_under(path, self.stdlib_root) != None) { return ("", "") }
+        var parts: [str] = []
+        var whose = ""
+        for pkg in self.packages {
+            match rel_under(path, pkg.1) {
+                Some(rest) => {
+                    if parts.len() == 0 {
+                        parts = [pkg.0]
+                        for r in rest { parts.push(r) }
+                        whose = format("{} of the package '{}'", join(rest, "/"), pkg.0)
+                    }
+                },
+                None => {},
+            }
+        }
+        if parts.len() == 0 {
+            match rel_under(path, self.project_root) {
+                Some(rest) => {
+                    parts = rest
+                    whose = "this program's " + join(rest, "/")
+                },
+                None => { return ("", "") },
+            }
+        }
+        if parts.len() == 0 || !is_library_name(strip_ext(parts[0])) { return ("", "") }
+        return (module_name_of(parts), whose)
+    }
+
+    // The full name of the library's module that the library's module `lib`
+    // re-exports `name` from (`pub from .view import text` in `ui/ui.my`:
+    // `ui.view`), "" when it doesn't.
+    fun reexport_source(self, lib: str, name: str) -> str {
+        let decls = match parse_source_lazy(self.text_of(lib), 0) {
+            Ok(lp) => lp.parsed.program.decls,
+            Err(e) => { return "" },
+        }
+        for d in decls {
+            match d.kind {
+                DeclKind.ImportDecl(p, items, alias, isp) => {
+                    var hit = false
+                    match items {
+                        Some(its) => {
+                            for it in its {
+                                if isp && alias_or(it.alias, it.name) == name { hit = true }
+                            }
+                        },
+                        None => {},
+                    }
+                    if hit {
+                        if p.dots == 0 { return join(p.segments, ".") }
+                        var base = dirname(lib)
+                        var k = 1
+                        while k < p.dots {
+                            base = dirname(base)
+                            k += 1
+                        }
+                        let file = match self.descend(lib, p, base, 0) {
+                            Ok(found) => match found { Some(f) => f, None => "" },
+                            Err(e) => "",
+                        }
+                        if file == "" { return "" }
+                        return match rel_under(file, self.stdlib_root) {
+                            Some(rest) => module_name_of(rest),
+                            None => "",
+                        }
+                    }
+                },
+                _ => {},
+            }
+        }
+        return ""
+    }
+
+    // The program's file `path` as a message names it: under its root.
+    fun own_file(self, path: str) -> str {
+        for pkg in self.packages {
+            match rel_under(path, pkg.1) { Some(rest) => { return join(rest, "/") }, None => {} }
+        }
+        return match rel_under(path, self.project_root) {
+            Some(rest) => join(rest, "/"),
+            None => path,
+        }
+    }
+
+    // The file of the library's module of the full name `dotted_name`
+    // (`ui.theme`) under the library root, "" for none.
+    fun library_module(self, dotted_name: str) -> str {
+        if self.stdlib_root == "" { return "" }
+        let p = ImportPath { line: 0, col: 0, sp: no_span(), dots: 0, segments: split_on(dotted_name, '.') }
+        return match self.descend(self.entry, p, self.stdlib_root, 0) {
+            Ok(found) => match found { Some(f) => f, None => "" },
+            Err(e) => "",
+        }
+    }
+
+    // Whether the program (or a package) has a module of the full name
+    // `dotted_name`, which an import of it reaches before the library's.
+    fun program_has(self, dotted_name: str) -> bool {
+        let p = ImportPath { line: 0, col: 0, sp: no_span(), dots: 0, segments: split_on(dotted_name, '.') }
+        return match self.resolve(self.entry, p) {
+            Ok(file) => !self.in_library_dir(file, p.segments[0]),
+            Err(e) => false,
+        }
+    }
+
+    // The modules of the library folder `name` (`ui`) at the library root,
+    // as (full name, file), sorted by name.
+    fun library_modules(self, name: str) -> [(str, str)] {
+        var files: [str] = []
+        if self.stdlib_root == EMBEDDED_ROOT {
+            for rel in embedded_paths() {
+                if starts_with_text(rel, name + "/") && rel.ends_with(".my") { files.push(EMBEDDED_ROOT + "/" + rel) }
+            }
+        } else if self.stdlib_root != "" {
+            files = modules_under(join_path(self.stdlib_root, name))
+        }
+        var out: [(str, str)] = []
+        for f in files {
+            match rel_under(f, self.stdlib_root) {
+                Some(rest) => {
+                    let q = module_name_of(rest)
+                    // in order of names, by insertion
+                    var i = out.len()
+                    out.push((q, f))
+                    while i > 0 && out[i - 1].0 > q {
+                        out[i] = out[i - 1]
+                        out[i - 1] = (q, f)
+                        i -= 1
+                    }
+                },
+                None => {},
+            }
+        }
+        return out
+    }
+
+    // The text of the module file `path`: an editor's buffer, the carried
+    // library's, or the file's; "" when there is none.
+    fun text_of(self, path: str) -> str {
+        match source_text(path, self.overrides) {
+            Some(t) => { return t },
+            None => {},
+        }
+        return match read_to_string(path) {
+            Ok(t) => t,
+            Err(e) => "",
+        }
     }
 
     // Load `path` and its imports (depth first) once each; its module index.
@@ -1236,6 +2108,8 @@ impl Loader {
             match imp.kind {
                 DeclKind.ImportDecl(p, items, alias, isp) => {
                     let target = self.resolve(path, p)?
+                    let own = self.own_library(target)
+                    if own != "" { return Err(at(path, p.line, p.col, p.sp, format("cannot import '{}': a folder or file named '{}' at the program's root is refused, as '{}' is {} (rename it)", dotted(p), own, own, library_words(own)))) }
                     targets.push(self.load(target)?)
                 },
                 _ => {},
@@ -1353,7 +2227,9 @@ impl Loader {
                     DeclKind.ImportDecl(p, items, alias, isp) => {
                         for nb in import_bindings(src, p, items, alias) {
                             if nb.missing {
-                                return Err(at(m.path, imp.line, imp.col, imp.sp, format("module '{}' does not export '{}' (declarations are private unless marked 'pub')", dotted(p), nb.name)))
+                                var r = at(m.path, imp.line, imp.col, imp.sp, format("module '{}' does not export '{}' (declarations are private unless marked 'pub')", dotted(p), nb.name))
+                                r.notes = self.shadow_notes(m.targets[k], nb.name)
+                                return Err(r)
                             }
                             let clash = match bindings.get(nb.name) { Some(c) => !same_binding(c, nb.binding), None => false }
                             if clash {
@@ -1379,6 +2255,9 @@ struct NameBinding { name: str, binding: Binding, missing: bool }
 
 // What `pub from src import items` / `pub import src as alias` re-exports
 // (names `src` doesn't export yet are skipped: they may settle later).
+#test(module_exporting("m", ["f"]), None, Some("mm"))[[NameBinding { name: "mm", binding: Binding { is_module: true, value: "m" }, missing: false }]]
+#test(module_exporting("m", ["f"]), None, None)[[]] // `pub import m` alone re-exports nothing
+#test(module_exporting("m", ["f"]), Some([ImportItem { line: 1, col: 1, sp: no_span(), name: "f", alias: Some("g") }, ImportItem { line: 1, col: 1, sp: no_span(), name: "h", alias: None }]), None)[[NameBinding { name: "g", binding: Binding { is_module: false, value: "m$f" }, missing: false }]] // a name not exported yet is skipped
 fun reexports(src: Module, items: Option<[ImportItem]>, alias: Option<str>) -> [NameBinding] {
     var out: [NameBinding] = []
     match items {
@@ -1399,6 +2278,8 @@ fun reexports(src: Module, items: Option<[ImportItem]>, alias: Option<str>) -> [
 }
 
 // What an import binds in the importing module.
+#test(module_exporting("std$io", []), ImportPath { line: 1, col: 1, sp: no_span(), dots: 0, segments: ["std", "io"] }, None, None)[[NameBinding { name: "std.io", binding: Binding { is_module: true, value: "std$io" }, missing: false }]] // the full path without `as`
+#test(module_exporting("m", ["f"]), ImportPath { line: 1, col: 1, sp: no_span(), dots: 0, segments: ["m"] }, Some([ImportItem { line: 1, col: 1, sp: no_span(), name: "h", alias: None }]), None)[[NameBinding { name: "h", binding: Binding { is_module: false, value: "" }, missing: true }]]
 fun import_bindings(src: Module, p: ImportPath, items: Option<[ImportItem]>, alias: Option<str>) -> [NameBinding] {
     var out: [NameBinding] = []
     match items {
@@ -1434,6 +2315,7 @@ struct Renamer {
     tys: [str],                         // type parameter names in scope
     path: str,
     err: Option<Report>,
+    missed: (str, str),                 // the module id and name of the first `m.x` it doesn't export, for the error's note (`Loader.shadow_notes`)
     kinds: [str: str],                  // qualified name -> what it declares ("struct", "function", …), for `m.T` (D170)
 }
 
@@ -1496,14 +2378,37 @@ impl Renamer {
         }
     }
 
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: ["x"], tys: ["Self"], path: "examples/variables.my", err: None, kinds: [:] }, "str")["str"]
-    #test(Renamer { env: ["P": "P", "main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/type_recover_unknown_trait_impl.my", err: None, kinds: [:] }, "Show")["Show"]
-    #test(Renamer { env: ["Clock": "Clock", "Watch": "Watch", "main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/type_become_mutating_receiver.my", err: None, kinds: [:] }, "Watch")["Watch"]
+    // `fail` for `name`, which the module `mid` doesn't export: the error's
+    // note, if the module hides a library's of its name, is added once the
+    // renamer is done (`Loader.shadow_notes`).
+    fun fail_missing(var self, line: int32, col: int32, sp: SrcSpan, msg: str, mid: str, name: str) {
+        match self.err { None => { self.missed = (mid, name) }, Some(e) => {} }
+        self.fail(line, col, sp, msg)
+    }
+
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: ["x"], tys: ["Self"], path: "examples/variables.my", err: None, missed: ("", ""), kinds: [:] }, "str")["str"]
+    #test(Renamer { env: ["P": "P", "main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/type_recover_unknown_trait_impl.my", err: None, missed: ("", ""), kinds: [:] }, "Show")["Show"]
+    #test(Renamer { env: ["Clock": "Clock", "Watch": "Watch", "main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/type_become_mutating_receiver.my", err: None, missed: ("", ""), kinds: [:] }, "Watch")["Watch"]
     fun type_name(self, n: str) -> str {
         if !has(self.tys, n) {
             match self.env.get(n) { Some(q) => { return q }, None => {} }
         }
         return n
+    }
+
+    // A trait's name in an impl or a bound: among the names in scope, only a
+    // trait's; a type of the module named like a prelude trait (`enum
+    // Format`) leaves the name to the prelude (MYLA-953).
+    #test(Renamer { env: ["Format": "kinds$Format"], aliases: [:], exports: ["": [:]], vals: [], tys: [], path: "kinds.my", err: None, missed: ("", ""), kinds: ["kinds$Format": "enum"] }, "Format")["Format"]
+    #test(Renamer { env: ["Show": "kinds$Show"], aliases: [:], exports: ["": [:]], vals: [], tys: [], path: "kinds.my", err: None, missed: ("", ""), kinds: ["kinds$Show": "trait"] }, "Show")["kinds$Show"]
+    #test(Renamer { env: ["P": "P"], aliases: [:], exports: ["": [:]], vals: [], tys: [], path: "main.my", err: None, missed: ("", ""), kinds: ["P": "struct"] }, "Show")["Show"]
+    fun trait_name(self, n: str) -> str {
+        let q = self.type_name(n)
+        match self.kinds.get(q) {
+            Some(k) => { if q != n && is_type_kind(k) { return n } },
+            None => {},
+        }
+        return q
     }
 
     // -- declarations --
@@ -1543,7 +2448,7 @@ impl Renamer {
                 var trait2 = itrait
                 match itrait {
                     Some(tn) => {
-                        if contains_byte(tn, '.') { trait2 = Some(self.module_type(tn, target, false)) } else { trait2 = Some(self.type_name(tn)) }
+                        if contains_byte(tn, '.') { trait2 = Some(self.module_type(tn, target, false)) } else { trait2 = Some(self.trait_name(tn)) }
                     },
                     None => {},
                 }
@@ -1559,9 +2464,9 @@ impl Renamer {
     }
 
     // type parameters with their bounds (trait names) renamed
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/hello.my", err: None, kinds: [:] }, [])[[]]
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/loops.my", err: None, kinds: [:] }, [])[[]]
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/variables.my", err: None, kinds: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/hello.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/loops.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/variables.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
     fun bounds(var self, tps: [TypeParam]) -> [TypeParam] {
         var out: [TypeParam] = []
         for tp in tps {
@@ -1569,7 +2474,7 @@ impl Renamer {
             for b in tp.bounds {
                 // `T: json.ToJson`, a module's trait (MYLA-398), reported at
                 // its type parameter: a bound keeps no position of its own
-                if contains_byte(b, '.') { bs.push(self.module_type(b, TypeExpr { id: -1, line: tp.line, col: tp.col, sp: tp.sp, kind: TypeKind.TRef(b, []) }, false)) } else { bs.push(self.type_name(b)) }
+                if contains_byte(b, '.') { bs.push(self.module_type(b, TypeExpr { id: -1, line: tp.line, col: tp.col, sp: tp.sp, kind: TypeKind.TRef(b, []) }, false)) } else { bs.push(self.trait_name(b)) }
             }
             // a generic trait's arguments are types (D171)
             var bargs: [[TypeExpr]] = []
@@ -1579,9 +2484,9 @@ impl Renamer {
         return out
     }
 
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/hello.my", err: None, kinds: [:] }, [])[[]]
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/loops.my", err: None, kinds: [:] }, [])[[]]
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/variables.my", err: None, kinds: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/hello.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/loops.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/variables.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
     fun params(var self, ps: [Param]) -> [Param] {
         var out: [Param] = []
         for p in ps {
@@ -1593,6 +2498,7 @@ impl Renamer {
     }
 
     // a trait method: only its signature has names to rename
+    #test(renamer_on([:], [:]), fun_of("fun m<T>(self, x: T) -> Self"))[fun_of("fun m<T>(self, x: T) -> Self")] // its own type parameters and `Self` stay
     fun signature(var self, m: FunData) -> FunData {
         let saved = self.tys
         self.tys = tp_names(m.type_params)
@@ -1623,9 +2529,9 @@ impl Renamer {
     }
 
     // `#test` cases are expressions in the module's scope (MYLA-11)
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/hello.my", err: None, kinds: [:] }, [])[[]]
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/loops.my", err: None, kinds: [:] }, [])[[]]
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/variables.my", err: None, kinds: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/hello.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/loops.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/variables.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
     fun attributes(var self, attrs: [Attribute]) -> [Attribute] {
         var out: [Attribute] = []
         for a in attrs {
@@ -1651,7 +2557,7 @@ impl Renamer {
 
     // -- types --
 
-    #test(Renamer { env: ["add": "add", "inc_byte": "inc_byte", "run": "run"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/attributes.my", err: None, kinds: [:] }, type_expr_of("int"))[TypeExpr { id: 0, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 4 }, kind: TypeKind.TRef("int", []) }]
+    #test(Renamer { env: ["add": "add", "inc_byte": "inc_byte", "run": "run"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/attributes.my", err: None, missed: ("", ""), kinds: [:] }, type_expr_of("int"))[TypeExpr { id: 0, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 4 }, kind: TypeKind.TRef("int", []) }]
     fun ty(var self, t: TypeExpr) -> TypeExpr {
         let k = match t.kind {
             TypeKind.TRef(n, args) => {
@@ -1675,18 +2581,18 @@ impl Renamer {
         return TypeExpr { id: t.id, line: t.line, col: t.col, sp: t.sp, kind: k }
     }
 
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: ["x"], tys: ["Self"], path: "examples/variables.my", err: None, kinds: [:] }, [])[[]]
-    #test(Renamer { env: ["P": "P"], aliases: [:], exports: ["": [:]], vals: [], tys: [], path: "examples/errors/type_reassign_self.my", err: None, kinds: [:] }, [])[[]]
-    #test(Renamer { env: ["P": "P"], aliases: [:], exports: ["": [:]], vals: [], tys: [], path: "examples/errors/type_method_duplicate.my", err: None, kinds: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: ["x"], tys: ["Self"], path: "examples/variables.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
+    #test(Renamer { env: ["P": "P"], aliases: [:], exports: ["": [:]], vals: [], tys: [], path: "examples/errors/type_reassign_self.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
+    #test(Renamer { env: ["P": "P"], aliases: [:], exports: ["": [:]], vals: [], tys: [], path: "examples/errors/type_method_duplicate.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
     fun ty_list(var self, ts: [TypeExpr]) -> [TypeExpr] {
         var out: [TypeExpr] = []
         for t in ts { out.push(self.ty(t)) }
         return out
     }
 
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/hello.my", err: None, kinds: [:] }, None)[None]
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/loops.my", err: None, kinds: [:] }, None)[None]
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/variables.my", err: None, kinds: [:] }, None)[None]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/hello.my", err: None, missed: ("", ""), kinds: [:] }, None)[None]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/loops.my", err: None, missed: ("", ""), kinds: [:] }, None)[None]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/variables.my", err: None, missed: ("", ""), kinds: [:] }, None)[None]
     fun opt_ty(var self, t: Option<TypeExpr>) -> Option<TypeExpr> {
         return match t { Some(x) => Some(self.ty(x)), None => None }
     }
@@ -1697,6 +2603,9 @@ impl Renamer {
     // `import std.deque`); a segment after it may be a module the one before
     // re-exports (`shapes.dq.Deque`). With `want_type` false, a trait (the
     // trait of `impl m.Show for P`).
+    #test(Renamer { env: [:], aliases: ["dq": "std$deque"], exports: ["std$deque": ["Deque": Binding { is_module: false, value: "std$deque$Deque" }]], vals: [], tys: [], path: "m.my", err: None, missed: ("", ""), kinds: ["std$deque$Deque": "struct"] }, "dq.Deque", type_expr_of("dq.Deque"), true)["std$deque$Deque"]
+#test(renamer_on(["dq": "std$deque"], ["std$deque": ["Deque": Binding { is_module: false, value: "std$deque$Deque" }]]), "dq.Deque", type_expr_of("dq.Deque"), true)["dq.Deque"] // not known to be a type: an error, the name kept
+    #test(renamer_on(["dq": "std$deque"], ["std$deque": [:]]), "dq.Nope", type_expr_of("dq.Nope"), true)["dq.Nope"] // not exported
     fun module_type(var self, n: str, t: TypeExpr, want_type: bool) -> str {
         let parts = split_on(n, '.')
         var k = parts.len() - 1
@@ -1758,7 +2667,7 @@ impl Renamer {
                 },
                 None => {
                     let what = if want_type { "a type" } else { "a trait" }
-                    self.fail(t.line, t.col, t.sp, format("module '{}' does not export {} '{}' (declarations are private unless marked 'pub')", dotted_id(mid), what, name))
+                    self.fail_missing(t.line, t.col, t.sp, format("module '{}' does not export {} '{}' (declarations are private unless marked 'pub')", dotted_id(mid), what, name), mid, name)
                     return n
                 },
             }
@@ -1769,7 +2678,7 @@ impl Renamer {
 
     // -- statements --
 
-    #test(Renamer { env: ["add": "add", "inc_byte": "inc_byte", "run": "run"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/attributes.my", err: None, kinds: [:] }, block_of("{ }"))[Block { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 4 }, stmts: [] }]
+    #test(Renamer { env: ["add": "add", "inc_byte": "inc_byte", "run": "run"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/attributes.my", err: None, missed: ("", ""), kinds: [:] }, block_of("{ }"))[Block { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 4 }, stmts: [] }]
     fun block(var self, b: Block) -> Block {
         let saved = self.vals
         var out: [Stmt] = []
@@ -1778,7 +2687,7 @@ impl Renamer {
         return Block { line: b.line, col: b.col, sp: b.sp, stmts: out }
     }
 
-    #test(Renamer { env: ["add": "add", "inc_byte": "inc_byte", "run": "run"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/attributes.my", err: None, kinds: [:] }, stmt_of("return a"))[Stmt { id: 1, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 9 }, kind: StmtKind.ReturnS(Some(Expr { id: 0, line: 1, col: 8, sp: SrcSpan { sline: 1, scol: 8, eline: 1, ecol: 9 }, kind: ExprKind.Name("a") }), false) }]
+    #test(Renamer { env: ["add": "add", "inc_byte": "inc_byte", "run": "run"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/attributes.my", err: None, missed: ("", ""), kinds: [:] }, stmt_of("return a"))[Stmt { id: 1, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 9 }, kind: StmtKind.ReturnS(Some(Expr { id: 0, line: 1, col: 8, sp: SrcSpan { sline: 1, scol: 8, eline: 1, ecol: 9 }, kind: ExprKind.Name("a") }), false) }]
     fun stmt(var self, s: Stmt) -> Stmt {
         let k = match s.kind {
             StmtKind.VarDecl(kind, n, t, init) => {
@@ -1824,9 +2733,9 @@ impl Renamer {
         return Stmt { id: s.id, line: s.line, col: s.col, sp: s.sp, kind: k }
     }
 
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/type_if_cond_not_bool.my", err: None, kinds: [:] }, None)[None]
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/type_continue_outside_loop.my", err: None, kinds: [:] }, None)[None]
-    #test(Renamer { env: ["f": "f", "main": "main"], aliases: [:], exports: ["": [:]], vals: ["n"], tys: ["Self"], path: "examples/errors/type_missing_return_path.my", err: None, kinds: [:] }, None)[None]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/type_if_cond_not_bool.my", err: None, missed: ("", ""), kinds: [:] }, None)[None]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/type_continue_outside_loop.my", err: None, missed: ("", ""), kinds: [:] }, None)[None]
+    #test(Renamer { env: ["f": "f", "main": "main"], aliases: [:], exports: ["": [:]], vals: ["n"], tys: ["Self"], path: "examples/errors/type_missing_return_path.my", err: None, missed: ("", ""), kinds: [:] }, None)[None]
     fun else_tail(var self, t: Option<ElseTail>) -> Option<ElseTail> {
         return match t {
             Some(ElseTail.ElseBlock(b)) => Some(ElseTail.ElseBlock(self.block(b))),
@@ -1835,6 +2744,7 @@ impl Renamer {
         }
     }
 
+    #test(renamer_on([:], [:]), ExprOrBlock.EB_Block(block_of("{ }")))[ExprOrBlock.EB_Block(block_of("{ }"))]
     fun body(var self, b: ExprOrBlock) -> ExprOrBlock {
         return match b {
             ExprOrBlock.EB_Expr(x) => ExprOrBlock.EB_Expr(self.expr(x)),
@@ -1844,22 +2754,24 @@ impl Renamer {
 
     // -- expressions --
 
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/runtime_pop_empty.my", err: None, kinds: [:] }, [])[[]]
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/runtime_str_range_oob.my", err: None, kinds: [:] }, [])[[]]
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/type_list_empty_no_type.my", err: None, kinds: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/runtime_pop_empty.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/runtime_str_range_oob.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/type_list_empty_no_type.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
     fun exprs(var self, es: [Expr]) -> [Expr] {
         var out: [Expr] = []
         for e in es { out.push(self.expr(e)) }
         return out
     }
 
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: ["sum"], tys: ["Self"], path: "examples/loops.my", err: None, kinds: [:] }, None)[None]
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: ["n"], tys: ["Self"], path: "examples/errors/type_for_in_non_list.my", err: None, kinds: [:] }, None)[None]
-    #test(Renamer { env: ["average": "average", "main": "main"], aliases: [:], exports: ["": [:]], vals: ["xs", "sum"], tys: ["Self"], path: "examples/floats.my", err: None, kinds: [:] }, None)[None]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: ["sum"], tys: ["Self"], path: "examples/loops.my", err: None, missed: ("", ""), kinds: [:] }, None)[None]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: ["n"], tys: ["Self"], path: "examples/errors/type_for_in_non_list.my", err: None, missed: ("", ""), kinds: [:] }, None)[None]
+    #test(Renamer { env: ["average": "average", "main": "main"], aliases: [:], exports: ["": [:]], vals: ["xs", "sum"], tys: ["Self"], path: "examples/floats.my", err: None, missed: ("", ""), kinds: [:] }, None)[None]
     fun opt_expr(var self, e: Option<Expr>) -> Option<Expr> {
         return match e { Some(x) => Some(self.expr(x)), None => None }
     }
 
+    #test(renamer_on(["io": "std$io"], ["std$io": ["println": Binding { is_module: false, value: "std$io$println" }]]), expr_of("io.println"))[Expr { id: 1, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 11 }, kind: ExprKind.Name("std$io$println") }] // a module's member: its qualified name
+    #test(renamer_on([:], [:]), expr_of("(x: int) => x"))[expr_of("(x: int) => x")] // nothing to rename
     fun expr(var self, e: Expr) -> Expr {
         match e.kind {
             ExprKind.Name(n) => {
@@ -1950,7 +2862,7 @@ impl Renamer {
     // `alias.member[.field…]`: the module prefix (the longest one that names a
     // module) folds into the qualified member; what follows stays field
     // accesses. The new nodes reuse the ids of the ones they replace.
-    #test(Renamer { env: ["Account": "Account", "fetch": "fetch", "deposit_ones": "deposit_ones", "main": "main"], aliases: [:], exports: ["": [:]], vals: ["self"], tys: ["Self"], path: "examples/concurrency.my", err: None, kinds: [:] }, expr_of("-n * 2"))[None]
+    #test(Renamer { env: ["Account": "Account", "fetch": "fetch", "deposit_ones": "deposit_ones", "main": "main"], aliases: [:], exports: ["": [:]], vals: ["self"], tys: ["Self"], path: "examples/concurrency.my", err: None, missed: ("", ""), kinds: [:] }, expr_of("-n * 2"))[None]
     fun module_access(var self, e: Expr) -> Option<Expr> {
         var names: [str] = []       // field names, outermost first
         var nodes: [Expr] = []      // their GetField nodes
@@ -2006,7 +2918,7 @@ impl Renamer {
                     if b.is_module { mid = b.value } else { qualified = b.value }
                 },
                 None => {
-                    self.fail(cur.line, cur.col, cur.sp, format("module '{}' does not export '{}' (declarations are private unless marked 'pub')", dotted_id(mid), name))
+                    self.fail_missing(cur.line, cur.col, cur.sp, format("module '{}' does not export '{}' (declarations are private unless marked 'pub')", dotted_id(mid), name), mid, name)
                     return Some(e)
                 },
             }
@@ -2028,15 +2940,15 @@ impl Renamer {
 
     // -- patterns: enum and struct names --
 
-    #test(Renamer { env: ["Shape": "Shape", "f": "f", "main": "main"], aliases: [:], exports: ["": [:]], vals: ["s"], tys: ["Self"], path: "examples/errors/type_match_arms_disagree.my", err: None, kinds: [:] }, [])[[]]
-    #test(Renamer { env: ["Shape": "Shape", "f": "f", "main": "main"], aliases: [:], exports: ["": [:]], vals: ["s"], tys: ["Self"], path: "examples/errors/type_match_nonexhaustive.my", err: None, kinds: [:] }, [])[[]]
+    #test(Renamer { env: ["Shape": "Shape", "f": "f", "main": "main"], aliases: [:], exports: ["": [:]], vals: ["s"], tys: ["Self"], path: "examples/errors/type_match_arms_disagree.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
+    #test(Renamer { env: ["Shape": "Shape", "f": "f", "main": "main"], aliases: [:], exports: ["": [:]], vals: ["s"], tys: ["Self"], path: "examples/errors/type_match_nonexhaustive.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
     fun patterns(var self, ps: [Pattern]) -> [Pattern] {
         var out: [Pattern] = []
         for p in ps { out.push(self.pattern(p)) }
         return out
     }
 
-    #test(Renamer { env: ["big": "big", "size": "size", "main": "main"], aliases: [:], exports: ["": [:]], vals: ["n"], tys: ["Self"], path: "examples/errors/type_await_in_guard.my", err: None, kinds: [:] }, pattern_of("_"))[Pattern { id: 0, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 2 }, kind: PatternKind.PWild }]
+    #test(Renamer { env: ["big": "big", "size": "size", "main": "main"], aliases: [:], exports: ["": [:]], vals: ["n"], tys: ["Self"], path: "examples/errors/type_await_in_guard.my", err: None, missed: ("", ""), kinds: [:] }, pattern_of("_"))[Pattern { id: 0, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 2 }, kind: PatternKind.PWild }]
     fun pattern(var self, p: Pattern) -> Pattern {
         let k = match p.kind {
             PatternKind.PLit(x) => PatternKind.PLit(self.expr(x)),
@@ -2146,11 +3058,12 @@ fun check_packages(packages: [(str, str)]) -> Result<[(str, str)], Report> {
     var names: [str] = []
     for pkg in packages {
         let (name, dir) = pkg
-        if name == "std" { return Err(list_error("a package cannot be named 'std': it is the standard library")) }
+        if is_reserved_name(name) { return Err(list_error(format("a package cannot be named '{}': it is {}", name, library_words(name)))) }
         if !valid_package_name(name) { return Err(list_error(format("invalid package name '{}'", name))) }
         if has(names, name) { return Err(list_error(format("package '{}' is given twice", name))) }
         if dir == "" { return Err(list_error(format("package '{}' has no directory", name))) }
-        if !is_dir(dir) { return Err(list_error(format("package '{}': '{}' is not a directory", name, dir))) }
+        // (with `/` on Windows, as every path a message names, D311)
+        if !is_dir(dir) { return Err(list_error(format("package '{}': '{}' is not a directory", name, slashed(dir)))) }
         names.push(name)
         out.push((name, normalize(dir)))
     }
@@ -2195,7 +3108,7 @@ pub fun load_program_opts(entry: str, opts: LoadOptions) -> Result<Loaded, Repor
 }
 
 fun load_linked(entry: str, opts: LoadOptions) -> Result<Loaded, Report> {
-    let e = normalize(entry)
+    let e = on_disk(normalize(entry))
     var stdlib = ""
     if opts.stdlib_root != "" { stdlib = normalize(opts.stdlib_root) }
     var project_root = dirname(e)
@@ -2211,6 +3124,7 @@ fun load_linked(entry: str, opts: LoadOptions) -> Result<Loaded, Report> {
     if stdlib != "" && !is_std_module(e, stdlib) { files = ld.implicit_files()? }
     for f in files { ld.lazy[f] = true }
     ld.load(e)?
+    files = ld.without_unused_float(files)
     let implicit = ld.load_implicit(files)?
     // the runtime's functions in Myla (MYLA-162), compiled where a program
     // uses them: the standard library's, else the copy the tools carry
@@ -2247,7 +3161,7 @@ fun load_linked(entry: str, opts: LoadOptions) -> Result<Loaded, Report> {
     var lazy_ids: [int32: bool] = [:]
     for k in merge_order(ld.modules.len() as int32, implicit) {
         let m = ld.modules[k]
-        var r = Renamer { env: decl_env(m.bindings), aliases: module_env(m.bindings), exports: exports, vals: [], tys: [], path: m.path, err: None, kinds: kinds }
+        var r = Renamer { env: decl_env(m.bindings), aliases: module_env(m.bindings), exports: exports, vals: [], tys: [], path: m.path, err: None, missed: ("", ""), kinds: kinds }
         if m.sites.len() > 0 {
             // the bodies left unparsed, renamed in this scope once read
             lazy.renamers[k] = r
@@ -2280,9 +3194,23 @@ fun load_linked(entry: str, opts: LoadOptions) -> Result<Loaded, Report> {
             // a program's own `std/raw.my` has too (MYLA-584)
             if in_std && is_fun(d) { std_impls[d.id] = DeclOrigin { module: dotted_id(m.id), path: m.path, implicit: is_implicit, lazy: may_wait } }
             if entry_std != "" && tested && is_fun(d) { std_impls[d.id] = DeclOrigin { module: entry_std, path: m.path, implicit: false, lazy: false } }
-            decls.push(r.decl(d, m.id))
+            // only the entry's entry point is the program's (MYLA-1191)
+            decls.push(r.decl(if tested { d } else { without_main(d) }, m.id))
         }
-        match r.err { Some(e) => { return Err(e) }, None => {} }
+        match r.err {
+            Some(e) => {
+                var out = e
+                if r.missed.0 != "" {
+                    var t = 0
+                    while t < ld.modules.len() {
+                        if ld.modules[t].id == r.missed.0 { out.notes = ld.shadow_notes(t, r.missed.1) }
+                        t += 1
+                    }
+                }
+                return Err(out)
+            },
+            None => {},
+        }
     }
     var bodies = no_lazy_bodies()
     if lazy.bodies.len() > 0 {
@@ -2290,10 +3218,12 @@ fun load_linked(entry: str, opts: LoadOptions) -> Result<Loaded, Report> {
         // a native build has tasks where an `async let` is in any body
         // loaded, read or not, as when every body was read (D90, MYLA-413)
         let tasks = if opts.runtime { lazy.task_line() } else { 0 }
-        bodies = LazyBodies { ids: lazy_ids, keys: lazy.keys, parse: (key: int64) => table.read(key), task_line: tasks }
+        bodies = LazyBodies { ids: lazy_ids, keys: lazy.keys, parse: (key: int64) => table.read(key), task_line: tasks, files: [] }
         // the oracle of the lazy load (MYLA-552): every body read now
         if eager_bodies() { decls = read_every_body(decls, bodies) }
     }
+    // each declaration's file, which the checker's notes name (D257)
+    for sp in ld.spans { bodies.files.push((sp.first_id, sp.path)) }
     return Ok(Loaded { decls: decls, next_id: ld.next_id, spans: ld.spans, std_impls: std_impls, bodies: bodies })
 }
 

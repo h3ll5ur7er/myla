@@ -1,0 +1,2 @@
+(fun "bad" [] (tref "int8" []) (block [(return (binary "<<" (int 1 "i8" false) (int 9 nil false)))]) [] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

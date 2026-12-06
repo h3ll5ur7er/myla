@@ -51,14 +51,24 @@ pub struct Token {
     big: str,        // an INT value of 2^63 or more in decimal (MYLA-73); "" otherwise
 }
 
-// The reserved words, as keyword_kind recognises them (the grammar tool
-// checks that grammar/myla.ebnf uses each of them, MYLA-77).
+// The reserved words, as keyword_kind recognises them: the same list as
+// `@keywords` in grammar/myla.ebnf, which is the reference (MYLA-583, D337;
+// the grammar tool and test_grammar check both directions, and how to add
+// one is in tests/burn/test_grammar.py's docstring).
 #test()[["let", "var", "fun", "return", "become", "actor", "async", "await", "struct", "enum", "impl", "trait", "self", "match", "typealias", "as", "pub", "import", "from", "const", "break", "continue", "if", "else", "while", "for", "in", "true", "false", "bool", "str", "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64"]]
 pub fun keywords() -> [str] {
     return ["let", "var", "fun", "return", "become", "actor", "async", "await", "struct", "enum", "impl", "trait", "self", "match",
             "typealias", "as", "pub", "import", "from", "const", "break", "continue", "if", "else",
             "while", "for", "in", "true", "false", "bool", "str", "int8", "int16", "int32",
             "int64", "uint8", "uint16", "uint32", "uint64"]
+}
+
+// The soft keywords: identifiers the parser recognises in place (`defer`
+// before a statement's block, D135), the words of `@soft` in
+// grammar/myla.ebnf (MYLA-583). A name may still be spelt so.
+#test()[["defer"]]
+pub fun soft_keywords() -> [str] {
+    return ["defer"]
 }
 
 // Whether keywords() and keyword_kind agree: each word is a keyword whose

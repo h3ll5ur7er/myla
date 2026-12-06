@@ -1,0 +1,117 @@
+// The loop of a preview (MYLA-1263, MYLA-1264) driven in process, as
+// `myla preview`'s host drives it (lib/ui/host.my): commands posted and the
+// bell rung, frames and trees shown. On both runners (the window is small:
+// the interpreter paints slowly).
+
+import std.task as task
+import std.test as t
+from std.task import Group, Notifier
+from std.window import Event, Button
+import ui
+from ui import Model, Context, Job, View, Semantic, vstack, text, button
+from ui.preview import Session, Command, Shown, serve_model
+
+enum Msg {
+    Inc
+}
+
+struct Count {
+    n: int,
+}
+
+impl Model<Msg, ()> for Count {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        self.n += 1
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 2) {
+            text(f"{self.n}")
+                .id("n")
+            button("+", cx.send(.Inc))
+                .id("inc")
+        }
+    }
+}
+
+// The next thing the preview showed.
+async fun next(shown: task.Channel<Shown>) -> Shown {
+    return match await shown.recv() {
+        Some(x) => x
+        None => panic("the preview showed nothing more")
+    }
+}
+
+// The element of id `id` in the tree the preview showed next.
+async fun element(shown: task.Channel<Shown>, id: str) -> Semantic {
+    match await next(shown) {
+        Tree(ns) => {
+            for s in ns {
+                if s.id == id {
+                    return s
+                }
+            }
+            panic(f"no element #{id}")
+        }
+        Frame(img, r, k) => { panic("a frame, not a tree") }
+        Pointer(c) => { return await element(shown, id) }
+    }
+    unreachable()
+}
+
+async fun post(commands: task.Channel<Command>, bell: Notifier, cs: [Command]) {
+    for c in cs {
+        let r = await commands.send(c)
+    }
+    bell.notify_all()
+}
+
+#test
+async fun a_preview_paints_then_answers_its_host() {
+    let commands: task.Channel<Command> = task.unbounded()
+    let shown: task.Channel<Shown> = task.unbounded()
+    let bell = task.notifier()
+    let s = Session { commands: commands, bell: bell, faces: ui.typeface(None), theme: ui.light(), own_theme: false, width: 120,
+                      height: 80, scale: 1.0, show: async (x: Shown) => {
+                          let r = await shown.send(x)
+                      } }
+    let first: [Msg] = []
+    let done = await task.group(async (g: Group<()>) => {
+        let id = await g.spawn(async () => {
+            await serve_model<Count, Msg, ()>(Count { n: 0 }, (), first, s)
+        })
+        // the whole picture first
+        match await next(shown) {
+            Frame(img, r, k) => {
+                t.expect_eq(img.width, 120)
+                t.expect(r.x == 0 && r.y == 0 && r.w == 120 && r.h == 80)
+            }
+            Tree(ns) => { t.fail("a tree before the first frame") }
+            Pointer(_) => { t.fail("a cursor before the first frame") }
+        }
+        await post(commands, bell, [Command.Tree])
+        let inc = await element(shown, "inc")
+        let x = inc.rect.x + inc.rect.width / 2.0
+        let y = inc.rect.y + inc.rect.height / 2.0
+        await post(commands, bell, [Command.Input(Event.PointerMove(x, y)), Command.Input(Event.PointerButton(Button.Left, true, x, y)),
+                                    Command.Input(Event.PointerButton(Button.Left, false, x, y)), Command.Tree])
+        t.expect_eq((await element(shown, "n")).label, "1")
+        // the press's frame: the damage only
+        match await next(shown) {
+            Frame(img, r, k) => {
+                t.expect(r.w * r.h < 120 * 80)
+            }
+            Tree(ns) => { t.fail("a tree, not the press's frame") }
+            Pointer(_) => { t.fail("a cursor over a button") }
+        }
+        // a theme: all of it again
+        await post(commands, bell, [Command.Retheme(ui.dark())])
+        match await next(shown) {
+            Frame(img, r, k) => { t.expect(r.w == 120 && r.h == 80) }
+            Tree(ns) => { t.fail("a tree, not the theme's frame") }
+            Pointer(_) => { t.fail("a cursor, not the theme's frame") }
+        }
+        await post(commands, bell, [Command.Quit])
+    })
+}

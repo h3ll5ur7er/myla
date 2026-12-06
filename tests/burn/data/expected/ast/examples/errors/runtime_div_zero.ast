@@ -1,0 +1,2 @@
+(fun "ratio" [(param "a" (tref "int" [])) (param "b" (tref "int" []))] (tref "int" []) (block [(return (binary "/" (name "a") (name "b")))]) [] [] nil false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (name "ratio") [(int 7 nil false) (int 0 nil false)])]))]) [] [] nil false)

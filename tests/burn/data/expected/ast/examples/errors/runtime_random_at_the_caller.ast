@@ -1,0 +1,2 @@
+(import (ipath 0 ["std" "random"]) nil "random" false)
+(fun "main" [] nil (block [(vardecl "var" "r" nil (call (getfield (name "random") "seeded") [(int 1 "u64" false)])) (vardecl "let" "x" nil (call (getfield (name "r") "int_in") [(int 3 nil false) (int 3 nil false)]))]) [] [] nil false)

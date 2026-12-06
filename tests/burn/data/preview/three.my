@@ -1,0 +1,26 @@
+// Three previews for `myla preview --list` (MYLA-1264): a view with no
+// arguments, a titled view, a model at scale 2. gallery.my's previews don't
+// count here: only the entry file's do.
+
+import ui
+from ui import View, text
+from .gallery import card, form
+
+#preview
+fun plain() -> View {
+    return text("plain")
+}
+
+#preview("Titled", width: 200)
+fun titled() -> ui.View {
+    return card("Titled")
+}
+
+pub fun helper() -> int {
+    return 2
+}
+
+#preview(height: 90, scale: 2)
+fun model_one() -> ui.Preview {
+    return ui.preview(form(), ())
+}

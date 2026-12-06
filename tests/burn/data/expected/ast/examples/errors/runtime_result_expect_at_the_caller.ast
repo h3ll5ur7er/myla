@@ -1,0 +1,2 @@
+(import (ipath 0 ["std" "num"]) nil "num" false)
+(fun "main" [] nil (block [(vardecl "let" "port" nil (call (getfield (call (getfield (name "num") "parse_int32") [(str "80a")]) "expect") [(str "the port is a number")])) (exprstmt (call (name "print") [(name "port")]))]) [] [] nil false)

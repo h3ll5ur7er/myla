@@ -1,0 +1,119 @@
+// The time of a drag's frame (MYLA-1304): the controls' gallery card of
+// tests/ui/gallery_bench.my (without its shadow) made draggable, moved
+// across a window of 400 by 300 points at scale 2 (800 by 600 pixels)
+// beside a drop target, with the test font; each step a pointer move
+// (the event: the drag's target found) and a frame (rebuild, layout, the
+// picture above everything placed, the damage painted). And the same for
+// a frame painted whole, for comparison. Natively, from the repository's
+// root:
+//
+//     build/myla build tests/ui/dnd_bench.my --stdlib lib -o /tmp/db && /tmp/db
+
+import std.time as time
+import std.font as font
+import std.fs as fs
+import ui
+from std.window import Event, Button
+from ui import Model, Context, Job, View, vstack, hstack, text, button, divider, spacer, toggle, text_field, slider, circle, rounded, light
+from ui.app import Runtime, runtime
+
+enum GMsg { Dark(bool), Name(str), Volume(float), Press, Dropped }
+
+struct Gallery {
+    dark: bool,
+    name: str,
+    volume: float,
+    presses: int,
+}
+
+impl Model<GMsg, ()> for Gallery {
+    fun update(var self, msg: GMsg, cx: Context<GMsg, ()>) -> [Job] {
+        match msg {
+            Dark(b) => { self.dark = b }
+            Name(s) => { self.name = s }
+            Volume(v) => { self.volume = v }
+            Press => { self.presses += 1 }
+            Dropped => {}
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<GMsg, ()>) -> View {
+        let card = vstack(spacing: 10, alignment: .Leading) {
+            text("Settings")
+                .font(.Title)
+            toggle("Dark mode", cx.bind(self.dark, GMsg.Dark))
+            text_field("Your name", cx.bind(self.name, GMsg.Name))
+            slider(cx.bind(self.volume, GMsg.Volume), max: 10.0)
+            divider()
+            hstack {
+                circle().foreground(.Accent).frame(width: 10, height: 10)
+                text(f"{self.presses} presses").font(.Caption).foreground(.SecondaryText)
+                spacer()
+                button("Press", cx.send(.Press))
+            }
+        }
+        .padding(16)
+        .frame(width: 240, alignment: .TopLeading)
+        .background(.Surface)
+        .corner_radius(10)
+        return hstack(spacing: 12, alignment: .Top) {
+            card.draggable("card", "settings")
+            rounded(10)
+                .foreground(.Control)
+                .frame(width: 120, height: 260)
+                .drop_target(accepts: (p) => true, on_drop: (p, at) => cx.send(.Dropped))
+        }
+        .padding(12)
+        .fill(alignment: .TopLeading)
+    }
+}
+
+fun sorted_ms(xs: [int64]) -> [int64] {
+    return xs.sorted()
+}
+
+fun ms(ns: int64) -> str {
+    return f"{(ns as float) / 1000000.0:.2} ms"
+}
+
+#main
+async fun main() {
+    let bytes = fs.read_bytes(ui.TEST_FONT).expect("the test font")
+    let f = font.parse(bytes, 0).expect("a font")
+    var rt: Runtime<Gallery, GMsg, ()> = runtime(Gallery { dark: false, name: "Ada", volume: 3.0, presses: 0 }, (), light(), Some(f), 800, 600, 2.0)
+    let (first, _) = rt.frame()
+    // pressed on the card's title, and moved past the slop
+    await rt.event(Event.PointerMove(60.0, 60.0))
+    await rt.event(Event.PointerButton(Button.Left, true, 60.0, 60.0))
+    await rt.event(Event.PointerMove(80.0, 60.0))
+    let (second, _) = rt.frame()
+    var steps: [int64] = []
+    var painted: [int] = []
+    for i in 0..60 {
+        let x = 80.0 + ((i % 30) as float) * 20.0
+        let y = 60.0 + ((i % 7) as float) * 30.0
+        let t0 = time.now_ns()
+        await rt.event(Event.PointerMove(x, y))
+        let (img, rs) = rt.frame()
+        steps.push(time.now_ns() - t0)
+        var n = 0
+        for r in rs {
+            n += r.w * r.h
+        }
+        painted.push(n)
+    }
+    var whole: [int64] = []
+    for i in 0..20 {
+        rt.full = true
+        rt.look_dirty = true
+        let t0 = time.now_ns()
+        let (img, rs) = rt.frame()
+        whole.push(time.now_ns() - t0)
+    }
+    let s = sorted_ms(steps)
+    let w = sorted_ms(whole)
+    var px = painted.sorted()
+    print(f"a drag's step (event, rebuild, layout, damage painted): median {ms(s[s.len() / 2])}, best {ms(s[0])}, worst {ms(s[^1])}; median pixels painted {px[px.len() / 2]} of 480000")
+    print(f"the same frame painted whole: median {ms(w[w.len() / 2])}, best {ms(w[0])}")
+}

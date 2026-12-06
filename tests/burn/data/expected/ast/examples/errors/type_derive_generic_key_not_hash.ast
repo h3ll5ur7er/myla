@@ -1,0 +1,3 @@
+(struct "Tag" [(field "n" (tref "int" []))] [(attr "derive" [(name "Eq")] nil)] [] false)
+(struct "Cell" [(field "at" (ttype [(tref "int" []) (tref "int" [])])) (field "value" (tref "T" []))] [(attr "derive" [(name "Eq") (name "Hash")] nil)] [(tp "T" [])] false)
+(fun "main" [] nil (block [(vardecl "var" "seen" (mtype (tref "Cell" [(tref "Tag" [])]) (tref "bool" [])) (map [])) (exprstmt (call (name "print") [(call (getfield (name "seen") "len") [])]))]) [] [] nil false)

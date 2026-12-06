@@ -1,0 +1,8 @@
+FUN 3 1 "fun" end=3:4
+IDENT 3 5 "print" end=3:10
+LPAREN 3 10 "(" end=3:11
+RPAREN 3 11 ")" end=3:12
+LBRACE 3 13 "{" end=3:14
+NEWLINE 4 1 "\\n" end=4:1
+RBRACE 4 1 "}" end=4:2
+EOF 5 1 "" end=5:1

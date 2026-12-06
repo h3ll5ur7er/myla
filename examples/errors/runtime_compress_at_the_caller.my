@@ -1,0 +1,10 @@
+//~ runtime error: compress.inflate: max_output -1 is below 0
+//~ native: runtime error: compress.inflate: max_output -1 is below 0
+//~ span: compress.inflate([], -1)
+// A mistake in the call of std.compress points at the call, not into the
+// library (`#track_caller`, MYLA-628).
+import std.compress as compress
+
+fun main() {
+    let r = compress.inflate([], -1)
+}

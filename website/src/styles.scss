@@ -19,7 +19,7 @@
   // text
   --text: #e8e9f3;
   --text-muted: #a2a5bd;
-  --text-faint: #6d7090;
+  --text-faint: #7a7e9f; // 4.8:1 on --bg-raised, WCAG AA (MYLA-799)
   // brand: hyperspace, from magenta through violet to cyan
   --magenta: #ff4ecd;
   --violet: #8b5cf6;
@@ -73,7 +73,7 @@
   --border-strong: rgba(20, 16, 60, 0.2);
   --text: #16142b;
   --text-muted: #504d6e;
-  --text-faint: #7f7c9c;
+  --text-faint: #6b6888; // 4.6:1 on --bg-sunken
   --accent: #7c3aed;
   --accent-strong: #6d28d9;
   --accent-soft: rgba(124, 58, 237, 0.1);

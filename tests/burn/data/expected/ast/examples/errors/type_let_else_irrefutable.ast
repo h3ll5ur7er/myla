@@ -1,0 +1,2 @@
+(enum "One" [(variant "Only" [(tref "int" [])])] [] [] false)
+(fun "main" [] nil (block [(exprstmt (match (call (getfield (name "One") "Only") [(int 3 nil false)]) [(arm (penum nil "Only" [(pbind "v")] true) nil (block [(exprstmt (call (name "print") [(name "v")]))])) (arm (pbind "%letelse") nil (block [(return nil)]))]))]) [] [] nil false)

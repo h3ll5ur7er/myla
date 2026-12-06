@@ -1,0 +1,37 @@
+type error: '#preview' stands on a function without parameters: 'with_count' takes 1
+  --> examples/errors/type_preview_where_it_cannot_stand.my:15:1
+   |
+15 | #preview
+   | ^^^^^^^^
+
+type error: '#preview' can't stand on an async function
+  --> examples/errors/type_preview_where_it_cannot_stand.my:20:1
+   |
+20 | #preview
+   | ^^^^^^^^
+
+type error: attribute '#preview' cannot be applied to a generic function (it has no single concrete instantiation)
+  --> examples/errors/type_preview_where_it_cannot_stand.my:25:1
+   |
+25 | #preview
+   | ^^^^^^^^
+
+type error: attribute '#preview' may only be applied to functions
+  --> examples/errors/type_preview_where_it_cannot_stand.my:30:1
+   |
+30 | #preview
+   | ^^^^^^^^
+
+type error: '#preview' is given twice: a function is one preview
+  --> examples/errors/type_preview_where_it_cannot_stand.my:36:1
+   |
+36 | #preview("Again")
+   | ^^^^^^^^^^^^^^^^^
+
+type error: attribute '#preview' can't be applied to a method (a method takes only '#test', '#allow' and '#track_caller')
+  --> examples/errors/type_preview_where_it_cannot_stand.my:42:5
+   |
+42 |     #preview
+   |     ^^^^^^^^
+
+error: aborting due to 6 previous errors

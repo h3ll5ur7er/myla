@@ -1,0 +1,443 @@
+// The host of `myla preview` (MYLA-1264, the proposed D365; the protocol is
+// docs/Project/Editor-plan.md's, version 1; docs/Architecture/UI.md,
+// "Previews and the host"). The program `myla preview` builds is the file
+// with a generated `#main` that calls `serve` with the file's previews.
+//
+// `serve` writes `hello`, then runs the preview shown (`preview.my`'s
+// loop) on a headless window it owns, while a task of its own reads the
+// standard input a line at a time: each line, a JSON object, becomes
+// commands posted to the loop, which wakes on the session's notifier as
+// it does on the inbox's posts (D361). After each frame that painted, a
+// `frame` line goes out: the union of the frame's damage as a PNG, in
+// base64. The input's end or `{"quit": true}` ends the process with 0; a
+// runtime error ends it as any program's does, and `myla preview`, which
+// reads the program's stderr, reports it as an `error` line.
+//
+// This is the core of the testing plan's automation server: the commands
+// are the events a user makes, the answers what a user sees.
+
+import std.io as io
+import std.json as json
+import std.png as png
+import std.encoding as encoding
+import std.task as task
+import std.process as process
+import std.num as num
+import std.fs as fs
+from std.ioerror import IoError
+from std.json import Json
+from std.task import Group, Notifier
+from std.window import Event, Key, Button, Modifiers, Cursor, modifiers, no_modifiers, key_of_name
+from std.image import Image8
+import std.image as image
+from .theme import Theme, light, dark
+from .app import file_typeface
+from .fonts import Typeface, carried
+from .events import Semantic
+from .preview import Preview, Session, Command, Shown
+
+// The protocol's version, which `hello` says.
+pub const PROTOCOL: int = 1
+
+// A size a preview gets when neither its attribute nor its `Preview` asks
+// for one: `ui.test`'s.
+const DEFAULT_WIDTH: int = 320
+const DEFAULT_HEIGHT: int = 240
+
+// A preview of the file, as the generated main hands it over: its name, its
+// attribute's `width:`, `height:` and `scale:` (0: not given), and the
+// function that makes it.
+pub struct Entry {
+    name: str,
+    width: int,
+    height: int,
+    scale: float,
+    make: () -> Preview,
+}
+
+pub fun entry(name: str, width: int, height: int, scale: float, make: () -> Preview) -> Entry {
+    return Entry { name: name, width: width, height: height, scale: scale, make: make }
+}
+
+// The value after the flag `flag` in `argv`, "" when there is none.
+#test(["p", "--only", "a", "--font", "f.ttf"], "--font")["f.ttf"]
+#test(["p", "--only"], "--only")[""]
+fun flag_value(argv: [str], flag: str) -> str {
+    var i = 1
+    while i + 1 < argv.len() {
+        if argv[i] == flag {
+            return argv[i + 1]
+        }
+        i += 1
+    }
+    return ""
+}
+
+// The first of `a`, `b` above 0, else `c`.
+#test(0, 5, 9)[5]
+#test(3, 5, 9)[3]
+#test(0, 0, 9)[9]
+fun first_set(a: int, b: int, c: int) -> int {
+    return if a > 0 { a } else if b > 0 { b } else { c }
+}
+
+// The faces a preview draws with: the file `path` names (`--font`), else
+// the font the tools carry, as `ui.run` takes it (MYLA-1283): a preview's
+// picture is the same on every machine.
+fun preview_faces(path: str) -> Typeface {
+    if path.len() > 0 {
+        if let Some(t) = file_typeface(path) {
+            return t
+        }
+        io.eprintln(f"myla preview: no font in {path}: the carried font is used")
+    }
+    return carried()
+}
+
+// The file's previews served (the generated main's entry): the one
+// `--only` names, else the first, with the font `--font` names. `listing`
+// is the previews as `myla preview --list` gives them, which `hello`
+// repeats.
+pub async fun serve(listing: str, entries: [Entry]) {
+    let argv = process.args()
+    let only = flag_value(argv, "--only")
+    var k = 0
+    if only.len() > 0 {
+        k = -1
+        for i in 0..entries.len() {
+            if entries[i].name == only {
+                k = i
+            }
+        }
+    }
+    if k < 0 || k >= entries.len() {
+        io.eprintln(f"myla preview: no preview named '{only}'")
+        process.exit(1)
+    }
+    let e = entries[k]
+    let make = e.make
+    let p = make()
+    let width = first_set(e.width, p.width, DEFAULT_WIDTH)
+    let height = first_set(e.height, p.height, DEFAULT_HEIGHT)
+    let scale = if e.scale > 0.0 { e.scale } else if p.scale > 0.0 { p.scale } else { 1.0 }
+    say(hello_line(listing, e.name))
+    let commands: task.Channel<Command> = task.unbounded()
+    let bell = task.notifier()
+    let s = Session { commands: commands, bell: bell, faces: preview_faces(flag_value(argv, "--font")),
+                      theme: p.theme.unwrap_or(light()), own_theme: p.theme.is_some(), width: width, height: height,
+                      scale: scale, show: async (x: Shown) => { show_line(x) } }
+    let run = p.run
+    // the lines that came before the first frame count for it (a panel's
+    // theme and size, written as it starts the process)
+    var input = io.stdin()
+    var open = true
+    while open && input.ready(0) {
+        open = await take_line(input.read_line(), commands, bell)
+    }
+    await task.group(async (g: Group<()>) => {
+        if open {
+            let reader = await g.spawn(async () => { await read_commands(input, commands, bell) })
+        }
+        let watcher = await g.spawn(async () => { await watch_parent() })
+        await run(s)
+        // the reader may wait for input that never comes
+        process.exit(0)
+    })
+}
+
+// The standard input's lines read by `input` as commands and posted to the
+// loop, which is woken; its end is `Quit`.
+async fun read_commands(start: io.Reader, commands: task.Channel<Command>, bell: Notifier) {
+    var input = start
+    var open = true
+    while open {
+        open = await take_line(await input.read_line_async(), commands, bell)
+    }
+}
+
+// A line read, `r`, posted as its commands and the loop woken; a line that
+// is no command said on stderr; the input's end (or a failed read) posted
+// as `Quit`: whether the input goes on.
+async fun take_line(r: Result<Option<str>, IoError>, commands: task.Channel<Command>, bell: Notifier) -> bool {
+    match r {
+        Ok(Some(line)) => {
+            match commands_of(line.trim()) {
+                Ok(cs) => {
+                    for c in cs {
+                        let sent = await commands.send(c)
+                    }
+                    bell.notify_all()
+                }
+                Err(why) => { io.eprintln(f"myla preview: {why}, in the line {line}") }
+            }
+            return true
+        }
+        _ => {
+            let sent = await commands.send(Command.Quit)
+            bell.notify_all()
+            return false
+        }
+    }
+}
+
+// The process ended once its parent has (`myla preview`, killed): a look a
+// second at the parent's id, which changes when it ends (Linux's /proc; a
+// system without it isn't watched).
+async fun watch_parent() {
+    let first = parent_id()
+    if first <= 1 {
+        return
+    }
+    while true {
+        await task.sleep(1000)
+        if parent_id() != first {
+            process.exit(0)
+        }
+    }
+}
+
+// The parent process's id, -1 where /proc doesn't tell it.
+fun parent_id() -> int64 {
+    let Ok(stat) = fs.read_to_string("/proc/self/stat") else {
+        return -1
+    }
+    // past the command's name, which may hold spaces: the state, the parent
+    let close = stat.rfind(")").unwrap_or(-1)
+    if close < 0 {
+        return -1
+    }
+    let fields = stat[close + 1:].trim().split(" ")
+    if fields.len() < 2 {
+        return -1
+    }
+    return num.parse_int(fields[1]).unwrap_or(-1)
+}
+
+// --- the input -------------------------------------------------------------------
+
+// The commands of a line of the protocol (version 1); an empty line has
+// none; else why it isn't one.
+#test("{\"tree\": true}")[Ok([Command.Tree])]
+#test("{\"quit\": true}")[Ok([Command.Quit])]
+#test("{\"redraw\": true}")[Ok([Command.Redraw])]
+#test("{\"pointer\": \"move\", \"x\": 1, \"y\": 2, \"mods\": \"\"}")[Ok([Command.Input(Event.PointerMove(1.0, 2.0))])]
+#test("{\"text\": \"a\"}")[Ok([Command.Input(Event.Text("a"))])]
+#test("{\"pointer\": \"move\", \"x\": 3, \"y\": 4.5}")[Ok([Command.Input(Event.PointerMove(3.0, 4.5))])]
+#test("{\"pointer\": \"down\", \"x\": 3, \"y\": 4, \"button\": \"right\"}")[Ok([Command.Input(Event.PointerMove(3.0, 4.0)), Command.Input(Event.PointerButton(Button.Right, true, 3.0, 4.0))])]
+#test("{\"key\": \"Tab\", \"mods\": \"shift\", \"down\": false}")[Ok([Command.Input(Event.Key(Key.Tab, modifiers(true, false, false, false), false))])]
+#test("{\"key\": \"a\"}")[Ok([Command.Input(Event.Key(Key.Char('a'), no_modifiers(), true)), Command.Input(Event.Key(Key.Char('a'), no_modifiers(), false))])]
+#test("{\"scroll\": {\"x\": 1, \"y\": 2, \"dx\": 0, \"dy\": -3}}")[Ok([Command.Input(Event.PointerMove(1.0, 2.0)), Command.Input(Event.Scroll(0.0, -3.0))])]
+#test("{\"resize\": {\"width\": 300, \"height\": 200}}")[Ok([Command.Resize(300, 200, 0.0)])]
+#test("")[Ok([])]
+#test("{\"key\": \"nokey\"}")[Err("no key 'nokey'")]
+#test("{\"warp\": 1}")[Err("not a command of protocol 1")]
+#test("[1")[Err("not JSON: Expecting ',' delimiter")]
+pub fun commands_of(line: str) -> Result<[Command], str> {
+    if line.len() == 0 {
+        return Ok([])
+    }
+    let j = match json.parse(line) {
+        Ok(v) => v
+        Err(e) => { return Err(f"not JSON: {e.message()}") }
+    }
+    if let Some(kind) = json.field(j, "pointer") {
+        let x = number(j, "x")?
+        let y = number(j, "y")?
+        let at = Command.Input(Event.PointerMove(x, y))
+        return match kind.as_str().unwrap_or("") {
+            "move" => Ok([at])
+            "down" => Ok([at, Command.Input(Event.PointerButton(button_of(j)?, true, x, y))])
+            "up" => Ok([at, Command.Input(Event.PointerButton(button_of(j)?, false, x, y))])
+            _ => Err("a pointer is \"move\", \"down\" or \"up\"")
+        }
+    }
+    if let Some(sc) = json.field(j, "scroll") {
+        let x = number(sc, "x")?
+        let y = number(sc, "y")?
+        return Ok([Command.Input(Event.PointerMove(x, y)), Command.Input(Event.Scroll(number(sc, "dx")?, number(sc, "dy")?))])
+    }
+    if let Some(kj) = json.field(j, "key") {
+        let name = kj.as_str().unwrap_or("")
+        let Some(k) = key_of(name) else {
+            return Err(f"no key '{name}'")
+        }
+        let m = mods_of(j)?
+        return match json.field(j, "down") {
+            Some(d) => Ok([Command.Input(Event.Key(k, m, d.as_bool().unwrap_or(true)))])
+            None => Ok([Command.Input(Event.Key(k, m, true)), Command.Input(Event.Key(k, m, false))])
+        }
+    }
+    if let Some(t) = json.field(j, "text") {
+        return Ok([Command.Input(Event.Text(t.as_str().unwrap_or("")))])
+    }
+    if let Some(r) = json.field(j, "resize") {
+        let w = number(r, "width")?
+        let h = number(r, "height")?
+        let k = match json.field(r, "scale") {
+            Some(v) => v.as_float().unwrap_or(0.0)
+            None => 0.0
+        }
+        if w < 1.0 || h < 1.0 || w > 8192.0 || h > 8192.0 || k < 0.0 || k > 8.0 {
+            return Err("a resize is 1 to 8192 points a side, at a scale up to 8")
+        }
+        return Ok([Command.Resize(w as int, h as int, k)])
+    }
+    if let Some(t) = json.field(j, "theme") {
+        return match t.as_str().unwrap_or("") {
+            "light" => Ok([Command.Retheme(light())])
+            "dark" => Ok([Command.Retheme(dark())])
+            _ => Err("a theme is \"light\" or \"dark\"")
+        }
+    }
+    if json.field(j, "tree").is_some() {
+        return Ok([Command.Tree])
+    }
+    if json.field(j, "redraw").is_some() {
+        return Ok([Command.Redraw])
+    }
+    if json.field(j, "quit").is_some() {
+        return Ok([Command.Quit])
+    }
+    return Err("not a command of protocol 1")
+}
+
+// The number `j` has as `name`.
+fun number(j: Json, name: str) -> Result<float, str> {
+    return match json.field(j, name) {
+        Some(v) => match v.as_float() {
+            Some(f) => Ok(f)
+            None => Err(f"'{name}' is a number")
+        }
+        None => Err(f"no '{name}'")
+    }
+}
+
+// A key by std.window's name of it (`key_name`: `tab`, `enter`, `a`,
+// `space`, `f5`); a name longer than a character in any case (`Tab`).
+#test("Tab")[Some(Key.Tab)]
+#test("A")[Some(Key.Char('A'))]
+#test("PageDown")[Some(Key.PageDown)]
+#test("F5")[Some(Key.F(5))]
+fun key_of(name: str) -> Option<Key> {
+    if name.chars().len() == 1 {
+        return key_of_name(name)
+    }
+    return key_of_name(name.to_lower())
+}
+
+// The pointer's button `j` names (std.window's names: `left`, `middle`,
+// `right`, `back`, `forward`); `left` when it names none.
+fun button_of(j: Json) -> Result<Button, str> {
+    let name = match json.field(j, "button") {
+        Some(b) => b.as_str().unwrap_or("")
+        None => "left"
+    }
+    return match name {
+        "left" => Ok(Button.Left)
+        "middle" => Ok(Button.Middle)
+        "right" => Ok(Button.Right)
+        "back" => Ok(Button.Back)
+        "forward" => Ok(Button.Forward)
+        _ => Err(f"no button '{name}'")
+    }
+}
+
+// The modifiers `j` holds as `mods`, as std.window's text form writes them
+// (`ctrl+shift`; `control` and `cmd` too); none without.
+#test(Json.Object([("mods", Json.Str("ctrl+alt"))]))[Ok(modifiers(false, true, true, false))]
+#test(Json.Object([]))[Ok(no_modifiers())]
+#test(Json.Object([("mods", Json.Str("hyper"))]))[Err("no modifier 'hyper'")]
+fun mods_of(j: Json) -> Result<Modifiers, str> {
+    let text = match json.field(j, "mods") {
+        Some(m) => m.as_str().unwrap_or("")
+        None => ""
+    }
+    var m = no_modifiers()
+    if text.len() == 0 {
+        return Ok(m)
+    }
+    for part in text.split("+") {
+        match part.to_lower() {
+            "shift" => { m.shift = true }
+            "ctrl" | "control" => { m.ctrl = true }
+            "alt" => { m.alt = true }
+            "meta" | "cmd" => { m.meta = true }
+            _ => { return Err(f"no modifier '{part}'") }
+        }
+    }
+    return Ok(m)
+}
+
+// --- the output ------------------------------------------------------------------
+
+// A line written to the standard output; a closed one ends the process.
+fun say(line: str) {
+    match io.write(1, line + "\n") {
+        Ok(()) => {}
+        Err(e) => { process.exit(0) }
+    }
+}
+
+// `hello`, once: the protocol, the previews, the one shown.
+#test("[]", "a")["{\"hello\":{\"protocol\":1,\"previews\":[],\"showing\":\"a\"}}"]
+fun hello_line(listing: str, showing: str) -> str {
+    return f"{{\"hello\":{{\"protocol\":{PROTOCOL},\"previews\":{listing},\"showing\":{json.to_string(json.text(showing))}}}}}"
+}
+
+// What the preview shows, as its line.
+fun show_line(x: Shown) {
+    match x {
+        Frame(img, r, k) => { say(frame_line(img, r, k)) }
+        Tree(ns) => { say(tree_line(ns)) }
+        Pointer(c) => { say(cursor_line(c)) }
+    }
+}
+
+// A `cursor`: the pointer's shape over the preview changed (MYLA-1219;
+// optional, protocol 1: a client that doesn't know it passes it over).
+#test(Cursor.ResizeHorizontal)["{\"cursor\":\"resize-horizontal\"}"]
+#test(Cursor.Text)["{\"cursor\":\"text\"}"]
+pub fun cursor_line(c: Cursor) -> str {
+    return f"{{\"cursor\":\"{cursor_name(c)}\"}}"
+}
+
+// A shape's name in the protocol: CSS's where it has one.
+fun cursor_name(c: Cursor) -> str {
+    return match c {
+        Arrow => "default"
+        Text => "text"
+        Hand => "pointer"
+        ResizeHorizontal => "resize-horizontal"
+        ResizeVertical => "resize-vertical"
+        ResizeTopLeft => "resize-top-left"
+        ResizeTopRight => "resize-top-right"
+        Move => "move"
+        NotAllowed => "not-allowed"
+        Wait => "wait"
+        Progress => "progress"
+        Crosshair => "crosshair"
+    }
+}
+
+// A `frame`: the window's size in pixels and its scale, the rectangle `r`
+// (pixels) and its pixels as a PNG in base64.
+pub fun frame_line(img: Image8, r: image.Rect, k: float) -> str {
+    let part = png.encode(img.crop(r), level: 1)
+    let scale = json.to_string(Json.Float(k))
+    return f"{{\"frame\":{{\"width\":{img.width},\"height\":{img.height},\"scale\":{scale},\"x\":{r.x},\"y\":{r.y},\"w\":{r.w},\"h\":{r.h},\"png\":\"{encoding.base64_encode(part)}\"}}}}"
+}
+
+// A `tree`: each element's role, label, value, id, rectangle in points,
+// depth and states, in order.
+fun tree_line(ns: [Semantic]) -> str {
+    var items: [Json] = []
+    for s in ns {
+        items.push(json.obj([("role", json.text(s.tag)), ("label", json.text(s.label)), ("value", json.text(s.value)),
+                             ("id", json.text(s.id)), ("x", json.num(s.rect.x)), ("y", json.num(s.rect.y)),
+                             ("w", json.num(s.rect.width)), ("h", json.num(s.rect.height)),
+                             ("depth", Json.Int(s.depth as int64)), ("disabled", Json.Bool(s.disabled)),
+                             ("focused", Json.Bool(s.focused)), ("pressed", Json.Bool(s.pressed)),
+                             ("hovered", Json.Bool(s.hovered))]))
+    }
+    return json.to_string(json.obj([("tree", json.obj([("nodes", json.arr(items))]))]))
+}

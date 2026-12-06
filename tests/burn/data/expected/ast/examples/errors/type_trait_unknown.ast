@@ -1,0 +1,3 @@
+(struct "S" [(field "x" (tref "int" []))] [] [] false)
+(impl (tref "S" []) [(fun "go" [] (tref "int" []) (block [(return (getfield (name "self") "x"))]) [] [] "self" false)] [] "Nope" [])
+(fun "main" [] nil (block []) [] [] nil false)

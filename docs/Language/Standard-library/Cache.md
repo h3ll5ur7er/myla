@@ -89,6 +89,24 @@ fun main() {
 | `m.set(k: K, v: V)` | Keeps `v` as the value of `k`. Needs a `var` place |
 | `m.len() -> int`, `m.clear()` | The number of values kept; forgets them all |
 
+The step can be written where it is given, as a block after the call (D320) holding a lambda whose parameters' types then come from `recursive`'s, once its type arguments are named (from a block alone they aren't inferred):
+
+```myla
+import std.cache as cache
+
+fun main() {
+    var fib = cache.recursive<int, int64>() { (n, known) => {
+        if n < 2 { return Ok(n as int64) }
+        let Some(a) = known.get(n - 1) else { return Err(n - 1) }
+        let Some(b) = known.get(n - 2) else { return Err(n - 2) }
+        return Ok(a + b)
+    } }
+    print(fib.get(90))
+}
+// output:
+// 2880067194370816120
+```
+
 A memo grows without bound; one that should forget is an `Lru` used the same way: `get`, and on `None` compute and `put`.
 
 ### Recursion without references

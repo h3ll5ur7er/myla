@@ -661,6 +661,11 @@ HEADER = """\
 """
 
 
+# The methods whose failure is the caller's mistake (an argument out of their
+# range) report their caller's position (`#track_caller`, MYLA-628).
+TRACK_CALLER = {"clamp", "mulmod", "powmod", "modinv"}
+
+
 def generate(stub: bool = False) -> str:
     parts = [HEADER]
     for w in WIDTHS:
@@ -673,6 +678,8 @@ def generate(stub: bool = False) -> str:
             for line in comment.split("\n"):
                 parts.append(f"    // {line}")
             parts.extend(cases_for(w, name))
+            if name in TRACK_CALLER:
+                parts.append("    #track_caller")
             if stub:
                 code = code.split("{\n", 1)[0] + "{\n    panic(\"todo\")\n}"
             for line in code.split("\n"):

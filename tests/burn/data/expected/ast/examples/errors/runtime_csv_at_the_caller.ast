@@ -1,0 +1,2 @@
+(import (ipath 0 ["std" "csv"]) nil "csv" false)
+(fun "main" [] nil (block [(vardecl "let" "r" nil (call (getfield (name "csv") "parse_with") [(str "a") (int 10 nil true)]))]) [] [] nil false)

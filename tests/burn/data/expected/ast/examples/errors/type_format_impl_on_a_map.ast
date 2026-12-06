@@ -1,0 +1,2 @@
+(impl (mtype (tref "str" []) (tref "V" [])) [(fun "format" [(param "spec" (tref "str" []))] (tref "str" []) (block [(return (str "a map"))]) [] [] "self" false)] [(tp "V" [])] "Format" [])
+(fun "main" [] nil (block []) [] [] nil false)

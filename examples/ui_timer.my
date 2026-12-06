@@ -1,0 +1,231 @@
+// A countdown timer (MYLA-1188): a duration set with buttons, Start and
+// Pause, a bar that empties as the time runs out. The ticking is a job:
+// `update` never waits, so each tick is a job that sleeps, reads the
+// clock and posts the time back, and `update` asks for the next one. The
+// clock is the program's dependency (`deps`), so a test runs the timer on
+// a clock of its own that doesn't sleep. Run with `show` it opens a real
+// window; without, it runs in a headless window fed a few keys (the
+// duration down to one second, then Start) and prints how it ended.
+//
+//     build/myla run examples/ui_timer.my --stdlib lib [show]
+
+import std.process as process
+import std.task as task
+import std.time as time
+import std.window as window
+import ui
+from ui import Model, Context, Job, View, Color, vstack, hstack, text, button, progress, keyed_job
+from ui import options, run_on, run_with
+from ui.app import context_with
+
+// The time as the timer sees it: what it is now and a way to wait, in
+// milliseconds. The program runs on the system's; a test on a fake one.
+struct Clock {
+    now: async () -> int64,
+    sleep: async (int) -> (),
+}
+
+pub fun system_clock() -> Clock {
+    // a block, not `=> await task.sleep(ms)`: that doesn't build natively (MYLA-1240)
+    return Clock { now: async () => time.now_ms(), sleep: async (ms: int) => { await task.sleep(ms) } }
+}
+
+// A clock that moves on 100 ms each time it is read and never sleeps.
+actor FakeTime {
+    ms: int64,
+}
+
+impl FakeTime {
+    fun read(var self) -> int64 {
+        self.ms += 100
+        return self.ms
+    }
+}
+
+pub fun fake_clock(t: FakeTime) -> Clock {
+    return Clock { now: async () => await t.read(), sleep: async (ms: int) => {} }
+}
+
+#derive(Eq)
+enum Msg {
+    Longer
+    Shorter
+    Start
+    Pause
+    Reset
+    // a tick of the job: the clock's time
+    Tick(int64)
+}
+
+#derive(Eq)
+struct Timer {
+    seconds: int,
+    left_ms: int64,
+    running: bool,
+    // the clock's time at the last tick, -1 before the first
+    last: int64,
+}
+
+#test(3)[Timer { seconds: 3, left_ms: 3000i64, running: false, last: -1i64 }]
+fun timer(seconds: int) -> Timer {
+    return Timer { seconds: seconds, left_ms: (seconds as int64) * 1000, running: false, last: -1 }
+}
+
+// Milliseconds as the timer shows them: minutes, seconds and tenths.
+#test(3000i64)["0:03.0"]
+#test(61950i64)["1:01.9"]
+#test(0i64)["0:00.0"]
+fun clock_text(ms: int64) -> str {
+    let tenths = ms / 100
+    let s = tenths / 10
+    return f"{s / 60}:{s % 60:02}.{tenths % 10}"
+}
+
+// The next tick: wait a tenth of a second, read the clock, post the time.
+// Keyed, so a Start while a tick waits replaces it instead of adding one.
+pub fun tick(cx: Context<Msg, Clock>) -> Job {
+    let clock = cx.deps
+    let back = cx.sender(Msg.Tick)
+    return keyed_job("tick", async () => {
+        await clock.sleep(100)
+        let now = await clock.now()
+        await back.post(now)
+    })
+}
+
+impl Model<Msg, Clock> for Timer {
+    fun update(var self, msg: Msg, cx: Context<Msg, Clock>) -> [Job] {
+        match msg {
+            Longer => {
+                self.seconds += 1
+                self.left_ms = (self.seconds as int64) * 1000
+            }
+            Shorter => {
+                self.seconds = (self.seconds - 1).max(1)
+                self.left_ms = (self.seconds as int64) * 1000
+            }
+            Start => {
+                if self.left_ms == 0 {
+                    self.left_ms = (self.seconds as int64) * 1000
+                }
+                self.running = true
+                self.last = -1
+                return [tick(cx)]
+            }
+            Pause => { self.running = false }
+            Reset => {
+                self.running = false
+                self.left_ms = (self.seconds as int64) * 1000
+            }
+            Tick(now) => {
+                // a tick that was on its way when the timer stopped
+                if !self.running {
+                    return []
+                }
+                if self.last >= 0 {
+                    self.left_ms = (self.left_ms - (now - self.last)).max(0)
+                }
+                self.last = now
+                if self.left_ms == 0 {
+                    self.running = false
+                    return []
+                }
+                return [tick(cx)]
+            }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, Clock>) -> View {
+        let total = (self.seconds as int64) * 1000
+        let bar = 240
+        let done = self.left_ms == 0
+        return vstack(spacing: 16) {
+            text(if done { "Time's up" } else { clock_text(self.left_ms) })
+                .font(.LargeTitle)
+                .foreground(if done { Color.Danger } else { Color.Text })
+                .id("time")
+            progress((self.left_ms as float) / (total as float))
+                .frame(width: bar)
+            hstack {
+                button("-", cx.send(.Shorter))
+                    .disabled(self.running || self.seconds == 1)
+                text(f"{self.seconds} s")
+                button("+", cx.send(.Longer))
+                    .disabled(self.running)
+            }
+            hstack {
+                if self.running {
+                    button("Pause", cx.send(.Pause))
+                } else {
+                    button("Start", cx.send(.Start))
+                }
+                button("Reset", cx.send(.Reset))
+                    .disabled(self.left_ms == total)
+            }
+        }
+        .padding(24)
+    }
+}
+
+#test
+fun ticks_count_down_and_stop() {
+    let cx: Context<Msg, Clock> = context_with(system_clock())
+    var t = timer(1)
+    let jobs = t.update(Msg.Start, cx)
+    assert(jobs.len() == 1 && t.running)
+    let a = t.update(Msg.Tick(5000), cx)
+    let b = t.update(Msg.Tick(5400), cx)
+    assert(t.left_ms == 600)
+    let c = t.update(Msg.Tick(6100), cx)
+    assert(t.left_ms == 0 && !t.running && c.len() == 0)
+}
+
+#test
+async fun the_timer_runs_out_on_a_fake_clock() {
+    let clock = fake_clock(FakeTime { ms: 0 })
+    var app = ui.test(timer(2), clock).size(320, 240)
+    await app.press(ui.by.label("Start"))
+    // the job waits for `settle`: the timer runs, nothing ticked yet
+    assert(app.model().running && app.exists(ui.by.label("Pause")))
+    assert(app.exists(ui.by.text("0:02.0")))
+    await app.settle()
+    assert(!app.model().running)
+    assert(app.exists(ui.by.text("Time's up")))
+    assert(app.exists(ui.by.label("Start")))
+}
+
+#test
+async fun pausing_keeps_the_time_left() {
+    let clock = fake_clock(FakeTime { ms: 0 })
+    var app = ui.test(timer(2), clock).size(320, 240)
+    await app.press(ui.by.label("Start"))
+    await app.press(ui.by.label("Pause"))
+    // the tick that was asked for comes back to a paused timer
+    await app.settle()
+    assert(app.model().left_ms == 2000 && !app.model().running)
+    assert(app.find(ui.by.label("+")).disabled == false)
+}
+
+#main
+async fun main() {
+    let args = process.args()
+    let first: [Msg] = []
+    let o = options().title("Timer").size(320, 240).font_file("tests/burn/data/images/fonts/MylaTestSans.ttf")
+    if args.len() > 1 && args[1] == "show" {
+        match await run_with(timer(10), system_clock(), o, first) {
+            Ok(t) => print(f"ended at {clock_text(t.left_ms)}")
+            Err(e) => print(f"no window: {e}")
+        }
+        return
+    }
+    var w = window.headless(320, 240, 1.0)
+    // "-" twice (3 s to 1 s), then Tab past "+" to Start and press it
+    for line in ["key tab down", "key enter down", "key enter down", "key tab down", "key tab down", "key enter down"] {
+        if let Ok(e) = window.parse_event(line) {
+            w.inject(e)
+        }
+    }
+    let (end, done) = await run_on(timer(3), system_clock(), o, first, w)
+    print(f"{end.seconds} s, {clock_text(end.left_ms)} left, running {end.running}")
+}

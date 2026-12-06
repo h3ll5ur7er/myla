@@ -1,0 +1,78 @@
+// The model of the scroll view tests (MYLA-1187), shared by
+// tests/ui/scroll_test.my and scroll_pictures_test.my.
+
+import std.num as num
+import ui
+from ui import by, Model, Context, Job, View, vstack, text, button, Color
+from ui.scroll import scroll_view, ScrollAxes
+
+#derive(Eq)
+pub enum SMsg { Jump(str), Tap(int) }
+
+// Thirty rows of 24 points, 6 apart, the row 20 a button of 35, in a
+// view of 150: the content is 29 * 24 + 35 + 29 * 6 = 905 points high.
+pub struct Rows {
+    count: int,
+    target: str,
+    taps: int,
+    axes: ScrollAxes,
+}
+
+pub fun rows(n: int) -> Rows {
+    return Rows { count: n, target: "", taps: 0, axes: ScrollAxes.Vertical }
+}
+
+pub fun row(i: int) -> View {
+    return text(f"Row {i}")
+        .padding(h: 8, v: 0)
+        .frame(width: 180, height: 24, alignment: .Leading)
+        .background(if i % 2 == 0 { Color.Surface } else { Color.Control })
+        .id(f"row-{i}")
+}
+
+impl Model<SMsg, ()> for Rows {
+    fun update(var self, msg: SMsg, cx: Context<SMsg, ()>) -> [Job] {
+        match msg {
+            Jump(id) => { self.target = id }
+            Tap(i) => { self.taps = i }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<SMsg, ()>) -> View {
+        let n = self.count
+        return vstack(spacing: 0) {
+            button("top", cx.send(SMsg.Tap(-1)))
+            scroll_view(axes: self.axes, spacing: 6) {
+                for i in 0..n {
+                    if i == 20 {
+                        button(f"Button {i}", cx.send(SMsg.Tap(i))).id("deep")
+                    } else {
+                        row(i)
+                    }
+                }
+            }
+            .scroll_to(self.target)
+            .id("list")
+            .frame(width: 200, height: 150)
+        }
+        .padding(10)
+        .frame(width: 240, height: 230, alignment: .TopLeading)
+        .background(.Window)
+    }
+}
+
+pub fun offset(a: ui.TestApp<Rows, SMsg, ()>) -> str {
+    var app = a
+    return app.find(by.id("list")).value
+}
+
+pub fun app_of(m: Rows) -> ui.TestApp<Rows, SMsg, ()> {
+    return ui.test(m, ()).size(240, 230)
+}
+
+// The view's offset down, in points.
+pub fun y_of(a: ui.TestApp<Rows, SMsg, ()>) -> int {
+    let v = offset(a)
+    return (v[v.find(",").unwrap_or(0) + 1:] |> num.parse_int32()).unwrap_or(-1)
+}

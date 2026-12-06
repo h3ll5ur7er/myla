@@ -7,6 +7,7 @@ excused from is skipped by the loop itself (`program_excuse`)."""
 from __future__ import annotations
 
 import os
+import sys
 
 TARGETS = ["aarch64-linux", "wasm32-wasi", "x86_64-windows"]
 
@@ -38,6 +39,11 @@ SUITES = [
     "tests.burn.test_slices",
     "tests.burn.test_builtin_impls",
     "tests.burn.test_default_params",
+    "tests.burn.test_named_args",
+    "tests.burn.test_implicit_variants",
+    "tests.burn.test_variant_values",
+    "tests.burn.test_trailing_blocks",
+    "tests.burn.test_collecting_blocks",
     "tests.burn.test_let_else",
     "tests.burn.test_operator_traits",
     "tests.burn.test_float_methods",
@@ -53,15 +59,21 @@ SUITES = [
     # std.toml against tomllib and the toml-test suite, its drivers built for
     # the target (MYLA-424)
     "tests.burn.test_toml",
+    "tests.burn.test_images",
     # the review's generators: deep copies between tasks, reads beside a
     # mutation, writes into containers, generic code per width, the
     # library at extreme arguments, the parsers built --checked (MYLA-555)
     "tests.burn.test_generated_deep_copies",
     "tests.burn.test_generated_reads",
     "tests.burn.test_generated_writes",
+    # each write to a place in async code against its sync twin (MYLA-809)
+    "tests.burn.test_async_place_writes",
     "tests.burn.test_generated_widths",
     "tests.burn.test_generated_extremes",
     "tests.burn.test_formats_checked",
+    # std.window in a page, on a fake canvas under Node (MYLA-1145): wasm32's
+    # alone, excused on the others
+    "tests.burn.test_window_page",
     # std.http's router (D202): last, so the suites before it keep the
     # schedule they had without it (the timing tests among them, test_http's
     # and test_stdio's, run beside the same neighbours)
@@ -84,14 +96,19 @@ _WIN_TERMIOS = ("it reads the terminal's termios, which Wine's console sets itse
 _WIN_SIGNALS = ("a Unix signal is Wine's (SIGINT a Ctrl-C, the rest end Wine), and Windows' default for a Ctrl-C "
                 "is an exit code (Wine's 0): test_windows.Console sends Ctrl-C, MYLA-708's runner the close")
 
+_PAGE = "std.window in a page is wasm32's: the suite builds for wasm32 itself (scripts/test-target.py wasm32-wasi runs it)"
+
 _BOTH = {
     **{t: _X86_CODE for t in _X86_TESTS},
     "test_std_modules.StdModuleCases.test_interpreted": "the interpreter's runs are the host's",
+    "test_float_print.FloatPrint.test_random_floats_print_in_few_instructions":
+        "it counts the host's instructions (an emulator's aren't the program's)",
 }
 
 SKIP: dict[str, dict[str, str]] = {
     "aarch64-linux": {
         **_BOTH,
+        "test_window_page": _PAGE,
         # a qemu-aarch64 process per case: std.int's 1826 take too long
         "test_std_modules.StdModuleCases.test_native": "a qemu process per case (std.int's 1826 cases take too long)",
     },
@@ -117,7 +134,7 @@ SKIP: dict[str, dict[str, str]] = {
         **{f"test_net.{c}": "WASI has no sockets (NetOnWasm checks they are Unsupported)"
            for c in ["Tcp", "Udp", "Dns", "Errors", "Primitives"]},
         **{f"test_reactor_scaling.{c}": "WASI has no sockets (its Readers run)"
-           for c in ["RoundTrips", "Accepts", "Closed", "Lots"]},
+           for c in ["RoundTrips", "Accepts", "Closed", "Lots", "BusyWorkers"]},
         # MYLA-350: WASI preview 1 has no terminal modes and no signals, which
         # TermOnWasm checks are `Unsupported` (nothing a terminal, no size)
         **{f"test_term.{c}": "WASI has no terminals or signals (TermOnWasm checks they are Unsupported)"
@@ -130,6 +147,7 @@ SKIP: dict[str, dict[str, str]] = {
     # console as the terminal and its control events as signals (MYLA-707)
     "x86_64-windows": {
         **_BOTH,
+        "test_window_page": _PAGE,
         "test_stdio.BrokenPipe.test_a_write_to_another_descriptor_reports_it":
             "a Windows descriptor is a handle: Wine hands a program no Unix descriptor 3",
         "test_platform_primitives.Descriptors.test_the_mode_given":
@@ -138,7 +156,9 @@ SKIP: dict[str, dict[str, str]] = {
         # make of a Unix link: it shows one as what it names (MYLA-708 runs
         # these on Windows)
         **{t: _WINE_LINKS for t in ["test_platform_primitives.Paths",
-                                    "test_fs.DirectoryParity.test_symbolic_links"]},
+                                    "test_fs.DirectoryParity.test_symbolic_links",
+                                    "test_fs.DirectoryParity.test_where_links_lead",
+                                    "test_fs.DirectoryParity.test_opens_that_neither_wait_nor_follow"]},
         "test_fs.DirectoryParity.test_current_dir_removed":
             "Windows can't remove a working directory, and Wine starts a program whose one is gone in C:\\windows",
         # MYLA-705: Windows' children are Windows programs; Linux's tools
@@ -167,7 +187,12 @@ SKIP: dict[str, dict[str, str]] = {
         **{f"test_term.Signals.{t}": _WIN_SIGNALS
            for t in ["test_awaited_while_another_task_runs", "test_interrupted_without_tasks",
                      "test_a_program_that_never_listens_ends", "test_a_sent_sigsegv_ends_the_program",
-                     "test_an_ignored_signal_stays_ignored"]},
+                     "test_an_ignored_signal_stays_ignored",
+                     "test_a_listener_built_by_hand_and_closed_catches_nothing"]},
+        # MYLA-794: a loopback round trip under Wine takes a call to the
+        # Wine server or two, whatever the glance
+        "test_reactor_scaling.BusyWorkers.test_round_trips_beside_tasks_that_only_yield":
+            "Wine's loopback round trips are a few hundred to a few thousand a second, with or without the glance",
         # the start makes the command line and the environment UTF-8 in
         # the heap, so a cell freed then is taken again before a new one
         "test_selfhost_codegen.SelfHostedCodegenParity.test_a_runtime_variable_is_its_own_operand":
@@ -186,20 +211,41 @@ SKIP_PROGRAMS: dict[str, dict[str, str]] = {
     },
     "x86_64-windows": {
         "io_through_the_ir": "it runs Linux's /bin/echo, which a Windows program can't (MYLA-705)",
-        # its children are cat, sh and head (MYLA-705)
-        "std.process": _WIN_LINUX_TOOLS,
     },
 }
 
 
 def target() -> str:
-    return os.environ.get("MYLA_TEST_TARGET", "")
+    """The target whose excuses apply: MYLA_TEST_TARGET's, or on a Windows
+    machine its own, x86_64-windows (MYLA-926 step 2: the suites run there
+    natively, MYLA_TEST_TARGET unset)."""
+    return os.environ.get("MYLA_TEST_TARGET", "") or ("x86_64-windows" if sys.platform == "win32" else "")
+
+
+# The x86_64-windows excuses that are Wine's, not Windows': on Windows
+# itself (MYLA-926 step 2, MYLA_TEST_TARGET unset) these tests run.
+WINE_ONLY = {
+    "test_platform_primitives.Paths",
+    "test_fs.DirectoryParity.test_symbolic_links",
+    "test_fs.DirectoryParity.test_where_links_lead",
+    "test_fs.DirectoryParity.test_opens_that_neither_wait_nor_follow",
+    "test_term.Terminal.test_raw_mode_and_back",
+    "test_reactor_scaling.BusyWorkers.test_round_trips_beside_tasks_that_only_yield",
+    "test_stdio.TestArgsExample.test_native_matches_interpreter",
+    "test_stdio.TestStdioParity.test_args_round_trip",
+    # on Windows itself the interpreter is Windows' (MYLA-780: every module's
+    # cases pass interpreted by a Windows-built myla.exe under Wine)
+    "test_std_modules.StdModuleCases.test_interpreted",
+}
 
 
 def excuse_for(test_id: str) -> str | None:
     """Why the running target skips the test `test_id` (`module.Class.method`,
     a prefix of it naming a class or module), or None."""
+    native = not os.environ.get("MYLA_TEST_TARGET")
     for key, why in SKIP.get(target(), {}).items():
+        if native and key in WINE_ONLY:
+            continue
         short = test_id.removeprefix("tests.burn.")
         if short == key or short.startswith(key + "."):
             return why

@@ -4,7 +4,7 @@ import { Router, RouterLink } from '@angular/router';
 import { ContentService } from '../../core/content.service';
 import { ProgressService } from '../../core/progress.service';
 import { chapterUnlocked, exerciseUnlocked } from '../../core/gamification';
-import { ToolchainService, testSummary } from '../../core/toolchain.service';
+import { stackNote, ToolchainService, testSummary } from '../../core/toolchain.service';
 import { EditorComponent } from '../../editor/editor.component';
 import { FAILED, loadingLine, pick, SOLVED, TIMEOUT } from '../../core/lore';
 import { nextExercise } from './course';
@@ -141,6 +141,8 @@ export class ExercisePage {
         ok = r.exitCode === 0 && r.stdout === ex.expected;
         if (!ok) detail = r.exitCode !== 0 ? (r.stderr || r.stdout).trim() : `It printed:\n${r.stdout || '(nothing)'}\nExpected:\n${ex.expected}`;
       }
+      const note = ok ? null : stackNote(r.stdout + r.stderr);
+      if (note) detail += '\n\n' + note;
       if (ok && !this.unlocked()) {
         // a locked exercise solved early: right, but it counts once it opens
         this.verdict.set({ ok: true, line: 'It works! It counts once this exercise opens.', xp: 0 });

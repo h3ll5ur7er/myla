@@ -2,7 +2,7 @@
 
 Statement checking is `Checker.check_stmt` in [[selfhost/checker.my]].
 
-Statements are separated by line breaks, or by `;` to put several on one line: `let t = a; let u = b` (D61, [[Language/Lexical-structure]]).
+Statements are separated by line breaks, or by `;` to put several on one line: `let t = a; let u = b` (D61, [[Language/Lexical-structure]]). A long statement goes on over several lines inside brackets, after a line that ends with a binary operator, `=`, `=>`, `->` or `,`, and before a line that starts with `.name` or a binary operator other than `-` (D104 (3), D315): [[Language/Lexical-structure]] has the rules.
 
 [TOC]
 
@@ -336,8 +336,8 @@ fun main() {
 
 ## Expression statements
 
-Any expression can stand alone; usually it's a call. A `match` used as a statement may have arms without a value.
+Any expression can stand alone; usually it's a call. A `match` used as a statement may have arms without a value. Its value is dropped; when that value is a `Result`, the error it may hold goes with it, which is the warning `warning[unused_result]` (D322, [[Language/Attributes-and-testing#a-dropped-result]]): handle it, or write `let _ = f()` to drop it on purpose. `let _ = …` binds nothing, so a block may say it more than once.
 
 ## The entry point
 
-A runnable program has one entry function: the function marked `#main`, or else the one named `main`. Having both, or two `#main`s, is an error. The entry takes no parameters and returns nothing; read arguments with `std.process.args()` and set the exit status with `std.process.exit(code)` ([[Language/Standard-library]]). A program without an entry type-checks, but can't run: `myla run` says `runtime error: no entry point: define '#main' or a function named 'main'`, and `myla build` refuses it as an error of its own kind, `error: no entry point: define '#main' or a function named 'main'`, on every target, writing nothing ([[MYLA-415]], D188). Once Myla has a foreign function interface, such a file will build into a library instead ([[MYLA-505]]).
+A runnable program has one entry function: the function marked `#main`, or else the one named `main`. Having both, or two `#main`s, is an error. Only the entry file's count: in a module the program imports, a `#main` function, or one named `main`, is an ordinary function, as that module's `#test` cases aren't the program's ([[MYLA-1191]], D362). The entry takes no parameters and returns nothing; read arguments with `std.process.args()` and set the exit status with `std.process.exit(code)` ([[Language/Standard-library]]). A program without an entry type-checks, but can't run: `myla interp` says `runtime error: no entry point: define '#main' or a function named 'main'`, and `myla build` (and `myla run`, which builds) refuses it as an error of its own kind, `error: no entry point: define '#main' or a function named 'main'`, on every target, writing nothing ([[MYLA-415]], D188). Once Myla has a foreign function interface, such a file will build into a library instead ([[MYLA-505]]).

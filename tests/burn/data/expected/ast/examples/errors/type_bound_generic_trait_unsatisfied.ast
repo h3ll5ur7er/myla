@@ -1,0 +1,4 @@
+(struct "Words" [(field "s" (tref "str" []))] [] [] false)
+(impl (tref "Words" []) [(fun "next" [] (tref "Option" [(tref "str" [])]) (block [(return (name "None"))]) [] [] "var self" false)] [] "Iterator" [(tref "str" [])])
+(fun "total" [(param "it" (tref "I" []))] (tref "int" []) (block [(vardecl "var" "s" nil (int 0 nil false)) (for "x" nil nil (block [(assign (name "s") (binary "+" (name "s") (name "x")))]) (name "it")) (return (name "s"))]) [] [(tp "I" [(bound "Iterator" [(tref "int" [])])])] nil false)
+(fun "main" [] nil (block [(vardecl "let" "words" nil (structlit "Words" [(finit "s" (str "a b"))])) (exprstmt (call (name "print") [(call (name "total") [(name "words")])]))]) [] [] nil false)

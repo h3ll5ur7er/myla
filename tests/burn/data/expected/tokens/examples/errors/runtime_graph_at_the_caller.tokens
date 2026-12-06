@@ -1,0 +1,37 @@
+IMPORT 6 1 "import" end=6:7
+IDENT 6 8 "std" end=6:11
+DOT 6 11 "." end=6:12
+IDENT 6 12 "graph" end=6:17
+AS 6 18 "as" end=6:20
+IDENT 6 21 "graph" end=6:26
+NEWLINE 7 1 "\\n" end=7:1
+FUN 8 1 "fun" end=8:4
+IDENT 8 5 "main" end=8:9
+LPAREN 8 9 "(" end=8:10
+RPAREN 8 10 ")" end=8:11
+LBRACE 8 12 "{" end=8:13
+NEWLINE 9 1 "\\n" end=9:1
+LET 9 5 "let" end=9:8
+IDENT 9 9 "d" end=9:10
+ASSIGN 9 11 "=" end=9:12
+IDENT 9 13 "graph" end=9:18
+DOT 9 18 "." end=9:19
+IDENT 9 19 "bfs_dense" end=9:28
+LPAREN 9 28 "(" end=9:29
+INT 9 29 "3" int=3 end=9:30
+COMMA 9 30 "," end=9:31
+INT 9 32 "5" int=5 end=9:33
+COMMA 9 33 "," end=9:34
+LPAREN 9 35 "(" end=9:36
+IDENT 9 36 "u" end=9:37
+COLON 9 37 ":" end=9:38
+IDENT 9 39 "int" end=9:42
+RPAREN 9 42 ")" end=9:43
+FATARROW 9 44 "=>" end=9:46
+LBRACKET 9 47 "[" end=9:48
+IDENT 9 48 "u" end=9:49
+RBRACKET 9 49 "]" end=9:50
+RPAREN 9 50 ")" end=9:51
+NEWLINE 10 1 "\\n" end=10:1
+RBRACE 10 1 "}" end=10:2
+EOF 11 1 "" end=11:1

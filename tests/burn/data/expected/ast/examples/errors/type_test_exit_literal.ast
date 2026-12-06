@@ -1,0 +1,3 @@
+(import (ipath 0 ["std" "process"]) [(iitem "exit" nil)] nil false)
+(fun "leaves" [] nil (block [(exprstmt (call (name "exit") [(int 3 nil false)]))]) [(attr "test" [] [(call (name "exit") [(str "3")])])] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

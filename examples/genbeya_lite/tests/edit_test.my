@@ -1,0 +1,255 @@
+// Editing a task in the whole app, on a copy of the fixture (`ui.test`):
+// each field changed is exactly its line of the file changed, a refused
+// move leaves the file's bytes alone, a move that asks writes only once
+// answered; the source edited, saved with ctrl+s; a file changed on disk
+// is reloaded when nothing is unsaved, else shown in a banner whose two
+// answers each do what they say. These flows are written so that the
+// end-to-end harness can drive them on the built program too.
+
+import std.fs as fs
+import std.path as path
+import ui
+from std.window import Event, Modifiers, modifiers
+from ui import by, Role, TestApp
+from core.frontmatter import lines_of
+from app.model import App, Msg
+from app.headless import driver
+from app.watch import look
+from .fixture import fixture_copy
+
+// The app on `root` with the task in `file` open.
+fun opened(root: str, file: str) -> TestApp<App, Msg, ()> {
+    return driver(root, file, 1600, 900, 1.0).expect("driver")
+}
+
+fun read(root: str, file: str) -> str {
+    return fs.read_to_string(path.join(root, file)).expect("read")
+}
+
+// The lines that differ between two texts of the same length, as
+// "n: new line"; "length" when their line counts differ.
+fun changed(before: str, after: str) -> [str] {
+    let a = lines_of(before)
+    let b = lines_of(after)
+    if a.len() != b.len() {
+        return ["length"]
+    }
+    var out: [str] = []
+    for i in 0..a.len() {
+        if a[i] != b[i] {
+            out.push(f"{i}: {b[i]}")
+        }
+    }
+    return out
+}
+
+fun ctrl() -> Modifiers {
+    return modifiers(false, true, false, false)
+}
+
+// `s` typed at the end of the source editor's text.
+async fun type_at_end(t: TestApp<App, Msg, ()>, s: str) -> TestApp<App, Msg, ()> {
+    var a = t
+    await a.press(by.role(Role.TextArea))
+    await a.key(.End, ctrl())
+    await a.send(Event.Text(s))
+    return a
+}
+
+#test
+async fun a_status_allowed_writes_its_line_alone() {
+    let root = fixture_copy()
+    let file = "tasks/Board/DEMO-4.md"
+    let before = read(root, file)
+    var t = opened(root, file)
+    await t.press(by.id("status-menu"))
+    await t.press(by.within(by.role(Role.Menu), by.label("in-progress")))
+    // the view shows the saved state: nothing until the save is back
+    assert(t.find(by.id("status-menu")).value == "todo")
+    await t.settle()
+    assert(changed(before, read(root, file)) == ["4: status: in-progress"])
+    assert(t.find(by.id("status-menu")).value == "in-progress")
+    assert(t.exists(by.within(by.id("column-in-progress"), by.id(f"card-{file}"))))
+}
+
+#test
+async fun a_refused_move_leaves_the_file_alone() {
+    let root = fixture_copy()
+    let file = "tasks/Board/DEMO-4.md"
+    let before = fs.read_bytes(path.join(root, file)).expect("read")
+    var t = opened(root, file)
+    await t.press(by.id("status-menu"))
+    await t.press(by.within(by.role(Role.Menu), by.label("review")))
+    await t.settle()
+    assert(t.find(by.id("refused")).label == "review needs an '## Evidence' heading: say what proves the work")
+    assert(fs.read_bytes(path.join(root, file)).expect("read") == before)
+}
+
+#test
+async fun a_move_that_asks_writes_only_when_answered_yes() {
+    let root = fixture_copy()
+    let file = "tasks/Board/DEMO-3.md"
+    var t = opened(root, file)
+    // DEMO-3 is in review with its evidence and both boxes ticked: untick one
+    let before = read(root, file)
+    await t.press(by.within(by.id("rendered"), by.label("Rows of one height")))
+    await t.settle()
+    let unticked = read(root, file)
+    assert(changed(before, unticked).len() == 1)
+    await t.press(by.id("status-menu"))
+    await t.press(by.within(by.role(Role.Menu), by.label("done")))
+    assert(t.exists(by.within(by.role(Role.Dialog), by.text("1 box is not ticked: move DEMO-3 to done anyway?"))))
+    await t.press(by.label("Cancel"))
+    await t.settle()
+    assert(read(root, file) == unticked && !t.exists(by.role(Role.Dialog)))
+    await t.press(by.id("status-menu"))
+    await t.press(by.within(by.role(Role.Menu), by.label("done")))
+    await t.press(by.label("Move"))
+    await t.settle()
+    assert(changed(unticked, read(root, file)) == ["4: status: done"])
+}
+
+#test
+async fun priority_type_and_labels_change_their_lines() {
+    let root = fixture_copy()
+    let file = "tasks/Board/DEMO-2.md"
+    var t = opened(root, file)
+    let v0 = read(root, file)
+    await t.press(by.id("priority-menu"))
+    await t.press(by.within(by.role(Role.Menu), by.label("low")))
+    await t.settle()
+    let v1 = read(root, file)
+    assert(changed(v0, v1) == ["5: priority: low"])
+    await t.press(by.id("remove-ui"))
+    await t.settle()
+    let v2 = read(root, file)
+    assert(changed(v1, v2) == ["6: labels: [board]"])
+    // a label typed, completed from those in use
+    await t.type_into(by.id("label-field"), "edi")
+    assert(t.exists(by.id("offer-editor")))
+    await t.press(by.id("offer-editor"))
+    await t.settle()
+    assert(changed(v2, read(root, file)) == ["6: labels: [board, editor]"])
+    // the type left out: its line goes
+    await t.press(by.id("type-menu"))
+    await t.press(by.within(by.role(Role.Menu), by.label("none")))
+    await t.settle()
+    assert(!read(root, file).contains("type: feature") && lines_of(read(root, file)).len() == lines_of(v0).len() - 1)
+}
+
+#test
+async fun the_title_is_edited_in_place() {
+    let root = fixture_copy()
+    let file = "tasks/Board/DEMO-4.md"
+    var t = opened(root, file)
+    let before = read(root, file)
+    await t.press(by.id("title"))
+    await t.press(by.id("title-field"))
+    await t.key(.End)
+    await t.send(Event.Text(" now"))
+    // Escape puts it back
+    await t.key(.Escape)
+    assert(t.find(by.id("title")).label == "Filter the board by epic" && read(root, file) == before)
+    await t.press(by.id("title"))
+    await t.press(by.id("title-field"))
+    await t.key(.End)
+    await t.send(Event.Text(" now"))
+    await t.key(.Enter)
+    await t.settle()
+    assert(changed(before, read(root, file)) == ["2: title: Filter the board by epic now"])
+    assert(t.find(by.id("title")).label == "Filter the board by epic now")
+}
+
+#test
+async fun the_source_is_edited_marked_and_saved_with_ctrl_s() {
+    let root = fixture_copy()
+    let file = "tasks/Board/DEMO-4.md"
+    var t = opened(root, file)
+    let before = read(root, file)
+    await t.key(.Char('e'), ctrl())
+    assert(t.exists(by.role(Role.TextArea)))
+    t = await type_at_end(t, "A new line.")
+    assert(t.exists(by.id("dirty")) && t.exists(by.id("unsaved")))
+    assert(t.model().dirty.contains(file))
+    // the rendering follows after the pause
+    assert(!t.model().pane.editor.shown.contains("A new line."))
+    await t.settle()
+    assert(t.model().pane.editor.shown.contains("A new line."))
+    assert(read(root, file) == before)
+    await t.key(.Char('s'), ctrl())
+    await t.settle()
+    assert(read(root, file) == before + "A new line.")
+    assert(!t.exists(by.id("dirty")) && t.model().dirty.len() == 0)
+    // the fields can change the file only while nothing is unsaved
+    t = await type_at_end(t, "x")
+    assert(!t.model().pane.fields.editable)
+}
+
+#test
+async fun a_field_changed_over_a_file_changed_on_disk_reloads_it() {
+    let root = fixture_copy()
+    let file = "tasks/Board/DEMO-2.md"
+    var t = opened(root, file)
+    let theirs = read(root, file).replace("priority: high", "priority: urgent")
+    let w = fs.write_to_file(path.join(root, file), theirs)
+    await t.press(by.id("priority-menu"))
+    await t.press(by.within(by.role(Role.Menu), by.label("low")))
+    await t.settle()
+    // nothing was unsaved: their file is shown, the change not made
+    assert(read(root, file) == theirs)
+    assert(t.find(by.id("priority-menu")).value == "urgent")
+    assert(t.find(by.id("news")).label == "The file changed on disk: reloaded")
+}
+
+#test
+async fun the_banner_s_answers_keep_theirs_or_mine() {
+    let root = fixture_copy()
+    let file = "tasks/Board/DEMO-4.md"
+    var t = opened(root, file)
+    let mine_base = read(root, file)
+    await t.key(.Char('e'), ctrl())
+    t = await type_at_end(t, "My line.")
+    let theirs = mine_base + "Their line.\n"
+    let w = fs.write_to_file(path.join(root, file), theirs)
+    // the app's look at the files on disk finds it (the window's job does
+    // this every half second; here by hand, as tests/watch_test.my does)
+    let m = t.model()
+    t.rt.apply(Msg.Looked(look(root, m.files, m.stamps)))
+    assert(t.exists(by.id("conflict")))
+    // the task's fields show theirs; the source keeps mine
+    assert(t.model().pane.task.expect("task").text == theirs && t.model().pane.editor.source.ends_with("My line."))
+    await t.press(by.id("compare"))
+    assert(t.exists(by.id("on-disk")))
+    // keep mine: the next save writes over theirs
+    await t.press(by.id("mine"))
+    await t.key(.Char('s'), ctrl())
+    await t.settle()
+    assert(read(root, file) == mine_base + "My line.")
+    // and again, this time reloading theirs
+    t = await type_at_end(t, "More of mine.")
+    let again = read(root, file) + "Theirs again.\n"
+    let w2 = fs.write_to_file(path.join(root, file), again)
+    // this time a save finds it: the store refuses, the banner asks
+    await t.key(.Char('s'), ctrl())
+    await t.settle()
+    assert(t.exists(by.id("conflict")) && read(root, file) == again)
+    await t.press(by.id("theirs"))
+    assert(t.model().pane.editor.source == again && read(root, file) == again && !t.exists(by.id("conflict")))
+}
+
+#test
+async fun a_box_ticked_among_unsaved_edits_is_one_more_edit() {
+    let root = fixture_copy()
+    let file = "tasks/Board/DEMO-4.md"
+    var t = opened(root, file)
+    let before = read(root, file)
+    await t.press(by.id("mode"))
+    await t.press(by.label("Both"))
+    t = await type_at_end(t, "Typed.\n")
+    await t.settle()
+    let n = t.count(by.within(by.id("rendered"), by.role(Role.Toggle)))
+    assert(n > 0)
+    await t.press(by.within(by.id("rendered"), by.label("Epics with their counts")))
+    assert(read(root, file) == before && t.model().pane.editor.dirty())
+    assert(t.model().pane.editor.source.contains("- [x] Epics with their counts"))
+}

@@ -1,0 +1,10 @@
+//~ runtime error: deque.with_capacity: capacity -1 is negative
+//~ native: runtime error: deque.with_capacity: capacity -1 is negative
+//~ span: deque.with_capacity<int>(-1)
+// A mistake in the call of std.deque points at the call, not into the
+// library (`#track_caller`, MYLA-628).
+import std.deque as deque
+
+fun main() {
+    let d = deque.with_capacity<int>(-1)
+}

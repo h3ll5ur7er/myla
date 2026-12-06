@@ -1,0 +1,2 @@
+(import (ipath 0 ["std" "text"]) nil "text" false)
+(fun "main" [] nil (block [(vardecl "let" "ls" nil (call (getfield (name "text") "wrap") [(str "a b") (int 0 nil false)]))]) [] [] nil false)

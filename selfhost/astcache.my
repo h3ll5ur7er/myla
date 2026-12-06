@@ -33,6 +33,7 @@ from .ast import TypeExpr, TypeKind, Expr, ExprKind, FieldInit, MapEntry, Param,
 from .ast import Pattern, PatternKind, FieldPat, MatchArm, BindElem, Stmt, StmtKind, Block, ElseTail
 from .ast import TypeParam, Field, Variant, ImportPath, ImportItem, Attribute, FunData, Decl, DeclKind, Program
 from .parser import parse_source_lazy, parse_body, LazyParsed, Parsed, BodySite
+from .parser import expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of, decl_of  // AST values for #test cases (MYLA-184)
 
 // The tag that starts an entry: another form, or none, is not read.
 const TAG: str = "MC1"
@@ -108,6 +109,7 @@ fun digits(n: int64) -> str {
 
 impl Writer {
     // What was written, after the tag and the string table.
+    #test(new_writer(0))["MC1@"] // the tag, no strings, nothing written
     fun finish(var self) -> str {
         let module = self.sb.build()
         var head = Writer { sb: StringBuilder(), strs: [:], table: [], base: 0, last_id: 0, last_line: 0 }
@@ -175,6 +177,9 @@ impl Writer {
         self.unsigned(2 * self.index(s))
     }
 
+    #test(new_writer(0), "a")[0]
+    #test(Writer { sb: StringBuilder(), strs: ["a": 0], table: ["a"], base: 0, last_id: 0, last_line: 0 }, "a")[0] // each string once
+    #test(Writer { sb: StringBuilder(), strs: ["a": 0], table: ["a"], base: 0, last_id: 0, last_line: 0 }, "b")[1]
     fun index(var self, s: str) -> int64 {
         match self.strs.get(s) {
             Some(k) => { return k as int64 },
@@ -789,6 +794,9 @@ fun cacheable(src: str) -> bool {
     return cache_entry(src, true) != ""
 }
 
+#test("fun g( {", true)[""] // a parse error: no entry
+#test("fun f() { x }", false)["MC1AAfAdBBZA@BZ@@@A@R@@@@@@@ABRPZ@dPZAf"] // the body's site, -1 for its parse
+#test("fun f() { x }", true)["MC1BAxAfAdBBZA@BZB@@A@R@@@@@@@ABRPZ@dPZ@fBRJAB@VBIA@VBD@"] // and the body parsed (`read_body`'s)
 pub fun cache_entry(src: str, with_bodies: bool) -> str {
     let at0 = match parse_source_lazy(src, 0) {
         Ok(lp) => lp,
@@ -908,6 +916,73 @@ fun read_body(cps: [char], site: BodySite) -> str {
 
 // --- reading ---------------------------------------------------------------
 
+// A reader at what a writer wrote for `src` parsed as a `kind` ("type",
+// "expr", "stmt", …, or "none" for an absent optional value), with the
+// writer's strings, and past the node's id and place for a "…_kind": the
+// receiver of the reader's cases, which read back what the parser made
+// (MYLA-184).
+#test("none", "")[Reader { data: "@", pos: 0, strs: [], base: 0, last_id: 0, last_line: 0 }]
+#test("type", "int")[Reader { data: "@BBF@@@", pos: 0, strs: ["int"], base: 0, last_id: 0, last_line: 0 }]
+fun written(kind: str, src: str) -> Reader {
+    var w = new_writer(0)
+    let k = if kind.ends_with("_kind") { kind[:kind.len() - 5] } else { kind }
+    if k == "none" { w.unsigned(0) }
+    if k == "type" { w.ty(type_expr_of(src)) }
+    if k == "types" {
+        match type_expr_of(src).kind {
+            TypeKind.TTuple(ts) => { w.types(ts) },
+            _ => {},
+        }
+    }
+    if k == "opt_ty" { w.opt_ty(fun_of(src).ret_type) }
+    if k == "expr" { w.expr(expr_of(src)) }
+    if k == "exprs" || k == "arm" {
+        match expr_of(src).kind {
+            ExprKind.ListLit(es) => { w.exprs(es) },
+            ExprKind.MatchE(s, arms) => { w.arm(arms[0]) },
+            _ => {},
+        }
+    }
+    if k == "opt_expr" { w.opt_expr(Some(expr_of(src))) }
+    if k == "body" { w.body(ExprOrBlock.EB_Expr(expr_of(src))) }
+    if k == "pattern" { w.pattern(pattern_of(src)) }
+    if k == "patterns" {
+        match pattern_of(src).kind {
+            PatternKind.PTuple(ps) => { w.patterns(ps) },
+            _ => {},
+        }
+    }
+    if k == "bind" {
+        match stmt_of(src).kind {
+            StmtKind.DestructDecl(kw, b, t, init) => { w.bind(b) },
+            _ => {},
+        }
+    }
+    if k == "stmt" { w.stmt(stmt_of(src)) }
+    if k == "block" { w.block(block_of(src)) }
+    if k == "opt_block" { w.opt_block(fun_of(src).body) }
+    if k == "params" { w.params(fun_of(src).params) }
+    if k == "type_params" { w.type_params(fun_of(src).type_params) }
+    if k == "attributes" { w.attributes(fun_of(src).attributes) }
+    if k == "fun" { w.fun_data(fun_of(src)) }
+    if k == "funs" { w.funs([fun_of(src), fun_of(src)]) }
+    if k == "decl" { w.decl(decl_of(src)) }
+    var r = Reader { data: w.sb.build(), pos: 0, strs: w.table, base: 0, last_id: 0, last_line: 0 }
+    if k != kind {
+        r.id()
+        let line = r.line()
+        let col = r.signed()
+        r.span(line, col)
+    }
+    return r
+}
+
+// A reader at the start of `data`, with the strings `strs`.
+#test("@", ["a"])[Reader { data: "@", pos: 0, strs: ["a"], base: 0, last_id: 0, last_line: 0 }]
+fun reader_on(data: str, strs: [str]) -> Reader {
+    return Reader { data: data, pos: 0, strs: strs, base: 0, last_id: 0, last_line: 0 }
+}
+
 struct Reader {
     data: str,
     pos: int32,
@@ -918,6 +993,8 @@ struct Reader {
 }
 
 impl Reader {
+    #test(reader_on(digits(0), []))[0]
+    #test(reader_on(digits(2048) + digits(1), []))[2048] // three bytes, the next number left
     fun unsigned(var self) -> int64 {
         var v: int64 = 0
         while true {
@@ -929,6 +1006,9 @@ impl Reader {
         unreachable()
     }
 
+    #test(reader_on(digits(1) + digits(0), []))[-1]
+    #test(reader_on(digits(0) + digits(9223372036854775807), []))[9223372036854775807]
+    #test(reader_on(digits(1) + digits(9223372036854775807), []))[-9223372036854775807 - 1] // int64's least, no overflow
     fun wide(var self) -> int64 {
         let negative = self.unsigned() == 1
         let m = self.unsigned()
@@ -938,6 +1018,9 @@ impl Reader {
 
     // A number below 2^31; one of one or two digits, most of them, without
     // a call.
+    #test(reader_on(digits(63), []))[63] // one byte
+    #test(reader_on(digits(64), []))[64] // two
+    #test(reader_on(digits(2048), []))[2048] // three, by `unsigned`
     fun count(var self) -> int32 {
         let c = self.data[self.pos] as int32
         if c >= 64 {
@@ -952,16 +1035,22 @@ impl Reader {
         return self.unsigned() as int32
     }
 
+    #test(reader_on(digits(4), []))[2] // zigzagged: even is positive
+    #test(reader_on(digits(3), []))[-2]
     fun signed(var self) -> int32 {
         let v = self.count()
         if v % 2 == 0 { return v / 2 }
         return -(v / 2) - 1
     }
 
+    #test(reader_on(digits(1), []))[true]
+    #test(reader_on(digits(0), []))[false]
     fun flag(var self) -> bool {
         return self.unsigned() == 1
     }
 
+    #test(reader_on(digits(2), ["a", "b"]))["b"] // twice the index
+    #test(reader_on(digits(1) + digits(24), ["%for"]))["%for12"] // a name made of a node's id
     fun text(var self) -> str {
         let k = self.count()
         if k % 2 == 0 { return self.strs[k / 2] }
@@ -969,11 +1058,14 @@ impl Reader {
         return prefix + f"{self.base + self.signed()}"
     }
 
+    #test(reader_on(digits(0), []))[None]
+    #test(reader_on(digits(1) + digits(0), ["x"]))[Some("x")]
     fun opt_text(var self) -> Option<str> {
         if self.unsigned() == 0 { return None }
         return Some(self.text())
     }
 
+    #test(reader_on(digits(2) + digits(2) + digits(0), ["a", "b"]))[["b", "a"]]
     fun texts(var self) -> [str] {
         let n = self.count()
         var out: [str] = []
@@ -985,18 +1077,22 @@ impl Reader {
         return out
     }
 
+    #test(reader_on(digits(6), []))[3] // the difference with the last one
     fun id(var self) -> int32 {
         let id = self.last_id + self.signed()
         self.last_id = id
         return id
     }
 
+    #test(reader_on(digits(5), []))[-3]
     fun line(var self) -> int32 {
         let line = self.last_line + self.signed()
         self.last_line = line
         return line
     }
 
+    #test(reader_on(digits(4), []), 2, 5)[SrcSpan { sline: 2, scol: 5, eline: 2, ecol: 7 }] // from the node, on its line: its length
+    #test(reader_on(digits(1) + digits(0) + digits(0) + digits(2) + digits(3), []), 2, 5)[SrcSpan { sline: 2, scol: 5, eline: 3, ecol: 3 }] // any other: its four ends
     fun span(var self, line: int32, col: int32) -> SrcSpan {
         let v = self.count()
         if v % 2 == 0 { return SrcSpan { sline: line, scol: col, eline: line, ecol: col + v / 2 } }
@@ -1007,6 +1103,8 @@ impl Reader {
         return SrcSpan { sline: sline, scol: scol, eline: eline, ecol: ecol }
     }
 
+    #test(written("type", "[int: (str, bool)]"))[type_expr_of("[int: (str, bool)]")]
+    #test(written("type", "async (int, Option<T>) -> [str]"))[type_expr_of("async (int, Option<T>) -> [str]")]
     fun ty(var self) -> TypeExpr {
         let id = self.id()
         let line = self.line()
@@ -1015,6 +1113,7 @@ impl Reader {
         return TypeExpr { id: id, line: line, col: col, sp: sp, kind: self.type_kind() }
     }
 
+    #test(written("type_kind", "Option<int>"))[type_expr_of("Option<int>").kind]
     fun type_kind(var self) -> TypeKind {
         let tag = self.count()
         if tag == 0 {
@@ -1032,6 +1131,7 @@ impl Reader {
         return TypeKind.TFn(params, ret, self.flag())
     }
 
+    #test(written("types", "(int, [str])"))[[TypeExpr { id: 0, line: 1, col: 2, sp: SrcSpan { sline: 1, scol: 2, eline: 1, ecol: 5 }, kind: TypeKind.TRef("int", []) }, TypeExpr { id: 2, line: 1, col: 7, sp: SrcSpan { sline: 1, scol: 7, eline: 1, ecol: 12 }, kind: TypeKind.TList(TypeExpr { id: 1, line: 1, col: 8, sp: SrcSpan { sline: 1, scol: 8, eline: 1, ecol: 11 }, kind: TypeKind.TRef("str", []) }) }]]
     fun types(var self) -> [TypeExpr] {
         let n = self.count()
         var out: [TypeExpr] = []
@@ -1043,11 +1143,17 @@ impl Reader {
         return out
     }
 
+    #test(written("opt_ty", "fun f() -> int { }"))[fun_of("fun f() -> int { }").ret_type]
+    #test(written("none", ""))[None]
     fun opt_ty(var self) -> Option<TypeExpr> {
         if self.unsigned() == 0 { return None }
         return Some(self.ty())
     }
 
+    #test(written("expr", "f(x, y.z)[0] as int64 + -t.0"))[expr_of("f(x, y.z)[0] as int64 + -t.0")]
+    #test(written("expr", "[1: \"a\", 2: 'b'] |> g(_, 1.5f32)"))[expr_of("[1: \"a\", 2: 'b'] |> g(_, 1.5f32)")]
+    #test(written("expr", "async (a: int) => { return await h(a)? }"))[expr_of("async (a: int) => { return await h(a)? }")]
+    #test(written("expr", "P { x: 18446744073709551615u64, y: (true, ()) }"))[expr_of("P { x: 18446744073709551615u64, y: (true, ()) }")] // a literal past int64
     fun expr(var self) -> Expr {
         let id = self.id()
         let line = self.line()
@@ -1056,6 +1162,7 @@ impl Reader {
         return Expr { id: id, line: line, col: col, sp: sp, kind: self.expr_kind() }
     }
 
+    #test(written("expr_kind", "a + b * c"))[expr_of("a + b * c").kind]
     fun expr_kind(var self) -> ExprKind {
         let tag = self.count()
         if tag == 0 {
@@ -1151,6 +1258,7 @@ impl Reader {
         return ExprKind.Hole
     }
 
+    #test(written("exprs", "[a, 1]"))[[Expr { id: 0, line: 1, col: 2, sp: SrcSpan { sline: 1, scol: 2, eline: 1, ecol: 3 }, kind: ExprKind.Name("a") }, Expr { id: 1, line: 1, col: 5, sp: SrcSpan { sline: 1, scol: 5, eline: 1, ecol: 6 }, kind: ExprKind.IntLit(1, None, false, "") }]]
     fun exprs(var self) -> [Expr] {
         let n = self.count()
         var out: [Expr] = []
@@ -1162,11 +1270,14 @@ impl Reader {
         return out
     }
 
+    #test(written("opt_expr", "x"))[Some(expr_of("x"))]
+    #test(written("none", ""))[None]
     fun opt_expr(var self) -> Option<Expr> {
         if self.unsigned() == 0 { return None }
         return Some(self.expr())
     }
 
+    #test(written("params", "fun f(a: int, b = 2) { }"))[fun_of("fun f(a: int, b = 2) { }").params]
     fun params(var self) -> [Param] {
         let n = self.count()
         var out: [Param] = []
@@ -1183,11 +1294,13 @@ impl Reader {
         return out
     }
 
+    #test(written("body", "x + 1"))[ExprOrBlock.EB_Expr(expr_of("x + 1"))]
     fun body(var self) -> ExprOrBlock {
         if self.unsigned() == 0 { return ExprOrBlock.EB_Expr(self.expr()) }
         return ExprOrBlock.EB_Block(self.block())
     }
 
+    #test(written("arm", "match s { Some(v) if v > 0 => v }"))[MatchArm { line: 1, col: 28, sp: SrcSpan { sline: 1, scol: 11, eline: 1, ecol: 32 }, pattern: Pattern { id: 2, line: 1, col: 11, sp: SrcSpan { sline: 1, scol: 11, eline: 1, ecol: 18 }, kind: PatternKind.PEnum(None, "Some", [Pattern { id: 1, line: 1, col: 16, sp: SrcSpan { sline: 1, scol: 16, eline: 1, ecol: 17 }, kind: PatternKind.PBind("v") }], true) }, guard: Some(Expr { id: 5, line: 1, col: 24, sp: SrcSpan { sline: 1, scol: 22, eline: 1, ecol: 27 }, kind: ExprKind.Binary(">", Expr { id: 3, line: 1, col: 22, sp: SrcSpan { sline: 1, scol: 22, eline: 1, ecol: 23 }, kind: ExprKind.Name("v") }, Expr { id: 4, line: 1, col: 26, sp: SrcSpan { sline: 1, scol: 26, eline: 1, ecol: 27 }, kind: ExprKind.IntLit(0, None, false, "") }) }), body: ExprOrBlock.EB_Expr(Expr { id: 7, line: 1, col: 31, sp: SrcSpan { sline: 1, scol: 31, eline: 1, ecol: 32 }, kind: ExprKind.Name("v") }) }]
     fun arm(var self) -> MatchArm {
         let line = self.line()
         let col = self.signed()
@@ -1197,6 +1310,7 @@ impl Reader {
         return MatchArm { line: line, col: col, sp: sp, pattern: p, guard: guard, body: self.body() }
     }
 
+    #test(written("pattern", "Shape.Rect(P { x, y: 0 }, _) | (-1, \"s\") | .Empty"))[pattern_of("Shape.Rect(P { x, y: 0 }, _) | (-1, \"s\") | .Empty")]
     fun pattern(var self) -> Pattern {
         let id = self.id()
         let line = self.line()
@@ -1205,6 +1319,7 @@ impl Reader {
         return Pattern { id: id, line: line, col: col, sp: sp, kind: self.pattern_kind() }
     }
 
+    #test(written("pattern_kind", "Some(x)"))[pattern_of("Some(x)").kind]
     fun pattern_kind(var self) -> PatternKind {
         let tag = self.count()
         if tag == 0 { return PatternKind.PWild }
@@ -1235,6 +1350,7 @@ impl Reader {
         return PatternKind.POr(self.patterns())
     }
 
+    #test(written("patterns", "(a, _)"))[[Pattern { id: 0, line: 1, col: 2, sp: SrcSpan { sline: 1, scol: 2, eline: 1, ecol: 3 }, kind: PatternKind.PBind("a") }, Pattern { id: 1, line: 1, col: 5, sp: SrcSpan { sline: 1, scol: 5, eline: 1, ecol: 6 }, kind: PatternKind.PWild }]]
     fun patterns(var self) -> [Pattern] {
         let n = self.count()
         var out: [Pattern] = []
@@ -1246,6 +1362,7 @@ impl Reader {
         return out
     }
 
+    #test(written("bind", "let (a, (b, _)) = t"))[BindElem.BTuple([BindElem.BName("a", 1, 6, SrcSpan { sline: 1, scol: 6, eline: 1, ecol: 7 }), BindElem.BTuple([BindElem.BName("b", 1, 10, SrcSpan { sline: 1, scol: 10, eline: 1, ecol: 11 }), BindElem.BWild], 1, 9, SrcSpan { sline: 1, scol: 9, eline: 1, ecol: 15 })], 1, 5, SrcSpan { sline: 1, scol: 5, eline: 1, ecol: 16 })]
     fun bind(var self) -> BindElem {
         let tag = self.count()
         if tag == 0 {
@@ -1267,6 +1384,7 @@ impl Reader {
         return BindElem.BTuple(es, line, col, self.span(line, col))
     }
 
+    #test(written("block", "{\n    var x = 1\n    while x < 3 { x += 1 }\n    defer { f() }\n}"))[block_of("{\n    var x = 1\n    while x < 3 { x += 1 }\n    defer { f() }\n}")]
     fun block(var self) -> Block {
         let line = self.line()
         let col = self.signed()
@@ -1281,11 +1399,16 @@ impl Reader {
         return Block { line: line, col: col, sp: sp, stmts: stmts }
     }
 
+    #test(written("opt_block", "fun f() { g() }"))[fun_of("fun f() { g() }").body]
+    #test(written("none", ""))[None]
     fun opt_block(var self) -> Option<Block> {
         if self.unsigned() == 0 { return None }
         return Some(self.block())
     }
 
+    #test(written("stmt", "if a { } else if b { break } else { continue }"))[stmt_of("if a { } else if b { break } else { continue }")]
+    #test(written("stmt", "for (i, x) in xs { become f(x) }"))[stmt_of("for (i, x) in xs { become f(x) }")] // a name made of a node's id
+    #test(written("stmt", "for i in 0..n { }"))[stmt_of("for i in 0..n { }")]
     fun stmt(var self) -> Stmt {
         let id = self.id()
         let line = self.line()
@@ -1294,6 +1417,7 @@ impl Reader {
         return Stmt { id: id, line: line, col: col, sp: sp, kind: self.stmt_kind() }
     }
 
+    #test(written("stmt_kind", "var (a, b): (int, int) = t"))[stmt_of("var (a, b): (int, int) = t").kind]
     fun stmt_kind(var self) -> StmtKind {
         let tag = self.count()
         if tag == 0 {
@@ -1342,6 +1466,7 @@ impl Reader {
         return StmtKind.DeferS(self.block())
     }
 
+    #test(written("type_params", "fun f<T: Ord + Eq, I: Iterator<T>>() { }"))[fun_of("fun f<T: Ord + Eq, I: Iterator<T>>() { }").type_params]
     fun type_params(var self) -> [TypeParam] {
         let n = self.count()
         var out: [TypeParam] = []
@@ -1365,6 +1490,7 @@ impl Reader {
         return out
     }
 
+    #test(written("attributes", "#test(1)[2] // one\n#track_caller\nfun f(x: int) -> int { return x }"))[fun_of("#test(1)[2] // one\n#track_caller\nfun f(x: int) -> int { return x }").attributes]
     fun attributes(var self) -> [Attribute] {
         let n = self.count()
         var out: [Attribute] = []
@@ -1383,6 +1509,7 @@ impl Reader {
         return out
     }
 
+    #test(written("fun", "pub async fun f<T>(x: T, y: int = 1) -> T { return x }"))[fun_of("pub async fun f<T>(x: T, y: int = 1) -> T { return x }")]
     fun fun_data(var self) -> FunData {
         let line = self.line()
         let col = self.signed()
@@ -1398,6 +1525,7 @@ impl Reader {
         return FunData { line: line, col: col, sp: sp, name: name, params: params, ret_type: ret, body: body, attributes: attrs, type_params: tps, receiver: receiver, is_pub: is_pub, is_async: self.flag() }
     }
 
+    #test(written("funs", "fun f() { }"))[[fun_of("fun f() { }"), fun_of("fun f() { }")]]
     fun funs(var self) -> [FunData] {
         let n = self.count()
         var out: [FunData] = []
@@ -1409,6 +1537,11 @@ impl Reader {
         return out
     }
 
+    #test(written("decl", "pub enum E<T> { A(T, int)\n    B }"))[decl_of("pub enum E<T> { A(T, int)\n    B }")]
+    #test(written("decl", "impl<T: Eq> Eq for P<T> {\n    fun eq(self, o: P<T>) -> bool { return true }\n}"))[decl_of("impl<T: Eq> Eq for P<T> {\n    fun eq(self, o: P<T>) -> bool { return true }\n}")]
+    #test(written("decl", "#allow(primitive)\npub trait T<U> { fun m(self) -> U }"))[decl_of("#allow(primitive)\npub trait T<U> { fun m(self) -> U }")]
+    #test(written("decl", "from ..a.b import c as d, e"))[decl_of("from ..a.b import c as d, e")]
+    #test(written("decl", "typealias M = [str: int]"))[decl_of("typealias M = [str: int]")]
     fun decl(var self) -> Decl {
         let id = self.id()
         let line = self.line()
@@ -1417,6 +1550,8 @@ impl Reader {
         return Decl { id: id, line: line, col: col, sp: sp, kind: self.decl_kind() }
     }
 
+    #test(written("decl_kind", "actor A { n: int }"))[decl_of("actor A { n: int }").kind]
+    #test(written("decl_kind", "const C: str = \"x\""))[decl_of("const C: str = \"x\"").kind]
     fun decl_kind(var self) -> DeclKind {
         let tag = self.count()
         if tag == 0 {

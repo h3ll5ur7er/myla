@@ -1,0 +1,2 @@
+(actor "Counter" [(field "count" (tref "int" []))] [(attr "derive" [(name "Eq")] nil)] [] false)
+(fun "main" [] nil (block []) [] [] nil false)

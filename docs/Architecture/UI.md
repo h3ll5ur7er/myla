@@ -1,0 +1,821 @@
+# UI
+
+The declarative GUI framework in `lib/ui/`, pure Myla over [[Language/Standard-library/Window]], [[Language/Standard-library/Draw]] and [[Language/Standard-library/Font]] (round 9, [[MYLA-1182]] to [[MYLA-1187]]). A program describes its window as a value of one type, `View`, built by functions of its model; the framework keeps a retained tree beside it, lays it out, paints what changed and turns events into the program's messages. The plan it comes from is [[Project/GUI-plan]]; this page is what was built, and says where it stops. Every public function and type, by module, is on [[Language/UI-library]]; a reader's introduction is [[Tutorial/Building-a-user-interface]].
+
+The owner's choices of 2026-12-02 hold: a model with messages (state local to a view comes later, with the type-erased storage it needs), the framework in `lib/ui` beside `lib/std`, functions in lower case, no primitive and no raw memory. Myla has no private fields yet ([[MYLA-433]]): every struct's fields can be read, and the ones marked *internal* below are not API and will become private.
+
+`ui` is a library root beside `std` ([[MYLA-1181]]): a program writes `import ui` (the facade, `lib/ui/ui.my`) or `import ui.app as app`, and in a checkout passes `--stdlib lib` until a bootstrap has embedded the library. The framework's modules import each other relatively (`tests/burn/test_ui_library.py` checks that none imports `ui.…`): `ui` is an ordinary name (the owner's decision of 2026-12-03), looked up in the program's root before the library's, so an absolute `ui.layout` inside the library would be a program's own `ui/layout.my` where it has one; relatively, a program's module never replaces one of the framework's, and the two are separate modules of one program ([[Language/Modules]]). Its tests are `tests/ui/*.my` (run by `tests/burn/test_ui.py` on both runners) and the `#test` cases of its modules; its examples are `examples/ui_counter.my`, `ui_todo.my`, `ui_converter.my`, `ui_settings.my`, `ui_timer.my` and `ui_notes.my`. The programs under [[#scrolling]], [[#lists-and-grids]] and [[#testing]] are tested ones; the other blocks on this page are fragments of a program.
+
+[TOC]
+
+## The modules
+
+| Module | Holds | Public |
+| --- | --- | --- |
+| `ui/geometry.my` | `Size`, `Point`, `Rect`, `Insets`, `Proposal`, the alignments | all |
+| `ui/theme.my` | `Color` and `Font` (roles a view names), `Theme` (the tokens), `light()`, `dark()`, `theme_from_toml` | all |
+| `ui/view.my` | `View`, `Kind`, `Mod`, `Action`, the leaves, containers and modifiers | the functions and methods; `View`'s fields are internal |
+| `ui/layout.my` | `Env` (what flows down the tree), the layout engine, `Node` and `Op` (the display list) | `Env`; `layout_of(view, size, env)` for tests |
+| `ui/element.my` | The element tree: identity across rebuilds, the state an element keeps | `Element`; internal otherwise |
+| `ui/paint.my` | Painting a display list onto a `draw.Canvas` at the display's scale, damage | `picture(view, w, h, env)`; `Painter` and `damage` internal |
+| `ui/events.my` | Hit testing, pressed and hover, focus and Tab, keys, the semantic tree | `Semantic`, `tree_text`; `Interaction` internal |
+| `ui/app.my` | `Model<M, D>`, `Context<M, D>` (with `map` for a component's, [[#components]]), `Job`, `Sender<T>`, `run`, `run_with`, `run_on`, `Options`, `context_for_tests`, `context_with` | all but `Runtime` and `Input` |
+| `ui/binding.my` | `Binding<T>`, `map`, `constant` | all |
+| `ui/controls.my` | The controls ([[#controls]]): `toggle`, `checkbox`, `text_field`, `secure_field`, `slider`, `stepper`, `picker`, `progress`, `progress_indeterminate`, `label`, `link`; their states and styles; the layout helpers `track`, `overlay`, `mark`; `.on_double_click`, `.cursor` | all but `Ctl`, `Styles` and `Part` |
+| `ui/textfield.my` | The text field's editing, caret, selection and scrolling ([[#the-text-field]]) | `caret_x`, `offset_at`, `BLINK_NS`; internal otherwise |
+| `ui/scroll.my` | `scroll_view`, `ScrollAxes`, `.scroll_to(id)`; the offsets (`ScrollWorld`), the scroll bars, the blit's damage | the functions and methods; the rest internal |
+| `ui/list.my` | `list(items, key, row)` and its modifiers, `grid` | the functions and methods; the rest internal |
+| `ui/heights.my` | A list's rows of their own heights ([[#rows-of-their-own-heights]]): the index of their sums (`RowIndex`), the state kept by element (`RowHeights`) | internal |
+| `ui/textarea.my` | `text_editor` and its modifiers and styles ([[#the-text-editor]]); the editors' state, `TextWorld` | the views, modifiers and styles; the rest internal |
+| `ui/richtext.my` | `span`, `rich_text`, `measured_rows` ([[#styled-text-and-markdown]]); `Op.Glyphs`, paragraphs broken into lines, rows of measured heights, tables | the views and `Span`'s methods; the rest internal |
+| `ui/markdown.my` | `markdown`, `parse_markdown` and the tree | the view, the parser and the tree; the rest internal |
+| `ui/overlay.my` | The overlay layer ([[#overlays]]): `popover`, `dialog`, `sheet`, `alert`, `tooltip`, `Placement`, `ButtonRole`; the layer's layout and events, the floating views | the views and modifiers; the rest internal |
+| `ui/menu.my` | Menus: `menu_button`, `.context_menu`, `item`, `separator`, `submenu`, `menu_picker` | the views and modifiers; the rest internal |
+| `ui/shortcuts.my` | Shortcuts and commands ([[#shortcuts-and-commands]]): `.shortcut`, `.commands`, `command`, `menu_from`, chords | the functions and methods; the rest internal |
+| `ui/palette.my` | The command palette: `.command_palette`, `fuzzy_score` | the same |
+| `ui/test.my`, `ui/by.my` | The test driver and its queries | all |
+| `ui/preview.my` | `Preview`, `preview`, `preview_with`, `preview_view`; a preview's loop for a host (`Session`, `Command`, `Shown`, `serve_model`) ([[#previews-and-the-host]]) | `Preview` and its functions in the facade; the rest a host's |
+| `ui/host.my` | `myla preview`'s host: protocol 1 on the standard streams (`serve`, `Entry`, `commands_of`) | a host's, not in the facade |
+| `ui/dnd.my` | Drag and drop ([[#drag-and-drop]]): `.draggable`, `.drop_target`, `.reorderable`, `drag_source`, `drop_zone`, their states and looks; the driver's drags | the functions, methods and states; the rest internal |
+| `ui/containers.my` | `split`, `tabs`, `tree` ([[#split-panes-tabs-and-trees]]), their states and looks | the functions, methods and states; the rest internal |
+| `ui/ui.my` | The facade: re-exports the public names, so a program needs one import | all |
+
+## Views
+
+```myla fragment
+fun body(self, cx: Context<Msg, ()>) -> View {
+    return vstack(spacing: 8, alignment: .Leading) {
+        text(f"{self.name}: {self.count}")
+            .font(.Title)
+        hstack {
+            button("-", cx.send(.Decrement))
+            button("+", cx.send(.Increment))
+        }
+        if self.count > 9 {
+            text("big").foreground(.Danger)
+        }
+        for_each(self.items, (it) => it.id) { (it) => text(it.name) }
+    }
+    .padding(16)
+}
+```
+
+**One non-generic type** (D351, proposed). `View` is a struct: a `kind` (an enum: the leaf or container it is, with a container's children as `[View]`) and `mods`, the modifiers in the order they were applied, plus a few attributes (`key`, `id`, `on_tap`, `priority`) and `eid`, the identity the framework writes in (internal). A generic `View<M>` would make `text("x").font(f)` fail to infer `M` through the method chain ([[Project/GUI-plan#what-was-measured-and-tried]]); with one type nothing is inferred and every view function returns the same thing.
+
+**Containers** take their children last, as `[View]`, so a trailing block collects them (D321) and the settings come first as named arguments (D317): `vstack(spacing: 8, alignment: .Leading) { … }`, `hstack(spacing: 8, alignment: .Center) { … }`, `zstack(alignment: .Center) { … }`, and with a list, `vstack(children: views)`. `group { … }` has no layout of its own: its children join the container it is in, each with the group's modifiers. `for_each(items, key) { (it) => row(it) }` is a group whose rows carry the key (`f"{key(it)}"`), for identity. An `if` without `else` and a `for` collect too, in a block and in a list literal (D316).
+
+**Leaves**: `text(s)`, `image(img)` (an `Image8`, its pixels as points), `rectangle()`, `rounded(r)`, `capsule()`, `circle()`, `spacer(min: 0)`, `divider()`, `empty()`. The controls are `button(label, action)` (and `button_view(view, action)`) and those of [[#controls]].
+
+**Modifiers** are methods that return a changed copy. Numbers of points are whole (`int`) at the API (D352): an integer literal never becomes a float in Myla, and `padding(8)` reads better than `padding(8.0)`; layout computes in `float`.
+
+| Modifier | Applies to | Effect |
+| --- | --- | --- |
+| `padding(all)`, `padding(h:, v:)`, `padding(top:, leading:, bottom:, trailing:)` | the view (wraps) | Space around it |
+| `frame(width:, height:, min_width:, max_width:, min_height:, max_height:, alignment:)` | wraps | A fixed or flexible frame; `INFINITY` as a maximum fills; `fill()`, `fill_width()` are `frame(max_width: INFINITY …)` |
+| `background(color)`, `border(color, width:)`, `corner_radius(r)`, `shadow(radius:, x:, y:, color:)`, `opacity(x)`, `clipped()`, `offset(x:, y:)` | wraps | Drawn behind, over, or around what is inside, in the order written: `.background(.Surface).corner_radius(8)` rounds the background, `.corner_radius(8).background(.Surface)` doesn't |
+| `hidden()` | the view | Keeps its place, draws nothing, takes no input |
+| `font(f)`, `foreground(c)`, `disabled()`, `line_limit(n)`, `button_style(f)`, `toggle_style(f)`, `text_field_style(f)`, `slider_style(f)`, `stepper_style(f)`, `picker_style(f)`, `progress_style(f)`, `link_style(f)`, `theme(t)`, `environment(name, value)` | everything inside (inherits) | Sets a value of the environment for the subtree |
+| `id(s)`, `key(s)`, `on_tap(action)`, `layout_priority(n)` | the view | Attributes: the test driver's id, identity among siblings, an action on a tap, a stack's order of offering space |
+
+| `overlay(alignment:) { … }` | the view (wraps) | Views over it, placed in its box; its size stays its own |
+
+A modifier that wraps sees the box of what is inside it; one that inherits doesn't change any box. `with_env((env) => view)` is a view made from the environment where it is placed: how a style reads the theme.
+
+## Actions
+
+A button can't hold the program's `Msg`, as `View` isn't generic. It holds an `Action`, a struct of an async closure the program's typed code made (D354, proposed):
+
+```myla fragment
+pub struct Action { fire: async () -> () }
+
+impl<M, D> Context<M, D> {
+    fun send(self, m: M) -> Action          // posts Input.Message(m) to the UI task's inbox
+    fun sender<T>(self, f: (T) -> M) -> Sender<T>
+    fun bind<T>(self, value: T, to: (T) -> M) -> Binding<T>
+}
+```
+
+A variant with a payload is the function that builds it (D319), and it fixes a generic call's type parameters (D363, [[MYLA-1192]]): `cx.sender(Msg.Progress)` is a `Sender<int>`, as `cx.bind(self.name, Msg.Rename)` is a `Binding<str>`.
+
+`cx.send(msg)` captures the message and the inbox, a `task.Channel` (a handle whose copies reach one queue); firing it posts the message. The closure is async because a channel's `send` is ([[Project/GUI-plan/Concurrency#gaps-this-shows]]); only the UI task fires actions, from its loop. Every message meets the model as it is when it arrives, never as it was when the view was built.
+
+## Identity and the element tree
+
+Each frame `body` gives a new tree of views. The framework matches it with the last one (D353, proposed):
+
+- A child with a `key` (set by `for_each` or `.key(k)`) is the element of the last frame's child with the same key and the same kind, wherever it moved among its siblings.
+- A child without a key is the element of the last frame's unkeyed child at the same position among the unkeyed siblings, if that was the same kind.
+- Otherwise it is a new element with a new number (`eid`), and the old one is gone with what it kept.
+
+What an element keeps across rebuilds lives in the tree's state, by `eid`: its box (the last layout), whether it is pressed, hovered or focused, a text field's text and caret. A scroll view's offset is kept the same way, by `eid`, in the interaction's `ScrollWorld` ([[#scrolling]]). A view's kind is its *tag*: `text`, `vstack`, `button`… Inserting a row at the top of an unkeyed list gives every row below the element of the row above it (its focus and caret move with the position); with keys they stay with the item. A test shows both.
+
+## Layout
+
+SwiftUI's protocol (D352, proposed): the parent proposes a size, the child answers with the size it takes, the parent places it.
+
+- `Proposal { width: Option<float>, height: Option<float> }`: `None` asks for the ideal size, a number is the space offered (`INFINITY`, 1e9, for as much as wanted).
+- `size_of(view, proposal) -> Size` answers. Text wraps at the proposed width and measures through std.font (std.draw's bitmap font without one); a shape takes what it is offered (10 points for `None`); a spacer is flexible along its stack's axis; padding and frames adjust the proposal and the answer.
+- **Stacks** offer the space left to their children in order of flexibility: each child is measured with the smallest and the largest proposal along the axis, the least flexible go first, each offered an equal share of what is left; a higher `layout_priority` goes before all lower ones. Children are aligned across the axis by the stack's alignment.
+- `place(view, rect)` gives each element its box, in points from the window's top left, rounded to the device's pixels so edges stay sharp at every scale.
+- Answers are kept across frames (the memo, below), so a deep tree isn't measured three times per level, and a frame measures only what changed.
+
+**The memo** ([[MYLA-1379]], [[MYLA-1229]], the proposed D378). A size is a pure function of the resolved view (its kind's data, its modifiers, its children), the part of the environment sizes read, the axis of the stack it is in and the proposal; per-element state never enters it, as the matcher has already turned that state into views (a control's look, a list's rows, an editor's lines). So answers are kept by fingerprints, not by element:
+
+- `View.fp`, written by the matcher bottom-up as it resolves (`layout_fp` in `ui/element.my`): a hash (std.hash) of the view's tag, the data its size reads (a text's string, an image's size, a stack's spacing and alignments, a list's count and row height, a scroll view's axes, a paragraph's spans, a table's cells), every modifier with its data (a style or a button style by its kind alone: its result is in the children), and its children's fingerprints. Functions (actions, bindings) aren't in it: they change no size. 0 is a view the matcher didn't see, which is never kept across frames.
+- `Env.fp`: what sizes read of the environment, the theme, the scale, the face (its family, style, metrics and size of data), the font and the line limit, hashed at the root each layout (`env_fp`) and mixed again by `env_with` for `.font`, `.line_limit` and `.theme`. The axis a stack sets for its children goes into the key beside it.
+- The memo, one map from a `uint64` key to an `Answer` that holds the whole key (the fingerprint, the environment's, how many of the view's modifiers, the proposal's two dimensions as bits) and is checked whole, so a collision of keys is a miss; the size, a stack's children's sizes (`stack_sizes`, asked again by placing), and the last frame that used it. Every 16 layouts the answers no frame used in the last two go.
+- Not kept across frames: a view with no fingerprint (made during layout), and everything with `Engine.keep` false, which is the memo off: answers by element within one frame, as before it. Placing (boxes, the display list, handlers) runs every frame; only measuring is skipped.
+
+What invalidates an answer is a change of its key, so the rule for a change to the framework is: anything a size reads must be in the view's fingerprint or in `Env.fp`. A new kind or modifier whose size depends on data adds that data to `layout_fp`; a new environment value that sizes read is mixed into `Env.fp` where it is set; state read by element during layout must not decide a size (it would be a stale answer: make the matcher turn it into views, as the looks are). `tests/ui/memo_test.my` holds the rule: ten scenes (a card whose theme, font and line limit change around children that stay the same, every control, an editor typed in, a scroll view mid-scroll, a list of 1,000, a list of measured rows that change height and width, menus and a submenu, a drag in flight, panes, tabs and a tree, the environment read by a view with rich text and Markdown) run with the memo and without, the display lists compared after each of about 90 steps on both runners, the pictures natively (`memo_pictures_test.my`); genbeya_lite's `tests/memo_test.my` does the same with seeded random events on its board. Taking the font, the line limit or a text's string out of the keys fails them.
+
+Points are the unit; the window's scale (from its `Resize`) turns them into pixels when painting.
+
+## Painting and damage
+
+Placing a view also writes its *display list*: a flat list of `Node`s in painting order, each with its element, box, clip, the operations drawn before its children (`pre`: shadow, background, a pushed clip or layer, its own content) and after (`post`: border, popped clip). `Op` is plain data with `Eq` (`Fill`, `Stroke`, `Text`, `Image`, `Shadow`, `PushClip`, `PopClip`, `PushLayer`, `PopLayer`). A frame compares its nodes with the last frame's by element: a node whose operations changed damages its old and new bounds, a new or removed one its bounds. Only the damaged rectangles are cleared and repainted (`Canvas.clip_to`) and presented (`Window.present(img, damage)`); a test checks that a damaged repaint gives the picture a full one gives. Within a region, the part that the last opaque rectangle hides (a pane's background, within the clips open there, none in a layer or a rounded clip) is painted from that fill on, the bands around it as usual (`hiding_fill`); a clip apart from the region is an empty rectangle, not a rounded mask; an opaque rectangle on whole pixels is a `clear` of them, a row at a time, rather than a rasterised path ([[MYLA-1326]]: a task opened in genbeya_lite painted its pane three times). A layer (an opacity) apart from the region is left out, and a rounded clip whose corners the region doesn't reach is clipped as its rectangle ([[MYLA-1379]]). Which node is which in the last frame's list is found at its index where the lists line up, through a map of the old nodes only where they don't.
+
+Text is laid out at the size times the scale and drawn through a `font.GlyphCache` with a size limit; layouts are cached by text, size and width.
+
+## Fonts
+
+**The carried font** ([[MYLA-1283]], [[MYLA-1331]], the proposed D381). A program that names no font draws with Fira Code 6.2, Regular and Bold, which the tools carry: `lib/ui/firacode.my` holds a subset of each face (Latin, Latin-1, Latin Extended-A, punctuation, arrows, mathematical operators, technical symbols, box drawing, block elements, geometric shapes, symbols and dingbats, with the glyphs of its ligatures; no hinting and no `GPOS`; 81 KB a face) as one base-95 string literal a face, the library's way for generated data (D333), and `ui.fonts` decodes it when a run starts (about 1 ms a face natively, 0.45 s under the interpreter, 2026-12-05). `scripts/gen_ui_font.py` makes the module from the release, checked by SHA-256; `lib/ui/fonts/` holds the SIL Open Font License, which the module's header and each face's `name` table repeat, and says why the subset may keep its name (Fira Code declares no Reserved Font Name). So a window, `myla preview` (no `--font` needed) and the VS Code panel draw the same pixels on every machine; the system's default family is no longer what a program gets by accident.
+
+**A typeface, not a face.** The environment carries `Env.faces: Typeface`: the regular face (`Env.face`, which sizes and plain text read), a bold face or none, and whether the regular face is monospaced. `Options` chooses it (`typeface_of`): faces given (`.face(f, bold:)`), a file (`.font_file(path)`: a `.ttc`'s bold face is taken too), a system family by name (`.font_family(name)`, `""` for the system's sans serif: std.font's `find_in` at weights 400 and 700), else the carried font; a file or a family that isn't found leaves the carried font. The painter keeps a glyph cache a face.
+
+**What is real and what is synthesized.** Bold is the bold face when the family has one (the carried font, a `.ttc` with a bold face, a system family's bold): a bold span is laid out and drawn in it (`GlyphRun.face`), else struck twice a fraction of a pixel apart. Italic is always synthesized: neither Fira Code nor the test font has an italic face, so an italic span's outlines are sheared by 0.2 (a family's italic face is [[MYLA-1413]]). Plain text views have no weight (a heading in Markdown is a bold span). Monospaced text in a monospaced face is the face's own layout; in a proportional face it is the face laid on a grid of its digits' width, as before.
+
+**Ligatures.** std.font reads GSUB's substitutions that keep a glyph a character ([[Language/Standard-library/Font#glyph-substitution]]), which is how Fira Code makes its ligatures: `->` becomes an empty glyph and an arrow glyph that reaches back over the first cell, each of the characters' advance, so the carets, clicks and selections stay where the characters are. Code takes them: Markdown's code spans and fenced blocks (spans marked `code()`) and a monospaced editor; other text doesn't; `.ligatures(false)` on any view turns them off inside it, `.ligatures(true)` turns them on for every editor inside it. The face with `calt` on is made once a face (`TextWorld.code_face`).
+
+**Tests keep the test font.** `ui.test` draws with `tests/burn/data/images/fonts/MylaTestSans.ttf` (a proportional face, its bold synthesized), so the pictures pinned before the carried font stay as they were; `.typeface(ui.carried())` tests with the carried font (`tests/ui/font_pictures_test.my`). The carried font costs a UI program's check about 23 M instructions (1.7 % of `examples/ui_settings.my`'s: its module lexed), its binary 229 KB, a run's start about 2 ms natively and 0.9 s interpreted (2026-12-05); a program that doesn't import `ui` pays nothing.
+
+## Sizes that hold text
+
+The rule ([[MYLA-1420]], the proposed D382): a size that has to hold text is made of the text's metrics, never a number tuned for one font. Layouts were tuned and pinned with the test font, whose lines are 1.12 em; the carried Fira Code's are 1.23 em and its characters a third wider, so constants that fitted (a card of 92 points for two lines of title and a row of chips) ate their padding when the font changed, and nothing failed.
+
+- **What exists**: a text's own size is measured (`text_size`), and padding and frames around it add to it, so a control's height is its label's plus its padding by construction (the theme's `min_height` is a floor that body text passes with both fonts). What has to be decided before the text is laid out, a list's one row height above all, could not be stated in the text's terms.
+- **`Env.text_height(f, lines:)`**: the whole points that `lines` lines of the style `f` take in an environment (its face, its theme's sizes and line height, its scale), never less than such a text measures and less than a point more (`tests/ui/metrics_test.my` checks that at four scales, three fonts and four styles). It reads only what `Env.fp` holds, so a size made of it is keyed right by the memo. A program reads it in `with_env`: `with_env((e) => list(…).row_height(e.text_height(.Callout, lines: 2) + 30))`. `Env.text_width(s, f)` is its partner across, for a width that must hold some text (a column a title's line of characters wide).
+- **Defaults**: a list's rows without a `.row_height` are a body line and 15 points, a tree's a body line and 11: the 32 and 28 points they had with the test font, 34 and 30 with the carried one. The matcher decides it (it has the environment) and writes it into the list's spec, so the layout, the interaction and the fingerprint read the number.
+- **A row of one height** that must hold its content says how tall that content is from the metrics, and lays it out so it can't overflow (a title cut at two lines inside a frame of two lines, chips on one line). Rows whose content differs take their own heights ([[#rows-of-their-own-heights]]): genbeya_lite's cards are as tall as their titles (one line or two), `card_size` in `examples/genbeya_lite/src/views/card.my` giving the column its estimate.
+
+## Events
+
+The window's events go to the element tree, not to views:
+
+- **Pointer**: the topmost node under the pointer that takes input (not hidden, not disabled, inside its clips) is hit. A press on a button marks it pressed and captures the pointer; the release over it fires its action. Moving marks the hovered element.
+- **Focus**: buttons, toggles, text fields, sliders, steppers, pickers, links, scroll views and lists take focus, in the order they are drawn, unless disabled; Tab and shift+Tab move it, a click gives it. A control disabled while it has the focus keeps it but takes no keys and no text ([[MYLA-1245]]). Enter and space fire the focused button or link or flip the toggle; the arrows, Home and End move a slider, a stepper or a picker; `Text` events and the editing keys go to the focused text field ([[#the-text-field]]). A control of `ui/controls.my` handles keys through `Handler.Keys`, a function from the key and the modifiers to actions.
+- **The semantic tree** ([[MYLA-1221]] for the selection): each node's role (`Button`, `Text`, `TextField`, `Toggle`, `Slider`, `Stepper`, `Picker`, `Progress`, `Link`, `Image`, `Shape`, `Separator`, `Group`, `ScrollView`, `List`, `Row`, `TextArea`, `Menu`, `MenuItem`, `Dialog`, `Tooltip`), label, value, states (disabled, focused, pressed, hovered, on) and box, and a text's selection: `Semantic.selection` (a field's or an editor's anchor and caret as byte offsets in its value; (-1, -1) for none and for rich text, whose positions are in its document) and `Semantic.selected` (the text, its first 1,000 bytes; a secure field's dots), filled by `semantics_of(nodes, ui)` from the interaction's state, shown by `tree()` as `selected "…"`, read by the driver's `selection(q)` and `selected_text(q)`. What is inside a button, a toggle, a field, a slider, a link or a progress bar (its look) is left out; a stepper's minus and plus and a picker's segments stay, as a pointer operates them. Tests query it; accessibility will read it later.
+- **Double and triple clicks** ([[MYLA-1216]]): std.window's press carries no count, so the framework counts (`Interaction.clicks`, `click_count`): a press within 500 ms on the frame clock (`CLICK_NS`; later a platform's setting) and 4 points (`CLICK_SLOP`) of the last is the next of a multiple click, 1, 2, 3 and then 1 again; a key or typed text between makes them single clicks. The runtime moves the clock to the window's `now()` before each input event (`ui_loop`, the preview's loop), so presses seconds apart without a frame between aren't a double click; the test driver's presses are all at one time, so a test that means two clicks advances the clock (`advance`), and `double_click(q)`, `triple_click(q)` and `pointer_drag(…, n: 2)` make them. A field and an editor select a word on a double click (`word_at`: a run of letters, digits and `_`, of spaces, or of other characters; std.unicode has no UAX #29 word boundaries, [[MYLA-1453]]) and all (the editor: the logical line with its break) on a triple click, a drag after it extending by words (lines); rich text the same, a paragraph on a triple click. A button or a draggable takes two clicks as two, as before; `.on_double_click(action)` (a wrapper control, `Ctl.Clicks`, which the semantic tree passes over) fires its action after the second press's own, inside the view or around what it hits, never while a layer is open. A split's divider keeps the double click it had (400 ms). Genbeya Lite's wiki tree opens and folds a page on a double click.
+- **The clock**: the runtime keeps the frame clock's time (each `Frame` event's, or the test driver's `advance`) and the earliest time at which something drawn by it changes (`wake`: a caret's next blink, an indeterminate progress bar's next frame). `tick(now)` rebuilds when that time comes, and the loop asks a window for frames while there is one.
+
+## Controls
+
+| Control | Value | Keys | Role and value in the tree |
+| --- | --- | --- | --- |
+| `button(label, action)` | an action | Enter, Space | `Button` |
+| `toggle(label, b: Binding<bool>)`, `checkbox(label, b)` | on or off | Enter, Space | `Toggle`, `on`/`off` |
+| `text_field(placeholder, b: Binding<str>)`, `secure_field(placeholder, b)` | text | editing ([[#the-text-field]]) | `TextField`, the text (a dot a cluster when secure) |
+| `slider(b: Binding<float>, min:, max:)` | a number | arrows (a twentieth), Home, End | `Slider`, the number |
+| `stepper(label, b: Binding<int>, min:, max:, step:)` | a whole number | arrows, Home, End; its minus and plus | `Stepper`, the number |
+| `picker(label, b: Binding<T>, choices: [T]) { (c) => title }` | one of `choices` (`T: Eq`), as segments | arrows, Home, End; a segment | `Picker`, the chosen title |
+| `progress(x, label:)`, `progress_indeterminate(label:)` | 0 to 1, or not known (animated) | none | `Progress`, `65%` or `busy` |
+| `label(title, icon: View)` | an icon and a title | none | a group with its text |
+| `link(title, action)` | an action | Enter, Space | `Link` |
+
+Each takes `.disabled()`: it is drawn faded, takes no input and no focus. A checkbox is a toggle with the checkbox style, as in SwiftUI.
+
+**Styles are functions of a control's state** (D357, proposed; [[Project/GUI-plan/Styling#control-styles]]). A control's look is not built in: matching asks the environment's style for it, a plain function from the control's state to a `View`, each frame:
+
+| Modifier | State | Built in |
+| --- | --- | --- |
+| `button_style(f)` | `ButtonState { label, pressed, hovered, focused, enabled }` | `prominent` (the default), `bordered`, `plain` |
+| `toggle_style(f)` | `ToggleState { label, on, pressed, hovered, focused, enabled }` | `switch_toggle`, `checkbox_toggle` |
+| `text_field_style(f)` | `TextFieldState { content, focused, hovered, enabled, empty }` | `rounded_field`, `plain_field` |
+| `slider_style(f)` | `SliderState { value, fraction, min, max, pressed, hovered, focused, enabled }` | `standard_slider` |
+| `stepper_style(f)` | `StepperState { label, value, can_decrement, can_increment, decrement, increment, hovered, focused, enabled }` | `standard_stepper` |
+| `picker_style(f)` | `PickerState { label, options, selected, choose, hovered, focused, enabled }` | `segmented_picker` |
+| `progress_style(f)` | `ProgressState { label, fraction, phase }` | `bar_progress` |
+| `link_style(f)` | `LinkState { label, pressed, hovered, focused, enabled }` | `underlined_link` |
+
+The built-in styles are written with the public API, so a program can read one and copy it. A style set on a container applies to the controls inside, the innermost winning (the styles travel in the environment as one `Styles` value, which `Mod.Style` changes). A text field's style gets its text as `content`, a leaf that draws the text, its selection and its caret, and places it in its chrome; a stepper's gets the actions that step it and a picker's an action for each choice, for the parts it draws (`.on_tap(a)`). `focus_ring(v, focused, radius)` is the built-in styles' ring: 2 points of the accent colour 3 points around the control, its room kept when not focused, so that focus moves nothing; `faded(v, enabled)` their disabled look. `track(fraction, filled, rest, thumb)` lays out a slider's or a progress bar's parts, `mark(.Check)` (`.Minus`, `.Plus`) draws a mark with lines (`Op.Lines`).
+
+```myla fragment
+fun pill(s: ToggleState) -> View {
+    return hstack {
+        s.label
+        spacer()
+        text(if s.on { "ON" } else { "OFF" })
+            .foreground(if s.on { .OnAccent } else { .Text })
+            .padding(h: 10, v: 4)
+            .background(if s.on { .Accent } else { .Control })
+            .corner_radius(12)
+    }
+}
+
+vstack {
+    toggle("Wi-Fi", cx.bind(self.wifi, Msg.Wifi))
+    checkbox("Remember me", cx.bind(self.remember, Msg.Remember))   // keeps its own style
+}
+.toggle_style(pill)
+```
+
+## The text field
+
+`text_field` and `secure_field` keep, by element, the text typed, the caret and the selection's other end (byte offsets that stop at grapheme clusters), the sideways scroll, when the caret last moved, and where the text was last drawn (`FieldState`, D358, proposed). std.font's layout gives the positions: `caret` where the caret stands, `offset_at` where a click lands, `selection_rects` what a selection covers ([[Language/Standard-library/Font]]).
+
+- **The pointer**: a press places the caret at the nearer side of the character under it and gives the field the focus; a drag selects from there; shift and a press extend the selection.
+- **The keys**: the arrows move the caret by a cluster, with ctrl by a word (over the separators, then the word; a letter, a digit or `_` is a word's), with shift selecting; an arrow without shift collapses a selection to its side; Home and Up go to the start, End and Down to the end; ctrl+a selects all. Backspace and Delete remove the selection, else a cluster, with ctrl a word. Typed text replaces the selection; control characters (a tab, a line break) aren't typed, a field holding one line.
+- **The caret** is a point wide, in the accent colour, shown only while the field has the focus and nothing is selected; it blinks on the frame clock, 530 ms shown and 530 ms hidden from the last edit or move (`BLINK_NS`), so a test controls it with `advance(ms)`. A blink repaints only the caret's damage.
+- **Scrolling**: a text wider than the field scrolls sideways to keep the caret in view, and back when the text gets shorter, so no room is left empty at its end.
+- **The program's value**: an edit fires the binding's action with the new text; the value the program gives back replaces the text only when it differs from both its last value and the text typed (a program that rejects or rewrites input), so the caret stays where it was while the model echoes what was typed.
+- **The placeholder** shows while the text is empty, also with the focus. **A secure field** draws a dot a cluster (no font needed), its value in the tree is the dots, and ctrl with an arrow goes to its ends: it doesn't tell its words apart.
+
+Double and triple clicks ([[#events]]), the clipboard ([[#the-clipboard]]) and the I-beam ([[#the-pointers-shape]]) came with step 1 of the GUI plan. Not yet: an action on Enter ([[MYLA-1220]]), input methods ([[MYLA-1044]]), X11's `PRIMARY` selection and a middle click's paste ([[MYLA-1456]]). Many lines are the text editor's ([[#the-text-editor]]).
+
+## The text editor
+
+`text_editor(b, placeholder:)` edits many lines of a binding's text ([[MYLA-1302]], the proposed D370). It has the text field's keys and pointer, and Up and Down (keeping the column the caret wants across short lines), PgUp and PgDn (a page of rows less one, the view moving with the caret), ctrl+Home and ctrl+End, Home and End on the row a line wraps to; Enter keeps the indentation of the line it breaks; Tab inserts spaces to the next stop of four, or indents the lines a selection spans (shift+Tab outdents), and Escape then Tab lets the focus go on, as editors do (a read-only editor's Tab, and ctrl+Tab, always do). `.wraps(false)` scrolls sideways instead of wrapping, `.line_numbers()` adds a gutter, `.monospaced()` lays the window's font on a grid (the face as it is when it is monospaced, as the carried Fira Code is, with its ligatures), `.read_only()` keeps it selectable, `.text_editor_style(f)` gives it a look (D357: `framed_editor`, `plain_editor`).
+
+**The model.** The text is a list of lines and a caret and an anchor, each a line and a byte offset at a cluster's start (`Pos`), kept by element in `ScrollWorld.text` (`AreaState`), beside the scroll views' offsets, so the matcher, the layout and the events reach it the way they reach a scroll view's. An edit replaces the text between two places with a string (`replace`): the lines touched are spliced (one list copied, the strings shared), the edit goes to the history, and the binding's action is fired with the lines joined. A piece table or a rope wasn't needed: typing in the middle of 5,000 lines costs about what 50 cost (below), and what grows with the text is the join the binding needs and the list's copy, both a memory copy.
+
+**Only what shows is laid out.** The matcher builds an element for each line the viewport shows and three more each way (and one for the caret); the layout lays each line out with std.font when it is built, kept by its text and the wrap width (600 at most), and places it from row counts: a line's rows once it has been laid out, else estimated from its bytes and what the lines measured so far take a byte (wrapped), or one (not). The rows before each line are summed once after a change (`tops`), and a row's line found by halving. When the lines built don't cover what shows (a first frame, a jump, the caret brought into view, a resize), the layout asks for a second pass, as a list's does. A line is a node of its own, hidden from the tree but drawn: its gutter and number, the caret line's tint, its part of the selection (and the line break's, a cell's width), its glyphs (`Op.Glyphs`, the layout drawn as laid out, so the caret, clicks and the selection agree with the glyphs); the caret is a node too, so a blink damages a caret, a keystroke one line.
+
+**Scrolling** is a scroll view's: the part that scrolls is a node with a `Scroller` handler and a `ScrollState`, so the wheel, the bars, the thumb and the pixels moved on a notch are the scroll views' ([[#scrolling]]); the editor's own events run before the scroll views' (`Interaction.area_event`), so its arrows move the caret rather than the view. The caret is brought into view after each move, sideways a quarter of the view at a time so that typing at the edge doesn't move (and repaint) the view at every keystroke. A drag past an edge scrolls toward the pointer. The default style keeps the text 5 points inside its border: the scroll damage counts a border whose band reaches the viewport as drawn over all of it, and the text would be repainted whole at each notch ([[MYLA-1332]]).
+
+**With overlays and shortcuts** ([[MYLA-1303]]): the overlay layer sees an event first, then the editor, then the scroll views. A window's shortcut fires unless the focused editor takes the key itself (`area_takes`: every key without ctrl, alt or the logo key but the function keys and Escape, and ctrl with a, c, x, v, z, y, the arrows, Home, End, Backspace and Delete), so ctrl+s saves while typing and an `enter` shortcut doesn't steal a new line. Inside a layer the layer wins what it owns: Escape closes the dialog or popover (from the editor too: a user expects Escape to dismiss what is on top, and the editor's own Escape, which arms Tab to leave, is only needed where Tab would otherwise indent), and in a modal layer Tab moves the focus within it (it doesn't indent, as a text box in a dialog does on the web); Enter goes to a focused editor (a new line), not to the dialog's default button. A secondary click opens a context menu without moving the caret or firing a link.
+
+**The program's value** is the whole text, a `str`. An edit sends the lines joined; the value that comes back is compared first with the one sent (`reconcile`): the same string when the model stores it, which natively is one cell, equal at once without reading it (std.rt's `str_eq` compares addresses first); then with the program's last value; only a value that is neither replaces the text (a program that loads a file, or rewrites what was typed), the caret kept where it can be and the history dropped. So an echo costs nothing per frame, and a keystroke one join.
+
+**Undo** keeps edits (where, what went, what came, the selection before), at most 500 and 4 MB of text, the oldest dropped. Typing joins the last edit while it continues it within a second on the frame clock and doesn't start a word (a space after a letter starts a group); Backspace and Delete join theirs the same way; anything else, and a redone edit, is an edit of its own.
+
+**The semantic tree**: `text_editor` (the chrome), then the part that scrolls, `textarea` (role `TextArea`, its label the placeholder, its value the text's first 1,000 bytes cut at a cluster, then `…`; focused), then its `caret` (label `line:column`, from 1, the column in clusters). The lines are hidden from it.
+
+**Measured** natively, typing in the middle line of a text of prose lines (52 bytes) in a window of 700 by 500 points at scale 2 with line numbers (`tests/ui/textarea_bench.my`; medians of 100 keystrokes, the spread of four runs on a shared machine, 2026-12-03, `392db0f4`):
+
+| Text | The event and the model's update | The frame (body, matching, layout, the damage painted) | Of which joining the lines |
+| --- | --- | --- | --- |
+| 50 lines, 2 kB | 0.03–0.05 ms | 1.45–1.69 ms | 0.001 ms |
+| 5,000 lines, 254 kB | 0.24–0.30 ms | 1.49–2.60 ms | 0.06–0.08 ms |
+| 20,000 lines, 1 MB | 0.92–1.15 ms | 1.78–2.98 ms | 0.33–0.49 ms |
+
+A keystroke's frame repaints one line (1346 by 45 pixels); a wheel's notch over the editor moves the pixels and paints the strip: 5.8–10.3 ms in that 1400 by 1000 pixel window. Before the measurement, the layout split the whole text again every frame (an `unwrap_or` whose argument is evaluated first: 4.1 ms a frame at 1 MB), and a notch repainted the whole window (31 ms, the border above).
+
+Pasting 1 MB (15,800 lines) into an editor of 700 by 500 points at scale 2, natively (`tests/ui/paste_bench.my`, three runs, 2026-12-06): the event (the clipboard read from the headless window, the lines spliced, the binding's action) 15–19 ms, the frame after it 78–92 ms (the caret brought to the end, the view painted whole), a keystroke after it 2.1–2.9 ms and its frame 6.4–9.9 ms; the paste is one step of the history. Not yet: input methods, the bitmap font wrapping (without a font the lines don't wrap), a width for a line not laid out (without wrapping, the content's width is the widest line seen).
+
+## Scrolling
+
+`scroll_view(axes: .Vertical, bars: true, spacing: 8) { … }` stacks its children (a `vstack`, an `hstack` for `.Horizontal`) and shows a window onto them ([[MYLA-1187]]). The content is offered the view's width and as much height as it wants (both, for `.Both`), so it takes its ideal size along the axes that scroll; it is clipped to the view.
+
+```myla
+import ui
+from std.window import modifiers
+from ui import by, Model, Context, Job, View, text, button, scroll_view
+
+enum Msg { Top }
+
+struct Notes {
+    lines: int,
+}
+
+impl Model<Msg, ()> for Notes {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return scroll_view(spacing: 0) {
+            for i in 0..self.lines {
+                text(f"Line {i}").frame(height: 30)
+            }
+            button("Last", cx.send(.Top)).frame(height: 30).id("last")
+        }
+        .id("notes")
+        .frame(width: 200, height: 120)
+    }
+}
+
+#main
+async fun main() {
+    var app = ui.test(Notes { lines: 20 }, ()).size(200, 120)
+    // a wheel's notch is 40 points; the offset is the view's value
+    await app.scroll(by.id("notes"), 0.0, 1.0)
+    print(app.find(by.id("notes")).value)
+    // the view takes focus first (its keys scroll it); the next Tab
+    // focuses the button below the fold, and the view brings it in
+    await app.key(.Tab)
+    await app.key(.Tab)
+    print(app.find(by.id("notes")).value)
+    // back to the view: Home scrolls to the top
+    await app.key(.Tab, modifiers(true, false, false, false))
+    await app.key(.Home)
+    print(app.find(by.id("notes")).value)
+}
+// output:
+// 0,40
+// 0,510
+// 0,0
+```
+
+- **The offset** is kept by element (D359, proposed): `ScrollWorld`, beside the interaction state, holds a `ScrollState` per scroll view's `eid` (the offset, the content's and the view's size, the pointer's place and a drag). The events move it; the matcher and the layout borrow it each rebuild and give it back. Offsets are clamped to `0 … content - view` and rounded to the device's pixels, so content never lands between pixels.
+- **Input.** The wheel (`Scroll` events, 40 points a notch, each axis on its own) scrolls the innermost view under the pointer that can still move that way: a nested view takes the wheel until it reaches its end, then its parent does. A focused view takes the arrows (40 points), PgUp/PgDn and Space/shift+Space (a view's height less 40), Home and End. A scroll bar's thumb can be dragged; a press on its track jumps a page towards the pointer.
+- **Bars** are drawn over the content while the pointer is over the view, its thumb is held or it has the focus: a thumb 6 points wide, 2 from the view's edge, as long as the part shown is of the content (at least 24 points), placed by the offset. `bars: false` leaves them out.
+- **Into view.** `.scroll_to(id)` on a scroll view brings the descendant with that `.id` into view when the id changes (the program sets it from its model); a descendant that takes focus (Tab, a click) is brought into view the same way, as little as needed.
+- **The semantic tree**: a `ScrollView` node whose value is the offset in points, `"x,y"`; tests read it.
+
+**Moving pixels.** When the only change in a frame is that a scroll view's offset moved by whole device pixels, and what is beneath it is a plain fill, the frame doesn't repaint the view: `scroll_damage` gives a `Blit` (`Canvas.scroll` of the view's pixels, [[MYLA-982]]) and damages only the strip that comes in, the nodes inside whose operations changed after the move (a row that just got built, the bar), and what is drawn over the view. A scroll view whose bars alone appeared or went damages only the bars' column. Anything else (a scale that isn't whole, a background that isn't a plain fill, a move larger than the view) is painted as before. "Plain" is judged with the clips open at each operation: nothing inside a clip apart from the view draws on it, and a fill covers it only inside clips that cover it too (before [[MYLA-1326]] a clip anywhere earlier, the list of the column beside, made every list after it be painted whole). `tests/ui/scroll_pictures_test.my` checks, natively at scales 1 and 2 and at steps of 1, ½, 3, -2, 100 and -¼ notches, that the moved picture is the one a full repaint gives and that only the strip and the bar's column were painted.
+
+## Lists and grids
+
+`list(items, key, row)` is a scroll view of rows that builds only the rows it shows (D360, proposed). It keeps the items and two closures, `key_at(i)` and `row_at(i)`, not views: the matcher asks the list's scroll state where the view is and builds the rows from the first shown to the last, plus two each way (`rows_shown`), each a row view keyed by `f"{key(item)}"`. A row keeps its element (focus, hover, a toggle's state) by key while it is built, wherever it moves; a row scrolled out of the margin is gone, and comes back as a new element. The layout places row `i` at `i * height - offset` and reports the content as `count * height`, so the scroll bar is the whole list's. When a scroll moves further than the rows built, the layout asks for a second pass and the matcher builds the rows now shown (at most two passes a frame).
+
+```myla
+import ui
+from ui import by, Model, Context, Job, View, Role, text, list
+
+struct Inbox {
+    count: int,
+    selected: str,
+}
+
+impl Model<str, ()> for Inbox {
+    fun update(var self, msg: str, cx: Context<str, ()>) -> [Job] {
+        self.selected = msg
+        return []
+    }
+
+    fun body(self, cx: Context<str, ()>) -> View {
+        var ids: [int] = []
+        for i in 0..self.count {
+            ids.push(i)
+        }
+        return list(ids, (i) => i) { (i) => text(f"Message {i}").padding(h: 8, v: 0) }
+            .row_height(30)
+            .separators()
+            .selection(cx.bind(self.selected, (s) => s))
+            .id("inbox")
+            .frame(width: 200, height: 150)
+    }
+}
+
+#main
+async fun main() {
+    // 100,000 items, 150 points of 30-point rows: five shown, two more each way
+    var app = ui.test(Inbox { count: 100000, selected: "" }, ()).size(200, 150)
+    print(app.count(by.role(Role.Row)))
+    await app.press(by.text("Message 2"))
+    await app.key(.End)
+    print(app.model().selected)
+    print(app.find(by.id("inbox")).value)
+    print(app.count(by.role(Role.Row)))
+}
+// output:
+// 7
+// 99999
+// 0,2999850
+// 7
+```
+
+- `.row_height(h)`: rows have one height; without one it is a body line and 15 points (a tree's a body line and 11), so rows grow with the face's lines: 32 points with the test font, 34 with the carried one ([[#sizes-that-hold-text]]). `.row_height(estimated: h)`: rows of their own heights (below). Sections with headers and sticky headers are [[MYLA-1226]]'s later boxes.
+- `.separators()` draws a line of one device pixel under each row but the last, from 8 points in.
+- **Selection** is by key text, through a binding: `.selection(Binding<str>)` for one row, `.selections(Binding<[str]>)` for several. A press selects a row (shift: the range from the last row picked; control or command: one more or one less). A focused list takes Up, Down, PgUp, PgDn, Home and End to move the selection (shift extends it), and keeps the selected row in view, also when the program changes the selection. A selected row is drawn with the accent's tint and reads `selected` in the semantic tree.
+- **The semantic tree**: a `List` node (its value the offset, like a scroll view's) with a `Row` node per row built.
+
+### Rows of their own heights
+
+`list(items, key) { row }.row_height(estimated: 48)` ([[MYLA-1226]], D385 proposed): each row as high as its view is at the list's width, rounded up to a whole point, measured when it is built; 48 points is the guess until rows are measured, then the rows not measured are the mean of those measured. Opt-in: `.row_height(h)` and no call keep one height and the code path they had (`list_bench.my` before and after: the same), because measuring by default would shrink every list without a `row_height` to its text.
+
+- **Where the heights live.** By the list's element, as its offset does (D359): `ScrollWorld.heights[eid]`, a `RowHeights` (`ui/heights.my`): the width and `Env.fp` they hold for, the heights by key (so they follow the items) and by index, the keys of the rows built last, the row still to bring into view, and the corrections the anchor made. The matcher reads it to choose the rows to build (`measured_shown`), the layout measures the rows built (`Engine.size_of`, which the memo keeps by the row's fingerprint) and writes it (`place_measured`), the events read it (`row_top`, `row_span`, `row_under`, `insertion_at`). The layout takes it out of the world while it changes it, so that it has one owner: shared, the first measurement would copy 100,000 heights.
+- **The memo's rule** holds: the list's own size is the proposal, or `count × estimate` for an ideal one, a function of its spec (count, guess and mode are in its fingerprint); the heights only place rows, and placing runs every frame. A row's height may depend on its item, the list's width and the environment; a new width or `Env.fp` (a resize, the scale, the font, the theme) forgets them all, and they are measured again as rows are built, under the anchor.
+- **The index** (`RowIndex`): two Fenwick trees over the rows by index, the heights measured and how many. A row's top is `i·E + S(i) − E·C(i)` (E the estimate), the row at an offset a binary lifting over the trees' blocks, a measurement two point updates: O(log n) each, and the estimate changes without touching the trees. Built in one pass (O(n)) when the list first shows or its items change. Tested against naive sums under random updates.
+- **The anchor.** Each layout takes the row at the offset (under the heights the events saw) and how far the viewport's top is into it, measures the rows built, and sets the offset to that row's new top plus as far: corrections above it don't move what is shown. A list at its end stays at its end, so a jump there lands there. Each correction is added to `RowHeights.shift`, and the node's `ScrollInfo.y` is the offset less it: the blit moves what moved, not the correction (`measured_list_pictures_test.my` compares a scroll down, a jump and a scroll up through rows not measured with a full repaint at scales 1 and 2).
+- **Items that come and go.** The keys of the rows built are compared with the last layout's at the same indices: a difference, or another count without rows in common, finds the heights again by key (a pass of `key_at` over the items) and the anchor by its key, so an insert above keeps the same item at the top (a list of one height keeps its offset in points, as before). Another count with the rows built unchanged keeps the heights by index (the change is below). A reorder elsewhere leaves heights at the wrong rows until they are built, where they are corrected under the anchor.
+- **The scroll bar** shows `n·E + S − E·C`: measured heights and the estimate for the rest; the thumb drifts as rows are measured (below).
+- **Keys.** PgDn goes to the row a viewport's height below the current row's top, PgUp to the row a viewport above its bottom (at least a row each); the row picked is brought into view with the heights known and again once it has been built and measured (`RowHeights.reveal`), as is a selection the program sets and `.scroll_to(key)`'s row.
+- **Drag-reorder.** The gap is the dragged view's height, the index the nearest boundary between rows, the keyboard's picture at the row's top. **A tree** is a list: `tree(…).row_height(estimated: h)` measures its rows, and a node opening above the view keeps what is shown.
+
+Measured natively (`tests/ui/measured_list_bench.my`, 100,000 rows of one to five lines of wrapped text, 400 by 300 points at scale 2, the test font; three runs on a shared machine, 2026-12-06, lane M's tip), against the same list with one height:
+
+| What | One height | Measured |
+| --- | --- | --- |
+| The first frame | 5.2–9.5 ms | 4.5–7.9 ms |
+| A wheel's notch (median) | 0.5–0.8 ms | 0.6–0.9 ms |
+| A jump to the end | 1.7–3.8 ms | 2.1–4.7 ms |
+| An item inserted at the top | 1.2–2.3 ms | 5.3–11.9 ms (the heights found again by key) |
+| Elements alive at most | 19 | 21 |
+
+The content's height moved 0.79 % from the first frame to after 150 notches and the jump (at most 4.7 % in a frame, at the start, while the mean is made of a screenful); the last row ends at the viewport's bottom after the jump. `list_bench.my` (one height) before and after: first frame 3.3–4.9 ms both, a notch 0.33–0.46 ms both.
+
+`grid(columns: 2, spacing: 8) { … }` lays its children out in rows of `columns` cells of equal width (the width less the spacing, shared), each row as high as its tallest cell, the last row filled with empty cells. It is built of stacks and is not virtual: a long grid goes in a `scroll_view` and builds all its cells ([[MYLA-1230]]).
+
+## Styled text and Markdown
+
+**Spans** ([[MYLA-1306]], the proposed D371): `rich_text(spans, on_link:)` breaks spans of different sizes and styles into lines as one paragraph. std.font lays out one font at one size a call ([[Language/Standard-library/Font]]), so the line breaking is here (`Engine.para_layout`): the spans' texts are joined, std.unicode's line-break opportunities taken across the whole (`unicode.line_breaks`), each span laid out once at its size (kept, by its text and size), a word's width summed from the carets of the spans it crosses, and the words filled into lines; a word longer than a line is cut between clusters. Each line's pieces stand on one baseline, under the tallest ascent, the line a ninth taller than its tallest glyphs. The pieces are laid out again alone for drawing (kept the same way) and drawn with `Op.Glyphs`; backgrounds, underlines and strikes are fills. A paragraph's layout is kept by its spans, width and scale (4,000 at most).
+
+**Bold is real where the family has a bold face, italic is synthesized** ([[#fonts]]): a bold span is laid out and drawn in the bold face (the carried font's), else struck twice `px/22` device pixels apart; an italic span's glyph outlines are sheared by 0.2 and filled one by one (not cached: about 12 µs a glyph). Code spans and blocks take the face's ligatures. What std.font lacks for runs in one call is [[MYLA-1330]].
+
+**Links** are a span's: a paragraph has two elements a link, its first piece (which takes focus, so Tab reaches each link) and the rest when it wraps (clickable, hidden when empty); a click, Enter or Space fires `on_link(target)`; the pointer over either tints the link (the matcher learns which from `TextWorld.link_owner`); a focused link is ringed.
+
+**Rows of measured heights** (`measured_rows(count, key, estimate, build)`): a scroll view whose rows are built only while they show, two more each way, like a list's, but each measured at the view's width when it is built (`DocState.heights`), an estimate standing in for the others; while rows above the first one shown are measured, the first one shown stays where it was. Its sums are linear in the rows (fine for a page's blocks); a list of measured rows ([[#rows-of-their-own-heights]]) has the O(log n) index, selection, keys and drags, and could take it over ([[MYLA-1443]]).
+
+**Markdown** (`markdown(source, on_link:, on_tick:)`): `parse_markdown` is a pure function from the text to a small tree (`Block`, `Inline`, `Item`), tested by table (`outline_of`'s cases in `ui/markdown.my`); the view makes a row of each block, of each row of a table and of each item of a list at the top level, so a page of 2,000 lines, a long list or a table of 357 rows builds what shows. Headings, paragraphs, emphasis, strong, strikethrough, code spans and fenced blocks (monospaced on a background, not highlighted), lists (nested, numbered) and task boxes (a checkbox labelled by its item, firing `on_tick` with its line), quotes, rules, tables (columns of their content's width while they fit, else the widest cut to a common width and their cells wrapped; kept by the table), links, autolinks, `[[wiki links]]` (their target as written), `[TOC]` (the headings of levels 2 and 3), front matter (as a code block) and raw HTML (as text). Not: setext headings, indented code, reference links, images, footnotes; a bullet is a dot drawn, as fonts may lack U+2022.
+
+**Measured** on `docs/Project/Decisions.md` (337 kB, 3,572 lines, 1,431 blocks, a table of 357 rows at its top) natively in a window of 700 by 500 points at scale 2 (`tests/ui/markdown_bench.my`, three runs, 2026-12-03, `392db0f4`): the parse 4.1–10.9 ms; the first frame 22.7–34.9 ms (the parse again in `body`, the table's column widths from all its 1,428 cells, 43 elements built); a wheel's notch, median 5.9–9.9 ms (worst 10.8–18.7 ms, where a row comes in); 161 elements alive at most.
+
+Not yet: anchors for `#slug` links within a page, images.
+
+## Selecting rich text
+
+[[MYLA-1333]], the proposed D386. `rich_text` and `markdown` can be selected with the pointer: a drag within a paragraph across its spans, across a page's paragraphs and blocks (a heading, a list's items, a table's cells, a code block), a double click a word, a triple click a paragraph, shift and a click extending, ctrl+a in the focused page (or with nothing focused) all of it, drawn behind the glyphs in the accent's tint (fainter when another selection was made since), its text available as a string (what a copy takes, [[#the-clipboard]]).
+
+**A selection is two positions in a document, not in elements.** A page builds only the rows that show, so a selection that runs past them can't be a pair of elements: `TextPos { row, para, at }` is a row of the page, a paragraph of that row and a byte offset in the paragraph's text (its spans' texts joined). A paragraph alone is a document of one row and one paragraph. `markdown` numbers its paragraphs as it builds a row (`paragraph_at(spans, on_link, row, para)`: a heading, a paragraph, a code block, a quote's and an item's blocks, a table's cells, a `[TOC]`'s entries, in order) and hands the framework the page's text by rows from the parsed tree (`DocText { count, paras }`, `paras(i)` row `i`'s paragraphs each with what separates it from the one before: a line break, a tab between a table's cells) through `document_rows`. The text of a selection is then `doc_between`: the rows from the first to the last asked for, each computed from the tree, so ctrl+a and a copy of a page of 300 paragraphs of which 20 are built give all 300 (`tests/ui/selection_test.my`), and only the rows inside a selection cost anything. What is copied is the visible text: paragraphs and list items a line each, a table's cells by tabs and its rows by lines, links as their text, no markers (a list's bullet, a task's box).
+
+**Where it lives.** The selection (`RichSel`: the anchor, the caret, what a drag extends by and what the double or triple click selected) is kept by its scope's element in `TextWorld.sels`: a page's (`place_rows` sets `TextWorld.scope` while it places its rows) or the paragraph's own. The layout notes each paragraph where its text is (`ParaPlaced`: its scope and place in the document, its text, its box, its lines and their pieces with the run layouts they are drawn with), which the events read to turn a point into a position (`offset_at`: above a paragraph its start, below it its end, else the nearer side of the character on the line there) and the nearest paragraph of the scope while a drag goes on (`nearest_in`; past a page's edge it scrolls toward the pointer). `place_para` draws its part (`selection_ops`) between the spans' backgrounds and the glyphs: backgrounds now come first, so a span's background no longer covers the glyph of the span before it (`rich-spans-2x.png` re-pinned). A selection never decides a size (it is drawn when placing, never measured), so the memo's rule holds; `tests/ui/memo_test.my`'s rich text scene selects a word and a drag across its page's paragraphs.
+
+**What it doesn't take.** A press on a control over the text keeps its meaning: a link fires on a click (a press that moves 4 points selects from there: `TextWorld.pending`), a task box ticks, a button or a list's row is pressed, a draggable drags (`dnd.armed`). Only a press on the paragraph itself, or through a scroll view around it, selects; a press elsewhere drops the selection unless it is on a button, a toggle, a slider, a stepper or a picker (a "Copy" button needs it). `.selectable(false)` turns it off below; a plain `text` is a label and isn't selectable unless `.selectable()` on it makes it a paragraph of one span, as on the platforms (SwiftUI's `Text` needs `.textSelection`, GTK's labels aren't): a drag on a card's title or a click on a row's label must not start a selection. The semantic tree shows a page's (or a paragraph's) selected text on its node.
+
+## The clipboard
+
+[[MYLA-1215]], the proposed D387, on std.window's API ([[MYLA-1042]]'s "API for lib/ui": `await w.set_clipboard(t)`, `await w.clipboard()`, D383). A text field, the editor and selected rich text take ctrl+c, ctrl+x and ctrl+v (and ctrl+Insert, shift+Delete, shift+Insert); a secure field neither copies nor cuts (its keys do nothing) and pastes; rich text only copies. A paste replaces the selection: its line breaks and tabs become spaces in a field (`one_line`), are kept in the editor (`many_lines`: a `\r\n` a `\n`, other control characters dropped), one step of the editor's history.
+
+**The runtime does the window's part.** The interaction has no window: a key leaves its request (`Interaction.copy_out`, the text; `paste_into`, the element that asked), and the runtime carries it out after the event (`Runtime.clip_with(w)`): it awaits `set_clipboard`, or `clipboard()` and gives the text to the element that asked (`Interaction.paste`). The window keeps its events while it waits (D383), so the paste goes where it was asked for even if the focus moves meanwhile. A window that answers `Unsupported` (X11 and Windows until lane W's backends land) turns the clipboard's commands off quietly (`TextWorld.clip`): their menu items show disabled, nothing fails. The test driver holds a headless window for its clipboard (`TestApp.win`): `app.clipboard()`, `app.set_clipboard(t)`, and `b.share_clipboard(a.clipboard_window())` gives two test apps one, so a test copies in one app and pastes in another.
+
+**Commands and menus.** The commands are values (`enum EditCommand { Cut, Copy, Paste, SelectAll, CopyText(str) }`) that go through a queue the interaction owns (`TextWorld.edits`, a `task.Channel`), so an action can ask for one: the runtime runs what the actions of an event queued (`run_edits`) on the focused text view, or, while a menu or its button has the focus, on the text view in use before it (`TextWorld.last_text`). The environment carries the queue and what the focused view can do (`Env.edit: EditPort`, written each rebuild by `refresh_edits`): `edit_commands(e)` gives a program's menu or palette Cut, Copy, Paste and Select all enabled as they apply, and `copy_action(e, text)` copies a text of the program's (Genbeya Lite's "Copy DEMO-4" on a card). A field, an editor and a `markdown` page have a context menu of their own (`text_menu`: Cut, Copy, Paste, Select all, enabled as they apply; a page's Copy and Select all; their chords shown, not registered, as the view takes the keys itself); a secondary click focuses the field or editor it lands on (the caret stays). A program's own `.context_menu` around such a view replaces it (`MenuSpec.fallback`: the innermost context menu wins, but a program's before the framework's), so a program that wants both lists `edit_commands` in its own. The framework's menu is a layer inside the view's look and passes its `.id` on to the view it wraps; the semantic tree passes over it. Inside a preview, copy and paste stay within the previewed program's headless clipboard ([[MYLA-1455]]).
+
+## The pointer's shape
+
+[[MYLA-1219]]. After each pointer event the interaction works out the shape at the pointer (`Interaction.cursor_at`), and the runtime gives it to the window when it changes (`w.set_cursor`, D384): while a drag is under way the move shape, not-allowed over a target that refuses; over a split's divider (held or under the pointer) the resize arrows of its axis; a `.cursor(shape)` view's own (the innermost; a wrapper control the tree passes over); the arrow over a disabled control; the I-beam over a text field, an editor and text that can be selected; a hand over a link; the arrow everywhere else, buttons included, as desktop toolkits do (a hand over a button is the web's custom). The driver's `cursor()` says which is current; the preview host sends an optional `{"cursor": …}` line when it changes (protocol 1 unchanged; the VS Code panel following it is [[MYLA-1454]]).
+
+## The window's frame
+
+[[MYLA-1432]]'s last box. A run gives the window's frame the theme's colours at the start and whenever the run's theme changes (`frame_colors_of(t)`: dark when the theme's window colour is darker than its text, the title bar in its surface colour, its title in its text colour, the border in its border colour), through `w.set_frame_colors` (a hint: the platform shows what it can, D384); `ui.options().system_frame()` leaves the system's frame alone. A preview has no frame of its own.
+## Components
+
+A view with state and messages of its own, nested in a parent without one giant message type (D368, proposed; worked out in `examples/genbeya_lite/`, [[MYLA-1301]]). A component is a model: a module with its `State`, its `Msg` and `impl Model<Msg, D> for State`, so it runs alone (`ui.test(state, ())`, `ui.preview(state, ())`). Its parent keeps the child's state in a field and wraps the child's messages in a variant of its own, a variant being the function that builds it (D319), and gives the child `cx.map(wrap)`, a `Context<ChildMsg, D>` whose actions, bindings, senders and jobs post `wrap(child_msg)` to the parent's inbox:
+
+```myla
+import ui
+from ui import by, Model, Context, Job, View, vstack, text, button
+
+enum CMsg { Inc }
+
+struct Counter {
+    name: str,
+    count: int,
+}
+
+impl Model<CMsg, ()> for Counter {
+    fun update(var self, msg: CMsg, cx: Context<CMsg, ()>) -> [Job] {
+        self.count += 1
+        return []
+    }
+
+    fun body(self, cx: Context<CMsg, ()>) -> View {
+        return button(f"{self.name} {self.count}", cx.send(.Inc))
+    }
+}
+
+enum Msg {
+    Left(CMsg)
+    Row(int, CMsg)
+}
+
+struct Page {
+    left: Counter,
+    rows: [Counter],
+}
+
+impl Model<Msg, ()> for Page {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Left(m) => { return self.left.update(m, cx.map(Msg.Left)) }
+            Row(i, m) => { return self.rows[i].update(m, cx.map((c) => Msg.Row(i, c))) }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack {
+            self.left.body(cx.map(Msg.Left))
+            for i in 0..self.rows.len() {
+                self.rows[i].body(cx.map((c) => Msg.Row(i, c)))
+            }
+        }
+    }
+}
+
+#main
+async fun main() {
+    var app = ui.test(Page { left: Counter { name: "a", count: 0 }, rows: [Counter { name: "b", count: 5 }] }, ())
+    await app.press(by.label("b 5"))
+    await app.press(by.label("a 0"))
+    print(f"{app.model().left.count} {app.model().rows[0].count}")
+}
+// output:
+// 1 6
+```
+
+`map` makes the child's context post through the parent's (`Context.relay`, a closure: the parent's poster with `wrap` applied), so the nesting goes as deep as wanted (the example's app holds a board that holds its columns: `Msg.Board(board.Msg.Column(i, column.Msg.Select(key)))`). A child's jobs are the parent's jobs: their answers come back wrapped. `tests/ui/component_test.my` tests actions, bindings, jobs and senders through `map`.
+
+What stays clumsy, from writing the example (its README and [[MYLA-1301]] say more):
+
+- **A child can't send something to its parent.** A message the child means for the parent (open this task, tick this box, follow a reference) is a variant of the child's `Msg` that the child's `update` ignores and the parent matches before or after delegating. Nothing marks which is which; Elm's answer, an `update` that returns events beside its jobs, would be a second return value every component carries ([[MYLA-1324]]).
+- **The parent writes what a child shows** (a column's cards, the sidebar's counts) into the child's state, and must know when to do it again (the example's `refresh()` after every message that changes the tasks or the filter). With no private fields ([[MYLA-433]]) it can write the child's own state as well.
+- **State that is the view's own** (which card is selected, which section is shown) lives in the model and travels through messages; a list's scroll offset, kept by element, shows what view-local state would feel like.
+- **A child's context carries a channel nobody reads**: `Context.inbox` is a `task.Channel<Input<M>>`, so `map` makes one of the child's type each call (an actor, per child per frame). The inbox belongs in the runtime and the context's fields should be private ([[MYLA-1320]]).
+
+## Overlays
+
+Views above the window's content: popovers, dialogs, sheets, alerts, menus, the command palette and tooltips ([[MYLA-1303]], [[MYLA-1217]], the proposed D372). A program presents one with a modifier on the view it belongs to, its *anchor*, while a binding of its model is true, its content a function of the model like any view:
+
+```myla fragment
+button("Delete", cx.send(.AskDelete))
+    .alert("Delete the note?", "It can't be undone.", is_presented: cx.bind(self.asking, Msg.Asking)) {
+        alert_button("Cancel", no_action(), role: .Cancel)
+        alert_button("Delete", cx.send(.Delete), role: .Destructive)
+    }
+row(note).context_menu() {
+    item("Rename", cx.send(.Rename(note.id))).shortcut("f2")
+    separator()
+    item("Delete…", cx.send(.AskDelete))
+}
+```
+
+`.popover(is_presented:, placement:) { … }`, `.dialog`, `.sheet`, `.alert` and `.command_palette` are open while their binding is true; the framework sets it to false when they are dismissed (Escape; a press outside a popover or the palette; an alert's button after its action). A menu opened by a button (`menu_button`) or a secondary click (`.context_menu()`) and a tooltip are not the model's business: the framework keeps whether they are open by element, in the interaction state, as it keeps hover and focus.
+
+**The layer.** Each is a view of one kind, `Kind.Layer(LayerSpec, [View])` (`ui/overlay.my`), its anchor first and its content after. The matcher keeps the content only while it is open (a closed menu costs its anchor; its items' shortcuts stay in its spec). The layout places the anchor in the flow and keeps the content; after the whole tree it places each kept content (`Engine.place_layers`) at the anchor, `placed`: below, above or beside it, flipped to the other side where it doesn't fit and that side has more room, shifted to stay 4 points inside the window, or at the window's centre or 12 points below its top; a context menu at the pointer, a submenu beside its item, a tooltip below the pointer. A content opened inside another (a menu in a sheet) is placed after it, so above it. So the layer is the end of the display list: painted last, hit first, and at the semantic tree's top level (roles `Dialog`, `Menu` with `MenuItem`s, `Tooltip`). Nothing in the painter, the damage or the driver had to change for it.
+
+**Events.** `Interaction.handle` asks `overlay_event` first. The top layer that takes input (a tooltip never does) gets the pointer and the keys before the tree: a press outside it is used up, with its release, and dismisses it unless it is modal; behind a modal one (a dialog, a sheet, an alert) nothing takes a press, a hover, the wheel, a key or typed text, and Tab and shift+Tab cycle inside it. Escape dismisses the top layer (an alert's cancel button). The wheel reaches what is under a popover, which follows its anchor as it scrolls (it is placed from the anchor's box each layout), and nothing behind a menu or a modal layer. A menu takes every key while it is open: Up, Down, Home, End and Tab move through its enabled items, Enter and Space fire one, Right opens a submenu and Left closes it, letters typed within a second find an item by the start of its title; the pointer resting on an item highlights it (the focus follows it) and opens its submenu. An item fired closes every menu.
+
+**Focus.** A layer that opens takes the focus: its first element that takes it (an alert's default button; a menu opened by the keys, its first item; one opened by the pointer, none), and a modal one takes it even when nothing in it can. When a layer closes and the focus was in it (or is nowhere), it goes back to where it was when the layer opened. Both happen in the rebuild that shows the change: the layout records the element to focus, and a second pass of the same rebuild (the one a list asks for when its rows didn't cover what it shows) draws the focus where it went.
+
+**Damage.** A layer's nodes are ordinary nodes, compared by element like any other: opening damages what the content covers (and the anchor's look, a focus ring moving), closing the same, moving it its old and new boxes. A modal layer's scrim is a node of its own (the window's box filled with the theme's `Shadow` colour, hidden from hit testing and the tree), so a dialog repaints the window it dims. The picture tests check, at scales 1 and 2, that a damaged repaint after opening and after closing a popover, a dialog, an alert, a menu, a submenu, a picker's menu, the palette and a tooltip is the picture a whole repaint gives. A panel has a hairline border and no shadow: a shadow of radius 2 under a menu costs 14 ms of a frame at scale 2 (std.draw's blur, [[MYLA-1218]]; [[#measurements]]).
+
+**A floating view.** For a picture that follows the pointer (a dragged view, [[MYLA-1304]]), `OverlayWorld.float(v, x, y)` from an `impl Interaction` method paints `v` at its ideal size at `(x, y)` points above everything, layers included, from the next rebuild on until `clear_floating()`: it is resolved with element numbers of its own (from 1,500,000,000), damaged like any node, and takes no input and isn't in the semantic tree (its nodes are hidden). The top of `ui/overlay.my` documents it.
+
+**The menu key** has no name in std.window: X11's `Menu` and Windows' `VK_APPS` arrive as `Key.Unknown(65383)` and `Key.Unknown(93)`, which `is_menu_key` takes, with shift+F10 ([[MYLA-1340]]).
+
+## Shortcuts and commands
+
+Shortcuts are views too (`ui/shortcuts.my`, the proposed D373): `.shortcut("ctrl+s", action)` on a view is active while the view is placed and enabled; `.commands(list)` on the root is a window's table; a menu item's `.shortcut("f2")` shows `F2` at its right and fires the item while its menu is closed (a context menu's only while the focus is inside its view). The layout collects them with their depth (a layer's count deeper than the tree's); a key goes, after the top layer's own handling, to the focused control when it is one it takes itself (`takes_own`: a text field's typing, editing keys, ctrl+a and the clipboard's and undo's keys; a slider's, stepper's, picker's, scroll view's or list's arrows and paging keys; a button's Enter and Space), then to the deepest enabled shortcut with that chord (the later of two as deep), only the top layer's while it is modal, none while a menu is open. Two at one level are a mistake `TestApp.shortcut_conflicts()` reports, as are texts that aren't chords; the program doesn't check at run time.
+
+A chord is std.window's text form: modifiers then a key name, `ctrl+shift+p`, `alt+enter`, `f2`, `ctrl++`, case ignored. `cmd+…` and `primary+…` are the platform's primary modifier: ctrl on Linux and Windows; `primary_is_meta` is the one place to say meta on a macOS target, when there is one. A menu shows `Ctrl+Shift+P`.
+
+Commands are values: `command(id, title, action).shortcut("ctrl+o").enabled(cond)`. A program gives its list as a function of its model; `.commands(list)` registers their shortcuts, `menu_from(list)` makes them a menu's items, and `.command_palette(is_presented:, commands:)` does both and shows, while the binding is true, a field over the enabled commands that match what is typed: `fuzzy_score` takes the letters in order, ignoring case, and scores them higher together (8 a letter) and at a word's start (6), lower the later the first one and the longer the title, the best first, ten rows around the one picked. Up and Down pick, Enter or a click fires and closes it, Escape or a press outside closes it. What is typed and the row picked are the framework's (the layers' state), and a palette opens again empty.
+
+## Drag and drop
+
+A view says what it carries and another what it takes; a drop is a message ([[MYLA-1304]], D374, proposed):
+
+```myla
+import ui
+from ui import by, Model, Context, Job, View, vstack, hstack, text, spacer
+
+enum Msg { Move(str, str) }
+
+struct Board {
+    status: [str: str],
+}
+
+fun column(b: Board, name: str, cx: Context<Msg, ()>) -> View {
+    return vstack(alignment: .Leading) {
+        text(name)
+        for id in b.status.keys().sorted() {
+            if b.status[id] == name {
+                text(id).padding(4).background(.Control).draggable("task", id).key(id)
+            }
+        }
+        spacer()
+    }
+    .padding(8)
+    .frame(width: 100, height: 120, alignment: .TopLeading)
+    .drop_target(accepts: (p) => p.kind == "task" && (name != "done" || b.status[p.text] == "doing"),
+                 on_drop: (p, at) => cx.send(Msg.Move(p.text, name)))
+    .id(name)
+}
+
+impl Model<Msg, ()> for Board {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Move(id, to) => { self.status[id] = to }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return hstack {
+            for c in ["todo", "doing", "done"] {
+                column(self, c, cx)
+            }
+        }
+    }
+}
+
+#main
+async fun main() {
+    var app = ui.test(Board { status: ["T1": "todo", "T2": "todo"] }, ()).size(340, 140)
+    await app.drag(by.text("T1"), by.id("doing"))
+    print(app.model().status["T1"])
+    // "done" takes only what is doing: held over it, it refuses
+    await app.drag_over(by.text("T2"), by.id("done"))
+    print(app.find(by.id("done")).value)
+    await app.drop_held()
+    print(app.model().status["T2"])
+    // the keys: Tab to the card T2, Space picks it up, an arrow moves it
+    // to the next column, Enter drops it
+    await app.key(.Tab)
+    await app.key(.Char(' '))
+    await app.key(.Right)
+    await app.key(.Enter)
+    print(app.model().status["T2"])
+}
+// output:
+// doing
+// refuses
+// todo
+// doing
+```
+
+**The payload is erased** (D374): a `DragPayload` of a kind and a text, as a pasteboard holds, the program encoding an id. `View` isn't generic (D351), so a typed payload would have to cross from the source to the target through something both see; closures erase a type only where one function knows both ends (`picker<T>` makes `(int) -> Action` from its `T` because it holds the choices), and a source and a target are made apart. A kind and an id read well at the call site (`card(t).draggable("task", t.id)`, `column.drop_target(accepts: (p) => p.kind == "task", on_drop: (p, at) => cx.send(.Move(p.text, col)))`), and the target's `accepts` is a function of the model like everything else: a rule ("done only from doing") is plain code there.
+
+**A drag** starts when the pointer has moved 4 points with the button down on a draggable (`Interaction.drag_event`, first in `handle`): a press that doesn't move stays a click, so a button inside a card still works; a press that went to something that drags on its own (a slider, a text field's selection, a scroll bar's thumb) never becomes one. Starting cancels the press (the button pressed doesn't fire) and the framework holds the pointer: every move is the drag's, which finds the target under the pointer, the innermost that takes the payload, else the innermost there (refusing), never the source or one inside it. A release over a target that takes it fires `on_drop(payload, DropInfo { x, y, index })`, the point inside the target and, for a target with a list inside, the index a row would take; Escape, focus lost, or a release over nothing or over a refusing target changes nothing.
+
+**States, not flags.** A draggable's look is a function of a `DragState` (dragging, the lifted picture, focused) and a target's of a `DropState` (a drag under way, over it, taken, the index), as controls' styles are (D357): `drag_source(kind, text, look)`, `drop_zone(accepts, on_drop, look)`; `.draggable` and `.drop_target` use the built-in looks (the source faded to 40 % while dragged, a target ringed in the accent colour while it takes what is over it, in the danger colour while it refuses). The matcher asks for the look each frame from the drag's state (`Matcher.dnd_look`), which the layout and the events share: `DragWorld`, kept with the scroll views' state (`ScrollWorld.dnd`), which the app lends to the matcher and the layout each rebuild. The layout notes each draggable (its payload, look, environment and box) and each target (its closures, the list inside it) for the next events; a draggable takes the focus. Draggables made in a loop want a key (`.key(id)`), so that the focus stays with the card that moved.
+
+**The picture above everything** is a floating view of the overlay layer ([[#overlays]]): when a drag starts and each time it moves, `Interaction.lift` floats the source's look with `lifted`, framed to the source's size, at 85 % opacity, in the source's theme and font, at the pointer less where it was grabbed (from the keys: in the target, at the row's place in a list), and clears it when the drag ends. The layer places it after the whole tree and every layer, so it is above an open menu or dialog too, takes no input and isn't in the semantic tree; its elements are numbered apart and the same from frame to frame, so the damage of a move is what the picture leaves and what it enters, compared node by node as any change is; `tests/ui/dnd_pictures_test.my` checks at scales 1 and 2 that the damaged repaint is the picture a full repaint gives. If the source scrolls out of a list, the picture keeps the look it had.
+
+**With the layers.** `Interaction.handle` asks a drag under way first (`drag_held`: it holds the pointer and the keys, so Escape ends the drag and not a popover under it, and no shortcut fires), and a divider held or pressed (`pane_held`), then the layers, then the rest (`drag_event`, `pane_event`): a press arms a draggable (or takes a divider or a disclosure mark) only inside the top layer when one is open, a secondary click opens a context menu and never drags, and while a modal layer is open only targets inside it are found. A drag starting puts a tooltip away.
+
+**Lists.** `.reorderable(on_move: (key, to) => ...)` makes each row a draggable carrying the list's kind and its key, and the list a target of its own rows: a drop fires `on_move` with the index the row takes once moved out of its place. A list inside a target reports where a row would go (`DropInfo.index`), so moving between lists is a target around each. Over a list that takes the drag a gap opens where the row would land (the rows from there on placed a row lower, the content a row longer: cheap, only the rows built move), and while the pointer rests within 24 points of the list's top or bottom edge the list scrolls, at up to 600 points a second by how deep in, on the frame clock (`Engine.list_drag` asks for the next frame; `TestApp.advance` drives it). A list of 100,000 rows keeps what a list keeps alive: the rows shown and two each way (`tests/ui/dnd_test.my` asserts it while the edge scrolls).
+
+**The keyboard and the tree.** Space on a focused draggable picks it up; the targets are then taken in the order they are drawn, starting with the one around the source: left and right (and up and down outside a list) go to the next or the one before, up and down in a list move the row's place; Space or Enter drops, Escape puts it back. Space on a focused reorderable list with a selection picks its selected row up. The semantic tree shows a `draggable` with its payload's text, `draggable` or `dragging`, and a `drop` that `accepts` or `refuses` while a drag is under way. The driver's `drag(source, to)`, `drag_to_index(source, list, i)`, `drag_over` and `drop_held` go through the pointer's events.
+
+## Split panes, tabs and trees
+
+[[MYLA-1305]], D375 (proposed).
+
+```myla fragment
+split(axis: .Horizontal, at: 220.0, keep: .Leading) {
+    tree(folders, (f) => f.kids, (f) => f.path) { (f) => text(f.name) }
+        .selection(cx.bind(self.page, Msg.Open))
+        .frame(min_width: 160)
+    tabs(selection: cx.bind(self.view, Msg.View)) {
+        tab(Pane.Board, "Board") { board(self, cx) }
+        tab(Pane.Wiki, "Wiki") { page(self, cx) }
+    }
+}
+.split_position(cx.bind(self.sidebar, Msg.Sidebar))
+```
+
+**A split** (`Kind.Pane`, ui/containers.my) takes the space it is offered and gives it to its first two children with a divider of a point between them; the matcher clips each pane and adds the divider as an element of its own, so it can take the focus. Each pane keeps the size it answers to a proposal of none along the axis, so `.frame(min_width: 120)` is a pane's minimum. The position is a value whose meaning `keep` gives: the leading pane's proportion (`.Ratio`, kept when the window is resized), or the leading or the trailing pane's points (`.Leading`: a sidebar that stays 220 points). It is the element's own, by element as a scroll view's offset is (D359, in `PaneWorld`, `ScrollWorld.panes`), or a binding's (`.split_position(b)`). The divider is dragged by the pointer (its hit area 4 points each side, found before anything under it), moved 10 points an arrow while focused (Home and End: as far as the panes allow), and a double click (two presses without a move within 400 ms of the frame clock) or Enter puts it back where it started. Three panes are a split in a split.
+
+**Tabs** are a tab bar over the selected tab's content: `tab(value, title) { content }` takes the content as a function, and `tabs` calls only the selected one's, keyed by its tab. So the other tabs are not built at all, and what their elements kept (a scroll offset, a caret, a split's position) is dropped when the tab is left (D375): a program that wants a tab's state back keeps it in its model. Keeping it would mean keeping elements that no view describes, which the matcher doesn't do anywhere else. The bar takes the focus (role `TabList`, its value the selected title); the arrows, Home and End choose, and a press on a tab (role `Tab`) does. Each tab's look is a function of its `TabState` (`.tab_style(f)`, `underlined_tab` by default).
+
+**A tree** is a list (`ListSpec.tree`): `tree(roots, children, key) { (it) => row }` keeps a function that lists the nodes shown for a set of expanded keys (depth first, without recursion), which the matcher calls each rebuild with the binding's keys (`.expansion(b)`) or the element's own; the list then builds the rows shown as any list does, each indented 16 points a level with a disclosure mark when its node has children. `children` is called for the nodes expanded and for the rows built (to know whether to draw the mark), never for the rest: a tree of 100,000 roots with three expanded (103,000 nodes shown) builds 12 rows and keeps what a list keeps alive. Selection, separators and row height are the list's. A press on a mark toggles its node; on a focused tree with a selection, right expands (then goes to the first child), left collapses (then goes to the parent), Enter and Space toggle. Rows of their own heights: `.row_height(estimated: h)`, as a list's. Not yet: type-ahead ([[MYLA-1356]]).
+
+## Measurements
+
+Natively, with the test font, in a window of 400 by 300 points at scale 2 (800 by 600 pixels), on the merged tree of round 9 (2026-12-03; `tests/ui/frame_bench.my`, `gallery_bench.my`, `scroll_bench.my`, `list_bench.my`; the spread of three to five runs):
+
+| What | Time |
+| --- | --- |
+| The to-do example, a whole frame (body, matching, layout, a full paint) | 1.6–2.1 ms |
+| … a frame after one toggle (rebuild, the damage painted) | 0.86–1.07 ms (0.58–0.68 ms before the controls' styles and focus ring; 0.83–0.89 ms before the canvas copy went); with the memo 0.56–0.58 ms, the rebuild 135–143 µs, against 1.29–1.73 ms and 473–681 µs before it on the same machine ([[MYLA-1379]], 2026-12-04, `04925351`) |
+| The controls' gallery, a whole frame | 47 ms with the card's `.shadow()`, 5.8 ms without ([[MYLA-1218]]) |
+| A page of every control, a whole frame | 10.6 ms |
+| A wheel's notch in a scroll view of 200 rows: the rebuild (all the content is laid out, [[MYLA-1229]]) | 4.0–4.9 ms; with the memo (nothing measured again) 1.55–1.57 ms, against 6.2–9.3 ms before it on the same machine (2026-12-04, `04925351`) |
+| … then its pixels moved and the strip painted (64,700 of 480,000 pixels) | 1.8–2.2 ms |
+| … or the view painted whole | 2.7–3.3 ms |
+| A list of 100,000 items: the first frame | 4.1–6.9 ms (one run of four: 11.7 ms) |
+| … a wheel's notch (rebuild and paint) | median 1.7–2.1 ms, mean 1.7–2.3 ms |
+| A drag's step over the gallery's card (240 by 260 points; the event, the rebuild, the picture placed, the damage painted: 221,000 of 480,000 pixels; `tests/ui/dnd_bench.my`, 2026-12-03, `843f70e`) | median 10.3–12.6 ms; the same frame painted whole 10.2–11.2 ms |
+| A tree of 100,000 roots, three expanded (103,000 nodes shown): the first frame (`tests/ui/containers_bench.my`, 2026-12-03, `0c237a8`) | 15.7–21.3 ms |
+| … a wheel's notch (the nodes listed again, the rows built, the damage painted) | median 6.2–6.8 ms |
+| A split's divider dragged a step (a tree and a text) | median 0.72–0.88 ms |
+| Opening a menu of six items over the gallery (the press, the rebuild, its damage painted; [[MYLA-1303]], `tests/ui/overlay_bench.my`, 2026-12-03) | best 7.8–8.1 ms, median 8.0–9.8 ms (22 ms with a shadow of radius 2 under the menu) |
+| … closing it (Escape) | best 3.0–3.2 ms |
+| A keystroke in a command palette of 500 commands (filter, rebuild, damage painted) | best 1.7–1.8 ms, median 3.1–3.2 ms |
+| A menu's panel alone, 180 by 200 points, painted with a shadow of radius 2, and without | 16.2–16.4 ms, and 1.7–1.8 ms |
+
+A drag's step costs what a whole frame does because a large picture's old and new places overlap and are painted as one rectangle, the source under it included; a picture painted once into an image and moved would cost less ([[MYLA-1351]]). A tree's notch is three times a list's: the nodes shown are listed again each rebuild ([[MYLA-1355]]).
+
+**What a frame costs** depends on what it paints: a frame after a change paints only the damage (about 1 ms above), a whole frame paints every pixel. The reports' "1.2 ms a frame" and "45 ms" are both true: the first is a damaged frame (a toggle, a caret's blink, a row), the second a whole frame of the gallery, whose card's shadow alone is about 41 ms at scale 2 (std.draw blurs it with a Gaussian kernel per pixel of the box, [[MYLA-1218]]); a whole frame comes at the first frame, a resize and a theme change, and a damaged repaint that touches the card pays the shadow again.
+
+The toggle's frame copied the window's canvas (1.9 MB) every frame: `frame()` took the painter out of the runtime to paint, and the copy shared its pixel buffer, so the first pixel written cloned it (30% of the frame's instructions under callgrind). It paints in place now. What is left is std.draw's rasterising (about 70% of the bench's instructions under callgrind, the styles' rounded shapes, lines and focus ring among them) and the layout's cache of answers ([[MYLA-1229]]).
+
+Moving pixels is about a third cheaper than painting the view whole, not more, because `Canvas.scroll` itself costs about 1.5 ms for 800 by 600 pixels (a byte at a time in std.draw, [[MYLA-1225]]).
+
+On 2026-12-04 (round 10, lane D; the same benches, natively, a noisy shared machine, best runs, before and after at `e6b4b0b5` and the lane's tip): std.draw's scroll, clear and opaque fills became block copies (`list.copy_within`, [[MYLA-1225]]) and a shadow is blurred only where its windows differ, its mask kept by the painter ([[MYLA-1218]]), every picture the same bytes. The to-do example's whole frame 3.7 ms before, 2.3 ms after (a toggle's frame 1.66 ms, 1.36 ms); the gallery's whole frame with the card's shadow 71.5 ms, 7.8 ms (without it 8.3 ms, 6.4 ms); a notch's pixels moved and the strip painted 2.7 ms, 0.7 ms, the view painted whole 2.2 ms, 1.1 ms; opening a menu over the gallery, best 9.5 ms after; a menu's panel with its shadow of radius 2 2.8 ms, without 0.85 ms (16.2 and 1.7 ms on 2026-12-03). The card's shadow the first time is 3.8 ms (2.7 ms the mask), from the kept mask 1.1 ms; the rest is the compiler's code for these loops ([[MYLA-1400]], [[MYLA-1401]]).
+
+**genbeya_lite on this repository's board** (823 tasks, 1280 by 800 points at scale 2, natively; `myla run ../.. --bench=targets:40` in `examples/genbeya_lite/`, medians of 40 frames, two runs each, the library before round 10's lane L and after, on the same machine, 2026-12-04, `04925351`; [[MYLA-1379]]):
+
+| What | Before | After |
+| --- | --- | --- |
+| The first frame | 141.0–230.8 ms | 134.8–142.1 ms |
+| A wheel's notch in `done` (626 cards; the event, the rebuild, the paint) | 18.9–20.5 ms | 11.2–11.5 ms (the paint 6.7–6.9 ms, `Canvas.scroll` of 472 by 1520 pixels and a strip of 38,460) |
+| A card selected by the arrow | 52.0–52.1 ms | 38.4–54.9 ms (the paint 25–44 ms: 1.31 million pixels, the task pane, std.draw's) |
+| A keystroke in a 515-line task's source: the rebuild | 16.9–18.1 ms | 4.7–6.8 ms |
+| … its paint (80,230 pixels) | 46.5–49.9 ms | 2.6–4.3 ms |
+
+In instructions (callgrind): a notch's rebuild 77 M before, 20 M after; a keystroke's 67 M, 18 M; what is left of a rebuild is the matching (8 M: the views built again, a list's rows by the program's closures among them), placing every element (6 M) and comparing every node for the damage (2 M), which keeping the nodes of subtrees that didn't change would cut ([[MYLA-1393]]). Before, a keystroke's paint was a copy of the canvas: a disabled button's opacity is a layer, every layer of the window was begun and ended for each region painted, and std.draw's `end_layer` copies the canvas it composites onto ([[MYLA-1391]]); a layer apart from the region is now left out.
+
+The list of 100,000 keeps 81 elements alive at most, the same as a list of 1,000 (`only_the_visible_rows_are_built` and `scrolling_builds_the_rows_that_come_in` in `tests/ui/list_test.my` assert it); its memory is the items (10.3 MB for 100,000 structs of an int, a string and a bool), 2.5 MB for the window and its first frame, and 1 MB more after 200 notches.
+
+## The app loop
+
+```myla fragment
+pub trait Model<M, D> {
+    fun update(var self, msg: M, cx: Context<M, D>) -> [Job]
+    fun body(self, cx: Context<M, D>) -> View
+}
+
+#main
+async fun main() {
+    let end = await ui.run(Counter { count: 0 }, ())
+}
+```
+
+The contract (D354, proposed):
+
+- **One UI task owns the model.** `run` opens a window, then loops in its task: it is the only code that calls `update` and `body`, lays out and paints. The model is a value there; nothing else can reach it.
+- **One inbox**, an unbounded `task.Channel<Input<M>>`, takes the messages of actions, of senders and of jobs. The window's events are read by the same task, which drains the inbox after each event.
+- **`update` never waits.** It returns `Job`s: `job(f)` runs the async closure `f` as a task of the run's `task.group`, `keyed_job(key, f)` first cancels the running job with that key (the latest wins), and `cx.perform(f, to_msg)` posts `f`'s result as a message. Jobs are cancelled when the window closes, and the group waits for them.
+- **A rebuild and a frame only when something changed**: a message applied, an element's state changed (pressed, hover, focus, text), a resize. Then `body` runs once, the tree is matched, laid out, and the damaged rectangles painted on the next `Frame`.
+- **Dependencies** are a third value beside the model and the message: `run(model, deps)`, read in `update` as `cx.deps`. Services stay out of the model, so the model stays plain data ([[Project/GUI-plan/Dependency-injection]]).
+- **The environment** carries the theme, the scale, the font and the values a program sets with `.environment(name, value)` down the tree; `with_env` reads it.
+
+**The loop sleeps until a window event, a frame due or a post** ([[MYLA-1190]], D361, proposed). `run` takes the window's waker ([[Language/Standard-library/Window#waking-a-window]]) into the context, and every post to the inbox wakes it after sending: an action's message, a sender's (from a job, a task beside the run or an actor), a `perform`'s result and a job's end. The window's wait then ends with `Event.Wake`, and the loop drains the inbox as after any event; wakes that come before it looks are one `Wake`, and none is lost. Nothing turns while nothing happens: a frame is asked for only when something changed, and a program whose jobs run for seconds uses no CPU meanwhile (measured under Xvfb: a 6 s job, 0.000 s of CPU and about a dozen system calls a second, against 2 % and 1,400 a second when the loop asked for a frame each turn). A headless window never waits: once its events are used up the loop waits on the inbox while jobs run, and ends once none runs and the inbox is empty.
+
+**In a web page** ([[MYLA-1146]], D345) the same loop runs unchanged, built for wasm32: `run` opens the page's canvas ([[Language/Standard-library/Window#in-a-web-page-wasm32]]), and the loop's wait, the poller's `poll_oneoff`, suspends the whole program through the browser's promise integration (JSPI) until a DOM event, an animation frame or a timer, so the page goes on between events. Frames come from `requestAnimationFrame`. An idle counter cost the page's renderer about 5 ms of CPU a second in headless Chromium (2026-12-06), what the page itself costs; a focused text field's caret asks for a frame each animation frame while it blinks. `examples/ui_counter.my`, `ui_settings.my` and `ui_todo.my` run on the website's `/demos` page ([[Architecture/Website]]).
+
+## Previews and the host
+
+A function under `#preview` ([[Language/Attributes-and-testing#preview]], [[MYLA-1263]], the proposed D364) returns a `View` or a `ui.Preview`; `myla preview file.my` ([[MYLA-1264]], the proposed D365) shows one in an editor's panel ([[Project/Editor-plan#the-preview]]). Three pieces:
+
+- **`Preview` erases a model** (`ui/preview.my`). `preview(model, deps)` returns a struct whose `run: async (Session) -> ()` is a closure made inside the generic function, so it calls `serve_model<S, M, D>` with the model's types while its own type names none: the host isn't generic. The closure captures the model and the dependencies by value; the loop it starts owns them from then on, as `run_on` owns its model. The plan's first idea, `async (Window) -> ()`, doesn't work as such: a window is a value, and a host can't inject events into the copy it handed over. So the `Session` carries a `task.Channel<Command>` (an event in points, a size, a theme, the tree, a redraw, quit) and a `task.Notifier`, the bell; the context's waker (D361) is made of the same notifier, so the loop sleeps on one thing and wakes for a command, a post to the inbox or a job's end alike. A plain view is hosted as `preview_view(v)`, a model with one message nobody sends; `preview_with(model, deps, first)` applies messages before the first frame.
+- **The loop** (`serve_model`) is `run_on`'s, run by hand as the test driver runs it (the `Runtime`'s `event`, `drain`, `start_jobs`, `tick`, `frame`), on a headless window of the session's size whose clock is real time (`set_clock`). Each turn: the commands taken (an event injected into the window and its events applied at once, so a `tree` after a press sees the press; a theme replaces the painter and repaints all; a redraw marks the frame full), the inbox drained and the jobs started, the clock ticked, a frame painted if anything changed, shown as the window's picture and the union of its damage; then a wait on the bell, with a timeout when the clock wants a frame (`Runtime.wake`: a caret's blink, an indeterminate bar), without one otherwise. An idle preview uses no CPU (0.00 s in 3 s, measured); a focused field wakes twice a second for its caret.
+- **The host** (`ui/host.my`) is what the program `myla preview` builds calls: the file with its entry point blanked and a generated `#main` that hands `ui.host.serve` the previews (as `Entry`s: name, the attribute's sizes, a function making the `Preview`) and the listing. `serve` picks the preview (`--only`), its size (the attribute's, else the `Preview`'s, else 320×240 points at scale 1, as `ui.test`), its font (`--font`, else the carried font, [[#fonts]]), writes `hello`, reads the lines already waiting (so a panel's theme and size count for the first frame), then runs the preview beside a task that reads the standard input a line at a time (`read_line_async`), turns each line into commands (`commands_of`) and rings the bell, and a task that ends the process when its parent, `myla preview`, has gone (a look at `/proc/self/stat` a second). Frames go out as PNG (level 1) in base64, the union of the damage: a toggle's is 46×30 pixels, 1.7 KB, 1.6 ms from the press; a whole 760×1040 picture 88 KB, about 100 ms (55 ms painting, 78 ms encoding). `myla preview` itself ([[selfhost/preview_cmd.my]]) builds into the run cache (D349, its own entry), runs the program on its standard input and output, and turns a runtime error on its stderr into the protocol's `error` line.
+
+The protocol is the core of the automation server of [[Project/GUI-plan/Testing-and-automation#5-end-to-end]]: the commands are the events a user makes, the answers what a user sees. What that server still needs beyond the host is in [[MYLA-1282]]: a socket in any program (`MYLA_UI_AUTOMATION`), `find` by query, `settle` and `advance` (the virtual clock), a screenshot on demand, several windows, and the client in std.test.
+
+## Testing
+
+`ui.test(model, deps)` gives a driver over a headless window with the vendored test font ([[MYLA-1185]]):
+
+```myla
+import ui
+from ui import by, Model, Context, Job, View, vstack, hstack, text, button
+
+enum Msg { Increment, Decrement }
+
+struct Counter {
+    count: int,
+}
+
+impl Model<Msg, ()> for Counter {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Increment => { self.count += 1 }
+            Decrement => { self.count -= 1 }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 8) {
+            text(f"{self.count}")
+                .font(.Title)
+            hstack {
+                button("-", cx.send(.Decrement))
+                button("+", cx.send(.Increment))
+            }
+        }
+        .padding(16)
+    }
+}
+
+#main
+async fun main() {
+    // the test driver: no window, the events a user makes
+    var app = ui.test(Counter { count: 0 }, ())
+    await app.press(by.label("+"))
+    await app.press(by.label("+"))
+    print(app.model().count)
+    print(app.tree())
+}
+// output:
+// 2
+// vstack
+//   text "2"
+//   hstack
+//     button "-"
+//     button "+" [focused]
+```
+
+- Queries go through the semantic tree: `by.id`, `by.label`, `by.text`, `by.role`, `within(outer, inner)`; one that matches no node or several fails with the tree printed.
+- Actions go through the events a user makes: `press` is a pointer press and release at the node's centre, `type_into` focuses a field and sends `Text`, `key`, `scroll`, `hover`.
+- `settle()` runs the jobs `update` returned and applies the messages they post, until none runs and the inbox is empty; jobs run only there (D355, proposed), so a test decides when work happens. `advance(ms)` moves the test's frame clock and paints a frame: a caret's blink and an indeterminate progress bar follow it (no model reads time yet).
+- A test app has no window: it works the run's state (`Runtime`) directly, the events it makes are the ones a window gives (`PointerMove`, `PointerButton`, `Key`, `Text`, `Scroll`), at the size and scale it was given (`.size(w, h)`, `.scale(k)`, `.theme(t)`).
+- `tree()` is the semantic tree as text; `expect_picture(path)` compares the picture with the PNG at `path` (from where tests run, the repository's root), writes `<path>.new.png` and a difference picture `<path>.diff.png` when they differ or it is missing, and accepts with `MYLA_PIN_PICTURES=1`. Pictures are compared natively (`myla test --native`); under the interpreter tests compare trees and boxes.
+
+## What it doesn't do yet
+
+State local to a view (components nest through `cx.map`, [[#components]], but their state lives in the model; a split's position and a tree's expansion are kept by their elements), a list's sections and sticky headers ([[MYLA-1226]]), a virtual grid ([[MYLA-1230]]), formats other than text on the clipboard and X11's `PRIMARY` ([[MYLA-1456]]), animation beyond the caret and the progress bar, the automation server, input methods, right-to-left text. See the tasks for what each step left.

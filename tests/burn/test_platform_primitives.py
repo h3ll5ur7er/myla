@@ -158,7 +158,7 @@ fun main() {
     print(e(__open(args()[1], 2, 0)))
     print(e(__open(args()[1] + "/a\\0b", 1, 0)))
     print(e(__open(path, 0, 0)))
-    print(e(__open(path, 1 | 64, 0)))
+    print(e(__open(path, 1 | 256, 0)))
     // before the start, another whence: EINVAL
     let d = __open(path, 1, 0)
     print(e64(__seek(d, -1, 0)))
@@ -285,6 +285,35 @@ true
 0 1
 0 11
 0 1
+"""
+
+# MYLA-841: what a symbolic link holds, as written in it, without following
+# it: relative, dangling, one up, one longer than its first room
+# (argv[2]); a file, nothing and a NUL in the path give "" with the cause.
+READ_LINK = HELPERS + """from std.process import args
+
+#allow(primitive)
+fun main() {
+    let dir = args()[1]
+    print(es(__read_link(dir + "/link")))
+    print(es(__read_link(dir + "/dangling")))
+    print(es(__read_link(dir + "/sub/up")))
+    print(es(__read_link(dir + "/f.txt")))
+    print(es(__read_link(dir + "/missing")))
+    print(es(__read_link(dir + "/a\\0b")))
+    let long = __read_link(dir + "/long")
+    print(e(long.len()))
+    print(long == args()[2])
+}
+"""
+READ_LINK_OUT = """f.txt 0
+nothing 0
+../f.txt 0
+ 11
+ 1
+ 11
+4001 0
+true
 """
 
 # MYLA-369: a string's bytes as a list and back in one copy, and a builder
@@ -575,6 +604,29 @@ class Descriptors(unittest.TestCase):
             self.assertEqual(interp, ("384\n4\n", "", 0))
             self.assertEqual(native, interp)
 
+    def test_print_leaves_the_cause(self):
+        # MYLA-724: interpreted, a `print` set the cause `__io_errno` reads
+        # back to 0 (its own write's); natively it is what the last primitive
+        # left, as std.rt's print leaves it. A call of the program's own,
+        # `len` and a format between don't change it; another primitive does:
+        # a successful open of a file (of a file: Windows' open of a directory
+        # as a file is IS_A_DIRECTORY, MYLA-704, where Linux's succeeds).
+        with tempfile.TemporaryDirectory() as tmp:
+            data = os.path.join(tmp, "data.txt").replace("\\", "/")
+            with open(data, "w") as f:
+                f.write("x")
+            src = ("#allow(primitive)\nfun show(n: int64) -> str {\n    return f\"<{n}>\"\n}\n\n"
+                   "#allow(primitive)\nfun main() {\n    let r = __seek(12345, 0, 0)\n    print(r)\n    print(__io_errno())\n"
+                   "    print(show(r))\n    print([1, 2].len())\n    print(__io_errno())\n"
+                   f"    let fd = __open(\"{data}\", 1, 0)\n    print(fd >= 0)\n    print(__io_errno())\n}}\n")
+            path = write_program(tmp, src)
+            interp = selfhost_run(path)
+            native = build_and_run_full(Program(path), argv0=path)
+        self.assertEqual(native, interp)
+        self.assertEqual(interp[0].split("\n")[1], interp[0].split("\n")[4])
+        self.assertNotEqual(interp[0].split("\n")[1], "0")
+        self.assertEqual(interp[0].split("\n")[5:7], ["true", "0"])
+
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
 class Paths(unittest.TestCase):
@@ -590,6 +642,23 @@ class Paths(unittest.TestCase):
                 interp = selfhost_run(path, [a])
                 native = build_and_run_full(Program(path), args=[b], argv0=path)
             self.assertEqual(interp, (PATHS_OUT, "", 0))
+            self.assertEqual(native, interp)
+
+    def test_read_link(self):
+        long = "x" * 3995 + "/f.txt"
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "f.txt"), "w") as f:
+                f.write("hello")
+            os.mkdir(os.path.join(d, "sub"))
+            os.symlink("f.txt", os.path.join(d, "link"))
+            os.symlink("nothing", os.path.join(d, "dangling"))
+            os.symlink("../f.txt", os.path.join(d, "sub", "up"))
+            os.symlink(long, os.path.join(d, "long"))
+            with tempfile.TemporaryDirectory() as tmp:
+                path = write_program(tmp, READ_LINK)
+                interp = selfhost_run(path, [d, long])
+                native = build_and_run_full(Program(path), args=[d, long], argv0=path)
+            self.assertEqual(interp, (READ_LINK_OUT, "", 0))
             self.assertEqual(native, interp)
 
 
@@ -644,6 +713,7 @@ class Warnings(unittest.TestCase):
         "__seek": "print(__seek(0, 0, 1))",
         "__fstat": "print(__fstat(0).len())",
         "__path_stat": "print(__path_stat(\"/\", true).len())",
+        "__read_link": "print(__read_link(\"/\").len())",
         "__spawn_piped": "print(__spawn_piped(\"/bin/true\", [\"true\"], none).len())",
         "__try_reap": "print(__try_reap(1))",
         "__str_to_bytes": "print(__str_to_bytes(\"ab\").len())",
@@ -675,6 +745,7 @@ class Warnings(unittest.TestCase):
             "fun main() {\n    print(__spawn_piped(\"x\", [\"x\"]).len())\n}\n": "__spawn_piped() takes",
             "fun main() {\n    print(__path_stat(\"/\").len())\n}\n": "__path_stat() takes (path: str, follow: bool)",
             "fun main() {\n    print(__path_stat(\"/\", 1).len())\n}\n": "__path_stat() takes",
+            "fun main() {\n    print(__read_link(1).len())\n}\n": "__read_link() takes (path: str)",
             "fun main() {\n    print(__str_to_bytes([1u8]).len())\n}\n": "__str_to_bytes() takes (s: str)",
             "fun main() {\n    print(__bytes_to_str(\"x\"))\n}\n": "__bytes_to_str() takes (b: [uint8])",
         }

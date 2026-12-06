@@ -1,0 +1,10 @@
+//~ type error: named argument 'port': a function value, a variant or a builtin takes its arguments by position
+// Only a declaration has parameter names, not a function's type (D317).
+fun connect(host: str, port: int = 80) -> str {
+    return f"{host}:{port}"
+}
+
+fun main() {
+    let f = connect
+    print(f("example.org", port: 8080))
+}

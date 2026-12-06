@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(vardecl "let" "f" nil (lambda [(param "x" (tref "int" []))] nil (binary "+" (name "x") (int 1 nil false)))) (vardecl "let" "g" (ftype [(tref "str" [])] (tref "str" [])) (name "f"))]) [] [] nil false)

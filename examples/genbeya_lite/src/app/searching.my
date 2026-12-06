@@ -1,0 +1,73 @@
+// The search as a job: the tasks' texts (in the model already) and the
+// wiki's pages (read here, from disk) matched a batch at a time, each
+// batch's hits posted as they are found. It is a keyed job, so the next
+// keystroke's search cancels this one; between batches it gives the UI
+// task its turn, so typing never waits for it.
+
+import std.fs as fs
+import std.path as path
+import std.task as task
+import ui
+from ui import Job, Sender
+from core.task import Task
+from core.wiki import Page
+from core.search import Doc, Hit, hit_of
+
+// How many documents a batch holds.
+pub const SEARCH_BATCH: int = 48
+
+// A batch of a search's hits: the query they are for (an answer to an
+// older query is dropped), and whether the search is over.
+pub struct Found {
+    query: str,
+    hits: [Hit],
+    done: bool,
+}
+
+// What the search goes through: the tasks, then the pages (their text
+// read when their batch comes).
+pub fun docs_of(tasks: [Task]) -> [Doc] {
+    return tasks.map<Doc>((t) => Doc { kind: "task", key: t.path, label: t.id, title: t.title, text: t.text })
+}
+
+// `query` searched in `tasks` and the pages `pages` of the wiki at
+// `wiki` (a folder), each batch posted to `to`.
+pub fun search_job(query: str, tasks: [Task], pages: [Page], wiki: str, to: Sender<Found>) -> Job {
+    return ui.keyed_job("search", async () => {
+        await search_steps(query, tasks, pages, wiki, to)
+    })
+}
+
+async fun search_steps(query: str, tasks: [Task], pages: [Page], wiki: str, to: Sender<Found>) {
+    let q = query.trim().to_lower()
+    if q.len() == 0 {
+        await to.post(Found { query: query, hits: [], done: true })
+        return
+    }
+    var batch: [Hit] = []
+    var n = 0
+    for d in docs_of(tasks) {
+        if let Some(h) = hit_of(d, q) {
+            batch.push(h)
+        }
+        n += 1
+        if n % SEARCH_BATCH == 0 {
+            await to.post(Found { query: query, hits: batch, done: false })
+            batch = []
+            await task.yield()
+        }
+    }
+    for p in pages {
+        let text = fs.read_to_string(path.join(wiki, p.path + ".md")).unwrap_or("")
+        if let Some(h) = hit_of(Doc { kind: "page", key: p.path, label: p.path, title: p.title, text: text }, q) {
+            batch.push(h)
+        }
+        n += 1
+        if n % SEARCH_BATCH == 0 {
+            await to.post(Found { query: query, hits: batch, done: false })
+            batch = []
+            await task.yield()
+        }
+    }
+    await to.post(Found { query: query, hits: batch, done: true })
+}

@@ -1,0 +1,147 @@
+// The command palette (MYLA-1303): a field over the commands that match
+// what is typed, Up and Down to pick, Enter or a click to fire, Escape or
+// a press outside to close; the commands' shortcuts active all along.
+// Trees and numbers on both runners.
+
+import std.test as t
+from std.window import Key, Event, Button, modifiers
+import ui
+from ui import by, Model, Context, Job, View, Role, Command, vstack, text, button, command
+
+#derive(Eq)
+enum Msg { Did(str), Palette(bool) }
+
+struct App {
+    did: [str],
+    palette: bool,
+    more: int,
+}
+
+impl App {
+    fun commands(self, cx: Context<Msg, ()>) -> [Command] {
+        var out = [
+            command("open", "Open file", cx.send(.Did("open"))).shortcut("ctrl+o"),
+            command("save", "Save all", cx.send(.Did("save"))).shortcut("ctrl+s"),
+            command("theme", "Toggle dark theme", cx.send(.Did("theme"))),
+            command("close", "Close window", cx.send(.Did("close"))).enabled(false),
+            command("palette", "Show all commands", cx.send(.Palette(true))).shortcut("ctrl+shift+p"),
+        ]
+        for i in 0..self.more {
+            out.push(command(f"c{i}", f"Command number {i}", cx.send(.Did(f"c{i}"))))
+        }
+        return out
+    }
+}
+
+impl Model<Msg, ()> for App {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Did(s) => { self.did.push(s) }
+            Palette(b) => { self.palette = b }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 8, alignment: .Leading) {
+            text("Editor")
+            button("Behind", cx.send(.Did("behind"))).id("behind")
+        }
+        .padding(10)
+        .frame(max_width: ui.INFINITY, max_height: ui.INFINITY, alignment: .TopLeading)
+        .command_palette(is_presented: cx.bind(self.palette, Msg.Palette), commands: self.commands(cx))
+    }
+}
+
+fun app() -> App {
+    return App { did: [], palette: false, more: 0 }
+}
+
+fun last(a: [str]) -> str {
+    return if a.len() > 0 { a[a.len() - 1] } else { "" }
+}
+
+#test
+async fun its_shortcut_opens_it_with_every_enabled_command() {
+    var a = ui.test(app(), ()).size(480, 320)
+    await a.key(.Char('p'), modifiers(true, true, false, false))
+    t.expect(a.model().palette)
+    t.expect(a.find(by.id("palette-query")).focused)
+    t.expect_eq(a.count(by.role(Role.MenuItem)), 4)
+    t.expect(!a.exists(by.label("Close window")))
+}
+
+#test
+async fun typing_filters_the_best_first() {
+    var a = ui.test(app(), ()).size(480, 320)
+    await a.key(.Char('p'), modifiers(true, true, false, false))
+    await a.send(Event.Text("s"))
+    // "Save all" and "Show all commands" have an s; "Close window"
+    // is disabled, the others have none
+    t.expect_eq(a.count(by.role(Role.MenuItem)), 2)
+    await a.send(Event.Text("a"))
+    let rows = a.nodes().filter((s) => s.role == Role.MenuItem)
+    t.expect_eq(rows[0].label, "Save all")
+    await a.key(.Enter)
+    t.expect_eq(last(a.model().did), "save")
+    t.expect(!a.model().palette)
+}
+
+#test
+async fun up_down_pick_and_backspace_widens() {
+    var a = ui.test(app(), ()).size(480, 320)
+    await a.key(.Char('p'), modifiers(true, true, false, false))
+    await a.send(Event.Text("zz"))
+    t.expect(a.exists(by.text("No matching commands")))
+    await a.key(.Backspace)
+    await a.key(.Backspace)
+    t.expect_eq(a.count(by.role(Role.MenuItem)), 4)
+    await a.key(.Down)
+    await a.key(.Down)
+    await a.key(.Up)
+    await a.key(.Enter)
+    t.expect_eq(last(a.model().did), "save")
+}
+
+#test
+async fun a_click_fires_and_escape_or_outside_closes() {
+    var a = ui.test(app(), ()).size(480, 320)
+    await a.key(.Char('p'), modifiers(true, true, false, false))
+    await a.press(by.label("Toggle dark theme"))
+    t.expect_eq(last(a.model().did), "theme")
+    t.expect(!a.model().palette)
+    t.expect(a.find(by.id("behind")).focused == false)
+    await a.key(.Char('p'), modifiers(true, true, false, false))
+    // it opens empty again
+    t.expect_eq(a.find(by.id("palette-query")).value, "")
+    await a.key(.Escape)
+    t.expect(!a.model().palette)
+    await a.key(.Char('p'), modifiers(true, true, false, false))
+    // a press below it, where nothing of it is
+    await a.send(Event.PointerButton(Button.Left, true, 10.0, 310.0))
+    await a.send(Event.PointerButton(Button.Left, false, 10.0, 310.0))
+    t.expect(!a.model().palette)
+    t.expect_eq(last(a.model().did), "theme")
+}
+
+#test
+async fun the_shortcuts_work_while_it_is_closed() {
+    var a = ui.test(app(), ()).size(480, 320)
+    await a.key(.Char('o'), modifiers(false, true, false, false))
+    t.expect_eq(last(a.model().did), "open")
+}
+
+#test
+async fun many_commands_show_ten_rows_around_the_one_picked() {
+    var m = app()
+    m.more = 500
+    var a = ui.test(m, ()).size(480, 400)
+    await a.key(.Char('p'), modifiers(true, true, false, false))
+    await a.send(Event.Text("number 4"))
+    t.expect_eq(a.count(by.role(Role.MenuItem)), 10)
+    for i in 0..12 {
+        await a.key(.Down)
+    }
+    await a.key(.Enter)
+    t.expect(last(a.model().did).starts_with("c4"))
+}

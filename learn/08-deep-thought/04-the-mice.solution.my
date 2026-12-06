@@ -20,7 +20,6 @@ async fun experiment(lab: Lab, n: int) {
     }
 }
 
-#main
 async fun main() {
     let lab = Lab { questions: 0 }
     async let a = experiment(lab, 20)

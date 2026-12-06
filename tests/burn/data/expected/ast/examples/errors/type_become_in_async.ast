@@ -1,0 +1,2 @@
+(async-fun "count" [(param "n" (tref "int" []))] (tref "int" []) (block [(if (binary "==" (name "n") (int 0 nil false)) (block [(return (int 0 nil false))]) nil) (become (call (name "count") [(binary "-" (name "n") (int 1 nil false))]))]) [] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

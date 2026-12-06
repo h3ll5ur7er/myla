@@ -1,0 +1,223 @@
+// Keyboard shortcuts and commands (MYLA-1303, D373): `.shortcut` on a
+// view, a window's table of commands, a menu item's keys while its menu
+// is closed; the focused control's own keys win; the innermost shortcut
+// wins; only a modal layer's while one is open; a disabled view's do
+// nothing; the test helper reports duplicates. Trees and numbers on both
+// runners.
+
+import std.test as t
+from std.window import Key, Event, Modifiers, modifiers, no_modifiers
+import ui
+from ui import by, Model, Context, Job, View, Role, Command, vstack, hstack, text, button, text_field, menu_button, item, command, menu_from
+
+#derive(Eq)
+enum Msg { Did(str), Name(str), Ask(bool) }
+
+struct App {
+    did: [str],
+    name: str,
+    asking: bool,
+    // the inner group's shortcuts are given (and enabled)
+    inner: bool,
+    off: bool,
+    twice: bool,
+}
+
+impl Model<Msg, ()> for App {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Did(s) => { self.did.push(s) }
+            Name(s) => { self.name = s }
+            Ask(b) => { self.asking = b }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        let cmds = [
+            command("open", "Open…", cx.send(.Did("open"))).shortcut("ctrl+o"),
+            command("close", "Close", cx.send(.Did("close"))).shortcut("ctrl+w").enabled(false),
+            command("find", "Find", cx.send(.Did("find"))).shortcut("cmd+f"),
+        ]
+        var inner = vstack(spacing: 8, alignment: .Leading) {
+            text_field("Name", cx.bind(self.name, Msg.Name)).id("name")
+            button("Go", cx.send(.Did("go"))).id("go")
+        }
+        if self.inner {
+            inner = inner.shortcut("ctrl+s", cx.send(.Did("inner save")))
+                .shortcut("ctrl+a", cx.send(.Did("all")))
+                .disabled(self.off)
+        }
+        var root = vstack(spacing: 8, alignment: .Leading) {
+            menu_button("File") {
+                item("Rename", cx.send(.Did("rename"))).shortcut("f2")
+                item("Export", cx.send(.Did("export"))).shortcut("ctrl+e").disabled()
+            }
+            .id("file")
+            menu_button("Commands", items: menu_from(cmds)).id("cmds")
+            inner
+            button("Ask", cx.send(.Ask(true)))
+                .id("ask")
+                .dialog(is_presented: cx.bind(self.asking, Msg.Ask)) {
+                    button("Inside", cx.send(.Did("inside")))
+                        .shortcut("ctrl+i", cx.send(.Did("dialog i")))
+                }
+        }
+        .shortcut("ctrl+s", cx.send(.Did("save")))
+        .shortcut("ctrl+i", cx.send(.Did("root i")))
+        .shortcut("escape", cx.send(.Did("escape")))
+        .commands(cmds)
+        if self.twice {
+            root = root.shortcut("ctrl+s", cx.send(.Did("again")))
+        }
+        return root.padding(10).frame(max_width: ui.INFINITY, max_height: ui.INFINITY, alignment: .TopLeading)
+    }
+}
+
+fun app() -> App {
+    return App { did: [], name: "", asking: false, inner: false, off: false, twice: false }
+}
+
+fun last(a: [str]) -> str {
+    return if a.len() > 0 { a[a.len() - 1] } else { "" }
+}
+
+fun ctrl() -> Modifiers {
+    return modifiers(false, true, false, false)
+}
+
+#test
+async fun a_shortcut_fires_its_action() {
+    var a = ui.test(app(), ())
+    await a.key(.Char('s'), ctrl())
+    t.expect_eq(last(a.model().did), "save")
+    // other modifiers are another chord
+    await a.key(.Char('s'), modifiers(true, true, false, false))
+    t.expect_eq(a.model().did.len(), 1)
+}
+
+#test
+async fun the_innermost_wins_and_a_disabled_view_has_none() {
+    var m = app()
+    m.inner = true
+    var a = ui.test(m, ())
+    await a.key(.Char('s'), ctrl())
+    t.expect_eq(last(a.model().did), "inner save")
+    var off = app()
+    off.inner = true
+    off.off = true
+    var b = ui.test(off, ())
+    await b.key(.Char('s'), ctrl())
+    t.expect_eq(last(b.model().did), "save")
+}
+
+#test
+async fun the_focused_field_keeps_its_keys() {
+    var m = app()
+    m.inner = true
+    var a = ui.test(m, ())
+    await a.type_into(by.id("name"), "ab")
+    // ctrl+a selects all in the field; typing replaces it
+    await a.key(.Char('a'), ctrl())
+    await a.send(Event.Text("x"))
+    t.expect_eq(a.model().name, "x")
+    t.expect(!a.model().did.contains("all"))
+    // ctrl+s isn't the field's: the shortcut fires
+    await a.key(.Char('s'), ctrl())
+    t.expect_eq(last(a.model().did), "inner save")
+    // on a button, ctrl+a is the shortcut's
+    await a.press(by.id("go"))
+    await a.key(.Char('a'), ctrl())
+    t.expect_eq(last(a.model().did), "all")
+}
+
+#test
+async fun a_window_table_of_commands() {
+    var a = ui.test(app(), ())
+    await a.key(.Char('o'), ctrl())
+    t.expect_eq(last(a.model().did), "open")
+    // `cmd` is the platform's primary modifier: ctrl here
+    await a.key(.Char('f'), ctrl())
+    t.expect_eq(last(a.model().did), "find")
+    // a disabled command does nothing
+    await a.key(.Char('w'), ctrl())
+    t.expect_eq(last(a.model().did), "find")
+}
+
+#test
+async fun a_menu_item_fires_by_its_keys_while_closed() {
+    var a = ui.test(app(), ())
+    await a.key(.F(2))
+    t.expect_eq(last(a.model().did), "rename")
+    // a disabled item doesn't
+    await a.key(.Char('e'), ctrl())
+    t.expect_eq(a.model().did.len(), 1)
+    // a menu of commands: their titles, shortcuts and states
+    await a.press(by.id("cmds"))
+    t.expect_eq(a.count(by.within(by.role(Role.Menu), by.role(Role.MenuItem))), 3)
+    t.expect(a.find(by.label("Close")).disabled)
+    // while a menu is open, the keys are the menu's
+    await a.key(.F(2))
+    t.expect_eq(a.model().did.len(), 1)
+}
+
+#test
+async fun only_a_modal_layers_shortcuts_count() {
+    var a = ui.test(app(), ())
+    await a.key(.Char('i'), ctrl())
+    t.expect_eq(last(a.model().did), "root i")
+    await a.press(by.id("ask"))
+    await a.key(.Char('i'), ctrl())
+    t.expect_eq(last(a.model().did), "dialog i")
+    await a.key(.Char('s'), ctrl())
+    t.expect_eq(last(a.model().did), "dialog i")
+}
+
+#test
+async fun a_duplicate_at_one_level_is_reported() {
+    var a = ui.test(app(), ())
+    t.expect_eq(a.shortcut_conflicts().len(), 0)
+    var m = app()
+    m.twice = true
+    var b = ui.test(m, ())
+    t.expect_eq(b.shortcut_conflicts().len(), 0)
+    // two at one level: the same view given one chord twice
+    var c = ui.test(Twice { n: 0 }, ())
+    let found = c.shortcut_conflicts()
+    t.expect_eq(found.len(), 2)
+    t.expect_eq(found[0], "'ctrl+q' is given twice at one level")
+    t.expect_eq(found[1], "'nonsense+q' isn't a chord")
+}
+
+struct Twice {
+    n: int,
+}
+
+impl Model<int, ()> for Twice {
+    fun update(var self, msg: int, cx: Context<int, ()>) -> [Job] {
+        self.n = msg
+        return []
+    }
+
+    fun body(self, cx: Context<int, ()>) -> View {
+        return text("x")
+            .shortcut("ctrl+q", cx.send(1))
+            .shortcut("ctrl+q", cx.send(2))
+            .shortcut("nonsense+q", cx.send(3))
+    }
+}
+
+#test
+async fun escape_fires_a_shortcut_while_no_layer_is_open() {
+    // Escape dismisses the top layer first; with none open, a shortcut on
+    // it fires, from a focused text field too (genbeya_lite cancels an
+    // edit in place with it, MYLA-1307)
+    var a = ui.test(app(), ())
+    await a.press(by.id("name"))
+    await a.key(.Escape)
+    t.expect_eq(last(a.model().did), "escape")
+    await a.press(by.id("ask"))
+    await a.key(.Escape)
+    t.expect(!a.model().asking)
+    t.expect_eq(a.model().did.len(), 1)
+}

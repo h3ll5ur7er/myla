@@ -1,0 +1,12 @@
+//~ type error: '.Title' is a variant of the enum its context expects, but none is expected here
+//~ help: write 'Font.Title'
+// `.Name` needs the enum from its context: an annotation, a parameter, a
+// field, a return type (D318).
+enum Font {
+    Body
+    Title
+}
+
+fun main() {
+    let f = .Title
+}
