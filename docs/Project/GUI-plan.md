@@ -51,7 +51,7 @@ Read again at the owner's request, after rounds 8 to 10, the editor plan and Gen
 | 2. The declarative core | Done and well past it: views, layout, the element tree, events, focus, the semantic tree, controls with styles as functions, a text field and editor, styled text and Markdown, scroll views, lists, grids, overlays, shortcuts and commands, drag and drop, split panes, tabs, a tree, components by `cx.map`; a carried font (D381) |
 | 3. The display list and the interpreter | Done differently: damage and a display list exist; `myla run` builds (D349) instead of a display-list primitive; interpreted, a UI is for tests only |
 | 4. The first window: X11 | Done, and run by the owner under WSL |
-| 5. Windows, then the browser | Windows done and run by the owner. The browser: designed (D344, D345), probed, `lib/ui` runs headless on wasm32; the window in a page is not built ([[MYLA-1145]], [[MYLA-1146]]) |
+| 5. Windows, then the browser | Windows done and run by the owner. The browser: built ([[MYLA-1145]], [[MYLA-1146]]): std.window on a page's canvas through `myla_window`'s imports, the loop through JSPI (Chromium; other browsers are told they can't), three examples live on the website's `/demos`; Genbeya Lite in a page not yet ([[MYLA-1463]]) |
 | 6. Later | Not started: Wayland, macOS ([[MYLA-164]]), the system's accessibility interface, input methods, animation beyond the caret and the progress bar, a GPU renderer |
 
 **Of the subpages:**

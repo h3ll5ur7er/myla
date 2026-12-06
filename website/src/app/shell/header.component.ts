@@ -63,6 +63,7 @@ export class HeaderComponent {
     { path: '/reference', label: 'Reference' },
     { path: '/learn', label: 'Learn' },
     { path: '/playground', label: 'Playground' },
+    { path: '/demos', label: 'Demos' },
     { path: '/download', label: 'Download' },
   ];
 }
