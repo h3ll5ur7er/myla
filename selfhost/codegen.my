@@ -356,9 +356,12 @@ pub fun windows_dlls() -> [(str, [str])] {
                         "DefWindowProcW", "GetMessageW", "TranslateMessage", "DispatchMessageW", "PostMessageW",
                         "PostQuitMessage", "DestroyWindow", "SetWindowLongPtrW", "GetWindowLongPtrW", "InvalidateRect",
                         "UpdateWindow", "BeginPaint", "EndPaint", "GetDC", "ReleaseDC", "SetWindowTextW", "GetKeyState",
-                        "MapVirtualKeyW", "SetCapture", "ReleaseCapture"]),
+                        "MapVirtualKeyW", "SetCapture", "ReleaseCapture", "SetCursor", "GetCursorPos", "SetCursorPos",
+                        "WindowFromPoint", "OpenClipboard", "CloseClipboard", "EmptyClipboard", "SetClipboardData",
+                        "GetClipboardData"]),
         ("gdi32.dll", ["GetStockObject", "SetDIBitsToDevice", "CreateCompatibleDC", "CreateCompatibleBitmap", "SelectObject",
                        "BitBlt", "GetDIBits", "DeleteObject", "DeleteDC", "GetDeviceCaps"]),
+        ("dwmapi.dll", ["DwmSetWindowAttribute"]),
     ]
 }
 
@@ -369,6 +372,9 @@ pub fun windows_dlls() -> [(str, [str])] {
 #test("WSARecv")["ws2_32.dll"]
 #test("CreateWindowExW")["user32.dll"]
 #test("SetDIBitsToDevice")["gdi32.dll"]
+#test("OpenClipboard")["user32.dll"]
+#test("DwmSetWindowAttribute")["dwmapi.dll"]
+#test("GlobalAlloc")["kernel32.dll"]
 #test("CreateEventW")["kernel32.dll"]
 pub fun windows_dll(name: str) -> str {
     for (dll, names) in windows_dlls() {
