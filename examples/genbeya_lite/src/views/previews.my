@@ -5,7 +5,7 @@
 // functions the picture tests use too.
 
 import ui
-from ui import View, Preview, vstack, hstack, light, dark, preview, preview_view, INFINITY
+from ui import View, Preview, vstack, hstack, light, dark, preview, preview_view, with_env, INFINITY
 from core.task import Task, parse_task
 from core.wiki import Page, page_of, tree_order
 from core.store import load_board
@@ -17,7 +17,7 @@ import views.task_pane as task_pane
 import views.editor as editor
 from core.workflow import sample_settings
 import views.wiki_tree as wiki_tree
-from views.card import CardInfo, card, card_of
+from views.card import CardInfo, card, card_of, card_size
 
 // A task of the samples, read from text as a file would be.
 pub fun sample_task(id: str, title: str, type: str, status: str, priority: str, labels: str, boxes: str) -> Task {
@@ -97,13 +97,13 @@ pub fun sample_app(open: str, wiki: bool) -> App {
 }
 
 #preview("Cards", width: 260, height: 560)
-fun cards() -> View {
+pub fun cards() -> View {
     let cs = sample_cards()
-    return vstack(spacing: 8) {
+    return with_env((e) => vstack(spacing: 8) {
         for i in 0..cs.len() {
-            card(cs[i], i == 1)
+            card(cs[i], i == 1, card_size(e))
         }
-    }
+    })
     .padding(10)
     .fill(alignment: .Top)
     .background(.Window)

@@ -5,15 +5,26 @@
 // above it the third.
 
 import ui
-from ui import Model, Context, Job, View, INFINITY, hstack, scroll_view, ScrollAxes
+from ui import Model, Context, Job, View, Env, INFINITY, hstack, scroll_view, ScrollAxes, with_env
 from views.card import CardInfo
 from core.workflow import Verdict
 import views.column as column
 
-// A column's width in points: the panes around the board are split panes
-// the user resizes (views/shell.my), the board scrolls sideways to its
-// columns.
+// A column's least width in points: the panes around the board are split
+// panes the user resizes (views/shell.my), the board scrolls sideways to
+// its columns.
 pub const COLUMN_WIDTH: int = 236
+
+// A line of a title as long as a card's should hold (28 characters).
+pub const TITLE_LINE: str = "the board and a task read-on"
+
+// A column's width in `e`: wide enough for a card's title line of
+// `TITLE_LINE`'s characters (the card's row and its own padding and border
+// around it, 30 points), at least `COLUMN_WIDTH` (MYLA-1420): 236 points
+// with the test font, 266 with the carried, wider, one.
+pub fun column_width(e: Env) -> int {
+    return (e.text_width(TITLE_LINE, .Callout) + 30).max(COLUMN_WIDTH)
+}
 
 pub struct State {
     columns: [column.State],
@@ -83,17 +94,20 @@ impl Model<Msg, ()> for State {
     }
 
     fun body(self, cx: Context<Msg, ()>) -> View {
-        return scroll_view(axes: .Horizontal, spacing: 8) {
-            for i in 0..self.columns.len() {
-                self.columns[i].body(cx.map((c) => Msg.Column(i, c)))
-                    .frame(width: COLUMN_WIDTH, max_height: INFINITY)
-                    // the sideways bar's zone (11 points along the bottom,
-                    // live while the pointer is over the board) stays
-                    // below the cards: a press there moves the board
-                    // (MYLA-1323)
-                    .padding(bottom: 12)
+        return with_env((e) => {
+            let w = column_width(e)
+            return scroll_view(axes: .Horizontal, spacing: 8) {
+                for i in 0..self.columns.len() {
+                    self.columns[i].body(cx.map((c) => Msg.Column(i, c)))
+                        .frame(width: w, max_height: INFINITY)
+                        // the sideways bar's zone (11 points along the
+                        // bottom, live while the pointer is over the board)
+                        // stays below the cards: a press there moves the
+                        // board (MYLA-1323)
+                        .padding(bottom: 12)
+                }
             }
-        }
+        })
         .id("board")
     }
 }

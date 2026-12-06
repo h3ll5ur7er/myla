@@ -95,7 +95,10 @@ tests/
   workflow_test.my   cards dragged, moved from their menu, several at once, undo
   watch_test.my      files changed on disk
   pictures_test.my   pictures of the main previews (native, GENBEYA_PICTURES=1)
+  card_test.my       a card's padding as numbers, in both fonts
 ```
+
+**Which pictures use which font.** `tests/pictures/carried_*.png` (the window with a task open, light and dark; the cards in each state, light and dark; the task pane; the search) are drawn in Fira Code, the font the tools carry and a window draws with; every other picture of `tests/pictures/` is drawn in the test font (`tests/burn/data/images/fonts/MylaTestSans.ttf`, a proportional face), which the layouts were first tuned with. `--picture` and `--edit-pictures` draw in the carried font, with `--test-font` in the test font. Sizes that hold text come from the font's metrics (MYLA-1420): a card is as tall as its lines (`card_size`: 92 points in the test font, 97 in Fira Code), a column as wide as a title line of 28 characters (`column_width`), the search's, the findings' and the filter bar's rows the same way; `tests/card_test.my` asserts the card's padding in both.
 
 The layers only look down: `core` knows no UI, `views` know `core` but not `app`, `app` puts them together. Every public function of `core` has `#test` cases beside it.
 

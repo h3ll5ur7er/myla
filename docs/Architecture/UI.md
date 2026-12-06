@@ -147,6 +147,15 @@ Text is laid out at the size times the scale and drawn through a `font.GlyphCach
 
 **Tests keep the test font.** `ui.test` draws with `tests/burn/data/images/fonts/MylaTestSans.ttf` (a proportional face, its bold synthesized), so the pictures pinned before the carried font stay as they were; `.typeface(ui.carried())` tests with the carried font (`tests/ui/font_pictures_test.my`). The carried font costs a UI program's check about 23 M instructions (1.7 % of `examples/ui_settings.my`'s: its module lexed), its binary 229 KB, a run's start about 2 ms natively and 0.9 s interpreted (2026-12-05); a program that doesn't import `ui` pays nothing.
 
+## Sizes that hold text
+
+The rule ([[MYLA-1420]], the proposed D382): a size that has to hold text is made of the text's metrics, never a number tuned for one font. Layouts were tuned and pinned with the test font, whose lines are 1.12 em; the carried Fira Code's are 1.23 em and its characters a third wider, so constants that fitted (a card of 92 points for two lines of title and a row of chips) ate their padding when the font changed, and nothing failed.
+
+- **What exists**: a text's own size is measured (`text_size`), and padding and frames around it add to it, so a control's height is its label's plus its padding by construction (the theme's `min_height` is a floor that body text passes with both fonts). What has to be decided before the text is laid out, a list's one row height above all, could not be stated in the text's terms.
+- **`Env.text_height(f, lines:)`**: the whole points that `lines` lines of the style `f` take in an environment (its face, its theme's sizes and line height, its scale), never less than such a text measures and less than a point more (`tests/ui/metrics_test.my` checks that at four scales, three fonts and four styles). It reads only what `Env.fp` holds, so a size made of it is keyed right by the memo. A program reads it in `with_env`: `with_env((e) => list(…).row_height(e.text_height(.Callout, lines: 2) + 30))`. `Env.text_width(s, f)` is its partner across, for a width that must hold some text (a column a title's line of characters wide).
+- **Defaults**: a list's rows without a `.row_height` are a body line and 15 points, a tree's a body line and 11: the 32 and 28 points they had with the test font, 34 and 30 with the carried one. The matcher decides it (it has the environment) and writes it into the list's spec, so the layout, the interaction and the fingerprint read the number.
+- **Rows of their own heights** are still [[MYLA-1226]]: a list places row `i` at `i * height`, which is what makes 100,000 rows cost what the shown ones do, its selection, keys and drag-reorder included. A row that must hold its content says how tall that content is from the metrics, and lays it out so it can't overflow (a title cut at two lines inside a frame of two lines, chips on one line); genbeya_lite's card is the worked example (`card_size` in `examples/genbeya_lite/src/views/card.my`).
+
 ## Events
 
 The window's events go to the element tree, not to views:
@@ -363,7 +372,7 @@ async fun main() {
 // 7
 ```
 
-- `.row_height(h)` (32 points by default): rows have one height; rows measured one by one and sections with headers are [[MYLA-1226]].
+- `.row_height(h)`: rows have one height; without one it is a body line and 15 points (a tree's a body line and 11), so rows grow with the face's lines: 32 points with the test font, 34 with the carried one ([[#sizes-that-hold-text]]). Rows measured one by one and sections with headers are [[MYLA-1226]].
 - `.separators()` draws a line of one device pixel under each row but the last, from 8 points in.
 - **Selection** is by key text, through a binding: `.selection(Binding<str>)` for one row, `.selections(Binding<[str]>)` for several. A press selects a row (shift: the range from the last row picked; control or command: one more or one less). A focused list takes Up, Down, PgUp, PgDn, Home and End to move the selection (shift extends it), and keeps the selected row in view, also when the program changes the selection. A selected row is drawn with the accent's tint and reads `selected` in the semantic tree.
 - **The semantic tree**: a `List` node (its value the offset, like a scroll view's) with a `Row` node per row built.

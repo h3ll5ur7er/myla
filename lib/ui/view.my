@@ -4,6 +4,7 @@
 // so a trailing block collects them (`vstack(spacing: 8) { … }`); modifiers
 // are methods that return a changed copy.
 
+import std.draw as draw
 import std.font as font
 import std.hash as hash
 from .fonts import Typeface, typeface
@@ -321,6 +322,65 @@ pub fun for_each<T, K: Format>(items: [T], key: (T) -> K, row: (T) -> View) -> V
 // A view made from the environment where it is placed.
 pub fun with_env(f: (Env) -> View) -> View {
     return view_of(Kind.Reader(f))
+}
+
+// std.draw's bitmap font's scale for text of `px` points at `scale`: the
+// layout's `bitmap_scale` (ui.layout imports this module, so a copy).
+#test(15.0, 2.0)[3]
+#test(5.0, 1.0)[1]
+fun bitmap_px(px: float, scale: float) -> int {
+    let s = (px * scale / 10.0).round() as int
+    return if s < 1 { 1 } else { s }
+}
+
+impl Env {
+    // The whole points that `lines` lines of text in the style `f` take
+    // in this environment (its face, its theme's sizes and line height, its
+    // scale): never less than such a text measures, less than a point
+    // more. What a size that holds text is made of (MYLA-1420), read in
+    // `with_env`: `e.text_height(.Callout, lines: 2) + 16`, not a number
+    // tuned for one font. Everything it reads is in the layout's key of
+    // the environment (`Env.fp`).
+    fun text_height(self, f: Font = Font.Body, lines: int = 1) -> int {
+        let n = lines.max(1)
+        var sample = "Mg"
+        for _ in 1..n {
+            sample = sample + "\nMg"
+        }
+        let px = self.theme.size_of(f) as float
+        let k = self.scale
+        // in device pixels, as the layout measures a text
+        var device = 0.0
+        match self.face {
+            Some(face) => {
+                let opts = font.layout_options().with_line_height((self.theme.text.line_height as float32) / 100.0f32)
+                device = ((font.layout(face, sample, (px * k) as float32, opts).height as float) - 0.001).ceil()
+            }
+            None => {
+                let (_, th) = draw.text_size(sample, bitmap_px(px, k))
+                device = th as float
+            }
+        }
+        return (device / k - 0.001).ceil() as int
+    }
+
+    // The whole points the text `s` takes across on one line in the style
+    // `f` in this environment, as `text_height` takes down: for a width
+    // that must hold some text (a column a title's line of characters
+    // wide, a label column).
+    fun text_width(self, s: str, f: Font = Font.Body) -> int {
+        let px = self.theme.size_of(f) as float
+        let k = self.scale
+        var device = 0.0
+        match self.face {
+            Some(face) => { device = ((font.layout(face, s, (px * k) as float32).width as float) - 0.001).ceil() }
+            None => {
+                let (tw, _) = draw.text_size(s, bitmap_px(px, k))
+                device = tw as float
+            }
+        }
+        return (device / k - 0.001).ceil() as int
+    }
 }
 
 // ---- controls -----------------------------------------------------------
