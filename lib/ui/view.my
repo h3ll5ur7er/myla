@@ -13,6 +13,7 @@ from .geometry import Insets, HAlign, VAlign, Alignment, INFINITY
 from .theme import Theme, Color, Font
 from .controls import Ctl, Styles, default_styles, control_tag, control_text
 from .textfield import dots
+from .events import EditPort, no_edit_port
 from .scroll import ScrollSpec
 from .list import ListSpec
 from .textarea import Area, area_tag, LIGATURES
@@ -92,6 +93,9 @@ pub struct Env {
     hidden: bool,
     styles: Styles,
     now: int64,
+    // where editing commands go and what the focused text view can do
+    // (`edit_commands`, MYLA-1215)
+    edit: EditPort,
     // what a size can depend on (the theme, the scale, the face, the font,
     // the line limit) as a number: the layout's memo keys answers by it
     // (MYLA-1379; written by the layout and `env_with`, internal)
@@ -179,7 +183,7 @@ pub fun env(t: Theme, scale: float, face: Option<font.Font>) -> Env {
 pub fun env_for(t: Theme, scale: float, tf: Typeface) -> Env {
     return Env { theme: t, scale: scale, face: tf.regular, faces: tf, font: Font.Body, foreground: None, disabled: false,
                  line_limit: 0, button_style: prominent, values: [:], axis: Axis.Vertical, hidden: false,
-                 styles: default_styles(), now: 0i64, fp: 0u64 }
+                 styles: default_styles(), now: 0i64, edit: no_edit_port(), fp: 0u64 }
 }
 
 // The environment inside `v`, placed where the environment is `e`: its

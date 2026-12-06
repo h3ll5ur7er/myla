@@ -55,6 +55,7 @@ async fun element(shown: task.Channel<Shown>, id: str) -> Semantic {
             panic(f"no element #{id}")
         }
         Frame(img, r, k) => { panic("a frame, not a tree") }
+        Pointer(c) => { return await element(shown, id) }
     }
     unreachable()
 }
@@ -87,6 +88,7 @@ async fun a_preview_paints_then_answers_its_host() {
                 t.expect(r.x == 0 && r.y == 0 && r.w == 120 && r.h == 80)
             }
             Tree(ns) => { t.fail("a tree before the first frame") }
+            Pointer(_) => { t.fail("a cursor before the first frame") }
         }
         await post(commands, bell, [Command.Tree])
         let inc = await element(shown, "inc")
@@ -101,12 +103,14 @@ async fun a_preview_paints_then_answers_its_host() {
                 t.expect(r.w * r.h < 120 * 80)
             }
             Tree(ns) => { t.fail("a tree, not the press's frame") }
+            Pointer(_) => { t.fail("a cursor over a button") }
         }
         // a theme: all of it again
         await post(commands, bell, [Command.Retheme(ui.dark())])
         match await next(shown) {
             Frame(img, r, k) => { t.expect(r.w == 120 && r.h == 80) }
             Tree(ns) => { t.fail("a tree, not the theme's frame") }
+            Pointer(_) => { t.fail("a cursor, not the theme's frame") }
         }
         await post(commands, bell, [Command.Quit])
     })

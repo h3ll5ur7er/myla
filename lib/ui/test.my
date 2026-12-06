@@ -12,12 +12,13 @@ import std.image as image
 import std.process as process
 import std.test as stdtest
 from std.task import Group
-from std.window import Event, Key, Button, Modifiers, no_modifiers
+import std.window as window
+from std.window import Window, Event, Key, Button, Modifiers, Cursor, no_modifiers
 from std.image import Image8, Layout
 from .theme import Theme, Color, light
 from .app import Model, Runtime, runtime_with
 from .fonts import Typeface, typeface
-from .events import Semantic, semantics, tree_text
+from .events import Semantic, semantics_of, tree_text
 from .by import Query, matches
 from .shortcuts import conflicts
 
@@ -36,6 +37,9 @@ pub struct TestApp<S, M, D> {
     height: int,
     scale: float,
     clock_ms: int64,
+    // a headless window for the clipboard (MYLA-1215): the app's own, or
+    // shared with another's (`share_clipboard`)
+    win: Window,
 }
 
 // The test font if it is where tests run (the repository's root), else
@@ -54,7 +58,7 @@ pub fun test_face() -> Option<font.Font> {
 pub fun test<S: Model<M, D>, M, D>(model: S, deps: D) -> TestApp<S, M, D> {
     let face = test_face()
     return TestApp { rt: runtime_with(model, deps, light(), typeface(face), 320, 240, 1.0), theme: light(), face: face,
-                     bold_face: None, width: 320, height: 240, scale: 1.0, clock_ms: 0i64 }
+                     bold_face: None, width: 320, height: 240, scale: 1.0, clock_ms: 0i64, win: window.headless(1, 1, 1.0) }
 }
 
 impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
@@ -109,7 +113,7 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
     // The semantic tree now.
     fun nodes(var self) -> [Semantic] {
         self.fresh()
-        return semantics(self.rt.nodes, self.rt.ui.marks)
+        return semantics_of(self.rt.nodes, self.rt.ui)
     }
 
     // The semantic tree as text, a line an element.
@@ -141,6 +145,7 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
     // actions posted applied (their jobs wait for `settle`).
     async fun send(var self, e: Event) {
         await self.rt.event(e)
+        await self.rt.clip_with(self.win)
         let n = await self.rt.drain()
     }
 
@@ -153,6 +158,70 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
         await self.send(Event.PointerMove(x, y))
         await self.send(Event.PointerButton(Button.Left, true, x, y))
         await self.send(Event.PointerButton(Button.Left, false, x, y))
+    }
+
+    // Two presses and releases at the centre of the element `q`, at one
+    // time on the frame clock: a double click (MYLA-1216).
+    async fun double_click(var self, q: Query) {
+        await self.clicks(q, 2)
+    }
+
+    // Three: a triple click.
+    async fun triple_click(var self, q: Query) {
+        await self.clicks(q, 3)
+    }
+
+    async fun clicks(var self, q: Query, n: int) {
+        let s = self.find(q)
+        let x = (s.rect.x + s.rect.width / 2.0) * self.scale
+        let y = (s.rect.y + s.rect.height / 2.0) * self.scale
+        await self.send(Event.PointerMove(x, y))
+        for i in 0..n {
+            await self.send(Event.PointerButton(Button.Left, true, x, y))
+            await self.send(Event.PointerButton(Button.Left, false, x, y))
+        }
+    }
+
+    // The pointer pressed at `(x0, y0)` points, moved to `(x1, y1)` in
+    // `steps` steps and released there (with `n` presses: `n - 1` clicks
+    // before, a double click's drag for 2); shift held with `shift`.
+    async fun pointer_drag(var self, x0: float, y0: float, x1: float, y1: float, steps: int = 4, n: int = 1, shift: bool = false) {
+        let k = self.scale
+        if shift {
+            await self.send(Event.Key(Key.Shift, Modifiers { shift: true, ctrl: false, alt: false, meta: false }, true))
+        }
+        await self.send(Event.PointerMove(x0 * k, y0 * k))
+        for i in 0..n - 1 {
+            await self.send(Event.PointerButton(Button.Left, true, x0 * k, y0 * k))
+            await self.send(Event.PointerButton(Button.Left, false, x0 * k, y0 * k))
+        }
+        await self.send(Event.PointerButton(Button.Left, true, x0 * k, y0 * k))
+        for i in 1..steps + 1 {
+            let f = (i as float) / (steps as float)
+            await self.send(Event.PointerMove((x0 + (x1 - x0) * f) * k, (y0 + (y1 - y0) * f) * k))
+        }
+        await self.send(Event.PointerButton(Button.Left, false, x1 * k, y1 * k))
+        if shift {
+            await self.send(Event.Key(Key.Shift, no_modifiers(), false))
+        }
+    }
+
+    // The selection of the element `q`: its anchor and caret as byte
+    // offsets in its value ((-1, -1): none, and for rich text).
+    fun selection(var self, q: Query) -> (int, int) {
+        return self.find(q).selection
+    }
+
+    // The text selected in the element `q` (a field, an editor's
+    // `textarea`, a paragraph, a `markdown` page), its first 1,000 bytes.
+    fun selected_text(var self, q: Query) -> str {
+        return self.find(q).selected
+    }
+
+    // The whole text of rich text selected now (what a copy takes).
+    fun rich_selection(var self) -> str {
+        self.fresh()
+        return self.rt.ui.rich_selected()
     }
 
     // A press and release of the pointer's secondary button at the centre
@@ -184,6 +253,35 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
 
     async fun release(var self) {
         await self.send(Event.PointerButton(Button.Left, false, -1.0, -1.0))
+    }
+
+    // The pointer's shape now (MYLA-1219): what the window was given.
+    fun cursor(var self) -> Cursor {
+        return self.rt.ui.cursor
+    }
+
+    // The clipboard's text now.
+    async fun clipboard(var self) -> str {
+        return match await self.win.clipboard() {
+            Ok(t) => t
+            Err(_) => ""
+        }
+    }
+
+    // `t` put on the clipboard, as another program would.
+    async fun set_clipboard(var self, t: str) {
+        let r = await self.win.set_clipboard(t)
+    }
+
+    // The window that holds the app's clipboard (to share it: `share_clipboard`).
+    fun clipboard_window(self) -> Window {
+        return self.win
+    }
+
+    // The clipboard shared with the headless window `w` (another test
+    // app's `clipboard_window()`): a copy in one pastes in the other.
+    fun share_clipboard(var self, w: Window) {
+        self.win.share_clipboard(w)
     }
 
     // The pointer moved over the element `q`.

@@ -1,0 +1,200 @@
+// Copy, cut and paste (MYLA-1215): the keys in a text field, a secure
+// field, the editor and selected rich text; the framework's context menu
+// of each; a program's own menu replacing it; `edit_commands` in a
+// program's menu; the clipboard between two test apps. Through the test
+// driver, whose headless window holds the clipboard, on both runners.
+
+import std.test as t
+from std.window import Event, Key, Button, Modifiers, no_modifiers
+import ui
+from ui import by, Model, Context, Job, View, TestApp, Role, vstack, hstack, text, button, text_field, secure_field, text_editor, markdown, item, menu_button, menu_from, edit_commands, with_env
+
+fun ctrl() -> Modifiers {
+    return Modifiers { shift: false, ctrl: true, alt: false, meta: false }
+}
+
+fun shift() -> Modifiers {
+    return Modifiers { shift: true, ctrl: false, alt: false, meta: false }
+}
+
+#derive(Eq)
+enum Msg { Name(str), Other(str), Code(str), Notes(str), Mine }
+
+struct Form {
+    name: str,
+    other: str,
+    code: str,
+    notes: str,
+    mine: int,
+}
+
+impl Model<Msg, ()> for Form {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Name(s) => { self.name = s }
+            Other(s) => { self.other = s }
+            Code(s) => { self.code = s }
+            Notes(s) => { self.notes = s }
+            Mine => { self.mine += 1 }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 6, alignment: .Leading) {
+            with_env((e) => menu_button("Edit") { menu_from(edit_commands(e)) }).id("edit-menu")
+            text_field("Name", cx.bind(self.name, Msg.Name)).id("name")
+            text_field("Other", cx.bind(self.other, Msg.Other)).id("other")
+                .context_menu() { item("Mine", cx.send(.Mine)) }
+            secure_field("Code", cx.bind(self.code, Msg.Code)).id("code")
+            text_editor(cx.bind(self.notes, Msg.Notes)).frame(height: 70).id("notes")
+        }
+        .padding(8)
+    }
+}
+
+fun form() -> TestApp<Form, Msg, ()> {
+    return ui.test(Form { name: "hello world", other: "", code: "secret", notes: "one\ntwo", mine: 0 }, ()).size(320, 300)
+}
+
+#test
+async fun a_field_copies_and_another_pastes() {
+    var a = form()
+    await a.press(by.id("name"))
+    await a.key(.Char('a'), ctrl())
+    await a.key(.Char('c'), ctrl())
+    t.expect_eq(await a.clipboard(), "hello world")
+    await a.press(by.id("other"))
+    await a.key(.Char('v'), ctrl())
+    t.expect_eq(a.model().other, "hello world")
+    // shift+Insert pastes too, at the caret
+    await a.key(.Insert, shift())
+    t.expect_eq(a.model().other, "hello worldhello world")
+}
+
+#test
+async fun a_field_cuts_and_pastes_lines_as_one() {
+    var a = form()
+    await a.press(by.id("name"))
+    await a.key(.Char('a'), ctrl())
+    await a.key(.Char('x'), ctrl())
+    t.expect_eq(a.model().name, "")
+    t.expect_eq(await a.clipboard(), "hello world")
+    await a.set_clipboard("two\nlines\tand a tab")
+    await a.key(.Char('v'), ctrl())
+    t.expect_eq(a.model().name, "two lines and a tab")
+}
+
+#test
+async fun a_secure_field_neither_copies_nor_cuts_but_pastes() {
+    var a = form()
+    await a.set_clipboard("before")
+    await a.press(by.id("code"))
+    await a.key(.Char('a'), ctrl())
+    await a.key(.Char('c'), ctrl())
+    await a.key(.Char('x'), ctrl())
+    t.expect_eq(await a.clipboard(), "before")
+    t.expect_eq(a.model().code, "secret")
+    await a.key(.Char('v'), ctrl())
+    t.expect_eq(a.model().code, "before")
+}
+
+#test
+async fun the_editor_pastes_lines_in_one_undo_step() {
+    var a = form()
+    await a.press(by.role(Role.TextArea))
+    await a.key(.End, ctrl())
+    await a.set_clipboard("\nthree\r\nfour")
+    await a.key(.Char('v'), ctrl())
+    t.expect_eq(a.model().notes, "one\ntwo\nthree\nfour")
+    await a.key(.Char('z'), ctrl())
+    t.expect_eq(a.model().notes, "one\ntwo")
+    // a copy of what is selected keeps its line break
+    await a.key(.Char('a'), ctrl())
+    await a.key(.Insert, ctrl())
+    t.expect_eq(await a.clipboard(), "one\ntwo")
+    await a.key(.Delete, shift())
+    t.expect_eq(a.model().notes, "")
+}
+
+#test
+async fun a_field_s_own_menu_cuts_copies_pastes_and_selects() {
+    var a = form()
+    await a.secondary_press(by.id("name"))
+    t.expect(a.exists(by.role(Role.Menu)))
+    // nothing selected: Cut and Copy are off
+    t.expect(a.find(by.label("Cut")).disabled)
+    t.expect(a.find(by.label("Copy")).disabled)
+    t.expect(!a.find(by.label("Paste")).disabled)
+    await a.press(by.label("Select all"))
+    t.expect_eq(a.selected_text(by.id("name")), "hello world")
+    await a.secondary_press(by.id("name"))
+    t.expect(!a.find(by.label("Copy")).disabled)
+    await a.press(by.label("Copy"))
+    t.expect_eq(await a.clipboard(), "hello world")
+    // the editor's menu pastes into it
+    await a.secondary_press(by.role(Role.TextArea))
+    await a.press(by.label("Paste"))
+    t.expect(a.model().notes.contains("hello world"))
+}
+
+#test
+async fun a_program_s_own_menu_replaces_the_field_s() {
+    var a = form()
+    await a.secondary_press(by.id("other"))
+    t.expect(a.exists(by.label("Mine")))
+    t.expect(!a.exists(by.label("Copy")))
+}
+
+#test
+async fun edit_commands_act_on_the_focused_view() {
+    var a = form()
+    await a.press(by.id("name"))
+    await a.key(.Char('a'), ctrl())
+    await a.press(by.label("Edit"))
+    t.expect(!a.find(by.label("Copy")).disabled)
+    await a.press(by.label("Copy"))
+    t.expect_eq(await a.clipboard(), "hello world")
+}
+
+#test
+async fun two_apps_share_a_clipboard() {
+    var a = form()
+    var b = form()
+    b.share_clipboard(a.clipboard_window())
+    await a.press(by.id("name"))
+    await a.key(.Char('a'), ctrl())
+    await a.key(.Char('c'), ctrl())
+    await b.press(by.id("other"))
+    await b.key(.Char('v'), ctrl())
+    t.expect_eq(b.model().other, "hello world")
+}
+
+struct Page {
+    source: str,
+}
+
+impl Model<str, ()> for Page {
+    fun update(var self, msg: str, cx: Context<str, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<str, ()>) -> View {
+        return markdown(self.source).id("page")
+    }
+}
+
+#test
+async fun selected_rich_text_copies() {
+    var a = ui.test(Page { source: "# Notes\n\nSome **bold** words.\n\n- one\n- two\n" }, ()).size(320, 240)
+    let r = a.find(by.text("Some bold words.")).rect
+    await a.pointer_drag(r.x + 1.0, r.y + 4.0, r.x + 1.0, r.y + 4.0, steps: 0)
+    await a.key(.Char('a'), ctrl())
+    await a.key(.Char('c'), ctrl())
+    t.expect_eq(await a.clipboard(), "Notes\nSome bold words.\none\ntwo")
+    // its menu: Copy and Select all, no Cut or Paste
+    await a.secondary_press(by.text("one"))
+    t.expect(a.exists(by.label("Copy")))
+    t.expect(!a.exists(by.label("Paste")))
+    t.expect(!a.find(by.label("Copy")).disabled)
+}

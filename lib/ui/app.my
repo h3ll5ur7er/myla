@@ -11,7 +11,7 @@ import std.fs as fs
 import std.image as image
 import std.window as window
 from std.task import Group, TaskId
-from std.window import Window, Event, Waker
+from std.window import Window, Event, Waker, FrameColors
 from std.image import Image8
 from .theme import Theme, Color, light
 from .view import View, Action, Env, env_for, empty
@@ -167,11 +167,14 @@ pub struct Options {
     bold_face: Option<font.Font>,
     font_path: str,
     family: Option<str>,
+    // the system's frame left as it is (`system_frame()`), not tinted with
+    // the theme (MYLA-1432)
+    system_frame: bool,
 }
 
 pub fun options() -> Options {
     return Options { title: "Myla", width: 480, height: 320, theme: light(), face: None, bold_face: None, font_path: "",
-                     family: None }
+                     family: None, system_frame: false }
 }
 
 impl Options {
@@ -213,6 +216,15 @@ impl Options {
 
     // The system's family `name` ("" for its sans serif, std.font's
     // `default_families`), with its bold face if it has one.
+    // The window's frame (its title bar and border) left in the system's
+    // colours: by default it takes the theme's, dark with a dark theme,
+    // where the platform allows (MYLA-1432).
+    fun system_frame(self, yes: bool = true) -> Options {
+        var o = self
+        o.system_frame = yes
+        return o
+    }
+
     fun font_family(self, name: str) -> Options {
         var o = self
         o.family = Some(name)
@@ -324,6 +336,8 @@ pub struct Runtime<S, M, D> {
     blits: [Blit],
     // the window's title as a function of the model (`run_titled`)
     title: Option<(S) -> str>,
+    // the window's frame in the theme's colours (MYLA-1432)
+    tint: bool,
 }
 
 // A runtime for `model` with `deps`, in a window of `width` by `height`
@@ -340,7 +354,7 @@ pub fun runtime_with<S: Model<M, D>, M, D>(model: S, deps: D, theme: Theme, tf: 
                      have_body: false, element: no_element(), next_eid: 0, engine: engine(), nodes: [], ui: interaction(),
                      painter: painter_for(width, height, scale, tf, theme.color(Color.Window)), width: width, height: height,
                      model_dirty: true, look_dirty: true, full: true, damage: [], pending: [], running: [:], keyed: [:],
-                     next_job: 0, rebuilds: 0, frames: 0, clock: 0i64, wake: NEVER, blits: [], title: None }
+                     next_job: 0, rebuilds: 0, frames: 0, clock: 0i64, wake: NEVER, blits: [], title: None, tint: false }
 }
 
 impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
@@ -447,7 +461,77 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
                 for a in actions {
                     await a.fire()
                 }
+                await self.run_edits()
             }
+        }
+    }
+
+    // The editing commands the actions just fired asked for (a context
+    // menu's Copy, a program's `edit_commands`), done on the focused text
+    // view (MYLA-1215).
+    async fun run_edits(var self) {
+        let Some(ch) = self.ui.scroll.text.edits else {
+            return
+        }
+        while true {
+            match await ch.try_recv() {
+                Ok(c) => {
+                    var ui = self.ui
+                    let acts = ui.edit(self.nodes, c)
+                    self.ui = ui
+                    self.look_dirty = true
+                    for a in acts {
+                        await a.fire()
+                    }
+                }
+                Err(_) => { return }
+            }
+        }
+    }
+
+    // What the last event asked of the clipboard, done through the window
+    // `win` (MYLA-1215): a copy put on it, a paste read from it (awaited:
+    // the window keeps its events meanwhile, D383) and given to the view
+    // that asked. A window without a clipboard leaves copy and paste off,
+    // quietly: their commands show disabled.
+    async fun clip_with(var self, win: Window) {
+        if self.ui.copy_out.is_none() && self.ui.paste_into <= 0 {
+            return
+        }
+        var w = win
+        if let Some(t) = self.ui.copy_out {
+            self.ui.copy_out = None
+            match await w.set_clipboard(t) {
+                Ok(()) => {}
+                Err(e) => { self.clipboard_failed(e) }
+            }
+        }
+        if self.ui.paste_into > 0 {
+            match await w.clipboard() {
+                Ok(t) => {
+                    if self.stale() {
+                        self.rebuild()
+                    }
+                    var ui = self.ui
+                    let acts = ui.paste(self.nodes, t)
+                    self.ui = ui
+                    self.look_dirty = true
+                    for a in acts {
+                        await a.fire()
+                    }
+                }
+                Err(e) => {
+                    self.ui.paste_into = 0
+                    self.clipboard_failed(e)
+                }
+            }
+        }
+    }
+
+    fun clipboard_failed(var self, e: window.WindowError) {
+        if let Unsupported(_) = e {
+            self.ui.scroll.text.clip = false
+            self.look_dirty = true
         }
     }
 
@@ -459,6 +543,8 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
             self.have_body = true
         }
         self.env.now = self.clock
+        // what the text views' menus and a program's editing commands can do
+        self.env.edit = self.ui.refresh_edits(self.nodes)
         let k = self.env.scale
         // twice when a list's rows didn't cover what it shows (ui/list.my)
         var passes = 0
@@ -556,11 +642,23 @@ pub async fun run_on<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first:
     // every post wakes the window's wait (MYLA-1190)
     var w = win
     rt.cx.waker = Some(w.waker())
+    rt.tint = !o.system_frame
     for m in first {
         rt.apply(m)
     }
     let done = await task.group(async (g: Group<()>) => await ui_loop<S, M, D>(rt, w, g))
     return done
+}
+
+// The frame colours of a window showing the theme `t` (MYLA-1432): dark
+// for a dark theme (its window's colour darker than its text's), the title
+// bar in its surface's colour, its title in its text's, the border its
+// border's.
+pub fun frame_colors_of(t: Theme) -> FrameColors {
+    let bg = t.color(Color.Window)
+    let fg = t.color(Color.Text)
+    let lum = (c: image.Color) => (c.r as int) * 299 + (c.g as int) * 587 + (c.b as int) * 114
+    return FrameColors { dark: lum(bg) < lum(fg), caption: Some(t.color(Color.Surface)), text: Some(fg), border: Some(t.color(Color.Border)) }
 }
 
 // The UI task's loop in the group `g`.
@@ -569,6 +667,14 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
     var w = win
     await rt.start_jobs(g)
     while true {
+        if rt.tint {
+            // the frame in the theme's colours, at the start and when it
+            // changes
+            let f = frame_colors_of(rt.env.theme)
+            if f != w.frame_colors() {
+                w.set_frame_colors(f.dark, caption: f.caption, text: f.text, border: f.border)
+            }
+        }
         // the wait ends at a window event, a frame due or a post to the
         // inbox (each wakes the window: `Event.Wake`)
         if rt.wake < NEVER && !w.is_headless() {
@@ -602,7 +708,17 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
                             }
                         }
                     }
-                    _ => { await rt.event(e) }
+                    _ => {
+                        // input at the frame clock's time: a double click
+                        // is counted on it (MYLA-1216)
+                        rt.tick(w.now())
+                        await rt.event(e)
+                        await rt.clip_with(w)
+                        // the pointer's shape, given when it changes
+                        if rt.ui.cursor != w.cursor() {
+                            w.set_cursor(rt.ui.cursor)
+                        }
+                    }
                 }
             }
         }
@@ -639,6 +755,7 @@ pub async fun run_titled<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, fi
     var w = win
     w.set_title(title(rt.model))
     rt.cx.waker = Some(w.waker())
+    rt.tint = !o.system_frame
     for m in first {
         rt.apply(m)
     }

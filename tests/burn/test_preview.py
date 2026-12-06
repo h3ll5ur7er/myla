@@ -80,6 +80,9 @@ class Session:
                 raise AssertionError(f"the preview ended before a {kind!r}: {self.proc.stderr.read()}")
             if kind != "frame" and "frame" in msg:
                 continue
+            if kind != "cursor" and "cursor" in msg:
+                # optional (MYLA-1219): the pointer's shape, passed over
+                continue
             assert kind in msg, f"expected a {kind!r}, got {str(msg)[:300]}"
             return msg[kind]
 
@@ -96,6 +99,9 @@ class Session:
                 return out
             self.got.append(line)
             msg = json.loads(line)
+            if "cursor" in msg:
+                # optional (MYLA-1219): the pointer's shape, passed over
+                continue
             assert "frame" in msg, f"expected frames, got {line[:300]}"
             out.append(msg["frame"])
         return out
@@ -290,6 +296,8 @@ class ServingTests(unittest.TestCase):
         node = self.tree_node(s, "name")
         self.assertEqual(node["value"], "Ada!")
         self.assertTrue(node["focused"])
+        # the pointer over the field: an I-beam, said once (MYLA-1219)
+        self.assertEqual([json.loads(g)["cursor"] for g in s.got if '"cursor"' in g], ["text"])
 
     def test_a_resize_lays_out_again(self) -> None:
         s = self.start("still")

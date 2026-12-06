@@ -12,7 +12,7 @@
 // is ui/textfield.my.
 
 import std.draw as draw
-from std.window import Key, Modifiers
+from std.window import Key, Modifiers, Cursor
 from .geometry import Rect, Point, Proposal, Alignment, rect, size, Size, aligned, fractions, num
 from .theme import Color
 from .view import View, Kind, Mod, Env, Action, Role, ButtonState, no_action, view_of, toggle_of, field_of, slider_of, text, rectangle, rounded, capsule, circle, hstack, vstack, zstack, spacer, empty, with_env
@@ -20,6 +20,8 @@ from .binding import Binding
 from .layout import Engine, Handler, Op
 from .element import Matcher
 from .textfield import editor_view
+from .events import EditPort
+from .menu import text_menu
 
 // ---- what a style is given ----------------------------------------------
 
@@ -154,7 +156,16 @@ pub enum Ctl {
     Picker(PickerSpec)
     Progress(Option<float>, str)
     Link(str, Action)
+    Clicks(Action)
+    Pointer(Cursor)
 }
+
+// The tag of `.cursor`'s wrapper, which the semantic tree passes over.
+pub const CURSOR_TAG: str = "cursor"
+
+// The tag of `.on_double_click`'s wrapper, which the semantic tree passes
+// over.
+pub const CLICKS_TAG: str = "on_double_click"
 
 pub fun control_tag(c: Ctl) -> str {
     return match c {
@@ -166,6 +177,8 @@ pub fun control_tag(c: Ctl) -> str {
         Picker(_) => "picker"
         Progress(_, _) => "progress"
         Link(_, _) => "link"
+        Clicks(_) => CLICKS_TAG
+        Pointer(_) => CURSOR_TAG
     }
 }
 
@@ -287,6 +300,21 @@ fun styled(v: View, f: (Styles) -> Styles) -> View {
 }
 
 impl View {
+    // `action` on a double click inside the view (MYLA-1216): two presses
+    // of the primary button within 500 ms on the frame clock and 4 points
+    // of each other. What the presses do anyway (a row selected, a button
+    // fired twice) stays; the action comes after the second one's.
+    fun on_double_click(self, action: Action) -> View {
+        return view_of(Kind.Control(Ctl.Clicks(action), [self]))
+    }
+
+    // The pointer's shape over the view (MYLA-1219), in place of the one
+    // the framework chooses (an I-beam over text, a hand over a link, the
+    // arrow over a disabled control): the innermost `.cursor` wins.
+    fun cursor(self, c: Cursor) -> View {
+        return view_of(Kind.Control(Ctl.Pointer(c), [self]))
+    }
+
     fun toggle_style(self, f: (ToggleState) -> View) -> View {
         return styled(self, (s: Styles) => {
             var o = s
@@ -578,7 +606,19 @@ fun stepped(s: StepperSpec, by: int) -> int {
     return (v.clamp(s.min as int64, s.max as int64)) as int
 }
 
+// A field's look with the framework's context menu (Cut, Copy, Paste,
+// Select all: MYLA-1215).
+fun text_menu_of(m: Matcher, eid: int, look: View, all: bool) -> View {
+    return text_menu(look, m.edit_port(eid), all)
+}
+
 impl Matcher {
+    // Where the editing commands of the element `eid`'s context menu go,
+    // and what it can do (`TextWorld.can`, written each rebuild).
+    fun edit_port(self, eid: int) -> EditPort {
+        return EditPort { requests: self.scroll.text.edits, can: self.scroll.text.can.get_or(eid, 0) }
+    }
+
     // The view `v` of the element `eid`, placed where the environment is
     // `e`, with its look from its state; `v` itself for a view without one.
     fun look(var self, v: View, eid: int, e: Env) -> View {
@@ -594,8 +634,8 @@ impl Matcher {
             }
             Field(p, val, _, secure, _) => {
                 let f = s.field
-                return v.with_children([f(TextFieldState { content: editor_view(eid, p, secure), focused: focused, hovered: hovered,
-                                                           enabled: enabled, empty: val.len() == 0 })])
+                return v.with_children([text_menu_of(self, eid, f(TextFieldState { content: editor_view(eid, p, secure), focused: focused, hovered: hovered,
+                                                           enabled: enabled, empty: val.len() == 0 }), true)])
             }
             Slider(x, lo, hi, _, _) => {
                 let f = s.slider
@@ -871,6 +911,22 @@ impl Engine {
                     Link(l, a) => {
                         self.place_look(kids, e, r, index, depth, clip)
                         return part(Role.Link, l, "", Handler.Tap(a), true)
+                    }
+                    Pointer(c) => {
+                        self.place_look(kids, e, r, index, depth, clip)
+                        self.scroll.text.fresh_frame(self.frame)
+                        if v.eid > 0 {
+                            self.scroll.text.cursors[v.eid] = c
+                        }
+                        return part(Role.Group, "", "", Handler.Inert, false)
+                    }
+                    Clicks(a) => {
+                        self.place_look(kids, e, r, index, depth, clip)
+                        self.scroll.text.fresh_frame(self.frame)
+                        if v.eid > 0 && !e.disabled {
+                            self.scroll.text.doubles[v.eid] = a
+                        }
+                        return part(Role.Group, "", "", Handler.Inert, false)
                     }
                 }
             }
