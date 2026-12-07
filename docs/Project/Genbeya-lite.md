@@ -111,3 +111,24 @@ Two lanes, measured on this repository's board (830 tasks, 1280 by 800 points at
 - **std.draw** ([[MYLA-1225]], [[MYLA-1218]]; D379, D380, proposed): `list.copy_within` moves blocks (no new primitive, no seed stage), used by the scroll, the clear and the fills; the shadow is the same Gaussian to the bit, summed only where windows differ, and its mask kept by the painter. No picture changed.
 - **A slip and its guard.** The interpreter's first `copy_within` cloned the whole list at every call, so the example's interpreted headless run went from 177 s to over 30 minutes; the lanes' own benchmarks used canvases too small to show it, and it was merged before the whole suite had run on the combined tree. It is an update in place now (112–125 s), and `test_check_cost.InterpretedPaintCost` bounds an interpreted paint's instructions.
 - **Left**: a selection repaints the task pane, 1.3 million pixels at about 350 instructions each in std.draw (fills over fills, clip paths, blends: [[MYLA-1401]], [[MYLA-1402]]); list equality byte by byte ([[MYLA-1400]], which would bring the kept shadow to about 0.4 ms); the nodes of unchanged subtrees kept ([[MYLA-1393]]); the compiler copying a receiver's list ([[MYLA-1390]]).
+
+## Slots and components as functions (2026-12-07)
+
+The proof of view-local state at this size ([[Project/Proposals/View-local-state]], D390 to D398): [[MYLA-1476]] moved what a view alone changes into slots (`local`), [[MYLA-1479]] made every component that runs no job a function of its data, its requests (`(T) -> Action`) and its slots (D394). Counted with the proposal's rules over `views/` and `app/` (fields of a `State`, of `App` and of the plain structs the app now keeps for a view; variants of `Msg`; lines of `update` and `handle`):
+
+| | Before | Slots (`7cc8e99d`) | Functions |
+| --- | ---: | ---: | ---: |
+| State fields | 109 | 99 | 93 (55 in the three models, 38 in structs the app keeps for views) |
+| Message variants | 93 | 73 | 47 (App 30, editor 13, wiki page 4) |
+| `update` arms / lines | 82 / 462 | 61 / 392 | 47 / 266 |
+| Components that are models | 12 | 12 | 2 (the editor, the wiki page) |
+| Wrapper variants | 13 | 13 | 3 |
+| Requests a parent matches in a child's `Msg` | 20 | 20 | 0 (callbacks; 10 new App variants, the rest `Do`'s) |
+| Lines of `views/` and `app/` | 5,112 | 5,171 | 5,133 |
+| Lines of `src/` / `tests/` | 7,506 / 1,778 | 7,566 / 1,786 | 7,527 / 1,781 |
+
+- **What moved into slots**: the fields' six (`editing`, the title's draft, the label typed, the move asked about and its question, the refusal: one slot, so the one Enter shortcut still knows which field it is for, without [[MYLA-1220]]), the banner's comparison, the new file's form, the search's picked hit (keyed by the query). **What stayed in the model**: the editor's rendering lag (a job drives it), the new-file dialog's error (the app writes it from a job's answer), and every shared state: the section, the look, a column's selection, the tree's expansion, the dividers.
+- **Where slots read worse**: `fields.my` grew from 273 to 300 lines: the state struct, its first value, and each write spelt out (`var n = x; n.title = d; return n`, seven times, four in `new_file.my`); a binding's value is the one the view was built with, so two writes in one event don't compose (the last wins); a slot at an overlay's root is hidden from `app.local` ([[MYLA-1500]]); a preview of a model can't start a slot in a state ([[MYLA-1501]]), so "Changed on disk" and "A new task" show the comparison closed and the form blank (their pinned pictures, set with `set_local`, are unchanged). An edit worked out in the view must be made lazily (`lazily`), or it runs in every rebuild.
+- **Where functions read worse**: a request still needs a variant of the app's `Msg`; a view with four requests takes a struct of callbacks (`column.Asks`); `refresh()` still writes the views' data, now into structs the app keeps (19 writes) rather than into children (35); a function view is tested through a host model (`views/host.my`).
+- **Behaviour**: every test (unit, integration, end to end through `--automation`) and every pinned picture as before. By design of slots, going back to the search shows the best hit selected again, and a title being edited closes when the pane leaves the window. The pinned pictures `edit_both_dirty`, `edit_conflict` and `edit_asking` show the fields enabled over unsaved changes, a state the app can't reach (the previews change the source without a message); the pane keeps a synced `editable` flag so that they stay identical.
+- **Speed** (`--bench=targets:40`, the versions interleaved on one shared machine, medians of 40 frames, three rounds): the first frame and a wheel's notch unchanged; a keystroke's rebuild 4.5–5.1 ms before, 5.3–6.2 ms after, cause not found ([[MYLA-1502]]).
