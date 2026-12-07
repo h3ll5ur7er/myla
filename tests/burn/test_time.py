@@ -475,11 +475,12 @@ class Time(unittest.TestCase):
         # through a minimal helper process: a child's peak RSS counts its
         # parent's at the fork, and this one's is large in a full run
         from .test_selfhost_codegen import _MEASURE
+        from ._tools import measured
         p = subprocess.run([sys.executable, "-I", "-S", "-c", _MEASURE, *cmd], capture_output=True, text=True,
                            timeout=120)
-        code, peak_kb = p.stderr.split()[-2:]
-        self.assertEqual((p.stdout, int(code)), ("10000\n", 0))
-        self.assertLess(int(peak_kb) / 1024, 150, f"{int(peak_kb) / 1024:.0f} MB")
+        code, peak_kb = measured(p.stderr)
+        self.assertEqual((p.stdout, code), ("10000\n", 0))
+        self.assertLess(peak_kb / 1024, 150, f"{peak_kb / 1024:.0f} MB")
 
     def test_sleepers_wake_in_deadline_order(self):
         want = "b\nc\na\n120\ntrue\ntrue\n"

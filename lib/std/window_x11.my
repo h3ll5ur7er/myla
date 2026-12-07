@@ -1722,10 +1722,14 @@ impl Conn {
         return Ok(())
     }
 
-    // The window gone and the connection closed.
+    // The window gone and the connection closed. The server has destroyed
+    // the window before this returns (a round trip): a selection it owned
+    // has no owner from then on, where a request another connection made
+    // meanwhile would go to an owner that never answers.
     fun close(var self) {
         if self.window != 0 {
             let d = self.send(destroy_window(self.window))
+            let r = self.sync()
         }
         stream_close(self.stream)
     }
