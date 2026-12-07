@@ -4,13 +4,17 @@
 // from Markdown or edited as source (`views/editor.my`), where links
 // navigate and task boxes tick. A field changed is an edit the editor
 // saves, so every write of the file goes one way: through the editor and
-// the store. What the app acts on: `Close` (matched before the pane
-// sees it), and the editor's requests, passed on in `out`.
+// the store. A function (D394, MYLA-1479) of what the app keeps of the
+// pane (`State`: the task, its findings, the editor, which stays a model:
+// it runs jobs), the editor's context and two requests, `close` and
+// `new`; a field's change is an editor's `Write` sent through that
+// context.
 
 import ui
-from ui import Model, Context, Job, View, INFINITY, vstack, hstack, text, spacer, divider, button, progress
+from ui import Context, Job, View, Action, INFINITY, vstack, hstack, text, spacer, divider, button, progress
 from core.task import Task
 from core.settings import Settings
+from core.workflow import sample_settings
 from views.card import chip, type_tint
 import views.fields as fields
 import views.editor as editor
@@ -20,36 +24,39 @@ pub struct State {
     task: Option<Task>,
     // the board check's lines about the task's file
     findings: [str],
-    fields: fields.State,
+    // what the fields are given: the board's settings, its labels
+    settings: Settings,
+    in_use: [str],
+    // whether the fields may change the file, as of the last message
+    // (`sync`)
+    editable: bool,
     editor: editor.State,
-}
-
-#derive(Eq)
-pub enum Msg {
-    Fields(fields.Msg)
-    Editor(editor.Msg)
-    Close
-    // "New task" pressed: the app opens its dialog
-    New
 }
 
 pub fun empty_pane() -> State {
     let none: Option<Task> = None
-    return State { task: none, findings: [], fields: fields.sample_fields(), editor: editor.closed() }
+    return State { task: none, findings: [], settings: sample_settings(), in_use: [], editable: true, editor: editor.closed() }
 }
 
 impl State {
     // The task `t` opened, its file at `root`, in the editor's mode `mode`.
     fun open(var self, root: str, t: Task, s: Settings, in_use: [str], mode: editor.Mode, nothing: (str) -> bool) {
         self.task = Some(t)
-        self.fields = fields.fields_of(t, s, in_use)
+        self.settings = s
+        self.in_use = in_use
+        self.editable = true
         self.editor = editor.opened(root, t.path, true, t.text, mode, nothing)
     }
 
     // The task as the app has it now (after a save, a reload).
     fun show(var self, t: Task) {
         self.task = Some(t)
-        self.fields.task = t
+    }
+
+    // The pane closed.
+    fun close(var self) {
+        self.task = None
+        self.editor = editor.closed()
     }
 
     // The editor's requests for the app since it last looked.
@@ -59,42 +66,29 @@ impl State {
 
     // The fields can change the file only when the source has nothing
     // unsaved and no save runs: a field is an edit of the saved text.
+    // The app syncs it after each message.
     fun sync(var self) {
-        self.fields.editable = !self.editor.dirty() && !self.editor.saving
+        self.editable = !self.editor.dirty() && !self.editor.saving
     }
 }
 
-impl Model<Msg, ()> for State {
-    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
-        var jobs: [Job] = []
-        match msg {
-            Fields(m) => {
-                jobs = self.fields.update(m, cx.map(Msg.Fields))
-                for text in self.fields.take_out() {
-                    jobs.extend(self.editor.update(editor.Msg.Write(text), cx.map(Msg.Editor)))
-                }
-            }
-            Editor(m) => { jobs = self.editor.update(m, cx.map(Msg.Editor)) }
-            Close => {
-                self.task = None
-                self.editor = editor.closed()
-            }
-            New => {}
+// The pane `p`: the editor's messages through `ecx`, `close` and `new`
+// (a new task) the app's.
+pub fun pane_view(p: State, ecx: Context<editor.Msg, ()>, close: Action, new: Action) -> View {
+    let Some(t) = p.task else {
+        return vstack(spacing: 10) {
+            text("Select a card to see its task here.")
+                .foreground(.SecondaryText)
+            new_button(new)
         }
-        self.sync()
-        return jobs
+        .padding(16)
+        .fill(alignment: .Top)
     }
+    return p.shown(t, ecx, close, new)
+}
 
-    fun body(self, cx: Context<Msg, ()>) -> View {
-        let Some(t) = self.task else {
-            return vstack(spacing: 10) {
-                text("Select a card to see its task here.")
-                    .foreground(.SecondaryText)
-                new_button(cx)
-            }
-            .padding(16)
-            .fill(alignment: .Top)
-        }
+impl State {
+    fun shown(self, t: Task, ecx: Context<editor.Msg, ()>, close: Action, new: Action) -> View {
         return vstack(spacing: 0, alignment: .Leading) {
             vstack(spacing: 10, alignment: .Leading) {
                 hstack(spacing: 6) {
@@ -108,13 +102,14 @@ impl Model<Msg, ()> for State {
                         editor.unsaved_mark()
                     }
                     spacer()
-                    new_button(cx)
-                    button("Close", cx.send(.Close))
+                    new_button(new)
+                    button("Close", close)
                         .button_style(ui.plain)
                         .id("close")
                         .tooltip("Escape")
                 }
-                self.fields.body(cx.map(Msg.Fields))
+                fields.fields_view(t, self.settings, self.in_use, self.editable,
+ (text) => ecx.send(editor.Msg.Write(text)))
                 if self.findings.len() > 0 {
                     vstack(spacing: 4, alignment: .Leading) {
                         // three at most: the file's text needs the room
@@ -143,19 +138,20 @@ impl Model<Msg, ()> for State {
             }
             .padding(top: 16, leading: 16, bottom: 10, trailing: 16)
             divider()
-            self.editor.body(cx.map(Msg.Editor))
+            self.editor.body(ecx)
                 .padding(top: 8, leading: 8, bottom: 0, trailing: 8)
         }
         .id("task-pane")
-        .shortcut("escape", cx.send(.Close))
-        .shortcut("ctrl+n", cx.send(.New))
+        .shortcut("escape", close)
+        .shortcut("ctrl+n", new)
         .frame(max_width: INFINITY, max_height: INFINITY, alignment: .TopLeading)
     }
 }
 
 // The button that asks for a new task (ctrl+n).
-fun new_button(cx: Context<Msg, ()>) -> View {
-    return button("New task", cx.send(.New))
+fun new_button(new: Action) -> View {
+    return button("New task", new)
+
         .button_style(ui.plain)
         .id("new-task")
         .tooltip("ctrl+n")

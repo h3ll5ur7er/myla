@@ -1,12 +1,13 @@
 // The sidebar: where the window goes (the board, the wiki, the search),
 // the epics with their counts (picking one filters the board), how the
 // loading goes, the app's commands as a menu, and the light or dark look.
-// A component whose state the app reads (the section, the look) and whose
-// figures it sets (the epics, the epic of the filter, the status line,
-// the commands).
+// A function (D394, MYLA-1479) of what the app keeps for it (`State`: the
+// section and the look, which the app reads, and the figures it sets: the
+// epics, the epic of the filter, the status line, the commands) and of
+// its requests: a place, an epic, the other look, reading the board again.
 
 import ui
-from ui import Model, Context, Job, View, Color, ButtonState, Command, vstack, hstack, text, spacer, divider, button, button_view, scroll_view, menu_button, menu_from
+from ui import View, Action, Color, ButtonState, Command, vstack, hstack, text, spacer, divider, button, button_view, scroll_view, menu_button, menu_from
 
 #derive(Eq)
 pub enum Section {
@@ -31,41 +32,26 @@ pub struct State {
     commands: [Command],
 }
 
-#derive(Eq)
-pub enum Msg {
-    Show(Section)
-    Epic(Option<str>)
-    Dark(bool)
-    // read the board again (the app does it)
-    Reload
-}
-
 pub fun sidebar_of(name: str) -> State {
     return State { name: name, section: Section.Board, epic: None, epics: [], total: 0, status: "", dark: false, commands: [] }
 }
 
-impl Model<Msg, ()> for State {
-    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
-        match msg {
-            Show(s) => { self.section = s }
-            Epic(e) => {
-                self.epic = e
-                self.section = Section.Board
-            }
-            Dark(on) => { self.dark = on }
-            Reload => {}
-        }
-        return []
-    }
+// The sidebar `s`: `show(section)` goes to a place, `epic(e)` filters the
+// board by an epic (None: all), `toggle_dark` switches the look, `reload`
+// reads the board again.
+pub fun sidebar_view(s: State, show: (Section) -> Action, epic: (Option<str>) -> Action, toggle_dark: Action, reload: Action) -> View {
+    return s.shown(show, epic, toggle_dark, reload)
+}
 
-    fun body(self, cx: Context<Msg, ()>) -> View {
+impl State {
+    fun shown(self, show: (Section) -> Action, epic: (Option<str>) -> Action, toggle_dark: Action, reload: Action) -> View {
         return vstack(spacing: 2, alignment: .Leading) {
             text(if self.name.len() > 0 { self.name } else { "Genbeya Lite" })
                 .font(.Headline)
                 .padding(h: 10, v: 8)
-            place("Board", self.section == Section.Board, cx.send(.Show(.Board)))
-            place("Wiki", self.section == Section.Wiki, cx.send(.Show(.Wiki)))
-            place("Search", self.section == Section.Search, cx.send(.Show(.Search)))
+            place("Board", self.section == Section.Board, show(Section.Board))
+            place("Wiki", self.section == Section.Wiki, show(Section.Wiki))
+            place("Search", self.section == Section.Search, show(Section.Search))
             divider()
                 .padding(v: 6)
             text("Epics")
@@ -73,9 +59,9 @@ impl Model<Msg, ()> for State {
                 .foreground(.SecondaryText)
                 .padding(h: 10, v: 2)
             scroll_view(spacing: 2) {
-                row("All epics", self.total, self.epic == None, cx.send(.Epic(None)))
+                row("All epics", self.total, self.epic == None, epic(None))
                 for (e, n) in self.epics {
-                    row(if e.len() > 0 { e } else { "(no epic)" }, n, self.epic == Some(e), cx.send(.Epic(Some(e))))
+                    row(if e.len() > 0 { e } else { "(no epic)" }, n, self.epic == Some(e), epic(Some(e)))
                 }
             }
             spacer()
@@ -91,9 +77,10 @@ impl Model<Msg, ()> for State {
                 .id("commands")
                 .padding(h: 8, v: 2)
             hstack(spacing: 6) {
-                button("Reload", cx.send(.Reload))
+                button("Reload", reload)
                     .button_style(ui.bordered)
-                button(if self.dark { "Light" } else { "Dark" }, cx.send(.Dark(!self.dark)))
+                button(if self.dark { "Light" } else { "Dark" }, toggle_dark)
+
                     .button_style(ui.bordered)
             }
             .padding(h: 8, v: 6)

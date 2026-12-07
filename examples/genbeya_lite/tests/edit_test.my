@@ -182,7 +182,7 @@ async fun the_source_is_edited_marked_and_saved_with_ctrl_s() {
     assert(!t.exists(by.id("dirty")) && t.model().dirty.len() == 0)
     // the fields can change the file only while nothing is unsaved
     t = await type_at_end(t, "x")
-    assert(!t.model().pane.fields.editable)
+    assert(!t.model().pane.editable)
 }
 
 #test

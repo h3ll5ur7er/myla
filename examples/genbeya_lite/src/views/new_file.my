@@ -1,13 +1,14 @@
 // The dialog that makes a new task or page: a small form (a task's title,
-// type, priority and epic; a page's title), Create and Cancel. The app
-// gives it the board's types and epics and acts on what it asks for in
-// `out`: the core makes the file's name and text (the next free id, the
-// front matter), the store writes it, never over another. The form is a
-// slot of the dialog's own (MYLA-1476): blank each time it opens, Create
-// carries it.
+// type, priority and epic; a page's title), Create and Cancel. A function
+// (D394, MYLA-1479) of what the app keeps of the dialog (`Dialog`: open
+// or not, the board's types and epics, why the last Create failed) and of
+// two requests: `create(form)`, which the app checks (`asked`) and carries
+// out (the core makes the file's name and text, the store writes it,
+// never over another), and `cancel`. The form is a slot of the dialog's
+// own (MYLA-1476): blank each time it opens.
 
 import ui
-from ui import Model, Context, Job, View, Binding, vstack, hstack, text, spacer, button, picker, menu_picker, text_field, local
+from ui import View, Action, Binding, vstack, hstack, text, spacer, button, picker, menu_picker, text_field, local
 from core.edit import NewTask
 from views.fields import PRIORITIES, shown_value, written_value
 
@@ -24,7 +25,7 @@ pub enum Out {
     MakePage(str)
 }
 
-pub struct State {
+pub struct Dialog {
     // open while Some
     kind: Option<Kind>,
     types: [str],
@@ -32,30 +33,35 @@ pub struct State {
     // why the last Create didn't make the file (the app says it too when
     // the store couldn't)
     error: str,
-    out: [Out],
 }
 
-pub fun closed_form(types: [str], epics: [str]) -> State {
-    return State { kind: None, types: types, epics: epics, error: "", out: [] }
+pub fun closed_form(types: [str], epics: [str]) -> Dialog {
+    return Dialog { kind: None, types: types, epics: epics, error: "" }
 }
 
 pub fun blank() -> NewTask {
     return NewTask { title: "", type: "", priority: "", epic: "" }
 }
 
-#derive(Eq)
-pub enum Msg {
-    Open(Kind)
-    Shown(bool)
-    // the form as filled in
-    Create(NewTask)
-}
+impl Dialog {
+    // The dialog opened for a `k`.
+    fun open(var self, k: Kind) {
+        self.kind = Some(k)
+        self.error = ""
+    }
 
-impl State {
-    fun take_out(var self) -> [Out] {
-        let o = self.out
-        self.out = []
-        return o
+    // What the form `form` asks for, None when it is refused (a title is
+    // needed) or the dialog is closed.
+    fun asked(var self, form: NewTask) -> Option<Out> {
+        if form.title.trim().len() == 0 {
+            self.error = "A title is needed"
+            return None
+        }
+        return match self.kind {
+            Some(Task) => Some(Out.MakeTask(form))
+            Some(Page) => Some(Out.MakePage(form.title))
+            None => None
+        }
     }
 
     // The file asked for couldn't be made: the dialog stays, saying why.
@@ -70,50 +76,21 @@ impl State {
     }
 }
 
-impl Model<Msg, ()> for State {
-    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
-        match msg {
-            Open(k) => {
-                self.kind = Some(k)
-                self.error = ""
-            }
-            Shown(on) => {
-                if !on {
-                    self.kind = None
-                }
-            }
-            Create(form) => {
-                if form.title.trim().len() == 0 {
-                    self.error = "A title is needed"
-                    return []
-                }
-                match self.kind {
-                    Some(Task) => { self.out.push(Out.MakeTask(form)) }
-                    Some(Page) => { self.out.push(Out.MakePage(form.title)) }
-                    None => {}
-                }
-            }
-        }
-        return []
-    }
-
-    // The dialog's content: the app presents it (`.dialog`) while `kind`
-    // is Some, so its form starts blank each time.
-    fun body(self, cx: Context<Msg, ()>) -> View {
-        let s = self
-        // SEAM (MYLA-1500): an overlay names its content's root after its
-        // kind, which hides a slot there from `app.local`: a stack around it
-        return vstack {
-            local("form", blank()) { (f) => s.form(f, cx) }
-        }
+// The dialog's content: the app presents it (`.dialog`) while `kind` is
+// Some, so its form starts blank each time.
+pub fun dialog_view(d: Dialog, create: (NewTask) -> Action, cancel: Action) -> View {
+    // SEAM (MYLA-1500): an overlay names its content's root after its
+    // kind, which hides a slot there from `app.local`: a stack around it
+    return vstack {
+        local("form", blank()) { (f) => d.form(f, create, cancel) }
     }
 }
 
-impl State {
-    fun form(self, form: Binding<NewTask>, cx: Context<Msg, ()>) -> View {
+impl Dialog {
+    fun form(self, form: Binding<NewTask>, create_with: (NewTask) -> Action, cancel: Action) -> View {
         let task = self.kind == Some(Kind.Task)
         let f = form.value
-        let create = cx.send(Msg.Create(f))
+        let create = create_with(f)
         return vstack(spacing: 10, alignment: .Leading) {
             text(if task { "New task" } else { "New page" })
                 .font(.Headline)
@@ -156,7 +133,8 @@ impl State {
             }
             hstack(spacing: 8) {
                 spacer()
-                button("Cancel", cx.send(.Shown(false)))
+                button("Cancel", cancel)
+
                     .button_style(ui.bordered)
                     .id("new-cancel")
                 button("Create", create)

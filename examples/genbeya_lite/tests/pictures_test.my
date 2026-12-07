@@ -11,7 +11,8 @@ import ui
 from std.window import Event
 from ui import TestApp, Model, by, dark
 from app.headless import test_font
-from views.previews import sample_column, sample_sidebar, sample_pane, sample_tree, sample_app, cards
+from views.previews import sample_column, sample_sidebar, sample_pane, sample_tree, sample_app, cards, column_shown, sidebar_shown, pane_shown, tree_shown
+from views.host import Still
 import views.sidebar as sidebar
 from views.board_previews import sample_bar, sample_search, sample_palette, sample_asking, refusing_column
 
@@ -41,7 +42,7 @@ async fun sized<S: Model<M, ()>, M>(start: TestApp<S, M, ()>, w: int, h: int) ->
 #test
 async fun a_short_column() {
     if wanted() {
-        var t = await sized(ui.test(sample_column(3), ()), 260, 360)
+        var t = await sized(ui.test(Still { view: column_shown(sample_column(3)) }, ()), 260, 360)
         t.expect_picture(pinned("column"))
     }
 }
@@ -49,7 +50,7 @@ async fun a_short_column() {
 #test
 async fun the_sidebar() {
     if wanted() {
-        var t = await sized(ui.test(sample_sidebar(), ()), 210, 520)
+        var t = await sized(ui.test(Still { view: sidebar_shown(sample_sidebar()) }, ()), 210, 520)
         t.expect_picture(pinned("sidebar"))
     }
 }
@@ -57,9 +58,9 @@ async fun the_sidebar() {
 #test
 async fun the_task_pane_light_and_dark() {
     if wanted() {
-        var t = await sized(ui.test(sample_pane(), ()), 380, 560)
+        var t = await sized(ui.test(Still { view: pane_shown(sample_pane()) }, ()), 380, 560)
         t.expect_picture(pinned("task_pane"))
-        var d = await sized(ui.test(sample_pane(), ()).theme(dark()), 380, 560)
+        var d = await sized(ui.test(Still { view: pane_shown(sample_pane()) }, ()).theme(dark()), 380, 560)
         d.expect_picture(pinned("task_pane_dark"))
     }
 }
@@ -67,7 +68,7 @@ async fun the_task_pane_light_and_dark() {
 #test
 async fun the_wiki_tree() {
     if wanted() {
-        var t = await sized(ui.test(sample_tree(), ()), 240, 200)
+        var t = await sized(ui.test(Still { view: tree_shown(sample_tree()) }, ()), 240, 200)
         t.expect_picture(pinned("wiki_tree"))
     }
 }
@@ -102,29 +103,14 @@ async fun the_smallest_window() {
 
 // ---- wave 2's board (MYLA-1308 to MYLA-1310) --------------------------------
 
-// A view as a model with no messages, for the driver.
-struct Still {
-    view: ui.View,
-}
-
-impl Model<int, ()> for Still {
-    fun update(var self, msg: int, cx: ui.Context<int, ()>) -> [ui.Job] {
-        return []
-    }
-
-    fun body(self, cx: ui.Context<int, ()>) -> ui.View {
-        return self.view
-    }
-}
-
 #test
 async fun the_filter_bar_and_the_search() {
     if wanted() {
-        var b = await sized(ui.test(sample_bar(), ()), 900, 90)
+        var b = await sized(ui.test(Still { view: sample_bar() }, ()), 900, 90)
         b.expect_picture(pinned("filter_bar"))
-        var s = await sized(ui.test(sample_search(), ()), 600, 320)
+        var s = await sized(ui.test(Still { view: sample_search() }, ()), 600, 320)
         s.expect_picture(pinned("search"))
-        var d = await sized(ui.test(sample_search(), ()).theme(dark()), 600, 320)
+        var d = await sized(ui.test(Still { view: sample_search() }, ()).theme(dark()), 600, 320)
         d.expect_picture(pinned("search_dark"))
     }
 }
@@ -183,9 +169,9 @@ async fun cards_in_the_carried_font_light_and_dark() {
 #test
 async fun a_task_and_the_search_in_the_carried_font() {
     if wanted() {
-        var p = await carried(ui.test(sample_pane(), ()), 380, 560)
+        var p = await carried(ui.test(Still { view: pane_shown(sample_pane()) }, ()), 380, 560)
         p.expect_picture(pinned("carried_task_pane"))
-        var s = await carried(ui.test(sample_search(), ()), 600, 320)
+        var s = await carried(ui.test(Still { view: sample_search() }, ()), 600, 320)
         s.expect_picture(pinned("carried_search"))
     }
 }

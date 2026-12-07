@@ -4,12 +4,14 @@
 // dragged to another column (MYLA-1308) and moved from a context menu.
 // The column takes a drag the workflow's rules allow (ringed in the
 // accent colour) and refuses one they don't (ringed in red, with the
-// rules' reason under its header). A component: its state is the cards
-// it is given, the rules it is given (`judge`) and its selection; its
-// requests (a drop, a move, open) are the app's to carry out.
+// rules' reason under its header). A function (D394, MYLA-1479) of what
+// the app keeps of the column (`State`: the cards, the rules, `judge`,
+// and the selection, which the app sets too: the card of the task open)
+// and of its requests: a selection picked, a card dropped, a card moved
+// from its menu, a card opened.
 
 import ui
-from ui import Model, Context, Job, View, Color, DropState, DragPayload, DropInfo, vstack, hstack, text, spacer, list, item, separator, submenu, drop_zone, with_env
+from ui import View, Action, Binding, Color, DropState, DragPayload, DropInfo, vstack, hstack, text, spacer, list, item, separator, submenu, drop_zone, with_env
 from core.workflow import Verdict
 from views.card import CardInfo, CardSize, card, card_size
 
@@ -32,15 +34,19 @@ pub struct State {
     open: str,
 }
 
-#derive(Eq)
-pub enum Msg {
-    // the selection, as the list makes it
-    Pick([str])
-    // requests: a card (file) dropped here, a card moved to a state from
-    // its menu, a card opened
-    Dropped(str)
-    MoveTo(str, str)
-    Open(str)
+// What a column asks for: a selection picked (as the list makes it), a
+// card (file) dropped on it, a card moved to a state from its menu, a
+// card opened.
+pub struct Asks {
+    pick: ([str]) -> Action,
+    dropped: (str) -> Action,
+    move_to: (str, str) -> Action,
+    open: (str) -> Action,
+}
+
+// Nothing asked for (previews, tests of the column alone).
+pub fun no_asks() -> Asks {
+    return Asks { pick: (ks) => ui.no_action(), dropped: (k) => ui.no_action(), move_to: (k, to) => ui.no_action(), open: (k) => ui.no_action() }
 }
 
 // No rules: every move allowed (previews, tests of the column alone).
@@ -51,6 +57,11 @@ pub fun anything(key: str, to: str) -> Verdict {
 
 pub fun column_of(status: str, cards: [CardInfo]) -> State {
     return State { status: status, cards: cards, selected: [], before: [], statuses: [], judge: anything, open: "" }
+}
+
+// The column `c`, its requests `asks`'.
+pub fun column_view(c: State, asks: Asks) -> View {
+    return c.shown(asks)
 }
 
 // The space around a card in its row: between two cards, twice this.
@@ -68,29 +79,21 @@ impl State {
             _ => ""
         }
     }
-}
 
-impl Model<Msg, ()> for State {
-    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
-        match msg {
-            Pick(keys) => {
-                self.before = self.selected
-                self.selected = keys
-            }
-            // the app's
-            Dropped(_) | MoveTo(_, _) | Open(_) => {}
-        }
-        return []
+    // A selection picked: the one before kept (what a drag carries).
+    fun pick(var self, keys: [str]) {
+        self.before = self.selected
+        self.selected = keys
     }
 
-    fun body(self, cx: Context<Msg, ()>) -> View {
+    fun shown(self, asks: Asks) -> View {
         let sel = self.selected
         let status = self.status
         let judge = self.judge
         let why = self.refusal()
         // a card is taken unless the rules refuse it here
         let accepts = (p: DragPayload) => p.kind == "task" && !refused(judge(p.text, status))
-        let dropped = (p: DragPayload, at: DropInfo) => cx.send(.Dropped(p.text))
+        let dropped = (p: DragPayload, at: DropInfo) => asks.dropped(p.text)
         let content = vstack(spacing: 6, alignment: .Leading) {
             hstack(spacing: 6) {
                 text(self.status)
@@ -116,9 +119,9 @@ impl Model<Msg, ()> for State {
             // fonts where the column is (MYLA-1420).
             with_env((e) => {
                 let size = card_size(e)
-                return list(self.cards, (c) => c.key) { (c) => self.row(c, sel.contains(c.key), size, cx) }
+                return list(self.cards, (c) => c.key) { (c) => self.row(c, sel.contains(c.key), size, asks) }
                     .row_height(estimated: size.height + 2 * ROW_PAD)
-                    .selections(cx.bind(self.selected, Msg.Pick))
+                    .selections(Binding { value: self.selected, set: asks.pick })
                     .reorderable((key, at) => ui.no_action(), kind: "task")
                     .id(f"column-{self.status}")
             })
@@ -130,17 +133,18 @@ impl Model<Msg, ()> for State {
 
 impl State {
     // A card in its row, with its menu.
-    fun row(self, c: CardInfo, selected: bool, size: CardSize, cx: Context<Msg, ()>) -> View {
+    fun row(self, c: CardInfo, selected: bool, size: CardSize, asks: Asks) -> View {
         let key = c.key
         let judge = self.judge
         let id = c.id
         return card(c, selected, size)
             .padding(ROW_PAD)
             .context_menu() {
-                item("Open", cx.send(.Open(key)))
+                item("Open", asks.open(key))
                 submenu("Move to") {
                     for to in self.statuses {
-                        item(to, cx.send(.MoveTo(key, to)))
+                        item(to, asks.move_to(key, to))
+
                             .disabled(to == self.status || refused(judge(key, to)))
                     }
                 }

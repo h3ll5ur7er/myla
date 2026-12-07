@@ -18,8 +18,6 @@ from app.commands import Do, Facts
 from app.moves import Moved, plan, summary
 from app.watch import Looked, watch
 import views.sidebar as sidebar
-import views.filter_bar as filter_bar
-import views.task_pane as task_pane
 
 // What `app/model.my` imports to load this file.
 pub const DOORS: int = 1
@@ -63,7 +61,7 @@ impl App {
                 } else {
                     self.open = ""
                     self.board.select("")
-                    let jobs = self.pane.update(task_pane.Msg.Close, cx.map(Msg.Pane))
+                    self.pane.close()
                 }
             }
             Wiki(page) => {
@@ -93,20 +91,6 @@ impl App {
         }
         self.history = h
         return self.show(to, cx)
-    }
-
-    // A change asked for in the filter bar.
-    fun filtered(var self, m: filter_bar.Msg) {
-        let f = self.filter
-        self.filter = match m {
-            Text(t) => Filter { epic: f.epic, labels: f.labels, type: f.type, priority: f.priority, text: t }
-            Label(l) => f.toggled(l)
-            Type(t) => Filter { epic: f.epic, labels: f.labels, type: t, priority: f.priority, text: f.text }
-            Priority(p) => Filter { epic: f.epic, labels: f.labels, type: f.type, priority: p, text: f.text }
-            Remove(id) => f.without(id)
-            Clear => no_filter()
-        }
-        self.refresh()
     }
 
     // A search's hit opened: a task on the board, a page in the wiki.

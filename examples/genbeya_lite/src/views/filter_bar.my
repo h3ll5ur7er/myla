@@ -1,17 +1,18 @@
 // The filter bar above the board: a field for text in an id or a title,
 // menus for labels (several), the type and the priority, the filter's
 // chips (each removed by its ×), "Clear all" and how many tasks show. A
-// component whose messages are all requests (D369): the filter is the
-// app's, one value in its model that the sidebar's epics change too, so
-// the bar shows it and asks; the app writes what it shows (`refresh`).
+// function (D394, MYLA-1479): the filter is the app's, one value in its
+// model that the sidebar's epics change too, so the bar is given it as a
+// binding and sets the filter each control makes; what the menus offer
+// and the counts are the app's figures (`Offer`).
 
 import ui
-from ui import Model, Context, Job, View, Color, hstack, text, spacer, button, button_view, text_field, menu_button, item, separator
+from ui import View, Color, Binding, hstack, text, spacer, button, button_view, text_field, menu_button, item, separator
 from core.filter import Filter, no_filter
 
-pub struct State {
-    filter: Filter,
-    // what the menus offer: every label, type and priority on the board
+// What the menus offer (every label, type and priority on the board) and
+// how many tasks the filter shows of how many.
+pub struct Offer {
     labels: [str],
     types: [str],
     priorities: [str],
@@ -19,93 +20,85 @@ pub struct State {
     total: int,
 }
 
-#derive(Eq)
-pub enum Msg {
-    Text(str)
-    // a label added, or taken away when it is in the filter
-    Label(str)
-    // "" for any
-    Type(str)
-    Priority(str)
-    // a chip's id (`Filter.chips`)
-    Remove(str)
-    Clear
+pub fun no_offer() -> Offer {
+    return Offer { labels: [], types: [], priorities: [], shown: 0, total: 0 }
 }
 
-pub fun bar_of(f: Filter) -> State {
-    return State { filter: f, labels: [], types: [], priorities: [], shown: 0, total: 0 }
-}
-
-impl Model<Msg, ()> for State {
-    // Nothing of its own: the app changes the filter and writes it back.
-    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
-        return []
-    }
-
-    fun body(self, cx: Context<Msg, ()>) -> View {
-        let f = self.filter
-        // a scroll view sideways, without bars: in a narrow window the bar
-        // is cut, not the board's least width (a split's panes take their
-        // size at width 0 as their least); it would take all the height it
-        // is offered, so its rows' height is given
-        let rows = if f.is_empty() { 1 } else { 2 }
-        return ui.with_env((e) => ui.scroll_view(axes: .Horizontal, bars: false, spacing: 0) { ui.vstack(spacing: 6, alignment: .Leading) {
-            hstack(spacing: 6) {
-                // wide enough for its placeholder in the face it is
-                // drawn in (MYLA-1420)
-                text_field(PLACEHOLDER, cx.bind(f.text, Msg.Text))
-                    .frame(width: field_width(e))
-                    .id("filter-text")
-                menu_button("Labels") {
-                    for l in self.labels {
-                        item(l, cx.send(.Label(l))).checked(f.labels.contains(l))
-                    }
+// The bar over the filter `filter`, with the menus' choices `offer`.
+pub fun bar_view(filter: Binding<Filter>, offer: Offer) -> View {
+    let f = filter.value
+    let set = filter.set
+    // a scroll view sideways, without bars: in a narrow window the bar
+    // is cut, not the board's least width (a split's panes take their
+    // size at width 0 as their least); it would take all the height it
+    // is offered, so its rows' height is given
+    let rows = if f.is_empty() { 1 } else { 2 }
+    return ui.with_env((e) => ui.scroll_view(axes: .Horizontal, bars: false, spacing: 0) { ui.vstack(spacing: 6, alignment: .Leading) {
+        hstack(spacing: 6) {
+            // wide enough for its placeholder in the face it is
+            // drawn in (MYLA-1420)
+            text_field(PLACEHOLDER, filter.map<str>((x) => x.text, (t, x) => Filter { epic: x.epic, labels: x.labels, type: x.type, priority: x.priority, text: t }))
+                .frame(width: field_width(e))
+                .id("filter-text")
+            menu_button("Labels") {
+                for l in offer.labels {
+                    item(l, set(f.toggled(l))).checked(f.labels.contains(l))
                 }
-                .button_style(ui.bordered)
-                .id("filter-labels")
-                menu_button("Type") {
-                    item("Any type", cx.send(.Type(""))).checked(f.type.len() == 0)
-                    separator()
-                    for t in self.types {
-                        item(t, cx.send(.Type(t))).checked(f.type == t)
-                    }
-                }
-                .button_style(ui.bordered)
-                .id("filter-type")
-                menu_button("Priority") {
-                    item("Any priority", cx.send(.Priority(""))).checked(f.priority.len() == 0)
-                    separator()
-                    for p in self.priorities {
-                        item(p, cx.send(.Priority(p))).checked(f.priority == p)
-                    }
-                }
-                .button_style(ui.bordered)
-                .id("filter-priority")
-                spacer()
-                text(if f.is_empty() { f"{self.total} tasks" } else { f"{self.shown} of {self.total} tasks" })
-                    .font(.Caption)
-                    .foreground(.SecondaryText)
-                    .line_limit(1)
-                    .id("filter-count")
             }
-            // the chips on a row of their own, so the controls never move
-            if !f.is_empty() {
-                hstack(spacing: 6) {
-                    for (id, words) in f.chips() {
-                        chip(words, cx.send(.Remove(id)))
-                            .id(f"chip-{id}")
-                    }
-                    button("Clear all", cx.send(.Clear))
-                        .button_style(ui.plain)
-                        .font(.Caption)
-                        .id("filter-clear")
-                    spacer()
+            .button_style(ui.bordered)
+            .id("filter-labels")
+            menu_button("Type") {
+                item("Any type", set(with_type(f, ""))).checked(f.type.len() == 0)
+                separator()
+                for t in offer.types {
+                    item(t, set(with_type(f, t))).checked(f.type == t)
                 }
+            }
+            .button_style(ui.bordered)
+            .id("filter-type")
+            menu_button("Priority") {
+                item("Any priority", set(with_priority(f, ""))).checked(f.priority.len() == 0)
+                separator()
+                for p in offer.priorities {
+                    item(p, set(with_priority(f, p))).checked(f.priority == p)
+                }
+            }
+            .button_style(ui.bordered)
+            .id("filter-priority")
+            spacer()
+            text(if f.is_empty() { f"{offer.total} tasks" } else { f"{offer.shown} of {offer.total} tasks" })
+                .font(.Caption)
+                .foreground(.SecondaryText)
+                .line_limit(1)
+                .id("filter-count")
+        }
+        // the chips on a row of their own, so the controls never move
+        if !f.is_empty() {
+            hstack(spacing: 6) {
+                for (id, words) in f.chips() {
+                    chip(words, set(f.without(id)))
+                        .id(f"chip-{id}")
+                }
+                button("Clear all", set(no_filter()))
+                    .button_style(ui.plain)
+                    .font(.Caption)
+                    .id("filter-clear")
+                spacer()
             }
         }
-        .padding(h: 10, v: 6) }
-        .frame(height: 12 + rows * row_height(e)))
     }
+    .padding(h: 10, v: 6) }
+    .frame(height: 12 + rows * row_height(e)))
+}
+
+// `f` with the type `t` ("" for any).
+pub fun with_type(f: Filter, t: str) -> Filter {
+    return Filter { epic: f.epic, labels: f.labels, type: t, priority: f.priority, text: f.text }
+}
+
+// `f` with the priority `p` ("" for any).
+pub fun with_priority(f: Filter, p: str) -> Filter {
+    return Filter { epic: f.epic, labels: f.labels, type: f.type, priority: p, text: f.text }
 }
 
 pub const PLACEHOLDER: str = "Filter by id or title"

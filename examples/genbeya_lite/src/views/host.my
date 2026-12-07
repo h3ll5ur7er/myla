@@ -1,0 +1,44 @@
+// Views without a model of their own (D394: a component without jobs is
+// a function of its data, its requests and its slots), hosted as models
+// for the driver and the previews: `Still` shows a view and changes
+// nothing (its slots still work: they are the element tree's), `Asking`
+// builds its view with a context whose messages are texts and keeps them,
+// so a test sees what the view asked for.
+
+import ui
+from ui import Model, Context, Job, View
+
+pub struct Still {
+    view: View,
+}
+
+impl Model<int, ()> for Still {
+    fun update(var self, msg: int, cx: Context<int, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<int, ()>) -> View {
+        return self.view
+    }
+}
+
+pub struct Asking {
+    view: (Context<str, ()>) -> View,
+    // what the view asked for, in order
+    asked: [str],
+}
+
+pub fun asking(view: (Context<str, ()>) -> View) -> Asking {
+    return Asking { view: view, asked: [] }
+}
+
+impl Model<str, ()> for Asking {
+    fun update(var self, msg: str, cx: Context<str, ()>) -> [Job] {
+        self.asked.push(msg)
+        return []
+    }
+
+    fun body(self, cx: Context<str, ()>) -> View {
+        return self.view(cx)
+    }
+}
