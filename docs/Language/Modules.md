@@ -100,7 +100,48 @@ build/myla build app/main.my --package geo=geo/src --package fmt=fmt/src -o app/
 
 ## Visibility
 
-Declarations are private to their file unless marked `pub`: `pub fun`, `pub struct`, `pub enum`, `pub trait`, `pub const`, `pub typealias`. Fields and methods have no visibility of their own: a public struct's fields are readable wherever the struct is, and an `impl` follows its type.
+Declarations are private to their file unless marked `pub`: `pub fun`, `pub struct`, `pub enum`, `pub trait`, `pub const`, `pub typealias`. Fields and methods follow their type: a public struct's fields are readable and writable wherever the struct is, and an `impl`'s methods callable, unless they are marked `priv`.
+
+### Private fields and methods
+
+A field or method marked `priv` is reached only from the modules of its **package** (D395, [[MYLA-1480]]):
+
+| Package | Its modules |
+| --- | --- |
+| the standard library | every module of the library root's `std/` (and of the copy the tools carry) |
+| the UI library | every module of the library root's `ui/` |
+| a package `geo` | every module under its directory (`--package geo=dir`, or a dependency of `myla.toml`) |
+| the program | its own modules: the entry and what it imports from its project root |
+
+```myla fragment
+pub struct Lru<K, V> {
+    capacity: int,                 // public, as before
+    priv slots: [K],               // the package's own
+    priv index: [K: int],
+}
+
+impl<K: Eq + Hash, V> Lru<K, V> {
+    fun len(self) -> int {         // public: methods follow their type
+        return self.index.len()
+    }
+
+    priv fun unlink(var self, i: int) { … }
+}
+```
+
+Outside the package:
+
+- a `priv` field can't be read, written or named in a struct pattern: `field 'r' of 'shapes.Circle' is private to package 'shapes'`, with a note naming where it is declared and, where the type has a public method of the field's name (a getter, D178), a help naming it. A struct pattern that leaves the field out is allowed (`Circle { name } => …`);
+- a type with a `priv` field can't be built by a struct literal: `cannot build 'shapes.Circle' with a struct literal here: its field 'r' is private to package 'shapes'`, with the help `build it with a function of package 'shapes'`;
+- a `priv` method can't be called or partly applied: `method 'grow' of 'shapes.Circle' is private to package 'shapes'`.
+
+Inside a program `priv` protects nothing, as its modules are one package; it is a library's boundary against its users. What reads every field on the program's behalf keeps doing so: the derives (`#derive(Eq, Hash, Json, Toml)` write their impls in the type's package), the interpreter's report of a value and the native test harness's (`myla test --native`), so a type with `priv` fields still compares, hashes, encodes and prints as before.
+
+- `priv` is a soft keyword: before a field's name (`priv n: int`; a field named `priv` is `priv: T`) and before a method's `fun` or `async fun`; anywhere else it is a name. On a top-level declaration it is an error (`'priv' marks a field or a method; a top-level declaration is private to its file unless it is 'pub'`), as in a trait's body (`a trait's methods are its API: they can't be 'priv'`).
+- A trait impl's methods are the trait's: `method 'format' of 'impl Format for Money' is the trait's: it can't be 'priv'`.
+- An actor's fields are reached only through `self` in its own methods already ([[Language/Concurrency]]), so `priv` on one is refused as saying nothing; an actor's methods may be `priv`.
+- An enum's variants have no mark: a hidden variant would make a match outside the package non-exhaustive.
+- The language server completes a `priv` member only inside its package and shows the mark on hover; the API reference of the standard library leaves `priv` members out.
 
 ## Example
 

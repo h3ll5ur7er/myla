@@ -6,7 +6,7 @@ Checked against the front end: `selfhost/tokens.my`, `selfhost/lexer.my`, `selfh
 
 **Keywords** (39, `keywords()` / `keyword_kind` in `tokens.my`): `let var fun return become actor async await struct enum impl trait self match typealias as pub import from const break continue if else while for in true false bool str int8 int16 int32 int64 uint8 uint16 uint32 uint64`.
 
-- **Contextual**: `defer` (a keyword only at a statement's start before `{`); `_` (an identifier token: wildcard pattern, discard in `let`, partial-application hole as a whole call argument).
+- **Contextual**: `defer` (a keyword only at a statement's start before `{`); `priv` (only before a field's name, `priv n: int`, or a method's `fun`/`async fun` in an impl, D395; a field named `priv` is `priv: T`); `_` (an identifier token: wildcard pattern, discard in `let`, partial-application hole as a whole call argument).
 - **Not keywords** (ordinary names): `int float float32 float64 char Self type loop mut where Some None Ok Err print format panic`. So `let int = 1` is legal, `let str = 1` is a parse error, and `type` works as a field name. A keyword can't be a field, variable, parameter or alias name.
 - **Identifiers**: `_` or XID_Start, then XID_Continue (Unicode 15.1, not normalized): `größe`, `π`. No `$`, no `@`, no `'` in names.
 - Whitespace: space, tab, `\r` (CRLF files work); a leading UTF-8 BOM is skipped.
@@ -92,7 +92,7 @@ Assignment (`=`, `op=`) is a statement, not an expression.
 
 ## Declarations (`declaration` in `parser.my`)
 
-Top level only (no nested `fun`, `struct` … inside blocks). `pub` may precede `fun`, `async fun`, `struct`, `actor`, `enum`, `trait`, `typealias`, `const`, `import`, `from`; it is an error on `impl` and on methods (visibility follows the type).
+Top level only (no nested `fun`, `struct` … inside blocks). `pub` may precede `fun`, `async fun`, `struct`, `actor`, `enum`, `trait`, `typealias`, `const`, `import`, `from`; it is an error on `impl` and on methods (visibility follows the type). `priv` may precede a field (`pub struct Lru { priv slots: [int] }`) or a method in an impl (`priv fun unlink(var self, i: int) { … }`, `priv async fun …`): reached only from its package's modules (D395); on a top-level declaration or in a trait body it is a parse error.
 
 ```myla fragment
 pub struct Point { x: int, y: int }          // commas between fields are REQUIRED (newline alone is an error); trailing comma ok

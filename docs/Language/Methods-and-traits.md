@@ -38,6 +38,7 @@ fun main() {
 
 - A method's first parameter is `self` (read-only copy) or `var self` (changes the caller's value, D47).
 - A `var self` method needs a **mutable place** as its receiver: a `var` variable or one of its fields or elements. Calling it on a `let` binding or a temporary is a type error.
+- A method is callable wherever its type is, unless it is marked `priv` (`priv fun unlink(var self, i: int)`): then only the modules of its package call it, as a `priv` field is reached only there (D395, [[Language/Modules#private-fields-and-methods]]). A trait impl's methods can't be `priv`.
 - `impl` works on structs, enums, the built-in scalars (`int32`, `float64`, `bool`, `char`, `str`, `StringBuilder`, …), lists and maps: `impl [int] { … }`, `impl [str: int] { … }`, and generic ones, `impl<T> [T] { … }` ([[MYLA-221]]). A list's or map's methods are keyed by its kind, as a generic struct's are by its name: an `impl [int]`'s `total` is a method of every list that only an `[int32]` may call (`method 'total' is for '[int32]', not '[str]'`), and two impls on lists can't both have a `total`. A `var self` method on a built-in type changes the caller's value as a struct's does (D144): `self.push(x)` on a list, and `self = v`, which only a built-in value's or an enum's `var self` method may write (a struct's changes its fields; a read-only `self` can't be assigned). An enum has no fields to change, so its `var self` method assigns another variant, `self = Count.Left(n - 1)`, and an enum can be a stateful iterator ([[MYLA-417]]). An async one isn't supported yet. Tuples can't have methods.
 
 ```myla
@@ -353,6 +354,8 @@ fun main() {
 // true
 // false
 ```
+
+A derive reaches every field, `priv` ones included: its impl is the type's package's own (D395), so a type a program can't build or read field by field still compares, hashes and encodes.
 
 A float field compares with the floats' own `==`, in both runners: a value holding NaN is unequal to itself, and one holding `0.0` equals one holding `-0.0` ([[MYLA-316]]).
 
