@@ -237,6 +237,19 @@ On x86-64 Windows `open` makes a window of `user32`'s and shows its pictures wit
 
 Not yet ([[MYLA-1142]] to [[MYLA-1144]]): input methods (an IME's composition), per-monitor DPI and `WM_DPICHANGED`, drag and drop.
 
+## In a web page: wasm32
+
+On wasm32 `open` asks the program's host for a canvas ([[MYLA-1145]], [[MYLA-1146]]; D344, D345): `std.window_page` over std.platform's `window_*` functions, which are the imports of a module of their own, `myla_window` (`open`, `size`, `present`, `take`, `title`, `frame`, `cursor`, `clipboard_set`, `clipboard_get`, `grab`, `close`; each gives an errno as WASI's calls do). Only a program that calls `open` imports them: a hello world's module imports WASI alone, as does a program that uses headless windows only. A page's host is `tools/wasm/window_host.mjs` (`runWindowProgram(canvas, fetch("app.wasm"), {args})`, the page `tools/wasm/window.html`); under Node `tools/wasm/run.mjs` serves a fake canvas that keeps the picture (`MYLA_CANVAS_SCALE`, `MYLA_CANVAS_EVENTS`, `MYLA_CANVAS_FRAMES`), which `tests/burn/test_window_page.py` compares with the headless window's. A host without a canvas (plain WASI) gives `Unsupported`.
+
+- **Size and scale.** `open(title, width, height)` asks for `width` by `height` CSS pixels; the window's size in pixels is that times the device pixel ratio, its scale the ratio (a headless window's size is in pixels). The canvas's own pixels are the program's picture's: `present` makes them its size first. A resize of the canvas's box (its container's, on a page that lets it fill one) or a zoom is a `Resize`.
+- **Events.** Records of four i32 words `[kind][a][b][c]` (resize, key, text, pointer, button, wheel, focus, close, frame), positions in eighths of a pixel. Pointer events, captured while a button is down; the wheel in notches (100 CSS pixels, a third of a line, or a page is one); keys by the DOM's `key`: a character's key is that character in lower case (so shift+1 is `!`, not `1`), named keys and F1 to F24 by name, others `Unknown(keyCode)`; text typed through a hidden text area, so dead keys and an input method's composition type what they compose; focus is the text area's. Text typed in a row is one `Text` event, and motions in a row one `PointerMove`.
+- **Frames and waiting.** `request_frame` asks the host for one `requestAnimationFrame`, whose `Frame` carries the system clock. The window waits on a descriptor the host gave it, through the poller: on a page `poll_oneoff` suspends the whole program (JSPI) until the canvas has an event or a timer is due, so an idle program costs nothing. The waker is std.task's notifier, as everywhere (on one worker a wake just makes the waiting task ready).
+- **The clipboard** goes through `navigator.clipboard`, which the browser may refuse (no permission, not a secure context): `Unsupported`. The selection is the window's own.
+- **The pointer's shape** is a CSS cursor (`default`, `text`, `pointer`, `ew-resize`, `ns-resize`, `nwse-resize`, `nesw-resize`, `move`, `not-allowed`, `wait`, `progress`, `crosshair`). The title is the document's. A page has no frame: `set_frame_colors` only records what was asked. `screenshot()` reads the canvas back; `id()` is the canvas's descriptor.
+- **One window a program**, on the page's own thread; a second `open` fails. Blocking code (a busy loop, a synchronous read) holds the page.
+
+Browsers: the page needs WebAssembly's JavaScript Promise Integration (`WebAssembly.Suspending`, `WebAssembly.promising`), which the Chromium here has (157, on by default, 2026-12-06); a browser without it gets a message instead of the demo (`canRunWindows()`). Node 22's V8 lacks this API.
+
 ## Other targets
 
-The browser (a canvas, [[MYLA-1107]]) is a later backend, `Unsupported` until then; wasm32 under WASI has no display at all. Headless windows work everywhere.
+wasm32 under plain WASI has no display: `open` is `Unsupported`. Headless windows work everywhere.

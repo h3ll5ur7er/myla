@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A Myla window in a page</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f6f6f4; --fg: #1c1c1a; --muted: #6b6b66; --line: #d8d8d2; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #1b1b1a; --fg: #ececea; --muted: #a0a09a; --line: #3a3a37; } }
+  body { margin: 0; padding: 24px 16px; background: var(--bg); color: var(--fg);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 900px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p { color: var(--muted); margin: 0 0 16px; }
+  #frame { display: inline-block; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; line-height: 0; }
+  #frame.fill { resize: both; max-width: 100%; }
+  canvas { display: block; }
+  #status { margin-top: 12px; font-family: ui-monospace, monospace; font-size: 13px; color: var(--muted); white-space: pre-wrap; }
+  .unsupported { padding: 12px 16px; border: 1px solid var(--line); border-radius: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="heading">A Myla window in a page</h1>
+  <p>A program built with <code>myla build --target wasm32-wasi</code> that opens a <code>std.window</code>, here on a canvas
+  (<code>tools/wasm/window_host.mjs</code>). Query: <code>?wasm=counter.wasm&amp;args=show&amp;fill=1</code>.</p>
+  <div id="frame"><canvas id="canvas"></canvas></div>
+  <div id="status"></div>
+</main>
+<script type="module">
+  import { canRunWindows, runWindowProgram } from "./window_host.mjs";
+  const q = new URLSearchParams(location.search);
+  const status = document.getElementById("status");
+  const frame = document.getElementById("frame");
+  window.windowLog = "";
+  if (!canRunWindows()) {
+    frame.outerHTML = '<div class="unsupported" id="unsupported">This browser can’t run the demo yet: it needs ' +
+      'WebAssembly’s JavaScript Promise Integration (JSPI).</div>';
+    window.windowState = "unsupported";
+  } else {
+    const fill = q.get("fill") === "1";
+    if (fill) frame.classList.add("fill");
+    const args = (q.get("args") ?? "show").split(",").filter((a) => a.length > 0);
+    const log = (s) => { window.windowLog += s; status.textContent = window.windowLog.slice(-2000); };
+    const started = performance.now();
+    try {
+      const run = await runWindowProgram(document.getElementById("canvas"), fetch(q.get("wasm") ?? "counter.wasm"),
+        { args, fill, stdout: log, stderr: log });
+      window.windowHost = run.host;
+      window.windowState = "running";
+      window.windowStarted = started;
+      run.exit.then((code) => { window.windowState = "exited"; window.windowExit = code; log(`[exit ${code}]\n`); });
+    } catch (e) {
+      window.windowState = "failed";
+      log(`${e}\n`);
+    }
+  }
+</script>
+</body>
+</html>

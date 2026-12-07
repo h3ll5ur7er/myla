@@ -30,6 +30,8 @@ Three ways to close it, smallest first:
 
 The recommendation is the cell primitive for the GUI, and trait objects decided on their own merits.
 
+*Revisited on 2026-12-06* ([[Project/Proposals/View-local-state]], D396 proposed): none of the three is needed for a view's own state. std.json's `Json` is a closed type that holds any `#derive(Json)` value, and `T.from_json(j)` (a trait's function without `self`, D172) gives it back typed inside a generic function, so the element tree can keep slots of any such type in one map and the next rebuild's view reads its slot typed. A spike ran it interpreted, natively and on wasm32.
+
 ### L2 Closures can't change anything
 
 Shapes the action syntax.

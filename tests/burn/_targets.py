@@ -71,6 +71,9 @@ SUITES = [
     "tests.burn.test_generated_widths",
     "tests.burn.test_generated_extremes",
     "tests.burn.test_formats_checked",
+    # std.window in a page, on a fake canvas under Node (MYLA-1145): wasm32's
+    # alone, excused on the others
+    "tests.burn.test_window_page",
     # std.http's router (D202): last, so the suites before it keep the
     # schedule they had without it (the timing tests among them, test_http's
     # and test_stdio's, run beside the same neighbours)
@@ -93,6 +96,8 @@ _WIN_TERMIOS = ("it reads the terminal's termios, which Wine's console sets itse
 _WIN_SIGNALS = ("a Unix signal is Wine's (SIGINT a Ctrl-C, the rest end Wine), and Windows' default for a Ctrl-C "
                 "is an exit code (Wine's 0): test_windows.Console sends Ctrl-C, MYLA-708's runner the close")
 
+_PAGE = "std.window in a page is wasm32's: the suite builds for wasm32 itself (scripts/test-target.py wasm32-wasi runs it)"
+
 _BOTH = {
     **{t: _X86_CODE for t in _X86_TESTS},
     "test_std_modules.StdModuleCases.test_interpreted": "the interpreter's runs are the host's",
@@ -103,6 +108,7 @@ _BOTH = {
 SKIP: dict[str, dict[str, str]] = {
     "aarch64-linux": {
         **_BOTH,
+        "test_window_page": _PAGE,
         # a qemu-aarch64 process per case: std.int's 1826 take too long
         "test_std_modules.StdModuleCases.test_native": "a qemu process per case (std.int's 1826 cases take too long)",
     },
@@ -141,6 +147,7 @@ SKIP: dict[str, dict[str, str]] = {
     # console as the terminal and its control events as signals (MYLA-707)
     "x86_64-windows": {
         **_BOTH,
+        "test_window_page": _PAGE,
         "test_stdio.BrokenPipe.test_a_write_to_another_descriptor_reports_it":
             "a Windows descriptor is a handle: Wine hands a program no Unix descriptor 3",
         "test_platform_primitives.Descriptors.test_the_mode_given":

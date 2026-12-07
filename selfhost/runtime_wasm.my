@@ -30,6 +30,18 @@ fun wasi_calls() -> [(str, str, bool)] {
 // The number std.platform gives `memory.grow` (after the imports).
 const W_MEMORY_GROW: int32 = 22
 
+// std.window's imports in a page (D344, MYLA-1145): module `myla_window`,
+// numbered from W_WINDOW_FIRST in std.platform, each one's parameters (all
+// i32) and an errno back, as WASI's give. A module imports them only when
+// its program opens a window (std.platform's `window_open` reached), so a
+// program without one asks its host for nothing more than WASI.
+fun window_calls() -> [(str, str)] {
+    return [("open", "iii"), ("size", "i"), ("present", "iiiiiii"), ("take", "iii"), ("title", "ii"), ("frame", ""),
+        ("cursor", "i"), ("clipboard_set", "ii"), ("clipboard_get", "iii"), ("grab", "iii"), ("close", "")]
+}
+
+const W_WINDOW_FIRST: int32 = 32
+
 impl CodeGen {
     // std.platform's function `name`, as the program names it: unqualified
     // when std.platform is the entry, as in a test harness of the target's
@@ -75,31 +87,7 @@ impl CodeGen {
         // the other targets (its exit hook, a test child's record, D191)
         self.wasm_fn("__exit", 1, ["local.get 0", "call __exit_program", "drop", "unreachable"], true)
         self.wasm_calls["__exit_program"] = 1
-        // __syscall(n, args, _, _): the import numbered `n` called with the
-        // words at `args`, its errno; `memory.grow`'s result for its number
-        var body: [str] = []
-        var k = 0
-        for c in wasi_calls() {
-            body.push("local.get 0")
-            body.push(format("i64.const {}", k + 1))
-            body.push("i64.eq")
-            body.push("if")
-            var j = 0
-            while j < c.1.len() {
-                body.push("local.get 1")
-                body.push("i32.wrap_i64")
-                body.push(format("i64.load {}", 8 * j))
-                if c.1[j] == 'i' { body.push("i32.wrap_i64") }
-                j = j + 1
-            }
-            body.push("call " + c.0)
-            if c.2 { body.push("i64.extend_i32_u") } else { body.push("i64.const 0") }
-            body.push("return")
-            body.push("end_if")
-            k = k + 1
-        }
-        for line in ["local.get 0", format("i64.const {}", W_MEMORY_GROW), "i64.eq", "if", "local.get 1", "i32.wrap_i64", "i64.load 0", "i32.wrap_i64", "memory.grow 0", "i64.extend_i32_s", "return", "end_if", "i64.const 52"] { body.push(line) }
-        self.wasm_fn("__syscall", 4, body, true)
+        // __syscall: `emit_syscall_wasm`, after the functions
         self.wasm_fn("__syscall5", 6, ["i64.const 52"], true)
         if self.frames {
             self.emit_executor_wasm()
@@ -141,6 +129,34 @@ impl CodeGen {
         self.raw(format("\t.set __free, myla_{}", names.1))
         self.emit_compose_runtime()
         self.emit_derived_eq()
+    }
+
+    // Whether the program opens a window, so that its module imports
+    // `myla_window` (known once every function is emitted).
+    fun wasm_window(self) -> bool {
+        return self.fn_seen.contains(self.platform_fn("window_open"))
+    }
+
+    // __syscall(n, args, _, _): the import numbered `n` called with the
+    // words at `args`, its errno; `memory.grow`'s result for its number.
+    // Emitted after the functions, which decide whether the window's
+    // imports are among them.
+    fun emit_syscall_wasm(var self) {
+        var body: [str] = []
+        var k = 0
+        for c in wasi_calls() {
+            for line in syscall_branch(k + 1, c.0, c.1, c.2) { body.push(line) }
+            k = k + 1
+        }
+        if self.wasm_window() {
+            k = 0
+            for c in window_calls() {
+                for line in syscall_branch(W_WINDOW_FIRST + k, "myla_window_" + c.0, c.1, true) { body.push(line) }
+                k = k + 1
+            }
+        }
+        for line in ["local.get 0", format("i64.const {}", W_MEMORY_GROW), "i64.eq", "if", "local.get 1", "i32.wrap_i64", "i64.load 0", "i32.wrap_i64", "memory.grow 0", "i64.extend_i32_s", "return", "end_if", "i64.const 52"] { body.push(line) }
+        self.wasm_fn("__syscall", 4, body, true)
     }
 
     // The executor's control transfers on one worker (`runtime_x86.my`'s
@@ -209,20 +225,12 @@ impl CodeGen {
         var out: [str] = []
         // the imports and every function's type first
         for c in wasi_calls() {
-            var params = StringBuilder()
-            params.append("(")
-            var j = 0
-            while j < c.1.len() {
-                if j > 0 { params.append(", ") }
-                if c.1[j] == 'i' { params.append("i32") } else { params.append("i64") }
-                j = j + 1
+            for line in import_decl(c.0, "wasi_snapshot_preview1", c.0, c.1, c.2) { out.push(line) }
+        }
+        if self.wasm_window() {
+            for c in window_calls() {
+                for line in import_decl("myla_window_" + c.0, "myla_window", c.0, c.1, true) { out.push(line) }
             }
-            params.append(")")
-            var res = "() "
-            if c.2 { res = "(i32)" }
-            out.push(format("\t.functype {} {} -> {}", c.0, params.build(), res))
-            out.push(format("\t.import_module {}, wasi_snapshot_preview1", c.0))
-            out.push(format("\t.import_name {}, {}", c.0, c.0))
         }
         for name in self.wasm_arity.keys() { out.push(format("\t.functype {} {}", name, wasm_sig(self.wasm_arity[name]))) }
         out.push("\t.globaltype __stack_pointer, i32")
@@ -262,6 +270,44 @@ impl CodeGen {
         for d in wasm_data(data) { out.push(d) }
         return join_lines_w(out)
     }
+}
+
+// The dispatcher's branch for the import `sym` numbered `n`: its `params`
+// (`i` an i32, `l` an i64) loaded from the argument words, its errno back
+// (`errno`), else 0.
+fun syscall_branch(n: int32, sym: str, params: str, errno: bool) -> [str] {
+    var body = ["local.get 0", format("i64.const {}", n), "i64.eq", "if"]
+    var j = 0
+    while j < params.len() {
+        body.push("local.get 1")
+        body.push("i32.wrap_i64")
+        body.push(format("i64.load {}", 8 * j))
+        if params[j] == 'i' { body.push("i32.wrap_i64") }
+        j = j + 1
+    }
+    body.push("call " + sym)
+    if errno { body.push("i64.extend_i32_u") } else { body.push("i64.const 0") }
+    body.push("return")
+    body.push("end_if")
+    return body
+}
+
+// The declaration of the import `sym`, `name` of `module`: its `params`,
+// and an errno back (`errno`) or nothing.
+fun import_decl(sym: str, module: str, name: str, params: str, errno: bool) -> [str] {
+    var ps = StringBuilder()
+    ps.append("(")
+    var j = 0
+    while j < params.len() {
+        if j > 0 { ps.append(", ") }
+        if params[j] == 'i' { ps.append("i32") } else { ps.append("i64") }
+        j = j + 1
+    }
+    ps.append(")")
+    var res = "() "
+    if errno { res = "(i32)" }
+    return [format("\t.functype {} {} -> {}", sym, ps.build(), res), format("\t.import_module {}, {}", sym, module),
+            format("\t.import_name {}, {}", sym, name)]
 }
 
 // `name` through the aliases to what it stands for.

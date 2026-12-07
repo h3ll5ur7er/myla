@@ -205,7 +205,8 @@ jobs:
   wasm-page:
     # the playground page (tools/wasm/page.html) in Chromium through
     # Playwright: its example run, a type error shown, a runtime error and
-    # an endless recursion (D158, MYLA-297)
+    # an endless recursion (D158, MYLA-297); and tools/wasm/window.html,
+    # examples with a window run on a canvas through JSPI (MYLA-1146)
     name: The wasm playground page in a browser
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -229,7 +230,7 @@ jobs:
       - name: The page's test (fails, not skips, without Playwright)
         env:
           MYLA_REQUIRE_BROWSER: "1"
-        run: python3 -m unittest tests.burn.test_wasm.WasmBrowser tests.burn.test_wasm.BrowserTools -v
+        run: python3 -m unittest tests.burn.test_wasm.WasmBrowser tests.burn.test_wasm.BrowserTools tests.burn.test_window_page.PageInBrowser -v
 
   bootstrap:
     name: Bootstrap fixed point
@@ -645,6 +646,8 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
+      # to remove an earlier attempt's site (below)
+      actions: write
       pages: write
       id-token: write
     environment:
@@ -672,6 +675,17 @@ jobs:
       - name: The downloads and their manifest
         run: node website/scripts/downloads.mjs artifacts site/downloads ${{ github.sha }}
       - uses: actions/configure-pages@v5
+      # A re-run of this job uploads the site again, and deploy-pages refuses
+      # a run that holds more than one `github-pages` artifact: the ones of
+      # earlier attempts go first
+      - name: Remove the site of an earlier attempt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts?name=github-pages&per_page=100" \
+            --jq '.artifacts[].id' | while read -r id; do
+            gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id"
+          done
       - uses: actions/upload-pages-artifact@v4
         with:
           path: site

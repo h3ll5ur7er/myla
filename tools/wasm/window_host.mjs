@@ -1,0 +1,316 @@
+// tools/wasm/window_host.mjs — a Myla program with a window, built for
+// wasm32-wasi, run in a page on a <canvas> (MYLA-1146, D344, D345).
+//
+//     import { canRunWindows, runWindowProgram } from "./window_host.mjs";
+//     if (!canRunWindows()) { /* say so: the browser lacks JSPI */ }
+//     const run = await runWindowProgram(canvasElement, fetch("counter.wasm"), { args: ["show"] });
+//     await run.exit;          // the exit code, once the program ends
+//     run.host.close();        // the window's close: a CLOSE event
+//
+// The program runs on the page's own thread. Its waits suspend it through
+// the browsers' promise integration for wasm (JSPI: `WebAssembly.Suspending`
+// around wasi.mjs's `poll_oneoff` and the clipboard's imports,
+// `WebAssembly.promising` around `_start`), so the page goes on between
+// events and an idle program costs nothing: no busy loop, a timer for the
+// nearest of its timers, the canvas's events for the rest. A browser
+// without JSPI can't run it (`canRunWindows`); a worker blocked on a shared
+// buffer would need cross-origin isolation, which GitHub Pages can't give
+// (D345).
+//
+// `PageCanvas` serves std.window's imports (canvas.mjs) with the <canvas>:
+// its pixels the program's picture (`putImageData`; CSS shows it at the
+// size asked for, or the container's with `fill`), the device pixel ratio
+// its scale, a ResizeObserver its resizes, pointer events (captured while a
+// button is down), the wheel in notches, keys by their DOM `key` from a
+// hidden <textarea> that also takes the text typed (composition and dead
+// keys included), focus, `requestAnimationFrame` for frames, CSS cursors,
+// `navigator.clipboard` where the browser allows it (ENOTSUP where not:
+// std.window's `Unsupported`), the document's title.
+
+import { Wasi } from "./wasi.mjs";
+import { MemFs } from "./mem_fs.mjs";
+import { WindowImports, KIND, keyCode, mods, ENOTSUP } from "./canvas.mjs";
+
+// Whether this browser can run a window program: JSPI's two functions.
+export function canRunWindows() {
+  return typeof WebAssembly !== "undefined" && typeof WebAssembly.Suspending === "function" &&
+    typeof WebAssembly.promising === "function";
+}
+
+// The keys whose default a page mustn't do while the canvas has the
+// keyboard (focus moving, the page scrolling, going back).
+const CAPTURED = new Set(["Tab", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp",
+  "PageDown", "Enter", "Escape", " ", "Delete"]);
+
+export class PageCanvas extends WindowImports {
+  // `canvas`: the element; `fill`: its CSS size its container's (else the
+  // size the program asks for); `title`: whether the program's title is
+  // the document's.
+  constructor(canvas, { fill = false, title = true } = {}) {
+    super();
+    this.canvas = canvas;
+    this.fill = fill;
+    this.setsTitle = title;
+    this.ctx = canvas.getContext("2d", { willReadFrequently: false });
+    this.rafPending = false;
+    this.composing = false;
+    this.cleanups = [];
+    this.lastCss = [0, 0];
+    this.frames = 0;
+  }
+
+  on(target, type, f, options) {
+    target.addEventListener(type, f, options);
+    this.cleanups.push(() => target.removeEventListener(type, f, options));
+  }
+
+  ratio() { return globalThis.devicePixelRatio || 1; }
+
+  // The canvas's size in device pixels for a CSS size.
+  devicePixels(cssW, cssH) {
+    const r = this.ratio();
+    return [Math.max(1, Math.round(cssW * r)), Math.max(1, Math.round(cssH * r))];
+  }
+
+  makeCanvas(width, height) {
+    const c = this.canvas;
+    if (this.fill) {
+      // the container's size, the size asked for at first
+      c.style.width = "100%";
+      c.style.height = "100%";
+      if (c.parentElement) {
+        c.parentElement.style.width = `${width}px`;
+        c.parentElement.style.height = `${height}px`;
+      }
+    } else {
+      c.style.width = `${width}px`;
+      c.style.height = `${height}px`;
+    }
+    c.style.touchAction = "none";
+    c.style.outline = "none";
+    const box = c.getBoundingClientRect();
+    const cssW = this.fill && box.width > 0 ? box.width : width;
+    const cssH = this.fill && box.height > 0 ? box.height : height;
+    this.lastCss = [cssW, cssH];
+    const [pw, ph] = this.devicePixels(cssW, cssH);
+    c.width = pw;
+    c.height = ph;
+    this.listen();
+    return [pw, ph, this.ratio()];
+  }
+
+  // The DOM's events as the program's.
+  listen() {
+    const c = this.canvas;
+    // the keyboard and the text: a <textarea> over the canvas, transparent
+    const input = document.createElement("textarea");
+    input.setAttribute("aria-label", "the window's keyboard input");
+    input.setAttribute("autocapitalize", "off");
+    input.setAttribute("autocomplete", "off");
+    input.setAttribute("spellcheck", "false");
+    Object.assign(input.style, { position: "absolute", opacity: "0", width: "1px", height: "1px", padding: "0",
+      border: "0", resize: "none", overflow: "hidden", pointerEvents: "none", left: "0", top: "0" });
+    c.insertAdjacentElement("afterend", input);
+    this.input = input;
+    this.cleanups.push(() => input.remove());
+    const parent = c.parentElement;
+    if (parent && getComputedStyle(parent).position === "static") parent.style.position = "relative";
+
+    this.on(input, "keydown", (e) => {
+      if (e.isComposing || e.key === "Process") return;
+      this.push([KIND.KEY, keyCode(e.key, e.keyCode), mods(e), 1]);
+      if (CAPTURED.has(e.key) || /^F[0-9]+$/.test(e.key)) e.preventDefault();
+    });
+    this.on(input, "keyup", (e) => {
+      if (e.isComposing || e.key === "Process") return;
+      this.push([KIND.KEY, keyCode(e.key, e.keyCode), mods(e), 0]);
+    });
+    this.on(input, "compositionstart", () => { this.composing = true; });
+    this.on(input, "compositionend", (e) => {
+      this.composing = false;
+      this.typed(e.data || "");
+    });
+    this.on(input, "input", (e) => {
+      if (this.composing || e.isComposing) return;
+      if (e.inputType === "insertText" || e.inputType === "insertReplacementText" || e.inputType === "insertFromPaste") {
+        this.typed(e.data ?? input.value);
+      }
+      input.value = "";
+    });
+    this.on(input, "focus", () => this.push([KIND.FOCUS, 1, 0, 0]));
+    this.on(input, "blur", () => this.push([KIND.FOCUS, 0, 0, 0]));
+
+    // the pointer, in the canvas's pixels (times 8)
+    const at = (e) => {
+      const r = c.getBoundingClientRect();
+      const x = (e.clientX - r.left) * (c.width / (r.width || 1));
+      const y = (e.clientY - r.top) * (c.height / (r.height || 1));
+      return [Math.round(x * 8), Math.round(y * 8)];
+    };
+    this.on(c, "pointermove", (e) => {
+      const [x, y] = at(e);
+      this.push([KIND.MOVE, x, y, 0]);
+    });
+    this.on(c, "pointerdown", (e) => {
+      const [x, y] = at(e);
+      c.setPointerCapture(e.pointerId);
+      this.push([KIND.MOVE, x, y, 0]);
+      this.push([KIND.BUTTON, (e.button + 1) | 256, x, y]);
+      // the keyboard follows the click, without scrolling the page
+      if (document.activeElement !== input) input.focus({ preventScroll: true });
+      e.preventDefault();
+    });
+    this.on(c, "pointerup", (e) => {
+      const [x, y] = at(e);
+      if (c.hasPointerCapture(e.pointerId)) c.releasePointerCapture(e.pointerId);
+      this.push([KIND.BUTTON, e.button + 1, x, y]);
+    });
+    this.on(c, "contextmenu", (e) => e.preventDefault());
+    // the wheel in notches: a line is a third of one, a page one, 100 CSS
+    // pixels one (Chromium's notch)
+    this.on(c, "wheel", (e) => {
+      const k = e.deltaMode === 1 ? 1 / 3 : e.deltaMode === 2 ? 1 : 1 / 100;
+      this.push([KIND.WHEEL, Math.round(e.deltaX * k * 120), Math.round(e.deltaY * k * 120), 0]);
+      e.preventDefault();
+    }, { passive: false });
+
+    // its size: the CSS box (the container's with `fill`) times the device
+    // pixel ratio, which a zoom changes too. (Not the observer's
+    // device-pixel-content-box: Chromium's emulated scale factors leave it
+    // in CSS pixels.)
+    this.reportedW = c.width;
+    this.reportedH = c.height;
+    this.reportedRatio = this.ratio();
+    const report = () => {
+      const r = c.getBoundingClientRect();
+      const [pw, ph] = this.devicePixels(c.clientWidth || r.width, c.clientHeight || r.height);
+      const ratio = this.ratio();
+      if (pw > 0 && ph > 0 && (pw !== this.reportedW || ph !== this.reportedH || ratio !== this.reportedRatio)) {
+        this.reportedW = pw;
+        this.reportedH = ph;
+        this.reportedRatio = ratio;
+        this.resized(pw, ph, ratio);
+      }
+    };
+    const observer = new ResizeObserver(report);
+    observer.observe(c);
+    this.cleanups.push(() => observer.disconnect());
+    // a zoom: the ratio's media query no longer matches
+    const watchRatio = () => {
+      const mq = matchMedia(`(resolution: ${this.ratio()}dppx)`);
+      const changed = () => { report(); watchRatio(); };
+      mq.addEventListener("change", changed, { once: true });
+      this.cleanups.push(() => mq.removeEventListener("change", changed));
+    };
+    watchRatio();
+  }
+
+  // Text typed: a TEXT record a code point.
+  typed(text) {
+    for (const ch of text) this.push([KIND.TEXT, ch.codePointAt(0), 0, 0]);
+  }
+
+  // The canvas's pixels made the program's picture's size, what fits kept.
+  refit(width, height) {
+    const c = this.canvas;
+    let keep = null;
+    if (this.width > 0 && this.height > 0) {
+      keep = this.ctx.getImageData(0, 0, Math.min(this.width, width), Math.min(this.height, height));
+    }
+    c.width = width;
+    c.height = height;
+    if (keep) this.ctx.putImageData(keep, 0, 0);
+    this.width = width;
+    this.height = height;
+  }
+
+  draw(rgba, x, y, w, h) {
+    this.ctx.putImageData(new ImageData(rgba, w, h), x, y);
+    this.frames++;
+  }
+
+  pixels() {
+    return this.ctx.getImageData(0, 0, this.width, this.height).data;
+  }
+
+  requestFrame() {
+    if (this.rafPending || this.isClosed) return;
+    this.rafPending = true;
+    requestAnimationFrame((t) => {
+      this.rafPending = false;
+      this.push([KIND.FRAME, Math.round(t), 0, 0]);
+    });
+  }
+
+  showTitle(text) {
+    if (this.setsTitle) document.title = text;
+  }
+
+  showCursor(css) {
+    this.canvas.style.cursor = css;
+  }
+
+  closed() {
+    for (const f of this.cleanups) f();
+    this.cleanups = [];
+  }
+
+  // The window's close button: a CLOSE event for the program.
+  close() {
+    this.push([KIND.CLOSE, 0, 0, 0]);
+  }
+
+  // The imports, the clipboard's suspending the program while the browser
+  // answers (its permission, its promise).
+  imports() {
+    const imp = super.imports();
+    const w = imp.myla_window;
+    w.clipboard_set = new WebAssembly.Suspending(async (ptr, len) => {
+      const text = this.dec.decode(new Uint8Array(this.memory.buffer, ptr, len).slice());
+      try {
+        await navigator.clipboard.writeText(text);
+        return 0;
+      } catch {
+        return ENOTSUP;
+      }
+    });
+    w.clipboard_get = new WebAssembly.Suspending(async (buf, cap, out) => {
+      let bytes = this.clip;
+      if (bytes === null) {
+        try {
+          bytes = this.enc.encode(await navigator.clipboard.readText());
+        } catch {
+          return ENOTSUP;
+        }
+      }
+      return this.clipInto(bytes, buf, cap, out);
+    });
+    return imp;
+  }
+}
+
+// The program of `source` (a Response, the bytes, or a compiled Module)
+// run with a window on `canvas`: `args` its arguments after its name,
+// `files` the files it sees (a MemFs's: `{"path": text or bytes}`), `stdout`
+// and `stderr` given what it writes. Gives `{ host, exit }`: the canvas's
+// host and a promise of the exit code (a trap is a runtime error on
+// stderr and 1, as myla.mjs has it). Throws where `canRunWindows()` is
+// false.
+export async function runWindowProgram(canvas, source, { args = [], files = {}, env = {}, fill = false, title = true,
+  stdout = () => {}, stderr = () => {} } = {}) {
+  if (!canRunWindows()) throw new Error("this browser can't run a window program: it has no WebAssembly JSPI");
+  let module = await source;
+  if (typeof Response !== "undefined" && module instanceof Response) module = await WebAssembly.compileStreaming(module);
+  else if (!(module instanceof WebAssembly.Module)) module = await WebAssembly.compile(module);
+  const dec = new TextDecoder();
+  const wasi = new Wasi({ args: ["program", ...args], env: { PWD: "/", ...env }, fs: new MemFs(files), jspi: true,
+    stdin: () => 0, stdout: (u8) => stdout(dec.decode(u8)), stderr: (u8) => stderr(dec.decode(u8)) });
+  const host = new PageCanvas(canvas, { fill, title }).attach(wasi);
+  const instance = await WebAssembly.instantiate(module, { ...wasi.imports(), ...host.imports() });
+  const exit = wasi.startAsync(instance).catch((e) => {
+    if (!(e instanceof WebAssembly.RuntimeError || e instanceof RangeError)) throw e;
+    stderr(/call stack/i.test(e.message) ? "runtime error: stack overflow\n" : `runtime error: ${e.message}\n`);
+    return 1;
+  }).finally(() => host.closed());
+  return { host, exit, wasi };
+}

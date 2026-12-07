@@ -43,7 +43,7 @@ from ._golden import NoGolden, answered_or_recorded, golden, recorded_examples
 from ._native import (CAN_BUILD_NATIVE, ON_WINDOWS, READS_X86, SKIP_REASON, TEST_TARGET, X86_REASON, assemble,
                       run_argv, shown, target_flags)
 from ._targets import program_excuse
-from ._tools import EXE, STDLIB_ROOT, measure_script, selfhost_tool
+from ._tools import EXE, STDLIB_ROOT, measure_script, measured, selfhost_tool
 
 _REPO = os.path.abspath(
     os.path.join(os.path.dirname(__file__), os.pardir, os.pardir)
@@ -723,8 +723,8 @@ class SelfHostedCodegenParity(unittest.TestCase):
                 [sys.executable, "-I", "-S", "-c", _MEASURE, *argv],
                 capture_output=True, text=True,
             )
-            code, peak_kb = proc.stderr.split()[-2:]
-            return proc.stdout, int(code), int(peak_kb) / 1024
+            code, peak_kb = measured(proc.stderr)
+            return proc.stdout, code, peak_kb / 1024
 
     @unittest.skipUnless(READS_X86, X86_REASON)
     def test_derived_eq_on_a_plain_enum_compares_tags(self) -> None:

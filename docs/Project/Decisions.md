@@ -6,12 +6,14 @@ Links in the early entries point at the design documents in [[Archive]], where t
 
 ## Adding a decision
 
-Add a row at the top with the next number (D388, …; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-07; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D399, …; D390 to D398 (a view's own state, 2026-12-06) are proposed on [[Project/Proposals/View-local-state]] and not yet rows here; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
 | # | Date | Decision | Changed by |
 | --- | --- | --- | --- |
+| [D389](#d389) | 2026-12-06 | The window's wasm imports only where a window is opened, its wait through the poller |  |
+| [D388](#d388) | 2026-12-06 | A page's window is sized in CSS pixels |  |
 | [D387](#d387) | 2026-12-06 | Editing commands are requests the runtime carries out |  |
 | [D386](#d386) | 2026-12-06 | A selection in rich text is two positions in its document, not in elements |  |
 | [D385](#d385) | 2026-12-06 | A list's rows may have their own heights |  |
@@ -389,6 +391,24 @@ Add a row at the top with the next number (D388, …; D382 to D387 (the first st
 | [D1](#d1) | 2026-06-26 | v0.0 is statically typed, statement-oriented, value-semantics structs, … |  |
 
 ## December 2026
+
+<a id="d389"></a>
+### D389: The window's wasm imports only where a window is opened, its wait through the poller
+
+*2026-12-06*
+
+**Decision.** The `myla_window` imports are in a module only when its program reaches std.platform's `window_open`; the window waits through std.rt's poller on a descriptor the host gives it (wasi.mjs's `poll_oneoff` answers for it), not through an import of its own ([[MYLA-1145]], [[MYLA-1146]])
+
+**Rationale.** A program without a window keeps running on any WASI host (a hello world's imports are unchanged); one wait serves the window, timers, the waker and sockets alike, as on the other platforms, and only `poll_oneoff` has to suspend (JSPI, D345)
+
+<a id="d388"></a>
+### D388: A page's window is sized in CSS pixels
+
+*2026-12-06*
+
+**Decision.** A page's window is `width` by `height` CSS pixels (its pixels that times the device pixel ratio, its scale the ratio), where a headless or X11 window's size is in pixels; the canvas's own pixels are the size of the program's picture, set at each present ([[MYLA-1145]])
+
+**Rationale.** A page is laid out in CSS pixels, so a program asking for 400 by 300 takes the same room on every display and is sharp on a dense one; taking the canvas's size from the picture keeps the two from disagreeing during a resize
 
 <a id="d387"></a>
 ### D387: Editing commands are requests the runtime carries out
