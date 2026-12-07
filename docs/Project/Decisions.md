@@ -6,12 +6,21 @@ Links in the early entries point at the design documents in [[Archive]], where t
 
 ## Adding a decision
 
-Add a row at the top with the next number (D399, …; D390 to D398 (a view's own state, 2026-12-06) are proposed on [[Project/Proposals/View-local-state]] and not yet rows here; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D399, …; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
 | # | Date | Decision | Changed by |
 | --- | --- | --- | --- |
+| [D398](#d398) | 2026-12-07 | `ui.test` reads slots; previews start them at their initial values |  |
+| [D397](#d397) | 2026-12-07 | No `view` declaration for now |  |
+| [D396](#d396) | 2026-12-07 | No `Any`, cell primitive or trait objects for the GUI's state |  |
+| [D395](#d395) | 2026-12-07 | Private fields first, library roots as packages |  |
+| [D394](#d394) | 2026-12-07 | A component without jobs is a function |  |
+| [D393](#d393) | 2026-12-07 | State the program sets goes through a binding, a key resets a view's own |  |
+| [D392](#d392) | 2026-12-07 | The framework forgets the state of elements that are gone |  |
+| [D391](#d391) | 2026-12-07 | A slot's write is a request the runtime carries out |  |
+| [D390](#d390) | 2026-12-07 | A view's own state is a `local` slot kept by its element |  |
 | [D389](#d389) | 2026-12-06 | The window's wasm imports only where a window is opened, its wait through the poller |  |
 | [D388](#d388) | 2026-12-06 | A page's window is sized in CSS pixels |  |
 | [D387](#d387) | 2026-12-06 | Editing commands are requests the runtime carries out |  |
@@ -391,6 +400,87 @@ Add a row at the top with the next number (D399, …; D390 to D398 (a view's own
 | [D1](#d1) | 2026-06-26 | v0.0 is statically typed, statement-oriented, value-semantics structs, … |  |
 
 ## December 2026
+
+<a id="d398"></a>
+### D398: `ui.test` reads slots; previews start them at their initial values
+
+*2026-12-07*
+
+**Decision.** `ui.test` reads a slot as `app.local<T>(q, name)`; a preview starts slots at their initial values, so a view whose state a preview shows takes that value as a parameter ([[Project/Proposals/View-local-state]])
+
+**Rationale.** Tests and previews reach view state through the model today (three asserts, one preview in Genbeya Lite); slots take it out of the model
+
+<a id="d397"></a>
+### D397: No `view` declaration for now
+
+*2026-12-07*
+
+**Decision.** Tier 3 (a `view` declaration) isn't built now; it is decided again from Genbeya Lite's code once it uses slots, and would lower to `local` with `view` and `state` as soft keywords ([[Project/Proposals/View-local-state]]) The owner reconsiders this once slots are in use.
+
+**Rationale.** Over slots it saves the state struct and `.value`, not lines (the title view is 20 lines with slots, 22 as a `view`), at the largest cost of the options; decision 5 already put it after use
+
+<a id="d396"></a>
+### D396: No `Any`, cell primitive or trait objects for the GUI's state
+
+*2026-12-07*
+
+**Decision.** Gap L1 is closed for the GUI without `Any`, a cell primitive or trait objects; trait objects are decided on their own merits ([[Project/Proposals/View-local-state]])
+
+**Rationale.** The `Json` erasure covers small UI state; each of the others costs the checker, the interpreter and every back end, for a GUI that doesn't need it
+
+<a id="d395"></a>
+### D395: Private fields first, library roots as packages
+
+*2026-12-07*
+
+**Decision.** Private fields are built first and independently, as option D of [[Project/Proposals/Private-fields-and-methods]] with one amendment: each library root (std, ui) is a package ([[Project/Proposals/View-local-state]])
+
+**Rationale.** No design of a view's state needs them, but lib/ui's internals do (D350 put ui outside std, which the proposal's packages didn't cover)
+
+<a id="d394"></a>
+### D394: A component without jobs is a function
+
+*2026-12-07*
+
+**Decision.** A component without jobs is a function of its data, its requests as `(T) -> Action` parameters and its own state as slots; a component with jobs stays a model (D368), and D369 and D376 apply to it alone ([[Project/Proposals/View-local-state]])
+
+**Rationale.** Genbeya Lite's larger cost is the plumbing of components that are models only because their own state needed a home: 20 requests, 13 wrappers, 25 writes of data into children
+
+<a id="d393"></a>
+### D393: State the program sets goes through a binding, a key resets a view's own
+
+*2026-12-07*
+
+**Decision.** A view's state goes through a binding where the program must set it, and is kept by the view otherwise; a program resets a view's own state by changing the view's key ([[Project/Proposals/View-local-state]])
+
+**Rationale.** D375's rule for splits and trees generalized, so overlays, selections and focus ([[MYLA-1365]]) follow one rule; a key already decides an element's identity (D353)
+
+<a id="d392"></a>
+### D392: The framework forgets the state of elements that are gone
+
+*2026-12-07*
+
+**Decision.** After each match, every map the framework keeps by element (slots included) keeps only the elements that match made ([[Project/Proposals/View-local-state]])
+
+**Rationale.** Nothing forgets a gone element's state today (element numbers aren't reused, so it is never seen, but it stays); slots in rows would make that grow with scrolling
+
+<a id="d391"></a>
+### D391: A slot's write is a request the runtime carries out
+
+*2026-12-07*
+
+**Decision.** A slot's write is a request the runtime carries out, as D387's editing commands are: posted with the element's number to a channel drained after the event's actions, it re-matches the last views without asking `update` or `body` ([[Project/Proposals/View-local-state]])
+
+**Rationale.** Closures can't change what they capture (D93) and the matcher has no model type; the runtime already drains such a channel for editing commands
+
+<a id="d390"></a>
+### D390: A view's own state is a `local` slot kept by its element
+
+*2026-12-07*
+
+**Decision.** A view's own state is a slot owned by its element: `local(name, initial) { (b: Binding<T>) => view }`, kept by element as D353 keeps focus, its value erased as std.json's `Json` and read back typed (`T: ToJson + FromJson`), a value that doesn't decode being the initial one ([[Project/Proposals/View-local-state]])
+
+**Rationale.** No language feature is missing: `Json` and D172's functions without `self` erase and recover any `#derive(Json)` type on every target, at microseconds a frame (this page's spikes), so decision 4's cell primitive isn't needed
 
 <a id="d389"></a>
 ### D389: The window's wasm imports only where a window is opened, its wait through the poller
