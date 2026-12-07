@@ -31,7 +31,7 @@ from .symbols import Symbol, SymKind, Range, document_symbols, outline, best_mat
 from .features import Location, identifier_at, identifier_ranges, render, is_member_access, completion_keywords, lexes, completion_attempts
 from .workspace import Workspace, Entry, new_workspace
 from .semantic import semantic_tokens_by, tokens_of, def_class, token_types, token_modifiers
-from .resolve import Resolution, Outline, Completion, Def, DefKind, Use, resolve, resolve_at, at_position, same_def, render_local, outline_of
+from .resolve import Resolution, Outline, Completion, Def, DefKind, Use, resolve, resolve_at, at_position, same_def, render_local, outline_of, reaches_member
 from .projects import Context, context_of, manifest_problems, project_manifest
 from .index import Index, new_index, unparsed_entry, fingerprint, def_key, crosses_files
 from .rename import Edit, name_problem, apply, shifted, text_in, units
@@ -1272,9 +1272,11 @@ impl Server {
                 }
             }
         }
+        // a `priv` member only where its package reaches it (D395)
+        let opts = self.context(d.path).opts
         for e in pool {
             let key = format("{}:{}", lsp_kind(e.kind), e.name)
-            if is_member_kind(e.kind) == member && !kind_eq(e.kind, SymKind.Impl) && !seen.contains(key) {
+            if is_member_kind(e.kind) == member && !kind_eq(e.kind, SymKind.Impl) && !seen.contains(key) && reaches_member(e.detail, e.path, d.path, opts) {
                 seen[key] = true
                 items.push(completion_item(e))
             }

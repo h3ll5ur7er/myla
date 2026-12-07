@@ -1,0 +1,7 @@
+type error: cannot build 'shapes.Circle' with a struct literal here: its field 'r' is private to package 'shapes'
+  --> examples/errors/type_priv_struct_literal_outside.my:11:13
+   |
+11 |     let c = Circle { name: "big", r: 100 }
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: 'r' is declared 'priv' at examples/errors/packages/shapes/shapes.my:8:5
+help: build it with a function of package 'shapes'

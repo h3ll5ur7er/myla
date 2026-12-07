@@ -259,7 +259,9 @@ impl Lexer {
         // starts a declaration with `async` or an attribute ends it too,
         // MYLA-589)
         let after_comma = self.held && self.toks.len() > 0 && self.toks[self.toks.len() - 1].kind == TokenKind.COMMA && (kind == TokenKind.ASYNC || kind == TokenKind.HASH)
-        if self.held && (starts_statement(kind) || after_comma) {
+        // (but a `for` first on a line of a list literal is its element, D316)
+        let element = kind == TokenKind.FOR && self.in_list()
+        if self.held && ((starts_statement(kind) && !element) || after_comma) {
             while self.opens.len() > 0 && self.opens[self.opens.len() - 1] { let o = self.opens.pop() }
             self.toks.push(Token { kind: TokenKind.NEWLINE, lexeme: "\\n", line: self.held_line, column: self.held_col, eline: self.held_line, ecol: self.held_col, ival: 0, suffix: "", big: "" })
         }
@@ -279,6 +281,27 @@ impl Lexer {
             if self.opens.len() > 0 { let b = self.opens.pop() }
             if self.opens.len() < self.body { self.body = 0 }
         }
+    }
+
+    // Whether the innermost bracket open at the cursor is a `[`: a list
+    // literal's (or an index's), where a line may start with a `for`
+    // element (D316).
+    #test(Lexer { cps: [], pos: 0, line: 1, col: 1, n: 0, toks: lex_tokens("(1 + ["), err: None, opens: [], held: false, held_line: 0, held_col: 0, comment: "", qualified: false, skip_tests: false, lazy: false, body: 0 })[true]
+    #test(Lexer { cps: [], pos: 0, line: 1, col: 1, n: 0, toks: lex_tokens("[f(1), (2"), err: None, opens: [], held: false, held_line: 0, held_col: 0, comment: "", qualified: false, skip_tests: false, lazy: false, body: 0 })[false]
+    #test(Lexer { cps: [], pos: 0, line: 1, col: 1, n: 0, toks: lex_tokens("[a[0], {"), err: None, opens: [], held: false, held_line: 0, held_col: 0, comment: "", qualified: false, skip_tests: false, lazy: false, body: 0 })[false]
+    fun in_list(self) -> bool {
+        var depth = 0
+        var i = self.toks.len() - 1
+        while i >= 0 {
+            let k = self.toks[i].kind
+            if k == TokenKind.RPAREN || k == TokenKind.RBRACKET || k == TokenKind.RBRACE { depth += 1 }
+            else if k == TokenKind.LPAREN || k == TokenKind.LBRACKET || k == TokenKind.LBRACE {
+                if depth == 0 { return k == TokenKind.LBRACKET }
+                depth -= 1
+            }
+            i -= 1
+        }
+        return false
     }
 
     fun emit0(var self, kind: TokenKind, lexeme: str, line: int32, col: int32) {
@@ -1493,6 +1516,15 @@ fun word_at(cps: [char], i: int32, n: int32, w: str) -> bool {
         k += 1
     }
     return i + m == n || !is_ident_continue(cps[i + m] as int32)
+}
+
+// The tokens of `src` (none where it doesn't lex), for the `#test` cases.
+#test("a")[[Token { kind: TokenKind.IDENT, lexeme: "a", line: 1, column: 1, eline: 1, ecol: 2, ival: 0, suffix: "", big: "" }, Token { kind: TokenKind.EOF, lexeme: "", line: 1, column: 2, eline: 1, ecol: 2, ival: 0, suffix: "", big: "" }]]
+fun lex_tokens(src: str) -> [Token] {
+    return match lex(src) {
+        Ok(ts) => ts,
+        Err(d) => [],
+    }
 }
 
 // The tokens of `src`, or its first lex error.

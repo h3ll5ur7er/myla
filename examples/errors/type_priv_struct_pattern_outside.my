@@ -1,0 +1,17 @@
+//~ type error: field 'r' of 'shapes.Circle' is private to package 'shapes'
+//~ package: shapes=packages/shapes
+//~ span: r: 0
+//~ note: 'r' is declared 'priv' at
+//~ help: the method 'r()' of 'shapes.Circle' reads it
+// A struct pattern may name only the fields the place reaches (D395,
+// MYLA-1480); one that leaves the `priv` field out is allowed.
+from shapes import Circle, circle
+
+fun main() {
+    let c = circle("dot", 0)
+    let shown = match c {
+        Circle { name, r: 0 } => f"{name} has no size"
+        Circle { name } => name
+    }
+    print(shown)
+}

@@ -2887,7 +2887,7 @@ impl CodeGen {
                 let nb = self.norm.block(b)
                 self.resolved = self.norm.resolved
                 self.norm.resolved = [:]
-                return FunData { line: fd.line, col: fd.col, sp: fd.sp, name: fd.name, params: fd.params, ret_type: fd.ret_type, body: Some(nb), attributes: fd.attributes, type_params: fd.type_params, receiver: fd.receiver, is_pub: fd.is_pub, is_async: fd.is_async }
+                return FunData { line: fd.line, col: fd.col, sp: fd.sp, name: fd.name, params: fd.params, ret_type: fd.ret_type, body: Some(nb), attributes: fd.attributes, type_params: fd.type_params, receiver: fd.receiver, is_pub: fd.is_pub, is_priv: fd.is_priv, is_async: fd.is_async }
             },
             None => {},
         }

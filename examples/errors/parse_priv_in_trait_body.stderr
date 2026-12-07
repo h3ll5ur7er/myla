@@ -1,0 +1,5 @@
+parse error: a trait's methods are its API: they can't be 'priv'
+  --> examples/errors/parse_priv_in_trait_body.my:5:5
+  |
+5 |     priv fun area(self) -> int
+  |     ^^^^

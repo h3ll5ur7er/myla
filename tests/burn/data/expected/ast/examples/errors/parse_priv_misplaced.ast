@@ -1,0 +1,1 @@
+err 5 1 5:1-5:5 parse: 'priv' marks a field or a method; a top-level declaration is private to its file unless it is 'pub'

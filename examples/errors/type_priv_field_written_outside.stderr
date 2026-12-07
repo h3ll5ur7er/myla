@@ -1,0 +1,7 @@
+type error: field 'r' of 'shapes.Circle' is private to package 'shapes'
+  --> examples/errors/type_priv_field_written_outside.my:12:6
+   |
+12 |     c.r = -5
+   |     ^^^
+note: 'r' is declared 'priv' at examples/errors/packages/shapes/shapes.my:8:5
+help: the method 'r()' of 'shapes.Circle' reads it

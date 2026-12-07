@@ -6,13 +6,14 @@
 // documentation is the `//` comment right above it, and its examples the
 // `#test` cases between that comment and the declaration. Only the public
 // API: the `pub` declarations, and the impls of every type but a private one
-// of the module (with all their methods, which are public with their type).
+// of the module (with their methods, which are public with their type, but
+// for a `priv` one, which is its package's, as a `priv` field is, D395).
 
 import std.json as json
 from ...selfhost.parser import parse_source
 from ...selfhost.lexer import lex
 from ...selfhost.ast import Decl, DeclKind, TypeExpr, TypeKind
-from ..lsp.symbols import Symbol, SymKind, outline_parsed, type_str, kind_eq
+from ..lsp.symbols import Symbol, SymKind, outline_parsed, type_str, kind_eq, is_priv_detail
 from ..lsp.text import lines_of
 
 // One documented declaration: `kind` is function, struct, enum, trait,
@@ -226,7 +227,8 @@ pub fun document(name: str, path: str, source: str) -> Result<Module, str> {
         if is_pub && !(kind_eq(s.kind, SymKind.Impl) && private_types.contains(target)) {
             var members: [Item] = []
             for m in symbols[top + 1:] {
-                if m.parent == top { members.push(item_of(lines, m, "", "", [])) }
+                // a `priv` field or method is its package's, not API (D395)
+                if m.parent == top && !is_priv_detail(m.detail) { members.push(item_of(lines, m, "", "", [])) }
             }
             items.push(item_of(lines, s, target, tr, members))
         }
@@ -237,7 +239,7 @@ pub fun document(name: str, path: str, source: str) -> Result<Module, str> {
 
 #test()[true]
 fun documents_a_small_module() -> bool {
-    let src = "// std.demo: a demo.\n\nimport std.str as s\n\n// A point.\npub struct P {\n    // across\n    x: int,\n}\n\nstruct Hidden { a: int }\n\nimpl Hidden {\n    fun h(self) -> int { return self.a }\n}\n\nimpl P {\n    // Its double.\n    #test(P { x: 1 })[2]\n    fun twice(self) -> int { return self.x * 2 }\n}\n\nfun helper() {}\n\n// One.\npub const ONE: int = 1\n"
+    let src = "// std.demo: a demo.\n\nimport std.str as s\n\n// A point.\npub struct P {\n    // across\n    x: int,\n    priv cache: int,\n}\n\nstruct Hidden { a: int }\n\nimpl Hidden {\n    fun h(self) -> int { return self.a }\n}\n\nimpl P {\n    // Its double.\n    #test(P { x: 1, cache: 0 })[2]\n    fun twice(self) -> int { return self.x * 2 }\n    priv fun helper(self) -> int { return self.cache }\n}\n\nfun helper() {}\n\n// One.\npub const ONE: int = 1\n"
     let m = match document("std.demo", "demo.my", src) {
         Ok(m) => m,
         Err(e) => { panic(e) },
@@ -246,10 +248,12 @@ fun documents_a_small_module() -> bool {
     assert(m.items.len() == 3, f"{m.items.len()}")
     assert(m.items[0].name == "P" && m.items[0].doc == "A point." && m.items[0].signature == "struct P")
     assert(m.items[0].members[0].signature == "x: int" && m.items[0].members[0].doc == "across")
+    assert(m.items[0].members.len() == 1, "a priv field is no API (D395)")
     assert(m.items[1].kind == "impl" && m.items[1].target == "P" && m.items[1].trait_name == "")
     assert(m.items[1].members[0].name == "twice" && m.items[1].members[0].doc == "Its double.")
-    assert(m.items[1].members[0].tests == ["#test(P { x: 1 })[2]"])
-    assert(m.items[2].signature == "const ONE: int" && m.items[2].line == 26)
+    assert(m.items[1].members[0].tests == ["#test(P { x: 1, cache: 0 })[2]"])
+    assert(m.items[1].members.len() == 1, "a priv method is no API (D395)")
+    assert(m.items[2].signature == "const ONE: int" && m.items[2].line == 28)
     return true
 }
 

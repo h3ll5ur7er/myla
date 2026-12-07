@@ -1,0 +1,13 @@
+// Another module of the package `shapes`: it reaches `Circle`'s `priv`
+// members, as every module of the package does (D395).
+from .shapes import Circle
+
+pub fun radius_of(c: Circle) -> int {
+    return c.r
+}
+
+pub fun doubled(c: Circle) -> Circle {
+    var d = c
+    d.grow(c.r)
+    return Circle { name: c.name, r: d.r }
+}

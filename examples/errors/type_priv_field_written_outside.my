@@ -1,0 +1,14 @@
+//~ type error: field 'r' of 'shapes.Circle' is private to package 'shapes'
+//~ package: shapes=packages/shapes
+//~ span: c.r
+//~ note: 'r' is declared 'priv' at
+//~ help: the method 'r()' of 'shapes.Circle' reads it
+// Nor can a program write a `priv` field (D395, MYLA-1480): the package
+// keeps its invariant, whatever the program assigns.
+from shapes import circle
+
+fun main() {
+    var c = circle("unit", 1)
+    c.r = -5
+    print(c.area())
+}

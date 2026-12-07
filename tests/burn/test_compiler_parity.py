@@ -8316,6 +8316,22 @@ async fun main() {
     print((h.on)(3))
 }
 """,
+    "list_for_element_first_on_its_line": """// D316: a list literal's `for` element may start its line, inside other
+// brackets too; the lexer took the line for a statement that ended the
+// brackets left open (found by the grammar's samples in MYLA-1480).
+fun main() {
+    let xs = [1, 2, 3]
+    let n = (1 + [
+        for x in xs { x * 2 }
+    ].len()
+    )
+    print(n)
+    let ys = [
+        for x in xs { x + 10 }
+    ]
+    print(ys[2])
+}
+""",
     "comparisons_in_literals_and_holes": """// D186 (MYLA-416): `a < b, c > (d)` is one generic call only in a call's
 // argument list; in a list, map or tuple literal it is two comparisons, and
 // each f-string hole is parsed on its own. A literal's element keeps a
@@ -12179,6 +12195,8 @@ class TestCompilerParity(unittest.TestCase):
 # longer holds (a later decision changed its meaning) or there is none (a
 # program added or changed since): its output, pinned here.
 PINNED = {
+    # MYLA-1480: new; failed to parse before (`expected ')'` at the line break before it)
+    "list_for_element_first_on_its_line": "4\n13\n",
     # MYLA-948: new; `myla build` stopped with an internal error before
     "match_arm_ends_in_exit": "3\nbig 4\n2\nsmall, done\n",
     # H13: interpreted 5 5 1 0 0 0 before the change

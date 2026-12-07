@@ -27,7 +27,7 @@ The reference for Myla (version 1.0). These pages and the decisions on [[Project
 | [[Language/Methods-and-traits]] | `impl`, receivers, traits, operator overloading, `#derive(Eq)`, bounds |
 | [[Language/Generics]] | Generic functions and types, inference, monomorphization |
 | [[Language/Collections-and-strings]] | Lists, maps, strings, `format`, `StringBuilder`, chars |
-| [[Language/Modules]] | Imports, `pub`, packages, resolution rules |
+| [[Language/Modules]] | Imports, `pub`, `priv` fields and methods, packages, resolution rules |
 | [[Language/UI-library]] | `lib/ui`, the declarative UI framework beside the standard library: views, modifiers, controls, bindings, themes, the app loop, the test driver |
 | [[Language/Standard-library]] | `print` and the other built-in functions; `std.io`, `std.fs`, `std.process`, `std.fmt`, `std.slice`, `std.math`, `std.num`, `std.time`, `std.task`, `std.json`, `std.toml` |
 | [[Language/Concurrency]] | D89 to D97, D107, D110, D124: `async`/`await`, `async let`, actors, `std.task` (`all`, `cancel`, `yield`, `sleep`, `timeout`), the scheduling order |

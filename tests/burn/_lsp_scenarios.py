@@ -582,6 +582,13 @@ class LspRequestScenarios(LspRequestHelpers):
 GEO = "// geo\npub fun area(n: int) -> int {\n    return n * n\n}\n"
 SHAPES = ("from .geo import area\npub struct Square { side: int }\n"
           "pub fun square_area(s: Square) -> int {\n    return area(s.side)\n}\n")
+# A module of `geo` with `priv` members (D395).
+RING = ("pub struct Ring {\n    name: str,\n    priv count: int,\n}\n\n"   # 0-4
+        "impl Ring {\n"                                                     # 5
+        "    fun size(self) -> int {\n        return self.count\n    }\n"  # 6-8; `bump` on 9
+        "    priv fun bump(var self) {\n        self.count += 1\n    }\n"
+        "    fun grow(var self) {\n        self.bump()\n    }\n}\n\n"
+        "pub fun ring(n: int) -> Ring {\n    return Ring { name: \"r\", count: n }\n}\n")
 APP_MAIN = ("import geo\nfrom geo.shapes import Square, square_area\nfun main() {\n"
             "    print(geo.area(2) + square_area(Square { side: 3 }))\n}\n")
 
@@ -659,6 +666,38 @@ class ProjectScenarios(LspRequestHelpers):
         self.client.send("textDocument/didChange", {"textDocument": {"uri": uri, "version": 2}, "contentChanges": [
             {"text": APP_MAIN.replace("print(geo.area(2) + square_area(Square { side: 3 }))", "print(geo.")}]})
         self.assertEqual(self.labels(uri, 3, len("    print(geo.")), ["area"])
+
+    def test_priv_members_complete_only_inside_their_package(self):
+        # D395, MYLA-1480: the dependency's `priv` field and method aren't
+        # offered to the program, which can't reach them (its check says so),
+        # and are to the package's own modules; hover shows the mark
+        ring = self.write_in(self.geo, "src/ring.my", RING)
+        main = ("from geo.ring import Ring, ring\nfun main() {\n    var r = ring(2)\n    print(r.size())\n}\n")
+        uri = self.open_src("src/main.my", main)
+        self.assertEqual(self.client.diagnostics(1), {uri: []})
+        self.client.send("textDocument/didChange", {"textDocument": {"uri": uri, "version": 2}, "contentChanges": [
+            {"text": main.replace("print(r.size())", "print(r.count)")}]})
+        [msg] = self.client.diagnostics(1)[uri]
+        self.assertIn("field 'count' of 'ring.Ring' is private to package 'geo'", msg)
+        self.client.send("textDocument/didChange", {"textDocument": {"uri": uri, "version": 3}, "contentChanges": [
+            {"text": main.replace("print(r.size())", "print(r.")}]})
+        self.assertEqual(self.labels(uri, 3, len("    print(r.")), ["grow", "name", "size"])
+        inside = self.write_in(self.geo, "src/use.my", "from .ring import Ring\npub fun f(r: Ring) -> int {\n"
+                                                       "    return r.\n}\n")
+        self.open_file(inside)
+        self.assertEqual(self.labels(_uri(inside), 2, len("    return r.")), ["bump", "count", "grow", "name", "size"])
+        self.open_file(ring)
+        hover = self.at("textDocument/hover", self.geo_file("ring.my"), 2, 10)["contents"]["value"]
+        self.assertEqual(hover, "```myla\npriv count: int\n```")
+        hover = self.at("textDocument/hover", self.geo_file("ring.my"), 9, 14)["contents"]["value"]
+        self.assertEqual(hover, "```myla\npriv fun bump(var self)\n```")
+
+    def open_file(self, path):
+        """Open the file `path` (outside the workspace) as it is on disk."""
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        self.client.send("textDocument/didOpen", {"textDocument": {"uri": _uri(path), "languageId": "myla",
+                                                                   "version": 1, "text": text}})
 
     def test_a_nested_file_imports_from_src(self):
         helpers = self.write_in(self.root, "src/helpers.my", "pub fun double(n: int) -> int {\n    return n * 2\n}\n")
