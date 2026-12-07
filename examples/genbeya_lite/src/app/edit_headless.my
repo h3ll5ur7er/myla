@@ -99,7 +99,7 @@ pub async fun edit_pictures(root: str, open: str, dir: str, test_font: bool) -> 
     names.push(path.join(dir, "edit-7-new-task-dialog.png"))
     write(t, names[^1])?
     await t.press(by.id("new-cancel"))
-    t.rt.apply(Msg.Tree(wiki_tree.Msg.Open("Architecture/UI")))
+    t.rt.apply(Msg.OpenPage("Architecture/UI"))
     await t.settle()
     names.push(path.join(dir, "edit-8-wiki-tree-and-page.png"))
     write(t, names[^1])?

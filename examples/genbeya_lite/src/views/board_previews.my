@@ -6,7 +6,7 @@
 // The samples are functions the picture tests use too.
 
 import ui
-from ui import View, Preview, DropState, preview, dark
+from ui import View, Preview, DropState, preview, preview_view, dark, constant, no_action
 from core.filter import no_filter
 from core.search import Hit
 from app.model import App
@@ -15,27 +15,23 @@ import views.filter_bar as filter_bar
 import views.search as search
 import views.findings as findings
 import views.column as column
-from views.previews import sample_app, sample_column
+from views.filter_bar import Offer
+from views.previews import sample_app, sample_column, column_shown
 
-pub fun sample_bar() -> filter_bar.State {
+// The filter bar with a filter of each kind (its changes do nothing).
+pub fun sample_bar() -> View {
     var f = no_filter().toggled("ui")
     f.text = "board"
     f.type = "feature"
     f.epic = Some("Board")
-    var b = filter_bar.bar_of(f)
-    b.labels = ["board", "docs", "ui"]
-    b.types = ["bug", "feature"]
-    b.priorities = ["high", "low"]
-    b.shown = 2
-    b.total = 11
-    return b
+    return filter_bar.bar_view(constant(f), Offer { labels: ["board", "docs", "ui"], types: ["bug", "feature"], priorities: ["high", "low"], shown: 2, total: 11 })
 }
 
 fun hit(kind: str, key: str, label: str, title: str, line: int, snippet: str) -> Hit {
     return Hit { kind: kind, key: key, label: label, title: title, line: line, snippet: snippet, score: 1 }
 }
 
-pub fun sample_search() -> search.State {
+pub fun sample_search_results() -> search.Results {
     var s = search.search_of("workflow")
     s.take([hit("task", "tasks/Board/DEMO-2.md", "DEMO-2", "Show the workflow's columns side by side", 0, "Show the workflow's columns side by side"),
             hit("task", "tasks/DEMO-1.md", "DEMO-1", "Welcome to the demo board", 9, "Read [[Guide/Workflow]] before moving a card."),
@@ -43,10 +39,15 @@ pub fun sample_search() -> search.State {
     return s
 }
 
-pub fun sample_findings() -> findings.State {
-    return findings.findings_of([("tasks/Board/DEMO-5.md", "tasks/Board/DEMO-5.md: warning: done with 1 unticked item"),
-                                 ("tasks/Board/DEMO-5.md", "tasks/Board/DEMO-5.md: warning: done without an '## Evidence' heading"),
-                                 ("tasks/Editor/DEMO-11.md", "tasks/Editor/DEMO-11.md: error: duplicate id DEMO-2")])
+// The search with three hits (its requests do nothing).
+pub fun sample_search() -> View {
+    return search.search_view(sample_search_results(), (q) => no_action(), (k) => no_action())
+}
+
+pub fun sample_findings() -> View {
+    return findings.findings_view([("tasks/Board/DEMO-5.md", "tasks/Board/DEMO-5.md: warning: done with 1 unticked item"),
+                                   ("tasks/Board/DEMO-5.md", "tasks/Board/DEMO-5.md: warning: done without an '## Evidence' heading"),
+                                   ("tasks/Editor/DEMO-11.md", "tasks/Editor/DEMO-11.md: error: duplicate id DEMO-2")], (k) => no_action(), no_action())
 }
 
 // The window with a task open and the palette showing its moves.
@@ -69,7 +70,7 @@ pub fun refusing_column() -> View {
     var c = sample_column(3)
     c.status = "review"
     let s = DropState { active: true, over: true, accepts: false, index: -1 }
-    return column.looked(c.body(ui.context_for_tests()), s, "review needs an '## Evidence' heading: say what proves the work")
+    return column.looked(column_shown(c), s, "review needs an '## Evidence' heading: say what proves the work")
         .padding(8)
         .fill(alignment: .Top)
         .background(.Window)
@@ -77,27 +78,28 @@ pub fun refusing_column() -> View {
 
 #preview("The filter bar", width: 900, height: 90)
 fun the_filter_bar() -> Preview {
-    return preview(sample_bar(), ())
+    return preview_view(sample_bar())
 }
 
 #preview("The filter bar, dark", width: 900, height: 90)
 fun the_filter_bar_dark() -> Preview {
-    return preview(sample_bar(), ()).theme(dark())
+    return preview_view(sample_bar()).theme(dark())
 }
 
 #preview("The search", width: 600, height: 320)
 fun the_search() -> Preview {
-    return preview(sample_search(), ())
+    return preview_view(sample_search())
 }
 
 #preview("The search, dark", width: 600, height: 320)
 fun the_search_dark() -> Preview {
-    return preview(sample_search(), ()).theme(dark())
+    return preview_view(sample_search()).theme(dark())
 }
 
 #preview("The findings", width: 700, height: 200)
 fun the_findings() -> Preview {
-    return preview(sample_findings(), ())
+    return preview_view(sample_findings())
+
 }
 
 #preview("A column refusing a card", width: 260, height: 420)

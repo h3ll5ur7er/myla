@@ -1,28 +1,12 @@
 // The board check's findings in a panel under the board (MYLA-1310): a
 // line each, in the check script's words, as a list that builds only what
 // shows (this repository has more than a thousand); a click opens the
-// task the finding is about. The cards mark the same files. A component:
-// the findings are the app's (it sets them after each check), opening is
-// a request.
+// task the finding is about. The cards mark the same files. A function
+// (D394, MYLA-1479): the findings are the app's (it sets them after each
+// check), opening and hiding are requests it is given.
 
 import ui
-from ui import Model, Context, Job, View, INFINITY, vstack, hstack, text, spacer, button, list
-
-pub struct State {
-    // each finding: the file it is about and its line
-    lines: [(str, str)],
-}
-
-#derive(Eq)
-pub enum Msg {
-    // a finding's file opened
-    Open(str)
-    Hide
-}
-
-pub fun findings_of(lines: [(str, str)]) -> State {
-    return State { lines: lines }
-}
+from ui import View, Action, INFINITY, vstack, hstack, text, spacer, button, list
 
 // A finding's row key: its place in the list and its file.
 #test(3, ("tasks/X-1.md", "warning"))["3 tasks/X-1.md"]
@@ -30,42 +14,37 @@ pub fun row_key(i: int, f: (str, str)) -> str {
     return f"{i} {f.0}"
 }
 
-impl Model<Msg, ()> for State {
-    // Nothing of its own: the app opens and hides.
-    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
-        return []
+// The panel of `lines` (each finding's file and its line): `open(file)`
+// opens the task a finding is about, `hide` hides the panel.
+pub fun findings_view(lines: [(str, str)], open: (str) -> Action, hide: Action) -> View {
+    var rows: [(int, (str, str))] = []
+    for i in 0..lines.len() {
+        rows.push((i, lines[i]))
     }
-
-    fun body(self, cx: Context<Msg, ()>) -> View {
-        var rows: [(int, (str, str))] = []
-        for i in 0..self.lines.len() {
-            rows.push((i, self.lines[i]))
+    return vstack(spacing: 4, alignment: .Leading) {
+        hstack(spacing: 6) {
+            text(f"The board check: {lines.len()} findings")
+                .font(.Headline)
+            spacer()
+            button("Hide", hide)
+                .button_style(ui.plain)
+                .id("findings-hide")
         }
-        return vstack(spacing: 4, alignment: .Leading) {
-            hstack(spacing: 6) {
-                text(f"The board check: {self.lines.len()} findings")
-                    .font(.Headline)
-                spacer()
-                button("Hide", cx.send(.Hide))
-                    .button_style(ui.plain)
-                    .id("findings-hide")
-            }
-            // a finding in two caption lines at most, its padding and 4
-            // points between two: rows measured (MYLA-1226), estimated at
-            // one line (22 points with the test font, MYLA-1420)
-            ui.with_env((e) => list(rows, (r) => row_key(r.0, r.1)) { (r) =>
-                text(r.1.1)
-                    .font(.Caption)
-                    .line_limit(2)
-                    .padding(h: 6, v: 4)
-                    .frame(max_width: INFINITY, alignment: .Leading)
-                    .on_tap(cx.send(.Open(r.1.0)))
-            }
-            .row_height(estimated: e.text_height(.Caption) + 8)
-            .id("findings"))
+        // a finding in two caption lines at most, its padding and 4
+        // points between two: rows measured (MYLA-1226), estimated at
+        // one line (22 points with the test font, MYLA-1420)
+        ui.with_env((e) => list(rows, (r) => row_key(r.0, r.1)) { (r) =>
+            text(r.1.1)
+                .font(.Caption)
+                .line_limit(2)
+                .padding(h: 6, v: 4)
+                .frame(max_width: INFINITY, alignment: .Leading)
+                .on_tap(open(r.1.0))
         }
-        .padding(h: 10, v: 6)
-        .frame(height: 200)
-        .background(.Surface)
+        .row_height(estimated: e.text_height(.Caption) + 8)
+        .id("findings"))
     }
+    .padding(h: 10, v: 6)
+    .frame(height: 200)
+    .background(.Surface)
 }

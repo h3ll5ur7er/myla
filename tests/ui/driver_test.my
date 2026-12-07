@@ -86,13 +86,15 @@ async fun queries_by_role_and_within() {
 async fun typing_into_a_field_and_adding() {
     var app = ui.test(todo(), ()).size(400, 300)
     await app.type_into(by.id("draft"), "Tea")
-    t.expect_eq(app.model().draft, "Tea")
+    // the draft is the view's own (a slot), not the model's
+    t.expect(app.local<str>(by.id("draft"), "draft") == Some("Tea"))
     t.expect(app.exists(by.text("Tea")))
     await app.key(Key.Backspace)
-    t.expect_eq(app.model().draft, "Te")
+    t.expect(app.local<str>(by.id("draft"), "draft") == Some("Te"))
     await app.press(by.label("Add"))
     t.expect_eq(app.model().items.len(), 3)
-    // the model cleared the draft: the field shows it
+    t.expect_eq(app.model().items[2].title, "Te")
+    // Add cleared the draft: the field shows it
     t.expect_eq(app.find(by.id("draft")).value, "")
     await app.press(by.label("Write the UI guide"))
     t.expect_eq(app.model().left(), 1)

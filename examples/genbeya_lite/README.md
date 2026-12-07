@@ -63,10 +63,11 @@ src/
     watch.my           files changed on disk, looked at by a job
     headless.my        the app without a display: summary, pictures, measurements
     bench.my           a frame's time by phase, for a profiler
-  views/             one component a file, each with its previews
+  views/             one view a file (functions, but the two editors)
     card.my            a card (a function: no state of its own)
-    column.my          a column: a component (its cards, the selection)
-    board.my           the columns side by side: a component of components
+    column.my          a column: a function of its cards, the selection and its requests
+    board.my           the columns side by side
+    host.my            a function view hosted as a model, for tests and previews
     sidebar.my         places, epics, the status line, the look
     task_pane.my       the task opened: its fields above, its file below
     fields.my          the front matter as controls, under the workflow's rules
@@ -104,32 +105,24 @@ The layers only look down: `core` knows no UI, `views` know `core` but not `app`
 
 ## Components
 
-A view with state and messages of its own (a column, the board, the sidebar, the task pane, the wiki's tree and page) is a module with a `State`, a `Msg` and `impl Model<Msg, ()> for State`: `update` and `body` as any app's. Because it is a model, it runs alone: `ui.test(column_of(...), ())` tests it and `ui.preview(state, ())` previews it.
-
-A parent keeps the child's state in a field and wraps its messages in a variant of its own, a variant being a function (D319):
+Two kinds (D394, MYLA-1479). **A view that runs no job is a function** of its data, its requests as `(T) -> Action` parameters and its own state in slots (`local`, MYLA-1476): the filter bar, the findings, the search, the new-file dialog, the task's fields, the sidebar, a column, the board, the wiki's tree and the task pane's shell. The app keeps what they show (`sidebar.State`, `board.State`, `search.Results`, `new_file.Dialog`, …, plain structs with no `Msg`) and builds each request from a message of its own:
 
 ```myla fragment
-pub enum Msg {
-    Sidebar(sidebar.Msg)
-    Board(board.Msg)
-}
-
-// in the parent's update and body
-Sidebar(m) => { return self.sidebar.update(m, cx.map(Msg.Sidebar)) }
-self.board.body(cx.map(Msg.Board))
-
-// a child in a list, by its place
-Column(i, m) => { return self.columns[i].update(m, cx.map((c) => Msg.Column(i, c))) }
+filter_bar.bar_view(cx.bind(self.filter, Msg.Filter), self.offer)
+findings.findings_view(self.checks, (k) => cx.send(Msg.Do(Do.Open(k))), cx.send(Msg.Do(Do.Findings)))
+task_pane.pane_view(self.pane, cx.map(Msg.Editor), cx.send(Msg.Do(Do.Close)), cx.send(Msg.NewTask))
 ```
 
-`cx.map(wrap)` (added to `lib/ui/app.my` for this, D368, proposed) gives the child a `Context<ChildMsg, D>` whose actions, bindings, senders and jobs post `wrap(child_msg)` to the parent's inbox. A child's jobs are the parent's jobs: `wiki_page.my` reads its file in a job, and the answer comes back as `Msg.Page(wiki_page.Msg.Read(...))` without the app knowing.
+What a view alone keeps (a title's draft, the label typed, the hit picked in the search, the new file's form, whether the banner compares the two texts) is a slot: no field, no message, no arm. Tests and previews show a function view through `views/host.my` (`Still`, or `Asking`, which records what the view asked for), and read a slot with `app.local` or start one with `app.set_local`.
+
+**A view that runs jobs stays a model** (`State`, `Msg`, `impl Model<Msg, ()> for State`): the editor (saving, the pause before the rendering follows) and the wiki's page (reading its file). Its parent keeps its state in a field and wraps its messages, a variant being a function (D319): `Editor(editor.Msg)`, `Page(wiki_page.Msg)`, with `cx.map(Msg.Editor)` as its context (D368); its requests are in `out` (`take_out`), D369 and D376.
 
 What stays clumsy, honestly:
 
-- **A child's messages that are meant for the parent** (open this task, tick this box, follow this reference) are variants of the child's `Msg` that the child's `update` ignores and the parent matches after or instead of delegating: `Board(m) => { … match m { Column(_, Select(key)) => self.open_task(key) } }`. Nothing says which messages are requests and which the child handles; a child can't return "events" beside its jobs.
-- **The parent sets what a child shows** (`column.cards`, `sidebar.epics`, `pane.task`) by writing the child's fields, and has to know when to do it again (`refresh()` after every message that changes the tasks or the filter). With no private fields (MYLA-433) the parent can also write the child's own state, and nothing stops it.
-- **State that is really the view's** (a column's selection, the sidebar's section) lives in the model and travels through messages. A list keeps its scroll offset itself (by element), which shows how view-local state would feel; selection can't do that yet.
-- **A child's context carries an unread channel**: `Context` holds the inbox as a field of type `Channel<Input<M>>`, so a `Context<ChildMsg, D>` needs one of its own, made each time `map` is called (an actor's allocation per child per frame). Posting goes through the parent's closure; the channel is never used. Context's fields should be private and the inbox a closure (MYLA-1320).
+- **A request is still the app's message.** A function view's callback must make an `Action`, so each request is a variant of the app's `Msg` (`Pick(int, [str])`, `Search(str)`, `MakeFile(NewTask)`, …) or one it had (`Do.Open`): fewer variants than the wrappers and children's messages they replace, but not none. A view with several requests takes a struct of callbacks (`column.Asks`).
+- **The app still writes what the views show** into the structs it keeps for them (`refresh()` after every message that changes the tasks or the filter): data computed once per change rather than in `body` on every keystroke.
+- **State the app also sets** (a column's selection, the section, the tree's expansion, the dividers) stays the app's, through bindings.
+- **A slot's writes don't compose**: a binding's value is the one it was built with, so two writes in one event (an alert's button, then its dismissal) each start from the same value and the last wins.
 
 ## Editing
 

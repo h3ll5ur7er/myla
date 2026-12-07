@@ -17,7 +17,8 @@ from views.card import CardInfo, CardSize, card, card_size, PAD_V
 from views.column import ROW_PAD
 import views.column as column
 import views.board as board
-from views.previews import sample_cards, sample_column
+from views.previews import sample_cards, sample_column, column_shown
+from views.host import Still
 
 fun fonts() -> [(str, Env)] {
     return [("test font", env(light(), 2.0, test_font())), ("carried font", env_for(light(), 2.0, ui.carried()))]
@@ -81,8 +82,8 @@ fun every_card_keeps_its_padding_with_the_carried_font() {
 }
 
 // A column of five cards in a window, in the carried font or the test font.
-async fun column_in(carried: bool) -> TestApp<column.State, column.Msg, ()> {
-    var t = ui.test(sample_column(5), ())
+async fun column_in(carried: bool) -> TestApp<Still, int, ()> {
+    var t = ui.test(Still { view: column_shown(sample_column(5)) }, ())
     if carried {
         t = t.typeface(ui.carried())
     } else {
@@ -101,8 +102,10 @@ async fun a_columns_rows_are_its_cards_and_their_padding() {
         var t = await column_in(carried)
         // a card's element is its row's (the row's padding its last
         // modifier): rows follow one another, each a card and its padding
-        let a = t.find(by.id(f"card-{t.model().cards[0].key}")).rect
-        let b = t.find(by.id(f"card-{t.model().cards[1].key}")).rect
+        let cards = sample_column(5).cards
+        let a = t.find(by.id(f"card-{cards[0].key}")).rect
+        let b = t.find(by.id(f"card-{cards[1].key}")).rect
+
         test.expect_eq(b.y, a.y + a.height)
         test.expect_eq(a.height, ((if carried { 97 } else { 92 }) + 2 * ROW_PAD) as float)
     }

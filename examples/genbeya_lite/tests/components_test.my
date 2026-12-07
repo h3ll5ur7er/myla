@@ -10,9 +10,17 @@ import ui
 from std.window import Event, modifiers
 from ui import by, Role
 from core.frontmatter import lines_of
+from core.task import sample
 import views.fields as fields
 import views.editor as editor
 from views.editor import Out
+from views.host import Asking, asking
+
+// The fields of the core's sample task, hosted so that what they ask to
+// write is kept (`asked`); `editable` as the pane would give it.
+fun fields_alone(editable: bool) -> ui.TestApp<Asking, str, ()> {
+    return ui.test(asking((cx) => fields.sample_fields(editable, (t) => cx.send(t))), ()).size(380, 400)
+}
 
 // The lines of `after` that aren't `before`'s, by number.
 fun diff(before: str, after: str) -> [int] {
@@ -29,29 +37,27 @@ fun diff(before: str, after: str) -> [int] {
 
 #test
 async fun a_field_changed_asks_for_its_line_alone() {
-    var t = ui.test(fields.sample_fields(), ()).size(380, 400)
-    let before = t.model().task.text
+    var t = fields_alone(true)
+    let before = sample().text
     await t.press(by.id("status-menu"))
     await t.press(by.within(by.role(Role.Menu), by.label("in-progress")))
-    var m = t.model()
-    let asked = m.take_out()
+    let asked = t.model().asked
     assert(asked.len() == 1 && diff(before, asked[0]) == [3])
     assert(lines_of(asked[0])[3] == "status: in-progress")
 }
 
 #test
 async fun a_refused_move_asks_for_nothing() {
-    var t = ui.test(fields.sample_fields(), ()).size(380, 400)
+    var t = fields_alone(true)
     await t.press(by.id("status-menu"))
     await t.press(by.within(by.role(Role.Menu), by.label("review")))
-    assert(t.model().out.len() == 0)
+    assert(t.model().asked.len() == 0)
     assert(t.find(by.id("refused")).label.starts_with("review needs"))
     // nor while the source has unsaved changes
-    var f = fields.sample_fields()
-    f.editable = false
-    var u = ui.test(f, ()).size(380, 400)
+    var u = fields_alone(false)
     await u.press(by.id("status-menu"))
-    assert(u.model().out.len() == 0 && !u.exists(by.role(Role.Menu)))
+    assert(u.model().asked.len() == 0 && !u.exists(by.role(Role.Menu)))
+
 }
 
 // The editor on a file of its own in a scratch folder.

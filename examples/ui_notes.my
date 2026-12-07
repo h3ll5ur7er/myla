@@ -2,7 +2,9 @@
 // through bindings; messages that carry the note they are about; a Save
 // that is a job, through a store the program is given (`deps`): an actor
 // that takes its time and reports its progress through a sender, shown as
-// "Saving 2 of 3…", the changed notes marked until it is done. Run with `show` it opens a real window; without, it
+// "Saving 2 of 3…", the changed notes marked until it is done; whether a
+// deletion is being asked is the view's own (a slot, MYLA-1477). Run with
+// `show` it opens a real window; without, it
 // runs in a headless window fed a few keys (a new note, its title typed,
 // Save) and prints what was saved.
 //
@@ -14,7 +16,8 @@ import std.task as task
 import std.window as window
 import ui
 from ui import Model, Context, Job, View, Color, INFINITY, vstack, hstack, text, button, text_field, text_editor, markdown, spacer, divider, list
-from ui import Sender, options, run_on, run_with, item, alert_button, no_action
+from ui import Sender, Binding, Action, options, run_on, run_with, item, alert_button, no_action, local
+from ui.overlay import then
 from ui.app import context_with
 
 #derive(Eq)
@@ -63,10 +66,6 @@ enum Msg {
     Body(str)
     New
     Delete(int)
-    // a note's deletion asked about (its row's context menu, the Delete
-    // button), the question answered or dismissed
-    AskDelete(int)
-    Asking(bool)
     Save
     // how many notes the store has written so far
     Progress(int)
@@ -85,8 +84,6 @@ struct Notes {
     // notes written in the save going on
     progress: int,
     writes: int,
-    // the alert asking whether to delete the selected note is open
-    asking: bool,
 }
 
 #test()[2]
@@ -97,7 +94,7 @@ fun sample_count() -> int {
 pub fun sample() -> Notes {
     let notes = [Note { id: 1, title: "Welcome", body: "Select a note to edit it." },
                  Note { id: 2, title: "Ideas", body: "A timer, a converter." }]
-    return Notes { notes: notes, selected: 1, next: 3, dirty: [], saving: false, progress: 0, writes: 0, asking: false }
+    return Notes { notes: notes, selected: 1, next: 3, dirty: [], saving: false, progress: 0, writes: 0 }
 }
 
 impl Notes {
@@ -134,6 +131,19 @@ pub fun row(n: Note, dirty: bool) -> View {
     .padding(h: 8, v: 0)
 }
 
+// A note's deletion behind a question: `anchor` made with the binding that
+// opens it (a button, a row's menu), the alert while it is true. Whether
+// it is asked is the view's own (a slot); `asking` is how it starts.
+pub fun asking_delete(anchor: (Binding<bool>) -> View, delete: Action, asking: bool = false) -> View {
+    return local("asking", asking) { (ask) =>
+        anchor(ask)
+            .alert("Delete the note?", "It can't be undone.", is_presented: ask) {
+                alert_button("Cancel", no_action(), role: .Cancel)
+                alert_button("Delete", delete, role: .Destructive)
+            }
+    }
+}
+
 impl Model<Msg, Store> for Notes {
     fun update(var self, msg: Msg, cx: Context<Msg, Store>) -> [Job] {
         match msg {
@@ -163,11 +173,6 @@ impl Model<Msg, Store> for Notes {
                 self.dirty.push(id)
                 self.selected = if self.notes.len() > 0 { self.notes[0].id } else { 0 }
             }
-            AskDelete(id) => {
-                self.selected = id
-                self.asking = true
-            }
-            Asking(b) => { self.asking = b }
             Save => {
                 self.saving = true
                 self.progress = 0
@@ -208,10 +213,13 @@ impl Model<Msg, Store> for Notes {
             hstack(spacing: 12, alignment: .Top) {
                 // the rows keyed by the note's id, the selection by its text
                 let dirty = self.dirty
-                // a secondary click on a row (or the menu key) opens its menu
-                list(self.notes, (n) => n.id) { (n) => row(n, dirty.contains(n.id)).context_menu() {
-                    item("Delete…", cx.send(.AskDelete(n.id)))
-                } }
+                // a secondary click on a row (or the menu key) opens its
+                // menu, whose Delete… selects the note and asks
+                list(self.notes, (n) => n.id) { (n) =>
+                    asking_delete((ask) => row(n, dirty.contains(n.id)).context_menu() {
+                        item("Delete…", then(cx.send(Msg.Select(n.id)), ask.set(true)))
+                    }, cx.send(Msg.Delete(n.id)))
+                }
                     .row_height(26)
                     .selection(cx.bind(f"{self.selected}", (k) => Msg.Select(num.parse_int32(k).unwrap_or(-1))))
                     .frame(width: 130, max_height: INFINITY)
@@ -223,11 +231,7 @@ impl Model<Msg, Store> for Notes {
                         text_editor(cx.bind(self.notes[i].body, Msg.Body), placeholder: "Text")
                             .id("body")
                             .frame(height: 90)
-                        button("Delete", cx.send(.AskDelete(self.selected)))
-                            .alert("Delete the note?", "It can't be undone.", is_presented: cx.bind(self.asking, Msg.Asking)) {
-                                alert_button("Cancel", no_action(), role: .Cancel)
-                                alert_button("Delete", cx.send(.Delete(self.selected)), role: .Destructive)
-                            }
+                        asking_delete((ask) => button("Delete", ask.set(true)), cx.send(Msg.Delete(self.selected)))
                     }
                 } else {
                     text("No note selected")
@@ -296,24 +300,31 @@ async fun deleting_selects_the_first() {
     let alert = ui.by.role(ui.Role.Dialog)
     assert(app.exists(ui.by.within(alert, ui.by.text("Delete the note?"))))
     await app.press(ui.by.label("Cancel"))
-    assert(app.model().notes.len() == 2 && !app.model().asking)
+    assert(app.model().notes.len() == 2 && !app.exists(alert))
+    // whether it asks is the button's own (a slot), not the model's
+    assert(app.local<bool>(ui.by.label("Delete"), "asking") == Some(false))
     await app.press(ui.by.label("Delete"))
     await app.press(ui.by.within(alert, ui.by.label("Delete")))
     assert(app.model().notes.len() == 1 && app.model().selected == 1)
     // a row's context menu asks too; Enter answers with the default
     await app.secondary_press(ui.by.label("Welcome"))
     await app.press(ui.by.label("Delete…"))
-    assert(app.model().asking)
+    assert(app.exists(ui.by.within(alert, ui.by.text("Delete the note?"))))
+    assert(app.model().selected == 1)
     await app.key(.Enter)
     assert(app.exists(ui.by.text("No note selected")))
 }
 
-// Previews (MYLA-1263): the alert open, and the window to try the rows'
-// context menu on.
+// Previews (MYLA-1263): the alert open (whether it asks is the button's
+// own, so the preview passes how it starts, D398), and the window to try
+// the rows' context menu on.
 #preview("Deleting a note", width: 420, height: 260)
-fun deleting_preview() -> ui.Preview {
-    return ui.preview_with(sample(), Store { shelf: Shelf { notes: [], writes: 0 }, delay: 0 }, [Msg.AskDelete(2)])
+fun deleting_preview() -> View {
+    return asking_delete((ask) => button("Delete", ask.set(true)), no_action(), asking: true)
+        .fill()
+        .background(.Window)
 }
+
 
 #preview("Notes, dark", width: 420, height: 260, scale: 2)
 fun notes_preview() -> ui.Preview {

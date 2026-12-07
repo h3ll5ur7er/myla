@@ -1,14 +1,14 @@
 // The board: a column per workflow state, side by side, scrolled sideways
-// when the window is narrower than they are. A component that holds its
-// columns' states and passes each column's messages to it, wrapped with
-// the column's place (`Msg.Column(i, m)`): two levels of nesting, the app
-// above it the third.
+// when the window is narrower than they are. A function (D394,
+// MYLA-1479) of the columns the app keeps (`State`) and their requests,
+// each given the column's place.
 
 import ui
-from ui import Model, Context, Job, View, Env, INFINITY, hstack, scroll_view, ScrollAxes, with_env
+from ui import View, Action, Env, INFINITY, hstack, scroll_view, ScrollAxes, with_env
 from views.card import CardInfo
 from core.workflow import Verdict
 import views.column as column
+from views.column import Asks
 
 // A column's least width in points: the panes around the board are split
 // panes the user resizes (views/shell.my), the board scrolls sideways to
@@ -30,9 +30,14 @@ pub struct State {
     columns: [column.State],
 }
 
-#derive(Eq)
-pub enum Msg {
-    Column(int, column.Msg)
+// What the board's columns ask for, the column's place first where it
+// matters: a selection picked in column `i`, a card dropped on column `i`,
+// a card moved from its menu, a card opened.
+pub struct BoardAsks {
+    pick: (int, [str]) -> Action,
+    dropped: (int, str) -> Action,
+    move_to: (str, str) -> Action,
+    open: (str) -> Action,
 }
 
 // A board of the states `statuses`, empty.
@@ -67,6 +72,11 @@ impl State {
         }
     }
 
+    // The selection `keys` picked in the column `i`.
+    fun pick(var self, i: int, keys: [str]) {
+        self.columns[i].pick(keys)
+    }
+
     // The keys selected, in every column.
     fun selected(self) -> [str] {
         return self.columns.flat_map<str>((c) => c.selected)
@@ -85,29 +95,30 @@ impl State {
     }
 }
 
-impl Model<Msg, ()> for State {
-    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
-        match msg {
-            Column(i, m) => { return self.columns[i].update(m, cx.map((c) => Msg.Column(i, c))) }
-        }
-        return []
-    }
-
-    fun body(self, cx: Context<Msg, ()>) -> View {
-        return with_env((e) => {
-            let w = column_width(e)
-            return scroll_view(axes: .Horizontal, spacing: 8) {
-                for i in 0..self.columns.len() {
-                    self.columns[i].body(cx.map((c) => Msg.Column(i, c)))
-                        .frame(width: w, max_height: INFINITY)
-                        // the sideways bar's zone (11 points along the
-                        // bottom, live while the pointer is over the board)
-                        // stays below the cards: a press there moves the
-                        // board (MYLA-1323)
-                        .padding(bottom: 12)
-                }
+// The board `b`, its columns' requests `asks`'.
+pub fun board_view(b: State, asks: BoardAsks) -> View {
+    let columns = b.columns
+    return with_env((e) => {
+        let w = column_width(e)
+        return scroll_view(axes: .Horizontal, spacing: 8) {
+            for i in 0..columns.len() {
+                column.column_view(columns[i], column_asks(asks, i))
+                    .frame(width: w, max_height: INFINITY)
+                    // the sideways bar's zone (11 points along the
+                    // bottom, live while the pointer is over the board)
+                    // stays below the cards: a press there moves the
+                    // board (MYLA-1323)
+                    .padding(bottom: 12)
             }
-        })
-        .id("board")
-    }
+        }
+    })
+    .id("board")
 }
+
+// The requests of the column `i`.
+fun column_asks(a: BoardAsks, i: int) -> Asks {
+    let pick = a.pick
+    let dropped = a.dropped
+    return Asks { pick: (ks) => pick(i, ks), dropped: (k) => dropped(i, k), move_to: a.move_to, open: a.open }
+}
+

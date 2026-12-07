@@ -360,7 +360,7 @@ async fun main() {
 - The value's type is anything std.json encodes: numbers, `bool`, `str`, lists, `Option`, and your own structs and enums with `#derive(Json)` (`from std.json import Json`).
 - A write through the binding doesn't go through `update`: the window is matched again with the views it has, and `body` isn't asked.
 - A slot lives as long as its element ([[#lists-and-identity]]): another key resets it (`title_view(task).key(task.id)` starts each task's title unedited), a list's row scrolled out of view forgets it, and a view that leaves the window starts again when it comes back.
-- The rule: what the program, a job or another view reads or sets goes in the model, through `cx.bind`; what only the view's own actions change can be a slot.
+- The rule: what the program, a job or another view reads or sets goes in the model, through `cx.bind`; what only the view's own actions change can be a slot. `examples/ui_todo.my` keeps its new item's draft in one (the Add button empties it and sends `Msg.Add(text)`, so the model hears only the text), and `examples/ui_notes.my` whether an alert asks before deleting.
 - In a test, read a slot's effect in the window first (`exists`, `find`); `app.local<T>(query, name)` reads the slot itself, the one around (or else inside) the element the query finds, and `app.set_local(query, name, value)` starts a view in a state. A preview starts every slot at its initial value, so a view whose state a preview should show takes that value as a parameter (`disclosure(title, opened: true, …)`).
 
 ## Background work: jobs
@@ -539,6 +539,18 @@ button("Delete", cx.send(.Asking(true)))
         alert_button("Cancel", no_action(), role: .Cancel)
         alert_button("Delete", cx.send(.Delete), role: .Destructive)
     }
+```
+
+Where nothing but the view itself opens it, the binding can be a slot's ([[#a-views-own-state]]), and the model needs neither the flag nor `Asking`:
+
+```myla fragment
+local("asking", false) { (ask) =>
+    button("Delete", ask.set(true))
+        .alert("Delete the note?", "It can't be undone.", is_presented: ask) {
+            alert_button("Cancel", no_action(), role: .Cancel)
+            alert_button("Delete", cx.send(.Delete), role: .Destructive)
+        }
+}
 ```
 
 Menus open by themselves: `menu_button("File") { item("New", cx.send(.New)).shortcut("ctrl+n"); separator(); submenu("Export") { … } }` from a button, `.context_menu() { item(…) }` from a secondary click (or the menu key) on a view, `.picker_style(menu_picker)` for a picker with many choices. `.shortcut("ctrl+s", cx.send(.Save))` on any view makes keys that work while it is shown, unless the focused control wants them (a text field keeps its ctrl+a); `cmd+` means ctrl on Linux and Windows. Commands bring it together: `command("save", "Save", cx.send(.Save)).shortcut("ctrl+s")` values, a list of which `.commands(list)` makes the window's shortcuts, `menu_from(list)` a menu, and `.command_palette(is_presented: …, commands: list)` a searchable palette. `.tooltip("Save the note")` shows a hint when the pointer rests on a view. In a test, `app.press(by.label("File"))` opens a menu, `app.press(by.label("New"))` presses an item, `app.secondary_press(q)` opens a context menu, `app.advance(600)` lets a tooltip show. `examples/ui_notes.my` asks before deleting and has a menu on its rows; [[Architecture/UI#overlays]] says how it all works.

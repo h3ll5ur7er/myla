@@ -2,11 +2,12 @@
 // subpages below it (`Guide.md` and the folder `Guide/`), folded until
 // opened. Which pages are open is the model's (`expanded`), so the open
 // page's ancestors open with it, wherever it was opened from; the arrows
-// move, Right and Left open and fold, Enter toggles. Picking a page opens
-// it: the app reads the selection.
+// move, Right and Left open and fold, Enter toggles. A function (D394,
+// MYLA-1479) of the tree the app keeps (`State`) and two requests: a page
+// picked (the app opens it) and the pages expanded.
 
 import ui
-from ui import Model, Context, Job, View, text, tree
+from ui import View, Action, Binding, text, tree
 from core.wiki import Page
 
 pub struct State {
@@ -17,12 +18,6 @@ pub struct State {
     // the open page's path, "" for none
     selected: str,
     expanded: [str],
-}
-
-#derive(Eq)
-pub enum Msg {
-    Open(str)
-    Expand([str])
 }
 
 // The page a path below is under: the path without its last part, ""
@@ -86,27 +81,20 @@ impl State {
     }
 }
 
-impl Model<Msg, ()> for State {
-    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
-        match msg {
-            Open(p) => { self.reveal(p) }
-            Expand(ks) => { self.expanded = ks }
-        }
-        return []
+// The tree `t`: `open(path)` opens a page picked, `expand(paths)` sets the
+// pages expanded.
+pub fun tree_view(t: State, open: (str) -> Action, expand: ([str]) -> Action) -> View {
+    let kids = t.kids
+    let opened = t.expanded
+    // a double click on a page with subpages opens or folds it
+    return tree(kids.get_or("", []), (p) => kids.get_or(p.path, []), (p) => p.path) { (p) =>
+        if kids.get_or(p.path, []).len() > 0 { row(p).on_double_click(expand(toggled(opened, p.path))) } else { row(p) }
     }
-
-    fun body(self, cx: Context<Msg, ()>) -> View {
-        let kids = self.kids
-        let open = self.expanded
-        // a double click on a page with subpages opens or folds it
-        return tree(kids.get_or("", []), (p) => kids.get_or(p.path, []), (p) => p.path) { (p) =>
-            if kids.get_or(p.path, []).len() > 0 { row(p).on_double_click(cx.send(.Expand(toggled(open, p.path)))) } else { row(p) }
-        }
-            .selection(cx.bind(self.selected, Msg.Open))
-            .expansion(cx.bind(self.expanded, Msg.Expand))
-            .id("wiki-tree")
-    }
+        .selection(Binding { value: t.selected, set: open })
+        .expansion(Binding { value: t.expanded, set: expand })
+        .id("wiki-tree")
 }
+
 
 // A page's row: its title.
 pub fun row(p: Page) -> View {

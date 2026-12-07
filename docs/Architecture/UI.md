@@ -517,6 +517,20 @@ async fun main() {
 
 `map` makes the child's context post through the parent's (`Context.relay`, a closure: the parent's poster with `wrap` applied), so the nesting goes as deep as wanted (the example's app holds a board that holds its columns: `Msg.Board(board.Msg.Column(i, column.Msg.Select(key)))`). A child's jobs are the parent's jobs: their answers come back wrapped. `tests/ui/component_test.my` tests actions, bindings, jobs and senders through `map`.
 
+**A component without jobs is a function** (D394, [[MYLA-1479]]): of its data, its requests as `(T) -> Action` parameters and its own state as slots. Genbeya Lite's filter bar, findings panel, search, new-file dialog, task fields, sidebar, columns, board, wiki tree and the task pane's shell are written so; only the two editors (the task pane's and the wiki page's), which run jobs, stay models. The parent passes what the view shows and builds each request from a message of its own:
+
+```myla fragment
+// the view: its data, a binding for what the program may set, its requests
+pub fun bar_view(filter: Binding<Filter>, offer: Offer) -> View { … }
+pub fun findings_view(lines: [(str, str)], open: (str) -> Action, hide: Action) -> View { … }
+
+// the parent's body
+filter_bar.bar_view(cx.bind(self.filter, Msg.Filter), self.offer)
+findings.findings_view(self.checks, (k) => cx.send(Msg.Do(Do.Open(k))), cx.send(Msg.Do(Do.Findings)))
+```
+
+What it changes and what it doesn't, counted in the example (2026-12-07, [[Project/Genbeya-lite#components-as-functions-2026-12-07]]): the wrappers and the child's `update` go, and a request is matched once, by the app, under its own name; but each request is still a variant of the app's `Msg` (ten new ones, where the old wrappers were nine), state the app also sets (a column's selection, the section, the tree's expansion) and data it computes once per change (the cards, the counts) stay in the app's model as plain structs, and a view with several requests takes a struct of callbacks (`column.Asks`). A function view is tested and previewed through a host model (`views/host.my`'s `Still` and `Asking`), not alone.
+
 What stays clumsy, from writing the example (its README and [[MYLA-1301]] say more):
 
 - **A child can't send something to its parent.** A message the child means for the parent (open this task, tick this box, follow a reference) is a variant of the child's `Msg` that the child's `update` ignores and the parent matches before or after delegating. Nothing marks which is which; Elm's answer, an `update` that returns events beside its jobs, would be a second return value every component carries ([[MYLA-1324]]).

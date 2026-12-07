@@ -5,13 +5,14 @@
 // functions the picture tests use too.
 
 import ui
-from ui import View, Preview, vstack, hstack, light, dark, preview, preview_view, with_env, INFINITY
+from ui import View, Preview, vstack, hstack, light, dark, preview, preview_view, with_env, INFINITY, no_action, context_for_tests
 from core.task import Task, parse_task
 from core.wiki import Page, page_of, tree_order
 from core.store import load_board
 from app.model import App, app_at, app_of
 import views.column as column
 import views.board as board
+from views.board import BoardAsks
 import views.sidebar as sidebar
 import views.task_pane as task_pane
 import views.editor as editor
@@ -52,6 +53,24 @@ pub fun sample_column(n: int) -> column.State {
         s.selected = [cards[1].key]
     }
     return s
+}
+
+// The views of the samples, their requests doing nothing (D394: each a
+// function of its data; the picture tests host them in `Still`).
+pub fun column_shown(c: column.State) -> View {
+    return column.column_view(c, column.no_asks())
+}
+
+pub fun sidebar_shown(s: sidebar.State) -> View {
+    return sidebar.sidebar_view(s, (x) => no_action(), (e) => no_action(), no_action(), no_action())
+}
+
+pub fun pane_shown(p: task_pane.State) -> View {
+    return task_pane.pane_view(p, context_for_tests(), no_action(), no_action())
+}
+
+pub fun tree_shown(t: wiki_tree.State) -> View {
+    return wiki_tree.tree_view(t, (p) => no_action(), (ks) => no_action())
 }
 
 pub fun sample_sidebar() -> sidebar.State {
@@ -111,12 +130,12 @@ pub fun cards() -> View {
 
 #preview("A short column", width: 260, height: 400)
 fun short_column() -> Preview {
-    return preview(sample_column(2), ())
+    return preview_view(column_shown(sample_column(2)))
 }
 
 #preview("A long column", width: 260, height: 600)
 fun long_column() -> Preview {
-    return preview(sample_column(600), ())
+    return preview_view(column_shown(sample_column(600)))
 }
 
 #preview("The board", width: 900, height: 500)
@@ -126,27 +145,28 @@ fun the_board() -> Preview {
     b.columns[1] = sample_column(2)
     b.columns[1].status = "in-progress"
     b.columns[2].status = "review"
-    return preview(b, ())
+    return preview_view(board.board_view(b, BoardAsks { pick: (i, ks) => no_action(), dropped: (i, k) => no_action(), move_to: (k, to) => no_action(), open: (k) => no_action() }))
 }
 
 #preview("The sidebar", width: 210, height: 600)
 fun the_sidebar() -> Preview {
-    return preview(sample_sidebar(), ())
+    return preview_view(sidebar_shown(sample_sidebar()))
 }
 
 #preview("The task pane", width: 380, height: 640)
 fun the_task_pane() -> Preview {
-    return preview(sample_pane(), ())
+    return preview_view(pane_shown(sample_pane()))
 }
 
 #preview("The task pane, dark", width: 380, height: 640)
 fun the_task_pane_dark() -> Preview {
-    return preview(sample_pane(), ()).theme(dark())
+    return preview_view(pane_shown(sample_pane())).theme(dark())
 }
 
 #preview("The wiki's tree", width: 240, height: 300)
 fun the_wiki_tree() -> Preview {
-    return preview(sample_tree(), ())
+    return preview_view(tree_shown(sample_tree()))
+
 }
 
 #preview("The window", width: 1280, height: 800)

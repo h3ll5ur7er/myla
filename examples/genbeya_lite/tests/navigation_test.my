@@ -83,8 +83,10 @@ async fun a_search_finds_tasks_and_pages_and_opens_them() {
     // selection, Enter opens it
     await t.key(Key.Tab)
     await t.key(Key.Down)
-    let picked = t.model().search.selected
+    // the hit picked is the list's own (a slot), not the model's
+    let picked = t.local<str>(by.id("search-hits"), "picked").unwrap_or("none")
     assert(picked == f"{s.hits[1].kind}:{s.hits[1].key}", picked)
+
     await t.key(Key.Enter)
     assert(t.model().place() != Place.Search("workflow"))
     // back to the search, its hits still there
