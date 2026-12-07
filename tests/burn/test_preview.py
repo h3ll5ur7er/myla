@@ -410,6 +410,71 @@ class ServingTests(unittest.TestCase):
         self.assertLess(used, 0.3, f"an idle preview used {used:.2f} s of CPU in 3 s")
 
 
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+class SlotTests(unittest.TestCase):
+    """Views with state of their own in a preview (MYLA-1475, D398): each
+    slot starts at its initial value and keeps what the session's events
+    write; another session starts again."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tmp = tempfile.mkdtemp(prefix="myla-preview-slots-")
+        cls.env = dict(os.environ, XDG_CACHE_HOME=os.path.join(cls.tmp, "cache"))
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def start(self, only: str) -> Session:
+        s = Session(self.env, f"{DATA}/slots.my", "--only", only, "--font", FONT)
+        self.addCleanup(s.close)
+        self.assertEqual(s.expect("hello")["showing"], only)
+        s.expect("frame")
+        return s
+
+    def tree(self, s: Session) -> dict:
+        s.send({"tree": True})
+        return {n["id"]: n for n in s.expect("tree")["nodes"] if n["id"]}
+
+    def press(self, s: Session, node: dict) -> list[dict]:
+        x, y = node["x"] + node["w"] / 2, node["y"] + node["h"] / 2
+        s.send({"pointer": "move", "x": x, "y": y})
+        s.send({"pointer": "down", "x": x, "y": y, "button": "left"})
+        s.send({"pointer": "up", "x": x, "y": y, "button": "left"})
+        return s.frames_until_quiet()
+
+    def test_slots_start_at_their_initial_values_and_keep_what_events_write(self) -> None:
+        s = self.start("closed")
+        nodes = self.tree(s)
+        self.assertEqual(nodes["toggle"]["label"], "> Details")
+        self.assertNotIn("details", nodes)
+        self.assertEqual(nodes["count"]["label"], "pressed 0")
+        self.assertTrue(self.press(s, nodes["toggle"]), "no frame after the press")
+        nodes = self.tree(s)
+        self.assertEqual(nodes["toggle"]["label"], "v Details")
+        self.assertIn("details", nodes)
+        self.press(s, nodes["count"])
+        self.press(s, self.tree(s)["count"])
+        nodes = self.tree(s)
+        self.assertEqual(nodes["count"]["label"], "pressed 2")
+        # the disclosure's slot untouched by the counter's
+        self.assertEqual(nodes["toggle"]["label"], "v Details")
+        s.send({"quit": True})
+        self.assertIsNone(s.next(20))
+        self.assertEqual(s.close(), 0)
+        # another session: every slot at its initial value again
+        again = self.tree(self.start("closed"))
+        self.assertEqual((again["toggle"]["label"], again["count"]["label"]), ("> Details", "pressed 0"))
+
+    def test_a_preview_of_another_state_passes_its_initial_value(self) -> None:
+        s = self.start("opened")
+        nodes = self.tree(s)
+        self.assertEqual(nodes["toggle"]["label"], "v Details")
+        self.assertIn("details", nodes)
+        self.press(s, nodes["toggle"])
+        self.assertNotIn("details", self.tree(s))
+
+
 def _alive(pid: int) -> bool:
     """Whether the process `pid` runs (a zombie, ended and not yet reaped by
     init, doesn't)."""

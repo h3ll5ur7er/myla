@@ -17,6 +17,8 @@ import std.task as task
 from .overlay import OverlayWorld, overlay_world, EDIT_MENU_TAG
 from .textfield import dots, printable
 from .textarea import bounded
+from std.json import Json
+from .local import SlotQueue, is_local_tag
 
 // The interaction state (internal): pressed, hovered, focused, the element
 // holding the pointer, the text fields' editing state. `clicks` counts the
@@ -48,12 +50,18 @@ pub struct Interaction {
     // the pointer's shape now (MYLA-1219), which the runtime gives the
     // window when it changes
     cursor: Cursor,
+    // the views' own state (MYLA-1474): the slots' values by element, the
+    // queue their writes come through (the runtime's), and the slots the
+    // last match expanded, with their first values
+    slots: [int: Json],
+    slot_queue: SlotQueue,
+    locals: [int: Json],
 }
 
 pub fun interaction() -> Interaction {
     return Interaction { marks: no_marks(), capture: 0, fields: [:], changed: false, now: 0i64, shift: false, scroll: scroll_world(), overlay: overlay_world(),
                          clicks: 0, click_at: 0i64, click_x: 0.0, click_y: 0.0, by: 1, by_lo: 0, by_hi: 0,
-                         copy_out: None, paste_into: 0, cursor: Cursor.Arrow }.with_edits()
+                         copy_out: None, paste_into: 0, cursor: Cursor.Arrow, slots: [:], slot_queue: None, locals: [:] }.with_edits()
 }
 
 // The editing commands a text view takes (MYLA-1215), for a program's
@@ -136,11 +144,71 @@ pub fun many_lines(s: str) -> str {
 }
 
 impl Interaction {
-    // With the queue that editing commands come through.
+    // Every map kept by element (D392, MYLA-1473) without the elements
+    // `gone`, which the last match found no view for: a gone element's
+    // state goes with it. Removed in place (no copy of a world taken
+    // here: a map shared would be copied whole by its first change); the
+    // tables the layout writes again each frame
+    // (`placed`, `grips`, the sources and targets, the triggers) need
+    // nothing.
+    fun forget(var self, gone: [int]) {
+        for k in gone {
+            if self.fields.contains(k) {
+                self.fields.remove(k)
+            }
+            if self.scroll.states.contains(k) {
+                self.scroll.states.remove(k)
+            }
+            if self.scroll.lists.contains(k) {
+                self.scroll.lists.remove(k)
+            }
+            if self.scroll.picks.contains(k) {
+                self.scroll.picks.remove(k)
+            }
+            if self.scroll.heights.contains(k) {
+                self.scroll.heights.remove(k)
+            }
+            if self.scroll.text.areas.contains(k) {
+                self.scroll.text.areas.remove(k)
+            }
+            if self.scroll.text.docs.contains(k) {
+                self.scroll.text.docs.remove(k)
+            }
+            if self.scroll.text.link_owner.contains(k) {
+                self.scroll.text.link_owner.remove(k)
+            }
+            if self.scroll.text.sels.contains(k) {
+                self.scroll.text.sels.remove(k)
+            }
+            if self.scroll.text.texts.contains(k) {
+                self.scroll.text.texts.remove(k)
+            }
+            if self.scroll.text.can.contains(k) {
+                self.scroll.text.can.remove(k)
+            }
+            if self.scroll.panes.splits.contains(k) {
+                self.scroll.panes.splits.remove(k)
+            }
+            if self.scroll.panes.expanded.contains(k) {
+                self.scroll.panes.expanded.remove(k)
+            }
+            if self.overlay.open.contains(k) {
+                self.overlay.open.remove(k)
+            }
+            if self.slots.contains(k) {
+                self.slots.remove(k)
+            }
+        }
+    }
+
+    // With the queues that editing commands and the slots' writes come
+    // through.
     fun with_edits(self) -> Interaction {
         var out = self
         let ch: task.Channel<EditCommand> = task.unbounded()
         out.scroll.text.edits = Some(ch)
+        let writes: task.Channel<(int, Json)> = task.unbounded()
+        out.slot_queue = Some(writes)
         return out
     }
 
@@ -765,6 +833,9 @@ pub struct Semantic {
     hovered: bool,
     selection: (int, int),
     selected: str,
+    // its node's index in the frame's display list (internal: the test
+    // driver finds what is around an element through it)
+    node: int,
 }
 
 // The semantic tree of a frame's nodes, in order: hidden nodes left out,
@@ -794,10 +865,10 @@ pub fun semantics_with(nodes: [Node], marks: Marks, sel: (Node) -> ((int, int), 
         }
         // depth among the nodes kept
         let d = if n.parent >= 0 { depth_of.get_or(n.parent, -1) + 1 } else { 0 }
-        if n.tag == CLICKS_TAG || n.tag == CURSOR_TAG || n.tag == EDIT_MENU_TAG {
-            // `.on_double_click`'s wrapper and a text's own menu aren't
-            // elements of their own here: an id set on them is their
-            // first child's (the view they wrap)
+        if n.tag == CLICKS_TAG || n.tag == CURSOR_TAG || n.tag == EDIT_MENU_TAG || is_local_tag(n.tag) {
+            // `.on_double_click`'s wrapper, a text's own menu and a slot
+            // (`local`) aren't elements of their own here: an id set on
+            // them is their first child's (the view they wrap)
             depth_of[i] = d - 1
             if n.id.len() > 0 {
                 carried[i + 1] = n.id
@@ -810,7 +881,7 @@ pub fun semantics_with(nodes: [Node], marks: Marks, sel: (Node) -> ((int, int), 
         out.push(Semantic { role: n.role, tag: n.tag, label: n.label, value: n.value, id: id, rect: n.rect, depth: d,
                             disabled: n.disabled, focused: marks.focused == n.eid && n.eid > 0,
                             pressed: marks.pressed == n.eid && n.eid > 0, hovered: marks.hovered == n.eid && n.eid > 0,
-                            selection: range, selected: picked })
+                            selection: range, selected: picked, node: i })
         if hides_inside(n.role) {
             skip_until = n.end
         }

@@ -13,6 +13,8 @@ from .theme import light, Color
 from .richtext import Span
 from .scroll import ScrollWorld, scroll_world
 from .overlay import OverlayWorld, overlay_world
+from std.json import Json
+from .local import SlotQueue, local_child
 
 // An element: its number, its kind's name, its key, its children.
 #derive(Eq)
@@ -39,17 +41,26 @@ pub fun no_element() -> Element {
     return Element { eid: 0, tag: "", key: "", kids: [] }
 }
 
-// Matches views with the last tree and numbers new elements (internal).
+// Matches views with the last tree and numbers new elements (internal);
+// `gone` collects the last tree's elements that no view matched (D392:
+// what they kept goes with them). The slots' values by element (`slots`,
+// lent by the runtime), where their writes go, and the slots it expanded
+// with their first values (`locals`).
 pub struct Matcher {
     next: int,
+    gone: [int],
     marks: Marks,
     wake: int64,
     scroll: ScrollWorld,
     overlay: OverlayWorld,
+    slots: [int: Json],
+    slot_queue: SlotQueue,
+    locals: [int: Json],
 }
 
 pub fun matcher(next: int, marks: Marks) -> Matcher {
-    return Matcher { next: next, marks: marks, wake: 9223372036854775807, scroll: scroll_world(), overlay: overlay_world() }
+    return Matcher { next: next, gone: [], marks: marks, wake: 9223372036854775807, scroll: scroll_world(), overlay: overlay_world(),
+                     slots: [:], slot_queue: None, locals: [:] }
 }
 
 // The children of a container with groups joined into it: a group's
@@ -232,9 +243,13 @@ impl Matcher {
         } else {
             self.next += 1
             eid = self.next
+            self.drop(old)
         }
         v.eid = eid
         if !needs_env(v.kind) {
+            if eid == old.eid {
+                self.drop_all(old.kids)
+            }
             v.fp = layout_fp(v)
             return (v, Element { eid: eid, tag: tag, key: v.key, kids: [] })
         }
@@ -254,10 +269,18 @@ impl Matcher {
             Layer(spec, _) => { v = self.layer_view(v, spec, eid, inside) }
             Dnd(_, _) => { v = self.dnd_look(v, eid, inside) }
             Pane(_, _) => { v = self.pane_look(v, eid, inside) }
+            Local(spec, _) => {
+                // the slot's value read back now that its element is known
+                self.locals[eid] = spec.first
+                v = v.with_children([made(local_child(spec, eid, self.slots.get(eid), self.slot_queue), inside)])
+            }
             _ => {}
         }
         let kids = flatten(v.children())
         if kids.len() == 0 {
+            if eid == old.eid {
+                self.drop_all(old.kids)
+            }
             if v.children().len() > 0 {
                 v = v.with_children([])
             }
@@ -278,6 +301,13 @@ impl Matcher {
                 p += 1
                 out_views.push(rv)
                 out_elems.push(re)
+            }
+            // the keyed old children, and the unkeyed ones past the last
+            // matched, are gone
+            for i in 0..olds.len() {
+                if olds[i].key.len() > 0 || i >= p {
+                    self.drop(olds[i])
+                }
             }
             v = v.with_children(out_views)
             v.fp = layout_fp(v)
@@ -322,9 +352,28 @@ impl Matcher {
             out_views.push(rv)
             out_elems.push(re)
         }
+        for o in olds {
+            if !used.contains(o.eid) {
+                self.drop(o)
+            }
+        }
         v = v.with_children(out_views)
         v.fp = layout_fp(v)
         return (v, Element { eid: eid, tag: tag, key: v.key, kids: out_elems })
+    }
+
+    // The old element `o` and everything in it gone (none for `eid` 0).
+    fun drop(var self, o: Element) {
+        if o.eid > 0 {
+            self.gone.push(o.eid)
+            self.drop_all(o.kids)
+        }
+    }
+
+    fun drop_all(var self, os: [Element]) {
+        for o in os {
+            self.drop(o)
+        }
     }
 }
 
@@ -421,4 +470,26 @@ fun ring(v: View) -> Option<Color> {
         }
     }
     return found
+}
+
+#test
+fun the_elements_no_view_matched_are_gone() {
+    let e = env(light(), 1.0, None)
+    var m = matcher(0, no_marks())
+    let (_, first) = m.resolve(rows(["a", "b", "c"], true), e, no_element())
+    assert(m.gone.len() == 0)
+    // a keyed row removed: it alone
+    let (_, second) = m.resolve(rows(["a", "c"], true), e, first)
+    assert(m.gone == [first.kids[1].eid])
+    // unkeyed rows replaced by fewer of another kind: both old ones
+    m.gone = []
+    let (_, third) = m.resolve(vstack { text("x"); text("y") }, e, no_element())
+    let (_, fourth) = m.resolve(vstack { rectangle() }, e, third)
+    assert(m.gone.sorted() == [third.kids[0].eid, third.kids[1].eid])
+    assert(fourth.eid == third.eid)
+    // a container of another kind: it and everything in it
+    m.gone = []
+    let (_, fifth) = m.resolve(hstack { text("z") }, e, fourth)
+    assert(m.gone.sorted() == [fourth.eid, fourth.kids[0].eid])
+    assert(fifth.eid != fourth.eid)
 }

@@ -1,0 +1,324 @@
+// A view's own state in slots (MYLA-1474, D390 to D393): `local(name,
+// initial) { (b) => view }` kept by its element, its value erased as
+// std.json's `Json` and read back typed; a write re-matches the last views
+// without asking `update` or `body`. On both runners (the pictures after a
+// write: memo_pictures_test.my's slot scene).
+
+import std.test as t
+from std.json import Json, ToJson, FromJson
+import ui
+from ui import by, Model, Context, Job, View, Binding, vstack, hstack, text, button, text_field, local, for_each
+from ui.list import list
+
+// ---- a disclosure, and slots of four types --------------------------------
+
+#derive(Json, Eq)
+struct Edit {
+    editing: bool,
+    draft: str,
+}
+
+#derive(Json, Eq)
+enum Mode { Rendered, Source }
+
+enum PMsg { Add, Title(str) }
+
+struct Page {
+    count: int,
+    title: str,
+}
+
+fun disclosure(title: str, content: View) -> View {
+    return local("disclosure", false) { (open) =>
+        vstack(alignment: .Leading) {
+            button(if open.value { "v " + title } else { "> " + title }, open.set(!open.value))
+            if open.value {
+                content
+            }
+        }
+    }
+}
+
+// The title edited in place: the draft and whether it is edited are the
+// view's, the saved title the program's.
+fun title_view(title: str, save: (str) -> ui.Action) -> View {
+    return local("title", Edit { editing: false, draft: "" }) { (s) => title_body(title, save, s) }
+}
+
+fun title_body(title: str, save: (str) -> ui.Action, s: Binding<Edit>) -> View {
+    if !s.value.editing {
+        return button(title, s.set(Edit { editing: true, draft: title }))
+    }
+    return hstack {
+        text_field("Title", s.map<str>((e) => e.draft, (d, e) => Edit { editing: true, draft: d })).id("draft")
+        button("Save", save(s.value.draft))
+        button("Done", s.set(Edit { editing: false, draft: s.value.draft }))
+    }
+}
+
+fun mode_view() -> View {
+    return local("mode", Mode.Rendered) { (m) =>
+        button(if m.value == Mode.Rendered { "Rendered" } else { "Source" }, m.set(if m.value == Mode.Rendered { Mode.Source } else { Mode.Rendered }))
+    }
+}
+
+fun name_view() -> View {
+    return local("name", "") { (n) =>
+        vstack {
+            text_field("Name", n).id("name")
+            text(f"hello {n.value}")
+        }
+    }
+}
+
+impl Model<PMsg, ()> for Page {
+    fun update(var self, msg: PMsg, cx: Context<PMsg, ()>) -> [Job] {
+        match msg {
+            Add => { self.count += 1 }
+            Title(s) => { self.title = s }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<PMsg, ()>) -> View {
+        return vstack(alignment: .Leading) {
+            text(f"count {self.count}")
+            button("Add", cx.send(.Add))
+            disclosure("Details", text(f"details of {self.count}"))
+            title_view(self.title, (s) => cx.send(PMsg.Title(s)))
+            hstack {
+                mode_view()
+                name_view()
+            }
+        }
+        .frame(width: 320, height: 240, alignment: .TopLeading)
+        .id("page")
+    }
+}
+
+fun page() -> ui.TestApp<Page, PMsg, ()> {
+    return ui.test(Page { count: 0, title: "Plan" }, ())
+}
+
+#test
+async fun a_disclosure_stays_open_while_its_parent_rebuilds() {
+    var app = page()
+    t.expect(app.exists(by.label("> Details")))
+    t.expect(!app.exists(by.text("details of 0")))
+    let bodies = app.rt.bodies
+    await app.press(by.label("> Details"))
+    t.expect(app.exists(by.text("details of 0")))
+    // the write re-matched the last views: no message, no body
+    t.expect_eq(app.rt.bodies, bodies)
+    await app.press(by.label("Add"))
+    t.expect_eq(app.model().count, 1)
+    t.expect(app.exists(by.label("v Details")))
+    t.expect(app.exists(by.text("details of 1")))
+    await app.press(by.label("v Details"))
+    t.expect(!app.exists(by.text("details of 1")))
+}
+
+#test
+async fun slots_of_four_types_in_one_window() {
+    var app = page()
+    // a struct: the title edited in place, only the saved title reaching
+    // the model
+    await app.press(by.label("Plan"))
+    t.expect(app.exists(by.id("draft")))
+    t.expect_eq(app.find(by.id("draft")).value, "Plan")
+    await app.type_into(by.id("draft"), "!")
+    t.expect_eq(app.find(by.id("draft")).value, "Plan!")
+    t.expect_eq(app.model().title, "Plan")
+    await app.press(by.label("Save"))
+    t.expect_eq(app.model().title, "Plan!")
+    await app.press(by.label("Done"))
+    t.expect(app.exists(by.label("Plan!")))
+    // an enum and a str beside each other
+    await app.press(by.label("Rendered"))
+    t.expect(app.exists(by.label("Source")))
+    await app.type_into(by.id("name"), "Ada")
+    t.expect(app.exists(by.text("hello Ada")))
+    t.expect(app.exists(by.label("Source")))
+    // the bool's slot untouched by the others
+    t.expect(app.exists(by.label("> Details")))
+}
+
+#test
+async fun the_driver_reads_a_slot_around_or_inside_an_element() {
+    var app = page()
+    // the initial value until a write
+    t.expect(app.local<bool>(by.label("> Details"), "disclosure") == Some(false))
+    await app.press(by.label("> Details"))
+    t.expect(app.local<bool>(by.label("v Details"), "disclosure") == Some(true))
+    t.expect(app.local<Edit>(by.label("Plan"), "title") == Some(Edit { editing: false, draft: "" }))
+    // the first inside the element found
+    t.expect(app.local<Mode>(by.id("page"), "mode") == Some(Mode.Rendered))
+    // no such slot, or not of that type
+    t.expect(app.local<bool>(by.label("Add"), "disclosure") == None)
+    t.expect(app.local<int>(by.label("v Details"), "disclosure") == None)
+}
+
+#test
+async fun the_driver_sets_a_slot_up() {
+    var app = page()
+    app.set_local(by.label("Plan"), "title", Edit { editing: true, draft: "Draft" })
+    t.expect_eq(app.find(by.id("draft")).value, "Draft")
+    app.set_local(by.id("page"), "mode", Mode.Source)
+    t.expect(app.exists(by.label("Source")))
+    t.expect_eq(app.rt.bodies, 1)
+}
+
+#test
+fun the_semantic_tree_has_no_node_for_a_slot() {
+    var app = page()
+    let tree = app.tree()
+    t.expect(!tree.contains("local"))
+    t.expect(tree.contains("button \"> Details\""))
+}
+
+// ---- rows with a slot each --------------------------------------------------
+
+enum RMsg { Reverse, Rekey }
+
+struct Rows {
+    names: [str],
+    keyed: bool,
+    // a prefix of the rows' keys: another one gives every row a new slot
+    epoch: int,
+}
+
+// A row that counts its own presses.
+fun counter_row(name: str) -> View {
+    return local("presses", 0) { (n) =>
+        button(f"{name} {n.value}", n.set(n.value + 1))
+    }
+}
+
+impl Model<RMsg, ()> for Rows {
+    fun update(var self, msg: RMsg, cx: Context<RMsg, ()>) -> [Job] {
+        match msg {
+            Reverse => { self.names = self.names.reversed() }
+            Rekey => { self.epoch += 1 }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<RMsg, ()>) -> View {
+        let epoch = self.epoch
+        return vstack {
+            if self.keyed {
+                for_each(self.names, (n) => f"{epoch}/{n}") { (n) => counter_row(n) }
+            } else {
+                for n in self.names {
+                    counter_row(n)
+                }
+            }
+        }
+    }
+}
+
+fun rows_app(keyed: bool) -> ui.TestApp<Rows, RMsg, ()> {
+    return ui.test(Rows { names: ["a", "b", "c"], keyed: keyed, epoch: 0 }, ())
+}
+
+fun send_rows(a: ui.TestApp<Rows, RMsg, ()>, m: RMsg) -> ui.TestApp<Rows, RMsg, ()> {
+    var app = a
+    app.rt.apply(m)
+    return app
+}
+
+#test
+async fun a_keyed_row_keeps_its_slot_when_rows_move() {
+    var app = rows_app(true)
+    await app.press(by.label("a 0"))
+    await app.press(by.label("a 1"))
+    await app.press(by.label("c 0"))
+    app = send_rows(app, RMsg.Reverse)
+    t.expect(app.exists(by.label("a 2")))
+    t.expect(app.exists(by.label("b 0")))
+    t.expect(app.exists(by.label("c 1")))
+    t.expect_eq(app.find(by.label("c 1")).rect.y < app.find(by.label("a 2")).rect.y, true)
+}
+
+#test
+async fun an_unkeyed_row_keeps_its_slot_by_position() {
+    var app = rows_app(false)
+    await app.press(by.label("a 0"))
+    app = send_rows(app, RMsg.Reverse)
+    // the first row's slot went to the row now first
+    t.expect(app.exists(by.label("c 1")))
+    t.expect(app.exists(by.label("a 0")))
+}
+
+#test
+async fun another_key_resets_the_slot() {
+    var app = rows_app(true)
+    await app.press(by.label("b 0"))
+    t.expect(app.exists(by.label("b 1")))
+    let before = app.rt.ui.slots.len()
+    t.expect_eq(before, 1)
+    app = send_rows(app, RMsg.Rekey)
+    t.expect(app.exists(by.label("b 0")))
+    // and the old element's slot went with it (D392)
+    t.expect_eq(app.rt.ui.slots.len(), 0)
+}
+
+// ---- a slot's type changed, a slot scrolled away ---------------------------
+
+struct Shifting {
+    as_text: bool,
+    rows: int,
+}
+
+impl Model<bool, ()> for Shifting {
+    fun update(var self, msg: bool, cx: Context<bool, ()>) -> [Job] {
+        self.as_text = msg
+        return []
+    }
+
+    fun body(self, cx: Context<bool, ()>) -> View {
+        var ids: [int] = []
+        for i in 0..self.rows {
+            ids.push(i)
+        }
+        return vstack {
+            if self.as_text {
+                local("x", "start") { (s) => button(f"text {s.value}", s.set(s.value + "!")) }
+            } else {
+                local("x", 0) { (n) => button(f"number {n.value}", n.set(n.value + 1)) }
+            }
+            list(ids, (i) => i) { (i) => counter_row(f"row{i}") }.row_height(30).id("list").frame(width: 200, height: 120)
+        }
+        .frame(width: 320, height: 240, alignment: .TopLeading)
+    }
+}
+
+#test
+async fun a_slot_whose_type_changed_starts_at_its_initial_value() {
+    var app = ui.test(Shifting { as_text: false, rows: 0 }, ())
+    await app.press(by.label("number 0"))
+    t.expect(app.exists(by.label("number 1")))
+    // the same element and name, another type: `1` doesn't decode as a str
+    var m = app.rt.model
+    m.as_text = true
+    app.rt.model = m
+    app.rt.model_dirty = true
+    t.expect(app.exists(by.label("text start")))
+    await app.press(by.label("text start"))
+    t.expect(app.exists(by.label("text start!")))
+}
+
+#test
+async fun a_slot_in_a_row_goes_once_the_row_scrolls_past_the_margin() {
+    var app = ui.test(Shifting { as_text: false, rows: 100 }, ())
+    await app.press(by.label("row1 0"))
+    t.expect(app.exists(by.label("row1 1")))
+    t.expect_eq(app.rt.ui.slots.len(), 1)
+    // 120 points of 30-point rows: 4 shown, 2 more each way built
+    await app.scroll(by.id("list"), 0.0, 10.0)
+    app.fresh()
+    t.expect(!app.exists(by.label("row1 1")))
+    t.expect_eq(app.rt.ui.slots.len(), 0)
+    await app.scroll(by.id("list"), 0.0, -10.0)
+    t.expect(app.exists(by.label("row1 0")))
+}

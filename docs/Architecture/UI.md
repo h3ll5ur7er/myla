@@ -2,7 +2,7 @@
 
 The declarative GUI framework in `lib/ui/`, pure Myla over [[Language/Standard-library/Window]], [[Language/Standard-library/Draw]] and [[Language/Standard-library/Font]] (round 9, [[MYLA-1182]] to [[MYLA-1187]]). A program describes its window as a value of one type, `View`, built by functions of its model; the framework keeps a retained tree beside it, lays it out, paints what changed and turns events into the program's messages. The plan it comes from is [[Project/GUI-plan]]; this page is what was built, and says where it stops. Every public function and type, by module, is on [[Language/UI-library]]; a reader's introduction is [[Tutorial/Building-a-user-interface]].
 
-The owner's choices of 2026-12-02 hold: a model with messages (state local to a view comes later, with the type-erased storage it needs), the framework in `lib/ui` beside `lib/std`, functions in lower case, no primitive and no raw memory. Myla has no private fields yet ([[MYLA-433]]): every struct's fields can be read, and the ones marked *internal* below are not API and will become private.
+The owner's choices of 2026-12-02 hold: a model with messages (state local to a view came later, as slots erased to std.json's `Json`: [[#a-views-own-state]]), the framework in `lib/ui` beside `lib/std`, functions in lower case, no primitive and no raw memory. Myla has no private fields yet ([[MYLA-433]]): every struct's fields can be read, and the ones marked *internal* below are not API and will become private.
 
 `ui` is a library root beside `std` ([[MYLA-1181]]): a program writes `import ui` (the facade, `lib/ui/ui.my`) or `import ui.app as app`, and in a checkout passes `--stdlib lib` until a bootstrap has embedded the library. The framework's modules import each other relatively (`tests/burn/test_ui_library.py` checks that none imports `ui.…`): `ui` is an ordinary name (the owner's decision of 2026-12-03), looked up in the program's root before the library's, so an absolute `ui.layout` inside the library would be a program's own `ui/layout.my` where it has one; relatively, a program's module never replaces one of the framework's, and the two are separate modules of one program ([[Language/Modules]]). Its tests are `tests/ui/*.my` (run by `tests/burn/test_ui.py` on both runners) and the `#test` cases of its modules; its examples are `examples/ui_counter.my`, `ui_todo.my`, `ui_converter.my`, `ui_settings.my`, `ui_timer.my` and `ui_notes.my`. The programs under [[#scrolling]], [[#lists-and-grids]] and [[#testing]] are tested ones; the other blocks on this page are fragments of a program.
 
@@ -108,6 +108,8 @@ Each frame `body` gives a new tree of views. The framework matches it with the l
 - Otherwise it is a new element with a new number (`eid`), and the old one is gone with what it kept.
 
 What an element keeps across rebuilds lives in the tree's state, by `eid`: its box (the last layout), whether it is pressed, hovered or focused, a text field's text and caret. A scroll view's offset is kept the same way, by `eid`, in the interaction's `ScrollWorld` ([[#scrolling]]). A view's kind is its *tag*: `text`, `vstack`, `button`… Inserting a row at the top of an unkeyed list gives every row below the element of the row above it (its focus and caret move with the position); with keys they stay with the item. A test shows both.
+
+**A gone element's state goes with it** (D392, [[MYLA-1473]]). Element numbers are never used again, so nothing would ever read the state of an element that is gone, but it used to stay in the maps: a list's rows scrolled out come back as new elements (D360), and each text field in a row left its `FieldState` behind. The matcher now collects, as it matches, the elements of the last tree that no view took (`Matcher.gone`: a keyed child whose key is gone, the unkeyed children past the last matched, an element whose kind changed, and everything inside each), and the runtime removes them from every map that keeps state by element (`Interaction.forget`: the fields, the scroll states, the lists' infos and picks, the rows' heights, the editors' and pages' states, the rich text selections and texts, the menus' editing bits, the splits, the trees' expanded keys, the open menus); the tables the layout writes again each frame need nothing. The cost is a few map lookups for each gone element and none for a frame that keeps every element, such as a hover's (Genbeya Lite's `--bench=targets:40` the same before and after, within its noise: [[MYLA-1473]]). `tests/ui/forget_test.my` scrolls a list of rows with text fields through and back and toggles a scroll view and an editor away, and counts what the maps keep of elements the last match didn't make: nothing.
 
 ## Layout
 
@@ -519,8 +521,69 @@ What stays clumsy, from writing the example (its README and [[MYLA-1301]] say mo
 
 - **A child can't send something to its parent.** A message the child means for the parent (open this task, tick this box, follow a reference) is a variant of the child's `Msg` that the child's `update` ignores and the parent matches before or after delegating. Nothing marks which is which; Elm's answer, an `update` that returns events beside its jobs, would be a second return value every component carries ([[MYLA-1324]]).
 - **The parent writes what a child shows** (a column's cards, the sidebar's counts) into the child's state, and must know when to do it again (the example's `refresh()` after every message that changes the tasks or the filter). With no private fields ([[MYLA-433]]) it can write the child's own state as well.
-- **State that is the view's own** (which card is selected, which section is shown) lives in the model and travels through messages; a list's scroll offset, kept by element, shows what view-local state would feel like.
+- **State that is the view's own** (which card is selected, which section is shown) lived in the model and travelled through messages; slots ([[#a-views-own-state]]) are its home now, and a component without jobs can be a function of its data, its requests and its slots (D394).
 - **A child's context carries a channel nobody reads**: `Context.inbox` is a `task.Channel<Input<M>>`, so `map` makes one of the child's type each call (an actor, per child per frame). The inbox belongs in the runtime and the context's fields should be private ([[MYLA-1320]]).
+
+## A view's own state
+
+State that only the view's own actions change, a disclosure's open flag or a title's draft while it is edited, is a *slot* its element keeps, as it keeps a scroll offset (D390 to D393, [[MYLA-1474]], [[Project/Proposals/View-local-state]]). The model has no field for it, the message enum no variant, `update` no arm:
+
+```myla
+import ui
+from ui import by, Model, Context, Job, View, vstack, text, button, local
+
+enum Msg { Add }
+
+struct Page {
+    count: int,
+}
+
+// A disclosure: whether it is open is the view's own.
+fun disclosure(title: str, content: View) -> View {
+    return local("open", false) { (open) =>
+        vstack(alignment: .Leading) {
+            button(if open.value { "v " + title } else { "> " + title }, open.set(!open.value))
+            if open.value {
+                content
+            }
+        }
+    }
+}
+
+impl Model<Msg, ()> for Page {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        self.count += 1
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack {
+            button("Add", cx.send(.Add))
+            disclosure("Details", text(f"{self.count} added"))
+        }
+    }
+}
+
+#main
+async fun main() {
+    var app = ui.test(Page { count: 0 }, ())
+    await app.press(by.label("> Details"))
+    await app.press(by.label("Add"))
+    print(f"{app.exists(by.text("1 added"))} after {app.rt.bodies} bodies")
+}
+// output:
+// true after 2 bodies
+```
+
+How it works, in lib/ui alone (no language feature, no primitive):
+
+- **The value is kept erased.** `local<T: ToJson + FromJson>(name, initial, build)` makes a view of its own kind, `Kind.Local(LocalSpec, [View])` (`ui/local.my`), whose spec holds the name, the first value as std.json's `Json` and a closure that turns a stored `Json` back into a `T` (`T.from_json`, a trait's function without `self`, D172) and calls `build` with a `Binding<T>`. A value that doesn't decode (another type under the same name and place) is the initial one. The store is one map, `Interaction.slots: [int: Json]`, by element.
+- **The matcher expands it once its element is known**, as it makes a `with_env` view: the element's tag is `local:<name>`, the value is read from the store (lent to the matcher with the worlds, `Matcher.slots`), the closure called, and its one child resolved like any other (a group or a reader it makes is made as `made` makes them). The layout passes a slot through, its child taking its box as a wrapper's does; the semantic tree has no node for it (an `id` on it is its child's).
+- **A write is a request** (D391), as D387's editing commands are: the binding's action posts the element's number and the new value to a channel of the runtime (`Interaction.slot_queue`), which `Runtime.run_slots` drains after the event's actions (and after a paste's): the value is stored and the look marked dirty, not the model, so the next frame matches the last views again without `update` or `body` (`Runtime.bodies` counts the bodies asked). A write to a slot the last match didn't expand (its element gone) is dropped (`Interaction.locals`).
+- **A slot is its element's**: positional among unkeyed siblings, by key among keyed ones, and gone with its element ([[#identity-and-the-element-tree]], D392), so a program resets a view's own state by giving it another key (D393, as SwiftUI's `.id()`), and a list's row scrolled past the margin forgets its slots as it forgets its focus (D360): state that must survive scrolling is the model's.
+- **The memo** (D378) needs nothing: the matcher turns the slot into views before it writes their fingerprints, so a slot's change is a change of its child's fingerprint. `tests/ui/memo_test.my`'s slot scene runs with the memo and without, and natively (`memo_pictures_test.my`) compares the picture painted where the damage said with the whole one repainted after each write.
+
+The rule (D393): a view's state goes through a binding where the program must set or read it, and is kept by the view otherwise. A slot's type must derive `Json` (no functions, no tuples); its cost is a conversion a slot and a match, microseconds (the proposal's spikes). A slot's write against the same change as a message, natively (`tests/ui/local_bench.my`: a disclosure above 200 rows of text, 400 by 300 points at scale 2, medians of 40 clicks, three runs, 2026-12-07): the rebuild after it 0.50–0.55 ms as a slot, 0.52–0.54 ms as a message, the whole click with its frame 2.8–3.0 ms either way; the slot asked `body` no time, the message 40 times. Tests: `tests/ui/local_test.my` (both runners and wasm32-wasi: a disclosure open while its parent rebuilds, slots of four types, rows keyed and unkeyed, a key changed, a type changed, a row scrolled away, the semantic tree).
 
 ## Overlays
 
@@ -754,6 +817,8 @@ A function under `#preview` ([[Language/Attributes-and-testing#preview]], [[MYLA
 - **The loop** (`serve_model`) is `run_on`'s, run by hand as the test driver runs it (the `Runtime`'s `event`, `drain`, `start_jobs`, `tick`, `frame`), on a headless window of the session's size whose clock is real time (`set_clock`). Each turn: the commands taken (an event injected into the window and its events applied at once, so a `tree` after a press sees the press; a theme replaces the painter and repaints all; a redraw marks the frame full), the inbox drained and the jobs started, the clock ticked, a frame painted if anything changed, shown as the window's picture and the union of its damage; then a wait on the bell, with a timeout when the clock wants a frame (`Runtime.wake`: a caret's blink, an indeterminate bar), without one otherwise. An idle preview uses no CPU (0.00 s in 3 s, measured); a focused field wakes twice a second for its caret.
 - **The host** (`ui/host.my`) is what the program `myla preview` builds calls: the file with its entry point blanked and a generated `#main` that hands `ui.host.serve` the previews (as `Entry`s: name, the attribute's sizes, a function making the `Preview`) and the listing. `serve` picks the preview (`--only`), its size (the attribute's, else the `Preview`'s, else 320×240 points at scale 1, as `ui.test`), its font (`--font`, else the carried font, [[#fonts]]), writes `hello`, reads the lines already waiting (so a panel's theme and size count for the first frame), then runs the preview beside a task that reads the standard input a line at a time (`read_line_async`), turns each line into commands (`commands_of`) and rings the bell, and a task that ends the process when its parent, `myla preview`, has gone (a look at `/proc/self/stat` a second). Frames go out as PNG (level 1) in base64, the union of the damage: a toggle's is 46×30 pixels, 1.7 KB, 1.6 ms from the press; a whole 760×1040 picture 88 KB, about 100 ms (55 ms painting, 78 ms encoding). `myla preview` itself ([[selfhost/preview_cmd.my]]) builds into the run cache (D349, its own entry), runs the program on its standard input and output, and turns a runtime error on its stderr into the protocol's `error` line.
 
+A preview's slots ([[#a-views-own-state]], D398) start at their initial values, as each session's runtime is new, and keep what the session's events write: the loop's `event` drains the slots' writes as the window's does (`tests/burn/test_preview.py`'s `SlotTests`, through the protocol; `tests/burn/data/preview/slots.my`). A preview of a view in another state passes that state as the view's initial value, so such a view takes it as a parameter.
+
 The protocol is the core of the automation server of [[Project/GUI-plan/Testing-and-automation#5-end-to-end]]: the commands are the events a user makes, the answers what a user sees. What that server still needs beyond the host is in [[MYLA-1282]]: a socket in any program (`MYLA_UI_AUTOMATION`), `find` by query, `settle` and `advance` (the virtual clock), a screenshot on demand, several windows, and the client in std.test.
 
 ## Testing
@@ -816,6 +881,8 @@ async fun main() {
 - A test app has no window: it works the run's state (`Runtime`) directly, the events it makes are the ones a window gives (`PointerMove`, `PointerButton`, `Key`, `Text`, `Scroll`), at the size and scale it was given (`.size(w, h)`, `.scale(k)`, `.theme(t)`).
 - `tree()` is the semantic tree as text; `expect_picture(path)` compares the picture with the PNG at `path` (from where tests run, the repository's root), writes `<path>.new.png` and a difference picture `<path>.diff.png` when they differ or it is missing, and accepts with `MYLA_PIN_PICTURES=1`. Pictures are compared natively (`myla test --native`); under the interpreter tests compare trees and boxes.
 
+
+A view's own state ([[#a-views-own-state]]) isn't in `app.model()`. A test reads its effect in the semantic tree first; `app.local<T>(q, name)` reads the slot `name` around the element `q` finds (the nearest slot of that name enclosing it, through `Semantic.node` and the nodes' parents), else the first inside it, decoded as a `T` (its initial value until a write; None for none), and `app.set_local(q, name, v)` sets it as a write would, the views matched again without `body` (D398, [[MYLA-1475]]; `tests/ui/local_test.my`).
 ## What it doesn't do yet
 
-State local to a view (components nest through `cx.map`, [[#components]], but their state lives in the model; a split's position and a tree's expansion are kept by their elements), a list's sections and sticky headers ([[MYLA-1226]]), a virtual grid ([[MYLA-1230]]), formats other than text on the clipboard and X11's `PRIMARY` ([[MYLA-1456]]), animation beyond the caret and the progress bar, the automation server, input methods, right-to-left text. See the tasks for what each step left.
+A list's sections and sticky headers ([[MYLA-1226]]), a virtual grid ([[MYLA-1230]]), formats other than text on the clipboard and X11's `PRIMARY` ([[MYLA-1456]]), animation beyond the caret and the progress bar, the automation server, input methods, right-to-left text. See the tasks for what each step left.

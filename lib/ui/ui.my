@@ -29,3 +29,4 @@ pub from .markdown import markdown, parse_markdown, Block, Inline, Item
 pub from .dnd import DragPayload, DropInfo, DragState, DropState, drag_payload, drag_source, drop_zone, dimmed_while_dragged, ringed_while_over
 pub from .containers import SplitKeep, TabState, TabItem, split, tab, tabs, tree, underlined_tab
 pub from .view import Axis
+pub from .local import local

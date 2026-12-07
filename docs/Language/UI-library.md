@@ -36,6 +36,7 @@ Myla has no private fields or functions yet ([[MYLA-433]]), so the modules' `pub
 | `ui.markdown` | `markdown`, `parse_markdown`, `Block`, `Inline`, `Item` |
 | `ui.dnd` | `DragPayload`, `DropInfo`, `DragState`, `DropState`, `drag_payload`, `drag_source`, `drop_zone`, `dimmed_while_dragged`, `ringed_while_over` |
 | `ui.containers` | `SplitKeep`, `TabState`, `TabItem`, `split`, `tab`, `tabs`, `tree`, `underlined_tab` (and `Axis` of `ui.view`) |
+| `ui.local` | `local` |
 | `ui.by` | the module itself, as `by` (`ui.by.label("+")`, or `from ui import by`) |
 
 The driver's keys are std.window's: `from std.window import Key, modifiers` ([[MYLA-1242]]).
@@ -304,6 +305,16 @@ A view says what it carries, another what it takes, and a drop is a message ([[M
 | `tree<T, K: Format>(roots: [T], children: (T) -> [T], key: (T) -> K, row: (T) -> View) -> View` | A list (all of a list's modifiers apply) of the roots and, under a node expanded, its children, indented 16 points a level with a disclosure mark; `children` is asked only for expanded nodes and the rows built. A press on a mark toggles its node; on a focused tree with a selection, right expands then goes to the first child, left collapses then goes to the parent, Enter and Space toggle. A mark is a `disclosure` in the tree, its label the node's key, its value `expanded` or `collapsed` |
 | `expansion(b: Binding<[str]>)` | A method of `View`, on a tree: the nodes expanded are the binding's keys (else the element's own) |
 
+## A view's own state: `ui.local`
+
+State that only the view's own actions change (a disclosure's open flag, a title's draft while it is edited, which mode a pane shows) is a *slot* its element keeps (D390 to D393, [[MYLA-1474]], [[Architecture/UI#a-views-own-state]]); the model has no field, no message and no arm for it.
+
+| Item | Does |
+| --- | --- |
+| `local<T: ToJson + FromJson>(name: str, initial: T, build: (Binding<T>) -> View) -> View` | The view `build` makes of the slot's value: `initial` until a write through the binding changes it. `local("open", false) { (open) => button(if open.value { "Less" } else { "More" }, open.set(!open.value)) }`. A write (`b.set(x)`, or a control the binding is given) doesn't post a message: the runtime stores the value after the event's actions and matches the last views again, without `update` or `body` (D391). `T` is anything std.json encodes and decodes (scalars, `str`, lists, `Option`, maps with `str` keys, `#derive(Json)` structs and enums; no functions, no tuples): the value is kept as a `Json` and read back typed, and one that doesn't decode (another type under the same name and place) is `initial` again |
+
+A slot is its element's ([[Architecture/UI#identity-and-the-element-tree]]): positional among unkeyed siblings, by key among keyed ones (`for_each`, `.key(k)`), and gone with its element, so another key resets it (`title_view(t).key(t.path)`: a new task's title starts unedited, D393), a list's row scrolled past the margin forgets it as it forgets its focus (D360), and a view toggled away and back starts again. `name` is part of the element's kind (`local:<name>`): two slots in one place with different names are different elements. State the program, a job or another view reads or sets belongs in the model, through a binding (D393). The semantic tree has no element for a slot (an `id` set on it is its child's); the layout passes through it. In tests, a slot's effect is read in the tree ([[#testing-uitest-and-uiby]]).
+
 ## Bindings: `ui.binding`
 
 | Item | Does |
@@ -427,9 +438,11 @@ The faces lib/ui draws text with ([[MYLA-1283]], [[MYLA-1331]], [[Architecture/U
 | `clipboard() -> str`, `set_clipboard(t: str)` | `async`: the clipboard of the driver's headless window, read or set as another program would ([[MYLA-1215]]) |
 | `clipboard_window() -> Window`, `share_clipboard(w: Window)` | The window holding the app's clipboard; the clipboard shared with another's (`b.share_clipboard(a.clipboard_window())`: a copy in one pastes in the other) |
 | `cursor() -> Cursor` | The pointer's shape now, std.window's `Cursor` ([[MYLA-1219]]): what the window was given |
+| `local<T: FromJson>(q: Query, name: str) -> Option<T>` | The slot `name` ([[#a-views-own-state-uilocal]], D398) around the element `q` finds (the nearest enclosing it), else the first inside it: its value now, the initial one until a write; None for no such slot or a value that isn't a `T`. For what a test can't read in the tree |
+| `set_local<T: ToJson>(q: Query, name: str, v: T)` | That slot set to `v`, as a write through its binding would (the views matched again, no `body`): a test starts a view in a state; a failure without such a slot |
 | `expect_picture(path: str)` | The picture compared with the PNG at `path`; a failure, with `<path>.new.png` and `<path>.diff.png` written, when it differs or is missing; `MYLA_PIN_PICTURES=1` accepts. Natively (`myla test --native`): painting interpreted takes seconds |
 
-Also `remake()`, `fresh()` (internal). `struct TestApp<S, M, D>`'s fields are internal.
+Also `remake()`, `fresh()`, `slot_of(q, name)` (the slot's element, 0 for none) (internal). `struct TestApp<S, M, D>`'s fields are internal.
 
 | `ui.by` | Matches |
 | --- | --- |
@@ -440,7 +453,7 @@ Also `remake()`, `fresh()` (internal). `struct TestApp<S, M, D>`'s fields are in
 | `within(outer: Query, inner: Query) -> Query` | What `inner` matches inside an element `outer` matches |
 | `struct Query` | A query (fields internal); prints as it was written (`impl Format`, `format`): `by.label("+")` |
 
-`struct Semantic { role: Role, tag: str, label: str, value: str, id: str, rect: Rect, depth: int, disabled: bool, focused: bool, pressed: bool, hovered: bool, selection: (int, int), selected: str }` (in `ui.events`) is an element as a test sees it; `selection` a field's or an editor's anchor and caret as byte offsets in its value ((-1, -1): none, and for rich text), `selected` the text selected, its first 1,000 bytes (a field's, an editor's `textarea`, a paragraph's, a `markdown` page's `rows`), which `tree()` shows as `selected "…"`. `tree_text(ss: [Semantic]) -> str` writes a tree as `tree()` does; `semantics_of(nodes: [Node], ui: Interaction) -> [Semantic]` is the tree with the selections (`semantics_with(nodes, marks, sel)` with a function of each node).
+`struct Semantic { role: Role, tag: str, label: str, value: str, id: str, rect: Rect, depth: int, disabled: bool, focused: bool, pressed: bool, hovered: bool, selection: (int, int), selected: str, node: int }` (in `ui.events`) is an element as a test sees it (`node`, its node's index in the display list, is internal); `selection` a field's or an editor's anchor and caret as byte offsets in its value ((-1, -1): none, and for rich text), `selected` the text selected, its first 1,000 bytes (a field's, an editor's `textarea`, a paragraph's, a `markdown` page's `rows`), which `tree()` shows as `selected "…"`. `tree_text(ss: [Semantic]) -> str` writes a tree as `tree()` does; `semantics_of(nodes: [Node], ui: Interaction) -> [Semantic]` is the tree with the selections (`semantics_with(nodes, marks, sel)` with a function of each node).
 
 ## Previews: `ui.preview` and `ui.host`
 
@@ -451,7 +464,8 @@ A function marked `#preview` ([[Language/Attributes-and-testing#preview]], [[MYL
 | `struct Preview { theme: Option<Theme>, width: int, height: int, scale: float, run: async (Session) -> () }` | A model and its dependencies, erased: `run` runs the model's app loop for a host; the rest is what the preview asks for (0: the host's choice) |
 | `preview<S: Model<M, D>, M, D>(model: S, deps: D) -> Preview` | The preview of a model: the whole app loop runs, controls work, jobs run |
 | `preview_with<S: Model<M, D>, M, D>(model: S, deps: D, first: [M]) -> Preview` | The same, `first` applied before the first frame (a job the model starts at once) |
-| `preview_view(v: View) -> Preview` | A view in a model that does nothing: drawn, hover and focus work. `myla preview` wraps a `#preview` that returns a `View` in it |
+| `preview_view(v: View) -> Preview` | A view in a model that does nothing: drawn, hover and focus work, and slots ([[#a-views-own-state-uilocal]]) keep what its events write. `myla preview` wraps a `#preview` that returns a `View` in it |
+| (slots) | Every slot of a preview starts at its initial value and keeps what the session's events write; a new session starts again (D398). A view whose state a preview shows takes that state's first value as a parameter |
 | `p.theme(t: Theme)`, `p.size(w: int, h: int)`, `p.scale(k: float)` | Each a `Preview` changed: its own theme (the host's theme picker leaves it), size in points, scale. A `#preview`'s `width:`, `height:` and `scale:` come before `size` and `scale` |
 
 What a host gives a preview and gets back, in `ui.preview` (not in the facade):
@@ -490,10 +504,11 @@ An `Env` for them comes from `env(theme, scale, face)` or `env_for(theme, scale,
 
 - `ui.app`: `Input` (a message or a job's end, as the inbox holds them), `Runtime`, `runtime` and `runtime_with` (a run's state, with a face or with a `Typeface`, which the driver works step by step: its methods `dirty`, `stale`, `apply`, `drain`, `take`, `start_jobs`, `event`, `rebuild`, `frame`), `face_of` (the font a run uses); the runtime's `tick` (the frame clock moved on, a rebuild when something drawn by it is due).
 - `ui.view`: `Kind` and `Mod` (a view's kind and its modifiers), `Axis`, `Shape`, `StackSpec`, `FrameSpec`, `view_of`, `env`, `env_inside`, `env_with`, `toggle_of`, `field_of`, `slider_of` (the controls without a binding).
-- `ui.element`: `Element`, `Marks`, `Matcher` (with `resolve`), `no_marks`, `no_element`, `matcher`, `flatten`, `eids`: the element tree and matching (D353).
+- `ui.element`: `Element`, `Marks`, `Matcher` (with `resolve`; `drop` and `drop_all` collect the old elements no view took, `Matcher.gone`, D392), `no_marks`, `no_element`, `matcher`, `flatten`, `eids`: the element tree and matching (D353).
+- `ui.local` ([[MYLA-1474]]): `LocalSpec` (a slot's view before it is matched: its name, its first value as a `Json`, what makes its child; `Kind.Local`), `local_tag` and `is_local_tag` (its kind's name, `local:<name>`, which the semantic tree passes over), `SlotQueue` (the runtime's queue of writes), `slot_write` (the action a binding's write is), `local_child` (the child made from the value stored); the slots' values are `Interaction.slots` by element, the slots of the last match `Interaction.locals`, and the runtime's `run_slots` stores the writes after an event's actions.
 - `ui.layout`: `breaks_words` (whether a text breaks a word wider than its width: prose, a text with a space, does), `Outline`, `TextRun`, `Op` and `Handler` (the display list), `Node`, `FieldState`, `Engine` (with `text_size`, `size_of`, `measure` and `recall` (the memo: sizes kept across frames by the views' and the environment's fingerprints, MYLA-1379), `size_at`, `kind_size`, `look_size`, `stack_sizes`, `place`, `lay_out_root`), `engine`, `bitmap_scale`, `lay_out`, `NEVER` (no time: nothing drawn changes with the clock).
 - `ui.paint`: `Painter` (with `text_layout`, `run_op`, `run_ops`, `paint_region`, `paint_ops`, `paint_all`; a glyph cache for each face), `painter`, `painter_for` (with a `Typeface`), `device`, `op_bounds`, `node_bounds`, `merged`, `damage`; `in_order` (the operations in painting order), `solid_pixels`, `aligned`, `hiding_fill` and `around` (a region's part an opaque rectangle hides, and the bands around it, MYLA-1326).
-- `ui.events`: `Interaction` (with `mark`, `field`, `edit`, `handle`, `dispatch`, `key`; the multiple click: `double_click_at`, `click_count`; the selections in the tree: `selection_of`; editing commands and the clipboard: `with_edits`, `edit_can`, `edit_target`, `edit_key`, `refresh_edits`, `paste`, `focus_for_menu`; the pointer's shape: `cursor_at`, `scrolls`), `interaction`, `hit`, `find`, `focus_order`, `next_focus`, `slider_value`, `insert`, `semantics`, `describe`, `one_line` and `many_lines` (a pasted text for a field and for an editor), `CLICKS_TAG`, `CURSOR_TAG` and `EDIT_MENU_TAG` (`ui.controls`, `ui.overlay`: the wrappers the tree passes over).
+- `ui.events`: `Interaction` (with `mark`, `field`, `edit`, `handle`, `dispatch`, `key`; the multiple click: `double_click_at`, `click_count`; the selections in the tree: `selection_of`; editing commands and the clipboard: `with_edits`, `edit_can`, `edit_target`, `edit_key`, `refresh_edits`, `paste`, `focus_for_menu`; the pointer's shape: `cursor_at`, `scrolls`), `interaction`, `forget` (`Interaction.forget`: the maps kept by element without the elements gone, D392), `hit`, `find`, `focus_order`, `next_focus`, `slider_value`, `insert`, `semantics`, `describe`, `one_line` and `many_lines` (a pasted text for a field and for an editor), `CLICKS_TAG`, `CURSOR_TAG` and `EDIT_MENU_TAG` (`ui.controls`, `ui.overlay`: the wrappers the tree passes over).
 - `ui.richtext` (selection, [[MYLA-1333]]): `RichSel`, `ParaPlaced` (with `pos`, `offset_at`, `x_of`, `distance`), `PlacedLine`, `PlacedPiece`, `selection_ops`; `TextWorld.selected_text`, `select_all` and `fresh_frame`; `Interaction.rich_event`, `para_under`, `nearest_in`, `put_sel`, `select_press`, `select_to`, `drop_selection`, `rich_selected`.
 - `ui.textarea`: `AreaState.selection_info`, `offset_of`, `selected`, `put_text`, `select_everything`, `unit_at`; `Matcher.edit_port`; `ui.menu`: `text_menu` (a text view's context menu) and `View.edit_context_menu`; `ui.app`: the runtime's `run_edits`, `clip_with` and `clipboard_failed`; `ui.test`: `clicks`.
 - `ui.test`: `test_face`, `difference`, `check_picture`; `ui.by`: `role_name`, `matches`.

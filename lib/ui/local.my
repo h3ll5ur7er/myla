@@ -1,0 +1,73 @@
+// A view's own state (MYLA-1474, D390 to D393, docs/Architecture/UI.md):
+// `local(name, initial) { (b) => view }` is a slot its element keeps, as
+// it keeps a scroll offset. The value is stored erased, as std.json's
+// `Json`, by element (`Interaction.slots`), and read back typed when the
+// matcher expands the view once its element is known (as `with_env`'s
+// views are made); a value that doesn't decode is the initial one. A
+// write is a request: the binding's action posts the element and the new
+// value to the runtime, which stores it after the event's actions and
+// matches the last views again, without `update` or `body` (as D387's
+// editing commands are carried out).
+
+import std.task as task
+from std.json import Json, ToJson, FromJson
+from .view import View, Kind, Action, view_of, no_action
+from .binding import Binding
+
+// A slot's view before it is matched (internal): its name, its first value
+// erased, and what makes its one child from the value stored and the way
+// to write a new one.
+pub struct LocalSpec {
+    name: str,
+    first: Json,
+    make: (Json, (Json) -> Action) -> View,
+}
+
+// Where a slot's writes go (internal): the runtime's queue of them (None
+// for a layout without a runtime: the writes do nothing).
+pub typealias SlotQueue = Option<task.Channel<(int, Json)>>
+
+// The kind's name: a slot named otherwise is another kind of element.
+pub fun local_tag(s: LocalSpec) -> str {
+    return "local:" + s.name
+}
+
+// Whether the tag `tag` is a slot's (the semantic tree passes over it).
+#test("local:open")[true]
+#test("vstack")[false]
+pub fun is_local_tag(tag: str) -> bool {
+    return tag.starts_with("local:")
+}
+
+// The view `build` makes of the slot `name`'s value, a `T` its element
+// keeps: `initial` until a write through the binding changes it, and again
+// once the element is gone (its key changed, its row scrolled away, it
+// left the tree). `name` tells slots of one element's place apart.
+pub fun local<T: ToJson + FromJson>(name: str, initial: T, build: (Binding<T>) -> View) -> View {
+    let first = initial.to_json()
+    return view_of(Kind.Local(LocalSpec { name: name, first: first, make: (j: Json, write: (Json) -> Action) => {
+        let value = match T.from_json(j) {
+            Ok(x) => x
+            Err(_) => initial
+        }
+        return build(Binding { value: value, set: (x: T) => write(x.to_json()) })
+    } }, []))
+}
+
+// The action that writes `j` into the slot of the element `eid` through
+// the queue `q`.
+pub fun slot_write(q: SlotQueue, eid: int, j: Json) -> Action {
+    let Some(ch) = q else {
+        return no_action()
+    }
+    return Action { fire: async () => {
+        let r = await ch.send((eid, j))
+    } }
+}
+
+// The child of the slot `s` of the element `eid`, from the value `stored`
+// (None: none yet, the first value), its writes posted to `q`.
+pub fun local_child(s: LocalSpec, eid: int, stored: Option<Json>, q: SlotQueue) -> View {
+    let make = s.make
+    return make(stored.unwrap_or(s.first), (j: Json) => slot_write(q, eid, j))
+}

@@ -438,6 +438,7 @@ impl Engine {
             Layer(spec, kids) => { return self.layer_size(spec, kids, e, p) }
             Dnd(_, kids) => { return self.dnd_size(kids, e, p) }
             Pane(pk, kids) => { return self.pane_size(pk, kids, e, p) }
+            Local(_, kids) => { return self.look_size(kids, e, p) }
         }
     }
 
@@ -708,6 +709,12 @@ impl Engine {
             Layer(spec, kids) => { let o = self.place_layer_view(v, spec, kids, env, cur, index, depth, inner_clip); role = o.role; label = o.label; value = o.value; handler = o.handler; focusable = o.focusable; pre.extend(o.ops) }
             Dnd(d, kids) => { let pc = self.place_dnd(v, d, kids, env, cur, index, depth + 1, inner_clip); role = pc.role; label = pc.label; value = pc.value; handler = pc.handler; focusable = pc.focusable; pre.extend(pc.ops) }
             Pane(pk, kids) => { let pc = self.place_pane(v, pk, kids, env, cur, index, depth + 1, inner_clip); role = pc.role; label = pc.label; value = pc.value; handler = pc.handler; focusable = pc.focusable; pre.extend(pc.ops) }
+            Local(_, kids) => {
+                // a slot's child takes its box, as a wrapper's does
+                for kid in kids {
+                    self.place(kid, env, cur, index, depth + 1, inner_clip)
+                }
+            }
             _ => {}
         }
         if let Some(t) = v.tap {

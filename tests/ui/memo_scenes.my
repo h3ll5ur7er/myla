@@ -3,14 +3,15 @@
 // a card of controls whose theme and font change around children that
 // stay the same, a page of every control, a text editor, a scroll view
 // mid-scroll, a long list, menus, a drag in flight, split panes, tabs
-// and a tree, and the environment read by a view. `pictures` compares the
-// pictures too (natively: memo_pictures_test.my).
+// and a tree, the environment read by a view, and views' own state in
+// slots. `pictures` compares the pictures too (natively:
+// memo_pictures_test.my).
 
 import std.num as num
 from std.window import Event, Key, modifiers
 import ui
 from ui import by, Model, Context, Job, View, Role, Font, vstack, hstack, zstack, text, button, divider, spacer, toggle, text_field, slider, circle, light, dark,
-    scroll_view, list, menu_button, item, separator, submenu, text_editor, with_env, split, tabs, tab, tree, markdown, span, rich_text
+    scroll_view, list, menu_button, item, separator, submenu, text_editor, with_env, split, tabs, tab, tree, markdown, span, rich_text, local
 from .memo_twin import Twin, twin
 from .scroll_model import rows, app_of
 from .dnd_model import board_app
@@ -478,3 +479,74 @@ pub async fun reader_scene(pictures: bool) {
     await t.press(by.id("tag"))
     await t.press(by.id("more"))
 }
+
+// ---- views' own state in slots ----------------------------------------------
+
+struct Folder {
+    count: int,
+}
+
+impl Model<str, ()> for Folder {
+    fun update(var self, msg: str, cx: Context<str, ()>) -> [Job] {
+        self.count += 1
+        return []
+    }
+
+    // A disclosure whose content changes the card's size, a draft typed
+    // into a slot and shown below it, a slot that changes a font: every
+    // change a write, the model untouched (MYLA-1474).
+    fun body(self, cx: Context<str, ()>) -> View {
+        let n = self.count
+        return vstack(spacing: 6, alignment: .Leading) {
+            text(f"{n} added")
+            button("Add", cx.send("add")).id("add")
+            local("open", false) { (open) =>
+                vstack(alignment: .Leading) {
+                    button(if open.value { "Less" } else { "More" }, open.set(!open.value)).id("more")
+                    if open.value {
+                        text("A sentence long enough to wrap in the card once it is shown")
+                        text(f"{n} added, again")
+                    }
+                }
+            }
+            local("draft", "") { (d) =>
+                vstack(alignment: .Leading) {
+                    text_field("Draft", d).id("draft")
+                    text(d.value + d.value)
+                }
+            }
+            local("big", false) { (big) =>
+                button("Big", big.set(!big.value)).id("big").font(if big.value { Font.Title } else { Font.Body })
+            }
+        }
+        .padding(8)
+        .frame(width: 220, alignment: .TopLeading)
+    }
+}
+
+// The picture painted where the damage said, against all of it painted
+// again: a slot's write must damage what it changed.
+fun whole_again(t: Twin<Folder, str, ()>, what: str) {
+    var on = t.on
+    let damaged = on.picture()
+    on.rt.full = true
+    if on.picture() != damaged {
+        panic(f"slots, after {what}: the picture painted where the damage said isn't the whole one")
+    }
+}
+
+pub async fun slots_scene(pictures: bool) {
+    var t = twin("slots", () => ui.test(Folder { count: 0 }, ()), pictures)
+    await t.press(by.id("more"))
+    if pictures { whole_again(t, "the disclosure opened") }
+    await t.type_into(by.id("draft"), "words")
+    if pictures { whole_again(t, "typing") }
+    await t.press(by.id("big"))
+    if pictures { whole_again(t, "a font from a slot") }
+    await t.press(by.id("add"))
+    await t.press(by.id("more"))
+    if pictures { whole_again(t, "the disclosure closed") }
+    await t.press(by.id("big"))
+    if pictures { whole_again(t, "the font back") }
+}
+
