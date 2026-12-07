@@ -1,0 +1,50 @@
+// A preview of views with state of their own (MYLA-1475, D398), which
+// tests/burn/test_preview.py drives through `myla preview`: each slot
+// starts at its initial value and keeps what the session's events write.
+// A view whose state a preview shows takes that state's first value as a
+// parameter (`opened`).
+
+import ui
+from ui import View, vstack, text, button, local
+
+// A disclosure, open at first when `opened`.
+pub fun disclosure(title: str, opened: bool, content: View) -> View {
+    return local("open", opened) { (open) =>
+        vstack(spacing: 4, alignment: .Leading) {
+            button(if open.value { "v " + title } else { "> " + title }, open.set(!open.value))
+                .id("toggle")
+            if open.value {
+                content
+            }
+        }
+    }
+}
+
+// A counter that keeps its own count.
+pub fun counter() -> View {
+    return local("count", 0) { (n) =>
+        button(f"pressed {n.value}", n.set(n.value + 1))
+            .id("count")
+    }
+}
+
+#preview("Closed", width: 200, height: 120)
+fun closed() -> View {
+    return vstack(spacing: 8, alignment: .Leading) {
+        disclosure("Details", false, text("the details").id("details"))
+        counter()
+    }
+    .padding(8)
+    .fill(alignment: .TopLeading)
+}
+
+#preview("Open", width: 200, height: 120)
+fun opened() -> View {
+    return disclosure("Details", true, text("the details").id("details"))
+        .padding(8)
+        .fill(alignment: .TopLeading)
+}
+
+fun main() {
+    print("slots")
+}

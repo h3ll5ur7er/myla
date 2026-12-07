@@ -44,8 +44,8 @@ pub fun no_element() -> Element {
 // Matches views with the last tree and numbers new elements (internal);
 // `gone` collects the last tree's elements that no view matched (D392:
 // what they kept goes with them). The slots' values by element (`slots`,
-// lent by the runtime), where their writes go, and the elements of the
-// slots it expanded (`locals`).
+// lent by the runtime), where their writes go, and the slots it expanded
+// with their first values (`locals`).
 pub struct Matcher {
     next: int,
     gone: [int],
@@ -55,7 +55,7 @@ pub struct Matcher {
     overlay: OverlayWorld,
     slots: [int: Json],
     slot_queue: SlotQueue,
-    locals: [int: bool],
+    locals: [int: Json],
 }
 
 pub fun matcher(next: int, marks: Marks) -> Matcher {
@@ -271,7 +271,7 @@ impl Matcher {
             Pane(_, _) => { v = self.pane_look(v, eid, inside) }
             Local(spec, _) => {
                 // the slot's value read back now that its element is known
-                self.locals[eid] = true
+                self.locals[eid] = spec.first
                 v = v.with_children([made(local_child(spec, eid, self.slots.get(eid), self.slot_queue), inside)])
             }
             _ => {}

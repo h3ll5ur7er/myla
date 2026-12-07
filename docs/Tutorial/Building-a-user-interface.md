@@ -310,6 +310,59 @@ A `vstack` of rows is cut off where the window ends. For more rows than fit, put
 
 Rows can be dragged: `.draggable("task", it.id)` on a row and `.drop_target(accepts: (p) => p.kind == "task", on_drop: (p, at) => cx.send(Msg.Move(p.text, i)))` on the place it goes make a drop a message like any other (`examples/ui_todo.my` reorders its rows so); a list reorders its own with `.reorderable(on_move: (key, to) => cx.send(Msg.Move(key, to)))`. For a window of several parts, `split { sidebar; detail }` puts a divider between two panes, `tabs(selection: b) { tab(v, "Title") { content } }` shows one of several, and `tree(roots, children, key) { (it) => row }` a list of nested items ([[Language/UI-library#drag-and-drop-uidnd]], [[Language/UI-library#split-panes-tabs-and-trees-uicontainers]]).
 
+## A view's own state
+
+Some state belongs to a view and to nobody else: whether a disclosure is open, a title's draft while it is being edited. The program never reads it, so it needs no field in the model, no message and no arm in `update`. `local(name, initial) { (b) => view }` gives a view a *slot* of its own, kept by its element as a list keeps a row's focus, and a `Binding` to it:
+
+```myla
+import ui
+from ui import by, Model, Context, Job, View, vstack, text, button, local
+
+fun disclosure(title: str, content: View) -> View {
+    return local("open", false) { (open) =>
+        vstack(alignment: .Leading) {
+            button(if open.value { "v " + title } else { "> " + title }, open.set(!open.value))
+            if open.value {
+                content
+            }
+        }
+    }
+}
+
+struct Notes {
+    body: str,
+}
+
+impl Model<(), ()> for Notes {
+    fun update(var self, msg: (), cx: Context<(), ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<(), ()>) -> View {
+        return disclosure("Notes", text(self.body))
+    }
+}
+
+#main
+async fun main() {
+    var app = ui.test(Notes { body: "Buy milk" }, ())
+    print(app.exists(by.text("Buy milk")))
+    await app.press(by.label("> Notes"))
+    print(app.exists(by.text("Buy milk")))
+    print(app.local<bool>(by.label("v Notes"), "open") == Some(true))
+}
+// output:
+// false
+// true
+// true
+```
+
+- The value's type is anything std.json encodes: numbers, `bool`, `str`, lists, `Option`, and your own structs and enums with `#derive(Json)` (`from std.json import Json`).
+- A write through the binding doesn't go through `update`: the window is matched again with the views it has, and `body` isn't asked.
+- A slot lives as long as its element ([[#lists-and-identity]]): another key resets it (`title_view(task).key(task.id)` starts each task's title unedited), a list's row scrolled out of view forgets it, and a view that leaves the window starts again when it comes back.
+- The rule: what the program, a job or another view reads or sets goes in the model, through `cx.bind`; what only the view's own actions change can be a slot.
+- In a test, read a slot's effect in the window first (`exists`, `find`); `app.local<T>(query, name)` reads the slot itself, the one around (or else inside) the element the query finds, and `app.set_local(query, name, value)` starts a view in a state. A preview starts every slot at its initial value, so a view whose state a preview should show takes that value as a parameter (`disclosure(title, opened: true, …)`).
+
 ## Background work: jobs
 
 `update` never waits: it can't `await`, and it isn't async. Work that takes time (a file, the network, a timer) is a `Job` that `update` returns, which the framework runs as a task of its own; its result comes back as a message. `cx.perform(f, to)` runs the async function `f` and posts `to(result)`:
@@ -565,4 +618,4 @@ It takes no parameters and returns a `View` or a `ui.Preview`; the title, `width
 
 ## What isn't there yet
 
-State that belongs to a view (the model holds everything for now), list rows of different heights and sections ([[MYLA-1226]]), formats other than text on the clipboard, animation, input methods and right-to-left text. [[Architecture/UI#what-it-doesnt-do-yet]] keeps the list.
+A list's sections ([[MYLA-1226]]), formats other than text on the clipboard, animation, input methods and right-to-left text. [[Architecture/UI#what-it-doesnt-do-yet]] keeps the list.

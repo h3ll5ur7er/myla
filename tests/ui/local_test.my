@@ -92,6 +92,7 @@ impl Model<PMsg, ()> for Page {
             }
         }
         .frame(width: 320, height: 240, alignment: .TopLeading)
+        .id("page")
     }
 }
 
@@ -140,6 +141,31 @@ async fun slots_of_four_types_in_one_window() {
     t.expect(app.exists(by.label("Source")))
     // the bool's slot untouched by the others
     t.expect(app.exists(by.label("> Details")))
+}
+
+#test
+async fun the_driver_reads_a_slot_around_or_inside_an_element() {
+    var app = page()
+    // the initial value until a write
+    t.expect(app.local<bool>(by.label("> Details"), "disclosure") == Some(false))
+    await app.press(by.label("> Details"))
+    t.expect(app.local<bool>(by.label("v Details"), "disclosure") == Some(true))
+    t.expect(app.local<Edit>(by.label("Plan"), "title") == Some(Edit { editing: false, draft: "" }))
+    // the first inside the element found
+    t.expect(app.local<Mode>(by.id("page"), "mode") == Some(Mode.Rendered))
+    // no such slot, or not of that type
+    t.expect(app.local<bool>(by.label("Add"), "disclosure") == None)
+    t.expect(app.local<int>(by.label("v Details"), "disclosure") == None)
+}
+
+#test
+async fun the_driver_sets_a_slot_up() {
+    var app = page()
+    app.set_local(by.label("Plan"), "title", Edit { editing: true, draft: "Draft" })
+    t.expect_eq(app.find(by.id("draft")).value, "Draft")
+    app.set_local(by.id("page"), "mode", Mode.Source)
+    t.expect(app.exists(by.label("Source")))
+    t.expect_eq(app.rt.bodies, 1)
 }
 
 #test

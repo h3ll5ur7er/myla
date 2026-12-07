@@ -11,6 +11,7 @@ import std.png as png
 import std.image as image
 import std.process as process
 import std.test as stdtest
+from std.json import Json, ToJson, FromJson
 from std.task import Group
 import std.window as window
 from std.window import Window, Event, Key, Button, Modifiers, Cursor, no_modifiers
@@ -204,6 +205,56 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
         if shift {
             await self.send(Event.Key(Key.Shift, no_modifiers(), false))
         }
+    }
+
+    // The slot `name` (`local`, MYLA-1475, D398) around the element `q`
+    // finds (its own view's, the nearest enclosing it), else the first
+    // inside it: its value now (the initial one until a write) as a `T`;
+    // None when there is no such slot or its value isn't a `T`. For what a
+    // test can't read in the semantic tree.
+    fun local<T: FromJson>(var self, q: Query, name: str) -> Option<T> {
+        let eid = self.slot_of(q, name)
+        if eid == 0 {
+            return None
+        }
+        let j = match self.rt.ui.slots.get(eid) {
+            Some(x) => x
+            None => self.rt.ui.locals[eid]
+        }
+        return T.from_json(j).ok()
+    }
+
+    // The slot `name` around the element `q` finds (as `local` finds it)
+    // set to `v`, as a write through its binding would: a test starts a
+    // view in a state of its own. A failure when there is no such slot.
+    fun set_local<T: ToJson>(var self, q: Query, name: str, v: T) {
+        let eid = self.slot_of(q, name)
+        if eid == 0 {
+            stdtest.fail(f"no slot '{name}' around or inside what {q} matches")
+        }
+        self.rt.ui.slots[eid] = v.to_json()
+        self.rt.look_dirty = true
+    }
+
+    // The element of the slot `name` around (else inside) the one element
+    // `q` matches; 0 for none.
+    fun slot_of(var self, q: Query, name: str) -> int {
+        let at = self.find(q).node
+        let tag = "local:" + name
+        let ns = self.rt.nodes
+        var i = at
+        while i >= 0 {
+            if ns[i].tag == tag {
+                return ns[i].eid
+            }
+            i = ns[i].parent
+        }
+        for j in at..ns[at].end + 1 {
+            if ns[j].tag == tag {
+                return ns[j].eid
+            }
+        }
+        return 0
     }
 
     // The selection of the element `q`: its anchor and caret as byte

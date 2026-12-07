@@ -438,9 +438,11 @@ The faces lib/ui draws text with ([[MYLA-1283]], [[MYLA-1331]], [[Architecture/U
 | `clipboard() -> str`, `set_clipboard(t: str)` | `async`: the clipboard of the driver's headless window, read or set as another program would ([[MYLA-1215]]) |
 | `clipboard_window() -> Window`, `share_clipboard(w: Window)` | The window holding the app's clipboard; the clipboard shared with another's (`b.share_clipboard(a.clipboard_window())`: a copy in one pastes in the other) |
 | `cursor() -> Cursor` | The pointer's shape now, std.window's `Cursor` ([[MYLA-1219]]): what the window was given |
+| `local<T: FromJson>(q: Query, name: str) -> Option<T>` | The slot `name` ([[#a-views-own-state-uilocal]], D398) around the element `q` finds (the nearest enclosing it), else the first inside it: its value now, the initial one until a write; None for no such slot or a value that isn't a `T`. For what a test can't read in the tree |
+| `set_local<T: ToJson>(q: Query, name: str, v: T)` | That slot set to `v`, as a write through its binding would (the views matched again, no `body`): a test starts a view in a state; a failure without such a slot |
 | `expect_picture(path: str)` | The picture compared with the PNG at `path`; a failure, with `<path>.new.png` and `<path>.diff.png` written, when it differs or is missing; `MYLA_PIN_PICTURES=1` accepts. Natively (`myla test --native`): painting interpreted takes seconds |
 
-Also `remake()`, `fresh()` (internal). `struct TestApp<S, M, D>`'s fields are internal.
+Also `remake()`, `fresh()`, `slot_of(q, name)` (the slot's element, 0 for none) (internal). `struct TestApp<S, M, D>`'s fields are internal.
 
 | `ui.by` | Matches |
 | --- | --- |
@@ -451,7 +453,7 @@ Also `remake()`, `fresh()` (internal). `struct TestApp<S, M, D>`'s fields are in
 | `within(outer: Query, inner: Query) -> Query` | What `inner` matches inside an element `outer` matches |
 | `struct Query` | A query (fields internal); prints as it was written (`impl Format`, `format`): `by.label("+")` |
 
-`struct Semantic { role: Role, tag: str, label: str, value: str, id: str, rect: Rect, depth: int, disabled: bool, focused: bool, pressed: bool, hovered: bool, selection: (int, int), selected: str }` (in `ui.events`) is an element as a test sees it; `selection` a field's or an editor's anchor and caret as byte offsets in its value ((-1, -1): none, and for rich text), `selected` the text selected, its first 1,000 bytes (a field's, an editor's `textarea`, a paragraph's, a `markdown` page's `rows`), which `tree()` shows as `selected "…"`. `tree_text(ss: [Semantic]) -> str` writes a tree as `tree()` does; `semantics_of(nodes: [Node], ui: Interaction) -> [Semantic]` is the tree with the selections (`semantics_with(nodes, marks, sel)` with a function of each node).
+`struct Semantic { role: Role, tag: str, label: str, value: str, id: str, rect: Rect, depth: int, disabled: bool, focused: bool, pressed: bool, hovered: bool, selection: (int, int), selected: str, node: int }` (in `ui.events`) is an element as a test sees it (`node`, its node's index in the display list, is internal); `selection` a field's or an editor's anchor and caret as byte offsets in its value ((-1, -1): none, and for rich text), `selected` the text selected, its first 1,000 bytes (a field's, an editor's `textarea`, a paragraph's, a `markdown` page's `rows`), which `tree()` shows as `selected "…"`. `tree_text(ss: [Semantic]) -> str` writes a tree as `tree()` does; `semantics_of(nodes: [Node], ui: Interaction) -> [Semantic]` is the tree with the selections (`semantics_with(nodes, marks, sel)` with a function of each node).
 
 ## Previews: `ui.preview` and `ui.host`
 
@@ -462,7 +464,8 @@ A function marked `#preview` ([[Language/Attributes-and-testing#preview]], [[MYL
 | `struct Preview { theme: Option<Theme>, width: int, height: int, scale: float, run: async (Session) -> () }` | A model and its dependencies, erased: `run` runs the model's app loop for a host; the rest is what the preview asks for (0: the host's choice) |
 | `preview<S: Model<M, D>, M, D>(model: S, deps: D) -> Preview` | The preview of a model: the whole app loop runs, controls work, jobs run |
 | `preview_with<S: Model<M, D>, M, D>(model: S, deps: D, first: [M]) -> Preview` | The same, `first` applied before the first frame (a job the model starts at once) |
-| `preview_view(v: View) -> Preview` | A view in a model that does nothing: drawn, hover and focus work. `myla preview` wraps a `#preview` that returns a `View` in it |
+| `preview_view(v: View) -> Preview` | A view in a model that does nothing: drawn, hover and focus work, and slots ([[#a-views-own-state-uilocal]]) keep what its events write. `myla preview` wraps a `#preview` that returns a `View` in it |
+| (slots) | Every slot of a preview starts at its initial value and keeps what the session's events write; a new session starts again (D398). A view whose state a preview shows takes that state's first value as a parameter |
 | `p.theme(t: Theme)`, `p.size(w: int, h: int)`, `p.scale(k: float)` | Each a `Preview` changed: its own theme (the host's theme picker leaves it), size in points, scale. A `#preview`'s `width:`, `height:` and `scale:` come before `size` and `scale` |
 
 What a host gives a preview and gets back, in `ui.preview` (not in the facade):

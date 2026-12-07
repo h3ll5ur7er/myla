@@ -51,11 +51,11 @@ pub struct Interaction {
     // window when it changes
     cursor: Cursor,
     // the views' own state (MYLA-1474): the slots' values by element, the
-    // queue their writes come through (the runtime's), and the elements
-    // of the slots the last match expanded
+    // queue their writes come through (the runtime's), and the slots the
+    // last match expanded, with their first values
     slots: [int: Json],
     slot_queue: SlotQueue,
-    locals: [int: bool],
+    locals: [int: Json],
 }
 
 pub fun interaction() -> Interaction {
@@ -833,6 +833,9 @@ pub struct Semantic {
     hovered: bool,
     selection: (int, int),
     selected: str,
+    // its node's index in the frame's display list (internal: the test
+    // driver finds what is around an element through it)
+    node: int,
 }
 
 // The semantic tree of a frame's nodes, in order: hidden nodes left out,
@@ -878,7 +881,7 @@ pub fun semantics_with(nodes: [Node], marks: Marks, sel: (Node) -> ((int, int), 
         out.push(Semantic { role: n.role, tag: n.tag, label: n.label, value: n.value, id: id, rect: n.rect, depth: d,
                             disabled: n.disabled, focused: marks.focused == n.eid && n.eid > 0,
                             pressed: marks.pressed == n.eid && n.eid > 0, hovered: marks.hovered == n.eid && n.eid > 0,
-                            selection: range, selected: picked })
+                            selection: range, selected: picked, node: i })
         if hides_inside(n.role) {
             skip_until = n.end
         }
