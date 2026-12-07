@@ -6,12 +6,14 @@ Links in the early entries point at the design documents in [[Archive]], where t
 
 ## Adding a decision
 
-Add a row at the top with the next number (D399, …; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D401, …; D399 and D400 (private fields, 2026-12-07) are proposed; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
 | # | Date | Decision | Changed by |
 | --- | --- | --- | --- |
+| [D400](#d400) | 2026-12-07 | A file is of the package its path is under |  |
+| [D399](#d399) | 2026-12-07 | The test harness's helpers reach `priv` fields by their reserved names |  |
 | [D398](#d398) | 2026-12-07 | `ui.test` reads slots; previews start them at their initial values |  |
 | [D397](#d397) | 2026-12-07 | No `view` declaration for now |  |
 | [D396](#d396) | 2026-12-07 | No `Any`, cell primitive or trait objects for the GUI's state |  |
@@ -400,6 +402,24 @@ Add a row at the top with the next number (D399, …; D390 to D398 (a view's own
 | [D1](#d1) | 2026-06-26 | v0.0 is statically typed, statement-oriented, value-semantics structs, … |  |
 
 ## December 2026
+
+<a id="d400"></a>
+### D400: A file is of the package its path is under
+
+*2026-12-07*
+
+**Decision.** *(proposed)* A file is of the package its path is under, the entry file included: std and ui are the library root's folders, each `--package` its directory (the innermost wins), and the program is every other module ([[MYLA-1480]])
+
+**Rationale.** `myla check` or `myla test` of a library's own file must reach that library's `priv` members; files beside `std/` and `ui/` under the library root are a program's
+
+<a id="d399"></a>
+### D399: The test harness's helpers reach `priv` fields by their reserved names
+
+*2026-12-07*
+
+**Decision.** *(proposed)* The native test harness's generated helpers (`__myla_eq_*`, `__myla_repr_*`, `__myla_shown_*`) read `priv` fields, and names starting with `__myla_` become the toolchain's ([[MYLA-1480]], [[MYLA-1485]])
+
+**Rationale.** A failing case must report a value whole under `myla test` and `--native` alike; until the names are reserved a program's own function of such a name passes too
 
 <a id="d398"></a>
 ### D398: `ui.test` reads slots; previews start them at their initial values
