@@ -56,6 +56,10 @@
           "named": true
         },
         {
+          "type": "implicit_variant",
+          "named": true
+        },
+        {
           "type": "index_expression",
           "named": true
         },
@@ -171,6 +175,10 @@
           "named": true
         },
         {
+          "type": "implicit_variant",
+          "named": true
+        },
+        {
           "type": "index_expression",
           "named": true
         },
@@ -254,6 +262,125 @@
     }
   },
   {
+    "type": "attr_args",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "await_expression",
+          "named": true
+        },
+        {
+          "type": "binary_expression",
+          "named": true
+        },
+        {
+          "type": "boolean",
+          "named": true
+        },
+        {
+          "type": "call_expression",
+          "named": true
+        },
+        {
+          "type": "cast_expression",
+          "named": true
+        },
+        {
+          "type": "char",
+          "named": true
+        },
+        {
+          "type": "field_expression",
+          "named": true
+        },
+        {
+          "type": "float",
+          "named": true
+        },
+        {
+          "type": "fstring",
+          "named": true
+        },
+        {
+          "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "if_expr",
+          "named": true
+        },
+        {
+          "type": "implicit_variant",
+          "named": true
+        },
+        {
+          "type": "index_expression",
+          "named": true
+        },
+        {
+          "type": "integer",
+          "named": true
+        },
+        {
+          "type": "lambda",
+          "named": true
+        },
+        {
+          "type": "list",
+          "named": true
+        },
+        {
+          "type": "map",
+          "named": true
+        },
+        {
+          "type": "match_expr",
+          "named": true
+        },
+        {
+          "type": "named_argument",
+          "named": true
+        },
+        {
+          "type": "paren_expression",
+          "named": true
+        },
+        {
+          "type": "self",
+          "named": true
+        },
+        {
+          "type": "string",
+          "named": true
+        },
+        {
+          "type": "struct_literal",
+          "named": true
+        },
+        {
+          "type": "try_expression",
+          "named": true
+        },
+        {
+          "type": "tuple",
+          "named": true
+        },
+        {
+          "type": "unary_expression",
+          "named": true
+        },
+        {
+          "type": "unit",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "attribute",
     "named": true,
     "fields": {},
@@ -261,6 +388,10 @@
       "multiple": true,
       "required": true,
       "types": [
+        {
+          "type": "attr_args",
+          "named": true
+        },
         {
           "type": "expr_list",
           "named": true
@@ -314,6 +445,10 @@
         },
         {
           "type": "if_expr",
+          "named": true
+        },
+        {
+          "type": "implicit_variant",
           "named": true
         },
         {
@@ -428,6 +563,10 @@
           "named": true
         },
         {
+          "type": "implicit_variant",
+          "named": true
+        },
+        {
           "type": "index_expression",
           "named": true
         },
@@ -536,6 +675,10 @@
         },
         {
           "type": "if_expr",
+          "named": true
+        },
+        {
+          "type": "implicit_variant",
           "named": true
         },
         {
@@ -705,6 +848,10 @@
           "named": true
         },
         {
+          "type": "implicit_variant",
+          "named": true
+        },
+        {
           "type": "index_expression",
           "named": true
         },
@@ -841,6 +988,10 @@
           "named": true
         },
         {
+          "type": "implicit_variant",
+          "named": true
+        },
+        {
           "type": "index_expression",
           "named": true
         },
@@ -862,6 +1013,10 @@
         },
         {
           "type": "match_expr",
+          "named": true
+        },
+        {
+          "type": "named_argument",
           "named": true
         },
         {
@@ -908,6 +1063,10 @@
       "required": true,
       "types": [
         {
+          "type": "block",
+          "named": true
+        },
+        {
           "type": "boolean",
           "named": true
         },
@@ -941,6 +1100,10 @@
         },
         {
           "type": "if_expr",
+          "named": true
+        },
+        {
+          "type": "implicit_variant",
           "named": true
         },
         {
@@ -1048,6 +1211,10 @@
         },
         {
           "type": "if_expr",
+          "named": true
+        },
+        {
+          "type": "implicit_variant",
           "named": true
         },
         {
@@ -1192,6 +1359,10 @@
         },
         {
           "type": "if_expr",
+          "named": true
+        },
+        {
+          "type": "implicit_variant",
           "named": true
         },
         {
@@ -1344,6 +1515,173 @@
     }
   },
   {
+    "type": "element_block",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "assignment",
+          "named": true
+        },
+        {
+          "type": "async_let",
+          "named": true
+        },
+        {
+          "type": "await_expression",
+          "named": true
+        },
+        {
+          "type": "become_stmt",
+          "named": true
+        },
+        {
+          "type": "binary_expression",
+          "named": true
+        },
+        {
+          "type": "boolean",
+          "named": true
+        },
+        {
+          "type": "break_stmt",
+          "named": true
+        },
+        {
+          "type": "call_expression",
+          "named": true
+        },
+        {
+          "type": "cast_expression",
+          "named": true
+        },
+        {
+          "type": "char",
+          "named": true
+        },
+        {
+          "type": "continue_stmt",
+          "named": true
+        },
+        {
+          "type": "defer_stmt",
+          "named": true
+        },
+        {
+          "type": "field_expression",
+          "named": true
+        },
+        {
+          "type": "float",
+          "named": true
+        },
+        {
+          "type": "for_stmt",
+          "named": true
+        },
+        {
+          "type": "fstring",
+          "named": true
+        },
+        {
+          "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "if_expr",
+          "named": true
+        },
+        {
+          "type": "if_stmt",
+          "named": true
+        },
+        {
+          "type": "implicit_variant",
+          "named": true
+        },
+        {
+          "type": "index_expression",
+          "named": true
+        },
+        {
+          "type": "integer",
+          "named": true
+        },
+        {
+          "type": "lambda",
+          "named": true
+        },
+        {
+          "type": "let_else",
+          "named": true
+        },
+        {
+          "type": "list",
+          "named": true
+        },
+        {
+          "type": "list_if",
+          "named": true
+        },
+        {
+          "type": "map",
+          "named": true
+        },
+        {
+          "type": "match_expr",
+          "named": true
+        },
+        {
+          "type": "paren_expression",
+          "named": true
+        },
+        {
+          "type": "return_stmt",
+          "named": true
+        },
+        {
+          "type": "self",
+          "named": true
+        },
+        {
+          "type": "string",
+          "named": true
+        },
+        {
+          "type": "struct_literal",
+          "named": true
+        },
+        {
+          "type": "try_expression",
+          "named": true
+        },
+        {
+          "type": "tuple",
+          "named": true
+        },
+        {
+          "type": "unary_expression",
+          "named": true
+        },
+        {
+          "type": "unit",
+          "named": true
+        },
+        {
+          "type": "var_decl",
+          "named": true
+        },
+        {
+          "type": "while_stmt",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "enum_decl",
     "named": true,
     "fields": {},
@@ -1421,6 +1759,10 @@
         },
         {
           "type": "if_expr",
+          "named": true
+        },
+        {
+          "type": "implicit_variant",
           "named": true
         },
         {
@@ -1566,6 +1908,10 @@
           "named": true
         },
         {
+          "type": "implicit_variant",
+          "named": true
+        },
+        {
           "type": "index_expression",
           "named": true
         },
@@ -1670,6 +2016,10 @@
         },
         {
           "type": "if_expr",
+          "named": true
+        },
+        {
+          "type": "implicit_variant",
           "named": true
         },
         {
@@ -1851,6 +2201,10 @@
           "named": true
         },
         {
+          "type": "implicit_variant",
+          "named": true
+        },
+        {
           "type": "index_expression",
           "named": true
         },
@@ -1959,6 +2313,10 @@
         },
         {
           "type": "if_expr",
+          "named": true
+        },
+        {
+          "type": "implicit_variant",
           "named": true
         },
         {
@@ -2252,6 +2610,10 @@
           "named": true
         },
         {
+          "type": "implicit_variant",
+          "named": true
+        },
+        {
           "type": "index_expression",
           "named": true
         },
@@ -2375,6 +2737,10 @@
           "named": true
         },
         {
+          "type": "implicit_variant",
+          "named": true
+        },
+        {
           "type": "index_expression",
           "named": true
         },
@@ -2479,6 +2845,21 @@
         },
         {
           "type": "unit_type",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "implicit_variant",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": false,
+      "required": true,
+      "types": [
+        {
+          "type": "identifier",
           "named": true
         }
       ]
@@ -2595,6 +2976,10 @@
         },
         {
           "type": "if_expr",
+          "named": true
+        },
+        {
+          "type": "implicit_variant",
           "named": true
         },
         {
@@ -2717,6 +3102,10 @@
           "named": true
         },
         {
+          "type": "implicit_variant",
+          "named": true
+        },
+        {
           "type": "index_expression",
           "named": true
         },
@@ -2829,6 +3218,10 @@
         },
         {
           "type": "if_expr",
+          "named": true
+        },
+        {
+          "type": "implicit_variant",
           "named": true
         },
         {
@@ -2990,6 +3383,10 @@
           "named": true
         },
         {
+          "type": "implicit_variant",
+          "named": true
+        },
+        {
           "type": "index_expression",
           "named": true
         },
@@ -3133,6 +3530,10 @@
           "named": true
         },
         {
+          "type": "implicit_variant",
+          "named": true
+        },
+        {
           "type": "index_expression",
           "named": true
         },
@@ -3265,6 +3666,260 @@
         },
         {
           "type": "if_expr",
+          "named": true
+        },
+        {
+          "type": "implicit_variant",
+          "named": true
+        },
+        {
+          "type": "index_expression",
+          "named": true
+        },
+        {
+          "type": "integer",
+          "named": true
+        },
+        {
+          "type": "lambda",
+          "named": true
+        },
+        {
+          "type": "list",
+          "named": true
+        },
+        {
+          "type": "list_for",
+          "named": true
+        },
+        {
+          "type": "list_if",
+          "named": true
+        },
+        {
+          "type": "map",
+          "named": true
+        },
+        {
+          "type": "match_expr",
+          "named": true
+        },
+        {
+          "type": "paren_expression",
+          "named": true
+        },
+        {
+          "type": "self",
+          "named": true
+        },
+        {
+          "type": "string",
+          "named": true
+        },
+        {
+          "type": "struct_literal",
+          "named": true
+        },
+        {
+          "type": "try_expression",
+          "named": true
+        },
+        {
+          "type": "tuple",
+          "named": true
+        },
+        {
+          "type": "unary_expression",
+          "named": true
+        },
+        {
+          "type": "unit",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "list_for",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "await_expression",
+          "named": true
+        },
+        {
+          "type": "binary_expression",
+          "named": true
+        },
+        {
+          "type": "bind_tuple",
+          "named": true
+        },
+        {
+          "type": "boolean",
+          "named": true
+        },
+        {
+          "type": "call_expression",
+          "named": true
+        },
+        {
+          "type": "cast_expression",
+          "named": true
+        },
+        {
+          "type": "char",
+          "named": true
+        },
+        {
+          "type": "element_block",
+          "named": true
+        },
+        {
+          "type": "field_expression",
+          "named": true
+        },
+        {
+          "type": "float",
+          "named": true
+        },
+        {
+          "type": "fstring",
+          "named": true
+        },
+        {
+          "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "if_expr",
+          "named": true
+        },
+        {
+          "type": "implicit_variant",
+          "named": true
+        },
+        {
+          "type": "index_expression",
+          "named": true
+        },
+        {
+          "type": "integer",
+          "named": true
+        },
+        {
+          "type": "lambda",
+          "named": true
+        },
+        {
+          "type": "list",
+          "named": true
+        },
+        {
+          "type": "map",
+          "named": true
+        },
+        {
+          "type": "match_expr",
+          "named": true
+        },
+        {
+          "type": "paren_expression",
+          "named": true
+        },
+        {
+          "type": "self",
+          "named": true
+        },
+        {
+          "type": "string",
+          "named": true
+        },
+        {
+          "type": "struct_literal",
+          "named": true
+        },
+        {
+          "type": "try_expression",
+          "named": true
+        },
+        {
+          "type": "tuple",
+          "named": true
+        },
+        {
+          "type": "unary_expression",
+          "named": true
+        },
+        {
+          "type": "unit",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "list_if",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "await_expression",
+          "named": true
+        },
+        {
+          "type": "binary_expression",
+          "named": true
+        },
+        {
+          "type": "boolean",
+          "named": true
+        },
+        {
+          "type": "call_expression",
+          "named": true
+        },
+        {
+          "type": "cast_expression",
+          "named": true
+        },
+        {
+          "type": "char",
+          "named": true
+        },
+        {
+          "type": "element_block",
+          "named": true
+        },
+        {
+          "type": "field_expression",
+          "named": true
+        },
+        {
+          "type": "float",
+          "named": true
+        },
+        {
+          "type": "fstring",
+          "named": true
+        },
+        {
+          "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "if_expr",
+          "named": true
+        },
+        {
+          "type": "implicit_variant",
           "named": true
         },
         {
@@ -3433,6 +4088,10 @@
           "named": true
         },
         {
+          "type": "implicit_variant",
+          "named": true
+        },
+        {
           "type": "index_expression",
           "named": true
         },
@@ -3587,6 +4246,10 @@
           "named": true
         },
         {
+          "type": "implicit_variant",
+          "named": true
+        },
+        {
           "type": "index_expression",
           "named": true
         },
@@ -3723,6 +4386,10 @@
         },
         {
           "type": "if_expr",
+          "named": true
+        },
+        {
+          "type": "implicit_variant",
           "named": true
         },
         {
@@ -3882,6 +4549,121 @@
     }
   },
   {
+    "type": "named_argument",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "await_expression",
+          "named": true
+        },
+        {
+          "type": "binary_expression",
+          "named": true
+        },
+        {
+          "type": "boolean",
+          "named": true
+        },
+        {
+          "type": "call_expression",
+          "named": true
+        },
+        {
+          "type": "cast_expression",
+          "named": true
+        },
+        {
+          "type": "char",
+          "named": true
+        },
+        {
+          "type": "field_expression",
+          "named": true
+        },
+        {
+          "type": "float",
+          "named": true
+        },
+        {
+          "type": "fstring",
+          "named": true
+        },
+        {
+          "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "if_expr",
+          "named": true
+        },
+        {
+          "type": "implicit_variant",
+          "named": true
+        },
+        {
+          "type": "index_expression",
+          "named": true
+        },
+        {
+          "type": "integer",
+          "named": true
+        },
+        {
+          "type": "lambda",
+          "named": true
+        },
+        {
+          "type": "list",
+          "named": true
+        },
+        {
+          "type": "map",
+          "named": true
+        },
+        {
+          "type": "match_expr",
+          "named": true
+        },
+        {
+          "type": "paren_expression",
+          "named": true
+        },
+        {
+          "type": "self",
+          "named": true
+        },
+        {
+          "type": "string",
+          "named": true
+        },
+        {
+          "type": "struct_literal",
+          "named": true
+        },
+        {
+          "type": "try_expression",
+          "named": true
+        },
+        {
+          "type": "tuple",
+          "named": true
+        },
+        {
+          "type": "unary_expression",
+          "named": true
+        },
+        {
+          "type": "unit",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "named_type",
     "named": true,
     "fields": {},
@@ -4031,6 +4813,10 @@
           "named": true
         },
         {
+          "type": "implicit_variant",
+          "named": true
+        },
+        {
           "type": "index_expression",
           "named": true
         },
@@ -4163,6 +4949,10 @@
         },
         {
           "type": "if_expr",
+          "named": true
+        },
+        {
+          "type": "implicit_variant",
           "named": true
         },
         {
@@ -4369,6 +5159,10 @@
           "named": true
         },
         {
+          "type": "implicit_variant",
+          "named": true
+        },
+        {
           "type": "index_expression",
           "named": true
         },
@@ -4486,6 +5280,10 @@
         },
         {
           "type": "if_expr",
+          "named": true
+        },
+        {
+          "type": "implicit_variant",
           "named": true
         },
         {
@@ -4707,6 +5505,10 @@
           "named": true
         },
         {
+          "type": "implicit_variant",
+          "named": true
+        },
+        {
           "type": "index_expression",
           "named": true
         },
@@ -4807,6 +5609,10 @@
         },
         {
           "type": "if_expr",
+          "named": true
+        },
+        {
+          "type": "implicit_variant",
           "named": true
         },
         {
@@ -5108,6 +5914,10 @@
           "named": true
         },
         {
+          "type": "implicit_variant",
+          "named": true
+        },
+        {
           "type": "index_expression",
           "named": true
         },
@@ -5244,6 +6054,10 @@
         },
         {
           "type": "if_expr",
+          "named": true
+        },
+        {
+          "type": "implicit_variant",
           "named": true
         },
         {
@@ -5445,6 +6259,10 @@
         },
         {
           "type": "if_expr",
+          "named": true
+        },
+        {
+          "type": "implicit_variant",
           "named": true
         },
         {

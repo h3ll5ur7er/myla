@@ -1,0 +1,2 @@
+(fun "total" [(param "xs" (ltype (tref "int" [])))] (tref "int" []) (block [(vardecl "var" "t" nil (int 0 nil false)) (for "x" nil nil (block [(assign (name "t") (binary "+" (name "t") (name "x")))]) (name "xs")) (return (name "t"))]) [] [] nil false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (name "total") [(binary "%block" (hole) (lambda [] nil (block [(exprstmt (int 1 nil false)) (exprstmt (str "two"))])))])]))]) [] [] nil false)

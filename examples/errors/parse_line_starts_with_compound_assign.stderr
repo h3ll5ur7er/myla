@@ -1,0 +1,5 @@
+parse error: expected an expression, found '+'
+  --> examples/errors/parse_line_starts_with_compound_assign.my:8:9
+  |
+8 |         += 1
+  |         ^

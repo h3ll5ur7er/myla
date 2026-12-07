@@ -1,0 +1,5 @@
+runtime error: to_radix: radix 37 is not between 2 and 36
+  --> examples/errors/runtime_num_at_the_caller.my:9:25
+  |
+9 |     let s = num.to_radix(255, 37)
+  |             ^^^^^^^^^^^^^^^^^^^^^

@@ -1,0 +1,10 @@
+//~ runtime error: with_limits: header_bytes -1 is negative
+//~ native: runtime error: with_limits: header_bytes -1 is negative
+//~ span: http.request("GET", "http://localhost/").with_limits(-1, 0)
+// A mistake in the call of std.http points at the call, not into the
+// library (`#track_caller`, MYLA-628).
+import std.http as http
+
+fun main() {
+    let r = http.request("GET", "http://localhost/").with_limits(-1, 0)
+}

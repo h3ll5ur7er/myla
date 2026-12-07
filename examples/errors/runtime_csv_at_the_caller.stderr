@@ -1,0 +1,5 @@
+runtime error: std.csv: the delimiter must be ASCII and neither '"' nor a line end
+  --> examples/errors/runtime_csv_at_the_caller.my:9:27
+  |
+9 |     let r = csv.parse_with("a", '\n')
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^

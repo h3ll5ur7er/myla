@@ -14,7 +14,7 @@
 
 from .util import escape
 from .tokens import SrcSpan, no_span
-from .parser import expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of  // AST values for #test cases (MYLA-184)
+from .parser import expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of, decl_of  // AST values for #test cases (MYLA-184)
 
 // --- types ---------------------------------------------------------------
 
@@ -104,6 +104,8 @@ pub enum BindElem {
 }
 
 // The elements of a destructuring binding (always a tuple at the top).
+#test(BindElem.BWild)[[BindElem.BWild]] // a lone element is a one-element list
+#test(BindElem.BTuple([BindElem.BWild, BindElem.BName("b", 1, 9, no_span())], 1, 5, no_span()))[[BindElem.BWild, BindElem.BName("b", 1, 9, no_span())]]
 pub fun bind_elems(b: BindElem) -> [BindElem] {
     return match b {
         BindElem.BTuple(es, l, c, sp) => es,
@@ -318,14 +320,18 @@ pub fun dump_type(t: TypeExpr) -> str {
     }
 }
 
+#test(FieldInit { line: 1, col: 5, sp: no_span(), name: "x", value: expr_of("1") })["(finit \"x\" (int 1 nil false))"]
 fun dump_finit(f: FieldInit) -> str {
     return format("(finit {} {})", sstr(f.name), dump_expr(f.value))
 }
 
+#test(MapEntry { key: expr_of("\"k\""), value: expr_of("v") })["(pair (str \"k\") (name \"v\"))"]
 fun dump_pair(e: MapEntry) -> str {
     return format("(pair {} {})", dump_expr(e.key), dump_expr(e.value))
 }
 
+#test(Param { line: 1, col: 1, sp: no_span(), name: "x", ty: Some(type_expr_of("int")), default: None })["(param \"x\" (tref \"int\" []))"]
+#test(Param { line: 1, col: 1, sp: no_span(), name: "x", ty: None, default: Some(expr_of("1")) })["(param \"x\" nil)"] // a default isn't dumped
 fun dump_param(p: Param) -> str {
     return format("(param {} {})", sstr(p.name), opt_type(p.ty))
 }
@@ -340,6 +346,8 @@ fun dump_eb(b: ExprOrBlock) -> str {
     }
 }
 
+#test(MatchArm { line: 1, col: 1, sp: no_span(), pattern: pattern_of("_"), guard: None, body: ExprOrBlock.EB_Expr(expr_of("1")) })["(arm (pwild) nil (int 1 nil false))"]
+#test(MatchArm { line: 1, col: 1, sp: no_span(), pattern: pattern_of("v"), guard: Some(expr_of("c")), body: ExprOrBlock.EB_Block(block_of("{ }")) })["(arm (pbind \"v\") (name \"c\") (block []))"]
 fun dump_arm(a: MatchArm) -> str {
     let g = match a.guard {
         Some(e) => dump_expr(e),
@@ -387,6 +395,7 @@ pub fun dump_expr(e: Expr) -> str {
     }
 }
 
+#test(FieldPat { line: 1, col: 1, sp: no_span(), name: "x", pattern: pattern_of("0") })["(fpat \"x\" (plit (int 0 nil false)))"]
 fun dump_fpat(fp: FieldPat) -> str {
     return format("(fpat {} {})", sstr(fp.name), dump_pattern(fp.pattern))
 }
@@ -404,6 +413,7 @@ pub fun dump_pattern(p: Pattern) -> str {
     }
 }
 
+#test(BindElem.BTuple([BindElem.BName("a", 1, 6, no_span()), BindElem.BTuple([BindElem.BWild], 1, 9, no_span())], 1, 5, no_span()))["(btuple [(bname \"a\") (btuple [(bwild)])])"]
 fun dump_bindelem(b: BindElem) -> str {
     return match b {
         BindElem.BName(n, l, c, sp) => format("(bname {})", sstr(n)),
@@ -412,6 +422,8 @@ fun dump_bindelem(b: BindElem) -> str {
     }
 }
 
+#test(ElseTail.ElseBlock(block_of("{ }")))["(block [])"]
+#test(ElseTail.ElseIf(stmt_of("if b { }")))["(if (name \"b\") (block []) nil)"]
 fun dump_else(t: ElseTail) -> str {
     return match t {
         ElseTail.ElseBlock(b) => dump_block(b),
@@ -455,6 +467,9 @@ pub fun dump_stmt(s: Stmt) -> str {
     }
 }
 
+#test(TypeParam { line: 1, col: 1, sp: no_span(), name: "T", bounds: [], bound_args: [] })["(tp \"T\" [])"]
+#test(TypeParam { line: 1, col: 1, sp: no_span(), name: "T", bounds: ["Ord", "Eq"], bound_args: [[], []] })["(tp \"T\" [\"Ord\" \"Eq\"])"]
+#test(TypeParam { line: 1, col: 1, sp: no_span(), name: "I", bounds: ["Iterator", "Eq"], bound_args: [[type_expr_of("T")]] })["(tp \"I\" [(bound \"Iterator\" [(tref \"T\" [])]) \"Eq\"])"] // bound arguments, D171
 fun dump_typaram(tp: TypeParam) -> str {
     var bs: [str] = []
     var i = 0
@@ -467,16 +482,21 @@ fun dump_typaram(tp: TypeParam) -> str {
     return format("(tp {} {})", sstr(tp.name), wrap_list(bs))
 }
 
+#test(Field { line: 1, col: 1, sp: no_span(), name: "xs", ty: type_expr_of("[int]") })["(field \"xs\" (ltype (tref \"int\" [])))"]
 fun dump_field(f: Field) -> str {
     return format("(field {} {})", sstr(f.name), dump_type(f.ty))
 }
 
+#test(Variant { line: 1, col: 1, sp: no_span(), name: "Empty", payload: [] })["(variant \"Empty\" [])"]
+#test(Variant { line: 1, col: 1, sp: no_span(), name: "Rect", payload: [type_expr_of("int"), type_expr_of("str")] })["(variant \"Rect\" [(tref \"int\" []) (tref \"str\" [])])"]
 fun dump_variant(v: Variant) -> str {
     return format("(variant {} {})", sstr(v.name), join_map(v.payload, dump_type))
 }
 
 // An impl's or trait's attributes (D161) in the dump: nothing when there
 // are none, so a dump of a program without them is what it was before.
+#test([])[""] // none: the dump stays what it was before D161
+#test([Attribute { line: 1, col: 1, sp: no_span(), name: "allow", args: [expr_of("primitive")], outputs: None, label: "" }])[" [(attr \"allow\" [(name \"primitive\")] nil)]"]
 fun dump_extra_attrs(attrs: [Attribute]) -> str {
     if attrs.len() == 0 { return "" }
     return " " + join_map(attrs, dump_attr)
@@ -491,6 +511,8 @@ fun dump_attr(a: Attribute) -> str {
     return format("(attr {} {} {})", sstr(a.name), join_map(a.args, dump_expr), outs)
 }
 
+#test(ImportItem { line: 1, col: 1, sp: no_span(), name: "f", alias: None })["(iitem \"f\" nil)"]
+#test(ImportItem { line: 1, col: 1, sp: no_span(), name: "f", alias: Some("g") })["(iitem \"f\" \"g\")"]
 fun dump_importitem(it: ImportItem) -> str {
     return format("(iitem {} {})", sstr(it.name), opt_sstr(it.alias))
 }
@@ -504,6 +526,10 @@ fun dump_fun(f: FunData) -> str {
     return format("({} {} {} {} {} {} {} {} {})", choose(f.is_async, "async-fun", "fun"), sstr(f.name), join_map(f.params, dump_param), opt_type(f.ret_type), body, join_map(f.attributes, dump_attr), join_map(f.type_params, dump_typaram), opt_sstr(f.receiver), bstr(f.is_pub))
 }
 
+#test(decl_of("pub struct P { x: int }"))["(struct \"P\" [(field \"x\" (tref \"int\" []))] [] [] true)"]
+#test(decl_of("actor A { n: int }"))["(actor \"A\" [(field \"n\" (tref \"int\" []))] [] [] false)"]
+#test(decl_of("const N: int = 1"))["(const \"N\" (tref \"int\" []) (int 1 nil false) [] false)"]
+#test(decl_of("from ..m import f as g"))["(import (ipath 2 [\"m\"]) [(iitem \"f\" \"g\")] nil false)"]
 pub fun dump_decl(d: Decl) -> str {
     return match d.kind {
         DeclKind.StructDecl(name, fields, attrs, tps, isp, act) => format("({} {} {} {} {} {})", choose(act, "actor", "struct"), sstr(name), join_map(fields, dump_field), join_map(attrs, dump_attr), join_map(tps, dump_typaram), bstr(isp)),
@@ -524,6 +550,8 @@ pub fun dump_decl(d: Decl) -> str {
     }
 }
 
+#test(Program { decls: [] })[""]
+#test(Program { decls: [decl_of("const A: int = 1"), decl_of("typealias B = str")] })["(const \"A\" (tref \"int\" []) (int 1 nil false) [] false)\n(typealias \"B\" (tref \"str\" []) [] false)"] // one line each
 pub fun dump_program(p: Program) -> str {
     var sb = StringBuilder()
     var i = 0
@@ -538,6 +566,9 @@ pub fun dump_program(p: Program) -> str {
 // --- names read ---------------------------------------------------------
 
 // `acc` with the name `e` is, when it is a variable's (MYLA-127).
+#test(expr_of("b"), ["a"])[["a", "b"]]
+#test(expr_of("a"), ["a"])[["a"]] // once only
+#test(expr_of("a.b"), [])[[]] // only a name itself
 fun with_name(e: Expr, acc: [str]) -> [str] {
     return match e.kind {
         ExprKind.Name(n) => {
@@ -552,6 +583,9 @@ fun with_name(e: Expr, acc: [str]) -> [str] {
 
 // `acc` with every name the expression or block reads: what a lambda
 // captures, natively (MYLA-127) and in the interpreter (MYLA-296).
+#test(expr_of("f(a, b.c) + a"), [])[["f", "a", "b"]] // first-read order, a field's name isn't one
+#test(expr_of("[x: y, (z, w.0)]"), ["y"])[["y", "x", "z", "w"]]
+#test(expr_of("match s { Some(v) if g => v, _ => d }"), [])[["s", "g", "v", "d"]]
 pub fun names_in_expr(e: Expr, acc: [str]) -> [str] {
     var out = with_name(e, acc)
     match e.kind {
@@ -594,6 +628,9 @@ pub fun names_in_expr(e: Expr, acc: [str]) -> [str] {
     return out
 }
 
+#test(block_of("{ let x = a\n x = b }"), [])[["a", "x", "b"]]
+#test(block_of("{ if c { return r } else if d { e } }"), [])[["c", "r", "d", "e"]]
+#test(block_of("{ for i in 0..n { f(i) } }"), [])[["n", "f", "i"]]
 pub fun names_in_block(b: Block, acc: [str]) -> [str] {
     var out = acc
     for st in b.stmts {

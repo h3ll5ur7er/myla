@@ -1,0 +1,18 @@
+FUN 6 1 "fun" end=6:4
+IDENT 6 5 "main" end=6:9
+LPAREN 6 9 "(" end=6:10
+RPAREN 6 10 ")" end=6:11
+LBRACE 6 12 "{" end=6:13
+NEWLINE 7 1 "\\n" end=7:1
+LET 7 5 "let" end=7:8
+IDENT 7 9 "d" end=7:10
+ASSIGN 7 11 "=" end=7:12
+CHAR 7 13 "'7'" cp=55 end=7:16
+DOT 7 16 "." end=7:17
+IDENT 7 17 "to_digit" end=7:25
+LPAREN 7 25 "(" end=7:26
+INT 7 26 "40" int=40 end=7:28
+RPAREN 7 28 ")" end=7:29
+NEWLINE 8 1 "\\n" end=8:1
+RBRACE 8 1 "}" end=8:2
+EOF 9 1 "" end=9:1

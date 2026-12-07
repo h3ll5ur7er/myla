@@ -1,0 +1,2 @@
+(fun "apply" [(param "g" (ftype [(tref "int" [])] (tref "int" [])))] (tref "int" []) (block [(return (call (name "g") [(int 1 nil false)]))]) [] [] nil false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (name "apply") [(lambda [(param "s" (tref "str" []))] nil (int 0 nil false))])]))]) [] [] nil false)

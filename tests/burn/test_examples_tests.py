@@ -50,15 +50,17 @@ def _functions(source: str) -> list[dict]:
                 break
         returns = rest[pos:rest.index("{", pos)].strip().startswith("->")
         # attributes sit on the lines above, maybe among comments and blanks
-        tested = False
+        tested = preview = False
         for above in reversed(lines[:i]):
             above = above.strip()
             if above.startswith("#test"):
                 tested = True
+            elif above.startswith("#preview"):
+                preview = True
             elif not (above.startswith("#") or above.startswith("//") or above == ""):
                 break
         found.append({"name": m.group(2), "async": bool(m.group(1)), "generic": generic,
-                      "returns": returns, "tested": tested})
+                      "returns": returns, "tested": tested, "preview": preview})
     return found
 
 
@@ -90,6 +92,10 @@ class TestExamplesTestSuite(unittest.TestCase):
                 # `#test` can't run an async function (D89); its example's
                 # output covers it
                 if fn["async"]:
+                    continue
+                # a `#preview` (MYLA-1263) returns a view or a preview,
+                # which has no `==`: `myla preview` shows it
+                if fn["preview"]:
                     continue
                 self.assertTrue(
                     fn["tested"],

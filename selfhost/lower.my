@@ -29,10 +29,12 @@
 
 from std.num import f64_literal_bits, f32_round_bits
 from .ast import Expr, ExprKind, Stmt, StmtKind, Block, FunData, ElseTail, ExprOrBlock, MatchArm, Pattern, PatternKind, FieldInit, MapEntry, BindElem, bind_elems, Param, call_targs, is_unread_body, unread_fun
-from .checker import CheckErr, REG_ARG_WORDS, type_name, Type, is_unit, is_slice_expr, from_end_of, slice_parts, is_hole_part, is_raw_memory_primitive, is_platform_primitive, Subst, FuncSig, opt_subst_type, subst_type, builtin_method, is_wrapping_method, int_op_overflows, int_min
-from .checker import is_notify_primitive, tracks_caller
+from .checker import CheckErr, REG_ARG_WORDS, type_name, Type, is_unit, is_slice_expr, from_end_of, slice_parts, is_hole_part, Subst, FuncSig, opt_subst_type, subst_type, builtin_method, int_op_overflows, int_min
+from .checker import tracks_caller
+from .builtins import is_mutating_method, is_wrapping_code, is_io_call_code, is_raw_memory_code, is_platform_code, is_notify_code, is_rt_function_code, B_STAT, B_EXIT, B_TASKS_WAITING, G_NET, G_RAW_MEMORY
 from .checker import arith_trait
-from .codegen import codegen_on, type_job_name, recv_by_address, may_write_expr, is_mutating_builtin, list_has_str, contains_int, is_actor_t, is_sb_t, is_async_t, CodeGen, LamJob, PartialJob, Cap, DropEntry, tfunc_params, tfunc_ret, is_hole_expr, mangle_fn, is_builtin_call_name, is_aggregate, tuple_elems, is_struct_or_enum_t, is_tfunc, is_overloadable_op, arith_method_cg, enum_name_of, is_tstr, is_cmp, place_root, is_aggregate_opt, arms_may_write, is_cell_t, list_elem, is_list_t, is_map_t, is_str_t, map_key, map_val, format_segments, args_have_hole, success_variant, failure_variant
+from .checker import is_diverging_builtin
+from .codegen import codegen_on, type_job_name, recv_by_address, may_write_expr, list_has_str, contains_int, is_actor_t, is_sb_t, is_async_t, CodeGen, LamJob, PartialJob, Cap, DropEntry, tfunc_params, tfunc_ret, is_hole_expr, mangle_fn, is_aggregate, tuple_elems, is_struct_or_enum_t, is_tfunc, is_overloadable_op, arith_method_cg, enum_name_of, is_tstr, is_cmp, place_root, is_aggregate_opt, arms_may_write, is_cell_t, list_elem, is_list_t, is_map_t, is_str_t, map_key, map_val, format_segments, args_have_hole, success_variant, failure_variant
 from .util import format_specs, written_type_name
 from .tokens import Note, no_span
 from .ir_x86 import slots_at, frame_size
@@ -176,6 +178,8 @@ fun type_depth(t: Type) -> int32 {
 
 // The release walk of a recursive enum `t` held inline (as a frame holds a
 // child's result), "" for any other type.
+#test(codegen_on("enum L { Nil, Cons(int, L) }"), Type.TEnum("L", []))["__walkd_L"]
+#test(codegen_on("enum L { Nil, Cons(int, L) }"), Type.TInt(32, true))[""]
 fun boxed_drop_walk(cg: CodeGen, t: Type) -> str {
     if cg.is_boxed(t) { return cg.walk_label(t, false) }
     return ""
@@ -198,6 +202,16 @@ struct LDefer { depth: int32, nscopes: int32, nnames: int32, body: Block, cg: Co
 pub fun lower_on() -> Lower {
     var lw = Lower { f: IrFunc { name: "test", ret: None, slots: [], temps: [], blocks: [], order: [], instances: [], frame: false, scope_parent: [-1] }, cur: 0, scopes: [[]], scope_ids: [0], owners: [[]], temps: [], loops: [], sret: -1, arm_binds: [], err: "", lams: [], partials: [], fnvals: [], holder: [], into: -1, placed: [], tail: false, tailed: false, frame_fn: false, result: -1, tasks: [], actor_self: -1, actor_off: 0, deep_res: false, narrow: [:], wants: [], defers: [], received: -1, refused: [], fn_name: "", by_addr: -1, by_addr_t: Type.TBool, resized: [], scanned: false, below: [], len_lets: [], nonneg: [], checked: false, fused: -1, fused_val: -1, caller: -1 }
     lw.start(lw.new_block())
+    return lw
+}
+
+// `lower_on()` with the temporaries `temps` and its entry block holding
+// `insts`, for `#test` cases of what reads the code made so far (MYLA-184).
+#test([], [])[lower_on()]
+fun lower_with(temps: [Type], insts: [Inst]) -> Lower {
+    var lw = lower_on()
+    lw.f.temps = temps
+    lw.f.blocks[lw.cur].insts = insts
     return lw
 }
 
@@ -648,6 +662,9 @@ fun path_unaffected_by(cg: CodeGen, e: Expr, v: Expr) -> bool {
 
 // Whether the index `i` calls nothing and reads no variable `v` may write:
 // literals, and names, fields, elements and operators of them.
+#test(codegen_on("[int]"), expr_of("i + 1"), expr_of("push(xs, 1)"))[true]
+#test(codegen_on("[int]"), expr_of("i + 1"), expr_of("push(i, 1)"))[false] // `i` may change
+#test(codegen_on("[int]"), expr_of("k()"), expr_of("1"))[false] // a call
 fun index_unaffected_by(cg: CodeGen, i: Expr, v: Expr) -> bool {
     return match i.kind {
         ExprKind.IntLit(n, sfx, ch, big) => true,
@@ -677,9 +694,68 @@ fun field_path(e: Expr) -> bool {
     }
 }
 
+#test([expr_of("xs.len() - 1"), expr_of("2")], "xs")[true]
+#test([expr_of("1"), expr_of("h.snap(1)")], "h")[false]
+#test([], "h")[true]
 fun settled_operands(es: [Expr], root: str) -> bool {
     for x in es { if !settled_operand(x, root) { return false } }
     return true
+}
+
+// Whether the arguments `args` of a method on the place `recv` (of the
+// variable `root`) are computed before the place is reached: one may change
+// or copy the variable (H4), or the place's last element may be missing and
+// an argument does something that a missing element's error would hide
+// (D193: the interpreter takes the place's indices, runs the arguments, then
+// finds that element, MYLA-791).
+#test(expr_of("g[5]"), [expr_of("val(7)")], "g")[true]
+#test(expr_of("g[5]"), [expr_of("n")], "g")[false]
+#test(expr_of("c.g"), [expr_of("val(7)")], "c")[false]
+fun args_before_place(recv: Expr, args: [Expr], root: str) -> bool {
+    if !settled_operands(args, root) { return true }
+    if !indexed_path(recv) { return false }
+    for a in args { if !quiet_operand(a) { return true } }
+    return false
+}
+
+// Whether the place `e` has an element on its path (which may be missing).
+#test(expr_of("a.b[i].c"))[true]
+#test(expr_of("a.b.0"))[false]
+fun indexed_path(e: Expr) -> bool {
+    return match e.kind {
+        ExprKind.GetField(x, f) => indexed_path(x),
+        ExprKind.TupleIndex(x, k) => indexed_path(x),
+        ExprKind.Index(x, i) => true,
+        _ => false,
+    }
+}
+
+// The place `e`'s last index's base: what the interpreter reaches when it
+// takes the place, before the arguments (`gg[5]` of `gg[5][0].xs`).
+#test(expr_of("gg[i][0].xs"))[expr_of("gg[i]")]
+fun last_index_base(e: Expr) -> Expr {
+    return match e.kind {
+        ExprKind.GetField(x, f) => last_index_base(x),
+        ExprKind.TupleIndex(x, k) => last_index_base(x),
+        ExprKind.Index(x, i) => x,
+        _ => e,
+    }
+}
+
+// Whether computing `e` does nothing that can be seen and can't fail: a
+// literal, a variable or a field of one, a lambda.
+#test(expr_of("a.b"))[true]
+#test(expr_of("f(1)"))[false]
+#test(expr_of("n + 1"))[false]
+fun quiet_operand(e: Expr) -> bool {
+    return match e.kind {
+        ExprKind.IntLit(v, sfx, ch, big) => true,
+        ExprKind.FloatLit(x, sfx) => true,
+        ExprKind.StrLit(x) => true,
+        ExprKind.BoolLit(b) => true,
+        ExprKind.Lambda(ps, rt, body, asy) => true,
+        _ => field_path(e),
+    }
 }
 
 // Whether one of `es` names the variable `root` (anything holding a block
@@ -747,6 +823,9 @@ fun settled_path(e: Expr) -> bool {
 // Whether an argument after `argv[i]` may write the variable `argv[i]` is
 // read from (through a method that may take `var self`, or a mutating
 // builtin): then `argv[i]` is copied when it is evaluated (MYLA-237).
+#test(codegen_on("[int]"), [expr_of("xs[0]"), expr_of("push(xs, 1)")], 0)[true]
+#test(codegen_on("[int]"), [expr_of("xs[0]"), expr_of("push(ys, 1)")], 0)[false]
+#test(codegen_on("[int]"), [expr_of("push(xs, 1)"), expr_of("xs[0]")], 0)[false] // the write comes first
 fun later_writes(cg: CodeGen, argv: [Expr], i: int32) -> bool {
     return written_after(cg, argv[i], argv[i + 1:])
 }
@@ -863,7 +942,7 @@ impl Lower {
     // (`std.rt`, MYLA-162) when the program has it (a native build) and it
     // takes nothing owned, else the assembly routine.
     fun rt_call(var self, cg: CodeGen, d: int32, name: str, args: [int32]) {
-        let f = myla_runtime_function(name)
+        let f = myla_runtime_function(cg.builtin_code(name), name)
         if f != "" && cg.has_func(f) && !cg.owning.contains(f) { self.add(Inst.Call(d, f, args)) }
         else { self.add(rt_inst(d, name, args)) }
     }
@@ -998,6 +1077,17 @@ impl Lower {
         if is_aggregate(t) { size = cg.size(t) }
         if size < 8 { size = 8 }
         return self.new_slot(name, t, size, -1, owns && cg.owns_heap(t))
+    }
+
+    // `value_slot` for a temporary of the statement or match being lowered,
+    // which nothing uses once the scope open now ends: it lives in that
+    // scope, so the temporaries of two scopes never open at once share
+    // cells (MYLA-902: a function's every call result and `Err(…)` held a
+    // cell of its own, 21 KB of `infer_call`'s frame)
+    fun scoped_slot(var self, cg: CodeGen, name: str, t: Type, owns: bool) -> int32 {
+        let slot = self.value_slot(cg, name, t, owns)
+        self.f.slots[slot].scope = self.scope_ids[self.scope_ids.len() - 1]
+        return slot
     }
 
     fun declare(var self, name: str, slot: int32) { self.declare_as(name, slot, false) }
@@ -1161,6 +1251,13 @@ impl Lower {
     // `a op b` of type `rt` when the block's last two instructions made `a`
     // and `b` integer constants (both taken back), wrapped as at run time;
     // division and shifts out of range are left to run time.
+    #test(lower_with([Type.TInt(32, true), Type.TInt(32, true)], [Inst.Const(0, Type.TInt(32, true), 2147483647), Inst.Const(1, Type.TInt(32, true), 1)]), "+", Type.TInt(32, true), Type.TInt(32, true), 0, 1, false)[Some(-2147483648)] // wrapped as a plain build wraps it
+    #test(lower_with([Type.TInt(32, true), Type.TInt(32, true)], [Inst.Const(0, Type.TInt(32, true), 2147483647), Inst.Const(1, Type.TInt(32, true), 1)]), "+", Type.TInt(32, true), Type.TInt(32, true), 0, 1, true)[None] // left to trap where it runs (D175)
+    #test(lower_with([Type.TInt(8, false), Type.TInt(8, false)], [Inst.Const(0, Type.TInt(8, false), 16), Inst.Const(1, Type.TInt(8, false), 16)]), "*", Type.TInt(8, false), Type.TInt(8, false), 0, 1, false)[Some(0)]
+    #test(lower_with([Type.TInt(32, true), Type.TInt(32, true)], [Inst.Const(0, Type.TInt(32, true), 1), Inst.Const(1, Type.TInt(32, true), 32)]), "<<", Type.TInt(32, true), Type.TInt(32, true), 0, 1, false)[None] // a shift past the width is left to run time
+    #test(lower_with([Type.TInt(64, false), Type.TInt(64, false)], [Inst.Const(0, Type.TInt(64, false), -1), Inst.Const(1, Type.TInt(64, false), 1)]), ">>", Type.TInt(64, false), Type.TInt(64, false), 0, 1, false)[None] // a uint64 past int64's range
+    #test(lower_with([Type.TInt(32, true), Type.TInt(32, true)], [Inst.Const(0, Type.TInt(32, true), 7), Inst.Const(1, Type.TInt(32, true), 2)]), "/", Type.TInt(32, true), Type.TInt(32, true), 0, 1, false)[None] // a division may trap
+    #test(lower_with([Type.TInt(32, true), Type.TInt(32, true)], [Inst.Const(1, Type.TInt(32, true), 7), Inst.Const(0, Type.TInt(32, true), 2)]), "-", Type.TInt(32, true), Type.TInt(32, true), 0, 1, false)[None] // the constants in the other order
     fun folded(var self, op: str, lt: Type, rt: Type, a: int32, b: int32, checked: bool) -> Option<int64> {
         let w = match lt { Type.TInt(n, sg) => n, _ => 0 }
         if w == 0 || !type_eq_ir(lt, rt) { return None }
@@ -1334,7 +1431,7 @@ impl Lower {
     #test(lower_on(), codegen_on("enum E { A, B(int) }"), 86, Type.TBool)[86]
     fun owned_value(var self, cg: CodeGen, v: int32, t: Type) -> int32 {
         if !cg.owns_heap(t) { return v }
-        let slot = self.value_slot(cg, "__temp", t, true)
+        let slot = self.scoped_slot(cg, "__temp", t, true)
         self.add(Inst.Store(slot, v))
         self.own_temp(slot)
         return v
@@ -1903,8 +2000,15 @@ impl Lower {
             ExprKind.Index(base, idx) => {
                 let b2 = self.fixed_receiver(cg, base, call)
                 let nm = format("%index{}_{}", call, idx.id)
-                let held = self.held_value(cg, idx, nm)
-                let i2 = Expr { id: idx.id, line: idx.line, col: idx.col, sp: idx.sp, kind: ExprKind.Name(nm) }
+                var n = idx
+                match from_end_of(idx) {
+                    Some(x) => { n = x },
+                    None => {},
+                }
+                let held = self.held_value(cg, n, nm)
+                var i2 = Expr { id: n.id, line: n.line, col: n.col, sp: n.sp, kind: ExprKind.Name(nm) }
+                // a `^n` keeps its `^` (MYLA-811)
+                if n.id != idx.id { i2 = Expr { id: idx.id, line: idx.line, col: idx.col, sp: idx.sp, kind: ExprKind.Unary("^", i2) } }
                 Expr { id: e.id, line: e.line, col: e.col, sp: e.sp, kind: ExprKind.Index(b2, i2) }
             },
             _ => e,
@@ -1920,11 +2024,34 @@ impl Lower {
             ExprKind.TupleIndex(recv, k) => Expr { id: e.id, line: e.line, col: e.col, sp: e.sp, kind: ExprKind.TupleIndex(self.held_place(cg, recv, call), k) },
             ExprKind.Index(base, idx) => {
                 let b2 = self.held_place(cg, base, call)
-                let i2 = self.held_operand(cg, idx, format("%index{}_{}", call, idx.id))
+                let i2 = self.held_index(cg, idx, format("%index{}_{}", call, idx.id))
                 Expr { id: e.id, line: e.line, col: e.col, sp: e.sp, kind: ExprKind.Index(b2, i2) }
             },
             _ => e,
         }
+    }
+
+    // A method's receiver `e` taken before its arguments, which are computed
+    // before the place is reached (`args_before_place`): its indices held
+    // (`held_place`), and the elements on its path before the last index
+    // read, so that a missing one is reported before the arguments run and
+    // the last one after them, as the interpreter does (D193).
+    fun held_receiver(var self, cg: CodeGen, e: Expr, call: int32) -> Expr {
+        let held = self.held_place(cg, e, call)
+        let inner = last_index_base(held)
+        if indexed_path(inner) { self.discard(cg, inner) }
+        return held
+    }
+
+    // The index `idx` held as `held_operand` holds a value: for a `^n`
+    // (D142), which is no value of its own, what it counts, the `^` kept
+    // (`g[^k()].push(v)` wrote `g[0]`, MYLA-811).
+    fun held_index(var self, cg: CodeGen, idx: Expr, nm: str) -> Expr {
+        match from_end_of(idx) {
+            Some(n) => { return Expr { id: idx.id, line: idx.line, col: idx.col, sp: idx.sp, kind: ExprKind.Unary("^", self.held_operand(cg, n, nm)) } },
+            None => {},
+        }
+        return self.held_operand(cg, idx, nm)
     }
 
     // The parameter `name` (of type `t`) of an actor's method as a deep copy
@@ -3682,7 +3809,7 @@ impl Lower {
                 if !is_overloadable_op(op) || !is_struct_or_enum_t(lt) { return self.unsupported("that operator on aggregates") }
                 let pa = self.operand_addr(cg, l, [r])
                 let pb = self.addr(cg, r)
-                let slot = self.value_slot(cg, "__result", t, true)
+                let slot = self.scoped_slot(cg, "__result", t, true)
                 let res = self.slot_addr(slot)
                 // a generic impl's operator: its instance for the operands'
                 // type arguments (MYLA-367, M2)
@@ -3787,7 +3914,7 @@ impl Lower {
     #test(lower_on(), codegen_on("enum E { A, B(int) }"), "a", Type.TBool, 86)[86]
     fun build_slot(var self, cg: CodeGen, name: str, t: Type, into: int32) -> int32 {
         if into >= 0 { return into }
-        return self.value_slot(cg, name, t, true)
+        return self.scoped_slot(cg, name, t, true)
     }
 
     // The aggregate at `base`, in `slot`, is complete: a temporary of its own
@@ -3871,8 +3998,9 @@ impl Lower {
                     self.add(Inst.SbBuild(d, c))
                     return self.owned_value(cg, d, Type.TStr)
                 }
-                if is_wrapping_method(nm) { return self.wrapping(cg, e, nm, args) }
-                if is_builtin_call_name(nm) { return self.io_call(cg, e, nm, args) }
+                let bc = cg.builtin_code(nm)
+                if is_wrapping_code(bc) { return self.wrapping(cg, e, nm, args) }
+                if is_io_call_code(bc) { return self.io_call(cg, e, nm, args) }
                 // `__cancel_after(a, ms)` (D124): the child's first frame on
                 // the timers as a deadline
                 if nm == "__cancel_after" && args.len() == 2 {
@@ -3926,7 +4054,7 @@ impl Lower {
                 let mname = format("{}.{}", key, field)
                 // a builtin function called as a method of its first argument
                 // (`xs.push(v)` is `push(xs, v)`, D103, MYLA-221)
-                if !cg.has_func(mname) && builtin_method(cg.type_of(recv.id), field) {
+                if !cg.has_func(mname) && builtin_method(cg.type_of(recv.id), cg.builtin_code(field)) {
                     var all: [Expr] = [recv]
                     for a in args { all.push(a) }
                     return self.call(cg, e, Expr { id: callee.id, line: callee.line, col: callee.col, sp: callee.sp, kind: ExprKind.Name(field) }, all, into)
@@ -3995,7 +4123,7 @@ impl Lower {
         match tfunc_ret(ft) {
             Some(rt) => {
                 if is_aggregate(rt) {
-                    let slot = self.value_slot(cg, "__result", rt, true)
+                    let slot = self.scoped_slot(cg, "__result", rt, true)
                     let res = self.slot_addr(slot)
                     self.add(Inst.CallIndSret(fv, res, vals))
                     self.own_temp(slot)
@@ -4263,6 +4391,9 @@ impl Lower {
             if too == "" && cur_size > MAX_INSTANCE_SIZE / 2 && type_size(ta, MAX_INSTANCE_SIZE) > MAX_INSTANCE_SIZE { too = format("more than {} types in all", MAX_INSTANCE_SIZE) }
             else if too == "" && cur_depth >= MAX_INSTANCE_DEPTH && type_depth(ta) > cur_depth { too = format("{} types deep (the limit is {})", type_depth(ta), MAX_INSTANCE_DEPTH) }
         }
+        // and only a call of a function whose instances led here is a
+        // recursion: a written deep type wrapped once more is none (MYLA-624)
+        if too != "" && !cg.cur_chain.contains(sig.name) { too = "" }
         if too != "" { self.refuse_instance(cg, call, if sig.has_decl { sig.decl.name } else { sig.name }, too) }
         else { self.f.instances.push(Instance { orig: sig.name, targs: targs }) }
         var sub: [Subst] = []
@@ -4278,7 +4409,15 @@ impl Lower {
 
     #test(lower_on(), codegen_on("fun list_sum() { print(1 + 2) }"), expr_of("Some(n)"), "list_sum", [], -1, false)[-1]
     fun direct_call(var self, cg: CodeGen, e: Expr, name: str, argv0: [Expr], into: int32, tail: bool) -> int32 {
-        let sig = cg.sig_of(name)
+        var sig = cg.sig_of(name)
+        // `list.filled(n, v)` of an element holding no heap cell: std.list's
+        // `filled_bytes`, given the element's size too (MYLA-949)
+        let fill_stride = self.plain_fill(cg, name, argv0, e)
+        if fill_stride > 0 { sig = cg.sig_of("std$list$filled_bytes") }
+        // `xs.copy_within(dst, src, n)` likewise: `copy_within_bytes`
+        // (MYLA-1225)
+        let move_stride = self.plain_move(cg, name, argv0)
+        if move_stride > 0 { sig = cg.sig_of("__list.copy_within_bytes") }
         let ct = self.call_target(cg, sig, argv0, e)
         let target = ct.name
         let params = ct.params
@@ -4306,8 +4445,8 @@ impl Lower {
         // indices of the receiver's place and every argument computed first,
         // in order, so that the place is reached after them (H4)
         var argv = argv0
-        if root != "" && !tail && argv0.len() > 1 && !settled_operands(argv0[1:], root) {
-            argv = [self.held_place(cg, argv0[0], e.id)]
+        if root != "" && !tail && argv0.len() > 1 && args_before_place(argv0[0], argv0[1:], root) {
+            argv = [self.held_receiver(cg, argv0[0], e.id)]
             var j = 1
             while j < argv0.len() {
                 // a variable, or a field of one, that no later argument
@@ -4380,6 +4519,8 @@ impl Lower {
             }
             i = i + 1
         }
+        if fill_stride > 0 { vals.push(self.konst(Type.TInt(64, true), fill_stride as int64)) }
+        if move_stride > 0 { vals.push(self.konst(Type.TInt(64, true), move_stride as int64)) }
         // a `#track_caller` function's hidden last argument (MYLA-435)
         if sig.has_decl && tracks_caller(sig.decl) { vals.push(self.caller_position(Pos { line: e.line, col: e.col })) }
         if tail {
@@ -4410,7 +4551,7 @@ impl Lower {
                 self.placed[dst] = true
                 return dst
             }
-            let slot = self.value_slot(cg, "__result", ret_t, true)
+            let slot = self.scoped_slot(cg, "__result", ret_t, true)
             let res = self.slot_addr(slot)
             self.add(Inst.CallSret(target, res, vals))
             self.write_back(back)
@@ -4421,6 +4562,31 @@ impl Lower {
         self.add(Inst.Call(d, target, vals))
         self.write_back(back)
         return self.owned_value(cg, d, ret_t)
+    }
+
+    // The size of an element of the list a call of std.list's `filled`
+    // (`name`) builds, when the element holds no heap cell and has a size,
+    // for `filled_bytes` to copy (MYLA-949); 0 for any other call.
+    #test(lower_on(), codegen_on("fun list_sum() { print(1 + 2) }"), "list_sum", [], expr_of("Some(n)"))[0]
+    fun plain_fill(self, cg: CodeGen, name: str, argv: [Expr], call: Expr) -> int32 {
+        if name != "std$list$filled" || argv.len() != 2 || !cg.has_func("std$list$filled_bytes") { return 0 }
+        let targs = cg.solve_targs(cg.sig_of(name), argv, call.id, call_targs(call))
+        if targs.len() != 1 || cg.owns_heap(targs[0]) { return 0 }
+        return cg.elem_size(targs[0])
+    }
+
+    // The size of an element of the list whose std.list `copy_within`
+    // (`name`, the receiver first in `argv`) is called, when the element
+    // holds no heap cell, for `copy_within_bytes` to move as a block
+    // (MYLA-1225); 0 for any other call.
+    #test(lower_on(), codegen_on("fun list_sum() { print(1 + 2) }"), "list_sum", [expr_of("n")])[0]
+    fun plain_move(self, cg: CodeGen, name: str, argv: [Expr]) -> int32 {
+        if name != "__list.copy_within" || argv.len() != 4 || !cg.has_func("__list.copy_within_bytes") { return 0 }
+        let lt = cg.type_of(argv[0].id)
+        if !is_list_t(lt) { return 0 }
+        let et = list_elem(lt)
+        if cg.owns_heap(et) { return 0 }
+        return cg.elem_size(et)
     }
 
     // --- lists ------------------------------------------------------------------
@@ -4535,6 +4701,17 @@ impl Lower {
         }
         if !cg.has_func("std$slice$take") { return self.unsupported("a slice without std.slice") }
         let et = list_elem(bt)
+        // elements holding no heap cell: a run of them copied as one block
+        // by `take_bytes`, given their size (MYLA-951)
+        let stride = cg.elem_size(et)
+        if stride > 0 && !cg.owns_heap(et) && cg.has_func("std$slice$take_bytes") {
+            var with_stride: [int32] = [cell, self.konst(i64, stride as int64)]
+            for v in vals[1:] { with_stride.push(v) }
+            self.f.instances.push(Instance { orig: "std$slice$take_bytes", targs: [et] })
+            let d = self.temp(bt)
+            self.add(Inst.Call(d, mangle_fn("std$slice$take_bytes", [et]), with_stride))
+            return self.owned_value(cg, d, bt)
+        }
         let name = mangle_fn("std$slice$take", [et])
         self.f.instances.push(Instance { orig: "std$slice$take", targs: [et] })
         let d = self.temp(bt)
@@ -4647,6 +4824,7 @@ impl Lower {
 
     // The name of the routine of kind `kind` (`type_job_name`) for the map
     // key type `kt`, asked for.
+    #test(lower_on(), 9, Type.TStr)["__khash_.str"] // kind 9: a key's hash
     fun want_key(var self, kind: int32, kt: Type) -> str {
         self.wants.push(Want { kind: kind, t: kt, clone: false })
         return type_job_name(Want { kind: kind, t: kt, clone: false })
@@ -4667,11 +4845,64 @@ impl Lower {
             self.add(Inst.Store(w, self.addr(cg, k)))
             return self.slot_addr(w)
         }
-        if is_aggregate(kt) { return self.addr(cg, k) }
+        if is_aggregate(kt) {
+            let a = self.addr(cg, k)
+            self.nan_key_check(cg, kt, a, 0, k)
+            return a
+        }
         let v = self.expr(cg, k)
         let slot = self.new_slot("__key", kt, 8, -1, false)
         self.add(Inst.Store(slot, v))
+        self.nan_key_check(cg, kt, self.slot_addr(slot), 0, k)
         return self.slot_addr(slot)
+    }
+
+    // The runtime error `cannot hash NaN` at the key `k` (in a
+    // `#track_caller` function at its caller's position) when the member of
+    // type `kt` at `off` from the key's address `p` is a NaN float, itself
+    // or in a tuple's or a derived struct's member: where the program's map
+    // operation is, not std.hash's `hash` (MYLA-850; the interpreter's
+    // `nan_key`). A NaN in a list or an enum is std.hash's to find.
+    fun nan_key_check(var self, cg: CodeGen, kt: Type, p: int32, off: int32, k: Expr) {
+        if is_tfloat_ir(kt) {
+            // as `hash_key_member` reads it: a float32 widened in its word
+            let f64 = Type.TFloat(64)
+            let x = self.temp(f64)
+            self.add(Inst.LoadAt(x, p, off, 8))
+            let nan = self.temp(Type.TBool)
+            self.add(Inst.Cmp(nan, "!=", f64, x, x))
+            let bad = self.new_block()
+            let ok = self.new_block()
+            self.finish(Term.Br(nan, bad, ok))
+            self.start(bad)
+            let m = self.temp(Type.TStr)
+            self.add(Inst.Str(m, "cannot hash NaN"))
+            self.finish(self.panic_term(m, Pos { line: k.line, col: k.col }))
+            self.start(ok)
+            return
+        }
+        match kt {
+            Type.TTuple(es) => {
+                var cur = off
+                for et in es {
+                    self.nan_key_check(cg, et, p, cur, k)
+                    cur = cur + cg.stored_size(et)
+                }
+            },
+            Type.TStruct(n, a) => {
+                if cg.derives_hash(n) {
+                    let info = cg.struct_info(n)
+                    let sub = cg.type_subst(info.type_params, a)
+                    var cur = off
+                    for f in info.fields {
+                        let fty = subst_type(f.ty, sub)
+                        self.nan_key_check(cg, fty, p, cur, k)
+                        cur = cur + cg.stored_size(fty)
+                    }
+                }
+            },
+            _ => {},
+        }
     }
 
     // The address of the value of `key` in the map `cell`, borrowed from it;
@@ -4990,7 +5221,8 @@ impl Lower {
     fun map_contains(var self, cg: CodeGen, m: Expr, k: Expr) -> int32 {
         let mt = self.place_type(cg, m)
         if !is_map_t(mt) { return self.unsupported("contains on that type") }
-        let cell = self.expr(cg, m)
+        // the map kept while a key that may replace it is computed (H4)
+        let cell = self.operand(cg, m, [k])
         let key = self.key_operand(cg, mt, k)
         let slot = self.map_lookup(cg, mt, cell, key)
         let d = self.temp(Type.TBool)
@@ -5082,7 +5314,7 @@ impl Lower {
     // std.rt's `sb_with_capacity`; without std.rt an empty one.
     fun sb_with_capacity(var self, cg: CodeGen, n: Expr) -> int32 {
         let v = self.expr(cg, n)
-        let f = myla_runtime_function("__sb_with_capacity")
+        let f = myla_runtime_function(0, "__sb_with_capacity")
         if !cg.has_func(f) || cg.owning.contains(f) { return self.sb_new(cg) }
         let cell = self.temp(Type.TSB)
         self.add(Inst.Call(cell, f, [v]))
@@ -5095,8 +5327,8 @@ impl Lower {
     // change or copy the builder computed before it, in order (H4).
     fun sb_append(var self, cg: CodeGen, e: Expr, nm: str, args0: [Expr]) -> int32 {
         var args = args0
-        if !settled_operands(args0[1:], place_root(args0[0])) {
-            args = [self.held_place(cg, args0[0], e.id)]
+        if args_before_place(args0[0], args0[1:], place_root(args0[0])) {
+            args = [self.held_receiver(cg, args0[0], e.id)]
             var i = 1
             while i < args0.len() {
                 args.push(self.held_operand(cg, args0[i], format("%arg{}_{}", e.id, i)))
@@ -5120,7 +5352,7 @@ impl Lower {
             self.add(Inst.SbAppendRange(h, v, a, b, Pos { line: e.line, col: e.col }))
         } else {
             // std.rt's `sb_append` where the program has it (MYLA-162)
-            let f = myla_runtime_function("__sb_append")
+            let f = myla_runtime_function(0, "__sb_append")
             if cg.has_func(f) && !cg.owning.contains(f) { self.add(Inst.Call(-1, f, [h, v])) }
             else { self.add(Inst.SbAppend(h, v)) }
         }
@@ -5272,10 +5504,14 @@ impl Lower {
         }
         if !cg.has_func(name) { return self.unsupported("a format spec without std.fmt") }
         let spec = self.expr(cg, sp)
-        if cg.has_func("std$fmt$spec_error") {
-            // a spec that isn't one is the caller's: reported here, as the
-            // interpreter does, not inside std.fmt (D183, MYLA-565)
-            let why = self.call_owning(cg, "std$fmt$spec_error", [spec])
+        if cg.has_func("std$fmt$spec_misfit") {
+            // a spec that isn't one, or doesn't fit the type, is the
+            // caller's: reported here, as the interpreter does, not inside
+            // std.fmt (D183, MYLA-565)
+            let class = match t { Type.TInt(w, sg) => 0, Type.TFloat(w) => 1, _ => 2 }
+            let found = self.temp(Type.TStr)
+            self.add(Inst.Str(found, type_name(t)))
+            let why = self.call_owning(cg, "std$fmt$spec_misfit", [spec, self.int_const(class), found])
             let n = self.temp(Type.TInt(32, true))
             self.add_load(n, why, 0)
             let fine = self.temp(Type.TBool)
@@ -5462,6 +5698,7 @@ impl Lower {
 
     // The runtime error with the message %m at `at`, or in a `#track_caller`
     // function at its caller's position (MYLA-435).
+    #test(lower_on(), 3, Pos { line: 2, col: 7 })[Term.Panic(3, Pos { line: 2, col: 7 })] // not in a #track_caller function
     fun panic_term(var self, m: int32, at: Pos) -> Term {
         if self.caller >= 0 { return Term.PanicAt(m, self.read_cell(self.caller)) }
         return Term.Panic(m, at)
@@ -5483,16 +5720,17 @@ impl Lower {
     #test(lower_on(), codegen_on("enum E { A, B(int) }"), expr_of("a.b[0]"), "let", [])[0]
     fun io_call(var self, cg: CodeGen, e: Expr, nm: str, args: [Expr]) -> int32 {
         let t = cg.type_of(e.id)
+        let bc = cg.builtin_code(nm)
         if nm == "__io_errno" || nm == "__run_stderr" {
             let d = self.temp(t)
             self.add(Inst.Global(d, nm + "_val", 8))
             return self.owned_value(cg, d, t)
         }
         // the test runner's environment, natively (D162): the harness of
-        // `myla test --native` sets MYLA_TEST_DIR and MYLA_TEST_PROGRAM for
-        // the case it runs
-        if nm == "__test_dir" || nm == "__test_program" {
-            let var_name = if nm == "__test_dir" { "MYLA_TEST_DIR" } else { "MYLA_TEST_PROGRAM" }
+        // `myla test --native` sets MYLA_TEST_DIR, MYLA_TEST_PROGRAM and
+        // MYLA_TEST_TOOL (itself, MYLA-727) for the case it runs
+        if nm == "__test_dir" || nm == "__test_program" || nm == "__test_tool" {
+            let var_name = if nm == "__test_dir" { "MYLA_TEST_DIR" } else if nm == "__test_program" { "MYLA_TEST_PROGRAM" } else { "MYLA_TEST_TOOL" }
             let sv = self.temp(Type.TStr)
             self.add(Inst.Str(sv, var_name))
             let d = self.temp(t)
@@ -5508,7 +5746,7 @@ impl Lower {
         }
         // raw memory (MYLA-162's prototype): loads and stores of a width,
         // the allocator, a string's cell and back
-        if is_raw_memory_primitive(nm) {
+        if is_raw_memory_code(bc) {
             // a runtime variable, by its name (MYLA-162)
             if nm == "__rt_addr" || nm == "__rt_get" || nm == "__rt_waddr" {
                 let sym = match args[0].kind {
@@ -5598,13 +5836,13 @@ impl Lower {
                 has_result = true
             }
         }
-        if is_platform_primitive(nm) {
+        if is_platform_code(bc) {
             known = true
             has_result = true
         }
         // a notifier's (MYLA-387); without tasks, `__notify` wakes nobody and
         // an awaited `__park` (a statement, not `await_let`'s) can't be woken
-        if is_notify_primitive(nm) && (nm != "__park" || !cg.frames) {
+        if is_notify_code(bc) && (nm != "__park" || !cg.frames) {
             var vs: [int32] = []
             for a in args { vs.push(self.expr(cg, a)) }
             if nm == "__park" {
@@ -5647,7 +5885,7 @@ impl Lower {
         if is_struct_or_enum_t(t) {
             let text = Expr { id: arg.id, line: arg.line, col: arg.col, sp: arg.sp, kind: ExprKind.StrLit("{}") }
             let s = self.format_call(cg, [text, arg])
-            let f = myla_runtime_function("__print_str")
+            let f = myla_runtime_function(0, "__print_str")
             if cg.has_func(f) && !cg.owning.contains(f) { self.add(Inst.Call(-1, f, [s])) }
             else { self.add(Inst.Print(Type.TStr, s)) }
             return -1
@@ -5664,7 +5902,7 @@ impl Lower {
             Type.TInt(w, s) => { if s { nm = "__print_int" } else { nm = "__print_uint" } },
             _ => {},
         }
-        let f = myla_runtime_function(nm)
+        let f = myla_runtime_function(0, nm)
         if nm != "" && cg.has_func(f) && !cg.owning.contains(f) { self.add(Inst.Call(-1, f, [v])) }
         else { self.add(Inst.Print(t, v)) }
         return -1
@@ -5692,7 +5930,7 @@ impl Lower {
         // the copy owns references of its own when an arm may write the
         // variable, or when other calls of the actor may (MYLA-168's t13)
         let owns_copy = root_var != "" && cg.owns_heap(sst) && (arms_may_write(cg, arms, root_var) || self.shared_self(root_var))
-        let root = self.value_slot(cg, "__scrutinee", sst, owns_copy)
+        let root = self.scoped_slot(cg, "__scrutinee", sst, owns_copy)
         let base = self.slot_addr(root)
         if is_aggregate(sst) {
             let src = self.addr(cg, scrut)
@@ -5763,6 +6001,7 @@ impl Lower {
                 self.begin_temps()
                 if result >= 0 && !diverges(ex) { self.store_result(cg, ex, result, rt) } else { self.discard(cg, ex) }
                 self.end_temps()
+                if result >= 0 { self.end_diverged(ex) }
             },
             ExprOrBlock.EB_Block(b) => {
                 self.open_scope()
@@ -5790,11 +6029,36 @@ impl Lower {
                         }
                     }
                     if !last_value { self.stmt(cg, s) }
+                    if i == n - 1 && result >= 0 {
+                        match s.kind {
+                            StmtKind.ExprStmt(ex) => { self.end_diverged(ex) },
+                            _ => {},
+                        }
+                    }
                     i = i + 1
                 }
                 self.close_scope()
             },
         }
+    }
+
+    // After an arm's last call that never returns but isn't lowered as an
+    // end of its own (`std.process.exit`, `__exit`, unlike `panic` and
+    // `unreachable`): the path ends there, as the checker has it, so the
+    // match's result is never read on it (MYLA-948).
+    fun end_diverged(var self, ex: Expr) {
+        let nm = match ex.kind {
+            ExprKind.Call(callee, args, _) => match callee.kind {
+                ExprKind.Name(n) => n
+                _ => ""
+            }
+            _ => ""
+        }
+        if !is_diverging_builtin(nm) || nm == "panic" || nm == "unreachable" { return }
+        let m = self.temp(Type.TStr)
+        self.add(Inst.Str(m, "reached unreachable code"))
+        let t = self.panic_term(m, Pos { line: ex.line, col: ex.col })
+        self.leave(t)
     }
 
     fun store_result(var self, cg: CodeGen, ex: Expr, result: int32, rt: Type) {
@@ -5937,13 +6201,15 @@ impl Lower {
     }
 }
 
-// Whether `e` is a call that never returns (`panic`, `unreachable`): an
-// arm ending in one has no value to store.
+// Whether `e` is a call that never returns (`panic`, `unreachable`,
+// `std.process.exit`, as the checker counts them): an arm ending in one has
+// no value to store (MYLA-948).
 #test(expr_of("-n * 2"))[false]
+#test(expr_of("panic(\"x\")"))[true]
 fun diverges(e: Expr) -> bool {
     return match e.kind {
         ExprKind.Call(callee, args, _) => match callee.kind {
-            ExprKind.Name(nm) => nm == "panic" || nm == "unreachable"
+            ExprKind.Name(nm) => is_diverging_builtin(nm)
             _ => false
         }
         _ => false
@@ -5965,32 +6231,43 @@ fun char_cast_checked(src: Type, t: Type) -> bool {
 
 // The function of the runtime written in Myla (`std.rt`) that does what the
 // assembly routine `name` does, or "" (MYLA-162: the routines move one by
-// one).
-#test("__str_concat")["std$rt$str_concat"]
-#test("__alloc")[""]
-pub fun myla_runtime_function(name: str) -> str {
+// one): for a builtin (its code `c` not 0), the one table says
+// (`is_rt_function_code`, D346); the lowering's own helpers are named here.
+#test(0, "__str_concat")["std$rt$str_concat"]
+#test(0, "__print_int")["std$rt$print_int"]
+#test(0, "__park_frame")["std$rt$park_frame"]
+#test(B_STAT, "__stat")["std$rt$stat"]
+#test(G_NET, "__sock_send")["std$rt$sock_send"]
+#test(B_TASKS_WAITING, "__tasks_waiting")["std$rt$tasks_waiting"]
+#test(G_RAW_MEMORY, "__alloc")[""]
+#test(B_EXIT, "__exit")[""]
+pub fun myla_runtime_function(c: int32, name: str) -> str {
     if name == "__str_concat" { return "std$rt$str_concat" }
     if name == "__str_eq" { return "std$rt$str_eq" }
-    if name == "__stat" || name == "__mkdir" || name == "__unlink" || name == "__rmdir" || name == "__rename" || name == "__getcwd" || name == "__read_file" || name == "__write_file" || name == "__list_dir" || name == "__getenv" || name == "__run" || name == "__read" || name == "__poll" || name == "__args" || name == "__int_to_str" || name == "__uint_to_str" || name == "__str_chars" || name == "__map_lookup" || name == "__sb_append" || name == "__print_str" || name == "__print_int" || name == "__print_uint" || name == "__print_bool" || name == "__print_char" || name == "__write" || name == "__map_keys" || name == "__bool_to_str" || name == "__char_to_str" || name == "__clock_ns" || name == "__sleep_ns" || name == "__disarm" || name == "__spawn" || name == "__run_with" || name == "__spawn_with" || name == "__reap" || name == "__kill" || name == "__close" || name == "__str_to_bytes" || name == "__bytes_to_str" || name == "__read_bytes" || name == "__write_bytes" || name == "__sb_with_capacity" || is_platform_primitive(name) {
+    // whether other tasks wait for a worker, with tasks (MYLA-548): called
+    // where it is used, so a library without it builds every other program
+    // (spelled out for `test_lazy_std`, which reads the names a back end
+    // calls from its text)
+    if name == "__tasks_waiting" { return "std$rt$tasks_waiting" }
+    if is_rt_function_code(c) || is_rt_helper(name) {
         // `__stat` -> `std$rt$stat`
         var sb = StringBuilder()
         sb.append(name, 2, name.len())
         return "std$rt$" + sb.build()
     }
-    // a notifier's (MYLA-387), a wait's park with or without tasks
-    // and a descriptor's wait without tasks, or for room to write
-    // (MYLA-419)
-    if is_notify_primitive(name) || name == "__notify_alone" || name == "__park_frame" || name == "__park_alone" || name == "__wait_alone" || name == "__wait_writable_frame" {
-        var sb = StringBuilder()
-        sb.append(name, 2, name.len())
-        return "std$rt$" + sb.build()
-    }
-    // whether other tasks wait for a worker, with tasks (MYLA-548): called
-    // where it is used, so a library without it builds every other program
-    if name == "__tasks_waiting" {
-        return "std$rt$tasks_waiting"
-    }
     return ""
+}
+
+// Whether `name` is one of the lowering's runtime helpers that std.rt has
+// a function for (no builtin a program calls): conversions, a map's
+// lookup, a builder's growth, printing; a notifier's wake without tasks and
+// a wait's park with or without them, a descriptor's wait without tasks or
+// for room to write (MYLA-387, MYLA-419).
+#test("__print_char")[true]
+#test("__wait_alone")[true]
+#test("__stat")[false]
+fun is_rt_helper(name: str) -> bool {
+    return name == "__int_to_str" || name == "__uint_to_str" || name == "__str_chars" || name == "__map_lookup" || name == "__sb_append" || name == "__print_str" || name == "__print_int" || name == "__print_uint" || name == "__print_bool" || name == "__print_char" || name == "__map_keys" || name == "__bool_to_str" || name == "__char_to_str" || name == "__sb_with_capacity" || name == "__notify_alone" || name == "__park_frame" || name == "__park_alone" || name == "__wait_alone" || name == "__wait_writable_frame"
 }
 
 // `a` and `b`, the same integer type (width and sign).
@@ -6029,9 +6306,9 @@ fun wrap_ir(v: int64, t: Type) -> int64 {
 #test("main")[true]
 #test("std$list$sum")[true]
 #test("std$rt$map_lookup")[false]
-#test("std$platform_aarch64$write")[false]
+#test("std$platform_wasm$write")[false]
 fun checked_code(mangled: str) -> bool {
-    for prefix in ["std$rt$", "std$platform$", "std$platform_aarch64$", "std$platform_wasm$", "std$platform_windows$"] {
+    for prefix in ["std$rt$", "std$platform$", "std$platform_wasm$", "std$platform_windows$"] {
         if mangled.len() >= prefix.len() && mangled[:prefix.len()] == prefix { return false }
     }
     return true
@@ -6039,6 +6316,9 @@ fun checked_code(mangled: str) -> bool {
 
 // Whether evaluating `e` calls nothing and changes nothing (a literal, a
 // name, operators on such), so it may be evaluated before its neighbours.
+#test(expr_of("a + -b as int"))[true]
+#test(expr_of("f(1)"))[false]
+#test(expr_of("a[0]"))[false] // an element may be missing
 fun calls_nothing(e: Expr) -> bool {
     return match e.kind {
         ExprKind.IntLit(n, sfx, ch, big) => true,
@@ -6877,6 +7157,7 @@ impl Lower {
 
     // The name of `__eq_<T>`, `==` on the tuple or list type `t`, asked
     // for (MYLA-313).
+    #test(lower_on(), Type.TTuple([Type.TInt(32, true), Type.TStr]))["__eq_.T4.i324.str"]
     fun want_eq(var self, t: Type) -> str {
         self.wants.push(Want { kind: 7, t: t, clone: false })
         return type_job_name(Want { kind: 7, t: t, clone: false })
@@ -6989,6 +7270,7 @@ impl Lower {
 // actor's, which threads share, D92); at 0, its slow path `slow` in place of
 // it (a tail call), else nothing more. Its fast path makes no call, so it
 // sets up no frame.
+#test("__drop_x", "__dropx_slow", true)[IrFunc { name: "__drop_x", ret: None, slots: [Slot { name: "cell", ty: Type.TInt(64, true), size: 8, word: 0, owns: false, inline: false, scope: -1 }], temps: [Type.TBool, Type.TInt(64, true), Type.TInt(64, true)], blocks: [IrBlock { insts: [Inst.Load(1, 0), Inst.Intr(0, Intrinsic.RcDecAtomic, [1])], term: Term.Br(0, 1, 2) }, IrBlock { insts: [Inst.Load(2, 0), Inst.Call(-1, "__dropx_slow", [2])], term: Term.Become }, IrBlock { insts: [], term: Term.Ret(-1) }], order: [0, 1, 2], instances: [], frame: false, scope_parent: [-1] }] // an actor's: its count down atomically, at 0 the slow path in its place
 pub fun drop_entry_ir(name: str, slow: str, atomic: bool) -> IrFunc {
     var lw = routine(name, None)
     let sp = lw.new_slot("cell", Type.TInt(64, true), 8, 0, false)
@@ -7783,6 +8065,9 @@ pub fun env_record_of(drop: str) -> str {
 // Whether `x`, awaited, is a wait (`__wait_readable`, `__wait_writable`,
 // `__wait_either`) or a turn for the others (`__yield`), which a program
 // without tasks makes as `Lowerer.wait_alone` says.
+#test(expr_of("__yield()"))[true]
+#test(expr_of("__wait_readable(fd)"))[true]
+#test(expr_of("wait(fd)"))[false]
 fun waits_without_tasks(x: Expr) -> bool {
     return match x.kind {
         ExprKind.Call(c, a, _) => match c.kind {
@@ -8004,6 +8289,7 @@ pub fun partial_ir(cg: CodeGen, job: PartialJob) -> Routine {
 // words: its value makes its frame (D90), so the adapter is a `become` of
 // `myla_<f>__new` with the words it got; `__new` takes the references of
 // its own. The environment (wasm32's last word, D130) goes unused.
+#test("g", 2)[Routine { f: IrFunc { name: "g__fnval", ret: Some(Type.TInt(64, true)), slots: [Slot { name: "__w0", ty: Type.TInt(64, true), size: 8, word: 0, owns: false, inline: false, scope: -1 }, Slot { name: "__w1", ty: Type.TInt(64, true), size: 8, word: 1, owns: false, inline: false, scope: -1 }, Slot { name: "__env", ty: Type.TPtr, size: 8, word: -2, owns: false, inline: false, scope: -1 }], temps: [Type.TInt(64, true), Type.TInt(64, true)], blocks: [IrBlock { insts: [Inst.Load(0, 0), Inst.Load(1, 1), Inst.Call(-1, "g__new", [0, 1])], term: Term.Become }], order: [0], instances: [], frame: false, scope_parent: [-1] }, wants: [] }] // the words passed on to `__new`, the environment unused
 pub fun async_fnval_ir(f: str, words: int32) -> Routine {
     let i64 = Type.TInt(64, true)
     var lw = routine(f + "__fnval", Some(i64))
@@ -8104,6 +8390,9 @@ fun resized_in_block(b: Block, acc: [str]) -> [str] {
     return out
 }
 
+#test(stmt_of("ys = []"), [])[["ys"]]
+#test(stmt_of("if c { xs.push(1) } else { n = 2 }"), ["a"])[["a", "xs", "n"]]
+#test(stmt_of("xs[i] = 1"), [])[[]] // an element assigned keeps the length
 fun resized_in_stmt(st: Stmt, acc: [str]) -> [str] {
     var out = acc
     match st.kind {
@@ -8135,6 +8424,7 @@ fun resized_in_stmt(st: Stmt, acc: [str]) -> [str] {
 
 // An assignment's target: a variable assigned whole counts, one whose
 // element or field is assigned doesn't.
+#test(expr_of("(a, b.c)"), [])[["a"]]
 fun resized_in_target(t: Expr, acc: [str]) -> [str] {
     var out = acc
     match t.kind {
@@ -8148,6 +8438,8 @@ fun resized_in_target(t: Expr, acc: [str]) -> [str] {
 // A part of a variable an assignment writes to (or the element a method
 // changes): its variable isn't resized, the indexes it is reached by are
 // read.
+#test(expr_of("g[xs.pop()].f"), [])[["xs"]] // the index is read
+#test(expr_of("g[i].f"), [])[[]]
 fun resized_in_part(t: Expr, acc: [str]) -> [str] {
     var out = acc
     match t.kind {
@@ -8160,6 +8452,8 @@ fun resized_in_part(t: Expr, acc: [str]) -> [str] {
     return out
 }
 
+#test(expr_of("xs.len() + ys.push(1)"), [])[["ys"]]
+#test(expr_of("(x: int) => zs.push(x)"), [])[["zs"]] // a lambda's body counts
 fun resized_in_expr(e: Expr, acc: [str]) -> [str] {
     var out = acc
     match e.kind {
@@ -8172,7 +8466,7 @@ fun resized_in_expr(e: Expr, acc: [str]) -> [str] {
                     }
                 },
                 ExprKind.Name(f) => {
-                    if is_mutating_builtin(f) && args.len() > 0 {
+                    if is_mutating_method(f) && args.len() > 0 {
                         match args[0].kind {
                             ExprKind.Name(n) => { out.push(n) },
                             _ => {},
@@ -8210,6 +8504,8 @@ fun resized_in_expr(e: Expr, acc: [str]) -> [str] {
     return out
 }
 
+#test(ExprOrBlock.EB_Expr(expr_of("xs.push(1)")), ["a"])[["a", "xs"]]
+#test(ExprOrBlock.EB_Block(block_of("{ n = 1 }")), [])[["n"]]
 fun resized_in_body(b: ExprOrBlock, acc: [str]) -> [str] {
     return match b {
         ExprOrBlock.EB_Expr(x) => resized_in_expr(x, acc),

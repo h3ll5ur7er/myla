@@ -1,0 +1,146 @@
+// The whole app on the fixture repository, driven as a user drives it
+// (`ui.test`): open a task, tick a box (the file changes on that line
+// alone), follow references between tasks and pages, filter by epic,
+// reload through the app's own job, a file changed behind the app's back.
+
+import std.fs as fs
+import std.path as path
+import ui
+from ui import by, TestApp
+from std.window import Modifiers
+from core.frontmatter import lines_of
+from app.model import App, Msg, app_at
+from app.headless import driver, test_font
+import views.sidebar as sidebar
+from .fixture import fixture_root, fixture_copy
+
+// The app on `root`, loaded, in a window wide enough for four columns.
+fun app(root: str) -> TestApp<App, Msg, ()> {
+    return driver(root, "", 1600, 900, 1.0).expect("driver")
+}
+
+#test
+async fun pressing_a_card_opens_its_task() {
+    var t = app(fixture_root())
+    assert(t.find(by.id("status")).label == "12 tasks, 5 pages, 15 findings")
+    await t.press(by.id("card-tasks/Board/DEMO-4.md"))
+    assert(t.model().open == "tasks/Board/DEMO-4.md")
+    assert(t.find(by.id("title")).label == "Filter the board by epic")
+    assert(t.exists(by.label("Epics with their counts")))
+    // the card is the selected row of its column
+    assert(t.find(by.within(by.id("column-todo"), by.id("card-tasks/Board/DEMO-4.md"))).label.len() == 0)
+    await t.press(by.label("Close"))
+    assert(t.model().open == "" && t.exists(by.text("Select a card to see its task here.")))
+}
+
+// A card's menu copies its id; a task's rendered body copies what is
+// selected in it (MYLA-1215).
+#test
+async fun a_card_s_id_and_a_task_s_text_copy() {
+    var t = app(fixture_root())
+    await t.secondary_press(by.id("card-tasks/Board/DEMO-4.md"))
+    await t.press(by.label("Copy DEMO-4"))
+    assert(await t.clipboard() == "DEMO-4")
+    await t.press(by.id("card-tasks/Board/DEMO-4.md"))
+    let r = t.find(by.within(by.id("rendered"), by.text("Pick an epic in the sidebar and the board shows its tasks alone. Written up in Notes and ideas."))).rect
+    t.advance(600)
+    await t.pointer_drag(r.x + 1.0, r.y + 4.0, r.x + 1.0, r.y + 4.0, steps: 0, n: 3)
+    await t.key(.Char('c'), Modifiers { shift: false, ctrl: true, alt: false, meta: false })
+    assert(await t.clipboard() == "Pick an epic in the sidebar and the board shows its tasks alone. Written up in Notes and ideas.")
+}
+
+#test
+async fun ticking_a_box_writes_that_line_alone() {
+    let root = fixture_copy()
+    var t = app(root)
+    let file = "tasks/Editor/DEMO-7.md"
+    let before = fs.read_to_string(path.join(root, file)).expect("read")
+    await t.press(by.id(f"card-{file}"))
+    await t.press(by.label("Tick writes the file"))
+    // the file is written by a job; the pane shows the saved state
+    assert(t.model().pane.editor.news == "Saving…")
+    assert(t.exists(by.within(by.id(f"card-{file}"), by.text("1/3"))))
+    assert(fs.read_to_string(path.join(root, file)).expect("read") == before)
+    await t.settle()
+    assert(t.model().pane.editor.news == "Saved")
+    let after = fs.read_to_string(path.join(root, file)).expect("read")
+    let a = lines_of(before)
+    let b = lines_of(after)
+    var changed: [int] = []
+    for i in 0..a.len() {
+        if a[i] != b[i] {
+            changed.push(i)
+        }
+    }
+    assert(a.len() == b.len() && changed.len() == 1)
+    assert(b[changed[0]] == "- [x] Tick writes the file\r")
+    // the card's count follows
+    assert(t.exists(by.within(by.id(f"card-{file}"), by.text("2/3"))))
+}
+
+#test
+async fun a_file_changed_on_disk_is_not_overwritten() {
+    let root = fixture_copy()
+    var t = app(root)
+    let file = "tasks/Board/DEMO-2.md"
+    await t.press(by.id(f"card-{file}"))
+    let theirs = fs.read_to_string(path.join(root, file)).expect("read") + "Someone else's line.\n"
+    let w = fs.write_to_file(path.join(root, file), theirs)
+    await t.press(by.label("Hidden columns left out"))
+    await t.settle()
+    // nothing was unsaved: their text is loaded, the tick not made
+    assert(t.model().pane.editor.news == "The file changed on disk: reloaded")
+    assert(fs.read_to_string(path.join(root, file)).expect("read") == theirs)
+    assert(t.model().pane.task.expect("task").text == theirs)
+    assert(t.exists(by.within(by.id(f"card-{file}"), by.text("2/4"))))
+}
+
+#test
+async fun references_lead_from_a_task_to_a_page_and_back() {
+    var t = app(fixture_root())
+    await t.press(by.id("card-tasks/Board/DEMO-2.md"))
+    await t.press(by.within(by.id("rendered"), by.label("Guide/Workflow")))
+    assert(t.model().sidebar.section == sidebar.Section.Wiki)
+    // the page is read by the page's own job
+    await t.settle()
+    assert(t.tree().contains("backlog, todo, in-progress"))
+    await t.press(by.within(by.id("rendered"), by.label("DEMO-5")))
+    assert(t.model().open == "tasks/Board/DEMO-5.md")
+    assert(t.model().sidebar.section == sidebar.Section.Board)
+    // a reference to nothing says so and stays
+    await t.press(by.id("card-tasks/Editor/DEMO-8.md"))
+    await t.press(by.within(by.id("rendered"), by.label("DEMO-99")))
+    assert(t.find(by.id("notice")).label == "[[DEMO-99]] names no task, page or file")
+}
+
+#test
+async fun picking_an_epic_filters_the_board() {
+    var t = app(fixture_root())
+    await t.press(by.label("Editor 6"))
+    let cols = t.model().board.columns
+    assert(cols.all((c) => c.cards.all((k) => k.key.starts_with("tasks/Editor/"))))
+    assert(cols.fold(0, (n, c) => n + c.cards.len()) == 5, "DEMO-9's state is none of the board's")
+    await t.press(by.label("All epics 12"))
+    assert(t.model().board.columns.fold(0, (n, c) => n + c.cards.len()) == 11)
+}
+
+#test
+async fun reload_reads_the_board_through_the_app_s_job() {
+    var t = ui.test(app_at(fixture_root()), ()).size(1200, 700)
+    assert(t.model().tasks.len() == 0)
+    await t.press(by.label("Reload"))
+    await t.settle()
+    let m = t.model()
+    assert(m.tasks.len() == 12 && m.pages.len() == 5 && !m.loading)
+    assert(m.findings.get_or("tasks/Board/DEMO-5.md", []).len() == 2)
+    assert(t.exists(by.id("finding-tasks/Board/DEMO-5.md")))
+}
+
+#test
+async fun the_look_turns_dark_and_back() {
+    var t = app(fixture_root())
+    await t.press(by.label("Dark"))
+    assert(t.model().sidebar.dark && t.exists(by.label("Light")))
+    await t.press(by.label("Light"))
+    assert(!t.model().sidebar.dark)
+}

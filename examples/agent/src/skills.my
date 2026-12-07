@@ -1,4 +1,4 @@
-// skills.my: skills (MYLA-759). A skill is a directory with a SKILL.md
+// skills.my: skills (MYLA-1486). A skill is a directory with a SKILL.md
 // whose frontmatter names it and says when to use it:
 //
 //   ---

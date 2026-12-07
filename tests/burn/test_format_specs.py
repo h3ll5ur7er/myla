@@ -222,8 +222,41 @@ fun main() {
 """
 
 
+# MYLA-954: an f-string's holes are a call of the builtin `format`, which a
+# parameter or a local named `format` shadowed: `cannot call a value of type
+# 'str'` at every f-string in its scope
+SHADOWED = """struct Doc {
+    format: str,
+}
+
+fun f(format: str) -> str {
+    return f"x {format}"
+}
+
+fun g(n: int64) -> str {
+    let format: int64 = n * 2
+    let show = (k: int) => f"{k}/{format:>4}"
+    return f"{format:03}|" + show(1)
+}
+
+fun main() {
+    print(f("png"))
+    print(g(4))
+    let d = Doc { format: "gif" }
+    print(f"{d.format} {f(d.format)}")
+    let format = "{}-{}"
+    print(f"[{format}]")
+}
+"""
+
+SHADOWED_WANT = "x png\n008|1/   8\ngif x gif\n[{}-{}]\n"
+
+
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
 class FormatSpecs(unittest.TestCase):
+    def test_a_variable_named_format_leaves_f_strings_alone(self):
+        self.assertEqual(run_source_both_now(SHADOWED), (SHADOWED_WANT, "", 0))
+
     def test_in_the_interpreter_and_natively(self):
         self.assertEqual(run_source_both_now(PROGRAM), (WANT, "", 0))
 
@@ -260,6 +293,9 @@ class FormatSpecs(unittest.TestCase):
             "a_point_without_digits": ('fun main() {\n    print(f"{1.5:.}")\n}\n', "invalid format spec '.'"),
             "in_format": ('fun main() {\n    print(format("{:.1}", 3))\n}\n',
                           "the format spec '.1' needs a float, found 'int32'"),
+            # a written call of `format` still calls the variable that shadows it
+            "format_shadowed_by_a_written_call": ('fun f(format: str) -> str {\n    return format("{}", 1)\n}\n\nfun main() {\n}\n',
+                                                  "cannot call a value of type 'str'"),
             "no_format": ("struct P {\n    x: int,\n}\n\nfun main() {\n    let p = P { x: 1 }\n    print(f\"{p}\")\n}\n",
                           "format() cannot render a value of type 'P'"),
         }

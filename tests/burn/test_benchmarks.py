@@ -35,7 +35,7 @@ class Benchmarks(unittest.TestCase):
                     with open(os.path.join(_BENCH, name, "bench.json"), encoding="utf-8") as fh:
                         size = str(json.load(fh)["test_size"])
                     src = os.path.join(_BENCH, name, name + ".my")
-                    ran = subprocess.run([myla, "run", src, size], capture_output=True, text=True)
+                    ran = subprocess.run([myla, "interp", src, size], capture_output=True, text=True)
                     self.assertEqual(ran.returncode, 0, ran.stderr)
                     want = ran.stdout
                     exe = os.path.join(tmp, name)

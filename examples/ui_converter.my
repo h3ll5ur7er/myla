@@ -1,0 +1,185 @@
+// A unit converter (MYLA-1188): two text fields bound to the model, each
+// converted into the other as it is typed; a row of buttons picks what is
+// converted. Run with `show` it opens a real window; without, it runs in a
+// headless window fed a few events (Tab into the first field, type 100,
+// switch to lengths, type 5) and prints what the fields hold.
+//
+//     build/myla run examples/ui_converter.my --stdlib lib [show]
+
+import std.process as process
+import std.num as num
+import std.window as window
+import ui
+from ui import Model, Context, Job, View, Color, vstack, hstack, text, button, text_field, spacer, picker
+from ui import options, run_on, run_with, context_for_tests
+
+// What is converted: the units on the left and the right, and the
+// conversion both ways.
+#derive(Eq)
+enum Quantity { Temperature, Length, Weight }
+
+#test(Quantity.Temperature)[("°C", "°F")]
+#test(Quantity.Length)[("km", "mi")]
+fun units(q: Quantity) -> (str, str) {
+    return match q {
+        Temperature => ("°C", "°F")
+        Length => ("km", "mi")
+        Weight => ("kg", "lb")
+    }
+}
+
+#test(Quantity.Temperature, 100.0)[212.0]
+#test(Quantity.Length, 1.609344)[1.0]
+fun forward(q: Quantity, x: float) -> float {
+    return match q {
+        Temperature => x * 9.0 / 5.0 + 32.0
+        Length => x / 1.609344
+        Weight => x / 0.45359237
+    }
+}
+
+#test(Quantity.Temperature, 212.0)[100.0]
+#test(Quantity.Weight, 1.0)[0.45359237]
+fun backward(q: Quantity, y: float) -> float {
+    return match q {
+        Temperature => (y - 32.0) * 5.0 / 9.0
+        Length => y * 1.609344
+        Weight => y * 0.45359237
+    }
+}
+
+// A number as a field shows it: at most two decimals, no trailing zeros.
+#test(212.0)["212"]
+#test(0.621371192)["0.62"]
+#test(-40.5)["-40.5"]
+fun shown(x: float) -> str {
+    var s = f"{x:.2}"
+    while s.ends_with("0") {
+        s = s[:s.len() - 1]
+    }
+    if s.ends_with(".") {
+        s = s[:s.len() - 1]
+    }
+    return s
+}
+
+#derive(Eq)
+enum Msg {
+    Left(str)
+    Right(str)
+    Pick(Quantity)
+}
+
+#derive(Eq)
+struct Converter {
+    quantity: Quantity,
+    left: str,
+    right: str,
+    // what was typed doesn't parse as a number
+    error: bool,
+}
+
+#test()[Converter { quantity: Quantity.Temperature, left: "", right: "", error: false }]
+fun converter() -> Converter {
+    return Converter { quantity: Quantity.Temperature, left: "", right: "", error: false }
+}
+
+impl Model<Msg, ()> for Converter {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Left(s) => {
+                self.left = s
+                let x = num.parse_float(s.trim())
+                self.error = s.trim().len() > 0 && x.is_none()
+                self.right = x.map((v) => shown(forward(self.quantity, v))).unwrap_or("")
+            }
+            Right(s) => {
+                self.right = s
+                let y = num.parse_float(s.trim())
+                self.error = s.trim().len() > 0 && y.is_none()
+                self.left = y.map((v) => shown(backward(self.quantity, v))).unwrap_or("")
+            }
+            Pick(q) => {
+                self.quantity = q
+                self.left = ""
+                self.right = ""
+                self.error = false
+            }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        let (a, b) = units(self.quantity)
+        return vstack(spacing: 12, alignment: .Leading) {
+            text("Convert")
+                .font(.Title)
+            picker("Quantity", cx.bind(self.quantity, Msg.Pick), [Quantity.Temperature, Quantity.Length, Quantity.Weight]) { (q) =>
+                units(q).0 + " / " + units(q).1
+            }
+            hstack {
+                text_field(a, cx.bind(self.left, Msg.Left))
+                    .id("left")
+                text(a)
+                text("=")
+                text_field(b, cx.bind(self.right, Msg.Right))
+                    .id("right")
+                text(b)
+            }
+            if self.error {
+                text("Not a number")
+                    .foreground(.Danger)
+            }
+        }
+        .padding(20)
+        .fill(alignment: .TopLeading)
+    }
+}
+
+#test
+fun typing_on_either_side_converts() {
+    let cx: Context<Msg, ()> = context_for_tests()
+    var c = converter()
+    let a = c.update(Msg.Left("100"), cx)
+    assert(c.right == "212")
+    let b = c.update(Msg.Right("-40"), cx)
+    assert(c.left == "-40" && !c.error)
+    let d = c.update(Msg.Left("abc"), cx)
+    assert(c.error && c.right == "")
+}
+
+#test
+async fun a_user_types_and_switches() {
+    var app = ui.test(converter(), ()).size(420, 200)
+    await app.type_into(ui.by.id("left"), "100")
+    assert(app.model().right == "212")
+    assert(app.find(ui.by.id("right")).value == "212")
+    await app.press(ui.by.label("km / mi"))
+    assert(app.model().quantity == Quantity.Length)
+    assert(app.find(ui.by.id("left")).value == "")
+    await app.type_into(ui.by.id("right"), "x")
+    assert(app.exists(ui.by.text("Not a number")))
+}
+
+#main
+async fun main() {
+    let args = process.args()
+    let first: [Msg] = []
+    let o = options().title("Convert").size(420, 200).font_file("tests/burn/data/images/fonts/MylaTestSans.ttf")
+    if args.len() > 1 && args[1] == "show" {
+        match await run_with(converter(), (), o, first) {
+            Ok(c) => print(f"ended with {c.left} {units(c.quantity).0}")
+            Err(e) => print(f"no window: {e}")
+        }
+        return
+    }
+    var w = window.headless(420, 200, 1.0)
+    // the first Tab focuses the picker, the second the left field
+    for line in ["key tab down", "key tab down", "text 100"] {
+        if let Ok(e) = window.parse_event(line) {
+            w.inject(e)
+        }
+    }
+    let (end, done) = await run_on(converter(), (), o, first, w)
+    print(f"{end.left} {units(end.quantity).0} = {end.right} {units(end.quantity).1}, {done.presented()} pictures")
+}

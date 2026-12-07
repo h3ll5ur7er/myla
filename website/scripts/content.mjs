@@ -15,6 +15,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { convertPage, inlineDoc, plainText, slugify } from "./lib/markdown.mjs";
 import { buildCourse } from "./lib/learn.mjs";
+import { deadLinks, idsOf } from "./lib/links.mjs";
+import { withDefaults } from "./lib/signature.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(HERE, "../..");
@@ -111,7 +113,7 @@ function moduleSummaries() {
 }
 
 // An API item for the page: its doc as HTML, its examples, an anchor.
-function apiItem(item, pages, ids) {
+function apiItem(item, pages, ids, lines) {
   let id = slugify(item.kind === "impl" ? `impl ${item.trait_name || ""} ${item.target}` : `${item.kind} ${item.name}`);
   const n = ids.get(id) ?? 0;
   ids.set(id, n + 1);
@@ -120,7 +122,7 @@ function apiItem(item, pages, ids) {
     id,
     name: item.name,
     kind: item.kind,
-    signature: item.signature,
+    signature: withDefaults(item.signature, lines, item.line),
     doc: item.doc ? inlineDoc(item.doc, pages) : "",
     tests: item.tests,
     line: item.line,
@@ -129,7 +131,7 @@ function apiItem(item, pages, ids) {
     members: item.members.map((m) => ({
       name: m.name,
       kind: m.kind,
-      signature: m.signature,
+      signature: withDefaults(m.signature, lines, m.line),
       doc: m.doc ? inlineDoc(m.doc, pages) : "",
       tests: m.tests,
       line: m.line,
@@ -138,9 +140,22 @@ function apiItem(item, pages, ids) {
 }
 
 export function buildContent(apiPath, outDir) {
-  const pages = pageIndex();
+  const api = new Map(JSON.parse(fs.readFileSync(apiPath, "utf8")).map((m) => [m.name.replace(/^std\./, ""), m]));
+  // the modules with a page: a link to another module's wiki page goes to GitHub
+  const pages = { ...pageIndex(), modules: new Set(api.keys()) };
   const search = [];
   const site = { docs: [], reference: [], groups: [], chapters: [] };
+  // every route's ids and HTML, for the dead links
+  const linked = new Map();
+  const link = (route, html, ids = []) => {
+    const page = linked.get(route) ?? { ids: new Set(), html: [] };
+    for (const h of html) {
+      page.html.push(h);
+      for (const id of idsOf(h)) page.ids.add(id);
+    }
+    for (const id of ids) page.ids.add(id);
+    linked.set(route, page);
+  };
 
   // --- the language docs -----------------------------------------------------------
   const order = languageOrder();
@@ -160,6 +175,7 @@ export function buildContent(apiPath, outDir) {
       prev: prev ? { title: prev.page.title, route: prev.slug ? `/docs/${prev.slug}` : "/docs" } : null,
       next: next ? { title: next.page.title, route: `/docs/${next.slug}` } : null,
     });
+    link(route, [p.page.html], p.page.toc.map((t) => t.id));
     site.docs.push({ slug: p.slug, title: p.page.title, route, sections: p.page.toc.filter((t) => t.level === 2).length });
     search.push({ t: p.page.title, u: route, k: "Docs", d: plainText(p.page.html, 110) });
     for (const t of p.page.toc) search.push({ t: t.text, u: `${route}#${t.id}`, k: "Docs", d: p.page.title });
@@ -168,11 +184,11 @@ export function buildContent(apiPath, outDir) {
   // the quickstart's second half: the wiki's Getting-started page
   const gs = convertPage(read("Getting-started.md"), { ...pages, subpages: "" });
   writeJson(path.join(outDir, "quickstart.json"), { slug: "quickstart", title: gs.title, html: gs.html, examples: gs.examples, toc: gs.toc, source: "docs/Getting-started.md", prev: null, next: null });
+  link("/quickstart", [gs.html], gs.toc.map((t) => t.id));
   search.push({ t: "Quickstart", u: "/quickstart", k: "Docs", d: plainText(gs.html, 110) });
   for (const t of gs.toc) search.push({ t: t.text, u: `/quickstart#${t.id}`, k: "Docs", d: "Quickstart" });
 
   // --- the reference -----------------------------------------------------------------
-  const api = new Map(JSON.parse(fs.readFileSync(apiPath, "utf8")).map((m) => [m.name.replace(/^std\./, ""), m]));
   const summaries = moduleSummaries();
   const wikiModules = new Map();
   for (const f of fs.readdirSync(path.join(DOCS, "Language/Standard-library"))) {
@@ -184,7 +200,8 @@ export function buildContent(apiPath, outDir) {
     const wikiFile = wikiModules.get(name);
     const wiki = wikiFile ? convertPage(read(wikiFile), { ...pages, subpages: "" }) : null;
     const ids = new Map();
-    const items = m.items.map((it) => apiItem(it, pages, ids));
+    const lines = fs.readFileSync(path.join(REPO_ROOT, m.path.replace(/^.*?(lib\/std\/)/, "$1")), "utf8").split("\n");
+    const items = m.items.map((it) => apiItem(it, pages, ids, lines));
     const route = `/reference/${name}`;
     writeJson(path.join(outDir, "reference", `${name}.json`), {
       name: `std.${name}`,
@@ -196,6 +213,11 @@ export function buildContent(apiPath, outDir) {
       items,
       source: m.path.replace(/^.*?(lib\/std\/)/, "$1"),
     });
+    link(
+      route,
+      [summaries.get(name) ? inlineDoc(summaries.get(name), pages) : "", wiki?.html ?? "", ...items.flatMap((it) => [it.doc, ...it.members.map((mem) => mem.doc)])],
+      ["api", "api-types", "api-functions", "api-constants", "api-impls", ...(wiki?.toc ?? []).map((t) => t.id), ...items.map((it) => it.id)],
+    );
     const summary = summaries.get(name) ?? m.doc.split("\n")[0].replace(/^std\.[a-z0-9_]+:\s*/, "");
     // what the module offers: its declarations and their members, an impl counting its methods only
     const count = items.reduce((n, it) => n + (it.kind === "impl" ? 0 : 1) + it.members.length, 0);
@@ -224,6 +246,8 @@ export function buildContent(apiPath, outDir) {
   // the reference's front page and the builtins: Standard-library.md
   const lib = convertPage(read("Language/Standard-library.md"), { ...pages, subpages: "" });
   writeJson(path.join(outDir, "reference", "index.json"), { title: lib.title, html: lib.html, examples: lib.examples, toc: lib.toc, source: "docs/Language/Standard-library.md" });
+  link("/reference", [lib.html], lib.toc.map((t) => t.id));
+  link("/reference/builtins", [], [...idsOf(lib.html)]);
   search.push({ t: "Built-in functions", u: "/reference/builtins", k: "Reference", d: "print, format, assert, panic, the methods of the built-in types" });
 
   // --- the course --------------------------------------------------------------------
@@ -232,6 +256,8 @@ export function buildContent(apiPath, outDir) {
   for (const ch of course.chapters) {
     site.chapters.push({ id: ch.id, title: ch.title, emoji: ch.emoji, exercises: ch.exercises.length });
     search.push({ t: ch.title, u: `/learn/${ch.id}`, k: "Learn", d: ch.tagline });
+    link(`/learn/${ch.id}`, [ch.intro]);
+    for (const ex of ch.exercises) link(`/learn/${ch.id}/${ex.id}`, [ex.instructions, ...ex.hints]);
     for (const ex of ch.exercises) search.push({ t: ex.title, u: `/learn/${ch.id}/${ex.id}`, k: "Exercise", d: ch.title });
   }
 
@@ -250,8 +276,17 @@ export function buildContent(apiPath, outDir) {
 
   writeJson(path.join(outDir, "site.json"), site);
   writeJson(path.join(outDir, "search.json"), search);
+
+  // --- no dead links (MYLA-799) -----------------------------------------------------------
+  const dead = deadLinks(linked, { root: REPO_ROOT, routes: APP_ROUTES });
+  if (dead.length) {
+    throw new Error(`${dead.length} dead link${dead.length === 1 ? "" : "s"}:\n` + dead.map((d) => `  ${d.from}: ${d.href}`).join("\n"));
+  }
   return { docs: site.docs.length, modules: site.reference.length, chapters: course.chapters.length, exercises: course.chapters.reduce((s, c) => s + c.exercises.length, 0), search: search.length };
 }
+
+// The app's routes that no generated page stands for (src/app/app.routes.ts).
+const APP_ROUTES = ["/", "/download", "/learn", "/learn/profile", "/playground"];
 
 function kindLabel(k) {
   return { function: "Function", struct: "Struct", enum: "Enum", trait: "Trait", constant: "Constant", type: "Type" }[k] ?? "Item";

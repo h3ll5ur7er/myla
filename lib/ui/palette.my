@@ -1,0 +1,273 @@
+// The command palette (MYLA-1303, docs/Architecture/UI.md, "Shortcuts and
+// commands"): `.command_palette(is_presented: b, commands: list)` on a
+// window's root shows, while the binding is true, a text field over the
+// commands whose titles match what is typed (`fuzzy_score`: the letters
+// in order, best where they are together and start words), each with its
+// shortcut at the right. Up and Down pick a row, Enter fires it, a click
+// fires one, Escape or a press outside closes it; firing closes it. The
+// same commands' shortcuts are active meanwhile and while it is closed:
+// the modifier is `.commands(list)` too.
+//
+// The query and the row picked are the framework's state (the layers'),
+// not the program's: the matcher builds the rows from them each rebuild.
+
+from std.window import Key, Event
+from .geometry import Rect
+from .theme import Color
+from .view import View, Kind, Env, Role, Action, view_of, vstack, text, divider, empty, no_action
+from .binding import Binding
+from .layout import Engine, Node, Handler
+from .element import Matcher
+from .events import Interaction, find
+from .controls import Part, part, text_field
+from .overlay import LayerSpec, LayerKind, Placement, Presented, panel, then
+from .menu import ItemSpec, item
+from .shortcuts import Command, Shortcut, shortcuts_of
+
+// A palette's settings (internal): whether it is shown, how it is
+// dismissed, its commands, and how many match the query (written by the
+// matcher).
+pub struct PaletteSpec {
+    shown: bool,
+    dismiss: Action,
+    commands: [Command],
+    count: int,
+}
+
+// Rows shown at most; the one picked is always among them.
+const ROWS: int = 10
+
+// ---- matching ---------------------------------------------------------------
+
+fun lower(c: uint8) -> uint8 {
+    return if c >= 'A' && c <= 'Z' { c + 32u8 } else { c }
+}
+
+fun is_word_start(t: str, i: int) -> bool {
+    if i == 0 {
+        return true
+    }
+    let p = t[i - 1]
+    return p == ' ' || p == '-' || p == '_' || p == '/' || p == '.' || p == ':' || (p >= 'a' && p <= 'z' && t[i] >= 'A' && t[i] <= 'Z')
+}
+
+// How well `query` matches `text`: -1 when its letters aren't in `text` in
+// order (ignoring case), else higher the better: a point a letter, more
+// for letters together and at the start of a word, less the later the
+// first one and the longer the text. An empty query matches everything
+// with 0.
+#test("", "Open file")[0]
+#test("of", "Open file")[14]
+#test("xyz", "Open file")[-1]
+#test("fo", "Open file")[-1]
+#test("op", "Open project")[15]
+#test("pro", "Open project")[19]
+#test("ofi", "Open file")[23]
+pub fun fuzzy_score(query: str, text: str) -> int {
+    if query.len() == 0 {
+        return 0
+    }
+    var best = -1
+    // each place the first letter matches, then greedily on
+    for start in 0..text.len() {
+        if lower(text[start]) != lower(query[0]) {
+            continue
+        }
+        var score = 0
+        var q = 0
+        var last = -2
+        var i = start
+        while i < text.len() && q < query.len() {
+            if lower(text[i]) == lower(query[q]) {
+                score += 1
+                if i == last + 1 {
+                    score += 8
+                }
+                if is_word_start(text, i) {
+                    score += 6
+                }
+                last = i
+                q += 1
+            }
+            i += 1
+        }
+        if q < query.len() {
+            break
+        }
+        score -= start.min(10)
+        score -= (text.len() - query.len()) / 8
+        if score > best {
+            best = score
+        }
+    }
+    return best
+}
+
+#test
+fun better_matches_come_first() {
+    // a word's start beats letters inside a word
+    assert(fuzzy_score("of", "Open file") > fuzzy_score("of", "Proof"))
+    // letters together beat letters apart
+    assert(fuzzy_score("save", "Save all") > fuzzy_score("save", "Show a vault entry"))
+    // an early match beats a late one
+    assert(fuzzy_score("t", "Toggle") > fuzzy_score("t", "Go to"))
+}
+
+// The indices of the enabled commands whose titles match `query`, the best
+// first (in the commands' order among equals).
+pub fun filtered(list: [Command], query: str) -> [int] {
+    var scored: [(int, int)] = []
+    for i in 0..list.len() {
+        if !list[i].enabled {
+            continue
+        }
+        let s = fuzzy_score(query, list[i].title)
+        if s >= 0 {
+            scored.push((s, i))
+        }
+    }
+    scored.sort_by((a: (int, int), b: (int, int)) => if a.0 != b.0 { a.0 > b.0 } else { a.1 < b.1 })
+    var out: [int] = []
+    for (_, i) in scored {
+        out.push(i)
+    }
+    return out
+}
+
+// ---- views ------------------------------------------------------------------
+
+impl View {
+    // A command palette over the window while the binding is true: a field
+    // filtering `commands` by their titles, the one picked fired by Enter.
+    // The commands' shortcuts are active all along (as `.commands(list)`).
+    fun command_palette(self, is_presented: Binding<bool>, commands: [Command] = []) -> View {
+        let spec = PaletteSpec { shown: is_presented.value, dismiss: is_presented.set(false), commands: commands, count: 0 }
+        let keyed = view_of(Kind.Layer(LayerSpec.Keys(shortcuts_of(commands)), [self]))
+        return view_of(Kind.Layer(LayerSpec.Palette(spec), [keyed]))
+    }
+}
+
+impl Matcher {
+    // A palette with its content while it is shown: the field holding the
+    // query, the rows matching it, the one picked lit.
+    fun palette_view(self, v: View, spec: PaletteSpec) -> View {
+        let kids = v.children()
+        if !spec.shown || kids.len() == 0 {
+            return v.with_children(if kids.len() > 0 { [kids[0]] } else { [] })
+        }
+        let q = self.overlay.query
+        let found = filtered(spec.commands, q)
+        let picked = self.overlay.picked.clamp(0, (found.len() - 1).max(0))
+        let first = if picked >= ROWS { picked - ROWS + 1 } else { 0 }
+        let content = vstack(spacing: 4, alignment: .Leading) {
+            text_field("Type a command", Binding { value: q, set: (s: str) => no_action() })
+                .id("palette-query")
+            divider()
+            for j in first..found.len().min(first + ROWS) {
+                palette_row(spec.commands[found[j]], spec.dismiss, j == picked)
+            }
+            if found.len() == 0 {
+                text("No matching commands").foreground(.SecondaryText).padding(h: 8, v: 4)
+            }
+        }
+        .padding(6)
+        .frame(width: 420)
+        var counted = spec
+        counted.count = found.len()
+        var out = v
+        out.kind = Kind.Layer(LayerSpec.Palette(counted), [kids[0], panel(content)])
+        return out
+    }
+}
+
+// A command's row: its title and shortcut, lit while picked; firing it
+// closes the palette.
+fun palette_row(c: Command, dismiss: Action, lit: bool) -> View {
+    var v = item(c.title, then(c.action, dismiss))
+    if let Layer(LayerSpec.Item(it), look) = v.kind {
+        var t = it
+        t.chord = c.chord
+        t.lit = lit
+        v.kind = Kind.Layer(LayerSpec.Item(t), look)
+    }
+    return v.key(c.id)
+}
+
+impl Engine {
+    // A palette placed: its anchor in the flow, its content kept for the
+    // layer.
+    fun place_palette(var self, v: View, spec: PaletteSpec, kids: [View], e: Env, r: Rect, index: int, depth: int, clip: Rect) -> Part {
+        if kids.len() > 0 {
+            self.place(kids[0], e, r, index, depth + 1, clip)
+        }
+        if kids.len() > 1 {
+            self.overlay.found = spec.count
+            self.queue_layer(v.eid, LayerKind.Palette, kids[1], e, r, Placement.Top, true, Some(spec.dismiss), None, None, "")
+        }
+        return part(Role.Group, "", "", Handler.Inert, false)
+    }
+}
+
+// ---- events -----------------------------------------------------------------
+
+impl Interaction {
+    // What the palette at the top (the layer `top`) makes of `e`: Up and
+    // Down pick a row, Enter fires it; what is typed filters the rows.
+    // None: as any layer.
+    fun palette_event(var self, nodes: [Node], e: Event, k: float, top: int) -> Option<[Action]> {
+        let none: [Action] = []
+        let l = self.overlay.layers[top]
+        var rows: [int] = []
+        var field = -1
+        for i in l.start..(l.end + 1).min(nodes.len()) {
+            if nodes[i].role == Role.MenuItem {
+                rows.push(i)
+            }
+            if nodes[i].role == Role.TextField && field < 0 {
+                field = i
+            }
+        }
+        match e {
+            Key(Up, _, true) => {
+                if self.overlay.picked > 0 {
+                    self.overlay.picked -= 1
+                    self.changed = true
+                }
+                return Some(none)
+            }
+            Key(Down, _, true) => {
+                if self.overlay.picked < self.overlay.found - 1 {
+                    self.overlay.picked += 1
+                    self.changed = true
+                }
+                return Some(none)
+            }
+            Key(Enter, _, true) => {
+                // the row picked, among those shown
+                let picked = self.overlay.picked.clamp(0, (self.overlay.found - 1).max(0))
+                let at = picked - (if picked >= ROWS { picked - ROWS + 1 } else { 0 })
+                if at >= 0 && at < rows.len() {
+                    if let Tap(a) = nodes[rows[at]].handler {
+                        return Some([a])
+                    }
+                }
+                return Some(none)
+            }
+            Key(Escape, _, _) | Key(Tab, _, _) => { return None }
+            Key(_, _, _) | Text(_) => {
+                let acts = self.reenter(nodes, e, k)
+                if field >= 0 {
+                    if let Some(st) = self.fields.get(nodes[field].eid) {
+                        if st.text != self.overlay.query {
+                            self.overlay.query = st.text
+                            self.overlay.picked = 0
+                            self.changed = true
+                        }
+                    }
+                }
+                return Some(acts)
+            }
+            _ => { return None }
+        }
+    }
+}

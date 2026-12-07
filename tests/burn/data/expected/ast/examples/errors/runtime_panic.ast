@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(vardecl "let" "tries" nil (int 3 nil false)) (exprstmt (call (name "panic") [(call (name "format") [(str "giving up after {} tries") (name "tries")])]))]) [] [] nil false)

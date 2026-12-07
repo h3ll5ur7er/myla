@@ -7,7 +7,9 @@ byte-for-byte identical to the Python oracle's (`myla parse --canonical`). That
 is the v0.6b structural-AST gate from docs/Development/Testing.md. For a source
 with syntax errors, both report every error the parser recovers from, in order
 (MYLA-65, D80). The oracle's dumps are the retired Python parser's, recorded
-(`tests/burn/_golden.py`, MYLA-219).
+(`tests/burn/_golden.py`, MYLA-219); for the examples and the error corpus
+they are carried forward as pinned files (`tests/burn/data/expected/ast/`,
+`tests/burn/_expected.py`, MYLA-288), which hold an edited or a new file too.
 
 As with the lexer gate, the Myla parser runs as a *native binary* built by the
 self-hosted compiler, so the test needs a host that can build one (the
@@ -24,10 +26,13 @@ import tempfile
 import time
 import unittest
 
+from ._expected import corpus as expectation_corpus, expected, missing_message, stray
 from ._golden import NoGolden, answer_for_file, golden, recorded, recorded_examples
-from ._native import CAN_BUILD_NATIVE, SKIP_REASON
+from ._native import CAN_BUILD_NATIVE, SKIP_REASON, shown
 from ._continuation import continues_a_line
 from ._tools import selfhost_tool
+from .test_aarch64 import A64_SKIP, HAVE_A64, build_a64
+from .test_wasm import HAVE_WASM, WASM_SKIP, build_wasm, under_the_runner
 
 _REPO = os.path.abspath(
     os.path.join(os.path.dirname(__file__), os.pardir, os.pardir)
@@ -260,10 +265,12 @@ def _oracle(path: str) -> str:
     return answer_for_file(path, lambda: _canonical(source))
 
 
-# Parses that line continuation (D104 (3), MYLA-224) changed from the retired
-# Python parser's recording: the line break the error used to point at no
-# longer makes a token, so the error names the next one.
+# Parses that line continuation (D104 (3), MYLA-224; a line that ends with
+# `=`, MYLA-589) changed from the retired Python parser's recording: the line
+# break the error used to point at no longer makes a token, so the error
+# names the next one.
 SUPERSEDED: dict[str, str] = {
+    "expected_expression": "err 3 1 3:1-3:2 parse: expected an expression, found '}'",
     "split_ge_then_missing_value": "err 3 1 3:1-3:2 parse: expected an expression, found '}'",
     "impl_members": "err 4 16 4:16-4:17 parse: expected an expression, found '='\n"
                     "err 6 5 6:5-6:8 parse: expected a method ('fun ...') in impl block, found 'let'\n"
@@ -283,6 +290,17 @@ def _receiverless(expected: str) -> bool:
     return _RECEIVER_ERROR in expected
 
 
+# A " {" the garbling put after a call (`print(x) {`) opens the call's
+# trailing block since D320 (MYLA-990), which runs to a later "}": the parse
+# reads other tokens than the recording's from there, and its errors can
+# differ. Where a garbled line ends so, the parse is held to erring as the
+# recording did.
+def _opens_a_trailing_block(source: str, garbled: str) -> bool:
+    before = source.split("\n")
+    after = garbled.split("\n")
+    return any(a != b and re.search(r"\)\s*\{\s*$", a) for a, b in zip(after, before))
+
+
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
 class SelfHostedParserParity(unittest.TestCase):
     _binary: str | None = None
@@ -292,7 +310,9 @@ class SelfHostedParserParity(unittest.TestCase):
         cls._binary = selfhost_tool("parse_main")
 
     def _myla_parse_source(self, source: str) -> str:
-        with tempfile.NamedTemporaryFile("w", suffix=".my", encoding="utf-8", delete=False) as fh:
+        # (newline="": the source as given, its line ends not made CRLF on
+        # Windows, where the columns an error at one gives would differ)
+        with tempfile.NamedTemporaryFile("w", suffix=".my", encoding="utf-8", newline="", delete=False) as fh:
             fh.write(source)
         try:
             return self._myla_parse(fh.name)
@@ -306,23 +326,27 @@ class SelfHostedParserParity(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         return proc.stdout.rstrip("\n")
 
-    def test_corpus_ast_parity(self) -> None:
+    def test_corpus_ast(self) -> None:
+        # every example and error-corpus file against its pinned tree or
+        # errors (MYLA-288, tests/burn/_expected.py): an edited or a new file
+        # is held to a pin of its own, where the recordings had no answer
         checked = errors = 0
-        for path in _corpus():
-            # in the file's subtest: a file changed since the retirement skips
-            # only itself (the recorded copies sort after lib/ and selfhost/)
+        for path in expectation_corpus():
             with self.subTest(file=os.path.relpath(path, _REPO)):
-                try:
-                    expected = _oracle(path)
-                except NoGolden:
-                    continue    # a file added to the corpus since has no recording: test_error_corpus holds it to the self-hosted CLI
                 actual = self._myla_parse(path)
-                self.assertEqual(actual, expected)
+                want = expected("ast", path, actual)
+                if want is None:
+                    self.fail(missing_message("ast", path))
+                self.assertEqual(actual, want)
                 checked += 1
-                errors += expected.startswith("err ")
-        # Guard against the corpus silently going empty.
-        self.assertGreater(checked, 25)
+                errors += want.startswith("err ")
+        # the floor: every file of the corpus compared, none skipped
+        self.assertEqual(checked, len(expectation_corpus()))
+        self.assertGreater(checked, 400)
         self.assertGreater(errors, 15)
+
+    def test_no_stray_ast_pins(self) -> None:
+        self.assertEqual(stray("ast"), [])
 
     def test_bodies_read_later_are_the_same(self) -> None:
         # MYLA-359: a file read as an implicit module is (each function's
@@ -363,19 +387,26 @@ class SelfHostedParserParity(unittest.TestCase):
         # `x < y, x < y, …` from every `<` to the end (32,000 in a list: 25 s
         # in the review, 13 s here); a comma ends it in a literal's element,
         # and a budget of tokens in a call's arguments
-        n = 32000
+        # Linear against the same run a quarter as long, on this machine (an
+        # absolute bound failed a slower one, 5.02 s against 5, MYLA-926):
+        # four times the comparisons take about four times as long, not 16
+        def parse(tmp: str, name: str, n: int) -> float:
+            path = os.path.join(tmp, f"{name}{n}.my")
+            body = ", ".join(["x < y"] * n)
+            line = f"    let t = [{body}]\n" if name == "list" else f"    let t = f({body})\n"
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("fun main() {\n    let x = 1\n    let y = 2\n" + line + "}\n")
+            start = time.monotonic()
+            proc = subprocess.run([self._binary, path], capture_output=True, text=True)
+            took = time.monotonic() - start
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(proc.stdout.count('(binary "<" (name "x") (name "y"))'), n, name)
+            return took
         with tempfile.TemporaryDirectory() as tmp:
-            for name, line in [("list", "    let t = [" + ", ".join(["x < y"] * n) + "]\n"),
-                               ("call", "    let t = f(" + ", ".join(["x < y"] * n) + ")\n")]:
-                path = os.path.join(tmp, name + ".my")
-                with open(path, "w", encoding="utf-8") as fh:
-                    fh.write("fun main() {\n    let x = 1\n    let y = 2\n" + line + "}\n")
-                start = time.monotonic()
-                proc = subprocess.run([self._binary, path], capture_output=True, text=True)
-                took = time.monotonic() - start
-                self.assertEqual(proc.returncode, 0, proc.stderr)
-                self.assertEqual(proc.stdout.count('(binary "<" (name "x") (name "y"))'), n, name)
-                self.assertLess(took, 5.0, name)
+            for name in ("list", "call"):
+                quarter = parse(tmp, name, 8000)
+                whole = parse(tmp, name, 32000)
+                self.assertLess(whole, 8 * quarter + 0.5, f"{name}: {whole:.2f} s, a quarter as many {quarter:.2f} s")
 
     def test_type_arguments_have_no_budget_of_tokens(self) -> None:
         # MYLA-545: the scan looked at 128 tokens, so a tuple of 63 types was
@@ -390,49 +421,88 @@ class SelfHostedParserParity(unittest.TestCase):
                 with open(path, "w", encoding="utf-8") as fh:
                     fh.write("struct B<T> { v: [T] }\nfun mk<T>(n: int) -> int { return n }\n"
                              f"fun main() {{\n    print(mk<{targ}>(1))\n}}\n")
-                proc = subprocess.run([myla, "run", path], capture_output=True, text=True, timeout=120)
+                proc = subprocess.run([myla, "interp", path], capture_output=True, text=True, timeout=120)
                 self.assertEqual((proc.stdout, proc.stderr, proc.returncode), ("1\n", "", 0), name)
 
     def test_a_long_chain_of_operators_is_a_parse_error(self) -> None:
         # MYLA-545: `x < y && x < y && …` 16,000 long overflowed the
-        # checker's stack (its tree is as deep as the chain); 8,192
-        # operators in an expression parse, one more is a parse error there
-        myla = selfhost_tool("main")
+        # checker's stack (its tree is as deep as the chain); M10 of the
+        # review of 2026-11-17: 6,000 `|> id` and 20,000 `else if` arms did
+        # too, under the old limit of 8,192
+        self.check_long_chains([selfhost_tool("main")], 2048)
+
+    @unittest.skipUnless(HAVE_A64, A64_SKIP)
+    def test_the_aarch64_tools_hold_a_long_chain(self) -> None:
+        # MYLA-826: the tools built for aarch64, under qemu with the 120 MiB
+        # stack Linux gives them (`_start` raises the limit, MYLA-182)
         with tempfile.TemporaryDirectory() as tmp:
-            for operands, op in ((4096, "&&"), (16000, "&&"), (8193, "+"), (16000, "+"), (8193, ".abs()")):
-                if op == "&&":
-                    text = " &&\n        ".join(["x < y"] * operands)    # two operators an operand
-                elif op == "+":
-                    text = " +\n        ".join(["x"] * operands)
-                else:
-                    text = "x" + ".abs()" * ((operands - 1) // 2)    # a field and a call each
-                path = os.path.join(tmp, f"chain_{operands}_{len(op)}.my")
+            exe = os.path.join(tmp, "myla")
+            build_a64("selfhost/main.my", exe)
+            self.check_long_chains(["qemu-aarch64", exe], 2048, dict(os.environ, QEMU_STACK_SIZE="125829120"))
+
+    @unittest.skipUnless(HAVE_WASM, WASM_SKIP)
+    def test_the_wasm32_tools_hold_a_long_chain(self) -> None:
+        # MYLA-826: the tools built for wasm32 (the playground's), under
+        # Node's own stack, as large as a browser's: their limit is 256
+        with tempfile.TemporaryDirectory() as tmp:
+            wasm = os.path.join(tmp, "myla.wasm")
+            build_wasm("selfhost/main.my", wasm)
+            self.check_long_chains(["node", os.path.join(_REPO, "tools", "wasm", "run.mjs"), wasm], 256, wasi=True)
+
+    def check_long_chains(self, tool: list[str], limit: int, env: dict[str, str] | None = None,
+                          wasi: bool = False) -> None:
+        """`limit` operators, fields and `else if` arms, a call counted twice
+        and a `|>` three times, parse, are checked and run by the tools
+        `tool`; one more is a parse error there. `wasi`: `tool` runs under
+        run.mjs, so it is given the files as it names them, run on their
+        drive (`under_the_runner`, MYLA-926)."""
+        head = "fun id(x: int) -> int { return x }\nfun main() {\n    let x = 1\n    let y = 2\n    let c = x < y\n"
+        calls = limit // 3    # a field and a call each, or a `|>`
+        cases = (
+            # (name, the expression after `let t = ` on line 6, its output, the line of the error or 0)
+            ("and_ok", " &&\n        ".join(["x < y"] * (limit // 2)), "true", 0),    # two operators an operand
+            ("and_long", " &&\n        ".join(["x < y"] * 16000), "", 5 + limit // 2),    # the `&&` after the (limit / 2)th
+            ("plus_ok", " +\n        ".join(["x"] * (limit + 1)), str(limit + 1), 0),
+            ("plus_long", " +\n        ".join(["x"] * 16000), "", 6 + limit),    # the `+` after the (limit + 1)th
+            ("method_ok", "x" + ".abs()" * calls, "1", 0),
+            ("method_long", "x" + ".abs()" * (calls + 1), "", 6),
+            ("pipe_ok", "x" + " |> id" * calls, "1", 0),
+            ("pipe_long", "x" + " |> id" * 6000, "", 6),
+            ("else_if_ok", "if c { 0 }" + "".join(f"\n        else if c {{ {i} }}" for i in range(1, limit + 1)) + "\n        else { 1 }", "0", 0),
+            ("else_if_long", "if c { 0 }" + "".join(f"\n        else if c {{ {i} }}" for i in range(1, 20000)) + "\n        else { 1 }", "", 7 + limit),
+        )
+        error = (f"parse error: more than {limit} operators, calls, fields and 'else if' arms in one expression"
+                 " (a call counts two, a '|>' three): split it with a 'let' or a 'match'\n")
+        given = under_the_runner if wasi else (lambda p: p)
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = tmp if wasi else None
+            for name, text, out, line in cases:
+                path = os.path.join(tmp, f"{name}.my")
                 with open(path, "w", encoding="utf-8") as fh:
-                    fh.write("fun main() {\n    let x = 1\n    let y = 2\n    let t = " + text + "\n    print(t)\n}\n")
-                ok = operands <= 8193
-                for cmd in ("check", "run"):
-                    with self.subTest(operands=operands, op=op, cmd=cmd):
-                        proc = subprocess.run([myla, cmd, path], capture_output=True, text=True, timeout=300)
-                        if ok:
-                            want = {"&&": "true\n", "+": f"{operands}\n", ".abs()": "1\n"}[op]
-                            self.assertEqual((proc.stdout, proc.stderr), ("ok\n" if cmd == "check" else want, ""))
+                    fh.write(head + "    let t = " + text + "\n    print(t)\n}\n")
+                path = given(path)
+                for cmd in ("check", "interp"):
+                    with self.subTest(name=name, cmd=cmd):
+                        proc = subprocess.run(tool + [cmd, path], capture_output=True, text=True, timeout=300, env=env,
+                                              cwd=cwd)
+                        if not line:
+                            self.assertEqual((proc.stdout, proc.stderr), ("ok\n" if cmd == "check" else out + "\n", ""))
                         else:
-                            # the 8,193rd: with `&&`, the `&&` after the 4,096th
-                            # operand (its two operators counted), with `+` the
-                            # `+` after the 8,193rd
-                            line = 4099 if op == "&&" else 8196
                             self.assertEqual(proc.returncode, 1)
-                            self.assertTrue(proc.stderr.startswith(
-                                "parse error: more than 8192 operators, calls and fields in one expression: split it with a 'let'\n"
-                                f"  --> {path}:{line}:"), proc.stderr[:300])
-        # one more of each is the error
-        with tempfile.TemporaryDirectory() as tmp:
-            for text in (" +\n        ".join(["x"] * 8194), "x" + ".abs()" * 4097):
-                path = os.path.join(tmp, "over.my")
+                            self.assertTrue(proc.stderr.startswith(f"{error}  --> {shown(path)}:{line}:"), proc.stderr[:300])
+            # an `if` statement's `else if` arms: `limit` parse
+            for arms, ok in ((limit, True), (limit + 1, False), (20000, False)):
+                path = os.path.join(tmp, f"else_if_stmt_{arms}.my")
                 with open(path, "w", encoding="utf-8") as fh:
-                    fh.write("fun main() {\n    let x = 1\n    print(" + text + ")\n}\n")
-                proc = subprocess.run([myla, "check", path], capture_output=True, text=True, timeout=300)
-                self.assertTrue(proc.stderr.startswith("parse error: more than 8192 operators"), proc.stderr[:300])
+                    fh.write("fun main() {\n    let c = 1 < 2\n    if !c { print(0) }"
+                             + " else if !c { }" * arms + " else { }\n    print(1)\n}\n")
+                with self.subTest(arms=arms):
+                    proc = subprocess.run(tool + ["interp", given(path)], capture_output=True, text=True, timeout=300,
+                                          env=env, cwd=cwd)
+                    if ok:
+                        self.assertEqual((proc.stdout, proc.stderr), ("1\n", ""))
+                    else:
+                        self.assertTrue(proc.stderr.startswith(error), proc.stderr[:300])
 
     def test_a_std_file_with_an_error_fails_the_comparison(self) -> None:
         # MYLA-416: `parse_main --lazy` tells a file that fails both ways
@@ -495,7 +565,10 @@ class SelfHostedParserParity(unittest.TestCase):
                 with self.subTest(file=os.path.basename(path), seed=seed):
                     expected = _canonical(garbled)
                     mine = self._myla_parse_source(garbled)
-                    if self._continued(garbled) or _receiverless(expected):
+                    if mine == expected:
+                        several += expected.count("\nerr ") > 0
+                        continue
+                    if self._continued(garbled) or _receiverless(expected) or _opens_a_trailing_block(source, garbled):
                         # a line break the lexer leaves out since D104 (3): the
                         # recording parsed other tokens; errors still, no crash
                         self.assertEqual(mine.startswith("err "), expected.startswith("err "), mine)

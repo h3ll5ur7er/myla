@@ -14,7 +14,7 @@ import subprocess
 import tempfile
 import unittest
 
-from tests.burn._native import CAN_BUILD_NATIVE, SKIP_REASON
+from tests.burn._native import CAN_BUILD_NATIVE, SKIP_REASON, READS_X86, X86_REASON
 from tests.burn._tools import STDLIB_ROOT, selfhost_tool
 
 _COMMON = """#derive(Eq)
@@ -325,7 +325,7 @@ class RegisterArguments(unittest.TestCase):
     def same(self, name: str, text: str, expected: str) -> None:
         path = self.write(name, text)
         myla = selfhost_tool("main")
-        ran = subprocess.run([myla, "run", path], capture_output=True, text=True)
+        ran = subprocess.run([myla, "interp", path], capture_output=True, text=True)
         self.assertEqual((ran.stdout, ran.returncode), (expected, 0), ran.stderr)
         exe = os.path.join(self.tmp.name, name)
         built = subprocess.run([myla, "build", path, "-o", exe], capture_output=True, text=True)
@@ -344,6 +344,7 @@ class RegisterArguments(unittest.TestCase):
         return subprocess.run([selfhost_tool("gen_main"), path, STDLIB_ROOT, "--no-inline"], capture_output=True, text=True,
                               check=True).stdout
 
+    @unittest.skipUnless(READS_X86, X86_REASON)
     def test_arguments_travel_in_registers(self):
         asm = self.asm(SYNC)
         # six words and fewer: nothing pushed, nothing read above the frame
@@ -356,6 +357,7 @@ class RegisterArguments(unittest.TestCase):
         main = _function(asm, "main")
         self.assertRegex(main, r"call myla_w7\n\taddq \$8, %rsp")
 
+    @unittest.skipUnless(READS_X86, X86_REASON)
     def test_become_reuses_the_frame(self):
         asm = self.asm(SYNC)
         # a tail call of the function itself loops back to its entry block,
@@ -389,7 +391,7 @@ class RegisterArguments(unittest.TestCase):
         # function with a type that fits builds, and the interpreter runs both
         path = self.write("generic_become", GENERIC_BECOME)
         myla = selfhost_tool("main")
-        ran = subprocess.run([myla, "run", path], capture_output=True, text=True)
+        ran = subprocess.run([myla, "interp", path], capture_output=True, text=True)
         self.assertEqual((ran.stdout, ran.returncode), ("5\n4\n", 0), ran.stderr)
         exe = os.path.join(self.tmp.name, "generic_become")
         for target in ("x86_64-linux", "aarch64-linux", "wasm32-wasi"):

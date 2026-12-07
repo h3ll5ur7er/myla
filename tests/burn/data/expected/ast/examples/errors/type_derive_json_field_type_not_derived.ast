@@ -1,0 +1,4 @@
+(import (ipath 0 ["std" "json"]) nil "json" false)
+(struct "User" [(field "name" (tref "str" []))] [] [] false)
+(struct "Doc" [(field "title" (tref "str" [])) (field "owner" (tref "Option" [(tref "User" [])]))] [(attr "derive" [(name "Json")] nil)] [] false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (getfield (name "json") "encode") [(structlit "Doc" [(finit "title" (str "t")) (finit "owner" (name "None"))])])]))]) [] [] nil false)

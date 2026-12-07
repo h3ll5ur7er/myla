@@ -1,0 +1,3 @@
+(struct "Countdown" [(field "n" (tref "int" []))] [] [] false)
+(impl (tref "Countdown" []) [(fun "next" [] (tref "Option" [(tref "int" [])]) (block [(if (binary "==" (getfield (name "self") "n") (int 0 nil false)) (block [(return (name "None"))]) nil) (assign (getfield (name "self") "n") (binary "-" (getfield (name "self") "n") (int 1 nil false))) (return (call (name "Some") [(getfield (name "self") "n")]))]) [] [] "var self" false)] [] nil [])
+(fun "main" [] nil (block [(vardecl "let" "c" nil (structlit "Countdown" [(finit "n" (int 3 nil false))])) (for "x" nil nil (block [(exprstmt (call (name "print") [(name "x")]))]) (name "c"))]) [] [] nil false)

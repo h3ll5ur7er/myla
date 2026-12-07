@@ -1,0 +1,11 @@
+//~ runtime error: put_bits: 33 bits is outside 0 to 32
+//~ native: runtime error: put_bits: 33 bits is outside 0 to 32
+//~ span: w.put_bits(1u32, 33)
+// A mistake in the call of std.bytes points at the call, not into the
+// library (`#track_caller`, MYLA-628).
+import std.bytes as bytes
+
+fun main() {
+    var w = bytes.msb_writer()
+    w.put_bits(1u32, 33)
+}

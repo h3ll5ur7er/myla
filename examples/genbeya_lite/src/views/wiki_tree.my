@@ -1,0 +1,118 @@
+// The wiki's pages as a tree (`tree`, MYLA-1305): a page with its
+// subpages below it (`Guide.md` and the folder `Guide/`), folded until
+// opened. Which pages are open is the model's (`expanded`), so the open
+// page's ancestors open with it, wherever it was opened from; the arrows
+// move, Right and Left open and fold, Enter toggles. Picking a page opens
+// it: the app reads the selection.
+
+import ui
+from ui import Model, Context, Job, View, text, tree
+from core.wiki import Page
+
+pub struct State {
+    // in tree order (core.wiki's `tree_order`)
+    pages: [Page],
+    // each page's subpages, by its path ("" for the top level)
+    kids: [str: [Page]],
+    // the open page's path, "" for none
+    selected: str,
+    expanded: [str],
+}
+
+#derive(Eq)
+pub enum Msg {
+    Open(str)
+    Expand([str])
+}
+
+// The page a path below is under: the path without its last part, ""
+// at the top. A page whose folder has no page of its own is at the top.
+#test("Guide/Keys", ["Guide"])["Guide"]
+#test("Guide/Keys", [])[""]
+#test("Home", ["Home"])[""]
+pub fun parent_of(p: str, paths: [str]) -> str {
+    let Some(at) = p.rfind("/") else {
+        return ""
+    }
+    let up = p[:at]
+    return if paths.contains(up) { up } else { "" }
+}
+
+// The pages above `p`, the nearest last: what must be open to show it.
+#test("A/B/C")[["A", "A/B"]]
+#test("Home")[[]]
+pub fun ancestors(p: str) -> [str] {
+    var out: [str] = []
+    let parts = p.split("/")
+    for i in 1..parts.len() {
+        out.push(parts[:i].join("/"))
+    }
+    return out
+}
+
+// The keys `ks` with `k` added, or taken out when it is there.
+#test(["A"], "B")[["A", "B"]]
+#test(["A", "B"], "A")[["B"]]
+pub fun toggled(ks: [str], k: str) -> [str] {
+    if ks.contains(k) {
+        return ks.filter((x) => x != k)
+    }
+    var out = ks
+    out.push(k)
+    return out
+}
+
+pub fun tree_of(pages: [Page]) -> State {
+    let paths = pages.map<str>((p) => p.path)
+    var kids: [str: [Page]] = [:]
+    for p in pages {
+        let up = parent_of(p.path, paths)
+        var ks = kids.get_or(up, [])
+        ks.push(p)
+        kids[up] = ks
+    }
+    return State { pages: pages, kids: kids, selected: "", expanded: [] }
+}
+
+impl State {
+    // The page `p` shown as the open one, its ancestors open.
+    fun reveal(var self, p: str) {
+        self.selected = p
+        for a in ancestors(p) {
+            if !self.expanded.contains(a) {
+                self.expanded.push(a)
+            }
+        }
+    }
+}
+
+impl Model<Msg, ()> for State {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Open(p) => { self.reveal(p) }
+            Expand(ks) => { self.expanded = ks }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        let kids = self.kids
+        let open = self.expanded
+        // a double click on a page with subpages opens or folds it
+        return tree(kids.get_or("", []), (p) => kids.get_or(p.path, []), (p) => p.path) { (p) =>
+            if kids.get_or(p.path, []).len() > 0 { row(p).on_double_click(cx.send(.Expand(toggled(open, p.path)))) } else { row(p) }
+        }
+            .selection(cx.bind(self.selected, Msg.Open))
+            .expansion(cx.bind(self.expanded, Msg.Expand))
+            .id("wiki-tree")
+    }
+}
+
+// A page's row: its title.
+pub fun row(p: Page) -> View {
+    return text(p.title)
+        .line_limit(1)
+        .foreground(if p.depth == 0 { ui.Color.Text } else { ui.Color.SecondaryText })
+        .padding(trailing: 8)
+        .frame(max_width: ui.INFINITY, alignment: .Leading)
+}

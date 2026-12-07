@@ -1,0 +1,2 @@
+(fun "connect" [(param "host" (tref "str" [])) (param "port" (tref "int" []))] (tref "str" []) (block [(return (call (name "format") [(str "{}:{}") (name "host") (name "port")]))]) [] [] nil false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (name "connect") [(str "example.org") (binary "%named" (str "prot") (int 8080 nil false))])]))]) [] [] nil false)

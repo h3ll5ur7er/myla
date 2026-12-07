@@ -1,0 +1,957 @@
+// Scroll views (MYLA-1187, docs/Architecture/UI.md): content laid out at
+// its own size and seen through a viewport, moved by an offset kept per
+// element. The wheel, a trackpad, keys and the scroll bar move it; a
+// program brings an element into view with `.scroll_to(id)`, and focus
+// moving with Tab brings the focused element into view. Painting moves
+// the pixels already drawn (`Canvas.scroll`) and paints only the strip
+// that comes in and what changed.
+
+import std.image as image
+from std.window import Event, Key, Button, Modifiers, no_modifiers
+from .geometry import Size, Rect, Proposal, HAlign, VAlign, rect, size, num
+from .theme import Color
+from .view import View, Kind, Env, Role, Action, view_of, vstack, hstack
+from .layout import Engine, Node, Op, Outline, Handler, TextRun
+from .events import Interaction, find
+from .paint import device, op_bounds, node_bounds, merged, damage
+from .list import ListInfo
+from .textarea import TextWorld, text_world
+from .dnd import DragWorld, drag_world
+from .containers import PaneWorld, pane_world
+from .heights import RowHeights
+
+// Which ways a scroll view scrolls.
+#derive(Eq, Hash)
+pub enum ScrollAxes { Vertical, Horizontal, Both }
+
+// A scroll view's settings: its axes, whether it shows scroll bars, and the
+// id of the element to bring into view (internal; `scroll_to`).
+#derive(Eq)
+pub struct ScrollSpec {
+    axes: ScrollAxes,
+    bars: bool,
+    target: str,
+}
+
+// What a scroll view keeps across frames, by element (internal): its
+// offset in points, the size of its content and its viewport at the last
+// layout, the target last brought into view and the focus last seen.
+#derive(Eq)
+pub struct ScrollState {
+    x: float,
+    y: float,
+    content: Size,
+    view: Rect,
+    axes: ScrollAxes,
+    target: str,
+    focus_seen: int,
+    picked: str,
+}
+
+// The scroll views' states and the pointer, kept by the interaction and
+// lent to the matcher and the layout each frame (internal). `drag` is the
+// element whose thumb is held (along y when `drag_y`), grabbed at `grab`
+// points with the offset `grab_offset`; `hot` the scroll views under the
+// pointer, innermost first. A list's settings are in `lists` and the row
+// picked last and the anchor of a range in `picks`, by element; `mods` are
+// the modifier keys held; `again` asks for a second layout when a list's
+// rows don't cover what it shows. `dnd` is a drag's state (ui/dnd.my),
+// `panes` the splits' and trees' (ui/containers.my): lent with the rest.
+// `heights` are the rows' heights of the lists of measured rows, by
+// element (ui/heights.my, MYLA-1226).
+pub struct ScrollWorld {
+    states: [int: ScrollState],
+    px: float,
+    py: float,
+    drag: int,
+    drag_y: bool,
+    grab: float,
+    grab_offset: float,
+    hot: [int],
+    lists: [int: ListInfo],
+    picks: [int: (int, int)],
+    mods: Modifiers,
+    again: bool,
+    text: TextWorld,
+    dnd: DragWorld,
+    panes: PaneWorld,
+    heights: [int: RowHeights],
+}
+
+pub fun scroll_world() -> ScrollWorld {
+    return ScrollWorld { states: [:], px: -1.0, py: -1.0, drag: 0, drag_y: true, grab: 0.0, grab_offset: 0.0, hot: [],
+                         lists: [:], picks: [:], mods: no_modifiers(), again: false, text: text_world(), dnd: drag_world(), panes: pane_world(),
+                         heights: [:] }
+}
+
+// A scroll view's node's handler: its element and offset (internal).
+#derive(Eq)
+pub struct ScrollInfo {
+    eid: int,
+    x: float,
+    y: float,
+    axes: ScrollAxes,
+    // the viewport: the node's box less the modifiers around the view
+    // (a padding, a frame)
+    view: Rect,
+}
+
+// What placing a scroll view gives the node (internal): the operations
+// before its content and after it (in the order `place` collects them,
+// reversed), its role, value and handler.
+pub struct Placed {
+    pre: [Op],
+    post: [Op],
+    role: Role,
+    value: str,
+    handler: Handler,
+}
+
+// Pixels to move before the damage is painted: the rectangle `rect` of the
+// canvas by `dx`, `dy` pixels (internal).
+#derive(Eq)
+pub struct Blit {
+    rect: image.Rect,
+    dx: int,
+    dy: int,
+}
+
+// A wheel's step, and an arrow key's, in points.
+pub const LINE: int = 40
+
+const BAR: float = 6.0
+const BAR_GAP: float = 2.0
+const MIN_THUMB: float = 24.0
+
+// ---- views --------------------------------------------------------------
+
+// Content that scrolls: its children one under another (`.Horizontal`: side
+// by side), at their own size, seen through the space the view is offered.
+// `bars: false` hides the scroll bars.
+pub fun scroll_view(axes: ScrollAxes = ScrollAxes.Vertical, bars: bool = true, spacing: int = 8, children: [View] = []) -> View {
+    let content = if axes == ScrollAxes.Horizontal {
+        hstack(spacing: spacing, alignment: VAlign.Top, children: children)
+    } else {
+        vstack(spacing: spacing, alignment: HAlign.Leading, children: children)
+    }
+    return view_of(Kind.Scroll(ScrollSpec { axes: axes, bars: bars, target: "" }, [content]))
+}
+
+impl View {
+    // On a scroll view: brings the element with the id `id` (`.id(s)`) into
+    // view whenever `id` changes ("" for none). On a list: the row whose
+    // key's text is `id`.
+    fun scroll_to(self, id: str) -> View {
+        var v = self
+        match self.kind {
+            Scroll(s, kids) => {
+                var t = s
+                t.target = id
+                v.kind = Kind.Scroll(t, kids)
+            }
+            List(s, rows) => {
+                var t = s
+                t.target = id
+                v.kind = Kind.List(t, rows)
+            }
+            _ => {}
+        }
+        return v
+    }
+}
+
+// ---- geometry -----------------------------------------------------------
+
+#test(ScrollAxes.Vertical)[false]
+#test(ScrollAxes.Both)[true]
+fun scrolls_x(a: ScrollAxes) -> bool {
+    return a != ScrollAxes.Vertical
+}
+
+#test(ScrollAxes.Horizontal)[false]
+fun scrolls_y(a: ScrollAxes) -> bool {
+    return a != ScrollAxes.Horizontal
+}
+
+fun offer(p: Option<float>, fallback: float) -> float {
+    return match p {
+        Some(x) => x
+        None => fallback
+    }
+}
+
+fun outline(r: Rect, radius: float) -> Outline {
+    return Outline { rect: r, radius: radius.min(r.width / 2.0).min(r.height / 2.0).max(0.0), oval: false }
+}
+
+// What the content is offered: its ideal size along the axes that scroll,
+// the viewport's across.
+fun content_proposal(a: ScrollAxes, w: Option<float>, h: Option<float>) -> Proposal {
+    return Proposal { width: if scrolls_x(a) { None } else { w }, height: if scrolls_y(a) { None } else { h } }
+}
+
+pub fun fresh_state(a: ScrollAxes) -> ScrollState {
+    return ScrollState { x: 0.0, y: 0.0, content: size(0.0, 0.0), view: rect(0.0, 0.0, 0.0, 0.0), axes: a, target: "", focus_seen: 0, picked: "" }
+}
+
+// `x` within 0 and `most`, on the device's pixels at `k` (never past
+// `most`).
+#test(41.3, 100.0, 1.0)[41.0]
+#test(41.3, 100.0, 2.0)[41.5]
+#test(-3.0, 100.0, 1.0)[0.0]
+#test(150.0, 99.6, 1.0)[99.0] // the end is cut to a whole pixel
+#test(5.0, -10.0, 1.0)[0.0] // content smaller than the view
+fun clamp_offset(x: float, most: float, k: float) -> float {
+    let top = (most.max(0.0) * k + 0.001).floor() / k
+    return ((x * k).round() / k).clamp(0.0, top)
+}
+
+// The offset `(x, y)` within what the state's content allows.
+pub fun clamped(st: ScrollState, x: float, y: float, k: float) -> (float, float) {
+    let cx = if scrolls_x(st.axes) { clamp_offset(x, st.content.width - st.view.width, k) } else { 0.0 }
+    let cy = if scrolls_y(st.axes) { clamp_offset(y, st.content.height - st.view.height, k) } else { 0.0 }
+    return (cx, cy)
+}
+
+// The offset that brings `r` (as placed now) into the viewport, moving as
+// little as it can; the top (leading) edge wins when `r` is larger.
+pub fun revealed(st: ScrollState, r: Rect, k: float) -> (float, float) {
+    var x = st.x
+    var y = st.y
+    let v = st.view
+    if scrolls_y(st.axes) {
+        if r.max_y() > v.max_y() {
+            y += r.max_y() - v.max_y()
+        }
+        let top = r.y + (y - st.y)
+        if top < v.y {
+            y -= v.y - top
+        }
+    }
+    if scrolls_x(st.axes) {
+        if r.max_x() > v.max_x() {
+            x += r.max_x() - v.max_x()
+        }
+        let left = r.x + (x - st.x)
+        if left < v.x {
+            x -= v.x - left
+        }
+    }
+    return clamped(st, x, y, k)
+}
+
+// The track and the thumb of a scroll view's bar (`vertical`: along y) in
+// `view`, showing `content` at `(x, y)`; None when the content fits.
+#test(rect(0.0, 0.0, 100.0, 100.0), size(100.0, 400.0), 0.0, 0.0, true)[Some((rect(92.0, 2.0, 6.0, 96.0), rect(92.0, 2.0, 6.0, 24.0)))]
+#test(rect(0.0, 0.0, 100.0, 100.0), size(100.0, 200.0), 0.0, 100.0, true)[Some((rect(92.0, 2.0, 6.0, 96.0), rect(92.0, 50.0, 6.0, 48.0)))] // at the end, half the content shown
+#test(rect(0.0, 0.0, 100.0, 100.0), size(100.0, 100.0), 0.0, 0.0, true)[None]
+pub fun bar(view: Rect, content: Size, x: float, y: float, vertical: bool) -> Option<(Rect, Rect)> {
+    let both = content.width > view.width + 0.5 && content.height > view.height + 0.5
+    let corner = if both { BAR + BAR_GAP } else { 0.0 }
+    if vertical {
+        if content.height <= view.height + 0.5 {
+            return None
+        }
+        let track = rect(view.max_x() - BAR - BAR_GAP, view.y + BAR_GAP, BAR, (view.height - 2.0 * BAR_GAP - corner).max(0.0))
+        let len = (track.height * view.height / content.height).max(MIN_THUMB).min(track.height)
+        let f = (y / (content.height - view.height)).clamp(0.0, 1.0)
+        return Some((track, rect(track.x, track.y + (track.height - len) * f, BAR, len)))
+    }
+    if content.width <= view.width + 0.5 {
+        return None
+    }
+    let track = rect(view.x + BAR_GAP, view.max_y() - BAR - BAR_GAP, (view.width - 2.0 * BAR_GAP - corner).max(0.0), BAR)
+    let len = (track.width * view.width / content.width).max(MIN_THUMB).min(track.width)
+    let f = (x / (content.width - view.width)).clamp(0.0, 1.0)
+    return Some((track, rect(track.x + (track.width - len) * f, track.y, len, BAR)))
+}
+
+// ---- layout -------------------------------------------------------------
+
+impl Engine {
+    // A scroll view's size for `p`: all it is offered, else its content's.
+    fun scroll_size(var self, spec: ScrollSpec, kids: [View], e: Env, p: Proposal) -> Size {
+        if kids.len() == 0 {
+            return size(offer(p.width, 0.0), offer(p.height, 0.0))
+        }
+        let cs = self.size_of(kids[0], e, content_proposal(spec.axes, p.width, p.height))
+        return size(offer(p.width, cs.width), offer(p.height, cs.height))
+    }
+
+    // The rectangle of the first node from `start` on that `f` picks.
+    fun rect_where(self, start: int, f: (Node) -> bool) -> Option<Rect> {
+        for i in start..self.nodes.len() {
+            if f(self.nodes[i]) {
+                return Some(self.nodes[i].rect)
+            }
+        }
+        return None
+    }
+
+    // A scroll view `v` (the node `index`) in `cur`, seen through `clip`:
+    // its content placed at the offset, the offset clamped and moved to
+    // bring a target or the focus into view, its bars.
+    fun place_scroll(var self, v: View, spec: ScrollSpec, kids: [View], e: Env, cur: Rect, index: int, depth: int, clip: Rect) -> Placed {
+        let k = e.scale
+        let eid = v.eid
+        var st = self.scroll.states.get(eid).unwrap_or(fresh_state(spec.axes))
+        st.axes = spec.axes
+        st.view = cur
+        st.content = size(cur.width, cur.height)
+        let inner = clip.intersect(cur)
+        let start = self.nodes.len()
+        if kids.len() > 0 {
+            let c = kids[0]
+            let cs = self.size_of(c, e, content_proposal(spec.axes, Some(cur.width), Some(cur.height)))
+            st.content = size(if scrolls_x(spec.axes) { cs.width } else { cur.width }, if scrolls_y(spec.axes) { cs.height } else { cur.height })
+            let (x0, y0) = clamped(st, st.x, st.y, k)
+            st.x = x0
+            st.y = y0
+            self.place(c, e, rect(cur.x - st.x, cur.y - st.y, st.content.width, st.content.height), index, depth + 1, inner)
+            var want: Option<Rect> = None
+            let target = spec.target
+            if target.len() > 0 && target != st.target {
+                want = self.rect_where(start, (n) => n.id == target)
+            }
+            st.target = target
+            let f = self.focused
+            if f > 0 && f != st.focus_seen && f != eid {
+                if let Some(r) = self.rect_where(start, (n) => n.eid == f) {
+                    want = Some(r)
+                }
+            }
+            st.focus_seen = f
+            if let Some(r) = want {
+                let (nx, ny) = revealed(st, r, k)
+                if nx != st.x || ny != st.y {
+                    st.x = nx
+                    st.y = ny
+                    self.nodes.truncate(start)
+                    self.place(c, e, rect(cur.x - st.x, cur.y - st.y, st.content.width, st.content.height), index, depth + 1, inner)
+                }
+            }
+        }
+        self.scroll.states[eid] = st
+        return Placed { pre: [Op.PushClip(outline(cur, 0.0))], post: self.bars(eid, st, spec.bars, e, inner), role: Role.ScrollView,
+                        value: f"{num(st.x)},{num(st.y)}", handler: Handler.Scroller(ScrollInfo { eid: eid, x: st.x, y: st.y, axes: spec.axes, view: cur }) }
+    }
+
+    // What a scroll view `eid` of state `st` draws over its content (its
+    // visible part `inner`): its bars, while the pointer is over it, a thumb
+    // is held or it has the focus; then the end of its clip. In the order
+    // `place` collects them.
+    fun bars(self, eid: int, st: ScrollState, wanted: bool, e: Env, inner: Rect) -> [Op] {
+        var post: [Op] = [Op.PopClip]
+        let w = self.scroll
+        if !wanted || !(inner.contains(w.px, w.py) || w.drag == eid || self.focused == eid) {
+            return post
+        }
+        var c = e.theme.color(Color.SecondaryText)
+        c.a = if w.drag == eid { 200u8 } else { 140u8 }
+        for vertical in [false, true] {
+            let along = if vertical { scrolls_y(st.axes) } else { scrolls_x(st.axes) }
+            if along {
+                if let Some((_, thumb)) = bar(st.view, st.content, st.x, st.y, vertical) {
+                    post.push(Op.Fill(outline(thumb.snapped(e.scale), BAR / 2.0), c))
+                }
+            }
+        }
+        return post
+    }
+}
+
+// ---- events -------------------------------------------------------------
+
+fun scroller(n: Node) -> Option<ScrollInfo> {
+    return match n.handler {
+        Scroller(info) => Some(info)
+        _ => None
+    }
+}
+
+// The indices of the scroll views under `(x, y)` points, innermost first.
+fun scrolls_under(nodes: [Node], x: float, y: float) -> [int] {
+    var out: [int] = []
+    var i = nodes.len()
+    while i > 0 {
+        i -= 1
+        let n = nodes[i]
+        if let Some(info) = scroller(n) {
+            if !n.hidden && info.view.contains(x, y) && n.clip.contains(x, y) {
+                out.push(i)
+            }
+        }
+    }
+    return out
+}
+
+impl ScrollWorld {
+    // The modifier keys held, from a key event: a modifier's own key says
+    // whether it is down (a window reports the state before the event).
+    fun track(var self, key: Key, mods: Modifiers, down: bool) {
+        var m = mods
+        match key {
+            Shift => { m.shift = down }
+            Control => { m.ctrl = down }
+            Alt => { m.alt = down }
+            Meta => { m.meta = down }
+            _ => {}
+        }
+        self.mods = m
+    }
+
+    // The state of the scroll view `eid` moved to `(x, y)`, clamped: whether
+    // it moved.
+    fun move_to(var self, eid: int, x: float, y: float, k: float) -> bool {
+        let Some(st) = self.states.get(eid) else {
+            return false
+        }
+        let (cx, cy) = clamped(st, x, y, k)
+        if cx == st.x && cy == st.y {
+            return false
+        }
+        var s = st
+        s.x = cx
+        s.y = cy
+        self.states[eid] = s
+        return true
+    }
+
+    fun move_by(var self, eid: int, dx: float, dy: float, k: float) -> bool {
+        let Some(st) = self.states.get(eid) else {
+            return false
+        }
+        return self.move_to(eid, st.x + dx, st.y + dy, k)
+    }
+
+    // The wheel's `(dx, dy)` points at the pointer: each axis to the
+    // innermost scroll view under it that can still move that way.
+    fun wheel(var self, nodes: [Node], dx: float, dy: float, k: float) -> bool {
+        var moved = false
+        var took_x = dx == 0.0
+        var took_y = dy == 0.0
+        for i in scrolls_under(nodes, self.px, self.py) {
+            let eid = nodes[i].eid
+            if !took_y && self.move_by(eid, 0.0, dy, k) {
+                took_y = true
+                moved = true
+            }
+            if !took_x && self.move_by(eid, dx, 0.0, k) {
+                took_x = true
+                moved = true
+            }
+        }
+        return moved
+    }
+
+    // The thumb held moved to the pointer.
+    fun drag_to(var self, k: float) -> bool {
+        let Some(st) = self.states.get(self.drag) else {
+            return false
+        }
+        let Some((track, thumb)) = bar(st.view, st.content, st.x, st.y, self.drag_y) else {
+            return false
+        }
+        if self.drag_y {
+            let room = (track.height - thumb.height).max(1.0)
+            let y = self.grab_offset + (self.py - self.grab) * (st.content.height - st.view.height) / room
+            return self.move_to(self.drag, st.x, y, k)
+        }
+        let room = (track.width - thumb.width).max(1.0)
+        let x = self.grab_offset + (self.px - self.grab) * (st.content.width - st.view.width) / room
+        return self.move_to(self.drag, x, st.y, k)
+    }
+
+    // A press at the pointer on a bar of the innermost scroll view under it
+    // that shows one: the thumb is held, the track pages toward the press.
+    // Whether a bar took it.
+    fun press_bar(var self, nodes: [Node], k: float) -> bool {
+        for i in scrolls_under(nodes, self.px, self.py) {
+            let eid = nodes[i].eid
+            let Some(st) = self.states.get(eid) else {
+                continue
+            }
+            for vertical in [true, false] {
+                let along = if vertical { scrolls_y(st.axes) } else { scrolls_x(st.axes) }
+                if !along {
+                    continue
+                }
+                let Some((track, thumb)) = bar(st.view, st.content, st.x, st.y, vertical) else {
+                    continue
+                }
+                // a bar is easier to hit than it is to see
+                let zone = if vertical { rect(track.x - 3.0, track.y, track.width + 5.0, track.height) } else { rect(track.x, track.y - 3.0, track.width, track.height + 5.0) }
+                if !zone.contains(self.px, self.py) {
+                    continue
+                }
+                let on_thumb = if vertical { self.py >= thumb.y && self.py < thumb.max_y() } else { self.px >= thumb.x && self.px < thumb.max_x() }
+                if on_thumb {
+                    self.drag = eid
+                    self.drag_y = vertical
+                    self.grab = if vertical { self.py } else { self.px }
+                    self.grab_offset = if vertical { st.y } else { st.x }
+                    return true
+                }
+                let page = (if vertical { st.view.height } else { st.view.width } - (LINE as float)).max(LINE as float)
+                let toward = if vertical { if self.py < thumb.y { -page } else { page } } else { if self.px < thumb.x { -page } else { page } }
+                if vertical { self.move_by(eid, 0.0, toward, k) } else { self.move_by(eid, toward, 0.0, k) }
+                return true
+            }
+        }
+        return false
+    }
+}
+
+// How far a key moves a scroll view of state `st`: `(dx, dy)` points, or
+// None for a key it doesn't take.
+fun key_step(st: ScrollState, key: Key, shift: bool) -> Option<(float, float)> {
+    let line = LINE as float
+    let page = (st.view.height - line).max(line)
+    let ys = scrolls_y(st.axes)
+    let xs = scrolls_x(st.axes)
+    return match key {
+        Up => if ys { Some((0.0, -line)) } else { None }
+        Down => if ys { Some((0.0, line)) } else { None }
+        Left => if xs { Some((-line, 0.0)) } else { None }
+        Right => if xs { Some((line, 0.0)) } else { None }
+        PageUp => if ys { Some((0.0, -page)) } else { None }
+        PageDown => if ys { Some((0.0, page)) } else { None }
+        Char(' ') => if ys { Some((0.0, if shift { -page } else { page })) } else { None }
+        Home => Some((-st.content.width, -st.content.height))
+        End => Some((st.content.width, st.content.height))
+        _ => None
+    }
+}
+
+impl Interaction {
+    // What a scroll view makes of the event `e` before the rest of the
+    // tree sees it: the wheel, a press or a drag on a bar, keys while one
+    // has the focus. None: the event goes on to the tree.
+    fun scroll_event(var self, nodes: [Node], e: Event, k: float) -> Option<[Action]> {
+        let none: [Action] = []
+        if let Key(key, mods, down) = e {
+            self.scroll.track(key, mods, down)
+        }
+        match e {
+            PointerMove(px, py) => {
+                self.scroll.px = px / k
+                self.scroll.py = py / k
+                if self.scroll.drag > 0 {
+                    if self.scroll.drag_to(k) {
+                        self.changed = true
+                    }
+                    return Some(none)
+                }
+                var hot: [int] = []
+                for i in scrolls_under(nodes, px / k, py / k) {
+                    hot.push(nodes[i].eid)
+                }
+                if hot != self.scroll.hot {
+                    self.scroll.hot = hot
+                    // a scroll bar shows or goes
+                    self.changed = true
+                }
+                return None
+            }
+            PointerButton(Left, true, px, py) => {
+                self.scroll.px = px / k
+                self.scroll.py = py / k
+                if self.scroll.press_bar(nodes, k) {
+                    self.changed = true
+                    return Some(none)
+                }
+                return self.list_press(nodes, k)
+            }
+            PointerButton(Left, false, _, _) => {
+                if self.scroll.drag > 0 {
+                    self.scroll.drag = 0
+                    self.changed = true
+                    return Some(none)
+                }
+                return None
+            }
+            Scroll(dx, dy) => {
+                if self.scroll.wheel(nodes, dx * (LINE as float), dy * (LINE as float), k) {
+                    self.changed = true
+                }
+                return Some(none)
+            }
+            Key(key, mods, true) => {
+                let i = find(nodes, self.marks.focused)
+                if i < 0 || nodes[i].disabled {
+                    return None
+                }
+                let Some(info) = scroller(nodes[i]) else {
+                    return None
+                }
+                let Some(st) = self.scroll.states.get(info.eid) else {
+                    return None
+                }
+                if let Some(acts) = self.list_key(info.eid, key, mods.shift, k) {
+                    return Some(acts)
+                }
+                let Some((dx, dy)) = key_step(st, key, mods.shift) else {
+                    return None
+                }
+                if self.scroll.move_by(info.eid, dx, dy, k) {
+                    self.changed = true
+                }
+                return Some(none)
+            }
+            Focus(false) => {
+                self.scroll.drag = 0
+                return None
+            }
+            _ => { return None }
+        }
+    }
+}
+
+// ---- damage -------------------------------------------------------------
+
+fun moved_outline(o: Outline, dx: float, dy: float) -> Outline {
+    return Outline { rect: o.rect.moved(dx, dy), radius: o.radius, oval: o.oval }
+}
+
+// The operation drawn `(dx, dy)` points away.
+fun moved_op(op: Op, dx: float, dy: float) -> Op {
+    return match op {
+        Fill(o, c) => Op.Fill(moved_outline(o, dx, dy), c)
+        Stroke(o, w, c) => Op.Stroke(moved_outline(o, dx, dy), w, c)
+        Text(run) => {
+            var r = run
+            r.rect = run.rect.moved(dx, dy)
+            Op.Text(r)
+        }
+        Picture(img, r) => Op.Picture(img, r.moved(dx, dy))
+        Shadow(o, blur, x, y, c) => Op.Shadow(moved_outline(o, dx, dy), blur, x, y, c)
+        PushClip(o) => Op.PushClip(moved_outline(o, dx, dy))
+        PushLayer(x, r) => Op.PushLayer(x, r.moved(dx, dy))
+        Glyphs(g) => Op.Glyphs(g.moved(dx, dy))
+        other => other
+    }
+}
+
+fun moved_ops(ops: [Op], dx: float, dy: float) -> [Op] {
+    var out: [Op] = []
+    for op in ops {
+        out.push(moved_op(op, dx, dy))
+    }
+    return out
+}
+
+fun inside(r: Rect, outer: Rect) -> bool {
+    return r.x >= outer.x && r.y >= outer.y && r.max_x() <= outer.max_x() && r.max_y() <= outer.max_y()
+}
+
+// Whether the outline `o` covers all of `vp` (a rounded one: with a pixel
+// to spare at its corners).
+fun covers(o: Outline, vp: Rect, k: float) -> bool {
+    if o.radius <= 0.0 && !o.oval {
+        return inside(vp, o.rect)
+    }
+    if o.oval {
+        return false
+    }
+    let px = 1.0 / k
+    let r = o.radius + px
+    let b = o.rect.outset(-px)
+    return inside(vp, b) && (inside(vp, inset_xy(b, r, 0.0)) || inside(vp, inset_xy(b, 0.0, r)))
+}
+
+// `r` narrower by `dx` on each side and lower by `dy` at each end.
+#test(rect(0.0, 0.0, 10.0, 10.0), 2.0, 1.0)[rect(2.0, 1.0, 6.0, 8.0)]
+fun inset_xy(r: Rect, dx: float, dy: float) -> Rect {
+    return rect(r.x + dx, r.y + dy, (r.width - 2.0 * dx).max(0.0), (r.height - 2.0 * dy).max(0.0))
+}
+
+// Whether the operation draws on `vp` (a stroke whose band misses it
+// doesn't); a clip or layer change does nothing alone.
+fun touches(op: Op, vp: Rect) -> bool {
+    match op {
+        Stroke(o, w, _) => {
+            if inside(vp, o.rect.outset(-(w / 2.0 + o.radius + 1.0))) {
+                return false
+            }
+            return !o.rect.outset(w).intersect(vp).is_empty()
+        }
+        _ => {
+            if let Some(b) = op_bounds(op) {
+                return !b.intersect(vp).is_empty()
+            }
+            return false
+        }
+    }
+}
+
+// Whether what is painted under the content of the node `s` (its
+// viewport `vp`) is one colour there, so moving the pixels drawn is the
+// picture painting it again gives: every operation before the content
+// that draws on the viewport is an opaque fill covering it, or comes
+// before one. A clip pushed and not yet popped decides what the
+// operations inside it can do: none draws on the viewport inside a clip
+// apart from it (a list in the column beside), and a fill covers it only
+// inside clips that cover it too (MYLA-1326: a clip elsewhere made every
+// view after it be painted whole).
+fun plain_beneath(nodes: [Node], s: int, vp: Rect, k: float) -> bool {
+    var plain = true
+    var ends: [int] = []
+    var posts: [[Op]] = []
+    // per clip open: 0 covers the viewport, 1 cuts it, 2 is apart from it
+    var clips: [int] = []
+    for i in 0..s + 1 {
+        var ops: [Op] = []
+        while ends.len() > 0 && ends[ends.len() - 1] < i {
+            let e = ends.pop()
+            ops.extend(posts.pop())
+        }
+        let n = nodes[i]
+        ops.extend(n.pre)
+        if i < s && n.post.len() > 0 {
+            ends.push(n.end)
+            posts.push(n.post)
+        }
+        for op in ops {
+            let apart = clips.contains(2)
+            match op {
+                Fill(o, c) => {
+                    if c.a == 255u8 && covers(o, vp, k) && !clips.contains(1) && !apart {
+                        plain = true
+                    } else if touches(op, vp) && !apart {
+                        plain = false
+                    }
+                }
+                PushClip(o) => {
+                    clips.push(if covers(o, vp, k) { 0 } else if o.rect.intersect(vp).is_empty() { 2 } else { 1 })
+                }
+                PopClip => {
+                    if clips.len() > 0 {
+                        let c = clips.pop()
+                    }
+                }
+                PushLayer(_, _) | PopLayer => {}
+                _ => {
+                    if touches(op, vp) && !apart {
+                        plain = false
+                    }
+                }
+            }
+        }
+    }
+    return plain
+}
+
+// The device pixels of `r` (whole points at the scale), and the pixels a
+// rectangle of points touches, both cut to `within`.
+fun pixels(r: Rect, k: float) -> image.Rect {
+    let x0 = (r.x * k).round() as int
+    let y0 = (r.y * k).round() as int
+    return image.rect(x0, y0, (r.max_x() * k).round() as int - x0, (r.max_y() * k).round() as int - y0)
+}
+
+fun touched(r: Rect, k: float, within: image.Rect) -> image.Rect {
+    return device(r, k, 0.0).intersect(within)
+}
+
+// The rectangles of `r` a move by `(dx, dy)` uncovers.
+#test(image.rect(0, 0, 10, 10), 0, -3)[[image.rect(0, 7, 10, 3)]]
+#test(image.rect(0, 0, 10, 10), 2, 3)[[image.rect(0, 0, 10, 3), image.rect(0, 0, 2, 10)]]
+fun uncovered(r: image.Rect, dx: int, dy: int) -> [image.Rect] {
+    var out: [image.Rect] = []
+    if dy < 0 {
+        out.push(image.rect(r.x, r.y + r.h + dy, r.w, -dy))
+    } else if dy > 0 {
+        out.push(image.rect(r.x, r.y, r.w, dy))
+    }
+    if dx < 0 {
+        out.push(image.rect(r.x + r.w + dx, r.y, -dx, r.h))
+    } else if dx > 0 {
+        out.push(image.rect(r.x, r.y, dx, r.h))
+    }
+    return out
+}
+
+fun whole(x: float) -> bool {
+    return (x - x.round()).abs() < 0.001
+}
+
+// Whether the scroll view `s` of `new` (`j` of `old`) moved only its
+// offset, by whole pixels, over a plain background: then its pixels move.
+fun movable(old: [Node], j: int, new: [Node], i: int, k: float) -> bool {
+    let a = old[j]
+    let b = new[i]
+    let Some(oa) = scroller(a) else {
+        return false
+    }
+    let Some(ob) = scroller(b) else {
+        return false
+    }
+    if a.rect != b.rect || a.clip != b.clip || a.hidden || b.hidden || a.pre != b.pre {
+        return false
+    }
+    let dx = (oa.x - ob.x) * k
+    let dy = (oa.y - ob.y) * k
+    let vp = ob.view.intersect(b.clip)
+    if ob.view != oa.view || (dx == 0.0 && dy == 0.0) || !whole(dx) || !whole(dy) || vp.is_empty() || dx.abs() >= vp.width * k || dy.abs() >= vp.height * k {
+        return false
+    }
+    return plain_beneath(old, j, vp, k) && plain_beneath(new, i, vp, k)
+}
+
+// Where the operations drawn over the node `s`'s content (its own after
+// its content, its ancestors' after theirs, every node after it) touch
+// `vp`, moved by `(dx, dy)` points.
+fun over(nodes: [Node], s: int, vp: Rect, dx: float, dy: float, k: float, within: image.Rect) -> [image.Rect] {
+    var out: [image.Rect] = []
+    for i in 0..nodes.len() {
+        let n = nodes[i]
+        var ops: [Op] = []
+        if i <= s && n.end >= s {
+            ops = n.post
+        } else if i > nodes[s].end {
+            ops = n.pre.concat(n.post)
+        }
+        for op in ops {
+            if touches(op, vp) {
+                if let Some(b) = op_bounds(op) {
+                    out.push(touched(b.intersect(vp).moved(dx, dy), k, within))
+                }
+            }
+        }
+    }
+    return out
+}
+
+// The damage between two frames' nodes (`paint.damage`'s), and the pixels
+// to move first: a scroll view whose offset alone changed moves what it
+// shows, and damages the strip that comes in, what changed inside it and
+// what is drawn over it. `pending` is damage not painted yet, which moves
+// too.
+pub fun scroll_damage(old: [Node], new: [Node], k: float, w: int, h: int, pending: [image.Rect]) -> ([Blit], [image.Rect]) {
+    var old_at: [int: int] = [:]
+    for j in 0..old.len() {
+        old_at[old[j].eid] = j
+    }
+    var chosen: [(int, int)] = []
+    var i = 0
+    while i < new.len() {
+        var next = i + 1
+        if scroller(new[i]).is_some() {
+            if let Some(j) = old_at.get(new[i].eid) {
+                if movable(old, j, new, i, k) {
+                    chosen.push((i, j))
+                    // nothing inside a view that moves moves again
+                    next = new[i].end + 1
+                }
+            }
+        }
+        i = next
+    }
+    var in_new: [bool] = []
+    var in_old: [bool] = []
+    for _ in new { in_new.push(false) }
+    for _ in old { in_old.push(false) }
+    for (a, b) in chosen {
+        for q in a..new[a].end + 1 { in_new[q] = true }
+        for q in b..old[b].end + 1 { in_old[q] = true }
+    }
+    // a scroll view whose bars alone changed damages its bars, not all it
+    // shows
+    var rs: [image.Rect] = []
+    var bars_only = 0
+    for q in 0..new.len() {
+        let n = new[q]
+        if in_new[q] || scroller(n).is_none() {
+            continue
+        }
+        let Some(j) = old_at.get(n.eid) else {
+            continue
+        }
+        let o = old[j]
+        // (one whose bars didn't change either is no different: the
+        // damage below finds nothing in it, without the lists copied for
+        // it, MYLA-1379)
+        if o.rect == n.rect && o.clip == n.clip && o.hidden == n.hidden && o.pre == n.pre && o.post != n.post && scroller(o) == scroller(n) {
+            in_new[q] = true
+            in_old[j] = true
+            bars_only += 1
+            if o.post != n.post {
+                for op in o.post.concat(n.post) {
+                    if let Some(b) = op_bounds(op) {
+                        rs.push(device(b, k, 0.0))
+                    }
+                }
+            }
+        }
+    }
+    if chosen.len() == 0 && bars_only == 0 {
+        return ([], damage(old, new, k, w, h))
+    }
+    var rest_old: [Node] = []
+    var rest_new: [Node] = []
+    for q in 0..old.len() {
+        if !in_old[q] { rest_old.push(old[q]) }
+    }
+    for q in 0..new.len() {
+        if !in_new[q] { rest_new.push(new[q]) }
+    }
+    rs.extend(damage(rest_old, rest_new, k, w, h))
+    var blits: [Blit] = []
+    for (a, b) in chosen {
+        let s = new[a]
+        let o = old[b]
+        let Some(ns) = scroller(s) else {
+            continue
+        }
+        let Some(os) = scroller(o) else {
+            continue
+        }
+        let vp = ns.view.intersect(s.clip)
+        let within = pixels(vp, k)
+        // the content moves by the change of the offset
+        let mx = os.x - ns.x
+        let my = os.y - ns.y
+        let dx = (mx * k).round() as int
+        let dy = (my * k).round() as int
+        blits.push(Blit { rect: within, dx: dx, dy: dy })
+        for r in pending {
+            let m = image.rect(r.x + dx, r.y + dy, r.w, r.h).intersect(within)
+            if !m.is_empty() { rs.push(m) }
+        }
+        rs.extend(uncovered(within, dx, dy))
+        // inside: the old frame's nodes moved, against the new
+        var before: [int: int] = [:]
+        for q in b + 1..o.end + 1 {
+            before[old[q].eid] = q
+        }
+        var seen: [int: bool] = [:]
+        for q in a + 1..s.end + 1 {
+            let n = new[q]
+            match before.get(n.eid) {
+                Some(p) => {
+                    seen[p] = true
+                    let was = old[p]
+                    if was.hidden != n.hidden || moved_ops(was.pre, mx, my) != n.pre || moved_ops(was.post, mx, my) != n.post {
+                        rs.push(touched(node_bounds(was).moved(mx, my), k, within))
+                        rs.push(touched(node_bounds(n), k, within))
+                    }
+                }
+                None => { rs.push(touched(node_bounds(n), k, within)) }
+            }
+        }
+        for q in b + 1..o.end + 1 {
+            if !seen.contains(q) {
+                rs.push(touched(node_bounds(old[q]).moved(mx, my), k, within))
+            }
+        }
+        // what is drawn over the content: where it is, and where its old
+        // pixels went
+        rs.extend(over(new, a, vp, 0.0, 0.0, k, within))
+        rs.extend(over(old, b, vp, mx, my, k, within))
+    }
+    var kept: [image.Rect] = []
+    for r in rs {
+        if !r.is_empty() { kept.push(r) }
+    }
+    return (blits, merged(kept, w, h, 16))
+}

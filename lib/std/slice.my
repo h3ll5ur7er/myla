@@ -68,6 +68,23 @@ pub fun take<T>(xs: [T], start: int64, has_start: bool, start_end: bool, stop: i
     return out
 }
 
+// What native code calls for a slice of a list whose elements hold no heap
+// cell (MYLA-951), `stride` bytes an element (not 0): the elements `take`
+// takes, a run of them (a step of 1) copied as one block into one cell, as
+// `__str_to_bytes` copies, where `take` pushed them one at a time; another
+// step goes through `take`. The interpreter never calls it.
+pub fun take_bytes<T>(xs: [T], stride: int64, start: int64, has_start: bool, start_end: bool, stop: int64, has_stop: bool, stop_end: bool, step: int64) -> [T] {
+    if step != 1 { return take(xs, start, has_start, start_end, stop, has_stop, stop_end, step) }
+    let r = range_of(xs.len() as int64, start, has_start, start_end, stop, has_stop, stop_end, step)
+    let bytes = r.count * stride
+    let cell = __alloc(bytes + 16)
+    __store64(cell, r.count)
+    // the cell may hold more than was asked (its size class)
+    __store64(cell + 8, (__load64(cell - 16) - 16) / stride)
+    __copy_bytes(cell + 16, __list_addr(xs) + 16 + r.first * stride, bytes)
+    return __list_of(cell)
+}
+
 // How many bytes the well-formed UTF-8 sequence the byte at `j` of `s` leads
 // has, as `s.chars()` decodes it (no overlong form, no surrogate, nothing
 // past U+10FFFF, not cut short), or 1 for a byte that leads none.

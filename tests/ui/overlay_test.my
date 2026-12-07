@@ -1,0 +1,222 @@
+// The overlay layer (MYLA-1303, docs/Architecture/UI.md, "Overlays"): a
+// popover placed at its anchor, flipped and shifted to stay inside the
+// window; a dialog at the window's centre over a scrim; the top layer
+// takes the pointer and the keys first; a press outside or Escape
+// dismisses through the binding; focus moves in, is trapped in a modal
+// one and returns. Trees and numbers on both runners.
+
+import std.test as t
+from std.window import Key, Event, Button, modifiers
+import ui
+from ui import by, Model, Context, Job, View, Role, Placement, vstack, hstack, text, button, spacer, text_field, empty, picture
+
+#derive(Eq)
+enum Msg { Open(bool), Asking(bool), Go, Name(str) }
+
+struct Pop {
+    open: bool,
+    asking: bool,
+    gone: int,
+    name: str,
+    // where the button stands: a top margin and a leading one
+    top: int,
+    left: int,
+    placement: Placement,
+}
+
+impl Model<Msg, ()> for Pop {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Open(b) => { self.open = b }
+            Asking(b) => { self.asking = b }
+            Go => { self.gone += 1 }
+            Name(s) => { self.name = s }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 8, alignment: .Leading) {
+            button("Open", cx.send(.Open(true)))
+                .id("open")
+                .popover(is_presented: cx.bind(self.open, Msg.Open), placement: self.placement) {
+                    vstack(spacing: 4) {
+                        text("Hello")
+                        button("Inside", cx.send(.Go)).id("inside")
+                    }
+                    .padding(8)
+                }
+            text_field("Name", cx.bind(self.name, Msg.Name)).id("name")
+            button("Ask", cx.send(.Asking(true)))
+                .id("ask")
+                .dialog(is_presented: cx.bind(self.asking, Msg.Asking)) {
+                    vstack(spacing: 8) {
+                        text("Sure?")
+                        hstack {
+                            button("No", cx.send(.Asking(false))).id("no")
+                            button("Yes", cx.send(.Go)).id("yes")
+                        }
+                    }
+                    .padding(12)
+                }
+            button("Behind", cx.send(.Go)).id("behind")
+        }
+        .padding(top: self.top, leading: self.left, bottom: 0, trailing: 0)
+        .frame(max_width: ui.INFINITY, max_height: ui.INFINITY, alignment: .TopLeading)
+    }
+}
+
+fun start(top: int, left: int) -> Pop {
+    return Pop { open: false, asking: false, gone: 0, name: "", top: top, left: left, placement: Placement.Below }
+}
+
+#test
+async fun closed_overlays_are_not_in_the_tree() {
+    var app = ui.test(start(10, 10), ())
+    t.expect(!app.exists(by.text("Hello")))
+    t.expect(!app.exists(by.role(Role.Dialog)))
+}
+
+#test
+async fun a_popover_opens_below_its_anchor() {
+    var app = ui.test(start(10, 10), ())
+    await app.press(by.id("open"))
+    t.expect(app.model().open)
+    let b = app.find(by.id("open")).rect
+    let p = app.find(by.role(Role.Dialog)).rect
+    t.expect(p.y >= b.y + b.height)
+    t.expect(p.y < b.y + b.height + 10.0)
+    t.expect_eq(p.x, b.x)
+    // the layer is at the end of the tree, at its top level
+    t.expect(app.tree().ends_with("\npopover\n  text \"Hello\"\n  button \"Inside\" #inside [focused]"))
+}
+
+#test
+async fun a_popover_flips_above_at_the_bottom_edge() {
+    var app = ui.test(start(200, 10), ())
+    await app.press(by.id("open"))
+    let b = app.find(by.id("open")).rect
+    let p = app.find(by.role(Role.Dialog)).rect
+    t.expect(p.y + p.height <= b.y)
+    t.expect(p.y + p.height > b.y - 10.0)
+}
+
+#test
+async fun a_popover_shifts_inside_at_the_right_edge() {
+    var app = ui.test(start(10, 280), ())
+    await app.press(by.id("open"))
+    let p = app.find(by.role(Role.Dialog)).rect
+    t.expect(p.x + p.width <= 320.0)
+    t.expect(p.x >= 0.0)
+}
+
+#test
+async fun a_popover_beside_its_anchor() {
+    var m = start(10, 10)
+    m.placement = Placement.Trailing
+    var app = ui.test(m, ())
+    await app.press(by.id("open"))
+    let b = app.find(by.id("open")).rect
+    let p = app.find(by.role(Role.Dialog)).rect
+    t.expect(p.x >= b.x + b.width)
+}
+
+#test
+async fun a_press_outside_dismisses_and_is_used_up() {
+    var app = ui.test(start(10, 10), ())
+    await app.press(by.id("open"))
+    await app.press(by.id("behind"))
+    t.expect(!app.model().open)
+    // the press closed the popover and did nothing else
+    t.expect_eq(app.model().gone, 0)
+    t.expect(!app.exists(by.text("Hello")))
+}
+
+#test
+async fun a_press_inside_reaches_the_popover() {
+    var app = ui.test(start(10, 10), ())
+    await app.press(by.id("open"))
+    await app.press(by.id("inside"))
+    t.expect_eq(app.model().gone, 1)
+    t.expect(app.model().open)
+    // a press on the popover's own background takes nothing beneath
+    let p = app.find(by.role(Role.Dialog)).rect
+    await app.send(Event.PointerButton(Button.Left, true, p.x + 2.0, p.y + 2.0))
+    await app.send(Event.PointerButton(Button.Left, false, p.x + 2.0, p.y + 2.0))
+    t.expect(app.model().open)
+}
+
+#test
+async fun escape_dismisses_and_focus_returns() {
+    var app = ui.test(start(10, 10), ())
+    await app.press(by.id("open"))
+    // focus moved into the popover
+    t.expect(app.find(by.id("inside")).focused)
+    await app.key(.Escape)
+    t.expect(!app.model().open)
+    t.expect(app.find(by.id("open")).focused)
+}
+
+#test
+async fun a_dialog_is_centred_over_a_scrim_and_modal() {
+    var app = ui.test(start(10, 10), ())
+    await app.press(by.id("ask"))
+    let d = app.find(by.role(Role.Dialog)).rect
+    t.expect((d.x + d.width / 2.0 - 160.0).abs() <= 1.0)
+    t.expect((d.y + d.height / 2.0 - 120.0).abs() <= 1.0)
+    // nothing behind takes the pointer, and a press outside doesn't dismiss
+    await app.press(by.id("behind"))
+    t.expect_eq(app.model().gone, 0)
+    t.expect(app.model().asking)
+    // the background isn't reachable in the semantic tree's focus either:
+    // Tab cycles inside the dialog
+    t.expect(app.find(by.id("no")).focused)
+    await app.key(.Tab)
+    t.expect(app.find(by.id("yes")).focused)
+    await app.key(.Tab)
+    t.expect(app.find(by.id("no")).focused)
+    await app.key(.Tab, modifiers(true, false, false, false))
+    t.expect(app.find(by.id("yes")).focused)
+    // typed text doesn't reach a field behind
+    await app.send(Event.Text("x"))
+    t.expect_eq(app.model().name, "")
+    await app.press(by.id("yes"))
+    t.expect_eq(app.model().gone, 1)
+    await app.key(.Escape)
+    t.expect(!app.model().asking)
+    t.expect(app.find(by.id("ask")).focused)
+}
+
+#test
+async fun closing_through_the_model_returns_focus() {
+    var app = ui.test(start(10, 10), ())
+    await app.press(by.id("ask"))
+    await app.press(by.id("no"))
+    t.expect(!app.model().asking)
+    t.expect(!app.exists(by.role(Role.Dialog)))
+    t.expect(app.find(by.id("ask")).focused)
+}
+
+#test
+async fun scrolling_moves_nothing_behind_a_dialog() {
+    var app = ui.test(start(10, 10), ())
+    await app.press(by.id("ask"))
+    let before = app.find(by.role(Role.Dialog)).rect
+    await app.send(Event.Scroll(0.0, 3.0))
+    t.expect(app.find(by.role(Role.Dialog)).rect == before)
+}
+
+#test
+async fun the_floating_picture_paints_above_and_takes_nothing() {
+    var app = ui.test(start(10, 10), ())
+    let n = app.count(by.role(Role.Button))
+    app.rt.ui.overlay.float(text("Dragged"), 40.0, 30.0)
+    app.rt.look_dirty = true
+    // not in the semantic tree, and no input
+    t.expect_eq(app.count(by.role(Role.Button)), n)
+    t.expect(!app.exists(by.text("Dragged")))
+    let last = app.rt.nodes[app.rt.nodes.len() - 1]
+    t.expect_eq(last.rect.x, 40.0)
+    t.expect_eq(last.rect.y, 30.0)
+    t.expect(last.hidden)
+}

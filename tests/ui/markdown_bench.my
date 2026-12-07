@@ -1,0 +1,74 @@
+// A long Markdown page (MYLA-1306): docs/Project/Decisions.md, the wiki's
+// biggest (about 3,500 lines, 330 kB, a table of 357 rows at its top):
+// the parse, the first frame (body, matching, layout, a full paint), a
+// wheel's notch (rebuild, pixels moved, the strip painted) and the rows
+// alive. A window of 700 by 500 points at scale 2 with the test font.
+// Natively:
+//
+//     build/myla build tests/ui/markdown_bench.my --stdlib lib -o /tmp/mb && /tmp/mb
+
+import std.time as time
+import std.font as font
+import std.fs as fs
+from std.window import Event
+from ui.app import Model, Context, Job, Runtime, runtime
+from ui.view import View
+from ui.theme import light
+from ui.element import Element
+from ui.markdown import markdown, parse_markdown
+
+struct Page {
+    source: str,
+}
+
+impl Model<str, ()> for Page {
+    fun update(var self, msg: str, cx: Context<str, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<str, ()>) -> View {
+        return markdown(self.source, on_link: (s: str) => cx.send(s))
+    }
+}
+
+fun ms(ns: int64) -> str {
+    return f"{(ns as float) / 1000000.0:.2} ms"
+}
+
+fun count(e: Element) -> int {
+    var n = 1
+    for k in e.kids {
+        n += count(k)
+    }
+    return n
+}
+
+fun main() {
+    let bytes = fs.read_bytes("tests/burn/data/images/fonts/MylaTestSans.ttf").expect("the test font")
+    let f = font.parse(bytes, 0).expect("a font")
+    let source = fs.read_to_string("docs/Project/Decisions.md").expect("the page")
+    let p0 = time.now_ns()
+    let blocks = parse_markdown(source)
+    let p1 = time.now_ns()
+    var rt: Runtime<Page, str, ()> = runtime(Page { source: source }, (), light(), Some(f), 1400, 1000, 2.0)
+    let t0 = time.now_ns()
+    let first = rt.frame()
+    let t1 = time.now_ns()
+    let alive = count(rt.element)
+    rt.ui.scroll.px = 300.0
+    rt.ui.scroll.py = 250.0
+    var notches: [int64] = []
+    var most = 0
+    for i in 0..60 {
+        var ui = rt.ui
+        let acts = ui.handle(rt.nodes, Event.Scroll(0.0, 1.0), 2.0)
+        rt.ui = ui
+        rt.look_dirty = true
+        let a = time.now_ns()
+        let shown = rt.frame()
+        notches.push(time.now_ns() - a)
+        most = most.max(count(rt.element))
+    }
+    let sorted = notches.sorted()
+    print(f"{source.len() / 1000} kB, {blocks.len()} blocks: parse {ms(p1 - p0)}; first frame {ms(t1 - t0)} ({alive} elements); a wheel's notch: median {ms(sorted[sorted.len() / 2])}, worst {ms(sorted[^1])}; elements alive at most {most}")
+}

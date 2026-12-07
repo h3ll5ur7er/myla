@@ -1,0 +1,1 @@
+err 6 18 6:18-6:19 lex: unmatched ')' in f-string hole (a hole is one expression)

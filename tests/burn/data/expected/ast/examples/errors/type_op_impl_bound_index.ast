@@ -1,0 +1,6 @@
+(trait "Conv" [(fun "conv" [] (tref "T" []) nil [] [] "self" false)] [(tp "T" [])] false)
+(struct "A" [(field "n" (tref "int" []))] [] [] false)
+(impl (tref "A" []) [(fun "conv" [] (tref "int" []) (block [(return (int 123456789 nil false))]) [] [] "self" false)] [] "Conv" [(tref "int" [])])
+(struct "W" [(field "v" (tref "C" []))] [] [(tp "C" [])] false)
+(impl (tref "W" [(tref "C" [])]) [(fun "index" [(param "i" (tref "int" []))] (tref "str" []) (block [(return (call (getfield (getfield (name "self") "v") "conv") []))]) [] [] "self" false)] [(tp "C" [(bound "Conv" [(tref "str" [])])])] "Index" [(tref "int" []) (tref "str" [])])
+(fun "main" [] nil (block [(vardecl "let" "w" nil (structlit "W" [(finit "v" (structlit "A" [(finit "n" (int 1 nil false))]))])) (vardecl "let" "s" nil (index (name "w") (int 0 nil false))) (exprstmt (call (name "print") [(name "s")]))]) [] [] nil false)

@@ -1,0 +1,11 @@
+//~ runtime error: grid position (5, 1) out of bounds for 2 by 2
+//~ native: runtime error: grid position (5, 1) out of bounds for 2 by 2
+//~ span: g.set((5, 1), 7)
+// A mistake in the call of std.grid points at the call, not into the
+// library (`#track_caller`, MYLA-628).
+import std.grid as grid
+
+fun main() {
+    var g = grid.new(2, 2, 0)
+    g.set((5, 1), 7)
+}

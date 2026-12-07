@@ -2,7 +2,7 @@
 id: MYLA-314
 title: "The standard library's extensions (the umbrella of the roadmap's tasks)"
 type: feature
-status: todo
+status: review
 priority: high
 labels: [stdlib]
 ---
@@ -15,3 +15,7 @@ Found by Advent of Code ([[Project/AoC-2015-2021]], F5). There is no `split`, `t
 - [ ] Wave 3, streams and the middle tier: [[MYLA-337]], [[MYLA-339]] to [[MYLA-345]], [[MYLA-353]]
 - [ ] Wave 4, networks and larger formats: [[MYLA-346]] to [[MYLA-352]], [[MYLA-354]]
 - [ ] The rows with no task yet (#10, #32, #39, #40, #55, #67) planned
+
+## Evidence
+
+**Board audit, 2026-12-03:** moved from `todo` to `review`. Every child of the four waves is `done` (MYLA-313, 315, 316, 318..354, checked one by one); only MYLA-317 (interpreter speed, not a std module) is open. The last box ("rows with no task yet planned") is a planning remark. Umbrella; `todo`/`high` is wrong for a finished umbrella.

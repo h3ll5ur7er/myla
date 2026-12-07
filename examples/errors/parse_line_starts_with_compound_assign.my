@@ -1,0 +1,10 @@
+//~ parse error: expected an expression, found '+'
+// A line that starts with a binary operator continues the line before it
+// (D315, MYLA-589), but a compound assignment is no binary operator: `+= 1`
+// on a line of its own is a new statement, and no statement starts with `+`.
+fun main() {
+    var total = 1
+    total
+        += 1
+    print(total)
+}

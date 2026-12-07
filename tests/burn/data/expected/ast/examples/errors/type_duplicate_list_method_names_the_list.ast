@@ -1,0 +1,2 @@
+(impl (ltype (tref "T" [])) [(fun "map" [(param "f" (ftype [(tref "T" [])] (tref "T" [])))] (ltype (tref "T" [])) (block [(return (name "self"))]) [] [] "self" false)] [(tp "T" [])] nil [])
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (getfield (call (getfield (list [(int 1 nil false)]) "map") [(lambda [(param "x" nil)] nil (binary "+" (name "x") (int 1 nil false)))]) "len") [])]))]) [] [] nil false)

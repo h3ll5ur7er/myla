@@ -48,7 +48,7 @@ impl Input {
 
 // The system prompt's own part; the session adds the workspace's
 // instructions, skills and memory. Nothing in it changes during a session
-// (no time, no counts): the prompt's prefix stays the same (MYLA-762).
+// (no time, no counts): the prompt's prefix stays the same (MYLA-1489).
 pub const SYSTEM: str = "You are an agent that works in a directory through tools. Paths are relative to it. Your context window is small: read files a page at a time, and say what you found as you go, because old tool results may later be replaced by your summary of them. Prefer edit_file to rewriting a whole file. When the task is done, answer without a tool call: that answer is what the user reads."
 
 // The system prompt, from its parts; empty parts are left out.
@@ -83,7 +83,7 @@ pub struct Session {
     messages: [str],
     stats: Stats,
     // the last reply's usage, the tokens of the first `known_count`
-    // messages (MYLA-761)
+    // messages (MYLA-1488)
     known_tokens: int,
     known_count: int,
     input: Input,

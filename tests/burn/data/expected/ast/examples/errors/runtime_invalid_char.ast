@@ -1,0 +1,2 @@
+(fun "to_char" [(param "n" (tref "int" []))] (tref "char" []) (block [(return (cast (name "n") (tref "char" [])))]) [] [] nil false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (name "to_char") [(int 65 nil false)])])) (exprstmt (call (name "print") [(call (name "to_char") [(int 55296 nil false)])]))]) [] [] nil false)

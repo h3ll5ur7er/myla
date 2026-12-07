@@ -1,0 +1,6 @@
+type error: '.Title' is a variant of the enum its context expects, but a 'str' is expected here
+  --> examples/errors/type_implicit_variant_not_enum.my:11:18
+   |
+11 |     let s: str = .Title
+   |                  ^^^^^^
+help: write 'Font.Title'

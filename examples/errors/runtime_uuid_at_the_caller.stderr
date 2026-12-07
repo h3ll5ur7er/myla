@@ -1,0 +1,5 @@
+runtime error: v7: the time -1 ms is outside 0 to 281474976710655
+  --> examples/errors/runtime_uuid_at_the_caller.my:11:17
+   |
+11 |     let u = g.v7(-1)
+   |             ^^^^^^^^

@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(vardecl "let" "o" nil (call (name "Some") [(int 1 nil false)])) (exprstmt (match (name "o") [(arm (penum nil "Some" [(pbind "v")] true) nil (block [(exprstmt (call (name "print") [(name "v")]))])) (arm (pbind "%letelse") nil (block [(exprstmt (call (name "print") [(int 0 nil false)]))]))]))]) [] [] nil false)

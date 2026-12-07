@@ -1,0 +1,175 @@
+// Editing a task's file: each change a function from the file's text to
+// the new text that touches the lines concerned and nothing else (a
+// field's line, a label list's line, a box), so a save is a one-line
+// diff; and the new files: the next free id, a task's or a page's first
+// text. The app saves what these return through the store.
+
+from core.frontmatter import front_of, lines_of, text_of, set_field, set_raw, needs_quotes, unquote
+from core.settings import Settings, number_of
+from core.task import Task, sample
+
+// `text` without the field `key`'s line; the text as it is when the key
+// isn't there. An error for a file without front matter.
+#test("---\nid: X\npriority: low\n---\n", "priority")[Ok("---\nid: X\n---\n")]
+#test("---\nid: X\n---\n", "priority")[Ok("---\nid: X\n---\n")]
+#test("body", "id")[Err("no front matter")]
+pub fun without_field(text: str, key: str) -> Result<str, str> {
+    let Some(f) = front_of(text) else {
+        return Err("no front matter")
+    }
+    var lines = lines_of(text)
+    var at = -1
+    for field in f.fields {
+        if field.key == key {
+            at = field.line
+        }
+    }
+    if at >= 0 {
+        let gone = lines.remove_at(at)
+    }
+    return Ok(text_of(lines))
+}
+
+// `text` with the optional field `key` set to `value`, or left out when
+// `value` is "" (Genbeya's "leave it out for none").
+#test("---\nid: X\n---\n", "type", "bug")[Ok("---\nid: X\ntype: bug\n---\n")]
+#test("---\nid: X\ntype: bug\n---\n", "type", "")[Ok("---\nid: X\n---\n")]
+pub fun with_field(text: str, key: str, value: str) -> Result<str, str> {
+    return if value.len() == 0 { without_field(text, key) } else { set_field(text, key, value) }
+}
+
+// A label as an item of a flow list: plain where it reads back as itself.
+#test("ui")["ui"]
+#test("a, b")["\"a, b\""]
+#test("x]")["\"x]\""]
+pub fun label_item(l: str) -> str {
+    if needs_quotes(l) || l.contains(",") || l.contains("]") || l.contains("[") {
+        return "\"" + l.replace("\"", "\\\"") + "\""
+    }
+    return l
+}
+
+// `text` with its labels `labels`, as a flow list on the `labels` line
+// (`[a, b]`); the line left out when there are none.
+#test("---\nid: X\nlabels: [a]\n---\n", ["a", "b c"])[Ok("---\nid: X\nlabels: [a, b c]\n---\n")]
+#test("---\nid: X\nlabels: [a]\n---\n", [])[Ok("---\nid: X\n---\n")]
+pub fun with_labels(text: str, labels: [str]) -> Result<str, str> {
+    if labels.len() == 0 {
+        return without_field(text, "labels")
+    }
+    return set_raw(text, "labels", "[" + labels.map<str>(label_item).join(", ") + "]")
+}
+
+// Every label of `tasks`, each once, in order.
+#test([sample(), sample()])[[]]
+pub fun labels_in_use(tasks: [Task]) -> [str] {
+    var seen: [str: bool] = [:]
+    for t in tasks {
+        for l in t.labels {
+            seen[l] = true
+        }
+    }
+    return seen.keys().sorted()
+}
+
+// The labels to offer while `typed` is typed: those in use that start
+// with it (any case), then those that contain it, without the ones the
+// task has, `most` at most.
+#test("u", ["docs", "gui", "ui", "ux"], ["ui"], 5)[["ux", "gui"]]
+#test("", ["a", "b"], [], 1)[["a"]]
+pub fun completions(typed: str, in_use: [str], have: [str], most: int) -> [str] {
+    let t = typed.trim().to_lower()
+    let free = in_use.filter((l) => !have.contains(l))
+    var out = free.filter((l) => l.to_lower().starts_with(t))
+    out.extend(free.filter((l) => !l.to_lower().starts_with(t) && l.to_lower().contains(t)))
+    return out[:most]
+}
+
+// The next free id of the board: one past the highest number its ids use
+// (the genbeya skill's "Create a task").
+#test(["X-3", "X-12", "Y-40", "notes"])["X-13"]
+#test([])["X-1"]
+pub fun next_id(ids: [str]) -> str {
+    return next_of(sample_board(), ids)
+}
+
+// The next free id of the board `s` among `ids`.
+#test(sample_board(), ["X-9"])["X-10"]
+pub fun next_of(s: Settings, ids: [str]) -> str {
+    var top = 0
+    for id in ids {
+        top = top.max(number_of(s, id))
+    }
+    return f"{s.prefix}-{top + 1}"
+}
+
+fun sample_board() -> Settings {
+    return Settings { name: "", wiki_root: "docs", wiki_home: "Home.md", task_root: "tasks", prefix: "X",
+                      statuses: ["todo", "done"], hidden: [], types: [] }
+}
+
+// What a new task is made of: the dialog's answers.
+#derive(Eq)
+pub struct NewTask {
+    title: str,
+    type: str,
+    priority: str,
+    // a folder below the task root, "" for none
+    epic: str,
+}
+
+// A new task's file below the root and its text: the front matter in the
+// skill's order, the first state of the workflow, an empty checklist to
+// fill. An error for a title that is empty.
+#test(sample_board(), "X-4", NewTask { title: "Fix: it", type: "bug", priority: "", epic: "Board" })[Ok(("tasks/Board/X-4.md", "---\nid: X-4\ntitle: \"Fix: it\"\ntype: bug\nstatus: todo\n---\n\n- [ ] \n"))]
+#test(sample_board(), "X-5", NewTask { title: "Plain", type: "", priority: "low", epic: "" })[Ok(("tasks/X-5.md", "---\nid: X-5\ntitle: Plain\nstatus: todo\npriority: low\n---\n\n- [ ] \n"))]
+#test(sample_board(), "X-6", NewTask { title: " ", type: "", priority: "", epic: "" })[Err("a task needs a title")]
+pub fun new_task(s: Settings, id: str, n: NewTask) -> Result<(str, str), str> {
+    let title = n.title.trim()
+    if title.len() == 0 {
+        return Err("a task needs a title")
+    }
+    var lines = ["---", f"id: {id}", f"title: {quote_title(title)}"]
+    if n.type.len() > 0 {
+        lines.push(f"type: {n.type}")
+    }
+    lines.push(f"status: {if s.statuses.len() > 0 { s.statuses[0] } else { "backlog" }}")
+    if n.priority.len() > 0 {
+        lines.push(f"priority: {n.priority}")
+    }
+    lines.extend(["---", "", "- [ ] ", ""])
+    let epic = n.epic.trim()
+    let dir = if epic.len() > 0 { f"{s.task_root}/{epic}" } else { s.task_root }
+    return Ok((f"{dir}/{id}.md", lines.join("\n")))
+}
+
+fun quote_title(t: str) -> str {
+    return if needs_quotes(t) { "\"" + t.replace("\"", "\\\"") + "\"" } else { t }
+}
+
+// A new page's file below the root and its text, from its title: the
+// file named as Genbeya names it (dashes for spaces), below `under` (a
+// page's path, "" for the root), the title its first heading.
+#test(sample_board(), "Getting started", "")[Ok(("docs/Getting-started.md", "Getting-started", "# Getting started\n\n"))]
+#test(sample_board(), "Keys", "Guide")[Ok(("docs/Guide/Keys.md", "Guide/Keys", "# Keys\n\n"))]
+#test(sample_board(), "a/b", "")[Err("a title can't hold '/'")]
+pub fun new_page(s: Settings, title: str, under: str) -> Result<(str, str, str), str> {
+    let t = title.trim()
+    if t.len() == 0 {
+        return Err("a page needs a title")
+    }
+    if t.contains("/") {
+        return Err("a title can't hold '/'")
+    }
+    let name = t.replace(" ", "-")
+    let path = if under.len() > 0 { f"{under}/{name}" } else { name }
+    return Ok((f"{s.wiki_root}/{path}.md", path, f"# {t}\n\n"))
+}
+
+#test
+fun the_title_reads_back_as_written() {
+    let text = new_task(sample_board(), "X-1", NewTask { title: "a \"b\": c", type: "", priority: "", epic: "" }).expect("new").1
+    let f = front_of(text).expect("front")
+    assert(f.fields[1].key == "title" && f.fields[1].value == "a \"b\": c")
+    assert(unquote("\"x\"") == "x")
+}

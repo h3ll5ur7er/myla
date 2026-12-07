@@ -40,9 +40,10 @@ import tempfile
 import unittest
 
 from ._golden import NoGolden, answered_or_recorded, golden, recorded_examples
-from ._native import CAN_BUILD_NATIVE, SKIP_REASON, TEST_TARGET, assemble, run_argv, target_flags
+from ._native import (CAN_BUILD_NATIVE, ON_WINDOWS, READS_X86, SKIP_REASON, TEST_TARGET, X86_REASON, assemble,
+                      run_argv, shown, target_flags)
 from ._targets import program_excuse
-from ._tools import STDLIB_ROOT, selfhost_tool
+from ._tools import EXE, STDLIB_ROOT, measure_script, measured, selfhost_tool
 
 _REPO = os.path.abspath(
     os.path.join(os.path.dirname(__file__), os.pardir, os.pardir)
@@ -439,14 +440,7 @@ MODULE_ERRORS = {
 # A child's peak RSS counts its parent's memory at fork time, so the program
 # is started from this minimal helper (a few MB) rather than from the test
 # process, and the helper reports the program's exit code and peak (KB).
-_MEASURE = (
-    "import os, shutil, sys\n"
-    "argv = sys.argv[1:]\n"
-    "path = argv[0] if '/' in argv[0] else shutil.which(argv[0])\n"
-    "pid = os.posix_spawn(path, argv, os.environ)\n"
-    "_, status, usage = os.wait4(pid, 0)\n"
-    "sys.stderr.write(f'{os.waitstatus_to_exitcode(status)} {usage.ru_maxrss}\\n')\n"
-)
+_MEASURE = measure_script(exe_first=False, newline_first=False)   # (Windows' own there, MYLA-926)
 
 
 # Diagnostics whose ranges are not plain one-line ASCII (MYLA-65).
@@ -662,6 +656,7 @@ REGISTER_SAMPLE = (
 # statement reads `1 + print(x)`). `{dir}` is the program's directory.
 SUPERSEDED: dict[str, str] = {
     "parse_error_in_module": "parse error: expected an expression, found '}'\n  --> {dir}/lib.my:3:1\n  |\n3 | }\n  | ^",
+    "parse_error_in_entry": "parse error: expected an expression, found '}'\n  --> {dir}/main.my:3:1\n  |\n3 | }\n  | ^",
     "parse_errors_in_module": (
         "parse error: expected an expression, found '}'\n  --> {dir}/lib.my:3:1\n  |\n3 | }\n  | ^\n\n"
         "parse error: expected parameter name, found '{'\n  --> {dir}/lib.my:4:12\n  |\n4 | pub fun g( {\n  |            ^\n\n"
@@ -728,9 +723,10 @@ class SelfHostedCodegenParity(unittest.TestCase):
                 [sys.executable, "-I", "-S", "-c", _MEASURE, *argv],
                 capture_output=True, text=True,
             )
-            code, peak_kb = proc.stderr.split()[-2:]
-            return proc.stdout, int(code), int(peak_kb) / 1024
+            code, peak_kb = measured(proc.stderr)
+            return proc.stdout, code, peak_kb / 1024
 
+    @unittest.skipUnless(READS_X86, X86_REASON)
     def test_derived_eq_on_a_plain_enum_compares_tags(self) -> None:
         # MYLA-87: a few instructions, however many variants
         with tempfile.TemporaryDirectory() as tmp:
@@ -781,7 +777,7 @@ class SelfHostedCodegenParity(unittest.TestCase):
                 sh = subprocess.run(argv, executable=exe, capture_output=True, text=True)
                 self.assertEqual((sh.stdout, sh.returncode), (want_out, 1))
                 self.assertTrue(sh.stderr.startswith("runtime error: "), sh.stderr)
-                self.assertTrue(sh.stderr.endswith(f"\n  --> {path}:{line}:{column}\n"),
+                self.assertTrue(sh.stderr.endswith(f"\n  --> {shown(path)}:{line}:{column}\n"),
                                 sh.stderr)
 
     def test_module_programs_match_the_oracle(self) -> None:
@@ -807,7 +803,7 @@ class SelfHostedCodegenParity(unittest.TestCase):
         CLI's diagnostic, carets included (or the one pinned in SUPERSEDED);
         `modules` are the program's other files."""
         if name in SUPERSEDED:
-            expected = SUPERSEDED[name].replace("{dir}", os.path.dirname(entry))
+            expected = SUPERSEDED[name].replace("{dir}", shown(os.path.dirname(entry)))
         elif recorded_only:
             # a corpus file added since has no recording: test_error_corpus
             # holds it to the self-hosted CLI
@@ -1031,7 +1027,7 @@ class SelfHostedCodegenParity(unittest.TestCase):
         """Ends the test, skipped, on another target than x86-64 (MYLA-268):
         what follows reads the x86-64 code, and what ran before holds there
         too."""
-        if target_flags():
+        if not READS_X86:
             self.skipTest("it reads the x86-64 assembly")
 
     def _function_asm(self, asm: str, name: str) -> str:
@@ -1052,6 +1048,7 @@ class SelfHostedCodegenParity(unittest.TestCase):
         self.assertIn(f"jmp {entry}\n", body)
         self.assertNotIn(f"call myla_{name}\n", body)
         self.assertNotIn(f"jmp myla_{name}\n", body)
+    @unittest.skipUnless(READS_X86, X86_REASON)
     def test_a_comparison_feeding_a_branch_is_a_conditional_jump(self) -> None:
         # MYLA-120: no bool is made for an integer comparison whose only use
         # is the branch after it; each condition and operand kind still works
@@ -1120,6 +1117,7 @@ class SelfHostedCodegenParity(unittest.TestCase):
         self.assertNotIn("\tset", body, body)
         self.assertNotIn("$1, %", body, body)
 
+    @unittest.skipUnless(READS_X86, X86_REASON)
     def test_small_leaf_functions_are_inlined(self) -> None:
         # MYLA-162: a small function of the same module that calls nothing and
         # takes and gives scalars is copied into its callers: no call, the
@@ -1229,10 +1227,169 @@ class SelfHostedCodegenParity(unittest.TestCase):
             self.assertIn("division by zero", run.stderr)
             self.assertIn("m.my:6:", run.stderr)
         self._x86_only()
-        for name in ("pkg$m$Box.bumped", "__list.first_bumped", "__list.len_bumped__4.i32"):
-            body = self._whole_function_asm(asm, name)
-            self.assertNotIn("myla_pkg$m$bump", body, body)
+        # (a method small enough is itself copied into `main` with what it
+        # inlined, MYLA-947, and then isn't emitted at all)
+        for name in ("pkg$m$Box.bumped", "__list.first_bumped", "__list.len_bumped__4.i32", "main"):
+            if f"myla_{name}:" in asm:
+                body = self._whole_function_asm(asm, name)
+                self.assertNotIn("myla_pkg$m$bump\n", body, body)
         self.assertNotIn("myla_pkg$m$ratio", self._whole_function_asm(asm, "__list.per_first"))
+
+    @unittest.skipUnless(READS_X86, X86_REASON)
+    def test_small_methods_of_another_module_are_inlined(self) -> None:
+        # MYLA-947: a small `var self` method of a struct in another module
+        # (its receiver and its `Option` result by address, a call of a
+        # method on its slow path) is copied into its caller, as a reader's
+        # `bits` in a decoder's loop; one whose copy would report a position
+        # (a division) stays a call, so its trap still names its own file
+        module = (
+            "pub struct Bits {\n"
+            "    acc: uint64,\n"
+            "    n: int,\n"
+            "    left: int,\n"
+            "}\n"
+            "pub fun bits_of(k: int) -> Bits {\n"
+            "    return Bits { acc: 0, n: 0, left: k }\n"
+            "}\n"
+            "impl Bits {\n"
+            "    fun refill(var self) {\n"
+            "        while self.n < 56 && self.left > 0 {\n"
+            "            self.acc = (self.acc << 8u64) | 0xA5u64\n"
+            "            self.n += 8\n"
+            "            self.left -= 1\n"
+            "        }\n"
+            "    }\n"
+            "    fun take(var self, k: int) -> Option<uint32> {\n"
+            "        if self.n < k {\n"
+            "            self.refill()\n"
+            "            if self.n < k { return None }\n"
+            "        }\n"
+            "        self.n -= k\n"
+            "        return Some(((self.acc >> (self.n as uint64)) & ((1u64 << (k as uint64)) - 1u64)) as uint32)\n"
+            "    }\n"
+            "    fun per(var self, k: int) -> int {\n"
+            "        return self.n / k\n"
+            "    }\n"
+            "}\n")
+        main = (
+            "from .pkg.m import bits_of\n"
+            "fun main() {\n"
+            "    var r = bits_of(1000)\n"
+            "    var s: uint32 = 0\n"
+            "    var c = 0\n"
+            "    while let Some(v) = r.take(13) {\n"
+            "        s = s.wrapping_add(v)\n"
+            "        c += 1\n"
+            "    }\n"
+            "    print(f\"{c} {s}\")\n"
+            "    print(r.per(1))\n"
+            "    print(r.per(0))\n"
+            "}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            os.mkdir(os.path.join(tmp, "pkg"))
+            with open(os.path.join(tmp, "pkg", "m.my"), "w", encoding="utf-8") as fh:
+                fh.write(module)
+            path = os.path.join(tmp, "main.my")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(main)
+            asm = self._emit_asm(path, STDLIB_ROOT)
+            with tempfile.TemporaryDirectory() as tmp2:
+                asm_path = os.path.join(tmp2, "out.s")
+                bin_path = os.path.join(tmp2, "out")
+                with open(asm_path, "w", encoding="utf-8") as fh:
+                    fh.write(asm)
+                assemble(asm_path, bin_path)
+                run = subprocess.run([bin_path], capture_output=True, text=True, timeout=30)
+            self.assertEqual((run.stdout, run.returncode), ("615 2521383\n5\n", 1))
+            self.assertIn("division by zero", run.stderr)
+            self.assertIn("m.my:26:", run.stderr)
+        body = self._whole_function_asm(asm, "main")
+        self.assertNotIn("call myla_pkg$m$Bits.take", body)
+        self.assertIn("call myla_pkg$m$Bits.refill", body)
+        self.assertIn("call myla_pkg$m$Bits.per", body)
+
+    def test_plain_fills_and_slices_copy_blocks(self) -> None:
+        # MYLA-949, MYLA-951: `list.filled` and a slice of elements that hold
+        # no heap cell are one cell and block copies (std.list's
+        # `filled_bytes`, std.slice's `take_bytes`), not a push an element;
+        # elements that hold cells keep the generic loop; the lists are the
+        # same either way
+        src = (
+            "import std.list as list\n"
+            "struct P { x: int, y: float32 }\n"
+            "fun main() {\n"
+            "    let a = list.filled(5000, 3u8)\n"
+            "    let b = list.filled(3, P { x: 1, y: 2.5f32 })\n"
+            "    let c = list.filled(2, \"s\")\n"
+            "    let z = list.filled(0, 1i64)\n"
+            "    let n = list.filled(-3, 1i64)\n"
+            "    let w = list.filled(1000, 7i64)\n"
+            "    var d = a[1:]\n"
+            "    d.push(9u8)\n"
+            "    let e = b[1:2]\n"
+            "    let f = c[::-1]\n"
+            "    let g = w[^3:]\n"
+            "    let h = w[10:2]\n"
+            "    let k = w[::-300]\n"
+            "    print(a.len() + b.len() + c.len() + z.len() + n.len() + d.len() + e.len() + f.len() + g.len() + h.len() + k.len())\n"
+            "    print(a[4999] as int + b[2].x + d[4999] as int + g[2] as int + k[3] as int)\n"
+            "    print(e[0].y)\n"
+            "    print(f[0] + c[1])\n"
+            "}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "main.my")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            asm = self._emit_asm(path, STDLIB_ROOT)
+            self.assertEqual(self._build_and_run(asm), ("10015\n27\n2.5\nss\n", 0))
+        self._x86_only()
+        body = self._whole_function_asm(asm, "main")
+        for name in ("std$list$filled_bytes__3.u8", "std$list$filled_bytes__1P", "std$list$filled_bytes__4.i64",
+                     "std$slice$take_bytes__3.u8", "std$slice$take_bytes__1P", "std$slice$take_bytes__4.i64"):
+            self.assertIn(f"myla_{name}", body)
+        self.assertIn("myla_std$list$filled__4.str", body)
+        self.assertIn("myla_std$slice$take__4.str", body)
+
+    def test_plain_moves_within_a_list_copy_blocks(self) -> None:
+        # MYLA-1225: `copy_within` of elements that hold no heap cell is
+        # std.list's `copy_within_bytes` (the runtime's block copy, from the
+        # end in pieces or through a copy where the ranges overlap upwards);
+        # elements that hold cells keep the generic loop; the lists are the
+        # same either way, and a bad range fails at the call
+        src = (
+            "struct P { x: int, y: float32 }\n"
+            "fun main() {\n"
+            "    var a: [uint8] = []\n"
+            "    for i in 0..3000 { a.push((i % 251) as uint8) }\n"
+            "    var b = a\n"
+            "    b.copy_within(1000, 0, 2000)\n"
+            "    var c = a\n"
+            "    c.copy_within(0, 7, 2993)\n"
+            "    var d = a\n"
+            "    d.copy_within(2, 0, 2998)\n"
+            "    var p = [P { x: 1, y: 1.5f32 }, P { x: 2, y: 2.5f32 }, P { x: 3, y: 3.5f32 }]\n"
+            "    p.copy_within(1, 0, 2)\n"
+            "    var s = [\"a\", \"b\", \"c\"]\n"
+            "    s.copy_within(0, 1, 2)\n"
+            "    var w: [int64] = [1, 2, 3, 4, 5]\n"
+            "    w.copy_within(2, 0, 3)\n"
+            "    print(a[1000] as int + b[1000] as int + b[2999] as int + c[0] as int + c[2992] as int + d[2] as int + d[2999] as int)\n"
+            "    print(f\"{p[0].x}{p[1].x}{p[2].x} {p[2].y} {s[0]}{s[1]}{s[2]} {w[2]}{w[3]}{w[4]}\")\n"
+            "    w.copy_within(3, 0, 3)\n"
+            "}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "main.my")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            asm = self._emit_asm(path, STDLIB_ROOT)
+            out = self._build_and_run(asm)
+        # 247 + 0 + 242 + 7 + 238 + 0 + 236; then the bad range's exit
+        self.assertEqual(out, ("970\n112 2.5 bcc 123\n", 1))
+        self._x86_only()
+        body = self._whole_function_asm(asm, "main")
+        for name in ("__list.copy_within_bytes__3.u8", "__list.copy_within_bytes__1P", "__list.copy_within_bytes__4.i64"):
+            self.assertIn(f"myla_{name}", body)
+        self.assertIn("myla___list.copy_within__4.str", body)
 
     def _whole_function_asm(self, asm: str, name: str) -> str:
         """The lines of `myla_<name>`, up to the next function's label (its
@@ -1242,6 +1399,7 @@ class SelfHostedCodegenParity(unittest.TestCase):
         end = next((i for i in range(start + 1, len(lines)) if re.match(r"^[A-Za-z_][^ \t]*:$", lines[i])), len(lines))
         return "\n".join(lines[start:end])
 
+    @unittest.skipUnless(READS_X86, X86_REASON)
     def test_constant_operands_fold(self) -> None:
         # MYLA-162: an operator on two constants (literals, `const`s) is one
         # constant, wrapped as at run time
@@ -1266,6 +1424,7 @@ class SelfHostedCodegenParity(unittest.TestCase):
         self.assertIn("$16777213", body, body)
         self.assertNotIn("subq $1,", body, body)
 
+    @unittest.skipUnless(READS_X86, X86_REASON)
     def test_the_branches_of_an_if_share_frame_cells(self) -> None:
         # MYLA-183 (D112): the locals of an `if`'s branches, an `else if`
         # chain's and a match's arms share cells, two 64-byte structs per
@@ -1300,6 +1459,7 @@ class SelfHostedCodegenParity(unittest.TestCase):
         self.assertLess(max(sizes.values()), 3 * 64, sizes)
         self.assertEqual(sizes["branches"], sizes["arms"], sizes)
 
+    @unittest.skipUnless(READS_X86, X86_REASON)
     def test_a_scaled_index_and_a_compare_with_memory(self) -> None:
         # MYLA-162: `p + ((i & 3) << 3)` loaded or stored is one addressing
         # mode with a scaled index; a value just loaded and compared once is
@@ -1335,6 +1495,7 @@ class SelfHostedCodegenParity(unittest.TestCase):
         self.assertRegex(body, r"movq %r\w+, 0\(%r\w+,%r\w+,8\)", body)
         self.assertRegex(body, r"cmpq 16\+0\(%r\w+\), %r\w+", body)
 
+    @unittest.skipUnless(READS_X86, X86_REASON)
     def test_a_runtime_variable_is_its_own_operand(self) -> None:
         # MYLA-162: the address of a runtime variable (`__rt_addr`) that only
         # loads and stores read is no instruction: they name the variable
@@ -1374,6 +1535,7 @@ class SelfHostedCodegenParity(unittest.TestCase):
             self.assertIn("myla_std$rt$alloc:", asm)
             self.assertEqual(self._build_and_run(asm), ("b1\n", 0))
 
+    @unittest.skipUnless(READS_X86, X86_REASON)
     def test_a_float_rounds_to_the_nearest_integer(self) -> None:
         # MYLA-162: `__f64_round(x)` is one `cvtsd2si`: the nearest int64,
         # ties to even (the float formatting in std.rt rounds so)
@@ -1390,6 +1552,7 @@ class SelfHostedCodegenParity(unittest.TestCase):
             self.assertEqual(self._build_and_run(asm), ("2\n4\n-2\n1\n0\n1000000000000000\n7\n", 0))
         self.assertIn("cvtsd2si", self._function_asm(asm, "main"))
 
+    @unittest.skipUnless(READS_X86, X86_REASON)
     def test_atomics_and_pause_are_inline(self) -> None:
         # MYLA-162: the runtime's atomics are single instructions in place,
         # without a call: `__cas64` a `lock cmpxchg`, `__xchg64` an `xchg`,
@@ -1424,6 +1587,7 @@ class SelfHostedCodegenParity(unittest.TestCase):
         # a compare-and-swap a branch tests: its flag, no value made of it
         self.assertRegex(body, r"lock cmpxchgq %rdx, \(%rcx\)\n\tj(n)?e ", body)
 
+    @unittest.skipUnless(READS_X86, X86_REASON)
     def test_a_product_by_a_constant_is_one_imul(self) -> None:
         # MYLA-162: `a * k` from a register is one three-operand `imul`, into
         # the result's register, into %rax, or in place for `x = x * k`; each
@@ -1456,6 +1620,7 @@ class SelfHostedCodegenParity(unittest.TestCase):
             self.assertRegex(body, r"imul[lq] \$" + k + r", %r[0-9a-z]+, %r[0-9a-z]+\n", body)
         self.assertNotIn(", %rax, %rax", body, body)
 
+    @unittest.skipUnless(READS_X86, X86_REASON)
     def test_shifts_widenings_and_sums_as_addresses(self) -> None:
         # MYLA-162: a shift by a constant is an immediate (not through %cl),
         # a widening cast of an unsigned value or to a signed type re-extends
@@ -1489,6 +1654,7 @@ class SelfHostedCodegenParity(unittest.TestCase):
         # (into the temporary's register when it has one, MYLA-263)
         self.assertRegex(chars, r"movzbl 0\(%r[0-9a-z]+,%r[0-9a-z]+\), %(eax|r[0-9]+d|e[a-z]{2})\n", chars)
 
+    @unittest.skipUnless(READS_X86, X86_REASON)
     def test_a_leaf_loop_keeps_six_values_in_caller_saved_registers(self) -> None:
         # MYLA-162: %rsi and %rdi hold values too (no call or copy in their
         # interval), so a loop of six values touches no frame cell
@@ -1650,6 +1816,7 @@ class SelfHostedCodegenParity(unittest.TestCase):
         body = self._function_asm(asm, "f")
         self.assertNotIn("%rbp", body, body)
 
+    @unittest.skipUnless(READS_X86, X86_REASON)
     def test_scalars_live_in_callee_saved_registers(self) -> None:
         # MYLA-121: a loop's variables, a value kept across a call and a
         # parameter read in a loop live in %rbx and %r12-%r15, which each
@@ -1681,6 +1848,7 @@ class SelfHostedCodegenParity(unittest.TestCase):
         self.assertRegex(self._function_asm(asm, "Acc.run"), rf"movq {saved}, -\d+\(%rbp\)")
         self.assertEqual(self._unsaved_callee_saved(asm), [])
 
+    @unittest.skipUnless(READS_X86, X86_REASON)
     def test_division_by_a_constant_tests_nothing(self) -> None:
         # MYLA-125: a divisor known not to be 0 or -1 needs neither test; an
         # unsigned power of two is a shift or a mask
@@ -1711,6 +1879,81 @@ class SelfHostedCodegenParity(unittest.TestCase):
         g = self._function_asm(asm, "g")
         self.assertIn("testq %rcx, %rcx", g, g)
 
+    def test_a_signed_division_by_a_power_of_two_shifts(self) -> None:
+        # MYLA-368: `(lo + hi) / 2` and other signed divisions by 2^k are a
+        # rounding toward zero and an arithmetic shift, not `cqto; idiv`;
+        # negative dividends, the smallest values and narrow widths give
+        # what the interpreter gives
+        source = (
+            "fun mid(a: int, b: int) -> int { return (a + b) / 2 }\n"
+            "fun q(x: int64) -> int64 { return x / 1024 + x / 1073741824 }\n"
+            "fun n8(x: int8) -> int8 { return x / 4 }\n"
+            "fun main() {\n"
+            "    for v in [-7, -8, -1, 0, 1, 7, -2147483647, 2147483647] { print(mid(v, 0)) }\n"
+            "    for v in [-1025i64, -1024i64, -1i64, 1023i64, -9223372036854775807i64 - 1i64, 9223372036854775807i64] { print(q(v)) }\n"
+            "    for v in [-128i8, -5i8, -4i8, -3i8, 127i8] { print(n8(v)) }\n"
+            "}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "prog.my")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(source)
+            ran = subprocess.run([selfhost_tool("main"), "interp", path, "--stdlib", STDLIB_ROOT],
+                                 capture_output=True, text=True)
+            self.assertEqual(ran.returncode, 0, ran.stderr)
+            asm = self._emit_asm(path, flags=("--no-inline",))
+            self.assertEqual(self._build_and_run(asm), (ran.stdout, 0))
+        for name in ("mid", "q", "n8"):
+            body = self._function_asm(asm, name)
+            self.assertNotIn("idiv", body, body)
+            self.assertIn("sarq $", body, body)
+
+    def test_narrow_integers_divide_in_32_bits(self) -> None:
+        # MYLA-974: operands of at most 32 bits divide with the 32-bit
+        # instruction, which is the faster one; only 64-bit ones need idivq/divq
+        source = (
+            "fun s32(a: int, b: int) -> int { return a / b * 1000 + a % b }\n"
+            "fun u32(a: uint32, b: uint32) -> uint32 { return a / b + a % b }\n"
+            "fun s8(a: int8, b: int8) -> int8 { return a / b + a % b }\n"
+            "fun u16(a: uint16, b: uint16) -> uint16 { return a / b + a % b }\n"
+            "fun s64(a: int64, b: int64) -> int64 { return a / b + a % b }\n"
+            "fun k32(a: int) -> int { return a / 7 * 10 + a % 7 }\n"
+            "fun main() {\n"
+            "    print(s32(-2147483647, 46341))\n"
+            "    print(s32(2147483647, -2))\n"
+            "    let lo = -2147483648\n"
+            "    let m1 = -1\n"
+            "    print(lo / m1)\n"
+            "    print(lo % m1)\n"
+            "    print(lo / 3)\n"
+            "    print(lo % 3)\n"
+            "    print(u32(4294967295u32, 3u32))\n"
+            "    print(u32(4000000003u32, 4000000001u32))\n"
+            "    print(s8(-128i8, 5i8))\n"
+            "    let lo8: int8 = -128\n"
+            "    let m8: int8 = -1\n"
+            "    print(lo8 / m8)\n"
+            "    print(lo8 % m8)\n"
+            "    print(u16(65535u16, 256u16))\n"
+            "    print(s64(-9876543210123, 4294967297))\n"
+            "    print(k32(-2147483648))\n"
+            "    print(k32(2147483647))\n"
+            "}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "prog.my")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(source)
+            asm = self._emit_asm(path, flags=("--no-inline",))
+            # truncating division; the minimum by -1 wraps (MYLA-5)
+            expected = "%s\n" % "\n".join(str(v) for v in (
+                -46381707, 1001, -2147483648, 0, -715827882, -2, 1431655765, 3, -28, -128, 0, 510, -2413396619, 1227133514, -1227133515))
+            self.assertEqual(self._build_and_run(asm), (expected, 0))
+        for name, wanted in (("s32", "idivl %ecx"), ("u32", "divl %ecx"), ("s8", "idivl %ecx"), ("u16", "divl %ecx"),
+                             ("k32", "idivl %ecx")):
+            body = self._function_asm(asm, name)
+            self.assertIn(wanted, body, body)
+            self.assertNotIn("divq", body, body)
+        self.assertIn("idivq %rcx", self._function_asm(asm, "s64"))
+
     def test_loads_go_straight_into_registers(self) -> None:
         # MYLA-125: a value loaded for a temporary or variable in a register
         # isn't loaded into %rax first and moved
@@ -1733,6 +1976,7 @@ class SelfHostedCodegenParity(unittest.TestCase):
                  and re.fullmatch(r"movq %rax, %(rbx|r12|r13|r14|r15)", b)]
         self.assertEqual(pairs, [])
 
+    @unittest.skipUnless(READS_X86, X86_REASON)
     def test_calls_in_tail_position_reuse_the_frame(self) -> None:
         # MYLA-126: a call whose result is returned at once jumps, so deep
         # recursion runs in constant stack (ten million frames would overflow
@@ -1793,6 +2037,7 @@ class SelfHostedCodegenParity(unittest.TestCase):
         self.assertIn("call myla_sum", self._function_asm(asm, "via_local"))
         self.assertIn("call myla_label", self._function_asm(asm, "label"))
 
+    @unittest.skipUnless(READS_X86, X86_REASON)
     def test_tail_calls_hand_over_owned_arguments(self) -> None:
         # MYLA-127, MYLA-126: a parameter passed owned lets a call in tail
         # position take a value the caller owns, and the caller's other owners
@@ -1847,6 +2092,7 @@ class SelfHostedCodegenParity(unittest.TestCase):
         # `rest` borrows from the match's value, dropped after the call
         self.assertIn("call myla_first_of", self._function_asm(asm, "through_match"))
 
+    @unittest.skipUnless(READS_X86, X86_REASON)
     def test_become_replaces_the_frame(self) -> None:
         # MYLA-128, D87: every `become` of the parity program jumps, so it runs
         # a million calls deep in the default stack (a `return` of the same
@@ -1886,6 +2132,7 @@ class SelfHostedCodegenParity(unittest.TestCase):
         self.assertIn("moved $0", total_ir)
         self.assertNotIn("popq 16(%rbp)", self._function_asm(asm, "fib"))
 
+    @unittest.skipUnless(READS_X86, X86_REASON)
     def test_become_passes_aggregates_by_value(self) -> None:
         # MYLA-131, D88: the parity program a million deep, with and without
         # -g; the parameters a `become` hands an aggregate over to hold it in
@@ -1925,6 +2172,7 @@ class SelfHostedCodegenParity(unittest.TestCase):
         self.assertRegex(ir, r"\$\d+ p: Pos \(argument 1, 16 bytes by value\)\n")
         self.assertRegex(ir, r"\$\d+ s: State \(argument 0, 16 bytes by value\) owns\n")
 
+    @unittest.skipUnless(READS_X86, X86_REASON)
     def test_payload_free_enums_compare_tags(self) -> None:
         # MYLA-133: `==` on an enum without payloads whose `eq` is derived is
         # a compare of the tags, no call
@@ -1945,6 +2193,7 @@ class SelfHostedCodegenParity(unittest.TestCase):
         self.assertNotIn("call myla_Light.eq", self._function_asm(asm, "red"))
         self.assertIn("call myla_Shape.eq", self._function_asm(asm, "dot"))
 
+    @unittest.skipUnless(READS_X86, X86_REASON)
     def test_partial_application_thunks_jump(self) -> None:
         # MYLA-130: a partial application's thunk jumps to its function (or
         # through its function value), so a `become` through one runs in
@@ -2050,7 +2299,9 @@ class SelfHostedCodegenParity(unittest.TestCase):
         emptied goes back to its ring's start. The program reads its own
         resident size (a peak through the harness counts its parent's
         memory before the exec); on wasm32 the ring is part of the linear
-        memory from the start, whose peak is bounded."""
+        memory from the start, whose peak is bounded. Three callers at once
+        keep the queue from draining: a short queue that drifted is moved
+        back to its ring's start (MYLA-791)."""
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "calls.my")
             with open(path, "w", encoding="utf-8") as fh:
@@ -2067,13 +2318,14 @@ class SelfHostedCodegenParity(unittest.TestCase):
                             del os.environ["MYLA_THREADS"]
                         else:
                             os.environ["MYLA_THREADS"] = old
-                    total, grown = out.split()
-                    self.assertEqual((total, code), ("1000000", 0))
+                    total, grown, three, grown3 = out.split()
+                    self.assertEqual((total, three, code), ("1000000", "1000000", 0))
                     if TEST_TARGET == "wasm32-wasi":
                         # (/proc there is Node's own)
                         self.assertLess(peak, 64, f"peak {peak:.1f} MB")
                     else:
                         self.assertLess(int(grown), 1024, f"{threads} workers: {grown} kB more resident")
+                        self.assertLess(int(grown3), 1024, f"{threads} workers, 3 callers: {grown3} kB more resident")
 
     def test_deep_values_are_released_in_a_bounded_stack(self) -> None:
         """MYLA-389: a value nested 100,000 deep through an enum held in a
@@ -2150,35 +2402,66 @@ class SelfHostedCodegenParity(unittest.TestCase):
                         self.assertEqual(got, want, f"{workers} workers")
 
     def test_children_run_in_parallel(self) -> None:
-        """Eight CPU-bound children on as many workers as CPUs: the process
-        uses well over one CPU's time per second of wall time (D89 (3))."""
+        """Eight CPU-bound children on as many workers as CPUs: several of
+        the process's threads did a share of the work, and they ended well
+        before they do on one worker (D89 (3))."""
         if (os.cpu_count() or 1) < 2:
             self.skipTest("one CPU")
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "par.my")
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(PARALLEL_WORK)
-            exe = os.path.join(tmp, "par")
+            exe = os.path.join(tmp, "par" + EXE)
             with open(exe + ".s", "w", encoding="utf-8") as fh:
                 fh.write(self._emit_asm(path, STDLIB_ROOT))
             assemble(exe + ".s", exe)
-            env = dict(os.environ)
-            env.pop("MYLA_THREADS", None)
-            # on a busy machine the children share the CPUs with other
-            # processes, so the ratio is taken from the best of three runs
-            ratios = []
+            many = dict(os.environ)
+            many.pop("MYLA_THREADS", None)
+            one = dict(os.environ, MYLA_THREADS="1")
+            # a count, whatever the load: the CPU time of each of the
+            # process's threads once the work is done (the program waits
+            # for a line then); a tenth of it at least on two of them
+            argv, bin_exe = run_argv(exe, exe, ["hold"])
+            held = subprocess.Popen(argv, executable=bin_exe, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    text=True, env=many)
+            try:
+                self.assertEqual(held.stdout.readline(), "1\n")
+                ticks = _thread_cpu_times(held.pid)
+            finally:
+                held.stdin.close()
+                held.wait(timeout=120)
+            busy = [t for t in ticks if t * 10 >= sum(ticks)]
+            self.assertGreaterEqual(len(busy), 2, f"the threads' CPU ticks: {sorted(ticks, reverse=True)}")
+            if TEST_TARGET == "aarch64-linux":
+                # (under qemu the times say little: its threads gave 1.3
+                # CPUs to the 8 children where one worker took 3.6 s,
+                # 2026-11-18 under load)
+                return
+            # its twin on one worker, the two run in turn, the best of three
+            # each, less the time of each with no work (its start: under
+            # Wine most of a run): a share of the CPU time beside the wall
+            # time failed when a full run's other processes took the CPUs
+            # (MYLA-745), while the children still ran on many workers
+            runs = {"one": (one, []), "many": (many, []), "one0": (one, ["0"]), "many0": (many, ["0"])}
+            walls: dict[str, list[float]] = {name: [] for name in runs}
+
+            def work(name: str) -> float:
+                return min(walls[name]) - min(walls[name + "0"])
+
             for _ in range(3):
-                proc = subprocess.run(
-                    [sys.executable, "-I", "-S", "-c", _CPU_AND_WALL, *run_argv(exe, exe)[0]],
-                    capture_output=True, text=True, env=env,
-                )
-                out, cpu, wall = proc.stdout, *map(float, proc.stderr.split()[-2:])
-                self.assertEqual(out, "1\n")
-                ratios.append((cpu, wall))
-                if cpu > 1.5 * wall:
+                for name, (env, args) in runs.items():
+                    proc = subprocess.run(
+                        [sys.executable, "-I", "-S", "-c", _CPU_AND_WALL, *run_argv(exe, exe, args)[0]],
+                        capture_output=True, text=True, env=env,
+                    )
+                    self.assertEqual(proc.stdout, "1\n")
+                    walls[name].append(float(proc.stderr.split()[-1]))
+                if work("one") > 1.5 * work("many"):
                     break
-            cpu, wall = max(ratios, key=lambda r: r[0] / max(r[1], 1e-9))
-            self.assertGreater(cpu, 1.5 * wall, f"cpu {cpu:.2f} s, wall {wall:.2f} s (best of {len(ratios)})")
+            self.assertGreater(work("one"), 1.5 * work("many"),
+                               f"{work('many'):.2f} s on every worker, {work('one'):.2f} s on one, each less its "
+                               f"start ({min(walls['many0']):.2f} s, {min(walls['one0']):.2f} s; best of "
+                               f"{len(walls['one'])})")
 
     def test_parity_programs_match_the_oracle(self) -> None:
         from .test_compiler_parity import PINNED, PROGRAMS
@@ -2336,12 +2619,14 @@ async fun main() {
 # agree with one another.
 PARALLEL_WORK = """\
 import std.task as task
+from std.process import args
+from std.io import stdin
 
-fun crunch(seed: int64) -> int64 {
+fun crunch(seed: int64, n: int) -> int64 {
     var x: int64 = seed
     var acc: int64 = 0
     var i = 0
-    while i < 15000000 {
+    while i < n {
         x = (x * 48271) % 2147483647
         acc = (acc + x % 7) % 1000000007
         i = i + 1
@@ -2351,29 +2636,96 @@ fun crunch(seed: int64) -> int64 {
 
 #main
 async fun main() {
+    // (`0`: no work, the start and the tasks alone; `hold`: the work, then
+    // a line of the input waited for, while the test looks at the threads)
+    let a = args()
+    let n = if a.len() > 1 && a[1] == "0" { 0 } else { 15000000 }
     var fs: [async () -> int64] = []
     for k in 0..8 {
         let seed: int64 = (k + 1) as int64
-        fs.push(async () => crunch(seed))
+        fs.push(async () => crunch(seed, n))
     }
     var ones: int64 = 0
     for r in await task.all(fs) {
         ones = ones + r
     }
     print(ones / 8)
+    if a.len() > 1 && a[1] == "hold" {
+        var r = stdin()
+        let line = r.read_line()
+    }
 }
 """
 
-# The program's CPU time (user and system) and wall time, on stderr.
+# The program's CPU time (user and system; -1 on Windows, which has no
+# getrusage) and wall time, on stderr.
 _CPU_AND_WALL = (
-    "import resource, subprocess, sys, time\n"
+    "import subprocess, sys, time\n"
     "t = time.time()\n"
     "p = subprocess.run(sys.argv[1:], capture_output=True, text=True)\n"
     "wall = time.time() - t\n"
-    "u = resource.getrusage(resource.RUSAGE_CHILDREN)\n"
+    "try:\n"
+    "    import resource\n"
+    "    u = resource.getrusage(resource.RUSAGE_CHILDREN)\n"
+    "    cpu = u.ru_utime + u.ru_stime\n"
+    "except ImportError:\n"
+    "    cpu = -1\n"
     "sys.stdout.write(p.stdout)\n"
-    "sys.stderr.write(f'{u.ru_utime + u.ru_stime} {wall}')\n"
+    "sys.stderr.write(f'{cpu} {wall}')\n"
 )
+
+
+def _thread_cpu_times(pid: int) -> list[int]:
+    """The CPU time (user and system) each thread of the process `pid` has
+    used so far, in the system's units: Linux's /proc clock ticks, or on
+    Windows (MYLA-926) GetThreadTimes' 100 ns of each thread a snapshot of
+    the system's threads names the process's."""
+    if not ON_WINDOWS:
+        ticks = []
+        for tid in os.listdir(f"/proc/{pid}/task"):
+            try:
+                with open(f"/proc/{pid}/task/{tid}/stat", encoding="ascii") as fh:
+                    fields = fh.read().rsplit(")", 1)[1].split()
+            except OSError:
+                continue
+            ticks.append(int(fields[11]) + int(fields[12]))
+        return ticks
+    import ctypes
+    from ctypes import wintypes
+
+    class ThreadEntry(ctypes.Structure):   # THREADENTRY32
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ThreadID", wintypes.DWORD),
+                    ("th32OwnerProcessID", wintypes.DWORD), ("tpBasePri", wintypes.LONG),
+                    ("tpDeltaPri", wintypes.LONG), ("dwFlags", wintypes.DWORD)]
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    k32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    k32.Thread32First.argtypes = k32.Thread32Next.argtypes = [wintypes.HANDLE, ctypes.POINTER(ThreadEntry)]
+    k32.OpenThread.restype = wintypes.HANDLE
+    k32.OpenThread.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k32.GetThreadTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    snap = k32.CreateToolhelp32Snapshot(0x4, 0)           # TH32CS_SNAPTHREAD
+    if snap is None or snap == wintypes.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    times = []
+    try:
+        entry = ThreadEntry()
+        entry.dwSize = ctypes.sizeof(entry)
+        more = k32.Thread32First(snap, ctypes.byref(entry))
+        while more:
+            if entry.th32OwnerProcessID == pid:
+                thread = k32.OpenThread(0x0800, False, entry.th32ThreadID)   # THREAD_QUERY_LIMITED_INFORMATION
+                if thread:
+                    ft = [wintypes.FILETIME() for _ in range(4)]          # created, exited, kernel, user
+                    if k32.GetThreadTimes(thread, *(ctypes.byref(t) for t in ft)):
+                        times.append(sum(t.dwHighDateTime << 32 | t.dwLowDateTime for t in ft[2:]))
+                    k32.CloseHandle(thread)
+            more = k32.Thread32Next(snap, ctypes.byref(entry))
+    finally:
+        k32.CloseHandle(snap)
+    return times
 
 
 DEEP_TASKS = """\
@@ -2475,6 +2827,14 @@ async fun main() {
     let after = resident_kb()
     print(t)
     print(if before < 0 || after < 0 { -1 } else { after - before })
+    // three callers at once: the queue never drains (MYLA-791)
+    async let x = calls(b, 333000)
+    async let y = calls(b, 333000)
+    async let z = calls(b, 334000)
+    let three = await x + await y + await z
+    let after3 = resident_kb()
+    print(three)
+    print(if after < 0 || after3 < 0 { -1 } else { after3 - after })
 }
 """
 

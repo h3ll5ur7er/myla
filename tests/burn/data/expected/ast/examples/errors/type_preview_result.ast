@@ -1,0 +1,4 @@
+(struct "View" [(field "lines" (ltype (tref "str" [])))] [] [] false)
+(fun "mine" [] (tref "View" []) (block [(return (structlit "View" [(finit "lines" (list [(str "a")]))]))]) [(attr "preview" [(str "Mine")] nil)] [] nil false)
+(fun "words" [] (tref "str" []) (block [(return (str "words"))]) [(attr "preview" [] nil)] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

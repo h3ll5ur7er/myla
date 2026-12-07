@@ -1,0 +1,2 @@
+(struct "Rect" [(field "width" (tref "int" [])) (field "height" (tref "int" []))] [] [] false)
+(fun "main" [] nil (block [(vardecl "let" "r" nil (structlit "Rect" [(finit "width" (int 2 nil false)) (finit "height" (int 3 nil false))])) (exprstmt (call (name "print") [(binary "*" (getfield (name "r") "widht") (getfield (name "r") "height"))]))]) [] [] nil false)

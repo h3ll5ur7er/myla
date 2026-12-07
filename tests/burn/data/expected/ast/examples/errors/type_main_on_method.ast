@@ -1,0 +1,3 @@
+(struct "App" [(field "name" (tref "str" []))] [] [] false)
+(impl (tref "App" []) [(fun "start" [] nil (block [(exprstmt (call (name "print") [(getfield (name "self") "name")]))]) [(attr "main" [] nil)] [] "self" false)] [] nil [])
+(fun "main" [] nil (block []) [] [] nil false)

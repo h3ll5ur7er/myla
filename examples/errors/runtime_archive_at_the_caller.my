@@ -1,0 +1,10 @@
+//~ runtime error: archive.zip_read: max_output -1 is below 0
+//~ native: runtime error: archive.zip_read: max_output -1 is below 0
+//~ span: archive.zip_read([], -1)
+// A mistake in the call of std.archive points at the call, not into the
+// library (`#track_caller`, MYLA-628).
+import std.archive as archive
+
+fun main() {
+    let r = archive.zip_read([], -1)
+}

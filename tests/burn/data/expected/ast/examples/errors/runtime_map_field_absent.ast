@@ -1,0 +1,2 @@
+(struct "Counter" [(field "n" (tref "int" []))] [] [] false)
+(fun "main" [] nil (block [(vardecl "var" "m" nil (map [(pair (str "a") (structlit "Counter" [(finit "n" (int 0 nil false))]))])) (assign (getfield (index (name "m") (str "b")) "n") (int 1 nil false))]) [] [] nil false)

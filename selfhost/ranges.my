@@ -21,10 +21,13 @@
 // property of its temporary; what changes is whether the slot was stored
 // since.
 
-from .ir import IrFunc, IrBlock, Inst, Term, Slot, Pos, successors, touches, def_counts
+from .ir import IrFunc, IrBlock, Inst, Term, Slot, Pos, successors, touches, def_counts, ir_func_of, test_slot  // the last two: IR for #test cases (MYLA-184)
 from .checker import Type
 
 // `f` with the int32 `+ 1`s that can't overflow done on 64 bits.
+#test(counting_loop(Inst.Bin(6, "+", Type.TInt(32, true), Type.TInt(32, true), 4, 5, Pos { line: 3, col: 9 }), true))[counting_loop(Inst.Bin(6, "+", Type.TInt(64, true), Type.TInt(64, true), 4, 5, Pos { line: 3, col: 9 }), true)] // i < n held: i + 1 can't overflow
+#test(counting_loop(Inst.Bin(6, "+", Type.TInt(32, true), Type.TInt(32, true), 4, 5, Pos { line: 3, col: 9 }), false))[counting_loop(Inst.Bin(6, "+", Type.TInt(32, true), Type.TInt(32, true), 4, 5, Pos { line: 3, col: 9 }), false)] // the body runs where it failed
+#test(counting_loop(Inst.Bin(6, "+", Type.TInt(32, true), Type.TInt(32, true), 4, 4, Pos { line: 3, col: 9 }), true))[counting_loop(Inst.Bin(6, "+", Type.TInt(32, true), Type.TInt(32, true), 4, 4, Pos { line: 3, col: 9 }), true)] // i + i may
 pub fun widen_counters(f0: IrFunc) -> IrFunc {
     if f0.frame || f0.order.len() == 0 || !has_loop(f0) { return f0 }
     let ns = f0.slots.len()
@@ -173,6 +176,8 @@ pub fun widen_counters(f0: IrFunc) -> IrFunc {
 
 // Whether `f` has a loop: a jump back to a block emitted before (or at)
 // the jump's own, which the terminators alone show.
+#test(counting_loop(Inst.Bin(6, "+", Type.TInt(32, true), Type.TInt(32, true), 4, 5, Pos { line: 3, col: 9 }), true))[true]
+#test(ir_func_of([], [], [IrBlock { insts: [], term: Term.Jmp(1) }, IrBlock { insts: [], term: Term.Ret(-1) }]))[false]
 fun has_loop(f: IrFunc) -> bool {
     var pos: [int32] = []
     for b in f.blocks { pos.push(-1) }
@@ -194,6 +199,9 @@ fun has_loop(f: IrFunc) -> bool {
 // What the block `bi` knows on leaving it, from `known` on entry (per
 // candidate, `at` their places): which are below some int32, and the
 // candidate its branch's first side adds (-1 for none).
+#test(counting_loop(Inst.Bin(6, "+", Type.TInt(32, true), Type.TInt(32, true), 4, 5, Pos { line: 3, col: 9 }), true), 1, [false], [-1, 0, 1, -1, 0, -1, -1], [0, -1], [true, true, true, true, true, true, true])[([false], 0)] // the branch's first side knows i < n
+#test(counting_loop(Inst.Bin(6, "+", Type.TInt(32, true), Type.TInt(32, true), 4, 5, Pos { line: 3, col: 9 }), true), 2, [true], [-1, 0, 1, -1, 0, -1, -1], [0, -1], [true, true, true, true, true, true, true])[([false], -1)] // the store ends what was known
+#test(counting_loop(Inst.Bin(6, "+", Type.TInt(32, true), Type.TInt(32, true), 4, 5, Pos { line: 3, col: 9 }), true), 1, [false], [-1, 0, 1, -1, 0, -1, -1], [0, -1], [true, true, true, false, true, true, true])[([false], -1)] // a comparison written twice tells nothing
 fun block_out(f: IrFunc, bi: int32, known: [bool], load_slot: [int32], at: [int32], once: [bool]) -> ([bool], int32) {
     var state = known
     var current: [int32: bool] = [:]
@@ -233,12 +241,16 @@ fun block_out(f: IrFunc, bi: int32, known: [bool], load_slot: [int32], at: [int3
 }
 
 // Whether `x` is a load, not stored since, of a candidate below some int32.
+#test([4: true], [true], [-1, 0, 1, -1, 0, -1, -1], [0, -1], 4)[true]
+#test([4: true], [false], [-1, 0, 1, -1, 0, -1, -1], [0, -1], 4)[false]
+#test([:], [true], [-1, 0, 1, -1, 0, -1, -1], [0, -1], 4)[false] // stored since the load
 fun below(current: [int32: bool], state: [bool], load_slot: [int32], at: [int32], x: int32) -> bool {
     if !current.contains(x) { return false }
     return state[at[load_slot[x]]]
 }
 
 // `current` without the loads of the slot `s`.
+#test([1: true, 2: true, 4: true], [-1, 0, 1, -1, 0, -1, -1], 0)[[2: true]]
 fun without_slot(current: [int32: bool], load_slot: [int32], s: int32) -> [int32: bool] {
     var out: [int32: bool] = [:]
     for t in current.keys() {
@@ -308,4 +320,21 @@ fun widens_counting_loop(twice: bool) -> bool {
         }
     }
     return false
+}
+
+// `var i = 0; while i < n { i = <add> }` for `#test` cases (MYLA-184): slots
+// $0 i and $1 n; L1 compares (%t3 = %t1 < %t2) and branches to L2, the body,
+// where the comparison held (`held_first`, else where it failed); the body
+// loads i (%t4), the constant 1 (%t5), runs `add` into %t6 and stores it.
+#test(Inst.Mov(6, 4), true)[ir_func_of([test_slot(Type.TInt(32, true), 8), test_slot(Type.TInt(32, true), 8)], [Type.TInt(32, true), Type.TInt(32, true), Type.TInt(32, true), Type.TBool, Type.TInt(32, true), Type.TInt(32, true), Type.TInt(32, true)], [IrBlock { insts: [Inst.Const(0, Type.TInt(32, true), 0), Inst.Store(0, 0)], term: Term.Jmp(1) }, IrBlock { insts: [Inst.Load(1, 0), Inst.Load(2, 1), Inst.Cmp(3, "<", Type.TInt(32, true), 1, 2)], term: Term.Br(3, 2, 3) }, IrBlock { insts: [Inst.Load(4, 0), Inst.Const(5, Type.TInt(32, true), 1), Inst.Mov(6, 4), Inst.Store(0, 6)], term: Term.Jmp(1) }, IrBlock { insts: [], term: Term.Ret(-1) }])]
+fun counting_loop(add: Inst, held_first: bool) -> IrFunc {
+    let int = Type.TInt(32, true)
+    var br = Term.Br(3, 2, 3)
+    if !held_first { br = Term.Br(3, 3, 2) }
+    return ir_func_of([test_slot(int, 8), test_slot(int, 8)], [int, int, int, Type.TBool, int, int, int], [
+        IrBlock { insts: [Inst.Const(0, int, 0), Inst.Store(0, 0)], term: Term.Jmp(1) },
+        IrBlock { insts: [Inst.Load(1, 0), Inst.Load(2, 1), Inst.Cmp(3, "<", int, 1, 2)], term: br },
+        IrBlock { insts: [Inst.Load(4, 0), Inst.Const(5, int, 1), add, Inst.Store(0, 6)], term: Term.Jmp(1) },
+        IrBlock { insts: [], term: Term.Ret(-1) },
+    ])
 }

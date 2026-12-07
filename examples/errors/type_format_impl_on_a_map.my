@@ -1,0 +1,9 @@
+//~ type error: a map can't implement 'Format': a map isn't printed through an impl; build its text from its entries
+impl<V> Format for [str: V] {
+    fun format(self, spec: str) -> str {
+        return "a map"
+    }
+}
+
+fun main() {
+}

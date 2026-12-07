@@ -1,0 +1,38 @@
+ASYNC 4 1 "async" end=4:6
+FUN 4 7 "fun" end=4:10
+IDENT 4 11 "count" end=4:16
+LPAREN 4 16 "(" end=4:17
+IDENT 4 17 "n" end=4:18
+COLON 4 18 ":" end=4:19
+IDENT 4 20 "int" end=4:23
+RPAREN 4 23 ")" end=4:24
+ARROW 4 25 "->" end=4:27
+IDENT 4 28 "int" end=4:31
+LBRACE 4 32 "{" end=4:33
+NEWLINE 5 1 "\\n" end=5:1
+IF 5 5 "if" end=5:7
+IDENT 5 8 "n" end=5:9
+EQ 5 10 "==" end=5:12
+INT 5 13 "0" int=0 end=5:14
+LBRACE 5 15 "{" end=5:16
+RETURN 5 17 "return" end=5:23
+INT 5 24 "0" int=0 end=5:25
+RBRACE 5 26 "}" end=5:27
+NEWLINE 6 1 "\\n" end=6:1
+BECOME 6 5 "become" end=6:11
+IDENT 6 12 "count" end=6:17
+LPAREN 6 17 "(" end=6:18
+IDENT 6 18 "n" end=6:19
+MINUS 6 20 "-" end=6:21
+INT 6 22 "1" int=1 end=6:23
+RPAREN 6 23 ")" end=6:24
+NEWLINE 7 1 "\\n" end=7:1
+RBRACE 7 1 "}" end=7:2
+NEWLINE 8 1 "\\n" end=8:1
+FUN 8 1 "fun" end=8:4
+IDENT 8 5 "main" end=8:9
+LPAREN 8 9 "(" end=8:10
+RPAREN 8 10 ")" end=8:11
+LBRACE 8 12 "{" end=8:13
+RBRACE 8 13 "}" end=8:14
+EOF 9 1 "" end=9:1

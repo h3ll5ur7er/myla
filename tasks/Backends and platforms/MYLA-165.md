@@ -2,7 +2,7 @@
 id: MYLA-165
 title: "Target: Windows"
 type: feature
-status: in-progress
+status: review
 priority: high
 labels: [backend, platforms]
 ---
@@ -37,3 +37,7 @@ The owner took the eight recommendations of the Windows plan ([[Project/Follow-u
 - [ ] [[MYLA-707]] the terminal and signals
 - [ ] [[MYLA-708]] a job on a Windows runner
 - [ ] [[MYLA-709]] bootstrapping on Windows (later)
+
+## Evidence
+
+**Board audit, 2026-12-03:** moved from `in-progress` to `review`. The ten steps MYLA-700..709 are done (MYLA-705 in review); `--target x86_64-windows`, the Windows runner and the bootstrap on Windows exist (D209..D216), std.window on Windows too (MYLA-1106). Its own checkboxes were never ticked. Windows leftovers are tasks of their own (MYLA-863, 886, 945, 946, 776, 777, 1040, 1140..1144). Tick the boxes; umbrella of the Windows leftovers.

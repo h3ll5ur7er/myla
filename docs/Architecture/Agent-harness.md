@@ -1,6 +1,6 @@
 # Agent harness
 
-`examples/agent/` is an agentic AI harness written in Myla: a language model works in a directory through tools, in a loop. The harness sends the conversation to the model, runs the tools the model asks for, sends back their results, and stops when the model answers without a tool call. It talks to any server with the OpenAI-style chat completions API (vLLM, llama.cpp's server, Ollama) over plain HTTP. It started as the single file `examples/agent.my` and became a project with [[MYLA-758]]; the epic is `tasks/Agent harness/`.
+`examples/agent/` is an agentic AI harness written in Myla: a language model works in a directory through tools, in a loop. The harness sends the conversation to the model, runs the tools the model asks for, sends back their results, and stops when the model answers without a tool call. It talks to any server with the OpenAI-style chat completions API (vLLM, llama.cpp's server, Ollama) over plain HTTP. It started as the single file `examples/agent.my` and became a project with [[MYLA-1485]]; the epic is `tasks/Agent harness/`.
 
 [TOC]
 
@@ -71,7 +71,7 @@ The servers cache a prompt by its prefix: vLLM's automatic prefix caching, and l
 - The system prompt and the tools are built once per session. They carry no time and no counts, and a memory saved during a session appears in the index only from the next one.
 - The conversation is only appended to. A message is kept as the JSON text it was sent as. The model's reasoning (`<think>…</think>`) is left out of what goes back, as Qwen3's chat template does anyway.
 - The one rewrite is a compaction. Once the conversation passes `compact_at` percent (75) of the window less the reply's `max_tokens`, the model writes a summary, without tools. The conversation then becomes the system prompt, the first request, the summary and the newest turn, kept as it is because the model hasn't read its results yet. Summing that turn up too made the model read it again (measured on 2026-11-17: 9 requests instead of 7).
-- The size is the last reply's `usage` (its prompt and completion tokens) plus an estimate of what came after it, at 3 bytes a token. A request against this repository's sources measured 3.3. If the summary fails, old tool results the model has answered are replaced by a note, oldest first ([[MYLA-757]]).
+- The size is the last reply's `usage` (its prompt and completion tokens) plus an estimate of what came after it, at 3 bytes a token. A request against this repository's sources measured 3.3. If the summary fails, old tool results the model has answered are replaced by a note, oldest first ([[MYLA-1484]]).
 - `read_file` and `load_skill` give at most `max_read_bytes` (12,000) at a time and say where the next page starts, and `grep`'s and `run_command`'s results are cut to that size too.
 
 `/stats` and the end of a run show the requests, the prompt tokens, how many of them came from the server's cache, the reply tokens and the compactions.

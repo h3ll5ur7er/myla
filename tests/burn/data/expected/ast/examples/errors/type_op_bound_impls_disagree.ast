@@ -1,0 +1,4 @@
+(struct "B" [(field "v" (tref "T" []))] [] [(tp "T" [])] false)
+(impl (tref "B" [(tref "T" [])]) [(fun "index" [(param "i" (tref "int" []))] (tref "T" []) (block [(return (getfield (name "self") "v"))]) [] [] "self" false)] [(tp "T" [])] "Index" [(tref "int" []) (tref "T" [])])
+(fun "first" [(param "c" (tref "C" [])) (param "d" (tref "D" []))] (tref "T" []) (block [(return (index (name "c") (int 0 nil false)))]) [] [(tp "C" [(bound "Index" [(tref "int" []) (tref "T" [])])]) (tp "D" [(bound "Index" [(tref "int" []) (tref "T" [])])]) (tp "T" [])] nil false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (name "first") [(structlit "B" [(finit "v" (int 1 nil false))]) (structlit "B" [(finit "v" (str "a"))])])]))]) [] [] nil false)

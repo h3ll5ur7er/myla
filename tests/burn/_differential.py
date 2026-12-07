@@ -19,9 +19,10 @@ entry), and every other case must pass.
 The size: each test runs a sample of its generator's cases, drawn from a
 fixed seed and always holding the known failures, small enough for the
 suite. `MYLA_GENERATED=full` runs every case, and `MYLA_GENERATED_SEED`
-draws another sample.
+draws another sample; a failure names both. CI runs them at full size on
+each push to master, with the run's number as the seed (D262).
 
-The runners: the self-hosted interpreter (`myla run`), the native build and
+The runners: the self-hosted interpreter (`myla interp`), the native build and
 the `--checked` one. With MYLA_TEST_TARGET set the native builds are for that
 target (`_native.py`) and run under qemu-aarch64 or Node.
 """
@@ -31,7 +32,10 @@ import concurrent.futures
 import os
 import random
 import re
-import resource
+try:
+    import resource
+except ImportError:      # Windows (MYLA-926 step 2): no core or address-space limits there
+    resource = None
 import subprocess
 
 from ._native import TEST_TARGET, Program, native_build, run_argv
@@ -123,7 +127,7 @@ def run_cases(argv: list[str], exe: str | None, count: int, env: dict | None = N
         start = len(results)
         try:
             proc = subprocess.run(argv + [str(start)], executable=exe, capture_output=True, timeout=timeout,
-                                  env=env, preexec_fn=_limits)
+                                  env=env, preexec_fn=_limits if resource is not None else None)
             out, err, code = proc.stdout, proc.stderr, proc.returncode
         except subprocess.TimeoutExpired as e:
             out, err, code = e.stdout or b"", e.stderr or b"", None
@@ -172,7 +176,7 @@ def run_all(path: str, count: int, runners: list[Runner], timeout: float = 120) 
     def one(r: Runner) -> list[str]:
         env = dict(os.environ, **r.env) if r.env else None
         if r.kind == "interpreted":
-            argv, exe = [selfhost_tool("main"), "run", path, "--stdlib", STDLIB_ROOT], None
+            argv, exe = [selfhost_tool("main"), "interp", path, "--stdlib", STDLIB_ROOT], None
         else:
             argv, exe = run_argv(binaries[r.kind], "prog")
         return run_cases(argv, exe, count, env, timeout)
@@ -245,4 +249,9 @@ def check(test, names: list[str], results: dict[str, list[str]], known: dict, va
         msgs.append(f"{len(fixed)} known failures pass now; remove them from the test's known list: "
                     + " ".join(f"{n} ({known[n]})" for n in fixed))
     if msgs:
+        # how to run these cases again (D262): CI's full run draws its seed
+        # from the run number
+        again = (f"MYLA_GENERATED=full MYLA_GENERATED_SEED={SEED}" if FULL
+                 else f"MYLA_GENERATED_SEED={SEED}")
+        msgs.append(f"(run with {again} to draw these cases again)")
         test.fail("\n".join(msgs))

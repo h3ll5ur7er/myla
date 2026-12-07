@@ -1,4 +1,4 @@
-// config.my: what the agent is configured with (MYLA-758). The defaults,
+// config.my: what the agent is configured with (MYLA-1485). The defaults,
 // then the user's file (`$XDG_CONFIG_HOME/myla-agent/config.toml`, or
 // `~/.config/…`, or `--config FILE`), then the environment
 // (`MYLA_AGENT_SERVER`, `MYLA_AGENT_MODEL`, `MYLA_AGENT_API_KEY`), then the
@@ -27,9 +27,9 @@ pub struct Config {
     commands: str,
     command_timeout_ms: int,
     // the conversation is summed up when it passes this percentage of what
-    // the window leaves after the reply (MYLA-761)
+    // the window leaves after the reply (MYLA-1488)
     compact_at: int,
-    // llama.cpp's server keeps the prompt cached with this (MYLA-762)
+    // llama.cpp's server keeps the prompt cached with this (MYLA-1489)
     cache_prompt: bool,
     // "" for ~/.local/share/myla-agent/<workspace>/
     memory_dir: str,

@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(vardecl "let" "h" (ftype [(tref "int" [])] (tref "int" [])) (lambda [(param "a" (tref "int" [])) (param "b" (tref "int" []))] nil (name "a")))]) [] [] nil false)

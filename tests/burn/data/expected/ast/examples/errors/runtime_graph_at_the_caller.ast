@@ -1,0 +1,2 @@
+(import (ipath 0 ["std" "graph"]) nil "graph" false)
+(fun "main" [] nil (block [(vardecl "let" "d" nil (call (getfield (name "graph") "bfs_dense") [(int 3 nil false) (int 5 nil false) (lambda [(param "u" (tref "int" []))] nil (list [(name "u")]))]))]) [] [] nil false)

@@ -1,0 +1,5 @@
+(struct "Clock" [(field "n" (tref "int" []))] [] [] false)
+(struct "Watch" [(field "inner" (tref "Clock" []))] [] [] false)
+(impl (tref "Clock" []) [(fun "tick" [] nil (block [(assign (getfield (name "self") "n") (binary "+" (getfield (name "self") "n") (int 1 nil false)))]) [] [] "var self" false)] [] nil [])
+(impl (tref "Watch" []) [(fun "tick" [] nil (block [(become (call (getfield (getfield (name "self") "inner") "tick") []))]) [] [] "var self" false)] [] nil [])
+(fun "main" [] nil (block [(vardecl "var" "w" nil (structlit "Watch" [(finit "inner" (structlit "Clock" [(finit "n" (int 0 nil false))]))])) (exprstmt (call (getfield (name "w") "tick") [])) (exprstmt (call (name "print") [(getfield (getfield (name "w") "inner") "n")]))]) [] [] nil false)

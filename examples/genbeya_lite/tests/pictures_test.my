@@ -1,0 +1,191 @@
+// Pictures of the main previews, pinned in `tests/pictures/` and compared
+// pixel for pixel (`expect_picture`; `MYLA_PIN_PICTURES=1` writes them).
+// Painting is about 3,000 times slower interpreted, so the cases paint only
+// with `GENBEYA_PICTURES=1`, which the burn suite sets for its native run
+// (`myla test --native`); otherwise each returns at once.
+
+import std.fs as fs
+import std.path as path
+import std.process as process
+import ui
+from std.window import Event
+from ui import TestApp, Model, by, dark
+from app.headless import test_font
+from views.previews import sample_column, sample_sidebar, sample_pane, sample_tree, sample_app, cards
+import views.sidebar as sidebar
+from views.board_previews import sample_bar, sample_search, sample_palette, sample_asking, refusing_column
+
+fun wanted() -> bool {
+    return process.env("GENBEYA_PICTURES").unwrap_or("") == "1"
+}
+
+// Where the pinned pictures are, from the project's folder or the
+// repository's root.
+fun pinned(name: str) -> str {
+    let base = if fs.is_dir("tests/pictures") { "tests/pictures" } else { "examples/genbeya_lite/tests/pictures" }
+    return path.join(base, name + ".png")
+}
+
+// `t` with the test font, at `w` by `h` points and scale 2, after a
+// first frame and a resize to the same size: a list builds two rows in its first
+// frame whatever its height (MYLA-1322), the next rebuild the rest.
+async fun sized<S: Model<M, ()>, M>(start: TestApp<S, M, ()>, w: int, h: int) -> TestApp<S, M, ()> {
+    var t = start
+    t.face = test_font()
+    t = t.size(w, h).scale(2.0)
+    let first = t.picture()
+    await t.send(Event.Resize(w * 2, h * 2, 2.0))
+    return t
+}
+
+#test
+async fun a_short_column() {
+    if wanted() {
+        var t = await sized(ui.test(sample_column(3), ()), 260, 360)
+        t.expect_picture(pinned("column"))
+    }
+}
+
+#test
+async fun the_sidebar() {
+    if wanted() {
+        var t = await sized(ui.test(sample_sidebar(), ()), 210, 520)
+        t.expect_picture(pinned("sidebar"))
+    }
+}
+
+#test
+async fun the_task_pane_light_and_dark() {
+    if wanted() {
+        var t = await sized(ui.test(sample_pane(), ()), 380, 560)
+        t.expect_picture(pinned("task_pane"))
+        var d = await sized(ui.test(sample_pane(), ()).theme(dark()), 380, 560)
+        d.expect_picture(pinned("task_pane_dark"))
+    }
+}
+
+#test
+async fun the_wiki_tree() {
+    if wanted() {
+        var t = await sized(ui.test(sample_tree(), ()), 240, 200)
+        t.expect_picture(pinned("wiki_tree"))
+    }
+}
+
+#test
+async fun the_window_light_and_dark() {
+    if wanted() {
+        var t = await sized(ui.test(sample_app("tasks/Editor/DEMO-7.md", false), ()), 1280, 800)
+        t.expect_picture(pinned("window"))
+        await t.press(by.label("Dark"))
+        t.expect_picture(pinned("window_dark"))
+    }
+}
+
+#test
+async fun the_wiki() {
+    if wanted() {
+        var t = await sized(ui.test(sample_app("", false), ()), 1100, 640)
+        await t.press(by.label("Wiki"))
+        await t.settle()
+        t.expect_picture(pinned("wiki"))
+    }
+}
+
+#test
+async fun the_smallest_window() {
+    if wanted() {
+        var t = await sized(ui.test(sample_app("tasks/Board/DEMO-6.md", false), ()), 800, 500)
+        t.expect_picture(pinned("window_small"))
+    }
+}
+
+// ---- wave 2's board (MYLA-1308 to MYLA-1310) --------------------------------
+
+// A view as a model with no messages, for the driver.
+struct Still {
+    view: ui.View,
+}
+
+impl Model<int, ()> for Still {
+    fun update(var self, msg: int, cx: ui.Context<int, ()>) -> [ui.Job] {
+        return []
+    }
+
+    fun body(self, cx: ui.Context<int, ()>) -> ui.View {
+        return self.view
+    }
+}
+
+#test
+async fun the_filter_bar_and_the_search() {
+    if wanted() {
+        var b = await sized(ui.test(sample_bar(), ()), 900, 90)
+        b.expect_picture(pinned("filter_bar"))
+        var s = await sized(ui.test(sample_search(), ()), 600, 320)
+        s.expect_picture(pinned("search"))
+        var d = await sized(ui.test(sample_search(), ()).theme(dark()), 600, 320)
+        d.expect_picture(pinned("search_dark"))
+    }
+}
+
+#test
+async fun a_column_refusing_a_card() {
+    if wanted() {
+        var t = await sized(ui.test(Still { view: refusing_column() }, ()), 260, 420)
+        t.expect_picture(pinned("column_refusing"))
+    }
+}
+
+#test
+async fun the_palette_and_the_alert_over_the_board() {
+    if wanted() {
+        var p = await sized(ui.test(sample_palette(), ()), 1280, 800)
+        p.expect_picture(pinned("palette"))
+        var a = await sized(ui.test(sample_asking(), ()), 1280, 800)
+        a.expect_picture(pinned("alert_done"))
+    }
+}
+
+// ---- in the font the tools carry (MYLA-1420) --------------------------------
+// The pictures above use the test font, which every layout was tuned with;
+// a window draws with Fira Code, wider and with taller lines, so its main
+// states and a card in each state are pinned in it too (`carried_*.png`).
+
+// `start` in the carried font, as `sized` makes it in the test font.
+async fun carried<S: Model<M, ()>, M>(start: TestApp<S, M, ()>, w: int, h: int) -> TestApp<S, M, ()> {
+    var t = start.typeface(ui.carried()).size(w, h).scale(2.0)
+    let first = t.picture()
+    await t.send(Event.Resize(w * 2, h * 2, 2.0))
+    return t
+}
+
+#test
+async fun the_window_in_the_carried_font_light_and_dark() {
+    if wanted() {
+        var t = await carried(ui.test(sample_app("tasks/Editor/DEMO-7.md", false), ()), 1280, 800)
+        t.expect_picture(pinned("carried_window"))
+        await t.press(by.label("Dark"))
+        t.expect_picture(pinned("carried_window_dark"))
+    }
+}
+
+#test
+async fun cards_in_the_carried_font_light_and_dark() {
+    if wanted() {
+        var t = await carried(ui.test(Still { view: cards() }, ()), 300, 600)
+        t.expect_picture(pinned("carried_cards"))
+        var d = await carried(ui.test(Still { view: cards() }, ()).theme(dark()), 300, 600)
+        d.expect_picture(pinned("carried_cards_dark"))
+    }
+}
+
+#test
+async fun a_task_and_the_search_in_the_carried_font() {
+    if wanted() {
+        var p = await carried(ui.test(sample_pane(), ()), 380, 560)
+        p.expect_picture(pinned("carried_task_pane"))
+        var s = await carried(ui.test(sample_search(), ()), 600, 320)
+        s.expect_picture(pinned("carried_search"))
+    }
+}

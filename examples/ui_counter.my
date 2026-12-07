@@ -1,0 +1,98 @@
+// A counter (MYLA-1184): the smallest program with a model, messages and
+// a window. Run with `show` it opens a real window (X11 on Linux, user32
+// on Windows); without, it runs in a headless window fed a few key
+// presses (Tab to the "+" button, Enter twice) and prints the count.
+//
+//     build/myla run examples/ui_counter.my --stdlib lib [show]
+
+import std.process as process
+import std.fs as fs
+import std.png as png
+import std.window as window
+from std.window import Event, Key
+import ui
+from ui.app import Model, Context, Job, run_on, run_with, options, context_for_tests
+from ui.view import View, text, vstack, hstack, button
+from ui.theme import Font, Color
+
+#derive(Eq)
+enum Msg { Increment, Decrement, Reset }
+
+#derive(Eq)
+struct Counter {
+    count: int,
+}
+
+impl Model<Msg, ()> for Counter {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Increment => { self.count += 1 }
+            Decrement => { self.count -= 1 }
+            Reset => { self.count = 0 }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 12) {
+            text(f"{self.count}")
+                .font(.LargeTitle)
+                .foreground(if self.count < 0 { Color.Danger } else { Color.Text })
+            hstack {
+                button("-", cx.send(.Decrement))
+                button("+", cx.send(.Increment))
+            }
+            button("Reset", cx.send(.Reset))
+                .disabled(self.count == 0)
+        }
+        .padding(24)
+    }
+}
+
+// Previews (MYLA-1263): `myla preview examples/ui_counter.my` shows them in
+// an editor; the other commands only check them.
+#preview("Counter", width: 240, height: 180)
+fun counter_preview() -> ui.Preview {
+    return ui.preview(Counter { count: 0 }, ())
+}
+
+#preview("Below zero, dark", width: 240, height: 180, scale: 2)
+fun negative_preview() -> ui.Preview {
+    return ui.preview(Counter { count: -3 }, ())
+        .theme(ui.dark())
+}
+
+#test
+fun counting() {
+    let cx: Context<Msg, ()> = context_for_tests()
+    var c = Counter { count: 0 }
+    let jobs = c.update(Msg.Increment, cx)
+    let more = c.update(Msg.Increment, cx)
+    let less = c.update(Msg.Decrement, cx)
+    assert(c == Counter { count: 1 })
+}
+
+#main
+async fun main() {
+    let args = process.args()
+    let first: [Msg] = []
+    let o = options().title("Counter").size(240, 180).font_file("tests/burn/data/images/fonts/MylaTestSans.ttf")
+    if args.len() > 1 && args[1] == "show" {
+        match await run_with(Counter { count: 0 }, (), o, first) {
+            Ok(c) => print(f"ended at {c.count}")
+            Err(e) => print(f"no window: {e}")
+        }
+        return
+    }
+    var w = window.headless(240, 180, 1.0)
+    for line in ["key tab down", "key tab down", "key enter down", "key enter down"] {
+        if let Ok(e) = window.parse_event(line) {
+            w.inject(e)
+        }
+    }
+    let (end, done) = await run_on(Counter { count: 0 }, (), o, first, w)
+    print(f"count {end.count}, {done.presented()} pictures")
+    if args.len() > 2 && args[1] == "png" {
+        let wr = fs.write_bytes(args[2], png.encode(done.picture()))
+    }
+}

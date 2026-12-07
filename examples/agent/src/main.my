@@ -164,7 +164,7 @@ async fun main() {
     let memory_dir = if config.memory_dir != "" { config.memory_dir } else { memory_dir_for(f"{home}/.local/share/myla-agent", root) }
     let skill_dirs = [path.join(root, ".agents/skills"), path.join(root, ".claude/skills"), path.join(user_dir, "skills")].concat(config.skill_dirs)
     let skills = discover(skill_dirs)
-    // built once: the same system prompt for the whole session (MYLA-762)
+    // built once: the same system prompt for the whole session (MYLA-1489)
     let system = system_prompt(SYSTEM, [config.system, instructions(user_dir, root, config.max_read_bytes), listing(skills), memory_prompt(index(memory_dir))], root)
     let ws = Workspace { root: root, max_read_bytes: config.max_read_bytes, command_timeout_ms: config.command_timeout_ms, skills: skills, memory_dir: memory_dir }
     var sess = session(config, ws, system, input(), true)

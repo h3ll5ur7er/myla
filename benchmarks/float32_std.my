@@ -1,0 +1,109 @@
+// float32 against float64 arithmetic natively (MYLA-950): a dot product and
+// a 3×3 convolution over the same values in each precision, so the
+// difference is what single precision costs. `build/myla build
+// benchmarks/float32_std.my -o /tmp/float32_std && /tmp/float32_std`
+// (natively; an argument sets the millions of elements, 4 by default). Each
+// line gives the best of 5 runs.
+import std.bench as bench
+import std.num as num
+import std.process as process
+from std.bench import Report
+
+// `n` values in [0, 1) of a 32-bit LCG, in each precision.
+#test(2)[[0.0f32, 0.2421875f32]]
+fun data32(n: int) -> [float32] {
+    var d: [float32] = []
+    var s: uint32 = 1
+    for i in 0..n {
+        d.push(((s >> 24) as float32) / 256.0f32)
+        s = s.wrapping_mul(1664525).wrapping_add(1013904223)
+    }
+    return d
+}
+
+#test(2)[[0.0, 0.2421875]]
+fun data64(n: int) -> [float64] {
+    var d: [float64] = []
+    var s: uint32 = 1
+    for i in 0..n {
+        d.push(((s >> 24) as float64) / 256.0)
+        s = s.wrapping_mul(1664525).wrapping_add(1013904223)
+    }
+    return d
+}
+
+#test([1.0f32, 2.0f32], [3.0f32, 4.0f32])[11.0f32]
+fun dot32(a: [float32], b: [float32]) -> float32 {
+    var s: float32 = 0.0
+    for i in 0..a.len() {
+        s += a[i] * b[i]
+    }
+    return s
+}
+
+#test([1.0, 2.0], [3.0, 4.0])[11.0]
+fun dot64(a: [float64], b: [float64]) -> float64 {
+    var s = 0.0
+    for i in 0..a.len() {
+        s += a[i] * b[i]
+    }
+    return s
+}
+
+// A 3×3 box-and-cross kernel over `a` as rows of `w`, the sum of the
+// results (the border left out).
+#test([1.0f32, 1.0f32, 1.0f32, 1.0f32, 1.0f32, 1.0f32, 1.0f32, 1.0f32, 1.0f32], 3)[1.0f32]
+fun conv32(a: [float32], w: int) -> float32 {
+    let h = a.len() / w
+    let k0: float32 = 0.0625
+    let k1: float32 = 0.125
+    let k2: float32 = 0.25
+    var total: float32 = 0.0
+    for y in 1..h - 1 {
+        for x in 1..w - 1 {
+            let i = y * w + x
+            let v = k0 * (a[i - w - 1] + a[i - w + 1] + a[i + w - 1] + a[i + w + 1]) + k1 * (a[i - w] + a[i - 1] + a[i + 1] + a[i + w]) + k2 * a[i]
+            total += v
+        }
+    }
+    return total
+}
+
+#test([1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0], 3)[1.0]
+fun conv64(a: [float64], w: int) -> float64 {
+    let h = a.len() / w
+    let k0 = 0.0625
+    let k1 = 0.125
+    let k2 = 0.25
+    var total = 0.0
+    for y in 1..h - 1 {
+        for x in 1..w - 1 {
+            let i = y * w + x
+            let v = k0 * (a[i - w - 1] + a[i - w + 1] + a[i + w - 1] + a[i + w + 1]) + k1 * (a[i - w] + a[i - 1] + a[i + 1] + a[i + w]) + k2 * a[i]
+            total += v
+        }
+    }
+    return total
+}
+
+fun show(r: Report) {
+    print(r.line())
+}
+
+fun main() {
+    let args = process.args()
+    var m = 4
+    if args.len() > 1 {
+        m = num.parse_int(args[1]).unwrap_or(4i64) as int
+    }
+    let n = m * 1000000
+    let a32 = data32(n)
+    let b32 = data32(n)[::-1]
+    let a64 = data64(n)
+    let b64 = data64(n)[::-1]
+    print(f"dot {dot32(a32, b32)} {dot64(a64, b64)}, conv {conv32(a32, 1000)} {conv64(a64, 1000)}")
+    show(bench.run_n(f"dot float32, {m}M", 5, () => dot32(a32, b32)))
+    show(bench.run_n(f"dot float64, {m}M", 5, () => dot64(a64, b64)))
+    show(bench.run_n(f"3x3 float32, {m}M", 5, () => conv32(a32, 1000)))
+    show(bench.run_n(f"3x3 float64, {m}M", 5, () => conv64(a64, 1000)))
+}

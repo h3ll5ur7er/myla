@@ -1,0 +1,5 @@
+type error: the block is a function of 1 parameter(s): write them first, '{ (a) => … }'
+  --> examples/errors/type_trailing_block_parameters.my:11:18
+   |
+11 |     each([1, 2]) { print(1) }
+   |                  ^^^^^^^^^^^^

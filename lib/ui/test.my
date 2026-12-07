@@ -1,0 +1,402 @@
+// The test driver (MYLA-1185, docs/Architecture/UI.md): a program's views
+// tested without a display. `ui.test(model, deps)` runs the model's tree
+// in memory; a test finds elements through the semantic tree the way a
+// user does (`by.label("+")`) and acts through the events a user makes.
+// Jobs run only in `settle()` (D355), so a test decides when work happens.
+
+import std.task as task
+import std.fs as fs
+import std.font as font
+import std.png as png
+import std.image as image
+import std.process as process
+import std.test as stdtest
+from std.task import Group
+import std.window as window
+from std.window import Window, Event, Key, Button, Modifiers, Cursor, no_modifiers
+from std.image import Image8, Layout
+from .theme import Theme, Color, light
+from .app import Model, Runtime, runtime_with
+from .fonts import Typeface, typeface
+from .events import Semantic, semantics_of, tree_text
+from .by import Query, matches
+from .shortcuts import conflicts
+
+// The vendored test font, so pictures don't depend on the machine.
+pub const TEST_FONT: str = "tests/burn/data/images/fonts/MylaTestSans.ttf"
+
+// A model under test: its runtime (internal), the theme, the faces (the
+// regular one, and a bold one: None synthesizes bold), the size in points
+// and the scale.
+pub struct TestApp<S, M, D> {
+    rt: Runtime<S, M, D>,
+    theme: Theme,
+    face: Option<font.Font>,
+    bold_face: Option<font.Font>,
+    width: int,
+    height: int,
+    scale: float,
+    clock_ms: int64,
+    // a headless window for the clipboard (MYLA-1215): the app's own, or
+    // shared with another's (`share_clipboard`)
+    win: Window,
+}
+
+// The test font if it is where tests run (the repository's root), else
+// std.draw's bitmap font.
+pub fun test_face() -> Option<font.Font> {
+    let Ok(bytes) = fs.read_bytes(TEST_FONT) else {
+        return None
+    }
+    return font.parse(bytes, 0).ok()
+}
+
+// `model` with `deps` in a window of 320 by 240 points at scale 1, light,
+// with the test font (its bold synthesized, so pictures pinned with it
+// stay as they were; `.typeface(ui.carried())` tests with the carried
+// font).
+pub fun test<S: Model<M, D>, M, D>(model: S, deps: D) -> TestApp<S, M, D> {
+    let face = test_face()
+    return TestApp { rt: runtime_with(model, deps, light(), typeface(face), 320, 240, 1.0), theme: light(), face: face,
+                     bold_face: None, width: 320, height: 240, scale: 1.0, clock_ms: 0i64, win: window.headless(1, 1, 1.0) }
+}
+
+impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
+    fun remake(self) -> TestApp<S, M, D> {
+        var t = self
+        let px = ((self.width as float) * self.scale) as int
+        let py = ((self.height as float) * self.scale) as int
+        t.rt = runtime_with(self.rt.model, self.rt.cx.deps, self.theme, typeface(self.face, self.bold_face), px, py, self.scale)
+        return t
+    }
+
+    // Drawn with the faces `tf` (`ui.carried()`: the font the tools carry,
+    // which a program that names none draws with).
+    fun typeface(self, tf: Typeface) -> TestApp<S, M, D> {
+        var t = self
+        t.face = tf.regular
+        t.bold_face = tf.bold
+        return t.remake()
+    }
+
+    // The window's size in points.
+    fun size(self, w: int, h: int) -> TestApp<S, M, D> {
+        var t = self
+        t.width = w
+        t.height = h
+        return t.remake()
+    }
+
+    fun scale(self, k: float) -> TestApp<S, M, D> {
+        var t = self
+        t.scale = k
+        return t.remake()
+    }
+
+    fun theme(self, th: Theme) -> TestApp<S, M, D> {
+        var t = self
+        t.theme = th
+        return t.remake()
+    }
+
+    // The model as it is now.
+    fun model(self) -> S {
+        return self.rt.model
+    }
+
+    fun fresh(var self) {
+        if self.rt.stale() {
+            self.rt.rebuild()
+        }
+    }
+
+    // The semantic tree now.
+    fun nodes(var self) -> [Semantic] {
+        self.fresh()
+        return semantics_of(self.rt.nodes, self.rt.ui)
+    }
+
+    // The semantic tree as text, a line an element.
+    fun tree(var self) -> str {
+        return tree_text(self.nodes())
+    }
+
+    // How many elements `q` matches.
+    fun count(var self, q: Query) -> int {
+        return matches(q, self.nodes()).len()
+    }
+
+    fun exists(var self, q: Query) -> bool {
+        return self.count(q) > 0
+    }
+
+    // The one element `q` matches; a failure, with the tree, for none or
+    // several.
+    fun find(var self, q: Query) -> Semantic {
+        let ss = self.nodes()
+        let found = matches(q, ss)
+        if found.len() != 1 {
+            stdtest.fail(f"{q} matches {found.len()} elements, not one, in:\n{tree_text(ss)}")
+        }
+        return ss[found[0]]
+    }
+
+    // A window event, as the window would give it; then the messages its
+    // actions posted applied (their jobs wait for `settle`).
+    async fun send(var self, e: Event) {
+        await self.rt.event(e)
+        await self.rt.clip_with(self.win)
+        let n = await self.rt.drain()
+    }
+
+    // A press and release of the pointer at the centre of the element `q`.
+    async fun press(var self, q: Query) {
+        let s = self.find(q)
+        let k = self.scale
+        let x = (s.rect.x + s.rect.width / 2.0) * k
+        let y = (s.rect.y + s.rect.height / 2.0) * k
+        await self.send(Event.PointerMove(x, y))
+        await self.send(Event.PointerButton(Button.Left, true, x, y))
+        await self.send(Event.PointerButton(Button.Left, false, x, y))
+    }
+
+    // Two presses and releases at the centre of the element `q`, at one
+    // time on the frame clock: a double click (MYLA-1216).
+    async fun double_click(var self, q: Query) {
+        await self.clicks(q, 2)
+    }
+
+    // Three: a triple click.
+    async fun triple_click(var self, q: Query) {
+        await self.clicks(q, 3)
+    }
+
+    async fun clicks(var self, q: Query, n: int) {
+        let s = self.find(q)
+        let x = (s.rect.x + s.rect.width / 2.0) * self.scale
+        let y = (s.rect.y + s.rect.height / 2.0) * self.scale
+        await self.send(Event.PointerMove(x, y))
+        for i in 0..n {
+            await self.send(Event.PointerButton(Button.Left, true, x, y))
+            await self.send(Event.PointerButton(Button.Left, false, x, y))
+        }
+    }
+
+    // The pointer pressed at `(x0, y0)` points, moved to `(x1, y1)` in
+    // `steps` steps and released there (with `n` presses: `n - 1` clicks
+    // before, a double click's drag for 2); shift held with `shift`.
+    async fun pointer_drag(var self, x0: float, y0: float, x1: float, y1: float, steps: int = 4, n: int = 1, shift: bool = false) {
+        let k = self.scale
+        if shift {
+            await self.send(Event.Key(Key.Shift, Modifiers { shift: true, ctrl: false, alt: false, meta: false }, true))
+        }
+        await self.send(Event.PointerMove(x0 * k, y0 * k))
+        for i in 0..n - 1 {
+            await self.send(Event.PointerButton(Button.Left, true, x0 * k, y0 * k))
+            await self.send(Event.PointerButton(Button.Left, false, x0 * k, y0 * k))
+        }
+        await self.send(Event.PointerButton(Button.Left, true, x0 * k, y0 * k))
+        for i in 1..steps + 1 {
+            let f = (i as float) / (steps as float)
+            await self.send(Event.PointerMove((x0 + (x1 - x0) * f) * k, (y0 + (y1 - y0) * f) * k))
+        }
+        await self.send(Event.PointerButton(Button.Left, false, x1 * k, y1 * k))
+        if shift {
+            await self.send(Event.Key(Key.Shift, no_modifiers(), false))
+        }
+    }
+
+    // The selection of the element `q`: its anchor and caret as byte
+    // offsets in its value ((-1, -1): none, and for rich text).
+    fun selection(var self, q: Query) -> (int, int) {
+        return self.find(q).selection
+    }
+
+    // The text selected in the element `q` (a field, an editor's
+    // `textarea`, a paragraph, a `markdown` page), its first 1,000 bytes.
+    fun selected_text(var self, q: Query) -> str {
+        return self.find(q).selected
+    }
+
+    // The whole text of rich text selected now (what a copy takes).
+    fun rich_selection(var self) -> str {
+        self.fresh()
+        return self.rt.ui.rich_selected()
+    }
+
+    // A press and release of the pointer's secondary button at the centre
+    // of the element `q` (a context menu's click).
+    async fun secondary_press(var self, q: Query) {
+        let s = self.find(q)
+        let x = (s.rect.x + s.rect.width / 2.0) * self.scale
+        let y = (s.rect.y + s.rect.height / 2.0) * self.scale
+        await self.send(Event.PointerMove(x, y))
+        await self.send(Event.PointerButton(Button.Right, true, x, y))
+        await self.send(Event.PointerButton(Button.Right, false, x, y))
+    }
+
+    // What is wrong with the shortcuts now active: texts that aren't
+    // chords, and one chord given twice at one level (empty: nothing).
+    fun shortcut_conflicts(var self) -> [str] {
+        self.fresh()
+        return conflicts(self.rt.ui.overlay.keys)
+    }
+
+    // The pointer pressed on the element `q` and held (`release` lets go).
+    async fun press_and_hold(var self, q: Query) {
+        let s = self.find(q)
+        let x = (s.rect.x + s.rect.width / 2.0) * self.scale
+        let y = (s.rect.y + s.rect.height / 2.0) * self.scale
+        await self.send(Event.PointerMove(x, y))
+        await self.send(Event.PointerButton(Button.Left, true, x, y))
+    }
+
+    async fun release(var self) {
+        await self.send(Event.PointerButton(Button.Left, false, -1.0, -1.0))
+    }
+
+    // The pointer's shape now (MYLA-1219): what the window was given.
+    fun cursor(var self) -> Cursor {
+        return self.rt.ui.cursor
+    }
+
+    // The clipboard's text now.
+    async fun clipboard(var self) -> str {
+        return match await self.win.clipboard() {
+            Ok(t) => t
+            Err(_) => ""
+        }
+    }
+
+    // `t` put on the clipboard, as another program would.
+    async fun set_clipboard(var self, t: str) {
+        let r = await self.win.set_clipboard(t)
+    }
+
+    // The window that holds the app's clipboard (to share it: `share_clipboard`).
+    fun clipboard_window(self) -> Window {
+        return self.win
+    }
+
+    // The clipboard shared with the headless window `w` (another test
+    // app's `clipboard_window()`): a copy in one pastes in the other.
+    fun share_clipboard(var self, w: Window) {
+        self.win.share_clipboard(w)
+    }
+
+    // The pointer moved over the element `q`.
+    async fun hover(var self, q: Query) {
+        let s = self.find(q)
+        await self.send(Event.PointerMove((s.rect.x + s.rect.width / 2.0) * self.scale, (s.rect.y + s.rect.height / 2.0) * self.scale))
+    }
+
+    // The text `s` typed into the element `q`, which is clicked first.
+    async fun type_into(var self, q: Query, s: str) {
+        await self.press(q)
+        await self.send(Event.Text(s))
+    }
+
+    // A key pressed and released.
+    async fun key(var self, k: Key, mods: Modifiers = no_modifiers()) {
+        await self.send(Event.Key(k, mods, true))
+        await self.send(Event.Key(k, mods, false))
+    }
+
+    // A wheel's steps over the element `q`.
+    async fun scroll(var self, q: Query, dx: float, dy: float) {
+        await self.hover(q)
+        await self.send(Event.Scroll(dx, dy))
+    }
+
+    // The jobs asked for run, and the messages they post applied, until no
+    // job runs and the inbox is empty.
+    async fun settle(var self) {
+        let rt = self.rt
+        var done = await task.group(async (g: Group<()>) => await settle_in<S, M, D>(rt, g))
+        done.keyed = [:]
+        self.rt = done
+    }
+
+    // The frame clock moved on by `ms`, a frame painted: a caret's blink
+    // and an animation follow it. (No model reads time yet.)
+    fun advance(var self, ms: int) {
+        self.clock_ms += ms as int64
+        self.rt.tick(self.clock_ms * 1000000i64)
+        let f = self.rt.frame()
+    }
+
+    // The window's picture now, RGBA, at the scale.
+    fun picture(var self) -> Image8 {
+        let (img, _) = self.rt.frame()
+        return img
+    }
+
+    // The picture compared with the PNG at `path` (from where tests run):
+    // a failure when it differs or is missing, with `<path>.new.png` and
+    // `<path>.diff.png` written; accepted (written to `path`) with
+    // `MYLA_PIN_PICTURES=1`.
+    fun expect_picture(var self, path: str) {
+        let img = self.picture()
+        let msg = check_picture(img, path)
+        if msg.len() > 0 {
+            stdtest.fail(msg)
+        }
+    }
+}
+
+// The jobs of `rt` run in the group `g` until none runs.
+async fun settle_in<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, g: Group<()>) -> Runtime<S, M, D> {
+    var rt = start
+    let n = await rt.drain()
+    await rt.start_jobs(g)
+    while rt.running.len() > 0 {
+        if let Some(i) = await rt.cx.inbox.recv() {
+            rt.take(i)
+        }
+        let m = await rt.drain()
+        await rt.start_jobs(g)
+    }
+    return rt
+}
+
+// Where two pictures differ: red; where not, the picture faded.
+pub fun difference(a: Image8, b: Image8) -> Image8 {
+    var out: Image8 = image.new<uint8>(a.width, a.height, Layout.Rgba, 255u8)
+    for y in 0..a.height {
+        for x in 0..a.width {
+            let c = a.color_at(x, y)
+            let same = x < b.width && y < b.height && b.color_at(x, y) == c
+            if same {
+                let g = (((c.r as int) + (c.g as int) + (c.b as int)) / 6 + 128) as uint8
+                out.set_color(x, y, image.rgb(g, g, g))
+            } else {
+                out.set_color(x, y, image.rgb(255u8, 0u8, 0u8))
+            }
+        }
+    }
+    return out
+}
+
+// "" when `img` is the picture at `path`, else why not (and the new and
+// difference pictures written beside it); with `MYLA_PIN_PICTURES=1` the
+// picture is written to `path` and accepted.
+pub fun check_picture(img: Image8, path: str) -> str {
+    if process.env("MYLA_PIN_PICTURES").unwrap_or("") == "1" {
+        let w = fs.write_bytes(path, png.encode(img))
+        return ""
+    }
+    let Ok(bytes) = fs.read_bytes(path) else {
+        let w = fs.write_bytes(path + ".new.png", png.encode(img))
+        return f"no picture at {path}: wrote {path}.new.png (MYLA_PIN_PICTURES=1 accepts)"
+    }
+    let Ok(want) = png.decode(bytes) else {
+        return f"{path} isn't a PNG"
+    }
+    let w = want.convert(Layout.Rgba)
+    if w == img {
+        return ""
+    }
+    let a = fs.write_bytes(path + ".new.png", png.encode(img))
+    let d = fs.write_bytes(path + ".diff.png", png.encode(difference(img, w)))
+    return f"the picture differs from {path} ({img.width}x{img.height} against {w.width}x{w.height}): wrote {path}.new.png and {path}.diff.png"
+}

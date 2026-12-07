@@ -1,6 +1,6 @@
 // context.my: keeping the conversation inside the model's window
-// (MYLA-757, MYLA-761) in a way the server's prefix cache can follow
-// (MYLA-762).
+// (MYLA-1484, MYLA-1488) in a way the server's prefix cache can follow
+// (MYLA-1489).
 //
 // The conversation is only appended to, so each request's prompt starts
 // with the last one's and the server reuses what it computed. When it

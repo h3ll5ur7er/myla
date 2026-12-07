@@ -1,5 +1,7 @@
 # Getting started
 
+Build the toolchain and run a first program here; then learn the language in the [[Tutorial]] (eleven short chapters, from a first program to concurrency), and read [[Why Myla]] for what it is for.
+
 [TOC]
 
 ## Requirements
@@ -29,9 +31,10 @@ This builds the compiler from the committed seed for the machine (`bootstrap/see
 ```bash
 build/myla run examples/hello.my
 build/myla run examples/args/main.my a b       # arguments after the file go to the program
+build/myla interp examples/hello.my            # the same program interpreted
 ```
 
-`run` interprets the program and exits with its exit status (0, or the code passed to `std.process.exit`). A compile error or runtime error prints a diagnostic and exits 1; the carets underline what the error is about:
+`run` builds the program, as `myla build --checked` does, and runs it with the arguments and the standard streams, exiting with its exit status (0, or the code passed to `std.process.exit`). The build goes into a cache (`~/.cache/myla/run/`, a project's `build/run/`), so a second run of an unchanged program starts at once; without `as` and `ld` it says so in a line and interprets ([[MYLA-1180]]). `interp` interprets the program instead, building nothing: the same output, but a runtime error shows its source line, recursion stops at 2,500 calls, and tasks run one at a time (`MYLA_SCHED`, `MYLA_TIME`, [[Language/Concurrency]]). A compile error or runtime error prints a diagnostic and exits 1; the carets underline what the error is about: A compile error or runtime error prints a diagnostic and exits 1; the carets underline what the error is about:
 
 ```
 type error: cannot assign to an immutable binding (declare it with 'var')
@@ -47,15 +50,30 @@ A run reports up to 20 errors: after a syntax error the parser goes on at the ne
 
 | Command | What it does |
 | --- | --- |
-| `myla run <file> [args…]` | Load modules, type-check, interpret |
+| `myla run <file> [args…]` | Load modules, type-check, build (checked: integer overflow traps) into a cache, run; interpreted where `as`/`ld` are missing |
+| `myla interp <file> [args…]` | Load modules, type-check, interpret |
 | `myla test <file>` | Run every `#test(args)[expected]` case; prints `PASS`/`FAIL` per case and exits 1 on a failure |
-| `myla build <file> [-o out] [-g] [--checked] [--target t]` | Compile to a static ELF for this machine (`a.out` by default) through `as` and `ld`; `-g` adds DWARF debug information for gdb: line table, variables and types ([[Development/Debugging]], x86-64 only); `--checked` makes integer overflow the runtime error `integer overflow`, as `myla run` and `myla test` have it, where a plain build wraps (D175). `--target x86_64-linux` or `aarch64-linux` builds for the other machine (clang, `ld.lld`), `--target wasm32-wasi` a WebAssembly module (clang, `wasm-ld`), run with `node tools/wasm/run.mjs prog.wasm` ([[Architecture/Native-backend]]) |
-| `myla check <file>` | Type-check only, printing any warnings (D95), then `ok` |
+| `myla build <file> [-o out] [-g] [--checked] [--target t]` | Compile to a static ELF for this machine (`a.out` by default) through `as` and `ld`; `-g` adds DWARF debug information for gdb: line table, variables and types ([[Development/Debugging]], x86-64 Linux and Windows); `--checked` makes integer overflow the runtime error `integer overflow`, as `myla run`, `myla interp` and `myla test` have it, where a plain build wraps (D175). `--target x86_64-linux` or `aarch64-linux` builds for the other machine (clang, `ld.lld`), `--target wasm32-wasi` a WebAssembly module (clang, `wasm-ld`), run with `node tools/wasm/run.mjs prog.wasm` ([[Architecture/Native-backend]]) |
+| `myla check <file> [--target t]` | Type-check only, printing any warnings (D95), then `ok`; `--target` checks with that target's platform modules (std.platform, std.path) |
+| `myla preview <file> [--list] [--only name] [--font path]` | A file's `#preview` functions ([[Language/Attributes-and-testing#preview]]): `--list` prints them as a JSON array from the check, building nothing; otherwise one (the first, or `--only`'s) is built as `myla run` builds (into the run cache, an entry of its own) and served to an editor's panel on the standard streams, below |
 | `myla repl` | The interactive interpreter ([[MYLA-82]]); on a terminal its lines are edited, with a history ([[Language/Standard-library/Term#editing-a-line]]) |
 
-`run`, `test`, `build`, `check` and `repl` take `--package name=dir` (repeatable), before or after the file: a dependency whose modules `import name` and `from name.shapes import …` find in `dir`, as if it were a directory `name/` next to the entry file ([[Language/Modules]]). The project commands below pass these flags themselves. The standard library is built into `myla` ([[MYLA-243]]): an installed binary needs nothing else, on any platform, and errors in it name its files as `<myla>/std/io.my`. `--stdlib <dir>` or the environment variable `MYLA_STDLIB` name a folder holding `std/` to use instead, such as the repository's `lib` while changing the standard library (`scripts/bootstrap.sh` builds the current `lib` into the tools).
+`run`, `interp`, `test`, `build`, `check` and `repl` take `--package name=dir` (repeatable), before or after the file: a dependency whose modules `import name` and `from name.shapes import …` find in `dir`, as if it were a directory `name/` next to the entry file ([[Language/Modules]]). The project commands below pass these flags themselves. The standard library is built into `myla` ([[MYLA-243]]): an installed binary needs nothing else, on any platform, and errors in it name its files as `<myla>/std/io.my`. `--stdlib <dir>` or the environment variable `MYLA_STDLIB` name a folder holding `std/` to use instead, such as the repository's `lib` while changing the standard library (`scripts/bootstrap.sh` builds the current `lib` into the tools).
 
-The commands live in [[selfhost/main.my]] and [[selfhost/driver.my]]. The REPL:
+### myla preview
+
+`myla preview file.my --list` prints the file's previews ([[MYLA-1264]]): `[{"name", "title", "line", "column", "width", "height", "scale", "kind"}]`, where `line` and `column` are the `#preview` attribute's (1-based), `width`, `height` and `scale` the attribute's (`null` when it gives none) and `kind` is `view` or `model`; a file that doesn't check prints `myla check`'s errors on stderr and ends with 1. Without `--list` it builds the file with a generated `#main` and serves one preview (protocol 1, JSON lines, [[Project/Editor-plan#myla-preview]]): `hello`, then a `frame` (a PNG of what changed) after each frame that painted, a `tree` on request, an `error` with the file and line of a runtime error (the process then ends with 1); it ends with 0 at `{"quit": true}` or when its input closes. `--font` names the font file to draw with, else it is the system's default family, as `ui.run` takes it. An unknown `--only` lists the file's previews and ends with 1. The VS Code panel ([[MYLA-1265]]) runs it; by hand:
+
+```text
+$ build/myla preview examples/ui_counter.my --list
+[{"name":"counter_preview","title":"Counter","line":54,"column":1,"width":240,"height":180,"scale":null,"kind":"model"}, …]
+$ (echo '{"tree": true}'; sleep 1) | build/myla preview examples/ui_counter.my | cut -c1-60
+{"hello":{"protocol":1,"previews":[{"name":"counter_preview",
+{"tree":{"nodes":[{"role":"vstack","label":"","value":"","id
+{"frame":{"width":240,"height":180,"scale":1.0,"x":0,"y":0,"
+```
+
+The commands live in [[selfhost/main.my]] and [[selfhost/driver.my]] (`myla preview` in [[selfhost/preview_cmd.my]]). The REPL:
 
 ```text
 $ build/myla repl
@@ -77,7 +95,9 @@ Declarations accumulate, a final expression's value is shown as Myla source writ
 $ build/myla new hello
 created package 'hello' in hello/
 $ cd hello
-$ myla run                 # interpret src/main.my (arguments go to the program)
+$ myla run                 # build src/main.my into build/run/ and run it (arguments go to the program)
+Hello from hello!
+$ myla interp              # interpret src/main.my instead
 Hello from hello!
 $ myla test                # the #test cases of every file under src/, each file's own
 == src/main.my
@@ -146,6 +166,8 @@ Every value-returning function in the examples carries `#test` cases; see [[Deve
 
 ## The examples, in reading order
 
+The [[Tutorial]]'s chapters follow this order and name the examples to read beside each.
+
 Each file in `examples/` is a runnable program with `#test` cases on its functions (`build/myla run examples/<file>`, `build/myla test examples/<file>`):
 
 1. Basics: `hello.my`, `variables.my`, `types_and_aliases.my`, `functions.my`, `control_flow.my`, `loops.my`, `constants.my`
@@ -155,7 +177,8 @@ Each file in `examples/` is a runnable program with `#test` cases on its functio
 5. Programs: `attributes.my`, `semicolons.my`, the folders `modules/`, `args/`, `readfile/`, `stdio/` and `subprocess/`, and the project `agent/`, an agentic AI harness ([[Architecture/Agent-harness]])
 6. Concurrency: `concurrency.my`
 7. The newer forms (November 2026, [[MYLA-299]]): `branches_and_defaults.my` (`if` as a value, `if let`, `while let`, let-else, `+=`, `defer`, default parameter values), `slices_and_formats.my` (slices and `^`, format specs, a type's own `Format`, how floats print), `time_and_math.my` (`std.time`, `task.sleep`, `task.timeout`, `task.yield`, `std.math`)
-8. What the checker rejects: `examples/errors/`, one program per error, its expected message in its first line; and `regressions.my`, the accepted programs that once broke
+8. User interfaces with `lib/ui` ([[Tutorial/Building-a-user-interface]]): `ui_counter.my`, `ui_todo.my`, `ui_converter.my`, `ui_settings.my`, `ui_timer.my`, `ui_notes.my`; each runs headless without an argument and opens a window with `show`. A bigger one, a project of its own with components, previews and integration tests: `examples/genbeya_lite/` (its README)
+9. What the checker rejects: `examples/errors/`, one program per error, its expected message in its first line; and `regressions.my`, the accepted programs that once broke
 
 ## Use the compiler directly
 

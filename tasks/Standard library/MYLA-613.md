@@ -2,7 +2,7 @@
 id: MYLA-613
 title: std.http Router for typed web APIs
 type: feature
-status: review
+status: done
 priority: high
 labels: [stdlib, http]
 ---
@@ -50,3 +50,11 @@ A router in `std.http` for easy, typed web APIs in the spirit of Python's FastAP
 - Async handlers: `serve`/`serve_n` take sync handlers, and closures can't be async yet, so a router can't await (a database). Needs async closures, or a router of `async (Request) -> Response` built on `serve_with`.
 - State between requests: handlers are values with copied captures (D89, D93), so a `POST` can't store anything except through the file system or a process; shared state needs an actor reachable from an async handler.
 - The `#route(…)` sugar once custom attributes exist (last step above).
+
+Reopened by [[Project/Review-2026-11-17]]: section 2 names the blocker, and its round 7 package (section 5) the work.
+
+## Round 7 ([[MYLA-795]])
+
+The review's blockers are fixed in [[MYLA-795]], whose `## Evidence` has the tests before and after: `static_files` serves regular files under its resolved root only and streams them (D260; `..%5c`, `app.css.`, `nul` and `.env` were served on Windows, dot files and links out of the root on Linux, and a FIFO held a worker); malformed patterns are a runtime error naming them (`{p:path}` before another segment, `{id:integer}`); a JSON body's long number no longer takes quadratic time. The step left open, the `#route(…)` sugar, waits for custom attributes, as before: no round 7 item.
+
+**Accepted by the owner on 2026-12-03** after the board audit ([[Project/Board-audit-2026-12-03]]).

@@ -16,7 +16,24 @@
 // help line on its own.
 
 from std.fs import read_to_string
-from .tokens import Diag, Note, SrcSpan
+from std.io import write, eprint, errno_text
+from .tokens import Diag, Note, SrcSpan, no_span
+
+// `s` written to stdout, or why not said on stderr and false (MYLA-718: a
+// full disk mustn't pass for a report): what the tools write as their
+// output, `myla test`'s report, `myla new`'s message (MYLA-1120), the REPL's
+// values (MYLA-1010).
+#allow(primitive)
+pub fun write_report(s: str) -> bool {
+    return match write(1, s) {
+        Ok(_) => true,
+        Err(e) => {
+            // the cause in the words a program's `print` uses (D153)
+            eprint(format("myla: write failed: {}\n", errno_text(__io_errno())))
+            false
+        },
+    }
+}
 
 // An error with the file it is in (`line` 0: no position; `sp` with `eline` 0:
 // no range, one caret), the errors the same stage found after it (only the
@@ -24,6 +41,8 @@ from .tokens import Diag, Note, SrcSpan
 pub struct Report { kind: str, msg: str, path: str, line: int32, col: int32, sp: SrcSpan, more: [Report], notes: [Note] }
 
 // The first of `rs` (not empty), with the others as its `more`.
+#test([type_report(1, 1, no_span(), "a", "f.my")])[type_report(1, 1, no_span(), "a", "f.my")]
+#test([type_report(1, 1, no_span(), "a", "f.my"), type_report(2, 1, no_span(), "b", "f.my"), type_report(3, 1, no_span(), "c", "f.my")])[Report { kind: "type error", msg: "a", path: "f.my", line: 1, col: 1, sp: no_span(), more: [type_report(2, 1, no_span(), "b", "f.my"), type_report(3, 1, no_span(), "c", "f.my")], notes: [] }] // in order
 pub fun chain(rs: [Report]) -> Report {
     var first = rs[0]
     var i = 1
@@ -35,6 +54,8 @@ pub fun chain(rs: [Report]) -> Report {
 }
 
 // `r` and its `more`, in order.
+#test(type_report(1, 1, no_span(), "a", "f.my"))[[type_report(1, 1, no_span(), "a", "f.my")]]
+#test(chain([type_report(1, 1, no_span(), "a", "f.my"), type_report(2, 1, no_span(), "b", "f.my")]))[[chain([type_report(1, 1, no_span(), "a", "f.my"), type_report(2, 1, no_span(), "b", "f.my")]), type_report(2, 1, no_span(), "b", "f.my")]] // the first keeps its `more`
 pub fun all_reports(r: Report) -> [Report] {
     var out = [r]
     for m in r.more { out.push(m) }
@@ -44,6 +65,8 @@ pub fun all_reports(r: Report) -> [Report] {
 // `d` as `err <line> <col> <span> <kind>: <message>`, the line the differential
 // test drivers print (the Python side builds it from its exception with
 // canon.canonical_error).
+#test(Diag { kind: "parse error", line: 2, col: 4, sp: SrcSpan { sline: 2, scol: 4, eline: 2, ecol: 5 }, msg: "expected ')'" })["err 2 4 2:4-2:5 parse: expected ')'"]
+#test(Diag { kind: "lex error", line: 1, col: 1, sp: no_span(), msg: "bad" })["err 1 1 - lex: bad"]
 pub fun canonical_err(d: Diag) -> str {
     return canonical(d.line, d.col, d.sp, split_kind(d.kind), d.msg)
 }
@@ -79,15 +102,18 @@ fun split_kind(kind: str) -> str {
     return sb.build()
 }
 
+#test(3, 7, no_span(), "m", "a.my")[Report { kind: "type error", msg: "m", path: "a.my", line: 3, col: 7, sp: no_span(), more: [], notes: [] }]
 pub fun type_report(line: int32, col: int32, sp: SrcSpan, msg: str, path: str) -> Report {
     return Report { kind: "type error", msg: msg, path: path, line: line, col: col, sp: sp, more: [], notes: [] }
 }
 
+#test(Diag { kind: "lex error", line: 1, col: 2, sp: no_span(), msg: "m" }, "a.my")[Report { kind: "lex error", msg: "m", path: "a.my", line: 1, col: 2, sp: no_span(), more: [], notes: [] }]
 pub fun report(d: Diag, path: str) -> Report {
     return Report { kind: d.kind, msg: d.msg, path: path, line: d.line, col: d.col, sp: d.sp, more: [], notes: [] }
 }
 
 // Lex or parse errors `ds` (not empty) in the file `path`, as one report.
+#test([Diag { kind: "parse error", line: 1, col: 1, sp: no_span(), msg: "a" }, Diag { kind: "parse error", line: 5, col: 1, sp: no_span(), msg: "b" }], "p.my")[Report { kind: "parse error", msg: "a", path: "p.my", line: 1, col: 1, sp: no_span(), more: [Report { kind: "parse error", msg: "b", path: "p.my", line: 5, col: 1, sp: no_span(), more: [], notes: [] }], notes: [] }]
 pub fun reports(ds: [Diag], path: str) -> Report {
     var rs: [Report] = []
     for d in ds { rs.push(report(d, path)) }
@@ -154,6 +180,24 @@ pub fun carets(text: str, line: int32, col: int32, sp: SrcSpan) -> str {
     return sb.build()
 }
 
+// Line `line` of a file as a diagnostic shows it, `raw` as the file has it,
+// and its carets (see caret_range). A line that ends in the "\r" of a "\r\n"
+// (a file written on Windows) is shown without it, and a range that runs to
+// that "\r" stops at the line's end, so the carets are those of the same line
+// ending in "\n" alone.
+#test("    let s = \"ü\r", 2, 13, SrcSpan { sline: 2, scol: 13, eline: 2, ecol: 16 })[("    let s = \"ü", "            ^^")]
+#test("    let s = \"ü", 2, 13, SrcSpan { sline: 2, scol: 13, eline: 2, ecol: 15 })[("    let s = \"ü", "            ^^")]
+#test("/* not\r", 2, 1, SrcSpan { sline: 2, scol: 1, eline: 3, ecol: 1 })[("/* not", "^^^^^^")]
+#test("x = 1\r", 1, 6, SrcSpan { sline: 1, scol: 6, eline: 1, ecol: 7 })[("x = 1", "     ^")]
+fun shown_line(raw: str, line: int32, col: int32, sp: SrcSpan) -> (str, str) {
+    if !raw.ends_with("\r") { return (raw, carets(raw, line, col, sp)) }
+    let text = raw[0:raw.len() - 1]
+    var range = sp
+    let past = text.chars().len() as int32 + 1
+    if range.eline == line && range.ecol > past { range.ecol = past }
+    return (text, carets(text, line, col, range))
+}
+
 // What the CLI prints for `r`: it and its `more`, a blank line apart, then a
 // summary line when there are several.
 #test(Report { kind: "type error", msg: "a", path: "", line: 0, col: 0, sp: SrcSpan { sline: 0, scol: 0, eline: 0, ecol: 0 }, more: [], notes: [] })["type error: a"]
@@ -168,6 +212,8 @@ pub fun render(r: Report) -> str {
 }
 
 // One error, with the line it points at, then its notes.
+#test(Report { kind: "warning", msg: "'f' is a primitive of the standard library, not meant to be called from a program", path: "", line: 0, col: 0, sp: no_span(), more: [], notes: [Note { label: "help", msg: "use g", line: 0, col: 0, sp: no_span() }] })["warning[primitive]: 'f' is a primitive of the standard library, not meant to be called from a program\nhelp: use g"]
+#test(type_report(3, 2, no_span(), "m", "/nonexistent/x.my"))["type error: m\n  --> /nonexistent/x.my:3:2"] // an unreadable file: the place without its line
 pub fun render_one(r: Report) -> str {
     var src: Option<str> = None
     if r.line > 0 {
@@ -186,6 +232,10 @@ pub fun render_one(r: Report) -> str {
 
 // `header`, then the place in `path` (`line` 0: none) and the line of `src`
 // it points at with its carets.
+#test("h", "p.my", 0, 0, no_span(), Some("x"))["h"] // no position
+#test("h", "p.my", 2, 5, no_span(), Some("a\nlet x = 1\n"))["h\n  --> p.my:2:5\n  |\n2 | let x = 1\n  |     ^"]
+#test("h", "p.my", 10, 1, SrcSpan { sline: 10, scol: 1, eline: 10, ecol: 3 }, Some("\n\n\n\n\n\n\n\n\nab\n"))["h\n  --> p.my:10:1\n   |\n10 | ab\n   | ^^"] // the gutter as wide as the number
+#test("h", "p.my", 4, 1, no_span(), Some("a\n"))["h\n  --> p.my:4:1"] // past the end: no line
 fun located(header: str, path: str, line: int32, col: int32, sp: SrcSpan, src: Option<str>) -> str {
     var sb = StringBuilder()
     sb.append(header)
@@ -197,12 +247,13 @@ fun located(header: str, path: str, line: int32, col: int32, sp: SrcSpan, src: O
         None => {},
     }
     match src_line {
-        Some(l) => {
+        Some(raw) => {
+            let (l, marks) = shown_line(raw, line, col, sp)
             let gutter = format("{}", line)
             var pad = StringBuilder()
             for c in gutter.chars() { pad.append_byte(' ') }
             let p = pad.build()
-            sb.append(format("\n{} |\n{} | {}\n{} | {}", p, gutter, l, p, carets(l, line, col, sp)))
+            sb.append(format("\n{} |\n{} | {}\n{} | {}", p, gutter, l, p, marks))
         },
         None => {},
     }
@@ -224,10 +275,12 @@ pub fun kind_shown(kind: str, msg: str) -> str {
 #test("'__poll' is a primitive of the standard library, not meant to be called from a program")["primitive"]
 #test("'self.n' was checked before an 'await' and is changed after it: another call to this actor may have changed it meanwhile")["reentrancy"]
 #test("'self.n' is set from a value read before an 'await': another call to this actor may have changed it meanwhile")["reentrancy"]
-#test("'unused' is no warning's name: '#allow' takes 'primitive' and 'reentrancy'")[""]
+#test("this 'Result' is dropped: an error would go unnoticed")["unused_result"]
+#test("'unused' is no warning's name: '#allow' takes 'primitive', 'reentrancy' and 'unused_result'")[""]
 pub fun warning_name(msg: str) -> str {
     if has_text(msg, "is a primitive of the standard library") { return "primitive" }
     if has_text(msg, "another call to this actor may have changed it meanwhile") { return "reentrancy" }
+    if msg == "this 'Result' is dropped: an error would go unnoticed" { return "unused_result" }
     return ""
 }
 

@@ -35,6 +35,9 @@ fun git(argv: [str]) -> GitRun {
     }
 }
 
+#test(Output { stdout: [111, 107], stderr: [], status: ExitStatus.Exited(0) })[GitRun { ok: true, out: "ok", err: "" }]
+#test(Output { stdout: [], stderr: [110, 111], status: ExitStatus.Exited(128) })[GitRun { ok: false, out: "", err: "no" }]
+#test(Output { stdout: [], stderr: [], status: ExitStatus.Signaled(9) })[GitRun { ok: false, out: "", err: "git was killed by signal 9\n" }]
 fun finished(out: Output) -> GitRun {
     let stdout = text_of(out.stdout)
     let stderr = text_of(out.stderr)
@@ -167,6 +170,8 @@ fun write_lock(p: Project) -> Result<int32, str> {
 }
 
 // `lock` with `e` in place of the entry for its name.
+#test(Lock { entries: [LockEntry { name: "a", git: GitSource { url: "u", reference: GitRef.DefaultBranch, commit: "1" } }, LockEntry { name: "b", git: GitSource { url: "v", reference: GitRef.DefaultBranch, commit: "2" } }] }, LockEntry { name: "a", git: GitSource { url: "u", reference: GitRef.Tag("t"), commit: "3" } })[Lock { entries: [LockEntry { name: "b", git: GitSource { url: "v", reference: GitRef.DefaultBranch, commit: "2" } }, LockEntry { name: "a", git: GitSource { url: "u", reference: GitRef.Tag("t"), commit: "3" } }] }] // replaced, at the end
+#test(Lock { entries: [] }, LockEntry { name: "a", git: GitSource { url: "u", reference: GitRef.DefaultBranch, commit: "1" } })[Lock { entries: [LockEntry { name: "a", git: GitSource { url: "u", reference: GitRef.DefaultBranch, commit: "1" } }] }]
 fun with_entry(lock: Lock, e: LockEntry) -> Lock {
     var entries: [LockEntry] = []
     for old in lock.entries {

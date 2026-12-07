@@ -1,0 +1,285 @@
+// std.window_page — a window in a web page: the host's canvas (MYLA-1145,
+// D344): what std.window's page backend asks of std.platform and how it
+// reads the canvas's events.
+//
+// - On wasm32 std.platform's `window_*` functions are the imports of
+//   module `myla_window`, which a page's host (tools/wasm/window_host.mjs)
+//   serves with a <canvas>, and the suites' host under Node
+//   (tools/wasm/canvas.mjs) with a fake that keeps the picture. On the
+//   other targets they are UNSUPPORTED, and `open` fails.
+// - `Page.open` makes one, `Page.take` gives the records waiting, decoded
+//   by `decode` into `PageEvent`s, `Page.wait` suspends the task until
+//   there are some (the poller watches the window's descriptor, which the
+//   host's `poll_oneoff` counts ready while events wait), `Page.show`
+//   shows a rectangle of a picture.
+// - A record is four i32 words `[kind][a][b][c]` (the kinds below):
+//   positions and sizes in the canvas's pixels (the page's CSS pixels times
+//   its device pixel ratio), positions times 8 (an eighth of a pixel), the
+//   scale and a wheel's notches times 1000 and 120.
+//
+// `decode` and the numbers are plain Myla, the same on every target, where
+// `#test` checks them.
+
+from .image import Image8, Rect
+import .image as image
+import .platform as os
+
+// The records' kinds, as the host writes them.
+pub const RESIZE: int64 = 1      // width, height, scale × 1000
+pub const KEY: int64 = 2         // key code, modifiers, pressed (1) or released (0)
+pub const TEXT: int64 = 3        // a code point typed
+pub const MOVE: int64 = 4        // x × 8, y × 8
+pub const BUTTON: int64 = 5      // button | pressed << 8, x × 8, y × 8
+pub const WHEEL: int64 = 6       // dx × 120, dy × 120 (notches: right and down)
+pub const FOCUS: int64 = 7       // gained (1) or lost (0)
+pub const CLOSE: int64 = 8
+pub const FRAME: int64 = 9       // the animation frame's time in milliseconds
+
+// A key's code: a character's code point (lower case, as the host gives
+// it), a named key NAMED plus its index in std.window's `Key` order (Enter,
+// Tab, Backspace, Escape, Up, Down, Left, Right, Home, End, PageUp,
+// PageDown, Insert, Delete, Shift, Control, Alt, Meta, CapsLock), a
+// function key F_KEYS plus its number, else UNKNOWN plus the DOM's
+// `keyCode`.
+pub const NAMED: int = 1114112      // 0x110000
+pub const F_KEYS: int = 1179648     // 0x120000
+pub const UNKNOWN: int = 1245184    // 0x130000
+
+// The modifiers' bits, as Windows' records have them.
+pub const MOD_SHIFT: int = 1
+pub const MOD_CTRL: int = 2
+pub const MOD_ALT: int = 4
+pub const MOD_META: int = 8
+
+// A record of the canvas, decoded.
+#derive(Eq)
+pub enum PageEvent {
+    // the canvas's size in pixels and the display's scale
+    Size(int, int, float)
+    // a key pressed (true) or released: its code, the modifiers held
+    Key(int, int, bool)
+    // a character typed
+    Char(int)
+    // the pointer, in pixels from the canvas's top left
+    Move(float, float)
+    // a button pressed (true) or released where the pointer is: 1 left,
+    // 2 middle, 3 right, 4 back, 5 forward
+    Button(int, bool, float, float)
+    // a wheel, in notches: x to the right, y down
+    Wheel(float, float)
+    Focus(bool)
+    // the page closed the window
+    Close
+    // the animation frame asked for
+    Frame
+    // a kind this module doesn't know
+    Other(int)
+}
+
+#test(1i64, 800i64, 600i64, 2000i64)[PageEvent.Size(800, 600, 2.0)]
+#test(1i64, 640i64, 480i64, 1250i64)[PageEvent.Size(640, 480, 1.25)]
+#test(2i64, 97i64, 3i64, 1i64)[PageEvent.Key(97, 3, true)]
+#test(2i64, 1114112i64, 0i64, 0i64)[PageEvent.Key(1114112, 0, false)]
+#test(3i64, 233i64, 0i64, 0i64)[PageEvent.Char(233)]
+#test(4i64, 84i64, 20i64, 0i64)[PageEvent.Move(10.5, 2.5)]
+#test(5i64, 257i64, 80i64, 160i64)[PageEvent.Button(1, true, 10.0, 20.0)]
+#test(5i64, 3i64, 0i64, 8i64)[PageEvent.Button(3, false, 0.0, 1.0)]
+#test(6i64, 0i64, 240i64, 0i64)[PageEvent.Wheel(0.0, 2.0)]
+#test(6i64, -60i64, 0i64, 0i64)[PageEvent.Wheel(-0.5, 0.0)]
+#test(7i64, 1i64, 0i64, 0i64)[PageEvent.Focus(true)]
+#test(7i64, 0i64, 0i64, 0i64)[PageEvent.Focus(false)]
+#test(8i64, 0i64, 0i64, 0i64)[PageEvent.Close]
+#test(9i64, 16i64, 0i64, 0i64)[PageEvent.Frame]
+#test(42i64, 0i64, 0i64, 0i64)[PageEvent.Other(42)]
+pub fun decode(kind: int64, a: int64, b: int64, c: int64) -> PageEvent {
+    if kind == RESIZE {
+        return PageEvent.Size(a as int, b as int, (c as float) / 1000.0)
+    }
+    if kind == KEY {
+        return PageEvent.Key(a as int, b as int, c != 0)
+    }
+    if kind == TEXT {
+        return PageEvent.Char(a as int)
+    }
+    if kind == MOVE {
+        return PageEvent.Move((a as float) / 8.0, (b as float) / 8.0)
+    }
+    if kind == BUTTON {
+        return PageEvent.Button((a & 255) as int, ((a >> 8) & 1) == 1, (b as float) / 8.0, (c as float) / 8.0)
+    }
+    if kind == WHEEL {
+        return PageEvent.Wheel((a as float) / 120.0, (b as float) / 120.0)
+    }
+    if kind == FOCUS {
+        return PageEvent.Focus(a != 0)
+    }
+    if kind == CLOSE {
+        return PageEvent.Close
+    }
+    if kind == FRAME {
+        return PageEvent.Frame
+    }
+    return PageEvent.Other(kind as int)
+}
+
+// The text a code point typed: none for a control character or one that is
+// no Unicode scalar.
+#test(97)["a"]
+#test(128512)["😀"]
+#test(13)[""]
+#test(127)[""]
+#test(55357)[""]
+#test(1114112)[""]
+fun char_text_case(cp: int) -> str {
+    return char_text(cp).unwrap_or("")
+}
+
+pub fun char_text(cp: int) -> Option<str> {
+    if cp < 32 || (cp >= 127 && cp < 160) || (cp >= 55296 && cp < 57344) || cp > 1114111 {
+        return None
+    }
+    return Some(f"{(cp as char)}")
+}
+
+// A window in a page: its descriptor (0 once closed), which is also its
+// record in std.platform.
+pub struct Page {
+    fd: int64,
+}
+
+// A canvas of `width` by `height` CSS pixels on the page, titled `title`:
+// its `Page`, or the cause std.platform gave (UNSUPPORTED off wasm32, and
+// on a host without a canvas).
+pub fun open(title: str, width: int, height: int) -> Result<Page, int64> {
+    let r = os.window_open(title, width as int64, height as int64)
+    if r < 0 {
+        return Err(-r)
+    }
+    return Ok(Page { fd: r })
+}
+
+impl Page {
+    // The records the host queued since the last take, decoded, in order.
+    fun take(self) -> [PageEvent] {
+        var out: [PageEvent] = []
+        if self.fd == 0 {
+            return out
+        }
+        let words = os.window_take(self.fd)
+        var i = 0
+        while i + 3 < words.len() {
+            out.push(decode(words[i], words[i + 1], words[i + 2], words[i + 3]))
+            i += 4
+        }
+        return out
+    }
+
+    // The task suspended until records wait (the other tasks run; on a
+    // page the program's whole stack, through the host's `poll_oneoff`).
+    async fun wait(self) {
+        if self.fd == 0 {
+            return
+        }
+        await __wait_readable(self.fd as int32)
+    }
+
+    // The rectangle `r` of the RGBA picture `img` shown on the canvas: 0, or
+    // minus a cause.
+    fun show(self, img: Image8, r: Rect) -> int64 {
+        if self.fd == 0 {
+            return -os.BAD_HANDLE
+        }
+        let c = r.intersect(image.rect(0, 0, img.width, img.height))
+        if c.is_empty() {
+            return 0
+        }
+        return os.window_show(self.fd, __list_addr(img.data) + 16, c.x as int64, c.y as int64, c.w as int64, c.h as int64,
+                              img.width as int64, img.height as int64)
+    }
+
+    fun set_title(self, title: str) -> int64 {
+        if self.fd == 0 {
+            return -os.BAD_HANDLE
+        }
+        return os.window_set_title(self.fd, title)
+    }
+
+    // One `FRAME` record asked for, at the host's next animation frame.
+    fun request_frame(self) -> int64 {
+        if self.fd == 0 {
+            return -os.BAD_HANDLE
+        }
+        return os.window_request_frame(self.fd)
+    }
+
+    // What the canvas shows, `width` by `height` pixels, RGBA; or the
+    // cause.
+    fun grab(self, width: int, height: int) -> Result<[uint8], int64> {
+        if self.fd == 0 {
+            return Err(os.BAD_HANDLE)
+        }
+        let n = (width as int64) * (height as int64) * 4
+        let cell = __alloc(n + 16)
+        __store64(cell, 0)
+        __store64(cell + 8, __load64(cell - 16) - 16)
+        let r = os.window_grab(self.fd, cell + 16, width as int64, height as int64)
+        if r == 0 {
+            __store64(cell, n)
+        }
+        let data: [uint8] = __list_of(cell)
+        if r < 0 {
+            return Err(-r)
+        }
+        return Ok(data)
+    }
+
+    // The window closed: the host takes no more events for it, and the
+    // descriptor waited on is closed (std.rt forgets its watch).
+    fun close(var self) {
+        if self.fd == 0 {
+            return
+        }
+        os.window_close(self.fd)
+        __close(self.fd as int32)
+        self.fd = 0
+    }
+
+    // std.window's cursor number `shape` shown over the canvas (as a CSS
+    // cursor): 0, or minus a cause.
+    fun set_cursor(self, shape: int) -> int64 {
+        if self.fd == 0 {
+            return -os.BAD_HANDLE
+        }
+        return os.window_set_cursor(self.fd, shape as int64)
+    }
+
+    // `text` on the clipboard: 0, or minus a cause (UNSUPPORTED where the
+    // browser refuses).
+    fun set_clipboard(self, text: str) -> int64 {
+        if self.fd == 0 {
+            return -os.BAD_HANDLE
+        }
+        return os.window_set_clipboard(self.fd, text)
+    }
+
+    // The clipboard's text: 0 and the text, or minus a cause.
+    fun clipboard(self) -> (int64, str) {
+        if self.fd == 0 {
+            return (-os.BAD_HANDLE, "")
+        }
+        return os.window_clipboard(self.fd)
+    }
+
+    // The display's scale, from the host.
+    fun scale(self) -> float {
+        if self.fd == 0 {
+            return 1.0
+        }
+        let dpi = os.window_dpi(self.fd)
+        return if dpi > 0 { (dpi as float) / 96.0 } else { 1.0 }
+    }
+
+    fun id(self) -> int64 {
+        return self.fd
+    }
+}

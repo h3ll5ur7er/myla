@@ -1,0 +1,11 @@
+{
+  // The preview page (main.ts) runs in the webview: the DOM's types, not
+  // node's. `npm run typecheck` checks it after the extension.
+  "extends": "../../../tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": []
+  },
+  "include": ["main.ts"],
+  "exclude": []
+}

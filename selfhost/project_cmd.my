@@ -1,5 +1,5 @@
 // project_cmd.my -- the project commands of `myla` (MYLA-94, D73): `new`,
-// `build`, `run`, `test`, `check`, `clean` and `fetch` (MYLA-95), which
+// `build`, `run`, `interp`, `test`, `check`, `clean` and `fetch` (MYLA-95), which
 // main.my runs when no `.my` file is given (wiki: Architecture/Project-tool,
 // "Commands").
 //
@@ -12,15 +12,17 @@
 
 from std.io import write, eprintln
 from std.fs import exists, is_dir, list_dir, make_dir_all, write_to_file, current_dir, remove_dir_all, read_to_string
-from std.process import args, command, env, ExitStatus
-from std.time import now_ns
+from std.process import args, command
+from std.test import run_code
 from .loader import LoadOptions
 from .target import Target
-from .driver import cmd_build, cmd_interp, own_tests, native_tests, emulator, load_and_check, decode
+from .driver import cmd_build, cmd_interp, own_tests, native_tests, emulator, load_for_host, decode, scratch_dir, scratch_sep, test_in_own_job
 from .interp import TestOptions, selected
+from .diag import write_report   // the report, and why it failed (MYLA-1120)
 from .stdroot import EMBEDDED_ROOT
+from .run_cmd import cmd_run
 from .test_programs import test_program_of, test_program_report
-from .project import find_manifest, loader_packages, relative_path, parent_dir, name_error, Project
+from .project import find_manifest, loader_packages, relative_path, parent_dir, name_error, Project, Package, Source
 from .fetch import checked_out_project, fetch
 
 // The project found from the working directory `cwd`.
@@ -66,6 +68,8 @@ pub fun project_fetch(update: bool) -> int32 {
 }
 
 // `path` (absolute) as the commands show it.
+#test(Here { cwd: "/w/app", project: Project { manifest: "/w/app/myla.toml", root: Package { name: "app", version: "1", dir: "/w/app", has_program: true, has_library: false, source: Source.Root }, deps: [], missing: [], unlocked: [] } }, "/w/app/src/main.my")["src/main.my"] // from the working directory
+#test(Here { cwd: "/w/app/src", project: Project { manifest: "/w/app/myla.toml", root: Package { name: "app", version: "1", dir: "/w/app", has_program: true, has_library: false, source: Source.Root }, deps: [], missing: [], unlocked: [] } }, "/w/geo/src/geo.my")["../../geo/src/geo.my"]
 fun shown(h: Here, path: str) -> str {
     return relative_path(h.cwd, path)
 }
@@ -73,6 +77,7 @@ fun shown(h: Here, path: str) -> str {
 // The load options of a build of the project: those of the command line (the
 // standard library, extra `--package` flags) with the project's packages
 // first and `src/` as the project root.
+#test(Here { cwd: "/w/app", project: Project { manifest: "/w/app/myla.toml", root: Package { name: "app", version: "1", dir: "/w/app", has_program: true, has_library: false, source: Source.Root }, deps: [Package { name: "geo", version: "1", dir: "/w/geo", has_program: false, has_library: true, source: Source.Path("/w/geo") }], missing: [], unlocked: [] } }, LoadOptions { stdlib_root: "/l", packages: [("x", "/x")], root: "", overrides: [:], runtime: false })[LoadOptions { stdlib_root: "/l", packages: [("geo", "/w/geo/src"), ("x", "/x")], root: "src", overrides: [:], runtime: false }] // the project's packages first, `src/` the root
 fun options(h: Here, base: LoadOptions) -> LoadOptions {
     var opts = base
     var packages = loader_packages(h.project)
@@ -119,8 +124,19 @@ pub fun project_build(base: LoadOptions, debug: bool, checked: bool, target: Tar
     return cmd_build(entry, shown(h, out_dir + "/" + h.project.root.name + target.exe_suffix), options(h, base), debug, checked, target)
 }
 
-// `myla run [args…]`: interpret `src/main.my` with the arguments.
+// `myla run [args…]`: `src/main.my` built (checked, as `myla run` builds
+// a file, MYLA-1180) into the project's cache, `build/run/`, and run with
+// the arguments.
 pub fun project_run(base: LoadOptions, prog_args: [str]) -> int32 {
+    let h = match with_program() {
+        Some(h) => h
+        None => { return 1 }
+    }
+    return cmd_run(shown(h, h.project.root.dir + "/src/main.my"), options(h, base), prog_args, shown(h, h.project.root.dir + "/build/run"))
+}
+
+// `myla interp [args…]`: interpret `src/main.my` with the arguments.
+pub fun project_interp(base: LoadOptions, prog_args: [str]) -> int32 {
     let h = match with_program() {
         Some(h) => h
         None => { return 1 }
@@ -136,6 +152,8 @@ pub fun project_run(base: LoadOptions, prog_args: [str]) -> int32 {
 // total. When the project has a program and a `tests/`, the program is
 // built first to `build/<name>`, which `std.test.program()` names.
 pub fun project_test(base: LoadOptions, sel: TestOptions, native: bool, target: Target) -> int32 {
+    // (killed, it takes what it started along on Windows too, MYLA-819)
+    test_in_own_job()
     let h = match locate() {
         Ok(h) => h
         Err(msg) => {
@@ -172,8 +190,8 @@ pub fun project_test(base: LoadOptions, sel: TestOptions, native: bool, target: 
         match result {
             Ok(r) => {
                 if r.total > 0 {
-                    write(1, "== " + file + "\n")
-                    for line in r.report { write(1, line) }
+                    if !write_report("== " + file + "\n") { return 1 }
+                    for line in r.report { if !write_report(line) { return 1 } }
                     passed = passed + r.passed
                     total = total + r.total
                     files = files + 1
@@ -190,33 +208,33 @@ pub fun project_test(base: LoadOptions, sel: TestOptions, native: bool, target: 
         let file = shown(h, path)
         if !selected(file, sel.only) { continue }
         if !shown_header {
-            write(1, "== tests/\n")
+            if !write_report("== tests/\n") { return 1 }
             shown_header = true
         }
         total = total + 1
         files = files + 1
         if sel.list {
-            write(1, file + "\n")
+            if !write_report(file + "\n") { return 1 }
             continue
         }
         let report = if run_natively { run_test_program_natively(h, path, opts, target) } else { run_test_program(h, path, opts) }
         if report.len() == 0 {
             passed = passed + 1
-            write(1, "PASS  " + file + "\n")
+            if !write_report("PASS  " + file + "\n") { return 1 }
         } else {
-            for line in report { write(1, line) }
+            for line in report { if !write_report(line) { return 1 } }
         }
     }
     if total == 0 {
         if sel.only != "" {
-            write(1, format("no #test cases match '{}'.\n", sel.only))
+            write_report(format("no #test cases match '{}'.\n", sel.only))
             return 1
         }
-        write(1, "no #test cases found.\n")
+        if !write_report("no #test cases found.\n") { return 1 }
     } else if sel.list {
         return 0
     } else {
-        write(1, format("\n{}/{} passed in {}.\n", passed, total, count(files, "file")))
+        if !write_report(format("\n{}/{} passed in {}.\n", passed, total, count(files, "file"))) { return 1 }
     }
     if broken > 0 {
         eprintln(format("myla: {} not compiled", count(broken, "file")))
@@ -234,14 +252,12 @@ fun run_test_program_natively(h: Here, path: str, opts: LoadOptions, target: Tar
         Some(tp) => tp,
         None => { return [format("FAIL  {}: not a test program\n", file)] },
     }
-    var base = match env("TMPDIR") { Some(d) => d, None => "" }
-    if base == "" { base = "/tmp" }
-    let dir = format("{}/myla-test-{}", base, now_ns())
+    let dir = scratch_dir()
     match make_dir_all(dir) {
         Ok(()) => {},
         Err(e) => { return [format("FAIL  {}: cannot create {}\n", file, dir)] },
     }
-    let out = dir + "/program" + target.exe_suffix
+    let out = dir + scratch_sep() + "program" + target.exe_suffix
     // checked, as `myla test` runs everything (D175)
     if cmd_build(file, out, opts, false, true, target) != 0 {
         let gone = remove_dir_all(dir)
@@ -261,15 +277,12 @@ fun run_test_program_natively(h: Here, path: str, opts: LoadOptions, target: Tar
         Ok(o) => o,
         Err(e) => { return [format("FAIL  {}: cannot run it with '{}'\n", file, argv[0])] },
     }
-    let code = match o.status {
-        ExitStatus.Exited(c) => c,
-        ExitStatus.Signaled(sig) => -sig,
-    }
+    let code = run_code(o.status)   // (an exit past 255 on Windows read as Linux reads it, MYLA-943)
     return test_program_report(file, tp, decode(o.stdout), decode(o.stderr), code)
 }
 
 // The test program `path` run in the interpreter, through this tool (`myla
-// run` with the project's root and packages, its input on stdin), and its
+// interp` with the project's root and packages, its input on stdin), and its
 // output, exit status and stderr compared with what it says
 // (test_programs.my): [] when it passed, else its report lines.
 fun run_test_program(h: Here, path: str, opts: LoadOptions) -> [str] {
@@ -279,7 +292,7 @@ fun run_test_program(h: Here, path: str, opts: LoadOptions) -> [str] {
         Some(tp) => tp,
         None => { return [format("FAIL  {}: not a test program\n", file)] },
     }
-    var argv = ["run", file, "--root", opts.root]
+    var argv = ["interp", file, "--root", opts.root]
     if opts.stdlib_root != EMBEDDED_ROOT { argv.push("--stdlib")
         argv.push(opts.stdlib_root) }
     for pkg in opts.packages {
@@ -290,10 +303,7 @@ fun run_test_program(h: Here, path: str, opts: LoadOptions) -> [str] {
         Ok(o) => o,
         Err(e) => { return [format("FAIL  {}: could not run '{}' to interpret it\n", file, args()[0])] },
     }
-    let code = match out.status {
-        ExitStatus.Exited(c) => c,
-        ExitStatus.Signaled(sig) => -sig,
-    }
+    let code = run_code(out.status)   // (an exit past 255 on Windows read as Linux reads it, MYLA-943)
     return test_program_report(file, tp, decode(out.stdout), decode(out.stderr), code)
 }
 
@@ -310,7 +320,7 @@ pub fun project_check(base: LoadOptions) -> int32 {
     let opts = options(h, base)
     var status = 0
     for path in source_files(h.project.root.dir + "/src") {
-        match load_and_check(shown(h, path), opts) {
+        match load_for_host(shown(h, path), opts) {
             Ok(ch) => {},
             Err(msg) => {
                 eprintln(msg)
@@ -386,7 +396,7 @@ pub fun project_new(name: str, lib: bool) -> int32 {
             },
         }
     }
-    if lib { write(1, format("created library '{}' in {}/\n", name, name)) } else { write(1, format("created package '{}' in {}/\n", name, name)) }
+    if !write_report(if lib { format("created library '{}' in {}/\n", name, name) } else { format("created package '{}' in {}/\n", name, name) }) { return 1 }
     return 0
 }
 

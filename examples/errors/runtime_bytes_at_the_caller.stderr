@@ -1,0 +1,5 @@
+runtime error: put_bits: 33 bits is outside 0 to 32
+  --> examples/errors/runtime_bytes_at_the_caller.my:10:15
+   |
+10 |     w.put_bits(1u32, 33)
+   |     ^^^^^^^^^^^^^^^^^^^^

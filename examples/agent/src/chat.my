@@ -3,7 +3,7 @@
 //
 // A message is kept as its JSON text, as it goes to the server, so that
 // the conversation's prefix stays byte for byte what the server saw last
-// time (its prefix cache, MYLA-762).
+// time (its prefix cache, MYLA-1489).
 import std.json as json
 from std.json import Json
 
@@ -93,7 +93,7 @@ pub struct Ask {
 }
 
 // The request: the model, the tools and the whole conversation so far.
-// Without tools it asks for text only (a summary, MYLA-761).
+// Without tools it asks for text only (a summary, MYLA-1488).
 #test(Ask { model: "m", max_tokens: 10, tools: [], stream: false, cache_prompt: false }, ["{\"role\":\"user\",\"content\":\"Hi\"}"])["{\"model\":\"m\",\"max_tokens\":10,\"messages\":[{\"role\":\"user\",\"content\":\"Hi\"}]}"]
 #test(Ask { model: "m", max_tokens: 10, tools: ["{\"type\":\"function\"}"], stream: true, cache_prompt: true }, [])["{\"model\":\"m\",\"max_tokens\":10,\"tools\":[{\"type\":\"function\"}],\"tool_choice\":\"auto\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"cache_prompt\":true,\"messages\":[]}"]
 pub fun request_body(ask: Ask, messages: [str]) -> str {

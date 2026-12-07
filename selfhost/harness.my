@@ -24,9 +24,9 @@
 // function, a StringBuilder) shows as `<function>` or `<StringBuilder>`.
 
 from .ast import Decl, DeclKind, FunData, Attribute, Expr, TypeExpr, TypeKind, Expected, expected_failure
-from .checker import Checker, Type, type_name, FuncSig, is_op_trait, op_trait_method
+from .checker import Checker, Type, type_name, FuncSig, is_op_trait, op_trait_method, checker_on
 from .tokens import SrcSpan
-from .interp import selected, case_func_name
+from .interp import selected, case_func_name, case_shown_name
 from .parser import expr_of, type_expr_of, fun_of   // AST values for #test cases
 from std.test import Case as TCase
 
@@ -66,10 +66,13 @@ pub fun harness_source(text: str, ch: Checker, decls: [Decl], only: str) -> Opti
                 // (a `#main` function, or `main`, blanked with its attributes)
                 var is_entry = fd.name == "main"
                 for a in fd.attributes { if a.name == "main" { is_entry = true } }
+                // (the loader keeps only the entry file's cases, MYLA-360,
+                // so every function's and method's here are its own: a
+                // method of an imported type's too, MYLA-1165)
                 if is_entry && !is_qualified(fd.name) {
                     for a in fd.attributes { blanked.push(a.sp) }
                     blanked.push(d.sp)
-                } else if !is_qualified(fd.name) { k = g.cases_of(fd, fd.name, k, only) }
+                } else { k = g.cases_of(fd, fd.name, k, only) }
             },
             DeclKind.ImplDecl(target, methods, tps, trnm, targs, dattrs) => {
                 let key = impl_key(target)
@@ -84,7 +87,7 @@ pub fun harness_source(text: str, ch: Checker, decls: [Decl], only: str) -> Opti
                     for oi in g.ch.op_impls {
                         if oi.decl == d.id && op_trait_method(oi.tr) == m.name { name = oi.method }
                     }
-                    if !is_qualified(name) { k = g.cases_of(m, name, k, only) }
+                    k = g.cases_of(m, name, k, only)
                 }
                 g.op_tr = ""
             },
@@ -137,6 +140,12 @@ pub fun harness_source(text: str, ch: Checker, decls: [Decl], only: str) -> Opti
     sb.append(format("{} __myla_test_main() {{\n", fun_kw))
     sb.append("    let __cases = __myla_cases()\n")
     sb.append("    let __argv = __myla_args()\n")
+    // `--test-tool <step>…`: the child a case starts, which every target
+    // with processes has (`std.test`'s `tool_mode`, MYLA-727)
+    sb.append("    __myla_t.tool_mode(__argv)\n")
+    // `--watch-groups`: the watcher of the cases' process groups, which
+    // outlives the runner (`std.test`'s `watch_mode`, MYLA-819)
+    sb.append("    __myla_t.watch_mode(__argv)\n")
     sb.append("    let __k = __myla_t.case_index(__argv)\n")
     // the head of the records the run reads (D191), with the runtime too
     sb.append("    let __head = __myla_t.reporting(__argv)\n")
@@ -191,6 +200,13 @@ struct Gen {
     shown_done: [int32],
 }
 
+// A generator over the file `text` (checked alone, `checker_on`) that has
+// written nothing yet: the receiver of `Gen`'s `#test` cases (MYLA-184). A
+// builder has no `==`, so it has no case of its own.
+fun gen_on(text: str) -> Gen {
+    return Gen { ch: checker_on(text), text: text, line_starts: line_starts(text), out: StringBuilder(), imports: [], type_keys: [], type_imports: [], has_async: false, cases: [], case_async: [], case_code: StringBuilder(), next_alias: 0, shown_done: [], op_tr: "" }
+}
+
 impl Gen {
     // The cases of `fd` (checked as `name`), numbered from `k`: each a
     // `__myla_case_<k>` function; the next number.
@@ -200,7 +216,7 @@ impl Gen {
         let fi = self.ch.func_idx(name)
         if fi < 0 { return n }
         let sig = self.ch.functions[fi]
-        let shown = case_func_name(self.ch, name)   // as the interpreter's report names it
+        let shown = case_shown_name(case_func_name(self.ch, name))   // as the interpreter's report names it
         for attr in fd.attributes {
             if attr.name != "test" { continue }
             idx = idx + 1
@@ -319,6 +335,8 @@ impl Gen {
 
     // The body of a case that expects a failure: the call, and the detail
     // when it returns instead.
+    #test(gen_on("fun f() {}"), "f()", None, "a runtime error")["    f()\n    return Some(\"a runtime error, the call returned\")\n"]
+    #test(gen_on("fun f() {}"), "g()", Some(Type.TBool), "exit(3)")["    let __got = g()\n    return Some(\"exit(3)\" + \", got \" + __myla_repr_0(__got))\n"] // what it returned shown
     fun returned_text(var self, call: str, ret: Option<Type>, wanted: str) -> str {
         match ret {
             Some(t) => {
@@ -330,6 +348,8 @@ impl Gen {
     }
 
     // The text of `sp` in the file.
+    #test(gen_on("let x = 10\nfun f() {}"), SrcSpan { sline: 1, scol: 5, eline: 1, ecol: 6 })["x"]
+    #test(gen_on("let x = 10\nfun f() {}"), SrcSpan { sline: 1, scol: 9, eline: 2, ecol: 4 })["10\nfun"] // across a line
     fun slice(self, sp: SrcSpan) -> str {
         let a = self.offset(sp.sline, sp.scol)
         let b = self.offset(sp.eline, sp.ecol)
@@ -338,6 +358,8 @@ impl Gen {
 
     // The byte offset of column `col` (1-based, in characters, as the
     // lexer counts them) of `line`.
+    #test(gen_on("ab\ncd"), 2, 2)[4]
+    #test(gen_on("é = 1\nx"), 1, 2)[2] // a column counts characters, an offset bytes
     fun offset(self, line: int32, col: int32) -> int32 {
         return byte_offset(self.text, self.line_starts, line, col)
     }
@@ -345,6 +367,7 @@ impl Gen {
     // --- types ----------------------------------------------------------
 
     // The index of `t` among the types with helpers, adding it.
+    #test(gen_on("fun f() {}"), Type.TStr)[0] // the first type with helpers
     fun type_index(var self, t: Type) -> int32 {
         let key = type_name(t)
         var i = 0
@@ -358,10 +381,12 @@ impl Gen {
         return n
     }
 
+    #test(gen_on("fun f() {}"), Type.TList(Type.TStr))["__myla_eq_0"]
     fun eq_fn(var self, t: Type) -> str {
         return format("__myla_eq_{}", self.type_index(t))
     }
 
+    #test(gen_on("fun f() {}"), Type.TBool)["__myla_repr_0"]
     fun repr_fn(var self, t: Type) -> str {
         return format("__myla_repr_{}", self.type_index(t))
     }
@@ -370,6 +395,7 @@ impl Gen {
     // does: a string as it is, a number, `char` or `bool` as `f"{e}"`
     // writes it (M8), a type with its own `format` through it, the rest in
     // their print form without module ids.
+    #test(gen_on("fun f() {}"), Type.TStr)["__myla_shown_0"]
     fun shown_fn(var self, t: Type) -> str {
         let n = self.type_index(t)
         let name = format("__myla_shown_{}", n)
@@ -395,6 +421,10 @@ impl Gen {
 
     // `t` written as a type here: a struct or enum of another module by an
     // alias, imported for it.
+    #test(gen_on("fun f() {}"), Type.TTuple([Type.TStr]))["(str,)"] // a 1-tuple keeps its comma
+    #test(gen_on("fun f() {}"), Type.TMap(Type.TStr, Type.TList(Type.TInt(32, true))))["[str: [int32]]"]
+    #test(gen_on("fun f() {}"), Type.TFunc([Type.TInt(32, true)], None))["(int32) -> ()"]
+    #test(gen_on("fun f() {}"), Type.TStruct("std$fs$IoError", []))["__myla_t1"] // another module's type by an alias
     fun type_text(var self, t: Type) -> str {
         return match t {
             Type.TInt(w, s) => type_name(t),
@@ -427,6 +457,8 @@ impl Gen {
     // A named type with its arguments: the name as this file sees it, or
     // an alias of a qualified one (`std$fs$IoError` imported `from std.fs
     // import IoError as __myla_t1`).
+    #test(gen_on("fun f() {}"), "Box", [Type.TStr, Type.TBool])["Box<str, bool>"]
+    #test(gen_on("fun f() {}"), "P", [])["P"]
     fun named_type(var self, n: str, args: [Type]) -> str {
         var base = n
         if is_qualified(n) { base = self.alias_of(n) }
@@ -436,6 +468,7 @@ impl Gen {
         return format("{}<{}>", base, join(parts, ", "))
     }
 
+    #test(gen_on("fun f() {}"), "std$fs$IoError")["__myla_t1"]
     fun alias_of(var self, qualified: str) -> str {
         for pair in self.type_imports { if pair.0 == qualified { return pair.1 } }
         self.next_alias = self.next_alias + 1
@@ -577,6 +610,9 @@ impl Gen {
 
     // An enum's variants with their payload types for `args`: `Option`'s
     // and `Result`'s are built in.
+    #test(gen_on("enum E { A, B(int, str) }"), "E", [])[[("A", []), ("B", [Type.TInt(32, true), Type.TStr])]]
+    #test(gen_on("enum E { A }"), "Result", [Type.TBool, Type.TStr])[[("Ok", [Type.TBool]), ("Err", [Type.TStr])]] // built in
+    #test(gen_on("enum E { A }"), "F", [])[[]] // no such enum
     fun variants_of(self, en: str, args: [Type]) -> [(str, [Type])] {
         if en == "Option" { return [("Some", [args[0]]), ("None", [])] }
         if en == "Result" { return [("Ok", [args[0]]), ("Err", [args[1]])] }
@@ -592,6 +628,9 @@ impl Gen {
 
     // The enum's name in a pattern here: "" for `Option` and `Result`
     // (their variants stand alone), else the name or its alias.
+    #test(gen_on("enum E { A }"), "Option")[""] // its variants stand alone
+    #test(gen_on("enum E { A }"), "E")["E"]
+    #test(gen_on("enum E { A }"), "std$json$JsonErrorKind")["__myla_t1"]
     fun enum_path(var self, en: str) -> str {
         if en == "Option" || en == "Result" { return "" }
         if is_qualified(en) { return self.alias_of(en) }
@@ -634,6 +673,8 @@ fun nameable(t: Type) -> bool {
     }
 }
 
+#test([Type.TStr, Type.TList(Type.TBool)])[true]
+#test([Type.TStr, Type.TParam("T")])[false]
 fun all_nameable(ts: [Type]) -> bool {
     for t in ts { if !nameable(t) { return false } }
     return true
@@ -692,13 +733,15 @@ pub fun is_qualified(name: str) -> bool {
 #test("std$fs$IoError")[("std.fs", "IoError")]
 #test("util$strings$Shout")[("util.strings", "Shout")]
 #test("up$up$selfhost$diag$Note")[("...selfhost.diag", "Note")]
+#test("ui$$view$View")[("ui.view", "View")]
 fun split_qualified(q: str) -> (str, str) {
     var parts: [str] = []
     var word = StringBuilder()
     var i = 0
     while i < q.len() {
         if q[i] == '$' {
-            parts.push(word.build())
+            // (`ui$$view`, a program's own module of `ui`, is `ui.view`)
+            if i == 0 || q[i - 1] != '$' { parts.push(word.build()) }
             word = StringBuilder()
         } else { word.append_byte(word_byte(q, i)) }
         i = i + 1
@@ -723,6 +766,7 @@ fun split_qualified(q: str) -> (str, str) {
     return (module.build(), name)
 }
 
+#test("ab", 1)[98]
 fun word_byte(q: str, i: int32) -> uint8 {
     return q[i]
 }
@@ -743,7 +787,7 @@ fun line_starts(text: str) -> [int32] {
 // `text` with the spans `spans` blanked (their characters spaces, their
 // newlines kept), so that positions in the rest stay as they were.
 #test("#main\nfun f() {}\n", [SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 6 }])["     \nfun f() {}\n"]
-fun blank_spans(text: str, spans: [SrcSpan]) -> str {
+pub fun blank_spans(text: str, spans: [SrcSpan]) -> str {
     if spans.len() == 0 { return text }
     let starts = line_starts(text)
     var sb = StringBuilder()

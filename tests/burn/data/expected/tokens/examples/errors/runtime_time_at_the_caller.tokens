@@ -1,0 +1,30 @@
+IMPORT 6 1 "import" end=6:7
+IDENT 6 8 "std" end=6:11
+DOT 6 11 "." end=6:12
+IDENT 6 12 "time" end=6:16
+AS 6 17 "as" end=6:19
+IDENT 6 20 "time" end=6:24
+NEWLINE 7 1 "\\n" end=7:1
+FUN 8 1 "fun" end=8:4
+IDENT 8 5 "main" end=8:9
+LPAREN 8 9 "(" end=8:10
+RPAREN 8 10 ")" end=8:11
+LBRACE 8 12 "{" end=8:13
+NEWLINE 9 1 "\\n" end=9:1
+LET 9 5 "let" end=9:8
+IDENT 9 9 "d" end=9:10
+ASSIGN 9 11 "=" end=9:12
+IDENT 9 13 "time" end=9:17
+DOT 9 17 "." end=9:18
+IDENT 9 18 "seconds" end=9:25
+LPAREN 9 25 "(" end=9:26
+INT 9 26 "1" int=1 end=9:27
+RPAREN 9 27 ")" end=9:28
+DOT 9 28 "." end=9:29
+IDENT 9 29 "div_int" end=9:36
+LPAREN 9 36 "(" end=9:37
+INT 9 37 "0" int=0 end=9:38
+RPAREN 9 38 ")" end=9:39
+NEWLINE 10 1 "\\n" end=10:1
+RBRACE 10 1 "}" end=10:2
+EOF 11 1 "" end=11:1

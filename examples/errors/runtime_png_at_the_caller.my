@@ -1,0 +1,14 @@
+//~ runtime error: png.encode_indexed: a palette of 257 colours (PNG holds 256)
+//~ native: runtime error: png.encode_indexed: a palette of 257 colours (PNG holds 256)
+//~ span: png.encode_indexed(Indexed { width: 1, height: 1, palette: pal, indices: [0u8] })
+// A mistake in the call of std.png points at the call, not into the
+// library (`#track_caller`, MYLA-628).
+import std.png as png
+import std.image as image
+from std.image import Indexed
+
+fun main() {
+    var pal: [image.Color] = []
+    for i in 0..257 { pal.push(image.rgb(0u8, 0u8, 0u8)) }
+    let b = png.encode_indexed(Indexed { width: 1, height: 1, palette: pal, indices: [0u8] })
+}

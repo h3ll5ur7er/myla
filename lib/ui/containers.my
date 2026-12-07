@@ -1,0 +1,882 @@
+// Split panes, tabs and trees (MYLA-1305, docs/Architecture/UI.md, "Split
+// panes, tabs and trees").
+//
+// `split(axis: .Horizontal) { a; b }` shows two panes with a divider
+// between them that the pointer drags and the arrows move when it has the
+// focus; each pane keeps the least size it answers to a proposal of none
+// (`.frame(min_width: 120)`), a double click or Enter puts the divider
+// back, and the panes are clipped. Its position is the element's own state
+// (as a scroll view's offset is, D359), or a binding's
+// (`.split_position(b)`); `keep` says what a resize keeps: the
+// proportion, or the leading or the trailing pane's size in points (a
+// sidebar that stays 220 points). Three panes are two splits nested.
+//
+// `tabs(selection: b) { tab(value, "Title") { content } }` shows a tab bar
+// (its look a function of each tab's state, D357) and only the selected
+// tab's content: the others are not built, and what their elements kept
+// (a scroll offset, a caret) goes with them (D375, proposed). The arrows
+// move between tabs while the bar has the focus.
+//
+// `tree(roots, children, key) { (it) => row }` is a list (ui/list.my)
+// whose items are the nodes shown: a root, and the children of a node
+// that is expanded, indented under it with a disclosure mark. `children`
+// is called only for expanded nodes and for the rows built (to know
+// whether to draw the mark), so a tree of 100,000 nodes costs what its
+// expanded part does. Expansion is the element's own state, or a
+// binding's of the keys expanded (`.expansion(b)`); the disclosure mark
+// toggles a node, and on a focused tree with a selection the right arrow
+// expands (then goes to the first child), the left collapses (then goes
+// to the parent), Enter and Space toggle.
+//
+// The core asks this module as it asks ui/dnd.my: `Matcher.pane_look`,
+// `Engine.pane_size`, `Engine.place_pane`, `Interaction.pane_event`; a
+// list asks `Matcher.tree_spec` and `Engine.note_tree`. What it keeps is
+// `PaneWorld`, lent with the scroll views' state (`ScrollWorld.panes`).
+
+from std.window import Event, Key, Modifiers
+from .geometry import Rect, Point, Size, Proposal, INFINITY, rect, size, num
+from .theme import Color
+from .view import View, Kind, Env, Role, Action, Axis, view_of, vstack, hstack, text, rectangle, empty, divider, spacer
+from .binding import Binding
+from .layout import Engine, Node, Handler, Op, Outline
+from .element import Matcher, flatten
+from .events import Interaction, find
+from .controls import Part, part
+from .list import ListSpec
+
+// ---- what a program sees ------------------------------------------------
+
+// What a split keeps when its size changes: the panes' proportion, the
+// leading pane's size, or the trailing pane's.
+#derive(Eq, Hash)
+pub enum SplitKeep { Ratio, Leading, Trailing }
+
+// A tab's state, for its look: its title, whether it is the one selected,
+// the pointer over it or pressing it, the bar focused.
+#derive(Eq)
+pub struct TabState {
+    title: str,
+    selected: bool,
+    hovered: bool,
+    pressed: bool,
+    focused: bool,
+}
+
+// A tab: the value the selection takes, its title, and its content, made
+// only while it is selected.
+pub struct TabItem<T> {
+    value: T,
+    title: str,
+    content: () -> View,
+}
+
+// ---- the kinds this module adds (`Kind.Pane`; internal) ------------------
+
+pub struct SplitSpec {
+    axis: Axis,
+    at: float,
+    keep: SplitKeep,
+    bound: bool,
+    value: float,
+    set: (float) -> Action,
+}
+
+pub struct TabBarSpec {
+    titles: [str],
+    selected: int,
+    choose: [Action],
+    style: (TabState) -> View,
+}
+
+pub struct TabSpec {
+    title: str,
+    selected: bool,
+    focused: bool,
+    action: Action,
+    style: (TabState) -> View,
+}
+
+pub enum PaneKind {
+    Split(SplitSpec)
+    Grip(Axis, float)
+    TabBar(TabBarSpec)
+    Tab(TabSpec)
+    Disclosure(str, bool)
+}
+
+pub fun pane_tag(p: PaneKind) -> str {
+    return match p {
+        Split(_) => "split"
+        Grip(_, _) => "splitter"
+        TabBar(_) => "tablist"
+        Tab(_) => "tab"
+        Disclosure(_, _) => "disclosure"
+    }
+}
+
+// A tree's settings (in a list's `ListSpec.tree`; internal): how to list
+// the nodes shown for a set of expanded keys, the binding's keys and
+// action if it has one, and what the matcher made for this frame.
+pub struct TreeSpec {
+    flatten: ([str: bool]) -> TreeRows,
+    bound: Option<[str]>,
+    set: Option<([str]) -> Action>,
+    rows: Option<TreeRows>,
+    open: [str],
+}
+
+// The nodes a tree shows, in order (internal): how many, each one's key,
+// depth, parent's index (-1 for a root), whether it has children, its
+// row's view; the index of a key.
+pub struct TreeRows {
+    count: int,
+    key_at: (int) -> str,
+    depth_at: (int) -> int,
+    parent_at: (int) -> int,
+    has_kids: (int) -> bool,
+    build: (int) -> View,
+    find: (str) -> int,
+}
+
+// ---- views --------------------------------------------------------------
+
+// Two panes side by side (`.Vertical`: one over the other) with a divider
+// between them, the leading one `at` of the way (`keep: .Ratio`, 0 to 1)
+// or `at` points (`.Leading`: the leading pane's size, `.Trailing`: the
+// trailing's).
+pub fun split(axis: Axis = Axis.Horizontal, at: float = 0.5, keep: SplitKeep = SplitKeep.Ratio, children: [View] = []) -> View {
+    return view_of(Kind.Pane(PaneKind.Split(SplitSpec { axis: axis, at: at, keep: keep, bound: false, value: at,
+                                                        set: (x: float) => Action { fire: async () => {} } }), children))
+}
+
+// A tab of `tabs`: its value, its title, its content.
+pub fun tab<T>(value: T, title: str, content: () -> View) -> TabItem<T> {
+    return TabItem { value: value, title: title, content: content }
+}
+
+// A tab bar over the selected tab's content; a tab chosen sets the
+// binding's value.
+pub fun tabs<T: Eq>(selection: Binding<T>, children: [TabItem<T>]) -> View {
+    var titles: [str] = []
+    var choose: [Action] = []
+    var at = -1
+    let set = selection.set
+    for i in 0..children.len() {
+        titles.push(children[i].title)
+        choose.push(set(children[i].value))
+        if at < 0 && children[i].value == selection.value {
+            at = i
+        }
+    }
+    let bar = view_of(Kind.Pane(PaneKind.TabBar(TabBarSpec { titles: titles, selected: at, choose: choose, style: underlined_tab }), []))
+    var content = empty()
+    if at >= 0 {
+        let f = children[at].content
+        // keyed by its tab: another tab's content is a new element
+        content = f().key(f"tab {at}")
+    }
+    return vstack(spacing: 0, alignment: .Leading) {
+        bar
+        content.frame(max_width: INFINITY, max_height: INFINITY, alignment: .TopLeading)
+    }
+}
+
+// The default tab: its title, the secondary colour unless selected, over
+// a line in the accent colour while selected (the border colour while the
+// pointer is over it); ringed while the bar has the focus.
+pub fun underlined_tab(s: TabState) -> View {
+    let line = rectangle()
+        .foreground(if s.selected { Color.Accent } else if s.hovered { Color.Border } else { Color.Clear })
+        .frame(height: 2)
+    // the line under the title, as wide as it: a tab takes its own width
+    return text(s.title)
+        .foreground(if s.selected { Color.Text } else { Color.SecondaryText })
+        .padding(h: 12, v: 8)
+        .overlay(alignment: .Bottom) { line }
+        .border(if s.focused && s.selected { Color.Accent } else { Color.Clear }, width: 1)
+}
+
+// The roots of a tree and, under each node expanded, its children
+// (`children` is asked only then), a row each, keyed by `key`.
+pub fun tree<T, K: Format>(roots: [T], children: (T) -> [T], key: (T) -> K, row: (T) -> View) -> View {
+    let flat: ([str: bool]) -> TreeRows = (open) => {
+        var items: [T] = []
+        var keys: [str] = []
+        var depths: [int] = []
+        var parents: [int] = []
+        // depth first, without recursion: the stack holds what comes next
+        var stack: [(T, int, int)] = []
+        var r = roots.len()
+        while r > 0 {
+            r -= 1
+            stack.push((roots[r], 0, -1))
+        }
+        while stack.len() > 0 {
+            let (it, d, p) = stack.pop()
+            let k = f"{key(it)}"
+            let me = items.len()
+            items.push(it)
+            keys.push(k)
+            depths.push(d)
+            parents.push(p)
+            if open.contains(k) {
+                let kids = children(it)
+                var j = kids.len()
+                while j > 0 {
+                    j -= 1
+                    stack.push((kids[j], d + 1, me))
+                }
+            }
+        }
+        let n = items.len()
+        let find = (k: str) => {
+            for i in 0..n {
+                if keys[i] == k {
+                    return i
+                }
+            }
+            return -1
+        }
+        return TreeRows { count: n, key_at: (i: int) => keys[i], depth_at: (i: int) => depths[i], parent_at: (i: int) => parents[i],
+                          has_kids: (i: int) => children(items[i]).len() > 0, build: (i: int) => row(items[i]), find: find }
+    }
+    return tree_list(TreeSpec { flatten: flat, bound: None, set: None, rows: None, open: [] })
+}
+
+// A list whose rows the tree `t` makes (the matcher writes its closures).
+fun tree_list(t: TreeSpec) -> View {
+    let ls = ListSpec { count: 0, row_height: 0, measured: false, target: "", build: (i: int) => empty(), key_at: (i: int) => "", find: (k: str) => -1,
+                        selected: [], pick: None, multiple: false, separators: false, first: 0, reorder: None, tree: Some(t) }
+    return view_of(Kind.List(ls, []))
+}
+
+impl View {
+    // On a split: its position is the binding's (a proportion for
+    // `keep: .Ratio`, else points), and a move sets it.
+    fun split_position(self, b: Binding<float>) -> View {
+        var v = self
+        match self.kind {
+            Pane(p, kids) => {
+                match p {
+                    Split(s) => {
+                        var t = s
+                        t.bound = true
+                        t.value = b.value
+                        t.set = b.set
+                        v.kind = Kind.Pane(PaneKind.Split(t), kids)
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        return v
+    }
+
+    // On tabs: each tab's look is `f` of its state.
+    fun tab_style(self, f: (TabState) -> View) -> View {
+        var v = self
+        match self.kind {
+            Stack(st, kids) => {
+                if kids.len() > 0 {
+                    match kids[0].kind {
+                        Pane(p, inner) => {
+                            match p {
+                                TabBar(b) => {
+                                    var nb = b
+                                    nb.style = f
+                                    var bar = kids[0]
+                                    bar.kind = Kind.Pane(PaneKind.TabBar(nb), inner)
+                                    var out = kids
+                                    out[0] = bar
+                                    v.kind = Kind.Stack(st, out)
+                                }
+                                _ => {}
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+        return v
+    }
+
+    // On a tree: the nodes expanded are the binding's keys, and a node
+    // expanded or collapsed sets them.
+    fun expansion(self, b: Binding<[str]>) -> View {
+        var v = self
+        match self.kind {
+            List(s, rows) => {
+                if let Some(t) = s.tree {
+                    var ls = s
+                    var nt = t
+                    nt.bound = Some(b.value)
+                    nt.set = Some(b.set)
+                    ls.tree = Some(nt)
+                    v.kind = Kind.List(ls, rows)
+                }
+            }
+            _ => {}
+        }
+        return v
+    }
+}
+
+// ---- the state between frames (internal) ---------------------------------
+
+// A divider at the last layout: its split, the axis, what a resize keeps,
+// the position it started at, the length the panes share (`avail`), the
+// least and the most the leading pane may take, what it takes now, and
+// the binding's action if the split has one.
+pub struct GripInfo {
+    split: int,
+    axis: Axis,
+    keep: SplitKeep,
+    initial: float,
+    avail: float,
+    lo: float,
+    hi: float,
+    first: float,
+    set: Option<(float) -> Action>,
+}
+
+// A tree at the last layout: the keys expanded, the binding's action if
+// it has one, its rows.
+pub struct TreeInfo {
+    open: [str],
+    set: Option<([str]) -> Action>,
+    rows: TreeRows,
+}
+
+// What the panes keep (`ScrollWorld.panes`): the splits' positions by
+// element when no binding holds them, the dividers and the trees of the
+// last layout (and of the one under way), the divider held (grabbed at
+// `grab` points with its pane at `grab_first`), the divider last clicked
+// and when, and the trees' expanded keys by element.
+pub struct PaneWorld {
+    splits: [int: float],
+    grips: [int: GripInfo],
+    next_grips: [int: GripInfo],
+    trees: [int: TreeInfo],
+    next_trees: [int: TreeInfo],
+    held: int,
+    grab: float,
+    grab_first: float,
+    moved: bool,
+    clicked: int,
+    clicked_at: int64,
+    expanded: [int: [str]],
+}
+
+pub fun pane_world() -> PaneWorld {
+    return PaneWorld { splits: [:], grips: [:], next_grips: [:], trees: [:], next_trees: [:], held: 0, grab: 0.0,
+                       grab_first: 0.0, moved: false, clicked: 0, clicked_at: 0i64, expanded: [:] }
+}
+
+// A divider's width in points, and how far its hit area reaches past it
+// each side.
+const DIVIDER: float = 1.0
+const REACH: float = 4.0
+// A double click's time, ns.
+const DOUBLE_NS: int64 = 400000000
+// An arrow's step for a divider, in points.
+const STEP: float = 10.0
+// A tree's indentation a level, and its disclosure mark's size.
+const INDENT: int = 16
+const MARK: int = 14
+
+// The leading pane's length for a split's value `v`, sharing `avail`.
+#test(SplitKeep.Ratio, 0.25, 400.0)[100.0]
+#test(SplitKeep.Leading, 220.0, 400.0)[220.0]
+#test(SplitKeep.Trailing, 100.0, 400.0)[300.0]
+pub fun first_of(keep: SplitKeep, v: float, avail: float) -> float {
+    return match keep {
+        Ratio => v * avail
+        Leading => v
+        Trailing => avail - v
+    }
+}
+
+// A split's value for its leading pane's length `first`.
+#test(SplitKeep.Ratio, 100.0, 400.0)[0.25]
+#test(SplitKeep.Trailing, 300.0, 400.0)[100.0]
+pub fun value_of(keep: SplitKeep, first: float, avail: float) -> float {
+    return match keep {
+        Ratio => if avail > 0.0 { first / avail } else { 0.5 }
+        Leading => first
+        Trailing => avail - first
+    }
+}
+
+// ---- matching -------------------------------------------------------------
+
+impl Matcher {
+    // A split's panes clipped and its divider; a tab bar's tabs; a tab's
+    // look from its state.
+    fun pane_look(self, v: View, eid: int, e: Env) -> View {
+        match v.kind {
+            Pane(p, kids) => {
+                match p {
+                    Split(s) => {
+                        let panes = flatten(kids)
+                        if panes.len() < 2 {
+                            return v
+                        }
+                        let grip = view_of(Kind.Pane(PaneKind.Grip(s.axis, 0.0), []))
+                        return v.with_children([panes[0].clipped(), panes[1].clipped(), grip])
+                    }
+                    TabBar(b) => {
+                        let focused = self.marks.focused == eid
+                        var items: [View] = []
+                        for i in 0..b.titles.len() {
+                            items.push(view_of(Kind.Pane(PaneKind.Tab(TabSpec { title: b.titles[i], selected: i == b.selected, focused: focused,
+                                                                                 action: b.choose[i], style: b.style }), [])))
+                        }
+                        items.push(spacer())
+                        let row = hstack(spacing: 0, alignment: .Bottom, children: items)
+                        return v.with_children([vstack(spacing: 0, alignment: .Leading) {
+                            row
+                            divider()
+                        }])
+                    }
+                    Tab(t) => {
+                        let f = t.style
+                        return v.with_children([f(TabState { title: t.title, selected: t.selected, hovered: self.marks.hovered == eid,
+                                                             pressed: self.marks.pressed == eid, focused: t.focused })])
+                    }
+                    _ => { return v }
+                }
+            }
+            _ => { return v }
+        }
+    }
+
+    // A tree's list for this frame (from `list_rows`): its nodes shown for
+    // the keys expanded (the binding's, else the element's), each row
+    // indented with its disclosure mark.
+    fun tree_spec(self, given: ListSpec, eid: int) -> ListSpec {
+        let Some(t) = given.tree else {
+            return given
+        }
+        let open = match t.bound {
+            Some(ks) => ks
+            None => self.scroll.panes.expanded.get(eid).unwrap_or([])
+        }
+        var set: [str: bool] = [:]
+        for k in open {
+            set[k] = true
+        }
+        let f = t.flatten
+        let rows = f(set)
+        var s = given
+        s.count = rows.count
+        s.key_at = rows.key_at
+        s.find = rows.find
+        s.build = (i: int) => tree_row(rows, i, set)
+        var nt = t
+        nt.rows = Some(rows)
+        nt.open = open
+        s.tree = Some(nt)
+        return s
+    }
+}
+
+// The row `i` of a tree: indented by its depth, its disclosure mark (room
+// for one when it has no children), its view.
+fun tree_row(rows: TreeRows, i: int, open: [str: bool]) -> View {
+    let depth = rows.depth_at(i)
+    let k = rows.key_at(i)
+    let has = rows.has_kids(i)
+    let build = rows.build
+    let mark = if has { view_of(Kind.Pane(PaneKind.Disclosure(k, open.contains(k)), [])) } else { empty().frame(width: MARK, height: MARK) }
+    return hstack(spacing: 4) {
+        empty().frame(width: depth * INDENT, height: 1)
+        mark
+        build(i)
+        spacer()
+    }
+    .padding(h: 6, v: 0)
+}
+
+// ---- layout ---------------------------------------------------------------
+
+fun main_of(r: Rect, a: Axis) -> float {
+    return if a == Axis.Horizontal { r.width } else { r.height }
+}
+
+fun outline(r: Rect) -> Outline {
+    return Outline { rect: r, radius: 0.0, oval: false }
+}
+
+impl Engine {
+    fun pane_size(var self, p: PaneKind, kids: [View], e: Env, pr: Proposal) -> Size {
+        match p {
+            Split(_) => {
+                return size(match pr.width { Some(w) => w.min(INFINITY as float), None => 400.0 },
+                            match pr.height { Some(h) => h.min(INFINITY as float), None => 300.0 })
+            }
+            Grip(_, _) => { return size(0.0, 0.0) }
+            Disclosure(_, _) => { return size(MARK as float, MARK as float) }
+            _ => {
+                if kids.len() == 0 {
+                    return size(0.0, 0.0)
+                }
+                return self.size_of(kids[0], e, pr)
+            }
+        }
+    }
+
+    // A split, a divider, a tab bar, a tab or a disclosure mark placed in
+    // `r`, its children under the node `index`: what its node is.
+    fun place_pane(var self, v: View, p: PaneKind, kids: [View], e: Env, r: Rect, index: int, depth: int, clip: Rect) -> Part {
+        let th = e.theme
+        match p {
+            Split(s) => {
+                if kids.len() < 3 {
+                    for kid in kids {
+                        self.place(kid, e, r, index, depth, clip)
+                    }
+                    return part(Role.Group, "", "", Handler.Inert, false)
+                }
+                let horizontal = s.axis == Axis.Horizontal
+                let main = main_of(r, s.axis)
+                let avail = (main - DIVIDER).max(0.0)
+                let value = if s.bound { s.value } else { self.scroll.panes.splits.get(v.eid).unwrap_or(s.at) }
+                // the least each pane takes: its size for a proposal of none
+                let zero = if horizontal { Proposal { width: Some(0.0), height: Some(r.height) } } else { Proposal { width: Some(r.width), height: Some(0.0) } }
+                let za = self.size_of(kids[0], e, zero)
+                let zb = self.size_of(kids[1], e, zero)
+                let min_a = if horizontal { za.width } else { za.height }
+                let min_b = if horizontal { zb.width } else { zb.height }
+                let hi = (avail - min_b).max(min_a)
+                let first = (first_of(s.keep, value, avail).round()).clamp(min_a.min(hi), hi)
+                let a = if horizontal { rect(r.x, r.y, first, r.height) } else { rect(r.x, r.y, r.width, first) }
+                let line = if horizontal { rect(r.x + first, r.y, DIVIDER, r.height) } else { rect(r.x, r.y + first, r.width, DIVIDER) }
+                let b = if horizontal { rect(line.max_x(), r.y, r.max_x() - line.max_x(), r.height) } else { rect(r.x, line.max_y(), r.width, r.max_y() - line.max_y()) }
+                let zone = if horizontal { rect(line.x - REACH, r.y, DIVIDER + 2.0 * REACH, r.height) } else { rect(r.x, line.y - REACH, r.width, DIVIDER + 2.0 * REACH) }
+                self.place(kids[0], e, a, index, depth, clip)
+                self.place(kids[1], e, b, index, depth, clip)
+                var grip = kids[2]
+                grip.kind = Kind.Pane(PaneKind.Grip(s.axis, first), [])
+                self.place(grip, e, zone, index, depth, clip)
+                let set: Option<(float) -> Action> = if s.bound { Some(s.set) } else { None }
+                self.scroll.panes.next_grips[grip.eid] = GripInfo { split: v.eid, axis: s.axis, keep: s.keep, initial: s.at, avail: avail,
+                                                                    lo: min_a.min(hi), hi: hi, first: first, set: set }
+                return part(Role.Group, "", "", Handler.Inert, false)
+            }
+            Grip(axis, first) => {
+                var out = part(Role.Separator, "", num(first), Handler.Inert, true)
+                let hot = self.focused == v.eid || self.scroll.panes.held == v.eid
+                let line = if axis == Axis.Horizontal { rect(r.x + REACH, r.y, DIVIDER, r.height) } else { rect(r.x, r.y + REACH, r.width, DIVIDER) }
+                if !e.hidden {
+                    let wide = if hot { if axis == Axis.Horizontal { rect(line.x - 1.0, line.y, 3.0, line.height) } else { rect(line.x, line.y - 1.0, line.width, 3.0) } } else { line }
+                    out.ops.push(Op.Fill(outline(wide), th.color(if hot { Color.Accent } else { Color.Separator })))
+                }
+                return out
+            }
+            TabBar(b) => {
+                for kid in kids {
+                    self.place(kid, e, r, index, depth, clip)
+                }
+                let chosen = if b.selected >= 0 && b.selected < b.titles.len() { b.titles[b.selected] } else { "" }
+                return part(Role.TabList, "", chosen, Handler.Keys(tab_keys(b)), true)
+            }
+            Tab(t) => {
+                for kid in kids {
+                    self.place(kid, e, r, index, depth, clip)
+                }
+                return part(Role.Tab, t.title, if t.selected { "selected" } else { "" }, Handler.Tap(t.action), false)
+            }
+            Disclosure(k, open) => {
+                var out = part(Role.Group, k, if open { "expanded" } else { "collapsed" }, Handler.Inert, false)
+                if !e.hidden {
+                    let c = r.center()
+                    let d = (r.width.min(r.height)) * 0.22
+                    let pts = if open {
+                        [Point { x: c.x - d * 1.4, y: c.y - d * 0.7 }, Point { x: c.x, y: c.y + d * 0.7 }, Point { x: c.x + d * 1.4, y: c.y - d * 0.7 }]
+                    } else {
+                        [Point { x: c.x - d * 0.7, y: c.y - d * 1.4 }, Point { x: c.x + d * 0.7, y: c.y }, Point { x: c.x - d * 0.7, y: c.y + d * 1.4 }]
+                    }
+                    out.ops.push(Op.Lines(pts, 1.5, th.color(Color.SecondaryText)))
+                }
+                return out
+            }
+        }
+    }
+
+    // A tree's rows and keys noted for the events (from `place_list`).
+    fun note_tree(var self, eid: int, spec: ListSpec) {
+        if let Some(t) = spec.tree {
+            if let Some(rows) = t.rows {
+                self.scroll.panes.next_trees[eid] = TreeInfo { open: t.open, set: t.set, rows: rows }
+            }
+        }
+    }
+
+    // The dividers and trees written become the current ones (at the end
+    // of a layout).
+    fun panes_settled(var self) {
+        self.scroll.panes.grips = self.scroll.panes.next_grips
+        self.scroll.panes.trees = self.scroll.panes.next_trees
+        self.scroll.panes.next_grips = [:]
+        self.scroll.panes.next_trees = [:]
+    }
+}
+
+// What a tab bar does with a key: an arrow chooses the tab beside, Home
+// and End the first and the last.
+fun tab_keys(b: TabBarSpec) -> (Key, Modifiers) -> [Action] {
+    let n = b.titles.len()
+    let choose = b.choose
+    let at = b.selected
+    return (k: Key, m: Modifiers) => {
+        let to = match k {
+            Left | Up => (at - 1).max(0)
+            Right | Down => (at + 1).min(n - 1)
+            Home => 0
+            End => n - 1
+            _ => at
+        }
+        return if to != at && to >= 0 && to < n { [choose[to]] } else { [] }
+    }
+}
+
+// ---- events -----------------------------------------------------------------
+
+impl Interaction {
+    // What the panes make of the event `e` before the rest of the tree sees
+    // it: a press on a divider holds it (twice quickly: puts it back), a
+    // move drags it, the arrows move a focused one; a press on a
+    // disclosure mark toggles its node, and a focused tree's keys. None:
+    // the event goes on to the tree.
+    fun pane_event(var self, nodes: [Node], e: Event, k: float) -> Option<[Action]> {
+        let none: [Action] = []
+        match e {
+            PointerButton(Left, true, px, py) => {
+                let x = px / k
+                let y = py / k
+                let g = self.grip_at(nodes, x, y)
+                if g > 0 {
+                    let Some(info) = self.scroll.panes.grips.get(g) else {
+                        return None
+                    }
+                    let m = self.marks
+                    self.mark(0, m.hovered, g)
+                    self.capture = 0
+                    if self.scroll.panes.clicked == g && self.now - self.scroll.panes.clicked_at < DOUBLE_NS {
+                        self.scroll.panes.clicked = 0
+                        return Some(self.move_grip(info, first_of(info.keep, info.initial, info.avail)))
+                    }
+                    self.scroll.panes.held = g
+                    self.scroll.panes.grab = if info.axis == Axis.Horizontal { x } else { y }
+                    self.scroll.panes.grab_first = info.first
+                    self.scroll.panes.moved = false
+                    self.changed = true
+                    return Some(none)
+                }
+                return self.disclosure_press(nodes, x, y)
+            }
+            PointerMove(px, py) => {
+                let held = self.scroll.panes.held
+                if held == 0 {
+                    return None
+                }
+                let Some(info) = self.scroll.panes.grips.get(held) else {
+                    return None
+                }
+                let at = if info.axis == Axis.Horizontal { px / k } else { py / k }
+                self.scroll.panes.moved = true
+                return Some(self.move_grip(info, self.scroll.panes.grab_first + at - self.scroll.panes.grab))
+            }
+            PointerButton(Left, false, _, _) => {
+                let held = self.scroll.panes.held
+                if held == 0 {
+                    return None
+                }
+                self.scroll.panes.held = 0
+                // a click without a move: the first of a double click
+                if !self.scroll.panes.moved {
+                    self.scroll.panes.clicked = held
+                    self.scroll.panes.clicked_at = self.now
+                }
+                self.changed = true
+                return Some(none)
+            }
+            Key(key, mods, true) => {
+                let focused = self.marks.focused
+                let i = find(nodes, focused)
+                if i < 0 || nodes[i].disabled {
+                    return None
+                }
+                if let Some(info) = self.scroll.panes.grips.get(focused) {
+                    let to = match key {
+                        Left | Up => info.first - STEP
+                        Right | Down => info.first + STEP
+                        Home => info.lo
+                        End => info.hi
+                        Enter => first_of(info.keep, info.initial, info.avail)
+                        _ => -1.0
+                    }
+                    if to < 0.0 {
+                        return None
+                    }
+                    return Some(self.move_grip(info, to))
+                }
+                if self.scroll.panes.trees.contains(focused) {
+                    return self.tree_key(focused, key)
+                }
+                return None
+            }
+            Focus(false) => {
+                self.scroll.panes.held = 0
+                return None
+            }
+            _ => { return None }
+        }
+    }
+
+    // Before the layers (which use up a press on what takes no input inside
+    // them): a divider held takes the pointer; a press on a divider or a
+    // disclosure mark inside the top layer (or anywhere when none is open)
+    // is the panes'. None: the event goes on.
+    fun pane_held(var self, nodes: [Node], e: Event, k: float) -> Option<[Action]> {
+        if self.scroll.panes.held > 0 {
+            return self.pane_event(nodes, e, k)
+        }
+        if let PointerButton(Left, true, px, py) = e {
+            if self.grip_at(nodes, px / k, py / k) > 0 {
+                return self.pane_event(nodes, e, k)
+            }
+            return self.disclosure_press(nodes, px / k, py / k)
+        }
+        return None
+    }
+
+    // The divider under `(x, y)` points (its reach) inside the top layer
+    // when one is open, or 0.
+    fun grip_at(self, nodes: [Node], x: float, y: float) -> int {
+        var i = nodes.len()
+        while i > 0 {
+            i -= 1
+            let n = nodes[i]
+            if !n.hidden && !n.disabled && self.scroll.panes.grips.contains(n.eid) && n.rect.contains(x, y) && n.clip.contains(x, y) {
+                let (lo, hi) = self.source_bounds(nodes.len())
+                return if i >= lo && i <= hi { n.eid } else { 0 }
+            }
+        }
+        return 0
+    }
+
+    // The divider `info` moved so its leading pane takes `first` points,
+    // within its bounds: the binding's action, or the element's state.
+    fun move_grip(var self, info: GripInfo, first: float) -> [Action] {
+        let to = first.round().clamp(info.lo, info.hi)
+        let v = value_of(info.keep, to, info.avail)
+        self.changed = true
+        match info.set {
+            Some(f) => { return [f(v)] }
+            None => {
+                self.scroll.panes.splits[info.split] = v
+                return []
+            }
+        }
+    }
+
+    // A press on a disclosure mark: its node toggled. None: not on one.
+    fun disclosure_press(var self, nodes: [Node], x: float, y: float) -> Option<[Action]> {
+        var i = nodes.len()
+        while i > 0 {
+            i -= 1
+            let n = nodes[i]
+            if n.tag == "disclosure" && !n.hidden && !n.disabled && n.rect.outset(4.0).contains(x, y) && n.clip.contains(x, y) {
+                let (lo, hi) = self.source_bounds(nodes.len())
+                if i < lo || i > hi {
+                    return None
+                }
+                // its tree: the nearest list around it that is one
+                var p = n.parent
+                while p >= 0 {
+                    if self.scroll.panes.trees.contains(nodes[p].eid) {
+                        return Some(self.toggle(nodes[p].eid, n.label, n.value != "expanded"))
+                    }
+                    p = nodes[p].parent
+                }
+                return None
+            }
+        }
+        return None
+    }
+
+    // The node `key` of the tree `tree` expanded (`open`) or collapsed.
+    fun toggle(var self, tree: int, key: str, open: bool) -> [Action] {
+        let Some(t) = self.scroll.panes.trees.get(tree) else {
+            return []
+        }
+        var keys = t.open.filter((s) => s != key)
+        if open {
+            keys.push(key)
+        }
+        self.changed = true
+        match t.set {
+            Some(f) => { return [f(keys)] }
+            None => {
+                self.scroll.panes.expanded[tree] = keys
+                return []
+            }
+        }
+    }
+
+    // A key on the focused tree `eid` with a selection: right expands, then
+    // goes to the first child; left collapses, then goes to the parent;
+    // Enter and Space toggle. None: a key it doesn't take.
+    fun tree_key(var self, eid: int, key: Key) -> Option<[Action]> {
+        let Some(t) = self.scroll.panes.trees.get(eid) else {
+            return None
+        }
+        let Some(info) = self.scroll.lists.get(eid) else {
+            return None
+        }
+        if info.selected.len() == 0 {
+            return None
+        }
+        let rows = t.rows
+        let find = rows.find
+        let i = find(info.selected[^1])
+        if i < 0 {
+            return None
+        }
+        let k = rows.key_at(i)
+        let has = rows.has_kids(i)
+        let open = t.open.contains(k)
+        match key {
+            Right => {
+                if has && !open {
+                    return Some(self.toggle(eid, k, true))
+                }
+                if has && i + 1 < rows.count {
+                    return Some(self.pick_row(eid, info, i + 1, false, false))
+                }
+                return Some([])
+            }
+            Left => {
+                if has && open {
+                    return Some(self.toggle(eid, k, false))
+                }
+                let p = rows.parent_at(i)
+                if p >= 0 {
+                    return Some(self.pick_row(eid, info, p, false, false))
+                }
+                return Some([])
+            }
+            Enter | Char(' ') => {
+                if has {
+                    return Some(self.toggle(eid, k, !open))
+                }
+                return Some([])
+            }
+            _ => { return None }
+        }
+    }
+}

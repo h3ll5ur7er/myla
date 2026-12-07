@@ -1,0 +1,188 @@
+// Editing without a display: the pictures of MYLA-1307 for people who
+// follow by pictures (a task rendered, the status menu open, the source
+// beside its rendering with unsaved changes, the question before leaving)
+// and its measurements (a keystroke in a 500-line task's source, split
+// into the event and update, the rebuild and the paint; the rendering
+// following after the pause; a save). Both work on the repository given,
+// and write to it only below `tasks/` for the measurement's own task:
+// give them a copy.
+
+import std.fs as fs
+import std.path as path
+import std.png as png
+import std.time as time
+import std.window as window
+from std.window import Event, modifiers
+import ui
+from ui import TestApp, by, Role
+from app.model import App, Msg
+from app.headless import driver, spread
+from app.watch import look
+from app.commands import Do
+import views.wiki_tree as wiki_tree
+import views.editor as editor
+
+pub fun ctrl() -> window.Modifiers {
+    return modifiers(false, true, false, false)
+}
+
+// The driver on `root` at 1280 by 800 points, scale 2, the task `open`
+// opened, after a first frame and a resize (MYLA-1322).
+pub async fun window_on(root: str, open: str) -> Result<TestApp<App, Msg, ()>, str> {
+    var t = driver(root, open, 1280, 800, 2.0)?
+    let first = t.picture()
+    await t.send(Event.Resize(2560, 1600, 2.0))
+    return Ok(t)
+}
+
+fun write(t: TestApp<App, Msg, ()>, out: str) -> Result<(), str> {
+    var a = t
+    return match fs.write_bytes(out, png.encode(a.picture())) {
+        Ok(()) => Ok(())
+        Err(e) => Err(f"{out}: {e}")
+    }
+}
+
+// The nine pictures of editing the task `open` at `root` (whose file gets
+// a line, as someone else would write it: give it a copy), written to the
+// folder `dir` as `edit-<n>-<what>.png`, in the font the tools carry (as
+// the window draws) or the test font (`test_font`); the files written.
+pub async fun edit_pictures(root: str, open: str, dir: str, test_font: bool) -> Result<[str], str> {
+    var names: [str] = []
+    var t = (await window_on(root, open))?
+    if !test_font {
+        t = t.typeface(ui.carried())
+        await t.send(Event.Resize(2560, 1600, 2.0))
+    }
+    let rendered = path.join(dir, "edit-1-rendered.png")
+    write(t, rendered)?
+    names.push(rendered)
+    await t.press(by.id("status-menu"))
+    let menu = path.join(dir, "edit-2-status-menu.png")
+    write(t, menu)?
+    names.push(menu)
+    await t.key(.Escape)
+    await t.press(by.id("mode"))
+    await t.press(by.within(by.role(Role.Menu), by.label("Both")))
+    await t.press(by.role(Role.TextArea))
+    await t.key(.End, ctrl())
+    await t.send(Event.Text("A line typed and not saved yet."))
+    await t.settle()
+    let both = path.join(dir, "edit-3-source-beside-rendering-unsaved.png")
+    write(t, both)?
+    names.push(both)
+    await t.press(by.id("close"))
+    let asking = path.join(dir, "edit-4-leaving-asks.png")
+    write(t, asking)?
+    names.push(asking)
+    await t.key(.Escape)
+    // the pane as wide as Both makes it, the editor scrolled to its top
+    await t.press(by.role(Role.TextArea))
+    await t.key(.Home, ctrl())
+    names.push(path.join(dir, "edit-5-both-wide.png"))
+    write(t, names[^1])?
+    // someone else's line written to the file (this is a copy): the app's
+    // look finds it under the unsaved edits
+    let m = t.model()
+    let rel = m.open
+    let theirs = fs.read_to_string(path.join(root, rel)).unwrap_or("") + "A line someone else wrote.\n"
+    if let Err(e) = fs.write_to_file(path.join(root, rel), theirs) {
+        return Err(f"{rel}: {e}")
+    }
+    t.rt.apply(Msg.Looked(look(root, m.files, m.stamps)))
+    await t.press(by.id("compare"))
+    names.push(path.join(dir, "edit-6-conflict-banner.png"))
+    write(t, names[^1])?
+    await t.press(by.id("theirs"))
+    await t.key(.Char('n'), ctrl())
+    await t.type_into(by.id("new-title"), "Fold the wiki's tree by default")
+    names.push(path.join(dir, "edit-7-new-task-dialog.png"))
+    write(t, names[^1])?
+    await t.press(by.id("new-cancel"))
+    t.rt.apply(Msg.Tree(wiki_tree.Msg.Open("Architecture/UI")))
+    await t.settle()
+    names.push(path.join(dir, "edit-8-wiki-tree-and-page.png"))
+    write(t, names[^1])?
+    t.rt.apply(Msg.Do(Do.ShowBoard))
+    t.rt.apply(Msg.Do(Do.Dark))
+    t.rt.apply(Msg.Do(Do.ShowAs(editor.Mode.Source)))
+    await t.press(by.role(Role.TextArea))
+    await t.key(.End, ctrl())
+    await t.send(Event.Text("Typed in the dark."))
+    names.push(path.join(dir, "edit-9-dark.png"))
+    write(t, names[^1])?
+    return Ok(names)
+}
+
+// A task of `n` lines of prose and boxes, for the measurement.
+pub fun long_task(id: str, n: int) -> str {
+    var sb = StringBuilder()
+    sb.append(f"---\nid: {id}\ntitle: A long task to measure typing in\nstatus: todo\n---\n")
+    for i in 0..n {
+        if i % 10 == 9 {
+            sb.append(f"- [ ] box {i}: a checklist item for [[Home]]\n")
+        } else if i % 10 == 0 {
+            // a paragraph ends, and every fifth one a section
+            sb.append(if i % 50 == 0 { f"\n## Section {i}\n" } else { "\n" })
+        } else {
+            sb.append(f"Line {i} of prose, with **strong** words, `code` and a link to [[Home]] in the middle of it.\n")
+        }
+    }
+    return sb.build()
+}
+
+// The measurements of typing into a 500-line task at `root` (which gets
+// the task's file), natively: each keystroke's event and update, the
+// rebuild (body, matching, layout) and the paint, with the source alone
+// and beside its rendering; the rendering following after the pause; a
+// save. Lines of text.
+pub async fun measure_editing(root: str) -> Result<[str], str> {
+    let rel = "tasks/MYLA-99999.md"
+    let text = long_task("MYLA-99999", 500)
+    if let Err(e) = fs.write_to_file(path.join(root, rel), text) {
+        return Err(f"{rel}: {e}")
+    }
+    var out = [f"a task of {text.lines().len()} lines, {text.len()} bytes, at 1280x800 points, scale 2"]
+    for mode in ["Source", "Both"] {
+        var t = (await window_on(root, rel))?
+        await t.press(by.id("mode"))
+        await t.press(by.within(by.role(Role.Menu), by.label(mode)))
+        await t.press(by.role(Role.TextArea))
+        // the middle of the text: a page down at a time from the start
+        await t.key(.Home, ctrl())
+        for _ in 0..12 {
+            await t.key(.PageDown)
+        }
+        await t.key(.End)
+        let f0 = t.picture()
+        var ev: [int64] = []
+        var rb: [int64] = []
+        var pt: [int64] = []
+        for i in 0..20 {
+            let t0 = time.now()
+            await t.send(Event.Text("x"))
+            ev.push(t0.elapsed().as_micros())
+            let t1 = time.now()
+            t.rt.rebuild()
+            rb.push(t1.elapsed().as_micros())
+            if i == 10 {
+                for r in t.rt.damage {
+                    out.push(f"{mode}: a keystroke damages {r.w}x{r.h} pixels at {r.x},{r.y}")
+                }
+            }
+            let t2 = time.now()
+            let f = t.picture()
+            pt.push(t2.elapsed().as_micros())
+        }
+        out.push(f"{mode}: a keystroke's event and update {spread(ev)} ms, rebuild {spread(rb)} ms, paint {spread(pt)} ms")
+        let t3 = time.now()
+        await t.settle()
+        let f1 = t.picture()
+        out.push(f"{mode}: the pause over, the rendering and the frame {t3.elapsed().as_millis() - 300i64} ms beyond the 300 ms pause")
+        let t4 = time.now()
+        await t.key(.Char('s'), ctrl())
+        await t.settle()
+        out.push(f"{mode}: ctrl+s to saved ({t.model().pane.editor.news}): {t4.elapsed().as_micros() / 1000i64}.{t4.elapsed().as_micros() % 1000i64 / 100i64} ms")
+    }
+    return Ok(out)
+}

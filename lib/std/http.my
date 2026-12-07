@@ -36,7 +36,7 @@
 import std.net as net
 from std.net import TcpStream, TcpListener, SocketAddr, IpAddr
 from std.ioerror import IoError, io_error_name, from_cause, WOULD_BLOCK
-from std.io import Read, Write
+from std.io import Read, Write, eprint
 import std.url as url_m
 import std.compress as compress
 from std.compress import CompressError
@@ -48,6 +48,7 @@ import std.list as list_m
 import std.option as option_m
 import std.json as json_m
 import std.fs as fs_m
+import std.path_style as style_m
 import std.num as num_m
 
 // --- errors --------------------------------------------------------------------------
@@ -808,6 +809,7 @@ impl Request {
     // (D184).
     #test(request("GET", "/"), -1, 5)[panic("with_limits: header_bytes -1 is negative")]
     #test(request("GET", "/"), 5, -2)[panic("with_limits: body_bytes -2 is negative")]
+    #track_caller
     fun with_limits(self, header_bytes: int, body_bytes: int) -> Request {
         if header_bytes < 0 {
             panic(f"with_limits: header_bytes {header_bytes} is negative")
@@ -905,7 +907,9 @@ impl Request {
 
 // An HTTP response: the status, its reason phrase, the version, headers,
 // the body and the trailers of a chunked one. The client sets `url` to the
-// URL it came from, after the redirects.
+// URL it came from, after the redirects. A body sent from a file
+// (`static_files`, D260) is `file`, its path, with `body` empty: the server
+// sends the file as it reads it, and `text()` and `bytes()` read it.
 #derive(Eq)
 pub struct Response {
     status: int,
@@ -915,11 +919,12 @@ pub struct Response {
     body: str,
     trailers: Headers,
     url: str,
+    file: str,
 }
 
 // A response with the status `status`, its standard reason phrase, and
 // the body `body`; the server adds the framing (`Content-Length`).
-#test(200, "hi")[Response { status: 200, reason: "OK", version: "HTTP/1.1", headers: Headers { items: [] }, body: "hi", trailers: Headers { items: [] }, url: "" }]
+#test(200, "hi")[Response { status: 200, reason: "OK", version: "HTTP/1.1", headers: Headers { items: [] }, body: "hi", trailers: Headers { items: [] }, url: "", file: "" }]
 pub fun response(status: int, body: str) -> Response {
     return Response {
         status: status,
@@ -929,6 +934,7 @@ pub fun response(status: int, body: str) -> Response {
         body: body,
         trailers: headers(),
         url: "",
+        file: "",
     }
 }
 
@@ -961,17 +967,33 @@ impl Response {
     }
 
     // The body as UTF-8 text: valid text as it is, each byte that isn't
-    // valid UTF-8 replaced by U+FFFD.
+    // valid UTF-8 replaced by U+FFFD. A file's is read (none when it can't
+    // be).
     #test(response(200, "caf\u{E9}"))["café"]
     fun text(self) -> str {
-        return lossy_utf8(self.body)
+        return lossy_utf8(read_in(self).body)
     }
 
-    // The body's bytes.
+    // The body's bytes, a file's read.
     #test(response(200, "hi"))[[104u8, 105u8]]
     fun bytes(self) -> [uint8] {
-        return bytes_m.from_str(self.body)
+        return bytes_m.from_str(read_in(self).body)
     }
+}
+
+// `r` with the file its body is sent from (`r.file`) read into `body`, ""
+// when it can't be read.
+fun read_in(r: Response) -> Response {
+    if r.file == "" {
+        return r
+    }
+    var c = r
+    c.body = match fs_m.read_bytes(r.file) {
+        Ok(b) => bytes_m.to_str(b),
+        Err(_) => "",
+    }
+    c.file = ""
+    return c
 }
 
 // --- the parser ----------------------------------------------------------------------
@@ -1429,6 +1451,7 @@ impl Parser {
             body: self.body.build(),
             trailers: self.trailers,
             url: "",
+            file: "",
         }
     }
 }
@@ -1683,9 +1706,11 @@ fun response_parts(r: Response, head_only: bool, close: bool, keep_10: bool, chu
         return Err(HttpError.BadStartLine)
     }
     let quiet = no_body_status(r.status)
-    let chunk = !quiet && !head_only && chunk_ok && r.trailers.len() > 0
+    // a file's body is sent after the head, `opened_file` its length
+    let from_file = r.file != ""
+    let chunk = !quiet && !head_only && chunk_ok && r.trailers.len() > 0 && !from_file
     var h = r.headers
-    if !(head_only && h.has("Content-Length")) {
+    if !((head_only || from_file) && h.has("Content-Length")) {
         h.remove("Content-Length")
     }
     h.remove("Transfer-Encoding")
@@ -1728,7 +1753,7 @@ fun response_parts(r: Response, head_only: bool, close: bool, keep_10: bool, chu
 // `Transfer-Encoding: chunked` and the trailers when `r` has trailers;
 // then the body.
 pub fun format_response(r: Response) -> Result<str, HttpError> {
-    let p = response_parts(r, false, false, false, true)?
+    let p = response_parts(read_in(r), false, false, false, true)?
     return Ok(p.0 + p.1)
 }
 
@@ -2528,8 +2553,9 @@ pub async fun post_async(url: str, body: str) -> Result<Response, HttpError> {
 
 // How a server serves: how many requests at once (`workers`, each a task),
 // how many connections it keeps open between their requests at most
-// (`max_connections`, negative: no limit; past it, the one whose time runs
-// out first is closed for a new one), how many requests before it stops
+// (`max_connections`, negative: no limit; past it, the one that has waited
+// longest since it last got on is closed for a new one), how many requests
+// before it stops
 // (negative: no limit), the limits of a request's head and body, and its
 // time limits, in milliseconds, each negative for none (MYLA-422):
 // - `keep_alive_ms`: how long after it was accepted a connection takes
@@ -2547,9 +2573,14 @@ pub async fun post_async(url: str, body: str) -> Result<Response, HttpError> {
 // A connection waiting for its next request (its first too) is parked on
 // the reactor with no task and holds no worker (MYLA-468), and so is one
 // whose request has begun and waits for more of it, its parser kept
-// (MYLA-549); a keeper task closes those whose time runs out (a request
-// begun answered 408), and a wait while a response is sent has its time
-// limit. The handler's own time isn't limited.
+// (MYLA-549), the bodies so kept within `workers` times `max_body_bytes`
+// (past it 503, MYLA-794), and so is one whose response its socket didn't
+// take at once, until it takes more (MYLA-833), the bytes so kept within
+// `workers` times `max_body_bytes` too (past it the worker sends the
+// response itself, within `write_ms`, but for the last worker that
+// doesn't, which parks it within twice that, MYLA-927); a
+// keeper task closes those whose time runs out (a request begun answered
+// 408). The handler's own time isn't limited.
 pub struct ServerOptions {
     workers: int,
     max_connections: int,
@@ -2590,18 +2621,30 @@ actor Tally {
 }
 
 impl Tally {
-    // A request may be served (one more taken), unless the limit is reached.
-    fun take(var self) -> bool {
+    // Whether a request may be served (TAKEN, one more taken), not (TAKE_NONE:
+    // the limit reached) or not yet (TAKE_LATER: the requests being answered
+    // would reach it, if each answer is sent).
+    fun take(var self) -> int {
+        if self.limit >= 0 && self.served >= self.limit {
+            return TAKE_NONE
+        }
         if self.limit >= 0 && self.taken >= self.limit {
-            return false
+            return TAKE_LATER
         }
         self.taken += 1
-        return true
+        return TAKEN
     }
 
-    // A request taken was answered.
-    fun answered(var self) {
-        self.served += 1
+    // A request taken was answered (`sent`), or its answer couldn't be
+    // sent, the connection closed under it: no answer, so it is given back
+    // (MYLA-863: counted, it stopped `serve_n` one request early, and the
+    // client's last one, sent again on a new connection, had no server).
+    fun answered(var self, sent: bool) {
+        if sent {
+            self.served += 1
+        } else {
+            self.taken -= 1
+        }
     }
 
     // A worker stopped.
@@ -2618,6 +2661,30 @@ impl Tally {
     fun count(self) -> int {
         return self.served
     }
+}
+
+// What `Tally.take` gives.
+const TAKEN: int = 0
+const TAKE_NONE: int = 1
+const TAKE_LATER: int = 2
+
+// Whether a request may be served under the limit `tally` counts: once
+// the requests answered and those being answered leave room for it, or
+// those being answered have been (an answer that couldn't be sent gives
+// its room back, MYLA-863); not when the limit is reached or the task is
+// cancelled.
+async fun taken(tally: Tally) -> bool {
+    while true {
+        let t = await tally.take()
+        if t != TAKE_LATER {
+            return t == TAKEN
+        }
+        if task.cancelled() {
+            return false
+        }
+        await task.sleep(1)
+    }
+    unreachable()
 }
 
 // The status a request that failed so is answered with.
@@ -2692,17 +2759,19 @@ fun earliest(a: int64, b: int64) -> int64 {
 }
 
 // How often the keeper looks for connections whose time ran out: a quarter
-// of the shortest of `idle_ms`, `keep_alive_ms` and `read_ms` (a request
-// begun waits parked too, MYLA-549), from 10 ms to a second (negative:
-// none limits a parked connection, no keeper).
+// of the shortest of `idle_ms`, `keep_alive_ms`, `read_ms` and `write_ms`
+// (a request begun waits parked too, MYLA-549, and a response being sent,
+// MYLA-833), from 10 ms to a second (negative: none limits a parked
+// connection, no keeper).
 #test(ServerOptions { workers: 1, max_connections: 1, max_requests: -1, max_header_bytes: 1, max_body_bytes: 1, keep_alive_ms: 60000, idle_ms: 5000, read_ms: 20000, write_ms: 30000 })[1000]
 #test(ServerOptions { workers: 1, max_connections: 1, max_requests: -1, max_header_bytes: 1, max_body_bytes: 1, keep_alive_ms: -1, idle_ms: 300, read_ms: -1, write_ms: 1000 })[75]
 #test(ServerOptions { workers: 1, max_connections: 1, max_requests: -1, max_header_bytes: 1, max_body_bytes: 1, keep_alive_ms: -1, idle_ms: 0, read_ms: -1, write_ms: -1 })[10]
-#test(ServerOptions { workers: 1, max_connections: 1, max_requests: -1, max_header_bytes: 1, max_body_bytes: 1, keep_alive_ms: -1, idle_ms: -1, read_ms: 200, write_ms: 50 })[50]
-#test(ServerOptions { workers: 1, max_connections: 1, max_requests: -1, max_header_bytes: 1, max_body_bytes: 1, keep_alive_ms: -1, idle_ms: -1, read_ms: -1, write_ms: 50 })[-1]
+#test(ServerOptions { workers: 1, max_connections: 1, max_requests: -1, max_header_bytes: 1, max_body_bytes: 1, keep_alive_ms: -1, idle_ms: -1, read_ms: 200, write_ms: 60 })[15]
+#test(ServerOptions { workers: 1, max_connections: 1, max_requests: -1, max_header_bytes: 1, max_body_bytes: 1, keep_alive_ms: -1, idle_ms: -1, read_ms: -1, write_ms: 400 })[100]
+#test(ServerOptions { workers: 1, max_connections: 1, max_requests: -1, max_header_bytes: 1, max_body_bytes: 1, keep_alive_ms: -1, idle_ms: -1, read_ms: -1, write_ms: -1 })[-1]
 fun poll_ms(o: ServerOptions) -> int {
     var shortest = -1
-    for ms in [o.keep_alive_ms, o.idle_ms, o.read_ms] {
+    for ms in [o.keep_alive_ms, o.idle_ms, o.read_ms, o.write_ms] {
         if ms >= 0 && (shortest < 0 || ms < shortest) {
             shortest = ms
         }
@@ -2725,23 +2794,60 @@ fun poll_ms(o: ServerOptions) -> int {
 // its tag, which the worker that takes it up reads (`__sock_tag`). A
 // connection whose request has begun and waits for its next bytes is
 // parked too, with the request's time limit as its deadline, and what it
-// read in `pending` (MYLA-549).
+// read in `pending` (MYLA-549); and one whose response its socket didn't
+// take at once, parked until it can send more, with the response's time
+// limit, and the response in `sends` (MYLA-833). `tally` is the server's
+// count of requests, which a response dropped gives back. With
+// MYLA_HTTP_TRACE set in the environment (`trace`), the lot writes what
+// happens to its sockets to the standard error, each line `http-trace`, the
+// milliseconds since `t0` and the event (`Lot.note`, MYLA-863): a test that
+// sets it reads the server's side of a connection kept too long.
 struct Lot {
     id: int,
     ready: task.Notifier,
     pending: Pending,
+    sends: Sends,
+    tally: Tally,
+    trace: bool,
+    t0: int64,
 }
 
-fun lot_made() -> Lot {
+fun lot_made(o: ServerOptions, tally: Tally) -> Lot {
     let n = task.notifier()
-    return Lot { id: __sock_lot(n.id), ready: n, pending: Pending { begun: [:] } }
+    let pending = Pending { begun: [:], held: 0, room: body_room(o), order: [], first: 0, queued: [:] }
+    let sends = Sends { kept: [:], held: 0, room: send_room(o), workers: worker_count(o), selves: 0 }
+    let trace = __getenv("MYLA_HTTP_TRACE") != ""
+    return Lot { id: __sock_lot(n.id), ready: n, pending: pending, sends: sends, tally: tally, trace: trace, t0: time.now_ms() }
 }
 
 impl Lot {
     // The socket `h` parked until it is readable, with `deadline` and `tag`:
     // how many sockets are parked then, or -1 once the lot is closed.
     fun park(self, h: int, deadline: int64, tag: int64) -> int {
-        return __sock_park(self.id, h, deadline, tag)
+        return self.park_for(h, deadline, tag, 1)
+    }
+
+    // The socket `h` parked until it is readable (`events` 1) or until it
+    // can send (2), with `deadline` and `tag`: `park`'s.
+    fun park_for(self, h: int, deadline: int64, tag: int64, events: int) -> int {
+        let count = __sock_park(self.id, h, deadline, tag, events)
+        if self.trace {
+            self.note(f"park h={h} port={peer_port(h)} deadline={self.since(deadline)} tag={tag} events={events} count={count}")
+        }
+        return count
+    }
+
+    // The line `what` of the lot's trace (MYLA_HTTP_TRACE), at the time
+    // since the lot was made, in one write (workers on other threads write
+    // theirs meanwhile). Its callers build `what` only when `trace`.
+    fun note(self, what: str) {
+        eprint(f"http-trace {time.now_ms() - self.t0} {what}\n")
+    }
+
+    // The time `t` of `std.time.now_ms` since the lot was made (negative,
+    // none, as it is).
+    fun since(self, t: int64) -> int64 {
+        return if t < 0 { t } else { t - self.t0 }
     }
 
     // Every connection on it closed (not the listener `l`, which is only
@@ -2767,6 +2873,14 @@ impl Lot {
     }
 }
 
+// The port of the peer of the connected socket `h`, or -1 (a listener).
+fun peer_port(h: int) -> int {
+    return match stream_of(h).peer_addr() {
+        Ok(a) => a.port
+        Err(_) => -1
+    }
+}
+
 // The stream of the open socket `h`.
 fun stream_of(h: int) -> TcpStream {
     return TcpStream { handle: h, read_ms: -1, write_ms: -1 }
@@ -2782,9 +2896,9 @@ fun closed(h: int) {
 // `idle_ms` from now and its time's end `life_end` (its tag); closed once
 // the lot is (a server that stopped). Whether a parked connection must be
 // closed for it (`evict`): past `max_connections` sockets parked (the
-// listener among them when it is), the connection whose time runs out
-// first is (its client opens another when it has a request: a quiet
-// connection gives way to a new one).
+// listener among them when it is), the connection that has waited longest
+// since it last got on is (its client opens another when it has a request:
+// a quiet connection gives way to a new one).
 fun park_connection(lot: Lot, h: int, o: ServerOptions, life_end: int64) -> bool {
     return parked(lot, h, earliest(after(time.now_ms(), o.idle_ms), life_end), life_end, o)
 }
@@ -2802,18 +2916,37 @@ fun parked(lot: Lot, h: int, deadline: int64, tag: int64, o: ServerOptions) -> b
 // The connection `h`, its request begun `b` not all there, parked until
 // more of it comes, within the request's time limit (MYLA-549); `b` kept
 // in the lot's `pending` first, so that the worker that takes it up finds
-// it. Whether a parked connection must be closed for it, as
-// `park_connection`.
-async fun park_begun(lot: Lot, h: int, b: Begun, o: ServerOptions) -> bool {
+// it, and a parked connection closed for it past max_connections (`evict`,
+// as `park_connection` says). False when it isn't kept: its body would
+// take the bodies kept past the room for them (MYLA-794).
+async fun park_begun(lot: Lot, l: TcpListener, h: int, b: Begun, o: ServerOptions) -> bool {
     let deadline = b.r.deadline
-    await lot.pending.put(h, b)
-    return parked(lot, h, deadline, BEGUN, o)
+    if !(await lot.pending.put(h, b)) {
+        return false
+    }
+    await park_begun_again(lot, l, h, deadline, o)
+    return true
+}
+
+// The connection `h`, its request begun kept, parked again until
+// `deadline`, a parked connection closed for it past max_connections.
+async fun park_begun_again(lot: Lot, l: TcpListener, h: int, deadline: int64, o: ServerOptions) {
+    if parked(lot, h, deadline, BEGUN, o) {
+        await evict(lot, l, o)
+    }
 }
 
 // The parked connection `h`, taken off the lot, closed: its request begun,
 // if it has one, forgotten, and answered with `answer` first (`TimedOut`:
 // 408) as far as the socket takes it at once.
 async fun dropped(lot: Lot, h: int, answer: Option<HttpError>) {
+    if __sock_tag(h) == SENDING {
+        // its response not all sent (MYLA-833)
+        match await lot.sends.take(h) {
+            Some(s) => await send_ended(lot, s, false)
+            None => {}
+        }
+    }
     if __sock_tag(h) == BEGUN {
         let gone = await lot.pending.take(h)
         match answer {
@@ -2823,13 +2956,36 @@ async fun dropped(lot: Lot, h: int, answer: Option<HttpError>) {
             None => {}
         }
     }
+    if lot.trace {
+        let port = peer_port(h)
+        var s = stream_of(h)
+        let how = match s.close() {
+            Ok(_) => "closed"
+            Err(e) => f"closed: {io_error_name(e)}"
+        }
+        lot.note(f"dropped h={h} port={port} {how}")
+        return
+    }
     closed(h)
 }
 
-// The parked connection whose time runs out first closed (with no time
-// limit, the one parked first), not the listener `l`, which is parked
-// again when it came first.
-async fun evict(lot: Lot, l: TcpListener) {
+// A parked connection closed for a new one, past max_connections: the one
+// that has waited longest since it last got on, a request begun among them
+// (`Pending.evicted`, MYLA-794: with the one whose time runs out first,
+// connections that each sent a byte, parked for `read_ms`, made every new
+// one, parked for `idle_ms`, the one closed), else the one whose time runs
+// out first (with no time limit, the one parked first), not the listener
+// `l`, which is parked again when it came first.
+async fun evict(lot: Lot, l: TcpListener, o: ServerOptions) {
+    let begun = await lot.pending.evicted(lot.id, o.idle_ms)
+    if begun > 0 {
+        if __sock_tag(begun) == SENDING {
+            await dropped(lot, begun, None)
+        } else {
+            closed(begun)
+        }
+        return
+    }
     var oldest = __sock_expired(lot.id, -1)
     if oldest == l.handle {
         let again = lot.park(l.handle, -1, -1)
@@ -2861,7 +3017,7 @@ async fun accept_waiting(l: TcpListener, o: ServerOptions, lot: Lot) -> Result<(
             Ok(s) => {
                 let nd = s.set_nodelay(true)
                 if park_connection(lot, s.handle, o, after(time.now_ms(), o.keep_alive_ms)) {
-                    await evict(lot, l)
+                    await evict(lot, l, o)
                 }
             }
             Err(e) => {
@@ -2872,7 +3028,7 @@ async fun accept_waiting(l: TcpListener, o: ServerOptions, lot: Lot) -> Result<(
         k += 1
     }
     if fate == LATER {
-        await evict(lot, l)
+        await evict(lot, l, o)
         await task.sleep(10)
     }
     let parked = lot.park(l.handle, -1, -1)
@@ -2890,17 +3046,34 @@ struct Link {
 
 // A request being read (`Link.read_request`): its parser, which part of it
 // is coming (0: none yet, 1: its head, 2: its body), the body's length when
-// its time limit last began again, and when it ends (negative: none).
+// its time limit last began again, when that was (`since`: when it last got
+// on, MYLA-794) and when it ends (negative: none).
 struct Reading {
     p: Parser,
     part_of: int,
     stepped: int,
+    since: int64,
     deadline: int64,
 }
 
 // A reading of a new request with the server's limits.
 fun reading(o: ServerOptions) -> Reading {
-    return Reading { p: parser(true, "", o.max_header_bytes, o.max_body_bytes), part_of: 0, stepped: 0, deadline: -1 }
+    return Reading { p: parser(true, "", o.max_header_bytes, o.max_body_bytes), part_of: 0, stepped: 0, since: 0, deadline: -1 }
+}
+
+impl Reading {
+    // The part of the request coming looked at, at `now`: its time limit,
+    // `read_ms`, begins again when the part changed (its head's first
+    // byte, its body's) or 16 KiB more of its body came (MYLA-549).
+    fun step(var self, now: int64, read_ms: int) {
+        let now_part = if !self.p.started { 0 } else if self.p.state >= S_LENGTH { 2 } else { 1 }
+        if now_part != self.part_of || (self.part_of == 2 && self.p.body_len - self.stepped >= READ_STEP) {
+            self.part_of = now_part
+            self.stepped = self.p.body_len
+            self.since = now
+            self.deadline = after(now, read_ms)
+        }
+    }
 }
 
 // A request begun whose next bytes haven't come, kept while its connection
@@ -2913,16 +3086,76 @@ struct Begun {
     peer: Option<SocketAddr>,
 }
 
+// The bytes of a request begun that count against the server's room for
+// the bodies it keeps (`body_room`): its body's so far and those after it,
+// once its body has begun (a head is bounded by `max_header_bytes`).
+fun body_bytes(b: Begun) -> int64 {
+    if b.r.part_of < 2 {
+        return 0
+    }
+    return b.r.p.body_len as int64 + b.rest.len() as int64
+}
+
+// The room for the bodies of requests begun that a server keeps while
+// their connections wait parked (MYLA-794): what its workers held before
+// they were parked, `workers` bodies of `max_body_bytes`.
+#test(ServerOptions { workers: 64, max_connections: 1, max_requests: -1, max_header_bytes: 1, max_body_bytes: 16777216, keep_alive_ms: 1, idle_ms: 1, read_ms: 1, write_ms: 1 })[1073741824i64]
+#test(ServerOptions { workers: 64, max_connections: 1, max_requests: -1, max_header_bytes: 1, max_body_bytes: 2147483647, keep_alive_ms: 1, idle_ms: 1, read_ms: 1, write_ms: 1 })[137438953408i64]
+#test(ServerOptions { workers: 0, max_connections: 1, max_requests: -1, max_header_bytes: 1, max_body_bytes: -1, keep_alive_ms: 1, idle_ms: 1, read_ms: 1, write_ms: 1 })[0i64]
+fun body_room(o: ServerOptions) -> int64 {
+    if o.max_body_bytes < 0 {
+        return 0
+    }
+    return worker_count(o) as int64 * o.max_body_bytes as int64
+}
+
+// What a request begun that was kept made of its next bytes
+// (`Pending.resume`).
+enum Resumed {
+    // It isn't kept (closed for another, `evict`)
+    Gone,
+    // Kept, still not all there: parked again until the deadline
+    More(int64),
+    // Taken: all there, or at a point where a worker goes on with it (its
+    // head asks for `100 Continue`)
+    Whole(Begun),
+    // It can't be read: its error
+    Failed(HttpError),
+    // Its body would take the bodies kept past the room for them: not kept
+    Busy,
+}
+
 // The requests begun of a server's parked connections, by the connection's
-// handle, which its workers share. A connection parked so has the tag
-// BEGUN; only a request that comes in pieces costs the two calls.
+// handle, which its workers share (MYLA-549). A connection parked so has
+// the tag BEGUN; only a request that comes in pieces costs the calls. The
+// next bytes of one are read on here (`resume`), so that a request isn't
+// copied out and back at each piece (MYLA-794: a body of 16 MB, at each);
+// the bytes of the bodies kept (`held`) stay within the server's `room`
+// for them; and the handles are kept in the order their requests last got
+// on (`order`, from `first`, for `evicted`), with entries of requests no
+// longer kept, or kept since later, among them: `queued` says which entry
+// is a handle's own.
 actor Pending {
     begun: [int: Begun],
+    held: int64,
+    room: int64,
+    order: [(int, int64)],
+    first: int,
+    queued: [int: int64],
 }
 
 impl Pending {
-    fun put(var self, h: int, b: Begun) {
+    // `b` kept for `h`: false, and not kept, when its body would take the
+    // bodies kept past the room for them.
+    fun put(var self, h: int, b: Begun) -> bool {
+        let size = body_bytes(b)
+        if size > 0 && self.held + size > self.room {
+            return false
+        }
+        self.held += size
         self.begun[h] = b
+        self.queue(h, b.r.since)
+        return true
     }
 
     // The request begun of `h`, no longer kept.
@@ -2931,14 +3164,411 @@ impl Pending {
             return None
         }
         let b = self.begun[h]
-        self.begun.remove(h)
+        self.forget(h)
         return Some(b)
+    }
+
+    // The request begun of `h`, kept, read on with `chunk`, its next bytes,
+    // at `now` (MYLA-794): kept again while it isn't all there, in place,
+    // so that only `chunk` is copied, or taken. Its time limit begins again
+    // as `Link.read_request`'s does.
+    fun resume(var self, h: int, chunk: str, now: int64, read_ms: int) -> Resumed {
+        if !self.begun.contains(h) {
+            return Resumed.Gone
+        }
+        var b = self.begun[h]
+        // (`b` the only holder of its parser now: read on in place)
+        self.forget(h)
+        let data = if b.rest.len() == 0 { chunk } else { b.rest + chunk }
+        let at = b.r.p.advance(data, 0)
+        if b.r.p.failed {
+            return Resumed.Failed(b.r.p.err)
+        }
+        b.rest = part(data, at, data.len())
+        if b.r.p.done() || b.r.p.expect_continue {
+            return Resumed.Whole(b)
+        }
+        b.r.step(now, read_ms)
+        if b.r.deadline >= 0 && now >= b.r.deadline {
+            return Resumed.Failed(HttpError.TimedOut)
+        }
+        // kept again as `put` keeps it, without the copy a call of `put`
+        // makes of its argument
+        let size = body_bytes(b)
+        if size > 0 && self.held + size > self.room {
+            return Resumed.Busy
+        }
+        self.held += size
+        let since = b.r.since
+        let deadline = b.r.deadline
+        self.begun[h] = b
+        self.queue(h, since)
+        return Resumed.More(deadline)
+    }
+
+    // The parked connection to close for a new one, past max_connections
+    // (MYLA-794): the one that has waited longest since it last got on,
+    // whether it waits for a request to begin (since it was parked: its
+    // deadline, on the lot `lot`, is `idle_ms` after, or its time's end,
+    // sooner) or for more of a request begun (since its head began or 16
+    // KiB more of its body came): taken off the lot, or no longer kept
+    // here, for the caller to close. 0 when no request begun is kept: the
+    // caller takes the lot's first. With `idle_ms` negative, a connection
+    // waiting for a request goes first only once its time ran out.
+    fun evicted(var self, lot: int, idle_ms: int) -> int {
+        let oldest = self.oldest()
+        if oldest.0 == 0 {
+            return 0
+        }
+        let bound = if idle_ms >= 0 { oldest.1 + idle_ms as int64 } else { oldest.1 }
+        let h = __sock_expired(lot, bound)
+        if h > 0 {
+            if self.begun.contains(h) {
+                self.forget(h)
+            }
+            return h
+        }
+        self.forget(oldest.0)
+        return oldest.0
+    }
+
+    // `h` no longer kept.
+    fun forget(var self, h: int) {
+        self.held -= body_bytes(self.begun[h])
+        self.begun.remove(h)
+    }
+
+    // `h` in the order as getting on at `since`, unless its own entry says
+    // so already (a request read on without getting on keeps its place).
+    fun queue(var self, h: int, since: int64) {
+        if self.own(h, since) {
+            return
+        }
+        self.queued[h] = since
+        self.order.push((h, since))
+        if self.order.len() > 2 * self.begun.len() + 64 {
+            var kept: [(int, int64)] = []
+            var own: [int: int64] = [:]
+            for i in self.first..self.order.len() {
+                let e = self.order[i]
+                if self.current(e) {
+                    kept.push(e)
+                    own[e.0] = e.1
+                }
+            }
+            self.order = kept
+            self.first = 0
+            self.queued = own
+        }
+    }
+
+    // Whether `h`'s own entry in the order is the one at `since`.
+    fun own(self, h: int, since: int64) -> bool {
+        return self.queued.contains(h) && self.queued[h] == since
+    }
+
+    // Whether `e` is the entry of a request kept, as of when it last got on.
+    fun current(self, e: (int, int64)) -> bool {
+        return self.own(e.0, e.1) && self.begun.contains(e.0) && self.begun[e.0].r.since == e.1
+    }
+
+    // The request kept that got on longest ago, and when: (0, 0) when none
+    // is kept. The entries before it are dropped.
+    fun oldest(var self) -> (int, int64) {
+        while self.first < self.order.len() {
+            let e = self.order[self.first]
+            if self.current(e) {
+                return e
+            }
+            if self.own(e.0, e.1) {
+                self.queued.remove(e.0)
+            }
+            self.first += 1
+        }
+        return (0, 0i64)
     }
 }
 
 // The tag of a connection parked with a request begun (its time's end is
-// in its `Begun`; another tag is that end, or -1 for none).
+// in its `Begun`; another tag is that end, or -1 for none), and of one
+// parked with a response being sent (in its `Sending`, MYLA-833).
 const BEGUN: int64 = -2
+const SENDING: int64 = -3
+
+// --- responses waiting parked for their clients (MYLA-833) ------------------------
+
+// A response being sent, kept while its socket takes no more (MYLA-833):
+// the pieces still to send (`pieces`, the first from `at`), the body's
+// file (`file`, `left` bytes of it still to read), how many bytes went
+// (`sent`) and how many had when its time limit last began again
+// (`stepped`), when that ends (`deadline`), and what is done once it all
+// went: the connection closed (`close`), the answer counted in the
+// server's tally (`counted`), else its next request served, with the
+// connection's time's end (`life_end`), its client's address (`peer`) and
+// the bytes of it read already (`unread`, a pipelining client's). `err` is
+// why it failed.
+struct Sending {
+    pieces: [str],
+    at: int,
+    file: Option<BodyFile>,
+    left: int64,
+    sent: int64,
+    stepped: int64,
+    deadline: int64,
+    close: bool,
+    counted: bool,
+    life_end: int64,
+    peer: Option<SocketAddr>,
+    unread: str,
+    err: HttpError,
+}
+
+// The response of the head and body `two` and the file `file` sent after
+// them (D260), about to be sent at `now`: the head and a small body in
+// one piece, as `Link.send_parts` sends them.
+fun sending(two: (str, str), file: Option<BodyFile>, now: int64, write_ms: int) -> Sending {
+    var pieces: [str] = []
+    if two.1.len() <= ONE_WRITE {
+        pieces.push(two.0 + two.1)
+    } else {
+        pieces.push(two.0)
+        pieces.push(two.1)
+    }
+    let left = match file {
+        Some(bf) => bf.size,
+        None => 0i64,
+    }
+    return Sending { pieces: pieces, at: 0, file: file, left: left, sent: 0, stepped: 0, deadline: after(now, write_ms), close: false, counted: false, life_end: -1, peer: None, unread: "", err: HttpError.Closed }
+}
+
+// What `Sending.go_on` did.
+const SENT_ALL: int = 0
+const SENT_MORE: int = 1
+const SENT_FAILED: int = 2
+
+impl Sending {
+    // As much of the response sent on the socket `h` as it takes now, at
+    // `now`, the file read on 64 KiB at a time: SENT_ALL once all of it
+    // went; SENT_MORE when the socket takes no more now, its time limit
+    // begun again (`deadline`, `write_ms` from now) when 64 KiB more went
+    // since it last began; SENT_FAILED, with `err`, when the socket failed,
+    // the file couldn't be read or ended sooner (`Truncated`), or the time
+    // limit passed with less than 64 KiB gone (`TimedOut`).
+    fun go_on(var self, h: int, now: int64, write_ms: int) -> int {
+        while true {
+            while self.pieces.len() > 0 {
+                let piece = self.pieces[0]
+                if self.at >= piece.len() {
+                    self.pieces = self.pieces[1:]
+                    self.at = 0
+                    continue
+                }
+                let r = __sock_send(h, piece, self.at)
+                if r < 0 {
+                    let err = __io_errno()
+                    if err != WOULD_BLOCK {
+                        self.err = io_error(from_cause(err))
+                        return SENT_FAILED
+                    }
+                    if self.sent - self.stepped >= WRITE_STEP as int64 {
+                        self.stepped = self.sent
+                        self.deadline = after(now, write_ms)
+                    } else if self.deadline >= 0 && now >= self.deadline {
+                        self.err = HttpError.TimedOut
+                        return SENT_FAILED
+                    }
+                    return SENT_MORE
+                }
+                self.at += r
+                self.sent += r as int64
+            }
+            if self.left <= 0 {
+                return SENT_ALL
+            }
+            let n = if self.left > WRITE_STEP as int64 { WRITE_STEP } else { self.left as int }
+            let chunk = match self.file {
+                Some(bf) => {
+                    var f = bf.f
+                    match f.read(n) {
+                        Ok(b) => b,
+                        Err(e) => {
+                            self.err = io_error(e)
+                            return SENT_FAILED
+                        }
+                    }
+                }
+                None => [],
+            }
+            if chunk.len() == 0 {
+                self.err = HttpError.Truncated
+                return SENT_FAILED
+            }
+            self.left -= chunk.len() as int64
+            self.pieces.push(bytes_m.to_str(chunk))
+        }
+        unreachable()
+    }
+}
+
+// The bytes of a response being sent that it holds (`Sends.held`): its
+// pieces' left to send (a body sent from a file holds the piece read of
+// it, 64 KiB at most).
+fun send_bytes(s: Sending) -> int64 {
+    var n: int64 = -(s.at as int64)
+    for piece in s.pieces {
+        n += piece.len() as int64
+    }
+    return n
+}
+
+// The room for the bytes of the responses a server keeps parked
+// (MYLA-833), as for the request bodies it keeps (`body_room`, D270):
+// `workers` times `max_body_bytes` (with no limit to a body, its default).
+#test(ServerOptions { workers: 4, max_connections: 1, max_requests: -1, max_header_bytes: 1, max_body_bytes: 1000, keep_alive_ms: 1, idle_ms: 1, read_ms: 1, write_ms: 1 })[4000i64]
+#test(ServerOptions { workers: 2, max_connections: 1, max_requests: -1, max_header_bytes: 1, max_body_bytes: -1, keep_alive_ms: 1, idle_ms: 1, read_ms: 1, write_ms: 1 })[33554432i64]
+fun send_room(o: ServerOptions) -> int64 {
+    let per = if o.max_body_bytes >= 0 { o.max_body_bytes } else { SERVER_MAX_BODY }
+    return worker_count(o) as int64 * per as int64
+}
+
+// The responses of a server's parked connections that their sockets
+// didn't take at once (MYLA-833), by the connection's handle, which its
+// workers share; the bytes they hold (`held`, `send_bytes`) within `room`
+// (`send_room`), past which a worker sends a response itself, as before,
+// and `selves` of the `workers` do. The last worker that doesn't never
+// does (MYLA-927): it parks its response within twice the room, so that a
+// parked response always has a worker to go on with it, though every
+// other one waits on a client that reads that parked one first. A
+// response is gone on with here (`resume`), so that its bytes aren't
+// copied out and back each time its socket takes more.
+actor Sends {
+    kept: [int: Sending],
+    held: int64,
+    room: int64,
+    workers: int,
+    selves: int,
+}
+
+// What became of a parked response gone on with (`Sends.resume`).
+enum Resent {
+    // It isn't kept (its connection was closed for another, `evict`)
+    Lost,
+    // Not all sent: parked again until the deadline
+    Waits(int64),
+    // All of it sent (true), or it failed (`err`): taken
+    Ended(Sending, bool),
+}
+
+impl Sends {
+    // `s` kept for `h`: false, and not kept, when its bytes would take
+    // those kept past the room, the caller then sending it itself and
+    // saying when it's done (`sent_itself`). The room is twice as large
+    // for the last worker not sending its own (MYLA-927).
+    fun put(var self, h: int, s: Sending) -> bool {
+        let size = send_bytes(s)
+        var room = self.room
+        if self.selves + 1 >= self.workers {
+            room = room * 2
+        }
+        if self.held + size > room {
+            self.selves += 1
+            return false
+        }
+        self.held += size
+        self.kept[h] = s
+        return true
+    }
+
+    // The response of `h`, kept, gone on with at `now` (`Sending.go_on`):
+    // kept again, in place, while it isn't all sent, or taken, its pieces
+    // dropped.
+    fun resume(var self, h: int, now: int64, write_ms: int) -> Resent {
+        if !self.kept.contains(h) {
+            return Resent.Lost
+        }
+        var s = self.kept[h]
+        // (`s` the only holder of its pieces now: sent on in place)
+        self.kept.remove(h)
+        self.held -= send_bytes(s)
+        let how = s.go_on(h, now, write_ms)
+        if how == SENT_MORE {
+            // (a file's next piece may take it a little past the room)
+            self.held += send_bytes(s)
+            let deadline = s.deadline
+            self.kept[h] = s
+            return Resent.Waits(deadline)
+        }
+        s.pieces = []
+        return Resent.Ended(s, how == SENT_ALL)
+    }
+
+    // A worker that `put` turned away has sent its response itself.
+    fun sent_itself(var self) {
+        self.selves -= 1
+    }
+
+    // The response of `h`, no longer kept, its pieces dropped.
+    fun take(var self, h: int) -> Option<Sending> {
+        if !self.kept.contains(h) {
+            return None
+        }
+        var s = self.kept[h]
+        self.kept.remove(h)
+        self.held -= send_bytes(s)
+        s.pieces = []
+        return Some(s)
+    }
+
+    // The files of every response kept, none kept any more (a server that
+    // stopped).
+    fun files(var self) -> [BodyFile] {
+        var out: [BodyFile] = []
+        for h in self.kept.keys() {
+            match self.kept[h].file {
+                Some(bf) => out.push(bf)
+                None => {}
+            }
+        }
+        self.kept = [:]
+        self.held = 0
+        return out
+    }
+}
+
+// A response that was parked, ended (`ok`: all of it sent): its file
+// closed, and its answer counted (or its room given back, MYLA-863) when
+// the server counts them.
+async fun send_ended(lot: Lot, s: Sending, ok: bool) {
+    match s.file {
+        Some(bf) => {
+            var f = bf.f
+            let shut = f.close()
+        }
+        None => {}
+    }
+    if s.counted {
+        await lot.tally.answered(ok)
+    }
+}
+
+// The connection `h`, its response kept in the lot's `sends`, parked until
+// its socket can send more, within `deadline`, a parked connection closed
+// for it past max_connections (`evict`); closed, its response dropped,
+// once the lot is (a server that stopped).
+async fun park_sending(lot: Lot, l: TcpListener, h: int, deadline: int64, o: ServerOptions) {
+    let count = lot.park_for(h, deadline, SENDING, 2)
+    if count < 0 {
+        match await lot.sends.take(h) {
+            Some(s) => await send_ended(lot, s, false)
+            None => {}
+        }
+        closed(h)
+        return
+    }
+    if o.max_connections >= 0 && count > o.max_connections {
+        await evict(lot, l, o)
+    }
+}
 
 impl Link {
     // A request read on with `r` as far as its bytes have come (MYLA-549):
@@ -2967,12 +3597,7 @@ impl Link {
                     sent?
                 }
             }
-            let now_part = if !q.p.started { 0 } else if q.p.state >= S_LENGTH { 2 } else { 1 }
-            if now_part != q.part_of || (q.part_of == 2 && q.p.body_len - q.stepped >= READ_STEP) {
-                q.part_of = now_part
-                q.stepped = q.p.body_len
-                q.deadline = after(time.now_ms(), o.read_ms)
-            }
+            q.step(time.now_ms(), o.read_ms)
             let got = self.w.try_fill()?
             if got < 0 {
                 q.p.at_end()
@@ -3045,19 +3670,44 @@ impl Link {
         head?
         return await self.send(parts.1, write_ms)
     }
+
+    // What `snd` has still to send sent by this worker (`send`,
+    // `send_file`): a response past the room for those parked (MYLA-833),
+    // as every response was sent before.
+    async fun send_rest(var self, snd: Sending, write_ms: int) -> Result<(), HttpError> {
+        var i = 0
+        for piece in snd.pieces {
+            let start = if i == 0 { snd.at } else { 0 }
+            let sent = await self.send(part(piece, start, piece.len()), write_ms)
+            sent?
+            i += 1
+        }
+        match snd.file {
+            Some(bf) => {
+                if snd.left > 0 {
+                    return await self.send_file(BodyFile { f: bf.f, size: snd.left }, write_ms)
+                }
+            }
+            None => {}
+        }
+        return Ok(())
+    }
 }
 
 // The connection `h`, taken up ready (its next request has begun, or it
 // ended), served request after request while they come at once (a
 // pipelining client's), then parked again until the next begins, or
 // parked with a request begun until more of it comes (and taken up where
-// it stopped, MYLA-549), or closed: a client that closes it, a request
-// that can't be read (answered with its status), one that asks to close,
-// the connection's time up, the server's limit reached. A response from a
+// it stopped, MYLA-549), or parked with its response until its socket takes
+// more (and taken up there, MYLA-833), or closed: a client that closes it,
+// a request that can't be read (answered with its status), one that asks
+// to close, the connection's time up, the server's limit reached. A response from a
 // little before the time's end says `Connection: close`, so that a
 // keep-alive client doesn't send a request the server won't read. Whether
-// the worker goes on, and the requests answered. Only a server with a limit counts its requests in
-// `tally` as they come: two actor calls a request.
+// the worker goes on, and the requests answered (their answers sent: one
+// whose connection closed under it isn't, MYLA-863). Only a server with a
+// limit counts its requests in `tally` as they come: two actor calls a
+// request.
 async fun serve_ready(h: int, l: TcpListener, o: ServerOptions, handler: async (Request) -> Response, tally: Tally, lot: Lot) -> (bool, int) {
     let counted = o.max_requests >= 0
     var answered = 0
@@ -3066,11 +3716,77 @@ async fun serve_ready(h: int, l: TcpListener, o: ServerOptions, handler: async (
     // a request begun, taken up where it waited (MYLA-549)
     var begun: Option<Reading> = None
     var peer: Option<SocketAddr> = None
+    if life_end == SENDING {
+        // its response sent on where it is kept, and taken once it ends
+        // (MYLA-833)
+        match await lot.sends.resume(h, time.now_ms(), o.write_ms) {
+            Lost => {
+                closed(h)
+                return (true, answered)
+            }
+            Waits(deadline) => {
+                await park_sending(lot, l, h, deadline, o)
+                return (true, answered)
+            }
+            Ended(s, ok) => {
+                await send_ended(lot, s, ok)
+                if ok {
+                    answered += 1
+                }
+                if !ok || s.close {
+                    closed(h)
+                    return (true, answered)
+                }
+                life_end = s.life_end
+                peer = s.peer
+                link.w.buf = s.unread
+                link.w.pos = 0
+            }
+        }
+    }
     if life_end == BEGUN {
-        match await lot.pending.take(h) {
+        // its next bytes read on where it is kept, unless they end it or a
+        // worker goes on with it (MYLA-794)
+        var taken: Option<Begun> = None
+        match link.w.try_fill() {
+            Ok(got) => {
+                if got > 0 {
+                    match await lot.pending.resume(h, link.w.buf, time.now_ms(), o.read_ms) {
+                        Gone => {
+                            closed(h)
+                            return (true, answered)
+                        }
+                        More(deadline) => {
+                            await park_begun_again(lot, l, h, deadline, o)
+                            return (true, answered)
+                        }
+                        Whole(b) => {
+                            taken = Some(b)
+                        }
+                        Failed(e) => {
+                            await closed_after(link, h, if answerable(e) { error_response(e) } else { "" }, o.write_ms)
+                            return (true, answered)
+                        }
+                        Busy => {
+                            await closed_after(link, h, busy_response(), o.write_ms)
+                            return (true, answered)
+                        }
+                    }
+                } else {
+                    taken = await lot.pending.take(h)
+                }
+            }
+            Err(_) => {
+                let gone = await lot.pending.take(h)
+                closed(h)
+                return (true, answered)
+            }
+        }
+        match taken {
             Some(b) => {
                 life_end = b.life_end
                 link.w.buf = b.rest
+                link.w.pos = 0
                 peer = b.peer
                 begun = Some(b.r)
             }
@@ -3085,7 +3801,7 @@ async fun serve_ready(h: int, l: TcpListener, o: ServerOptions, handler: async (
         let margin = if o.keep_alive_ms / 10 > 1000 { 1000 } else { o.keep_alive_ms / 10 }
         close_at = life_end - margin as int64
     }
-    if begun.is_none() {
+    if begun.is_none() && peer.is_none() {
         peer = match link.w.stream.peer_addr() {
             Ok(a) => Some(a)
             Err(_) => None
@@ -3112,7 +3828,7 @@ async fun serve_ready(h: int, l: TcpListener, o: ServerOptions, handler: async (
                         if got == 0 {
                             // nothing yet: parked until it comes
                             if park_connection(lot, h, o, life_end) {
-                                await evict(lot, l)
+                                await evict(lot, l, o)
                             }
                             return (true, answered)
                         }
@@ -3135,8 +3851,8 @@ async fun serve_ready(h: int, l: TcpListener, o: ServerOptions, handler: async (
                 if !q.p.done() {
                     // the rest of it not there yet: parked with what came
                     let rest = part(link.w.buf, link.w.pos, link.w.buf.len())
-                    if await park_begun(lot, h, Begun { r: q, rest: rest, life_end: life_end, peer: peer }, o) {
-                        await evict(lot, l)
+                    if !(await park_begun(lot, l, h, Begun { r: q, rest: rest, life_end: life_end, peer: peer }, o)) {
+                        await closed_after(link, h, busy_response(), o.write_ms)
                     }
                     return (true, answered)
                 }
@@ -3150,7 +3866,7 @@ async fun serve_ready(h: int, l: TcpListener, o: ServerOptions, handler: async (
                 return (true, answered)
             }
         }
-        if counted && !(await tally.take()) {
+        if counted && !(await taken(tally)) {
             closed(h)
             return (false, answered)
         }
@@ -3158,12 +3874,32 @@ async fun serve_ready(h: int, l: TcpListener, o: ServerOptions, handler: async (
         req.peer = peer
         var close = p.close_after || !persistent(req.version, req.headers)
         var parts: Result<(str, str), HttpError> = Err(HttpError.BadHeader)
+        // a body sent from a file, after the head (D260, MYLA-795)
+        var body_file: Option<BodyFile> = None
+        var stream_file = false
         if req.version == "HTTP/1.1" && !req.headers.has("Host") {
             close = true
             parts = response_parts(response(400, "a request without Host\n"), false, true, false, false)
         } else {
             // the handler's time isn't limited
-            let resp = await handler(req)
+            var resp = await handler(req)
+            if resp.file != "" {
+                let opened = opened_file(resp)
+                resp = opened.0
+                body_file = opened.1
+                stream_file = !same_name(req.method, "HEAD") && !no_body_status(resp.status)
+                if !stream_file {
+                    // (its size was all a HEAD wanted)
+                    match body_file {
+                        Some(bf) => {
+                            var f = bf.f
+                            let shut = f.close()
+                        }
+                        None => {}
+                    }
+                    body_file = None
+                }
+            }
             close = close || resp.headers.has_token("Connection", "close") || (close_at >= 0 && time.now_ms() >= close_at)
             let keep_10 = !close && req.version == "HTTP/1.0"
             parts = response_parts(resp, same_name(req.method, "HEAD"), close, keep_10, req.version == "HTTP/1.1")
@@ -3171,7 +3907,26 @@ async fun serve_ready(h: int, l: TcpListener, o: ServerOptions, handler: async (
         var sent: Result<(), HttpError> = Ok(())
         match parts {
             Ok(two) => {
-                sent = await link.send_parts(two, o.write_ms)
+                // what the socket takes at once; the rest parked until it
+                // takes more, holding no worker (MYLA-833), unless the
+                // room for parked responses is full
+                var snd = sending(two, body_file, time.now_ms(), o.write_ms)
+                let how = snd.go_on(h, time.now_ms(), o.write_ms)
+                if how == SENT_MORE {
+                    snd.close = close
+                    snd.counted = counted
+                    snd.life_end = life_end
+                    snd.peer = peer
+                    snd.unread = part(link.w.buf, link.w.pos, link.w.buf.len())
+                    if await lot.sends.put(h, snd) {
+                        await park_sending(lot, l, h, snd.deadline, o)
+                        return (true, answered)
+                    }
+                    sent = await link.send_rest(snd, o.write_ms)
+                    await lot.sends.sent_itself()
+                } else if how == SENT_FAILED {
+                    sent = Err(snd.err)
+                }
             }
             Err(e) => {
                 // the handler's response can't be sent (a header with CR
@@ -3181,9 +3936,18 @@ async fun serve_ready(h: int, l: TcpListener, o: ServerOptions, handler: async (
                 sent = await link.send_parts((f"HTTP/1.1 500 Internal Server Error\r\nContent-Length: {body.len()}\r\nConnection: close\r\n\r\n{body}", ""), o.write_ms)
             }
         }
-        answered += 1
+        match body_file {
+            Some(bf) => {
+                var f = bf.f
+                let shut = f.close()
+            }
+            None => {}
+        }
+        if sent_ok(sent) {
+            answered += 1
+        }
         if counted {
-            await tally.answered()
+            await tally.answered(sent_ok(sent))
         }
         if close || !sent_ok(sent) {
             closed(h)
@@ -3191,6 +3955,23 @@ async fun serve_ready(h: int, l: TcpListener, o: ServerOptions, handler: async (
         }
     }
     unreachable()
+}
+
+// The connection `h` closed, after `answer` (none: "") was sent in time.
+async fun closed_after(link: Link, h: int, answer: str, write_ms: int) {
+    var w = link
+    if answer.len() > 0 {
+        let sent = await w.send_parts((answer, ""), write_ms)
+    }
+    closed(h)
+}
+
+// The answer to a request begun whose body would take the bodies the
+// server keeps past the room for them (`body_room`, MYLA-794): 503, and
+// `Connection: close`.
+fun busy_response() -> str {
+    let body = "too many bodies arriving at once\n"
+    return f"HTTP/1.1 503 {reason(503)}\r\nContent-Type: text/plain\r\nContent-Length: {body.len()}\r\nConnection: close\r\n\r\n{body}"
 }
 
 fun sent_ok(r: Result<(), HttpError>) -> bool {
@@ -3223,6 +4004,9 @@ async fun worker(l: TcpListener, o: ServerOptions, handler: async (Request) -> R
         if h < 0 {
             break
         }
+        if lot.trace && h != l.handle {
+            lot.note(f"ready h={h} port={peer_port(h)}")
+        }
         if h == l.handle {
             match await accept_waiting(l, o, lot) {
                 Ok(_) => {}
@@ -3254,15 +4038,25 @@ async fun worker(l: TcpListener, o: ServerOptions, handler: async (Request) -> R
 // poller, and a request sent in time was reset unread).
 async fun keeper(lot: Lot, tally: Tally, poll: int) -> Result<int, HttpError> {
     while true {
+        let slept = time.now_ms()
         await task.sleep(poll)
         if task.cancelled() || await tally.finished() {
             break
         }
         let now = time.now_ms()
+        if lot.trace {
+            lot.note(f"keeper woke after {now - slept} ms of {poll}")
+        }
         var h = __sock_expired(lot.id, now)
         while h > 0 {
-            if __sock_poll(h, 1, 0) > 0 {
-                let count = lot.park(h, -1, __sock_tag(h))
+            // (a response being sent waits for its socket to take more)
+            let events = if __sock_tag(h) == SENDING { 2 } else { 1 }
+            let ready = __sock_poll(h, events, 0)
+            if lot.trace {
+                lot.note(f"expired h={h} port={peer_port(h)} tag={__sock_tag(h)} poll={ready}")
+            }
+            if ready > 0 {
+                let count = lot.park_for(h, -1, __sock_tag(h), events)
                 if count < 0 {
                     closed(h)
                 }
@@ -3271,6 +4065,9 @@ async fun keeper(lot: Lot, tally: Tally, poll: int) -> Result<int, HttpError> {
             }
             h = __sock_expired(lot.id, now)
         }
+    }
+    if lot.trace {
+        lot.note("keeper stopped")
     }
     return Ok(0)
 }
@@ -3282,12 +4079,15 @@ const STOP: int = 2
 const FAIL: int = 3
 
 // A connection aborted before it was accepted, or a signal: again; too
-// many open descriptors (EMFILE, ENFILE): a little later; none waits any
-// more (`TimedOut`: an accept that doesn't wait) or cancelled: stop;
-// anything else fails.
+// many open descriptors or handles: a little later (std.ioerror's
+// TOO_MANY_OPEN and TOO_MANY_OPEN_SYSTEM, `Other(24)` and `Other(23)` on
+// every target: Linux's EMFILE and ENFILE, Windows' WSAEMFILE and
+// TOO_MANY_OPEN_FILES, MYLA-716); none waits any more (`TimedOut`: an
+// accept that doesn't wait) or cancelled: stop; anything else fails.
 #test(IoError.Cancelled)[2]
 #test(IoError.ConnectionAborted)[0]
 #test(IoError.Other(24))[1]
+#test(IoError.Other(23))[1]
 #test(IoError.Other(9))[3]
 #test(IoError.Unsupported)[3]
 #test(IoError.TimedOut)[2]
@@ -3307,7 +4107,7 @@ fun accept_fate(e: IoError) -> int {
 // answered, or the first one's error. The listener is parked on the lot
 // first; once they stopped, the connections still open are closed.
 async fun run_workers(l: TcpListener, o: ServerOptions, handler: async (Request) -> Response, tally: Tally) -> Result<int, HttpError> {
-    let lot = lot_made()
+    let lot = lot_made(o, tally)
     let parked = lot.park(l.handle, -1, -1)
     var fs: [async () -> Result<int, HttpError>] = []
     for i in 0..worker_count(o) {
@@ -3330,6 +4130,11 @@ async fun run_workers(l: TcpListener, o: ServerOptions, handler: async (Request)
                 }
             }
         }
+    }
+    // (the responses still parked: their files)
+    for bf in await lot.sends.files() {
+        var f = bf.f
+        let shut = f.close()
     }
     lot.close(l)
     if failed {
@@ -3417,7 +4222,10 @@ pub async fun serve_n(l: TcpListener, n: int, handler: (Request) -> Response) ->
 // middleware is a function from a handler to a handler (`wrap`). A pattern's
 // segments are literal, `{name}` (one segment), `{name:int}` (one of digits)
 // or, last, `{name:path}` (the rest, maybe none); the handler reads them with
-// `req.param(name)` and `req.param_int(name)`. The most specific route
+// `req.param(name)` and `req.param_int(name)`. A pattern that is none of
+// these (an unknown kind, `{name:path}` before another segment, a brace in
+// a literal segment, a name twice) is a runtime error naming it when the
+// route is added (D184, MYLA-795). The most specific route
 // matching a path answers it (a literal segment before a parameter, a typed
 // parameter before an untyped one, the first registered among equals); a
 // path some route matches for another method is answered 405 with `Allow`,
@@ -3440,34 +4248,59 @@ pub struct Router {
     wraps: [((Request) -> Response) -> (Request) -> Response],
 }
 
-// A router of the routes under `base` ("" or "/" for the root, "/api").
+// A router of the routes under `base` ("" or "/" for the root, "/api"),
+// which is literal: a brace in it (a parameter) is a runtime error.
+#test("/api/{v}")[panic("http.router: the base '/api/{v}' has a brace: a base is literal")]
+#track_caller
 pub fun router(base: str) -> Router {
+    if base.contains("{") || base.contains("}") {
+        panic(f"http.router: the base '{base}' has a brace: a base is literal")
+    }
     return Router { base: base, routes: [:], wraps: [] }
 }
 
 impl Router {
     // `handler` for the requests of `method` matching `path` (below the
-    // router's base); one for the same method and pattern is replaced.
+    // router's base); one for the same method and pattern is replaced. A
+    // malformed pattern is a runtime error (`pattern_problem`).
+    #test(router(""), "GET", "/files/{p:path}/meta", (req: Request) => response(200, ""))[panic("http: the route pattern '/files/{p:path}/meta': {p:path} isn't the last segment, and a path parameter takes the rest of the path")]
+    #track_caller
     fun route(var self, method: str, path: str, handler: (Request) -> Response) {
+        self.add_route(method, path, handler, false)
+    }
+
+    // `route`, `reserved` letting a parameter's name start with `%` (the
+    // router's own: `static_files`' `{%file:path}`).
+    #track_caller
+    fun add_route(var self, method: str, path: str, handler: (Request) -> Response, reserved: bool) {
+        let problem = pattern_problem(path, reserved)
+        if problem != "" {
+            panic(f"http: the route pattern '{path}': {problem}")
+        }
         self.routes[method + " " + path] = Route { method: method, path: path, handler: handler, mount: false }
     }
 
+    #track_caller
     fun get(var self, path: str, handler: (Request) -> Response) {
         self.route("GET", path, handler)
     }
 
+    #track_caller
     fun post(var self, path: str, handler: (Request) -> Response) {
         self.route("POST", path, handler)
     }
 
+    #track_caller
     fun put(var self, path: str, handler: (Request) -> Response) {
         self.route("PUT", path, handler)
     }
 
+    #track_caller
     fun patch(var self, path: str, handler: (Request) -> Response) {
         self.route("PATCH", path, handler)
     }
 
+    #track_caller
     fun delete(var self, path: str, handler: (Request) -> Response) {
         self.route("DELETE", path, handler)
     }
@@ -3478,12 +4311,20 @@ impl Router {
         self.routes["* " + sub.base + "/"] = Route { method: "*", path: sub.base, handler: sub.handler(), mount: true }
     }
 
-    // The files below the directory `dir` at `prefix` (`/assets` serves
-    // `dir/app.css` as `/assets/app.css`), for GET; a path with a `..` or
-    // a file that can't be read is 404.
-    fun static_files(var self, prefix: str, dir: str) {
+    // The regular files below the directory `dir` at `prefix` (`/assets`
+    // serves `dir/app.css` as `/assets/app.css`), for GET, each sent from
+    // the file as it is read (D260, MYLA-795). A symbolic link below `dir`
+    // is followed when where it leads stays under `dir` (MYLA-841). Anything
+    // else is 404: a path that leaves `dir`, a link that leads out of it, a
+    // directory, a FIFO or a device, a file that can't be read, a dot file's
+    // (`.env`, `.git/`) unless `dot_files`, a link's too, and on Windows a
+    // device's name (`nul`, `con.txt`), a name ending in a dot or a space,
+    // one with `:` and the like, or a short name's (`~1`);
+    // `served_segments` has the rules.
+    #track_caller
+    fun static_files(var self, prefix: str, dir: str, dot_files: bool = false) {
         let d = dir
-        self.route("GET", prefix + "/{%file:path}", (req: Request) => file_response(d, req.param("%file")))
+        self.add_route("GET", prefix + "/{%file:path}", (req: Request) => file_response(d, req.param("%file"), dot_files), true)
     }
 
     // `middleware` around the router's handler: one added later runs inside
@@ -3598,6 +4439,76 @@ fun segs_start(segs: [str], prefix: [str]) -> bool {
     return true
 }
 
+// What is wrong with the route pattern `path`, "" when nothing (MYLA-795):
+// each segment is literal (no `{` or `}` in it) or a whole `{name}`,
+// `{name:int}` or `{name:path}`, `{name:path}` the last; a name is letters,
+// digits and `_`, each once (`reserved`: it may start with `%`, the
+// router's own).
+#test("/users/{id:int}/posts/{slug}", false)[""]
+#test("/files/{p:path}", false)[""]
+#test("/", false)[""]
+#test("/files/{p:path}/meta", false)["{p:path} isn't the last segment, and a path parameter takes the rest of the path"]
+#test("/items/{id:integer}", false)["{id:integer} is of the unknown kind 'integer' (the kinds are int and path)"]
+#test("/items/{id:}", false)["{id:} is of the unknown kind '' (the kinds are int and path)"]
+#test("/items/{id", false)["'{id' has a brace but isn't a parameter, {name} or {name:kind}"]
+#test("/items/x{id}", false)["'x{id}' has a brace but isn't a parameter, {name} or {name:kind}"]
+#test("/items/{a{b}", false)["'{a{b}' has a brace but isn't a parameter, {name} or {name:kind}"]
+#test("/items/{}", false)["{} has no name (letters, digits and _)"]
+#test("/items/{a-b}", false)["{a-b} has no name (letters, digits and _)"]
+#test("/a/{id}/b/{id:int}", false)["the parameter 'id' is named twice"]
+#test("/a/{%rest}", false)["{%rest} has no name (letters, digits and _)"]
+#test("/a/{%file:path}", true)[""]
+fun pattern_problem(path: str, reserved: bool) -> str {
+    let segs = split_path(path)
+    var names: [str] = []
+    var i = 0
+    while i < segs.len() {
+        let seg = segs[i]
+        if seg.contains("{") || seg.contains("}") {
+            let inner = if seg.len() >= 2 { seg[1:seg.len() - 1] } else { "" }
+            if !(seg.len() >= 2 && seg.starts_with("{") && seg.ends_with("}")) || inner.contains("{") || inner.contains("}") {
+                return f"'{seg}' has a brace but isn't a parameter, {{name}} or {{name:kind}}"
+            }
+            let p = match param_of(seg) {
+                Some(x) => x,
+                None => ("", ""),
+            }
+            if !param_name(p.0, reserved) {
+                return f"{seg} has no name (letters, digits and _)"
+            }
+            if seg.contains(":") && p.1 != "int" && p.1 != "path" {
+                return f"{seg} is of the unknown kind '{p.1}' (the kinds are int and path)"
+            }
+            if p.1 == "path" && i < segs.len() - 1 {
+                return f"{seg} isn't the last segment, and a path parameter takes the rest of the path"
+            }
+            if names.contains(p.0) {
+                return f"the parameter '{p.0}' is named twice"
+            }
+            names.push(p.0)
+        }
+        i += 1
+    }
+    return ""
+}
+
+// Whether `name` names a parameter: letters, digits and `_`, at least one;
+// with `reserved`, after a `%` (the router's own).
+#test("id_2", false)[true]
+#test("%file", false)[false]
+#test("%file", true)[true]
+#test("", false)[false]
+fun param_name(name: str, reserved: bool) -> bool {
+    var i = if reserved && name.starts_with("%") { 1 } else { 0 }
+    if i >= name.len() { return false }
+    while i < name.len() {
+        let c = name[i]
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_') { return false }
+        i += 1
+    }
+    return true
+}
+
 // A pattern segment's parameter: its name and kind ("", "int", "path"), or
 // none for a literal segment.
 #test("{id:int}")[Some(("id", "int"))]
@@ -3677,19 +4588,273 @@ fun all_digits(s: str) -> bool {
     return true
 }
 
-// The file `rel` below `dir`: 200 with its bytes and a content type by its
-// extension; 404 for a path with `..` or a file that can't be read.
-fun file_response(dir: str, rel: Option<str>) -> Response {
+// The regular file `rel` (decoded) names below `dir` (D260): 200, its body
+// sent from the file (`Response.file`) with a content type by its
+// extension; 404 when `served_segments` refuses the path, or when one of
+// its parts below `dir` isn't what the path makes it, a directory and then
+// a regular file: a FIFO, a device, a socket or nothing. A symbolic link
+// is followed when where it leads (`fs.canonical`) is under where `dir`
+// leads and `served_segments` takes the path from there (MYLA-841: a link
+// to `.env` is refused as `.env` is), and the walk goes on from there;
+// any other link is 404. A FIFO is never opened here, so it can't hold a
+// worker.
+fun file_response(dir: str, rel: Option<str>, dot_files: bool) -> Response {
+    let not_found = response(404, "not found")
     let p = match rel {
         Some(x) => x,
-        None => { return response(404, "not found") }
+        None => { return not_found }
     }
-    for seg in p.split("/") {
-        if seg == ".." || seg == "" { return response(404, "not found") }
+    let segs = match served_segments(p, style_m.WINDOWS, dot_files) {
+        Some(s) => s,
+        None => { return not_found }
     }
-    return match fs_m.read_bytes(dir + "/" + p) {
-        Ok(b) => response(200, bytes_m.to_str(b)).with_header("Content-Type", content_type(p)),
-        Err(_) => response(404, "not found"),
+    if segs.len() == 0 {
+        return not_found
+    }
+    var at = dir
+    // where `dir` leads, once a link needs it
+    var root = ""
+    var i = 0
+    while i < segs.len() {
+        at = at + "/" + segs[i]
+        var kind = match fs_m.symlink_metadata(at) {
+            Ok(m) => m.kind,
+            Err(_) => { return not_found }
+        }
+        if kind == fs_m.FileKind.Symlink {
+            if root == "" {
+                root = match fs_m.canonical(dir) {
+                    Ok(c) => c,
+                    Err(_) => { return not_found }
+                }
+            }
+            let led = match fs_m.canonical(at) {
+                Ok(c) => c,
+                Err(_) => { return not_found }
+            }
+            if !served_under(led, root, dot_files, style_m.WINDOWS) {
+                return not_found
+            }
+            kind = match fs_m.metadata(led) {
+                Ok(m) => m.kind,
+                Err(_) => { return not_found }
+            }
+            at = led
+        }
+        let want = if i == segs.len() - 1 { fs_m.FileKind.File } else { fs_m.FileKind.Dir }
+        if kind != want {
+            return not_found
+        }
+        i += 1
+    }
+    var r = response(200, "").with_header("Content-Type", content_type(segs[^1]))
+    r.file = at
+    return r
+}
+
+// Whether the path `led`, without links (`fs.canonical`), is the served
+// directory `root` (one too) or below it, by its parts below it as
+// `served_segments` takes them (MYLA-841): not out of it, not a dot file's
+// unless `dot_files`, on Windows (`windows`) no device's name. Its
+// spelling must be the root's: on Windows a link that names the directory
+// in another case is refused.
+#test("/www/app.css", "/www", false, false)[true]
+#test("/www", "/www", false, false)[true]
+#test("/www2/app.css", "/www", false, false)[false]
+#test("/top.txt", "/www", false, false)[false]
+#test("/www/.env", "/www", false, false)[false]
+#test("/www/.env", "/www", true, false)[true]
+#test("/www/a/b.css", "/", false, false)[true]
+#test("/.git/x", "/", false, false)[false]
+#test("C:\\www\\a\\b.css", "C:\\www", false, true)[true]
+#test("C:\\www\\nul.txt", "C:\\www", false, true)[false]
+#test("C:\\WWW\\b.css", "C:\\www", false, true)[false]
+#test("C:\\b.css", "C:\\", false, true)[true]
+fun served_under(led: str, root: str, dot_files: bool, windows: bool) -> bool {
+    if led == root {
+        return true
+    }
+    let sep = if windows { "\\" } else { "/" }
+    let base = if root.ends_with(sep) { root } else { root + sep }
+    if !led.starts_with(base) {
+        return false
+    }
+    return match served_segments(led[base.len():], windows, dot_files) {
+        Some(s) => s.len() > 0,
+        None => false,
+    }
+}
+
+// The segments of the path `rel` below a served directory (D260): split on
+// each separator of the target (`windows`: `\` as `/`), an empty segment or
+// `.` dropped, `..` taking the one before it off; none when that would
+// leave the directory, or when a segment is refused: a dot file's (`.env`)
+// unless `dot_files`, one with a control character; on Windows one with
+// `<>:"|?*` (a drive, a stream: `app.css::$DATA`), one ending in a dot or
+// a space (Windows drops them, so `app.css.` would be `app.css`), a
+// device's name (`nul`, `CON.txt`, `com1`: the name up to its first dot),
+// and a short name's (`~` and a digit, as `TOPSEC~1.TXT` may name a dot
+// file).
+#test("a/b.css", false, false)[Some(["a", "b.css"])]
+#test("a//./b/../c.css", false, false)[Some(["a", "c.css"])]
+#test("../top.txt", false, false)[None]
+#test("a/../../top.txt", false, false)[None]
+#test("..\\top.txt", false, false)[None]
+#test("..\\top.txt", false, true)[Some(["..\\top.txt"])]
+#test("..\\top.txt", true, false)[None]
+#test("sub\\..\\..\\top.txt", true, false)[None]
+#test("sub\\a.txt", true, false)[Some(["sub", "a.txt"])]
+#test(".env", false, false)[None]
+#test("a/.git/config", false, false)[None]
+#test(".well-known/x", false, true)[Some([".well-known", "x"])]
+#test("../x", false, true)[None]
+#test("a\u{0}.png", false, false)[None]
+#test("C:\\windows\\win.ini", true, false)[None]
+#test("c:/windows/win.ini", true, false)[None]
+#test("c:/windows/win.ini", false, false)[Some(["c:", "windows", "win.ini"])]
+#test("app.css::$DATA", true, false)[None]
+#test("app.css.", true, false)[None]
+#test("app.css ", true, false)[None]
+#test("app.css.", false, false)[Some(["app.css."])]
+#test("nul", true, false)[None]
+#test("CON.txt", true, false)[None]
+#test("a/Com1", true, false)[None]
+#test("lpt9.log", true, false)[None]
+#test("conin$", true, false)[None]
+#test("aux .txt", true, false)[None]
+#test("nul", false, false)[Some(["nul"])]
+#test("console.txt", true, false)[Some(["console.txt"])]
+#test("com10", true, false)[Some(["com10"])]
+#test("TOPSEC~1.TXT", true, false)[None]
+#test("a~b.txt", true, false)[Some(["a~b.txt"])]
+#test("APP.CSS", true, false)[Some(["APP.CSS"])]
+fun served_segments(rel: str, windows: bool, dot_files: bool) -> Option<[str]> {
+    var out: [str] = []
+    let unified = if windows { rel.replace("\\", "/") } else { rel }
+    for seg in unified.split("/") {
+        if seg == "" || seg == "." {
+            continue
+        }
+        if seg == ".." {
+            if out.len() == 0 {
+                return None
+            }
+            let dropped = out.pop()
+            continue
+        }
+        if (seg.starts_with(".") && !dot_files) || !served_name(seg, windows) {
+            return None
+        }
+        out.push(seg)
+    }
+    return Some(out)
+}
+
+// Whether the segment `seg` may name a served file (`served_segments`):
+// no control character; on Windows none of `<>:"|?*`, no dot or space at
+// its end, no device's name, no short name's `~` and digit.
+fun served_name(seg: str, windows: bool) -> bool {
+    var i = 0
+    while i < seg.len() {
+        let c = seg[i]
+        if c < 32u8 || c == 127u8 {
+            return false
+        }
+        if windows {
+            if c == '<' || c == '>' || c == ':' || c == '"' || c == '|' || c == '?' || c == '*' {
+                return false
+            }
+            if c == '~' && i + 1 < seg.len() && seg[i + 1] >= '0' && seg[i + 1] <= '9' {
+                return false
+            }
+        }
+        i += 1
+    }
+    if !windows {
+        return true
+    }
+    if seg.ends_with(".") || seg.ends_with(" ") {
+        return false
+    }
+    let stem = match seg.find(".") {
+        Some(k) => seg[:k],
+        None => seg,
+    }
+    return !windows_device(stem.trim_end().to_lower())
+}
+
+// Whether `name` (lower case) is one of Windows' device names, which name
+// the device in every directory and with any extension.
+#test("nul")[true]
+#test("com\u{B9}")[true]
+#test("lpt0")[true]
+#test("conout$")[true]
+#test("nulx")[false]
+fun windows_device(name: str) -> bool {
+    if name == "con" || name == "prn" || name == "aux" || name == "nul" || name == "conin$" || name == "conout$" || name == "clock$" {
+        return true
+    }
+    if name.starts_with("com") || name.starts_with("lpt") {
+        let n = name[3:]
+        return (n.len() == 1 && n[0] >= '0' && n[0] <= '9') || n == "\u{B9}" || n == "\u{B2}" || n == "\u{B3}"
+    }
+    return false
+}
+
+// A file a response's body is sent from, open, and its size then.
+struct BodyFile {
+    f: fs_m.File,
+    size: int64,
+}
+
+// `r`, whose body is the file `r.file`, as the server sends it (D260): the
+// file opened, `Content-Length` its size; 404 when it is no longer a
+// regular file or can't be read. It is opened first and what was opened
+// looked at (MYLA-842, as nginx does): without waiting, so a FIFO swapped
+// in since `file_response` looked is opened at once and refused, not
+// waited on with a worker held, and without following a link at the end,
+// so a link swapped in is refused too (`file_response` gives a link's
+// target, not the link).
+fun opened_file(r: Response) -> (Response, Option<BodyFile>) {
+    var f = match fs_m.options().read(true).nonblocking(true).no_follow(true).open(r.file) {
+        Ok(f) => f,
+        Err(_) => { return (response(404, "not found"), None) }
+    }
+    let size = match f.metadata() {
+        Ok(m) => if m.is_file() { m.size } else { -1i64 },
+        Err(_) => -1i64,
+    }
+    if size < 0 {
+        let shut = f.close()
+        return (response(404, "not found"), None)
+    }
+    var c = r
+    c.headers.set("Content-Length", f"{size}")
+    return (c, Some(BodyFile { f: f, size: size }))
+}
+
+impl Link {
+    // The `size` bytes of the file `bf` sent after a response's head
+    // (D260), read and sent 64 KiB at a time, so that a file is never held
+    // whole; within `write_ms` as `send`. A file that ends sooner (cut
+    // while it was sent) is `Truncated`, and the connection closes.
+    async fun send_file(var self, bf: BodyFile, write_ms: int) -> Result<(), HttpError> {
+        var f = bf.f
+        var left = bf.size
+        while left > 0 {
+            let n = if left > WRITE_STEP as int64 { WRITE_STEP } else { left as int }
+            let chunk = match f.read(n) {
+                Ok(b) => b,
+                Err(e) => { return Err(io_error(e)) }
+            }
+            if chunk.len() == 0 {
+                return Err(HttpError.Truncated)
+            }
+            let sent = await self.send(bytes_m.to_str(chunk), write_ms)
+            sent?
+            left -= chunk.len() as int64
+        }
+        return Ok(())
     }
 }
 

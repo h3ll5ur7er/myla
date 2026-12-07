@@ -17,7 +17,7 @@ from std.rt import heap_huge_pages
 from ...selfhost.loader import normalize
 from ...selfhost.stdroot import default_stdlib_root
 from .server import new_server
-from .resolve import resolve, describe
+from .resolve import resolve, describe, Outline
 from .projects import context_of
 
 fun main() {
@@ -41,12 +41,16 @@ fun main() {
     }
     if resolving {
         var status = 0
+        // module outlines are shared, as the server shares them
+        var known: [str: Outline] = [:]
         for f in files {
             let path = normalize(f)
             match read_to_string(path) {
                 Ok(text) => {
                     print(f"file {path}")
-                    for line in describe(resolve(path, text, context_of(path, stdlib, [:]).opts, [:])) { print(line) }
+                    let r = resolve(path, text, context_of(path, stdlib, [:]).opts, known)
+                    known = r.known
+                    for line in describe(r) { print(line) }
                 },
                 Err(e) => {
                     eprintln(f"cannot read {path}")

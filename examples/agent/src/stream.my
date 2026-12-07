@@ -1,4 +1,4 @@
-// stream.my: a streamed reply (`"stream": true`, MYLA-765). The server
+// stream.my: a streamed reply (`"stream": true`, MYLA-1492). The server
 // sends server-sent events, each a `data: {...}` line with a piece of the
 // reply, the last `data: [DONE]`; the body may come in chunks
 // (`Transfer-Encoding: chunked`). Everything here is pure: the transport

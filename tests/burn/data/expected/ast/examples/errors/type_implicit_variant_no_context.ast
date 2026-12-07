@@ -1,0 +1,2 @@
+(enum "Font" [(variant "Body" []) (variant "Title" [])] [] [] false)
+(fun "main" [] nil (block [(vardecl "let" "f" nil (getfield (name "%implicit") "Title"))]) [] [] nil false)

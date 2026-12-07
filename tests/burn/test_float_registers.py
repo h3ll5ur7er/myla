@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import unittest
 
-from tests.burn._native import CAN_BUILD_NATIVE, SKIP_REASON
+from tests.burn._native import CAN_BUILD_NATIVE, SKIP_REASON, READS_X86, X86_REASON
 from tests.burn._tools import STDLIB_ROOT, selfhost_tool
 
 _MANDEL = """fun inside(cr: float64, ci: float64) -> bool {
@@ -33,6 +33,25 @@ _MANDEL = """fun inside(cr: float64, ci: float64) -> bool {
 
 fun main() {
     print(inside(0.1, 0.2))
+}
+"""
+
+_DOT32 = """fun dot(a: [float32], b: [float32]) -> float32 {
+    var s: float32 = 0.0
+    for i in 0..a.len() {
+        s += a[i] * b[i]
+    }
+    return s
+}
+
+fun main() {
+    var a: [float32] = []
+    var b: [float32] = []
+    for i in 0..10 {
+        a.push((i as float32) / 7.0f32)
+        b.push((i as float32) * 0.7f32 + 0.1f32)
+    }
+    print(dot(a, b))
 }
 """
 
@@ -101,6 +120,7 @@ def _function(asm: str, name: str) -> str:
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+@unittest.skipUnless(READS_X86, X86_REASON)
 class FloatRegisters(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -142,13 +162,32 @@ class FloatRegisters(unittest.TestCase):
         exe = os.path.join(self.tmp.name, "mandel")
         subprocess.run([myla, "build", path, "-o", exe, "--stdlib", STDLIB_ROOT], check=True)
         native = subprocess.run([exe], capture_output=True, text=True)
-        ran = subprocess.run([myla, "run", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
+        ran = subprocess.run([myla, "interp", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
         self.assertEqual((native.stdout, native.returncode), (ran.stdout, 0))
+
+    def test_a_float32_element_loads_into_a_whole_register(self):
+        # MYLA-950: a `float32` element is loaded by `movss` (which writes all
+        # of %xmm0) and widened in place; a `cvtss2sd` from memory merges
+        # into %xmm0's last value, and in a loop that made each iteration wait
+        # for the previous one's sum (a dot product 2.5 times as slow)
+        path = self.write("dot.my", _DOT32)
+        asm = subprocess.run([selfhost_tool("gen_main"), path, STDLIB_ROOT], capture_output=True, text=True,
+                             check=True).stdout
+        body = _function(asm, "dot")
+        self.assertNotRegex(body, r"cvtss2sd [^%]", body)
+        self.assertGreaterEqual(len(re.findall(r"movss 16\(", body)), 2, body)
+        myla = selfhost_tool("main")
+        exe = os.path.join(self.tmp.name, "dot")
+        subprocess.run([myla, "build", path, "-o", exe, "--stdlib", STDLIB_ROOT], check=True)
+        native = subprocess.run([exe], capture_output=True, text=True)
+        ran = subprocess.run([myla, "interp", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
+        self.assertEqual((native.stdout, native.returncode), (ran.stdout, 0))
+        self.assertEqual(ran.stdout, "29.142857\n")
 
     def test_floats_print_the_same_natively_and_interpreted(self):
         path = self.write("floats.my", _PROGRAM)
         myla = selfhost_tool("main")
-        ran = subprocess.run([myla, "run", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
+        ran = subprocess.run([myla, "interp", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
         self.assertEqual(ran.returncode, 0, ran.stderr)
         exe = os.path.join(self.tmp.name, "floats")
         built = subprocess.run([myla, "build", path, "-o", exe, "--stdlib", STDLIB_ROOT], capture_output=True,

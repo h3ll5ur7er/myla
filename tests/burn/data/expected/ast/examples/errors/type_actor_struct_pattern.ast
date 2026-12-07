@@ -1,0 +1,3 @@
+(actor "Counter" [(field "count" (tref "int" []))] [] [] false)
+(fun "peek" [(param "c" (tref "Counter" []))] (tref "int" []) (block [(return (match (name "c") [(arm (pstruct "Counter" [(fpat "count" (pbind "count"))]) nil (name "count"))]))]) [] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

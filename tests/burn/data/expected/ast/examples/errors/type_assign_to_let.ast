@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(vardecl "let" "x" nil (int 1 nil false)) (assign (name "x") (int 2 nil false))]) [] [] nil false)

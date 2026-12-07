@@ -1,0 +1,2 @@
+(import (ipath 0 ["std" "test"]) nil "test" false)
+(fun "main" [] nil (block [(exprstmt (call (getfield (name "test") "expect_eq") [(binary "+" (int 1 nil false) (int 1 nil false)) (int 3 nil false)]))]) [] [] nil false)

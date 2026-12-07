@@ -17,7 +17,7 @@ import tempfile
 import unittest
 
 from tests.burn._hang import run_watched
-from tests.burn._native import CAN_BUILD_NATIVE, SKIP_REASON
+from tests.burn._native import CAN_BUILD_NATIVE, EXE, SKIP_REASON, assemble, linux_only
 from tests.burn._tools import STDLIB_ROOT
 _DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "concurrency_stress")
 _WATCHDOG = 60
@@ -142,6 +142,17 @@ EXPECTED = {
     # (its stderr isn't in EXPECTED_STDERR: on several workers more than one
     # idle worker may report "every task waits for another one", see MYLA-387)
     "t34_channels_nobody_left": ("4950\n1 1\n", 1),
+    # 35. task groups (MYLA-992): tasks added while the group runs, by its
+    # body and by its tasks, each result once; cancels that reach the task
+    # they name, wherever it is; a limit kept; the group's own task
+    # cancelled ends everything at once; "the latest wins" by key
+    "t35_task_group": (
+        "2000 results, 0 twice, 0 missing, 0 with another id\n"
+        "600 results, 0 wrong, quick true\n"
+        "8 spawners, 500 ended by the group's end\n"
+        "at most 4 at once true, 300 ran\n"
+        "510 results, all cancelled true, quick true\n"
+        "results for cat\n", 0),
 }
 
 # program -> what it writes to standard error (the others write nothing
@@ -181,17 +192,18 @@ class ConcurrencyStress(unittest.TestCase):
             with self.subTest(program=name), tempfile.TemporaryDirectory() as tmp:
                 p = subprocess.run([interp, src, STDLIB_ROOT], capture_output=True, text=True, timeout=_WATCHDOG)
                 self.assertEqual(p.stderr, want, "interpreted")
-                exe = os.path.join(tmp, name)
+                exe = os.path.join(tmp, name + EXE)
                 asm = subprocess.run([gen, src, STDLIB_ROOT], capture_output=True, text=True, check=True).stdout
                 with open(exe + ".s", "w", encoding="utf-8") as fh:
                     fh.write(asm)
-                subprocess.run(["gcc", "-nostdlib", "-static", "-o", exe, exe + ".s"], check=True)
+                assemble(exe + ".s", exe)      # for the machine (on Windows with LLVM's tools, MYLA-926)
                 for workers in ["1", "4", "16"]:
                     p = subprocess.run([exe], capture_output=True, text=True, timeout=_WATCHDOG,
                                        env=dict(os.environ, MYLA_THREADS=workers))
                     self.assertEqual(p.stderr, want, f"{workers} workers")
 
     @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+    @linux_only("a hang's stacks come from gdb, its core from SIGQUIT")
     def test_a_hang_leaves_its_stacks_and_a_core(self):
         # MYLA-418: the watchdog's timeout keeps where the program was
         from ._hang import Hung, cores_land_here
@@ -241,12 +253,12 @@ class ConcurrencyStress(unittest.TestCase):
         gen = selfhost_tool("gen_main")
         for name, want in EXPECTED.items():
             with self.subTest(program=name), tempfile.TemporaryDirectory() as tmp:
-                exe = os.path.join(tmp, name)
+                exe = os.path.join(tmp, name + EXE)
                 asm = subprocess.run([gen, os.path.join(_DIR, name + ".my"), STDLIB_ROOT],
                                      capture_output=True, text=True, check=True).stdout
                 with open(exe + ".s", "w", encoding="utf-8") as fh:
                     fh.write(asm)
-                subprocess.run(["gcc", "-nostdlib", "-static", "-o", exe, exe + ".s"], check=True)
+                assemble(exe + ".s", exe)
                 for workers in ["1", "4", "16"]:
                     for _ in range(3):
                         got = _run([exe], dict(os.environ, MYLA_THREADS=workers))

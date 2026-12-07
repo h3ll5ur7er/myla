@@ -1,0 +1,3 @@
+(actor "Cell" [(field "value" (tref "T" []))] [] [(tp "T" [])] false)
+(fun "peek" [(param "c" (tref "Cell" [(tref "str" [])]))] (tref "str" []) (block [(return (getfield (name "c") "value"))]) [] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

@@ -1,0 +1,166 @@
+// The text editor and Markdown with the overlay layer and shortcuts
+// (MYLA-1302, MYLA-1306 with MYLA-1303): a focused editor keeps its keys
+// while a window's ctrl+s fires; an editor in a dialog (Enter a new line,
+// Tab moving inside the dialog, Escape closing it); Markdown in a popover
+// (the wheel, a link); a context menu on a link and on the editor, whose
+// secondary click neither fires the link nor moves the caret. Through the
+// driver, on both runners.
+
+import std.test as t
+from std.window import Event, Key, Button, Modifiers, modifiers, no_modifiers
+import ui
+from ui import by, Model, Context, Job, View, TestApp, Role, vstack, text, button, text_editor, markdown, item
+from ui.textarea import AreaState
+
+#derive(Eq)
+enum Msg { Edit(str), Save, Open(str), Dialog(bool), Pop(bool), Menu(str) }
+
+struct Doc {
+    text: str,
+    saves: int,
+    opened: [str],
+    dialog: bool,
+    pop: bool,
+    chosen: [str],
+}
+
+impl Model<Msg, ()> for Doc {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Edit(s) => { self.text = s }
+            Save => { self.saves += 1 }
+            Open(s) => { self.opened.push(s) }
+            Dialog(b) => { self.dialog = b }
+            Pop(b) => { self.pop = b }
+            Menu(s) => { self.chosen.push(s) }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        let page = "Read [the guide](g) first.\n\n" + "line\n\n".repeat(40) + "the end"
+        return vstack(spacing: 8, alignment: .Leading) {
+            text_editor(cx.bind(self.text, Msg.Edit))
+                .id("ed")
+                .frame(width: 240, height: 80)
+                .context_menu() {
+                    item("Clear", cx.send(.Menu("clear")))
+                }
+            markdown("See [[Home]] here.", on_link: (s: str) => cx.send(.Open(s)))
+                .id("md")
+                .frame(width: 240, height: 40)
+                .context_menu() {
+                    item("Copy link", cx.send(.Menu("copy")))
+                }
+            button("Notes", cx.send(.Dialog(true)))
+                .dialog(is_presented: cx.bind(self.dialog, Msg.Dialog)) {
+                    text_editor(cx.bind(self.text, Msg.Edit))
+                        .id("inner")
+                        .frame(width: 200, height: 70)
+                    button("Done", cx.send(.Dialog(false)))
+                }
+            button("Help", cx.send(.Pop(true)))
+                .popover(is_presented: cx.bind(self.pop, Msg.Pop)) {
+                    markdown(page, on_link: (s: str) => cx.send(.Open(s)))
+                        .id("help")
+                        .frame(width: 220, height: 120)
+                }
+        }
+        .padding(8)
+        .shortcut("ctrl+s", cx.send(.Save))
+        .shortcut("ctrl+a", cx.send(.Menu("all")))
+        .shortcut("enter", cx.send(.Menu("enter")))
+    }
+}
+
+fun app() -> TestApp<Doc, Msg, ()> {
+    return ui.test(Doc { text: "one", saves: 0, opened: [], dialog: false, pop: false, chosen: [] }, ()).size(400, 420)
+}
+
+fun ctrl() -> Modifiers {
+    return modifiers(false, true, false, false)
+}
+
+// The state of the editor whose scrolling part has the id `id`.
+fun state(a: TestApp<Doc, Msg, ()>, id: str) -> AreaState {
+    var b = a
+    b.fresh()
+    for n in b.rt.nodes {
+        if n.id == id {
+            for (_, st) in b.rt.ui.scroll.text.areas.items() {
+                if st.port == n.eid {
+                    return st
+                }
+            }
+        }
+    }
+    panic(f"no editor #{id}")
+}
+
+#test
+async fun a_focused_editor_keeps_its_keys_and_ctrl_s_still_fires() {
+    var a = app()
+    await a.press(by.id("ed"))
+    await a.key(.End, ctrl())
+    await a.key(.Enter)
+    await a.send(Event.Text("two"))
+    await a.key(.Tab)
+    await a.key(.Char('a'), ctrl())
+    let s = state(a, "ed")
+    t.expect_eq(f"{s.anchor} {s.caret}", "0:0 1:4")
+    await a.key(.Char('z'), ctrl())
+    t.expect_eq(a.model().text, "one\ntwo")
+    t.expect(a.model().chosen.len() == 0)
+    await a.key(.Char('s'), ctrl())
+    t.expect_eq(a.model().saves, 1)
+    t.expect(a.find(by.id("ed")).focused)
+}
+
+#test
+async fun an_editor_in_a_dialog_takes_enter_and_escape_closes_the_dialog() {
+    var a = app()
+    await a.press(by.label("Notes"))
+    t.expect(a.exists(by.role(Role.Dialog)))
+    await a.press(by.id("inner"))
+    await a.key(.End, ctrl())
+    await a.key(.Enter)
+    await a.send(Event.Text("x"))
+    t.expect_eq(a.model().text, "one\nx")
+    t.expect(a.model().dialog)
+    // Tab moves inside the dialog (it doesn't indent), to its button
+    await a.key(.Tab)
+    t.expect(a.find(by.label("Done")).focused)
+    t.expect_eq(a.model().text, "one\nx")
+    // Escape closes the dialog, from the editor too
+    await a.press(by.id("inner"))
+    await a.key(.Escape)
+    t.expect(!a.model().dialog)
+}
+
+#test
+async fun markdown_in_a_popover_scrolls_and_its_links_fire() {
+    var a = app()
+    await a.press(by.label("Help"))
+    t.expect(a.exists(by.id("help")))
+    await a.scroll(by.id("help"), 0.0, 2.0)
+    t.expect_eq(a.find(by.id("help")).value, "0,80")
+    await a.scroll(by.id("help"), 0.0, -5.0)
+    await a.press(by.label("the guide"))
+    t.expect(a.model().opened == ["g"])
+}
+
+#test
+async fun a_secondary_click_opens_the_menu_not_the_link_nor_the_caret() {
+    var a = app()
+    await a.press(by.id("ed"))
+    await a.key(.Home, ctrl())
+    await a.secondary_press(by.label("Home"))
+    t.expect(a.exists(by.role(Role.Menu)))
+    t.expect(a.model().opened.len() == 0)
+    await a.press(by.label("Copy link"))
+    t.expect(a.model().chosen == ["copy"])
+    await a.secondary_press(by.id("ed"))
+    t.expect_eq(f"{state(a, "ed").caret}", "0:0")
+    await a.press(by.label("Clear"))
+    t.expect(a.model().chosen == ["copy", "clear"])
+}

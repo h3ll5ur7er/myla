@@ -30,6 +30,70 @@ export function emptyProgress(): Progress {
   return { version: 1, solved: {}, attempts: {}, hints: {}, revealed: {}, drafts: {}, days: [], achievements: {}, playgroundRuns: 0, sudo: false };
 }
 
+// A progress read back from the browser's storage or an imported file
+// (MYLA-799): null unless it is an object of version 1; else every field of
+// the right shape, what is damaged dropped (`{"solved": null}` reads as no
+// solves, not as a learn area that throws), and `clean` false when anything
+// was.
+export function readProgress(raw: unknown): { progress: Progress; clean: boolean } | null {
+  if (!isRecord(raw) || raw['version'] !== 1) return null;
+  const p = emptyProgress();
+  let clean = true;
+  const field = <T>(name: keyof Progress, ok: (v: unknown) => v is T, fallback: T): T => {
+    const v = raw[name];
+    if (v === undefined) return fallback;
+    if (ok(v)) return v;
+    clean = false;
+    return fallback;
+  };
+  const records = <T>(name: keyof Progress, ok: (v: unknown) => v is T): Record<string, T> => {
+    const v = raw[name];
+    const out: Record<string, T> = {};
+    if (v === undefined) return out;
+    if (!isRecord(v)) {
+      clean = false;
+      return out;
+    }
+    for (const [k, x] of Object.entries(v)) {
+      if (ok(x)) out[k] = x;
+      else clean = false;
+    }
+    return out;
+  };
+  p.solved = records('solved', isSolve);
+  p.attempts = records('attempts', isCount);
+  p.hints = records('hints', isCount);
+  p.revealed = records('revealed', isBool);
+  p.drafts = records('drafts', isString);
+  p.achievements = records('achievements', isNumber);
+  p.days = field('days', (v): v is string[] => Array.isArray(v), []);
+  const days = p.days.filter((d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d));
+  if (days.length !== p.days.length) clean = false;
+  p.days = days;
+  p.playgroundRuns = field('playgroundRuns', isCount, 0);
+  p.sudo = field('sudo', isBool, false);
+  return { progress: p, clean };
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const isCount = (v: unknown): v is number => isNumber(v) && v >= 0;
+const isBool = (v: unknown): v is boolean => typeof v === 'boolean';
+const isString = (v: unknown): v is string => typeof v === 'string';
+function isSolve(v: unknown): v is Solve {
+  return (
+    isRecord(v) &&
+    isNumber(v['at']) &&
+    isCount(v['xp']) &&
+    isCount(v['hints']) &&
+    isCount(v['attempts']) &&
+    (v['ms'] === null || isNumber(v['ms'])) &&
+    isBool(v['withSolution'])
+  );
+}
+
 export const key = (chapter: string, exercise: string) => `${chapter}/${exercise}`;
 
 // --- experience and levels ----------------------------------------------------------------

@@ -1,0 +1,5 @@
+runtime error: std.text.wrap: the width must be at least 1, not 0
+  --> examples/errors/runtime_text_at_the_caller.my:9:23
+  |
+9 |     let ls = text.wrap("a b", 0)
+  |              ^^^^^^^^^^^^^^^^^^^

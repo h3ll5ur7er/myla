@@ -1,0 +1,2388 @@
+// std.window — windows, their events and a surface to show pixels on
+// (D314, MYLA-985).
+//
+// - `open(title, width, height)` gives the system's window (X11 on Linux,
+//   MYLA-986; user32 on Windows, MYLA-1106; a page's canvas on wasm32,
+//   std.window_page, MYLA-1145), or a headless one when
+//   `MYLA_WINDOW=headless`;
+//   `headless(width, height, scale)` always gives one in memory, on every
+//   target and under the interpreter.
+// - A `Window` is a struct the program owns (`var w`): `await
+//   w.next_event()` gives the next `Event` (`None` once the window is
+//   closed), `w.present(img, damage)` shows an RGBA `Image8` as std.draw
+//   paints it, `w.request_frame()` asks for one `Frame` event.
+// - The headless backend keeps what was presented (`picture()`), takes
+//   its events from the program (`inject`) and runs a virtual frame clock
+//   (`now`, `advance`); `set_clock` injects a clock on any backend.
+// - `w.waker()` gives a `Waker`, a handle any task may keep: its `wake()`
+//   makes the window's waiting or next `next_event` give `Event.Wake`
+//   (MYLA-1190), so a task can wait for "a window event or a message".
+// - Events have a text form, one a line (`key ctrl+q down`, `text hi`,
+//   `button left down 3 4`), which their `Format` writes and
+//   `parse_events` reads: `MYLA_WINDOW_EVENTS` names a file of them for a
+//   headless `open`.
+//
+// No primitive: the headless backend is Myla, X11 is std.net's Unix socket,
+// Windows' windows are std.platform's (`window_*`, std.window_windows).
+
+from .image import Image8, Rect, Layout, Color
+from .ioerror import IoError
+import .image as image
+import .term as term
+import .fs as fs
+import .num as num
+import .str as str_m // find, split, trim, starts_with, ends_with
+import .option as option_m // unwrap_or
+from .platform import TARGET
+import .platform as os
+from .window_x11 import Conn, XError
+import .window_x11 as x11
+from .window_windows import Win, WinEvent
+import .window_windows as win32
+from .window_page import Page, PageEvent
+import .window_page as page_m
+import .task as task
+import .bytes as bytes_m // from_str
+
+// --- events ----------------------------------------------------------------------
+
+// What happened to a window.
+#derive(Eq)
+pub enum Event {
+    // the close button, or the window manager closing it
+    Close
+    // its size in pixels and the display's scale; the first event of
+    // every window
+    Resize(int, int, float)
+    // a frame asked for by `request_frame` is due: the frame clock's time,
+    // in nanoseconds
+    Frame(int64)
+    // a key pressed (true) or released (false), by its meaning in the
+    // keyboard's layout
+    Key(Key, Modifiers, bool)
+    // the characters a key press typed, after the layout
+    Text(str)
+    // the pointer, in pixels from the top left
+    PointerMove(float, float)
+    // a button pressed (true) or released, where the pointer is
+    PointerButton(Button, bool, float, float)
+    // a wheel or a touchpad, in steps: x to the right, y down (a wheel's
+    // notch is 1)
+    Scroll(float, float)
+    // the keyboard's focus gained (true) or lost
+    Focus(bool)
+    // the window's `Waker` was woken (MYLA-1190): one or more `wake()`s
+    // since the last `Wake`
+    Wake
+}
+
+// A key, by its meaning: a character's key is that character, lower-case
+// for a letter (shift is in the modifiers; the typed text comes as
+// `Event.Text`).
+#derive(Eq, Hash)
+pub enum Key {
+    Char(char)
+    Enter
+    Tab
+    Backspace
+    Escape
+    Up
+    Down
+    Left
+    Right
+    Home
+    End
+    PageUp
+    PageDown
+    Insert
+    Delete
+    F(int)
+    Shift
+    Control
+    Alt
+    Meta
+    CapsLock
+    // the system's code for a key with no name here (an X11 key symbol)
+    Unknown(int)
+}
+
+// The modifier keys held during a key's or a button's event.
+#derive(Eq, Hash)
+pub struct Modifiers {
+    shift: bool,
+    ctrl: bool,
+    alt: bool,
+    meta: bool,
+}
+
+// A pointer's button.
+#derive(Eq, Hash)
+pub enum Button {
+    Left
+    Middle
+    Right
+    Back
+    Forward
+    Other(int)
+}
+
+// Modifiers, in their order: shift, control, alt, meta (the logo key).
+pub fun modifiers(shift: bool, ctrl: bool, alt: bool, meta: bool) -> Modifiers {
+    return Modifiers { shift: shift, ctrl: ctrl, alt: alt, meta: meta }
+}
+
+// No modifier held.
+pub fun no_modifiers() -> Modifiers {
+    return modifiers(false, false, false, false)
+}
+
+// --- errors ----------------------------------------------------------------------
+
+// Why a window failed (D168).
+#derive(Eq)
+pub enum WindowError {
+    // no windows on this target (D132), or not yet
+    Unsupported(str)
+    // no display to open a window on: what was missing
+    NoDisplay(str)
+    // the display server refused the connection: its reason
+    Refused(str)
+    // the display server said something this module doesn't understand
+    Protocol(str)
+    // a picture whose size isn't the window's
+    Mismatch(str)
+    // the window was closed
+    Closed
+    Io(IoError)
+}
+
+impl WindowError {
+    fun message(self) -> str {
+        return match self {
+            Unsupported(what) => f"unsupported: {what}"
+            NoDisplay(what) => f"no display: {what}"
+            Refused(why) => f"refused: {why}"
+            Protocol(what) => f"protocol error: {what}"
+            Mismatch(what) => f"mismatch: {what}"
+            Closed => "the window is closed"
+            Io(e) => f"{e}"
+        }
+    }
+}
+
+impl Format for WindowError {
+    fun format(self, spec: str) -> str {
+        return self.message()
+    }
+}
+
+// --- the text form of events ---------------------------------------------------
+
+// A key's name in the text form: its character (`space` for ' '), else
+// its name in lower case.
+#test(Key.Char('a'))["a"]
+#test(Key.Char(' '))["space"]
+#test(Key.F(5))["f5"]
+#test(Key.PageUp)["pageup"]
+#test(Key.Unknown(65027))["unknown:65027"]
+pub fun key_name(k: Key) -> str {
+    return match k {
+        Char(c) => if c == ' ' { "space" } else { f"{c}" }
+        Enter => "enter"
+        Tab => "tab"
+        Backspace => "backspace"
+        Escape => "escape"
+        Up => "up"
+        Down => "down"
+        Left => "left"
+        Right => "right"
+        Home => "home"
+        End => "end"
+        PageUp => "pageup"
+        PageDown => "pagedown"
+        Insert => "insert"
+        Delete => "delete"
+        F(n) => f"f{n}"
+        Shift => "shift"
+        Control => "control"
+        Alt => "alt"
+        Meta => "meta"
+        CapsLock => "capslock"
+        Unknown(code) => f"unknown:{code}"
+    }
+}
+
+// The key a name of `key_name`'s names.
+#test("a")[Some(Key.Char('a'))]
+#test("space")[Some(Key.Char(' '))]
+#test("f12")[Some(Key.F(12))]
+#test("unknown:7")[Some(Key.Unknown(7))]
+#test("fx")[None]
+#test("ab")[None]
+pub fun key_of_name(name: str) -> Option<Key> {
+    let named = [Key.Enter, Key.Tab, Key.Backspace, Key.Escape, Key.Up, Key.Down, Key.Left, Key.Right, Key.Home,
+                 Key.End, Key.PageUp, Key.PageDown, Key.Insert, Key.Delete, Key.Shift, Key.Control, Key.Alt, Key.Meta,
+                 Key.CapsLock]
+    for k in named {
+        if key_name(k) == name {
+            return Some(k)
+        }
+    }
+    if name == "space" {
+        return Some(Key.Char(' '))
+    }
+    let cs = name.chars()
+    if cs.len() == 1 {
+        return Some(Key.Char(cs[0]))
+    }
+    if name.len() > 1 && name[0] == 'f' {
+        if let Some(n) = num.parse_int(name[1:]) {
+            if n >= 1 && n <= 35 {
+                return Some(Key.F(n as int))
+            }
+        }
+        return None
+    }
+    if name.starts_with("unknown:") {
+        if let Some(n) = num.parse_int(name[8:]) {
+            return Some(Key.Unknown(n as int))
+        }
+    }
+    return None
+}
+
+// The modifiers as the prefix of a key's name: `ctrl+shift+`.
+fun modifiers_prefix(m: Modifiers) -> str {
+    var sb = StringBuilder()
+    if m.ctrl {
+        sb.append("ctrl+")
+    }
+    if m.alt {
+        sb.append("alt+")
+    }
+    if m.shift {
+        sb.append("shift+")
+    }
+    if m.meta {
+        sb.append("meta+")
+    }
+    return sb.build()
+}
+
+// A button's name in the text form.
+fun button_name(b: Button) -> str {
+    return match b {
+        Left => "left"
+        Middle => "middle"
+        Right => "right"
+        Back => "back"
+        Forward => "forward"
+        Other(n) => f"button{n}"
+    }
+}
+
+// The button of a name of `button_name`'s.
+fun button_of_name(name: str) -> Option<Button> {
+    for b in [Button.Left, Button.Middle, Button.Right, Button.Back, Button.Forward] {
+        if button_name(b) == name {
+            return Some(b)
+        }
+    }
+    if name.starts_with("button") {
+        if let Some(n) = num.parse_int(name[6:]) {
+            return Some(Button.Other(n as int))
+        }
+    }
+    return None
+}
+
+fun down_up(pressed: bool) -> str {
+    return if pressed { "down" } else { "up" }
+}
+
+impl Format for Event {
+    // The event's line in the text form `parse_events` reads.
+    fun format(self, spec: str) -> str {
+        return match self {
+            Close => "close"
+            Resize(w, h, s) => f"resize {w} {h} {s}"
+            Frame(t) => f"frame {t}"
+            Key(k, m, pressed) => f"key {modifiers_prefix(m)}{key_name(k)} {down_up(pressed)}"
+            Text(s) => f"text {s}"
+            PointerMove(x, y) => f"move {x} {y}"
+            PointerButton(b, pressed, x, y) => f"button {button_name(b)} {down_up(pressed)} {x} {y}"
+            Scroll(dx, dy) => f"scroll {dx} {dy}"
+            Focus(on) => if on { "focus in" } else { "focus out" }
+            Wake => "wake"
+        }
+    }
+}
+
+// The key and modifiers of a text form's `ctrl+shift+a` (a `+` key is
+// `+`, `ctrl++`).
+fun parse_chord(s: str) -> Option<(Key, Modifiers)> {
+    var m = no_modifiers()
+    var rest = s
+    while true {
+        let at = rest.find("+").unwrap_or(-1)
+        if at <= 0 || at == rest.len() - 1 {
+            break
+        }
+        let word = rest[0:at]
+        if word == "ctrl" {
+            m.ctrl = true
+        } else if word == "alt" {
+            m.alt = true
+        } else if word == "shift" {
+            m.shift = true
+        } else if word == "meta" {
+            m.meta = true
+        } else {
+            return None
+        }
+        rest = rest[at + 1:]
+    }
+    let k = key_of_name(rest)?
+    return Some((k, m))
+}
+
+// A pressed or released word.
+fun parse_pressed(s: str) -> Option<bool> {
+    if s == "down" {
+        return Some(true)
+    }
+    if s == "up" {
+        return Some(false)
+    }
+    return None
+}
+
+fun parse_num(s: str) -> Option<float> {
+    return num.parse_float(s)
+}
+
+fun parse_whole(s: str) -> Option<int> {
+    let n = num.parse_int(s)?
+    return Some(n as int)
+}
+
+// One event of the text form (a line without its end), or why not.
+#test("key ctrl+shift+a down")["key ctrl+shift+a down"]
+#test("key ctrl++ up")["key ctrl++ up"]
+#test("resize 640 480 2")["resize 640 480 2"]
+#test("button right up 1.5 2")["button right up 1.5 2"]
+#test("text hello  world")["text hello  world"]
+#test("move 1 2 3")["error: 'move' takes 2 values"]
+#test("key hyper+a down")["error: bad key 'hyper+a'"]
+#test("frame x")["error: bad number 'x'"]
+fun event_round_trip(line: str) -> str {
+    return match parse_event(line) {
+        Ok(e) => f"{e}"
+        Err(why) => f"error: {why}"
+    }
+}
+
+// The event of one line of the text form.
+pub fun parse_event(line: str) -> Result<Event, str> {
+    let sp = line.find(" ").unwrap_or(-1)
+    let word = if sp < 0 { line } else { line[0:sp] }
+    let rest = if sp < 0 { "" } else { line[sp + 1:] }
+    if word == "text" {
+        return Ok(Event.Text(rest))
+    }
+    var args: [str] = []
+    for a in rest.split(" ") {
+        if a.len() > 0 {
+            args.push(a)
+        }
+    }
+    let want = match word {
+        "close" => 0
+        "wake" => 0
+        "resize" => 3
+        "frame" => 1
+        "key" => 2
+        "move" => 2
+        "button" => 4
+        "scroll" => 2
+        "focus" => 1
+        _ => -1
+    }
+    if want < 0 {
+        return Err(f"unknown event '{word}'")
+    }
+    if args.len() != want {
+        return Err(f"'{word}' takes {want} values")
+    }
+    var nums: [float] = []
+    var bad = ""
+    let first_num = match word {
+        "key" => 2
+        "button" => 2
+        "focus" => 1
+        _ => 0
+    }
+    for i in first_num..args.len() {
+        match parse_num(args[i]) {
+            Some(v) => { nums.push(v) }
+            None => { if bad.len() == 0 { bad = args[i] } }
+        }
+    }
+    if bad.len() > 0 {
+        return Err(f"bad number '{bad}'")
+    }
+    return match word {
+        "close" => Ok(Event.Close)
+        "wake" => Ok(Event.Wake)
+        "resize" => match (parse_whole(args[0]), parse_whole(args[1])) {
+            (Some(w), Some(h)) => Ok(Event.Resize(w, h, nums[2]))
+            _ => Err("a size is whole pixels")
+        }
+        "frame" => match num.parse_int(args[0]) {
+            Some(t) => Ok(Event.Frame(t))
+            None => Err(f"bad time '{args[0]}'")
+        }
+        "key" => match (parse_chord(args[0]), parse_pressed(args[1])) {
+            (Some((k, m)), Some(p)) => Ok(Event.Key(k, m, p))
+            (None, _) => Err(f"bad key '{args[0]}'")
+            _ => Err(f"'{args[1]}' is neither down nor up")
+        }
+        "move" => Ok(Event.PointerMove(nums[0], nums[1]))
+        "button" => match (button_of_name(args[0]), parse_pressed(args[1])) {
+            (Some(b), Some(p)) => Ok(Event.PointerButton(b, p, nums[0], nums[1]))
+            (None, _) => Err(f"bad button '{args[0]}'")
+            _ => Err(f"'{args[1]}' is neither down nor up")
+        }
+        "scroll" => Ok(Event.Scroll(nums[0], nums[1]))
+        _ => match args[0] {
+            "in" => Ok(Event.Focus(true))
+            "out" => Ok(Event.Focus(false))
+            _ => Err(f"focus is in or out, not '{args[0]}'")
+        }
+    }
+}
+
+// The events of a text, one a line; empty lines and lines starting with
+// `#` skipped. The error names the line: `3: unknown event 'wiggle'`.
+
+pub fun parse_events(text: str) -> Result<[Event], str> {
+    var out: [Event] = []
+    var n = 0
+    for raw in text.split("\n") {
+        n += 1
+        var line = raw
+        if line.ends_with("\r") {
+            line = line[0:line.len() - 1]
+        }
+        if line.trim().len() == 0 || line.starts_with("#") {
+            continue
+        }
+        match parse_event(line) {
+            Ok(e) => { out.push(e) }
+            Err(why) => { return Err(f"{n}: {why}") }
+        }
+    }
+    return Ok(out)
+}
+
+// How many events `parse_events` reads, for the cases.
+#test("key a down\n\n# hi\nclose\n")[2]
+#test("close\nnope\n")[-1]
+fun events_count(text: str) -> int {
+    return match parse_events(text) {
+        Ok(es) => es.len()
+        Err(_) => -1
+    }
+}
+
+// --- std.term's keys -------------------------------------------------------------
+
+// The key as std.term reads it from a terminal, where there is one: a
+// character with control or alt is `Ctrl(c)` or `Alt(c)`, shift gives the
+// upper-case letter; a modifier key alone, a release's key and an unknown
+// one have none.
+#test(Key.Char('a'), Modifiers { shift: true, ctrl: false, alt: false, meta: false })["Char(A)"]
+#test(Key.Char('c'), Modifiers { shift: false, ctrl: true, alt: false, meta: false })["Ctrl(c)"]
+#test(Key.Enter, Modifiers { shift: false, ctrl: false, alt: false, meta: false })["Enter"]
+#test(Key.Shift, Modifiers { shift: true, ctrl: false, alt: false, meta: false })["none"]
+fun term_key_text(k: Key, m: Modifiers) -> str {
+    return match term_key(k, m) {
+        Some(Char(c)) => f"Char({c})"
+        Some(Ctrl(c)) => f"Ctrl({c})"
+        Some(Alt(c)) => f"Alt({c})"
+        Some(Enter) => "Enter"
+        Some(_) => "another"
+        None => "none"
+    }
+}
+
+pub fun term_key(k: Key, m: Modifiers) -> Option<term.Key> {
+    return match k {
+        Char(c) => {
+            if m.ctrl {
+                Some(term.Key.Ctrl(c))
+            } else if m.alt {
+                Some(term.Key.Alt(c))
+            } else if m.shift && c >= 'a' && c <= 'z' {
+                Some(term.Key.Char(c - 32))
+            } else {
+                Some(term.Key.Char(c))
+            }
+        }
+        Enter => Some(term.Key.Enter)
+        Tab => Some(term.Key.Tab)
+        Backspace => Some(term.Key.Backspace)
+        Escape => Some(term.Key.Escape)
+        Up => Some(term.Key.Up)
+        Down => Some(term.Key.Down)
+        Left => Some(term.Key.Left)
+        Right => Some(term.Key.Right)
+        Home => Some(term.Key.Home)
+        End => Some(term.Key.End)
+        PageUp => Some(term.Key.PageUp)
+        PageDown => Some(term.Key.PageDown)
+        Insert => Some(term.Key.Insert)
+        Delete => Some(term.Key.Delete)
+        F(n) => Some(term.Key.F(n))
+        _ => None
+    }
+}
+
+// --- windows ---------------------------------------------------------------------
+
+// How long a frame lasts: a sixtieth of a second, in nanoseconds.
+pub const FRAME_NS: int64 = 16666667
+
+// How long `clipboard()` waits for the program that owns the clipboard to
+// answer, in milliseconds (MYLA-1042): a program that is busy or gone can't
+// hang the window for longer.
+pub const CLIPBOARD_WAIT_MS: int = 2000
+
+// How often, and how far apart, a Windows window tries to open the
+// clipboard while another program holds it open (MYLA-1140): for about
+// half a second.
+const CLIPBOARD_TRIES: int = 50
+const CLIPBOARD_RETRY_MS: int = 10
+
+// A Windows clipboard call's result (0, or minus a cause): a clipboard still
+// held open by another program after the tries is `Protocol`.
+fun clipboard_result(r: int64) -> Result<(), WindowError> {
+    if r == 0 {
+        return Ok(())
+    }
+    if r == -os.WOULD_BLOCK {
+        return Err(WindowError.Protocol("another program holds the clipboard open"))
+    }
+    return Err(WindowError.Io(win32.cause_error(-r)))
+}
+
+// A page's clipboard call's result (0, or minus a cause): the browser's
+// refusal (no permission, no secure context, no clipboard) is
+// `Unsupported` (MYLA-1145).
+fun page_clipboard_result(r: int64) -> Result<(), WindowError> {
+    if r == 0 {
+        return Ok(())
+    }
+    if r == -os.UNSUPPORTED {
+        return Err(WindowError.Unsupported("the browser didn't allow the clipboard"))
+    }
+    return Err(WindowError.Io(win32.cause_error(-r)))
+}
+
+// Where frames' times come from.
+enum Clock {
+    // the headless window's virtual time, which `advance` and each frame move
+    Virtual(int64)
+    // the system's monotonic clock
+    System
+    // a clock the program injected
+    Given(() -> int64)
+}
+
+// A window in memory.
+struct Headless {
+    queue: [Event],
+    picture: Image8,
+    presented: int,
+    // the clipboard and the selection (MYLA-1042): its own, or another
+    // headless window's after `share_clipboard`
+    board: Board,
+}
+
+// An X11 window (MYLA-986): the connection, the events decoded and not
+// yet given, the picture shown (for the server's Expose), the size the
+// server last said, when the next frame is due.
+struct X11Window {
+    conn: Conn,
+    pending: [Event],
+    shown: Image8,
+    width: int,
+    height: int,
+    scale: float,
+    next_frame: int64,
+    presented: int,
+}
+
+// A window of Windows' own (MYLA-1106): std.platform's window, the
+// events decoded and not yet given, the picture shown (what `picture()`
+// gives; the window's thread paints its own copy), the size Windows last
+// said, when the next frame is due, the high surrogate of a character
+// typed in two `WM_CHAR`s.
+struct Win32Window {
+    win: Win,
+    pending: [Event],
+    shown: Image8,
+    width: int,
+    height: int,
+    scale: float,
+    next_frame: int64,
+    presented: int,
+    high: int,
+    // the selection: Windows has none, so it is the window's own (MYLA-1140)
+    primary: str,
+}
+
+// A window in a web page (MYLA-1145): the host's canvas, the events decoded
+// and not yet given, the picture shown, the size the host last said,
+// whether a frame was asked of the host and not yet come (`asked`) and
+// whether one came for the frame wanted (`due`).
+struct PageWindow {
+    page: Page,
+    pending: [Event],
+    shown: Image8,
+    width: int,
+    height: int,
+    scale: float,
+    presented: int,
+    asked: bool,
+    due: bool,
+    // the selection: a page has none, so it is the window's own
+    primary: str,
+}
+
+// A window's wakes (MYLA-1190): the notifier its wakers notify (all), and
+// the listener taken when the window last looked, whose generation says
+// whether a wake came since.
+struct Wakes {
+    n: task.Notifier,
+    seen: task.Listener,
+}
+
+// A handle that ends a window's wait (MYLA-1190): `wake()` from any task or
+// actor makes the window's waiting or next `next_event` give `Event.Wake`.
+// Copies reach the same window; wakes before the window looks coalesce
+// into one `Wake`, and none is lost.
+pub struct Waker {
+    n: task.Notifier,
+}
+
+impl Waker {
+    // The window's waiting `next_event` ended with `Event.Wake`, or its next
+    // one made to give it without waiting. Never waits; harmless after the
+    // window's close.
+    fun wake(self) {
+        self.n.notify_all()
+    }
+}
+
+// --- the clipboard, the pointer's shape, the frame's colours ---------------------
+
+// The pointer's shape over a window (MYLA-1043, MYLA-1141): what a control
+// under it asks for. X11 draws them from its cursor font, Windows from its
+// system cursors; a headless window keeps the last one.
+#derive(Eq, Hash)
+pub enum Cursor {
+    // the usual arrow
+    Arrow
+    // an I-beam, over text that can be selected or typed in
+    Text
+    // a pointing hand, over a link
+    Hand
+    // a double arrow left and right, up and down
+    ResizeHorizontal
+    ResizeVertical
+    // a diagonal double arrow: from the top left to the bottom right, and
+    // from the top right to the bottom left (a corner's handle)
+    ResizeTopLeft
+    ResizeTopRight
+    // four arrows: something that is moved or dragged
+    Move
+    // a control that won't take what is dragged or clicked
+    NotAllowed
+    // busy: nothing can be done
+    Wait
+    // busy, but the window still answers
+    Progress
+    Crosshair
+}
+
+// The colours of the system's frame around a window (MYLA-1432): a dark
+// frame, and the title bar's, its text's and the border's colours where
+// the platform takes them (`None`: the system's own). Alpha is ignored.
+#derive(Eq)
+pub struct FrameColors {
+    dark: bool,
+    caption: Option<Color>,
+    text: Option<Color>,
+    border: Option<Color>,
+}
+
+// The system's frame as it comes: light, the system's colours.
+pub fun no_frame_colors() -> FrameColors {
+    return FrameColors { dark: false, caption: None, text: None, border: None }
+}
+
+// A headless window's clipboard and selection (MYLA-1042): an actor, so
+// that the headless windows that share it (`share_clipboard`; Myla has no
+// global variables, D28) and the copies of one window see one text.
+actor Board {
+    clipboard: str,
+    selection: str,
+}
+
+impl Board {
+    fun put(var self, primary: bool, text: str) {
+        if primary {
+            self.selection = text
+        } else {
+            self.clipboard = text
+        }
+    }
+
+    fun get(self, primary: bool) -> str {
+        return if primary { self.selection } else { self.clipboard }
+    }
+}
+
+// Which backend a window has.
+enum Backend {
+    InMemory(Headless)
+    X11(X11Window)
+    Win32(Win32Window)
+    Web(PageWindow)
+}
+
+// A window: made by `open` or `headless`, owned by the program. A copy
+// keeps its own size, events and picture: keep one.
+pub struct Window {
+    backend: Backend,
+    width: int,
+    height: int,
+    scale: float,
+    title: str,
+    frame_wanted: bool,
+    clock: Clock,
+    closed: bool,
+    wakes: Option<Wakes>,
+    // the pointer's shape asked for, and the frame's colours (MYLA-1043,
+    // MYLA-1432)
+    cursor: Cursor,
+    colors: FrameColors,
+}
+
+// A picture of `w` by `h` RGBA pixels, white.
+fun blank_picture(w: int, h: int) -> Image8 {
+    return image.new<uint8>(w, h, Layout.Rgba, 255u8)
+}
+
+// A window in memory of `width` by `height` pixels at the display scale
+// `scale`, on every target: its first event is `Resize(width, height,
+// scale)`; then the events `inject` gives it, and a `Frame` when one is
+// asked for and no event waits. Its picture starts white. A size below 1
+// is a runtime error.
+pub fun headless(width: int, height: int, scale: float) -> Window {
+    if width < 1 || height < 1 {
+        panic(f"headless: a window of {width}x{height}")
+    }
+    let h = Headless { queue: [Event.Resize(width, height, scale)], picture: blank_picture(width, height), presented: 0,
+                       board: Board { clipboard: "", selection: "" } }
+    return Window { backend: Backend.InMemory(h), width: width, height: height, scale: scale, title: "",
+                    frame_wanted: false, clock: Clock.Virtual(0), closed: false, wakes: None, cursor: Cursor.Arrow,
+                    colors: no_frame_colors() }
+}
+
+// A window titled `title`, of `width` by `height` pixels: the system's
+// (X11 on Linux, from `DISPLAY`; user32 on Windows; on wasm32 the host's
+// canvas, of `width` by `height` CSS pixels at the page's scale), or a headless one
+// when the environment says `MYLA_WINDOW=headless` (at the scale
+// `MYLA_WINDOW_SCALE`, 1 by default, with the events of the file
+// `MYLA_WINDOW_EVENTS`, if set, in `parse_events`' form). `NoDisplay` when there is no display,
+// `Unsupported` on a target without windows.
+pub fun open(title: str, width: int, height: int) -> Result<Window, WindowError> {
+    if width < 1 || height < 1 || width > 32767 || height > 32767 {
+        return Err(WindowError.Mismatch(f"a window of {width}x{height}"))
+    }
+    if env_var("MYLA_WINDOW") == "headless" {
+        return open_headless(title, width, height)
+    }
+    if TARGET == "x86_64-windows" {
+        return open_win32(title, width, height)
+    }
+    if TARGET == "wasm32-wasi" {
+        return open_page(title, width, height)
+    }
+    if TARGET != "x86_64-linux" && TARGET != "aarch64-linux" {
+        return Err(WindowError.Unsupported(f"windows on {TARGET}"))
+    }
+    let display = env_var("DISPLAY")
+    if display.len() == 0 {
+        return Err(WindowError.NoDisplay("DISPLAY is not set"))
+    }
+    var conn = match x11.connect(display) {
+        Ok(c) => c
+        Err(e) => { return Err(window_error(e)) }
+    }
+    match conn.make_window(title, width, height) {
+        Ok(()) => {}
+        Err(e) => {
+            conn.close()
+            return Err(window_error(e))
+        }
+    }
+    let scale = conn.scale()
+    let xw = X11Window { conn: conn, pending: [Event.Resize(width, height, scale)], shown: blank_picture(width, height),
+                         width: width, height: height, scale: scale, next_frame: 0, presented: 0 }
+    return Ok(Window { backend: Backend.X11(xw), width: width, height: height, scale: scale, title: title,
+                       frame_wanted: false, clock: Clock.System, closed: false, wakes: None, cursor: Cursor.Arrow,
+                       colors: no_frame_colors() })
+}
+
+// A window of Windows' own (std.window_windows over std.platform):
+// `Unsupported` where std.platform has none.
+fun open_win32(title: str, width: int, height: int) -> Result<Window, WindowError> {
+    let w = match win32.open(title, width, height) {
+        Ok(w) => w
+        Err(cause) => {
+            let e = win32.cause_error(cause)
+            if e == IoError.Unsupported {
+                return Err(WindowError.Unsupported(f"windows on {TARGET} (std.platform has none yet)"))
+            }
+            return Err(WindowError.Io(e))
+        }
+    }
+    let scale = w.scale()
+    let ww = Win32Window { win: w, pending: [Event.Resize(width, height, scale)], shown: blank_picture(width, height),
+                           width: width, height: height, scale: scale, next_frame: 0, presented: 0, high: 0,
+                           primary: "" }
+    return Ok(Window { backend: Backend.Win32(ww), width: width, height: height, scale: scale, title: title,
+                       frame_wanted: false, clock: Clock.System, closed: false, wakes: None, cursor: Cursor.Arrow,
+                       colors: no_frame_colors() })
+}
+
+// A window in a web page (std.window_page over std.platform's imports of
+// `myla_window`): the canvas the host made, its size and scale its first
+// record's (`width` by `height` CSS pixels times the display's scale).
+// `Unsupported` where the host has no canvas.
+fun open_page(title: str, width: int, height: int) -> Result<Window, WindowError> {
+    let p = match page_m.open(title, width, height) {
+        Ok(p) => p
+        Err(cause) => {
+            let e = win32.cause_error(cause)
+            if e == IoError.Unsupported {
+                return Err(WindowError.Unsupported(f"windows on {TARGET} (the host has no canvas)"))
+            }
+            return Err(WindowError.Io(e))
+        }
+    }
+    // no size yet, so that the host's first is the first event
+    var pw = PageWindow { page: p, pending: [], shown: blank_picture(1, 1), width: 0, height: 0, scale: 1.0,
+                          presented: 0, asked: false, due: false, primary: "" }
+    let framed = pw.absorb(p.take())
+    if pw.width == 0 {
+        pw.width = width
+        pw.height = height
+        pw.pending.insert(0, Event.Resize(width, height, 1.0))
+    }
+    pw.shown = blank_picture(pw.width, pw.height)
+    return Ok(Window { backend: Backend.Web(pw), width: pw.width, height: pw.height, scale: pw.scale, title: title,
+                       frame_wanted: false, clock: Clock.System, closed: false, wakes: None, cursor: Cursor.Arrow,
+                       colors: no_frame_colors() })
+}
+
+// std.window_x11's error as a window's.
+fun window_error(e: XError) -> WindowError {
+    return match e {
+        NoDisplay(s) => WindowError.NoDisplay(s)
+        Refused(s) => WindowError.Refused(s)
+        Protocol(s) => WindowError.Protocol(s)
+        Unsupported(s) => WindowError.Unsupported(s)
+        Io(io) => WindowError.Io(io)
+    }
+}
+
+// The environment variable `name`, "" when it isn't set.
+fun env_var(name: str) -> str {
+    let v = __getenv(name)
+    if __io_errno() != 0 {
+        return ""
+    }
+    return v
+}
+
+// `open`'s headless window, from the environment.
+fun open_headless(title: str, width: int, height: int) -> Result<Window, WindowError> {
+    var scale = 1.0
+    let s = env_var("MYLA_WINDOW_SCALE")
+    if s.len() > 0 {
+        match num.parse_float(s) {
+            Some(v) => { scale = v }
+            None => { return Err(WindowError.NoDisplay(f"MYLA_WINDOW_SCALE is '{s}'")) }
+        }
+    }
+    var w = headless(width, height, scale)
+    w.title = title
+    let path = env_var("MYLA_WINDOW_EVENTS")
+    if path.len() > 0 {
+        let text = match fs.read_to_string(path) {
+            Ok(t) => t
+            Err(e) => { return Err(WindowError.NoDisplay(f"{path}: {e}")) }
+        }
+        match parse_events(text) {
+            Ok(es) => {
+                for e in es {
+                    w.inject(e)
+                }
+            }
+            Err(why) => { return Err(WindowError.NoDisplay(f"{path}:{why}")) }
+        }
+    }
+    return Ok(w)
+}
+
+// How long to wait, in milliseconds, at `now` for the frame due at `due`
+// (nanoseconds): at least 1.
+#test(16666667i64, 0i64)[17]
+#test(5i64, 10i64)[1]
+fun frame_wait_ms(due: int64, now: int64) -> int {
+    let ms = ((due - now) / 1000000 + 1) as int
+    if ms < 1 {
+        return 1
+    }
+    return ms
+}
+
+// Windows' window `w` waited for, then `n` notified (`notify_one`): the
+// window's wait as a task of its own, so that the window's task can wait on
+// its waker's notifier for both (MYLA-1190). A wait the cancel ended
+// notifies no one (as `x11.read_then_notify`).
+async fun win32_ready(w: Win, n: task.Notifier) {
+    await w.wait()
+    if !task.cancelled() {
+        n.notify_one()
+    }
+}
+
+// The number of a cursor's shape, in `Cursor`'s order (std.window_x11's
+// `cursor_glyph` reads it).
+#test(Cursor.Arrow)[0]
+#test(Cursor.Crosshair)[11]
+fun cursor_number(c: Cursor) -> int {
+    return match c {
+        Arrow => 0
+        Text => 1
+        Hand => 2
+        ResizeHorizontal => 3
+        ResizeVertical => 4
+        ResizeTopLeft => 5
+        ResizeTopRight => 6
+        Move => 7
+        NotAllowed => 8
+        Wait => 9
+        Progress => 10
+        Crosshair => 11
+    }
+}
+
+// The X11 window `xw`'s selection (`PRIMARY` or `CLIPBOARD`) read
+// (MYLA-1042), and the window again: its own text if it owns it, else asked
+// of the owner (ConvertSelection as UTF8_STRING, then as STRING if the
+// owner refuses), its answer read from this window's property, by INCR's
+// pieces when it is large. Meanwhile the window's other events are
+// absorbed as `next_event` would (kept in `pending`, requests for its own
+// selections answered). No answer, or no piece, in `CLIPBOARD_WAIT_MS` is
+// `Protocol`; none at all (no owner, no text) is `""`.
+async fun x11_selection(xw: X11Window, primary: bool) -> (X11Window, Result<str, WindowError>) {
+    var st = xw
+    if let Some(d) = st.conn.owned(primary) {
+        return (st, Ok(x11.text_of(d, false)))
+    }
+    let atoms = match st.conn.selection_atoms() {
+        Ok(a) => a
+        Err(e) => { return (st, Err(window_error(e))) }
+    }
+    let sel = if primary { 1i64 } else { atoms.clipboard }
+    let win = st.conn.window
+    match st.conn.send(x11.convert_selection(win, sel, st.conn.utf8_string, atoms.landing)) {
+        Ok(_) => {}
+        Err(e) => { return (st, Err(window_error(e))) }
+    }
+    let wait_ns = (CLIPBOARD_WAIT_MS as int64) * 1000000
+    var deadline = __clock_ns() + wait_ns
+    var incr = false
+    var latin1 = false
+    var got: [uint8] = []
+    while true {
+        while let Some(p) = st.conn.next_packet() {
+            match x11.decode_event(p) {
+                SelectionNotify(req, s, target, prop) if req == win && s == sel && !incr => {
+                    if prop == 0 {
+                        if target == st.conn.utf8_string {
+                            // an owner of the old kind: as STRING
+                            match st.conn.send(x11.convert_selection(win, sel, 31, atoms.landing)) {
+                                Ok(_) => {}
+                                Err(e) => { return (st, Err(window_error(e))) }
+                            }
+                            deadline = __clock_ns() + wait_ns
+                            continue
+                        }
+                        return (st, Ok(""))
+                    }
+                    let f = match st.conn.fetch(prop) {
+                        Ok(f) => f
+                        Err(e) => { return (st, Err(window_error(e))) }
+                    }
+                    if f.kind != atoms.incr {
+                        return (st, Ok(x11.text_of(f.data, f.kind == 31)))
+                    }
+                    // INCR: deleting the property (fetch did) asks for the
+                    // first piece
+                    incr = true
+                    deadline = __clock_ns() + wait_ns
+                }
+                PropertyNotify(w, a, state) if incr && w == win && a == atoms.landing && state == 0 => {
+                    let f = match st.conn.fetch(a) {
+                        Ok(f) => f
+                        Err(e) => { return (st, Err(window_error(e))) }
+                    }
+                    if f.data.len() == 0 {
+                        return (st, Ok(x11.text_of(got, latin1)))
+                    }
+                    latin1 = f.kind == 31
+                    for x in f.data {
+                        got.push(x)
+                    }
+                    deadline = __clock_ns() + wait_ns
+                }
+                _ => { st.absorb(p) }
+            }
+        }
+        let left = deadline - __clock_ns()
+        if left <= 0 {
+            return (st, Err(WindowError.Protocol(f"the selection's owner didn't answer in {CLIPBOARD_WAIT_MS} ms")))
+        }
+        // a read, at most until the deadline: by a task of its own, which
+        // the wait's end cancels; what it read is kept
+        let n = task.notifier()
+        let l = n.listen()
+        async let read = x11.read_then_notify(st.conn.stream, n)
+        let rang = await l.wait_timeout(frame_wait_ms(left, 0))
+        task.cancel(read)
+        let r = await read
+        n.close()
+        match st.conn.took_read(r) {
+            Ok(()) => {}
+            Err(e) => { return (st, Err(window_error(e))) }
+        }
+        if task.cancelled() {
+            return (st, Err(WindowError.Closed))
+        }
+    }
+    unreachable()
+}
+
+// --- X11's events as std.window's ------------------------------------------------
+
+// The key of an X11 key symbol (its unshifted one): a character's key is
+// that character, lower case; else the named keys.
+#test(97i64)[Key.Char('a')]
+#test(65i64)[Key.Char('a')]
+#test(32i64)[Key.Char(' ')]
+#test(65293i64)[Key.Enter]
+#test(65421i64)[Key.Enter]
+#test(65474i64)[Key.F(5)]
+#test(65515i64)[Key.Meta]
+#test(269025042i64)[Key.Unknown(269025042)]
+pub fun key_of_keysym(sym: int64) -> Key {
+    if let Some(c) = x11.keysym_char(sym) {
+        if c >= 'A' && c <= 'Z' {
+            return Key.Char(c + 32)
+        }
+        return Key.Char(c)
+    }
+    if sym >= 65470 && sym <= 65504 {
+        return Key.F((sym - 65469) as int)                // F1 to F35
+    }
+    return match sym {
+        65293 => Key.Enter
+        65421 => Key.Enter                                   // KP_Enter
+        65289 => Key.Tab
+        65056 => Key.Tab                                     // ISO_Left_Tab (shift+tab)
+        65288 => Key.Backspace
+        65307 => Key.Escape
+        65361 => Key.Left
+        65362 => Key.Up
+        65363 => Key.Right
+        65364 => Key.Down
+        65360 => Key.Home
+        65367 => Key.End
+        65365 => Key.PageUp
+        65366 => Key.PageDown
+        65379 => Key.Insert
+        65535 => Key.Delete
+        65505 => Key.Shift
+        65506 => Key.Shift
+        65507 => Key.Control
+        65508 => Key.Control
+        65513 => Key.Alt
+        65514 => Key.Alt
+        65027 => Key.Alt                                     // ISO_Level3_Shift (AltGr)
+        65511 => Key.Meta
+        65512 => Key.Meta
+        65515 => Key.Meta                                    // Super_L
+        65516 => Key.Meta
+        65509 => Key.CapsLock
+        _ => Key.Unknown(sym as int)
+    }
+}
+
+// The modifiers of an X11 event's state: Shift, Control, Mod1 (alt) and
+// Mod4 (the logo key).
+#test(5)["ctrl+shift+"]
+#test(72)["alt+meta+"]
+#test(2)[""]
+fun state_text(state: int) -> str {
+    return modifiers_prefix(modifiers_of_state(state))
+}
+
+fun modifiers_of_state(state: int) -> Modifiers {
+    return modifiers((state & 1) != 0, (state & 4) != 0, (state & 8) != 0, (state & 64) != 0)
+}
+
+// The text a key press types: the key symbol of its column (shifted when
+// shift, or caps lock on a letter, says so) as a character; none with
+// control, alt or the logo key held.
+fun typed(conn: Conn, code: int, state: int) -> Option<str> {
+    if (state & (4 | 8 | 64)) != 0 {
+        return None
+    }
+    let base = x11.keysym_char(conn.keysym(code, 0))
+    var shifted = (state & 1) != 0
+    if (state & 2) != 0 {
+        if let Some(c) = base {
+            if c >= 'a' && c <= 'z' {
+                shifted = !shifted
+            }
+        }
+    }
+    let col = if shifted { 1 } else { 0 }
+    let c = x11.keysym_char(conn.keysym(code, col))?
+    return Some(f"{c}")
+}
+
+// A wheel's button as a scroll: up, down, left, right.
+#test(4)[Some((0.0, -1.0))]
+#test(7)[Some((1.0, 0.0))]
+#test(1)[None]
+fun scroll_of_button(b: int) -> Option<(float, float)> {
+    return match b {
+        4 => Some((0.0, -1.0))
+        5 => Some((0.0, 1.0))
+        6 => Some((-1.0, 0.0))
+        7 => Some((1.0, 0.0))
+        _ => None
+    }
+}
+
+// The button of an X11 button number.
+fun button_of_number(b: int) -> Button {
+    return match b {
+        1 => Button.Left
+        2 => Button.Middle
+        3 => Button.Right
+        8 => Button.Back
+        9 => Button.Forward
+        _ => Button.Other(b)
+    }
+}
+
+// --- Windows' messages as std.window's events (MYLA-1106) --------------------------
+
+// The key of a virtual-key code `vk`, given the character `ch` its key makes
+// unshifted (MapVirtualKeyW's, 0 for none): the named keys by their codes,
+// the number pad's digits and operators, else that character (lower case
+// for a letter), else `Unknown(vk)`.
+#test(65, 65)[Key.Char('a')]
+#test(65, 0)[Key.Char('a')]
+#test(49, 49)[Key.Char('1')]
+#test(186, 59)[Key.Char(';')]                 // VK_OEM_1 on a US layout
+#test(32, 32)[Key.Char(' ')]
+#test(13, 13)[Key.Enter]
+#test(8, 8)[Key.Backspace]
+#test(27, 27)[Key.Escape]
+#test(37, 0)[Key.Left]
+#test(46, 0)[Key.Delete]
+#test(116, 0)[Key.F(5)]
+#test(135, 0)[Key.F(24)]
+#test(160, 0)[Key.Shift]
+#test(17, 0)[Key.Control]
+#test(18, 0)[Key.Alt]
+#test(91, 0)[Key.Meta]
+#test(20, 0)[Key.CapsLock]
+#test(103, 55)[Key.Char('7')]                 // VK_NUMPAD7
+#test(107, 43)[Key.Char('+')]                 // VK_ADD
+#test(173, 0)[Key.Unknown(173)]               // VK_VOLUME_MUTE
+pub fun key_of_vk(vk: int, ch: int) -> Key {
+    if vk >= 112 && vk <= 135 {
+        return Key.F(vk - 111)                       // F1 to F24
+    }
+    if vk >= 96 && vk <= 105 {
+        return Key.Char('0' + (vk - 96))             // the number pad's digits
+    }
+    let named = match vk {
+        8 => Some(Key.Backspace)
+        9 => Some(Key.Tab)
+        13 => Some(Key.Enter)
+        16 => Some(Key.Shift)
+        160 => Some(Key.Shift)
+        161 => Some(Key.Shift)
+        17 => Some(Key.Control)
+        162 => Some(Key.Control)
+        163 => Some(Key.Control)
+        18 => Some(Key.Alt)
+        164 => Some(Key.Alt)
+        165 => Some(Key.Alt)
+        20 => Some(Key.CapsLock)
+        27 => Some(Key.Escape)
+        32 => Some(Key.Char(' '))
+        33 => Some(Key.PageUp)
+        34 => Some(Key.PageDown)
+        35 => Some(Key.End)
+        36 => Some(Key.Home)
+        37 => Some(Key.Left)
+        38 => Some(Key.Up)
+        39 => Some(Key.Right)
+        40 => Some(Key.Down)
+        45 => Some(Key.Insert)
+        46 => Some(Key.Delete)
+        91 => Some(Key.Meta)
+        92 => Some(Key.Meta)
+        106 => Some(Key.Char('*'))
+        107 => Some(Key.Char('+'))
+        109 => Some(Key.Char('-'))
+        110 => Some(Key.Char('.'))
+        111 => Some(Key.Char('/'))
+        _ => None
+    }
+    if let Some(k) = named {
+        return k
+    }
+    var c = ch
+    if c <= 32 && ((vk >= 48 && vk <= 57) || (vk >= 65 && vk <= 90)) {
+        c = vk                                       // a digit's or a letter's key with no character given
+    }
+    if c > 32 && c < 1114112 && (c < 55296 || c >= 57344) {
+        if c >= 65 && c <= 90 {
+            c += 32
+        }
+        return Key.Char(c as char)
+    }
+    return Key.Unknown(vk)
+}
+
+// The modifiers of a record's bits (std.window_windows' MOD_*).
+#test(3)["ctrl+shift+"]
+#test(12)["alt+meta+"]
+#test(16)[""]                                   // caps lock alone
+fun win_mods_text(bits: int) -> str {
+    return modifiers_prefix(modifiers_of_bits(bits))
+}
+
+fun modifiers_of_bits(bits: int) -> Modifiers {
+    return modifiers((bits & 1) != 0, (bits & 2) != 0, (bits & 4) != 0, (bits & 8) != 0)
+}
+
+// The button of std.window_windows' number (1 left, 2 middle, 3 right, 4
+// back, 5 forward).
+fun button_of_win(b: int) -> Button {
+    return match b {
+        1 => Button.Left
+        2 => Button.Middle
+        3 => Button.Right
+        4 => Button.Back
+        5 => Button.Forward
+        _ => Button.Other(b)
+    }
+}
+
+// A page's key code (std.window_page's) as a key: a character's code
+// point, a named key's index in `Key`'s order, a function key's number.
+#test(97)[Key.Char('a')]
+#test(1114112)[Key.Enter]
+#test(1114115)[Key.Escape]
+#test(1114125)[Key.Delete]
+#test(1114126)[Key.Shift]
+#test(1114130)[Key.CapsLock]
+#test(1179653)[Key.F(5)]
+#test(1245413)[Key.Unknown(229)]
+#test(1114200)[Key.Unknown(88)]
+pub fun key_of_page(code: int) -> Key {
+    if code >= 0 && code < page_m.NAMED && (code < 55296 || code > 57343) {
+        return Key.Char(code as char)
+    }
+    if code >= page_m.F_KEYS && code < page_m.UNKNOWN {
+        return Key.F(code - page_m.F_KEYS)
+    }
+    if code >= page_m.UNKNOWN {
+        return Key.Unknown(code - page_m.UNKNOWN)
+    }
+    let named = [Key.Enter, Key.Tab, Key.Backspace, Key.Escape, Key.Up, Key.Down, Key.Left, Key.Right, Key.Home, Key.End,
+                 Key.PageUp, Key.PageDown, Key.Insert, Key.Delete, Key.Shift, Key.Control, Key.Alt, Key.Meta, Key.CapsLock]
+    let i = code - page_m.NAMED
+    if i >= 0 && i < named.len() {
+        return named[i]
+    }
+    return Key.Unknown(i)
+}
+
+impl PageWindow {
+    // The canvas's records `es` turned into `pending`'s events (a pointer's
+    // motion coalesced with the one before it, text typed in a row joined):
+    // whether an animation frame came.
+    fun absorb(var self, es: [PageEvent]) -> bool {
+        var framed = false
+        for m in es {
+            match m {
+                Size(w, h, s) => {
+                    if (w != self.width || h != self.height || s != self.scale) && w > 0 && h > 0 {
+                        self.width = w
+                        self.height = h
+                        self.scale = s
+                        self.pending.push(Event.Resize(w, h, s))
+                    }
+                }
+                Focus(on) => { self.pending.push(Event.Focus(on)) }
+                Close => { self.pending.push(Event.Close) }
+                Key(code, mods, pressed) => {
+                    let m = modifiers((mods & page_m.MOD_SHIFT) != 0, (mods & page_m.MOD_CTRL) != 0,
+                                      (mods & page_m.MOD_ALT) != 0, (mods & page_m.MOD_META) != 0)
+                    self.pending.push(Event.Key(key_of_page(code), m, pressed))
+                }
+                Char(cp) => {
+                    if let Some(t) = page_m.char_text(cp) {
+                        let n = self.pending.len()
+                        var joined = false
+                        if n > 0 {
+                            match self.pending[n - 1] {
+                                Text(before) => {
+                                    self.pending[n - 1] = Event.Text(before + t)
+                                    joined = true
+                                }
+                                _ => {}
+                            }
+                        }
+                        if !joined {
+                            self.pending.push(Event.Text(t))
+                        }
+                    }
+                }
+                Move(x, y) => {
+                    let e = Event.PointerMove(x, y)
+                    let n = self.pending.len()
+                    var merged = false
+                    if n > 0 {
+                        match self.pending[n - 1] {
+                            PointerMove(_, _) => {
+                                self.pending[n - 1] = e
+                                merged = true
+                            }
+                            _ => {}
+                        }
+                    }
+                    if !merged {
+                        self.pending.push(e)
+                    }
+                }
+                Button(b, pressed, x, y) => {
+                    self.pending.push(Event.PointerButton(button_of_win(b), pressed, x, y))
+                }
+                Wheel(dx, dy) => { self.pending.push(Event.Scroll(dx, dy)) }
+                Frame => { framed = true }
+                Other(_) => {}
+            }
+        }
+        return framed
+    }
+}
+
+// The page's window `p` waited for, then `n` notified: `win32_ready`'s
+// counterpart (MYLA-1190).
+async fun page_ready(p: Page, n: task.Notifier) {
+    await p.wait()
+    if !task.cancelled() {
+        n.notify_one()
+    }
+}
+
+impl Win32Window {
+    // The messages recorded since the last take turned into `pending`'s
+    // events (a pointer's motion coalesced with the one before it): whether
+    // the window is gone.
+    fun absorb(var self) -> bool {
+        var gone = false
+        for m in self.win.take() {
+            match m {
+                Size(w, h) => {
+                    if (w != self.width || h != self.height) && w > 0 && h > 0 {
+                        self.width = w
+                        self.height = h
+                        self.pending.push(Event.Resize(w, h, self.scale))
+                    }
+                }
+                Focus(on) => { self.pending.push(Event.Focus(on)) }
+                Close => { self.pending.push(Event.Close) }
+                Destroyed => { gone = true }
+                Key(vk, pressed, mods, ch) => {
+                    self.pending.push(Event.Key(key_of_vk(vk, ch), modifiers_of_bits(mods), pressed))
+                }
+                Char(unit) => {
+                    let (high, text) = win32.units_text(self.high, unit)
+                    self.high = high
+                    if let Some(t) = text {
+                        self.pending.push(Event.Text(t))
+                    }
+                }
+                Move(x, y) => {
+                    let e = Event.PointerMove(x as float, y as float)
+                    let n = self.pending.len()
+                    var merged = false
+                    if n > 0 {
+                        match self.pending[n - 1] {
+                            PointerMove(_, _) => {
+                                self.pending[n - 1] = e
+                                merged = true
+                            }
+                            _ => {}
+                        }
+                    }
+                    if !merged {
+                        self.pending.push(e)
+                    }
+                }
+                Button(b, pressed, x, y) => {
+                    self.pending.push(Event.PointerButton(button_of_win(b), pressed, x as float, y as float))
+                }
+                Wheel(dx, dy) => { self.pending.push(Event.Scroll(dx, dy)) }
+                Other(_) => {}
+            }
+        }
+        return gone
+    }
+}
+
+impl X11Window {
+    // The event in the packet `p` taken: its events added to `pending`
+    // (a pointer's motion coalesced with the one before it), an Expose
+    // answered from the picture shown, a selection's request answered
+    // (MYLA-1042).
+    fun absorb(var self, p: [uint8]) {
+        let ev = x11.decode_event(p)
+        if self.conn.serve(ev) {
+            return
+        }
+        match ev {
+            Key(code, state, pressed) => {
+                let k = key_of_keysym(self.conn.keysym(code, 0))
+                self.pending.push(Event.Key(k, modifiers_of_state(state), pressed))
+                if pressed {
+                    if let Some(t) = typed(self.conn, code, state) {
+                        self.pending.push(Event.Text(t))
+                    }
+                }
+            }
+            MouseButton(b, pressed, x, y, state) => {
+                match scroll_of_button(b) {
+                    Some((dx, dy)) => {
+                        if pressed {
+                            self.pending.push(Event.Scroll(dx, dy))
+                        }
+                    }
+                    None => {
+                        self.pending.push(Event.PointerButton(button_of_number(b), pressed, x as float, y as float))
+                    }
+                }
+            }
+            Motion(x, y) => {
+                let e = Event.PointerMove(x as float, y as float)
+                let n = self.pending.len()
+                if n > 0 {
+                    match self.pending[n - 1] {
+                        PointerMove(_, _) => {
+                            self.pending[n - 1] = e
+                            return
+                        }
+                        _ => {}
+                    }
+                }
+                self.pending.push(e)
+            }
+            Focus(on) => { self.pending.push(Event.Focus(on)) }
+            Expose(x, y, w, h, count) => {
+                let cut = image.rect(x, y, w, h).intersect(image.rect(0, 0, self.shown.width, self.shown.height))
+                if !cut.is_empty() {
+                    let r = self.conn.put(self.shown.data, self.shown.width, cut.x, cut.y, cut.w, cut.h)
+                }
+            }
+            Configure(w, h) => {
+                if (w != self.width || h != self.height) && w > 0 && h > 0 {
+                    self.width = w
+                    self.height = h
+                    self.pending.push(Event.Resize(w, h, self.scale))
+                }
+            }
+            Message(kind, data) => {
+                if kind == self.conn.wm_protocols && data == self.conn.wm_delete {
+                    self.pending.push(Event.Close)
+                }
+            }
+            MappingChanged => {
+                let r = self.conn.load_keymap()
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Window {
+    // The window's waker (MYLA-1190), made at the first call: a handle any
+    // task may keep, whose `wake()` makes this window's waiting or next
+    // `next_event` give `Event.Wake`. Every call gives the same one.
+    fun waker(var self) -> Waker {
+        match self.wakes {
+            Some(k) => { return Waker { n: k.n } }
+            None => {
+                let n = task.notifier()
+                self.wakes = Some(Wakes { n: n, seen: n.listen() })
+                return Waker { n: n }
+            }
+        }
+    }
+
+    // Whether a wake came since the window last gave `Wake` (MYLA-1190):
+    // then the window looks afresh from now on. Wakes that come between the
+    // look and the new listener are in this one `Wake` (they happened
+    // before it is given, so their messages are there to be read).
+    fun woken(var self) -> bool {
+        match self.wakes {
+            Some(k) => {
+                if k.seen.notified() {
+                    self.wakes = Some(Wakes { n: k.n, seen: k.n.listen() })
+                    return true
+                }
+                return false
+            }
+            None => { return false }
+        }
+    }
+
+    // The waker's notifier and a listener of it taken now, before the
+    // window looks for its events: a wake after this ends the wait that
+    // follows at once (the lost wake-up). `None` without a waker.
+    fun bell(self) -> Option<Wakes> {
+        return match self.wakes {
+            Some(k) => Some(Wakes { n: k.n, seen: k.n.listen() })
+            None => None
+        }
+    }
+
+    // The next event, the task waiting for it: `None` once the window is
+    // closed. A headless window gives its injected events in order, then
+    // a frame if one was asked for, then a `Wake` if its waker was woken;
+    // `None` when none is left (it never waits). An X11 or a Windows
+    // window's task waits on its socket or event, the other tasks running,
+    // until an event, a frame due or a wake; `None` too when the server
+    // went away.
+    async fun next_event(var self) -> Option<Event> {
+        if self.closed {
+            return None
+        }
+        match self.backend {
+            InMemory(h) => {
+                if h.queue.len() > 0 {
+                    let e = h.queue[0]
+                    var hl = h
+                    hl.queue = h.queue[1:]
+                    self.backend = Backend.InMemory(hl)
+                    self.took(e)
+                    return Some(e)
+                }
+                if self.frame_wanted {
+                    return Some(self.frame())
+                }
+                if self.woken() {
+                    return Some(Event.Wake)
+                }
+                return None
+            }
+            X11(xw) => {
+                let e = await self.next_x11(xw)
+                return e
+            }
+            Win32(ww) => {
+                let e = await self.next_win32(ww)
+                return e
+            }
+            Web(pw) => {
+                let e = await self.next_page(pw)
+                return e
+            }
+        }
+    }
+
+    // `next_event` of the page's window `pw`, the window's backend again
+    // when it returns: the records taken, then the frame asked for once the
+    // host's animation frame came (asked of the host when the program wants
+    // one), then a wake; else the task waits for records (the canvas's
+    // descriptor, through the poller: on a page the host's `poll_oneoff`
+    // suspends the program until the page has an event for it).
+    async fun next_page(var self, pw: PageWindow) -> Option<Event> {
+        var st = pw
+        while true {
+            let bell = self.bell()
+            if st.absorb(st.page.take()) {
+                st.asked = false
+                st.due = self.frame_wanted
+            }
+            if st.pending.len() > 0 {
+                let e = st.pending[0]
+                st.pending = st.pending[1:]
+                self.backend = Backend.Web(st)
+                self.took(e)
+                return Some(e)
+            }
+            if self.frame_wanted && st.due {
+                st.due = false
+                self.backend = Backend.Web(st)
+                return Some(self.frame())
+            }
+            if self.woken() {
+                self.backend = Backend.Web(st)
+                return Some(Event.Wake)
+            }
+            if self.frame_wanted && !st.asked {
+                let r = st.page.request_frame()
+                st.asked = true
+            }
+            match bell {
+                Some(b) => {
+                    async let ready = page_ready(st.page, b.n)
+                    let rang = await b.seen.wait()
+                    task.cancel(ready)
+                    await ready
+                    if task.cancelled() {
+                        st.page.close()
+                        self.backend = Backend.Web(st)
+                        self.closed = true
+                        return None
+                    }
+                }
+                None => { await st.page.wait() }
+            }
+        }
+        unreachable()
+    }
+
+    // `next_event` of Windows' window `ww`, the window's backend again when
+    // it returns: the records taken, then a frame when one is due; else the
+    // task waits for records (std.platform's event, through the poller), or
+    // sleeps until the frame asked for is due.
+    async fun next_win32(var self, ww: Win32Window) -> Option<Event> {
+        var st = ww
+        while true {
+            let bell = self.bell()
+            let gone = st.absorb()
+            if st.pending.len() > 0 {
+                let e = st.pending[0]
+                st.pending = st.pending[1:]
+                self.backend = Backend.Win32(st)
+                self.took(e)
+                return Some(e)
+            }
+            if gone {
+                st.win.close()
+                self.backend = Backend.Win32(st)
+                self.closed = true
+                return None
+            }
+            if self.frame_wanted {
+                let now = self.now()
+                if now >= st.next_frame {
+                    st.next_frame = now + FRAME_NS
+                    self.backend = Backend.Win32(st)
+                    self.frame_wanted = false
+                    return Some(Event.Frame(now))
+                }
+            }
+            if self.woken() {
+                self.backend = Backend.Win32(st)
+                return Some(Event.Wake)
+            }
+            if self.frame_wanted {
+                let ms = frame_wait_ms(st.next_frame, self.now())
+                match bell {
+                    Some(b) => { let rang = await b.seen.wait_timeout(ms) }
+                    None => { await task.sleep(ms) }
+                }
+            } else {
+                match bell {
+                    Some(b) => {
+                        // the event waited for by a task of its own, which
+                        // rings the bell too: the wait ends at either
+                        async let ready = win32_ready(st.win, b.n)
+                        let rang = await b.seen.wait()
+                        task.cancel(ready)
+                        await ready
+                        if task.cancelled() {
+                            // (as X11's window has it: a stopped task's window ends)
+                            st.win.close()
+                            self.backend = Backend.Win32(st)
+                            self.closed = true
+                            return None
+                        }
+                    }
+                    None => { await st.win.wait() }
+                }
+            }
+        }
+        unreachable()
+    }
+
+    // `next_event` of the X11 window `xw`, the window's backend again when
+    // it returns.
+    async fun next_x11(var self, xw: X11Window) -> Option<Event> {
+        var st = xw
+        while true {
+            let bell = self.bell()
+            while let Some(p) = st.conn.next_packet() {
+                st.absorb(p)
+            }
+            if st.pending.len() > 0 {
+                let e = st.pending[0]
+                st.pending = st.pending[1:]
+                self.backend = Backend.X11(st)
+                self.took(e)
+                return Some(e)
+            }
+            var gone = false
+            if self.frame_wanted {
+                let now = self.now()
+                if now >= st.next_frame {
+                    st.next_frame = now + FRAME_NS
+                    self.backend = Backend.X11(st)
+                    self.frame_wanted = false
+                    return Some(Event.Frame(now))
+                }
+            }
+            if self.woken() {
+                self.backend = Backend.X11(st)
+                return Some(Event.Wake)
+            }
+            if self.frame_wanted {
+                // input that came meanwhile, else a sleep until the frame
+                // (or a wake)
+                let before = st.conn.buf.len()
+                match st.conn.poll() {
+                    Ok(()) => {
+                        if st.conn.buf.len() == before {
+                            let ms = frame_wait_ms(st.next_frame, self.now())
+                            match bell {
+                                Some(b) => { let rang = await b.seen.wait_timeout(ms) }
+                                None => { await task.sleep(ms) }
+                            }
+                        }
+                    }
+                    Err(_) => { gone = true }
+                }
+            } else {
+                match bell {
+                    Some(b) => {
+                        // the socket read by a task of its own, which rings
+                        // the bell too: the wait ends at either; what it
+                        // read is kept, also when it is cancelled after
+                        async let read = x11.read_then_notify(st.conn.stream, b.n)
+                        let rang = await b.seen.wait()
+                        task.cancel(read)
+                        let r = await read
+                        match st.conn.took_read(r) {
+                            Ok(()) => {}
+                            Err(_) => { gone = true }
+                        }
+                        if task.cancelled() {
+                            gone = true
+                        }
+                    }
+                    None => {
+                        match await st.conn.wait() {
+                            Ok(()) => {}
+                            Err(_) => { gone = true }
+                        }
+                    }
+                }
+            }
+            if gone {
+                st.conn.close()
+                self.backend = Backend.X11(st)
+                self.closed = true
+                return None
+            }
+        }
+        unreachable()
+    }
+
+    // The window's state after giving the event `e`.
+    fun took(var self, e: Event) {
+        match e {
+            Resize(w, h, s) => {
+                self.width = w
+                self.height = h
+                self.scale = s
+                match self.backend {
+                    InMemory(hl) => {
+                        var st = hl
+                        st.picture = blank_picture(w, h)
+                        st.picture.paste(hl.picture, 0, 0)
+                        self.backend = Backend.InMemory(st)
+                    }
+                    X11(_) => {}
+                    Win32(_) => {}
+                    Web(_) => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // The frame asked for, now: its event, the virtual clock moved on.
+    fun frame(var self) -> Event {
+        self.frame_wanted = false
+        let t = self.now()
+        match self.clock {
+            Virtual(v) => { self.clock = Clock.Virtual(v + FRAME_NS) }
+            _ => {}
+        }
+        return Event.Frame(t)
+    }
+
+    // The RGBA picture `img` (std.draw's canvas's `image`; another layout
+    // is converted) shown in the window: the rectangles `damage` of it, or
+    // all of it for `[]`. `Mismatch` for a picture whose size isn't the
+    // window's, `Closed` after `close`.
+    fun present(var self, img: Image8, damage: [Rect]) -> Result<(), WindowError> {
+        if self.closed {
+            return Err(WindowError.Closed)
+        }
+        if img.width != self.width || img.height != self.height {
+            return Err(WindowError.Mismatch(f"a {img.width}x{img.height} picture for a {self.width}x{self.height} window"))
+        }
+        var src = img
+        if src.layout != Layout.Rgba {
+            src = src.convert(Layout.Rgba)
+        }
+        let all = image.rect(0, 0, self.width, self.height)
+        var rects: [Rect] = []
+        for r in (if damage.len() == 0 { [all] } else { damage }) {
+            let cut = r.intersect(all)
+            if !cut.is_empty() {
+                rects.push(cut)
+            }
+        }
+        match self.backend {
+            InMemory(h) => {
+                var st = h
+                for cut in rects {
+                    st.picture.paste(src.crop(cut), cut.x, cut.y)
+                }
+                st.presented += 1
+                self.backend = Backend.InMemory(st)
+            }
+            X11(xw) => {
+                var st = xw
+                if st.shown.width != self.width || st.shown.height != self.height {
+                    var p = blank_picture(self.width, self.height)
+                    p.paste(st.shown, 0, 0)
+                    st.shown = p
+                }
+                var failed: Option<XError> = None
+                for cut in rects {
+                    st.shown.paste(src.crop(cut), cut.x, cut.y)
+                    match st.conn.put(src.data, src.width, cut.x, cut.y, cut.w, cut.h) {
+                        Ok(()) => {}
+                        Err(e) => { failed = Some(e) }
+                    }
+                }
+                st.presented += 1
+                self.backend = Backend.X11(st)
+                if let Some(e) = failed {
+                    return Err(window_error(e))
+                }
+            }
+            Win32(ww) => {
+                var st = ww
+                if st.shown.width != self.width || st.shown.height != self.height {
+                    var p = blank_picture(self.width, self.height)
+                    p.paste(st.shown, 0, 0)
+                    st.shown = p
+                }
+                var failed: int64 = 0
+                for cut in rects {
+                    st.shown.paste(src.crop(cut), cut.x, cut.y)
+                    let r = st.win.show(src, cut)
+                    if r < 0 {
+                        failed = -r
+                    }
+                }
+                st.presented += 1
+                self.backend = Backend.Win32(st)
+                if failed != 0 {
+                    return Err(WindowError.Io(win32.cause_error(failed)))
+                }
+            }
+            Web(pw) => {
+                var st = pw
+                if st.shown.width != self.width || st.shown.height != self.height {
+                    var p = blank_picture(self.width, self.height)
+                    p.paste(st.shown, 0, 0)
+                    st.shown = p
+                }
+                var failed: int64 = 0
+                for cut in rects {
+                    st.shown.paste(src.crop(cut), cut.x, cut.y)
+                    let r = st.page.show(src, cut)
+                    if r < 0 {
+                        failed = -r
+                    }
+                }
+                st.presented += 1
+                self.backend = Backend.Web(st)
+                if failed != 0 {
+                    return Err(WindowError.Io(win32.cause_error(failed)))
+                }
+            }
+        }
+        return Ok(())
+    }
+
+    // One `Frame` event asked for, given once the frame is due.
+    fun request_frame(var self) {
+        self.frame_wanted = true
+    }
+
+    // The title the window manager shows.
+    fun set_title(var self, title: str) {
+        self.title = title
+        match self.backend {
+            X11(xw) => {
+                var st = xw
+                let r = st.conn.set_title(title)
+                self.backend = Backend.X11(st)
+            }
+            Win32(ww) => {
+                let r = ww.win.set_title(title)
+            }
+            Web(pw) => {
+                let r = pw.page.set_title(title)
+            }
+            InMemory(_) => {}
+        }
+    }
+
+    // `text` put on the system's clipboard (X11's `CLIPBOARD`), for this
+    // and other programs to paste, until another program puts something
+    // there (MYLA-1042, MYLA-1140; D383, proposed). Async because it may
+    // have to wait: on Windows for another program that holds the clipboard
+    // open, on a headless window for the clipboard it shares. `Closed`
+    // after `close`.
+    async fun set_clipboard(var self, text: str) -> Result<(), WindowError> {
+        let r = await self.put_text(false, text)
+        return r
+    }
+
+    // The text on the system's clipboard, whoever put it there: `""` when
+    // there is none or it holds no text. The task waits for the program
+    // that owns it to answer (on X11 a conversation through the server),
+    // at most `CLIPBOARD_WAIT_MS`: the events that come meanwhile are kept
+    // for `next_event`, in order, and the window goes on answering for its
+    // own clipboard (D383). A program that doesn't answer in time is
+    // `Protocol`.
+    async fun clipboard(var self) -> Result<str, WindowError> {
+        let r = await self.get_text(false)
+        return r
+    }
+
+    // The selection a middle click pastes (X11's `PRIMARY`): `set_clipboard`
+    // and `clipboard` of the other one. Where the system has none (Windows,
+    // headless) it is the program's own, shared by its windows as the
+    // clipboard is.
+    async fun set_selection(var self, text: str) -> Result<(), WindowError> {
+        let r = await self.put_text(true, text)
+        return r
+    }
+
+    async fun selection(var self) -> Result<str, WindowError> {
+        let r = await self.get_text(true)
+        return r
+    }
+
+    // The clipboard and selection of the headless window `other` shared by
+    // this one, which must be headless too (else nothing changes): what
+    // one puts there the other reads, as two windows of a program on a
+    // display would. A headless window's clipboard is its own (and its
+    // copies') until then: Myla has no global variables (D28).
+    fun share_clipboard(var self, other: Window) {
+        match (self.backend, other.backend) {
+            (InMemory(h), InMemory(o)) => {
+                var st = h
+                st.board = o.board
+                self.backend = Backend.InMemory(st)
+            }
+            _ => {}
+        }
+    }
+
+    async fun put_text(var self, primary: bool, text: str) -> Result<(), WindowError> {
+        if self.closed {
+            return Err(WindowError.Closed)
+        }
+        match self.backend {
+            InMemory(h) => {
+                await h.board.put(primary, text)
+                return Ok(())
+            }
+            X11(xw) => {
+                var st = xw
+                let r = st.conn.own(primary, bytes_m.from_str(text))
+                self.backend = Backend.X11(st)
+                return match r {
+                    Ok(()) => Ok(())
+                    Err(e) => Err(window_error(e))
+                }
+            }
+            Win32(ww) => {
+                if primary {
+                    var st = ww
+                    st.primary = text
+                    self.backend = Backend.Win32(st)
+                    return Ok(())
+                }
+                var r: int64 = 0
+                for attempt in 0..CLIPBOARD_TRIES {
+                    r = ww.win.set_clipboard(text)
+                    if r != -os.WOULD_BLOCK {
+                        break
+                    }
+                    await task.sleep(CLIPBOARD_RETRY_MS)
+                }
+                return clipboard_result(r)
+            }
+            Web(pw) => {
+                if primary {
+                    var st = pw
+                    st.primary = text
+                    self.backend = Backend.Web(st)
+                    return Ok(())
+                }
+                return page_clipboard_result(pw.page.set_clipboard(text))
+            }
+        }
+    }
+
+    async fun get_text(var self, primary: bool) -> Result<str, WindowError> {
+        if self.closed {
+            return Err(WindowError.Closed)
+        }
+        match self.backend {
+            InMemory(h) => {
+                let t = await h.board.get(primary)
+                return Ok(t)
+            }
+            X11(xw) => {
+                let (st, r) = await x11_selection(xw, primary)
+                self.backend = Backend.X11(st)
+                return r
+            }
+            Win32(ww) => {
+                if primary {
+                    return Ok(ww.primary)
+                }
+                var r: int64 = 0
+                var text = ""
+                for attempt in 0..CLIPBOARD_TRIES {
+                    let (code, t) = ww.win.clipboard()
+                    r = code
+                    text = t
+                    if r != -os.WOULD_BLOCK {
+                        break
+                    }
+                    await task.sleep(CLIPBOARD_RETRY_MS)
+                }
+                return match clipboard_result(r) {
+                    Ok(()) => Ok(text)
+                    Err(e) => Err(e)
+                }
+            }
+            Web(pw) => {
+                if primary {
+                    return Ok(pw.primary)
+                }
+                let (code, text) = pw.page.clipboard()
+                return match page_clipboard_result(code) {
+                    Ok(()) => Ok(text)
+                    Err(e) => Err(e)
+                }
+            }
+        }
+    }
+
+    // The pointer's shape while it is over the window (MYLA-1043,
+    // MYLA-1141; D384, proposed): from now on, until the next call. A
+    // shape the system can't show is shown as the nearest it has; nothing
+    // fails.
+    fun set_cursor(var self, c: Cursor) {
+        self.cursor = c
+        if self.closed {
+            return
+        }
+        match self.backend {
+            X11(xw) => {
+                var st = xw
+                let r = st.conn.set_cursor(x11.cursor_glyph(cursor_number(c)))
+                self.backend = Backend.X11(st)
+            }
+            Win32(ww) => {
+                let r = ww.win.set_cursor(win32.cursor_id(cursor_number(c)))
+            }
+            Web(pw) => {
+                let r = pw.page.set_cursor(cursor_number(c))
+            }
+            InMemory(_) => {}
+        }
+    }
+
+    // The shape `set_cursor` asked for last (`Arrow` at first).
+    fun cursor(self) -> Cursor {
+        return self.cursor
+    }
+
+    // The system's frame around the window in a theme's colours, where the
+    // platform takes them (MYLA-1432; D384, proposed): `dark` for a dark
+    // title bar, and on Windows 11 the title bar's, its text's and the
+    // border's colours (`None`: the system's). A hint: a platform or a
+    // window manager that doesn't take it leaves the frame as it was, and
+    // nothing fails. `frame_colors()` gives what was asked.
+    fun set_frame_colors(var self, dark: bool, caption: Option<Color> = None, text: Option<Color> = None,
+                         border: Option<Color> = None) {
+        self.colors = FrameColors { dark: dark, caption: caption, text: text, border: border }
+        if self.closed {
+            return
+        }
+        match self.backend {
+            X11(xw) => {
+                var st = xw
+                let r = st.conn.set_theme_variant(dark)
+                self.backend = Backend.X11(st)
+            }
+            Win32(ww) => {
+                // each attribute on its own: an older Windows refuses those
+                // it doesn't know, which is no error
+                let on: int64 = if dark { 1 } else { 0 }
+                if ww.win.frame(win32.DWMWA_USE_IMMERSIVE_DARK_MODE, on) != 0 {
+                    let old = ww.win.frame(win32.DWMWA_DARK_MODE_BEFORE_20H1, on)
+                }
+                let c = ww.win.frame(win32.DWMWA_CAPTION_COLOR, win32.colorref(caption))
+                let t = ww.win.frame(win32.DWMWA_TEXT_COLOR, win32.colorref(text))
+                let b = ww.win.frame(win32.DWMWA_BORDER_COLOR, win32.colorref(border))
+            }
+            // a page's canvas has no frame of the system's
+            Web(_) => {}
+            InMemory(_) => {}
+        }
+    }
+
+    // What `set_frame_colors` asked for last (`no_frame_colors()` at first).
+    fun frame_colors(self) -> FrameColors {
+        return self.colors
+    }
+
+    // How many errors the display server reported for requests nobody
+    // waited for (X11: a cursor it couldn't make, a property it refused),
+    // after a round trip; 0 elsewhere. For tests.
+    fun protocol_errors(var self) -> int {
+        match self.backend {
+            X11(xw) => {
+                var st = xw
+                let r = st.conn.sync()
+                self.backend = Backend.X11(st)
+                return st.conn.errors
+            }
+            _ => { return 0 }
+        }
+    }
+
+    // The window closed: `next_event` gives `None` from now on.
+    fun close(var self) {
+        if self.closed {
+            return
+        }
+        self.closed = true
+        match self.backend {
+            X11(xw) => {
+                var st = xw
+                st.conn.close()
+                self.backend = Backend.X11(st)
+            }
+            Win32(ww) => {
+                var st = ww
+                st.win.close()
+                self.backend = Backend.Win32(st)
+            }
+            Web(pw) => {
+                var st = pw
+                st.page.close()
+                self.backend = Backend.Web(st)
+            }
+            InMemory(_) => {}
+        }
+    }
+
+    // Its size in pixels, as the last `Resize` said.
+    fun size(self) -> (int, int) {
+        return (self.width, self.height)
+    }
+
+    // The display's scale, as the last `Resize` said (2 on a screen of
+    // twice the usual density).
+    fun scale(self) -> float {
+        return self.scale
+    }
+
+    fun title(self) -> str {
+        return self.title
+    }
+
+    fun is_headless(self) -> bool {
+        return match self.backend {
+            InMemory(_) => true
+            X11(_) => false
+            Win32(_) => false
+            Web(_) => false
+        }
+    }
+
+    // The system's id of the window (an X11 window's XID, a Windows
+    // window's HWND); 0 for a headless one.
+    fun id(self) -> int64 {
+        return match self.backend {
+            InMemory(_) => 0
+            X11(xw) => xw.conn.window
+            Win32(ww) => ww.win.id()
+            Web(pw) => pw.page.id()
+        }
+    }
+
+    // What the window shows, read back from the system (X11's GetImage,
+    // Windows' BitBlt), RGBA: a headless window's picture.
+    fun screenshot(var self) -> Result<Image8, WindowError> {
+        if self.closed {
+            return Err(WindowError.Closed)
+        }
+        match self.backend {
+            InMemory(h) => { return Ok(h.picture) }
+            X11(xw) => {
+                var st = xw
+                let r = st.conn.grab(0, 0, self.width, self.height)
+                self.backend = Backend.X11(st)
+                return match r {
+                    Ok(data) => match image.from_data<uint8>(self.width, self.height, Layout.Rgba, data) {
+                        Ok(img) => Ok(img)
+                        Err(e) => Err(WindowError.Protocol(f"{e}"))
+                    }
+                    Err(e) => Err(window_error(e))
+                }
+            }
+            Win32(ww) => {
+                return match ww.win.grab(self.width, self.height) {
+                    Ok(data) => match image.from_data<uint8>(self.width, self.height, Layout.Rgba, data) {
+                        Ok(img) => Ok(img)
+                        Err(e) => Err(WindowError.Protocol(f"{e}"))
+                    }
+                    Err(cause) => Err(WindowError.Io(win32.cause_error(cause)))
+                }
+            }
+            Web(pw) => {
+                return match pw.page.grab(self.width, self.height) {
+                    Ok(data) => match image.from_data<uint8>(self.width, self.height, Layout.Rgba, data) {
+                        Ok(img) => Ok(img)
+                        Err(e) => Err(WindowError.Protocol(f"{e}"))
+                    }
+                    Err(cause) => Err(WindowError.Io(win32.cause_error(cause)))
+                }
+            }
+        }
+    }
+
+    // The frame clock replaced by `now_ns` (nanoseconds): `Frame` events
+    // carry its time.
+    fun set_clock(var self, now_ns: () -> int64) {
+        self.clock = Clock.Given(now_ns)
+    }
+
+    // The frame clock's time, in nanoseconds.
+    fun now(self) -> int64 {
+        return match self.clock {
+            Virtual(t) => t
+            System => __clock_ns()
+            Given(f) => f()
+        }
+    }
+
+    // The headless window's virtual clock moved on by `ns` nanoseconds.
+    fun advance(var self, ns: int64) {
+        match self.clock {
+            Virtual(t) => { self.clock = Clock.Virtual(t + ns) }
+            _ => {}
+        }
+    }
+
+    // The event `e` given to the headless window, after those before it.
+    fun inject(var self, e: Event) {
+        match self.backend {
+            InMemory(h) => {
+                var st = h
+                st.queue.push(e)
+                self.backend = Backend.InMemory(st)
+            }
+            X11(_) => {}
+            Win32(_) => {}
+            Web(_) => {}
+        }
+    }
+
+    // What the headless window shows: every picture presented, RGBA.
+    fun picture(self) -> Image8 {
+        return match self.backend {
+            InMemory(h) => h.picture
+            X11(xw) => xw.shown
+            Win32(ww) => ww.shown
+            Web(pw) => pw.shown
+        }
+    }
+
+    // How many pictures were presented.
+    fun presented(self) -> int {
+        return match self.backend {
+            InMemory(h) => h.presented
+            X11(xw) => xw.presented
+            Win32(ww) => ww.presented
+            Web(pw) => pw.presented
+        }
+    }
+}

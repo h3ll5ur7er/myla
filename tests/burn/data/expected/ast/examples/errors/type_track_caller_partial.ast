@@ -1,0 +1,2 @@
+(fun "clamp_to" [(param "x" (tref "int" [])) (param "hi" (tref "int" []))] (tref "int" []) (block [(exprstmt (call (name "assert") [(binary ">=" (name "hi") (int 0 nil false)) (str "a negative bound")])) (if (binary ">" (name "x") (name "hi")) (block [(return (name "hi"))]) nil) (return (name "x"))]) [(attr "track_caller" [] nil)] [] nil false)
+(fun "main" [] nil (block [(vardecl "let" "f" nil (call (name "clamp_to") [(hole) (int 10 nil false)])) (exprstmt (call (name "print") [(call (name "f") [(int 30 nil false)])]))]) [] [] nil false)

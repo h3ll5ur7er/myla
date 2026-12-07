@@ -1,0 +1,3 @@
+(enum "C" [(variant "A" []) (variant "B" [])] [] [] false)
+(fun "f" [(param "c" (tref "C" []))] (tref "int" []) (block [(return (match (name "c") [(arm (pwild) nil (int 0 nil false)) (arm (pbind "A") nil (int 1 nil false))]))]) [] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

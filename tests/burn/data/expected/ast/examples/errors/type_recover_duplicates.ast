@@ -1,0 +1,3 @@
+(struct "S" [(field "a" (tref "int" [])) (field "a" (tref "str" []))] [] [] false)
+(enum "E" [(variant "X" []) (variant "X" [])] [] [] false)
+(fun "main" [] nil (block [(vardecl "let" "s" nil (structlit "S" [(finit "a" (int 1 nil false))])) (exprstmt (call (name "print") [(binary "+" (getfield (name "s") "a") (int 1 nil false))])) (vardecl "let" "e" nil (getfield (name "E") "X")) (vardecl "let" "z" (tref "int" []) (str "z"))]) [] [] nil false)

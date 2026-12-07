@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(int 1 nil false)]))]) [(attr "track_caller" [] nil)] [] nil false)

@@ -1,0 +1,5 @@
+type error: named argument 'port': a function value, a variant or a builtin takes its arguments by position
+  --> examples/errors/type_named_arg_function_value.my:9:28
+  |
+9 |     print(f("example.org", port: 8080))
+  |                            ^^^^^^^^^^

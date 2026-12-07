@@ -1,0 +1,2 @@
+(struct "P" [(field "f" (ftype [(tref "int" [])] (tref "int" [])))] [] [] false)
+(impl (tref "P" []) [(fun "f" [(param "n" (tref "int" []))] (tref "int" []) (block [(return (name "n"))]) [] [] "self" false)] [] nil [])

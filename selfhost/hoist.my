@@ -15,13 +15,16 @@
 // before a loop that runs no turn copies a shared list nobody writes, which
 // no program can see.
 
-from .ir import IrFunc, IrBlock, Inst, Term, successors, inst_uses, term_uses, is_fits
+from .ir import IrFunc, IrBlock, Inst, Term, successors, inst_uses, term_uses, is_fits, Pos, ir_func_of, test_slot  // the last three: IR for #test cases (MYLA-184)
 from .checker import Type
 from .ssa import rename_uses, rename_term
 
 // `f` with each qualifying loop's copy-on-write checks made before it,
 // inner loops first and then again outwards, as each move can let the loop
 // around qualify too.
+#test(loop_fixture([]))[ir_func_of([test_slot(Type.TList(Type.TInt(32, true)), 8)], [Type.TPtr, Type.TList(Type.TInt(32, true)), Type.TPtr, Type.TInt(32, true), Type.TBool, Type.TPtr, Type.TList(Type.TInt(32, true))], [IrBlock { insts: [Inst.Addr(5, 0), Inst.Cow(6, Type.TList(Type.TInt(32, true)), 5), Inst.Const(3, Type.TInt(32, true), 0)], term: Term.Jmp(1) }, IrBlock { insts: [Inst.Addr(0, 0), Inst.Elem(2, 6, 3, 4, false, true, Pos { line: 2, col: 5 }), Inst.StoreAt(2, 0, 3, 4), Inst.Cmp(4, "<", Type.TInt(32, true), 3, 3)], term: Term.Br(4, 1, 2) }, IrBlock { insts: [], term: Term.Ret(-1) }])] // the cow before the loop
+#test(loop_fixture([Inst.Call(-1, "f", [])]))[loop_fixture([Inst.Call(-1, "f", [])])] // a loop that calls something keeps it
+#test(loop_fixture([Inst.Store(0, 1)]))[loop_fixture([Inst.Store(0, 1)])] // one that puts a list into the slot too
 pub fun hoist_cows(f0: IrFunc) -> IrFunc {
     if f0.frame || !has_cow(f0) { return f0 }
     var f = f0
@@ -36,6 +39,8 @@ pub fun hoist_cows(f0: IrFunc) -> IrFunc {
 }
 
 // Whether `f` has a `cow` at all (most functions have none).
+#test(loop_fixture([]))[true]
+#test(ir_func_of([], [], [IrBlock { insts: [], term: Term.Ret(-1) }]))[false]
 fun has_cow(f: IrFunc) -> bool {
     for b in f.blocks {
         for inst in b.insts {
@@ -49,6 +54,7 @@ fun has_cow(f: IrFunc) -> bool {
 }
 
 // The slot each temporary holds the address of (`addr`), else -1.
+#test(loop_fixture([]))[[0, -1, -1, -1, -1]]
 fun addr_slots(f: IrFunc) -> [int32] {
     var out: [int32] = []
     for t in f.temps { out.push(-1) }
@@ -64,6 +70,8 @@ fun addr_slots(f: IrFunc) -> [int32] {
 }
 
 // One pass over the loops; whether anything moved.
+#test(loop_fixture([]))[(ir_func_of([test_slot(Type.TList(Type.TInt(32, true)), 8)], [Type.TPtr, Type.TList(Type.TInt(32, true)), Type.TPtr, Type.TInt(32, true), Type.TBool, Type.TPtr, Type.TList(Type.TInt(32, true))], [IrBlock { insts: [Inst.Addr(5, 0), Inst.Cow(6, Type.TList(Type.TInt(32, true)), 5), Inst.Const(3, Type.TInt(32, true), 0)], term: Term.Jmp(1) }, IrBlock { insts: [Inst.Addr(0, 0), Inst.Elem(2, 6, 3, 4, false, true, Pos { line: 2, col: 5 }), Inst.StoreAt(2, 0, 3, 4), Inst.Cmp(4, "<", Type.TInt(32, true), 3, 3)], term: Term.Br(4, 1, 2) }, IrBlock { insts: [], term: Term.Ret(-1) }]), true)]
+#test(loop_fixture([Inst.Rt(-1, "__free", [3])]))[(loop_fixture([Inst.Rt(-1, "__free", [3])]), false)]
 fun hoist_round(f0: IrFunc) -> (IrFunc, bool) {
     var f = f0
     let n = f.blocks.len()
@@ -132,6 +140,9 @@ fun by_length(lps: [(int32, int32)]) -> [(int32, int32)] {
 // The loop of the blocks at positions `lo`..`hi`, its `cow`s moved before it
 // where it qualifies; the address temporaries the moves added, with their
 // slots (none: nothing moved).
+#test(loop_fixture([]), [0, 1, 2], [[], [0, 1], [1]], [0, -1, -1, -1, -1], 1, 1)[(ir_func_of([test_slot(Type.TList(Type.TInt(32, true)), 8)], [Type.TPtr, Type.TList(Type.TInt(32, true)), Type.TPtr, Type.TInt(32, true), Type.TBool, Type.TPtr, Type.TList(Type.TInt(32, true))], [IrBlock { insts: [Inst.Addr(5, 0), Inst.Cow(6, Type.TList(Type.TInt(32, true)), 5), Inst.Const(3, Type.TInt(32, true), 0)], term: Term.Jmp(1) }, IrBlock { insts: [Inst.Addr(0, 0), Inst.Elem(2, 6, 3, 4, false, true, Pos { line: 2, col: 5 }), Inst.StoreAt(2, 0, 3, 4), Inst.Cmp(4, "<", Type.TInt(32, true), 3, 3)], term: Term.Br(4, 1, 2) }, IrBlock { insts: [], term: Term.Ret(-1) }]), [(5, 0)])] // the address temporary added, of slot 0
+#test(loop_fixture([]), [0, 1, 2], [[], [0, 1], [1]], [0, -1, -1, -1, -1], 0, 1)[(loop_fixture([]), [])] // L0..L1 is entered from nowhere
+#test(loop_fixture([]), [0, 1, 2], [[], [0, 1, 2], [1]], [0, -1, -1, -1, -1], 1, 1)[(loop_fixture([]), [])] // entered from two blocks outside it
 fun hoist_loop(f0: IrFunc, at: [int32], preds: [[int32]], slot_of: [int32], lo: int32, hi: int32) -> (IrFunc, [(int32, int32)]) {
     var f = f0
     let head = f.order[lo]
@@ -199,6 +210,10 @@ fun hoist_loop(f0: IrFunc, at: [int32], preds: [[int32]], slot_of: [int32], lo: 
 // (no store, append, pop, drop, move), and the temporaries holding the
 // slot's address or its list (`addr`, `load`, `cow` and copies of them)
 // are only the list a `cow`, an element's address or a length read take.
+#test(loop_fixture([Inst.LoadAt(3, 1, 0, 4)]), [0, -1, -1, -1, -1], 1, 1, 0)[true] // reads the length
+#test(loop_fixture([Inst.Elem(2, 1, 1, 4, false, true, Pos { line: 2, col: 5 })]), [0, -1, -1, -1, -1], 1, 1, 0)[false] // the list as an index
+#test(loop_fixture([Inst.Mov(3, 1), Inst.Print(Type.TInt(32, true), 3)]), [0, -1, -1, -1, -1], 1, 1, 0)[false] // a copy of it used otherwise
+#test(loop_fixture([Inst.DropSlot(Type.TList(Type.TInt(32, true)), 0)]), [0, -1, -1, -1, -1], 1, 1, 0)[false]
 fun only_reads_and_cows(f: IrFunc, slot_of: [int32], lo: int32, hi: int32, s: int32) -> bool {
     // the temporaries derived from the slot: its address, its list
     var derived: [bool] = []
@@ -262,6 +277,7 @@ fun only_reads_and_cows(f: IrFunc, slot_of: [int32], lo: int32, hi: int32, s: in
 
 // `f` with one `cow` of slot `s`'s list in the block `entry`, and the
 // results of those of it in the loop at `lo`..`hi` that one's.
+#test(loop_fixture([]), [0, -1, -1, -1, -1], 1, 1, 0, 0)[ir_func_of([test_slot(Type.TList(Type.TInt(32, true)), 8)], [Type.TPtr, Type.TList(Type.TInt(32, true)), Type.TPtr, Type.TInt(32, true), Type.TBool, Type.TPtr, Type.TList(Type.TInt(32, true))], [IrBlock { insts: [Inst.Addr(5, 0), Inst.Cow(6, Type.TList(Type.TInt(32, true)), 5), Inst.Const(3, Type.TInt(32, true), 0)], term: Term.Jmp(1) }, IrBlock { insts: [Inst.Addr(0, 0), Inst.Elem(2, 6, 3, 4, false, true, Pos { line: 2, col: 5 }), Inst.StoreAt(2, 0, 3, 4), Inst.Cmp(4, "<", Type.TInt(32, true), 3, 3)], term: Term.Br(4, 1, 2) }, IrBlock { insts: [], term: Term.Ret(-1) }])]
 fun move_cows(f0: IrFunc, slot_of: [int32], lo: int32, hi: int32, s: int32, entry: int32) -> IrFunc {
     var f = f0
     // the types: those of a `cow` in the loop and of its address
@@ -394,4 +410,22 @@ fun has(xs: [int32], x: int32) -> bool {
         if y == x { return true }
     }
     return false
+}
+
+// A loop writing the list in slot $0 for `#test` cases (MYLA-184): L0 enters
+// L1, which takes the list's address (%t0), makes it unique (%t1), writes
+// element %t3 (`elem` %t2, `store`), runs `extra` and goes round again while
+// %t4 (`cmp`); L2 returns.
+#test([])[ir_func_of([test_slot(Type.TList(Type.TInt(32, true)), 8)], [Type.TPtr, Type.TList(Type.TInt(32, true)), Type.TPtr, Type.TInt(32, true), Type.TBool], [IrBlock { insts: [Inst.Const(3, Type.TInt(32, true), 0)], term: Term.Jmp(1) }, IrBlock { insts: [Inst.Addr(0, 0), Inst.Cow(1, Type.TList(Type.TInt(32, true)), 0), Inst.Elem(2, 1, 3, 4, false, true, Pos { line: 2, col: 5 }), Inst.StoreAt(2, 0, 3, 4), Inst.Cmp(4, "<", Type.TInt(32, true), 3, 3)], term: Term.Br(4, 1, 2) }, IrBlock { insts: [], term: Term.Ret(-1) }])]
+fun loop_fixture(extra: [Inst]) -> IrFunc {
+    let int = Type.TInt(32, true)
+    let list = Type.TList(int)
+    var body = [Inst.Addr(0, 0), Inst.Cow(1, list, 0), Inst.Elem(2, 1, 3, 4, false, true, Pos { line: 2, col: 5 }), Inst.StoreAt(2, 0, 3, 4)]
+    for i in extra { body.push(i) }
+    body.push(Inst.Cmp(4, "<", int, 3, 3))
+    return ir_func_of([test_slot(list, 8)], [Type.TPtr, list, Type.TPtr, int, Type.TBool], [
+        IrBlock { insts: [Inst.Const(3, int, 0)], term: Term.Jmp(1) },
+        IrBlock { insts: body, term: Term.Br(4, 1, 2) },
+        IrBlock { insts: [], term: Term.Ret(-1) },
+    ])
 }

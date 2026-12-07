@@ -1,0 +1,10 @@
+//~ runtime error: std.csv: the delimiter must be ASCII and neither '"' nor a line end
+//~ native: runtime error: std.csv: the delimiter must be ASCII and neither '"' nor a line end
+//~ span: csv.parse_with("a", '\n')
+// A mistake in the call of std.csv points at the call, not into the
+// library (`#track_caller`, MYLA-628).
+import std.csv as csv
+
+fun main() {
+    let r = csv.parse_with("a", '\n')
+}

@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(destruct "let" (btuple [(bname "a") (bname "b") (bname "c")]) nil (tuple [(int 1 nil false) (int 2 nil false)]))]) [] [] nil false)

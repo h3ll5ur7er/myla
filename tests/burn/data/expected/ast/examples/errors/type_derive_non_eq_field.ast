@@ -1,0 +1,3 @@
+(struct "Bare" [(field "x" (tref "int" []))] [] [] false)
+(struct "Holder" [(field "b" (tref "Bare" []))] [(attr "derive" [(name "Eq")] nil)] [] false)
+(fun "main" [] nil (block []) [] [] nil false)

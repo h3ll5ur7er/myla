@@ -1,4 +1,4 @@
-"""Burn test: the agent harness example, `examples/agent/` (MYLA-758).
+"""Burn test: the agent harness example, `examples/agent/` (MYLA-1485).
 
 A project, so the example suites (which run the files of `examples/`) don't
 see it: its `#test` cases run here (among them the offline demo end to end,

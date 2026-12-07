@@ -14,17 +14,17 @@
 // std.term's `Editor` (moves, deletes, history, Ctrl-C to drop the input,
 // MYLA-350); from a pipe or a file, lines are read as they are.
 
-from std.io import stdin, write, eprint, eprintln
+from std.io import stdin, eprint, eprintln
 from std.num import format_float
 import std.term as term
 from std.term import Stream, TermError
 from .lexer import lex
 from .tokens import Token, TokenKind
-from .ast import Decl, DeclKind, Stmt, StmtKind, ElseTail
-from .loader import load_program_opts, load_options, file_of, normalize, Loaded, type_errors
+from .ast import Decl, DeclKind, Stmt, StmtKind, ElseTail, Expr, ExprKind
+from .loader import load_program_opts, load_options, for_host, file_of, normalize, Loaded, type_errors
 from .checker import build_checker_lazy, Checker, Type, checker_on
-from .diag import render_one, Report, carets
-from .tokens import SrcSpan
+from .diag import render_one, Report, carets, write_report
+from .tokens import SrcSpan, no_span
 from .interp import new_interp, Interp, Value, SessionStep, new_mapv, map_keys_of, map_vals_of, byte_values, payload_types
 from .util import cp_utf8
 from .parser import expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of  // AST values for #test cases (MYLA-184)
@@ -148,7 +148,8 @@ impl Session {
         var opts = load_options(self.stdlib)
         opts.packages = self.packages
         opts.overrides[ENTRY] = t.source
-        let prog = match load_program_opts(ENTRY, opts) {
+        // the host's own modules (MYLA-723)
+        let prog = match load_program_opts(ENTRY, for_host(ENTRY, opts)) {
             Ok(p) => p,
             Err(r) => {
                 report_all(r, t, input)
@@ -178,7 +179,7 @@ impl Session {
         }
         if step.exited { return step.code }
         match step.shown {
-            Some(v) => { write(1, show_typed(c, v, shown_type(it, stmts)) + "\n") },
+            Some(v) => { if !write_report(show_typed(c, v, shown_type(it, stmts)) + "\n") { return 1 } },
             None => {},
         }
         self.levels.push(input)
@@ -223,6 +224,9 @@ impl Session {
 // The statements of the innermost input of `__repl` in the checked program:
 // `depth` blocks in (each input's block is the last statement of the one
 // before).
+#test(checker_on("fun __repl() {\nlet x = 1\n}\n"), 0)[[Stmt { id: 1, line: 2, col: 1, sp: SrcSpan { sline: 2, scol: 1, eline: 2, ecol: 10 }, kind: StmtKind.VarDecl("let", "x", None, Expr { id: 0, line: 2, col: 9, sp: SrcSpan { sline: 2, scol: 9, eline: 2, ecol: 10 }, kind: ExprKind.IntLit(1, None, false, "") }) }]]
+#test(checker_on("fun __repl() {\nlet x = 1\nif true {\nlet y = 2\n}\n}\n"), 1)[[Stmt { id: 4, line: 4, col: 1, sp: SrcSpan { sline: 4, scol: 1, eline: 4, ecol: 10 }, kind: StmtKind.VarDecl("let", "y", None, Expr { id: 3, line: 4, col: 9, sp: SrcSpan { sline: 4, scol: 9, eline: 4, ecol: 10 }, kind: ExprKind.IntLit(2, None, false, "") }) }]] // the input inside the one before
+#test(checker_on("fun f() { }"), 0)[[]] // no `__repl`
 fun input_stmts(c: Checker, depth: int32) -> [Stmt] {
     var stmts: [Stmt] = []
     for d in c.decls {
@@ -276,6 +280,8 @@ fun report(r: Report, t: Text, input: str) {
 }
 
 // `header`, then, for a place in the input, the input's line with its carets.
+#test("type error: x", 3, 5, SrcSpan { sline: 3, scol: 5, eline: 3, ecol: 6 }, Text { source: "", start: 2 }, "let a = 1\nlet b = c")["type error: x\n  --> <input>:2:5\n  |\n2 | let b = c\n  |     ^"] // the input's own line numbers
+#test("type error: x", 1, 1, no_span(), Text { source: "", start: 2 }, "let a = 1")["type error: x"] // outside the input: the header alone
 fun in_input(header: str, at_line: int32, col: int32, at_sp: SrcSpan, t: Text, input: str) -> str {
     if at_line < t.start || at_line >= t.start + count_lines(input) { return header }
     let shift = t.start - 1
@@ -460,6 +466,8 @@ pub fun show_typed(ch: Checker, v: Value, t: Option<Type>) -> str {
     return show(v)
 }
 
+#test(checker_on(""), [Value.VInt(3), Value.VStr("a"), Value.VChar(120)], [Type.TInt(32, true), Type.TStr, Type.TChar])["3, \"a\", 'x'"]
+#test(checker_on(""), [], [])[""]
 fun shows_typed(ch: Checker, vs: [Value], ts: [Type]) -> str {
     var sb = StringBuilder()
     var i = 0

@@ -19,6 +19,9 @@ build source output:
 run source *args:
 	./build/myla run "{{source}}" {{args}}
 
+interp source *args:
+	./build/myla interp "{{source}}" {{args}}
+
 test source:
 	./build/myla test "{{source}}"
 

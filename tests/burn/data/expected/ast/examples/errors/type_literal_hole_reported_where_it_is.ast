@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(vardecl "let" "a" nil (list [(tuple [(name "None") (name "None")]) (tuple [(call (name "Some") [(int 1 nil false)]) (name "None")])])) (exprstmt (call (name "print") [(call (getfield (name "a") "len") [])]))]) [] [] nil false)

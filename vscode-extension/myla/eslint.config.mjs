@@ -8,7 +8,21 @@ export default tseslint.config(
   ...tseslint.configs.recommended,
   {
     files: ["**/*.mjs"],
-    languageOptions: { globals: { process: "readonly", console: "readonly" } },
+    languageOptions: {
+      globals: {
+        process: "readonly",
+        console: "readonly",
+        Buffer: "readonly",
+        setTimeout: "readonly",
+        setInterval: "readonly",
+        clearTimeout: "readonly",
+      },
+    },
+  },
+  {
+    // the browser test's functions run in the page
+    files: ["test/browser/**/*.mjs"],
+    languageOptions: { globals: { window: "readonly", document: "readonly", getComputedStyle: "readonly" } },
   },
   {
     rules: {

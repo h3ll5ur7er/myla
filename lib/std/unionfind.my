@@ -26,6 +26,7 @@ pub struct UnionFind {
 #test(4)[UnionFind { parent: [0, 1, 2, 3], rank: [0u8, 0u8, 0u8, 0u8], size: [1, 1, 1, 1], nsets: 4 }]
 #test(0)[UnionFind { parent: [], rank: [], size: [], nsets: 0 }]
 #test(-1)[panic("unionfind.new: a negative number of elements -1")]
+#track_caller
 pub fun new(n: int) -> UnionFind {
     if n < 0 {
         panic(f"unionfind.new: a negative number of elements {n}")
@@ -71,6 +72,7 @@ impl UnionFind {
     #test(new(4), 2)[2]
     #test(new(3), -1)[panic("unionfind.find: element -1 is out of range for 3 elements")] // D184, MYLA-550
     #test(new(3), 3)[panic("unionfind.find: element 3 is out of range for 3 elements")]
+    #track_caller
     fun find(var self, x: int) -> int {
         self.check("find", x)
         var root = x
@@ -90,6 +92,7 @@ impl UnionFind {
     #test(new(4), 1, 2)[true]
     #test(new(4), 3, 3)[false]
     #test(new(3), 0, 7)[panic("unionfind.union: element 7 is out of range for 3 elements")]
+    #track_caller
     fun union(var self, a: int, b: int) -> bool {
         self.check("union", a)
         self.check("union", b)
@@ -116,6 +119,7 @@ impl UnionFind {
     #test(new(4), 1, 2)[false]
     #test(new(4), 2, 2)[true]
     #test(new(3), -5, 0)[panic("unionfind.same: element -5 is out of range for 3 elements")]
+    #track_caller
     fun same(var self, a: int, b: int) -> bool {
         self.check("same", a)
         self.check("same", b)
@@ -125,6 +129,7 @@ impl UnionFind {
     // The number of elements in the set of `x`.
     #test(new(4), 0)[1]
     #test(new(0), 0)[panic("unionfind.size_of: element 0 is out of range for 0 elements")]
+    #track_caller
     fun size_of(var self, x: int) -> int {
         self.check("size_of", x)
         let r = self.find(x)
@@ -132,6 +137,7 @@ impl UnionFind {
     }
 
     // A failure of the method `name` if `x` isn't an element (D184).
+    #track_caller
     fun check(self, name: str, x: int) {
         if x < 0 || x >= self.parent.len() {
             panic(f"unionfind.{name}: element {x} is out of range for {self.parent.len()} elements")

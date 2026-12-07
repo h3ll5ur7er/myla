@@ -1,0 +1,5 @@
+type error: a map can't implement 'Format': a map isn't printed through an impl; build its text from its entries
+  --> examples/errors/type_format_impl_on_a_map.my:2:1
+  |
+2 | impl<V> Format for [str: V] {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

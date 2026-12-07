@@ -1,0 +1,3 @@
+(import (ipath 0 ["std" "toml"]) nil "toml" false)
+(struct "Edge" [(field "label" (tref "str" [])) (field "ends" (ttype [(tref "int" []) (tref "int" [])]))] [(attr "derive" [(name "Toml")] nil)] [] false)
+(fun "main" [] nil (block [(exprstmt (match (call (getfield (name "toml") "encode") [(structlit "Edge" [(finit "label" (str "e")) (finit "ends" (tuple [(int 1 nil false) (int 2 nil false)]))])]) [(arm (penum nil "Ok" [(pbind "t")] true) nil (call (name "print") [(name "t")])) (arm (penum nil "Err" [(pbind "e")] true) nil (call (name "print") [(call (name "format") [(str "{}") (name "e")])]))]))]) [] [] nil false)

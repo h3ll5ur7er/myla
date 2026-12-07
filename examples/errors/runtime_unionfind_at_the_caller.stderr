@@ -1,0 +1,5 @@
+runtime error: unionfind.find: element 9 is out of range for 3 elements
+  --> examples/errors/runtime_unionfind_at_the_caller.my:10:19
+   |
+10 |     let r = u.find(9)
+   |             ^^^^^^^^^

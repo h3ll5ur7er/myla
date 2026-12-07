@@ -70,7 +70,7 @@ pub fun tool(name: str, description: str, params: [Param]) -> str {
     return json.to_string(json.obj([("type", json.text("function")), ("function", function)]))
 }
 
-// Every tool's schema, in a fixed order (a prompt's prefix, MYLA-762).
+// Every tool's schema, in a fixed order (a prompt's prefix, MYLA-1489).
 // `with_skills` leaves load_skill out when there are none.
 #test(12000, false)[10]
 #test(12000, true)[11]

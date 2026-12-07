@@ -1,0 +1,6 @@
+type error: a collecting block can't change 'count': it reads the variables around it
+  --> examples/errors/type_collecting_block_assigns_outer.my:13:9
+   |
+13 |         count += 1
+   |         ^^^^^
+help: give the block's values to the list, and change 'count' before or after the call

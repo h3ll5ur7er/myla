@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(vardecl "let" "x" nil (binary "+" (str "a") (int 1 nil false)))]) [(attr "main" [] nil)] [] nil false)

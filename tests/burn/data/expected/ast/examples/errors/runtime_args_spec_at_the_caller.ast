@@ -1,0 +1,2 @@
+(import (ipath 0 ["std" "args"]) nil "args" false)
+(fun "main" [] nil (block [(vardecl "let" "spec" nil (call (getfield (call (getfield (call (getfield (call (getfield (name "args") "spec") [(str "cp") (str "copies files")]) "flag") [(str "force") (int 102 nil true)]) "many") [(str "from")]) "positional") [(str "to")])) (exprstmt (call (name "print") [(call (getfield (name "spec") "usage") [])]))]) [] [] nil false)

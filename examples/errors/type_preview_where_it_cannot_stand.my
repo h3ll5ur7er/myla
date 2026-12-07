@@ -1,0 +1,48 @@
+//~ type error: '#preview' stands on a function without parameters: 'with_count' takes 1
+//~ errors: 6
+//~ next: '#preview' can't stand on an async function
+//~ next: attribute '#preview' cannot be applied to a generic function
+//~ next: attribute '#preview' may only be applied to functions
+//~ next: '#preview' is given twice: a function is one preview
+//~ next: attribute '#preview' can't be applied to a method
+// Where a `#preview` (MYLA-1263) can't stand: `myla preview` calls the
+// function with nothing, so it takes no parameters, and has one result
+// to show, so it is neither async nor generic; a type or a method is no
+// preview, and a function is one. (`ui` in this folder is its own: the
+// library comes in by `ui.view`.)
+from ui.view import View, text
+
+#preview
+fun with_count(n: int) -> View {
+    return text(f"{n}")
+}
+
+#preview
+async fun later() -> View {
+    return text("later")
+}
+
+#preview
+fun any<T>() -> View {
+    return text("any")
+}
+
+#preview
+struct Card {
+    title: str,
+}
+
+#preview
+#preview("Again")
+fun twice() -> View {
+    return text("twice")
+}
+
+impl Card {
+    #preview
+    fun shown(self) -> View {
+        return text(self.title)
+    }
+}
+
+fun main() {}

@@ -1,0 +1,1 @@
+(fun "main" [] nil (block [(vardecl "let" "d" nil (call (getfield (int 55 nil true) "to_digit") [(int 40 nil false)]))]) [] [] nil false)

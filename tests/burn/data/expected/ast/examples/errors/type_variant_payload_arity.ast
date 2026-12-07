@@ -1,0 +1,3 @@
+(enum "Shape" [(variant "Circle" [(tref "int" [])]) (variant "Rect" [(tref "int" []) (tref "int" [])]) (variant "Empty" [])] [] [] false)
+(fun "f" [] (tref "Shape" []) (block [(return (call (getfield (name "Shape") "Rect") [(int 1 nil false)]))]) [] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

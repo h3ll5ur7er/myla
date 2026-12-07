@@ -1,0 +1,37 @@
+HASH 4 1 "#" end=4:2
+IDENT 4 2 "track_caller" end=4:14
+NEWLINE 5 1 "\\n" end=5:1
+HASH 5 1 "#" end=5:2
+IDENT 5 2 "track_caller" end=5:14
+NEWLINE 6 1 "\\n" end=6:1
+FUN 6 1 "fun" end=6:4
+IDENT 6 5 "check" end=6:10
+LPAREN 6 10 "(" end=6:11
+IDENT 6 11 "n" end=6:12
+COLON 6 12 ":" end=6:13
+IDENT 6 14 "int" end=6:17
+RPAREN 6 17 ")" end=6:18
+LBRACE 6 19 "{" end=6:20
+NEWLINE 7 1 "\\n" end=7:1
+IDENT 7 5 "assert" end=7:11
+LPAREN 7 11 "(" end=7:12
+IDENT 7 12 "n" end=7:13
+GT 7 14 ">" end=7:15
+INT 7 16 "0" int=0 end=7:17
+RPAREN 7 17 ")" end=7:18
+NEWLINE 8 1 "\\n" end=8:1
+RBRACE 8 1 "}" end=8:2
+NEWLINE 9 1 "\\n" end=9:1
+FUN 10 1 "fun" end=10:4
+IDENT 10 5 "main" end=10:9
+LPAREN 10 9 "(" end=10:10
+RPAREN 10 10 ")" end=10:11
+LBRACE 10 12 "{" end=10:13
+NEWLINE 11 1 "\\n" end=11:1
+IDENT 11 5 "check" end=11:10
+LPAREN 11 10 "(" end=11:11
+INT 11 11 "1" int=1 end=11:12
+RPAREN 11 12 ")" end=11:13
+NEWLINE 12 1 "\\n" end=12:1
+RBRACE 12 1 "}" end=12:2
+EOF 13 1 "" end=13:1

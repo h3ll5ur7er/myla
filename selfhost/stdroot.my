@@ -1,7 +1,9 @@
 // stdroot.my: where the standard library comes from (MYLA-243). The toolchain
 // carries it (embedded_std.my, generated from lib/), so it needs no lib/
 // directory on any platform; `--stdlib <dir>` or MYLA_STDLIB name a directory
-// instead (the repository's lib/ while std is being changed).
+// instead (the repository's lib/ while std is being changed). The root holds
+// the UI library `ui/` beside `std/` (MYLA-1181, D350): carried, named and
+// read the same way, as `<myla>/ui/app.my`.
 
 from std.fs import read_to_string
 from std.process import env
@@ -87,6 +89,8 @@ fun carried_unparsed() -> [str] {
 
 // The file `rel` (`debug/myla_gdb.py`) of the standard library root `root`:
 // the embedded library's, or the directory's; None when it has none.
+#test(EMBEDDED_ROOT, "debug/nowhere.py")[None]
+#test("/nonexistent", "debug/myla_gdb.py")[None]
 pub fun stdlib_file(root: str, rel: str) -> Option<str> {
     if root == EMBEDDED_ROOT { return embedded_text(EMBEDDED_ROOT + "/" + rel) }
     return match read_to_string(root + "/" + rel) {

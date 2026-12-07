@@ -1,0 +1,33 @@
+// Grids (MYLA-1187): columns of equal width, rows as they come, as boxes.
+// Text is std.draw's bitmap font (12 by 20 points a character at body
+// size and scale 1), so the numbers are easy to check by hand.
+
+import std.test as t
+from ui.view import View, Env, text, rectangle, env
+from ui.theme import light
+from ui.layout import layout_of, boxes
+from ui.list import grid
+
+fun lay(v: View, w: int, h: int) -> str {
+    return boxes(layout_of(v, w, h, env(light(), 1.0, None))).join(" | ")
+}
+
+#test
+fun columns_share_the_width_and_rows_take_their_tallest() {
+    let g = grid(columns: 3, spacing: 10) {
+        text("a")
+        text("bb")
+        rectangle().frame(width: 20, height: 40)
+        text("c")
+    }
+    // 320 wide: three cells of (320 - 20) / 3 = 100 a row (a cell's box is
+    // its child's); the first row as high as the rectangle, the second as
+    // the text, the grid centred in 200
+    let got = lay(g, 320, 200)
+    t.expect_eq(got, "vstack 0,65 320x70 | hstack 0,65 320x40 | text 0,65 100x20 | text 110,65 100x20 | shape 220,65 100x40 | hstack 0,115 320x20 | text 0,115 100x20 | empty 110,115 100x0 | empty 220,115 100x0")
+}
+
+#test
+fun an_empty_grid_is_empty() {
+    t.expect_eq(lay(grid(columns: 2), 100, 100), "vstack 50,50 0x0")
+}

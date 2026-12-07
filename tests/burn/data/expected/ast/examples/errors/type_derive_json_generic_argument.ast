@@ -1,0 +1,4 @@
+(import (ipath 0 ["std" "json"]) nil "json" false)
+(struct "Page" [(field "items" (ltype (tref "T" []))) (field "next" (tref "Option" [(tref "str" [])]))] [(attr "derive" [(name "Json")] nil)] [(tp "T" [])] false)
+(struct "Pos" [(field "x" (tref "int" []))] [] [] false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (getfield (name "json") "encode") [(structlit "Page" [(finit "items" (list [(structlit "Pos" [(finit "x" (int 1 nil false))])])) (finit "next" (name "None"))])])]))]) [] [] nil false)

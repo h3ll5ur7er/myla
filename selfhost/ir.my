@@ -212,6 +212,7 @@ pub struct IrFunc { name: str, ret: Option<Type>, slots: [Slot], temps: [Type], 
 
 // --- The text form --------------------------------------------------------------
 
+#test(test_func([IrBlock { insts: [Inst.Str(0, "x"), Inst.Store(0, 0), Inst.DropSlot(Type.TStr, 0)], term: Term.Ret(-1) }]))["fun myla_f {\n  $0 s: str owns\n  $1 b: str\nL0:\n  %t0 = str \"x\"\n  store $0, %t0\n  drop str $0\n  ret\n}\n"]
 pub fun render_func(f: IrFunc) -> str {
     var sb = StringBuilder()
     var ret = ""
@@ -304,6 +305,9 @@ pub fun render_inst(inst: Inst) -> str {
     }
 }
 
+#test(3, "+", Type.TInt(32, true), Type.TInt(32, true), 1, 2, Pos { line: 0, col: 0 })["%t3 = + int32 %t1, %t2"] // no position, same types
+#test(3, "<<", Type.TInt(64, true), Type.TInt(32, true), 1, 2, Pos { line: 0, col: 0 })["%t3 = << int64 %t1, %t2 -> int32"] // the result's type differs
+#test(3, "%", Type.TInt(8, false), Type.TInt(8, false), 1, 2, Pos { line: 7, col: 12 })["%t3 = % uint8 %t1, %t2 @7:12"] // a trap's position
 fun render_bin(d: int32, op: str, t: Type, rt: Type, a: int32, b: int32, pos: Pos) -> str {
     var text = format("%t{} = {} {} %t{}, %t{}", d, op, type_name(t), a, b)
     if !type_eq_names(t, rt) { text = text + " -> " + type_name(rt) }
@@ -563,6 +567,8 @@ pub fun intrinsic_gives(op: Intrinsic) -> bool {
 }
 
 // Whether `op` is `xchg64` (else, in its family, `fetch_add64`).
+#test(Intrinsic.Xchg64)[true]
+#test(Intrinsic.FetchAdd64)[false]
 pub fun is_xchg(op: Intrinsic) -> bool {
     return match op {
         Intrinsic.Xchg64 => true
@@ -581,6 +587,8 @@ pub fun is_fits(op: Intrinsic) -> bool {
 }
 
 // Whether `op` is `cas64`.
+#test(Intrinsic.Cas64)[true]
+#test(Intrinsic.Xchg64)[false]
 pub fun is_cas(op: Intrinsic) -> bool {
     return match op {
         Intrinsic.Cas64 => true
@@ -691,6 +699,9 @@ const NONE: int32 = 0
 const HOLDS: int32 = 1
 const MOVED: int32 = 2
 
+#test(test_func([]))[""] // no blocks
+#test(test_func([IrBlock { insts: [Inst.Str(0, "x"), Inst.Store(0, 0)], term: Term.Ret(-1) }]))["L0: $0 (s) still holds a value at ret"]
+#test(test_func([IrBlock { insts: [], term: Term.Ret(-1) }, IrBlock { insts: [Inst.DropSlot(Type.TStr, 0)], term: Term.Ret(-1) }]))[""] // a block no path reaches isn't checked
 pub fun verify(f: IrFunc) -> str {
     let n = f.blocks.len()
     if n == 0 { return "" }
@@ -821,12 +832,19 @@ pub fun verify(f: IrFunc) -> str {
 // what is at its address), "" if nothing: an owning slot is read only while
 // it holds a value or was moved (its taker reads the bits after `moved`),
 // so nothing reads a dropped value or one never stored (MYLA-105).
+#test(test_func([]), 0, [0, 0])["read of $0 (s), which holds no value"]
+#test(test_func([]), 0, [2, 0])[""] // moved: its taker reads the bits
+#test(test_func([]), 1, [0, 0])[""] // a slot that owns nothing is never checked
 fun read_of(f: IrFunc, s: int32, live: [int32]) -> str {
     if f.slots[s].owns && live[s] == NONE { return format("read of ${} ({}), which holds no value", s, f.slots[s].name) }
     return ""
 }
 
 // The slot an instruction stores into (an owning one), or -1.
+#test(test_func([]), Inst.Store(0, 0), [-1, -1, -1])[0]
+#test(test_func([]), Inst.Store(1, 0), [-1, -1, -1])[-1] // $1 owns nothing
+#test(test_func([]), Inst.Copy(2, 0, 8), [-1, -1, 0])[0] // a copy into the slot's address
+#test(test_func([]), Inst.CallSret("f", 2, []), [-1, -1, 1])[-1]
 fun stored_slot(f: IrFunc, inst: Inst, addr_of: [int32]) -> int32 {
     var s = -1
     match inst {
@@ -842,6 +860,10 @@ fun stored_slot(f: IrFunc, inst: Inst, addr_of: [int32]) -> int32 {
 }
 
 // What is wrong with `inst` given the state of every slot, or "".
+#test(test_func([]), Inst.Store(0, 0), [-1, -1, -1], [1, 0])["store into $0 (s), which still holds a value"]
+#test(test_func([]), Inst.Moved(1), [-1, -1, -1], [0, 0])["move out of $1 (b), which owns nothing"]
+#test(test_func([]), Inst.Retain(Type.TStr, 2), [-1, -1, 0], [0, 0])["read of $0 (s), which holds no value"] // through its address
+#test(test_func([]), Inst.DropSlot(Type.TStr, 0), [-1, -1, -1], [1, 0])[""]
 fun step(f: IrFunc, inst: Inst, addr_of: [int32], live: [int32]) -> str {
     match inst {
         Inst.DropSlot(t, s) => {
@@ -1056,6 +1078,9 @@ fun result_temp(d: int32) -> [int32] {
 // goes and the drop becomes `moved`: the only holder besides the slot is
 // the one that took the value, which then owns the slot's reference. A slot
 // something borrows from (`borrowed_slots`) keeps its reference.
+#test(test_func([IrBlock { insts: [Inst.Load(0, 0), Inst.RetainVal(Type.TStr, 0), Inst.Call(-1, "keep", [0]), Inst.DropSlot(Type.TStr, 0)], term: Term.Ret(-1) }]))[test_func([IrBlock { insts: [Inst.Load(0, 0), Inst.Call(-1, "keep", [0]), Inst.Moved(0)], term: Term.Ret(-1) }])] // the last use moves
+#test(test_func([IrBlock { insts: [Inst.Load(0, 0), Inst.RetainVal(Type.TStr, 0), Inst.Call(-1, "keep", [0]), Inst.Call(-1, "keep", [0]), Inst.DropSlot(Type.TStr, 0)], term: Term.Ret(-1) }]))[test_func([IrBlock { insts: [Inst.Load(0, 0), Inst.RetainVal(Type.TStr, 0), Inst.Call(-1, "keep", [0]), Inst.Call(-1, "keep", [0]), Inst.DropSlot(Type.TStr, 0)], term: Term.Ret(-1) }])] // taken twice: it keeps its retain
+#test(test_func([IrBlock { insts: [Inst.Load(0, 0), Inst.Store(1, 0), Inst.Load(0, 0), Inst.RetainVal(Type.TStr, 0), Inst.Call(-1, "keep", [0]), Inst.DropSlot(Type.TStr, 0)], term: Term.Ret(-1) }]))[test_func([IrBlock { insts: [Inst.Load(0, 0), Inst.Store(1, 0), Inst.Load(0, 0), Inst.RetainVal(Type.TStr, 0), Inst.Call(-1, "keep", [0]), Inst.DropSlot(Type.TStr, 0)], term: Term.Ret(-1) }])] // $1 borrows from $0
 pub fun moves(f: IrFunc) -> IrFunc {
     var out = f
     var borrowed: [bool] = []           // worked out for the first candidate
@@ -1109,6 +1134,9 @@ pub fun moves(f: IrFunc) -> IrFunc {
 // use in the owner, so the owner keeps its reference to the end (MYLA-127).
 // A value is followed from a `load` of an owning slot or its address through
 // loads, offsets and elements computed from it in the block.
+#test(test_func([IrBlock { insts: [Inst.Load(0, 0), Inst.Store(1, 0)], term: Term.Ret(-1) }]))[[true, false]] // a borrowing let
+#test(test_func([IrBlock { insts: [Inst.Load(0, 0), Inst.Call(-1, "f", [0])], term: Term.Ret(-1) }]))[[false, false]]
+#test(test_func([IrBlock { insts: [Inst.Load(0, 0)], term: Term.Jmp(1) }, IrBlock { insts: [Inst.Store(1, 0)], term: Term.Ret(-1) }]))[[false, false]] // not followed into another block
 fun borrowed_slots(f: IrFunc) -> [bool] {
     var out: [bool] = []
     for sl in f.slots { out.push(false) }
@@ -1191,6 +1219,11 @@ fun retains_and_drops(insts: [Inst]) -> bool {
 // The owning slot whose whole value the retain `insts[at]` is of: a
 // `retain T %v` of `%v = load $s`, or a `retain T [%d]` right after
 // `copy [%d], [%a]` with `%a = addr $s` and T the slot's type; else -1.
+#test(test_func([]), [Inst.Load(0, 0), Inst.RetainVal(Type.TStr, 0)], 1)[0]
+#test(test_func([]), [Inst.Load(0, 1), Inst.RetainVal(Type.TStr, 0)], 1)[-1] // $1 owns nothing
+#test(test_func([]), [Inst.Addr(2, 0), Inst.Copy(1, 2, 8), Inst.Retain(Type.TStr, 1)], 2)[0]
+#test(test_func([]), [Inst.Addr(2, 0), Inst.Copy(1, 2, 8), Inst.Retain(Type.TBool, 1)], 2)[-1] // of another type than the slot's
+#test(test_func([]), [Inst.Retain(Type.TStr, 1)], 0)[-1]
 fun retained_slot(f: IrFunc, insts: [Inst], at: int32) -> int32 {
     match insts[at] {
         Inst.RetainVal(t, v) => {
@@ -1255,6 +1288,10 @@ fun defining_addr(insts: [Inst], at: int32, t: int32) -> int32 {
 // drop, and between the retain and the drop only read (`only_reads`) before
 // the retained loaded value is taken (read once), so nothing can tell the
 // value lost a reference; and nothing else touches s before the drop.
+#test(test_func([]), [Inst.Load(0, 0), Inst.RetainVal(Type.TStr, 0), Inst.Call(-1, "keep", [0]), Inst.DropSlot(Type.TStr, 0)], Term.Ret(-1), 1, 0)[3]
+#test(test_func([]), [Inst.Load(0, 0), Inst.RetainVal(Type.TStr, 0), Inst.DropSlot(Type.TStr, 0)], Term.Ret(0), 1, 0)[2] // taken by the return
+#test(test_func([]), [Inst.Load(0, 0), Inst.RetainVal(Type.TStr, 0), Inst.Call(-1, "keep", [0])], Term.Ret(-1), 1, 0)[-1] // no drop
+#test(test_func([]), [Inst.Load(0, 0), Inst.RetainVal(Type.TStr, 0), Inst.Call(-1, "keep", [0]), Inst.Load(1, 0), Inst.DropSlot(Type.TStr, 0)], Term.Ret(-1), 1, 0)[-1] // the slot read again after the value was taken
 fun move_drop(f: IrFunc, insts: [Inst], term: Term, at: int32, s: int32) -> int32 {
     // a drop of s later in the block, first (cheap)
     var later = false
@@ -1425,6 +1462,7 @@ fun without_int(xs: [int32], x: int32) -> [int32] {
 // `reads[rat[i + 1]]` and writes `writes[wat[i]]` up to `writes[wat[i + 1]]`.
 pub struct Touches { at: [int32], rat: [int32], reads: [int32], wat: [int32], writes: [int32] }
 
+#test(test_func([IrBlock { insts: [Inst.Str(0, "x"), Inst.Store(0, 0)], term: Term.Jmp(1) }, IrBlock { insts: [Inst.Load(0, 0)], term: Term.Ret(0) }]))[Touches { at: [0, 2], rat: [0, 0, 1, 1], reads: [0], wat: [0, 1, 1, 2], writes: [0, 0] }]
 pub fun touches(f: IrFunc) -> Touches {
     var tc = Touches { at: [], rat: [], reads: [], wat: [], writes: [] }
     for b in f.blocks {
@@ -1442,6 +1480,7 @@ pub fun touches(f: IrFunc) -> Touches {
 }
 
 // How many times each temporary of `f` is written.
+#test(test_func([IrBlock { insts: [Inst.Str(0, "x"), Inst.Store(0, 0), Inst.Load(0, 0)], term: Term.Ret(0) }]), touches(test_func([IrBlock { insts: [Inst.Str(0, "x"), Inst.Store(0, 0), Inst.Load(0, 0)], term: Term.Ret(0) }])))[[2, 0, 0]]
 pub fun def_counts(f: IrFunc, tc: Touches) -> [int32] {
     var counts: [int32] = []
     for t in f.temps { counts.push(0) }
@@ -1450,6 +1489,7 @@ pub fun def_counts(f: IrFunc, tc: Touches) -> [int32] {
 }
 
 // How many times each temporary of `f` is read.
+#test(test_func([IrBlock { insts: [Inst.Str(0, "x"), Inst.Store(0, 0), Inst.Load(0, 0)], term: Term.Ret(0) }]), touches(test_func([IrBlock { insts: [Inst.Str(0, "x"), Inst.Store(0, 0), Inst.Load(0, 0)], term: Term.Ret(0) }])))[[2, 0, 0]] // the terminator's read counts
 pub fun use_counts(f: IrFunc, tc: Touches) -> [int32] {
     var counts: [int32] = []
     for t in f.temps { counts.push(0) }
@@ -1550,6 +1590,24 @@ fun test_func(blocks: [IrBlock]) -> IrFunc {
         slots: [Slot { name: "s", ty: Type.TStr, size: 8, word: -1, owns: true, inline: false, scope: -1 }, Slot { name: "b", ty: Type.TStr, size: 8, word: -1, owns: false, inline: false, scope: -1 }],
         temps: [Type.TStr, Type.TBool, Type.TPtr], blocks: blocks, order: order, instances: [], frame: false, scope_parent: [-1],
     }
+}
+
+// A function `f` of the given slots, temporaries and blocks, emitted in the
+// order given: what the backends' `#test` cases build their IR with
+// (MYLA-184).
+#test([], [Type.TBool], [IrBlock { insts: [], term: Term.Ret(-1) }])[IrFunc { name: "f", ret: None, slots: [], temps: [Type.TBool], blocks: [IrBlock { insts: [], term: Term.Ret(-1) }], order: [0], instances: [], frame: false, scope_parent: [-1] }]
+pub fun ir_func_of(slots: [Slot], temps: [Type], blocks: [IrBlock]) -> IrFunc {
+    var f = test_func(blocks)
+    f.slots = slots
+    f.temps = temps
+    return f
+}
+
+// A local slot of a type and a size, for `#test` cases (MYLA-184): it owns
+// nothing and is no parameter.
+#test(Type.TBool, 8)[Slot { name: "x", ty: Type.TBool, size: 8, word: -1, owns: false, inline: false, scope: -1 }]
+pub fun test_slot(ty: Type, size: int32) -> Slot {
+    return Slot { name: "x", ty: ty, size: size, word: -1, owns: false, inline: false, scope: -1 }
 }
 
 // The text form's mark of a memory access's width: none for 8 bytes.

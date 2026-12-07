@@ -8,5 +8,7 @@ labels: [language, design, visibility]
 ---
 Decision 2 of [[Project/Review-2026-11-09]] §4, for its own design (the owner's choice, 2026-11-10). Today every helper method of a public type is public API and every field writable from outside (`Lru.slot_keys`, `Notifier.id`), so no library type can protect an invariant; D178's `c.len` and `c.len()` may differ from anywhere.
 
-- [ ] A proposal with the alternatives (a `pub` per field and method, Rust's rule; module-private by default; a `priv` marker) and the migration of `lib/std/`
+Proposal: [[Project/Proposals/Private-fields-and-methods]] (2026-12-02). The GUI's view-local state round ([[Project/Proposals/View-local-state#private-fields]], 2026-12-06) found that no design of a view's own state needs them, that lib/ui's internals do, and proposes building option D first and independently with one amendment: each library root (std, ui) is a package (D395 proposed; the compiler's side is [[MYLA-1480]]).
+
+- [x] A proposal with the alternatives (a `pub` per field and method, Rust's rule; module-private by default; a `priv` marker) and the migration of `lib/std/`
 - [ ] The owner's decision, then the build

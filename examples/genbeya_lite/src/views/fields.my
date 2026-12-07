@@ -1,0 +1,273 @@
+// A task's front matter as controls: the title edited in place (a click,
+// then Enter saves and Escape reverts), the status as a menu of the
+// workflow's states under its rules (`can_move`: allowed moves are
+// written, a question asks first in an alert, a refusal says why and
+// changes nothing), the priority and the type as menus, the labels as
+// chips with a remove mark and a field that offers the labels in use.
+// Every change is one edit of the file's text through the core; the
+// component doesn't write it: it asks its parent (`out`, `take_out`),
+// which saves it, and shows the task as saved, not as asked.
+
+import ui
+from ui import Model, Context, Job, View, Color, vstack, hstack, text, spacer, button, picker, menu_picker, text_field, alert_button, circle
+from core.settings import Settings
+from core.task import Task, sample, with_status
+from core.workflow import can_move, sample_settings
+from core.edit import with_field, with_labels, completions
+from views.card import priority_color
+
+pub const PRIORITIES: str = "urgent,high,medium,low"
+
+// "none" for an empty value: what a menu shows for a field left out.
+#test("")["none"]
+#test("high")["high"]
+pub fun shown_value(v: str) -> str {
+    return if v.len() == 0 { "none" } else { v }
+}
+
+#test("none")[""]
+#test("bug")["bug"]
+pub fun written_value(v: str) -> str {
+    return if v == "none" { "" } else { v }
+}
+
+pub struct State {
+    task: Task,
+    settings: Settings,
+    // the labels of the whole board, for completion
+    in_use: [str],
+    // false while the source has unsaved changes or a save runs
+    editable: bool,
+    editing_title: bool,
+    title_draft: str,
+    label_draft: str,
+    // the state a move asks about, and the question
+    asking: str,
+    question: str,
+    // why the last move was refused
+    refused: str,
+    out: [str],
+}
+
+pub fun fields_of(t: Task, s: Settings, in_use: [str]) -> State {
+    return State { task: t, settings: s, in_use: in_use, editable: true, editing_title: false, title_draft: "", label_draft: "",
+                   asking: "", question: "", refused: "", out: [] }
+}
+
+#derive(Eq)
+pub enum Msg {
+    Status(str)
+    // the alert's answer: yes, or closed
+    Move
+    Asking(bool)
+    Priority(str)
+    Type(str)
+    EditTitle
+    TitleDraft(str)
+    SaveTitle
+    // Enter: the title saved while it is edited, else the label typed added
+    Enter
+    CancelTitle
+    LabelDraft(str)
+    AddLabel(str)
+    RemoveLabel(str)
+}
+
+impl State {
+    // The texts to write, asked since the parent last looked.
+    fun take_out(var self) -> [str] {
+        let o = self.out
+        self.out = []
+        return o
+    }
+
+    // The task's text changed by `edit`, asked for; an edit that fails
+    // (a file without front matter) is said, not asked.
+    fun ask(var self, edited: Result<str, str>) {
+        match edited {
+            Ok(t) => {
+                if t != self.task.text {
+                    self.out.push(t)
+                }
+            }
+            Err(e) => { self.refused = e }
+        }
+    }
+}
+
+impl Model<Msg, ()> for State {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        if !self.editable && msg != Msg.Asking(false) {
+            return []
+        }
+        self.refused = ""
+        match msg {
+            Status(to) => {
+                match can_move(self.settings, self.task, to) {
+                    Allowed => { self.ask(with_status(self.task.text, to)) }
+                    Ask(why) => {
+                        self.asking = to
+                        self.question = why
+                    }
+                    Refused(why) => { self.refused = why }
+                }
+            }
+            Move => {
+                if self.asking.len() > 0 {
+                    self.ask(with_status(self.task.text, self.asking))
+                }
+            }
+            Asking(on) => {
+                if !on {
+                    self.asking = ""
+                }
+            }
+            Priority(p) => { self.ask(with_field(self.task.text, "priority", written_value(p))) }
+            Type(t) => { self.ask(with_field(self.task.text, "type", written_value(t))) }
+            EditTitle => {
+                self.editing_title = true
+                self.title_draft = self.task.title
+            }
+            TitleDraft(s) => { self.title_draft = s }
+            SaveTitle => {
+                self.editing_title = false
+                let t = self.title_draft.trim()
+                if t.len() == 0 {
+                    self.refused = "a task needs a title"
+                } else {
+                    self.ask(with_field(self.task.text, "title", t))
+                }
+            }
+            CancelTitle => { self.editing_title = false }
+            Enter => { return self.update(if self.editing_title { Msg.SaveTitle } else { Msg.AddLabel(self.label_draft) }, cx) }
+            LabelDraft(s) => { self.label_draft = s }
+            AddLabel(l) => {
+                let name = l.trim()
+                self.label_draft = ""
+                if name.len() > 0 && !self.task.labels.contains(name) {
+                    var ls = self.task.labels
+                    ls.push(name)
+                    self.ask(with_labels(self.task.text, ls))
+                }
+            }
+            RemoveLabel(l) => { self.ask(with_labels(self.task.text, self.task.labels.filter((x) => x != l))) }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        let t = self.task
+        // a type the board doesn't list (the check reports it) is still shown
+        let listed = ["none"].concat(self.settings.types)
+        let types = if t.type.len() > 0 && !listed.contains(t.type) { listed.concat([t.type]) } else { listed }
+        let statuses = if self.settings.statuses.contains(t.status) { self.settings.statuses } else { self.settings.statuses.concat([t.status]) }
+        return vstack(spacing: 6, alignment: .Leading) {
+            self.title(cx)
+            field("Status", picker("", cx.bind(t.status, Msg.Status), statuses, (s) => s)
+                .picker_style(menu_picker)
+                .id("status-menu")
+                .alert(f"Move {t.id} to {self.asking}?", self.question, is_presented: cx.bind(self.asking.len() > 0, Msg.Asking)) {
+                    alert_button("Cancel", cx.send(.Asking(false)), role: .Cancel)
+                    alert_button("Move", cx.send(.Move), role: .Default)
+                })
+            if self.refused.len() > 0 {
+                text(self.refused)
+                    .font(.Caption)
+                    .foreground(.Danger)
+                    .id("refused")
+            }
+            field("Priority", hstack(spacing: 6) {
+                circle()
+                    .foreground(priority_color(t.priority))
+                    .frame(width: 8, height: 8)
+                picker("", cx.bind(shown_value(t.priority), Msg.Priority), ["none"].concat(PRIORITIES.split(",")), (s) => s)
+                    .picker_style(menu_picker)
+                    .id("priority-menu")
+            })
+            field("Type", picker("", cx.bind(shown_value(t.type), Msg.Type), types, (s) => s)
+                .picker_style(menu_picker)
+                .id("type-menu"))
+            field("Epic", text(if t.epic.len() > 0 { t.epic } else { "none" }))
+            field("Labels", self.labels(cx))
+            field("File", text(t.path).foreground(.SecondaryText).line_limit(1))
+        }
+        .disabled(!self.editable)
+        // one Enter for both fields: a shortcut is the window's, the deepest
+        // winning, not the focused field's (an action on Enter: MYLA-1220)
+        .shortcut("enter", cx.send(.Enter))
+    }
+}
+
+impl State {
+    // The title as text a click edits, or the field it is edited in.
+    fun title(self, cx: Context<Msg, ()>) -> View {
+        if self.editing_title {
+            return text_field("Title", cx.bind(self.title_draft, Msg.TitleDraft))
+                .font(.Title)
+                .id("title-field")
+                .shortcut("escape", cx.send(.CancelTitle))
+        }
+        let t = self.task.title
+        return text(if t.len() > 0 { t } else { "(no title)" })
+            .font(.Title)
+            .on_tap(cx.send(.EditTitle))
+            .id("title")
+            .tooltip("Click to edit the title")
+    }
+
+    // The labels as chips with a remove mark, a field to add one and,
+    // while something is typed, the labels in use that match it.
+    fun labels(self, cx: Context<Msg, ()>) -> View {
+        let offered = if self.label_draft.trim().len() > 0 { completions(self.label_draft, self.in_use, self.task.labels, 5) } else { [] }
+        return vstack(spacing: 4, alignment: .Leading) {
+            hstack(spacing: 4) {
+                for l in self.task.labels {
+                    hstack(spacing: 2) {
+                        text(l).font(.Caption)
+                        button("×", cx.send(.RemoveLabel(l)))
+                            .button_style(ui.plain)
+                            .font(.Caption)
+                            .id(f"remove-{l}")
+                            .tooltip(f"Remove the label {l}")
+                    }
+                    .padding(h: 6, v: 1)
+                    .background(Color.Rgba(128, 128, 128, 40))
+                    .corner_radius(4)
+                }
+            }
+            text_field("Add a label", cx.bind(self.label_draft, Msg.LabelDraft))
+                .id("label-field")
+                .frame(width: 160)
+            // SEAM (MYLA-1361): a popover takes the focus and the keys from
+            // the field, so the completions are listed under it
+            if offered.len() > 0 {
+                hstack(spacing: 4) {
+                    for c in offered {
+                        button(c, cx.send(.AddLabel(c)))
+                            .font(.Caption)
+                            .id(f"offer-{c}")
+                    }
+                }
+                .id("completions")
+            }
+        }
+    }
+}
+
+// A row of a name and its value.
+fun field(name: str, value: View) -> View {
+    return hstack(spacing: 8, alignment: .Center) {
+        text(name)
+            .font(.Caption)
+            .foreground(.SecondaryText)
+            .frame(width: 64, alignment: .Leading)
+        value
+            .font(.Callout)
+        spacer()
+    }
+}
+
+// The fields of the core's sample task, for the component's own tests.
+pub fun sample_fields() -> State {
+    return fields_of(sample(), sample_settings(), ["docs", "gui", "ui"])
+}

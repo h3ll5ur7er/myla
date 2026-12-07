@@ -1,0 +1,3 @@
+(struct "C" [(field "n" (tref "int" []))] [] [] false)
+(impl (tref "C" []) [(fun "bump" [] nil (block [(assign (getfield (name "self") "n") (binary "+" (getfield (name "self") "n") (int 1 nil false)))]) [] [] "var self" false)] [] nil [])
+(fun "main" [] nil (block [(vardecl "let" "c" nil (structlit "C" [(finit "n" (int 0 nil false))])) (exprstmt (call (getfield (name "c") "bump") []))]) [] [] nil false)

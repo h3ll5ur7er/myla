@@ -15,7 +15,7 @@ Verified against `selfhost/checker.my`, `selfhost/loader.my` and `lib/std/` (Nov
 | `std.process.exit(code)` | not builtin (import `std.process`), but the checker treats `std$process$exit` as never returning (`is_diverging_builtin`) |
 | `__name(...)` primitives | a program may call them, with a `warning[primitive]` (silence it with `#allow(primitive)` or `#allow(primitive(__poll))`). The raw-memory ones (`__load64`, `__syscall`, …) are an error outside `std` (`raw_memory_call`) |
 
-`len push pop contains remove keys chars append append_byte append_char build` are methods only: `push(xs, v)` is the error `'push' is a method: call it as 'x.push(…)'` (`function_form`). None of the names `print assert panic unreachable len push pop contains remove keys format chars StringBuilder append append_byte append_char build` (nor `wrapping_*`) may be a top-level declaration: `cannot redefine builtin 'keys'` (`collect_globals`, `is_builtin_func`). A method may use these names, except on the receivers in the next table.
+`len push pop contains remove keys chars append append_byte append_char build` are methods only: `push(xs, v)` is the error `'push' is a method: call it as 'x.push(…)'` (`function_form`). None of the names `print assert panic unreachable len push pop contains remove keys format chars StringBuilder append append_byte append_char build` (nor `wrapping_*`) may be a top-level declaration: `cannot redefine builtin 'keys'` (`collect_globals`, `Checker.builtin_code`: the names of `builtin_codes` in `selfhost/builtins.my`). A method may use these names, except on the receivers in the next table.
 
 ## Methods on built-in types
 
@@ -74,7 +74,7 @@ trait Iterator<T> { fun next(var self) -> Option<T> }
 | `Eq` | `==` and `!=`, being a map key (with `Hash`), `xs.contains`/`index_of`/`dedup`, and a derived `Eq` of a type that holds it |
 | `Ord` | `< <= > >=` (by `cmp`'s sign) and the sorting/searching list methods. There is no `#derive(Ord)` |
 | `Hash` | being a map key (with `Eq`), `h.add(x)`, `t.hash(h)` |
-| `Format` | `print(x)`, an f-string hole `{x}` / `{x:spec}`, a `format` argument. Only for structs, enums and `T: Format`: `impl Format for [int]` is accepted, but a list still can't be printed |
+| `Format` | `print(x)`, an f-string hole `{x}` / `{x:spec}`, a `format` argument. Only for structs, enums and `T: Format`: `impl Format` on a list or a map is an error (D323, MYLA-1100) |
 | `Iterator<T>` | `for x in it` (which works on a copy), `I: Iterator<T>` bounds and the `std.iter` adapters. One impl per type, so one `T` per type |
 
 The built-in traits a primitive type has without an impl (`primitive_default_trait`):
@@ -99,7 +99,7 @@ Only `Eq`, `Hash`, `Json` and `Toml` can be derived, and only on a struct or enu
 - `Eq`: every field or payload must be Eq. A float is Eq, a map isn't. On a generic type it gives `impl<T: Eq> Eq for Box<T>`. Deriving `Eq` and also writing `impl Eq` is an error.
 - `Hash`: the type must also be `Eq` (`cannot derive Hash for 'P': it isn't Eq; derive both, '#derive(Eq, Hash)', …`). Float fields are fine (D198).
 - `Json` / `Toml`: needs `import std.json as json` / `import std.toml as toml` in the file (`… std.json isn't imported`). Fields may be integers, floats, `bool`, `str`, `char`, lists, maps with `str` keys and derived types. `Option` fields are allowed (for TOML only as a struct field). No tuples.
-- Attributes: `#derive(...)`, `#test(...)[...]`, a bare `#test`, `#main`, `#allow(primitive|reentrancy)`. Anything else is `unknown attribute '#x'`. `#main`/`#test` don't go on a generic function. On a method only `#test` and `#allow` are allowed.
+- Attributes: `#derive(...)`, `#test(...)[...]`, a bare `#test`, `#main`, `#allow(primitive|reentrancy|unused_result)`. Anything else is `unknown attribute '#x'`. `#main`/`#test` don't go on a generic function. On a method only `#test` and `#allow` are allowed.
 
 ## Type rules
 
@@ -107,7 +107,7 @@ Only `Eq`, `Hash`, `Json` and `Toml` can be derived, and only on a struct or enu
 - An unsuffixed integer literal takes the integer type expected there, else `int32`, and must fit: `integer literal 3000000000 does not fit in 'int32'`. A negative literal never fits an unsigned type. `-2147483648` and `-128i8` fit.
 - **An integer literal never becomes a float**: `1.5 * 2` and `let x: float = 2` are errors. Write `2.0`.
 - An unsuffixed float literal takes the float type expected there, else `float64`.
-- In a binary operator a literal takes the other operand's type, on either side (`big + 1`, `1 + big`). In a list or map literal the literals take the type of any non-literal element (`[1, 2, big]` is `[int64]`). In a generic call a literal argument adapts only after an earlier argument fixed `T`: `max_of(big, 1)` works, `max_of(1, big)` doesn't (`T` is `int32` from the `1`; write `max_of<int64>(1, big)`).
+- In a binary operator a literal takes the other operand's type, on either side (`big + 1`, `1 + big`), and so does a tuple, list or `Some` of literals left of `==` (`Some(1) == Some(big)`, `(1, 1) == (big, 1)`). Beside an operator impl (D200, D257) a literal takes the type of the only impl of its kind on its side (`v * 2.0` by `Mul<float32>`, `2.0 * v` by `impl Mul<V, V> for float32`), else its own. In a list or map literal the literals take the type of any non-literal element (`[1, 2, big]` is `[int64]`). In a generic call a literal argument adapts only after an earlier argument fixed `T`: `max_of(big, 1)` works, `max_of(1, big)` doesn't (`T` is `int32` from the `1`; write `max_of<int64>(1, big)`).
 - A char literal is a `char`, unless an integer is expected and its code is at most 127: then it has that integer type (`s[i] == 'a'`, `let b: uint8 = 'a'`, `'a' + n` with `n: int64` is an `int64`).
 - Suffixes: `i8 i16 i32 i64 u8 u16 u32 u64 f32 f64`.
 
@@ -127,7 +127,7 @@ Only `Eq`, `Hash`, `Json` and `Toml` can be derived, and only on a struct or enu
 
 An overloaded operator's operands have the same type unless the type has an impl by type arguments for the right one (D200): with only the classic impl, `operator '+' requires both operands to have the same type, found …`; with impls by arguments, `operator '*' is not defined for 'V' and 'int32': it needs 'impl Mul<int32, …> for V'` and a note naming the impls it has.
 
-**Map keys** (`check_key`, `key_why`): integers, `char`, `bool` and `str` (the fast path, `is_map_key`), floats (D198: hashed by std.hash's `float64.hash`, natively too, which panics `cannot hash NaN` and folds `-0.0` into `0.0`; found by `==`), or any type that is Eq and Hash: tuples and lists of such, `Option`/`Result` of such, and structs and enums with `#derive(Eq, Hash)` or both impls. A generic `K` needs `K: Eq + Hash`, even in an `impl<K, V> [K: V]` block or a function that only calls `m.len()` or `m.keys()`: write `impl<K: Eq + Hash, V> [K: V]`.
+**Map keys** (`check_key`, `key_why`): integers, `char`, `bool` and `str` (the fast path, `is_map_key`), floats (D198: hashed by std.hash's `float64.hash`, natively too, which panics `cannot hash NaN` and folds `-0.0` into `0.0`; found by `==`; a NaN key, or one in a tuple's or derived struct's member, is `cannot hash NaN` at the map operation's key, or at the call of std.map's and std.set's methods, MYLA-850), or any type that is Eq and Hash: tuples and lists of such, `Option`/`Result` of such, and structs and enums with `#derive(Eq, Hash)` or both impls. A generic `K` needs `K: Eq + Hash`, even in an `impl<K, V> [K: V]` block or a function that only calls `m.len()` or `m.keys()`: write `impl<K: Eq + Hash, V> [K: V]`.
 
 **Indexing** (`infer_index`, `check_lvalue_node`): `[T][int] -> T`, `str[int] -> uint8`, `[K: V][K] -> V` (a missing key fails at run time). Slices `a[i:j:step]` of lists and strings have the same type (a map has none). `^n` counts from the end. Strings are immutable, and you can't assign to a slice.
 
@@ -174,7 +174,7 @@ Loops never count, `while true { return x }` included: add `unreachable()` after
 - A struct pattern may list only some fields (`P { x: 1 }`); the rest are ignored.
 - The alternatives of an or-pattern must bind the same names with the same types.
 - **A bare name in a pattern** that is a payload-less variant of the scrutinee's enum matches that variant (`Red => …`). Any other bare name binds anything, so a misspelt `Gren =>` catches all values silently.
-- In patterns a variant may be bare (`Circle(_, r)`) or qualified by its own enum (`C.Red`), and that works for an enum reached through `import m as m` too. In expressions only `Some`, `None`, `Ok` and `Err` may be bare.
+- In patterns a variant may be bare (`Circle(_, r)`) or qualified by its own enum (`C.Red`), and that works for an enum reached through `import m as m` too. In expressions only `Some`, `None`, `Ok` and `Err` may be bare, and `.V`/`.V(x)` names a variant of the enum the context expects (D318). A variant with a payload written without arguments where a function type is expected is the function that builds it (`Msg.Rename` as a `(str) -> Msg`, D319), and in a generic call it solves the type parameters as a named function does (`sender(Msg.Progress)` for `sender<T>(f: (T) -> Msg)`, `xs.map(Msg.Progress)`, `apply(1, Some)`; D363); elsewhere it is `variant 'Msg.Rename' takes 1 argument(s); call it like 'Msg.Rename(...)'`.
 - `if let` and `while let` need a refutable pattern (`the pattern of this 'if let' always matches: use 'let' instead`).
 - `let P = e else { … }` (let-else): the `else` must leave the block, with `return`, `become`, `break`, `continue`, `panic` or `unreachable`.
 
@@ -198,9 +198,9 @@ Loops never count, `while true { return x }` included: add `unreachable()` after
 - All impls of a list share one method table (`[T]`), and so do all impls of a map. So `impl [int] { fun total }` makes `total` exist for `[str]` too, but calling it there is an error (`method 'total' is for '[int32]', not '[str]'`), and `impl [str] { fun total }` beside it is a duplicate.
 - An inherent impl can't have a function without `self` (`function 'new' in 'impl P' has no 'self': only a trait's functions go without one`).
 - A trait's methods become methods of the type: two traits with a method of the same name, or an inherent method of a trait method's name, on one type are a `duplicate method`.
-- There is at most one impl per trait and type (`duplicate impl of trait …`), but an operator trait has one per right operand's (or index's) type (`duplicate impl of trait 'Mul<float64, …>' for type 'V'`). Such an impl's right operand can't use the impl's type parameters (the classic `impl<T> Mul for B<T>` excepted), an impl on a number needs a struct or enum on the right, and `Neg`/`Index`/`IndexSet` are for structs and enums. Its method is renamed `mul$float64` (`op_method_name`), so it's reached by the operator only.
+- Any module may implement any trait for any type, an operator's included (D257, no orphan rule). There is at most one impl per trait and type (`duplicate impl of trait …`), but an operator trait has one per right operand's (or index's) type (`duplicate impl of trait 'Mul<float64, …>' for type 'V'`), wherever the two are: the error is at the program's, with a note naming the other (its file, or the library's module). An operator impl's bounds hold where the operator picks it (`'A' isn't Name`). Such an impl's right operand can't use the impl's type parameters (the classic `impl<T> Mul for B<T>` excepted), an impl on a number needs a struct or enum on the right, and `Neg`/`Index`/`IndexSet` are for structs and enums. Its method is renamed `mul$float64` (`op_method_name`), so it's reached by the operator only.
 - Conformance requires all of the trait's methods and no others, the same receivers (`self` / `var self` / none), and exactly the trait's signature with `Self` replaced: `does not match the trait signature (expected '(P) -> P')`.
-- A trait has signatures only (no default bodies, no default values, no async methods). An actor can't implement a trait.
+- A trait has signatures only (no default bodies, no default values, no async methods), and an impl can't make its method `async` (D256: `can't be 'async': the trait's method isn't, and it is called without 'await'`). An actor can't implement a trait.
 - You may add an inherent impl to a type imported from another module.
 - A method may share a field's name (`c.keys` is the field, `c.keys()` the method), unless the field holds a function.
 
@@ -214,7 +214,8 @@ Loops never count, `while true { return x }` included: add `unreachable()` after
 | `from .x import f`, `import .x as x` | relative to the importing file's directory. Each extra dot (`..x`) goes up one level |
 | `pub from .impl import f`, `pub import .geo as geo` | re-exports. A `pub import` needs `as`. Re-exported modules chain: `u.geo.Pt`, `u.geo.origin()` |
 
-- **Resolution.** `a.b.c` is the file `a/b/c.my` or the package root `a/b/c/c.my`; both existing is `ambiguous import`. A path without dots is looked up in the project root (the entry file's directory, or the `myla.toml` root), then the standard library root. `std.*` is looked up only in the std root, and a `--package` name only in that package's directory, which no project file or directory may shadow. The std root is the embedded copy, `<myla>/std/…`, unless `--stdlib dir` or `MYLA_STDLIB` names one (`stdroot.my`). Errors: `cannot resolve import 'x'`, `cannot read module …`.
+- **Resolution.** `a.b.c` is the file `a/b/c.my` or the package root `a/b/c/c.my`; both existing is `ambiguous import`. A path without dots is looked up in the project root (the entry file's directory, or the `myla.toml` root), then the standard library root. `std.*` is looked up only in the std root, and a `--package` name only in that package's directory, which no project file or directory may shadow. The std root is the embedded copy, `<myla>/std/…`, unless `--stdlib dir` or `MYLA_STDLIB` names one (`stdroot.my`). A folder `std/` or a file `std.my` at the program's root is refused at the import that reaches it (D255): `cannot import '.std.process': a folder or file named 'std' at the program's root is refused, as 'std' is the standard library (rename it)`. Errors: `cannot resolve import 'x'`, `cannot read module …`.
+- **The UI library** (`lib/ui`, MYLA-1181, D350). The same root holds `ui/` beside `std/`, carried by the tools the same way (`<myla>/ui/app.my`): `import ui.app as app`, `from ui.view import View` reach it. It has none of std's privileges: its modules are read and checked whole like a program's, get the implicit modules, and a raw-memory primitive in one is an error (also when it is the entry file). `ui` is an ordinary name, only `std` is reserved (`is_reserved_name`; the owner, 2026-12-03): an import of `ui.…` looks in the program's root, then its packages, then the library root, each for the whole path, so a program's own `ui/views.my` is `ui.views` and `ui.app` stays the library's; a program's `ui.my`, `ui/` and a package named `ui` are allowed. A program's module of a library module's full name wins; its id is `ui$$theme` beside the library's `ui$theme` (`own_tag`), so both can be in one program. An error at a name the program's module lacks gets a note (`note: 'ui' here is this program's ui.my; the UI library's 'text' is in 'ui.view'`, `Loader.shadow_notes`). `lib/ui` imports itself only relatively (`from .view import View`), so a program's module can't replace one inside it; `myla test lib/ui/view.my` loads it with the library around it, as `lib/std/x.my` is.
 - **Visibility.** `pub` goes on `fun`, `struct`, `enum`, `trait`, `const` and `typealias`, not on an `impl` (a parse error) and not on fields. A public struct's fields and every impl's methods are visible wherever the type is. Importing a private name gives `module 'm' does not export 'f' (declarations are private unless marked 'pub')`.
 - **What `m.x` can and can't do.**
   - In a type, `m.T` must be a type and, in a bound or an impl head, a trait (`'m.f' is a function of module 'm', not a type`).
@@ -224,7 +225,7 @@ Loops never count, `while true { return x }` included: add `unreachable()` after
 - **Duplicates.** Two top-level declarations with one name in a file: `duplicate top-level declaration 'x'`.
 - **Mangled names.** Names from other modules are mangled to `std$io$println`. Messages show them unmangled, as `io.println`, by the module's last segment (`unmangled_in`).
 - **Implicit modules** (`implicit_modules`, `merge_order`, `parse_module`):
-  - The implicit modules are `std.str`, `std.char`, `std.int`, `std.float`, `std.list`, `std.option`, `std.map` and `std.hash`. They are loaded for every entry file that isn't under a `std` directory, bind no name, and are merged first, so that the program's method is the duplicate.
+  - The implicit modules are `std.str`, `std.char`, `std.int`, `std.float`, `std.list`, `std.option`, `std.map` and `std.hash`. They are loaded for every entry file that isn't under a `std` directory, bind no name, and are merged first, so that the program's method is the duplicate. std.float only where a module of the program calls a method of one of its names or has an impl on a float type (D258, `without_unused_float`, `may_call_method`).
   - Their function bodies, and those of every other `std` module but `std.rt`, are parsed and checked only when something calls them. A type error inside an uncalled std function never shows.
   - Only the entry file's `#test` cases are parsed.
 
@@ -257,9 +258,12 @@ Loops never count, `while true { return x }` included: add `unreachable()` after
 | `function 'new' in 'impl P' has no 'self': only a trait's functions go without one` | write a free `fun new_p() -> P` |
 | `'Self' is only valid inside a trait declaration` | name the type in impls |
 | `operator '*' is not defined for 'V' and 'int32': it needs 'impl Mul<int32, …> for V'` | no impl for that right operand; an integer literal never becomes a float, write `2.0` |
+| `operator '*' is not defined for 'W<A>' and 'int32': 'A' isn't Name` | the impl `impl<C: Name> Mul<int, …> for W<C>` needs its bound of the operand's type argument |
 | `unary '-' is not defined for 'V': it needs 'impl Neg for V'`, `type 'V' can't be indexed: it needs 'impl Index<int32, …> for V'`, `cannot assign to an index of 'V': it needs 'impl IndexSet<int32, float64> for V'` | implement the operator trait (D200) |
 | `operator '*' on a value of type parameter 'T' is not defined for 'int32': its bounds give 'T: Mul<float64>'` | the bound's right operand decides |
 | `a lambda can't change 'n', a variable it captures: it holds a copy of its own` | return the new value, or use an actor |
+| `a collecting block can't change 'n': it reads the variables around it`, `… can't use '?'`, `… can't 'await'`, `… can't 'break' out of a loop around it` | a block that collects (D321) gives the list: change `n` before or after the call, and handle failures outside it |
+| `a lambda can't 'break' out of a loop around it` | a lambda is a function of its own: return a value and `break` after the call |
 | `cannot infer the type of lambda parameter 'x'; annotate it (e.g. 'x: int')` | |
 | `type parameter 'T' has no method 'm': it has no bounds …` / `… requires the bound 'T: Ord'` | add the bound |
 | `type 'X' does not satisfy the bound 'T: Ord' required by 'f'` | implement the trait for `X` |
@@ -267,8 +271,9 @@ Loops never count, `while true { return x }` included: add `unreachable()` after
 | `a loop over the map '[str: int32]' visits its keys, of type 'str', not its entries` | `for (k, v) in m.items()` |
 | `module 'm' does not export 'f' (declarations are private unless marked 'pub')`, `import of 'x' collides with an existing name in this module — rename with 'as'`, `cannot resolve import 'x'` | module errors (`module error:` prefix) |
 | `imports need the module loader: this file was type-checked on its own` | only from internal tools that check without the loader. `myla check` uses the loader |
+| `warning[unused_result]: this 'Result' is dropped: an error would go unnoticed` (an expression statement, a statement match's arm or a `defer`'s statement whose value is a `Result`, D322) | handle it (`?`, `match`), or `let _ = f()` to drop it on purpose (binds nothing, may repeat in a block); `#allow(unused_result)` on the function or impl. Not for `Option` or other values, nor in std's code in a program |
 
-Up to 20 errors are reported (`MAX_ERRORS`), one per function body. A declaration that fails to resolve is dropped quietly, so no follow-on errors appear (`poisoned`). Warnings (`warning[primitive]`, `warning[reentrancy]`) don't fail a check.
+Up to 20 errors are reported (`MAX_ERRORS`), one per function body. A declaration that fails to resolve is dropped quietly, so no follow-on errors appear (`poisoned`). Warnings (`warning[primitive]`, `warning[reentrancy]`, `warning[unused_result]`) don't fail a check.
 
 ## Checked examples
 

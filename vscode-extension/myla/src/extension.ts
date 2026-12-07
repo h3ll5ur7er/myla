@@ -6,14 +6,16 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import { LanguageClient, TransportKind, type LanguageClientOptions, type ServerOptions } from "vscode-languageclient/node";
 import { registerDebugger } from "./debugProvider.ts";
+import { registerPreview } from "./preview/panel.ts";
 import { chooseServer } from "./server.ts";
 import { registerTasks } from "./tasks.ts";
-import { chooseCli, expandPath, findCompilerEntry, type Toolchain, type ToolMissing } from "./toolchain.ts";
+import { chooseCli, expandPath, findCompilerEntry, repoRootOf, type Toolchain, type ToolMissing } from "./toolchain.ts";
 
 let client: LanguageClient | undefined;
 let watcher: vscode.FileSystemWatcher | undefined;
 let output: vscode.LogOutputChannel;
 let status: vscode.LanguageStatusItem;
+let endPreviews: (() => Promise<void>) | undefined;
 
 /** A path setting, expanded. */
 function pathSetting(name: string): string {
@@ -38,6 +40,13 @@ function searchPath(): string[] {
 /** The myla CLI from the settings, the repository and PATH. */
 export function resolveCli(): Toolchain | ToolMissing {
   return chooseCli({ cliPath: pathSetting("cliPath"), compilerEntry: compilerEntry(), searchPath: searchPath() }, fs.existsSync);
+}
+
+/** The repository's `lib` (as the language server gets it), so a preview's `import ui` reads the checkout. */
+function repoStdlib(): string | undefined {
+  const entry = compilerEntry();
+  const lib = entry ? path.join(repoRootOf(entry), "lib") : undefined;
+  return lib && fs.existsSync(path.join(lib, "std")) ? lib : undefined;
 }
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
@@ -77,13 +86,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     resolveCli,
     gdbPath: () => vscode.workspace.getConfiguration("myla").get<string>("debug.gdbPath", "gdb") || "gdb",
   });
+  endPreviews = registerPreview(context, { output, resolveCli, stdlib: repoStdlib, font: () => pathSetting("preview.font") || undefined });
 
   await startServer();
 }
 
-export function deactivate(): Thenable<void> | undefined {
+export async function deactivate(): Promise<void> {
   watcher?.dispose();
-  return client?.stop();
+  // the preview processes end with the extension: quit, then killed
+  await Promise.all([endPreviews?.(), client?.stop()]);
 }
 
 function showStatus(text: string, detail: string, severity: vscode.LanguageStatusSeverity): void {
@@ -124,6 +135,9 @@ async function startServer(): Promise<void> {
       { scheme: "file", language: "myla" },
       { scheme: "untitled", language: "myla" },
       { scheme: "myla-std", language: "myla" },
+      // a project's manifest, whatever language it is shown in: the server
+      // checks it itself and answers nothing else for it (MYLA-155)
+      { scheme: "file", pattern: "**/myla.toml" },
     ],
     outputChannel: output,
     synchronize: { fileEvents: watcher },

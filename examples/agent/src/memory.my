@@ -1,4 +1,4 @@
-// memory.my: what the agent knows before it starts (MYLA-760).
+// memory.my: what the agent knows before it starts (MYLA-1487).
 //
 // - Instruction files the user writes: the user's AGENTS.md in the config
 //   directory, then the workspace's AGENTS.md and CLAUDE.md. A line `@path`

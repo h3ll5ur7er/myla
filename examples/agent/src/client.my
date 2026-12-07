@@ -1,5 +1,5 @@
 // client.my: the requests to the server. A plain one goes through
-// std.http; a streamed one (MYLA-765) needs the body as it comes, which
+// std.http; a streamed one (MYLA-1492) needs the body as it comes, which
 // std.http doesn't give, so it speaks HTTP/1.1 over std.net itself.
 import std.bytes as bytes
 import std.http as http

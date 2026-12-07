@@ -1,0 +1,3 @@
+(enum "Shape" [(variant "Circle" [(tref "int" [])]) (variant "Rect" [(tref "int" []) (tref "int" [])]) (variant "Empty" [])] [] [] false)
+(fun "f" [(param "s" (tref "Shape" []))] (tref "int" []) (block [(return (match (name "s") [(arm (penum "Shape" "Circle" [(pbind "r")] true) (name "r") (name "r")) (arm (pwild) nil (int 0 nil false))]))]) [] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

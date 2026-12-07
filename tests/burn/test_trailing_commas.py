@@ -84,7 +84,7 @@ class TrailingCommas(unittest.TestCase):
             path = os.path.join(tmp, "commas.my")
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(_PROGRAM)
-            proc = subprocess.run([myla, "run", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
+            proc = subprocess.run([myla, "interp", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
             self.assertEqual((proc.stdout, proc.stderr, proc.returncode), (_WANT, "", 0))
             exe = os.path.join(tmp, "commas")
             built = subprocess.run([myla, "build", path, "-o", exe, "--stdlib", STDLIB_ROOT], capture_output=True,

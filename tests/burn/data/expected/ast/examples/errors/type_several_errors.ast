@@ -1,0 +1,4 @@
+(struct "Box" [(field "n" (tref "int" []))] [] [] false)
+(impl (tref "Box" []) [(fun "label" [] (tref "str" []) (block [(return (getfield (name "self") "n"))]) [] [] "self" false)] [] nil [])
+(fun "main" [] nil (block [(vardecl "let" "x" (tref "int" []) (bool true)) (vardecl "let" "y" (tref "str" []) (int 1 nil false)) (exprstmt (call (name "print") [(call (name "count") [(int 3 nil false)])]))]) [] [] nil false)
+(fun "count" [(param "n" (tref "int" []))] (tref "int" []) (block [(return (binary "+" (binary "+" (name "nope") (name "n")) (str "more")))]) [(attr "test" [(int 1 nil false) (int 2 nil false)] [(int 3 nil false)])] [] nil false)

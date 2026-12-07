@@ -1,0 +1,2 @@
+(import (ipath 0 ["ui"]) nil nil false)
+(fun "main" [] nil (block [(vardecl "let" "v" nil (call (getfield (name "ui") "text") [(str "x")]))]) [] [] nil false)

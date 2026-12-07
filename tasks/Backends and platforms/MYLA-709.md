@@ -2,7 +2,7 @@
 id: MYLA-709
 title: "Windows step 10: bootstrapping on Windows"
 type: feature
-status: review
+status: done
 priority: low
 labels: [platforms, windows]
 ---
@@ -21,7 +21,7 @@ A step of [[MYLA-165]], the Windows target, in the plan the owner accepted on 20
 - **Tests** ([[tests/burn/test_windows.py]]): `HostScript` (host.sh's answer for Linux on both architectures, Git Bash's `uname -s` names, Windows on aarch64 and Darwin refused; every seed in `SEEDS` committed) and `BootstrapLink` (a program calling kernel32, bcrypt and the synch API set built by `myla build --target x86_64-windows` and its assembly built again by `asm_to_bin` with `MYLA_OS=windows`, each tool a stub that logs its command line and keeps its `.s` and `.def`: the same five command lines, the same three import lists, and the program runs under Wine).
 - **Docs**: [[Development/Bootstrap]] (the seeds, a section "On Windows", the Wine stand-in), [[Development/Testing]] (the job), [[Language/Targets]] (the Windows row), [[Getting-started]], [[Development]], [[Home]], [[Architecture/Native-backend]] (who reads `# import`), the README, and the `myla` skill's `SKILL.md`, `reference/toolchain.md` and `reference/compiler.md` (both copies identical).
 
-## Proposals
+## Proposals (accepted 2026-11-16: D238, D239, D240 and D241, in that order)
 
 1. **The Windows seed's check runs only on Windows, in `bootstrap-windows`** (built); Linux's `check-seed.sh` checks the Linux seed and only reports whether the Windows seed is the current compiler (one more `seed_compile`, 1.6 s of check-seed's 5.0 s, this machine, 2026-11-16, `b10d5df`), as the aarch64 seed is checked by `bootstrap-arm64`. `MYLA_OS=windows MYLA_RUN=wine64 scripts/check-seed.sh` checks it under Wine where one wants. Alternatives: the Wine check in Linux's `bootstrap` or the `targets` x86_64-windows job (the bootstrap under Wine took 22.6 s here, see Evidence, plus Wine's install and start; it proves less than Windows itself does, and duplicates `bootstrap-windows`); check-seed bootstrapping every seed under its emulator (qemu's aarch64 bootstrap takes minutes).
 2. **`bootstrap-windows` publishes nothing; D233 stands** (built: the `windows` job keeps publishing the `myla.exe` and `myla-lsp.exe` built on Linux, once they ran its 160 cases on Windows). The bootstrap's `myla.exe` is the same assembly (the Linux compiler's `--target x86_64-windows` output for `selfhost/main.my`, byte for byte, here) and differs only in lld-link's time stamps; publishing it too would give two tools of one commit, and publishing it instead would publish tools that didn't run the Windows runner's cases. Alternatives: `bootstrap-windows` publishes `myla-x86_64-windows-<sha>` instead (as `bootstrap-arm64` publishes the aarch64 tools it built, "each machine's own"), the `windows` job then testing the cross-built tools only; both, under different names.
@@ -38,3 +38,5 @@ A step of [[MYLA-165]], the Windows target, in the plan the owner accepted on 20
 - **Linux unchanged**: `scripts/bootstrap.sh` after the change, fixed point 29,237,053 bytes as at BASE, the same files in the build directory, and `stage3.s`, `gen_tool.s`, `embed.s`, `myla.s`, `myla-lsp.s` byte-identical to BASE's bootstrap; the aarch64 bootstrap emulated (`MYLA_ARCH=aarch64 AS=aarch64-linux-gnu-as LD=aarch64-linux-gnu-ld MYLA_RUN=qemu-aarch64`) reaches its fixed point (44,717,970 bytes). `scripts/check-seed.sh build` on Linux: the seed bootstraps the sources, exit 0. Nothing in `selfhost/`, `lib/` or `tools/` changed, so every target's assembly is BASE's (the compilers are byte-identical).
 - **Suites**: `scripts/test.sh fast` 1,002 tests OK (7 skipped); `tests.burn.test_windows` 42 tests OK (1 skipped: `WindowsTools` without `MYLA_REQUIRE_TARGETS`); `tests.burn.test_windows_runner` 6 OK; `scripts/windows-runner.py build` 108 programs, 160 cases; `run --wine --runs 3`: 148 passed, 0 failed, 12 skipped (what only Windows shows). The workflow parses with PyYAML (11 jobs, every step one of `uses`/`run`, every `needs` a job), and each of `bootstrap-windows`' scripts passes `bash -n`, as do the four scripts (shellcheck isn't installed here).
 - **What only the Windows runner can show**: Git Bash's `uname -s`; its argument conversion for clang, llvm-dlltool and lld-link (turned off) and for the stages (relative paths only); that `.gitattributes` gives LF under the image's `core.autocrlf=true` (the job's first check); `mktemp -d` under `/tmp` and `cp -R lib` in `seed_compile`; `cmp`, `wc`, `sha256sum` and `awk` from Git's MSYS2; `$GITHUB_PATH` with `C:\Program Files\LLVM\bin`; the stages' memory and time on Windows itself; and `myla.exe build` running the image's LLVM for the examples.
+
+Signed off by [[Project/Review-2026-11-17]] (done).

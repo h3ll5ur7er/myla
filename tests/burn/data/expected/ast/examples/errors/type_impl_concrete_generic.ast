@@ -1,0 +1,2 @@
+(struct "Box" [(field "value" (tref "T" []))] [] [(tp "T" [])] false)
+(impl (tref "Box" [(tref "int" [])]) [(fun "get" [] (tref "int" []) (block [(return (getfield (name "self") "value"))]) [] [] "self" false)] [] nil [])

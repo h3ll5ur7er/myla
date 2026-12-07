@@ -1,0 +1,3 @@
+(import (ipath 0 ["std" "net"]) nil "net" false)
+(import (ipath 0 ["std" "io"]) nil "io" false)
+(async-fun "main" [] nil (block [(vardecl "var" "l" nil (call (getfield (call (getfield (name "net") "listen") [(call (getfield (name "net") "addr") [(call (getfield (name "net") "loopback") []) (int 0 nil false)])]) "expect") [(str "listen")])) (vardecl "var" "s" nil (call (getfield (await (call (getfield (name "l") "accept_async") [])) "expect") [(str "accept")])) (vardecl "var" "b" nil (call (getfield (name "io") "buffered") [(name "s")])) (vardecl "let" "line" nil (await (call (getfield (name "b") "read_line_async") [])))]) [(attr "main" [] nil)] [] nil false)

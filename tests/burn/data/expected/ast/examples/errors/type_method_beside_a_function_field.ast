@@ -1,0 +1,3 @@
+(struct "Cell" [(field "get" (tref "T" []))] [] [(tp "T" [])] false)
+(impl (tref "Cell" [(tref "T" [])]) [(fun "get" [(param "n" (tref "int" []))] (tref "int" []) (block [(return (unary "-" (name "n")))]) [] [] "self" false)] [(tp "T" [])] nil [])
+(fun "main" [] nil (block [(vardecl "let" "c" nil (structlit "Cell" [(finit "get" (lambda [(param "x" (tref "int" []))] nil (binary "+" (name "x") (int 1 nil false))))])) (exprstmt (call (name "print") [(call (getfield (name "c") "get") [(int 5 nil false)])]))]) [] [] nil false)
