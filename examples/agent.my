@@ -1,21 +1,23 @@
-// An agentic AI harness: a model works on a directory with three tools, in
-// a loop: it asks for a tool, the harness runs it and sends the result
-// back, until the model answers without one.
+// An agentic AI harness: a model works on a directory with file tools, in a
+// loop: it asks for a tool, the harness runs it and sends the result back,
+// until the model answers without one. It can hand self-contained parts of
+// the work to helper agents (the `delegate` tool), which run in parallel.
 //
 //   myla run examples/agent.my "Summarise the notes into summary.md" notes/
 //
 // It talks to a model served on your network with the OpenAI-style chat
-// completions API (vLLM, llama.cpp's server, Ollama, ...), configured by the
+// completions API (vLLM, SGLang, llama.cpp's server, ...), configured by the
 // constants below. vLLM calls tools only when started with
 // `--enable-auto-tool-choice --tool-call-parser <the model's parser>`.
 // Without a task it runs offline: a scripted stand-in for the server on a
-// local port (`mock_reply`) plays one conversation, so the whole loop runs
-// and is checked by the example tests.
+// local port (`mock_reply`) plays one conversation, helpers included, so the
+// whole loop runs and is checked by the example tests.
 import std.fs as fs
 import std.http as http
 import std.json as json
 import std.net as net
 import std.process as process
+import std.task as task
 from std.http import Request
 from std.json import Json
 
@@ -26,11 +28,39 @@ const SERVER: str = "http://jarvis:9293"
 const MODEL: str = "qwen4-35b-a3b-uncensored"
 // the server's --api-key, if it has one
 const API_KEY: str = ""
-// what one reply may take (its reasoning included) of the model's
-// 1M-token context
-const MAX_TOKENS: int = 16384
-const MAX_TURNS: int = 20
-const SYSTEM: str = "You work in a directory through the tools. Paths are relative to it. When the task is done, say in one sentence what you did."
+
+// Qwen4's model card: thinking mode samples at temperature 1.0, top_p 0.95,
+// top_k 20 (never greedy), and its depth is `reasoning_effort` (off, low,
+// high, xhigh) through the chat template. Its reasoning goes back into the
+// conversation with each answer.
+const REASONING_EFFORT: str = "high"
+const TEMPERATURE: float = 1.0
+const TOP_P: float = 0.95
+const TOP_K: int = 20
+// what one reply may take, its reasoning included, of the 1M-token context
+const MAX_TOKENS: int = 32768
+const MAX_TURNS: int = 30
+
+// Helpers run at the same time, each a stream of the server's: about 30
+// tokens a second each at 8; the server reads prompts at about 4k tokens a
+// second shared by all, so more at once would slow every one of them.
+const MAX_HELPERS: int = 8
+const HELPER_TURNS: int = 15
+
+const SYSTEM: str = "You work in a directory through the tools. Paths are relative to it. For independent parts of a larger task (reading or checking many files, say), call delegate once per part in the same reply: the helpers work in parallel and each answers with its result. When the task is done, say in one sentence what you did."
+const HELPER_SYSTEM: str = "You are a helper working in a directory through the tools, on one part of a larger task. Paths are relative to it. Do exactly what you are asked, then answer with the result only."
+
+// Who is working: where, with which model, and whether it may delegate. A
+// helper's log is kept and printed with its result, so parallel helpers
+// don't mix their lines.
+#derive(Eq)
+struct Agent {
+    server: str,
+    model: str,
+    root: str,
+    prefix: str,
+    can_delegate: bool,
+}
 
 // A tool call: its arguments are JSON text, as the model wrote them.
 #derive(Eq)
@@ -40,14 +70,21 @@ struct Call {
     input: str,
 }
 
-// One reply: its text, its tool calls, why it ended, and the message that
-// goes back into the conversation.
+// One reply: its text and reasoning, its tool calls, why it ended, and the
+// message that goes back into the conversation.
 #derive(Eq)
 struct Turn {
     text: str,
+    reasoning: str,
     calls: [Call],
     finish: str,
     message: str,
+}
+
+// The agent the main one starts helper `n` as.
+#test(Agent { server: "s", model: "m", root: "/w", prefix: "", can_delegate: true }, 2)[Agent { server: "s", model: "m", root: "/w", prefix: "    [helper 2] ", can_delegate: false }]
+fun helper(a: Agent, n: int) -> Agent {
+    return Agent { server: a.server, model: a.model, root: a.root, prefix: f"    [helper {n}] ", can_delegate: false }
 }
 
 // --- the tools ---------------------------------------------------------------
@@ -65,13 +102,19 @@ fun tool(name: str, description: str, params: [str]) -> str {
     return json.to_string(json.obj([("type", json.text("function")), ("function", function)]))
 }
 
-#test()[["{\"type\":\"function\",\"function\":{\"name\":\"list_files\",\"description\":\"List the names in a directory of the workspace; directories end with /.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}}}", "{\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"description\":\"Read a text file of the workspace.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}}}", "{\"type\":\"function\",\"function\":{\"name\":\"write_file\",\"description\":\"Create or replace a text file of the workspace.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"path\",\"content\"]}}}"]]
-fun tools() -> [str] {
-    return [
+// The tools an agent has: the file tools, and `delegate` for the main one.
+#test(false)[["{\"type\":\"function\",\"function\":{\"name\":\"list_files\",\"description\":\"List the names in a directory of the workspace; directories end with /.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}}}", "{\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"description\":\"Read a text file of the workspace.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}}}", "{\"type\":\"function\",\"function\":{\"name\":\"write_file\",\"description\":\"Create or replace a text file of the workspace.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"path\",\"content\"]}}}"]]
+#test(true)[["{\"type\":\"function\",\"function\":{\"name\":\"list_files\",\"description\":\"List the names in a directory of the workspace; directories end with /.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}}}", "{\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"description\":\"Read a text file of the workspace.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}}}", "{\"type\":\"function\",\"function\":{\"name\":\"write_file\",\"description\":\"Create or replace a text file of the workspace.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"path\",\"content\"]}}}", "{\"type\":\"function\",\"function\":{\"name\":\"delegate\",\"description\":\"Hand one self-contained part of the task to a helper agent with the same file tools; it answers with its result. Several delegate calls in one reply run in parallel (up to 8 at a time). Say everything the helper needs: it sees only this task.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"task\":{\"type\":\"string\"}},\"required\":[\"task\"]}}}"]]
+fun tools(can_delegate: bool) -> [str] {
+    var all = [
         tool("list_files", "List the names in a directory of the workspace; directories end with /.", ["path"]),
         tool("read_file", "Read a text file of the workspace.", ["path"]),
         tool("write_file", "Create or replace a text file of the workspace.", ["path", "content"]),
     ]
+    if can_delegate {
+        all.push(tool("delegate", f"Hand one self-contained part of the task to a helper agent with the same file tools; it answers with its result. Several delegate calls in one reply run in parallel (up to {MAX_HELPERS} at a time). Say everything the helper needs: it sees only this task.", ["task"]))
+    }
+    return all
 }
 
 // A path inside the workspace `root`, or why not: tools never leave it
@@ -104,7 +147,7 @@ fun arg(input: str, name: str) -> Result<str, str> {
     return json.field(j, name).and_then((v: Json) => v.as_str()).ok_or(f"missing '{name}'")
 }
 
-// What a tool call gives back, and whether it failed.
+// What a file tool's call gives back, and whether it failed.
 #test("/no/such/dir", Call { id: "c1", name: "read_file", input: "{\"path\": \"a.txt\"}" })[("not found (NotFound)", true)]
 #test("/w", Call { id: "c2", name: "write_file", input: "{\"path\": \"../x\", \"content\": \"\"}" })[("'../x' is outside the workspace", true)]
 #test("/w", Call { id: "c3", name: "delete_everything", input: "{}" })[("there is no tool 'delete_everything'", true)]
@@ -158,22 +201,27 @@ fun tool_message(id: str, result: (str, bool)) -> str {
     return json.to_string(json.obj([("role", json.text("tool")), ("tool_call_id", json.text(id)), ("content", json.text(content))]))
 }
 
-// The request: the model, the tools and the whole conversation so far.
-#test("m", ["{\"role\":\"user\",\"content\":\"Hi\"}"])["{\"model\":\"m\",\"max_tokens\":16384,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"list_files\",\"description\":\"List the names in a directory of the workspace; directories end with /.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}}},{\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"description\":\"Read a text file of the workspace.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}}},{\"type\":\"function\",\"function\":{\"name\":\"write_file\",\"description\":\"Create or replace a text file of the workspace.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"path\",\"content\"]}}}],\"tool_choice\":\"auto\",\"messages\":[{\"role\":\"user\",\"content\":\"Hi\"}]}"]
-fun request_body(model: str, messages: [str]) -> str {
+// The request: the model, its sampling, the tools and the conversation.
+#test("m", false, ["{\"role\":\"user\",\"content\":\"Hi\"}"])["{\"model\":\"m\",\"max_tokens\":32768,\"temperature\":1.0,\"top_p\":0.95,\"top_k\":20,\"chat_template_kwargs\":{\"reasoning_effort\":\"high\"},\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"list_files\",\"description\":\"List the names in a directory of the workspace; directories end with /.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}}},{\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"description\":\"Read a text file of the workspace.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}}},{\"type\":\"function\",\"function\":{\"name\":\"write_file\",\"description\":\"Create or replace a text file of the workspace.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"path\",\"content\"]}}}],\"tool_choice\":\"auto\",\"messages\":[{\"role\":\"user\",\"content\":\"Hi\"}]}"]
+fun request_body(model: str, can_delegate: bool, messages: [str]) -> str {
     return json.to_string(json.obj([
         ("model", json.text(model)),
         ("max_tokens", Json.Int(MAX_TOKENS as int64)),
-        ("tools", json.arr(tools().map((t: str) => json.parse(t).unwrap_or(Json.Null)))),
+        ("temperature", Json.Float(TEMPERATURE)),
+        ("top_p", Json.Float(TOP_P)),
+        ("top_k", Json.Int(TOP_K as int64)),
+        ("chat_template_kwargs", json.obj([("reasoning_effort", json.text(REASONING_EFFORT))])),
+        ("tools", json.arr(tools(can_delegate).map((t: str) => json.parse(t).unwrap_or(Json.Null)))),
         ("tool_choice", json.text("auto")),
         ("messages", json.arr(messages.map((m: str) => json.parse(m).unwrap_or(Json.Null)))),
     ]))
 }
 
-// A reply read: its text, tool calls and finish reason, or the server's
-// error (OpenAI's `{"error": {...}}` or vLLM's `{"object": "error", ...}`).
-#test("{\"choices\":[{\"finish_reason\":\"tool_calls\",\"message\":{\"role\":\"assistant\",\"content\":\"Looking.\",\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"list_files\",\"arguments\":\"{\\\"path\\\": \\\".\\\"}\"}}]}}]}")[Ok(Turn { text: "Looking.", calls: [Call { id: "c1", name: "list_files", input: "{\"path\": \".\"}" }], finish: "tool_calls", message: "{\"role\":\"assistant\",\"content\":\"Looking.\",\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"list_files\",\"arguments\":\"{\\\"path\\\": \\\".\\\"}\"}}]}" })]
-#test("{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"Done.\"}}]}")[Ok(Turn { text: "Done.", calls: [], finish: "stop", message: "{\"role\":\"assistant\",\"content\":\"Done.\"}" })]
+// A reply read: its text, reasoning, tool calls and finish reason, or the
+// server's error (OpenAI's `{"error": {...}}` or vLLM's `{"object": "error"}`).
+#test("{\"choices\":[{\"finish_reason\":\"tool_calls\",\"message\":{\"role\":\"assistant\",\"content\":\"Looking.\",\"reasoning_content\":\"List first.\",\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"list_files\",\"arguments\":\"{\\\"path\\\": \\\".\\\"}\"}}]}}]}")[Ok(Turn { text: "Looking.", reasoning: "List first.", calls: [Call { id: "c1", name: "list_files", input: "{\"path\": \".\"}" }], finish: "tool_calls", message: "{\"role\":\"assistant\",\"content\":\"Looking.\",\"reasoning_content\":\"List first.\",\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"list_files\",\"arguments\":\"{\\\"path\\\": \\\".\\\"}\"}}]}" })]
+#test("{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"Done.\",\"reasoning\":\"Easy.\"}}]}")[Ok(Turn { text: "Done.", reasoning: "Easy.", calls: [], finish: "stop", message: "{\"role\":\"assistant\",\"content\":\"Done.\",\"reasoning_content\":\"Easy.\"}" })]
+#test("{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"Done.\"}}]}")[Ok(Turn { text: "Done.", reasoning: "", calls: [], finish: "stop", message: "{\"role\":\"assistant\",\"content\":\"Done.\"}" })]
 #test("{\"object\":\"error\",\"message\":\"\\\"auto\\\" tool choice requires --enable-auto-tool-choice\",\"code\":400}")[Err("the server says: \"auto\" tool choice requires --enable-auto-tool-choice")]
 #test("{\"error\":{\"message\":\"model not found\"}}")[Err("the server says: model not found")]
 #test("<html>")[Err("not a JSON reply: 1:1: Expecting value")]
@@ -201,15 +249,19 @@ fun read_turn(text: str) -> Result<Turn, str> {
         calls.push(Call { id: s(c, "id"), name: s(c, "function.name"), input: input })
     }
     let text = s(msg, "content")
+    // vLLM names it reasoning_content, newer servers reasoning
+    let reasoning = if s(msg, "reasoning_content") != "" { s(msg, "reasoning_content") } else { s(msg, "reasoning") }
     var back = [("role", json.text("assistant")), ("content", json.text(text))]
+    if reasoning != "" {
+        back.push(("reasoning_content", json.text(reasoning)))
+    }
     if raw.len() > 0 {
         back.push(("tool_calls", Json.Array(raw)))
     }
-    return Ok(Turn { text: text, calls: calls, finish: s(j, "choices[0].finish_reason"), message: json.to_string(json.obj(back)) })
+    return Ok(Turn { text: text, reasoning: reasoning, calls: calls, finish: s(j, "choices[0].finish_reason"), message: json.to_string(json.obj(back)) })
 }
 
-// What a reply says, without the reasoning a model like Qwen writes
-// first between <think> tags (when the server doesn't take it out).
+// What a reply says, without reasoning the server left between <think> tags.
 #test("<think>Hmm.</think>\n\nDone.")["Done."]
 #test("Done.")["Done."]
 fun visible(text: str) -> str {
@@ -229,31 +281,77 @@ async fun post(server: str, body: str) -> Result<str, str> {
     }
 }
 
+// A finished agent: its answer, and the lines it kept to print later.
+struct Outcome {
+    answer: Result<str, str>,
+    log: [str],
+}
+
+// The lines still to print: the main agent prints them now, a helper keeps
+// them for its result.
+#test(Agent { server: "s", model: "m", root: "/w", prefix: "    [helper 1] ", can_delegate: false }, ["a"])[["a"]]
+fun flush(a: Agent, log: [str]) -> [str] {
+    if a.prefix != "" {
+        return log
+    }
+    for line in log {
+        print(line)
+    }
+    return []
+}
+
 // The loop: ask, run the tools the model asks for, answer, until it
-// answers without a tool call.
-async fun run_agent(server: str, model: str, root: str, task: str) -> Result<str, str> {
-    var messages = [message("system", SYSTEM), message("user", task)]
-    for n in 0..MAX_TURNS {
-        let reply = await post(server, request_body(model, messages))
-        let turn = read_turn(reply?)?
+// answers without a tool call. The main agent prints as it goes.
+async fun run_agent(a: Agent, task_text: str) -> Outcome {
+    let system = if a.can_delegate { SYSTEM } else { HELPER_SYSTEM }
+    let turns = if a.can_delegate { MAX_TURNS } else { HELPER_TURNS }
+    var messages = [message("system", system), message("user", task_text)]
+    var log: [str] = []
+    for n in 0..turns {
+        let reply = await post(a.server, request_body(a.model, a.can_delegate, messages))
+        let turn = match reply.and_then((text: str) => read_turn(text)) {
+            Ok(t) => t
+            Err(e) => {
+                return Outcome { answer: Err(e), log: flush(a, log) }
+            }
+        }
         messages.push(turn.message)
         let said = visible(turn.text)
         if said != "" {
-            print(f"model: {said}")
+            log.push(f"{a.prefix}model: {said}")
         }
         if turn.calls.len() == 0 {
             if turn.finish == "length" {
-                return Err(f"the reply was cut off at {MAX_TOKENS} tokens")
+                return Outcome { answer: Err(f"the reply was cut off at {MAX_TOKENS} tokens"), log: flush(a, log) }
             }
-            return Ok(said)
+            return Outcome { answer: Ok(said), log: flush(a, log) }
         }
+        // the helpers of this turn, all at once (up to MAX_HELPERS)
+        let asked = turn.calls.filter((c: Call) => c.name == "delegate" && a.can_delegate)
+        let jobs = asked.enumerate()
+        let done = await task.pool(MAX_HELPERS, jobs, async (j: (int, Call)) => await run_agent(helper(a, j.0 + 1), arg(j.1.input, "task").unwrap_or("")))
+        var k = 0
         for call in turn.calls {
-            let r = run_tool(root, call)
-            print(f"  {call.name} {call.input} -> {summary(r)}")
+            var r = ("", false)
+            if call.name == "delegate" && a.can_delegate {
+                let o = done[k]
+                k += 1
+                for line in o.log {
+                    log.push(line)
+                }
+                r = match o.answer {
+                    Ok(answer) => (answer, false)
+                    Err(e) => (e, true)
+                }
+            } else {
+                r = run_tool(a.root, call)
+            }
+            log.push(f"{a.prefix}  {call.name} {call.input} -> {summary(r)}")
             messages.push(tool_message(call.id, r))
         }
+        log = flush(a, log)
     }
-    return Err(f"no answer after {MAX_TURNS} turns")
+    return Outcome { answer: Err(f"no answer after {turns} turns"), log: flush(a, log) }
 }
 
 // A tool result in one line, for the log.
@@ -271,23 +369,24 @@ fun summary(r: (str, bool)) -> str {
 
 // --- offline: a stand-in for the server ---------------------------------------
 
-// The reply the stand-in gives: it plays one conversation, by how many
-// answers the model has given so far, and builds the summary from the tool
-// results it got.
-#test("{\"messages\":[{\"role\":\"user\",\"content\":\"Go\"}]}")["{\"choices\":[{\"finish_reason\":\"tool_calls\",\"message\":{\"role\":\"assistant\",\"content\":\"<think>A summary of notes: first see what there is.</think>\\n\\nLet me look at the notes.\",\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"list_files\",\"arguments\":\"{\\\"path\\\":\\\".\\\"}\"}}]}}]}"]
-#test("{\"messages\":[{\"role\":\"assistant\",\"content\":\"\"},{\"role\":\"assistant\",\"content\":\"\"},{\"role\":\"assistant\",\"content\":\"\"},{\"role\":\"assistant\",\"content\":\"\"}]}")["{\"object\":\"error\",\"message\":\"unexpected request\",\"code\":400}"]
-fun mock_reply(request: str) -> str {
+// The reply the stand-in gives. It plays one conversation by who asks (the
+// main agent or a helper, by the system prompt) and how many answers they
+// gave so far: the main agent lists the notes, has a helper read each .txt
+// file, writes summary.md from their answers and ends.
+#test("{\"messages\":[{\"role\":\"system\",\"content\":\"main\"},{\"role\":\"user\",\"content\":\"Go\"}]}", "main")["{\"choices\":[{\"finish_reason\":\"tool_calls\",\"message\":{\"role\":\"assistant\",\"content\":\"Let me look at the notes.\",\"reasoning_content\":\"A summary of notes: first see what there is.\",\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"list_files\",\"arguments\":\"{\\\"path\\\":\\\".\\\"}\"}}]}}]}"]
+#test("{\"messages\":[{\"role\":\"system\",\"content\":\"helper\"},{\"role\":\"user\",\"content\":\"Read todo.txt and answer with its first line only.\"}]}", "main")["{\"choices\":[{\"finish_reason\":\"tool_calls\",\"message\":{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"h1\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\\\"todo.txt\\\"}\"}}]}}]}"]
+fun mock_reply(request: str, main_system: str) -> str {
     let j = json.parse(request).unwrap_or(Json.Null)
     let messages = json.at(j, "messages").and_then((v: Json) => v.as_list()).unwrap_or([])
-    let role = (m: Json) => json.field(m, "role").and_then((v: Json) => v.as_str()).unwrap_or("")
-    let answered = messages.count((m: Json) => role(m) == "assistant")
+    let s = (v: Json, path: str) => json.at(v, path).and_then((x: Json) => x.as_str()).unwrap_or("")
+    let answered = messages.count((m: Json) => s(m, "role") == "assistant")
     // the contents of the tool messages since the model's last answer
     var results: [str] = []
     for m in messages {
-        if role(m) == "assistant" {
+        if s(m, "role") == "assistant" {
             results = []
-        } else if role(m) == "tool" {
-            results.push(json.field(m, "content").and_then((v: Json) => v.as_str()).unwrap_or(""))
+        } else if s(m, "role") == "tool" {
+            results.push(s(m, "content"))
         }
     }
     let call = (id: str, name: str, args: [(str, Json)]) => json.obj([
@@ -295,25 +394,35 @@ fun mock_reply(request: str) -> str {
         ("type", json.text("function")),
         ("function", json.obj([("name", json.text(name)), ("arguments", json.text(json.to_string(json.obj(args))))])),
     ])
-    let reply = (text: str, calls: [Json]) => {
+    let reply = (text: str, thought: str, calls: [Json]) => {
         var msg = [("role", json.text("assistant")), ("content", json.text(text))]
+        if thought != "" {
+            msg.push(("reasoning_content", json.text(thought)))
+        }
         if calls.len() > 0 {
             msg.push(("tool_calls", json.arr(calls)))
         }
         let finish = if calls.len() > 0 { "tool_calls" } else { "stop" }
         return json.to_string(json.obj([("choices", json.arr([json.obj([("finish_reason", json.text(finish)), ("message", json.obj(msg))])]))]))
     }
+    if s(j, "messages[0].content") != main_system {
+        let file = s(j, "messages[1].content").words().find((w: str) => w.ends_with(".txt")).unwrap_or("?")
+        return match answered {
+            0 => reply("", "", [call("h1", "read_file", [("path", json.text(file))])])
+            _ => reply(results[0].lines()[0], "", [])
+        }
+    }
     return match answered {
-        0 => reply("<think>A summary of notes: first see what there is.</think>\n\nLet me look at the notes.", [call("c1", "list_files", [("path", json.text("."))])])
+        0 => reply("Let me look at the notes.", "A summary of notes: first see what there is.", [call("c1", "list_files", [("path", json.text("."))])])
         1 => {
             let names = results[0].lines().filter((n: str) => n.ends_with(".txt"))
-            reply("", names.enumerate().map((p: (int, str)) => call(f"c{p.0 + 2}", "read_file", [("path", json.text(p.1))])))
+            reply("One helper per note.", "", names.enumerate().map((p: (int, str)) => call(f"c{p.0 + 2}", "delegate", [("task", json.text(f"Read {p.1} and answer with its first line only."))])))
         }
         2 => {
-            let content = "# Summary\n\n" + results.map((r: str) => "- " + r.lines()[0]).join("\n") + "\n"
-            reply("Writing the summary.", [call("c9", "write_file", [("path", json.text("summary.md")), ("content", json.text(content))])])
+            let content = "# Summary\n\n" + results.map((r: str) => "- " + r).join("\n") + "\n"
+            reply("Writing the summary.", "", [call("c9", "write_file", [("path", json.text("summary.md")), ("content", json.text(content))])])
         }
-        3 => reply(f"Done: summary.md has the first line of each note ({results[0]}).", [])
+        3 => reply(f"Done: summary.md has the first line of each note ({results[0]}).", "", [])
         _ => "{\"object\":\"error\",\"message\":\"unexpected request\",\"code\":400}"
     }
 }
@@ -326,15 +435,17 @@ async fun demo() -> Result<str, str> {
     }
     var l = net.listen(net.addr(net.loopback(), 0)).map_err((e: fs.IoError) => f"{e}")?
     let port = l.local_addr().map_err((e: fs.IoError) => f"{e}")?.port
-    async let server = http.serve_n(l, 4, (r: Request) => http.response(200, mock_reply(r.text())).with_header("content-type", "application/json"))
-    let answer = await run_agent(f"http://127.0.0.1:{port}", MODEL, root, "Summarise the notes into summary.md.")
+    // the main agent asks 4 times, each of the 2 helpers twice
+    async let server = http.serve_n(l, 8, (r: Request) => http.response(200, mock_reply(r.text(), SYSTEM)).with_header("content-type", "application/json"))
+    let main_agent = Agent { server: f"http://127.0.0.1:{port}", model: MODEL, root: root, prefix: "", can_delegate: true }
+    let o = await run_agent(main_agent, "Summarise the notes into summary.md.")
     let served = await server
     let closed = l.close()
     let written = fs.read_to_string(f"{root}/summary.md").unwrap_or("(nothing)")
     let removed = fs.remove_dir_all(root)
     print("summary.md:")
     print(written.trim_end())
-    return answer
+    return o.answer
 }
 
 #main
@@ -348,7 +459,8 @@ async fun main() {
         return
     }
     let root = if argv.len() > 2 { argv[2] } else { "." }
-    match await run_agent(SERVER, MODEL, root, argv[1]) {
+    let o = await run_agent(Agent { server: SERVER, model: MODEL, root: root, prefix: "", can_delegate: true }, argv[1])
+    match o.answer {
         Ok(a) => print("done")
         Err(e) => {
             print(f"failed: {e}")
