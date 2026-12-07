@@ -17,6 +17,8 @@ import std.task as task
 from .overlay import OverlayWorld, overlay_world, EDIT_MENU_TAG
 from .textfield import dots, printable
 from .textarea import bounded
+from std.json import Json
+from .local import SlotQueue, is_local_tag
 
 // The interaction state (internal): pressed, hovered, focused, the element
 // holding the pointer, the text fields' editing state. `clicks` counts the
@@ -48,12 +50,18 @@ pub struct Interaction {
     // the pointer's shape now (MYLA-1219), which the runtime gives the
     // window when it changes
     cursor: Cursor,
+    // the views' own state (MYLA-1474): the slots' values by element, the
+    // queue their writes come through (the runtime's), and the elements
+    // of the slots the last match expanded
+    slots: [int: Json],
+    slot_queue: SlotQueue,
+    locals: [int: bool],
 }
 
 pub fun interaction() -> Interaction {
     return Interaction { marks: no_marks(), capture: 0, fields: [:], changed: false, now: 0i64, shift: false, scroll: scroll_world(), overlay: overlay_world(),
                          clicks: 0, click_at: 0i64, click_x: 0.0, click_y: 0.0, by: 1, by_lo: 0, by_hi: 0,
-                         copy_out: None, paste_into: 0, cursor: Cursor.Arrow }.with_edits()
+                         copy_out: None, paste_into: 0, cursor: Cursor.Arrow, slots: [:], slot_queue: None, locals: [:] }.with_edits()
 }
 
 // The editing commands a text view takes (MYLA-1215), for a program's
@@ -187,14 +195,20 @@ impl Interaction {
             if self.overlay.open.contains(k) {
                 self.overlay.open.remove(k)
             }
+            if self.slots.contains(k) {
+                self.slots.remove(k)
+            }
         }
     }
 
-    // With the queue that editing commands come through.
+    // With the queues that editing commands and the slots' writes come
+    // through.
     fun with_edits(self) -> Interaction {
         var out = self
         let ch: task.Channel<EditCommand> = task.unbounded()
         out.scroll.text.edits = Some(ch)
+        let writes: task.Channel<(int, Json)> = task.unbounded()
+        out.slot_queue = Some(writes)
         return out
     }
 
@@ -848,10 +862,10 @@ pub fun semantics_with(nodes: [Node], marks: Marks, sel: (Node) -> ((int, int), 
         }
         // depth among the nodes kept
         let d = if n.parent >= 0 { depth_of.get_or(n.parent, -1) + 1 } else { 0 }
-        if n.tag == CLICKS_TAG || n.tag == CURSOR_TAG || n.tag == EDIT_MENU_TAG {
-            // `.on_double_click`'s wrapper and a text's own menu aren't
-            // elements of their own here: an id set on them is their
-            // first child's (the view they wrap)
+        if n.tag == CLICKS_TAG || n.tag == CURSOR_TAG || n.tag == EDIT_MENU_TAG || is_local_tag(n.tag) {
+            // `.on_double_click`'s wrapper, a text's own menu and a slot
+            // (`local`) aren't elements of their own here: an id set on
+            // them is their first child's (the view they wrap)
             depth_of[i] = d - 1
             if n.id.len() > 0 {
                 carried[i + 1] = n.id

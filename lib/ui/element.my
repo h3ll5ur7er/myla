@@ -13,6 +13,8 @@ from .theme import light, Color
 from .richtext import Span
 from .scroll import ScrollWorld, scroll_world
 from .overlay import OverlayWorld, overlay_world
+from std.json import Json
+from .local import SlotQueue, local_child
 
 // An element: its number, its kind's name, its key, its children.
 #derive(Eq)
@@ -41,7 +43,9 @@ pub fun no_element() -> Element {
 
 // Matches views with the last tree and numbers new elements (internal);
 // `gone` collects the last tree's elements that no view matched (D392:
-// what they kept goes with them).
+// what they kept goes with them). The slots' values by element (`slots`,
+// lent by the runtime), where their writes go, and the elements of the
+// slots it expanded (`locals`).
 pub struct Matcher {
     next: int,
     gone: [int],
@@ -49,10 +53,14 @@ pub struct Matcher {
     wake: int64,
     scroll: ScrollWorld,
     overlay: OverlayWorld,
+    slots: [int: Json],
+    slot_queue: SlotQueue,
+    locals: [int: bool],
 }
 
 pub fun matcher(next: int, marks: Marks) -> Matcher {
-    return Matcher { next: next, gone: [], marks: marks, wake: 9223372036854775807, scroll: scroll_world(), overlay: overlay_world() }
+    return Matcher { next: next, gone: [], marks: marks, wake: 9223372036854775807, scroll: scroll_world(), overlay: overlay_world(),
+                     slots: [:], slot_queue: None, locals: [:] }
 }
 
 // The children of a container with groups joined into it: a group's
@@ -261,6 +269,11 @@ impl Matcher {
             Layer(spec, _) => { v = self.layer_view(v, spec, eid, inside) }
             Dnd(_, _) => { v = self.dnd_look(v, eid, inside) }
             Pane(_, _) => { v = self.pane_look(v, eid, inside) }
+            Local(spec, _) => {
+                // the slot's value read back now that its element is known
+                self.locals[eid] = true
+                v = v.with_children([made(local_child(spec, eid, self.slots.get(eid), self.slot_queue), inside)])
+            }
             _ => {}
         }
         let kids = flatten(v.children())

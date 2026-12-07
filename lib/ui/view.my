@@ -21,6 +21,7 @@ from .richtext import RichPart, rich_tag
 from .overlay import LayerSpec, layer_tag, layer_text
 from .dnd import DndKind, dnd_tag
 from .containers import PaneKind, pane_tag
+from .local import LocalSpec, local_tag
 
 // What a button holds: an async closure the program's typed code made
 // (`cx.send(msg)`), which posts a message to the UI task's inbox. Only the
@@ -127,6 +128,8 @@ pub enum Kind {
     Layer(LayerSpec, [View])
     Dnd(DndKind, [View])
     Pane(PaneKind, [View])
+    // a view's own state (`local`), its one child made by the matcher
+    Local(LocalSpec, [View])
 }
 
 // A modifier. Those down to `Hidden` wrap the view (they see its box);
@@ -623,6 +626,7 @@ impl View {
             Layer(s, _) => layer_tag(s)
             Dnd(d, _) => dnd_tag(d)
             Pane(p, _) => pane_tag(p)
+            Local(s, _) => local_tag(s)
         }
     }
 
@@ -644,6 +648,7 @@ impl View {
             Layer(_, kids) => kids
             Dnd(_, kids) => kids
             Pane(_, kids) => kids
+            Local(_, kids) => kids
             _ => []
         }
     }
@@ -667,6 +672,7 @@ impl View {
             Layer(s, _) => Kind.Layer(s, kids)
             Dnd(d, _) => Kind.Dnd(d, kids)
             Pane(p, _) => Kind.Pane(p, kids)
+            Local(s, _) => Kind.Local(s, kids)
             other => other
         }
         return v

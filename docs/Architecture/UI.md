@@ -521,8 +521,69 @@ What stays clumsy, from writing the example (its README and [[MYLA-1301]] say mo
 
 - **A child can't send something to its parent.** A message the child means for the parent (open this task, tick this box, follow a reference) is a variant of the child's `Msg` that the child's `update` ignores and the parent matches before or after delegating. Nothing marks which is which; Elm's answer, an `update` that returns events beside its jobs, would be a second return value every component carries ([[MYLA-1324]]).
 - **The parent writes what a child shows** (a column's cards, the sidebar's counts) into the child's state, and must know when to do it again (the example's `refresh()` after every message that changes the tasks or the filter). With no private fields ([[MYLA-433]]) it can write the child's own state as well.
-- **State that is the view's own** (which card is selected, which section is shown) lives in the model and travels through messages; a list's scroll offset, kept by element, shows what view-local state would feel like.
+- **State that is the view's own** (which card is selected, which section is shown) lived in the model and travelled through messages; slots ([[#a-views-own-state]]) are its home now, and a component without jobs can be a function of its data, its requests and its slots (D394).
 - **A child's context carries a channel nobody reads**: `Context.inbox` is a `task.Channel<Input<M>>`, so `map` makes one of the child's type each call (an actor, per child per frame). The inbox belongs in the runtime and the context's fields should be private ([[MYLA-1320]]).
+
+## A view's own state
+
+State that only the view's own actions change, a disclosure's open flag or a title's draft while it is edited, is a *slot* its element keeps, as it keeps a scroll offset (D390 to D393, [[MYLA-1474]], [[Project/Proposals/View-local-state]]). The model has no field for it, the message enum no variant, `update` no arm:
+
+```myla
+import ui
+from ui import by, Model, Context, Job, View, vstack, text, button, local
+
+enum Msg { Add }
+
+struct Page {
+    count: int,
+}
+
+// A disclosure: whether it is open is the view's own.
+fun disclosure(title: str, content: View) -> View {
+    return local("open", false) { (open) =>
+        vstack(alignment: .Leading) {
+            button(if open.value { "v " + title } else { "> " + title }, open.set(!open.value))
+            if open.value {
+                content
+            }
+        }
+    }
+}
+
+impl Model<Msg, ()> for Page {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        self.count += 1
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack {
+            button("Add", cx.send(.Add))
+            disclosure("Details", text(f"{self.count} added"))
+        }
+    }
+}
+
+#main
+async fun main() {
+    var app = ui.test(Page { count: 0 }, ())
+    await app.press(by.label("> Details"))
+    await app.press(by.label("Add"))
+    print(f"{app.exists(by.text("1 added"))} after {app.rt.bodies} bodies")
+}
+// output:
+// true after 2 bodies
+```
+
+How it works, in lib/ui alone (no language feature, no primitive):
+
+- **The value is kept erased.** `local<T: ToJson + FromJson>(name, initial, build)` makes a view of its own kind, `Kind.Local(LocalSpec, [View])` (`ui/local.my`), whose spec holds the name, the first value as std.json's `Json` and a closure that turns a stored `Json` back into a `T` (`T.from_json`, a trait's function without `self`, D172) and calls `build` with a `Binding<T>`. A value that doesn't decode (another type under the same name and place) is the initial one. The store is one map, `Interaction.slots: [int: Json]`, by element.
+- **The matcher expands it once its element is known**, as it makes a `with_env` view: the element's tag is `local:<name>`, the value is read from the store (lent to the matcher with the worlds, `Matcher.slots`), the closure called, and its one child resolved like any other (a group or a reader it makes is made as `made` makes them). The layout passes a slot through, its child taking its box as a wrapper's does; the semantic tree has no node for it (an `id` on it is its child's).
+- **A write is a request** (D391), as D387's editing commands are: the binding's action posts the element's number and the new value to a channel of the runtime (`Interaction.slot_queue`), which `Runtime.run_slots` drains after the event's actions (and after a paste's): the value is stored and the look marked dirty, not the model, so the next frame matches the last views again without `update` or `body` (`Runtime.bodies` counts the bodies asked). A write to a slot the last match didn't expand (its element gone) is dropped (`Interaction.locals`).
+- **A slot is its element's**: positional among unkeyed siblings, by key among keyed ones, and gone with its element ([[#identity-and-the-element-tree]], D392), so a program resets a view's own state by giving it another key (D393, as SwiftUI's `.id()`), and a list's row scrolled past the margin forgets its slots as it forgets its focus (D360): state that must survive scrolling is the model's.
+- **The memo** (D378) needs nothing: the matcher turns the slot into views before it writes their fingerprints, so a slot's change is a change of its child's fingerprint. `tests/ui/memo_test.my`'s slot scene runs with the memo and without, and natively (`memo_pictures_test.my`) compares the picture painted where the damage said with the whole one repainted after each write.
+
+The rule (D393): a view's state goes through a binding where the program must set or read it, and is kept by the view otherwise. A slot's type must derive `Json` (no functions, no tuples); its cost is a conversion a slot and a match, microseconds (the proposal's spikes). A slot's write against the same change as a message, natively (`tests/ui/local_bench.my`: a disclosure above 200 rows of text, 400 by 300 points at scale 2, medians of 40 clicks, three runs, 2026-12-07): the rebuild after it 0.50–0.55 ms as a slot, 0.52–0.54 ms as a message, the whole click with its frame 2.8–3.0 ms either way; the slot asked `body` no time, the message 40 times. Tests: `tests/ui/local_test.my` (both runners and wasm32-wasi: a disclosure open while its parent rebuilds, slots of four types, rows keyed and unkeyed, a key changed, a type changed, a row scrolled away, the semantic tree).
 
 ## Overlays
 

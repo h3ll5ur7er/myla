@@ -330,6 +330,8 @@ pub struct Runtime<S, M, D> {
     keyed: [str: (int, TaskId)],
     next_job: int,
     rebuilds: int,
+    // how many times `body` was asked
+    bodies: int,
     frames: int,
     clock: int64,
     wake: int64,
@@ -354,7 +356,7 @@ pub fun runtime_with<S: Model<M, D>, M, D>(model: S, deps: D, theme: Theme, tf: 
                      have_body: false, element: no_element(), next_eid: 0, engine: engine(), nodes: [], ui: interaction(),
                      painter: painter_for(width, height, scale, tf, theme.color(Color.Window)), width: width, height: height,
                      model_dirty: true, look_dirty: true, full: true, damage: [], pending: [], running: [:], keyed: [:],
-                     next_job: 0, rebuilds: 0, frames: 0, clock: 0i64, wake: NEVER, blits: [], title: None, tint: false }
+                     next_job: 0, rebuilds: 0, bodies: 0, frames: 0, clock: 0i64, wake: NEVER, blits: [], title: None, tint: false }
 }
 
 impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
@@ -462,6 +464,29 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
                     await a.fire()
                 }
                 await self.run_edits()
+                await self.run_slots()
+            }
+        }
+    }
+
+    // The slots' writes the actions just fired asked for (MYLA-1474,
+    // D391): each value stored by its element, and the last views matched
+    // again at the next frame (the look is dirty, not the model). A write
+    // to a slot the last match didn't expand (its element gone) is
+    // dropped.
+    async fun run_slots(var self) {
+        let Some(ch) = self.ui.slot_queue else {
+            return
+        }
+        while true {
+            match await ch.try_recv() {
+                Ok((eid, j)) => {
+                    if self.ui.locals.contains(eid) {
+                        self.ui.slots[eid] = j
+                        self.look_dirty = true
+                    }
+                }
+                Err(_) => { return }
             }
         }
     }
@@ -519,6 +544,7 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
                     for a in acts {
                         await a.fire()
                     }
+                    await self.run_slots()
                 }
                 Err(e) => {
                     self.ui.paste_into = 0
@@ -541,6 +567,7 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
         if self.model_dirty || !self.have_body {
             self.body = self.model.body(self.cx)
             self.have_body = true
+            self.bodies += 1
         }
         self.env.now = self.clock
         // what the text views' menus and a program's editing commands can do
@@ -552,11 +579,15 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
             var m = matcher(self.next_eid, self.ui.marks)
             m.scroll = self.ui.scroll
             m.overlay = self.ui.overlay // lane O
+            m.slots = self.ui.slots
+            m.slot_queue = self.ui.slot_queue
             let (rv, el) = m.resolve(self.body, self.env, self.element)
             self.next_eid = m.next
             self.element = el
             m.scroll = scroll_world()
             m.overlay = overlay_world()
+            m.slots = [:]
+            self.ui.locals = m.locals
             // what gone elements kept goes with them (D392)
             self.ui.forget(m.gone)
             // the engine and the worlds it changes taken out while it lays
