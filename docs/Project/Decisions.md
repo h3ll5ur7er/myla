@@ -6,12 +6,14 @@ Links in the early entries point at the design documents in [[Archive]], where t
 
 ## Adding a decision
 
-Add a row at the top with the next number (D401, …; D399 and D400 (private fields, 2026-12-07) are proposed; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D412, …; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), all of 2026-12-07, are proposed, D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
 | # | Date | Decision | Changed by |
 | --- | --- | --- | --- |
+| [D411](#d411) | 2026-12-07 | An action that computes from the model is built when it fires |  |
+| [D410](#d410) | 2026-12-07 | A function component's request is a variant of its parent's message |  |
 | [D400](#d400) | 2026-12-07 | A file is of the package its path is under |  |
 | [D399](#d399) | 2026-12-07 | The test harness's helpers reach `priv` fields by their reserved names |  |
 | [D398](#d398) | 2026-12-07 | `ui.test` reads slots; previews start them at their initial values |  |
@@ -402,6 +404,24 @@ Add a row at the top with the next number (D401, …; D399 and D400 (private fie
 | [D1](#d1) | 2026-06-26 | v0.0 is statically typed, statement-oriented, value-semantics structs, … |  |
 
 ## December 2026
+
+<a id="d411"></a>
+### D411: An action that computes from the model is built when it fires
+
+*2026-12-07*
+
+**Decision.** *(proposed)* An action whose value is worked out from the model (an edit over a whole file) is made lazily, when the action fires, not when the view is built ([[MYLA-1476]])
+
+**Rationale.** With the question in a slot the edit is worked out in the view, and a view is rebuilt on every keystroke: Genbeya Lite's fields worked out every remove-label edit in each rebuild until they were made lazy
+
+<a id="d410"></a>
+### D410: A function component's request is a variant of its parent's message
+
+*2026-12-07*
+
+**Decision.** *(proposed)* A request from a function component reaches `update` as a variant of the parent's `Msg`, passed to the view as a `(T) -> Action` parameter (several as a struct of them); a component with jobs keeps its `out` ([[MYLA-1479]])
+
+**Rationale.** What D394 means in use: Genbeya Lite's ten function components lost 20 requests matched in a child's messages and 10 of 13 wrappers, for 10 new variants of the app's own
 
 <a id="d400"></a>
 ### D400: A file is of the package its path is under
