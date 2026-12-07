@@ -64,11 +64,12 @@ pub fun keywords() -> [str] {
 }
 
 // The soft keywords: identifiers the parser recognises in place (`defer`
-// before a statement's block, D135), the words of `@soft` in
-// grammar/myla.ebnf (MYLA-583). A name may still be spelt so.
-#test()[["defer"]]
+// before a statement's block, D135; `priv` before a field or a method, D395),
+// the words of `@soft` in grammar/myla.ebnf (MYLA-583). A name may still be
+// spelt so.
+#test()[["defer", "priv"]]
 pub fun soft_keywords() -> [str] {
-    return ["defer"]
+    return ["defer", "priv"]
 }
 
 // Whether keywords() and keyword_kind agree: each word is a keyword whose

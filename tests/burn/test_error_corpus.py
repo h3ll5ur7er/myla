@@ -54,6 +54,12 @@ error's; a file without these directives expects no notes::
     //~ note span: let n = 1
     //~ help: did you mean 'count'?
 
+A file whose program needs a package (a `priv` member is reached from
+outside its package only, D395) names it, with a directory relative to
+`examples/errors/`, handed to the CLI as `--package name=dir`::
+
+    //~ package: shapes=packages/shapes
+
 The diagnostics are the retired Python toolchain's, recorded
 (`tests/burn/_golden.py`, MYLA-219): the stage that failed, its messages,
 notes and positions, and the text its carets underline. A file without a
@@ -83,6 +89,20 @@ _COUNT = re.compile(r"//~\s*errors:\s*(\d+)\s*$")
 _NEXT = re.compile(r"//~\s*next:\s*(.*?)\s*$")
 _NOTE = re.compile(r"//~\s*(note|help):\s*(.*?)\s*$")
 _NOTE_SPAN = re.compile(r"//~\s*note span:\s?(.*?)$")
+_PACKAGE = re.compile(r"//~\s*package:\s*(\w+)=(\S+)\s*$")
+
+
+def _package_args(path: str, base: str) -> list[str]:
+    """The `--package name=dir` arguments the corpus file `path` asks for,
+    each directory under `base` (the corpus directory, as the file is
+    named)."""
+    with open(path, encoding="utf-8") as fh:
+        source = fh.read()
+    out: list[str] = []
+    for line in source.splitlines():
+        if m := _PACKAGE.match(line.strip()):
+            out += ["--package", f"{m.group(1)}={base}/{m.group(2)}"]
+    return out
 
 
 @golden("error_corpus.diagnostic")
@@ -190,7 +210,8 @@ def _selfhost_diagnostic(phase: str, path: str) -> dict | None:
     `myla check` (`myla interp` for a runtime error), None when it is of another
     stage or there is none."""
     command = "interp" if phase == "runtime" else "check"
-    proc = subprocess.run([selfhost_tool("main"), command, path, "--stdlib", STDLIB_ROOT],
+    packages = _package_args(path, os.path.dirname(os.path.abspath(path)))
+    proc = subprocess.run([selfhost_tool("main"), command, path, "--stdlib", STDLIB_ROOT, *packages],
                           capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
     found = _rendered(proc.stderr)
     errors = [i for i, d in enumerate(found) if d["stage"] not in ("note", "help")]
@@ -315,7 +336,8 @@ def _rendered_stderr(phase: str, name: str) -> str:
     file is named `examples/errors/<name>`: with `/` on every machine (Windows
     takes it too), so a pinned file reads the same there (MYLA-926)."""
     command = "interp" if phase == "runtime" else "check"
-    proc = subprocess.run([selfhost_tool("main"), command, "examples/errors/" + name, "--stdlib", "lib"],
+    packages = _package_args(os.path.join(ERRORS_DIR, name), "examples/errors")
+    proc = subprocess.run([selfhost_tool("main"), command, "examples/errors/" + name, "--stdlib", "lib", *packages],
                           capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60, cwd=_REPO)
     return proc.stderr
 

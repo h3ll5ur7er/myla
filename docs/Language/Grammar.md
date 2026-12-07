@@ -64,7 +64,7 @@ attr_arg     = IDENT ":" expression | expression ;
 expr_list    = NL+ | NL* expression NL* ( "," NL* expression NL* )* ( "," NL* )? ;
 
 struct_decl  = ( "struct" | "actor" ) IDENT type_params? "{" NL* ( field ( "," NL* field )* ","? NL* )? "}" ;
-field        = IDENT ":" type ;
+field        = "priv"? IDENT ":" type ;                (* priv: its package's only, D395 *)
 
 enum_decl    = "enum" IDENT type_params? "{" NL* ( variant ","? NL* )* "}" ;
 variant      = IDENT ( "(" type ( "," type )* ","? ")" )? ;
@@ -77,7 +77,7 @@ trait_bound  = IDENT ( "." IDENT )* type_args? ;   (* I: Iterator<T>, a generic 
 type_params  = "<" IDENT ( "," IDENT )* ","? ">" ;
 
 impl_decl    = "impl" generics? ( type | named_type "for" type ) "{" SEP* ( method SEP* )* "}" ;
-method       = attribute* method_head block ;
+method       = attribute* "priv"? method_head block ;
 method_head  = "async"? "fun" IDENT generics? "(" NL* method_params? ")" ( "->" NL* type )? ;
 method_params = ( receiver | param ) NL* ( "," NL* param NL* )* ( "," NL* )? ;
               (* without a receiver: a trait's function, called on a type, D172 *)

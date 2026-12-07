@@ -318,7 +318,7 @@
         },
         {
           "name": "keyword.other.myla",
-          "match": "\\b(defer)\\b"
+          "match": "\\b(defer|priv)\\b"
         }
       ]
     },

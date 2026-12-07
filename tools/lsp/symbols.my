@@ -8,8 +8,8 @@
 // field or variant.
 
 from ...selfhost.lexer import lex, lex_lazy
-from ...selfhost.parser import parse_ids_with, parse_source_lazy
-from ...selfhost.tokens import Token, TokenKind
+from ...selfhost.parser import parse_ids_with, parse_source_lazy, type_expr_of
+from ...selfhost.tokens import Token, TokenKind, no_span
 from ...selfhost.ast import Decl, DeclKind, FunData, TypeExpr, TypeKind, Field, Variant, Program, TypeParam
 from .text import lines_of, to_lsp, code_points, Pos
 
@@ -169,7 +169,7 @@ impl Builder {
                 var kw = "struct"
                 if act { kw = "actor" }
                 let k = self.add(d.line, d.col, name, SymKind.Struct, header(is_pub, kw, name, tps), name, false, -1, fields.len() > 0)
-                for f in fields { self.add(f.line, f.col, f.name, SymKind.Field, type_str(f.ty), f.name, false, k, false) }
+                for f in fields { self.add(f.line, f.col, f.name, SymKind.Field, field_detail(f), f.name, false, k, false) }
             },
             DeclKind.EnumDecl(name, variants, attrs, tps, is_pub) => {
                 let k = self.add(d.line, d.col, name, SymKind.Enum, header(is_pub, "enum", name, tps), name, false, -1, variants.len() > 0)
@@ -388,10 +388,38 @@ fun variant_detail(v: Variant) -> str {
     return "(" + type_list(v.payload) + ")"
 }
 
+// A field's detail: its type, after `priv ` for a `priv` one (D395), as
+// hover shows it and completion leaves it out where it can't be reached.
+#test(Field { line: 1, col: 1, sp: no_span(), name: "n", ty: type_expr_of("int"), is_priv: false })["int"]
+#test(Field { line: 1, col: 1, sp: no_span(), name: "n", ty: type_expr_of("[str]"), is_priv: true })["priv [str]"]
+pub fun field_detail(f: Field) -> str {
+    if f.is_priv { return "priv " + type_str(f.ty) }
+    return type_str(f.ty)
+}
+
+// Whether a member's detail (`field_detail`, `signature`) says it is
+// `priv` (D395).
+#test("priv int")[true]
+#test("priv fun f(self)")[true]
+#test("private")[false]
+#test("int")[false]
+pub fun is_priv_detail(detail: str) -> bool {
+    return detail.starts_with("priv ")
+}
+
+// A member's detail without its `priv ` (a field's type).
+#test("priv int")["int"]
+#test("[str]")["[str]"]
+pub fun without_priv(detail: str) -> str {
+    if is_priv_detail(detail) { return detail[5:] }
+    return detail
+}
+
 // `fun name(self, a: T) -> R`
 pub fun signature(fd: FunData) -> str {
     var sb = StringBuilder()
     if fd.is_pub { sb.append("pub ") }
+    if fd.is_priv { sb.append("priv ") }
     sb.append(async_str(fd.is_async))
     sb.append("fun " + fd.name + type_params_str(fd.type_params) + "(")
     var first = true

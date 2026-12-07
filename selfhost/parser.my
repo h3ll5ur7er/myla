@@ -242,15 +242,15 @@ pub fun pattern_of(src: str) -> Pattern {
 }
 
 // The function `src` declares; an empty one when it declares none.
-#test("a")[FunData { line: 0, col: 0, sp: SrcSpan { sline: 0, scol: 0, eline: 0, ecol: 0 }, name: "", params: [], ret_type: None, body: None, attributes: [], type_params: [], receiver: None, is_pub: false, is_async: false }]
-#test("x")[FunData { line: 0, col: 0, sp: SrcSpan { sline: 0, scol: 0, eline: 0, ecol: 0 }, name: "", params: [], ret_type: None, body: None, attributes: [], type_params: [], receiver: None, is_pub: false, is_async: false }]
-#test("y")[FunData { line: 0, col: 0, sp: SrcSpan { sline: 0, scol: 0, eline: 0, ecol: 0 }, name: "", params: [], ret_type: None, body: None, attributes: [], type_params: [], receiver: None, is_pub: false, is_async: false }]
+#test("a")[FunData { line: 0, col: 0, sp: SrcSpan { sline: 0, scol: 0, eline: 0, ecol: 0 }, name: "", params: [], ret_type: None, body: None, attributes: [], type_params: [], receiver: None, is_pub: false, is_priv: false, is_async: false }]
+#test("x")[FunData { line: 0, col: 0, sp: SrcSpan { sline: 0, scol: 0, eline: 0, ecol: 0 }, name: "", params: [], ret_type: None, body: None, attributes: [], type_params: [], receiver: None, is_pub: false, is_priv: false, is_async: false }]
+#test("y")[FunData { line: 0, col: 0, sp: SrcSpan { sline: 0, scol: 0, eline: 0, ecol: 0 }, name: "", params: [], ret_type: None, body: None, attributes: [], type_params: [], receiver: None, is_pub: false, is_priv: false, is_async: false }]
 pub fun fun_of(src: str) -> FunData {
     var p = parser_on(src)
     let d = p.declaration()
     return match d.kind {
         DeclKind.FunDecl(fd) => fd,
-        _ => FunData { line: 0, col: 0, sp: no_span(), name: "", params: [], ret_type: None, body: None, attributes: [], type_params: [], receiver: None, is_pub: false, is_async: false },
+        _ => FunData { line: 0, col: 0, sp: no_span(), name: "", params: [], ret_type: None, body: None, attributes: [], type_params: [], receiver: None, is_pub: false, is_priv: false, is_async: false },
     }
 }
 
@@ -843,7 +843,11 @@ impl Parser {
             }
             return d
         }
-        self.fail_at(tok, format("expected a declaration (struct/actor/fun/enum/typealias/const/trait/impl/import), found '{}'", tok.lexeme))
+        if self.at_priv() {
+            self.fail_at(tok, "'priv' marks a field or a method; a top-level declaration is private to its file unless it is 'pub'")
+        } else {
+            self.fail_at(tok, format("expected a declaration (struct/actor/fun/enum/typealias/const/trait/impl/import), found '{}'", tok.lexeme))
+        }
         return self.mk_decl(0, 0, DeclKind.ImportDecl(ImportPath { line: 0, col: 0, sp: self.span_from(0, 0), dots: 0, segments: [] }, None, None, false))
     }
 
@@ -1060,10 +1064,14 @@ impl Parser {
         self.skip_newlines()
         var fields: [Field] = []
         while !self.check(TokenKind.RBRACE) && !self.at_end() {
+            // `priv` before the name (D395): a field named `priv` is `priv: T`
+            let first = self.peek()
+            let is_priv = self.at_priv() && self.peek_kind_at(1) == TokenKind.IDENT
+            if is_priv { self.skip() }
             let fname = self.expect(TokenKind.IDENT, "field name")
             self.expect(TokenKind.COLON, "':'")
             let ftype = self.parse_type()
-            fields.push(Field { line: fname.line, col: fname.column, sp: self.span_from(fname.line, fname.column), name: fname.lexeme, ty: ftype })
+            fields.push(Field { line: first.line, col: first.column, sp: self.span_from(first.line, first.column), name: fname.lexeme, ty: ftype, is_priv: is_priv })
             if !self.match1(TokenKind.COMMA) {
                 self.skip_newlines()
                 break
@@ -1137,7 +1145,7 @@ impl Parser {
         let fd = FunData {
             line: kw.line, col: kw.column, sp: self.span_from(kw.line, kw.column), name: name, params: params,
             ret_type: ret, body: Some(body), attributes: attrs,
-            type_params: tps, receiver: None, is_pub: is_pub, is_async: is_async,
+            type_params: tps, receiver: None, is_pub: is_pub, is_priv: false, is_async: is_async,
         }
         return self.mk_decl(kw.line, kw.column, DeclKind.FunDecl(fd))
     }
@@ -1169,6 +1177,10 @@ impl Parser {
             let attrs = self.attributes()     // `#test` cases of a method (D116)
             if self.at_method() {
                 methods.push(self.method_decl(attrs))
+            } else if self.at_priv_method() {
+                // `priv fun`, `priv async fun` (D395): the method's place is the `priv`'s
+                let mark = self.advance()
+                methods.push(marked_priv(self.method_decl(attrs), mark))
             } else {
                 let tok = self.peek()
                 self.fail_at(tok, format("expected a method ('fun ...') in impl block, found '{}'", tok.lexeme))
@@ -1193,6 +1205,8 @@ impl Parser {
             let start = self.pos
             if self.at_method() {
                 methods.push(self.method_sig())
+            } else if self.at_priv_method() {
+                self.fail_at(self.peek(), "a trait's methods are its API: they can't be 'priv'")
             } else {
                 let tok = self.peek()
                 self.fail_at(tok, format("expected a method signature ('fun ...') in trait body, found '{}'", tok.lexeme))
@@ -1210,7 +1224,7 @@ impl Parser {
     #test(parser_on("[int]"), true)[false]
     fun leaves_body(var self, attributes: bool) -> bool {
         let tok = self.peek()
-        if self.resuming_at_declaration() && (!starts_member(tok.kind, attributes) || tok.column == 1) {
+        if self.resuming_at_declaration() && (!(starts_member(tok.kind, attributes) || self.at_priv_method()) || tok.column == 1) {
             self.unwind()
             return true
         }
@@ -1224,11 +1238,30 @@ impl Parser {
         self.recovered(start, SYNC_MEMBER)
         if self.unwinding && !self.stopped {
             let at = self.toks[self.resume]
-            if starts_member(at.kind, attributes) && at.column > 1 {
+            if (starts_member(at.kind, attributes) || (at.kind == TokenKind.IDENT && at.lexeme == "priv")) && at.column > 1 {
                 self.unwinding = false
                 self.pos = self.resume
             }
         }
+    }
+
+    // At the soft keyword `priv` (D395, MYLA-1480): an identifier spelt so.
+    #test(parser_on("priv x"))[true]
+    #test(parser_on("private"))[false]
+    #test(parser_on("[int]"))[false]
+    fun at_priv(self) -> bool {
+        return self.check(TokenKind.IDENT) && self.peek().lexeme == "priv"
+    }
+
+    // At `priv fun` or `priv async fun`: a method marked `priv` (D395).
+    #test(parser_on("priv fun f"))[true]
+    #test(parser_on("priv async fun f"))[true]
+    #test(parser_on("priv async f"))[false]
+    #test(parser_on("priv(1)"))[false]
+    fun at_priv_method(self) -> bool {
+        if !self.at_priv() { return false }
+        let k = self.peek_kind_at(1)
+        return k == TokenKind.FUN || (k == TokenKind.ASYNC && self.peek_kind_at(2) == TokenKind.FUN)
     }
 
     // At `fun`, or `async fun` (D89).
@@ -1239,7 +1272,7 @@ impl Parser {
     }
 
     // Returns a FunData with body filled by the caller (method vs signature).
-    #test(parser_on("a.b[0]"))[FunData { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 7 }, name: ".", params: [], ret_type: None, body: None, attributes: [], type_params: [], receiver: None, is_pub: false, is_async: false }]
+    #test(parser_on("a.b[0]"))[FunData { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 7 }, name: ".", params: [], ret_type: None, body: None, attributes: [], type_params: [], receiver: None, is_pub: false, is_priv: false, is_async: false }]
     fun method_header(var self) -> FunData {
         let kw = self.advance()    // fun, or async before it
         let is_async = kw.kind == TokenKind.ASYNC
@@ -1282,11 +1315,11 @@ impl Parser {
         return FunData {
             line: kw.line, col: kw.column, sp: self.span_from(kw.line, kw.column), name: name, params: params,
             ret_type: ret, body: None, attributes: [],
-            type_params: tps, receiver: receiver, is_pub: false, is_async: is_async,
+            type_params: tps, receiver: receiver, is_pub: false, is_priv: false, is_async: is_async,
         }
     }
 
-    #test(parser_on("a.b[0]"), [])[FunData { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 7 }, name: ".", params: [], ret_type: None, body: Some(Block { line: 1, col: 7, sp: SrcSpan { sline: 1, scol: 7, eline: 1, ecol: 7 }, stmts: [] }), attributes: [], type_params: [], receiver: None, is_pub: false, is_async: false }]
+    #test(parser_on("a.b[0]"), [])[FunData { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 7 }, name: ".", params: [], ret_type: None, body: Some(Block { line: 1, col: 7, sp: SrcSpan { sline: 1, scol: 7, eline: 1, ecol: 7 }, stmts: [] }), attributes: [], type_params: [], receiver: None, is_pub: false, is_priv: false, is_async: false }]
     fun method_decl(var self, attrs: [Attribute]) -> FunData {
         let h = self.method_header()
         let body = self.fun_body()
@@ -1295,11 +1328,11 @@ impl Parser {
         return FunData {
             line: h.line, col: h.col, sp: self.span_from(h.line, h.col), name: h.name, params: h.params,
             ret_type: h.ret_type, body: Some(body), attributes: attrs,
-            type_params: h.type_params, receiver: h.receiver, is_pub: h.is_pub, is_async: h.is_async,
+            type_params: h.type_params, receiver: h.receiver, is_pub: h.is_pub, is_priv: h.is_priv, is_async: h.is_async,
         }
     }
 
-    #test(parser_on("a.b[0]"))[FunData { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 7 }, name: ".", params: [], ret_type: None, body: None, attributes: [], type_params: [], receiver: None, is_pub: false, is_async: false }]
+    #test(parser_on("a.b[0]"))[FunData { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 7 }, name: ".", params: [], ret_type: None, body: None, attributes: [], type_params: [], receiver: None, is_pub: false, is_priv: false, is_async: false }]
     fun method_sig(var self) -> FunData {
         return self.method_header()
     }
@@ -3322,7 +3355,7 @@ fun first_error_with(src: str, skip_tests: bool) -> str {
 }
 
 // parse_source_all, skipping the `#test` cases when `skip_tests`.
-#test("#test(1)[2]\nfun f(x: int) -> int { return x }", 0, true)[Ok(Parsed { program: Program { decls: [Decl { id: 4, line: 2, col: 1, sp: SrcSpan { sline: 2, scol: 1, eline: 2, ecol: 34 }, kind: DeclKind.FunDecl(FunData { line: 2, col: 1, sp: SrcSpan { sline: 2, scol: 1, eline: 2, ecol: 34 }, name: "f", params: [Param { line: 2, col: 7, sp: SrcSpan { sline: 2, scol: 7, eline: 2, ecol: 13 }, name: "x", ty: Some(TypeExpr { id: 0, line: 2, col: 10, sp: SrcSpan { sline: 2, scol: 10, eline: 2, ecol: 13 }, kind: TypeKind.TRef("int", []) }), default: None }], ret_type: Some(TypeExpr { id: 1, line: 2, col: 18, sp: SrcSpan { sline: 2, scol: 18, eline: 2, ecol: 21 }, kind: TypeKind.TRef("int", []) }), body: Some(Block { line: 2, col: 22, sp: SrcSpan { sline: 2, scol: 22, eline: 2, ecol: 34 }, stmts: [Stmt { id: 3, line: 2, col: 24, sp: SrcSpan { sline: 2, scol: 24, eline: 2, ecol: 32 }, kind: StmtKind.ReturnS(Some(Expr { id: 2, line: 2, col: 31, sp: SrcSpan { sline: 2, scol: 31, eline: 2, ecol: 32 }, kind: ExprKind.Name("x") }), false) }] }), attributes: [], type_params: [], receiver: None, is_pub: false, is_async: false }) }] }, next_id: 5 })]
+#test("#test(1)[2]\nfun f(x: int) -> int { return x }", 0, true)[Ok(Parsed { program: Program { decls: [Decl { id: 4, line: 2, col: 1, sp: SrcSpan { sline: 2, scol: 1, eline: 2, ecol: 34 }, kind: DeclKind.FunDecl(FunData { line: 2, col: 1, sp: SrcSpan { sline: 2, scol: 1, eline: 2, ecol: 34 }, name: "f", params: [Param { line: 2, col: 7, sp: SrcSpan { sline: 2, scol: 7, eline: 2, ecol: 13 }, name: "x", ty: Some(TypeExpr { id: 0, line: 2, col: 10, sp: SrcSpan { sline: 2, scol: 10, eline: 2, ecol: 13 }, kind: TypeKind.TRef("int", []) }), default: None }], ret_type: Some(TypeExpr { id: 1, line: 2, col: 18, sp: SrcSpan { sline: 2, scol: 18, eline: 2, ecol: 21 }, kind: TypeKind.TRef("int", []) }), body: Some(Block { line: 2, col: 22, sp: SrcSpan { sline: 2, scol: 22, eline: 2, ecol: 34 }, stmts: [Stmt { id: 3, line: 2, col: 24, sp: SrcSpan { sline: 2, scol: 24, eline: 2, ecol: 32 }, kind: StmtKind.ReturnS(Some(Expr { id: 2, line: 2, col: 31, sp: SrcSpan { sline: 2, scol: 31, eline: 2, ecol: 32 }, kind: ExprKind.Name("x") }), false) }] }), attributes: [], type_params: [], receiver: None, is_pub: false, is_priv: false, is_async: false }) }] }, next_id: 5 })]
 pub fun parse_source_with(src: str, first_id: int32, skip_tests: bool) -> Result<Parsed, [Diag]> {
     return match lex_with(src, skip_tests) {
         Ok(toks) => parse_ids_with(toks, first_id, skip_tests),
@@ -3446,6 +3479,14 @@ pub fun parse_qualified(src: str, first_id: int32) -> Result<Parsed, Diag> {
 #test(TokenKind.FUN, false)[true]
 fun starts_member(k: TokenKind, attributes: bool) -> bool {
     return k == TokenKind.FUN || (attributes && k == TokenKind.HASH)
+}
+
+// The method `m` marked `priv` by the token `mark` before it (D395): its
+// place starts at the mark.
+#test(fun_of("fun f() { }"), Token { kind: TokenKind.IDENT, lexeme: "priv", line: 1, column: 1, eline: 1, ecol: 5, ival: 0, suffix: "", big: "" })[FunData { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 12 }, name: "f", params: [], ret_type: None, body: Some(Block { line: 1, col: 9, sp: SrcSpan { sline: 1, scol: 9, eline: 1, ecol: 12 }, stmts: [] }), attributes: [], type_params: [], receiver: None, is_pub: false, is_priv: true, is_async: false }]
+fun marked_priv(m: FunData, mark: Token) -> FunData {
+    let sp = SrcSpan { sline: mark.line, scol: mark.column, eline: m.sp.eline, ecol: m.sp.ecol }
+    return FunData { line: mark.line, col: mark.column, sp: sp, name: m.name, params: m.params, ret_type: m.ret_type, body: m.body, attributes: m.attributes, type_params: m.type_params, receiver: m.receiver, is_pub: m.is_pub, is_priv: true, is_async: m.is_async }
 }
 
 // Whether `p` is the marker arm of a let-else's match (D137).

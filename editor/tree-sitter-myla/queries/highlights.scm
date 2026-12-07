@@ -54,6 +54,7 @@
   "pub"
   "struct"
   "actor"
+  "priv"
   "enum"
   "async"
   "fun"

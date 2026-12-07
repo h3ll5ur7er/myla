@@ -1,0 +1,6 @@
+type error: method 'grow' of 'shapes.Circle' is private to package 'shapes'
+  --> examples/errors/type_priv_method_outside.my:11:11
+   |
+11 |     c.grow(2)
+   |     ^^^^^^^^^
+note: 'grow' is declared 'priv' at examples/errors/packages/shapes/shapes.my:21:5

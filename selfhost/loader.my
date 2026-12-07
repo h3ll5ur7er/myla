@@ -686,6 +686,52 @@ pub fun is_library_name(name: str) -> bool {
     return name == "std" || name == "ui"
 }
 
+// The package the module at `path` is of (D395, MYLA-1480), whose modules
+// reach each other's `priv` members, with the library root `stdlib_root`
+// and the `--package` directories `packages` (normalized, as the loader
+// keeps them): `std` and `ui` for the library root's folders (in the copy
+// the tools carry too), `pkg:name` for the innermost package directory
+// holding it, "" for the program's own modules. By the file's root, as
+// `Loader.in_std_root` decides, so an entry of the library or of a package
+// is its package's.
+#test("/l/std/io.my", "/l", [])["std"]
+#test("<myla>/std/text/scan.my", "", [])["std"]
+#test("/l/ui/view.my", "/l", [])["ui"]
+#test("/d/x/y.my", "/l", [("dep", "/d")])["pkg:dep"]
+#test("/d/x/y.my", "/l", [("dep", "/d"), ("inner", "/d/x")])["pkg:inner"] // the innermost
+#test("/p/a.my", "/l", [("dep", "/d")])[""]
+#test("/p/ui/view.my", "/l", [])[""] // the program's own `ui` folder
+#test("/l/geo.my", "/l", [])[""] // beside the library's folders
+pub fun package_of(path: str, stdlib_root: str, packages: [(str, str)]) -> str {
+    var rest: [str] = []
+    match rel_under(path, EMBEDDED_ROOT) {
+        Some(r) => { rest = r },
+        None => {
+            if stdlib_root != "" {
+                match rel_under(path, stdlib_root) {
+                    Some(r) => { rest = r },
+                    None => {},
+                }
+            }
+        },
+    }
+    if rest.len() > 1 && (rest[0] == "std" || rest[0] == "ui") { return rest[0] }
+    var best = ""
+    var depth = -1
+    for pkg in packages {
+        match rel_under(path, pkg.1) {
+            Some(r) => {
+                if depth < 0 || (r.len() as int32) < depth {
+                    best = "pkg:" + pkg.0
+                    depth = r.len() as int32
+                }
+            },
+            None => {},
+        }
+    }
+    return best
+}
+
 // The names a program may not give a module or package of its own: `std`,
 // whose modules have the library's privileges and whose names the checker
 // knows (D255). `ui` has none, so it is an ordinary name (the owner's
@@ -1840,6 +1886,14 @@ impl Loader {
         return rest.len() > 1 && rest[0] == name
     }
 
+    // The package the module at `path` is of (`package_of`).
+    #test(loader_on([]), "/l/std/io.my")["std"]
+    #test(loader_on([]), "/d/x/y.my")["pkg:dep"]
+    #test(loader_on([]), "/p/a.my")[""] // the entry, the program's
+    fun package_of(self, path: str) -> str {
+        return package_of(path, self.stdlib_root, self.packages)
+    }
+
     // The reserved library (`std`, `is_reserved_name`) a module of the
     // program at `path` would be named as, `std$…`: its own folder or file
     // of that name at its root, which is refused (D255), as the library's
@@ -2418,7 +2472,7 @@ impl Renamer {
             DeclKind.StructDecl(n, fields, attrs, tps, isp, act) => {
                 self.tys = tp_names(tps)
                 var fs: [Field] = []
-                for f in fields { fs.push(Field { line: f.line, col: f.col, sp: f.sp, name: f.name, ty: self.ty(f.ty) }) }
+                for f in fields { fs.push(Field { line: f.line, col: f.col, sp: f.sp, name: f.name, ty: self.ty(f.ty), is_priv: f.is_priv }) }
                 self.tys = []
                 DeclKind.StructDecl(qualify(mid, n), fs, attrs, tps, isp, act)
             },
@@ -2506,7 +2560,7 @@ impl Renamer {
         let ps = self.params(m.params)
         let rt = self.opt_ty(m.ret_type)
         self.tys = saved
-        return FunData { line: m.line, col: m.col, sp: m.sp, name: m.name, params: ps, ret_type: rt, body: m.body, attributes: m.attributes, type_params: m.type_params, receiver: m.receiver, is_pub: m.is_pub, is_async: m.is_async }
+        return FunData { line: m.line, col: m.col, sp: m.sp, name: m.name, params: ps, ret_type: rt, body: m.body, attributes: m.attributes, type_params: m.type_params, receiver: m.receiver, is_pub: m.is_pub, is_priv: m.is_priv, is_async: m.is_async }
     }
 
     fun function(var self, fd: FunData, name: str, receiver: bool, impl_params: [str]) -> FunData {
@@ -2525,7 +2579,7 @@ impl Renamer {
         match fd.body { Some(b) => { body = Some(self.block(b)) }, None => {} }
         self.vals = []
         self.tys = saved
-        return FunData { line: fd.line, col: fd.col, sp: fd.sp, name: name, params: ps, ret_type: rt, body: body, attributes: attrs, type_params: tps, receiver: fd.receiver, is_pub: fd.is_pub, is_async: fd.is_async }
+        return FunData { line: fd.line, col: fd.col, sp: fd.sp, name: name, params: ps, ret_type: rt, body: body, attributes: attrs, type_params: tps, receiver: fd.receiver, is_pub: fd.is_pub, is_priv: fd.is_priv, is_async: fd.is_async }
     }
 
     // `#test` cases are expressions in the module's scope (MYLA-11)
@@ -3218,12 +3272,14 @@ fun load_linked(entry: str, opts: LoadOptions) -> Result<Loaded, Report> {
         // a native build has tasks where an `async let` is in any body
         // loaded, read or not, as when every body was read (D90, MYLA-413)
         let tasks = if opts.runtime { lazy.task_line() } else { 0 }
-        bodies = LazyBodies { ids: lazy_ids, keys: lazy.keys, parse: (key: int64) => table.read(key), task_line: tasks, files: [] }
+        bodies = LazyBodies { ids: lazy_ids, keys: lazy.keys, parse: (key: int64) => table.read(key), task_line: tasks, files: [], packages: [] }
         // the oracle of the lazy load (MYLA-552): every body read now
         if eager_bodies() { decls = read_every_body(decls, bodies) }
     }
     // each declaration's file, which the checker's notes name (D257)
     for sp in ld.spans { bodies.files.push((sp.first_id, sp.path)) }
+    // and its package, whose modules reach its `priv` members (D395)
+    for sp in ld.spans { bodies.packages.push((sp.first_id, ld.package_of(sp.path))) }
     return Ok(Loaded { decls: decls, next_id: ld.next_id, spans: ld.spans, std_impls: std_impls, bodies: bodies })
 }
 

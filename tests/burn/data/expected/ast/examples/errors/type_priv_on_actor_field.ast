@@ -1,0 +1,3 @@
+(actor "Counter" [(priv-field "n" (tref "int" []))] [] [] false)
+(impl (tref "Counter" []) [(fun "add" [(param "k" (tref "int" []))] (tref "int" []) (block [(assign (getfield (name "self") "n") (binary "+" (getfield (name "self") "n") (name "k"))) (return (getfield (name "self") "n"))]) [] [] "var self" false)] [] nil [])
+(async-fun "main" [] nil (block [(vardecl "let" "c" nil (structlit "Counter" [(finit "n" (int 0 nil false))])) (exprstmt (call (name "print") [(await (call (getfield (name "c") "add") [(int 2 nil false)]))]))]) [] [] nil false)

@@ -1,0 +1,8 @@
+//~ parse error: a trait's methods are its API: they can't be 'priv'
+//~ span: priv
+// A trait declares only what every impl gives (D395, MYLA-1480).
+trait Shape {
+    priv fun area(self) -> int
+}
+
+fun main() {}

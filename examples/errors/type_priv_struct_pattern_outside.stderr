@@ -1,0 +1,7 @@
+type error: field 'r' of 'shapes.Circle' is private to package 'shapes'
+  --> examples/errors/type_priv_struct_pattern_outside.my:13:24
+   |
+13 |         Circle { name, r: 0 } => f"{name} has no size"
+   |                        ^^^^
+note: 'r' is declared 'priv' at examples/errors/packages/shapes/shapes.my:8:5
+help: the method 'r()' of 'shapes.Circle' reads it

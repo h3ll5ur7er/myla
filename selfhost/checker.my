@@ -121,12 +121,14 @@ pub fun backend_std_functions() -> [str] {
 // or nobody asked: what makes a native build's program one with tasks
 // (`Checker.task_line`), as if every body was read (MYLA-413).
 // `files`: the first node id of each module the loader read, in order,
-// and its file, which tell a declaration's file (D257's notes).
-pub struct LazyBodies { ids: [int32: bool], keys: [int64: int32], parse: (int64) -> Result<Block, [CheckErr]>, task_line: int32, files: [(int32, str)] }
+// and its file, which tell a declaration's file (D257's notes);
+// `packages` the same with its package (`Loader.package_of`), whose
+// modules reach its `priv` members (D395).
+pub struct LazyBodies { ids: [int32: bool], keys: [int64: int32], parse: (int64) -> Result<Block, [CheckErr]>, task_line: int32, files: [(int32, str)], packages: [(int32, str)] }
 
 // No body left unparsed: a program loaded whole.
 pub fun no_lazy_bodies() -> LazyBodies {
-    return LazyBodies { ids: [:], keys: [:], parse: no_body, task_line: 0, files: [] }
+    return LazyBodies { ids: [:], keys: [:], parse: no_body, task_line: 0, files: [], packages: [] }
 }
 
 #test(7)[Err([CheckErr { line: 0, col: 0, sp: SrcSpan { sline: 0, scol: 0, eline: 0, ecol: 0 }, msg: "internal error: no body 7 to read", decl: -1, notes: [] }])]
@@ -502,6 +504,30 @@ fun generic_name(n: str, args: [Type]) -> str {
     return format("{}<{}>", n, type_names(args))
 }
 
+// How a message names the package `pkg` (`Loader.package_of`, D395).
+#test("std")["the standard library"]
+#test("ui")["the UI library"]
+#test("pkg:geo")["package 'geo'"]
+#test("")["the program"]
+fun package_words(pkg: str) -> str {
+    if pkg == "std" { return "the standard library" }
+    if pkg == "ui" { return "the UI library" }
+    if pkg.starts_with("pkg:") { return format("package '{}'", pkg[4:]) }
+    return "the program"
+}
+
+// Whether the function `name` is one of the native test harness's helpers
+// that compare and show a case's values (`selfhost/harness.my`: `eq_fn`,
+// `repr_fn`, `shown_fn`), which reach every field (D395). A program's own
+// function so named in its entry file passes too.
+#test("__myla_repr_3")[true]
+#test("__myla_eq_0")[true]
+#test("__myla_case_0")[false]
+#test("std$x$__myla_repr_0")[false]
+fun is_harness_helper(name: str) -> bool {
+    return name.starts_with("__myla_eq_") || name.starts_with("__myla_repr_") || name.starts_with("__myla_shown_")
+}
+
 // A type parameter of a function, a node of `check_instance_growth`'s graph.
 #test("grow", "T")["grow\tT"]
 fun grow_node(f: str, tp: str) -> str {
@@ -768,9 +794,9 @@ fun is_tfunc_type(t: Type) -> bool {
     }
 }
 
-#test(FuncSig { name: "m", params: [], ret: None, type_params: [], own_type_params: 0, bounds: [], decl: FunData { line: 1, col: 1, sp: no_span(), name: "m", params: [], ret_type: None, body: None, attributes: [], type_params: [], receiver: Some("var self"), is_pub: false, is_async: false }, has_decl: true, decl_id: 0 })[true]
-#test(FuncSig { name: "m", params: [], ret: None, type_params: [], own_type_params: 0, bounds: [], decl: FunData { line: 1, col: 1, sp: no_span(), name: "m", params: [], ret_type: None, body: None, attributes: [], type_params: [], receiver: Some("self"), is_pub: false, is_async: false }, has_decl: true, decl_id: 0 })[false]
-#test(FuncSig { name: "m", params: [], ret: None, type_params: [], own_type_params: 0, bounds: [], decl: FunData { line: 1, col: 1, sp: no_span(), name: "m", params: [], ret_type: None, body: None, attributes: [], type_params: [], receiver: Some("var self"), is_pub: false, is_async: false }, has_decl: false, decl_id: 0 })[false] // no declaration: a builtin's
+#test(FuncSig { name: "m", params: [], ret: None, type_params: [], own_type_params: 0, bounds: [], decl: FunData { line: 1, col: 1, sp: no_span(), name: "m", params: [], ret_type: None, body: None, attributes: [], type_params: [], receiver: Some("var self"), is_pub: false, is_priv: false, is_async: false }, has_decl: true, decl_id: 0 })[true]
+#test(FuncSig { name: "m", params: [], ret: None, type_params: [], own_type_params: 0, bounds: [], decl: FunData { line: 1, col: 1, sp: no_span(), name: "m", params: [], ret_type: None, body: None, attributes: [], type_params: [], receiver: Some("self"), is_pub: false, is_priv: false, is_async: false }, has_decl: true, decl_id: 0 })[false]
+#test(FuncSig { name: "m", params: [], ret: None, type_params: [], own_type_params: 0, bounds: [], decl: FunData { line: 1, col: 1, sp: no_span(), name: "m", params: [], ret_type: None, body: None, attributes: [], type_params: [], receiver: Some("var self"), is_pub: false, is_priv: false, is_async: false }, has_decl: false, decl_id: 0 })[false] // no declaration: a builtin's
 fun sig_mutates(sig: FuncSig) -> bool {
     return sig.has_decl && match sig.decl.receiver { Some(r) => r == "var self", None => false }
 }
@@ -2689,6 +2715,7 @@ pub struct Checker {
     impl_decls: [Decl],
     next_id: int32,            // the first node id no declaration has: a derived impl's (MYLA-313)
     derived: [DerivedImpl],    // the impls the derives give, for their fields' bounds and errors (MYLA-507)
+    priv_fields: [str: (int32, int32)],   // "Struct\tfield" -> the line and column of a `priv` field (D395)
     // map key types (D163): those met before the impls were known, whether
     // they are, and whether a function's bounds are in force (its signature
     // and body are being checked)
@@ -2846,7 +2873,7 @@ fun new_checker(decls: [Decl]) -> Checker {
         decls: decls,
         structs: [], enums: [], recursive_enums: [],
         functions: [], methods: [], method_decls: [], method_decl_keys: [], method_decl_ids: [],
-        impl_decls: [], next_id: 1000000000, derived: [], pending_keys: [], keys_ready: false, key_ctx: false, traits: [], trait_decls: [], trait_impls: [], user_trait_impls: [], trait_impl_ids: [:], op_impls: [], op_sites: [:], op_sets: [:], impl_args: [:], impl_bounds: [:], op_bounds: [:], for_iters: [:],
+        impl_decls: [], next_id: 1000000000, derived: [], priv_fields: [:], pending_keys: [], keys_ready: false, key_ctx: false, traits: [], trait_decls: [], trait_impls: [], user_trait_impls: [], trait_impl_ids: [:], op_impls: [], op_sites: [:], op_sets: [:], impl_args: [:], impl_bounds: [:], op_bounds: [:], for_iters: [:],
         static_selfs: [:], static_calls: [:], on_type_params: false, call_types: [:],
         grow_calls: [],
         aliases: [], alias_cache: [], const_decls: [], consts: [], const_values: [:], const_done: [], const_folding: [],
@@ -3773,6 +3800,11 @@ impl Checker {
                         }
                         let ft = self.resolve_part(f.ty)?
                         fs.push(FieldT { name: f.name, ty: ft })
+                        if f.is_priv {
+                            // an actor's fields are its own methods' already (D89)
+                            if act { self.record(terr_at(f.line, f.col, f.sp, "an actor's fields are reached only through 'self' in its own methods: 'priv' says nothing here"))? }
+                            else { self.priv_fields[n + "\t" + f.name] = (f.line, f.col) }
+                        }
                     }
                     self.type_params = []
                     let idx = self.struct_idx(n)
@@ -4076,6 +4108,15 @@ impl Checker {
         self.record_result(self.check_type_params(tp_names(tps), ln, cl, sp))?
         self.type_params = tp_names(tps)
         let target = self.resolve_part(target_te)?
+        // a trait impl's methods are the trait's API, never `priv` (D395)
+        match trait_name {
+            Some(tn) => {
+                for m in methods {
+                    if m.is_priv { self.record(terr_at(m.line, m.col, m.sp, format("method '{}' of 'impl {} for {}' is the trait's: it can't be 'priv'", m.name, tn, type_name(target))))? }
+                }
+            },
+            None => {},
+        }
         var trait_args: [Type] = []
         for a in trait_args_te { trait_args.push(self.resolve_part(a)?) }
         // what a type of the target must meet to have the trait (MYLA-379);
@@ -4493,7 +4534,7 @@ impl Checker {
         let fdecl = FunData {
             line: m.line, col: m.col, sp: m.sp, name: mangled, params: sparams,
             ret_type: m.ret_type, body: m.body, attributes: m.attributes,
-            type_params: synth_typarams(combined_names), receiver: m.receiver, is_pub: false, is_async: m.is_async,
+            type_params: synth_typarams(combined_names), receiver: m.receiver, is_pub: false, is_priv: m.is_priv, is_async: m.is_async,
         }
         let sig = FuncSig { name: mangled, params: params, ret: rt, type_params: combined_names, own_type_params: m.type_params.len(), bounds: combined_bounds, decl: fdecl, has_decl: true, decl_id: impl_id }
         self.add_function(sig)
@@ -6762,6 +6803,7 @@ impl Checker {
         match struct_view(base) {
             Type.TStruct(n, args) => {
                 self.check_isolation(n, target, field, e)?
+                self.check_priv_field(n, field, e.line, e.col, e.sp)?
                 let fields = self.struct_field_types(n, args)
                 return match field_type_get(fields, field) { Some(ft) => Ok(ft), None => Err(with_notes(terr_at(e.line, e.col, e.sp, format("struct '{}' has no field '{}'", n, field)), did_you_mean(field, field_names(fields)))) }
             },
@@ -6773,6 +6815,7 @@ impl Checker {
     #test(checker_on("enum E { A, B(int) }"), expr_of("a.b[0]"), "Name", [FieldInit { line: 54, col: 20, sp: SrcSpan { sline: 54, scol: 20, eline: 54, ecol: 27 }, name: "text", value: Expr { id: 96, line: 54, col: 26, sp: SrcSpan { sline: 54, scol: 26, eline: 54, ecol: 27 }, kind: ExprKind.Name("a") } }], None)[Err(CheckErr { line: 1, col: 4, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 7 }, msg: "unknown struct 'Name'", decl: -1, notes: [] })]
     fun infer_struct_lit(var self, e: Expr, sname: str, fields: [FieldInit], expected: Option<Type>) -> Result<Type, CheckErr> {
         if !self.is_struct(sname) { return Err(terr_at(e.line, e.col, e.sp, format("unknown struct '{}'", sname))) }
+        self.check_priv_literal(sname, e)?
         let si = self.struct_idx(sname)
         let info = self.structs[si]
         // duplicate / unknown provided fields
@@ -7426,7 +7469,10 @@ impl Checker {
                     if contains_str(seen, fp.name) { return Err(terr_at(fp.line, fp.col, fp.sp, format("field '{}' bound more than once in struct pattern", fp.name))) }
                     seen.push(fp.name)
                     match field_type_get(fields, fp.name) {
-                        Some(ft) => { self.check_pattern(fp.pattern, ft)? },
+                        Some(ft) => {
+                            self.check_priv_field(tn, fp.name, fp.line, fp.col, fp.sp)?
+                            self.check_pattern(fp.pattern, ft)?
+                        },
                         None => { return Err(with_notes(terr_at(fp.line, fp.col, fp.sp, format("struct '{}' has no field '{}'", tn, fp.name)), did_you_mean(fp.name, field_names(fields)))) },
                     }
                 }
@@ -8529,6 +8575,107 @@ impl Checker {
         }
     }
 
+    // The package of the declaration `id` (D395, MYLA-1480), whose modules
+    // reach its `priv` members: its module's, as the loader tells
+    // (`LazyBodies.packages`); a derived impl's is its type's, as the
+    // derives reach every field. "" in a program the loader didn't read.
+    #test(checker_on("struct P { x: int }"), 0)[""]
+    fun package_of_decl(self, id: int32) -> str {
+        var at = id
+        if id >= 0 {
+            for dv in self.derived { if dv.impl_id == id { at = dv.origin } }
+        }
+        var pkg = ""
+        for p in self.lazy_bodies.packages { if p.0 <= at { pkg = p.1 } }
+        return pkg
+    }
+
+    // Whether the code being checked reaches the `priv` members of the type
+    // or impl declared as `owner` (D395): from a module of its package, or
+    // from the native test harness's helpers, which show and compare every
+    // field as the interpreter's report does (`selfhost/harness.my`).
+    #test(checker_on("struct P { x: int }"), 0)[true]
+    fun reaches_priv(self, owner: int32) -> bool {
+        if self.package_of_decl(self.cur_decl) == self.package_of_decl(owner) { return true }
+        for d in self.decls {
+            if d.id == self.cur_decl {
+                return match d.kind { DeclKind.FunDecl(fd) => is_harness_helper(fd.name), _ => false }
+            }
+        }
+        return false
+    }
+
+    // The field `field` of the struct `sname`, read, written or named in a
+    // pattern at `line`, `col`, `sp`: an error where it is `priv` and the
+    // code is outside its package (D395), with a note naming where it is
+    // declared and a help naming D178's getter of its name, if the type has
+    // one the code reaches.
+    #test(checker_on("struct P { x: int }"), "P", "x", 1, 1, no_span())[Ok(0)]
+    fun check_priv_field(self, sname: str, field: str, line: int32, col: int32, sp: SrcSpan) -> Result<int32, CheckErr> {
+        if self.priv_fields.len() == 0 { return Ok(0) }
+        let (fl, fc) = match self.priv_fields.get(sname + "\t" + field) {
+            Some(at) => at,
+            None => { return Ok(0) },
+        }
+        let si = self.struct_idx(sname)
+        if si < 0 { return Ok(0) }
+        let owner = self.structs[si].id
+        if self.reaches_priv(owner) { return Ok(0) }
+        let shown = type_name(Type.TStruct(sname, []))
+        var notes = [self.priv_note(field, owner, fl, fc)]
+        match self.method_sig(sname, field) {
+            Some(sig) => {
+                let reads = sig.params.len() == 1 && match sig.decl.receiver { Some(r) => true, None => false }
+                if reads && (!sig.decl.is_priv || self.reaches_priv(sig.decl_id)) {
+                    notes.push(Note { label: "help", msg: format("the method '{}()' of '{}' reads it", field, shown), line: 0, col: 0, sp: no_span() })
+                }
+            },
+            None => {},
+        }
+        return Err(with_notes(terr_at(line, col, sp, format("field '{}' of '{}' is private to {}", field, shown, package_words(self.package_of_decl(owner)))), notes))
+    }
+
+    // The method `sig` (`field` of the type `t`) called or partly applied
+    // at `e`: an error where it is `priv` and the code is outside its
+    // package (D395).
+    #test(checker_on("struct P { x: int }"), FuncSig { name: "P.m", params: [], ret: None, type_params: [], own_type_params: 0, bounds: [], decl: FunData { line: 1, col: 1, sp: no_span(), name: "m", params: [], ret_type: None, body: None, attributes: [], type_params: [], receiver: Some("self"), is_pub: false, is_priv: true, is_async: false }, has_decl: true, decl_id: 0 }, "m", Type.TStruct("P", []), expr_of("p.m()"))[Ok(0)] // in its package
+    fun check_priv_method(self, sig: FuncSig, field: str, t: Type, e: Expr) -> Result<int32, CheckErr> {
+        if !sig.decl.is_priv || self.reaches_priv(sig.decl_id) { return Ok(0) }
+        let shown = type_name(bare_type(t))
+        let note = self.priv_note(field, sig.decl_id, sig.decl.line, sig.decl.col)
+        return Err(with_notes(terr_at(e.line, e.col, e.sp, format("method '{}' of '{}' is private to {}", field, shown, package_words(self.package_of_decl(sig.decl_id)))), [note]))
+    }
+
+    // A struct literal of `sname` at `e`: an error outside the package of
+    // a type with a `priv` field (D395), naming its first one.
+    #test(checker_on("struct P { x: int }"), "P", expr_of("P { x: 1 }"))[Ok(0)]
+    fun check_priv_literal(self, sname: str, e: Expr) -> Result<int32, CheckErr> {
+        if self.priv_fields.len() == 0 { return Ok(0) }
+        let si = self.struct_idx(sname)
+        if si < 0 { return Ok(0) }
+        let info = self.structs[si]
+        for f in info.fields {
+            match self.priv_fields.get(sname + "\t" + f.name) {
+                Some(at) => {
+                    if self.reaches_priv(info.id) { return Ok(0) }
+                    let pkg = package_words(self.package_of_decl(info.id))
+                    let help = Note { label: "help", msg: format("build it with a function of {}", pkg), line: 0, col: 0, sp: no_span() }
+                    return Err(with_notes(terr_at(e.line, e.col, e.sp, format("cannot build '{}' with a struct literal here: its field '{}' is private to {}", type_name(Type.TStruct(sname, [])), f.name, pkg)), [self.priv_note(f.name, info.id, at.0, at.1), help]))
+                },
+                None => {},
+            }
+        }
+        return Ok(0)
+    }
+
+    // The note naming where the `priv` member `name` of the declaration
+    // `owner` is: by its file, as a note's place is in the error's file and
+    // the member is in another package's.
+    #test(checker_on("struct P { x: int }"), "x", 0, 1, 12)[Note { label: "note", msg: "'x' is declared 'priv' at :1:12", line: 0, col: 0, sp: SrcSpan { sline: 0, scol: 0, eline: 0, ecol: 0 } }]
+    fun priv_note(self, name: str, owner: int32, line: int32, col: int32) -> Note {
+        return note_at(format("'{}' is declared 'priv' at {}:{}:{}", name, self.decl_file(owner), line, col), 0, 0, no_span())
+    }
+
     // An actor's fields are reachable only through `self` in its own methods.
     #test(checker_on("enum E { A, B(int) }"), "Adder", expr_of("a.b[0]"), "f", expr_of("a.b[0]"))[Ok(0)]
     fun check_isolation(self, sname: str, target: Expr, field: str, e: Expr) -> Result<int32, CheckErr> {
@@ -8740,6 +8887,7 @@ impl Checker {
                 match struct_view(base.ty) {
                     Type.TStruct(nm, args) => {
                         self.check_isolation(nm, target, field, e)?
+                        self.check_priv_field(nm, field, e.line, e.col, e.sp)?
                         let fields = self.struct_field_types(nm, args)
                         match field_type_get(fields, field) { Some(ft) => Ok(LValue { ty: ft, mutable: base.mutable }), None => Err(with_notes(terr_at(e.line, e.col, e.sp, format("struct '{}' has no field '{}'", nm, field)), did_you_mean(field, field_names(fields)))) }
                     },
@@ -9594,7 +9742,7 @@ impl Checker {
             // register the synthesized Eq impl: method `eq: (Self,Self)->bool`
             var self_t = Type.TEnum(name, [])
             if self.is_struct(name) { self_t = Type.TStruct(name, []) }
-            let fdecl = FunData { line: decl.line, col: decl.col, sp: no_span(), name: format("{}.eq", name), params: [], ret_type: None, body: None, attributes: [], type_params: [], receiver: Some("self"), is_pub: false, is_async: false }
+            let fdecl = FunData { line: decl.line, col: decl.col, sp: no_span(), name: format("{}.eq", name), params: [], ret_type: None, body: None, attributes: [], type_params: [], receiver: Some("self"), is_pub: false, is_priv: false, is_async: false }
             let sig = FuncSig { name: format("{}.eq", name), params: [self_t, self_t], ret: Some(Type.TBool), type_params: [], own_type_params: 0, bounds: [], decl: fdecl, has_decl: true, decl_id: decl.id }
             self.add_method(MethodEntry { key: name, name: "eq", sig: sig })
             self.trait_impls.push(TraitImplPair { trait_name: "Eq", key: name })
@@ -11278,7 +11426,7 @@ impl Checker {
     // `fd`, a function of the declaration `id` (a method's: its impl), with
     // its body: one the loader left unparsed is read (`LazyBodies.parse`),
     // once (MYLA-359). None when that fails: its errors are collected.
-    #test(checker_on("[int]"), 0, fun_of("fun f() { }"))[Some(FunData { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 12 }, name: "f", params: [], ret_type: None, body: Some(Block { line: 1, col: 9, sp: SrcSpan { sline: 1, scol: 9, eline: 1, ecol: 12 }, stmts: [] }), attributes: [], type_params: [], receiver: None, is_pub: false, is_async: false })]
+    #test(checker_on("[int]"), 0, fun_of("fun f() { }"))[Some(FunData { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 12 }, name: "f", params: [], ret_type: None, body: Some(Block { line: 1, col: 9, sp: SrcSpan { sline: 1, scol: 9, eline: 1, ecol: 12 }, stmts: [] }), attributes: [], type_params: [], receiver: None, is_pub: false, is_priv: false, is_async: false })]
     fun with_body(var self, id: int32, fd: FunData) -> Option<FunData> {
         if !self.lazy_bodies.ids.contains(id) { return Some(fd) }
         let key = match unread_key(id, fd) {
@@ -13110,6 +13258,7 @@ impl Checker {
             },
             Some(sig) => {
                 self.field_shadowed(e, target, recv_type, field)?
+                self.check_priv_method(sig, field, recv_type, e)?
                 self.called[sig.name] = true
                 let recv = match sig.decl.receiver { Some(r) => r, None => "" }
                 let mkey = match key_opt { Some(k) => k, None => "" }
@@ -13288,6 +13437,7 @@ impl Checker {
             },
         }
         self.called[sig.name] = true
+        self.check_priv_method(sig, field, st, e)?
         match sig.decl.receiver {
             Some(r) => { return Err(terr_at(e.line, e.col, e.sp, format("'{}' is a method of '{}' (it takes '{}'): call it on a value, 'x.{}(…)'", field, tn, r, field))) },
             None => {},
@@ -13701,7 +13851,10 @@ impl Checker {
         match struct_view(recv) {
             Type.TStruct(nm, sargs) => {
                 let fields = self.struct_field_types(nm, sargs)
-                if match field_type_get(fields, field) { Some(x) => true, None => false } { self.check_isolation(nm, target, field, callee)? }
+                if match field_type_get(fields, field) { Some(x) => true, None => false } {
+                    self.check_isolation(nm, target, field, callee)?
+                    self.check_priv_field(nm, field, callee.line, callee.col, callee.sp)?
+                }
                 let ft = match field_type_get(fields, field) { Some(x) => x, None => Type.TBool }
                 let is_fn = is_tfunc_type(ft)
                 if is_fn { return func_to_partial_res(ft, e) }
@@ -13719,6 +13872,7 @@ impl Checker {
             Some(k) => {
                 match self.method_sig(k, field) {
                     Some(sig) => {
+                        self.check_priv_method(sig, field, recv, e)?
                         if sig.type_params.len() > 0 { return Err(terr_at(e.line, e.col, e.sp, format("cannot partially apply the generic method '{}'", field))) }
                         if sig.decl.is_async || self.is_actor(k) { return Err(terr_at(e.line, e.col, e.sp, "an async function can't be partially applied")) }
                         if tracks_caller(sig.decl) { return Err(tracked_as_value(e, field)) }
