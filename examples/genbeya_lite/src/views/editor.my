@@ -15,7 +15,7 @@ import std.fs as fs
 import std.path as path
 import std.task as task
 import ui
-from ui import Model, Context, Job, View, Color, INFINITY, vstack, hstack, text, spacer, button, picker, menu_picker, circle, markdown, text_editor, constant, split
+from ui import Model, Context, Job, View, Color, Binding, INFINITY, vstack, hstack, text, spacer, button, picker, menu_picker, circle, markdown, text_editor, constant, split, local
 from core.body import Shown, shown_of, file_line, marked
 from core.task import tick, box_of
 from core.frontmatter import lines_of
@@ -63,10 +63,9 @@ pub struct State {
     shown: str,
     rendered: Shown,
     mode: Mode,
-    // the file's text on disk when it changed under unsaved changes
+    // the file's text on disk when it changed under unsaved changes (the
+    // banner's comparison of the two is its own, a slot: MYLA-1476)
     theirs: Option<str>,
-    // the banner's side-by-side of the two texts open
-    comparing: bool,
     // how many edits there were: a pause is the last edit's or nothing
     edits: int,
     saving: bool,
@@ -80,7 +79,7 @@ pub struct State {
 pub fun closed() -> State {
     return State { root: "", path: "", task: false, base: "", source: "", shown: "", rendered: Shown { text: "", start: 0 },
                    mode: Mode.Rendered, theirs: None,
-                   comparing: false, edits: 0, saving: false, news: "", names_nothing: (t) => false, out: [] }
+                   edits: 0, saving: false, news: "", names_nothing: (t) => false, out: [] }
 }
 
 // The editor on the file `rel` below `root`, whose text is `text`, in the
@@ -116,10 +115,9 @@ pub enum Msg {
     // unsaved changes dropped
     Revert
     // the banner's answers: the file's text, or the edits kept (the next
-    // save writes over theirs), and the two compared
+    // save writes over theirs)
     Theirs
     Mine
-    Compare(bool)
 }
 
 impl State {
@@ -157,7 +155,6 @@ impl State {
         self.source = text
         self.show(text)
         self.theirs = None
-        self.comparing = false
         self.news = news
         self.out.push(Out.Wrote(text))
     }
@@ -303,11 +300,9 @@ impl Model<Msg, ()> for State {
                     // the next save is made to their text, so it writes over it
                     self.base = t
                     self.theirs = None
-                    self.comparing = false
                     self.news = "Your changes are kept: saving writes over theirs"
                 }
             }
-            Compare(on) => { self.comparing = on }
         }
         return []
     }
@@ -316,9 +311,15 @@ impl Model<Msg, ()> for State {
         return vstack(spacing: 6, alignment: .Leading) {
             self.toolbar(cx)
             if let Some(t) = self.theirs {
-                banner(self.comparing, cx)
-                if self.comparing {
-                    side_by_side(self.source, t)
+                // gone with the banner: the next conflict starts closed
+                let mine = self.source
+                local("comparing", false) { (c) =>
+                    vstack(spacing: 6, alignment: .Leading) {
+                        banner(c, cx)
+                        if c.value {
+                            side_by_side(mine, t)
+                        }
+                    }
                 }
             }
             match self.mode {
@@ -406,13 +407,15 @@ pub fun unsaved_mark() -> View {
         .tooltip("Unsaved changes")
 }
 
-// The banner of a file changed on disk under unsaved changes.
-fun banner(comparing: bool, cx: Context<Msg, ()>) -> View {
+// The banner of a file changed on disk under unsaved changes; whether the
+// two texts are compared is its own.
+fun banner(comparing: Binding<bool>, cx: Context<Msg, ()>) -> View {
     return vstack(spacing: 6, alignment: .Leading) {
         text("The file changed on disk since you began editing: whose text is kept?")
             .font(.Callout)
         hstack(spacing: 8) {
-            button(if comparing { "Hide" } else { "Compare" }, cx.send(.Compare(!comparing)))
+            button(if comparing.value { "Hide" } else { "Compare" }, comparing.set(!comparing.value))
+
                 .id("compare")
             spacer()
             button("Reload theirs", cx.send(.Theirs))

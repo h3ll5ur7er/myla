@@ -2,10 +2,12 @@
 // type, priority and epic; a page's title), Create and Cancel. The app
 // gives it the board's types and epics and acts on what it asks for in
 // `out`: the core makes the file's name and text (the next free id, the
-// front matter), the store writes it, never over another.
+// front matter), the store writes it, never over another. The form is a
+// slot of the dialog's own (MYLA-1476): blank each time it opens, Create
+// carries it.
 
 import ui
-from ui import Model, Context, Job, View, vstack, hstack, text, spacer, button, picker, menu_picker, text_field
+from ui import Model, Context, Job, View, Binding, vstack, hstack, text, spacer, button, picker, menu_picker, text_field, local
 from core.edit import NewTask
 from views.fields import PRIORITIES, shown_value, written_value
 
@@ -25,19 +27,19 @@ pub enum Out {
 pub struct State {
     // open while Some
     kind: Option<Kind>,
-    form: NewTask,
     types: [str],
     epics: [str],
-    // why the last Create didn't make the file
+    // why the last Create didn't make the file (the app says it too when
+    // the store couldn't)
     error: str,
     out: [Out],
 }
 
 pub fun closed_form(types: [str], epics: [str]) -> State {
-    return State { kind: None, form: blank(), types: types, epics: epics, error: "", out: [] }
+    return State { kind: None, types: types, epics: epics, error: "", out: [] }
 }
 
-fun blank() -> NewTask {
+pub fun blank() -> NewTask {
     return NewTask { title: "", type: "", priority: "", epic: "" }
 }
 
@@ -45,11 +47,8 @@ fun blank() -> NewTask {
 pub enum Msg {
     Open(Kind)
     Shown(bool)
-    Title(str)
-    Type(str)
-    Priority(str)
-    Epic(str)
-    Create
+    // the form as filled in
+    Create(NewTask)
 }
 
 impl State {
@@ -67,7 +66,6 @@ impl State {
     // The file was made: the dialog closes.
     fun made(var self) {
         self.kind = None
-        self.form = blank()
         self.error = ""
     }
 }
@@ -77,7 +75,6 @@ impl Model<Msg, ()> for State {
         match msg {
             Open(k) => {
                 self.kind = Some(k)
-                self.form = blank()
                 self.error = ""
             }
             Shown(on) => {
@@ -85,18 +82,14 @@ impl Model<Msg, ()> for State {
                     self.kind = None
                 }
             }
-            Title(s) => { self.form.title = s }
-            Type(s) => { self.form.type = written_value(s) }
-            Priority(s) => { self.form.priority = written_value(s) }
-            Epic(s) => { self.form.epic = if s == "(no epic)" { "" } else { s } }
-            Create => {
-                if self.form.title.trim().len() == 0 {
+            Create(form) => {
+                if form.title.trim().len() == 0 {
                     self.error = "A title is needed"
                     return []
                 }
                 match self.kind {
-                    Some(Task) => { self.out.push(Out.MakeTask(self.form)) }
-                    Some(Page) => { self.out.push(Out.MakePage(self.form.title)) }
+                    Some(Task) => { self.out.push(Out.MakeTask(form)) }
+                    Some(Page) => { self.out.push(Out.MakePage(form.title)) }
                     None => {}
                 }
             }
@@ -105,25 +98,53 @@ impl Model<Msg, ()> for State {
     }
 
     // The dialog's content: the app presents it (`.dialog`) while `kind`
-    // is Some.
+    // is Some, so its form starts blank each time.
     fun body(self, cx: Context<Msg, ()>) -> View {
+        let s = self
+        // SEAM (MYLA-1500): an overlay names its content's root after its
+        // kind, which hides a slot there from `app.local`: a stack around it
+        return vstack {
+            local("form", blank()) { (f) => s.form(f, cx) }
+        }
+    }
+}
+
+impl State {
+    fun form(self, form: Binding<NewTask>, cx: Context<Msg, ()>) -> View {
         let task = self.kind == Some(Kind.Task)
-        let f = self.form
+        let f = form.value
+        let create = cx.send(Msg.Create(f))
         return vstack(spacing: 10, alignment: .Leading) {
             text(if task { "New task" } else { "New page" })
                 .font(.Headline)
-            text_field("Title", cx.bind(f.title, Msg.Title))
+            text_field("Title", form.map<str>((x) => x.title, (t, x) => {
+                var n = x
+                n.title = t
+                return n
+            }))
                 .id("new-title")
-                .shortcut("enter", cx.send(.Create))
+                .shortcut("enter", create)
                 .frame(width: 360)
             if task {
-                row("Type", picker("", cx.bind(shown_value(f.type), Msg.Type), ["none"].concat(self.types), (s) => s)
+                row("Type", picker("", form.map<str>((x) => shown_value(x.type), (t, x) => {
+                    var n = x
+                    n.type = written_value(t)
+                    return n
+                }), ["none"].concat(self.types), (s) => s)
                     .picker_style(menu_picker)
                     .id("new-type"))
-                row("Priority", picker("", cx.bind(shown_value(f.priority), Msg.Priority), ["none"].concat(PRIORITIES.split(",")), (s) => s)
+                row("Priority", picker("", form.map<str>((x) => shown_value(x.priority), (p, x) => {
+                    var n = x
+                    n.priority = written_value(p)
+                    return n
+                }), ["none"].concat(PRIORITIES.split(",")), (s) => s)
                     .picker_style(menu_picker)
                     .id("new-priority"))
-                row("Epic", picker("", cx.bind(if f.epic.len() > 0 { f.epic } else { "(no epic)" }, Msg.Epic), ["(no epic)"].concat(self.epics), (s) => s)
+                row("Epic", picker("", form.map<str>((x) => if x.epic.len() > 0 { x.epic } else { "(no epic)" }, (e, x) => {
+                    var n = x
+                    n.epic = if e == "(no epic)" { "" } else { e }
+                    return n
+                }), ["(no epic)"].concat(self.epics), (s) => s)
                     .picker_style(menu_picker)
                     .id("new-epic"))
             }
@@ -138,7 +159,8 @@ impl Model<Msg, ()> for State {
                 button("Cancel", cx.send(.Shown(false)))
                     .button_style(ui.bordered)
                     .id("new-cancel")
-                button("Create", cx.send(.Create))
+                button("Create", create)
+
                     .button_style(ui.prominent)
                     .id("new-create")
             }

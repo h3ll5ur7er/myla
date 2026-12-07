@@ -423,13 +423,11 @@ impl App {
             Saved(s) => { return self.saved(s, cx) }
             Bar(m) => { self.filtered(m) }
             Find(m) => {
-                let jobs = self.search.update(m, cx.map(Msg.Find))
+                // both requests: the search keeps nothing else of its own
                 match m {
                     Query(q) => { return self.go(Place.Search(q), cx) }
                     Open(k) => { return self.open_hit(k, cx) }
-                    _ => {}
                 }
-                return jobs
             }
             Found(f) => {
                 if f.query == self.search.query {
