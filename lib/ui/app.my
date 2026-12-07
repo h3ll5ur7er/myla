@@ -555,11 +555,13 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
             let (rv, el) = m.resolve(self.body, self.env, self.element)
             self.next_eid = m.next
             self.element = el
+            m.scroll = scroll_world()
+            m.overlay = overlay_world()
+            // what gone elements kept goes with them (D392)
+            self.ui.forget(m.gone)
             // the engine and the worlds it changes taken out while it lays
             // out, so that each has one owner: shared, the first change of
             // each map would copy it (MYLA-1379)
-            m.scroll = scroll_world()
-            m.overlay = overlay_world()
             var g = self.engine
             self.engine = engine()
             g.focused = self.ui.marks.focused

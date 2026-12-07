@@ -1,0 +1,126 @@
+// What the element tree forgets (MYLA-1473, D392): after each match,
+// every map the framework keeps by element holds only the elements that
+// match made, so a list's rows scrolled through and a view toggled away
+// leave nothing behind; on both runners.
+
+import std.test as t
+import ui
+from ui import by, Model, Context, Job, View, vstack, hstack, text, text_field, text_editor, constant, scroll_view
+from ui.list import list
+from ui.element import Element, eids
+
+#derive(Eq)
+enum FMsg { Shown(bool) }
+
+struct Rows {
+    count: int,
+    shown: bool,
+}
+
+impl Model<FMsg, ()> for Rows {
+    fun update(var self, msg: FMsg, cx: Context<FMsg, ()>) -> [Job] {
+        match msg {
+            Shown(b) => { self.shown = b }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<FMsg, ()>) -> View {
+        var ids: [int] = []
+        for i in 0..self.count {
+            ids.push(i)
+        }
+        return vstack(spacing: 0) {
+            list(ids, (i) => i) { (i) =>
+                hstack {
+                    text(f"Row {i}")
+                    text_field("Note", constant(f"note {i}"))
+                }
+            }
+            .row_height(30)
+            .id("list")
+            .frame(width: 200, height: 120)
+            if self.shown {
+                scroll_view { text("long text") }.id("pane").frame(width: 100, height: 40)
+                text_editor(constant("a\nb")).frame(width: 100, height: 40)
+            }
+        }
+        .frame(width: 220, height: 240, alignment: .TopLeading)
+    }
+}
+
+fun app_of(n: int, shown: bool) -> ui.TestApp<Rows, FMsg, ()> {
+    return ui.test(Rows { count: n, shown: shown }, ()).size(220, 240)
+}
+
+// The keys of `m` that aren't in `live`.
+fun gone_in<V>(m: [int: V], live: [int: bool]) -> int {
+    var n = 0
+    for k in m.keys() {
+        if !live.contains(k) {
+            n += 1
+        }
+    }
+    return n
+}
+
+// How many entries of the maps kept by element belong to elements the
+// last match didn't make.
+fun gone(a: ui.TestApp<Rows, FMsg, ()>) -> int {
+    var app = a
+    app.fresh()
+    var live: [int: bool] = [:]
+    for e in eids(app.rt.element) {
+        live[e] = true
+    }
+    let u = app.rt.ui
+    let s = u.scroll
+    return gone_in(u.fields, live) + gone_in(s.states, live) + gone_in(s.lists, live) + gone_in(s.picks, live) +
+        gone_in(s.heights, live) + gone_in(s.text.areas, live) + gone_in(s.text.docs, live) + gone_in(s.text.link_owner, live) +
+        gone_in(s.text.placed, live) + gone_in(s.text.doubles, live) + gone_in(s.text.sels, live) + gone_in(s.text.texts, live) +
+        gone_in(s.text.can, live) + gone_in(s.text.cursors, live) + gone_in(s.panes.splits, live) + gone_in(s.panes.grips, live) +
+        gone_in(s.panes.trees, live) + gone_in(s.panes.expanded, live) + gone_in(s.dnd.sources, live) + gone_in(s.dnd.targets, live) +
+        gone_in(u.overlay.open, live) + gone_in(u.overlay.triggers, live)
+}
+
+fun fields(a: ui.TestApp<Rows, FMsg, ()>) -> int {
+    var app = a
+    app.fresh()
+    return app.rt.ui.fields.len()
+}
+
+#test
+async fun rows_scrolled_through_leave_no_field_state_behind() {
+    var app = app_of(100, false)
+    let first = fields(app)
+    // 120 points of 30-point rows: 4 shown, a margin of 2 each way
+    t.expect_eq(first, 6)
+    for i in 0..10 {
+        await app.scroll(by.id("list"), 0.0, 8.0)
+        app.fresh()
+    }
+    t.expect(app.exists(by.text("Row 99")))
+    for i in 0..10 {
+        await app.scroll(by.id("list"), 0.0, -8.0)
+        app.fresh()
+    }
+    t.expect(app.exists(by.text("Row 0")))
+    t.expect_eq(fields(app), first)
+    t.expect_eq(gone(app), 0)
+}
+
+#test
+async fun a_view_toggled_away_takes_its_state_with_it() {
+    var app = app_of(10, true)
+    t.expect(app.exists(by.id("pane")))
+    t.expect_eq(gone(app), 0)
+    let before = app.rt.ui.scroll.text.areas.len() + app.rt.ui.scroll.states.len()
+    t.expect(before >= 2)
+    var m = app.rt.model
+    m.shown = false
+    app.rt.model = m
+    app.rt.model_dirty = true
+    t.expect(!app.exists(by.id("pane")))
+    t.expect_eq(app.rt.ui.scroll.text.areas.len(), 0)
+    t.expect_eq(gone(app), 0)
+}
