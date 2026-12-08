@@ -71,3 +71,104 @@ pub fun local_child(s: LocalSpec, eid: int, stored: Option<Json>, q: SlotQueue) 
     let make = s.make
     return make(stored.unwrap_or(s.first), (j: Json) => slot_write(q, eid, j))
 }
+
+// Two writes to one slot in one event composed (D416 proposed): `w` was
+// worked out from `base`, the value the view was built with, and `cur` is
+// the slot's value after the event's earlier writes. What `w` changed from
+// `base` is taken, the rest kept from `cur`: an object field by field
+// (a field absent, an `Option`'s `None`, is a value too), anything else
+// whole. So an alert's button that writes one field and its dismissal
+// that writes another both take; a field both changed is the later's.
+#test(Json.Int(0i64), Json.Int(1i64), Json.Int(0i64))[Json.Int(1i64)]
+#test(Json.Int(0i64), Json.Int(1i64), Json.Int(2i64))[Json.Int(2i64)]
+#test(Json.Object([("a", Json.Int(0i64)), ("b", Json.Bool(false))]), Json.Object([("a", Json.Int(1i64)), ("b", Json.Bool(false))]), Json.Object([("a", Json.Int(0i64)), ("b", Json.Bool(true))]))[Json.Object([("a", Json.Int(1i64)), ("b", Json.Bool(true))])]
+#test(Json.Object([("a", Json.Int(0i64))]), Json.Object([("a", Json.Int(0i64)), ("n", Json.Str("x"))]), Json.Object([("a", Json.Int(2i64))]))[Json.Object([("a", Json.Int(2i64)), ("n", Json.Str("x"))])]
+#test(Json.Object([("n", Json.Str("x"))]), Json.Object([("n", Json.Str("x")), ("a", Json.Int(1i64))]), Json.Object([]))[Json.Object([("a", Json.Int(1i64))])]
+pub fun merged(base: Json, cur: Json, w: Json) -> Json {
+    if same(w, base) {
+        return cur
+    }
+    if same(cur, base) {
+        return w
+    }
+    let Object(bs) = base else {
+        return w
+    }
+    let Object(cs) = cur else {
+        return w
+    }
+    let Object(ws) = w else {
+        return w
+    }
+    var out: [(str, Json)] = []
+    for (k, v) in ws {
+        match (field(bs, k), field(cs, k)) {
+            (Some(b), Some(c)) => { out.push((k, merged(b, c, v))) }
+            _ => { out.push((k, v)) }
+        }
+    }
+    // the fields `w` hasn't: `cur`'s, unless `w` took away one `base` had
+    for (k, c) in cs {
+        if field(ws, k).is_none() && field(bs, k).is_none() {
+            out.push((k, c))
+        }
+    }
+    return Json.Object(out)
+}
+
+// Whether two values are the same (`Json` isn't `Eq`): an object's fields
+// in any order.
+#test(Json.Object([("a", Json.Int(1i64)), ("b", Json.Null)]), Json.Object([("b", Json.Null), ("a", Json.Int(1i64))]))[true]
+#test(Json.Array([Json.Str("a")]), Json.Array([Json.Str("b")]))[false]
+#test(Json.Int(1i64), Json.Float(1.0))[false]
+pub fun same(a: Json, b: Json) -> bool {
+    return match (a, b) {
+        (Null, Null) => true
+        (Bool(x), Bool(y)) => x == y
+        (Int(x), Int(y)) => x == y
+        (Float(x), Float(y)) => x == y
+        (Str(x), Str(y)) => x == y
+        (Array(xs), Array(ys)) => same_items(xs, ys)
+        (Object(xs), Object(ys)) => same_fields(xs, ys)
+        _ => false
+    }
+}
+
+fun same_items(xs: [Json], ys: [Json]) -> bool {
+    if xs.len() != ys.len() {
+        return false
+    }
+    for i in 0..xs.len() {
+        if !same(xs[i], ys[i]) {
+            return false
+        }
+    }
+    return true
+}
+
+fun same_fields(xs: [(str, Json)], ys: [(str, Json)]) -> bool {
+    if xs.len() != ys.len() {
+        return false
+    }
+    for (k, v) in xs {
+        match field(ys, k) {
+            Some(u) => {
+                if !same(v, u) {
+                    return false
+                }
+            }
+            None => { return false }
+        }
+    }
+    return true
+}
+
+// The field `k` of an object's fields.
+fun field(fs: [(str, Json)], k: str) -> Option<Json> {
+    for (n, v) in fs {
+        if n == k {
+            return Some(v)
+        }
+    }
+    return None
+}

@@ -22,6 +22,8 @@ from .overlay import overlay_world
 from .paint import Painter, painter_for
 from .events import Interaction, interaction
 from .binding import Binding
+from .local import merged
+from std.json import Json
 from .scroll import Blit, scroll_damage, scroll_world
 
 // What reaches the UI task: a message, or the end of a job (internal).
@@ -473,16 +475,26 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
     // D391): each value stored by its element, and the last views matched
     // again at the next frame (the look is dirty, not the model). A write
     // to a slot the last match didn't expand (its element gone) is
-    // dropped.
+    // dropped. A second write to a slot composes with the first (D416
+    // proposed): each was worked out from the value the views were built
+    // with, so what it changed from that value is taken (`merged`).
     async fun run_slots(var self) {
         let Some(ch) = self.ui.slot_queue else {
             return
         }
+        // the values the views were built with, of the slots written
+        var built: [int: Json] = [:]
         while true {
             match await ch.try_recv() {
                 Ok((eid, j)) => {
                     if self.ui.locals.contains(eid) {
-                        self.ui.slots[eid] = j
+                        let now = self.ui.slots.get(eid).unwrap_or(self.ui.locals[eid])
+                        if let Some(base) = built.get(eid) {
+                            self.ui.slots[eid] = merged(base, now, j)
+                        } else {
+                            built[eid] = now
+                            self.ui.slots[eid] = j
+                        }
                         self.look_dirty = true
                     }
                 }
