@@ -600,6 +600,92 @@ How it works, in lib/ui alone (no language feature, no primitive):
 
 The rule (D393): a view's state goes through a binding where the program must set or read it, and is kept by the view otherwise. A slot's type must derive `Json` (no functions, no tuples); its cost is a conversion a slot and a match, microseconds (the proposal's spikes). A slot's write against the same change as a message, natively (`tests/ui/local_bench.my`: a disclosure above 200 rows of text, 400 by 300 points at scale 2, medians of 40 clicks, three runs, 2026-12-07): the rebuild after it 0.50–0.55 ms as a slot, 0.52–0.54 ms as a message, the whole click with its frame 2.8–3.0 ms either way; the slot asked `body` no time, the message 40 times. Tests: `tests/ui/local_test.my` (both runners and wasm32-wasi: a disclosure open while its parent rebuilds, slots of four types, rows keyed and unkeyed, a key changed, a type changed, a row scrolled away, the semantic tree).
 
+### State the program may set
+
+One rule (D393, [[MYLA-1478]]): a view's state goes through a binding where the program must set or read it, and is kept by the view otherwise; a program resets a view's own state by changing the view's key. Each kind of state the views have follows it:
+
+| State | Set by the program | Kept by the view |
+| --- | --- | --- |
+| An overlay shown | `.popover`, `.dialog`, `.sheet`, `.alert(is_presented: b)` (D372) | the same with a slot's binding: `local("open", false) { (o) => button("i", o.set(true)).popover(is_presented: o) { … } }` |
+| A list's selection | `.selection(b)`, `.selections(b)` | `.selection` with a slot's binding (no selection at all without one: the list's rows then take no press) |
+| A tree's expansion, a split's position | `.expansion(b)`, `.split_position(b)` (D375) | the element's own without the modifier (kept before slots existed; the same rule) |
+| Which tab | `tabs(selection: b, …)` | `tabs` with a slot's binding |
+| The focus | `.focused(b)` | the interaction's own (`Marks.focused`): Tab and clicks move it |
+
+`.focused(b)` ([[MYLA-1365]] taken in) wraps the view in a control of its own (`Ctl.Focus`, tag `focus_binding`, which the semantic tree passes over, as `.on_double_click`'s). The layout records each such view's binding by element (`OverlayWorld.next_binds`), and after the layers are placed (`Engine.bound_focus`) compares it with the last layout's: a binding that turned true (or a view that appeared with it true) sends the focus to the view's first focusable element, one that turned false while the focus is inside sends it nowhere, through the same second pass a layer that opens uses; a layer that opens or closes comes first, and a view under a modal layer it isn't in is passed over. The other way, `Interaction.handle` compares the focus before and after an event and adds the writes the move asks for (`focus_moved`: false to the view it left, true to the one it entered, where the binding doesn't say so already), fired with the event's other actions. It is edge-triggered: a binding left true while the focus is elsewhere (a dialog took it) doesn't take it back; only a change does. `tests/ui/focused_test.my`.
+
+The rule and the key together, as Genbeya Lite's title is edited: the draft is the view's (a slot), the note open and whether the title is edited are the program's (its Rename button sets them):
+
+```myla
+import ui
+from std.window import Event
+from ui import by, Model, Context, Job, View, vstack, hstack, text, button, text_field, local
+
+enum Msg { Open(str), Edit(bool), Rename(str) }
+
+struct Notes {
+    names: [str],
+    // set by the program: through bindings
+    open: str,
+    editing: bool,
+}
+
+impl Model<Msg, ()> for Notes {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Open(n) => { self.open = n }
+            Edit(on) => { self.editing = on }
+            Rename(n) => {
+                self.names = self.names.map((x) => if x == self.open { n } else { x })
+                self.open = n
+                self.editing = false
+            }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(alignment: .Leading) {
+            hstack {
+                for n in self.names {
+                    button(n, cx.send(Msg.Open(n)))
+                }
+                button("Rename", cx.send(Msg.Edit(true)))
+            }
+            // the draft is the view's own, and another note's key starts it
+            // again; the focus is bound, as the Rename button sets it
+            local("draft", self.open) { (d) =>
+                hstack {
+                    text_field("Title", d)
+                        .focused(cx.bind(self.editing, Msg.Edit))
+                        .id("title")
+                    button("Save", cx.send(Msg.Rename(d.value)))
+                }
+            }
+            .key(self.open)
+        }
+    }
+}
+
+#main
+async fun main() {
+    var app = ui.test(Notes { names: ["Plan", "Ideas"], open: "Plan", editing: false }, ())
+    await app.press(by.label("Rename"))
+    print(app.find(by.id("title")).focused)
+    await app.send(Event.Text(" B"))
+    print(app.find(by.id("title")).value)
+    await app.press(by.label("Ideas"))
+    // another note: a fresh draft, and the focus went with the press
+    print(app.find(by.id("title")).value)
+    print(app.model().editing)
+}
+// output:
+// true
+// Plan B
+// Ideas
+// false
+```
+
 ## Overlays
 
 Views above the window's content: popovers, dialogs, sheets, alerts, menus, the command palette and tooltips ([[MYLA-1303]], [[MYLA-1217]], the proposed D372). A program presents one with a modifier on the view it belongs to, its *anchor*, while a binding of its model is true, its content a function of the model like any view:
