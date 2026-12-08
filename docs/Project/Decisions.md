@@ -6,12 +6,20 @@ Links in the early entries point at the design documents in [[Archive]], where t
 
 ## Adding a decision
 
-Add a row at the top with the next number (D419, …; D415 to D418 (lib/ui's slot follow-ups, focus and private internals, 2026-12-08) are proposed, D412 to D414 (package names on the command line, reserved names, 2026-12-08) are proposed too; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D397 (no `view` declaration) is to be decided later from source examples of both forms side by side ([[MYLA-1482]]); D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D427, …; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
 | # | Date | Decision | Changed by |
 | --- | --- | --- | --- |
+| [D426](#d426) | 2026-12-09 | A state field's type derives `Json`, and a parameter and a state field can't share a name |  |
+| [D425](#d425) | 2026-12-09 | The guide teaches `view` first |  |
+| [D424](#d424) | 2026-12-09 | `$` binds a field of a struct state |  |
+| [D423](#d423) | 2026-12-09 | Tests and previews reach a view's state by field name |  |
+| [D422](#d422) | 2026-12-09 | A view may key its own state |  |
+| [D421](#d421) | 2026-12-09 | `action { … }` is an expression |  |
+| [D420](#d420) | 2026-12-09 | A `view` may declare helper functions |  |
+| [D419](#d419) | 2026-12-09 | A `view` declaration, as sugar over slots | D397 |
 | [D418](#d418) | 2026-12-08 | lib/ui's shared internals are `priv` |  |
 | [D417](#d417) | 2026-12-08 | `.focused(b)` reacts to changes, both ways |  |
 | [D416](#d416) | 2026-12-08 | Two writes to one slot in one event compose |  |
@@ -24,7 +32,7 @@ Add a row at the top with the next number (D419, …; D415 to D418 (lib/ui's slo
 | [D400](#d400) | 2026-12-07 | A file is of the package its path is under |  |
 | [D399](#d399) | 2026-12-07 | The test harness's helpers reach `priv` fields by their reserved names |  |
 | [D398](#d398) | 2026-12-07 | `ui.test` reads slots; previews start them at their initial values |  |
-| [D397](#d397) | 2026-12-07 | No `view` declaration for now |  |
+| [D397](#d397) | 2026-12-07 | No `view` declaration for now | D419 |
 | [D396](#d396) | 2026-12-07 | No `Any`, cell primitive or trait objects for the GUI's state |  |
 | [D395](#d395) | 2026-12-07 | Private fields first, library roots as packages |  |
 | [D394](#d394) | 2026-12-07 | A component without jobs is a function |  |
@@ -412,12 +420,84 @@ Add a row at the top with the next number (D419, …; D415 to D418 (lib/ui's slo
 
 ## December 2026
 
+<a id="d426"></a>
+### D426: A state field's type derives `Json`, and a parameter and a state field can't share a name
+
+*2026-12-09*
+
+**Decision.** 
+
+**Rationale.** A view's state is stored as a slot's is (D390); one name for two things in `body` would have no good answer
+
+<a id="d425"></a>
+### D425: The guide teaches `view` first
+
+*2026-12-09*
+
+**Decision.** for anything with state of its own, a plain function for a view without state, and `local` as what a `view` lowers to and for one-off flags
+
+**Rationale.** Readers meet the readable form first; `local` stays for what a declaration is too heavy for
+
+<a id="d424"></a>
+### D424: `$` binds a field of a struct state
+
+*2026-12-09*
+
+**Decision.** `$form.title`, for plain field paths; `$f` binds the field `f`
+
+**Rationale.** A form is one struct handed on whole; a path lowers to `Binding.map`
+
+<a id="d423"></a>
+### D423: Tests and previews reach a view's state by field name
+
+*2026-12-09*
+
+**Decision.** `app.state<T>(q, "picked")` and `set_state`, found as `app.local` finds a slot, `"hits_view.picked"` where the view must be named; `Preview.set_state` likewise
+
+**Rationale.** One lookup rule for slots and views (D398, D415); the route through parameters loses the window around the view
+
+<a id="d422"></a>
+### D422: A view may key its own state
+
+*2026-12-09*
+
+**Decision.** with a `key <expression>` clause over its parameters; the caller's `.key(…)` still works
+
+**Rationale.** The view knows what its state belongs to; a key forgotten at a call site leaks one task's draft into the next
+
+<a id="d421"></a>
+### D421: `action { … }` is an expression
+
+*2026-12-09*
+
+**Decision.** of type `Action`; a trailing block where an action is expected is shorthand for it. Its code runs when it fires: its assignments to state as one write, then its `Action` statements in order
+
+**Rationale.** A helper that returns an action and a hand-written binding's `set` have no trailing position; running at fire time gives D411 without a rule to remember
+
+<a id="d420"></a>
+### D420: A `view` may declare helper functions
+
+*2026-12-09*
+
+**Decision.** `fun`s beside `body` see the view's parameters and state as `body` does; a helper can't have a state field's name
+
+**Rationale.** Real views split their body (`fields.my` has seven helpers that read its state); passing the state into each is what the declaration is to remove
+
+<a id="d419"></a>
+### D419: A `view` declaration, as sugar over slots
+
+*2026-12-09*
+
+**Decision.** *(replaces D397)* Tier 3 is built: `view name(parameters) { state f = initial … body { … } }` lowers to a function around `local` (D390) with a generated struct of its state fields, so both forms stay: `view` for a component with state of its own, `local` for a one-off flag inside a function, a plain function for a view without state. `view` and `state` are soft keywords ([[Project/Proposals/View-declaration-compared]], [[MYLA-1482]])
+
+**Rationale.** The owner finds the declaration easier to read and to remember; on Genbeya Lite's larger views it is also shorter (205 lines against 243, 50 against 75), and since D416 two writes in one event compose, so an action block's assignments behave as they read. It is a front-end feature: the interpreter and the back ends see ordinary code
+
 <a id="d418"></a>
 ### D418: lib/ui's shared internals are `priv`
 
 *2026-12-08*
 
-**Decision.** *(proposed)* The fields and helper methods of lib/ui's internal types are `priv` (527 fields, 225 methods); what the repository's own tests read stays public and is listed as internal, and new tests prefer reading methods ([[MYLA-1481]])
+**Decision.** The fields and helper methods of lib/ui's internal types are `priv` (527 fields, 225 methods); what the repository's own tests read stays public and is listed as internal, and new tests prefer reading methods ([[MYLA-1481]])
 
 **Rationale.** It stops accidental use without removing anything a program could do; un-marking what tests reach keeps the change free of test rewrites
 
@@ -426,7 +506,7 @@ Add a row at the top with the next number (D419, …; D415 to D418 (lib/ui's slo
 
 *2026-12-08*
 
-**Decision.** *(proposed)* `View.focused(b: Binding<bool>)` gives the focus when the binding turns true and takes it when it turns false, and writes the binding when the focus moves; a layer's own focus move comes first, and a binding left true while a layer took the focus doesn't take it back ([[MYLA-1478]], [[MYLA-1365]])
+**Decision.** `View.focused(b: Binding<bool>)` gives the focus when the binding turns true and takes it when it turns false, and writes the binding when the focus moves; a layer's own focus move comes first, and a binding left true while a layer took the focus doesn't take it back ([[MYLA-1478]], [[MYLA-1365]])
 
 **Rationale.** D393's one rule applied to focus: the program sets it through a binding, the view keeps it otherwise; a level-driven binding would fight layers and the user's own moves
 
@@ -435,7 +515,7 @@ Add a row at the top with the next number (D419, …; D415 to D418 (lib/ui's slo
 
 *2026-12-08*
 
-**Decision.** *(proposed)* The runtime lays a later write's changes from the value the views were built with over the slot's current value, field by field for a struct, whole otherwise; a field both changed takes the later ([[MYLA-1510]])
+**Decision.** The runtime lays a later write's changes from the value the views were built with over the slot's current value, field by field for a struct, whole otherwise; a field both changed takes the later ([[MYLA-1510]])
 
 **Rationale.** An alert's button and then its dismissal each wrote from the built value and the last won; composing in the runtime needs no new API and works through `Binding.map`. Known limit: a later write that sets a field back to the built value leaves an earlier change of it standing
 
@@ -444,7 +524,7 @@ Add a row at the top with the next number (D419, …; D415 to D418 (lib/ui's slo
 
 *2026-12-08*
 
-**Decision.** *(proposed)* `Preview.set_local(q, name, value)` starts a slot of a model's preview, found as `TestApp.set_local` finds it, after the preview's first messages and before its first frame; a start that finds no slot is reported and skipped ([[MYLA-1501]])
+**Decision.** `Preview.set_local(q, name, value)` starts a slot of a model's preview, found as `TestApp.set_local` finds it, after the preview's first messages and before its first frame; a start that finds no slot is reported and skipped ([[MYLA-1501]])
 
 **Rationale.** D398's route (the view takes the value as a parameter) can't reach a slot inside a model's `body`, so a preview lost the window around the view
 
@@ -453,7 +533,7 @@ Add a row at the top with the next number (D419, …; D415 to D418 (lib/ui's slo
 
 *2026-12-08*
 
-**Decision.** *(proposed)* Declaring a function, method, struct, enum, actor, trait, constant or type alias whose name starts with `__myla_` is a type error; import aliases, locals, parameters and fields aren't covered. The rule is lifted only for programs the toolchain generates (the test harness, the preview host), after the source file itself passed it ([[MYLA-1485]], [[MYLA-1506]])
+**Decision.** Declaring a function, method, struct, enum, actor, trait, constant or type alias whose name starts with `__myla_` is a type error; import aliases, locals, parameters and fields aren't covered. The rule is lifted only for programs the toolchain generates (the test harness, the preview host), after the source file itself passed it ([[MYLA-1485]], [[MYLA-1506]])
 
 **Rationale.** It closes D399's hole: only generated helpers reach `priv` fields by name. Whether the other kinds of names should be covered is [[MYLA-1506]]
 
@@ -462,7 +542,7 @@ Add a row at the top with the next number (D419, …; D415 to D418 (lib/ui's slo
 
 *2026-12-08*
 
-**Decision.** *(proposed)* A folder name that isn't a valid package name is an error (it says to set one in `myla.toml`) only for `--package dir`, the project tool's packages and `tools/doc`. A program needs no name to be checked, built or run, and messages say "the program" where it has none; `[package] name` is optional, and a Git dependency without one takes its key ([[MYLA-1503]])
+**Decision.** A folder name that isn't a valid package name is an error (it says to set one in `myla.toml`) only for `--package dir`, the project tool's packages and `tools/doc`. A program needs no name to be checked, built or run, and messages say "the program" where it has none; `[package] name` is optional, and a Git dependency without one takes its key ([[MYLA-1503]])
 
 **Rationale.** `myla run my-app/main.my` must keep working; a name matters where imports, a lock file or module names are built from it
 
@@ -471,7 +551,7 @@ Add a row at the top with the next number (D419, …; D415 to D418 (lib/ui's slo
 
 *2026-12-08*
 
-**Decision.** *(proposed)* `--package dir` without a name: a directory with both a `myla.toml` and a `src/` is a package's folder whose modules are in its `src/`; a directory named `src` is named by the folder above it; a flag that contains `=` is always `name=dir`. In `build/myla` only: the stage tools keep `name=dir` ([[MYLA-1503]])
+**Decision.** `--package dir` without a name: a directory with both a `myla.toml` and a `src/` is a package's folder whose modules are in its `src/`; a directory named `src` is named by the folder above it; a flag that contains `=` is always `name=dir`. In `build/myla` only: the stage tools keep `name=dir` ([[MYLA-1503]])
 
 **Rationale.** D400's default written on the command line: the folder says the name, and the form with a name keeps working for everything that uses it
 
@@ -525,7 +605,7 @@ Add a row at the top with the next number (D419, …; D415 to D418 (lib/ui's slo
 
 *2026-12-07*
 
-**Decision.** Tier 3 (a `view` declaration) isn't built now; it is decided again from Genbeya Lite's code once it uses slots, and would lower to `local` with `view` and `state` as soft keywords ([[Project/Proposals/View-local-state]]) The owner reconsiders this once slots are in use.
+**Decision.** *(replaced by D419, 2026-12-09: the declaration is built, as sugar over slots)* Tier 3 (a `view` declaration) isn't built now; it is decided again from Genbeya Lite's code once it uses slots, and would lower to `local` with `view` and `state` as soft keywords ([[Project/Proposals/View-local-state]]) The owner reconsiders this once slots are in use.
 
 **Rationale.** Over slots it saves the state struct and `.value`, not lines (the title view is 20 lines with slots, 22 as a `view`), at the largest cost of the options; decision 5 already put it after use
 
