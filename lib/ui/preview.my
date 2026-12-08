@@ -28,7 +28,10 @@ from .app import Model, Context, Job, Runtime, runtime_with
 from .fonts import Typeface
 from .paint import painter_for
 from .layout import NEVER
-from .events import Semantic, semantics
+from .events import Semantic, semantics, semantics_of, slot_around
+from .by import Query, matches
+from std.json import Json, ToJson
+import std.io as io
 
 // What a host asks of a running preview.
 pub enum Command {
@@ -73,14 +76,24 @@ pub struct Session {
     show: async (Shown) -> (),
 }
 
-// A preview: a model and its dependencies, erased (`run`), and what it
-// asks for itself: a theme, a size in points and a scale (0: the host's).
+// A slot a preview starts in a state (`Preview.set_local`, MYLA-1501): the
+// query that finds the element, the slot's name, the value erased.
+pub struct SlotStart {
+    priv query: Query,
+    priv name: str,
+    priv value: Json,
+}
+
+// A preview: a model and its dependencies, erased (`run`, given the slots
+// to start), and what it asks for itself: a theme, a size in points and a
+// scale (0: the host's), and slots started in a state.
 pub struct Preview {
     theme: Option<Theme>,
     width: int,
     height: int,
     scale: float,
-    run: async (Session) -> (),
+    priv slots: [SlotStart],
+    run: async (Session, [SlotStart]) -> (),
 }
 
 // The preview of `model` with `deps`: the whole app loop runs in it, and
@@ -93,8 +106,8 @@ pub fun preview<S: Model<M, D>, M, D>(model: S, deps: D) -> Preview {
 // `preview`, the messages `first` applied before the first frame (a job a
 // model starts at once: a ticking clock).
 pub fun preview_with<S: Model<M, D>, M, D>(model: S, deps: D, first: [M]) -> Preview {
-    return Preview { theme: None, width: 0, height: 0, scale: 0.0, run: async (s: Session) => {
-        await serve_model<S, M, D>(model, deps, first, s)
+    return Preview { theme: None, width: 0, height: 0, scale: 0.0, slots: [], run: async (s: Session, slots: [SlotStart]) => {
+        await serve_slots<S, M, D>(model, deps, first, slots, s)
     } }
 }
 
@@ -145,6 +158,18 @@ impl Preview {
     fun scale(self, k: float) -> Preview {
         var p = self
         p.scale = k
+        return p
+    }
+
+    // The slot `name` (`local`) around the element `q` finds (its own
+    // view's, the nearest enclosing it), else the first inside it, started
+    // at `value` (MYLA-1501, D415): set after the first messages, before
+    // the first frame, as the test driver's `set_local` sets it, in the
+    // order given (a slot inside a layer another one opens comes after
+    // it). A slot not found is said on stderr and passed over.
+    fun set_local<T: ToJson>(self, q: Query, name: str, value: T) -> Preview {
+        var p = self
+        p.slots.push(SlotStart { query: q, name: name, value: value.to_json() })
         return p
     }
 }
@@ -206,6 +231,11 @@ fun sleep_ms(now: int64, wake: int64) -> int {
 // The model run for the host of the session `s` until it says `Quit`:
 // `first` applied before the first frame.
 pub async fun serve_model<S: Model<M, D>, M, D>(model: S, deps: D, first: [M], s: Session) {
+    await serve_slots<S, M, D>(model, deps, first, [], s)
+}
+
+// `serve_model`, the slots `slots` started after the messages `first`.
+pub async fun serve_slots<S: Model<M, D>, M, D>(model: S, deps: D, first: [M], slots: [SlotStart], s: Session) {
     let px = pixels(s.width, s.scale)
     let py = pixels(s.height, s.scale)
     var w = window.headless(px, py, s.scale)
@@ -220,6 +250,22 @@ pub async fun serve_model<S: Model<M, D>, M, D>(model: S, deps: D, first: [M], s
     rt.cx.waker = Some(Waker { n: s.bell })
     for m in first {
         rt.apply(m)
+    }
+    // the slots started, in their order, each in the tree the ones before
+    // it left
+    for st in slots {
+        if rt.stale() {
+            rt.rebuild()
+        }
+        let ss = semantics_of(rt.nodes, rt.ui)
+        let found = matches(st.query, ss)
+        let eid = if found.len() == 1 { slot_around(rt.nodes, ss[found[0]].node, st.name) } else { 0 }
+        if eid == 0 {
+            io.eprintln(f"myla preview: no slot '{st.name}' around or inside what {st.query} matches ({found.len()} elements)")
+        } else {
+            rt.ui.slots[eid] = st.value
+            rt.look_dirty = true
+        }
     }
     let done = await task.group(async (g: Group<()>) => {
         await preview_loop<S, M, D>(rt, w, s, g)

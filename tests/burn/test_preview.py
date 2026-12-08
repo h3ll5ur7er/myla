@@ -474,6 +474,30 @@ class SlotTests(unittest.TestCase):
         self.press(s, nodes["toggle"])
         self.assertNotIn("details", self.tree(s))
 
+    def test_a_model_s_preview_starts_its_slots_in_a_state(self) -> None:
+        """`Preview.set_local` (MYLA-1501): a slot found by a query starts
+        with the value given, from the first frame on, and the events go on
+        from there."""
+        s = self.start("started")
+        nodes = self.tree(s)
+        self.assertEqual(nodes["title"]["label"], "A page")
+        self.assertEqual(nodes["toggle"]["label"], "v Details")
+        self.assertIn("details", nodes)
+        self.assertEqual(nodes["count"]["label"], "pressed 5")
+        self.press(s, nodes["count"])
+        self.assertEqual(self.tree(s)["count"]["label"], "pressed 6")
+
+    def test_a_slot_the_preview_cannot_find_is_said_and_passed_over(self) -> None:
+        s = self.start("missing")
+        nodes = self.tree(s)
+        self.assertEqual(nodes["toggle"]["label"], "> Details")
+        self.assertEqual(nodes["count"]["label"], "pressed 2")
+        s.send({"quit": True})
+        self.assertIsNone(s.next(20))
+        err = s.proc.stderr.read()
+        self.assertEqual(s.close(), 0)
+        self.assertIn("no slot 'open' around or inside what by.id(\"nowhere\") matches", err)
+
 
 def _alive(pid: int) -> bool:
     """Whether the process `pid` runs (a zombie, ended and not yet reaped by

@@ -22,14 +22,14 @@ import std.list as list_m
 // guess before any is measured, and the device pixel (`px`: heights and
 // the estimate are whole pixels, so every row's top is).
 pub struct RowIndex {
-    n: int,
-    sum: [float],
-    cnt: [int],
-    at: [float],
-    total: float,
-    measured: int,
-    guess: float,
-    px: float,
+    priv n: int,
+    priv sum: [float],
+    priv cnt: [int],
+    priv at: [float],
+    priv total: float,
+    priv measured: int,
+    priv guess: float,
+    priv px: float,
 }
 
 // `x` rounded up to the device pixels of the size `px` (a hair under a
@@ -78,7 +78,7 @@ pub fun index_from(at: [float], guess: float, k: float) -> RowIndex {
 impl RowIndex {
     // A row not measured: the mean of those measured, on whole pixels, or
     // the guess.
-    fun estimate(self) -> float {
+    priv fun estimate(self) -> float {
         if self.measured == 0 {
             return self.guess
         }
@@ -86,13 +86,13 @@ impl RowIndex {
     }
 
     // The height of row `i`: measured, or the estimate.
-    fun height(self, i: int) -> float {
+    priv fun height(self, i: int) -> float {
         let h = self.at[i]
         return if h >= 0.0 { h } else { self.estimate() }
     }
 
     // Row `i` measured `h` points high.
-    fun set(var self, i: int, h: float) {
+    priv fun set(var self, i: int, h: float) {
         let old = self.at[i]
         if old == h {
             return
@@ -111,7 +111,7 @@ impl RowIndex {
     }
 
     // The heights measured and how many among rows `0` to `i - 1`.
-    fun prefix(self, i: int) -> (float, int) {
+    priv fun prefix(self, i: int) -> (float, int) {
         var s = 0.0
         var c = 0
         var j = i.min(self.n)
@@ -124,21 +124,21 @@ impl RowIndex {
     }
 
     // Row `i`'s top from the first row's (`i` = n: the bottom of the last).
-    fun top(self, i: int) -> float {
+    priv fun top(self, i: int) -> float {
         let (s, c) = self.prefix(i)
         let e = self.estimate()
         return (i as float) * e + s - e * (c as float)
     }
 
     // The height of all the rows.
-    fun content(self) -> float {
+    priv fun content(self) -> float {
         let e = self.estimate()
         return (self.n as float) * e + self.total - e * (self.measured as float)
     }
 
     // The row at `y` points from the first row's top: the last whose top is
     // at most `y` (0 above the first, the last below the end).
-    fun row_at(self, y: float) -> int {
+    priv fun row_at(self, y: float) -> int {
         if self.n == 0 {
             return 0
         }
@@ -173,16 +173,16 @@ impl RowIndex {
 // corrections the anchor made to the offset (the pixels didn't move for
 // them: the blit's offset is the offset less this).
 pub struct RowHeights {
-    width: float,
-    env: uint64,
-    index: RowIndex,
-    by_key: [str: float],
-    seen_first: int,
-    seen: [str],
-    reveal: str,
-    reveal_at: int,
-    target: str,
-    shift: float,
+    priv width: float,
+    priv env: uint64,
+    priv index: RowIndex,
+    priv by_key: [str: float],
+    priv seen_first: int,
+    priv seen: [str],
+    priv reveal: str,
+    priv reveal_at: int,
+    priv target: str,
+    priv shift: float,
 }
 
 pub fun row_heights(n: int, guess: float, k: float, width: float, env: uint64) -> RowHeights {
@@ -192,7 +192,7 @@ pub fun row_heights(n: int, guess: float, k: float, width: float, env: uint64) -
 
 impl RowHeights {
     // The key of row `i` if it was built at the last layout, else "".
-    fun key_seen(self, i: int) -> str {
+    priv fun key_seen(self, i: int) -> str {
         let j = i - self.seen_first
         return if j >= 0 && j < self.seen.len() { self.seen[j] } else { "" }
     }

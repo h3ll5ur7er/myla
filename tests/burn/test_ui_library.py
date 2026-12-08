@@ -485,6 +485,33 @@ class RealLibrary(unittest.TestCase):
                     if words[:1] in (["import"], ["from"]) and len(words) > 1:
                         self.assertFalse(words[1] == "ui" or words[1].startswith("ui."), f"ui/{name}:{n}: {line}")
 
+    def test_the_library_s_internals_are_private(self):
+        # MYLA-1481: lib/ui is a package of its own (D395), its internals
+        # `priv`: a field of a view, of the runtime, a struct literal of a
+        # type with private fields, a helper method of the interaction
+        cases = {
+            "fun main() {\n    let v = ui.text(\"a\")\n    let k = v.kind\n}\n": "field 'kind' of 'view.View' is private to the UI library",
+            "fun main() {\n    var app = ui.test(Still { n: 0 }, ())\n    let p = app.rt.painter\n}\n": "field 'painter' of 'app.Runtime' is private to the UI library",
+            "fun main() {\n    var app = ui.test(Still { n: 0 }, ())\n    app.rt.ui.forget([1])\n}\n": "method 'forget' of 'events.Interaction' is private to the UI library",
+            "fun main() {\n    let q = Query { what: \"id\", text: \"x\", role: ui.Role.Group, outer: [] }\n}\n": "cannot build 'by.Query' with a struct literal here: its field 'what' is private to the UI library",
+        }
+        head = ("import ui\nfrom ui import Model, Context, Job, View, text\nfrom ui.by import Query\n\n"
+                "struct Still {\n    n: int,\n}\n\n"
+                "impl Model<(), ()> for Still {\n"
+                "    fun update(var self, msg: (), cx: Context<(), ()>) -> [Job] {\n        return []\n    }\n\n"
+                "    fun body(self, cx: Context<(), ()>) -> View {\n        return text(\"still\")\n    }\n}\n\n")
+        for main, error in cases.items():
+            with self.subTest(error=error):
+                d = self.program({"main.my": head + main})
+                p = self.myla_in(d, "check", "main.my")
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertIn("type error: " + error, p.stderr)
+        # what a program reads stays readable: the driver's runtime, a node
+        d = self.program({"main.my": head + "fun main() {\n    var app = ui.test(Still { n: 0 }, ())\n"
+                          "    app.fresh()\n    print(app.rt.nodes[0].tag)\n    print(app.rt.bodies)\n}\n"})
+        p = self.myla_in(d, "run", "main.my")
+        self.assertEqual((p.stdout, p.returncode), ("text\n1\n", 0), p.stderr)
+
     def check_error(self, files: dict[str, str], first: str, note: str | None) -> None:
         d = self.program(files)
         for cmd in ("check", "interp"):

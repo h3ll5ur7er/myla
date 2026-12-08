@@ -22,6 +22,8 @@ from .overlay import overlay_world
 from .paint import Painter, painter_for
 from .events import Interaction, interaction
 from .binding import Binding
+from .local import merged
+from std.json import Json
 from .scroll import Blit, scroll_damage, scroll_world
 
 // What reaches the UI task: a message, or the end of a job (internal).
@@ -60,8 +62,8 @@ pub struct Sender<T> {
 pub struct Context<M, D> {
     inbox: task.Channel<Input<M>>,
     deps: D,
-    waker: Option<Waker>,
-    relay: Option<async (M) -> ()>,
+    priv waker: Option<Waker>,
+    priv relay: Option<async (M) -> ()>,
 }
 
 // The UI task's window woken after a post to its inbox, so that its loop
@@ -310,36 +312,36 @@ fun parse_face(path: str, index: int) -> Option<font.Font> {
 pub struct Runtime<S, M, D> {
     model: S,
     cx: Context<M, D>,
-    env: Env,
-    body: View,
-    have_body: bool,
+    priv env: Env,
+    priv body: View,
+    priv have_body: bool,
     element: Element,
-    next_eid: int,
+    priv next_eid: int,
     engine: Engine,
     nodes: [Node],
     ui: Interaction,
-    painter: Painter,
-    width: int,
-    height: int,
+    priv painter: Painter,
+    priv width: int,
+    priv height: int,
     model_dirty: bool,
     look_dirty: bool,
     full: bool,
     damage: [image.Rect],
-    pending: [Job],
-    running: [int: bool],
-    keyed: [str: (int, TaskId)],
-    next_job: int,
-    rebuilds: int,
+    priv pending: [Job],
+    priv running: [int: bool],
+    priv keyed: [str: (int, TaskId)],
+    priv next_job: int,
+    priv rebuilds: int,
     // how many times `body` was asked
     bodies: int,
-    frames: int,
-    clock: int64,
+    priv frames: int,
+    priv clock: int64,
     wake: int64,
     blits: [Blit],
     // the window's title as a function of the model (`run_titled`)
-    title: Option<(S) -> str>,
+    priv title: Option<(S) -> str>,
     // the window's frame in the theme's colours (MYLA-1432)
-    tint: bool,
+    priv tint: bool,
 }
 
 // A runtime for `model` with `deps`, in a window of `width` by `height`
@@ -361,12 +363,12 @@ pub fun runtime_with<S: Model<M, D>, M, D>(model: S, deps: D, theme: Theme, tf: 
 
 impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
     // Whether a frame is wanted: something changed, or damage waits.
-    fun dirty(self) -> bool {
+    priv fun dirty(self) -> bool {
         return self.model_dirty || self.look_dirty || self.full || self.damage.len() > 0 || self.blits.len() > 0
     }
 
     // Whether the tree is behind the model or the looks.
-    fun stale(self) -> bool {
+    priv fun stale(self) -> bool {
         return self.model_dirty || self.look_dirty || !self.have_body
     }
 
@@ -400,7 +402,7 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
     }
 
     // One input taken (a wait's result).
-    fun take(var self, i: Input<M>) {
+    priv fun take(var self, i: Input<M>) {
         match i {
             Message(m) => { self.apply(m) }
             Done(id) => { self.running.remove(id) }
@@ -408,7 +410,7 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
     }
 
     // The jobs asked for, started in the group `g`.
-    async fun start_jobs(var self, g: Group<()>) {
+    priv async fun start_jobs(var self, g: Group<()>) {
         let jobs = self.pending
         self.pending = []
         for j in jobs {
@@ -473,16 +475,26 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
     // D391): each value stored by its element, and the last views matched
     // again at the next frame (the look is dirty, not the model). A write
     // to a slot the last match didn't expand (its element gone) is
-    // dropped.
-    async fun run_slots(var self) {
+    // dropped. A second write to a slot composes with the first (D416
+    // proposed): each was worked out from the value the views were built
+    // with, so what it changed from that value is taken (`merged`).
+    priv async fun run_slots(var self) {
         let Some(ch) = self.ui.slot_queue else {
             return
         }
+        // the values the views were built with, of the slots written
+        var built: [int: Json] = [:]
         while true {
             match await ch.try_recv() {
                 Ok((eid, j)) => {
                     if self.ui.locals.contains(eid) {
-                        self.ui.slots[eid] = j
+                        let now = self.ui.slots.get(eid).unwrap_or(self.ui.locals[eid])
+                        if let Some(base) = built.get(eid) {
+                            self.ui.slots[eid] = merged(base, now, j)
+                        } else {
+                            built[eid] = now
+                            self.ui.slots[eid] = j
+                        }
                         self.look_dirty = true
                     }
                 }
@@ -494,7 +506,7 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
     // The editing commands the actions just fired asked for (a context
     // menu's Copy, a program's `edit_commands`), done on the focused text
     // view (MYLA-1215).
-    async fun run_edits(var self) {
+    priv async fun run_edits(var self) {
         let Some(ch) = self.ui.scroll.text.edits else {
             return
         }
@@ -519,7 +531,7 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
     // the window keeps its events meanwhile, D383) and given to the view
     // that asked. A window without a clipboard leaves copy and paste off,
     // quietly: their commands show disabled.
-    async fun clip_with(var self, win: Window) {
+    priv async fun clip_with(var self, win: Window) {
         if self.ui.copy_out.is_none() && self.ui.paste_into <= 0 {
             return
         }
@@ -554,7 +566,7 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
         }
     }
 
-    fun clipboard_failed(var self, e: window.WindowError) {
+    priv fun clipboard_failed(var self, e: window.WindowError) {
         if let Unsupported(_) = e {
             self.ui.scroll.text.clip = false
             self.look_dirty = true

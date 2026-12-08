@@ -25,14 +25,14 @@ const GLYPHS: int = 4000000
 // drawn, MYLA-1379), the text layouts by text, size, width and lines.
 pub struct Painter {
     canvas: Canvas,
-    scale: float,
-    face: Option<font.Font>,
-    bold: Option<font.Font>,
+    priv scale: float,
+    priv face: Option<font.Font>,
+    priv bold: Option<font.Font>,
     // the regular face's glyph cache, then the bold face's when the
     // family has one
-    cache: [GlyphCache],
-    layouts: [(str, float32, float32, int): TextLayout],
-    shadows: [ShadowKey: draw.Mask],
+    priv cache: [GlyphCache],
+    priv layouts: [(str, float32, float32, int): TextLayout],
+    priv shadows: [ShadowKey: draw.Mask],
 }
 
 // A shadow's blurred coverage is kept by its outline, blur and offset in
@@ -348,7 +348,7 @@ pub fun damage(old: [Node], new: [Node], scale: float, w: int, h: int) -> [image
 
 impl Painter {
     // The text layout of a run, kept.
-    fun text_layout(var self, f: font.Font, run: TextRun) -> TextLayout {
+    priv fun text_layout(var self, f: font.Font, run: TextRun) -> TextLayout {
         let k = self.scale
         let px = (run.px * k) as float32
         let wrap = (run.wrap * k + 0.5) as float32
@@ -370,7 +370,7 @@ impl Painter {
 
     // A shadow: its blurred coverage, kept, filled with `c` through the
     // clip (the same pixels as the canvas's `shadow`, MYLA-1218).
-    fun shadow(var self, o: Outline, blur: float, dx: float, dy: float, c: image.Color) {
+    priv fun shadow(var self, o: Outline, blur: float, dx: float, dy: float, c: image.Color) {
         let k = self.scale
         let key = (o.rect.x, o.rect.y, o.rect.width, o.rect.height, o.radius, o.oval, blur, dx, dy, k, self.canvas.width(), self.canvas.height())
         if let Some(m) = self.shadows.get(key) {
@@ -389,7 +389,7 @@ impl Painter {
         self.canvas.fill_mask(m, Paint.Solid(c))
     }
 
-    fun run_op(var self, op: Op) {
+    priv fun run_op(var self, op: Op) {
         let k = self.scale
         match op {
             Fill(o, c) => {
@@ -454,7 +454,7 @@ impl Painter {
         }
     }
 
-    fun run_ops(var self, ops: [Op], region: image.Rect) {
+    priv fun run_ops(var self, ops: [Op], region: image.Rect) {
         let k = self.scale
         // each layer open: whether it was left out (apart from the region,
         // it draws nothing there; a layer begun costs a copy, MYLA-1379)

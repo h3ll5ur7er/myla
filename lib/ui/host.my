@@ -127,6 +127,7 @@ pub async fun serve(listing: str, entries: [Entry]) {
                       theme: p.theme.unwrap_or(light()), own_theme: p.theme.is_some(), width: width, height: height,
                       scale: scale, show: async (x: Shown) => { show_line(x) } }
     let run = p.run
+    let slots = p.slots
     // the lines that came before the first frame count for it (a panel's
     // theme and size, written as it starts the process)
     var input = io.stdin()
@@ -139,7 +140,7 @@ pub async fun serve(listing: str, entries: [Entry]) {
             let reader = await g.spawn(async () => { await read_commands(input, commands, bell) })
         }
         let watcher = await g.spawn(async () => { await watch_parent() })
-        await run(s)
+        await run(s, slots)
         // the reader may wait for input that never comes
         process.exit(0)
     })

@@ -23,20 +23,20 @@ from .overlay import OverlayWorld, overlay_world
 #derive(Eq)
 pub struct Outline {
     rect: Rect,
-    radius: float,
-    oval: bool,
+    priv radius: float,
+    priv oval: bool,
 }
 
 // Text to draw: its size in points, its box, its colour, the width it
 // wraps at and the lines it may take (0: any).
 #derive(Eq)
 pub struct TextRun {
-    text: str,
-    px: float,
-    rect: Rect,
-    color: image.Color,
-    wrap: float,
-    lines: int,
+    priv text: str,
+    priv px: float,
+    priv rect: Rect,
+    priv color: image.Color,
+    priv wrap: float,
+    priv lines: int,
 }
 
 // A drawing operation, in points (the display list). Plain data: two
@@ -97,17 +97,17 @@ pub struct Node {
 // clock's ns), and where the text was last drawn (ui/textfield.my).
 #derive(Eq)
 pub struct FieldState {
-    text: str,
+    priv text: str,
     caret: int,
-    value: str,
+    priv value: str,
     anchor: int,
     scroll: float,
-    since: int64,
+    priv since: int64,
     origin: float,
-    layout: Option<font.TextLayout>,
-    scale: float,
-    dot: float,
-    bitmap: int,
+    priv layout: Option<font.TextLayout>,
+    priv scale: float,
+    priv dot: float,
+    priv bitmap: int,
 }
 
 // A size answered: to whom (a view's fingerprint, or its element's
@@ -131,16 +131,16 @@ struct Answer {
 // frames, the nodes written. `keep` keeps answers across frames (tests
 // compare pictures without it); `frame` counts layouts.
 pub struct Engine {
-    memo: [uint64: Answer],
+    priv memo: [uint64: Answer],
     keep: bool,
-    frame: int,
-    texts: [(str, float, Option<float>, int, float): Size],
-    nodes: [Node],
-    focused: int,
-    fields: [int: FieldState],
-    wake: int64,
-    scroll: ScrollWorld,
-    overlay: OverlayWorld,
+    priv frame: int,
+    priv texts: [(str, float, Option<float>, int, float): Size],
+    priv nodes: [Node],
+    priv focused: int,
+    priv fields: [int: FieldState],
+    priv wake: int64,
+    priv scroll: ScrollWorld,
+    priv overlay: OverlayWorld,
 }
 
 // No time: nothing drawn changes with the clock.
@@ -274,7 +274,7 @@ impl Engine {
 
     // The size of the text `s` in the environment `e`, wrapped at `w`
     // points (None: not wrapped), on the device's pixel grid.
-    fun text_size(var self, s: str, e: Env, w: Option<float>) -> Size {
+    priv fun text_size(var self, s: str, e: Env, w: Option<float>) -> Size {
         let px = e.theme.size_of(e.font) as float
         let k = e.scale
         let key = (s, px, w, e.line_limit, k)
@@ -308,7 +308,7 @@ impl Engine {
     }
 
     // The size `v` answers to `p`, placed where the environment is `e`.
-    fun size_of(var self, v: View, e: Env, p: Proposal) -> Size {
+    priv fun size_of(var self, v: View, e: Env, p: Proposal) -> Size {
         return self.measure(v, v.mods.len(), e, p)
     }
 
@@ -316,7 +316,7 @@ impl Engine {
     // frame per element and proposal, and across frames per fingerprint:
     // a view's (what its size can depend on within it, the matcher's) and
     // its environment's (MYLA-1379). A view with neither isn't kept.
-    fun measure(var self, v: View, n: int, e: Env, p: Proposal) -> Size {
+    priv fun measure(var self, v: View, n: int, e: Env, p: Proposal) -> Size {
         let by_fp = self.keep && v.fp != 0u64
         if !by_fp && v.eid <= 0 {
             return self.size_at(v, n, e, p)
@@ -335,7 +335,7 @@ impl Engine {
     // The memo's key for an answer to `id` in `ev` with `n` modifiers for
     // `p`, and the answer if it is known: from any frame for a
     // fingerprint (`lasting`), else from this one.
-    fun recall(var self, id: uint64, ev: uint64, n: int, p: Proposal, lasting: bool) -> (uint64, Option<Answer>) {
+    priv fun recall(var self, id: uint64, ev: uint64, n: int, p: Proposal, lasting: bool) -> (uint64, Option<Answer>) {
         let w = p_bits(p, true)
         let h = p_bits(p, false)
         let key = hash.new().add_u64(id).add_u64(ev).add_i32(n).add_u64(w).add_u64(h).finish()
@@ -353,7 +353,7 @@ impl Engine {
     }
 
     // The size of `v` with only its first `n` modifiers.
-    fun size_at(var self, v: View, n: int, e: Env, p: Proposal) -> Size {
+    priv fun size_at(var self, v: View, n: int, e: Env, p: Proposal) -> Size {
         if n == 0 {
             return self.kind_size(v, e, p)
         }
@@ -378,7 +378,7 @@ impl Engine {
         }
     }
 
-    fun kind_size(var self, v: View, e: Env, p: Proposal) -> Size {
+    priv fun kind_size(var self, v: View, e: Env, p: Proposal) -> Size {
         let t = e.theme
         match v.kind {
             Empty => { return size(0.0, 0.0) }
@@ -442,7 +442,7 @@ impl Engine {
         }
     }
 
-    fun look_size(var self, look: [View], e: Env, p: Proposal) -> Size {
+    priv fun look_size(var self, look: [View], e: Env, p: Proposal) -> Size {
         if look.len() == 0 {
             return size(0.0, 0.0)
         }
@@ -451,7 +451,7 @@ impl Engine {
 
     // The sizes a stack gives its children for the proposal `p`: space
     // along the axis offered in order of priority, then of flexibility.
-    fun stack_sizes(var self, fp: uint64, spec: StackSpec, kids: [View], e0: Env, p: Proposal) -> [Size] {
+    priv fun stack_sizes(var self, fp: uint64, spec: StackSpec, kids: [View], e0: Env, p: Proposal) -> [Size] {
         // kept by the stack's fingerprint (MYLA-1379): placing asks again
         if self.keep && fp != 0u64 {
             let (key, known) = self.recall(fp, e0.fp, -1, p, true)
@@ -537,7 +537,7 @@ impl Engine {
 
     // `v` placed in `r`, under the node `parent`, seen through `clip`:
     // its node and its descendants' written.
-    fun place(var self, v: View, e: Env, given: Rect, parent: int, depth: int, clip: Rect) {
+    priv fun place(var self, v: View, e: Env, given: Rect, parent: int, depth: int, clip: Rect) {
         let k = e.scale
         let r = given.snapped(k)
         let index = self.nodes.len()
@@ -739,7 +739,7 @@ pub fun lay_out(eng: Engine, v: View, w: float, h: float, e: Env) -> Engine {
 impl Engine {
     // `lay_out` in place: the runtime's engine is its own, so the memo
     // and the worlds it holds aren't copied on their first change.
-    fun lay_out_root(var self, v: View, w: float, h: float, e: Env) {
+    priv fun lay_out_root(var self, v: View, w: float, h: float, e: Env) {
         self.frame += 1
         if !self.keep {
             self.memo = [:]

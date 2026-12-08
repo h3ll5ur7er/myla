@@ -85,15 +85,15 @@ pub struct DropState {
 // ---- the kinds this module adds (`Kind.Dnd`; internal) -------------------
 
 pub struct DragSpec {
-    payload: DragPayload,
-    look: (DragState) -> View,
-    focusable: bool,
+    priv payload: DragPayload,
+    priv look: (DragState) -> View,
+    priv focusable: bool,
 }
 
 pub struct DropSpec {
-    accepts: (DragPayload) -> bool,
-    on_drop: (DragPayload, DropInfo) -> Action,
-    look: (DropState) -> View,
+    priv accepts: (DragPayload) -> bool,
+    priv on_drop: (DragPayload, DropInfo) -> Action,
+    priv look: (DropState) -> View,
 }
 
 pub enum DndKind {
@@ -111,8 +111,8 @@ pub fun dnd_tag(d: DndKind) -> str {
 // A list's reordering (`.reorderable`; internal): the rows' payload kind
 // and the action that moves a row (its key) to an index.
 pub struct Reorder {
-    kind: str,
-    on_move: (str, int) -> Action,
+    priv kind: str,
+    priv on_move: (str, int) -> Action,
 }
 
 // ---- views --------------------------------------------------------------
@@ -200,18 +200,18 @@ pub fun drag_row(r: View, kind: str) -> View {
 // What a draggable is at the last layout: what it carries, its look, the
 // environment it was placed in and its box.
 pub struct SourceInfo {
-    payload: DragPayload,
-    look: (DragState) -> View,
-    env: Env,
-    rect: Rect,
+    priv payload: DragPayload,
+    priv look: (DragState) -> View,
+    priv env: Env,
+    priv rect: Rect,
 }
 
 // What a target is at the last layout: its closures and the list inside it
 // (its element; 0 for none), and for a list's own target, its rows' kind.
 pub struct TargetInfo {
-    accepts: (DragPayload) -> bool,
-    on_drop: (DragPayload, DropInfo) -> Action,
-    list: int,
+    priv accepts: (DragPayload) -> bool,
+    priv on_drop: (DragPayload, DropInfo) -> Action,
+    priv list: int,
 }
 
 // A drag's state, kept with the scroll views' (`ScrollWorld.dnd`) and lent
@@ -225,30 +225,30 @@ pub struct TargetInfo {
 // those the layout under way writes; the list scrolled at its edge and
 // when it last moved.
 pub struct DragWorld {
-    armed: int,
-    ax: float,
-    ay: float,
-    active: bool,
-    keyboard: bool,
-    source: int,
-    payload: DragPayload,
-    lifted: Option<SourceInfo>,
-    gx: float,
-    gy: float,
+    priv armed: int,
+    priv ax: float,
+    priv ay: float,
+    priv active: bool,
+    priv keyboard: bool,
+    priv source: int,
+    priv payload: DragPayload,
+    priv lifted: Option<SourceInfo>,
+    priv gx: float,
+    priv gy: float,
     px: float,
-    py: float,
+    priv py: float,
     over: int,
-    accepted: bool,
-    over_list: int,
-    index: int,
-    order: [int],
-    at: int,
-    sources: [int: SourceInfo],
-    targets: [int: TargetInfo],
-    next_sources: [int: SourceInfo],
-    next_targets: [int: TargetInfo],
-    edge_list: int,
-    edge_t: int64,
+    priv accepted: bool,
+    priv over_list: int,
+    priv index: int,
+    priv order: [int],
+    priv at: int,
+    priv sources: [int: SourceInfo],
+    priv targets: [int: TargetInfo],
+    priv next_sources: [int: SourceInfo],
+    priv next_targets: [int: TargetInfo],
+    priv edge_list: int,
+    priv edge_t: int64,
 }
 
 pub fun drag_world() -> DragWorld {
@@ -273,7 +273,7 @@ const INSET: float = 12.0
 
 impl DragWorld {
     // The drag over: nothing dragged, nothing armed.
-    fun reset(var self) {
+    priv fun reset(var self) {
         self.armed = 0
         self.active = false
         self.keyboard = false
@@ -293,7 +293,7 @@ impl DragWorld {
 
 impl Matcher {
     // A source's or a target's look, from the drag's state.
-    fun dnd_look(self, v: View, eid: int, e: Env) -> View {
+    priv fun dnd_look(self, v: View, eid: int, e: Env) -> View {
         let w = self.scroll.dnd
         match v.kind {
             Dnd(d, _) => {
@@ -329,7 +329,7 @@ pub fun insertion_index(st: ScrollState, h: float, count: int, y: float) -> int 
 }
 
 impl Engine {
-    fun dnd_size(var self, kids: [View], e: Env, p: Proposal) -> Size {
+    priv fun dnd_size(var self, kids: [View], e: Env, p: Proposal) -> Size {
         if kids.len() == 0 {
             return size(0.0, 0.0)
         }
@@ -338,7 +338,7 @@ impl Engine {
 
     // A source or a target placed in `r`, its look under the node `index`:
     // what its node is. Each is noted for the events and the next frame.
-    fun place_dnd(var self, v: View, d: DndKind, kids: [View], e: Env, r: Rect, index: int, depth: int, clip: Rect) -> Part {
+    priv fun place_dnd(var self, v: View, d: DndKind, kids: [View], e: Env, r: Rect, index: int, depth: int, clip: Rect) -> Part {
         let start = self.nodes.len()
         for kid in kids {
             self.place(kid, e, r, index, depth, clip)
@@ -373,7 +373,7 @@ impl Engine {
     // row would go and scrolls while the pointer is near its top or bottom
     // edge (on the frame clock). The list's state and the gap's index (-1:
     // none).
-    fun list_drag(var self, eid: int, spec: ListSpec, given: ScrollState, cur: Rect, k: float, now: int64) -> (ScrollState, int) {
+    priv fun list_drag(var self, eid: int, spec: ListSpec, given: ScrollState, cur: Rect, k: float, now: int64) -> (ScrollState, int) {
         var st = given
         if let Some(ro) = spec.reorder {
             let find = spec.find
@@ -422,7 +422,7 @@ impl Engine {
 
     // The end of a layout (its last line): the sources and targets, the
     // dividers and the trees it noted become the current ones.
-    fun last_pass(var self, e: Env, width: float, height: float) {
+    priv fun last_pass(var self, e: Env, width: float, height: float) {
         self.panes_settled()
         self.scroll.dnd.sources = self.scroll.dnd.next_sources
         self.scroll.dnd.targets = self.scroll.dnd.next_targets
@@ -449,7 +449,7 @@ impl Interaction {
     // A press arms the draggable under it here too, before the layers
     // (which use up a press on what takes no input inside them), and goes
     // on.
-    fun drag_held(var self, nodes: [Node], e: Event, k: float) -> Option<[Action]> {
+    priv fun drag_held(var self, nodes: [Node], e: Event, k: float) -> Option<[Action]> {
         if !self.scroll.dnd.active {
             if let PointerButton(Left, true, px, py) = e {
                 self.scroll.dnd.armed = self.source_at(nodes, px / k, py / k)
@@ -462,7 +462,7 @@ impl Interaction {
     }
 
     // The drag over: nothing dragged, its picture gone.
-    fun drag_over_with(var self) {
+    priv fun drag_over_with(var self) {
         self.scroll.dnd.reset()
         self.overlay.clear_floating()
     }
@@ -471,7 +471,7 @@ impl Interaction {
     // floating views): its look lifted, at the pointer less where it was
     // grabbed (from the keys: in the target, at the row's place in a list),
     // as large as the source, in the source's theme and font.
-    fun lift(var self, nodes: [Node]) {
+    priv fun lift(var self, nodes: [Node]) {
         self.overlay.clear_floating()
         let w = self.scroll.dnd
         let Some(src) = w.lifted else {
@@ -509,7 +509,7 @@ impl Interaction {
 
     // The nodes a drag may start from: within the top layer when one is
     // open (a press outside it closes it or is used up), else all.
-    fun source_bounds(self, n: int) -> (int, int) {
+    priv fun source_bounds(self, n: int) -> (int, int) {
         let top = self.top_layer()
         if top >= 0 {
             let l = self.overlay.layers[top]
@@ -520,7 +520,7 @@ impl Interaction {
 
     // The nodes a drag may drop on: within the top layer when it is modal,
     // else all.
-    fun drag_bounds(self, n: int) -> (int, int) {
+    priv fun drag_bounds(self, n: int) -> (int, int) {
         let top = self.top_layer()
         if top >= 0 && self.overlay.layers[top].modal {
             let l = self.overlay.layers[top]
@@ -533,7 +533,7 @@ impl Interaction {
     // it: a press arms the draggable under it, a move far enough starts the
     // drag, moves and the release while dragging are the drag's, and so
     // are the keys. None: the event goes on to the tree.
-    fun drag_event(var self, nodes: [Node], e: Event, k: float) -> Option<[Action]> {
+    priv fun drag_event(var self, nodes: [Node], e: Event, k: float) -> Option<[Action]> {
         let none: [Action] = []
         match e {
             PointerButton(Left, true, px, py) => {
@@ -589,7 +589,7 @@ impl Interaction {
 
     // The innermost draggable under `(x, y)` points that nothing outside it
     // covers there, or 0.
-    fun source_at(self, nodes: [Node], x: float, y: float) -> int {
+    priv fun source_at(self, nodes: [Node], x: float, y: float) -> int {
         let w = self.scroll.dnd
         let (lo, hi) = self.source_bounds(nodes.len())
         var i = nodes.len()
@@ -609,7 +609,7 @@ impl Interaction {
 
     // Whether the press went to something that drags of its own: a
     // slider, a text field's selection, a scroll bar's thumb.
-    fun holds_its_own_drag(self, nodes: [Node]) -> bool {
+    priv fun holds_its_own_drag(self, nodes: [Node]) -> bool {
         if self.scroll.drag > 0 {
             return true
         }
@@ -625,7 +625,7 @@ impl Interaction {
 
     // The drag of the draggable `eid` started: the press it began with
     // cancelled, so the control pressed doesn't fire.
-    fun drag_start(var self, nodes: [Node], eid: int, keys: bool) {
+    priv fun drag_start(var self, nodes: [Node], eid: int, keys: bool) {
         var w = self.scroll.dnd
         let Some(src) = w.sources.get(eid) else {
             return
@@ -657,7 +657,7 @@ impl Interaction {
     // The target under `(x, y)` points: the innermost that takes the
     // payload, else the innermost there (refusing); never the source or
     // one inside it. Its element, whether it takes it, its list.
-    fun target_at(self, nodes: [Node], x: float, y: float) -> (int, bool, int) {
+    priv fun target_at(self, nodes: [Node], x: float, y: float) -> (int, bool, int) {
         let w = self.scroll.dnd
         let si = find(nodes, w.source)
         let send = if si >= 0 { nodes[si].end } else { -1 }
@@ -690,7 +690,7 @@ impl Interaction {
     }
 
     // The index a row would take at `y` in the list `list`, or -1.
-    fun index_in(self, list: int, y: float) -> int {
+    priv fun index_in(self, list: int, y: float) -> int {
         let Some(st) = self.scroll.states.get(list) else {
             return -1
         }
@@ -700,7 +700,7 @@ impl Interaction {
         return insertion_at(self.scroll, list, info, st, y)
     }
 
-    fun drag_move(var self, nodes: [Node], x: float, y: float) {
+    priv fun drag_move(var self, nodes: [Node], x: float, y: float) {
         let (over, ok, list) = self.target_at(nodes, x, y)
         self.scroll.dnd.over = over
         self.scroll.dnd.accepted = ok
@@ -712,7 +712,7 @@ impl Interaction {
 
     // The release at `(x, y)`: the drop's action if the target there takes
     // the payload; nothing otherwise. The drag is over either way.
-    fun drag_drop(var self, nodes: [Node], x: float, y: float) -> [Action] {
+    priv fun drag_drop(var self, nodes: [Node], x: float, y: float) -> [Action] {
         var acts: [Action] = []
         if x >= 0.0 && y >= 0.0 {
             self.drag_move(nodes, x, y)
@@ -724,7 +724,7 @@ impl Interaction {
     }
 
     // The drop's action on the target the drag is over, if it takes it.
-    fun dropped(self, nodes: [Node], x: float, y: float) -> [Action] {
+    priv fun dropped(self, nodes: [Node], x: float, y: float) -> [Action] {
         let w = self.scroll.dnd
         if w.over == 0 || !w.accepted {
             return []
@@ -743,7 +743,7 @@ impl Interaction {
 
     // A key during a drag, or Space on a focused draggable (or on a
     // focused reorderable list, its selected row). None: not the drag's.
-    fun drag_key(var self, nodes: [Node], key: Key) -> Option<[Action]> {
+    priv fun drag_key(var self, nodes: [Node], key: Key) -> Option<[Action]> {
         let none: [Action] = []
         let w = self.scroll.dnd
         if w.active {
@@ -827,7 +827,7 @@ impl Interaction {
 
     // The targets in the order they are drawn, for the keys; the one at
     // first is `start` if given, else the innermost around the source.
-    fun keyboard_targets(var self, nodes: [Node], si: int, start: int) {
+    priv fun keyboard_targets(var self, nodes: [Node], si: int, start: int) {
         let w = self.scroll.dnd
         let send = if si >= 0 { nodes[si].end } else { -1 }
         var order: [int] = []
@@ -850,7 +850,7 @@ impl Interaction {
 
     // The keys' drag aimed at the target `at` of the order (a row's index
     // `index` in its list; -1: the list's start).
-    fun aim(var self, at: int, index: int) {
+    priv fun aim(var self, at: int, index: int) {
         let w = self.scroll.dnd
         if w.order.len() == 0 {
             return
@@ -870,7 +870,7 @@ impl Interaction {
 
     // An arrow during a drag from the keys: up and down move the row's
     // place in a list, else (and left and right) the target.
-    fun drag_step(var self, nodes: [Node], key: Key) {
+    priv fun drag_step(var self, nodes: [Node], key: Key) {
         let w = self.scroll.dnd
         let n = w.order.len()
         if n == 0 {

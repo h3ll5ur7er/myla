@@ -43,17 +43,17 @@ from .fonts import is_monospaced
 // box in points.
 #derive(Eq)
 pub struct GlyphRun {
-    text: str,
+    priv text: str,
     layout: font.TextLayout,
-    x: float,
+    priv x: float,
     y: float,
-    scale: float,
-    color: image.Color,
-    face: int,
-    bold: float,
-    slant: float,
-    width: float,
-    height: float,
+    priv scale: float,
+    priv color: image.Color,
+    priv face: int,
+    priv bold: float,
+    priv slant: float,
+    priv width: float,
+    priv height: float,
 }
 
 pub fun glyph_run(text: str, l: font.TextLayout, x: float, y: float, k: float, c: image.Color) -> GlyphRun {
@@ -87,7 +87,7 @@ impl Painter {
     // A glyph run painted: through the glyph cache, again `bold` pixels on
     // for a bold run, and an italic's outlines sheared and filled one by
     // one (not cached: about 12 µs a glyph).
-    fun paint_glyphs(var self, g: GlyphRun) {
+    priv fun paint_glyphs(var self, g: GlyphRun) {
         let k = self.scale
         let x = (g.x * k) as float32
         let y = (g.y * k) as float32
@@ -232,12 +232,12 @@ impl Span {
 // its page's document (`row`, `para`: a selection's positions, 0 and 0
 // for a paragraph alone) and whether it can be selected.
 pub struct ParaSpec {
-    spans: [Span],
-    on_link: (str) -> Action,
-    hovered: int,
-    row: int,
-    para: int,
-    selectable: bool,
+    priv spans: [Span],
+    priv on_link: (str) -> Action,
+    priv hovered: int,
+    priv row: int,
+    priv para: int,
+    priv selectable: bool,
 }
 
 pub fun ignore_link(target: str) -> Action {
@@ -286,10 +286,10 @@ pub fun rich_tag(r: RichPart) -> str {
 #derive(Eq)
 pub struct Piece {
     span: int,
-    start: int,
-    end: int,
-    x: float,
-    width: float,
+    priv start: int,
+    priv end: int,
+    priv x: float,
+    priv width: float,
 }
 
 // A line: its pieces, its top and baseline from the paragraph's top, its
@@ -297,17 +297,17 @@ pub struct Piece {
 #derive(Eq)
 pub struct ParaLine {
     pieces: [Piece],
-    top: float,
-    baseline: float,
+    priv top: float,
+    priv baseline: float,
     height: float,
-    width: float,
+    priv width: float,
 }
 
 #derive(Eq)
 pub struct ParaLayout {
     lines: [ParaLine],
-    width: float,
-    height: float,
+    priv width: float,
+    priv height: float,
 }
 
 const BIG: float = 1000000000.0
@@ -453,13 +453,13 @@ impl Breaker {
 
 // What placing a rich text part gives its node (internal).
 pub struct RichPlaced {
-    pre: [Op],
-    post: [Op],
-    role: Role,
-    label: str,
-    value: str,
-    handler: Handler,
-    focusable: bool,
+    priv pre: [Op],
+    priv post: [Op],
+    priv role: Role,
+    priv label: str,
+    priv value: str,
+    priv handler: Handler,
+    priv focusable: bool,
 }
 
 fun plain_part(role: Role) -> RichPlaced {
@@ -474,7 +474,7 @@ impl Engine {
     // A span's text (or a piece of it) laid out, kept: in the bold face
     // for a bold span when the family has one, with its ligatures for code
     // (`ligatures_on`).
-    fun run_layout(var self, text: str, px: float, sp: Span, e: Env) -> font.TextLayout {
+    priv fun run_layout(var self, text: str, px: float, sp: Span, e: Env) -> font.TextLayout {
         let real = sp.bold && e.faces.bold.is_some()
         var face = if real { e.faces.bold } else { e.face }
         let liga = ligatures_on(e, sp.code)
@@ -586,7 +586,7 @@ impl Engine {
     // A paragraph (the node `index`, element `eid`) in `r`: its pieces'
     // drawing, its links' nodes, its part of its scope's selection (behind
     // the glyphs); where its text is kept for the events.
-    fun place_para(var self, eid: int, spec: ParaSpec, kids: [View], e: Env, r: Rect, index: int, depth: int, clip: Rect) -> RichPlaced {
+    priv fun place_para(var self, eid: int, spec: ParaSpec, kids: [View], e: Env, r: Rect, index: int, depth: int, clip: Rect) -> RichPlaced {
         let pl = self.para_layout(spec.spans, e, Some(r.width))
         let k = e.scale
         let th = e.theme
@@ -729,23 +729,23 @@ impl Engine {
 // of one height is `list`; this is the one of measured heights
 // (MYLA-1226 can build on it).
 pub struct RowsSpec {
-    count: int,
-    build: (int) -> View,
-    estimate: (int, float) -> float,
-    key: str,
-    spacing: int,
-    first: int,
+    priv count: int,
+    priv build: (int) -> View,
+    priv estimate: (int, float) -> float,
+    priv key: str,
+    priv spacing: int,
+    priv first: int,
     // the rows' text, for a selection across them (a `markdown` page's;
     // None: each paragraph inside is a selection of its own)
-    doc: Option<DocText>,
+    priv doc: Option<DocText>,
 }
 
 // What rows of measured heights keep by element (internal): the heights
 // measured (-1: not yet), at the width `width`, for the rows `key`.
 pub struct DocState {
-    key: str,
-    width: float,
-    heights: [float],
+    priv key: str,
+    priv width: float,
+    priv heights: [float],
 }
 
 // `count` rows, each `build(i)`, scrolling vertically, of which only those
@@ -818,10 +818,10 @@ impl DocState {
 // the header), the columns' alignment (-1 left, 0 centre, 1 right), and
 // what it is (`key`: its widths are kept by it).
 pub struct TableSpec {
-    key: str,
-    cells: [[[Span]]],
-    aligns: [int],
-    on_link: (str) -> Action,
+    priv key: str,
+    priv cells: [[[Span]]],
+    priv aligns: [int],
+    priv on_link: (str) -> Action,
 }
 
 // A cell's padding across and down, a column's least width, in points.
@@ -876,7 +876,7 @@ pub fun table_row(spec: TableSpec, row: int, doc_row: int = 0, first: int = 0) -
 
 impl Engine {
     // A table's columns' widths within `w` points, kept by the table.
-    fun table_widths(var self, spec: TableSpec, e: Env, w: float) -> [float] {
+    priv fun table_widths(var self, spec: TableSpec, e: Env, w: float) -> [float] {
         let key = f"{spec.key}|{w}|{e.scale}"
         if let Some(known) = self.scroll.text.tables.get(key) {
             return known
@@ -901,7 +901,7 @@ impl Engine {
 
     // ---- the parts' sizes and places ----------------------------------------
 
-    fun rich_size(var self, r: RichPart, kids: [View], e: Env, p: Proposal) -> Size {
+    priv fun rich_size(var self, r: RichPart, kids: [View], e: Env, p: Proposal) -> Size {
         match r {
             Para(spec) => {
                 let pl = self.para_layout(spec.spans, e, p.width)
@@ -940,7 +940,7 @@ impl Engine {
         }
     }
 
-    fun place_rich(var self, v: View, r: RichPart, kids: [View], e: Env, cur: Rect, index: int, depth: int, clip: Rect) -> RichPlaced {
+    priv fun place_rich(var self, v: View, r: RichPart, kids: [View], e: Env, cur: Rect, index: int, depth: int, clip: Rect) -> RichPlaced {
         match r {
             Para(spec) => { return self.place_para(v.eid, spec, kids, e, cur, index, depth, clip) }
             Rows(spec) => { return self.place_rows(v.eid, spec, kids, e, cur, index, depth, clip) }
@@ -978,7 +978,7 @@ impl Engine {
     // measured at its width, the first row shown kept where it was while
     // the rows above it are measured, the rows placed, the content's height
     // the heights measured and the others estimated.
-    fun place_rows(var self, eid: int, spec: RowsSpec, kids: [View], e: Env, cur: Rect, index: int, depth: int, clip: Rect) -> RichPlaced {
+    priv fun place_rows(var self, eid: int, spec: RowsSpec, kids: [View], e: Env, cur: Rect, index: int, depth: int, clip: Rect) -> RichPlaced {
         let k = e.scale
         var st = match self.scroll.text.docs.get(eid) {
             Some(known) => known
@@ -1047,7 +1047,7 @@ impl Matcher {
     // A rich text part (element `eid`): a paragraph gets a node for each
     // piece of its links and learns which link the pointer is over; rows
     // get the rows their viewport shows.
-    fun rich_resolve(self, v: View, r: RichPart, eid: int, e: Env) -> View {
+    priv fun rich_resolve(self, v: View, r: RichPart, eid: int, e: Env) -> View {
         match r {
             Para(spec) => {
                 var kids: [View] = []
@@ -1136,9 +1136,9 @@ impl View {
 // offset `at` in that paragraph's text (at a grapheme cluster's start).
 #derive(Eq)
 pub struct TextPos {
-    row: int,
-    para: int,
-    at: int,
+    priv row: int,
+    priv para: int,
+    priv at: int,
 }
 
 impl Format for TextPos {
@@ -1169,11 +1169,11 @@ fun pos_ordered(a: TextPos, b: TextPos) -> (TextPos, TextPos) {
 // selected (`lo` to `hi`).
 #derive(Eq)
 pub struct RichSel {
-    anchor: TextPos,
-    caret: TextPos,
-    by: int,
-    lo: TextPos,
-    hi: TextPos,
+    priv anchor: TextPos,
+    priv caret: TextPos,
+    priv by: int,
+    priv lo: TextPos,
+    priv hi: TextPos,
 }
 
 fun sel_of(a: TextPos, b: TextPos, by: int) -> RichSel {
@@ -1186,28 +1186,28 @@ fun sel_of(a: TextPos, b: TextPos, by: int) -> RichSel {
 // paragraph before (a line break; a tab between a table's cells) and its
 // text (its spans' texts joined, as `paragraph_at` was given them).
 pub struct DocText {
-    count: int,
-    paras: (int) -> [(str, str)],
+    priv count: int,
+    priv paras: (int) -> [(str, str)],
 }
 
 // A piece of a placed paragraph's line: bytes `start` to `end` of the
 // paragraph's text, at `x` window points, `width` wide, laid out as
 // `layout` (at the device's scale; its offsets from `start`).
 pub struct PlacedPiece {
-    start: int,
-    end: int,
-    x: float,
-    width: float,
-    layout: font.TextLayout,
+    priv start: int,
+    priv end: int,
+    priv x: float,
+    priv width: float,
+    priv layout: font.TextLayout,
 }
 
 // A placed line: its top and height (window points), the bytes it holds.
 pub struct PlacedLine {
-    top: float,
-    height: float,
-    start: int,
-    end: int,
-    pieces: [PlacedPiece],
+    priv top: float,
+    priv height: float,
+    priv start: int,
+    priv end: int,
+    priv pieces: [PlacedPiece],
 }
 
 // A paragraph as the last layout placed it (internal): its scope (the
@@ -1215,14 +1215,14 @@ pub struct PlacedLine {
 // the scope's document, its text, its box and lines, the scale, and
 // whether it can be selected.
 pub struct ParaPlaced {
-    scope: int,
-    row: int,
-    para: int,
-    text: str,
-    rect: Rect,
-    lines: [PlacedLine],
-    scale: float,
-    selectable: bool,
+    priv scope: int,
+    priv row: int,
+    priv para: int,
+    priv text: str,
+    priv rect: Rect,
+    priv lines: [PlacedLine],
+    priv scale: float,
+    priv selectable: bool,
 }
 
 // Where the line after the one that ended at `at` starts: after the line
@@ -1249,7 +1249,7 @@ fun char_cut(t: str, at: int) -> int {
 }
 
 impl ParaPlaced {
-    fun pos(self, at: int) -> TextPos {
+    priv fun pos(self, at: int) -> TextPos {
         return TextPos { row: self.row, para: self.para, at: at }
     }
 
@@ -1257,7 +1257,7 @@ impl ParaPlaced {
     // paragraph its start, below it its end, else on the line there the
     // nearer side of the character under it (before a line, its start;
     // after it, its end).
-    fun offset_at(self, x: float, y: float) -> int {
+    priv fun offset_at(self, x: float, y: float) -> int {
         if self.lines.len() == 0 || y < self.rect.y {
             return 0
         }
@@ -1282,7 +1282,7 @@ impl ParaPlaced {
 
     // Where the caret before byte `at` of the line `l` stands, x in window
     // points.
-    fun x_of(self, l: PlacedLine, at: int) -> float {
+    priv fun x_of(self, l: PlacedLine, at: int) -> float {
         for p in l.pieces {
             if at >= p.start && at <= p.end {
                 let (cx, _, _) = p.layout.caret(at - p.start)
@@ -1299,7 +1299,7 @@ impl ParaPlaced {
     // How far `(x, y)` is from the paragraph's box (across counting less
     // than down, so that the paragraph beside a point wins over the one
     // above it).
-    fun distance(self, x: float, y: float) -> float {
+    priv fun distance(self, x: float, y: float) -> float {
         let r = self.rect
         let dx = (r.x - x).max(0.0).max(x - r.max_x())
         let dy = (r.y - y).max(0.0).max(y - r.max_y())
@@ -1391,7 +1391,7 @@ impl TextWorld {
     // The text the selection kept by `scope` holds (`short`: its first
     // 1,000 bytes, as the semantic tree shows it): from the page's document
     // for a page, rows not built included, else the paragraph's own.
-    fun selected_text(self, scope: int, short: bool) -> str {
+    priv fun selected_text(self, scope: int, short: bool) -> str {
         let Some(s) = self.sels.get(scope) else {
             return ""
         }
@@ -1409,7 +1409,7 @@ impl TextWorld {
     }
 
     // All of the scope's document selected.
-    fun select_all(var self, scope: int) {
+    priv fun select_all(var self, scope: int) {
         var end = TextPos { row: 0, para: 0, at: 0 }
         if let Some(d) = self.texts.get(scope) {
             end = doc_end(d)
@@ -1445,7 +1445,7 @@ const SELECT_SLOP: float = 4.0
 impl Interaction {
     // The topmost paragraph that can be selected under `(x, y)` points, as
     // its node's index, or -1.
-    fun para_under(self, nodes: [Node], x: float, y: float) -> int {
+    priv fun para_under(self, nodes: [Node], x: float, y: float) -> int {
         var i = nodes.len()
         while i > 0 {
             i -= 1
@@ -1464,7 +1464,7 @@ impl Interaction {
 
     // The place in the document of `scope` nearest `(x, y)` points, among
     // its paragraphs placed now, and that paragraph's text.
-    fun nearest_in(self, nodes: [Node], scope: int, x: float, y: float) -> Option<(TextPos, str)> {
+    priv fun nearest_in(self, nodes: [Node], scope: int, x: float, y: float) -> Option<(TextPos, str)> {
         var best: Option<ParaPlaced> = None
         var bd = BIG
         for n in nodes {
@@ -1488,7 +1488,7 @@ impl Interaction {
     }
 
     // The selection of another scope gone, `scope`'s set to `s` and active.
-    fun put_sel(var self, scope: int, s: RichSel) {
+    priv fun put_sel(var self, scope: int, s: RichSel) {
         let was = self.scroll.text.active
         if was != 0 && was != scope {
             self.scroll.text.sels.remove(was)
@@ -1502,7 +1502,7 @@ impl Interaction {
     // selection extended to it), a word on a double click, the paragraph on
     // a triple click. A page takes the focus (ctrl+a and its keys); a
     // paragraph alone takes it from where it was.
-    fun select_press(var self, nodes: [Node], p: ParaPlaced, at: TextPos) {
+    priv fun select_press(var self, nodes: [Node], p: ParaPlaced, at: TextPos) {
         let scope = p.scope
         let shift = self.shift || self.scroll.mods.shift
         var s = sel_of(at, at, 1)
@@ -1527,7 +1527,7 @@ impl Interaction {
     // The selection of `scope` drawn out to `to` in a paragraph whose text
     // is `t`: by clusters, or by words or paragraphs from what the double
     // or triple click selected.
-    fun select_to(var self, scope: int, to: TextPos, t: str) {
+    priv fun select_to(var self, scope: int, to: TextPos, t: str) {
         let Some(old) = self.scroll.text.sels.get(scope) else {
             return
         }
@@ -1554,7 +1554,7 @@ impl Interaction {
 
     // The active selection dropped by a press on the node `h` (-1: none)
     // that doesn't keep it.
-    fun drop_selection(var self, nodes: [Node], h: int) {
+    priv fun drop_selection(var self, nodes: [Node], h: int) {
         let scope = self.scroll.text.active
         if scope == 0 || (h >= 0 && keeps_selection(nodes[h].handler)) {
             return
@@ -1570,7 +1570,7 @@ impl Interaction {
     // that follows; a press on a link fires it unless the pointer moves,
     // which selects; ctrl+a in the focused page (or with nothing focused)
     // selects its whole document. None: the event goes on.
-    fun rich_event(var self, nodes: [Node], e: Event, k: float) -> Option<[Action]> {
+    priv fun rich_event(var self, nodes: [Node], e: Event, k: float) -> Option<[Action]> {
         let none: [Action] = []
         match e {
             PointerButton(Left, true, px, py) => {
@@ -1680,7 +1680,7 @@ impl Interaction {
 
     // The text of rich text selected now: the active selection's (what a
     // copy takes), its whole text.
-    fun rich_selected(self) -> str {
+    priv fun rich_selected(self) -> str {
         return self.scroll.text.selected_text(self.scroll.text.active, false)
     }
 }

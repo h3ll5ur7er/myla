@@ -38,21 +38,21 @@ pub struct Chord {
 // A shortcut as a view holds it (internal): its text, its chord (None:
 // the text isn't one), its action.
 pub struct Shortcut {
-    text: str,
-    chord: Option<Chord>,
-    action: Action,
+    priv text: str,
+    priv chord: Option<Chord>,
+    priv action: Action,
 }
 
 // A shortcut as a layout found it (internal): how deep its view is (a
 // layer's views deeper than the tree's), the layer it is in (-1: the
 // tree), whether its view is disabled.
 pub struct KeyEntry {
-    text: str,
-    chord: Option<Chord>,
-    action: Action,
-    depth: int,
-    layer: int,
-    disabled: bool,
+    priv text: str,
+    priv chord: Option<Chord>,
+    priv action: Action,
+    priv depth: int,
+    priv layer: int,
+    priv disabled: bool,
 }
 
 // A command: what the window's table, a menu and the command palette
@@ -330,7 +330,7 @@ const LAYER_DEPTH: int = 100000
 impl Engine {
     // The shortcuts `list` of a view at `depth`, where the environment is
     // `e`, registered for the keys.
-    fun register_keys(var self, list: [Shortcut], e: Env, depth: int) {
+    priv fun register_keys(var self, list: [Shortcut], e: Env, depth: int) {
         let layer = self.overlay.placing
         for s in list {
             self.overlay.next_keys.push(KeyEntry { text: s.text, chord: s.chord, action: s.action,
@@ -387,7 +387,7 @@ impl Interaction {
     // The action of the shortcut the key `k` with `m` held is, unless the
     // focused element takes it itself; only the top layer's while it is
     // modal (`top` its index, -1: none).
-    fun shortcut_for(self, nodes: [Node], k: Key, m: Modifiers, top: int) -> Option<[Action]> {
+    priv fun shortcut_for(self, nodes: [Node], k: Key, m: Modifiers, top: int) -> Option<[Action]> {
         let fi = find(nodes, self.marks.focused)
         if fi >= 0 && !nodes[fi].disabled && takes_own(nodes[fi].handler, k, m) {
             return None

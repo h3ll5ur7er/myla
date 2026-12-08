@@ -53,17 +53,6 @@ fun app_of(n: int, shown: bool) -> ui.TestApp<Rows, FMsg, ()> {
     return ui.test(Rows { count: n, shown: shown }, ()).size(220, 240)
 }
 
-// The keys of `m` that aren't in `live`.
-fun gone_in<V>(m: [int: V], live: [int: bool]) -> int {
-    var n = 0
-    for k in m.keys() {
-        if !live.contains(k) {
-            n += 1
-        }
-    }
-    return n
-}
-
 // How many entries of the maps kept by element belong to elements the
 // last match didn't make.
 fun gone(a: ui.TestApp<Rows, FMsg, ()>) -> int {
@@ -73,14 +62,13 @@ fun gone(a: ui.TestApp<Rows, FMsg, ()>) -> int {
     for e in eids(app.rt.element) {
         live[e] = true
     }
-    let u = app.rt.ui
-    let s = u.scroll
-    return gone_in(u.fields, live) + gone_in(s.states, live) + gone_in(s.lists, live) + gone_in(s.picks, live) +
-        gone_in(s.heights, live) + gone_in(s.text.areas, live) + gone_in(s.text.docs, live) + gone_in(s.text.link_owner, live) +
-        gone_in(s.text.placed, live) + gone_in(s.text.doubles, live) + gone_in(s.text.sels, live) + gone_in(s.text.texts, live) +
-        gone_in(s.text.can, live) + gone_in(s.text.cursors, live) + gone_in(s.panes.splits, live) + gone_in(s.panes.grips, live) +
-        gone_in(s.panes.trees, live) + gone_in(s.panes.expanded, live) + gone_in(s.dnd.sources, live) + gone_in(s.dnd.targets, live) +
-        gone_in(u.overlay.open, live) + gone_in(u.overlay.triggers, live)
+    var n = 0
+    for e in app.rt.ui.kept_elements() {
+        if !live.contains(e) {
+            n += 1
+        }
+    }
+    return n
 }
 
 fun fields(a: ui.TestApp<Rows, FMsg, ()>) -> int {

@@ -47,6 +47,7 @@ from .controls import Part, part, bordered
 from .menu import MenuSpec, ItemSpec, GlyphShape, Opened, is_menu_key, type_ahead, TYPE_AHEAD_NS
 from .shortcuts import Shortcut, KeyEntry
 from .palette import PaletteSpec
+from .local import is_local_tag
 
 // Where an overlay goes: below, above or beside its anchor (flipped to the
 // other side where it doesn't fit), at the window's centre, or at the top
@@ -63,13 +64,13 @@ pub enum LayerKind { Popover, Dialog, Sheet, Alert, Palette, Menu, Tooltip }
 // focused when it opens ("": the first element that takes focus), and
 // what Escape and Enter do when not the dismissal and the focused button.
 pub struct Presented {
-    kind: LayerKind,
-    dismiss: Action,
-    placement: Placement,
-    modal: bool,
-    initial: str,
-    cancel: Option<Action>,
-    accept: Option<Action>,
+    priv kind: LayerKind,
+    priv dismiss: Action,
+    priv placement: Placement,
+    priv modal: bool,
+    priv initial: str,
+    priv cancel: Option<Action>,
+    priv accept: Option<Action>,
 }
 
 // A layer view's settings (internal; the functions and modifiers make
@@ -89,41 +90,41 @@ pub enum LayerSpec {
 // one; `content` its content's root), its box, how it is dismissed, the
 // element focused before it opened, and its elements.
 pub struct LayerInfo {
-    eid: int,
-    kind: LayerKind,
-    start: int,
-    end: int,
-    content: int,
-    modal: bool,
-    rect: Rect,
-    dismiss: Option<Action>,
-    cancel: Option<Action>,
-    accept: Option<Action>,
-    return_to: int,
-    eids: [int],
-    initial: str,
+    priv eid: int,
+    priv kind: LayerKind,
+    priv start: int,
+    priv end: int,
+    priv content: int,
+    priv modal: bool,
+    priv rect: Rect,
+    priv dismiss: Option<Action>,
+    priv cancel: Option<Action>,
+    priv accept: Option<Action>,
+    priv return_to: int,
+    priv eids: [int],
+    priv initial: str,
 }
 
 // A layer's content waiting to be placed after the tree (internal).
 pub struct Pending {
-    eid: int,
-    kind: LayerKind,
-    content: View,
-    env: Env,
-    anchor: Rect,
-    placement: Placement,
-    modal: bool,
-    dismiss: Option<Action>,
-    cancel: Option<Action>,
-    accept: Option<Action>,
-    initial: str,
+    priv eid: int,
+    priv kind: LayerKind,
+    priv content: View,
+    priv env: Env,
+    priv anchor: Rect,
+    priv placement: Placement,
+    priv modal: bool,
+    priv dismiss: Option<Action>,
+    priv cancel: Option<Action>,
+    priv accept: Option<Action>,
+    priv initial: str,
 }
 
 // A view painted above everything at a point, taking no input (internal).
 pub struct Floating {
-    view: View,
-    x: float,
-    y: float,
+    priv view: View,
+    priv x: float,
+    priv y: float,
 }
 
 // The layers' state, kept by the interaction and lent to the layout each
@@ -142,40 +143,45 @@ pub struct Floating {
 // while one is made), the one the pointer rests on (0: none), since when
 // (the frame clock's ns) and where.
 pub struct OverlayWorld {
-    layers: [LayerInfo],
-    pending: [Pending],
-    refocus: int,
-    floating: [Floating],
-    px: float,
-    py: float,
-    inside: bool,
-    swallow: bool,
-    open: [int: Opened],
-    triggers: [int: int],
-    contexts: [(int, int)],
-    next_triggers: [int: int],
-    next_contexts: [(int, int)],
-    typed: str,
-    typed_at: int64,
-    keys: [KeyEntry],
-    next_keys: [KeyEntry],
-    placing: int,
-    query: str,
-    picked: int,
-    found: int,
-    tips: [(int, int)],
-    next_tips: [(int, int)],
-    tip: int,
-    tip_since: int64,
-    tip_x: float,
-    tip_y: float,
+    priv layers: [LayerInfo],
+    priv pending: [Pending],
+    priv refocus: int,
+    priv floating: [Floating],
+    priv px: float,
+    priv py: float,
+    priv inside: bool,
+    priv swallow: bool,
+    priv open: [int: Opened],
+    priv triggers: [int: int],
+    priv contexts: [(int, int)],
+    priv next_triggers: [int: int],
+    priv next_contexts: [(int, int)],
+    priv typed: str,
+    priv typed_at: int64,
+    priv keys: [KeyEntry],
+    priv next_keys: [KeyEntry],
+    priv placing: int,
+    priv query: str,
+    priv picked: int,
+    priv found: int,
+    priv tips: [(int, int)],
+    priv next_tips: [(int, int)],
+    priv tip: int,
+    priv tip_since: int64,
+    priv tip_x: float,
+    priv tip_y: float,
+    // `.focused(b)`'s views (MYLA-1478) by element: the binding's value
+    // and its writes of true and false, of the last layout (`next_binds`
+    // while one is made)
+    priv binds: [int: (bool, Action, Action)],
+    priv next_binds: [int: (bool, Action, Action)],
 }
 
 pub fun overlay_world() -> OverlayWorld {
     return OverlayWorld { layers: [], pending: [], refocus: -1, floating: [], px: -1.0, py: -1.0, inside: false, swallow: false,
                           open: [:], triggers: [:], contexts: [], next_triggers: [:], next_contexts: [], typed: "", typed_at: 0i64,
                           keys: [], next_keys: [], placing: -1, query: "", picked: 0, found: 0,
-                          tips: [], next_tips: [], tip: 0, tip_since: 0i64, tip_x: 0.0, tip_y: 0.0 }
+                          tips: [], next_tips: [], tip: 0, tip_since: 0i64, tip_x: 0.0, tip_y: 0.0, binds: [:], next_binds: [:] }
 }
 
 // How far a layer stays from the window's edges, and from its anchor.
@@ -193,7 +199,7 @@ impl OverlayWorld {
         self.floating.push(Floating { view: v, x: x, y: y })
     }
 
-    fun clear_floating(var self) {
+    priv fun clear_floating(var self) {
         self.floating = []
     }
 }
@@ -208,9 +214,12 @@ pub fun then(a: Action, b: Action) -> Action {
     } }
 }
 
-// The children as one view: the one, or a stack of them.
+// The children as one view: the one, or a stack of them. A slot alone
+// (`local`) goes in a stack too (MYLA-1500): the layout gives a layer's
+// content root the layer's role and tag, and a slot's node keeps its own
+// tag, by which the test driver finds it (`TestApp.local`, `set_local`).
 fun one(kids: [View], spacing: int) -> View {
-    if kids.len() == 1 {
+    if kids.len() == 1 && !is_local_tag(kids[0].tag()) {
         return kids[0]
     }
     return vstack(spacing: spacing, children: kids)
@@ -322,7 +331,7 @@ impl View {
 impl Matcher {
     // A tooltip's anchor, with its tip once the pointer has rested on it
     // long enough; until then the clock is asked to wake the tree then.
-    fun tip_view(var self, v: View, s: str, eid: int, e: Env) -> View {
+    priv fun tip_view(var self, v: View, s: str, eid: int, e: Env) -> View {
         let kids = v.children()
         if self.overlay.tip != eid || kids.len() == 0 {
             return v
@@ -410,7 +419,7 @@ pub fun layer_text(s: LayerSpec, kids: [View]) -> str {
 impl Matcher {
     // A layer view `v` of the element `eid`, where the environment inside
     // it is `e`: a closed menu without its content, an item with its look.
-    fun layer_view(var self, v: View, spec: LayerSpec, eid: int, e: Env) -> View {
+    priv fun layer_view(var self, v: View, spec: LayerSpec, eid: int, e: Env) -> View {
         return match spec {
             Present(_) | Keys(_) => v
             Palette(ps) => self.palette_view(v, ps)
@@ -480,7 +489,7 @@ pub fun placed(pl: Placement, a: Rect, s: Size, w: Rect) -> Rect {
 
 impl Engine {
     // A layer view's size: its anchor's.
-    fun layer_size(var self, spec: LayerSpec, kids: [View], e: Env, p: Proposal) -> Size {
+    priv fun layer_size(var self, spec: LayerSpec, kids: [View], e: Env, p: Proposal) -> Size {
         if let Glyph(_) = spec {
             return self.glyph_size(p)
         }
@@ -492,7 +501,7 @@ impl Engine {
 
     // A layer view `v` (the node `index`) placed in `r`: its anchor in the
     // flow, its content kept to be placed after the tree.
-    fun place_layer_view(var self, v: View, spec: LayerSpec, kids: [View], e: Env, r: Rect, index: int, depth: int, clip: Rect) -> Part {
+    priv fun place_layer_view(var self, v: View, spec: LayerSpec, kids: [View], e: Env, r: Rect, index: int, depth: int, clip: Rect) -> Part {
         match spec {
             Present(p) => {
                 if kids.len() > 0 {
@@ -530,7 +539,7 @@ impl Engine {
     // A layer's content kept to be placed after the tree (internal):
     // `initial` the label focused when it opens ("": the first that takes
     // focus, "-": none).
-    fun queue_layer(var self, eid: int, kind: LayerKind, content: View, e: Env, anchor: Rect, placement: Placement, modal: bool,
+    priv fun queue_layer(var self, eid: int, kind: LayerKind, content: View, e: Env, anchor: Rect, placement: Placement, modal: bool,
                     dismiss: Option<Action>, cancel: Option<Action>, accept: Option<Action>, initial: str) {
         self.overlay.pending.push(Pending { eid: eid, kind: kind, content: content, env: e, anchor: anchor, placement: placement,
                                             modal: modal, dismiss: dismiss, cancel: cancel, accept: accept, initial: initial })
@@ -540,7 +549,7 @@ impl Engine {
     // by `h` points, each above the one before (one opened inside another
     // comes after it), then the floating views; focus moved into a layer
     // that opened, back from one that closed.
-    fun place_layers(var self, e: Env, w: float, h: float) {
+    priv fun place_layers(var self, e: Env, w: float, h: float) {
         let window = rect(0.0, 0.0, w, h)
         let old = self.overlay.layers
         var layers: [LayerInfo] = []
@@ -628,6 +637,11 @@ impl Engine {
                 }
             }
         }
+        if refocus < 0 {
+            refocus = self.bound_focus(layers)
+        }
+        self.overlay.binds = self.overlay.next_binds
+        self.overlay.next_binds = [:]
         self.overlay.layers = layers
         if refocus >= 0 && refocus != self.focused {
             self.overlay.refocus = refocus
@@ -636,7 +650,48 @@ impl Engine {
         }
     }
 
-    fun node_of(self, eid: int) -> int {
+    // Where the focus goes for a `.focused(b)` whose binding changed since
+    // the last layout (MYLA-1478, D393): to the first element that takes
+    // focus in a view whose binding turned true (or that appeared with it
+    // true), away (0) from one whose binding turned false while focused;
+    // -1 for nowhere new. A view under a modal layer it isn't in is passed
+    // over (its change with it).
+    priv fun bound_focus(self, layers: [LayerInfo]) -> int {
+        var modal = -1
+        for i in 0..layers.len() {
+            if layers[i].modal {
+                modal = i
+            }
+        }
+        var out = -1
+        for (weid, (on, _, _)) in self.overlay.next_binds.items() {
+            let before = match self.overlay.binds.get(weid) {
+                Some((b, _, _)) => b
+                None => false
+            }
+            let at = if on != before { self.node_of(weid) } else { -1 }
+            if at < 0 || (modal >= 0 && (at < layers[modal].start || at > layers[modal].end)) {
+                continue
+            }
+            if on {
+                for i in at..self.nodes[at].end + 1 {
+                    let n = self.nodes[i]
+                    if n.focusable && !n.hidden && !n.disabled && n.eid > 0 {
+                        out = n.eid
+                        break
+                    }
+                }
+            } else {
+                let f = self.node_of(self.focused)
+                if f >= at && f <= self.nodes[at].end && out < 0 {
+                    out = 0
+                }
+            }
+        }
+        return out
+    }
+
+    priv fun node_of(self, eid: int) -> int {
         for i in 0..self.nodes.len() {
             if self.nodes[i].eid == eid {
                 return i
@@ -647,7 +702,7 @@ impl Engine {
 
     // The element focused when the layer `l` opens: the one labelled
     // `initial`, else the first that takes focus (0: none; also for "-").
-    fun first_focus(self, l: LayerInfo, initial: str) -> int {
+    priv fun first_focus(self, l: LayerInfo, initial: str) -> int {
         if initial == "-" {
             return 0
         }
@@ -667,7 +722,7 @@ impl Engine {
     }
 
     // The floating views placed above everything, inert.
-    fun place_floating(var self, e: Env, window: Rect) {
+    priv fun place_floating(var self, e: Env, window: Rect) {
         var base = FLOATING
         for f in self.overlay.floating {
             var m = matcher(base, no_marks())
@@ -715,7 +770,7 @@ fun layer_focus_order(nodes: [Node], l: LayerInfo) -> [int] {
 impl Interaction {
     // The layers of the layout just made taken back from the engine, and
     // the focus moved where a layer that opened or closed sent it.
-    fun take_overlay(var self, w: OverlayWorld) {
+    priv fun take_overlay(var self, w: OverlayWorld) {
         var o = w
         let f = o.refocus
         o.refocus = -1
@@ -726,7 +781,7 @@ impl Interaction {
     }
 
     // The index of the top layer that takes input, or -1.
-    fun top_layer(self) -> int {
+    priv fun top_layer(self) -> int {
         var i = self.overlay.layers.len()
         while i > 0 {
             i -= 1
@@ -739,7 +794,7 @@ impl Interaction {
 
     // The lowest of the menus open over one another at the top (the top
     // layer itself when it isn't a menu).
-    fun chain_bottom(self, top: int) -> int {
+    priv fun chain_bottom(self, top: int) -> int {
         var b = top
         if self.overlay.layers[top].kind != LayerKind.Menu {
             return b
@@ -751,7 +806,7 @@ impl Interaction {
     }
 
     // The layer from `bottom` to `top` that has the node `i`, or -1.
-    fun layer_with(self, i: int, bottom: int, top: int) -> int {
+    priv fun layer_with(self, i: int, bottom: int, top: int) -> int {
         if i < 0 {
             return -1
         }
@@ -765,7 +820,7 @@ impl Interaction {
 
     // The layer `i` dismissed: its cancel action or its binding's; a menu
     // closed.
-    fun dismiss(var self, i: int) -> [Action] {
+    priv fun dismiss(var self, i: int) -> [Action] {
         let l = self.overlay.layers[i]
         if let Some(c) = l.cancel {
             return [c]
@@ -779,19 +834,19 @@ impl Interaction {
     }
 
     // Whether the focused element is one of the layer `l`'s.
-    fun focus_in(self, nodes: [Node], l: LayerInfo) -> bool {
+    priv fun focus_in(self, nodes: [Node], l: LayerInfo) -> bool {
         let i = find(nodes, self.marks.focused)
         return i >= 0 && in_layer(l, i)
     }
 
     // Whether the tooltip the pointer rests on shows now.
-    fun tip_shown(self) -> bool {
+    priv fun tip_shown(self) -> bool {
         return self.overlay.tip != 0 && self.now >= self.overlay.tip_since + TOOLTIP_NS
     }
 
     // The pointer at `(x, y)` points: it rests anew on the topmost
     // tooltip's anchor under it (or on none), and a tooltip shown goes.
-    fun rest_on(var self, nodes: [Node], x: float, y: float) {
+    priv fun rest_on(var self, nodes: [Node], x: float, y: float) {
         var best = -1
         var which = 0
         for (eid, i) in self.overlay.tips {
@@ -815,7 +870,7 @@ impl Interaction {
 
     // The tree's own handling of `e`, from inside the layers' (which then
     // add to it).
-    fun reenter(var self, nodes: [Node], e: Event, k: float) -> [Action] {
+    priv fun reenter(var self, nodes: [Node], e: Event, k: float) -> [Action] {
         self.overlay.inside = true
         let acts = self.handle(nodes, e, k)
         self.overlay.inside = false
@@ -824,7 +879,7 @@ impl Interaction {
 
     // What the layers make of the event `e` before the tree sees it. None:
     // the event goes on to the tree.
-    fun overlay_event(var self, nodes: [Node], e: Event, k: float) -> Option<[Action]> {
+    priv fun overlay_event(var self, nodes: [Node], e: Event, k: float) -> Option<[Action]> {
         if self.overlay.inside {
             return None
         }
@@ -962,7 +1017,7 @@ impl Interaction {
     // A menu opened: by a release on what opens it, a secondary click on a
     // context menu's anchor, Enter or Space where the focus is (Down too on
     // a menu button), the menu key. None: no menu opened.
-    fun menu_opening(var self, nodes: [Node], e: Event, k: float, top: int) -> Option<[Action]> {
+    priv fun menu_opening(var self, nodes: [Node], e: Event, k: float, top: int) -> Option<[Action]> {
         let none: [Action] = []
         let m = self.marks
         match e {
@@ -1060,7 +1115,7 @@ impl Interaction {
     // What the menus open at the top (`bottom` to `top`) make of `e`: the
     // pointer highlights an item (and opens its submenu), a release fires
     // one, the keys move through the items. None: as any layer.
-    fun menu_event(var self, nodes: [Node], e: Event, k: float, top: int, bottom: int) -> Option<[Action]> {
+    priv fun menu_event(var self, nodes: [Node], e: Event, k: float, top: int, bottom: int) -> Option<[Action]> {
         let none: [Action] = []
         let m = self.marks
         let l = self.overlay.layers[top]

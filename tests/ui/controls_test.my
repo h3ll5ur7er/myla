@@ -7,7 +7,7 @@
 import std.test as t
 from std.window import Key, modifiers
 import ui
-from ui import by, Model, Context, Job, View, TestApp, Role, vstack, hstack, text, circle, checkbox, stepper, picker, progress, progress_indeterminate, label, link
+from ui import by, Model, Context, Job, View, TestApp, Role, Binding, vstack, hstack, text, circle, checkbox, stepper, picker, progress, progress_indeterminate, label, link
 from ui.layout import Node, Op
 
 #derive(Eq)
@@ -245,4 +245,43 @@ async fun an_indeterminate_progress_moves_with_the_clock() {
     // and back
     a.advance(400)
     t.expect(segment_x(a) < x2)
+}
+
+// ---- a choice's action made when it fires (MYLA-1521) ----------------------
+
+// An action that mustn't be made.
+fun never_made(what: str) -> ui.Action {
+    panic(f"{what}'s set made while building")
+}
+
+struct Costly {
+    n: int,
+}
+
+impl Model<(), ()> for Costly {
+    fun update(var self, msg: (), cx: Context<(), ()>) -> [Job] {
+        self.n += 1
+        return []
+    }
+
+    // a binding whose `set` mustn't run while the views are built: the
+    // look and the keys make each choice's action only when it fires
+    fun body(self, cx: Context<(), ()>) -> View {
+        return vstack {
+            text(f"n {self.n}")
+            picker("Size", Binding { value: "M", set: (s: str) => never_made("a picker") }, choices: ["S", "M", "L"]) { (s) => s }
+            picker("Menu", Binding { value: "M", set: (s: str) => never_made("a menu picker") }, choices: ["S", "M", "L"]) { (s) => s }
+                .picker_style(ui.menu_picker)
+            stepper("Copies", Binding { value: 1, set: (n: int) => never_made("a stepper") })
+            ui.button("Again", cx.send(()))
+        }
+    }
+}
+
+#test
+async fun a_pickers_and_a_steppers_sets_run_only_when_they_fire() {
+    var app = ui.test(Costly { n: 0 }, ())
+    t.expect(app.exists(by.text("n 0")))
+    await app.press(by.label("Again"))
+    t.expect(app.exists(by.text("n 1")))
 }

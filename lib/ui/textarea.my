@@ -233,15 +233,15 @@ pub struct TextEditorState {
 
 // An editor's settings (internal; set by its modifiers).
 pub struct AreaSpec {
-    value: str,
-    set: (str) -> Action,
-    placeholder: str,
-    wrap: bool,
-    numbers: bool,
-    mono: bool,
-    read_only: bool,
-    indent: bool,
-    style: (TextEditorState) -> View,
+    priv value: str,
+    priv set: (str) -> Action,
+    priv placeholder: str,
+    priv wrap: bool,
+    priv numbers: bool,
+    priv mono: bool,
+    priv read_only: bool,
+    priv indent: bool,
+    priv style: (TextEditorState) -> View,
 }
 
 // The parts of an editor (`Kind.TextArea`, internal): the whole (its look
@@ -376,40 +376,40 @@ pub struct AreaState {
     caret: Pos,
     anchor: Pos,
     // the x the caret keeps going up and down (points; < 0: none)
-    goal: float,
+    priv goal: float,
     // the program's last value, and the text last sent to it
-    value: str,
-    sent: str,
+    priv value: str,
+    priv sent: str,
     // the element of the part that scrolls, the binding's action
     port: int,
-    set: (str) -> Action,
-    editable: bool,
-    indent: bool,
-    wrap: bool,
-    mono: bool,
+    priv set: (str) -> Action,
+    priv editable: bool,
+    priv indent: bool,
+    priv wrap: bool,
+    priv mono: bool,
     // what lines are laid out with (`params` names it: a change empties
     // the cache), the row's height, the gutter's width, a cell's
-    face: Option<font.Font>,
-    px: float,
-    scale: float,
-    line_height: float32,
+    priv face: Option<font.Font>,
+    priv px: float,
+    priv scale: float,
+    priv line_height: float32,
     row: float,
-    cell: float,
-    gutter: float,
-    wrap_w: float,
-    wrap_px: int,
-    params: str,
+    priv cell: float,
+    priv gutter: float,
+    priv wrap_w: float,
+    priv wrap_px: int,
+    priv params: str,
     // rows a line takes (0: not measured), their sums before each line
     // (`tops`, valid while `tops_ok`), what a byte measures on average and
     // the widest line seen
     rows: [int],
-    tops: [int],
-    tops_ok: bool,
-    avg: float,
-    measured_w: float,
-    measured_b: int,
-    widest: float,
-    cache: [(str, int): font.TextLayout],
+    priv tops: [int],
+    priv tops_ok: bool,
+    priv avg: float,
+    priv measured_w: float,
+    priv measured_b: int,
+    priv widest: float,
+    priv cache: [(str, int): font.TextLayout],
     // where the text's origin was at the last layout (window points), and
     // the scrolling part's box
     text_x: float,
@@ -417,17 +417,17 @@ pub struct AreaState {
     view: Rect,
     // when the caret last moved (for the blink), the history, Escape
     // pressed (the next Tab leaves), the caret to bring into view
-    since: int64,
-    undo: [Edit],
-    redo: [Edit],
-    kept: int,
-    escaped: bool,
+    priv since: int64,
+    priv undo: [Edit],
+    priv redo: [Edit],
+    priv kept: int,
+    priv escaped: bool,
     reveal: bool,
     // what a drag extends by (1 a cluster, 2 a word, 3 a line: after a
     // double or a triple click), and the word or line it selected first
-    by: int,
-    by_lo: Pos,
-    by_hi: Pos,
+    priv by: int,
+    priv by_lo: Pos,
+    priv by_hi: Pos,
 }
 
 // What the editors and the documents keep, by element (internal; in
@@ -437,46 +437,46 @@ pub struct AreaState {
 // link's element.
 pub struct TextWorld {
     areas: [int: AreaState],
-    docs: [int: DocState],
-    runs: [(str, float32, bool, bool, bool): font.TextLayout],
-    paras: [str: ParaLayout],
-    tables: [str: [float]],
-    link_owner: [int: (int, int)],
+    priv docs: [int: DocState],
+    priv runs: [(str, float32, bool, bool, bool): font.TextLayout],
+    priv paras: [str: ParaLayout],
+    priv tables: [str: [float]],
+    priv link_owner: [int: (int, int)],
     // faces with their ligatures on (`code_face`), by `face_key`
-    code: [str: font.Font],
+    priv code: [str: font.Font],
     // what the last layout (`frame`, the engine's count) placed: the
     // paragraphs where their text is, by element, and the actions of
     // `.on_double_click` views (ui/controls.my)
-    frame: int,
-    placed: [int: ParaPlaced],
-    doubles: [int: Action],
+    priv frame: int,
+    priv placed: [int: ParaPlaced],
+    priv doubles: [int: Action],
     // rich text's selections by their scope's element (a paragraph alone,
     // or a `markdown` page), the scope pressed last (`active`), the one a
     // drag is selecting in (`held`), the page whose rows are being placed
     // (`scope`), the pages' text by their element, and a press on a link
     // that becomes a selection if the pointer moves (`pending`, at
     // `pend_x`, `pend_y`)
-    sels: [int: RichSel],
-    active: int,
-    held: int,
-    scope: int,
-    texts: [int: DocText],
-    pending: Option<(int, TextPos)>,
-    pend_x: float,
-    pend_y: float,
+    priv sels: [int: RichSel],
+    priv active: int,
+    priv held: int,
+    priv scope: int,
+    priv texts: [int: DocText],
+    priv pending: Option<(int, TextPos)>,
+    priv pend_x: float,
+    priv pend_y: float,
     // the queue of editing commands from menus (the runtime's: None in a
     // world made for a test of the layout alone), and whether the window
     // has a clipboard (MYLA-1215)
-    edits: Option<task.Channel<EditCommand>>,
-    clip: bool,
+    priv edits: Option<task.Channel<EditCommand>>,
+    priv clip: bool,
     // what each text view's context menu can do (`edit_bit`s), by its
     // element: written by the runtime before each rebuild
-    can: [int: int],
+    priv can: [int: int],
     // the text view focused or selected in last: what a menu's editing
     // commands act on while the menu (or its button) has the focus
-    last_text: int,
+    priv last_text: int,
     // the shapes `.cursor` asked for, by its wrapper's element
-    cursors: [int: Cursor],
+    priv cursors: [int: Cursor],
 }
 
 pub fun text_world() -> TextWorld {
@@ -487,7 +487,7 @@ pub fun text_world() -> TextWorld {
 
 impl TextWorld {
     // What the layout `frame` places replaces what an earlier one did.
-    fun fresh_frame(var self, frame: int) {
+    priv fun fresh_frame(var self, frame: int) {
         if self.frame != frame {
             self.frame = frame
             self.placed = [:]
@@ -499,7 +499,7 @@ impl TextWorld {
     // `f` with its contextual alternates on (`calt`: Fira Code's
     // ligatures, which keep a glyph and a caret stop a character), made
     // once a face.
-    fun code_face(var self, f: font.Font) -> font.Font {
+    priv fun code_face(var self, f: font.Font) -> font.Font {
         let key = face_key(f)
         if let Some(known) = self.code.get(key) {
             return known
@@ -573,33 +573,33 @@ fun digits(n: int) -> int {
 impl AreaState {
     // The selection as the semantic tree holds it: its anchor and caret as
     // byte offsets in the text, and the text selected (bounded).
-    fun selection_info(self) -> ((int, int), str) {
+    priv fun selection_info(self) -> ((int, int), str) {
         let (lo, hi) = self.span()
         let picked = if lo == hi { "" } else { bounded([text_between(self.lines, lo, hi)]) }
         return ((self.offset_of(self.anchor), self.offset_of(self.caret)), picked)
     }
 
     // The text selected.
-    fun selected(self) -> str {
+    priv fun selected(self) -> str {
         let (lo, hi) = self.span()
         return text_between(self.lines, lo, hi)
     }
 
     // The text from `a` to `b` replaced by `s` as one step of the history
     // (a cut, a paste).
-    fun put_text(var self, a: Pos, b: Pos, s: str, now: int64) -> [Action] {
+    priv fun put_text(var self, a: Pos, b: Pos, s: str, now: int64) -> [Action] {
         return self.replace(a, b, s, OTHER, now)
     }
 
     // All of the text selected.
-    fun select_everything(var self, now: int64) {
+    priv fun select_everything(var self, now: int64) {
         self.anchor = pos(0, 0)
         self.caret = self.end()
         self.since = now
     }
 
     // The byte offset of `p` in the text joined.
-    fun offset_of(self, p: Pos) -> int {
+    priv fun offset_of(self, p: Pos) -> int {
         var n = 0
         for i in 0..p.line.min(self.lines.len()) {
             n += self.lines[i].len() + 1
@@ -608,16 +608,16 @@ impl AreaState {
     }
 
     // The selection's ends, first first.
-    fun span(self) -> (Pos, Pos) {
+    priv fun span(self) -> (Pos, Pos) {
         return ordered(self.anchor, self.caret)
     }
 
-    fun end(self) -> Pos {
+    priv fun end(self) -> Pos {
         return pos(self.lines.len() - 1, self.lines[^1].len())
     }
 
     // `p` within the text.
-    fun clamp(self, p: Pos) -> Pos {
+    priv fun clamp(self, p: Pos) -> Pos {
         let l = p.line.clamp(0, self.lines.len() - 1)
         return pos(l, p.at.clamp(0, self.lines[l].len()))
     }
@@ -626,7 +626,7 @@ impl AreaState {
     // its last value, change nothing; anything else replaces the text (a
     // program that loads, rejects or rewrites), the caret kept where it can
     // be, the history dropped.
-    fun reconcile(var self, given: str) {
+    priv fun reconcile(var self, given: str) {
         if given == self.sent {
             self.value = given
             return
@@ -649,7 +649,7 @@ impl AreaState {
     // The metrics of the environment `e` for a scrolling part `width`
     // points wide; the layouts and the rows measured forgotten when they
     // change.
-    fun configure(var self, e: Env, spec: AreaSpec, width: float, code: Option<font.Font>) {
+    priv fun configure(var self, e: Env, spec: AreaSpec, width: float, code: Option<font.Font>) {
         let t = e.theme
         let px = t.size_of(e.font) as float
         let k = e.scale
@@ -698,7 +698,7 @@ impl AreaState {
     // ---- lines laid out -------------------------------------------------
 
     // Line `i` laid out (kept by its text), its rows noted.
-    fun line_layout(var self, i: int) -> font.TextLayout {
+    priv fun line_layout(var self, i: int) -> font.TextLayout {
         let s = self.lines[i]
         let key = (s, self.wrap_px)
         let l = match self.cache.get(key) {
@@ -729,7 +729,7 @@ impl AreaState {
         return l
     }
 
-    fun make_layout(self, s: str) -> font.TextLayout {
+    priv fun make_layout(self, s: str) -> font.TextLayout {
         let k = self.scale
         let px = (self.px * k) as float32
         let cols = if self.wrap_w > 0.0 { ((self.wrap_w / self.cell).floor() as int).max(1) } else { 0 }
@@ -757,7 +757,7 @@ impl AreaState {
     // ---- rows ---------------------------------------------------------------
 
     // The rows line `i` takes: measured, else estimated from its bytes.
-    fun rows_of(self, i: int) -> int {
+    priv fun rows_of(self, i: int) -> int {
         let r = self.rows[i]
         if r > 0 {
             return r
@@ -768,7 +768,7 @@ impl AreaState {
         return (((self.lines[i].len() as float) * self.avg / self.wrap_w).ceil() as int).max(1)
     }
 
-    fun ensure_tops(var self) {
+    priv fun ensure_tops(var self) {
         if self.tops_ok && self.tops.len() == self.lines.len() + 1 {
             return
         }
@@ -783,7 +783,7 @@ impl AreaState {
     }
 
     // The row line `i` starts at.
-    fun top_row(var self, i: int) -> int {
+    priv fun top_row(var self, i: int) -> int {
         if self.wrap_w <= 0.0 {
             return i
         }
@@ -791,12 +791,12 @@ impl AreaState {
         return self.tops[i.clamp(0, self.lines.len())]
     }
 
-    fun total_rows(var self) -> int {
+    priv fun total_rows(var self) -> int {
         return self.top_row(self.lines.len())
     }
 
     // The line row `r` falls in (the last for a row past them).
-    fun line_at_row(var self, r: int) -> int {
+    priv fun line_at_row(var self, r: int) -> int {
         let n = self.lines.len()
         if self.wrap_w <= 0.0 {
             return r.clamp(0, n - 1)
@@ -817,7 +817,7 @@ impl AreaState {
 
     // The lines to build for a viewport `h` points high at the offset `y`:
     // from the first shown to after the last, a margin each way.
-    fun lines_shown(var self, y: float, h: float) -> (int, int) {
+    priv fun lines_shown(var self, y: float, h: float) -> (int, int) {
         let n = self.lines.len()
         if h <= 0.0 {
             return (0, n.min(FIRST_LINES))
@@ -830,7 +830,7 @@ impl AreaState {
     // ---- where things are ---------------------------------------------------
 
     // The caret's box at `p`: from the text's origin, in points.
-    fun caret_box(var self, p: Pos) -> Rect {
+    priv fun caret_box(var self, p: Pos) -> Rect {
         let l = self.line_layout(p.line)
         let k = self.scale
         let (x, y, h) = l.caret(p.at)
@@ -838,13 +838,13 @@ impl AreaState {
     }
 
     // The row of line `p.line` the caret at `p` stands on.
-    fun row_in_line(var self, p: Pos) -> int {
+    priv fun row_in_line(var self, p: Pos) -> int {
         let l = self.line_layout(p.line)
         return l.stops[l.stop_index(p.at)].line
     }
 
     // The place a click at `(x, y)` points lands on.
-    fun pos_at(var self, x: float, y: float) -> Pos {
+    priv fun pos_at(var self, x: float, y: float) -> Pos {
         let total = self.total_rows()
         let r = (y / self.row).floor() as int
         if r >= total {
@@ -860,7 +860,7 @@ impl AreaState {
 
     // The place `n` rows down (up, for a negative `n`) from `p`, at the
     // wanted x; the text's start or end past its first or last row.
-    fun vertical(var self, p: Pos, n: int) -> Pos {
+    priv fun vertical(var self, p: Pos, n: int) -> Pos {
         let k = self.scale
         let l = self.line_layout(p.line)
         let (cx, _, _) = l.caret(p.at)
@@ -884,7 +884,7 @@ impl AreaState {
     // The start and end of the row the caret at `p` stands on; a wrapped
     // row ends before its trailing spaces (or its last cluster), so that
     // the caret stays on it.
-    fun row_ends(var self, p: Pos) -> (int, int) {
+    priv fun row_ends(var self, p: Pos) -> (int, int) {
         let l = self.line_layout(p.line)
         let r = self.row_in_line(p)
         let tl = l.text_lines[r]
@@ -904,7 +904,7 @@ impl AreaState {
 
     // What a double click (`n` 2: the word, `word_at`'s) or a triple click
     // (the line, with its line break) at `p` selects, its start first.
-    fun unit_at(self, p: Pos, n: int) -> (Pos, Pos) {
+    priv fun unit_at(self, p: Pos, n: int) -> (Pos, Pos) {
         let s = self.lines[p.line]
         if n == 2 {
             let (a, b) = word_at(s, p.at)
@@ -915,7 +915,7 @@ impl AreaState {
     }
 
     // A cluster (or with `word`, a word) back from `p`, across lines.
-    fun back(self, p: Pos, word: bool) -> Pos {
+    priv fun back(self, p: Pos, word: bool) -> Pos {
         if p.at == 0 {
             return if p.line == 0 { p } else { pos(p.line - 1, self.lines[p.line - 1].len()) }
         }
@@ -923,7 +923,7 @@ impl AreaState {
         return pos(p.line, if word { word_before(s, p.at) } else { unicode.prev_grapheme(s, p.at) })
     }
 
-    fun forward(self, p: Pos, word: bool) -> Pos {
+    priv fun forward(self, p: Pos, word: bool) -> Pos {
         let s = self.lines[p.line]
         if p.at >= s.len() {
             return if p.line + 1 >= self.lines.len() { p } else { pos(p.line + 1, 0) }
@@ -934,7 +934,7 @@ impl AreaState {
     // ---- moving and editing ---------------------------------------------------
 
     // The caret moved to `p`, the selection kept with `extend`.
-    fun go(var self, p: Pos, extend: bool, now: int64) {
+    priv fun go(var self, p: Pos, extend: bool, now: int64) {
         self.caret = self.clamp(p)
         if !extend {
             self.anchor = self.caret
@@ -944,7 +944,7 @@ impl AreaState {
     }
 
     // The text sent to the program.
-    fun fire(var self) -> [Action] {
+    priv fun fire(var self) -> [Action] {
         let text = self.lines.join("\n")
         self.sent = text
         let f = self.set
@@ -954,7 +954,7 @@ impl AreaState {
     // The text from `a` to `b` replaced by `s` (an edit of `kind`), kept in
     // the history (joined to the last edit when it continues it, within a
     // pause and a word), the caret after it.
-    fun replace(var self, a0: Pos, b0: Pos, s: str, kind: int, now: int64) -> [Action] {
+    priv fun replace(var self, a0: Pos, b0: Pos, s: str, kind: int, now: int64) -> [Action] {
         let (a, b) = ordered(self.clamp(a0), self.clamp(b0))
         let removed = text_between(self.lines, a, b)
         if removed.len() == 0 && s.len() == 0 {
@@ -996,13 +996,13 @@ impl AreaState {
         return self.fire()
     }
 
-    fun splice(var self, a: Pos, b: Pos, s: str) {
+    priv fun splice(var self, a: Pos, b: Pos, s: str) {
         self.lines = spliced(self.lines, a, b, s)
         self.rows = rows_spliced(self.rows, a.line, b.line, s.count("\n") + 1)
         self.tops_ok = false
     }
 
-    fun undo_one(var self, now: int64) -> [Action] {
+    priv fun undo_one(var self, now: int64) -> [Action] {
         if self.undo.len() == 0 {
             return []
         }
@@ -1016,7 +1016,7 @@ impl AreaState {
         return self.fire()
     }
 
-    fun redo_one(var self, now: int64) -> [Action] {
+    priv fun redo_one(var self, now: int64) -> [Action] {
         if self.redo.len() == 0 {
             return []
         }
@@ -1033,7 +1033,7 @@ impl AreaState {
 
     // The lines from `a` to `b` indented by `TAB` (`out`: outdented by up
     // to as much), as one edit, the selection kept over them.
-    fun indent_lines(var self, a: int, b: int, out: bool, now: int64) -> [Action] {
+    priv fun indent_lines(var self, a: int, b: int, out: bool, now: int64) -> [Action] {
         var changed: [str] = []
         for i in a..b + 1 {
             let s = self.lines[i]
@@ -1209,7 +1209,7 @@ impl Matcher {
     // An editor's part `a` (element `eid`): the whole gets its look from its
     // style; the part that scrolls gets a line for each line shown and the
     // caret.
-    fun area_resolve(self, v: View, a: Area, eid: int, e: Env) -> View {
+    priv fun area_resolve(self, v: View, a: Area, eid: int, e: Env) -> View {
         match a {
             Whole(spec) => {
                 let port = match self.scroll.text.areas.get(eid) {
@@ -1266,13 +1266,13 @@ impl Matcher {
 
 // What placing an editor's part gives its node (internal).
 pub struct AreaPlaced {
-    pre: [Op],
-    post: [Op],
-    role: Role,
-    label: str,
-    value: str,
-    handler: Handler,
-    focusable: bool,
+    priv pre: [Op],
+    priv post: [Op],
+    priv role: Role,
+    priv label: str,
+    priv value: str,
+    priv handler: Handler,
+    priv focusable: bool,
 }
 
 fun inert(role: Role) -> AreaPlaced {
@@ -1297,7 +1297,7 @@ fun tinted(c: image.Color, a: uint8) -> image.Color {
 impl Engine {
     // The size of an editor's part for `p`: the whole's is its look's, the
     // part that scrolls takes what it is offered.
-    fun area_size(var self, a: Area, kids: [View], e: Env, p: Proposal) -> Size {
+    priv fun area_size(var self, a: Area, kids: [View], e: Env, p: Proposal) -> Size {
         match a {
             Whole(_) => {
                 if kids.len() == 0 {
@@ -1314,7 +1314,7 @@ impl Engine {
     }
 
     // An editor's part `a` (the view `v`, its node `index`) placed in `r`.
-    fun place_area(var self, v: View, a: Area, kids: [View], e: Env, r: Rect, index: int, depth: int, clip: Rect) -> AreaPlaced {
+    priv fun place_area(var self, v: View, a: Area, kids: [View], e: Env, r: Rect, index: int, depth: int, clip: Rect) -> AreaPlaced {
         match a {
             Whole(_) => {
                 for kid in kids {
@@ -1330,7 +1330,7 @@ impl Engine {
     // The part that scrolls (element `eid`) of the editor `whole` in `r`:
     // the program's value taken in, the lines built measured, the content's
     // size, the caret brought into view, the lines and the caret placed.
-    fun place_port(var self, eid: int, spec: AreaSpec, whole: int, kids: [View], e: Env, r: Rect, index: int, depth: int, clip: Rect) -> AreaPlaced {
+    priv fun place_port(var self, eid: int, spec: AreaSpec, whole: int, kids: [View], e: Env, r: Rect, index: int, depth: int, clip: Rect) -> AreaPlaced {
         let k = e.scale
         let th = e.theme
         // (not `unwrap_or(new_area(…))`: its argument would split the whole
@@ -1461,7 +1461,7 @@ impl AreaState {
     // What line `i` draws, its top at `top` (window points): the gutter and
     // its number, the current line's tint, the selection, the text (or the
     // placeholder).
-    fun line_ops(var self, i: int, spec: AreaSpec, port: Rect, text_area: Rect, top: float, focused: bool, th: Theme) -> [Op] {
+    priv fun line_ops(var self, i: int, spec: AreaSpec, port: Rect, text_area: Rect, top: float, focused: bool, th: Theme) -> [Op] {
         let k = self.scale
         let l = self.line_layout(i)
         let h = (self.rows_of(i) as float) * self.row
@@ -1511,7 +1511,7 @@ impl AreaState {
 impl Interaction {
     // The editor (its whole's element) whose scrolling part is the element
     // `port`, or -1.
-    fun area_of(self, port: int) -> int {
+    priv fun area_of(self, port: int) -> int {
         if port <= 0 {
             return -1
         }
@@ -1523,7 +1523,7 @@ impl Interaction {
         return -1
     }
 
-    fun put_area(var self, w: int, st: AreaState) {
+    priv fun put_area(var self, w: int, st: AreaState) {
         self.scroll.text.areas[w] = st
         self.changed = true
     }
@@ -1533,7 +1533,7 @@ impl Interaction {
     // the drag that follows (a press on its scroll bar is the bar's). None:
     // the event goes on (the wheel, a Tab that leaves, keys it doesn't
     // take).
-    fun area_event(var self, nodes: [Node], e: Event, k: float) -> Option<[Action]> {
+    priv fun area_event(var self, nodes: [Node], e: Event, k: float) -> Option<[Action]> {
         match e {
             Key(key, mods, true) => {
                 let i = find(nodes, self.marks.focused)
@@ -1669,7 +1669,7 @@ impl Interaction {
     // A key pressed while the editor `w` has the focus; None for one it
     // leaves to the rest (a Tab after Escape, in a read-only editor or with
     // ctrl, and keys it has no use for).
-    fun area_key(var self, nodes: [Node], w: int, key: Key, m: Modifiers, k: float) -> Option<[Action]> {
+    priv fun area_key(var self, nodes: [Node], w: int, key: Key, m: Modifiers, k: float) -> Option<[Action]> {
         var st = self.scroll.text.areas[w]
         let now = self.now
         if key == Key.Tab && (st.escaped || !st.editable || m.ctrl || m.alt || m.meta) {

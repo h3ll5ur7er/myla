@@ -9,6 +9,7 @@ from std.json import Json, ToJson, FromJson
 import ui
 from ui import by, Model, Context, Job, View, Binding, vstack, hstack, text, button, text_field, local, for_each
 from ui.list import list
+from ui.overlay import then
 
 // ---- a disclosure, and slots of four types --------------------------------
 
@@ -321,4 +322,96 @@ async fun a_slot_in_a_row_goes_once_the_row_scrolls_past_the_margin() {
     t.expect_eq(app.rt.ui.slots.len(), 0)
     await app.scroll(by.id("list"), 0.0, -10.0)
     t.expect(app.exists(by.label("row1 0")))
+}
+
+// ---- a slot at the root of a layer's content (MYLA-1500) --------------------
+
+struct Asking {
+    open: bool,
+}
+
+fun form_body() -> View {
+    return local("form", "") { (f) => text_field("Title", f).id("title") }
+}
+
+impl Model<bool, ()> for Asking {
+    fun update(var self, msg: bool, cx: Context<bool, ()>) -> [Job] {
+        self.open = msg
+        return []
+    }
+
+    fun body(self, cx: Context<bool, ()>) -> View {
+        return button("New", cx.send(true)).dialog(is_presented: cx.bind(self.open, (b) => b)) { form_body() }
+    }
+}
+
+#test
+async fun a_slot_at_a_dialogs_root_is_found_by_the_driver() {
+    var app = ui.test(Asking { open: true }, ())
+    t.expect(app.local<str>(by.id("title"), "form") == Some(""))
+    app.set_local(by.id("title"), "form", "x")
+    t.expect_eq(app.find(by.id("title")).value, "x")
+    t.expect(app.local<str>(by.id("title"), "form") == Some("x"))
+    // the layer keeps its role, and the slot has no node in the tree
+    t.expect(app.exists(by.role(ui.Role.Dialog)))
+    t.expect(!app.tree().contains("local"))
+}
+
+// ---- two writes to one slot in one event (D416 proposed) --------------------
+
+#derive(Json, Eq)
+struct Ask {
+    asking: bool,
+    done: int,
+    note: Option<str>,
+}
+
+struct Asker {
+    saved: int,
+}
+
+fun ask_view() -> View {
+    return local("ask", Ask { asking: false, done: 0, note: None }) { (o) =>
+        vstack {
+            text(f"done {o.value.done}")
+            button("Ask", o.set(Ask { asking: true, done: o.value.done, note: o.value.note }))
+            // two writes in one action, each from the value the view was
+            // built with: the first changes `done` and `note`, the second
+            // `asking`
+            button("Both", then(o.set(Ask { asking: o.value.asking, done: o.value.done + 1, note: Some("one") }),
+                                o.set(Ask { asking: true, done: o.value.done, note: o.value.note })))
+        }
+        // the alert's button writes `done`, its dismissal (the mapped
+        // binding) `asking`
+        .alert("Sure?", "", is_presented: o.map<bool>((x) => x.asking, (on, x) => Ask { asking: on, done: x.done, note: x.note })) {
+            ui.alert_button("Yes", o.set(Ask { asking: o.value.asking, done: o.value.done + 10, note: o.value.note }), role: .Default)
+        }
+    }
+}
+
+impl Model<(), ()> for Asker {
+    fun update(var self, msg: (), cx: Context<(), ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<(), ()>) -> View {
+        return ask_view().id("asker")
+    }
+}
+
+#test
+async fun two_writes_in_one_action_compose_field_by_field() {
+    var app = ui.test(Asker { saved: 0 }, ())
+    await app.press(by.label("Both"))
+    t.expect(app.local<Ask>(by.id("asker"), "ask") == Some(Ask { asking: true, done: 1, note: Some("one") }))
+}
+
+#test
+async fun an_alerts_button_and_its_dismissal_compose() {
+    var app = ui.test(Asker { saved: 0 }, ())
+    await app.press(by.label("Ask"))
+    t.expect(app.exists(by.label("Yes")))
+    await app.press(by.label("Yes"))
+    t.expect(!app.exists(by.label("Yes")))
+    t.expect(app.exists(by.text("done 10")))
 }

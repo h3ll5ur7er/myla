@@ -258,7 +258,7 @@ pub fun offset_at(st: FieldState, x: float) -> int {
 
 impl Interaction {
     // The state of the field `n`.
-    fun field_state(self, n: Node) -> FieldState {
+    priv fun field_state(self, n: Node) -> FieldState {
         if let Some(st) = self.fields.get(n.eid) {
             return st
         }
@@ -270,7 +270,7 @@ impl Interaction {
 
     // The field `n` given the state `st` (the caret shown at once): the
     // action its binding gives for a changed text.
-    fun put_field(var self, n: Node, given: FieldState) -> [Action] {
+    priv fun put_field(var self, n: Node, given: FieldState) -> [Action] {
         let old = self.field_state(n)
         var st = given
         st.since = self.now
@@ -286,7 +286,7 @@ impl Interaction {
     }
 
     // The field's text from `a` to `b` replaced by `s`, the caret after it.
-    fun field_replace(var self, n: Node, a: int, b: int, s: str) -> [Action] {
+    priv fun field_replace(var self, n: Node, a: int, b: int, s: str) -> [Action] {
         var st = self.field_state(n)
         let t = st.text
         let lo = a.min(b).clamp(0, t.len())
@@ -298,7 +298,7 @@ impl Interaction {
     }
 
     // The caret moved to `to`; with `extend` the selection's other end kept.
-    fun field_move(var self, n: Node, to: int, extend: bool) -> [Action] {
+    priv fun field_move(var self, n: Node, to: int, extend: bool) -> [Action] {
         var st = self.field_state(n)
         st.caret = to.clamp(0, st.text.len())
         if !extend {
@@ -310,7 +310,7 @@ impl Interaction {
     // A press at `x` points on the field `n`: the caret there (with shift
     // held, the selection extended to it); the second of a double click
     // selects the word there (a secure field: all), the third all.
-    fun field_press(var self, n: Node, x: float) -> [Action] {
+    priv fun field_press(var self, n: Node, x: float) -> [Action] {
         var st = self.field_state(n)
         let at = offset_at(st, x)
         self.by = 1
@@ -335,7 +335,7 @@ impl Interaction {
     // The pointer moved to `x` while pressed on the field: the selection
     // drawn out to it, by words after a double click (none after a triple
     // click: all is selected).
-    fun field_drag(var self, n: Node, x: float) -> [Action] {
+    priv fun field_drag(var self, n: Node, x: float) -> [Action] {
         var st = self.field_state(n)
         let to = offset_at(st, x)
         if self.by == 3 {
@@ -357,7 +357,7 @@ impl Interaction {
     }
 
     // Text typed into the field: it replaces the selection.
-    fun field_text(var self, n: Node, s: str) -> [Action] {
+    priv fun field_text(var self, n: Node, s: str) -> [Action] {
         let typed = printable(s)
         if typed.len() == 0 {
             return []
@@ -367,7 +367,7 @@ impl Interaction {
     }
 
     // A key pressed while the field `n` has the focus.
-    fun field_key(var self, n: Node, key: Key, m: Modifiers) -> [Action] {
+    priv fun field_key(var self, n: Node, key: Key, m: Modifiers) -> [Action] {
         let st = self.field_state(n)
         let t = st.text
         let c = st.caret.clamp(0, t.len())
@@ -429,7 +429,7 @@ impl Interaction {
 impl Engine {
     // The field `eid` placed in `r`: its state brought up to the program's
     // value `given`, its look placed.
-    fun place_field(var self, eid: int, placeholder: str, given: str, f: (str) -> Action, secure: bool, look: [View],
+    priv fun place_field(var self, eid: int, placeholder: str, given: str, f: (str) -> Action, secure: bool, look: [View],
                     e: Env, r: Rect, index: int, depth: int, clip: Rect) -> Part {
         var st = self.fields.get(eid).unwrap_or(new_field_state(given))
         if st.value != given {
@@ -454,7 +454,7 @@ impl Engine {
     // text (or the placeholder, or a secure field's dots), the caret while
     // the field has the focus and the blink shows it. Scrolls the text to
     // keep the caret in view, and keeps where it was drawn for the events.
-    fun editor_ops(var self, field: int, placeholder: str, secure: bool, r: Rect, e: Env) -> [Op] {
+    priv fun editor_ops(var self, field: int, placeholder: str, secure: bool, r: Rect, e: Env) -> [Op] {
         let t = e.theme
         let k = e.scale
         var st = self.fields.get(field).unwrap_or(new_field_state(""))

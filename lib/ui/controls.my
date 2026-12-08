@@ -105,13 +105,13 @@ pub struct LinkState {
 // The styles in effect for a subtree, a function a control (internal: set
 // them with `.toggle_style(f)` and the like).
 pub struct Styles {
-    toggle: (ToggleState) -> View,
-    field: (TextFieldState) -> View,
-    slider: (SliderState) -> View,
-    stepper: (StepperState) -> View,
-    picker: (PickerState) -> View,
-    progress: (ProgressState) -> View,
-    link: (LinkState) -> View,
+    priv toggle: (ToggleState) -> View,
+    priv field: (TextFieldState) -> View,
+    priv slider: (SliderState) -> View,
+    priv stepper: (StepperState) -> View,
+    priv picker: (PickerState) -> View,
+    priv progress: (ProgressState) -> View,
+    priv link: (LinkState) -> View,
 }
 
 pub fun default_styles() -> Styles {
@@ -128,20 +128,20 @@ pub enum MarkShape { Check, Minus, Plus }
 
 // A stepper's settings.
 pub struct StepperSpec {
-    label: str,
-    value: int,
-    min: int,
-    max: int,
-    step: int,
-    set: (int) -> Action,
+    priv label: str,
+    priv value: int,
+    priv min: int,
+    priv max: int,
+    priv step: int,
+    priv set: (int) -> Action,
 }
 
 // A picker's settings: the choices' titles, the index chosen (-1: none).
 pub struct PickerSpec {
-    label: str,
-    options: [str],
-    selected: int,
-    set: (int) -> Action,
+    priv label: str,
+    priv options: [str],
+    priv selected: int,
+    priv set: (int) -> Action,
 }
 
 // The kinds this module adds (`Kind.Control`; internal). `Editor` is a text
@@ -158,6 +158,8 @@ pub enum Ctl {
     Link(str, Action)
     Clicks(Action)
     Pointer(Cursor)
+    // `.focused(b)`: the binding's value, its writes of true and false
+    Focus(bool, Action, Action)
 }
 
 // The tag of `.cursor`'s wrapper, which the semantic tree passes over.
@@ -166,6 +168,9 @@ pub const CURSOR_TAG: str = "cursor"
 // The tag of `.on_double_click`'s wrapper, which the semantic tree passes
 // over.
 pub const CLICKS_TAG: str = "on_double_click"
+
+// The tag of `.focused`'s wrapper, which the semantic tree passes over.
+pub const FOCUS_TAG: str = "focus_binding"
 
 pub fun control_tag(c: Ctl) -> str {
     return match c {
@@ -179,6 +184,7 @@ pub fun control_tag(c: Ctl) -> str {
         Link(_, _) => "link"
         Clicks(_) => CLICKS_TAG
         Pointer(_) => CURSOR_TAG
+        Focus(_, _, _) => FOCUS_TAG
     }
 }
 
@@ -306,6 +312,16 @@ impl View {
     // fired twice) stays; the action comes after the second one's.
     fun on_double_click(self, action: Action) -> View {
         return view_of(Kind.Control(Ctl.Clicks(action), [self]))
+    }
+
+    // The focus bound to `b` (MYLA-1478, MYLA-1365, D393): the view takes
+    // it when the binding turns true (or appears with it true), and lets it
+    // go when the binding turns false; the user moving the focus into the
+    // view sets the binding to true, out of it to false. The view's first
+    // element that takes focus is the one focused. A change of the binding
+    // while a modal layer it isn't in is open is passed over.
+    fun focused(self, b: Binding<bool>) -> View {
+        return view_of(Kind.Control(Ctl.Focus(b.value, b.set(true), b.set(false)), [self]))
     }
 
     // The pointer's shape over the view (MYLA-1219), in place of the one
@@ -615,13 +631,13 @@ fun text_menu_of(m: Matcher, eid: int, look: View, all: bool) -> View {
 impl Matcher {
     // Where the editing commands of the element `eid`'s context menu go,
     // and what it can do (`TextWorld.can`, written each rebuild).
-    fun edit_port(self, eid: int) -> EditPort {
+    priv fun edit_port(self, eid: int) -> EditPort {
         return EditPort { requests: self.scroll.text.edits, can: self.scroll.text.can.get_or(eid, 0) }
     }
 
     // The view `v` of the element `eid`, placed where the environment is
     // `e`, with its look from its state; `v` itself for a view without one.
-    fun look(var self, v: View, eid: int, e: Env) -> View {
+    priv fun look(var self, v: View, eid: int, e: Env) -> View {
         let pressed = self.marks.pressed == eid
         let hovered = self.marks.hovered == eid
         let focused = self.marks.focused == eid
@@ -650,7 +666,8 @@ impl Matcher {
                         let set = sp.set
                         return v.with_children([f(StepperState { label: text(sp.label), value: sp.value,
                                                                  can_decrement: sp.value > sp.min, can_increment: sp.value < sp.max,
-                                                                 decrement: set(stepped(sp, -sp.step)), increment: set(stepped(sp, sp.step)),
+                                                                 decrement: when_fired(() => set(stepped(sp, -sp.step))),
+                                                                 increment: when_fired(() => set(stepped(sp, sp.step))),
                                                                  hovered: hovered, focused: focused, enabled: enabled })])
                     }
                     Picker(pk) => {
@@ -658,7 +675,7 @@ impl Matcher {
                         let set = pk.set
                         var choose: [Action] = []
                         for i in 0..pk.options.len() {
-                            choose.push(set(i))
+                            choose.push(when_fired(() => set(i)))
                         }
                         return v.with_children([f(PickerState { label: text(pk.label), options: pk.options, selected: pk.selected,
                                                                 choose: choose, hovered: hovered, focused: focused, enabled: enabled })])
@@ -688,12 +705,12 @@ impl Matcher {
 // What placing a control gives the core's node: its role, label, value,
 // what it does with input, whether it takes focus, and its own drawing.
 pub struct Part {
-    role: Role,
-    label: str,
-    value: str,
-    handler: Handler,
-    focusable: bool,
-    ops: [Op],
+    priv role: Role,
+    priv label: str,
+    priv value: str,
+    priv handler: Handler,
+    priv focusable: bool,
+    priv ops: [Op],
 }
 
 pub fun part(role: Role, label: str, value: str, handler: Handler, focusable: bool) -> Part {
@@ -705,6 +722,17 @@ fun offered(p: Option<float>, fallback: float) -> float {
         Some(x) => x
         None => fallback
     }
+}
+
+// The action `make` makes, made when it fires (MYLA-1521): a picker's
+// choices and a stepper's steps are looked at every match, and a
+// binding's `set` may do work (a file's new text worked out), so each
+// would run once per choice per rebuild.
+fun when_fired(make: () -> Action) -> Action {
+    return Action { fire: async () => {
+        let a = make()
+        await a.fire()
+    } }
 }
 
 // What a stepper does with a key: an arrow steps it, Home and End go to
@@ -791,7 +819,7 @@ pub fun lines_bounds(ps: [Point], w: float) -> Rect {
 
 impl Engine {
     // The size a control of this module answers to `p`.
-    fun control_size(var self, c: Ctl, kids: [View], e: Env, p: Proposal) -> Size {
+    priv fun control_size(var self, c: Ctl, kids: [View], e: Env, p: Proposal) -> Size {
         let t = e.theme
         match c {
             Editor(_, _, _) => {
@@ -823,7 +851,7 @@ impl Engine {
     }
 
     // A control's look placed in `r`.
-    fun place_look(var self, look: [View], e: Env, r: Rect, index: int, depth: int, clip: Rect) {
+    priv fun place_look(var self, look: [View], e: Env, r: Rect, index: int, depth: int, clip: Rect) {
         for kid in look {
             self.place(kid, e, r, index, depth, clip)
         }
@@ -831,7 +859,7 @@ impl Engine {
 
     // A control of this module (or a field or a slider) placed in `r`, its
     // children under the node `index`: what its node is.
-    fun place_part(var self, v: View, e: Env, r: Rect, index: int, depth: int, clip: Rect) -> Part {
+    priv fun place_part(var self, v: View, e: Env, r: Rect, index: int, depth: int, clip: Rect) -> Part {
         let fg = e.theme.color(match e.foreground {
             Some(c) => c
             None => if e.disabled { Color.SecondaryText } else { Color.Text }
@@ -917,6 +945,13 @@ impl Engine {
                         self.scroll.text.fresh_frame(self.frame)
                         if v.eid > 0 {
                             self.scroll.text.cursors[v.eid] = c
+                        }
+                        return part(Role.Group, "", "", Handler.Inert, false)
+                    }
+                    Focus(on, gain, lose) => {
+                        self.place_look(kids, e, r, index, depth, clip)
+                        if v.eid > 0 {
+                            self.overlay.next_binds[v.eid] = (on, gain, lose)
                         }
                         return part(Role.Group, "", "", Handler.Inert, false)
                     }

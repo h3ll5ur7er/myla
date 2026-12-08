@@ -1,0 +1,108 @@
+// Focus the program may set (MYLA-1478, MYLA-1365, D393): `.focused(b)`
+// gives a view the focus when its binding turns true (or when it appears
+// with it true), takes it away when the binding turns false, and sets the
+// binding when the user moves the focus to or from the view. On both
+// runners.
+
+import std.test as t
+from std.window import Event, Key
+import ui
+from ui import by, Model, Context, Job, View, vstack, hstack, text, button, text_field, local
+
+enum Msg { Edit(bool), Title(str), Other(str), Ask(bool) }
+
+struct Page {
+    editing: bool,
+    title: str,
+    other: str,
+    asking: bool,
+}
+
+impl Model<Msg, ()> for Page {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Edit(on) => { self.editing = on }
+            Title(s) => { self.title = s }
+            Other(s) => { self.other = s }
+            Ask(on) => { self.asking = on }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(alignment: .Leading) {
+            text_field("Title", cx.bind(self.title, Msg.Title))
+                .focused(cx.bind(self.editing, Msg.Edit))
+                .id("title")
+            text_field("Other", cx.bind(self.other, Msg.Other)).id("other")
+            button("Edit", cx.send(Msg.Edit(true)))
+            button("Stop", cx.send(Msg.Edit(false)))
+            button("Ask", cx.send(Msg.Ask(true)))
+                .dialog(is_presented: cx.bind(self.asking, Msg.Ask)) {
+                    text("Sure?")
+                    button("Close", cx.send(Msg.Ask(false)))
+                }
+        }
+        .frame(width: 320, height: 240, alignment: .TopLeading)
+    }
+}
+
+fun page(editing: bool) -> ui.TestApp<Page, Msg, ()> {
+    return ui.test(Page { editing: editing, title: "", other: "", asking: false }, ())
+}
+
+#test
+async fun a_view_that_appears_with_its_binding_true_takes_the_focus() {
+    var app = page(true)
+    t.expect(app.find(by.id("title")).focused)
+    // typed without a click first
+    await app.send(Event.Text("Plan"))
+    t.expect_eq(app.model().title, "Plan")
+}
+
+#test
+async fun the_program_gives_and_takes_the_focus() {
+    var app = page(false)
+    t.expect(!app.find(by.id("title")).focused)
+    await app.press(by.label("Edit"))
+    t.expect(app.model().editing)
+    t.expect(app.find(by.id("title")).focused)
+    await app.send(Event.Text("x"))
+    t.expect_eq(app.model().title, "x")
+    await app.press(by.label("Stop"))
+    t.expect(!app.find(by.id("title")).focused)
+}
+
+#test
+async fun the_user_moving_the_focus_sets_the_binding() {
+    var app = page(true)
+    await app.press(by.id("other"))
+    t.expect(!app.model().editing)
+    t.expect(app.find(by.id("other")).focused)
+    await app.press(by.id("title"))
+    t.expect(app.model().editing)
+    // Tab moves it on, and the binding follows
+    await app.key(Key.Tab)
+    t.expect(!app.find(by.id("title")).focused)
+    t.expect(!app.model().editing)
+}
+
+#test
+async fun a_view_behind_a_modal_layer_does_not_take_the_focus() {
+    var app = page(false)
+    await app.press(by.label("Ask"))
+    t.expect(app.find(by.label("Close")).focused)
+    var m = app.rt.model
+    m.editing = true
+    app.rt.model = m
+    app.rt.model_dirty = true
+    t.expect(app.find(by.label("Close")).focused)
+    t.expect(!app.find(by.id("title")).focused)
+}
+
+#test
+fun the_semantic_tree_has_no_node_for_the_wrapper() {
+    var app = page(true)
+    t.expect(!app.tree().contains("focus_binding"))
+    t.expect(app.tree().contains("#title"))
+}

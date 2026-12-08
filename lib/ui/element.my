@@ -28,7 +28,7 @@ pub struct Element {
 // The states a control's look depends on, by element.
 #derive(Eq)
 pub struct Marks {
-    pressed: int,
+    priv pressed: int,
     hovered: int,
     focused: int,
 }
@@ -47,15 +47,15 @@ pub fun no_element() -> Element {
 // lent by the runtime), where their writes go, and the slots it expanded
 // with their first values (`locals`).
 pub struct Matcher {
-    next: int,
-    gone: [int],
-    marks: Marks,
-    wake: int64,
-    scroll: ScrollWorld,
-    overlay: OverlayWorld,
-    slots: [int: Json],
-    slot_queue: SlotQueue,
-    locals: [int: Json],
+    priv next: int,
+    priv gone: [int],
+    priv marks: Marks,
+    priv wake: int64,
+    priv scroll: ScrollWorld,
+    priv overlay: OverlayWorld,
+    priv slots: [int: Json],
+    priv slot_queue: SlotQueue,
+    priv locals: [int: Json],
 }
 
 pub fun matcher(next: int, marks: Marks) -> Matcher {
@@ -234,7 +234,7 @@ fun made(v: View, e: Env) -> View {
 impl Matcher {
     // The view `v`, placed where the environment is `e`, matched with the
     // element `old` (`eid` 0: none): the view resolved, with its element.
-    fun resolve(var self, given: View, e: Env, old: Element) -> (View, Element) {
+    priv fun resolve(var self, given: View, e: Env, old: Element) -> (View, Element) {
         var v = made(given, e)
         let tag = v.tag()
         var eid = 0
@@ -363,14 +363,14 @@ impl Matcher {
     }
 
     // The old element `o` and everything in it gone (none for `eid` 0).
-    fun drop(var self, o: Element) {
+    priv fun drop(var self, o: Element) {
         if o.eid > 0 {
             self.gone.push(o.eid)
             self.drop_all(o.kids)
         }
     }
 
-    fun drop_all(var self, os: [Element]) {
+    priv fun drop_all(var self, os: [Element]) {
         for o in os {
             self.drop(o)
         }
