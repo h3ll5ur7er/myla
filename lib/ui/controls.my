@@ -666,7 +666,8 @@ impl Matcher {
                         let set = sp.set
                         return v.with_children([f(StepperState { label: text(sp.label), value: sp.value,
                                                                  can_decrement: sp.value > sp.min, can_increment: sp.value < sp.max,
-                                                                 decrement: set(stepped(sp, -sp.step)), increment: set(stepped(sp, sp.step)),
+                                                                 decrement: when_fired(() => set(stepped(sp, -sp.step))),
+                                                                 increment: when_fired(() => set(stepped(sp, sp.step))),
                                                                  hovered: hovered, focused: focused, enabled: enabled })])
                     }
                     Picker(pk) => {
@@ -674,7 +675,7 @@ impl Matcher {
                         let set = pk.set
                         var choose: [Action] = []
                         for i in 0..pk.options.len() {
-                            choose.push(set(i))
+                            choose.push(when_fired(() => set(i)))
                         }
                         return v.with_children([f(PickerState { label: text(pk.label), options: pk.options, selected: pk.selected,
                                                                 choose: choose, hovered: hovered, focused: focused, enabled: enabled })])
@@ -721,6 +722,17 @@ fun offered(p: Option<float>, fallback: float) -> float {
         Some(x) => x
         None => fallback
     }
+}
+
+// The action `make` makes, made when it fires (MYLA-1521): a picker's
+// choices and a stepper's steps are looked at every match, and a
+// binding's `set` may do work (a file's new text worked out), so each
+// would run once per choice per rebuild.
+fun when_fired(make: () -> Action) -> Action {
+    return Action { fire: async () => {
+        let a = make()
+        await a.fire()
+    } }
 }
 
 // What a stepper does with a key: an arrow steps it, Home and End go to
