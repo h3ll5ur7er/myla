@@ -6,7 +6,7 @@ Links in the early entries point at the design documents in [[Archive]], where t
 
 ## Adding a decision
 
-Add a row at the top with the next number (D419, …; D415 to D418 (lib/ui's slot follow-ups, focus and private internals, 2026-12-08) are proposed, D412 to D414 are lane K's if it needs them; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D397 (no `view` declaration) is to be decided later from source examples of both forms side by side ([[MYLA-1482]]); D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D419, …; D415 to D418 (lib/ui's slot follow-ups, focus and private internals, 2026-12-08) are proposed, D412 to D414 (package names on the command line, reserved names, 2026-12-08) are proposed too; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D397 (no `view` declaration) is to be decided later from source examples of both forms side by side ([[MYLA-1482]]); D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
@@ -16,6 +16,9 @@ Add a row at the top with the next number (D419, …; D415 to D418 (lib/ui's slo
 | [D417](#d417) | 2026-12-08 | `.focused(b)` reacts to changes, both ways |  |
 | [D416](#d416) | 2026-12-08 | Two writes to one slot in one event compose |  |
 | [D415](#d415) | 2026-12-08 | A preview can start a slot in a state |  |
+| [D414](#d414) | 2026-12-08 | `__myla_` is reserved in declarations |  |
+| [D413](#d413) | 2026-12-08 | A package's name is required only where it is used |  |
+| [D412](#d412) | 2026-12-08 | `--package dir` names the package itself |  |
 | [D411](#d411) | 2026-12-07 | An action that computes from the model is built when it fires |  |
 | [D410](#d410) | 2026-12-07 | A function component's request is a variant of its parent's message |  |
 | [D400](#d400) | 2026-12-07 | A file is of the package its path is under |  |
@@ -444,6 +447,33 @@ Add a row at the top with the next number (D419, …; D415 to D418 (lib/ui's slo
 **Decision.** *(proposed)* `Preview.set_local(q, name, value)` starts a slot of a model's preview, found as `TestApp.set_local` finds it, after the preview's first messages and before its first frame; a start that finds no slot is reported and skipped ([[MYLA-1501]])
 
 **Rationale.** D398's route (the view takes the value as a parameter) can't reach a slot inside a model's `body`, so a preview lost the window around the view
+
+<a id="d414"></a>
+### D414: `__myla_` is reserved in declarations
+
+*2026-12-08*
+
+**Decision.** *(proposed)* Declaring a function, method, struct, enum, actor, trait, constant or type alias whose name starts with `__myla_` is a type error; import aliases, locals, parameters and fields aren't covered. The rule is lifted only for programs the toolchain generates (the test harness, the preview host), after the source file itself passed it ([[MYLA-1485]], [[MYLA-1506]])
+
+**Rationale.** It closes D399's hole: only generated helpers reach `priv` fields by name. Whether the other kinds of names should be covered is [[MYLA-1506]]
+
+<a id="d413"></a>
+### D413: A package's name is required only where it is used
+
+*2026-12-08*
+
+**Decision.** *(proposed)* A folder name that isn't a valid package name is an error (it says to set one in `myla.toml`) only for `--package dir`, the project tool's packages and `tools/doc`. A program needs no name to be checked, built or run, and messages say "the program" where it has none; `[package] name` is optional, and a Git dependency without one takes its key ([[MYLA-1503]])
+
+**Rationale.** `myla run my-app/main.my` must keep working; a name matters where imports, a lock file or module names are built from it
+
+<a id="d412"></a>
+### D412: `--package dir` names the package itself
+
+*2026-12-08*
+
+**Decision.** *(proposed)* `--package dir` without a name: a directory with both a `myla.toml` and a `src/` is a package's folder whose modules are in its `src/`; a directory named `src` is named by the folder above it; a flag that contains `=` is always `name=dir`. In `build/myla` only: the stage tools keep `name=dir` ([[MYLA-1503]])
+
+**Rationale.** D400's default written on the command line: the folder says the name, and the form with a name keeps working for everything that uses it
 
 <a id="d411"></a>
 ### D411: An action that computes from the model is built when it fires
