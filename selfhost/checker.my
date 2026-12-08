@@ -544,13 +544,19 @@ fun is_harness_helper(name: str) -> bool {
 #test("my__myla_x")[false]
 #test("_myla_x")[false]
 fun is_reserved_name(name: str) -> bool {
-    var at = 0
+    // (every declaration's name and every method's goes through here, the
+    // implicit modules' too: from the end, without a copy, as a hello
+    // world's check is bounded, tests/burn/test_check_cost.py)
+    var at = name.len()
+    while at > 0 && name[at - 1] != '$' { at = at - 1 }
+    let prefix = "__myla_"
+    if name.len() - at < prefix.len() { return false }
     var i = 0
-    while i < name.len() {
-        if name[i] == '$' { at = i + 1 }
+    while i < prefix.len() {
+        if name[at + i] != prefix[i] { return false }
         i = i + 1
     }
-    return name[at:].starts_with("__myla_")
+    return true
 }
 
 // The error for a declaration named `name`, which the toolchain keeps
@@ -3651,7 +3657,9 @@ impl Checker {
             let sp = decl.sp
             // a name the toolchain keeps (D399): refused, the declaration
             // collected all the same
-            for e in self.reserved_name_fails(decl) { self.record(e)? }
+            if !self.lazy_bodies.generated && self.declares_reserved(decl) {
+                for e in self.reserved_name_fails(decl) { self.record(e)? }
+            }
             // a declaration that can't be collected is left out (MYLA-110)
             var fail: Option<CheckErr> = None
             let handled = match decl.kind {
@@ -3702,6 +3710,31 @@ impl Checker {
     // trait; none in the toolchain's own program (`LazyBodies.generated`).
     #test(checker_on("[int]"), decl_of("fun __myla_eq_0() {}"))[[CheckErr { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 21 }, msg: "cannot declare '__myla_eq_0': names starting with '__myla_' are the toolchain's", decl: -1, notes: [] }]]
     #test(checker_on("[int]"), decl_of("fun f() {}"))[[]]
+    // Whether `decl` declares a name the toolchain keeps (`reserved_name_fails`
+    // says which), without making a list: every declaration of a program
+    // and of its implicit modules goes through here.
+    #test(checker_on("[int]"), decl_of("fun __myla_eq_0() {}"))[true]
+    #test(checker_on("[int]"), decl_of("impl int { fun __myla_x(self) {} }"))[true]
+    #test(checker_on("[int]"), decl_of("struct P { x: int }"))[false]
+    fun declares_reserved(self, decl: Decl) -> bool {
+        match decl.kind {
+            DeclKind.ImplDecl(tg, methods, tp, tn, ta, dattrs) => {
+                // (not the standard library's impls on the built-in types,
+                // its implicit modules', every program's, D164)
+                if self.std_impls.contains(decl.id) { return false }
+                for m in methods { if is_reserved_name(m.name) { return true } }
+                return false
+            },
+            DeclKind.TraitDecl(n, methods, tp, isp, dattrs) => {
+                if is_reserved_name(n) { return true }
+                for m in methods { if is_reserved_name(m.name) { return true } }
+                return false
+            },
+            DeclKind.FunDecl(fd) => { return is_reserved_name(fd.name) },
+            _ => { return is_reserved_name(decl_kind_name(decl)) },
+        }
+    }
+
     fun reserved_name_fails(self, decl: Decl) -> [CheckErr] {
         var out: [CheckErr] = []
         if self.lazy_bodies.generated { return out }
