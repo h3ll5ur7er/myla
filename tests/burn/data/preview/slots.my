@@ -2,10 +2,11 @@
 // tests/burn/test_preview.py drives through `myla preview`: each slot
 // starts at its initial value and keeps what the session's events write.
 // A view whose state a preview shows takes that state's first value as a
-// parameter (`opened`).
+// parameter (`opened`); a model's preview starts its slots in a state with
+// `Preview.set_local` (MYLA-1501, `started`).
 
 import ui
-from ui import View, vstack, text, button, local
+from ui import by, View, Model, Context, Job, Preview, vstack, text, button, local, preview
 
 // A disclosure, open at first when `opened`.
 pub fun disclosure(title: str, opened: bool, content: View) -> View {
@@ -43,6 +44,41 @@ fun opened() -> View {
     return disclosure("Details", true, text("the details").id("details"))
         .padding(8)
         .fill(alignment: .TopLeading)
+}
+
+// A model around the two: the slots are the views', not the model's.
+struct Page {
+    title: str,
+}
+
+impl Model<(), ()> for Page {
+    fun update(var self, msg: (), cx: Context<(), ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<(), ()>) -> View {
+        return vstack(spacing: 8, alignment: .Leading) {
+            text(self.title).id("title")
+            disclosure("Details", false, text("the details").id("details"))
+            counter()
+        }
+        .padding(8)
+        .fill(alignment: .TopLeading)
+    }
+}
+
+#preview("Started", width: 200, height: 140)
+fun started() -> Preview {
+    return preview(Page { title: "A page" }, ())
+        .set_local(by.id("toggle"), "open", true)
+        .set_local(by.id("count"), "count", 5)
+}
+
+#preview("Missing", width: 200, height: 140)
+fun missing() -> Preview {
+    return preview(Page { title: "A page" }, ())
+        .set_local(by.id("nowhere"), "open", true)
+        .set_local(by.id("count"), "count", 2)
 }
 
 fun main() {

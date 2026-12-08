@@ -19,7 +19,7 @@ from std.image import Image8, Layout
 from .theme import Theme, Color, light
 from .app import Model, Runtime, runtime_with
 from .fonts import Typeface, typeface
-from .events import Semantic, semantics_of, tree_text
+from .events import Semantic, semantics_of, tree_text, slot_around
 from .by import Query, matches
 from .shortcuts import conflicts
 
@@ -240,21 +240,7 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
     // `q` matches; 0 for none.
     fun slot_of(var self, q: Query, name: str) -> int {
         let at = self.find(q).node
-        let tag = "local:" + name
-        let ns = self.rt.nodes
-        var i = at
-        while i >= 0 {
-            if ns[i].tag == tag {
-                return ns[i].eid
-            }
-            i = ns[i].parent
-        }
-        for j in at..ns[at].end + 1 {
-            if ns[j].tag == tag {
-                return ns[j].eid
-            }
-        }
-        return 0
+        return slot_around(self.rt.nodes, at, name)
     }
 
     // The selection of the element `q`: its anchor and caret as byte

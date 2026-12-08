@@ -848,6 +848,27 @@ fun no_selection(n: Node) -> ((int, int), str) {
     return ((-1, -1), "")
 }
 
+// The element of the slot `name` (`local`) around the node `at` (its own
+// view's, the nearest enclosing it), else the first inside it; 0 for none.
+// The test driver's `local` and `set_local` and a preview's `set_local`
+// find a slot so (MYLA-1475, MYLA-1501).
+pub fun slot_around(ns: [Node], at: int, name: str) -> int {
+    let tag = "local:" + name
+    var i = at
+    while i >= 0 {
+        if ns[i].tag == tag {
+            return ns[i].eid
+        }
+        i = ns[i].parent
+    }
+    for j in at..ns[at].end + 1 {
+        if ns[j].tag == tag {
+            return ns[j].eid
+        }
+    }
+    return 0
+}
+
 // The semantic tree with each element's selection (`sel`, by its node).
 pub fun semantics_with(nodes: [Node], marks: Marks, sel: (Node) -> ((int, int), str)) -> [Semantic] {
     var out: [Semantic] = []
