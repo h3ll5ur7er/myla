@@ -6,12 +6,16 @@ Links in the early entries point at the design documents in [[Archive]], where t
 
 ## Adding a decision
 
-Add a row at the top with the next number (D412, …; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D397 (no `view` declaration) is to be decided later from source examples of both forms side by side ([[MYLA-1482]]); D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D419, …; D415 to D418 (lib/ui's slot follow-ups, focus and private internals, 2026-12-08) are proposed, D412 to D414 are lane K's if it needs them; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D397 (no `view` declaration) is to be decided later from source examples of both forms side by side ([[MYLA-1482]]); D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
 | # | Date | Decision | Changed by |
 | --- | --- | --- | --- |
+| [D418](#d418) | 2026-12-08 | lib/ui's shared internals are `priv` |  |
+| [D417](#d417) | 2026-12-08 | `.focused(b)` reacts to changes, both ways |  |
+| [D416](#d416) | 2026-12-08 | Two writes to one slot in one event compose |  |
+| [D415](#d415) | 2026-12-08 | A preview can start a slot in a state |  |
 | [D411](#d411) | 2026-12-07 | An action that computes from the model is built when it fires |  |
 | [D410](#d410) | 2026-12-07 | A function component's request is a variant of its parent's message |  |
 | [D400](#d400) | 2026-12-07 | A file is of the package its path is under |  |
@@ -404,6 +408,42 @@ Add a row at the top with the next number (D412, …; D399 and D400 (private fie
 | [D1](#d1) | 2026-06-26 | v0.0 is statically typed, statement-oriented, value-semantics structs, … |  |
 
 ## December 2026
+
+<a id="d418"></a>
+### D418: lib/ui's shared internals are `priv`
+
+*2026-12-08*
+
+**Decision.** *(proposed)* The fields and helper methods of lib/ui's internal types are `priv` (527 fields, 225 methods); what the repository's own tests read stays public and is listed as internal, and new tests prefer reading methods ([[MYLA-1481]])
+
+**Rationale.** It stops accidental use without removing anything a program could do; un-marking what tests reach keeps the change free of test rewrites
+
+<a id="d417"></a>
+### D417: `.focused(b)` reacts to changes, both ways
+
+*2026-12-08*
+
+**Decision.** *(proposed)* `View.focused(b: Binding<bool>)` gives the focus when the binding turns true and takes it when it turns false, and writes the binding when the focus moves; a layer's own focus move comes first, and a binding left true while a layer took the focus doesn't take it back ([[MYLA-1478]], [[MYLA-1365]])
+
+**Rationale.** D393's one rule applied to focus: the program sets it through a binding, the view keeps it otherwise; a level-driven binding would fight layers and the user's own moves
+
+<a id="d416"></a>
+### D416: Two writes to one slot in one event compose
+
+*2026-12-08*
+
+**Decision.** *(proposed)* The runtime lays a later write's changes from the value the views were built with over the slot's current value, field by field for a struct, whole otherwise; a field both changed takes the later ([[MYLA-1510]])
+
+**Rationale.** An alert's button and then its dismissal each wrote from the built value and the last won; composing in the runtime needs no new API and works through `Binding.map`. Known limit: a later write that sets a field back to the built value leaves an earlier change of it standing
+
+<a id="d415"></a>
+### D415: A preview can start a slot in a state
+
+*2026-12-08*
+
+**Decision.** *(proposed)* `Preview.set_local(q, name, value)` starts a slot of a model's preview, found as `TestApp.set_local` finds it, after the preview's first messages and before its first frame; a start that finds no slot is reported and skipped ([[MYLA-1501]])
+
+**Rationale.** D398's route (the view takes the value as a parameter) can't reach a slot inside a model's `body`, so a preview lost the window around the view
 
 <a id="d411"></a>
 ### D411: An action that computes from the model is built when it fires
