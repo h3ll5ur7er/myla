@@ -35,6 +35,25 @@ fun diff(before: str, after: str) -> [int] {
     return out
 }
 
+// A `write` that must not be made: the fields work out an edit of the
+// file's text (and make the action that writes it) only when a change
+// fires, not while they are built or matched (MYLA-1502: a menu picker's
+// look makes every choice's action at each match).
+fun never_made(text: str) -> ui.Action {
+    panic("an edit was worked out while the fields were built")
+}
+
+#test
+async fun the_fields_work_out_no_edit_until_a_change_fires() {
+    var t = ui.test(asking((cx) => fields.sample_fields(true, never_made)), ()).size(380, 400)
+    let first = t.picture()
+    await t.press(by.id("priority-menu"))
+    assert(t.exists(by.within(by.role(Role.Menu), by.label("low"))))
+    await t.press(by.id("type-menu"))
+    await t.press(by.id("status-menu"))
+    assert(t.exists(by.within(by.role(Role.Menu), by.label("in-progress"))))
+}
+
 #test
 async fun a_field_changed_asks_for_its_line_alone() {
     var t = fields_alone(true)

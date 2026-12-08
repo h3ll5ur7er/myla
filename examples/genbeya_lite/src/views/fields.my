@@ -146,7 +146,10 @@ impl Fields {
 
 // The action `make()` makes, made when it fires: an edit of the file's
 // text is worked out on a press, not in every rebuild (a remove mark each
-// label, on a file of hundreds of lines).
+// label, on a file of hundreds of lines). A menu picker's binding needs it
+// too: its look makes the action of every choice (`set(choice)`) each
+// time it is matched, so an eager `set` worked out the file's text for
+// each state, priority and type at every keystroke (MYLA-1502).
 pub fun lazily(make: () -> Action) -> Action {
     return Action { fire: async () => {
         let a = make()
@@ -174,7 +177,7 @@ impl Fields {
         closed.asking = ""
         return vstack(spacing: 6, alignment: .Leading) {
             self.title(o)
-            field("Status", picker("", Binding { value: t.status, set: (to: str) => s.status(to, o) }, statuses, (x) => x)
+            field("Status", picker("", Binding { value: t.status, set: (to: str) => lazily(() => s.status(to, o)) }, statuses, (x) => x)
                 .picker_style(menu_picker)
                 .id("status-menu")
                 .alert(f"Move {t.id} to {v.asking}?", v.question, is_presented: o.map<bool>((x) => x.asking.len() > 0, (on, x) => if on { x } else { closed })) {
@@ -191,11 +194,11 @@ impl Fields {
                 circle()
                     .foreground(priority_color(t.priority))
                     .frame(width: 8, height: 8)
-                picker("", Binding { value: shown_value(t.priority), set: (p: str) => s.ask(with_field(t.text, "priority", written_value(p)), o, fresh(v)) }, ["none"].concat(PRIORITIES.split(",")), (x) => x)
+                picker("", Binding { value: shown_value(t.priority), set: (p: str) => lazily(() => s.ask(with_field(t.text, "priority", written_value(p)), o, fresh(v))) }, ["none"].concat(PRIORITIES.split(",")), (x) => x)
                     .picker_style(menu_picker)
                     .id("priority-menu")
             })
-            field("Type", picker("", Binding { value: shown_value(t.type), set: (x: str) => s.ask(with_field(t.text, "type", written_value(x)), o, fresh(v)) }, types, (x) => x)
+            field("Type", picker("", Binding { value: shown_value(t.type), set: (x: str) => lazily(() => s.ask(with_field(t.text, "type", written_value(x)), o, fresh(v))) }, types, (x) => x)
                 .picker_style(menu_picker)
                 .id("type-menu"))
             field("Epic", text(if t.epic.len() > 0 { t.epic } else { "none" }))
