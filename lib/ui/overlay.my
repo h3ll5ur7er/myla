@@ -47,6 +47,7 @@ from .controls import Part, part, bordered
 from .menu import MenuSpec, ItemSpec, GlyphShape, Opened, is_menu_key, type_ahead, TYPE_AHEAD_NS
 from .shortcuts import Shortcut, KeyEntry
 from .palette import PaletteSpec
+from .local import is_local_tag
 
 // Where an overlay goes: below, above or beside its anchor (flipped to the
 // other side where it doesn't fit), at the window's centre, or at the top
@@ -208,9 +209,12 @@ pub fun then(a: Action, b: Action) -> Action {
     } }
 }
 
-// The children as one view: the one, or a stack of them.
+// The children as one view: the one, or a stack of them. A slot alone
+// (`local`) goes in a stack too (MYLA-1500): the layout gives a layer's
+// content root the layer's role and tag, and a slot's node keeps its own
+// tag, by which the test driver finds it (`TestApp.local`, `set_local`).
 fun one(kids: [View], spacing: int) -> View {
-    if kids.len() == 1 {
+    if kids.len() == 1 && !is_local_tag(kids[0].tag()) {
         return kids[0]
     }
     return vstack(spacing: spacing, children: kids)
