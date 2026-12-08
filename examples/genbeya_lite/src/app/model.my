@@ -441,8 +441,6 @@ impl App {
 impl Model<Msg, ()> for App {
     fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
         let jobs = self.handle(msg, cx)
-        // the fields wait while the pane's source has unsaved changes
-        self.pane.sync()
         self.mark_dirty()
         self.fit_pane()
         return jobs

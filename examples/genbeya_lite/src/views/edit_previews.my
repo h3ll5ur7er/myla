@@ -36,7 +36,11 @@ pub fun app_editing(file: str, mode: editor.Mode) -> App {
     return a
 }
 
-// The same with a line typed and not saved.
+// The same with a line typed and not saved, as the app has it once the
+// pause after typing is over: the editor's source changed (`Edit`), its
+// rendering following (`Paused`), the app's files with unsaved changes
+// made again (`update`). The fields are disabled, as the pane works that
+// out from the editor (`editable`).
 pub fun app_dirty(file: str, mode: editor.Mode) -> App {
     var a = app_editing(file, mode)
     a.pane.editor.source = a.pane.editor.source + "\nA line not saved yet."
