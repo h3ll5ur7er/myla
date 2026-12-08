@@ -13,7 +13,7 @@
 from std.fs import read_to_string, is_file
 from std.toml import TomlPos
 from ...selfhost.loader import LoadOptions, load_options
-from ...selfhost.project import find_manifest, load_project, loader_packages, parse_manifest, is_inside, parent_dir, ProjectError, Project
+from ...selfhost.project import find_manifest, load_project, loader_packages, parse_manifest, is_inside, parent_dir, program_name, ProjectError, Project
 from ...selfhost.diag import Report
 from ...selfhost.tokens import SrcSpan
 
@@ -22,19 +22,28 @@ from ...selfhost.tokens import SrcSpan
 // of its project to report on the manifest.
 pub struct Context { opts: LoadOptions, package_dirs: [str], problem: Option<Report> }
 
-// The context of the document at the absolute path `path`.
+// The context of the document at the absolute path `path`. The program is
+// named as `myla check` names it (D400): by its project's root package, or
+// outside a project by its directory's myla.toml or folder.
 pub fun context_of(path: str, stdlib: str, overrides: [str: str]) -> Context {
     var opts = load_options(stdlib)
     opts.overrides = overrides
     var dirs: [str] = []
     let manifest = match project_manifest(path) {
         Some(m) => m,
-        None => { return Context { opts: opts, package_dirs: dirs, problem: None } },
+        None => {
+            opts.program = program_name(path, "")
+            return Context { opts: opts, package_dirs: dirs, problem: None }
+        },
     }
     let p = match load_project(manifest) {
         Ok(p) => p,
-        Err(e) => { return Context { opts: opts, package_dirs: dirs, problem: Some(project_report(e, manifest)) } },
+        Err(e) => {
+            opts.program = program_name(path, "")
+            return Context { opts: opts, package_dirs: dirs, problem: Some(project_report(e, manifest)) }
+        },
     }
+    opts.program = p.root.name
     opts.packages = loader_packages(p)
     for pkg in opts.packages { dirs.push(pkg.1) }
     let src = p.root.dir + "/src"

@@ -249,6 +249,35 @@ class Reference(unittest.TestCase):
         split = next(m for i in api["std.str"]["items"] if i["kind"] == "impl" for m in i["members"] if m["name"] == "split")
         self.assertTrue(split["doc"] and split["tests"], split)
 
+    def test_tools_doc_names_a_module_by_its_package(self) -> None:
+        # D400, MYLA-1503: a package is named by its myla.toml, else its
+        # folder (a package's src/: the folder above), the UI library `ui`;
+        # where the folder's name is none and no manifest sets one, an error
+        # says to set it
+        with tempfile.TemporaryDirectory() as tmp:
+            files = {"geo-lib/myla.toml": '[package]\nname = "geo"\nversion = "1.0.0"\n',
+                     "geo-lib/src/geo.my": "pub fun one() -> int {\n    return 1\n}\n",
+                     "geo-lib/src/shapes.my": "pub struct Square { side: int }\n",
+                     "plain/util.my": "pub fun two() -> int {\n    return 2\n}\n",
+                     "my-app/x.my": "pub fun three() -> int {\n    return 3\n}\n"}
+            for rel, text in files.items():
+                os.makedirs(os.path.dirname(os.path.join(tmp, rel)), exist_ok=True)
+                with open(os.path.join(tmp, rel), "w", encoding="utf-8") as fh:
+                    fh.write(text)
+            out = os.path.join(tmp, "api.json")
+            doc = myla_tool("tools/doc/main.my", "doc")
+            named = [os.path.join(_REPO, "lib", "ui", "app.my"), os.path.join(_REPO, "lib", "std", "json.my"),
+                     *(os.path.join(tmp, f) for f in ("geo-lib/src/geo.my", "geo-lib/src/shapes.my", "plain/util.my"))]
+            p = subprocess.run([doc, "-o", out, *named], capture_output=True, text=True, timeout=300)
+            self.assertEqual((p.stderr, p.returncode), ("", 0))
+            with open(out, encoding="utf-8") as fh:
+                self.assertEqual([m["name"] for m in json.load(fh)], ["ui.app", "std.json", "geo", "geo.shapes", "plain.util"])
+            bad = os.path.join(tmp, "my-app", "x.my")
+            p = subprocess.run([doc, "-o", out, bad], capture_output=True, text=True, timeout=300)
+            self.assertEqual((p.stderr, p.returncode), (
+                f"{bad}: the package in '{os.path.join(tmp, 'my-app')}' has no name: its folder's name 'my-app' is not a"
+                " valid package name; set one in its myla.toml ([package] name = \"my_app\")\n", 1))
+
     def test_the_ui_library_s_page_names_every_public_item(self) -> None:
         # docs/Language/UI-library.md (MYLA-1188) is written by hand from
         # lib/ui; tools/doc lists what is `pub` there (and each impl's

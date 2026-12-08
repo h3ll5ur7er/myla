@@ -384,14 +384,19 @@ pub fun warning_reports(prog: Loaded, ws: [CheckErr]) -> [Report] {
 // directory, D57); and texts read instead of files (an editor's unsaved
 // buffers, path -> text).
 // `runtime`: the runtime written in Myla (`std.rt`, MYLA-162) loaded with the
-// program, for a native build.
-pub struct LoadOptions { stdlib_root: str, packages: [(str, str)], root: str, overrides: [str: str], runtime: bool }
+// program, for a native build. `program`: the name of the program's package
+// (D400: its myla.toml's, else its folder's; `project.program_name`), which a
+// message about its `priv` members names, "" where it has none.
+// `generated`: the entry's text is the toolchain's own program (a test
+// harness, a preview's host: a file's checked text with code appended),
+// whose names may start with `__myla_`, which a program's can't (D399).
+pub struct LoadOptions { stdlib_root: str, packages: [(str, str)], root: str, overrides: [str: str], runtime: bool, program: str, generated: bool }
 
 // The options for a program without packages, rooted at its entry's directory.
-#test("")[LoadOptions { stdlib_root: "", packages: [], root: "", overrides: [:], runtime: false }]
-#test("/work/myla/lib")[LoadOptions { stdlib_root: "/work/myla/lib", packages: [], root: "", overrides: [:], runtime: false }]
+#test("")[LoadOptions { stdlib_root: "", packages: [], root: "", overrides: [:], runtime: false, program: "", generated: false }]
+#test("/work/myla/lib")[LoadOptions { stdlib_root: "/work/myla/lib", packages: [], root: "", overrides: [:], runtime: false, program: "", generated: false }]
 pub fun load_options(stdlib_root: str) -> LoadOptions {
-    return LoadOptions { stdlib_root: stdlib_root, packages: [], root: "", overrides: [:], runtime: false }
+    return LoadOptions { stdlib_root: stdlib_root, packages: [], root: "", overrides: [:], runtime: false, program: "", generated: false }
 }
 
 // `opts` for the target `t`: wasm32 on WASI takes the standard library's
@@ -523,8 +528,8 @@ fun same_file(a: str, b: str) -> bool {
 // where `opts` gives the module a text of its own (a test harness built of
 // it: `myla test lib/std/path.my --target x86_64-windows` runs that
 // module's cases).
-#test(load_options("/x"), LoadOptions { stdlib_root: "/x", packages: [], root: "", overrides: ["/x/std/./path.my": "t"], runtime: false }, "std/path", "std/path_windows.my")[load_options("/x")] // the module has a text of its own: kept
-#test(load_options("/x"), LoadOptions { stdlib_root: "/x", packages: [], root: "", overrides: ["/x/ui/w_windows.my": "t"], runtime: false }, "ui/w", "ui/w_windows.my")[LoadOptions { stdlib_root: "/x", packages: [], root: "", overrides: ["/x/ui/w.my": "t"], runtime: false }] // a module of `ui` the same way (D350)
+#test(load_options("/x"), LoadOptions { stdlib_root: "/x", packages: [], root: "", overrides: ["/x/std/./path.my": "t"], runtime: false, program: "", generated: false }, "std/path", "std/path_windows.my")[load_options("/x")] // the module has a text of its own: kept
+#test(load_options("/x"), LoadOptions { stdlib_root: "/x", packages: [], root: "", overrides: ["/x/ui/w_windows.my": "t"], runtime: false, program: "", generated: false }, "ui/w", "ui/w_windows.my")[LoadOptions { stdlib_root: "/x", packages: [], root: "", overrides: ["/x/ui/w.my": "t"], runtime: false, program: "", generated: false }] // a module of `ui` the same way (D350)
 fun own_copy(o: LoadOptions, opts: LoadOptions, rel: str, file: str) -> LoadOptions {
     let own = normalize(opts.stdlib_root + "/" + rel + ".my")
     for k in opts.overrides.keys() {
@@ -730,6 +735,18 @@ pub fun package_of(path: str, stdlib_root: str, packages: [(str, str)]) -> str {
         }
     }
     return best
+}
+
+// The package `pkg` (`package_of`'s) with the program's named (D400):
+// `prog:<name>` for the program's own modules where it has the name
+// `program`, "" where it has none; another package as it is.
+#test("", "app")["prog:app"]
+#test("", "")[""]
+#test("pkg:app", "app")["pkg:app"] // a package of the program's name is another one
+#test("std", "app")["std"]
+pub fun program_package(pkg: str, program: str) -> str {
+    if pkg == "" && program != "" { return "prog:" + program }
+    return pkg
 }
 
 // The names a program may not give a module or package of its own: `std`,
@@ -3272,14 +3289,16 @@ fun load_linked(entry: str, opts: LoadOptions) -> Result<Loaded, Report> {
         // a native build has tasks where an `async let` is in any body
         // loaded, read or not, as when every body was read (D90, MYLA-413)
         let tasks = if opts.runtime { lazy.task_line() } else { 0 }
-        bodies = LazyBodies { ids: lazy_ids, keys: lazy.keys, parse: (key: int64) => table.read(key), task_line: tasks, files: [], packages: [] }
+        bodies = LazyBodies { ids: lazy_ids, keys: lazy.keys, parse: (key: int64) => table.read(key), task_line: tasks, files: [], packages: [], generated: false }
         // the oracle of the lazy load (MYLA-552): every body read now
         if eager_bodies() { decls = read_every_body(decls, bodies) }
     }
+    // the toolchain's own program, whose names start with `__myla_` (D399)
+    bodies.generated = opts.generated
     // each declaration's file, which the checker's notes name (D257)
     for sp in ld.spans { bodies.files.push((sp.first_id, sp.path)) }
     // and its package, whose modules reach its `priv` members (D395)
-    for sp in ld.spans { bodies.packages.push((sp.first_id, ld.package_of(sp.path))) }
+    for sp in ld.spans { bodies.packages.push((sp.first_id, program_package(ld.package_of(sp.path), opts.program))) }
     return Ok(Loaded { decls: decls, next_id: ld.next_id, spans: ld.spans, std_impls: std_impls, bodies: bodies })
 }
 

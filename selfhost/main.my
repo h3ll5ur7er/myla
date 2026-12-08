@@ -21,7 +21,8 @@
 //
 // The options, before or after the file: `--stdlib <dir>`, `--package
 // name=dir` (repeatable), a dependency whose modules `import name…` finds in
-// `dir` (MYLA-92), and `--root <dir>`, the project root (D162: `myla test`
+// `dir` (MYLA-92), or `--package dir`, named by its myla.toml or its folder
+// (D400, MYLA-1503), and `--root <dir>`, the project root (D162: `myla test`
 // runs a project's test programs through this tool with it). `run` and `interp` pass the other arguments after the file to the
 // program (its argv is the file, then those), as the Python `myla run` did.
 // What the commands do with a file is in driver.my. The standard library is
@@ -41,6 +42,7 @@ from .driver import cmd_build, cmd_interp, cmd_test, cmd_test_native, load_for_h
 from .run_cmd import cmd_run, user_cache_root
 from .preview_cmd import cmd_preview
 from .interp import TestOptions, all_tests, DEFAULT_TIMEOUT
+from .project import dir_package, program_name
 from .project_cmd import project_build, project_run, project_interp, project_test, project_check, project_clean, project_new, project_fetch, ends_with
 
 // The usage text, a line each (MYLA-178: `--help` prints it on stdout).
@@ -75,7 +77,8 @@ fun usage_lines() -> [str] {
         "  fetch [--update]                     resolve the Git dependencies, check them out and write myla.lock",
         "options:",
         "  --stdlib <dir>        the directory holding std/ (default: $MYLA_STDLIB, else the standard library built into myla)",
-        "  --package <name=dir>  a dependency: imports of <name> resolve in <dir> (repeatable)",
+        "  --package <name=dir>  a dependency: imports of <name> resolve in <dir> (repeatable); --package <dir>: named by",
+        "                        its myla.toml ([package] name, its modules in its src/) or else by its folder",
         "  --root <dir>          with a file: the project root its absolute imports resolve in (default: the file's directory;",
         "                        what `myla test` gives the test programs of tests/)",
     ]
@@ -131,9 +134,17 @@ fun parse_command_line(argv: [str]) -> Result<CommandLine, CliError> {
             cl.opts.stdlib_root = argv[j + 1]
             j = j + 2
         } else if a == "--package" && has_value {
-            match parse_package_flag(argv[j + 1]) {
-                Ok(pkg) => { cl.opts.packages.push(pkg) },
-                Err(r) => { return Err(CliError { msg: render(r), usage: false }) },
+            if argv[j + 1].contains("=") {
+                match parse_package_flag(argv[j + 1]) {
+                    Ok(pkg) => { cl.opts.packages.push(pkg) },
+                    Err(r) => { return Err(CliError { msg: render(r), usage: false }) },
+                }
+            } else {
+                // a directory without a name: its myla.toml's, else its folder's (D400)
+                match dir_package(argv[j + 1]) {
+                    Ok(pkg) => { cl.opts.packages.push(pkg) },
+                    Err(msg) => { return Err(CliError { msg: msg, usage: false }) },
+                }
             }
             j = j + 2
         } else if a == "--root" && has_value {
@@ -201,6 +212,9 @@ fun parse_command_line(argv: [str]) -> Result<CommandLine, CliError> {
         }
     }
     if cl.output == "" { cl.output = if cl.target.exe_suffix == "" { "a.out" } else { "a" + cl.target.exe_suffix } }
+    // the program's package's name, which a message about its `priv`
+    // members names (D400); none needed to build it
+    if cl.file != "" { cl.opts.program = program_name(cl.file, cl.opts.root) }
     return Ok(cl)
 }
 

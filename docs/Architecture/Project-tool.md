@@ -87,7 +87,7 @@ path = "vendor/big"
 
 | Key | Type | Meaning |
 | --- | --- | --- |
-| `package.name` | string, required | The package's name: an ASCII letter, then ASCII letters, digits and `_` (`[A-Za-z][A-Za-z0-9_]*`); not a keyword, not `std`. It is the import name when the package is a dependency, the library's root module `src/<name>.my`, and the program's file name `build/<name>` |
+| `package.name` | string | The package's name: an ASCII letter, then ASCII letters, digits and `_` (`[A-Za-z][A-Za-z0-9_]*`); not a keyword, not `std`. It is the import name when the package is a dependency, the library's root module `src/<name>.my`, the program's file name `build/<name>`, and the name a message about the program's `priv` members gives it ([[Language/Modules#a-packages-name]]). Left out, the package is named after its folder (D400 as the owner revised it, [[MYLA-1503]]): a path dependency after its directory, a Git one after its key, which names its checkout; a folder whose name isn't a package name (`my-app`) is then an error at `[package]`: `the package in '/w/my-app' has no name: its folder's name 'my-app' is not a valid package name; set one in its myla.toml ([package] name = "my_app")`. `myla new` writes it |
 | `package.version` | string, required | A label for people and messages, not interpreted (no semver solving, D73 (4)); `myla new` writes `"0.1.0"` |
 | `package.description`, `package.license` | string | Optional, informational |
 | `package.authors` | array of strings | Optional, informational |
@@ -173,7 +173,7 @@ pub fun lock_of(p: Project) -> Lock
 | Error | Message |
 | --- | --- |
 | No `[package]` | `missing table [package]` |
-| A missing field | `missing 'name' in [package]`, `missing 'version' in [package]` |
+| A missing field | `missing 'version' in [package]`; without a `name`, a folder's name that isn't one: `the package in '/w/my-app' has no name: …` |
 | A field of the wrong type | `'package.version' must be a string`, `'package.authors' must be an array of strings`, `'package' must be a table` |
 | A bad name | `'1geo' is not a valid package name: it must be an ASCII letter followed by ASCII letters, digits and '_'`, `'while' is a keyword and can't be a package name`, `'std' is the standard library and can't be a package name` |
 | Unknown keys | `unknown key 'nmae' in [package]`, `unknown table 'dependecies'`, `unknown key 'version' in dependency 'geo'` |
@@ -183,7 +183,7 @@ pub fun lock_of(p: Project) -> Lock
 
 ## The loaders: `--package name=dir`
 
-The loader ([[selfhost/loader.my]]) takes a list of packages, each a name and a directory, on the command line as `--package name=dir` (repeatable) and in its API as a parameter. `build/myla` accepts the flag for `run`, `interp`, `test`, `build`, `check` and `repl`, and so do the tools `interp_main` and `gen_main`. The project tool calls the loader in-process. (The Python loader took the same flag, so the toolchains could be compared on projects with dependencies as on single files; the tests still compare with its recorded answers, [[MYLA-219]].)
+The loader ([[selfhost/loader.my]]) takes a list of packages, each a name and a directory, on the command line as `--package name=dir` (repeatable) and in its API as a parameter. `build/myla` accepts the flag for `run`, `interp`, `test`, `build`, `check` and `repl`, and so do the tools `interp_main` and `gen_main`. `build/myla` also takes `--package dir` without a name, named as the manifest names a package, by its `myla.toml` or its folder (D400, [[MYLA-1503]], `dir_package` in [[selfhost/project.my]]): a directory with a `myla.toml` and a `src/` is a package directory and gives its `src/`; a `src/` takes the name of the folder above it ([[Language/Modules#a-packages-name]]). The stage tools keep `name=dir`. The CLI also names the program, `LoadOptions.program` (`program_name`; a project's root package in project mode), which only messages use. The project tool calls the loader in-process. (The Python loader took the same flag, so the toolchains could be compared on projects with dependencies as on single files; the tests still compare with its recorded answers, [[MYLA-219]].)
 
 ### Resolution order
 
@@ -196,7 +196,7 @@ An import without leading dots, `import a.b.c` or `from a.b import c`, resolves 
 
 Relative imports (`.x`, `..x`) are unchanged: they are relative to the importing file, wherever it lives.
 
-A project file or directory named like a package is a module error, as a project `std` is: `'geo' is a dependency and cannot be shadowed by a project file or directory`. A package named `std` is an error, and so is a malformed flag (`--package geo` without `=`, an empty name or directory, a name given twice).
+A project file or directory named like a package is a module error, as a project `std` is: `'geo' is a dependency and cannot be shadowed by a project file or directory`. A package named `std` is an error, and so is a malformed flag (an empty name or directory, a name given twice; for the stage tools, `--package geo` without `=`; for `build/myla` a directory that isn't one, `--package 'geo': not a directory (give a directory, or name=dir)`, or one without a name: `the package in '/w/my-shapes' has no name: … or write --package name=/w/my-shapes`).
 
 ### Module ids
 

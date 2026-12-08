@@ -97,10 +97,11 @@ class ProjectModel(unittest.TestCase):
         self.assertEqual((out, code), ("", 1), err)
         return err
 
-    def assert_error(self, files: dict[str, str], message: str, where: str = "", dirs: tuple[str, ...] = ()) -> None:
+    def assert_error(self, files: dict[str, str], message: str, where: str = "", dirs: tuple[str, ...] = (),
+                     cwd: str = "app") -> None:
         """The first two lines of the error: `message` (with its kind) and,
         if given, `  --> {root}/<where>`."""
-        lines = self.error(files, dirs).splitlines()
+        lines = self.error(files, dirs, cwd).splitlines()
         self.assertEqual(lines[0], message)
         if where:
             self.assertEqual(lines[1], f"  --> {{root}}/{where}")
@@ -273,9 +274,28 @@ class ProjectModel(unittest.TestCase):
         self.assert_error({"app/myla.toml": 'package = "app"\n'}, "manifest error: 'package' must be a table",
                           "app/myla.toml:1:11")
 
-    def test_missing_name(self) -> None:
-        self.assert_error({"app/myla.toml": '# c\n[package]\nversion = "1"\n'},
-                          "manifest error: missing 'name' in [package]", "app/myla.toml:2:1")
+    def test_without_a_name_the_folder_s(self) -> None:
+        # D400 as the owner revised it (MYLA-1503): a package without a name
+        # in its manifest is named after its folder, a dependency's too
+        files = {"app/myla.toml": '# c\n[package]\nversion = "1"\n[dependencies]\ngeo = { path = "../geo" }\n',
+                 "geo/myla.toml": '[package]\nversion = "2"\n', "geo/src/geo.my": "pub fun f() -> int { return 1 }\n"}
+        self.assertEqual(self.project(files), (
+            "manifest {root}/app/myla.toml\n"
+            "root app 1 root {root}/app\n"
+            "dep geo 2 path {root}/geo library\n"
+            "--package geo={root}/geo/src\n"))
+
+    def test_a_folder_s_name_that_is_no_package_name(self) -> None:
+        self.assert_error({"my-app/myla.toml": '# c\n[package]\nversion = "1"\n'},
+                          "manifest error: the package in '{root}/my-app' has no name: its folder's name 'my-app' is not"
+                          " a valid package name; set one in its myla.toml ([package] name = \"my_app\")",
+                          "my-app/myla.toml:2:1", cwd="my-app")
+        # a dependency's folder the same way
+        files = {"app/myla.toml": '[package]\nname = "app"\nversion = "1"\n[dependencies]\ngeo = { path = "../geo-2" }\n',
+                 "geo-2/myla.toml": '[package]\nversion = "2"\n', "geo-2/src/geo.my": "pub fun f() -> int { return 1 }\n"}
+        self.assert_error(files, "manifest error: the package in '{root}/geo-2' has no name: its folder's name 'geo-2'"
+                          " is not a valid package name; set one in its myla.toml ([package] name = \"geo_2\")",
+                          "geo-2/myla.toml:1:1")
 
     def test_missing_version(self) -> None:
         self.assert_error({"app/myla.toml": '[package]\nname = "app"\n'},

@@ -23,7 +23,13 @@ test's own (the real lib/ui marks nothing until MYLA-1481):
 - inside a program, `priv` protects nothing (the program is one package);
 - a failing `#test` case whose result holds a package's `priv` field reports
   the same value under `myla test` and `myla test --native` (the harness's
-  generated code reads it, as the interpreter's report does).
+  generated code reads it, as the interpreter's report does);
+- a package's name (D400 as the owner revised it, MYLA-1503): `--package
+  <dir>` without a name takes its myla.toml's `[package] name`, else its
+  folder's (a package's `src/`: the folder above it); a folder whose name is
+  no package name is an error there, which says to set one; the program is
+  named the same way, so a package reaching its `priv` member is told
+  `private to package '<name>'`, and a program without a name still runs.
 """
 from __future__ import annotations
 
@@ -331,6 +337,96 @@ class PrivMembers(unittest.TestCase):
         own = os.path.join(self.app, "own")
         self._write(own, {"main.my": OWN_MAIN, "counter.my": OWN_COUNTER})
         self.assertEqual(self.run_both(os.path.join(own, "main.my")), ("11\n1\n", "", 0))
+
+    # --- a package's name (D400 as the owner revised it, MYLA-1503) -------------
+
+    def bare(self, *args: str, cwd: str = "") -> subprocess.CompletedProcess:
+        """`myla` with the test's library root but no `--package`."""
+        return subprocess.run([self.myla, *args, "--stdlib", self.lib], capture_output=True, text=True,
+                              cwd=cwd or self.app, stdin=subprocess.DEVNULL, timeout=300)
+
+    def copy_shapes(self, folder: str, manifest: str = "", src: bool = False) -> str:
+        """A copy of the package `shapes` in `<tmp>/<folder>` (its modules in
+        `src/` when `src`), with the manifest `manifest` if given."""
+        top = os.path.join(self._tmp.name, folder)
+        modules = os.path.join(top, "src") if src else top
+        os.makedirs(modules, exist_ok=True)
+        for name in os.listdir(self.shapes):
+            with open(os.path.join(self.shapes, name), encoding="utf-8") as fh:
+                self._write(modules, {name: fh.read()})
+        if manifest:
+            self._write(top, {"myla.toml": manifest})
+        return top
+
+    def test_a_package_directory_given_without_a_name(self):
+        # `--package <dir>`: the name of its myla.toml, else of its folder
+        refused = REFUSED["package_field"][0]
+        named = '[package]\nname = "shapes"\nversion = "1.0.0"\n'
+        cases = {
+            "folder": self.shapes,                                                 # <tmp>/shapes
+            "manifest": self.copy_shapes("geometry-2", named, src=True),           # its src/
+            "src": os.path.join(self.copy_shapes("geometry-3", named, src=True), "src"),
+            "src_of_the_folder": os.path.join(self.copy_shapes("v5/shapes", src=True), "src"),
+        }
+        use = "import shapes\nfun main() {\n    print(shapes.circle(\"u\", 1).area())\n}\n"
+        for case, where in cases.items():
+            with self.subTest(case=case):
+                proc = self.bare("run", self.program(f"dir_{case}.my", use), "--package", where)
+                self.assertEqual((proc.stdout, proc.returncode), ("3\n", 0), proc.stderr)
+                proc = self.bare("check", self.program(f"dir_{case}_refused.my", refused), "--package", where)
+                self.assertTrue(proc.stderr.startswith("type error: field 'r' of 'shapes.Circle' is private to package 'shapes'"),
+                                proc.stderr)
+
+    def test_a_folder_name_that_is_no_package_name(self):
+        # where the name is needed, a folder `my-shapes` without a manifest
+        # naming it is an error that says where to set one
+        where = self.copy_shapes("my-shapes")
+        proc = self.bare("check", self.program("dir_invalid.my", REFUSED["package_field"][0]), "--package", where)
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertEqual(proc.stderr, (
+            f"module error: the package in '{where}' has no name: its folder's name 'my-shapes' is not a valid"
+            " package name; set one in its myla.toml ([package] name = \"my_shapes\") or write --package"
+            f" name={where}\n"))
+        # a name given with the directory needs none
+        proc = self.bare("check", self.program("dir_named.my", "from geo.shapes import circle\nfun main() {\n    print(circle(\"x\", 1).area())\n}\n"),
+                         "--package", f"geo={where}")
+        self.assertEqual((proc.stdout, proc.returncode), ("ok\n", 0), proc.stderr)
+
+    def program_with_a_peeking_package(self, top: str, src: bool, manifest: str = "") -> tuple[str, str]:
+        """A program in `<tmp>/<top>` (in its `src/` when `src`) whose module
+        `counter` has a `priv` field, and a package `peek` reading it: the
+        entry and the package's directory."""
+        base = os.path.join(self._tmp.name, top)
+        modules = os.path.join(base, "src") if src else base
+        self._write(modules, {"main.my": "import peek\nfrom .counter import counter\nfun main() {\n    print(peek.peek(counter()))\n}\n",
+                              "counter.my": OWN_COUNTER})
+        if manifest:
+            self._write(base, {"myla.toml": manifest})
+        peek = os.path.join(self._tmp.name, top + "_peek")
+        self._write(peek, {"peek.my": "from counter import Counter\npub fun peek(c: Counter) -> int {\n    return c.n\n}\n"})
+        return os.path.join(modules, "main.my"), peek
+
+    def test_the_program_is_a_package_with_a_name(self):
+        # a package reaching a `priv` member of the program names the
+        # program's package: its folder's name, or its myla.toml's
+        message = "type error: field 'n' of 'counter.Counter' is private to package '{}'"
+        main, peek = self.program_with_a_peeking_package("inventory", src=False)
+        proc = self.bare("check", main, "--package", f"peek={peek}")
+        self.assertTrue(proc.stderr.startswith(message.format("inventory")), proc.stderr)
+        main, peek = self.program_with_a_peeking_package("genbeya-lite", src=True,
+                                                          manifest='[package]\nname = "genbeya_lite"\nversion = "0.1.0"\n')
+        proc = self.bare("check", main, "--package", f"peek={peek}")
+        self.assertTrue(proc.stderr.startswith(message.format("genbeya_lite")), proc.stderr)
+        # a program needs no name to run: in a folder `my-app` without a
+        # manifest it runs, and the message names it as before
+        main, peek = self.program_with_a_peeking_package("my-app", src=False)
+        own = os.path.join(os.path.dirname(main), "own.my")
+        self._write(os.path.dirname(main), {"own.my": OWN_MAIN})
+        proc = self.bare("run", own)
+        self.assertEqual((proc.stdout, proc.stderr, proc.returncode), ("11\n1\n", "", 0))
+        proc = self.bare("check", main, "--package", f"peek={peek}")
+        self.assertTrue(proc.stderr.startswith("type error: field 'n' of 'counter.Counter' is private to the program"),
+                        proc.stderr)
 
     def test_the_harness_reports_a_priv_field_as_the_interpreter_does(self):
         path = self.program("tested.my", TESTED)

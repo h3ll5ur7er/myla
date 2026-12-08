@@ -87,8 +87,10 @@ pub struct Lock { entries: [LockEntry] }
 
 pub struct LockEntry { name: str, git: GitSource }
 
-// A checked manifest.
-pub struct Manifest { name: str, version: str, deps: [Dependency] }
+// A checked manifest: its package's name ("" where it sets none: the
+// folder's then, D400), version and dependencies, and where its `[package]`
+// table is (for an error about the name it leaves out).
+pub struct Manifest { name: str, version: str, deps: [Dependency], at: TomlPos }
 
 // A dependency as a manifest declares it; `pos` is its key (or its header),
 // where errors about it point.
@@ -229,6 +231,97 @@ pub fun name_error(name: str) -> str {
     }
     if name == "std" { return "'std' is the standard library and can't be a package name" }
     return ""
+}
+
+// A name to suggest for a package whose folder's name `folder` isn't one
+// (D400): each character that can't be in a name made `_`; "" where that
+// isn't a name either.
+#test("my-app")["my_app"]
+#test("größe")["gr__e"]
+#test("1app")[""]
+#test("fun")[""]
+pub fun suggested_name(folder: str) -> str {
+    var out = ""
+    for c in folder {
+        let ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+        if ok { out = out + format("{}", c) } else { out = out + "_" }
+    }
+    if name_error(out) != "" { return "" }
+    return out
+}
+
+// Why the package whose folder is `dir` has no name (D400): its manifest, if
+// it has one, sets none, and the folder's name isn't a package name.
+#test("/w/my-app")["the package in '/w/my-app' has no name: its folder's name 'my-app' is not a valid package name; set one in its myla.toml ([package] name = \"my_app\")"]
+#test("/w/1x")["the package in '/w/1x' has no name: its folder's name '1x' is not a valid package name; set one in its myla.toml ([package] name = \"...\")"]
+pub fun unnamed_package(dir: str) -> str {
+    let folder = base_name(dir)
+    var example = suggested_name(folder)
+    if example == "" { example = "..." }
+    return format("the package in '{}' has no name: its folder's name '{}' is not a valid package name; set one in its myla.toml ([package] name = \"{}\")", slashed(dir), folder, example)
+}
+
+// The folder of the package whose modules are in the directory `dir`
+// (D400): `dir`, or its parent where `dir` is a package's `src/`.
+#test("/w/geo/src")["/w/geo"]
+#test("/w/geo")["/w/geo"]
+pub fun package_folder(dir: str) -> str {
+    if base_name(dir) == "src" { return parent_dir(dir) }
+    return dir
+}
+
+// The name of the package whose folder is `folder` (D400): the `[package]
+// name` of its myla.toml, else the folder's name. Err: why it has none, or
+// its manifest's error as the CLI prints it.
+pub fun package_name_in(folder: str) -> Result<str, str> {
+    let manifest = join_path(folder, "myla.toml")
+    if is_file(manifest) {
+        match read_manifest(manifest) {
+            Ok(m) => { if m.name != "" { return Ok(m.name) } },
+            Err(e) => { return Err(render_project_error(e)) },
+        }
+    }
+    let name = base_name(folder)
+    if name_error(name) != "" { return Err(unnamed_package(folder)) }
+    return Ok(name)
+}
+
+// The package of a `--package` flag that gives a directory without a name
+// (D400): its name and the directory of its modules. A directory with a
+// myla.toml and a `src/` is a package's directory, whose modules are in
+// `src/`; any other directory holds them itself. Err: the message, as the
+// CLI prints it.
+pub fun dir_package(dir: str) -> Result<(str, str), str> {
+    let at = match absolute_path(dir) {
+        Some(p) => p
+        None => { return Err("myla: cannot find the working directory") }
+    }
+    if !is_dir(at) { return Err(format("module error: --package '{}': not a directory (give a directory, or name=dir)", slashed(dir))) }
+    var modules = at
+    if is_file(join_path(at, "myla.toml")) && is_dir(join_path(at, "src")) { modules = join_path(at, "src") }
+    match package_name_in(package_folder(modules)) {
+        Ok(name) => { return Ok((name, modules)) }
+        Err(e) => {
+            if e.starts_with("the package in ") { return Err(format("module error: {} or write --package name={}", e, slashed(dir))) }
+            return Err(e)
+        }
+    }
+}
+
+// The name of the program whose entry is `entry` and whose project root is
+// `root` (the entry's directory where it is ""): its package's (D400), ""
+// where it has none. A program needs no name to be built: it names the
+// program in a message about its `priv` members (D395).
+pub fun program_name(entry: str, root: str) -> str {
+    let dir = if root != "" { root } else { parent_dir(entry) }
+    let at = match absolute_path(dir) {
+        Some(p) => p
+        None => { return "" }
+    }
+    return match package_name_in(package_folder(at)) {
+        Ok(name) => name
+        Err(e) => ""
+    }
 }
 
 #test('a')[true]
@@ -440,7 +533,7 @@ pub fun find_manifest(start: str) -> Option<str> {
 // --- The manifest ---------------------------------------------------------------
 
 // The manifest in `text` (from the file `path`, for errors), checked.
-#test("[package]\nname = \"geo\"\nversion = \"0.1.0\"\n\n[dependencies]\n", "/work/myla/build/harvest/proj/geo/myla.toml")[Ok(Manifest { name: "geo", version: "0.1.0", deps: [] })]
+#test("[package]\nname = \"geo\"\nversion = \"0.1.0\"\n\n[dependencies]\n", "/work/myla/build/harvest/proj/geo/myla.toml")[Ok(Manifest { name: "geo", version: "0.1.0", deps: [], at: TomlPos { line: 1, col: 1, end_line: 1, end_col: 10 } })]
 pub fun parse_manifest(text: str, path: str) -> Result<Manifest, ProjectError> {
     let doc = match parse_doc(text) {
         Ok(d) => d
@@ -495,15 +588,17 @@ pub fun parse_manifest(text: str, path: str) -> Result<Manifest, ProjectError> {
             return Err(error_at(path, key_at(doc, at), format("unknown key '{}' in [package]", key)))
         }
     }
-    if !has_name { return Err(error_at(path, key_at(doc, ["package"]), "missing 'name' in [package]")) }
-    let problem = name_error(name)
-    if problem != "" { return Err(error_at(path, value_at(doc, ["package", "name"]), problem)) }
+    // (without a name, the package is named after its folder, D400)
+    if has_name {
+        let problem = name_error(name)
+        if problem != "" { return Err(error_at(path, value_at(doc, ["package", "name"]), problem)) }
+    }
     if !has_version { return Err(error_at(path, key_at(doc, ["package"]), "missing 'version' in [package]")) }
     var out: [Dependency] = []
     for d in deps {
         out.push(parse_dependency(doc, path, d.0, d.1)?)
     }
-    return Ok(Manifest { name: name, version: version, deps: out })
+    return Ok(Manifest { name: name, version: version, deps: out, at: key_at(doc, ["package"]) })
 }
 
 // The dependency `name = spec` of the manifest `doc` (the file `path`).
@@ -570,6 +665,7 @@ fun parse_dependency(doc: TomlDoc, path: str, name: str, spec: Toml) -> Result<D
 #test("[package]\nname = \"geo\"\nversion = \"1\"\nauthors = [\n  'a']\n")["ok geo 1"]
 #test("[package]\nname = \"geo\"\nversion = \"1\"\nauthors = ['a', \"b\"]\nlicense = 1\n")["5:11-5:12 'package.license' must be a string"]
 #test("[package]\nname = \"geo\"\nversion = \"1\"\n[dependencies.a]\npath = \"x\"\nrev = \"0123456789012345678901234567890123456789\"\n")["6:1-6:4 'rev' of dependency 'a' needs 'git', not 'path'"]
+#test("[package]\nversion = \"1\"\n")["ok  1"] // no name: the folder's (D400)
 #test("x = 1\n")["1:1-1:2 unknown key 'x'"]
 #test("")["0:0-0:0 missing table [package]"]
 fun manifest_summary(text: str) -> str {
@@ -899,7 +995,8 @@ pub fun resolve_project(manifest: str, lock: Lock, allow_unlocked: bool) -> Resu
         None => { return Err(error_plain("cannot find the working directory")) }
     }
     let root_dir = parent_dir(path)
-    let m = read_manifest(path)?
+    var m = read_manifest(path)?
+    m.name = named(m, path, base_name(root_dir), root_dir)?
     let root = Package { name: m.name, version: m.version, dir: root_dir, has_program: is_file(root_dir + "/src/main.my"), has_library: is_file(library_of(root_dir, m.name)), source: Source.Root }
     var requests: [str: Request] = [:]
     requests[m.name] = Request { key: "path:" + root_dir, text: "the root package", by: "" }
@@ -970,7 +1067,10 @@ pub fun resolve_project(manifest: str, lock: Lock, allow_unlocked: bool) -> Resu
             }
             let dep_manifest = dir + "/myla.toml"
             if !is_file(dep_manifest) { return Err(dep_error(parent, d, format("dependency '{}' has no myla.toml in {}", d.name, dir))) }
-            let dm = read_manifest(dep_manifest)?
+            var dm = read_manifest(dep_manifest)?
+            // (without a name in its manifest, a path dependency is named
+            // after its folder, a Git one after the key its checkout has)
+            dm.name = named(dm, dep_manifest, if is_git { d.name } else { base_name(dir) }, dir)?
             if dm.name != d.name { return Err(dep_error(parent, d, format("dependency '{}' is named '{}' in its myla.toml", d.name, dm.name))) }
             if !is_file(library_of(dir, d.name)) { return Err(dep_error(parent, d, format("dependency '{}' has no library (src/{}.my)", d.name, d.name))) }
             deps.push(Package { name: d.name, version: dm.version, dir: dir, has_program: is_file(dir + "/src/main.my"), has_library: true, source: source })
@@ -978,6 +1078,18 @@ pub fun resolve_project(manifest: str, lock: Lock, allow_unlocked: bool) -> Resu
         }
     }
     return Ok(Project { manifest: path, root: root, deps: sorted_packages(deps), missing: sorted_git(missing), unlocked: sorted_git(unlocked) })
+}
+
+// The name of the package with the manifest `m` (at `path`, in the folder
+// `dir`, which gives it the name `folder`): the manifest's, else `folder`
+// (D400); an error at its `[package]` where neither is one.
+#test(Manifest { name: "geo", version: "1", deps: [], at: TomlPos { line: 1, col: 1, end_line: 1, end_col: 10 } }, "/w/x/myla.toml", "x", "/w/x")[Ok("geo")]
+#test(Manifest { name: "", version: "1", deps: [], at: TomlPos { line: 1, col: 1, end_line: 1, end_col: 10 } }, "/w/x/myla.toml", "x", "/w/x")[Ok("x")]
+#test(Manifest { name: "", version: "1", deps: [], at: TomlPos { line: 1, col: 1, end_line: 1, end_col: 10 } }, "/w/my-x/myla.toml", "my-x", "/w/my-x")[Err(ProjectError { msg: "the package in '/w/my-x' has no name: its folder's name 'my-x' is not a valid package name; set one in its myla.toml ([package] name = \"my_x\")", path: "/w/my-x/myla.toml", line: 1, col: 1, end_line: 1, end_col: 10 })]
+fun named(m: Manifest, path: str, folder: str, dir: str) -> Result<str, ProjectError> {
+    if m.name != "" { return Ok(m.name) }
+    if name_error(folder) != "" { return Err(error_at(path, m.at, unnamed_package(dir))) }
+    return Ok(folder)
 }
 
 // An error about the dependency `d` of `parent`, at its key.

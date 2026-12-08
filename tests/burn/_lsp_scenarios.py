@@ -687,10 +687,15 @@ class ProjectScenarios(LspRequestHelpers):
         self.open_file(inside)
         self.assertEqual(self.labels(_uri(inside), 2, len("    return r.")), ["bump", "count", "grow", "name", "size"])
         self.open_file(ring)
+        # and whose it is, by the package's name (D400, MYLA-1503)
         hover = self.at("textDocument/hover", self.geo_file("ring.my"), 2, 10)["contents"]["value"]
-        self.assertEqual(hover, "```myla\npriv count: int\n```")
+        self.assertEqual(hover, "```myla\npriv count: int\n```\n\nPrivate to package 'geo'.")
         hover = self.at("textDocument/hover", self.geo_file("ring.my"), 9, 14)["contents"]["value"]
-        self.assertEqual(hover, "```myla\npriv fun bump(var self)\n```")
+        self.assertEqual(hover, "```myla\npriv fun bump(var self)\n```\n\nPrivate to package 'geo'.")
+        # the program's own: the project's package, named in its myla.toml
+        own = self.open_src("src/tally.my", "pub struct Tally {\n    priv n: int,\n}\n")
+        hover = self.at("textDocument/hover", own, 1, 10)["contents"]["value"]
+        self.assertEqual(hover, "```myla\npriv n: int\n```\n\nPrivate to package 'app'.")
 
     def open_file(self, path):
         """Open the file `path` (outside the workspace) as it is on disk."""

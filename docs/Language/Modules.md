@@ -79,7 +79,7 @@ The modules of the standard library that give the built-in types their methods, 
 
 ## Packages (dependencies)
 
-A build can have packages: libraries, each with a name and a directory, given as `--package name=dir` to the commands that compile (`run`, `test`, `build`, `check` and `repl` of `build/myla`; D73 (6), D76, [[MYLA-92]]); the project commands of `build/myla` compute them from `myla.toml` ([[Architecture/Project-tool]], [[MYLA-94]]). A package `geo` with directory `G` behaves as if `G` were a directory `geo/` in the project root:
+A build can have packages: libraries, each with a name and a directory, given as `--package name=dir` (or `--package dir`, [named by its folder](#a-packages-name)) to the commands that compile (`run`, `test`, `build`, `check` and `repl` of `build/myla`; D73 (6), D76, [[MYLA-92]]); the project commands of `build/myla` compute them from `myla.toml` ([[Architecture/Project-tool]], [[MYLA-94]]). A package `geo` with directory `G` behaves as if `G` were a directory `geo/` in the project root:
 
 | Import | File |
 | --- | --- |
@@ -90,9 +90,30 @@ A build can have packages: libraries, each with a name and a directory, given as
 - An import without dots resolves its first segment: `std` in the library root only; a package's name in that package, then the library root (a package named `ui` beside the UI library: the modules it hasn't are the library's); anything else in the project root, then the library root.
 - A project file or directory named like a package (`geo.my` or `geo/` in the project root) is an error when the package is imported: `'geo' is a dependency and cannot be shadowed by a project file or directory`.
 - Inside a package, modules import each other relatively (`from .shapes import Circle`): an absolute `import shapes` is looked up in the project being built. Every package is visible to every module of the build, so packages can import each other by name.
-- A package can't be named `std`; a name is an ASCII letter, then ASCII letters, digits and `_`, and not a keyword; a name may be given once; the directory must exist. `--package geo` without `=` is an error.
+- A package can't be named `std`; a name is an ASCII letter, then ASCII letters, digits and `_`, and not a keyword; a name may be given once; the directory must exist.
 - A package's modules are named as if the directory were `geo/` in the project root (`geo$shapes$Circle`), whatever the directory's path ([[Architecture/Module-loader]]).
 
+### A package's name
+
+A package's name is its folder's name by default, and a `myla.toml` may set it (`[package] name`); where both are there, the file's name is the package's (D400 as the owner revised it, [[MYLA-1503]]). The folder of a package whose modules are in a `src/` is the folder above it, which holds its `myla.toml` as a project's does ([[Architecture/Project-tool]]).
+
+- `--package name=dir` names the package itself. `--package dir`, without `=`, takes the name of the package's folder: a directory with a `myla.toml` and a `src/` is a package's folder, whose modules are in its `src/`; any other directory holds the modules itself, and its folder is its own, or the one above it for a `src/`. A flag with an `=` is always `name=dir`, so a directory whose path has one is given with its name.
+
+| Flag | Modules in | Name |
+| --- | --- | --- |
+| `--package geo=libs/geometry/src` | `libs/geometry/src` | `geo` |
+| `--package libs/geometry` (with `myla.toml` and `src/`) | `libs/geometry/src` | its `myla.toml`'s `[package] name`, else `geometry` |
+| `--package libs/geometry/src` | `libs/geometry/src` | the same |
+| `--package libs/shapes` (no `myla.toml`) | `libs/shapes` | `shapes` |
+
+- The program is a package with a name too: in a project, its `myla.toml`'s (else its folder's); for a file, that of the folder of its project root (the file's directory, or `--root`'s, the folder above a `src/`), its `myla.toml`'s name where it has one. A message about the program's `priv` members names it as it names a package (`private to package 'genbeya_lite'`), and so does the language server.
+- A folder whose name isn't a package name (`my-app`) names nothing. Where a name is needed, which is for a package given as `--package dir`, for a project's package and its dependencies (the project tool names the library `src/<name>.my` and the lock file's entries by it) and for `tools/doc`'s module names, that is an error that says where to set one:
+
+```
+module error: the package in '/w/my-shapes' has no name: its folder's name 'my-shapes' is not a valid package name; set one in its myla.toml ([package] name = "my_shapes") or write --package name=/w/my-shapes
+```
+
+  A program needs no name to be checked, built or run, so `myla run my-app/main.my` runs as before; a message about its `priv` members then says `the program`.
 ```bash
 build/myla run app/main.my --package geo=geo/src --package fmt=fmt/src
 build/myla build app/main.my --package geo=geo/src --package fmt=fmt/src -o app/app
@@ -110,8 +131,8 @@ A field or method marked `priv` is reached only from the modules of its **packag
 | --- | --- |
 | the standard library | every module of the library root's `std/` (and of the copy the tools carry) |
 | the UI library | every module of the library root's `ui/` |
-| a package `geo` | every module under its directory (`--package geo=dir`, or a dependency of `myla.toml`) |
-| the program | its own modules: the entry and what it imports from its project root |
+| a package `geo` | every module under its directory (`--package geo=dir`, `--package dir`, or a dependency of `myla.toml`) |
+| the program, a package named as one is ([below](#a-packages-name)) | its own modules: the entry and what it imports from its project root |
 
 ```myla fragment
 pub struct Lru<K, V> {
@@ -135,13 +156,15 @@ Outside the package:
 - a type with a `priv` field can't be built by a struct literal: `cannot build 'shapes.Circle' with a struct literal here: its field 'r' is private to package 'shapes'`, with the help `build it with a function of package 'shapes'`;
 - a `priv` method can't be called or partly applied: `method 'grow' of 'shapes.Circle' is private to package 'shapes'`.
 
-Inside a program `priv` protects nothing, as its modules are one package; it is a library's boundary against its users. What reads every field on the program's behalf keeps doing so: the derives (`#derive(Eq, Hash, Json, Toml)` write their impls in the type's package), the interpreter's report of a value and the native test harness's (`myla test --native`), so a type with `priv` fields still compares, hashes, encodes and prints as before.
+The standard library is named `the standard library` there, the UI library `the UI library`, and the program by its name, `package 'genbeya_lite'` (D400; `the program` where it has none), as a package that imports a module of the program (an absolute import in a package is the program's) can reach its types but not their `priv` members.
+
+Inside a program `priv` protects nothing, as its modules are one package; it is a library's boundary against its users. What reads every field on the program's behalf keeps doing so: the derives (`#derive(Eq, Hash, Json, Toml)` write their impls in the type's package), the interpreter's report of a value and the native test harness's (`myla test --native`), so a type with `priv` fields still compares, hashes, encodes and prints as before. The harness's helpers are known by their names, `__myla_eq_…`, `__myla_repr_…` and `__myla_shown_…`, which no program can declare: names starting with `__myla_` are the toolchain's (D399, [[MYLA-1485]], [[Language/Lexical-structure]]).
 
 - `priv` is a soft keyword: before a field's name (`priv n: int`; a field named `priv` is `priv: T`) and before a method's `fun` or `async fun`; anywhere else it is a name. On a top-level declaration it is an error (`'priv' marks a field or a method; a top-level declaration is private to its file unless it is 'pub'`), as in a trait's body (`a trait's methods are its API: they can't be 'priv'`).
 - A trait impl's methods are the trait's: `method 'format' of 'impl Format for Money' is the trait's: it can't be 'priv'`.
 - An actor's fields are reached only through `self` in its own methods already ([[Language/Concurrency]]), so `priv` on one is refused as saying nothing; an actor's methods may be `priv`.
 - An enum's variants have no mark: a hidden variant would make a match outside the package non-exhaustive.
-- The language server completes a `priv` member only inside its package and shows the mark on hover; the API reference of the standard library leaves `priv` members out.
+- The language server completes a `priv` member only inside its package and shows the mark on hover, with the package it is private to (`Private to package 'geo'.`); the API reference (`tools/doc`) leaves `priv` members out, and names each module by its package (`std.json`, `ui.app`, `geo.shapes`).
 
 ## Example
 
