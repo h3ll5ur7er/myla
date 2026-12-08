@@ -4,7 +4,7 @@ The reference of `lib/ui`, the declarative UI framework: every public function, 
 
 `ui` is a library root beside `std` ([[MYLA-1181]]), not a module of it: `import ui` gives the facade (`lib/ui/ui.my`), which re-exports the public names of the modules below, so one import is enough; `import ui.app as app` or `from ui.view import text` reach a module directly. `ui` is not a reserved name: a program may have its own `ui.my` or `ui/` folder, whose modules its imports reach first, module by module (its `ui/views.my` is `ui.views`, and `ui.app` is still the library's); an error that follows from a module of the program hiding one of the library's says where the library has the name ([[Language/Modules]]). In a checkout where `lib/ui` changed since the last bootstrap, pass `--stdlib lib`. The framework is pure Myla over [[Language/Standard-library/Window]], [[Language/Standard-library/Draw]] and [[Language/Standard-library/Font]]: no primitive, no raw memory.
 
-Myla has no private fields or functions yet ([[MYLA-433]]), so the modules' `pub` items include the framework's own machinery; [[#internal]] lists them, and they are no API. Every `pub` item of `lib/ui` is named on this page: `tests/burn/test_website.py` (`Reference`) fails when one is missing.
+A module's `pub` items include the framework's own machinery, which its modules share; [[#internal]] lists them, and they are no API. Their fields and helper methods are `priv` (D395, [[MYLA-1481]]): `ui` is a package of its own, so a program can't read, write or call them (`field 'kind' of 'view.View' is private to the UI library`) nor build such a type with a struct literal; this page lists no `priv` member. Every `pub` item of `lib/ui` is named on this page: `tests/burn/test_website.py` (`Reference`) fails when one is missing.
 
 [TOC]
 
@@ -443,7 +443,7 @@ The faces lib/ui draws text with ([[MYLA-1283]], [[MYLA-1331]], [[Architecture/U
 | `set_local<T: ToJson>(q: Query, name: str, v: T)` | That slot set to `v`, as a write through its binding would (the views matched again, no `body`): a test starts a view in a state; a failure without such a slot |
 | `expect_picture(path: str)` | The picture compared with the PNG at `path`; a failure, with `<path>.new.png` and `<path>.diff.png` written, when it differs or is missing; `MYLA_PIN_PICTURES=1` accepts. Natively (`myla test --native`): painting interpreted takes seconds |
 
-Also `remake()`, `fresh()`, `slot_of(q, name)` (the slot's element, 0 for none) (internal). `struct TestApp<S, M, D>`'s fields are internal.
+Also `fresh()` (the tree rebuilt if it is behind). `struct TestApp<S, M, D>`'s fields are `priv` but `rt` (the runtime, which a test may look into: `app.rt.bodies`, `app.rt.ui.kept_elements()`), `face` and `scale`.
 
 | `ui.by` | Matches |
 | --- | --- |
@@ -452,7 +452,7 @@ Also `remake()`, `fresh()`, `slot_of(q, name)` (the slot's element, 0 for none) 
 | `text(s: str) -> Query` | A text showing `s`, or a field holding it |
 | `role(r: Role) -> Query` | Elements of a role |
 | `within(outer: Query, inner: Query) -> Query` | What `inner` matches inside an element `outer` matches |
-| `struct Query` | A query (fields internal); prints as it was written (`impl Format`, `format`): `by.label("+")` |
+| `struct Query` | A query (its fields `priv`); prints as it was written (`impl Format`, `format`): `by.label("+")` |
 
 `struct Semantic { role: Role, tag: str, label: str, value: str, id: str, rect: Rect, depth: int, disabled: bool, focused: bool, pressed: bool, hovered: bool, selection: (int, int), selected: str, node: int }` (in `ui.events`) is an element as a test sees it (`node`, its node's index in the display list, is internal); `selection` a field's or an editor's anchor and caret as byte offsets in its value ((-1, -1): none, and for rich text), `selected` the text selected, its first 1,000 bytes (a field's, an editor's `textarea`, a paragraph's, a `markdown` page's `rows`), which `tree()` shows as `selected "…"`. `tree_text(ss: [Semantic]) -> str` writes a tree as `tree()` does; `semantics_of(nodes: [Node], ui: Interaction) -> [Semantic]` is the tree with the selections (`semantics_with(nodes, marks, sel)` with a function of each node).
 
@@ -462,13 +462,13 @@ A function marked `#preview` ([[Language/Attributes-and-testing#preview]], [[MYL
 
 | Item | Does |
 | --- | --- |
-| `struct Preview { theme: Option<Theme>, width: int, height: int, scale: float, slots: [SlotStart], run: async (Session, [SlotStart]) -> () }` | A model and its dependencies, erased: `run` runs the model's app loop for a host, starting the slots given; the rest is what the preview asks for (0: the host's choice) |
+| `struct Preview { theme: Option<Theme>, width: int, height: int, scale: float, run: async (Session, [SlotStart]) -> () }` | A model and its dependencies, erased: `run` runs the model's app loop for a host, starting the slots given (kept in a `priv` field by `set_local`); the rest is what the preview asks for (0: the host's choice) |
 | `preview<S: Model<M, D>, M, D>(model: S, deps: D) -> Preview` | The preview of a model: the whole app loop runs, controls work, jobs run |
 | `preview_with<S: Model<M, D>, M, D>(model: S, deps: D, first: [M]) -> Preview` | The same, `first` applied before the first frame (a job the model starts at once) |
 | `preview_view(v: View) -> Preview` | A view in a model that does nothing: drawn, hover and focus work, and slots ([[#a-views-own-state-uilocal]]) keep what its events write. `myla preview` wraps a `#preview` that returns a `View` in it |
 | (slots) | Every slot of a preview starts at its initial value and keeps what the session's events write; a new session starts again (D398). A view whose state a preview shows takes that state's first value as a parameter, or the preview starts the slot with `set_local` |
 | `p.set_local<T: ToJson>(q: Query, name: str, value: T) -> Preview` | The slot `name` around the element `q` finds (the nearest enclosing it, else the first inside it, as the test driver's `set_local` finds it) started at `value`: after `first`'s messages, before the first frame, in the order given (D415 proposed, [[MYLA-1501]]). `preview(app(), ()).set_local(by.id("title"), "form", "Draft")` shows a model's dialog half filled in. A slot not found is said on stderr and passed over |
-| `struct SlotStart { query: Query, name: str, value: Json }` | A slot a preview starts, as `set_local` keeps it |
+| `struct SlotStart` | A slot a preview starts, as `set_local` keeps it (its fields `priv`: the query, the slot's name, the value as a `Json`) |
 | `p.theme(t: Theme)`, `p.size(w: int, h: int)`, `p.scale(k: float)` | Each a `Preview` changed: its own theme (the host's theme picker leaves it), size in points, scale. A `#preview`'s `width:`, `height:` and `scale:` come before `size` and `scale` |
 
 What a host gives a preview and gets back, in `ui.preview` (not in the facade):
@@ -504,7 +504,14 @@ An `Env` for them comes from `env(theme, scale, face)` or `env_for(theme, scale,
 
 ## Internal
 
-`pub` only because Myla has no private items yet ([[MYLA-433]]); they change without notice. By module:
+`pub` because the library's modules share them; they change without notice. Their fields and helper methods are `priv` ([[MYLA-1481]], D395), which no program reaches, but what the repository's own users (the examples, Genbeya Lite, `tests/ui/`, the previews' data and the wiki's blocks) read from outside the library, which stays public so that no program loses what it could do:
+
+- `Runtime` (`TestApp.rt`): its fields `model`, `model_dirty`, `look_dirty`, `full`, `cx`, `ui`, `nodes`, `element`, `engine`, `damage`, `blits`, `bodies`, `wake`, and its methods `apply`, `drain`, `event`, `rebuild`, `frame`, `tick`; `Context.inbox`.
+- `Interaction`: `fields`, `marks`, `scroll`, `overlay`, `slots`, its methods `handle` and `kept_elements` (the elements the maps kept by element hold, for a test of D392); `Marks.focused`, `hovered`; `Element.eid`, `tag`, `key`, `kids`.
+- `Node`: all its fields (the display list, which tests read and the pictures' tests check); `Outline.rect`; `FieldState.anchor`, `caret`, `origin`, `scroll`; `Engine.keep` and `para_layout`; `Painter.canvas`, `paint_all`, `paint_ops`, `paint_region`.
+- `ScrollWorld.states`, `text`, `panes`, `dnd`, `px`, `py`; `ScrollState.content`; `PaneWorld.splits`; `DragWorld.over`, `px`; `TextWorld.areas`; `AreaState.anchor`, `caret`, `lines`, `port`, `reveal`, `row`, `rows`, `text_x`, `text_y`, `view`; `ParaLayout.lines`, `ParaLine.pieces`, `height`; `Piece.span`; `GlyphRun.layout`, `y`; `OverlayWorld.float`.
+
+By module:
 
 - `ui.app`: `Input` (a message or a job's end, as the inbox holds them), `Runtime`, `runtime` and `runtime_with` (a run's state, with a face or with a `Typeface`, which the driver works step by step: its methods `dirty`, `stale`, `apply`, `drain`, `take`, `start_jobs`, `event`, `rebuild`, `frame`), `face_of` (the font a run uses); the runtime's `tick` (the frame clock moved on, a rebuild when something drawn by it is due).
 - `ui.view`: `Kind` and `Mod` (a view's kind and its modifiers), `Axis`, `Shape`, `StackSpec`, `FrameSpec`, `view_of`, `env`, `env_inside`, `env_with`, `toggle_of`, `field_of`, `slider_of` (the controls without a binding).

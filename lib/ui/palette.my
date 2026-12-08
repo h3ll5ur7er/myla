@@ -28,10 +28,10 @@ from .shortcuts import Command, Shortcut, shortcuts_of
 // dismissed, its commands, and how many match the query (written by the
 // matcher).
 pub struct PaletteSpec {
-    shown: bool,
-    dismiss: Action,
-    commands: [Command],
-    count: int,
+    priv shown: bool,
+    priv dismiss: Action,
+    priv commands: [Command],
+    priv count: int,
 }
 
 // Rows shown at most; the one picked is always among them.
@@ -150,7 +150,7 @@ impl View {
 impl Matcher {
     // A palette with its content while it is shown: the field holding the
     // query, the rows matching it, the one picked lit.
-    fun palette_view(self, v: View, spec: PaletteSpec) -> View {
+    priv fun palette_view(self, v: View, spec: PaletteSpec) -> View {
         let kids = v.children()
         if !spec.shown || kids.len() == 0 {
             return v.with_children(if kids.len() > 0 { [kids[0]] } else { [] })
@@ -196,7 +196,7 @@ fun palette_row(c: Command, dismiss: Action, lit: bool) -> View {
 impl Engine {
     // A palette placed: its anchor in the flow, its content kept for the
     // layer.
-    fun place_palette(var self, v: View, spec: PaletteSpec, kids: [View], e: Env, r: Rect, index: int, depth: int, clip: Rect) -> Part {
+    priv fun place_palette(var self, v: View, spec: PaletteSpec, kids: [View], e: Env, r: Rect, index: int, depth: int, clip: Rect) -> Part {
         if kids.len() > 0 {
             self.place(kids[0], e, r, index, depth + 1, clip)
         }
@@ -214,7 +214,7 @@ impl Interaction {
     // What the palette at the top (the layer `top`) makes of `e`: Up and
     // Down pick a row, Enter fires it; what is typed filters the rows.
     // None: as any layer.
-    fun palette_event(var self, nodes: [Node], e: Event, k: float, top: int) -> Option<[Action]> {
+    priv fun palette_event(var self, nodes: [Node], e: Event, k: float, top: int) -> Option<[Action]> {
         let none: [Action] = []
         let l = self.overlay.layers[top]
         var rows: [int] = []

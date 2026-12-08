@@ -105,13 +105,13 @@ pub struct LinkState {
 // The styles in effect for a subtree, a function a control (internal: set
 // them with `.toggle_style(f)` and the like).
 pub struct Styles {
-    toggle: (ToggleState) -> View,
-    field: (TextFieldState) -> View,
-    slider: (SliderState) -> View,
-    stepper: (StepperState) -> View,
-    picker: (PickerState) -> View,
-    progress: (ProgressState) -> View,
-    link: (LinkState) -> View,
+    priv toggle: (ToggleState) -> View,
+    priv field: (TextFieldState) -> View,
+    priv slider: (SliderState) -> View,
+    priv stepper: (StepperState) -> View,
+    priv picker: (PickerState) -> View,
+    priv progress: (ProgressState) -> View,
+    priv link: (LinkState) -> View,
 }
 
 pub fun default_styles() -> Styles {
@@ -128,20 +128,20 @@ pub enum MarkShape { Check, Minus, Plus }
 
 // A stepper's settings.
 pub struct StepperSpec {
-    label: str,
-    value: int,
-    min: int,
-    max: int,
-    step: int,
-    set: (int) -> Action,
+    priv label: str,
+    priv value: int,
+    priv min: int,
+    priv max: int,
+    priv step: int,
+    priv set: (int) -> Action,
 }
 
 // A picker's settings: the choices' titles, the index chosen (-1: none).
 pub struct PickerSpec {
-    label: str,
-    options: [str],
-    selected: int,
-    set: (int) -> Action,
+    priv label: str,
+    priv options: [str],
+    priv selected: int,
+    priv set: (int) -> Action,
 }
 
 // The kinds this module adds (`Kind.Control`; internal). `Editor` is a text
@@ -631,13 +631,13 @@ fun text_menu_of(m: Matcher, eid: int, look: View, all: bool) -> View {
 impl Matcher {
     // Where the editing commands of the element `eid`'s context menu go,
     // and what it can do (`TextWorld.can`, written each rebuild).
-    fun edit_port(self, eid: int) -> EditPort {
+    priv fun edit_port(self, eid: int) -> EditPort {
         return EditPort { requests: self.scroll.text.edits, can: self.scroll.text.can.get_or(eid, 0) }
     }
 
     // The view `v` of the element `eid`, placed where the environment is
     // `e`, with its look from its state; `v` itself for a view without one.
-    fun look(var self, v: View, eid: int, e: Env) -> View {
+    priv fun look(var self, v: View, eid: int, e: Env) -> View {
         let pressed = self.marks.pressed == eid
         let hovered = self.marks.hovered == eid
         let focused = self.marks.focused == eid
@@ -705,12 +705,12 @@ impl Matcher {
 // What placing a control gives the core's node: its role, label, value,
 // what it does with input, whether it takes focus, and its own drawing.
 pub struct Part {
-    role: Role,
-    label: str,
-    value: str,
-    handler: Handler,
-    focusable: bool,
-    ops: [Op],
+    priv role: Role,
+    priv label: str,
+    priv value: str,
+    priv handler: Handler,
+    priv focusable: bool,
+    priv ops: [Op],
 }
 
 pub fun part(role: Role, label: str, value: str, handler: Handler, focusable: bool) -> Part {
@@ -819,7 +819,7 @@ pub fun lines_bounds(ps: [Point], w: float) -> Rect {
 
 impl Engine {
     // The size a control of this module answers to `p`.
-    fun control_size(var self, c: Ctl, kids: [View], e: Env, p: Proposal) -> Size {
+    priv fun control_size(var self, c: Ctl, kids: [View], e: Env, p: Proposal) -> Size {
         let t = e.theme
         match c {
             Editor(_, _, _) => {
@@ -851,7 +851,7 @@ impl Engine {
     }
 
     // A control's look placed in `r`.
-    fun place_look(var self, look: [View], e: Env, r: Rect, index: int, depth: int, clip: Rect) {
+    priv fun place_look(var self, look: [View], e: Env, r: Rect, index: int, depth: int, clip: Rect) {
         for kid in look {
             self.place(kid, e, r, index, depth, clip)
         }
@@ -859,7 +859,7 @@ impl Engine {
 
     // A control of this module (or a field or a slider) placed in `r`, its
     // children under the node `index`: what its node is.
-    fun place_part(var self, v: View, e: Env, r: Rect, index: int, depth: int, clip: Rect) -> Part {
+    priv fun place_part(var self, v: View, e: Env, r: Rect, index: int, depth: int, clip: Rect) -> Part {
         let fg = e.theme.color(match e.foreground {
             Some(c) => c
             None => if e.disabled { Color.SecondaryText } else { Color.Text }

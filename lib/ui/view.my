@@ -49,22 +49,22 @@ pub enum Role { Group, Text, Image, Shape, Button, Toggle, TextField, Slider, Se
 // A stack's settings.
 #derive(Eq)
 pub struct StackSpec {
-    axis: Axis,
-    spacing: int,
-    h: HAlign,
-    v: VAlign,
+    priv axis: Axis,
+    priv spacing: int,
+    priv h: HAlign,
+    priv v: VAlign,
 }
 
 // A frame's settings: -1 for a dimension not given.
 #derive(Eq)
 pub struct FrameSpec {
-    width: int,
-    height: int,
-    min_width: int,
-    max_width: int,
-    min_height: int,
-    max_height: int,
-    alignment: Alignment,
+    priv width: int,
+    priv height: int,
+    priv min_width: int,
+    priv max_width: int,
+    priv min_height: int,
+    priv max_height: int,
+    priv alignment: Alignment,
 }
 
 // What a button's style is given: the label and the button's state.
@@ -160,16 +160,16 @@ pub enum Mod {
 // the framework; internal, as are all fields: use the functions and
 // methods).
 pub struct View {
-    kind: Kind,
-    mods: [Mod],
-    key: str,
-    id: str,
-    tap: Option<Action>,
-    priority: int,
-    eid: int,
+    priv kind: Kind,
+    priv mods: [Mod],
+    priv key: str,
+    priv id: str,
+    priv tap: Option<Action>,
+    priv priority: int,
+    priv eid: int,
     // what its size can depend on within it, as a number (0: not known),
     // written by the matcher for the layout's memo (MYLA-1379)
-    fp: uint64,
+    priv fp: uint64,
 }
 
 pub fun view_of(k: Kind) -> View {

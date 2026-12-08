@@ -37,41 +37,41 @@ from .containers import TreeSpec
 // when its rows can be dragged (ui/dnd.my), `tree` when it is a tree's
 // (ui/containers.my).
 pub struct ListSpec {
-    count: int,
-    row_height: int,
-    measured: bool,
-    target: str,
-    build: (int) -> View,
-    key_at: (int) -> str,
-    find: (str) -> int,
-    selected: [str],
-    pick: Option<([str]) -> Action>,
-    multiple: bool,
-    separators: bool,
-    first: int,
-    reorder: Option<Reorder>,
-    tree: Option<TreeSpec>,
+    priv count: int,
+    priv row_height: int,
+    priv measured: bool,
+    priv target: str,
+    priv build: (int) -> View,
+    priv key_at: (int) -> str,
+    priv find: (str) -> int,
+    priv selected: [str],
+    priv pick: Option<([str]) -> Action>,
+    priv multiple: bool,
+    priv separators: bool,
+    priv first: int,
+    priv reorder: Option<Reorder>,
+    priv tree: Option<TreeSpec>,
 }
 
 // What the interaction needs of a list between frames (internal); the
 // heights of a list of `measured` rows are in `ScrollWorld.heights`
 // (`height` is then their guess).
 pub struct ListInfo {
-    count: int,
-    height: float,
-    measured: bool,
-    key_at: (int) -> str,
-    find: (str) -> int,
-    selected: [str],
-    pick: Option<([str]) -> Action>,
-    multiple: bool,
+    priv count: int,
+    priv height: float,
+    priv measured: bool,
+    priv key_at: (int) -> str,
+    priv find: (str) -> int,
+    priv selected: [str],
+    priv pick: Option<([str]) -> Action>,
+    priv multiple: bool,
 }
 
 // A row's node's handler: its list's element and its index (internal).
 #derive(Eq)
 pub struct RowInfo {
-    list: int,
-    index: int,
+    priv list: int,
+    priv index: int,
 }
 
 // Rows built beyond each edge of the viewport.
@@ -224,7 +224,7 @@ impl Matcher {
     // The list `v` (element `eid`, in the environment `e`) with the rows
     // its viewport shows: each keyed by its item, in a row of its own; its
     // rows' height decided.
-    fun list_rows(self, v: View, given: ListSpec, eid: int, e: Env) -> View {
+    priv fun list_rows(self, v: View, given: ListSpec, eid: int, e: Env) -> View {
         var spec = self.tree_spec(given, eid)
         spec.row_height = row_height_in(spec, e)
         let st = self.scroll.states.get(eid).unwrap_or(fresh_state(ScrollAxes.Vertical))
@@ -279,7 +279,7 @@ pub fun info_of(spec: ListSpec) -> ListInfo {
 }
 
 impl Engine {
-    fun list_size(self, spec: ListSpec, p: Option<float>, q: Option<float>) -> Size {
+    priv fun list_size(self, spec: ListSpec, p: Option<float>, q: Option<float>) -> Size {
         let w = match p {
             Some(x) => x
             None => 200.0
@@ -294,7 +294,7 @@ impl Engine {
     // A list `v` (the node `index`) in `cur`, seen through `clip`: its rows
     // placed at their index, the selected marked, lines between them; a
     // selection the program changed brought into view.
-    fun place_list(var self, v: View, spec: ListSpec, kids: [View], e: Env, cur: Rect, index: int, depth: int, clip: Rect) -> Placed {
+    priv fun place_list(var self, v: View, spec: ListSpec, kids: [View], e: Env, cur: Rect, index: int, depth: int, clip: Rect) -> Placed {
         if spec.measured {
             return self.place_measured(v, spec, kids, e, cur, index, depth, clip)
         }
@@ -354,7 +354,7 @@ impl Engine {
 
     // The row node `ri`, the row `i` (keyed `key`) of the list `eid`: a row
     // of the tree with the list's handler, drawn selected, a line under it.
-    fun dress_row(var self, ri: int, key: str, i: int, eid: int, spec: ListSpec, mark: image.Color, line: image.Color, k: float) {
+    priv fun dress_row(var self, ri: int, key: str, i: int, eid: int, spec: ListSpec, mark: image.Color, line: image.Color, k: float) {
         var n = self.nodes[ri]
         n.tag = "row"
         n.role = Role.Row
@@ -377,7 +377,7 @@ impl Engine {
     // a list at its end kept at its end; the rows placed at their tops, the
     // selected marked, lines between them; a selection or a `.scroll_to`
     // target brought into view, again once its row is measured.
-    fun place_measured(var self, v: View, spec: ListSpec, kids: [View], e: Env, cur: Rect, index: int, depth: int, clip: Rect) -> Placed {
+    priv fun place_measured(var self, v: View, spec: ListSpec, kids: [View], e: Env, cur: Rect, index: int, depth: int, clip: Rect) -> Placed {
         let k = e.scale
         let px = 1.0 / k
         // heights are whole points, as sizes are at the API (D352): every
@@ -637,7 +637,7 @@ fun range_keys(info: ListInfo, a: int, b: int) -> [str] {
 impl Interaction {
     // The selection the row `i` of the list `eid` picks, by the modifiers
     // held: the action to fire.
-    fun pick_row(var self, eid: int, info: ListInfo, i: int, range: bool, toggle: bool) -> [Action] {
+    priv fun pick_row(var self, eid: int, info: ListInfo, i: int, range: bool, toggle: bool) -> [Action] {
         let Some(pick) = info.pick else {
             return []
         }
@@ -662,7 +662,7 @@ impl Interaction {
 
     // A press on a row of a list with a selection: the row picked, the list
     // focused. None: not a row's.
-    fun list_press(var self, nodes: [Node], k: float) -> Option<[Action]> {
+    priv fun list_press(var self, nodes: [Node], k: float) -> Option<[Action]> {
         let w = self.scroll
         let i = hit(nodes, w.px, w.py)
         if i < 0 || nodes[i].disabled {
@@ -686,7 +686,7 @@ impl Interaction {
     // A key on the focused list `eid` with a selection: the arrows, the
     // pages, Home and End move it (with shift, a range from the anchor) and
     // bring it into view. None: a key it doesn't take.
-    fun list_key(var self, eid: int, key: Key, shift: bool, k: float) -> Option<[Action]> {
+    priv fun list_key(var self, eid: int, key: Key, shift: bool, k: float) -> Option<[Action]> {
         let Some(info) = self.scroll.lists.get(eid) else {
             return None
         }

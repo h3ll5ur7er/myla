@@ -79,9 +79,9 @@ pub struct Session {
 // A slot a preview starts in a state (`Preview.set_local`, MYLA-1501): the
 // query that finds the element, the slot's name, the value erased.
 pub struct SlotStart {
-    query: Query,
-    name: str,
-    value: Json,
+    priv query: Query,
+    priv name: str,
+    priv value: Json,
 }
 
 // A preview: a model and its dependencies, erased (`run`, given the slots
@@ -92,7 +92,7 @@ pub struct Preview {
     width: int,
     height: int,
     scale: float,
-    slots: [SlotStart],
+    priv slots: [SlotStart],
     run: async (Session, [SlotStart]) -> (),
 }
 

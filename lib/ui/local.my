@@ -18,9 +18,9 @@ from .binding import Binding
 // erased, and what makes its one child from the value stored and the way
 // to write a new one.
 pub struct LocalSpec {
-    name: str,
-    first: Json,
-    make: (Json, (Json) -> Action) -> View,
+    priv name: str,
+    priv first: Json,
+    priv make: (Json, (Json) -> Action) -> View,
 }
 
 // Where a slot's writes go (internal): the runtime's queue of them (None

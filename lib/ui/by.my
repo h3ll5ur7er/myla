@@ -9,10 +9,10 @@ from .events import Semantic
 // A query (its fields are internal).
 #derive(Eq)
 pub struct Query {
-    what: str,
-    text: str,
-    role: Role,
-    outer: [Query],
+    priv what: str,
+    priv text: str,
+    priv role: Role,
+    priv outer: [Query],
 }
 
 // The element the program named with `.id(s)`.
