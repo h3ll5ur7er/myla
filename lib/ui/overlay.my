@@ -170,13 +170,18 @@ pub struct OverlayWorld {
     tip_since: int64,
     tip_x: float,
     tip_y: float,
+    // `.focused(b)`'s views (MYLA-1478) by element: the binding's value
+    // and its writes of true and false, of the last layout (`next_binds`
+    // while one is made)
+    binds: [int: (bool, Action, Action)],
+    next_binds: [int: (bool, Action, Action)],
 }
 
 pub fun overlay_world() -> OverlayWorld {
     return OverlayWorld { layers: [], pending: [], refocus: -1, floating: [], px: -1.0, py: -1.0, inside: false, swallow: false,
                           open: [:], triggers: [:], contexts: [], next_triggers: [:], next_contexts: [], typed: "", typed_at: 0i64,
                           keys: [], next_keys: [], placing: -1, query: "", picked: 0, found: 0,
-                          tips: [], next_tips: [], tip: 0, tip_since: 0i64, tip_x: 0.0, tip_y: 0.0 }
+                          tips: [], next_tips: [], tip: 0, tip_since: 0i64, tip_x: 0.0, tip_y: 0.0, binds: [:], next_binds: [:] }
 }
 
 // How far a layer stays from the window's edges, and from its anchor.
@@ -632,12 +637,58 @@ impl Engine {
                 }
             }
         }
+        if refocus < 0 {
+            refocus = self.bound_focus(layers)
+        }
+        self.overlay.binds = self.overlay.next_binds
+        self.overlay.next_binds = [:]
         self.overlay.layers = layers
         if refocus >= 0 && refocus != self.focused {
             self.overlay.refocus = refocus
             // a second pass of this rebuild draws the focus where it went
             self.scroll.again = true
         }
+    }
+
+    // Where the focus goes for a `.focused(b)` whose binding changed since
+    // the last layout (MYLA-1478, D393): to the first element that takes
+    // focus in a view whose binding turned true (or that appeared with it
+    // true), away (0) from one whose binding turned false while focused;
+    // -1 for nowhere new. A view under a modal layer it isn't in is passed
+    // over (its change with it).
+    fun bound_focus(self, layers: [LayerInfo]) -> int {
+        var modal = -1
+        for i in 0..layers.len() {
+            if layers[i].modal {
+                modal = i
+            }
+        }
+        var out = -1
+        for (weid, (on, _, _)) in self.overlay.next_binds.items() {
+            let before = match self.overlay.binds.get(weid) {
+                Some((b, _, _)) => b
+                None => false
+            }
+            let at = if on != before { self.node_of(weid) } else { -1 }
+            if at < 0 || (modal >= 0 && (at < layers[modal].start || at > layers[modal].end)) {
+                continue
+            }
+            if on {
+                for i in at..self.nodes[at].end + 1 {
+                    let n = self.nodes[i]
+                    if n.focusable && !n.hidden && !n.disabled && n.eid > 0 {
+                        out = n.eid
+                        break
+                    }
+                }
+            } else {
+                let f = self.node_of(self.focused)
+                if f >= at && f <= self.nodes[at].end && out < 0 {
+                    out = 0
+                }
+            }
+        }
+        return out
     }
 
     fun node_of(self, eid: int) -> int {

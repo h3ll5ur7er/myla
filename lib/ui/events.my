@@ -11,7 +11,7 @@ from .view import Action, Role, Axis
 from .layout import Node, Handler, FieldState
 from .view import Env
 from .element import Marks, no_marks
-from .controls import hides_inside, CLICKS_TAG, CURSOR_TAG
+from .controls import hides_inside, CLICKS_TAG, CURSOR_TAG, FOCUS_TAG
 from .scroll import ScrollWorld, scroll_world
 import std.task as task
 from .overlay import OverlayWorld, overlay_world, EDIT_MENU_TAG
@@ -519,6 +519,7 @@ impl Interaction {
     // counted first (a double or triple click); a second one inside an
     // `.on_double_click` view adds its action after what the press does.
     fun handle(var self, nodes: [Node], e: Event, k: float) -> [Action] {
+        let was = self.marks.focused
         var double: [Action] = []
         match e {
             PointerButton(Left, true, px, py) => {
@@ -549,7 +550,43 @@ impl Interaction {
             Focus(false) => { self.cursor = Cursor.Arrow }
             _ => {}
         }
-        return if double.len() > 0 { acts.concat(double) } else { acts }
+        let all = if double.len() > 0 { acts.concat(double) } else { acts }
+        return if self.marks.focused != was { all.concat(self.focus_moved(nodes, was)) } else { all }
+    }
+
+    // The writes of `.focused(b)`'s bindings the focus moving from the
+    // element `was` to the one focused now asks for (MYLA-1478): false to
+    // the binding of the view it left, true to the one it entered, each
+    // only where the binding doesn't say so already.
+    fun focus_moved(self, nodes: [Node], was: int) -> [Action] {
+        var out: [Action] = []
+        if let Some((on, _, lose)) = self.bind_around(nodes, was) {
+            if on {
+                out.push(lose)
+            }
+        }
+        if let Some((on, gain, _)) = self.bind_around(nodes, self.marks.focused) {
+            if !on {
+                out.push(gain)
+            }
+        }
+        return out
+    }
+
+    // The `.focused` view around the element `eid` (the nearest), as the
+    // last layout left it.
+    fun bind_around(self, nodes: [Node], eid: int) -> Option<(bool, Action, Action)> {
+        if eid <= 0 {
+            return None
+        }
+        var i = find(nodes, eid)
+        while i >= 0 {
+            if nodes[i].tag == FOCUS_TAG {
+                return self.overlay.binds.get(nodes[i].eid)
+            }
+            i = nodes[i].parent
+        }
+        return None
     }
 
     // The pointer's shape at `(x, y)` points: while a drag is under way the
@@ -886,7 +923,7 @@ pub fun semantics_with(nodes: [Node], marks: Marks, sel: (Node) -> ((int, int), 
         }
         // depth among the nodes kept
         let d = if n.parent >= 0 { depth_of.get_or(n.parent, -1) + 1 } else { 0 }
-        if n.tag == CLICKS_TAG || n.tag == CURSOR_TAG || n.tag == EDIT_MENU_TAG || is_local_tag(n.tag) {
+        if n.tag == CLICKS_TAG || n.tag == CURSOR_TAG || n.tag == FOCUS_TAG || n.tag == EDIT_MENU_TAG || is_local_tag(n.tag) {
             // `.on_double_click`'s wrapper, a text's own menu and a slot
             // (`local`) aren't elements of their own here: an id set on
             // them is their first child's (the view they wrap)

@@ -158,6 +158,8 @@ pub enum Ctl {
     Link(str, Action)
     Clicks(Action)
     Pointer(Cursor)
+    // `.focused(b)`: the binding's value, its writes of true and false
+    Focus(bool, Action, Action)
 }
 
 // The tag of `.cursor`'s wrapper, which the semantic tree passes over.
@@ -166,6 +168,9 @@ pub const CURSOR_TAG: str = "cursor"
 // The tag of `.on_double_click`'s wrapper, which the semantic tree passes
 // over.
 pub const CLICKS_TAG: str = "on_double_click"
+
+// The tag of `.focused`'s wrapper, which the semantic tree passes over.
+pub const FOCUS_TAG: str = "focus_binding"
 
 pub fun control_tag(c: Ctl) -> str {
     return match c {
@@ -179,6 +184,7 @@ pub fun control_tag(c: Ctl) -> str {
         Link(_, _) => "link"
         Clicks(_) => CLICKS_TAG
         Pointer(_) => CURSOR_TAG
+        Focus(_, _, _) => FOCUS_TAG
     }
 }
 
@@ -306,6 +312,16 @@ impl View {
     // fired twice) stays; the action comes after the second one's.
     fun on_double_click(self, action: Action) -> View {
         return view_of(Kind.Control(Ctl.Clicks(action), [self]))
+    }
+
+    // The focus bound to `b` (MYLA-1478, MYLA-1365, D393): the view takes
+    // it when the binding turns true (or appears with it true), and lets it
+    // go when the binding turns false; the user moving the focus into the
+    // view sets the binding to true, out of it to false. The view's first
+    // element that takes focus is the one focused. A change of the binding
+    // while a modal layer it isn't in is open is passed over.
+    fun focused(self, b: Binding<bool>) -> View {
+        return view_of(Kind.Control(Ctl.Focus(b.value, b.set(true), b.set(false)), [self]))
     }
 
     // The pointer's shape over the view (MYLA-1219), in place of the one
@@ -917,6 +933,13 @@ impl Engine {
                         self.scroll.text.fresh_frame(self.frame)
                         if v.eid > 0 {
                             self.scroll.text.cursors[v.eid] = c
+                        }
+                        return part(Role.Group, "", "", Handler.Inert, false)
+                    }
+                    Focus(on, gain, lose) => {
+                        self.place_look(kids, e, r, index, depth, clip)
+                        if v.eid > 0 {
+                            self.overlay.next_binds[v.eid] = (on, gain, lose)
                         }
                         return part(Role.Group, "", "", Handler.Inert, false)
                     }
