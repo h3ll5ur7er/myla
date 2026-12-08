@@ -3705,11 +3705,6 @@ impl Checker {
         return Ok(0)
     }
 
-    // The errors for the names `decl` declares that the toolchain keeps
-    // (`is_reserved_name`, D399): its own, or a method's of an impl or a
-    // trait; none in the toolchain's own program (`LazyBodies.generated`).
-    #test(checker_on("[int]"), decl_of("fun __myla_eq_0() {}"))[[CheckErr { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 21 }, msg: "cannot declare '__myla_eq_0': names starting with '__myla_' are the toolchain's", decl: -1, notes: [] }]]
-    #test(checker_on("[int]"), decl_of("fun f() {}"))[[]]
     // Whether `decl` declares a name the toolchain keeps (`reserved_name_fails`
     // says which), without making a list: every declaration of a program
     // and of its implicit modules goes through here.
@@ -3735,6 +3730,11 @@ impl Checker {
         }
     }
 
+    // The errors for the names `decl` declares that the toolchain keeps
+    // (`is_reserved_name`, D399): its own, or a method's of an impl or a
+    // trait; none in the toolchain's own program (`LazyBodies.generated`).
+    #test(checker_on("[int]"), decl_of("fun __myla_eq_0() {}"))[[CheckErr { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 21 }, msg: "cannot declare '__myla_eq_0': names starting with '__myla_' are the toolchain's", decl: -1, notes: [] }]]
+    #test(checker_on("[int]"), decl_of("fun f() {}"))[[]]
     fun reserved_name_fails(self, decl: Decl) -> [CheckErr] {
         var out: [CheckErr] = []
         if self.lazy_bodies.generated { return out }
