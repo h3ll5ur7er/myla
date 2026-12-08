@@ -6,7 +6,7 @@ Links in the early entries point at the design documents in [[Archive]], where t
 
 ## Adding a decision
 
-Add a row at the top with the next number (D412, …; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), all of 2026-12-07, are proposed, D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D412, …; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D397 (no `view` declaration) is to be decided later from source examples of both forms side by side ([[MYLA-1482]]); D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
@@ -410,7 +410,7 @@ Add a row at the top with the next number (D412, …; D399 and D400 (private fie
 
 *2026-12-07*
 
-**Decision.** *(proposed)* An action whose value is worked out from the model (an edit over a whole file) is made lazily, when the action fires, not when the view is built ([[MYLA-1476]])
+**Decision.** An action whose value is worked out from the model (an edit over a whole file) is made lazily, when the action fires, not when the view is built ([[MYLA-1476]])
 
 **Rationale.** With the question in a slot the edit is worked out in the view, and a view is rebuilt on every keystroke: Genbeya Lite's fields worked out every remove-label edit in each rebuild until they were made lazy
 
@@ -419,7 +419,7 @@ Add a row at the top with the next number (D412, …; D399 and D400 (private fie
 
 *2026-12-07*
 
-**Decision.** *(proposed)* A request from a function component reaches `update` as a variant of the parent's `Msg`, passed to the view as a `(T) -> Action` parameter (several as a struct of them); a component with jobs keeps its `out` ([[MYLA-1479]])
+**Decision.** A request from a function component reaches `update` as a variant of the parent's `Msg`, passed to the view as a `(T) -> Action` parameter (several as a struct of them); a component with jobs keeps its `out` ([[MYLA-1479]])
 
 **Rationale.** What D394 means in use: Genbeya Lite's ten function components lost 20 requests matched in a child's messages and 10 of 13 wrappers, for 10 new variants of the app's own
 
@@ -428,16 +428,16 @@ Add a row at the top with the next number (D412, …; D399 and D400 (private fie
 
 *2026-12-07*
 
-**Decision.** *(proposed)* A file is of the package its path is under, the entry file included: std and ui are the library root's folders, each `--package` its directory (the innermost wins), and the program is every other module ([[MYLA-1480]])
+**Decision.** *(as the owner revised it, 2026-12-08)* A file is of the package its path is under, the entry file included: std and ui are the library root's folders, each `--package` its directory (the innermost wins), and the program is every other module. A package's name is its folder's name by default; a `myla.toml` may set it (`[package] name`), and where both are there the file's name is the package's ([[MYLA-1480]], built by [[MYLA-1503]])
 
-**Rationale.** `myla check` or `myla test` of a library's own file must reach that library's `priv` members; files beside `std/` and `ui/` under the library root are a program's
+**Rationale.** `myla check` or `myla test` of a library's own file must reach that library's `priv` members; files beside `std/` and `ui/` under the library root are a program's. The folder's name needs nothing written, and a configuration file is where a name that differs from the folder's belongs (the owner's combination of the two)
 
 <a id="d399"></a>
 ### D399: The test harness's helpers reach `priv` fields by their reserved names
 
 *2026-12-07*
 
-**Decision.** *(proposed)* The native test harness's generated helpers (`__myla_eq_*`, `__myla_repr_*`, `__myla_shown_*`) read `priv` fields, and names starting with `__myla_` become the toolchain's ([[MYLA-1480]], [[MYLA-1485]])
+**Decision.** The native test harness's generated helpers (`__myla_eq_*`, `__myla_repr_*`, `__myla_shown_*`) read `priv` fields, and names starting with `__myla_` become the toolchain's ([[MYLA-1480]], [[MYLA-1485]])
 
 **Rationale.** A failing case must report a value whole under `myla test` and `--native` alike; until the names are reserved a program's own function of such a name passes too
 
