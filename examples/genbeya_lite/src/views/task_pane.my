@@ -27,15 +27,12 @@ pub struct State {
     // what the fields are given: the board's settings, its labels
     settings: Settings,
     in_use: [str],
-    // whether the fields may change the file, as of the last message
-    // (`sync`)
-    editable: bool,
     editor: editor.State,
 }
 
 pub fun empty_pane() -> State {
     let none: Option<Task> = None
-    return State { task: none, findings: [], settings: sample_settings(), in_use: [], editable: true, editor: editor.closed() }
+    return State { task: none, findings: [], settings: sample_settings(), in_use: [], editor: editor.closed() }
 }
 
 impl State {
@@ -44,7 +41,6 @@ impl State {
         self.task = Some(t)
         self.settings = s
         self.in_use = in_use
-        self.editable = true
         self.editor = editor.opened(root, t.path, true, t.text, mode, nothing)
     }
 
@@ -64,11 +60,11 @@ impl State {
         return self.editor.take_out()
     }
 
-    // The fields can change the file only when the source has nothing
-    // unsaved and no save runs: a field is an edit of the saved text.
-    // The app syncs it after each message.
-    fun sync(var self) {
-        self.editable = !self.editor.dirty() && !self.editor.saving
+    // Whether the fields may change the file: only when the source has
+    // nothing unsaved and no save runs, a field being an edit of the
+    // saved text.
+    fun editable(self) -> bool {
+        return !self.editor.dirty() && !self.editor.saving
     }
 }
 
@@ -108,8 +104,13 @@ impl State {
                         .id("close")
                         .tooltip("Escape")
                 }
-                fields.fields_view(t, self.settings, self.in_use, self.editable,
- (text) => ecx.send(editor.Msg.Write(text)))
+                fields.fields_view(
+                    t,
+                    self.settings,
+                    self.in_use,
+                    self.editable(),
+                    (text) => ecx.send(editor.Msg.Write(text))
+                )
                 if self.findings.len() > 0 {
                     vstack(spacing: 4, alignment: .Leading) {
                         // three at most: the file's text needs the room

@@ -261,8 +261,6 @@ impl App {
                 self.pane.editor.theirs = Some(text)
             } else {
                 self.pane.editor.loaded(text)
-                self.pane.sync()
-
             }
         }
     }

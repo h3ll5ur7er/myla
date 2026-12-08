@@ -529,6 +529,7 @@ fun disclosure(title: str, content: View) -> View {
 - **Identity, D378, `#preview`, `ui.test`, the semantic tree**: as B2, which it lowers to. A `view` could later skip rebuilding when its parameters are equal; not now, as views carry closures and aren't comparable (D378's reason).
 - **What breaks**: nothing with soft keywords. Two ways to write a view (a function or a `view`).
 - **Costs**: the largest of the three, in the compiler and every tool, for what B2 already does; decision 5 of the plan put tiers 2 and 3 after the framework has been used without them.
+- **Compared from source** ([[Project/Proposals/View-declaration-compared]], 2026-12-08): four real views of Genbeya Lite and `ui_notes` as they are with slots and as they would be written as `view`s, with the rules this sketch leaves undefined and the questions they raise.
 - **What it saves over B2**: the `local("…", initial) { (s) => … }` line, the state struct, `s.value.` on each read and the new value spelled out on each write. In the title view the two are the same length (B2's 15 lines and its 5-line struct, C's 22): C reads better, it isn't shorter. Measurable only once Genbeya Lite uses B2.
 
 ### The options side by side
