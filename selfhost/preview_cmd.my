@@ -208,6 +208,9 @@ pub fun cmd_preview(file: str, opts: LoadOptions, list: bool, only: str, font: s
     }
     var popts = opts
     popts.overrides[file] = preview_source(text, ch.prog.decls, ps)
+    // its host's names are `__myla_…`, which the file, checked above,
+    // can't declare (D399)
+    popts.generated = true
     var args = ["--only", shown]
     if font != "" {
         args.push("--font")

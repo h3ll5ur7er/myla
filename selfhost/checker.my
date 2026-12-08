@@ -124,11 +124,14 @@ pub fun backend_std_functions() -> [str] {
 // and its file, which tell a declaration's file (D257's notes);
 // `packages` the same with its package (`Loader.package_of`), whose
 // modules reach its `priv` members (D395).
-pub struct LazyBodies { ids: [int32: bool], keys: [int64: int32], parse: (int64) -> Result<Block, [CheckErr]>, task_line: int32, files: [(int32, str)], packages: [(int32, str)] }
+// `generated`: the program is the toolchain's own (a test harness, a
+// preview's host, `LoadOptions.generated`), whose names start with `__myla_`
+// (D399, MYLA-1485).
+pub struct LazyBodies { ids: [int32: bool], keys: [int64: int32], parse: (int64) -> Result<Block, [CheckErr]>, task_line: int32, files: [(int32, str)], packages: [(int32, str)], generated: bool }
 
 // No body left unparsed: a program loaded whole.
 pub fun no_lazy_bodies() -> LazyBodies {
-    return LazyBodies { ids: [:], keys: [:], parse: no_body, task_line: 0, files: [], packages: [] }
+    return LazyBodies { ids: [:], keys: [:], parse: no_body, task_line: 0, files: [], packages: [], generated: false }
 }
 
 #test(7)[Err([CheckErr { line: 0, col: 0, sp: SrcSpan { sline: 0, scol: 0, eline: 0, ecol: 0 }, msg: "internal error: no body 7 to read", decl: -1, notes: [] }])]
@@ -521,14 +524,46 @@ pub fun package_words(pkg: str) -> str {
 
 // Whether the function `name` is one of the native test harness's helpers
 // that compare and show a case's values (`selfhost/harness.my`: `eq_fn`,
-// `repr_fn`, `shown_fn`), which reach every field (D395). A program's own
-// function so named in its entry file passes too.
+// `repr_fn`, `shown_fn`), which reach every field (D395). A program can't
+// declare one: its names starting with `__myla_` are refused
+// (`reserved_name_fail`, D399).
 #test("__myla_repr_3")[true]
 #test("__myla_eq_0")[true]
 #test("__myla_case_0")[false]
 #test("std$x$__myla_repr_0")[false]
 fun is_harness_helper(name: str) -> bool {
     return name.starts_with("__myla_eq_") || name.starts_with("__myla_repr_") || name.starts_with("__myla_shown_")
+}
+
+// Whether `name` (a declaration's, `mod$name` in a module) is one the
+// toolchain keeps for the code it generates (D399, MYLA-1485): it starts
+// with `__myla_`.
+#test("__myla_eq_0")[true]
+#test("geo$shapes$__myla_x")[true]
+#test("__myla")[false]
+#test("my__myla_x")[false]
+#test("_myla_x")[false]
+fun is_reserved_name(name: str) -> bool {
+    var at = 0
+    var i = 0
+    while i < name.len() {
+        if name[i] == '$' { at = i + 1 }
+        i = i + 1
+    }
+    return name[at:].starts_with("__myla_")
+}
+
+// The error for a declaration named `name`, which the toolchain keeps
+// (`is_reserved_name`), at `line`, `col`, `sp`.
+#test("__myla_eq_0", 1, 5, no_span())[CheckErr { line: 1, col: 5, sp: SrcSpan { sline: 0, scol: 0, eline: 0, ecol: 0 }, msg: "cannot declare '__myla_eq_0': names starting with '__myla_' are the toolchain's", decl: -1, notes: [] }]
+fun reserved_name_err(name: str, line: int32, col: int32, sp: SrcSpan) -> CheckErr {
+    var at = 0
+    var i = 0
+    while i < name.len() {
+        if name[i] == '$' { at = i + 1 }
+        i = i + 1
+    }
+    return terr_at(line, col, sp, format("cannot declare '{}': names starting with '__myla_' are the toolchain's", name[at:]))
 }
 
 // A type parameter of a function, a node of `check_instance_growth`'s graph.
@@ -3614,6 +3649,9 @@ impl Checker {
             let ln = decl.line
             let cl = decl.col
             let sp = decl.sp
+            // a name the toolchain keeps (D399): refused, the declaration
+            // collected all the same
+            for e in self.reserved_name_fails(decl) { self.record(e)? }
             // a declaration that can't be collected is left out (MYLA-110)
             var fail: Option<CheckErr> = None
             let handled = match decl.kind {
@@ -3657,6 +3695,33 @@ impl Checker {
             }
         }
         return Ok(0)
+    }
+
+    // The errors for the names `decl` declares that the toolchain keeps
+    // (`is_reserved_name`, D399): its own, or a method's of an impl or a
+    // trait; none in the toolchain's own program (`LazyBodies.generated`).
+    #test(checker_on("[int]"), decl_of("fun __myla_eq_0() {}"))[[CheckErr { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 21 }, msg: "cannot declare '__myla_eq_0': names starting with '__myla_' are the toolchain's", decl: -1, notes: [] }]]
+    #test(checker_on("[int]"), decl_of("fun f() {}"))[[]]
+    fun reserved_name_fails(self, decl: Decl) -> [CheckErr] {
+        var out: [CheckErr] = []
+        if self.lazy_bodies.generated { return out }
+        match decl.kind {
+            DeclKind.ImplDecl(tg, methods, tp, tn, ta, dattrs) => {
+                for m in methods { if is_reserved_name(m.name) { out.push(reserved_name_err(m.name, m.line, m.col, m.sp)) } }
+            },
+            DeclKind.TraitDecl(n, methods, tp, isp, dattrs) => {
+                if is_reserved_name(n) { out.push(reserved_name_err(n, decl.line, decl.col, decl.sp)) }
+                for m in methods { if is_reserved_name(m.name) { out.push(reserved_name_err(m.name, m.line, m.col, m.sp)) } }
+            },
+            DeclKind.FunDecl(fd) => {
+                if is_reserved_name(fd.name) { out.push(reserved_name_err(fd.name, fd.line, fd.col, fd.sp)) }
+            },
+            _ => {
+                let n = decl_kind_name(decl)
+                if is_reserved_name(n) { out.push(reserved_name_err(n, decl.line, decl.col, decl.sp)) }
+            },
+        }
+        return out
     }
 
     // An actor's declaration: why it can't be collected (D89), else none; the

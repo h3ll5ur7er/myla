@@ -2142,8 +2142,8 @@ pub fun describe(r: Resolution) -> [str] {
 // them: a `priv` one (its detail says so) only from a module of its
 // package (D395, `package_of`), with the library root and the packages
 // `opts` names.
-#test([Def { name: "n", path: "/g/a.my", range: Range { start: Pos { line: 0, character: 0 }, end: Pos { line: 0, character: 0 } }, kind: DefKind.Global(SymKind.Field), detail: "priv int", ty: "int" }, Def { name: "m", path: "/g/a.my", range: Range { start: Pos { line: 0, character: 0 }, end: Pos { line: 0, character: 0 } }, kind: DefKind.Global(SymKind.Field), detail: "int", ty: "int" }], "/p/main.my", LoadOptions { stdlib_root: "/l", packages: [("geo", "/g")], root: "", overrides: [:], runtime: false, program: "" })[[Def { name: "m", path: "/g/a.my", range: Range { start: Pos { line: 0, character: 0 }, end: Pos { line: 0, character: 0 } }, kind: DefKind.Global(SymKind.Field), detail: "int", ty: "int" }]]
-#test([Def { name: "n", path: "/g/a.my", range: Range { start: Pos { line: 0, character: 0 }, end: Pos { line: 0, character: 0 } }, kind: DefKind.Global(SymKind.Field), detail: "priv int", ty: "int" }], "/g/b.my", LoadOptions { stdlib_root: "/l", packages: [("geo", "/g")], root: "", overrides: [:], runtime: false, program: "" })[[Def { name: "n", path: "/g/a.my", range: Range { start: Pos { line: 0, character: 0 }, end: Pos { line: 0, character: 0 } }, kind: DefKind.Global(SymKind.Field), detail: "priv int", ty: "int" }]] // in the package
+#test([Def { name: "n", path: "/g/a.my", range: Range { start: Pos { line: 0, character: 0 }, end: Pos { line: 0, character: 0 } }, kind: DefKind.Global(SymKind.Field), detail: "priv int", ty: "int" }, Def { name: "m", path: "/g/a.my", range: Range { start: Pos { line: 0, character: 0 }, end: Pos { line: 0, character: 0 } }, kind: DefKind.Global(SymKind.Field), detail: "int", ty: "int" }], "/p/main.my", LoadOptions { stdlib_root: "/l", packages: [("geo", "/g")], root: "", overrides: [:], runtime: false, program: "", generated: false })[[Def { name: "m", path: "/g/a.my", range: Range { start: Pos { line: 0, character: 0 }, end: Pos { line: 0, character: 0 } }, kind: DefKind.Global(SymKind.Field), detail: "int", ty: "int" }]]
+#test([Def { name: "n", path: "/g/a.my", range: Range { start: Pos { line: 0, character: 0 }, end: Pos { line: 0, character: 0 } }, kind: DefKind.Global(SymKind.Field), detail: "priv int", ty: "int" }], "/g/b.my", LoadOptions { stdlib_root: "/l", packages: [("geo", "/g")], root: "", overrides: [:], runtime: false, program: "", generated: false })[[Def { name: "n", path: "/g/a.my", range: Range { start: Pos { line: 0, character: 0 }, end: Pos { line: 0, character: 0 } }, kind: DefKind.Global(SymKind.Field), detail: "priv int", ty: "int" }]] // in the package
 pub fun reachable_members(members: [Def], path: str, opts: LoadOptions) -> [Def] {
     var out: [Def] = []
     for m in members {
@@ -2165,8 +2165,8 @@ pub fun reaches_member(detail: str, member_path: str, path: str, opts: LoadOptio
 // The package of the file `path` (`package_of`, the program's named as
 // `program_package` names it, D400) with the library root and the packages
 // `opts` names.
-#test("/g/a.my", LoadOptions { stdlib_root: "/l", packages: [("geo", "/g")], root: "", overrides: [:], runtime: false, program: "app" })["pkg:geo"]
-#test("/p/main.my", LoadOptions { stdlib_root: "/l", packages: [("geo", "/g")], root: "", overrides: [:], runtime: false, program: "app" })["prog:app"]
+#test("/g/a.my", LoadOptions { stdlib_root: "/l", packages: [("geo", "/g")], root: "", overrides: [:], runtime: false, program: "app", generated: false })["pkg:geo"]
+#test("/p/main.my", LoadOptions { stdlib_root: "/l", packages: [("geo", "/g")], root: "", overrides: [:], runtime: false, program: "app", generated: false })["prog:app"]
 #test("/l/std/a.my", load_options("/l"))["std"]
 pub fun package_at(path: str, opts: LoadOptions) -> str {
     var packages: [(str, str)] = []

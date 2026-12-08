@@ -1,0 +1,13 @@
+type error: cannot declare '__myla_repr_0': names starting with '__myla_' are the toolchain's
+  --> examples/errors/type_reserved_toolchain_name.my:12:1
+   |
+12 | fun __myla_repr_0(m: Meter) -> str {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+type error: cannot declare '__myla_eq_0': names starting with '__myla_' are the toolchain's
+  --> examples/errors/type_reserved_toolchain_name.my:17:5
+   |
+17 |     fun __myla_eq_0(self, other: Meter) -> bool {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: aborting due to 2 previous errors

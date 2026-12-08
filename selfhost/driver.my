@@ -316,6 +316,9 @@ pub fun native_tests(given_file: str, given: LoadOptions, sel: TestOptions, targ
     }
     let out = dir + scratch_sep() + "harness" + target.exe_suffix
     var nopts = opts
+    // the harness's helpers are named `__myla_…`, which the file, checked
+    // above, can't declare (D399)
+    nopts.generated = true
     // the target's own platform module is its `std.platform`, which the
     // harness imports too (through std.test): built as that module, with
     // the harness in it, it is loaded once (MYLA-397), the harness keyed
