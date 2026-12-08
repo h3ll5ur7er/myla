@@ -504,15 +504,18 @@ fun generic_name(n: str, args: [Type]) -> str {
     return format("{}<{}>", n, type_names(args))
 }
 
-// How a message names the package `pkg` (`Loader.package_of`, D395).
+// How a message names the package `pkg` (`Loader.package_of`, D395;
+// the program's by its name, `program_package`, D400).
 #test("std")["the standard library"]
 #test("ui")["the UI library"]
 #test("pkg:geo")["package 'geo'"]
-#test("")["the program"]
-fun package_words(pkg: str) -> str {
+#test("prog:genbeya_lite")["package 'genbeya_lite'"]
+#test("")["the program"] // a program without a name
+pub fun package_words(pkg: str) -> str {
     if pkg == "std" { return "the standard library" }
     if pkg == "ui" { return "the UI library" }
     if pkg.starts_with("pkg:") { return format("package '{}'", pkg[4:]) }
+    if pkg.starts_with("prog:") { return format("package '{}'", pkg[5:]) }
     return "the program"
 }
 

@@ -22,16 +22,16 @@ from std.fs import read_to_string, canonical
 from ...selfhost.loader import load_program_opts, for_host, normalize, type_errors, warning_reports, source_text, in_stdlib, is_library_module
 from ...selfhost.stdroot import EMBEDDED_ROOT
 from ...selfhost.diag import Report, all_reports, caret_range, warning_name
-from ...selfhost.checker import build_checker_lazy
+from ...selfhost.checker import build_checker_lazy, package_words
 from ...selfhost.tokens import SrcSpan
 from .protocol import Channel, Incoming, send, response, error_response, notification, str_field, field_or_null
 from .text import lines_of, to_lsp, word_end, uri_path, path_uri, drive_upper, is_word, Pos
 import std.path_style as style
-from .symbols import Symbol, SymKind, Range, document_symbols, outline, best_match, lsp_kind, start_key, is_member_kind, kind_eq
+from .symbols import Symbol, SymKind, Range, document_symbols, outline, best_match, lsp_kind, start_key, is_member_kind, kind_eq, is_priv_detail
 from .features import Location, identifier_at, identifier_ranges, render, is_member_access, completion_keywords, lexes, completion_attempts
 from .workspace import Workspace, Entry, new_workspace
 from .semantic import semantic_tokens_by, tokens_of, def_class, token_types, token_modifiers
-from .resolve import Resolution, Outline, Completion, Def, DefKind, Use, resolve, resolve_at, at_position, same_def, render_local, outline_of, reaches_member
+from .resolve import Resolution, Outline, Completion, Def, DefKind, Use, resolve, resolve_at, at_position, same_def, render_local, outline_of, reaches_member, package_at
 from .projects import Context, context_of, manifest_problems, project_manifest
 from .index import Index, new_index, unparsed_entry, fingerprint, def_key, crosses_files
 from .rename import Edit, name_problem, apply, shifted, text_in, units
@@ -592,11 +592,16 @@ impl Server {
             None => { return Json.Null },
         }
         var text = ""
+        var below = ""
         let res = self.resolution(d)
         match at_position(res, pos) {
             Some(def) => {
                 match def.kind {
-                    DefKind.Global(k) => { text = render(def.name, k, def.detail) },
+                    DefKind.Global(k) => {
+                        text = render(def.name, k, def.detail)
+                        // a `priv` member: whose it is (D395, D400)
+                        if is_priv_detail(def.detail) { below = "\n\nPrivate to " + package_words(package_at(def.path, self.context(d.path).opts)) + "." }
+                    },
                     _ => { text = render_local(def) },
                 }
             },
@@ -612,7 +617,7 @@ impl Server {
                 }
             },
         }
-        let contents = Json.Object([("kind", Json.Str("markdown")), ("value", Json.Str("```myla\n" + text + "\n```"))])
+        let contents = Json.Object([("kind", Json.Str("markdown")), ("value", Json.Str("```myla\n" + text + "\n```" + below))])
         return Json.Object([("contents", contents)])
     }
 

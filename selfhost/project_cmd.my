@@ -77,13 +77,14 @@ fun shown(h: Here, path: str) -> str {
 // The load options of a build of the project: those of the command line (the
 // standard library, extra `--package` flags) with the project's packages
 // first and `src/` as the project root.
-#test(Here { cwd: "/w/app", project: Project { manifest: "/w/app/myla.toml", root: Package { name: "app", version: "1", dir: "/w/app", has_program: true, has_library: false, source: Source.Root }, deps: [Package { name: "geo", version: "1", dir: "/w/geo", has_program: false, has_library: true, source: Source.Path("/w/geo") }], missing: [], unlocked: [] } }, LoadOptions { stdlib_root: "/l", packages: [("x", "/x")], root: "", overrides: [:], runtime: false })[LoadOptions { stdlib_root: "/l", packages: [("geo", "/w/geo/src"), ("x", "/x")], root: "src", overrides: [:], runtime: false }] // the project's packages first, `src/` the root
+#test(Here { cwd: "/w/app", project: Project { manifest: "/w/app/myla.toml", root: Package { name: "app", version: "1", dir: "/w/app", has_program: true, has_library: false, source: Source.Root }, deps: [Package { name: "geo", version: "1", dir: "/w/geo", has_program: false, has_library: true, source: Source.Path("/w/geo") }], missing: [], unlocked: [] } }, LoadOptions { stdlib_root: "/l", packages: [("x", "/x")], root: "", overrides: [:], runtime: false, program: "" })[LoadOptions { stdlib_root: "/l", packages: [("geo", "/w/geo/src"), ("x", "/x")], root: "src", overrides: [:], runtime: false, program: "app" }] // the project's packages first, `src/` the root, the root package's name the program's
 fun options(h: Here, base: LoadOptions) -> LoadOptions {
     var opts = base
     var packages = loader_packages(h.project)
     for pkg in base.packages { packages.push(pkg) }
     opts.packages = packages
     opts.root = shown(h, h.project.root.dir + "/src")
+    opts.program = h.project.root.name
     return opts
 }
 

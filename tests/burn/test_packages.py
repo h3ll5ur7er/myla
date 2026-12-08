@@ -190,6 +190,15 @@ SUPERSEDED = {
 }
 
 
+# What `myla` says where it differs from the stage tools (`gen_main`, which
+# keep the recorded answer): `--package <dir>` without a name is a directory
+# named by its myla.toml or its folder (D400, MYLA-1503), so a flag without
+# `=` is malformed no more.
+MYLA_ONLY = {
+    "malformed_flag": "module error: --package 'geo': not a directory (give a directory, or name=dir)",
+}
+
+
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
 class PackageParity(_Layout):
     @classmethod
@@ -272,7 +281,17 @@ class PackageParity(_Layout):
                 gen = subprocess.run([self.gen, entry, STDLIB_ROOT, *args], capture_output=True, text=True)
                 self.assertEqual((gen.stderr, gen.returncode), (expected + "\n", 1))
                 my = self.myla_cmd("build", entry, *args, "-o", os.path.join(ws, "out" + EXE))
-                self.assertEqual((my.stderr, my.returncode), (expected + "\n", 1))
+                self.assertEqual((my.stderr, my.returncode), (MYLA_ONLY.get(name, expected) + "\n", 1))
+
+    def test_packages_given_as_directories(self):
+        # D400, MYLA-1503: `--package <dir>` takes the name of its package's
+        # folder, which for a package's `src/` is the folder above it
+        flags = ["--package", os.path.join(self.ws, "geo", "src"), "--package", os.path.join(self.ws, "fmt", "src")]
+        my = self.myla_cmd("interp", self.main, *flags)
+        self.assertEqual((my.stdout, my.stderr, my.returncode), (EXPECTED_RUN, "", 0))
+        # mixed with a named one, before or after the file
+        my = self.myla_cmd("run", *flags[:2], self.main, "--package", "fmt=" + os.path.join(self.ws, "fmt", "src"))
+        self.assertEqual((my.stdout, my.stderr, my.returncode), (EXPECTED_RUN, "", 0))
 
 
 if __name__ == "__main__":
