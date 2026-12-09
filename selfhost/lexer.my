@@ -272,13 +272,13 @@ impl Lexer {
         self.held = false
         // a function's body begins, unless it is skipped whole (`skip_body`)
         let body = kind == TokenKind.LBRACE && self.skip_tests && self.body == 0 && suffix != "body" && self.body_ahead()
-        let view = kind == TokenKind.LBRACE && self.opens.len() == 0 && self.view_head()
         self.toks.push(Token { kind: kind, lexeme: lexeme, line: line, column: col, eline: self.line, ecol: self.col, ival: ival, suffix: suffix, big: "" })
         if kind == TokenKind.LPAREN || kind == TokenKind.LBRACKET { self.opens.push(true) }
         else if kind == TokenKind.LBRACE {
+            // (a top-level `{`, the token just pushed, after a view's head)
+            if self.opens.len() == 0 && self.view_head() { self.view = 1 }
             self.opens.push(false)
             if body { self.body = self.opens.len() as int32 }
-            if view { self.view = self.opens.len() as int32 }
         }
         else if (kind == TokenKind.RPAREN || kind == TokenKind.RBRACKET) && self.opens.len() > 0 && self.opens[self.opens.len() - 1] { let o = self.opens.pop() }
         else if kind == TokenKind.RBRACE {
@@ -290,13 +290,13 @@ impl Lexer {
         }
     }
 
-    // At a `{` outside every bracket: whether a `view` declaration's head
-    // comes before it, `view name(…)` (D419).
-    #test(lexed("view v(a: (int, int)) "))[true]
-    #test(lexed("fun v(a: int) "))[false]
-    #test(lexed("struct S "))[false]
+    // At a `{` outside every bracket, its token the last: whether a `view`
+    // declaration's head comes before it, `view name(…)` (D419).
+    #test(lexed("view v(a: (int, int)) {"))[true]
+    #test(lexed("fun v(a: int) {"))[false]
+    #test(lexed("struct S {"))[false]
     fun view_head(self) -> bool {
-        var i = self.toks.len() - 1
+        var i = self.toks.len() - 2
         if i < 0 || self.toks[i].kind != TokenKind.RPAREN { return false }
         var depth = 0
         while i >= 0 {

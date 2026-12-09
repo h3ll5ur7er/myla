@@ -80,6 +80,7 @@ pub struct Parser {
     elems: bool,                // an element of a list, map or tuple literal is parsed: a comma ends it (D186)
     chain: int32,               // operators, calls and fields the operand being parsed is under, up to MAX_CHAIN (MYLA-545)
     view: Option<ViewScope>,    // the `view` declaration being parsed (D419), whose state and helpers its code names
+    viewing: bool,              // whether `view` is one: a field each expression reads, cheaper than the option
     extra: [Decl],              // the declarations a `view` lowers to, after the first (D419)
     vimports: bool,             // the hidden imports of lib/ui a `view` needs are made (D419)
 }
@@ -149,16 +150,16 @@ pub const BLOCK_ARG: str = "%block"
 pub const COLLECT: str = "%collect"
 
 
-#test([])[Parser { toks: [], pos: 0, allow_struct_lit: true, next_id: 0, errs: [], pending: None, resume: 0, unwinding: false, stopped: false, depth: 0, stmt_match: false, skip_tests: false, sites: [], elems: false, chain: 0, view: None, extra: [], vimports: false }]
+#test([])[Parser { toks: [], pos: 0, allow_struct_lit: true, next_id: 0, errs: [], pending: None, resume: 0, unwinding: false, stopped: false, depth: 0, stmt_match: false, skip_tests: false, sites: [], elems: false, chain: 0, view: None, viewing: false, extra: [], vimports: false }]
 pub fun new_parser(toks: [Token]) -> Parser {
-    return Parser { toks: toks, pos: 0, allow_struct_lit: true, next_id: 0, errs: [], pending: None, resume: 0, unwinding: false, stopped: false, depth: 0, stmt_match: false, skip_tests: false, sites: [], elems: false, chain: 0, view: None, extra: [], vimports: false }
+    return Parser { toks: toks, pos: 0, allow_struct_lit: true, next_id: 0, errs: [], pending: None, resume: 0, unwinding: false, stopped: false, depth: 0, stmt_match: false, skip_tests: false, sites: [], elems: false, chain: 0, view: None, viewing: false, extra: [], vimports: false }
 }
 
 // A parser at the first token of `src`, the receiver of `#test` cases of the
 // parser's methods (MYLA-184): one without tokens when `src` doesn't lex.
-#test("a")[Parser { toks: [Token { kind: TokenKind.IDENT, lexeme: "a", line: 1, column: 1, eline: 1, ecol: 2, ival: 0, suffix: "", big: "" }, Token { kind: TokenKind.EOF, lexeme: "", line: 1, column: 2, eline: 1, ecol: 2, ival: 0, suffix: "", big: "" }], pos: 0, allow_struct_lit: true, next_id: 0, errs: [], pending: None, resume: 0, unwinding: false, stopped: false, depth: 0, stmt_match: false, skip_tests: false, sites: [], elems: false, chain: 0, view: None, extra: [], vimports: false }]
-#test("d2")[Parser { toks: [Token { kind: TokenKind.IDENT, lexeme: "d2", line: 1, column: 1, eline: 1, ecol: 3, ival: 0, suffix: "", big: "" }, Token { kind: TokenKind.EOF, lexeme: "", line: 1, column: 3, eline: 1, ecol: 3, ival: 0, suffix: "", big: "" }], pos: 0, allow_struct_lit: true, next_id: 0, errs: [], pending: None, resume: 0, unwinding: false, stopped: false, depth: 0, stmt_match: false, skip_tests: false, sites: [], elems: false, chain: 0, view: None, extra: [], vimports: false }]
-#test("right")[Parser { toks: [Token { kind: TokenKind.IDENT, lexeme: "right", line: 1, column: 1, eline: 1, ecol: 6, ival: 0, suffix: "", big: "" }, Token { kind: TokenKind.EOF, lexeme: "", line: 1, column: 6, eline: 1, ecol: 6, ival: 0, suffix: "", big: "" }], pos: 0, allow_struct_lit: true, next_id: 0, errs: [], pending: None, resume: 0, unwinding: false, stopped: false, depth: 0, stmt_match: false, skip_tests: false, sites: [], elems: false, chain: 0, view: None, extra: [], vimports: false }]
+#test("a")[Parser { toks: [Token { kind: TokenKind.IDENT, lexeme: "a", line: 1, column: 1, eline: 1, ecol: 2, ival: 0, suffix: "", big: "" }, Token { kind: TokenKind.EOF, lexeme: "", line: 1, column: 2, eline: 1, ecol: 2, ival: 0, suffix: "", big: "" }], pos: 0, allow_struct_lit: true, next_id: 0, errs: [], pending: None, resume: 0, unwinding: false, stopped: false, depth: 0, stmt_match: false, skip_tests: false, sites: [], elems: false, chain: 0, view: None, viewing: false, extra: [], vimports: false }]
+#test("d2")[Parser { toks: [Token { kind: TokenKind.IDENT, lexeme: "d2", line: 1, column: 1, eline: 1, ecol: 3, ival: 0, suffix: "", big: "" }, Token { kind: TokenKind.EOF, lexeme: "", line: 1, column: 3, eline: 1, ecol: 3, ival: 0, suffix: "", big: "" }], pos: 0, allow_struct_lit: true, next_id: 0, errs: [], pending: None, resume: 0, unwinding: false, stopped: false, depth: 0, stmt_match: false, skip_tests: false, sites: [], elems: false, chain: 0, view: None, viewing: false, extra: [], vimports: false }]
+#test("right")[Parser { toks: [Token { kind: TokenKind.IDENT, lexeme: "right", line: 1, column: 1, eline: 1, ecol: 6, ival: 0, suffix: "", big: "" }, Token { kind: TokenKind.EOF, lexeme: "", line: 1, column: 6, eline: 1, ecol: 6, ival: 0, suffix: "", big: "" }], pos: 0, allow_struct_lit: true, next_id: 0, errs: [], pending: None, resume: 0, unwinding: false, stopped: false, depth: 0, stmt_match: false, skip_tests: false, sites: [], elems: false, chain: 0, view: None, viewing: false, extra: [], vimports: false }]
 pub fun parser_on(src: str) -> Parser {
     return match lex(src) {
         Ok(toks) => new_parser(toks),
@@ -168,7 +169,7 @@ pub fun parser_on(src: str) -> Parser {
 
 // A parser at the start of `src` that parses an element of a literal
 // (`Parser.elems`, D186), for the cases of `type_args_then`.
-#test("")[Parser { toks: [Token { kind: TokenKind.EOF, lexeme: "", line: 1, column: 1, eline: 1, ecol: 1, ival: 0, suffix: "", big: "" }], pos: 0, allow_struct_lit: true, next_id: 0, errs: [], pending: None, resume: 0, unwinding: false, stopped: false, depth: 0, stmt_match: false, skip_tests: false, sites: [], elems: true, chain: 0, view: None, extra: [], vimports: false }]
+#test("")[Parser { toks: [Token { kind: TokenKind.EOF, lexeme: "", line: 1, column: 1, eline: 1, ecol: 1, ival: 0, suffix: "", big: "" }], pos: 0, allow_struct_lit: true, next_id: 0, errs: [], pending: None, resume: 0, unwinding: false, stopped: false, depth: 0, stmt_match: false, skip_tests: false, sites: [], elems: true, chain: 0, view: None, viewing: false, extra: [], vimports: false }]
 fun elems_parser_on(src: str) -> Parser {
     var p = parser_on(src)
     p.elems = true
@@ -197,7 +198,7 @@ fun type_args_parser_on(n: int32, deep: bool) -> Parser {
 
 // A parser at token `k` of `src` lexed as an implicit module's text is
 // (`lex_lazy`, MYLA-359), for the cases of `fun_body`.
-#test("", 0)[Parser { toks: [Token { kind: TokenKind.EOF, lexeme: "", line: 1, column: 1, eline: 1, ecol: 1, ival: 0, suffix: "", big: "" }], pos: 0, allow_struct_lit: true, next_id: 0, errs: [], pending: None, resume: 0, unwinding: false, stopped: false, depth: 0, stmt_match: false, skip_tests: false, sites: [], elems: false, chain: 0, view: None, extra: [], vimports: false }]
+#test("", 0)[Parser { toks: [Token { kind: TokenKind.EOF, lexeme: "", line: 1, column: 1, eline: 1, ecol: 1, ival: 0, suffix: "", big: "" }], pos: 0, allow_struct_lit: true, next_id: 0, errs: [], pending: None, resume: 0, unwinding: false, stopped: false, depth: 0, stmt_match: false, skip_tests: false, sites: [], elems: false, chain: 0, view: None, viewing: false, extra: [], vimports: false }]
 fun lazy_parser_on(src: str, k: int32) -> Parser {
     var p = match lex_lazy(src) {
         Ok(r) => new_parser(r.0),
@@ -789,8 +790,10 @@ impl Parser {
             if !self.recovered(start, SYNC_DECL) {
                 decls.push(d)
                 // the other declarations a `view` lowers to (D419)
-                for x in self.extra { decls.push(x) }
-                self.extra = []
+                if self.extra.len() > 0 {
+                    for x in self.extra { decls.push(x) }
+                    self.extra = []
+                }
                 self.terminate("declaration")
                 self.recovered(start, SYNC_DECL)
             }
@@ -1581,7 +1584,7 @@ impl Parser {
             return self.mk_stmt(tok.line, tok.column, StmtKind.ContinueS)
         }
         // `state f = v` is a view's member (D419), not a statement
-        if self.at_state() { self.fail_at(self.peek(), STATE_OUTSIDE) }
+        if k == TokenKind.IDENT && self.peek_kind_at(1) == TokenKind.IDENT && self.at_state() { self.fail_at(self.peek(), STATE_OUTSIDE) }
         // `defer { … }` (D135): `defer` is a keyword only here, before a block
         if k == TokenKind.IDENT && self.peek().lexeme == "defer" && self.peek_kind_at(1) == TokenKind.LBRACE {
             let tok = self.advance()
@@ -2301,7 +2304,6 @@ impl Parser {
     #test(parser_on("let x = 1"))[Expr { id: 0, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 10 }, kind: ExprKind.Hole }]
     fun postfix(var self) -> Expr {
         let st = self.peek_pos()
-        let in_view = match self.view { Some(v) => true, None => false }
         var expr = self.primary()
         while true {
             if self.check(TokenKind.LPAREN) {
@@ -2309,14 +2311,8 @@ impl Parser {
                 var args = self.call_args()
                 self.expect(TokenKind.RPAREN, "')'")
                 if self.block_arg_ahead(true) { args.push(self.block_arg()) }
-                let callee = expr
                 expr = self.mk_expr_at(st, lp.line, lp.column, ExprKind.Call(expr, args, []))
-                if in_view {
-                    match self.helper_call(callee, args) {
-                        Some(h) => { expr = Expr { id: expr.id, line: expr.line, col: expr.col, sp: expr.sp, kind: h.kind } },
-                        None => {},
-                    }
-                }
+                if self.viewing { expr = self.helper_called(expr) }
                 self.chained_by(lp, CALL_WEIGHT)
             } else if self.check(TokenKind.LBRACKET) {
                 let lb = self.advance()
@@ -2603,17 +2599,16 @@ impl Parser {
         }
         if k == TokenKind.IDENT {
             self.skip()
-            // `action { … }` (D421), where a block may follow
-            if self.allow_struct_lit && self.check(TokenKind.LBRACE) && tok.lexeme == "action" { return self.action_block(tok) }
             // a view's helper named without a call (D420)
-            let in_view = match self.view { Some(v) => true, None => false }
-            if in_view && !self.check(TokenKind.LPAREN) {
+            if self.viewing && !self.check(TokenKind.LPAREN) {
                 match self.helper_value(tok) {
                     Some(h) => { return h },
                     None => {},
                 }
             }
             if self.allow_struct_lit && self.check(TokenKind.LBRACE) {
+                // `action { … }` (D421), where a block may follow
+                if tok.lexeme == "action" { return self.action_block(tok) }
                 // `name { … }`: a call whose one argument is its block
                 // (D320), unless `{ }` or `{ field: …` makes a struct literal
                 if self.block_arg_ahead(false) {
@@ -3514,7 +3509,9 @@ impl Parser {
         var pnames: [str] = []
         for p in params { pnames.push(p.name) }
         let outer = self.view
+        let outer_viewing = self.viewing
         self.view = Some(ViewScope { name: name, params: pnames, states: scanned.0, helpers: scanned.1, arity: scanned.2, in_init: false })
+        self.viewing = true
         let lb = self.advance()
         var states: [StateField] = []
         var helpers: [FunData] = []
@@ -3561,6 +3558,7 @@ impl Parser {
         }
         self.expect(TokenKind.RBRACE, format("'}}' to close the view '{}'", name))
         self.view = outer
+        self.viewing = outer_viewing
         let b = match body {
             Some(x) => x,
             None => {
@@ -3872,6 +3870,19 @@ impl Parser {
         for a in args { out.push(a) }
         let f = Expr { id: callee.id, line: callee.line, col: callee.col, sp: callee.sp, kind: ExprKind.Name(v.name + "$" + n) }
         return Some(Expr { id: self.fresh(), line: callee.line, col: callee.col, sp: callee.sp, kind: ExprKind.Call(f, out, []) })
+    }
+
+    // The call `call` (of a view's code), a helper's as `helper_call` makes
+    // it, its node's id kept.
+    fun helper_called(var self, call: Expr) -> Expr {
+        let made = match call.kind {
+            ExprKind.Call(c, args, targs) => self.helper_call(c, args),
+            _ => None,
+        }
+        return match made {
+            Some(h) => Expr { id: call.id, line: call.line, col: call.col, sp: call.sp, kind: h.kind },
+            None => call,
+        }
     }
 
     // The arguments every helper of the view `v` takes first.
