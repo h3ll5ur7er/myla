@@ -11,6 +11,7 @@ from ui import by, Role, Semantic
 from ui.test import test as driver
 from ...examples.ui_todo import todo
 from .todo_launch import started, started_with
+from ui.record import test_source
 import std.fs as fs
 import std.path as path
 import std.test as test
@@ -94,6 +95,64 @@ async fun dragging_a_row_reorders() {
     expect_eq(await app.count(by.role(Role.Toggle)), 2)
     expect_eq(await app.count(by.label("Nothing like this")), 0)
     expect_eq(await app.close(), 0)
+}
+
+// A person's session (the window's events in pixels, at 400 by 300) recorded
+// as requests by query (MYLA_UI_RECORD_REQUESTS, MYLA-1556): the field
+// typed into, Add, a row dragged onto another, Tab, a double click, a
+// row's Remove, a secondary press, a wheel, Clear done. The recording is
+// `todo_session.jsonl`, and it replays in a window of another size, where
+// the elements are elsewhere.
+#test
+async fun a_session_recorded_by_query_replays_at_another_size() {
+    let dir = test.temp_dir()
+    let script = path.join(dir, "script.txt")
+    let recorded = path.join(dir, "recorded.jsonl")
+    let events = [
+        // the field pressed and typed into, Add
+        "move 167 74", "button left down 167 74", "button left up 167 74", "text Tea",
+        "move 351 74", "button left down 351 74", "button left up 351 74",
+        // the second row dragged onto the first
+        "move 150 182", "button left down 150 182", "move 156 182", "move 152 170", "move 151 150", "move 150 135",
+        "button left up 150 135", "key tab down", "key tab up",
+        // a double click on Buy pears (ticked twice), Tea's Remove, a
+        // secondary press on Add, a wheel's notch over the count
+        "move 150 182", "button left down 150 182", "button left up 150 182", "button left down 150 182",
+        "button left up 150 182", "move 337 228", "button left down 337 228", "button left up 337 228",
+        "move 351 74", "button right down 351 74", "button right up 351 74", "move 33 229", "scroll 0 1",
+        // Clear done
+        "move 328 228", "button left down 328 228", "button left up 328 228",
+    ]
+    let w = fs.write_to_file(script, events.join("\n") + "\n")
+    var first = await started_with([("MYLA_WINDOW_EVENTS", script), ("MYLA_UI_RECORD_REQUESTS", recorded)])
+    defer {
+        first.kill()
+    }
+    await first.wait_gone(by.label("Buy pears"))
+    expect_eq(labels(await first.find_all(by.role(Role.Toggle))), "Write the UI guide")
+    expect_eq(await first.close(), 0)
+    let lines = fs.read_to_string(recorded).unwrap_or("")
+    expect_eq(lines, fs.read_to_string("tests/ui_automation/todo_session.jsonl").unwrap_or(""))
+    // the replay, in a wider and lower window: Add is 120 points further
+    // right, and the list moves up as it grows past the window's height
+    var again = await started()
+    defer {
+        again.kill()
+    }
+    await again.resize(520, 260)
+    expect_eq((await again.find(by.label("Add"))).rect.x, 443.0)
+    expect_eq(await again.replay(recorded), 18)
+    expect_eq(labels(await again.find_all(by.role(Role.Toggle))), "Write the UI guide")
+    expect_eq(await again.close(), 0)
+}
+
+// The recording printed as a test (`test_source`) is
+// `todo_recorded_test.my`, which the suite runs too.
+#test
+fun the_recording_prints_as_the_recorded_test() {
+    let rec = fs.read_to_string("tests/ui_automation/todo_session.jsonl").unwrap_or("")
+    let printed = test_source(rec, "the_recorded_session_replays", "started()", ["from .todo_launch import started"])
+    expect(printed == Ok(fs.read_to_string("tests/ui_automation/todo_recorded_test.my").unwrap_or("")))
 }
 
 // A run recorded (MYLA_UI_RECORD, MYLA-1553) and replayed: the window's

@@ -24,8 +24,9 @@
 // layer (`Interaction.lift`, ui/overlay.my). What it keeps is `DragWorld`, lent with the scroll
 // views' state (`ScrollWorld.dnd`) to the matcher and the layout.
 
+import std.test as stdtest
 from std.window import Event, Key, Button
-from .geometry import Rect, Size, Proposal, rect, size
+from .geometry import Rect, Size, Proposal, Point, rect, size, num
 from .theme import Color
 from .view import View, Kind, Env, Role, Action, view_of
 from .layout import Engine, Node, Handler
@@ -913,11 +914,42 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
     }
 
     // The element `source` dragged over the centre of `to` and held there
-    // (`drop_held` lets go): for pictures of a drag under way.
+    // (`drop_held` lets go): for pictures of a drag under way. A failure
+    // when the window doesn't show either centre (`drag_aim`).
     async fun drag_over(var self, source: Query, to: Query) {
-        let a = self.find(source).rect.center()
-        let b = self.find(to).rect.center()
+        let a = match self.drag_aim(source) {
+            Ok(p) => p
+            Err(why) => {
+                stdtest.fail(why)
+                return
+            }
+        }
+        let b = match self.drag_aim(to) {
+            Ok(p) => p
+            Err(why) => {
+                stdtest.fail(why)
+                return
+            }
+        }
         await self.drag_points(a.x, a.y, b.x, b.y)
+    }
+
+    // The centre of the one element `q` matches, where a drag presses or
+    // drops, or why the pointer can't reach it there (MYLA-1555): the
+    // window doesn't show that point, the element being scrolled out of
+    // view or past the window's edge. The pointer's events go to what is
+    // shown, so a press there would miss the source, and a release there
+    // would find no target: the drag would change nothing, silently.
+    priv fun drag_aim(var self, q: Query) -> Result<Point, str> {
+        let s = self.find(q)
+        let c = s.rect.center()
+        let window = Rect { x: 0.0, y: 0.0, width: self.width as float, height: self.height as float }
+        let shown = self.rt.nodes[s.node].clip.intersect(window).intersect(s.rect)
+        if shown.contains(c.x, c.y) {
+            return Ok(c)
+        }
+        let part = if shown.is_empty() { "none" } else { f"{shown}" }
+        return Err(f"{q}'s centre ({num(c.x)}, {num(c.y)}) isn't in view, so a drag can't press or drop there: the window ({self.width}x{self.height}) shows {part} of its {s.rect}; scroll it into view, or make the window larger")
     }
 
     // The button let go where the pointer is.

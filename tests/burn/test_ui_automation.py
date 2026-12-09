@@ -12,14 +12,16 @@ suites run for) and run in its own window (`show`), headless:
   a Unix socket, the client's end ending the program, nothing when the
   variable is unset, and an interpreted program served alike.
 - `EndToEnd` runs `tests/ui_automation/`'s Myla tests, which start the
-  program with `ui.launch` and drive it with the in-process driver's calls:
+  program with `ui.launch` and drive it with the in-process driver's calls
+  (`todo_recorded_test.my` is a session recorded by query and printed as a
+  test, MYLA-1556):
   interpreted, natively (the screenshot compared with the in-process
   picture and the pinned one there: painting in process takes minutes
   interpreted), and, for another target, as that target's program under
   its emulator.
 
 Genbeya Lite's end-to-end tests through the server are its own
-(`examples/genbeya_lite/tests/automation_test.my`, run by
+(`examples/genbeya_lite/tests/automation_test.my` and `automation_edit_test.my`, run by
 `test_genbeya_lite`'s native run).
 
 On wasm32 there are no sockets and no processes: the program says it isn't
@@ -193,6 +195,34 @@ class Protocol(unittest.TestCase):
         finally:
             s.rest()
 
+    def test_a_drag_to_an_element_out_of_view_says_so(self) -> None:
+        # MYLA-1555: a drag aims at the target's centre; where the window
+        # doesn't show that point (the window too small, the element
+        # scrolled away), the release lands on nothing and nothing moved,
+        # silently. The answer says why now, and nothing is done
+        s = Session()
+        try:
+            s.hello()
+            self.assertEqual(s.ask({"resize": {"width": 400, "height": 80}}), {"ok": True})
+            row = s.ask({"find": {"by": "label", "text": "Write the UI guide"}})["found"]["nodes"][0]
+            self.assertGreater(row["y"] + row["h"] / 2, 80)
+            out = s.ask({"drag": {"by": "label", "text": "Buy pears"}, "to": {"by": "label", "text": "Write the UI guide"}})
+            self.assertIn("by.label(\"Write the UI guide\")'s centre", out.get("error", ""), out)
+            self.assertIn("isn't in view", out["error"])
+            self.assertIn("toggle \"Buy pears\"", out["tree"])
+            found = s.ask({"find": {"by": "role", "role": "Toggle"}})["found"]["nodes"]
+            self.assertEqual([n["label"] for n in found], ["Buy pears", "Write the UI guide"])
+            # in view, the drag is done
+            self.assertEqual(s.ask({"resize": {"width": 400, "height": 300}}), {"ok": True})
+            self.assertEqual(s.ask({"drag": {"by": "label", "text": "Buy pears"},
+                                    "to": {"by": "label", "text": "Write the UI guide"}}), {"ok": True})
+            found = s.ask({"find": {"by": "role", "role": "Toggle"}})["found"]["nodes"]
+            self.assertEqual([n["label"] for n in found], ["Write the UI guide", "Buy pears"])
+            self.assertEqual(s.ask({"close": True}), {"ok": True})
+            self.assertEqual(s.end()[0], 0)
+        finally:
+            s.rest()
+
     @staticmethod
     def file_write_raw(s: Session, text: str) -> None:
         s.file.write(text)
@@ -351,6 +381,8 @@ class EndToEnd(unittest.TestCase):
         # the client interpreted on this machine, the program the target's
         start = time.monotonic()
         self._test("tests/ui_automation/todo_test.my", runner=_runner_for_host_client())
+        # the test a recorded session printed (MYLA-1556), as it was printed
+        self._test("tests/ui_automation/todo_recorded_test.my", runner=_runner_for_host_client())
         self.assertLess(time.monotonic() - start, 120)
 
     def test_the_todo_list_natively(self) -> None:
@@ -362,6 +394,8 @@ class EndToEnd(unittest.TestCase):
         self._test("tests/ui_automation/todo_test.my", *flags, runner=runner,
                    windows_path=BUILD_TARGET == "x86_64-windows")
         self._test("tests/ui_automation/todo_pictures_test.my", *flags, runner=runner,
+                   windows_path=BUILD_TARGET == "x86_64-windows")
+        self._test("tests/ui_automation/todo_recorded_test.my", *flags, runner=runner,
                    windows_path=BUILD_TARGET == "x86_64-windows")
 
 

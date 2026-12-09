@@ -34,7 +34,7 @@ A project of its own (`examples/genbeya_lite/myla.toml`), in layers that don't k
 | `src/core/` | The domain without any UI: front matter, tasks, pages, links, the workflow's rules, the board check, a store over a directory | `#test` cases beside the code; fixtures in `tests/fixtures/` |
 | `src/app/` | The app's model and messages, navigation, the jobs that load and save | The model's `update` as values; `ui.test` |
 | `src/views/` | Components: each a file with its view function, its own state and messages where it has any, and `#preview` functions | `ui.test`, pictures |
-| `tests/` | Integration tests (the app on a fixture repository, through the driver) and end-to-end tests (the built program driven through `myla preview`'s protocol, or the automation server when there is one) | `myla test`; a burn suite |
+| `tests/` | Integration tests (the app on a fixture repository, through the driver) and end-to-end tests (the built program driven through lib/ui's automation server with `ui.launch`, [[MYLA-1555]]) | `myla test`; a burn suite |
 
 **Components** are the question the example exists to answer: how a view with its own state and messages (a column, a card, the editor, the filter bar) nests in a parent without one giant message type. The app's first lane proposes the pattern (a child's message wrapped by the parent's variant, D319; whether `Context` needs a `map`), uses it everywhere, and writes down what hurts.
 

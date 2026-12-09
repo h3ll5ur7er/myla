@@ -1,0 +1,730 @@
+// A run recorded as automation requests by query, and printed as a test
+// (MYLA-1556; docs/Architecture/UI/Automation-protocol.md, "Recording").
+//
+// `MYLA_UI_RECORD_REQUESTS=PATH` turns it on: the run's loop (`app.my`'s
+// `ui_loop`) hands the recorder each window event it takes, with the
+// semantic tree as it is before the event, and the recorder groups the
+// events into protocol 2's requests on elements: a press's down and up on
+// one element is `{"press": Q}` (two or three on it within a click's time
+// a `double_click`, a `triple_click`; the secondary button's a
+// `secondary_press`), a press, moves past the drag's slop and a release
+// `{"drag": Q, "to": Q2}`, the text typed into the field a press focused
+// `{"type_into": Q, "text": …}` (into a focus the keys moved,
+// `{"text": …}`), a wheel's steps over an element `{"scroll": Q, …}`, a
+// key protocol 1's `{"key": …, "mods": …}`. Each action is written after a
+// `{"wait": Q}` for the element it finds, so a replay waits for the jobs
+// the person waited for. A query is `by.id` where the element has one,
+// else `by.label`, else its label or role within the nearest element
+// around it that has a query of its own; each is checked to match that
+// element alone in the tree of the moment. An element no query finds
+// alone is pressed where the person pressed (protocol 1's `pointer`),
+// which replays only at the recording's size. The file is JSON lines, a
+// request each: `RemoteApp.replay` sends them through `ui.launch`'s
+// connection, `test_source` prints them as a Myla test.
+
+import std.fs as fs
+import std.io as io
+import std.json as json
+import std.bytes as bytes
+import std.process as process
+import std.num as num
+from std.json import Json
+from std.window import Event, Key, Button, Modifiers, key_name, key_of_name
+import .by as by
+from .by import Query, matches, query_json, query_of, role_name
+from .events import Semantic, hit, CLICK_NS, CLICK_SLOP
+from .layout import Node
+from .view import Role
+
+// How far a press moves before it is a drag, in points (dnd.my's).
+const DRAG_SLOP: float = 4.0
+
+// How long a recorded wait may take before a replay fails, in ms (as
+// `RemoteApp.wait_for`'s default).
+const WAIT_MS: int = 10000
+
+// An action held back, as a press may yet become a double click and
+// typing goes on: what it is ("press", "double_click", "triple_click",
+// "type_into", "text", "scroll"), its query, where and when a press was
+// let go, the text typed, the wheel's steps.
+struct Held {
+    kind: str,
+    query: Option<Query>,
+    at: int64,
+    x: float,
+    y: float,
+    text: str,
+    dx: float,
+    dy: float,
+}
+
+// The recorder of a run (internal to the loop): off, or the file it writes
+// and what it holds: the action held back, the query last waited for and
+// acted on, and the pointer's state (a button down, where and on what, a
+// drag under way, where the pointer is).
+pub struct Scribe {
+    priv file: Option<fs.File>,
+    priv held: Option<Held>,
+    priv last: Option<Query>,
+    priv down: bool,
+    priv button: str,
+    priv down_x: float,
+    priv down_y: float,
+    priv down_q: Option<Query>,
+    priv dragging: bool,
+    priv px: float,
+    priv py: float,
+}
+
+// A recorder that is off.
+pub fun scribe_off() -> Scribe {
+    return Scribe { file: None, held: None, last: None, down: false, button: "", down_x: 0.0, down_y: 0.0, down_q: None,
+                    dragging: false, px: 0.0, py: 0.0 }
+}
+
+// The recorder `MYLA_UI_RECORD_REQUESTS` asks for: off when it is unset or
+// empty; a file that can't be made is said on stderr, and the run goes on
+// without.
+pub fun scribe_from_env() -> Scribe {
+    let path = process.env("MYLA_UI_RECORD_REQUESTS").unwrap_or("")
+    var s = scribe_off()
+    if path.len() == 0 {
+        return s
+    }
+    match fs.create(path) {
+        Ok(f) => { s.file = Some(f) }
+        Err(e) => io.eprintln(f"myla-ui-record: not recorded: {path}: {e}")
+    }
+    return s
+}
+
+// --- queries ------------------------------------------------------------------------
+
+// The element around the element `i` of `ns` (by depth), -1 for none.
+fun parent_of(ns: [Semantic], i: int) -> int {
+    var j = i - 1
+    while j >= 0 {
+        if ns[j].depth < ns[i].depth {
+            return j
+        }
+        j -= 1
+    }
+    return -1
+}
+
+// Whether `q` matches the element `i` of `ns` and no other.
+fun alone(q: Query, ns: [Semantic], i: int) -> bool {
+    return matches(q, ns) == [i]
+}
+
+// The element's own query: by its id, else by its label, if that finds it
+// alone.
+fun own_query(ns: [Semantic], i: int) -> Option<Query> {
+    let e = ns[i]
+    if e.id.len() > 0 && alone(by.id(e.id), ns, i) {
+        return Some(by.id(e.id))
+    }
+    if e.label.len() > 0 && alone(by.label(e.label), ns, i) {
+        return Some(by.label(e.label))
+    }
+    return None
+}
+
+// The query that finds the element `i` of `ns` alone: its own, else its
+// label or its role within the nearest element around it that has one of
+// its own; None when there is none.
+fun query_for(ns: [Semantic], i: int) -> Option<Query> {
+    if let Some(q) = own_query(ns, i) {
+        return Some(q)
+    }
+    let e = ns[i]
+    var a = parent_of(ns, i)
+    while a >= 0 {
+        if let Some(qa) = own_query(ns, a) {
+            if e.label.len() > 0 && alone(by.within(qa, by.label(e.label)), ns, i) {
+                return Some(by.within(qa, by.label(e.label)))
+            }
+            if alone(by.within(qa, by.role(e.role)), ns, i) {
+                return Some(by.within(qa, by.role(e.role)))
+            }
+        }
+        a = parent_of(ns, a)
+    }
+    return None
+}
+
+// The elements of `ns` that show the point `(x, y)` (points), the one on
+// top first (the innermost, the last drawn).
+fun elements_at(ns: [Semantic], nodes: [Node], x: float, y: float) -> [int] {
+    var out: [int] = []
+    var i = ns.len()
+    while i > 0 {
+        i -= 1
+        let s = ns[i]
+        if s.rect.contains(x, y) && s.node >= 0 && s.node < nodes.len() && nodes[s.node].clip.contains(x, y) {
+            out.push(i)
+        }
+    }
+    return out
+}
+
+// The query of what a press at `(x, y)` presses: the element on top
+// there, else the next one out, up to the element that takes the press
+// (`hit`'s); None when none has a query.
+fun press_query(ns: [Semantic], nodes: [Node], x: float, y: float) -> Option<Query> {
+    let h = hit(nodes, x, y)
+    for i in elements_at(ns, nodes, x, y) {
+        if let Some(q) = query_for(ns, i) {
+            return Some(q)
+        }
+        let n = ns[i].node
+        if h >= 0 && n <= h && h <= nodes[n].end {
+            return None
+        }
+    }
+    return None
+}
+
+// The query of the element on top at `(x, y)`, else of the next one out:
+// where a drag drops or a wheel turns.
+fun point_query(ns: [Semantic], nodes: [Node], x: float, y: float) -> Option<Query> {
+    for i in elements_at(ns, nodes, x, y) {
+        if let Some(q) = query_for(ns, i) {
+            return Some(q)
+        }
+    }
+    return None
+}
+
+// The query of the element that has the focus; None for none.
+fun focus_query(ns: [Semantic]) -> Option<Query> {
+    for i in 0..ns.len() {
+        if ns[i].focused {
+            return query_for(ns, i)
+        }
+    }
+    return None
+}
+
+// Whether the focus is in a field or an editor, which a character typed
+// goes to as text.
+fun editing(ns: [Semantic]) -> bool {
+    for s in ns {
+        if s.focused && (s.role == Role.TextField || s.role == Role.TextArea) {
+            return true
+        }
+    }
+    return false
+}
+
+// Whether `a` and `b` are both some query, and the same.
+fun same(a: Option<Query>, b: Option<Query>) -> bool {
+    if let Some(x) = a {
+        if let Some(y) = b {
+            return x == y
+        }
+    }
+    return false
+}
+
+// --- the requests ---------------------------------------------------------------------
+
+// A key's modifiers as the protocol writes them: `ctrl+shift`, "" for none.
+fun mods_text(m: Modifiers) -> str {
+    var parts: [str] = []
+    if m.shift {
+        parts.push("shift")
+    }
+    if m.ctrl {
+        parts.push("ctrl")
+    }
+    if m.alt {
+        parts.push("alt")
+    }
+    if m.meta {
+        parts.push("meta")
+    }
+    return parts.join("+")
+}
+
+// Protocol 1's pointer line: the button `button` `state` ("down", "up",
+// "move") at `(x, y)` points.
+fun pointer_json(state: str, x: float, y: float, button: str) -> Json {
+    var ms = [("pointer", json.text(state)), ("x", Json.Float(x)), ("y", Json.Float(y))]
+    if state != "move" {
+        ms.push(("button", json.text(button)))
+    }
+    return json.obj(ms)
+}
+
+// The request of the action held back.
+fun held_json(h: Held) -> Json {
+    let q = match h.query {
+        Some(x) => query_json(x)
+        None => Json.Null
+    }
+    return match h.kind {
+        "type_into" => json.obj([("type_into", q), ("text", json.text(h.text))])
+        "text" => json.obj([("text", json.text(h.text))])
+        "scroll" => json.obj([("scroll", q), ("dx", Json.Float(h.dx)), ("dy", Json.Float(h.dy))])
+        k => json.obj([(k, q)])
+    }
+}
+
+impl Scribe {
+    // Whether it records (else the loop hands it nothing).
+    priv fun on(self) -> bool {
+        return self.file.is_some()
+    }
+
+    // The request `j` written, a line.
+    priv fun write(var self, j: Json) {
+        if let Some(f) = self.file {
+            var w = f
+            match w.write(bytes.from_str(json.to_string(j) + "\n")) {
+                Ok(_) => {}
+                Err(err) => {
+                    io.eprintln(f"myla-ui-record: stopped: {err}")
+                    self.file = None
+                }
+            }
+        }
+    }
+
+    // The action `j` on what `q` finds written, after a wait for it unless
+    // the last action's query was the same.
+    priv fun act(var self, q: Option<Query>, j: Json) {
+        if let Some(x) = q {
+            if !same(q, self.last) {
+                self.write(json.obj([("wait", query_json(x)), ("timeout", Json.Int(WAIT_MS as int64))]))
+            }
+        }
+        self.write(j)
+        self.last = q
+    }
+
+    // The action held back written.
+    priv fun flush(var self) {
+        if let Some(h) = self.held {
+            self.held = None
+            self.act(h.query, held_json(h))
+        }
+    }
+
+    // A drag's target written (a drag's two queries: the second waited for
+    // too).
+    priv fun drag(var self, from_q: Query, to_q: Query) {
+        self.flush()
+        if !same(Some(to_q), Some(from_q)) {
+            self.write(json.obj([("wait", query_json(to_q)), ("timeout", Json.Int(WAIT_MS as int64))]))
+        }
+        self.act(Some(from_q), json.obj([("drag", query_json(from_q)), ("to", query_json(to_q))]))
+    }
+
+    // The press of the left button let go at `(x, y)` at `now`: a click
+    // on what it pressed, or a second or third one.
+    priv fun press(var self, q: Option<Query>, x: float, y: float, now: int64) {
+        if let Some(h) = self.held {
+            let near = (x - h.x).abs() <= CLICK_SLOP && (y - h.y).abs() <= CLICK_SLOP
+            let again = same(q, h.query) && near && now - h.at <= CLICK_NS && now >= h.at
+            if again && (h.kind == "press" || h.kind == "double_click") {
+                var g = h
+                g.kind = if h.kind == "press" { "double_click" } else { "triple_click" }
+                g.at = now
+                self.held = Some(g)
+                return
+            }
+        }
+        self.flush()
+        self.held = Some(Held { kind: "press", query: q, at: now, x: x, y: y, text: "", dx: 0.0, dy: 0.0 })
+    }
+
+    // The event `e` the loop takes, in pixels at `k`, with the tree `ns`
+    // and the nodes `nodes` as they are before it, at `now` on the frame
+    // clock.
+    priv fun take(var self, e: Event, ns: [Semantic], nodes: [Node], k: float, now: int64) {
+        if !self.on() {
+            return
+        }
+        match e {
+            PointerMove(px, py) => {
+                self.px = px / k
+                self.py = py / k
+                if self.down && !self.dragging {
+                    let dx = self.px - self.down_x
+                    let dy = self.py - self.down_y
+                    if (dx * dx + dy * dy).sqrt() >= DRAG_SLOP {
+                        self.dragging = true
+                    }
+                }
+            }
+            PointerButton(b, true, px, py) => {
+                let x = px / k
+                let y = py / k
+                self.px = x
+                self.py = y
+                let name = match b {
+                    Left => "left"
+                    Right => "right"
+                    _ => ""
+                }
+                if name.len() == 0 || self.down {
+                    return
+                }
+                self.down = true
+                self.button = name
+                self.down_x = x
+                self.down_y = y
+                self.dragging = false
+                self.down_q = press_query(ns, nodes, x, y)
+            }
+            PointerButton(b, false, px, py) => {
+                if !self.down {
+                    return
+                }
+                self.down = false
+                // a release at no point (`TestApp.release`) is where the
+                // pointer is
+                let x = if px < 0.0 { self.px } else { px / k }
+                let y = if py < 0.0 { self.py } else { py / k }
+                let q = self.down_q
+                if self.dragging && self.button == "left" {
+                    let to_q = point_query(ns, nodes, x, y)
+                    if let Some(f) = q {
+                        if let Some(t) = to_q {
+                            self.drag(f, t)
+                            return
+                        }
+                    }
+                    self.flush()
+                    self.write(pointer_json("down", self.down_x, self.down_y, "left"))
+                    self.write(pointer_json("move", x, y, "left"))
+                    self.write(pointer_json("up", x, y, "left"))
+                    self.last = None
+                    return
+                }
+                if q.is_none() {
+                    self.flush()
+                    self.write(pointer_json("down", self.down_x, self.down_y, self.button))
+                    self.write(pointer_json("up", x, y, self.button))
+                    self.last = None
+                    return
+                }
+                if self.button == "right" {
+                    self.flush()
+                    self.act(q, json.obj([("secondary_press", query_json(q.unwrap_or(by.id(""))))]))
+                    return
+                }
+                self.press(q, x, y, now)
+            }
+            Key(key, mods, true) => {
+                let alone_mod = key == Key.Shift || key == Key.Control || key == Key.Alt || key == Key.Meta || key == Key.CapsLock
+                if alone_mod {
+                    return
+                }
+                // a character typed into a field comes as text too
+                if let Char(c) = key {
+                    if !mods.ctrl && !mods.alt && !mods.meta && editing(ns) {
+                        return
+                    }
+                }
+                self.flush()
+                var ms = [("key", json.text(key_name(key)))]
+                let m = mods_text(mods)
+                if m.len() > 0 {
+                    ms.push(("mods", json.text(m)))
+                }
+                self.act(None, json.obj(ms))
+            }
+            Text(s) => {
+                let q = focus_query(ns)
+                if let Some(h) = self.held {
+                    if same(q, h.query) && (h.kind == "press" || h.kind == "type_into" || h.kind == "text") {
+                        var g = h
+                        if h.kind == "press" {
+                            g.kind = "type_into"
+                        }
+                        g.text = h.text + s
+                        self.held = Some(g)
+                        return
+                    }
+                }
+                self.flush()
+                self.held = Some(Held { kind: "text", query: q, at: now, x: 0.0, y: 0.0, text: s, dx: 0.0, dy: 0.0 })
+            }
+            Scroll(dx, dy) => {
+                let q = point_query(ns, nodes, self.px, self.py)
+                if q.is_none() {
+                    self.flush()
+                    self.write(json.obj([("scroll", json.obj([("x", Json.Float(self.px)), ("y", Json.Float(self.py)),
+                                                              ("dx", Json.Float(dx)), ("dy", Json.Float(dy))]))]))
+                    self.last = None
+                    return
+                }
+                if let Some(h) = self.held {
+                    if h.kind == "scroll" && same(q, h.query) {
+                        var g = h
+                        g.dx = h.dx + dx
+                        g.dy = h.dy + dy
+                        self.held = Some(g)
+                        return
+                    }
+                }
+                self.flush()
+                self.held = Some(Held { kind: "scroll", query: q, at: now, x: self.px, y: self.py, text: "", dx: dx, dy: dy })
+            }
+            _ => {}
+        }
+    }
+
+    // The action held back written and the file closed.
+    priv fun stop(var self) {
+        self.flush()
+        if let Some(f) = self.file {
+            var w = f
+            let r = w.close()
+        }
+        self.file = None
+    }
+}
+
+// --- the printer ----------------------------------------------------------------------
+
+// `s` as a Myla string literal.
+#test("a \"b\"\n\\")["\"a \\\"b\\\"\\n\\\\\""]
+#test("{x}")["\"{x}\""]
+pub fun source_str(s: str) -> str {
+    var sb = StringBuilder()
+    sb.append("\"")
+    for c in s {
+        if c == '"' {
+            sb.append("\\\"")
+        } else if c == '\\' {
+            sb.append("\\\\")
+        } else if c == '\n' {
+            sb.append("\\n")
+        } else if c == '\t' {
+            sb.append("\\t")
+        } else if c == '\r' {
+            sb.append("\\r")
+        } else if (c as int) < 32 {
+            let code = c as int
+            sb.append("\\u{" + f"{code:x}" + "}")
+        } else {
+            sb.append(f"{c}")
+        }
+    }
+    sb.append("\"")
+    return sb.build()
+}
+
+// The query `q` as the Myla that makes it.
+#test(by.within(by.id("row-3"), by.role(Role.Toggle)))["by.within(by.id(\"row-3\"), by.role(Role.Toggle))"]
+#test(by.label("Say \"hi\""))["by.label(\"Say \\\"hi\\\"\")"]
+pub fun query_source(q: Query) -> str {
+    let me = if q.what == "role" { f"by.role(Role.{role_name(q.role)})" } else { f"by.{q.what}({source_str(q.text)})" }
+    if q.outer.len() > 0 {
+        return f"by.within({query_source(q.outer[0])}, {me})"
+    }
+    return me
+}
+
+// The key `k` as the Myla that makes it.
+#test(Key.Char('k'))["Key.Char('k')"]
+#test(Key.Char('\''))["Key.Char('\\'')"]
+#test(Key.F(5))["Key.F(5)"]
+#test(Key.PageDown)["Key.PageDown"]
+fun key_source(k: Key) -> str {
+    return match k {
+        Char(c) => if c == '\'' { "Key.Char('\\'')" } else if c == '\\' { "Key.Char('\\\\')" } else { f"Key.Char('{c}')" }
+        Enter => "Key.Enter"
+        Tab => "Key.Tab"
+        Backspace => "Key.Backspace"
+        Escape => "Key.Escape"
+        Up => "Key.Up"
+        Down => "Key.Down"
+        Left => "Key.Left"
+        Right => "Key.Right"
+        Home => "Key.Home"
+        End => "Key.End"
+        PageUp => "Key.PageUp"
+        PageDown => "Key.PageDown"
+        Insert => "Key.Insert"
+        Delete => "Key.Delete"
+        F(n) => f"Key.F({n})"
+        Shift => "Key.Shift"
+        Control => "Key.Control"
+        Alt => "Key.Alt"
+        Meta => "Key.Meta"
+        CapsLock => "Key.CapsLock"
+        Unknown(code) => f"Key.Unknown({code})"
+    }
+}
+
+// The modifiers the protocol writes `text` as (`ctrl+shift`), as the Myla
+// that makes them.
+#test("ctrl+shift")["modifiers(true, true, false, false)"]
+fun mods_source(text: str) -> str {
+    let ps = text.split("+")
+    let shift = ps.contains("shift")
+    let ctrl = ps.contains("ctrl")
+    let alt = ps.contains("alt")
+    let meta = ps.contains("meta")
+    return f"modifiers({shift}, {ctrl}, {alt}, {meta})"
+}
+
+// The string `name` of the object `j`, "" without.
+fun str_of(j: Json, name: str) -> str {
+    return match json.field(j, name) {
+        Some(v) => v.as_str().unwrap_or("")
+        None => ""
+    }
+}
+
+// A number of the object `j` as Myla's float literal.
+fun float_source(j: Json, name: str) -> str {
+    let v = match json.field(j, name) {
+        Some(x) => x.as_float().unwrap_or(0.0)
+        None => 0.0
+    }
+    return num.format_float(v)
+}
+
+// The query `name` of the object `j` as Myla, or why there is none.
+fun query_in(j: Json, name: str) -> Result<str, str> {
+    let Some(q) = json.field(j, name) else {
+        return Err(f"no '{name}'")
+    }
+    return Ok(query_source(query_of(q)?))
+}
+
+// The statement a recorded request is in the test, with the number `n`
+// for a name it needs, or why the line is none. What has no call of its
+// own goes through `RemoteApp.request`.
+#test("{\"press\":{\"by\":\"label\",\"text\":\"Add\"}}", 1)[Ok("await app.press(by.label(\"Add\"))")]
+#test("{\"wait\":{\"by\":\"id\",\"text\":\"draft\"},\"timeout\":10000}", 2)[Ok("let seen2 = await app.wait_for(by.id(\"draft\"))")]
+#test("{\"type_into\":{\"by\":\"id\",\"text\":\"draft\"},\"text\":\"Tea\"}", 3)[Ok("await app.type_into(by.id(\"draft\"), \"Tea\")")]
+#test("{\"key\":\"k\",\"mods\":\"ctrl\"}", 4)[Ok("await app.key(Key.Char('k'), modifiers(false, true, false, false))")]
+#test("{\"drag\":{\"by\":\"label\",\"text\":\"a\"},\"to\":{\"by\":\"label\",\"text\":\"b\"}}", 5)[Ok("await app.drag(by.label(\"a\"), by.label(\"b\"))")]
+#test("{\"scroll\":{\"by\":\"id\",\"text\":\"list\"},\"dx\":0,\"dy\":-3}", 6)[Ok("await app.scroll(by.id(\"list\"), 0.0, -3.0)")]
+#test("{\"pointer\":\"down\",\"x\":3,\"y\":4,\"button\":\"left\"}", 7)[Ok("let answer7 = await app.request(json.parse(\"{\\\"pointer\\\":\\\"down\\\",\\\"x\\\":3,\\\"y\\\":4,\\\"button\\\":\\\"left\\\"}\").unwrap_or(Json.Null))")]
+#test("[1", 8)[Err("not JSON: Expecting ',' delimiter")]
+pub fun statement_of(line: str, n: int) -> Result<str, str> {
+    let j = match json.parse(line) {
+        Ok(v) => v
+        Err(e) => { return Err(f"not JSON: {e.message()}") }
+    }
+    for name in ["press", "double_click", "triple_click", "secondary_press", "hover", "press_and_hold"] {
+        if json.field(j, name).is_some() {
+            let q = query_in(j, name)?
+            return Ok(f"await app.{name}({q})")
+        }
+    }
+    if json.field(j, "wait").is_some() {
+        let q = query_in(j, "wait")?
+        let gone = match json.field(j, "gone") {
+            Some(g) => g.as_bool().unwrap_or(false)
+            None => false
+        }
+        let ms = match json.field(j, "timeout") {
+            Some(t) => t.as_int().unwrap_or(10000i64)
+            None => 5000i64
+        }
+        let limit = if ms == 10000i64 { "" } else { f", timeout_ms: {ms}" }
+        if gone {
+            return Ok(f"await app.wait_gone({q}{limit})")
+        }
+        return Ok(f"let seen{n} = await app.wait_for({q}{limit})")
+    }
+    if json.field(j, "type_into").is_some() {
+        let q = query_in(j, "type_into")?
+        let t = source_str(str_of(j, "text"))
+        return Ok(f"await app.type_into({q}, {t})")
+    }
+    if json.field(j, "drag").is_some() {
+        let q = query_in(j, "drag")?
+        let to = query_in(j, "to")?
+        return Ok(f"await app.drag({q}, {to})")
+    }
+    if let Some(s) = json.field(j, "scroll") {
+        if json.field(s, "by").is_some() {
+            let q = query_in(j, "scroll")?
+            let dx = float_source(j, "dx")
+            let dy = float_source(j, "dy")
+            return Ok(f"await app.scroll({q}, {dx}, {dy})")
+        }
+    }
+    if json.field(j, "release").is_some() {
+        return Ok("await app.release()")
+    }
+    if let Some(k) = json.field(j, "key") {
+        let has_down = json.field(j, "down").is_some()
+        if let Some(key) = key_of_name(k.as_str().unwrap_or("")) {
+            if !has_down {
+                let m = str_of(j, "mods")
+                let mods = if m.len() > 0 { ", " + mods_source(m) } else { "" }
+                let ks = key_source(key)
+                return Ok(f"await app.key({ks}{mods})")
+            }
+        }
+    }
+    if let Some(t) = json.field(j, "text") {
+        let typed = source_str(t.as_str().unwrap_or(""))
+        return Ok(f"await app.type_text({typed})")
+    }
+    let raw = source_str(json.to_string(j))
+    return Ok(f"let answer{n} = await app.request(json.parse({raw}).unwrap_or(Json.Null))")
+}
+
+// The recording `recording` (its text, a request a line) printed as a
+// Myla test file: a `#test` function `name` that starts the program with
+// `start` (an expression giving a `RemoteApp`, such as
+// `started()`, with the `imports` lines that bring it), does each request
+// with `RemoteApp`'s call for it, and closes the window, expecting 0. What
+// the session should end with is the test's author's to add. Why not,
+// for a line that is no request.
+pub fun test_source(recording: str, name: str, start: str, imports: [str]) -> Result<str, str> {
+    var body: [str] = []
+    var n = 0
+    for raw in recording.split("\n") {
+        let line = raw.trim()
+        if line.len() == 0 {
+            continue
+        }
+        n += 1
+        match statement_of(line, n) {
+            Ok(s) => body.push(s)
+            Err(why) => { return Err(f"line {n}: {why}") }
+        }
+    }
+    let all = body.join("\n")
+    var out: [str] = []
+    out.push(f"// {name}: a session recorded as requests by query (MYLA_UI_RECORD_REQUESTS)")
+    out.push("// and printed as a test by ui.record's `test_source` (MYLA-1556).")
+    out.push("")
+    out.push("from std.test import expect_eq")
+    if all.contains("app.key(") {
+        out.push(if all.contains("modifiers(") { "from std.window import Key, modifiers" } else { "from std.window import Key" })
+    }
+    if all.contains("app.request(") {
+        out.push("import std.json as json")
+        out.push("from std.json import Json")
+    }
+    out.push(if all.contains("Role.") { "from ui import by, Role" } else { "from ui import by" })
+    for i in imports {
+        out.push(i)
+    }
+    out.push("")
+    out.push("#test")
+    out.push(f"async fun {name}() {{")
+    out.push(f"    var app = await {start}")
+    out.push("    defer {")
+    out.push("        app.kill()")
+    out.push("    }")
+    for s in body {
+        out.push("    " + s)
+    }
+    out.push("    expect_eq(await app.close(), 0)")
+    out.push("}")
+    return Ok(out.join("\n") + "\n")
+}
