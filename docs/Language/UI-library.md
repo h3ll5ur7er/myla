@@ -308,32 +308,7 @@ A view says what it carries, another what it takes, and a drop is a message ([[M
 
 ## A view's own state: `view` declarations and `ui.local`
 
-State that only the view's own actions change (a disclosure's open flag, a title's draft while it is edited, which mode a pane shows) is a *slot* its element keeps (D390 to D393, [[MYLA-1474]], [[Architecture/UI#a-views-own-state]]); the model has no field, no message and no arm for it. A program declares it with a `view` (D419 to D426, [[Tutorial/Building-a-user-interface#a-views-own-state]]), which the compiler lowers to `local`:
-
-```myla fragment
-view counter(label: str, step: int = 1) {
-    key label                     // another label: the count starts again (D422)
-    state count = 0               // its type is its first value's (D419)
-    state log: [str] = []         // or written
-    state note = ""
-
-    fun bump(by: int) -> Action { // a helper sees the parameters and the state (D420)
-        return action {           // runs when it fires: one write, then its actions (D421)
-            count += by
-            log.push(f"+{by}")
-        }
-    }
-
-    body {
-        hstack {
-            text(f"{label}: {count}")
-            button("+", bump(step))
-            button("reset") { count = 0 }   // a trailing block where an `Action` is expected
-            text_field("Note", $note)       // `$f` binds a state field, `$form.title` a field of one (D424)
-        }
-    }
-}
-```
+State that only the view's own actions change (a disclosure's open flag, a title's draft while it is edited, which mode a pane shows) is a *slot* its element keeps (D390 to D393, [[MYLA-1474]], [[Architecture/UI#a-views-own-state]]); the model has no field, no message and no arm for it. A program declares it with a `view` (D419 to D426, [[Tutorial/Building-a-user-interface#a-views-own-state]]), which the compiler lowers to `local` (the forms below; a whole example in the tutorial):
 
 | Form | Is |
 | --- | --- |
@@ -546,6 +521,7 @@ An `Env` for them comes from `env(theme, scale, face)` or `env_for(theme, scale,
 `pub` because the library's modules share them; they change without notice. Their fields and helper methods are `priv` ([[MYLA-1481]], D395), which no program reaches, but what the repository's own users (the examples, Genbeya Lite, `tests/ui/`, the previews' data and the wiki's blocks) read from outside the library, which stays public so that no program loses what it could do:
 
 - `Runtime` (`TestApp.rt`): its fields `model`, `model_dirty`, `look_dirty`, `full`, `cx`, `ui`, `nodes`, `element`, `engine`, `damage`, `blits`, `bodies`, `wake`, and its methods `apply`, `drain`, `event`, `rebuild`, `frame`, `tick`; `Context.inbox`.
+- What a `view` lowers to (D419, D421, D424): `view_action`, `view_fire_all` (`ui.view`), `view_fire`, `view_bind`, and for tests and previews `is_view_tag`, `state_path`, `json_field`, `json_with` (`ui.local`), `view_slot_around` (`ui.events`).
 - `Interaction`: `fields`, `marks`, `scroll`, `overlay`, `slots`, its methods `handle` and `kept_elements` (the elements the maps kept by element hold, for a test of D392); `Marks.focused`, `hovered`; `Element.eid`, `tag`, `key`, `kids`.
 - `Node`: all its fields (the display list, which tests read and the pictures' tests check); `Outline.rect`; `FieldState.anchor`, `caret`, `origin`, `scroll`; `Engine.keep` and `para_layout`; `Painter.canvas`, `paint_all`, `paint_ops`, `paint_region`.
 - `ScrollWorld.states`, `text`, `panes`, `dnd`, `px`, `py`; `ScrollState.content`; `PaneWorld.splits`; `DragWorld.over`, `px`; `TextWorld.areas`; `AreaState.anchor`, `caret`, `lines`, `port`, `reveal`, `row`, `rows`, `text_x`, `text_y`, `view`; `ParaLayout.lines`, `ParaLine.pieces`, `height`; `Piece.span`; `GlyphRun.layout`, `y`; `OverlayWorld.float`.

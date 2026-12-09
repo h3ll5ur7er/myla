@@ -1397,7 +1397,7 @@ class SemanticTokenScenarios:
                     self.assertFalse(any(covered[line][start:start + length]), f"overlap at {line}:{start}")
                     covered[line][start:start + length] = b"\x01" * length
                     last = (line, start + length - 1)
-                    if typ == "keyword":
+                    if typ == "keyword" and not _view_keyword_at(lines[line], start + 1, tok):
                         self.assertIn(tok, keywords | {"_"})
                     elif typ == "number":
                         self.assertRegex(tok, r"^[0-9]")
