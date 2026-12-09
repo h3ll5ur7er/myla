@@ -113,7 +113,7 @@ The interpreter runs its primitives through the std compiled into the `myla` bin
 | The clipboard, the cursor's shape, the window's title and icon, drag and drop | Every platform | A protocol each: X11 selections, Wayland's data device, Windows' clipboard API |
 | Display scale | Every platform | X resources or XSETTINGS, Wayland's scale events, Windows' per-monitor DPI |
 | Input methods (composing text, dead keys beyond the keymap) | Text fields in many languages | Windows gives most of it with `WM_CHAR`; X11 (XIM) and Wayland (text-input) are large. Not in the first phases |
-| Accessibility | Screen readers | AT-SPI over D-Bus on Linux, UI Automation on Windows. Large; the architecture keeps a semantic tree so it can be added |
+| Accessibility | Screen readers | AT-SPI over D-Bus on Linux, UI Automation on Windows. Large; the architecture keeps a semantic tree so it can be added. Designed on 2026-12-09: [[Project/Proposals/Accessibility]] |
 
 ## Standard library
 
