@@ -6,12 +6,18 @@ Links in the early entries point at the design documents in [[Archive]], where t
 
 ## Adding a decision
 
-Add a row at the top with the next number (D434, …; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D440, …; D434 to D439 (the automation server, 2026-12-09) are proposed; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
 | # | Date | Decision | Changed by |
 | --- | --- | --- | --- |
+| [D439](#d439) | 2026-12-09 | A run's window events can be recorded and replayed |  |
+| [D438](#d438) | 2026-12-09 | The client is `ui.launch`, in lib/ui |  |
+| [D437](#d437) | 2026-12-09 | Remote actions are the in-process driver's own |  |
+| [D436](#d436) | 2026-12-09 | The automation server's limits |  |
+| [D435](#d435) | 2026-12-09 | The automation protocol is the preview's, extended |  |
+| [D434](#d434) | 2026-12-09 | The automation server is turned on by `MYLA_UI_AUTOMATION`, on loopback or a Unix socket only |  |
 | [D433](#d433) | 2026-12-09 | A view's slot is named `view:<name>[#key]` |  |
 | [D432](#d432) | 2026-12-09 | An action block writes its view's state once, and only when it changed |  |
 | [D431](#d431) | 2026-12-09 | The view declaration's words are soft keywords, and `$` is a token |  |
@@ -426,6 +432,60 @@ Add a row at the top with the next number (D434, …; D427 to D433 (what the `vi
 | [D1](#d1) | 2026-06-26 | v0.0 is statically typed, statement-oriented, value-semantics structs, … |  |
 
 ## December 2026
+
+<a id="d439"></a>
+### D439: A run's window events can be recorded and replayed
+
+*2026-12-09*
+
+**Decision.** *(proposed)* `MYLA_UI_RECORD=PATH` writes each event the loop takes in std.window's text form, which `MYLA_WINDOW_EVENTS` replays in a headless window; recording by query is [[MYLA-1556]] ([[MYLA-1553]])
+
+**Rationale.** The cheapest record and replay there is, on a form that already existed; it breaks when the layout changes, which recording by query answers
+
+<a id="d438"></a>
+### D438: The client is `ui.launch`, in lib/ui
+
+*2026-12-09*
+
+**Decision.** *(proposed)* `ui.launch(program, args, env, window, answer_ms) -> Result<RemoteApp, str>`; `RemoteApp`'s methods mirror `TestApp`'s as async calls, `settle` gives a `bool` because jobs run in real time, `wait_for` and `wait_gone` are added, and a failing call kills the program before failing the test ([[MYLA-1551]])
+
+**Rationale.** std can't import lib/ui, so the client can't live in std.test; an end-to-end test reads like an in-process one
+
+<a id="d437"></a>
+### D437: Remote actions are the in-process driver's own
+
+*2026-12-09*
+
+**Decision.** *(proposed)* The loop wraps its runtime and window in a `TestApp` for each request, so input goes to the runtime, not through the window system ([[MYLA-1550]])
+
+**Rationale.** One implementation of press, type and drag, so a remote test and an in-process one can't drift apart
+
+<a id="d436"></a>
+### D436: The automation server's limits
+
+*2026-12-09*
+
+**Decision.** *(proposed)* An optional token (`MYLA_UI_AUTOMATION_TOKEN`) the client's `hello` must carry, which `ui.launch` always sets fresh; ten seconds for a hello; one client at a time, whose disconnect ends the run; the model and its messages aren't exposed ([[MYLA-1550]])
+
+**Rationale.** Another local process could otherwise drive the program; a test that dies must not leave its program behind
+
+<a id="d435"></a>
+### D435: The automation protocol is the preview's, extended
+
+*2026-12-09*
+
+**Decision.** *(proposed)* Protocol 2 accepts protocol 1's lines unchanged and adds requests on elements by query (`by`'s queries as JSON), `settle`, `wait`, `advance`, `screenshot`, `windows` and `close`; one answer per request, in order, written after the frame that followed; no frames unasked ([[MYLA-1550]], [[Architecture/UI/Automation-protocol]])
+
+**Rationale.** One protocol to learn and to keep; an answer after the frame is what makes a test's next step see the result
+
+<a id="d434"></a>
+### D434: The automation server is turned on by `MYLA_UI_AUTOMATION`, on loopback or a Unix socket only
+
+*2026-12-09*
+
+**Decision.** *(proposed)* Its value is a loopback `HOST:PORT` (port 0: the system picks) or `unix:PATH`; anything else is refused and the run goes on unserved. Unset, it costs one lookup per run. The program says where it listens in one line on stderr, `myla-ui-automation: listening on …` or `not served: …` ([[MYLA-1550]])
+
+**Rationale.** A server in every program must be off unless asked for and unreachable from another machine; a line on stderr tells a launcher a port the system picked
 
 <a id="d433"></a>
 ### D433: A view's slot is named `view:<name>[#key]`
