@@ -6,12 +6,15 @@ Links in the early entries point at the design documents in [[Archive]], where t
 
 ## Adding a decision
 
-Add a row at the top with the next number (D440, …; D434 to D439 (the automation server, 2026-12-09) are proposed; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D443, …; D450 to D458 are kept for [[Project/Proposals/Accessibility]]'s proposals; D434 to D442 (the automation server and its follow-ups, 2026-12-09) are proposed; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
 | # | Date | Decision | Changed by |
 | --- | --- | --- | --- |
+| [D442](#d442) | 2026-12-09 | A session is recorded as requests by query |  |
+| [D441](#d441) | 2026-12-09 | A driver's drag refuses an element the window doesn't show |  |
+| [D440](#d440) | 2026-12-09 | Genbeya Lite's end-to-end tests drive it through the automation server | D377 |
 | [D439](#d439) | 2026-12-09 | A run's window events can be recorded and replayed |  |
 | [D438](#d438) | 2026-12-09 | The client is `ui.launch`, in lib/ui |  |
 | [D437](#d437) | 2026-12-09 | Remote actions are the in-process driver's own |  |
@@ -432,6 +435,33 @@ Add a row at the top with the next number (D440, …; D434 to D439 (the automati
 | [D1](#d1) | 2026-06-26 | v0.0 is statically typed, statement-oriented, value-semantics structs, … |  |
 
 ## December 2026
+
+<a id="d442"></a>
+### D442: A session is recorded as requests by query
+
+*2026-12-09*
+
+**Decision.** *(proposed)* `MYLA_UI_RECORD_REQUESTS=PATH` writes protocol 2 requests: a query by id, else label, else within the nearest element with an id or a label, each checked to match one element; a `wait` before each action; points where no query is unique. `RemoteApp.replay` sends a recording and `ui.record.test_source` prints it as a test ([[MYLA-1556]])
+
+**Rationale.** A recording by query survives a layout change, which one of window events (D439) doesn't; a printed test is the start of one a person finishes
+
+<a id="d441"></a>
+### D441: A driver's drag refuses an element the window doesn't show
+
+*2026-12-09*
+
+**Decision.** *(proposed)* In-process and in the server, a drag whose source's or target's centre is out of view fails and says so, with what the window shows of it ([[MYLA-1555]])
+
+**Rationale.** Such a drag sent events that changed nothing and said nothing; a person couldn't do it either
+
+<a id="d440"></a>
+### D440: Genbeya Lite's end-to-end tests drive it through the automation server
+
+*2026-12-09*
+
+**Decision.** *(proposed; replaces D377)* They are Myla tests on `ui.launch`; the program's own `--automation` mode and its Python client are retired ([[MYLA-1555]])
+
+**Rationale.** Every lib/ui program serves protocol 2 now, so there is one way to drive a program, and the tests read as `ui.test` ones do
 
 <a id="d439"></a>
 ### D439: A run's window events can be recorded and replayed
