@@ -710,6 +710,23 @@ async fun the_built_counter_counts() {
 
 What changes: jobs run on their own, as in the program (there is no `model()`; check what the window shows, and `wait_for(q)` until it shows it, as `settle()` can't end while a job runs forever); `advance(ms)` moves a headless window's frame clock; `picture()` is a screenshot. A failed call ends the program first, with what it wrote on stderr in the message; `close()` closes the window as its user would and gives the exit status, after which `stdout()` has all the program printed. The protocol is JSON lines, so a script in any language can drive a program too ([[Architecture/UI/Automation-protocol]]).
 
+**A session recorded as a test**: run the program with `MYLA_UI_RECORD_REQUESTS=session.jsonl` and use it; each press, drag, text typed into a field and key is written as the request a test would send, on the element found by its id or label (`{"press": {"by": "label", "text": "+"}}`), with a wait for that element before it. Such a recording replays at any window size (`await app.replay("session.jsonl")`), and `ui.record`'s `test_source` prints it as a test to keep and add expectations to:
+
+```myla fragment
+import std.fs as fs
+from ui.record import test_source
+
+fun main() {
+    let rec = fs.read_to_string("session.jsonl").unwrap_or("")
+    match test_source(rec, "a_recorded_session", "started()", ["from .launch import started"]) {
+        Ok(src) => print(src)
+        Err(why) => print(why)
+    }
+}
+```
+
+It prints a `#test` that starts the program with `started()` (from the imports you give), does each step with `RemoteApp`'s call (`await app.press(by.label("+"))`) after `wait_for` its element, and closes the window; what the session should have ended with is yours to add. An element without an id or a label of its own is found within one that has one; where none is, the press is recorded at its point, which replays only at the recording's size: give such elements an `.id`.
+
 ## Running it
 
 To open a window, `main` calls `ui.run(model, deps)`, or `ui.run_with(model, deps, options, first)` to set the title, the size, the theme and the font:

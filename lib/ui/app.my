@@ -20,12 +20,13 @@ from .element import Element, matcher, no_element
 from .layout import Node, Engine, engine, NEVER
 from .overlay import overlay_world
 from .paint import Painter, painter_for
-from .events import Interaction, interaction
+from .events import Interaction, interaction, semantics_of
 from .binding import Binding
 from .local import merged
 from std.json import Json
 from .scroll import Blit, scroll_damage, scroll_world
 import .automation as automation
+import .record as record
 
 // What reaches the UI task: a message, or the end of a job (internal).
 pub enum Input<M> {
@@ -715,6 +716,9 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
     var auto = await automation.start(w.waker(), g)
     // the window's events written to a file, when MYLA_UI_RECORD names one
     var rec = automation.recorder_from_env()
+    // the session written as requests by query, when MYLA_UI_RECORD_REQUESTS
+    // names a file (MYLA-1556)
+    var scribe = record.scribe_from_env()
     await rt.start_jobs(g)
     while true {
         if rt.tint {
@@ -770,6 +774,13 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
                         // input at the frame clock's time: a double click
                         // is counted on it (MYLA-1216)
                         rec.take(e)
+                        if scribe.on() {
+                            // the tree the event meets
+                            if rt.stale() {
+                                rt.rebuild()
+                            }
+                            scribe.take(e, semantics_of(rt.nodes, rt.ui), rt.nodes, rt.env.scale, w.now())
+                        }
                         rt.tick(w.now())
                         await rt.event(e)
                         await rt.clip_with(w)
@@ -807,6 +818,7 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
     }
     auto.stop()
     rec.stop()
+    scribe.stop()
     await g.cancel_all()
     return (rt.model, w)
 }

@@ -20,6 +20,7 @@
 // process that dies takes its program with it.
 
 import std.task as task
+import std.fs as fs
 import std.time as time
 import std.net as net
 import std.json as json
@@ -402,6 +403,39 @@ impl RemoteApp {
     // session's requests replayed (`replay`).
     async fun request(var self, req: Json) -> Json {
         return await self.must(req)
+    }
+
+    // The requests of the file at `path`, a line each (a session
+    // `MYLA_UI_RECORD_REQUESTS` recorded, MYLA-1556), sent in order, each
+    // answer waited for: how many there were. A failure, with the tree, for
+    // an error answer (an element a wait doesn't find in time); for a file
+    // that can't be read or a line that isn't JSON.
+    async fun replay(var self, path: str) -> int {
+        let text = match fs.read_to_string(path) {
+            Ok(t) => t
+            Err(e) => {
+                self.fail(f"{path} can't be read: {e}")
+                return 0
+            }
+        }
+        var n = 0
+        for raw in text.split("\n") {
+            let line = raw.trim()
+            if line.len() == 0 {
+                continue
+            }
+            n += 1
+            match json.parse(line) {
+                Ok(j) => {
+                    let answer = await self.must(j)
+                }
+                Err(e) => {
+                    self.fail(f"{path}, line {n}: not JSON: {e.message()}")
+                    return n
+                }
+            }
+        }
+        return n
     }
 
     // --- actions, as `TestApp` does them (the server runs its methods) ----------

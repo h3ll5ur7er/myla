@@ -1,0 +1,34 @@
+// the_recorded_session_replays: a session recorded as requests by query (MYLA_UI_RECORD_REQUESTS)
+// and printed as a test by ui.record's `test_source` (MYLA-1556).
+
+from std.test import expect_eq
+from std.window import Key
+from ui import by
+from .todo_launch import started
+
+#test
+async fun the_recorded_session_replays() {
+    var app = await started()
+    defer {
+        app.kill()
+    }
+    let seen1 = await app.wait_for(by.id("draft"))
+    await app.type_into(by.id("draft"), "Tea")
+    let seen3 = await app.wait_for(by.label("Add"))
+    await app.press(by.label("Add"))
+    let seen5 = await app.wait_for(by.label("Buy pears"))
+    let seen6 = await app.wait_for(by.label("Write the UI guide"))
+    await app.drag(by.label("Write the UI guide"), by.label("Buy pears"))
+    await app.key(Key.Tab)
+    let seen9 = await app.wait_for(by.label("Buy pears"))
+    await app.double_click(by.label("Buy pears"))
+    let seen11 = await app.wait_for(by.within(by.label("3"), by.label("Remove")))
+    await app.press(by.within(by.label("3"), by.label("Remove")))
+    let seen13 = await app.wait_for(by.label("Add"))
+    await app.secondary_press(by.label("Add"))
+    let seen15 = await app.wait_for(by.label("1 left"))
+    await app.scroll(by.label("1 left"), 0.0, 1.0)
+    let seen17 = await app.wait_for(by.label("Clear done"))
+    await app.press(by.label("Clear done"))
+    expect_eq(await app.close(), 0)
+}

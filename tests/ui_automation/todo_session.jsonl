@@ -1,0 +1,18 @@
+{"wait":{"by":"id","text":"draft"},"timeout":10000}
+{"type_into":{"by":"id","text":"draft"},"text":"Tea"}
+{"wait":{"by":"label","text":"Add"},"timeout":10000}
+{"press":{"by":"label","text":"Add"}}
+{"wait":{"by":"label","text":"Buy pears"},"timeout":10000}
+{"wait":{"by":"label","text":"Write the UI guide"},"timeout":10000}
+{"drag":{"by":"label","text":"Write the UI guide"},"to":{"by":"label","text":"Buy pears"}}
+{"key":"tab"}
+{"wait":{"by":"label","text":"Buy pears"},"timeout":10000}
+{"double_click":{"by":"label","text":"Buy pears"}}
+{"wait":{"by":"label","text":"Remove","within":{"by":"label","text":"3"}},"timeout":10000}
+{"press":{"by":"label","text":"Remove","within":{"by":"label","text":"3"}}}
+{"wait":{"by":"label","text":"Add"},"timeout":10000}
+{"secondary_press":{"by":"label","text":"Add"}}
+{"wait":{"by":"label","text":"1 left"},"timeout":10000}
+{"scroll":{"by":"label","text":"1 left"},"dx":0.0,"dy":1.0}
+{"wait":{"by":"label","text":"Clear done"},"timeout":10000}
+{"press":{"by":"label","text":"Clear done"}}

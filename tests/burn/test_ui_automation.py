@@ -12,7 +12,9 @@ suites run for) and run in its own window (`show`), headless:
   a Unix socket, the client's end ending the program, nothing when the
   variable is unset, and an interpreted program served alike.
 - `EndToEnd` runs `tests/ui_automation/`'s Myla tests, which start the
-  program with `ui.launch` and drive it with the in-process driver's calls:
+  program with `ui.launch` and drive it with the in-process driver's calls
+  (`todo_recorded_test.my` is a session recorded by query and printed as a
+  test, MYLA-1556):
   interpreted, natively (the screenshot compared with the in-process
   picture and the pinned one there: painting in process takes minutes
   interpreted), and, for another target, as that target's program under
@@ -379,6 +381,8 @@ class EndToEnd(unittest.TestCase):
         # the client interpreted on this machine, the program the target's
         start = time.monotonic()
         self._test("tests/ui_automation/todo_test.my", runner=_runner_for_host_client())
+        # the test a recorded session printed (MYLA-1556), as it was printed
+        self._test("tests/ui_automation/todo_recorded_test.my", runner=_runner_for_host_client())
         self.assertLess(time.monotonic() - start, 120)
 
     def test_the_todo_list_natively(self) -> None:
@@ -390,6 +394,8 @@ class EndToEnd(unittest.TestCase):
         self._test("tests/ui_automation/todo_test.my", *flags, runner=runner,
                    windows_path=BUILD_TARGET == "x86_64-windows")
         self._test("tests/ui_automation/todo_pictures_test.my", *flags, runner=runner,
+                   windows_path=BUILD_TARGET == "x86_64-windows")
+        self._test("tests/ui_automation/todo_recorded_test.my", *flags, runner=runner,
                    windows_path=BUILD_TARGET == "x86_64-windows")
 
 

@@ -80,7 +80,38 @@ A window `W` is `{"id": 0, "title", "width", "height" (points), "scale", "headle
 
 ## Recording
 
-`MYLA_UI_RECORD=PATH` ([[MYLA-1553]]) writes each window event a run's loop takes, but frames and wakes, to `PATH`, a line each in std.window's text form (`resize 400 300 1`, `key tab down`, `text Tea`, `button left down 40 30`; positions in pixels), which is what `MYLA_WINDOW_EVENTS` feeds a headless window: a person's session in the real window, replayed in a test by `ui.launch(program, args, env: [("MYLA_WINDOW_EVENTS", path)])`, then looked at through the server (`tests/ui_automation/todo_test.my`'s `a_recorded_run_replays`). The server's own requests aren't events of the window and aren't recorded. A replay presses where the recording pressed, so it wants the same size, scale and font; recording the session as requests by query, which replay anywhere, is [[MYLA-1556]].
+`MYLA_UI_RECORD=PATH` ([[MYLA-1553]]) writes each window event a run's loop takes, but frames and wakes, to `PATH`, a line each in std.window's text form (`resize 400 300 1`, `key tab down`, `text Tea`, `button left down 40 30`; positions in pixels), which is what `MYLA_WINDOW_EVENTS` feeds a headless window: a person's session in the real window, replayed in a test by `ui.launch(program, args, env: [("MYLA_WINDOW_EVENTS", path)])`, then looked at through the server (`tests/ui_automation/todo_test.my`'s `a_recorded_run_replays`). The server's own requests aren't events of the window and aren't recorded. A replay presses where the recording pressed, so it wants the same size, scale and font.
+
+### By query
+
+`MYLA_UI_RECORD_REQUESTS=PATH` ([[MYLA-1556]]) records the session as this protocol's requests instead, a JSON line each, which replay at any size, scale or font, and read as a test:
+
+```json
+{"wait":{"by":"id","text":"draft"},"timeout":10000}
+{"type_into":{"by":"id","text":"draft"},"text":"Tea"}
+{"wait":{"by":"label","text":"Add"},"timeout":10000}
+{"press":{"by":"label","text":"Add"}}
+{"wait":{"by":"label","text":"Buy pears"},"timeout":10000}
+{"wait":{"by":"label","text":"Write the UI guide"},"timeout":10000}
+{"drag":{"by":"label","text":"Write the UI guide"},"to":{"by":"label","text":"Buy pears"}}
+{"key":"tab"}
+{"wait":{"by":"label","text":"Remove","within":{"by":"label","text":"3"}},"timeout":10000}
+{"press":{"by":"label","text":"Remove","within":{"by":"label","text":"3"}}}
+```
+
+| The person did | Recorded |
+| --- | --- |
+| A press and release of the left button on one element, without moving past the drag's slop (4 points) | `{"press": Q}`; a second and a third on it within a click's time (500 ms on the frame clock, 4 points) make it `double_click`, `triple_click` |
+| The secondary button's press and release | `{"secondary_press": Q}` |
+| A press, moves past the slop, a release | `{"drag": Q, "to": Q2}`, `Q2` what is under the release |
+| Text typed into the field a press focused | the press becomes `{"type_into": Q, "text": …}`, the text up to the next action; into a focus the keys moved, `{"text": …}` |
+| A key (but a character typed into a field, which comes as text, and a modifier alone) | protocol 1's `{"key": "tab", "mods": "ctrl"}` (pressed and released) |
+| A wheel's steps over an element | `{"scroll": Q, "dx": …, "dy": …}`, the steps in a row over one element added up |
+| Moves without a button, the window's size, its focus | nothing: a replay runs at its own size |
+
+Before each action a `{"wait": Q, "timeout": 10000}` for what it finds (but where the action before found the same), so that a replay waits for the jobs the person waited for. The element is the one on top under the pointer, else the next one out up to the one that takes the press; its query is `by.id` where it has an id, else `by.label`, else its label, else its role, within the nearest element around it that has an id or a label of its own, each checked against the tree of the moment to find that element alone. An element no query finds alone is recorded as protocol 1's `pointer` lines at the point (and a wheel as its `scroll` at a point), which replay at the recording's size only.
+
+`RemoteApp.replay(path)` sends a recording's lines through `ui.launch`'s connection, each answered before the next (a wait that runs out fails the test, with the tree); `ui.record`'s `test_source(recording, name, start, imports)` prints it as a Myla test file, a call of `RemoteApp` for each request (`await app.press(by.label("Add"))`), anything else through `app.request(…)`. `tests/ui_automation/todo_test.my` records a session on the to-do list from pixel events, compares the recording with `todo_session.jsonl` and replays it in a window of another size; `todo_recorded_test.my` is its printed test.
 
 ## Time
 
