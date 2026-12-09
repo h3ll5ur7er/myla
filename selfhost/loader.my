@@ -3085,23 +3085,29 @@ fun module_env(bindings: [str: Binding]) -> [str: str] {
 // would take the access; qualified as the module's would be were it not
 // the entry, the member is out of every local's way, and its other uses,
 // the entry's own included, follow its binding. A program whose entry no
-// module imports pays one look at the bindings; the entry point keeps its
+// module imports pays one look at the imports; the entry point keeps its
 // name (`main`).
 fun entry_renames(ld: Loader, exports: [str: [str: Binding]], kinds: [str: str], order: [int32]) -> [str: str] {
     var out: [str: str] = [:]
+    // the entry is imported back where an import leads to it (a re-export
+    // of it too, as the module that re-exports it imports it)
+    var e = -1
+    var i: int32 = 0
+    while i < ld.modules.len() {
+        if ld.modules[i].id == "" { e = i }
+        i += 1
+    }
     var back = false
     for m in ld.modules {
-        for b in m.bindings.values() { if b.is_module && b.value == "" { back = true } }
-        for b in m.exports.values() { if b.is_module && b.value == "" { back = true } }
+        for t in m.targets { if t == e { back = true } }
     }
     if !back { return out }
-    var entry = ""
-    for m in ld.modules { if m.id == "" { entry = ld.path_id(m.path) } }
+    let entry = ld.path_id(ld.modules[e].path)
     for k in order {
         let m = ld.modules[k]
         var r = Renamer { env: decl_env(m.bindings), aliases: module_env(m.bindings), exports: exports, vals: [], tys: [], path: m.path, err: None, missed: ("", ""), kinds: kinds, hidden: [:] }
         for d in m.decls { let d2 = r.decl(d, m.id) }
-        for n in r.hidden.keys() { if n != "main" && entry != "" { out[n] = qualify(entry, n) } }
+        for n in r.hidden.keys() { if n != "main" { out[n] = qualify(entry, n) } }
     }
     return out
 }
@@ -3353,8 +3359,7 @@ fun load_linked(entry: str, opts: LoadOptions) -> Result<Loaded, Report> {
             if in_std && is_fun(d) { std_impls[d.id] = DeclOrigin { module: dotted_id(m.id), path: m.path, implicit: is_implicit, lazy: may_wait } }
             if entry_std != "" && tested && is_fun(d) { std_impls[d.id] = DeclOrigin { module: entry_std, path: m.path, implicit: false, lazy: false } }
             // only the entry's entry point is the program's (MYLA-1191)
-            let d2 = r.decl(if tested { d } else { without_main(d) }, m.id)
-            decls.push(if m.id == "" { with_entry_name(d2, entry_names) } else { d2 })
+            decls.push(r.decl(if tested { d } else { without_main(d) }, m.id))
         }
         match r.err {
             Some(e) => {
@@ -3369,6 +3374,14 @@ fun load_linked(entry: str, opts: LoadOptions) -> Result<Loaded, Report> {
                 return Err(out)
             },
             None => {},
+        }
+    }
+    // the entry's members qualified after all, on their declarations
+    if entry_names.len() > 0 {
+        var i = 0
+        while i < decls.len() {
+            decls[i] = with_entry_name(decls[i], entry_names)
+            i += 1
         }
     }
     var bodies = no_lazy_bodies()
