@@ -1528,9 +1528,9 @@ fun module_exporting(id: str, names: [str]) -> Module {
     return Module { id: id, path: "", imports: [], targets: [], decls: [], exports: exports, bindings: [:], sites: [], cps: [], src: "", bytes: [], bodies: no_bodies() }
 }
 
-#test([:], [:])[Renamer { env: [:], aliases: [:], exports: [:], vals: [], tys: [], path: "m.my", err: None, missed: ("", ""), kinds: [:] }]
+#test([:], [:])[Renamer { env: [:], aliases: [:], exports: [:], vals: [], tys: [], path: "m.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }]
 fun renamer_on(aliases: [str: str], exports: [str: [str: Binding]]) -> Renamer {
-    return Renamer { env: [:], aliases: aliases, exports: exports, vals: [], tys: [], path: "m.my", err: None, missed: ("", ""), kinds: [:] }
+    return Renamer { env: [:], aliases: aliases, exports: exports, vals: [], tys: [], path: "m.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }
 }
 
 impl Loader {
@@ -1552,6 +1552,14 @@ impl Loader {
     #test(loader_on([]), "/p/ui.my")["ui"]
     fun module_id(self, path: str) -> str {
         if path == self.entry { return "" }
+        return self.path_id(path)
+    }
+
+    // The id the module at `path` has when it isn't the entry: the entry's
+    // where its names must be qualified after all (MYLA-1554).
+    #test(loader_on([]), "/p/a.my")["a"]
+    #test(loader_on([]), "/l/std/io.my")["std$io"]
+    fun path_id(self, path: str) -> str {
         // the standard library the tools carry (the runtime's fallback)
         match rel_under(path, EMBEDDED_ROOT) {
             Some(rest) => { return module_tag(rest) },
@@ -2388,6 +2396,7 @@ struct Renamer {
     err: Option<Report>,
     missed: (str, str),                 // the module id and name of the first `m.x` it doesn't export, for the error's note (`Loader.shadow_notes`)
     kinds: [str: str],                  // qualified name -> what it declares ("struct", "function", …), for `m.T` (D170)
+    hidden: [str: bool],                // the entry's members an `alias.member` named where a local of the name was in scope (MYLA-1554, `entry_renames`)
 }
 
 #test(expr_of("-n * 2"), ExprKind.IntLit(0, None, false, ""))[Expr { id: 3, line: 1, col: 4, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 7 }, kind: ExprKind.IntLit(0, None, false, "") }]
@@ -2457,9 +2466,9 @@ impl Renamer {
         self.fail(line, col, sp, msg)
     }
 
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: ["x"], tys: ["Self"], path: "examples/variables.my", err: None, missed: ("", ""), kinds: [:] }, "str")["str"]
-    #test(Renamer { env: ["P": "P", "main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/type_recover_unknown_trait_impl.my", err: None, missed: ("", ""), kinds: [:] }, "Show")["Show"]
-    #test(Renamer { env: ["Clock": "Clock", "Watch": "Watch", "main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/type_become_mutating_receiver.my", err: None, missed: ("", ""), kinds: [:] }, "Watch")["Watch"]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: ["x"], tys: ["Self"], path: "examples/variables.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, "str")["str"]
+    #test(Renamer { env: ["P": "P", "main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/type_recover_unknown_trait_impl.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, "Show")["Show"]
+    #test(Renamer { env: ["Clock": "Clock", "Watch": "Watch", "main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/type_become_mutating_receiver.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, "Watch")["Watch"]
     fun type_name(self, n: str) -> str {
         if !has(self.tys, n) {
             match self.env.get(n) { Some(q) => { return q }, None => {} }
@@ -2470,9 +2479,9 @@ impl Renamer {
     // A trait's name in an impl or a bound: among the names in scope, only a
     // trait's; a type of the module named like a prelude trait (`enum
     // Format`) leaves the name to the prelude (MYLA-953).
-    #test(Renamer { env: ["Format": "kinds$Format"], aliases: [:], exports: ["": [:]], vals: [], tys: [], path: "kinds.my", err: None, missed: ("", ""), kinds: ["kinds$Format": "enum"] }, "Format")["Format"]
-    #test(Renamer { env: ["Show": "kinds$Show"], aliases: [:], exports: ["": [:]], vals: [], tys: [], path: "kinds.my", err: None, missed: ("", ""), kinds: ["kinds$Show": "trait"] }, "Show")["kinds$Show"]
-    #test(Renamer { env: ["P": "P"], aliases: [:], exports: ["": [:]], vals: [], tys: [], path: "main.my", err: None, missed: ("", ""), kinds: ["P": "struct"] }, "Show")["Show"]
+    #test(Renamer { env: ["Format": "kinds$Format"], aliases: [:], exports: ["": [:]], vals: [], tys: [], path: "kinds.my", err: None, missed: ("", ""), kinds: ["kinds$Format": "enum"], hidden: [:] }, "Format")["Format"]
+    #test(Renamer { env: ["Show": "kinds$Show"], aliases: [:], exports: ["": [:]], vals: [], tys: [], path: "kinds.my", err: None, missed: ("", ""), kinds: ["kinds$Show": "trait"], hidden: [:] }, "Show")["kinds$Show"]
+    #test(Renamer { env: ["P": "P"], aliases: [:], exports: ["": [:]], vals: [], tys: [], path: "main.my", err: None, missed: ("", ""), kinds: ["P": "struct"], hidden: [:] }, "Show")["Show"]
     fun trait_name(self, n: str) -> str {
         let q = self.type_name(n)
         match self.kinds.get(q) {
@@ -2535,9 +2544,9 @@ impl Renamer {
     }
 
     // type parameters with their bounds (trait names) renamed
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/hello.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/loops.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/variables.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/hello.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/loops.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/variables.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, [])[[]]
     fun bounds(var self, tps: [TypeParam]) -> [TypeParam] {
         var out: [TypeParam] = []
         for tp in tps {
@@ -2555,9 +2564,9 @@ impl Renamer {
         return out
     }
 
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/hello.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/loops.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/variables.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/hello.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/loops.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/variables.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, [])[[]]
     fun params(var self, ps: [Param]) -> [Param] {
         var out: [Param] = []
         for p in ps {
@@ -2600,9 +2609,9 @@ impl Renamer {
     }
 
     // `#test` cases are expressions in the module's scope (MYLA-11)
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/hello.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/loops.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/variables.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/hello.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/loops.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/variables.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, [])[[]]
     fun attributes(var self, attrs: [Attribute]) -> [Attribute] {
         var out: [Attribute] = []
         for a in attrs {
@@ -2628,7 +2637,7 @@ impl Renamer {
 
     // -- types --
 
-    #test(Renamer { env: ["add": "add", "inc_byte": "inc_byte", "run": "run"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/attributes.my", err: None, missed: ("", ""), kinds: [:] }, type_expr_of("int"))[TypeExpr { id: 0, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 4 }, kind: TypeKind.TRef("int", []) }]
+    #test(Renamer { env: ["add": "add", "inc_byte": "inc_byte", "run": "run"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/attributes.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, type_expr_of("int"))[TypeExpr { id: 0, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 4 }, kind: TypeKind.TRef("int", []) }]
     fun ty(var self, t: TypeExpr) -> TypeExpr {
         let k = match t.kind {
             TypeKind.TRef(n, args) => {
@@ -2652,18 +2661,18 @@ impl Renamer {
         return TypeExpr { id: t.id, line: t.line, col: t.col, sp: t.sp, kind: k }
     }
 
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: ["x"], tys: ["Self"], path: "examples/variables.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
-    #test(Renamer { env: ["P": "P"], aliases: [:], exports: ["": [:]], vals: [], tys: [], path: "examples/errors/type_reassign_self.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
-    #test(Renamer { env: ["P": "P"], aliases: [:], exports: ["": [:]], vals: [], tys: [], path: "examples/errors/type_method_duplicate.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: ["x"], tys: ["Self"], path: "examples/variables.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, [])[[]]
+    #test(Renamer { env: ["P": "P"], aliases: [:], exports: ["": [:]], vals: [], tys: [], path: "examples/errors/type_reassign_self.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, [])[[]]
+    #test(Renamer { env: ["P": "P"], aliases: [:], exports: ["": [:]], vals: [], tys: [], path: "examples/errors/type_method_duplicate.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, [])[[]]
     fun ty_list(var self, ts: [TypeExpr]) -> [TypeExpr] {
         var out: [TypeExpr] = []
         for t in ts { out.push(self.ty(t)) }
         return out
     }
 
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/hello.my", err: None, missed: ("", ""), kinds: [:] }, None)[None]
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/loops.my", err: None, missed: ("", ""), kinds: [:] }, None)[None]
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/variables.my", err: None, missed: ("", ""), kinds: [:] }, None)[None]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/hello.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, None)[None]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/loops.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, None)[None]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/variables.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, None)[None]
     fun opt_ty(var self, t: Option<TypeExpr>) -> Option<TypeExpr> {
         return match t { Some(x) => Some(self.ty(x)), None => None }
     }
@@ -2674,7 +2683,7 @@ impl Renamer {
     // `import std.deque`); a segment after it may be a module the one before
     // re-exports (`shapes.dq.Deque`). With `want_type` false, a trait (the
     // trait of `impl m.Show for P`).
-    #test(Renamer { env: [:], aliases: ["dq": "std$deque"], exports: ["std$deque": ["Deque": Binding { is_module: false, value: "std$deque$Deque" }]], vals: [], tys: [], path: "m.my", err: None, missed: ("", ""), kinds: ["std$deque$Deque": "struct"] }, "dq.Deque", type_expr_of("dq.Deque"), true)["std$deque$Deque"]
+    #test(Renamer { env: [:], aliases: ["dq": "std$deque"], exports: ["std$deque": ["Deque": Binding { is_module: false, value: "std$deque$Deque" }]], vals: [], tys: [], path: "m.my", err: None, missed: ("", ""), kinds: ["std$deque$Deque": "struct"], hidden: [:] }, "dq.Deque", type_expr_of("dq.Deque"), true)["std$deque$Deque"]
 #test(renamer_on(["dq": "std$deque"], ["std$deque": ["Deque": Binding { is_module: false, value: "std$deque$Deque" }]]), "dq.Deque", type_expr_of("dq.Deque"), true)["dq.Deque"] // not known to be a type: an error, the name kept
     #test(renamer_on(["dq": "std$deque"], ["std$deque": [:]]), "dq.Nope", type_expr_of("dq.Nope"), true)["dq.Nope"] // not exported
     fun module_type(var self, n: str, t: TypeExpr, want_type: bool) -> str {
@@ -2749,7 +2758,7 @@ impl Renamer {
 
     // -- statements --
 
-    #test(Renamer { env: ["add": "add", "inc_byte": "inc_byte", "run": "run"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/attributes.my", err: None, missed: ("", ""), kinds: [:] }, block_of("{ }"))[Block { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 4 }, stmts: [] }]
+    #test(Renamer { env: ["add": "add", "inc_byte": "inc_byte", "run": "run"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/attributes.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, block_of("{ }"))[Block { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 4 }, stmts: [] }]
     fun block(var self, b: Block) -> Block {
         let saved = self.vals
         var out: [Stmt] = []
@@ -2758,7 +2767,7 @@ impl Renamer {
         return Block { line: b.line, col: b.col, sp: b.sp, stmts: out }
     }
 
-    #test(Renamer { env: ["add": "add", "inc_byte": "inc_byte", "run": "run"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/attributes.my", err: None, missed: ("", ""), kinds: [:] }, stmt_of("return a"))[Stmt { id: 1, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 9 }, kind: StmtKind.ReturnS(Some(Expr { id: 0, line: 1, col: 8, sp: SrcSpan { sline: 1, scol: 8, eline: 1, ecol: 9 }, kind: ExprKind.Name("a") }), false) }]
+    #test(Renamer { env: ["add": "add", "inc_byte": "inc_byte", "run": "run"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/attributes.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, stmt_of("return a"))[Stmt { id: 1, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 9 }, kind: StmtKind.ReturnS(Some(Expr { id: 0, line: 1, col: 8, sp: SrcSpan { sline: 1, scol: 8, eline: 1, ecol: 9 }, kind: ExprKind.Name("a") }), false) }]
     fun stmt(var self, s: Stmt) -> Stmt {
         let k = match s.kind {
             StmtKind.VarDecl(kind, n, t, init) => {
@@ -2804,9 +2813,9 @@ impl Renamer {
         return Stmt { id: s.id, line: s.line, col: s.col, sp: s.sp, kind: k }
     }
 
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/type_if_cond_not_bool.my", err: None, missed: ("", ""), kinds: [:] }, None)[None]
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/type_continue_outside_loop.my", err: None, missed: ("", ""), kinds: [:] }, None)[None]
-    #test(Renamer { env: ["f": "f", "main": "main"], aliases: [:], exports: ["": [:]], vals: ["n"], tys: ["Self"], path: "examples/errors/type_missing_return_path.my", err: None, missed: ("", ""), kinds: [:] }, None)[None]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/type_if_cond_not_bool.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, None)[None]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/type_continue_outside_loop.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, None)[None]
+    #test(Renamer { env: ["f": "f", "main": "main"], aliases: [:], exports: ["": [:]], vals: ["n"], tys: ["Self"], path: "examples/errors/type_missing_return_path.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, None)[None]
     fun else_tail(var self, t: Option<ElseTail>) -> Option<ElseTail> {
         return match t {
             Some(ElseTail.ElseBlock(b)) => Some(ElseTail.ElseBlock(self.block(b))),
@@ -2825,18 +2834,18 @@ impl Renamer {
 
     // -- expressions --
 
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/runtime_pop_empty.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/runtime_str_range_oob.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/type_list_empty_no_type.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/runtime_pop_empty.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/runtime_str_range_oob.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, [])[[]]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: [], tys: ["Self"], path: "examples/errors/type_list_empty_no_type.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, [])[[]]
     fun exprs(var self, es: [Expr]) -> [Expr] {
         var out: [Expr] = []
         for e in es { out.push(self.expr(e)) }
         return out
     }
 
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: ["sum"], tys: ["Self"], path: "examples/loops.my", err: None, missed: ("", ""), kinds: [:] }, None)[None]
-    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: ["n"], tys: ["Self"], path: "examples/errors/type_for_in_non_list.my", err: None, missed: ("", ""), kinds: [:] }, None)[None]
-    #test(Renamer { env: ["average": "average", "main": "main"], aliases: [:], exports: ["": [:]], vals: ["xs", "sum"], tys: ["Self"], path: "examples/floats.my", err: None, missed: ("", ""), kinds: [:] }, None)[None]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: ["sum"], tys: ["Self"], path: "examples/loops.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, None)[None]
+    #test(Renamer { env: ["main": "main"], aliases: [:], exports: ["": [:]], vals: ["n"], tys: ["Self"], path: "examples/errors/type_for_in_non_list.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, None)[None]
+    #test(Renamer { env: ["average": "average", "main": "main"], aliases: [:], exports: ["": [:]], vals: ["xs", "sum"], tys: ["Self"], path: "examples/floats.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, None)[None]
     fun opt_expr(var self, e: Option<Expr>) -> Option<Expr> {
         return match e { Some(x) => Some(self.expr(x)), None => None }
     }
@@ -2933,7 +2942,7 @@ impl Renamer {
     // `alias.member[.field…]`: the module prefix (the longest one that names a
     // module) folds into the qualified member; what follows stays field
     // accesses. The new nodes reuse the ids of the ones they replace.
-    #test(Renamer { env: ["Account": "Account", "fetch": "fetch", "deposit_ones": "deposit_ones", "main": "main"], aliases: [:], exports: ["": [:]], vals: ["self"], tys: ["Self"], path: "examples/concurrency.my", err: None, missed: ("", ""), kinds: [:] }, expr_of("-n * 2"))[None]
+    #test(Renamer { env: ["Account": "Account", "fetch": "fetch", "deposit_ones": "deposit_ones", "main": "main"], aliases: [:], exports: ["": [:]], vals: ["self"], tys: ["Self"], path: "examples/concurrency.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, expr_of("-n * 2"))[None]
     fun module_access(var self, e: Expr) -> Option<Expr> {
         var names: [str] = []       // field names, outermost first
         var nodes: [Expr] = []      // their GetField nodes
@@ -2999,6 +3008,10 @@ impl Renamer {
             self.fail(cur.line, cur.col, cur.sp, "a module reference must end in a member access")
             return Some(e)
         }
+        // the entry's names aren't qualified, so a local of the name would
+        // take the access (MYLA-1554): the loader qualifies such a member
+        // and renames again (`entry_renames`)
+        if !contains_byte(qualified, '$') && has(self.vals, qualified) { self.hidden[qualified] = true }
         // positioned at the root name, as the Python loader does; each node
         // spans the access it replaces (MYLA-65)
         var node = mk_expr_at(nodes[cnt - s], cur, ExprKind.Name(qualified))
@@ -3011,15 +3024,15 @@ impl Renamer {
 
     // -- patterns: enum and struct names --
 
-    #test(Renamer { env: ["Shape": "Shape", "f": "f", "main": "main"], aliases: [:], exports: ["": [:]], vals: ["s"], tys: ["Self"], path: "examples/errors/type_match_arms_disagree.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
-    #test(Renamer { env: ["Shape": "Shape", "f": "f", "main": "main"], aliases: [:], exports: ["": [:]], vals: ["s"], tys: ["Self"], path: "examples/errors/type_match_nonexhaustive.my", err: None, missed: ("", ""), kinds: [:] }, [])[[]]
+    #test(Renamer { env: ["Shape": "Shape", "f": "f", "main": "main"], aliases: [:], exports: ["": [:]], vals: ["s"], tys: ["Self"], path: "examples/errors/type_match_arms_disagree.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, [])[[]]
+    #test(Renamer { env: ["Shape": "Shape", "f": "f", "main": "main"], aliases: [:], exports: ["": [:]], vals: ["s"], tys: ["Self"], path: "examples/errors/type_match_nonexhaustive.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, [])[[]]
     fun patterns(var self, ps: [Pattern]) -> [Pattern] {
         var out: [Pattern] = []
         for p in ps { out.push(self.pattern(p)) }
         return out
     }
 
-    #test(Renamer { env: ["big": "big", "size": "size", "main": "main"], aliases: [:], exports: ["": [:]], vals: ["n"], tys: ["Self"], path: "examples/errors/type_await_in_guard.my", err: None, missed: ("", ""), kinds: [:] }, pattern_of("_"))[Pattern { id: 0, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 2 }, kind: PatternKind.PWild }]
+    #test(Renamer { env: ["big": "big", "size": "size", "main": "main"], aliases: [:], exports: ["": [:]], vals: ["n"], tys: ["Self"], path: "examples/errors/type_await_in_guard.my", err: None, missed: ("", ""), kinds: [:], hidden: [:] }, pattern_of("_"))[Pattern { id: 0, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 2 }, kind: PatternKind.PWild }]
     fun pattern(var self, p: Pattern) -> Pattern {
         let k = match p.kind {
             PatternKind.PLit(x) => PatternKind.PLit(self.expr(x)),
@@ -3063,6 +3076,67 @@ fun module_env(bindings: [str: Binding]) -> [str: str] {
         if b.is_module { out[k] = b.value }
     }
     return out
+}
+
+// The entry's members to qualify (MYLA-1554), each with its qualified name:
+// those that a module the entry is imported back into names by its alias
+// (`a.start()`) where a local of the name (`start: int`) is in scope. The
+// entry's names aren't qualified (`start`, not `a$start`), so the local
+// would take the access; qualified as the module's would be were it not
+// the entry, the member is out of every local's way, and its other uses,
+// the entry's own included, follow its binding. A program whose entry no
+// module imports pays one look at the bindings; the entry point keeps its
+// name (`main`).
+fun entry_renames(ld: Loader, exports: [str: [str: Binding]], kinds: [str: str], order: [int32]) -> [str: str] {
+    var out: [str: str] = [:]
+    var back = false
+    for m in ld.modules {
+        for b in m.bindings.values() { if b.is_module && b.value == "" { back = true } }
+        for b in m.exports.values() { if b.is_module && b.value == "" { back = true } }
+    }
+    if !back { return out }
+    var entry = ""
+    for m in ld.modules { if m.id == "" { entry = ld.path_id(m.path) } }
+    for k in order {
+        let m = ld.modules[k]
+        var r = Renamer { env: decl_env(m.bindings), aliases: module_env(m.bindings), exports: exports, vals: [], tys: [], path: m.path, err: None, missed: ("", ""), kinds: kinds, hidden: [:] }
+        for d in m.decls { let d2 = r.decl(d, m.id) }
+        for n in r.hidden.keys() { if n != "main" && entry != "" { out[n] = qualify(entry, n) } }
+    }
+    return out
+}
+
+// `bindings` with each that names the declaration `old` naming `to`.
+#test(["start": Binding { is_module: false, value: "start" }, "a": Binding { is_module: true, value: "" }], "start", "a$start")[["start": Binding { is_module: false, value: "a$start" }, "a": Binding { is_module: true, value: "" }]]
+fun requalified(bindings: [str: Binding], old: str, to: str) -> [str: Binding] {
+    var out = bindings
+    for k in bindings.keys() {
+        let b = bindings[k]
+        if !b.is_module && b.value == old { out[k] = Binding { is_module: false, value: to } }
+    }
+    return out
+}
+
+// The entry's declaration `d` under its qualified name where `names` has
+// one for it (`entry_renames`).
+#test(decl_of("fun start() -> int { return 1 }"), ["start": "begin"])[decl_of("fun begin() -> int { return 1 }")]
+#test(decl_of("const N: int = 1"), ["start": "a$start"])[decl_of("const N: int = 1")]
+fun with_entry_name(d: Decl, names: [str: str]) -> Decl {
+    if names.len() == 0 { return d }
+    let k = match d.kind {
+        DeclKind.StructDecl(n, f, a, t, p, act) => DeclKind.StructDecl(names.get_or(n, n), f, a, t, p, act),
+        DeclKind.FunDecl(fd) => {
+            var f = fd
+            f.name = names.get_or(fd.name, fd.name)
+            DeclKind.FunDecl(f)
+        },
+        DeclKind.EnumDecl(n, v, a, t, p) => DeclKind.EnumDecl(names.get_or(n, n), v, a, t, p),
+        DeclKind.TypeAliasDecl(n, t, a, p) => DeclKind.TypeAliasDecl(names.get_or(n, n), t, a, p),
+        DeclKind.TraitDecl(n, m, t, p, dattrs) => DeclKind.TraitDecl(names.get_or(n, n), m, t, p, dattrs),
+        DeclKind.ConstDecl(n, t, v, a, p) => DeclKind.ConstDecl(names.get_or(n, n), t, v, a, p),
+        _ => d.kind,
+    }
+    return Decl { id: d.id, line: d.line, col: d.col, sp: d.sp, kind: k }
 }
 
 // The text `path` has before its file's: an editor's unsaved buffer
@@ -3222,6 +3296,19 @@ fun load_linked(entry: str, opts: LoadOptions) -> Result<Loaded, Report> {
             match named(d) { Some(nd) => { kinds[qualify(m.id, nd.name)] = decl_kind_word(d) }, None => {} }
         }
     }
+    // the entry's members another module names past a local of their name,
+    // qualified as another entry would see them (MYLA-1554)
+    let entry_names = entry_renames(ld, exports, kinds, merge_order(ld.modules.len() as int32, implicit))
+    for n in entry_names.keys() {
+        let q = entry_names[n]
+        kinds[q] = kinds.get_or(n, "")
+        for id in exports.keys() { exports[id] = requalified(exports[id], n, q) }
+        var t = 0
+        while t < ld.modules.len() {
+            ld.modules[t].bindings = requalified(ld.modules[t].bindings, n, q)
+            t += 1
+        }
+    }
     var decls: [Decl] = []
     var std_impls: [int32: DeclOrigin] = [:]
     // an entry file that is a module of the standard library: its own
@@ -3232,7 +3319,7 @@ fun load_linked(entry: str, opts: LoadOptions) -> Result<Loaded, Report> {
     var lazy_ids: [int32: bool] = [:]
     for k in merge_order(ld.modules.len() as int32, implicit) {
         let m = ld.modules[k]
-        var r = Renamer { env: decl_env(m.bindings), aliases: module_env(m.bindings), exports: exports, vals: [], tys: [], path: m.path, err: None, missed: ("", ""), kinds: kinds }
+        var r = Renamer { env: decl_env(m.bindings), aliases: module_env(m.bindings), exports: exports, vals: [], tys: [], path: m.path, err: None, missed: ("", ""), kinds: kinds, hidden: [:] }
         if m.sites.len() > 0 {
             // the bodies left unparsed, renamed in this scope once read
             lazy.renamers[k] = r
@@ -3266,7 +3353,8 @@ fun load_linked(entry: str, opts: LoadOptions) -> Result<Loaded, Report> {
             if in_std && is_fun(d) { std_impls[d.id] = DeclOrigin { module: dotted_id(m.id), path: m.path, implicit: is_implicit, lazy: may_wait } }
             if entry_std != "" && tested && is_fun(d) { std_impls[d.id] = DeclOrigin { module: entry_std, path: m.path, implicit: false, lazy: false } }
             // only the entry's entry point is the program's (MYLA-1191)
-            decls.push(r.decl(if tested { d } else { without_main(d) }, m.id))
+            let d2 = r.decl(if tested { d } else { without_main(d) }, m.id)
+            decls.push(if m.id == "" { with_entry_name(d2, entry_names) } else { d2 })
         }
         match r.err {
             Some(e) => {

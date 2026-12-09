@@ -712,7 +712,7 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
     var rt = start
     var w = win
     // the automation server, when MYLA_UI_AUTOMATION asks for it (MYLA-1282)
-    var auto = await automation.from_env(w.waker(), g)
+    var auto = await automation.start(w.waker(), g)
     // the window's events written to a file, when MYLA_UI_RECORD names one
     var rec = automation.recorder_from_env()
     await rt.start_jobs(g)

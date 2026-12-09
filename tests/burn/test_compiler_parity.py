@@ -11424,6 +11424,28 @@ class TestCompilerParity(unittest.TestCase):
             main = write_program(tmp, TRAIT_FUNCTIONS_MAIN)
             self.assertEqual(run_file_both_now(main), ('0\n0\nmoney\nint\n5000000007\n6\nwallet of wallet of money\n1\n0\n', "", 0))
 
+    def test_the_entry_module_imported_back_past_a_local_of_its_name(self):
+        # MYLA-1554: `a.start()` in a module the entry `a` imports, which
+        # imports `a` back, named the local `start` where one was in scope (a
+        # parameter, a `let`, a lambda's parameter, a pattern's binding):
+        # `cannot call a value of type 'int32'`. A module's alias followed by
+        # `.name` names the module's member whatever local has its name; the
+        # entry's own uses, and the other module's where nothing shadows it,
+        # name the same function and constant
+        with tempfile.TemporaryDirectory() as tmp:
+            write_program(tmp, "import .a as a\n\n"
+                               "pub fun twice(start: int) -> int {\n    return a.start() + start\n}\n\n"
+                               "pub fun thrice(n: int) -> int {\n    let start = n * 3\n"
+                               "    let f = (LIMIT: int) => a.start() + LIMIT + a.LIMIT\n"
+                               "    return match Some(start) {\n        Some(LIMIT) => f(LIMIT) + a.LIMIT,\n"
+                               "        None => 0,\n    }\n}\n\n"
+                               "pub fun plain() -> int {\n    return a.start() + a.LIMIT\n}\n", "b.my")
+            main = write_program(tmp, "import .b as b\n\npub const LIMIT: int = 100\n\n"
+                                      "pub fun start() -> int {\n    return 1\n}\n\n"
+                                      "fun main() {\n    print(b.twice(5))\n    print(b.thrice(2))\n"
+                                      "    print(b.plain())\n    let start = 7\n    print(start + LIMIT)\n}\n", "a.my")
+            self.assertEqual(run_file_both_now(main), ("6\n207\n101\n107\n", "", 0))
+
     def test_json_derive_across_modules(self):
         # D172 (MYLA-385): `#derive(Json)` in a module whose names the loader
         # qualifies (`geo$Point`), its types fields of a derived struct in

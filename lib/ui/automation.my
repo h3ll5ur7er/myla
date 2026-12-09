@@ -475,7 +475,7 @@ pub fun server_off() -> Server {
 // waking the window through `k`; off when the variable is unset or empty.
 // Where it listens, or why it doesn't, is said on stderr; a run it can't
 // serve goes on without it.
-pub async fun from_env(k: Waker, g: Group<()>) -> Server {
+pub async fun start(k: Waker, g: Group<()>) -> Server {
     let at = match process.env("MYLA_UI_AUTOMATION") {
         Some(v) => where_of(v)
         None => Where.Off
