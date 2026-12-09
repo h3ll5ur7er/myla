@@ -2336,7 +2336,14 @@ impl Parser {
                     // `x.on_tap { … }`: a method called with only a trailing
                     // block, its parentheses left out as a name's may be
                     // (D320); never in a condition, where `{` is the body's
-                    if self.block_arg_ahead(true) {
+                    // `{ name: …` there is no block: it is a struct
+                    // literal after a qualified name, which Myla has not
+                    if self.fields_ahead() {
+                        let brace = self.peek()
+                        let field = self.toks[self.pos + 1].lexeme
+                        let owner = match expr.kind { ExprKind.GetField(of, _) => match of.kind { ExprKind.Name(m) => m + ".", _ => "" }, _ => "" }
+                        self.fail_at(brace, "a struct literal names its type alone, '" + name + " { " + field + ": … }': import the name ('from … import " + name + "') instead of writing '" + owner + name + "'")
+                    } else if self.block_arg_ahead(true) {
                         let b = self.block_arg()
                         expr = self.mk_expr_at(st, dot.line, dot.column, ExprKind.Call(expr, [b], []))
                         self.chained_by(dot, CALL_WEIGHT)
@@ -3167,6 +3174,14 @@ impl Parser {
         k += 1
         while k < self.toks.len() && self.toks[k].kind == TokenKind.NEWLINE { k += 1 }
         return !(k < self.toks.len() && (self.toks[k].kind == TokenKind.COLON || self.toks[k].kind == TokenKind.EOF))
+    }
+
+    // Whether `{ name:` follows on this line, a struct literal's start, where
+    // a struct literal could stand.
+    fun fields_ahead(self) -> bool {
+        if !self.allow_struct_lit || !self.check(TokenKind.LBRACE) { return false }
+        let k = self.pos + 1
+        return k + 1 < self.toks.len() && self.toks[k].kind == TokenKind.IDENT && self.toks[k + 1].kind == TokenKind.COLON
     }
 
     // A call's trailing block (D320): `Binary("%block", Hole, Lambda([], …,
