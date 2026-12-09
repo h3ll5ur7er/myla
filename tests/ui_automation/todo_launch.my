@@ -21,8 +21,13 @@ pub fun command() -> [str] {
 
 // The to-do list started, headless, and connected to.
 pub async fun started() -> RemoteApp {
+    return await started_with([])
+}
+
+// The to-do list started with the environment variables `env` too.
+pub async fun started_with(env: [(str, str)]) -> RemoteApp {
     let c = command()
-    match await ui.launch(c[0], c[1:]) {
+    match await ui.launch(c[0], c[1:], env: env) {
         Ok(app) => { return app }
         Err(why) => {
             fail(f"the to-do list doesn't start: {why}")

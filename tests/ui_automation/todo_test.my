@@ -10,7 +10,10 @@ from std.window import Key
 from ui import by, Role, Semantic
 from ui.test import test as driver
 from ...examples.ui_todo import todo
-from .todo_launch import started
+from .todo_launch import started, started_with
+import std.fs as fs
+import std.path as path
+import std.test as test
 
 // The labels of the elements `ns`, in order, joined.
 fun labels(ns: [Semantic]) -> str {
@@ -91,4 +94,33 @@ async fun dragging_a_row_reorders() {
     expect_eq(await app.count(by.role(Role.Toggle)), 2)
     expect_eq(await app.count(by.label("Nothing like this")), 0)
     expect_eq(await app.close(), 0)
+}
+
+// A run recorded (MYLA_UI_RECORD, MYLA-1553) and replayed: the window's
+// events of a session written to a file, which a headless window replays
+// (MYLA_WINDOW_EVENTS) in a second run, where the test looks at the end.
+#test
+async fun a_recorded_run_replays() {
+    let dir = test.temp_dir()
+    let script = path.join(dir, "script.txt")
+    let recorded = path.join(dir, "recorded.txt")
+    // the person's session: Tab to the field, the text, Tab to Add, Enter
+    let w = fs.write_to_file(script, "key tab down\nkey tab up\ntext Tea\nkey tab down\nkey tab up\nkey enter down\nkey enter up\n")
+    var first = await started_with([("MYLA_WINDOW_EVENTS", script), ("MYLA_UI_RECORD", recorded)])
+    defer {
+        first.kill()
+    }
+    let tea = await first.wait_for(by.label("Tea"))
+    expect_eq(await first.close(), 0)
+    let lines = fs.read_to_string(recorded).unwrap_or("")
+    expect(lines.starts_with("resize 400 300 1"), lines)
+    expect(lines.contains("text Tea\n"), lines)
+    // the replay: the same end
+    var again = await started_with([("MYLA_WINDOW_EVENTS", recorded)])
+    defer {
+        again.kill()
+    }
+    let replayed = await again.wait_for(by.label("Tea"))
+    expect_eq(labels(await again.find_all(by.role(Role.Toggle))), "Buy pears, Write the UI guide, Tea")
+    expect_eq(await again.close(), 0)
 }

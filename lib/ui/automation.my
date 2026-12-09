@@ -52,6 +52,9 @@ pub const ANNOUNCE: str = "myla-ui-automation: "
 // The longest line a client may send, in bytes.
 const MAX_LINE: int = 1048576
 
+// How long a client has to say `hello`, in milliseconds.
+const HELLO_MS: int = 10000
+
 // How long `settle` and `wait` wait when a request names no time.
 const DEFAULT_WAIT_MS: int = 5000
 
@@ -528,8 +531,20 @@ async fun accept_client(socket: Socket, token: str, incoming: Channel<Incoming>,
         let Ok(c) = await socket.accept() else {
             return
         }
-        var lines = Lines { conn: c, buf: "" }
-        let first = await lines.next()
+        // a client that says nothing can't hold the server: its hello has
+        // ten seconds
+        let start = Lines { conn: c, buf: "" }
+        let heard = await task.timeout(HELLO_MS, async () => {
+            var l = start
+            let r = await l.next()
+            return (l, r)
+        })
+        let Some((after_hello, first)) = heard else {
+            let said = await c.say(error_line(f"no hello in {HELLO_MS} ms", ""))
+            c.close()
+            continue
+        }
+        var lines = after_hello
         let opened = match first {
             Ok(Some(line)) => match hello_of(line.trim(), token) {
                 Ok(_) => true
@@ -915,4 +930,57 @@ async fun check_pending<S: Model<M, D>, M, D>(start: Served<S, M, D>, g: Group<(
         }
     }
     return st
+}
+
+// --- recording -------------------------------------------------------------------
+
+// The window events of a run written to a file (MYLA-1553): off, or the
+// file `MYLA_UI_RECORD` names, which gets each event the loop takes but
+// frames and wakes, a line each in std.window's text form (`key tab down`,
+// `button left down 40 30`, `text Tea`; positions in pixels). A headless
+// window replays such a file (`MYLA_WINDOW=headless`,
+// `MYLA_WINDOW_EVENTS=PATH`).
+pub struct Recorder {
+    priv file: Option<fs.File>,
+}
+
+// The recorder `MYLA_UI_RECORD` asks for: off when it is unset or empty; a
+// file that can't be made is said on stderr, and the run goes on without.
+pub fun recorder_from_env() -> Recorder {
+    let path = process.env("MYLA_UI_RECORD").unwrap_or("")
+    if path.len() == 0 {
+        return Recorder { file: None }
+    }
+    return match fs.create(path) {
+        Ok(f) => Recorder { file: Some(f) }
+        Err(e) => {
+            io.eprintln(f"myla-ui-record: not recorded: {path}: {e}")
+            Recorder { file: None }
+        }
+    }
+}
+
+impl Recorder {
+    // The event `e` written, as `parse_events` reads it.
+    priv fun take(var self, e: Event) {
+        if let Some(f) = self.file {
+            var w = f
+            match w.write(bytes.from_str(f"{e}\n")) {
+                Ok(_) => {}
+                Err(err) => {
+                    io.eprintln(f"myla-ui-record: stopped: {err}")
+                    self.file = None
+                }
+            }
+        }
+    }
+
+    // The file closed.
+    priv fun stop(var self) {
+        if let Some(f) = self.file {
+            var w = f
+            let r = w.close()
+        }
+        self.file = None
+    }
 }

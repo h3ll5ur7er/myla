@@ -545,6 +545,7 @@ What the protocol is made of, shared by the server, the client and the preview's
 | `role_of_name(name: str) -> Option<Role>` (`ui.by`) | The role `role_name` names so |
 | `tree_line(ns: [Semantic]) -> str`, `nodes_json(ns: [Semantic]) -> Json` (`ui.host`) | A `tree` line; the elements as a `tree` and a `found` hold them |
 | `node_of(j: Json) -> Result<Semantic, str>`, `nodes_of(j: Json) -> Result<[Semantic], str>` (`ui.host`) | An element of a tree's JSON, and the elements of `{"nodes": [...]}` |
+| `recorder_from_env() -> Recorder`, `struct Recorder` (`ui.automation`) | The recorder `MYLA_UI_RECORD` asks for (off without it): each window event the loop takes, but frames and wakes, written to the file it names in std.window's text form, which `MYLA_WINDOW_EVENTS` replays in a headless window ([[MYLA-1553]]). Its field and methods are `priv`: the loop's |
 | `pixels(n: int, scale: float) -> int`, `scaled(e: Event, k: float) -> Event` (`ui.preview`) | Points in pixels; an event's positions in points in pixels at `k` |
 
 ## Pictures and layout without a model

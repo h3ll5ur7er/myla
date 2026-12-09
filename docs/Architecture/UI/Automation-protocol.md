@@ -78,6 +78,10 @@ An element `N` is protocol 1's (`role`: the tag `tree()` prints, `label`, `value
 
 A window `W` is `{"id": 0, "title", "width", "height" (points), "scale", "headless"}`.
 
+## Recording
+
+`MYLA_UI_RECORD=PATH` ([[MYLA-1553]]) writes each window event a run's loop takes, but frames and wakes, to `PATH`, a line each in std.window's text form (`resize 400 300 1`, `key tab down`, `text Tea`, `button left down 40 30`; positions in pixels), which is what `MYLA_WINDOW_EVENTS` feeds a headless window: a person's session in the real window, replayed in a test by `ui.launch(program, args, env: [("MYLA_WINDOW_EVENTS", path)])`, then looked at through the server (`tests/ui_automation/todo_test.my`'s `a_recorded_run_replays`). The server's own requests aren't events of the window and aren't recorded. A replay presses where the recording pressed, so it wants the same size, scale and font; recording the session as requests by query, which replay anywhere, is [[MYLA-1556]].
+
 ## Time
 
 A headless window's frame clock is virtual: it moves only by its frames (a sixtieth of a second each) and `advance`, so what the clock draws (a caret's blink, an indeterminate progress bar, a tooltip's delay) is reproducible. Jobs run in real time, as they do in the program: `task.sleep` in a job is real (std.task's virtual time is the interpreter's `MYLA_TIME=virtual`, not native code's), which is why `wait` exists.

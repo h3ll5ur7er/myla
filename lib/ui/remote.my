@@ -43,7 +43,8 @@ from .automation import ANNOUNCE, AUTOMATION_PROTOCOL
 from .test import check_picture
 
 // A program driven through its automation server (`launch`). Its fields
-// are internal.
+// are internal. Keep one and call its methods (`var app`): a copy reaches
+// the same program, but each copy keeps its own place in the answers.
 pub struct RemoteApp {
     priv child: Child,
     priv conn: net.TcpStream,
@@ -103,9 +104,8 @@ pub async fun launch(program: str, args: [str], env: [(str, str)] = [], window: 
         Ok(c) => c
         Err(e) => { return ended(child, said, f"no connection to {addr}: {e}") }
     }
-    var app = RemoteApp { child: child, conn: conn, lines: net.line_reader(conn), err: err, out: io.buffered(stdout), said: said,
-                          printed: "", width: 0, height: 0,
-                          scale: 1.0, patience: answer_ms, done: false }
+    var app = RemoteApp { child: child, conn: conn, lines: net.line_reader(conn), err: err, out: io.buffered(stdout),
+                          said: said, printed: "", width: 0, height: 0, scale: 1.0, patience: answer_ms, done: false }
     let hello = json.obj([("hello", json.obj([("protocol", Json.Int(AUTOMATION_PROTOCOL as int64)), ("token", json.text(token))]))])
     match await app.ask(hello) {
         Ok(j) => {

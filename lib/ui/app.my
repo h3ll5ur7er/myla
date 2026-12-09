@@ -713,6 +713,8 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
     var w = win
     // the automation server, when MYLA_UI_AUTOMATION asks for it (MYLA-1282)
     var auto = await automation.from_env(w.waker(), g)
+    // the window's events written to a file, when MYLA_UI_RECORD names one
+    var rec = automation.recorder_from_env()
     await rt.start_jobs(g)
     while true {
         if rt.tint {
@@ -767,6 +769,7 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
                     _ => {
                         // input at the frame clock's time: a double click
                         // is counted on it (MYLA-1216)
+                        rec.take(e)
                         rt.tick(w.now())
                         await rt.event(e)
                         await rt.clip_with(w)
@@ -803,6 +806,7 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
         }
     }
     auto.stop()
+    rec.stop()
     await g.cancel_all()
     return (rt.model, w)
 }
