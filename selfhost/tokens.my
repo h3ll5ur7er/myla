@@ -12,7 +12,7 @@ pub enum TokenKind {
     PLUS, MINUS, STAR, SLASH, PERCENT, AMP, CARET, TILDE,
     LT, GT, BANG, ASSIGN,
     LPAREN, RPAREN, LBRACE, RBRACE, LBRACKET, RBRACKET,
-    COMMA, COLON, DOT, HASH, QUESTION,
+    COMMA, COLON, DOT, HASH, QUESTION, DOLLAR,
     NEWLINE, SEMI, EOF,
 }
 
@@ -264,6 +264,7 @@ pub fun kind_name(k: TokenKind) -> str {
         TokenKind.DOT => "DOT",
         TokenKind.HASH => "HASH",
         TokenKind.QUESTION => "QUESTION",
+        TokenKind.DOLLAR => "DOLLAR",
         TokenKind.NEWLINE => "NEWLINE",
         TokenKind.SEMI => "SEMI",
         TokenKind.EOF => "EOF",

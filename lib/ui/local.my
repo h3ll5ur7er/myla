@@ -54,6 +54,33 @@ pub fun local<T: ToJson + FromJson>(name: str, initial: T, build: (Binding<T>) -
     } }, []))
 }
 
+// What an action block of a `view` that assigns its state lowers to
+// (D421): the view's state `now`, which the block made from the value the
+// view was built with (`b.value`), written as one write when it differs,
+// then the block's `Action` statements in order. A later write in the same
+// event composes with it (D416).
+pub fun view_fire<T: ToJson>(b: Binding<T>, now: T, acts: [Action]) -> Action {
+    let changed = !same(now.to_json(), b.value.to_json())
+    let write = b.set(now)
+    return Action { fire: async () => {
+        if changed {
+            await write.fire()
+        }
+        for a in acts {
+            await a.fire()
+        }
+    } }
+}
+
+// What `$f` and `$form.title` lower to (D424): a binding to a part of the
+// view's state `b`, whose value is `value` and whose writes put a new one
+// into the state as `put` does.
+pub fun view_bind<S, U>(b: Binding<S>, value: U, put: (S, U) -> S) -> Binding<U> {
+    let old = b.value
+    let set = b.set
+    return Binding { value: value, set: (u: U) => set(put(old, u)) }
+}
+
 // The action that writes `j` into the slot of the element `eid` through
 // the queue `q`.
 pub fun slot_write(q: SlotQueue, eid: int, j: Json) -> Action {
