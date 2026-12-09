@@ -56,7 +56,7 @@ CONT_NL      = NL+ ;   (* line breaks before a line that continues: it starts
                           than "-" (D315) *)
 
 declaration  = attribute* ( "pub"? item_decl | impl_decl ) | import_decl | "pub" pub_import ;
-item_decl    = struct_decl | enum_decl | fun_decl | trait_decl | typealias_decl | const_decl ;
+item_decl    = struct_decl | enum_decl | fun_decl | trait_decl | typealias_decl | const_decl | view_decl ;
 
 attribute    = "#" IDENT ( "(" attr_args? ")" )? ( "[" expr_list? "]" )? NL* ;
 attr_args    = NL+ | NL* attr_arg NL* ( "," NL* attr_arg NL* )* ( "," NL* )? ;
@@ -84,6 +84,13 @@ method_params = ( receiver | param ) NL* ( "," NL* param NL* )* ( "," NL* )? ;
 receiver     = "self" | "var" "self" ;
 
 trait_decl   = "trait" IDENT type_params? "{" SEP* ( method_head SEP* )* "}" ;
+
+view_decl    = "view" IDENT "(" NL* ( param NL* ( "," NL* param NL* )* ( "," NL* )? )? ")"
+               "{" SEP* ( view_member SEP+ )* view_body SEP* ( fun_decl SEP* )* "}" ;
+               (* a view's own state as slots (D419): one body, helpers beside it (D420) *)
+view_member  = "state" IDENT ( ":" type )? "=" NL* expression | "key" expression | fun_decl ;
+view_body    = "body" block ;
+               (* a state's type is its first value's unless written (D419); key: D422 *)
 
 typealias_decl = "typealias" IDENT "=" NL* type ;
 const_decl   = "const" IDENT ":" type "=" NL* expression ;
@@ -171,10 +178,12 @@ primary     = INT | FLOAT | CHAR | STRING | fstring | "true" | "false"
             | "self" | IDENT | block_call | generic_call | struct_literal | "(" NL* expression NL* ")"
             | "(" NL* ")" | tuple | list | map | match_expr | if_expr
             | prim_type "." member
-            | "." IDENT ;
+            | "." IDENT | "$" IDENT ( "." IDENT )* ;
               (* "()": the unit value, D138; int64.zero(): a type's function,
                  D172; .Name: a variant of the enum the context expects, D318,
-                 never at the start of a line *)
+                 never at the start of a line; $f, $form.title: a binding to a
+                 view's state field, D424; "action" block, a block_call by its
+                 shape, is an action block, D421 *)
 generic_call = IDENT type_args "(" call_args? ")" trailing_block? ;
 block_call = IDENT trailing_block ;
 trailing_block = block ;

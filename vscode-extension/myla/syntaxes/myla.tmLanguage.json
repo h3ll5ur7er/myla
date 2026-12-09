@@ -245,6 +245,30 @@
           }
         },
         {
+          "name": "meta.view.myla",
+          "match": "\\b(view)\\s+([_\\p{L}\\p{Nl}][\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}]*)(?=\\s*\\()",
+          "captures": {
+            "1": {
+              "name": "storage.type.view.myla"
+            },
+            "2": {
+              "name": "entity.name.function.myla"
+            }
+          }
+        },
+        {
+          "name": "meta.state.myla",
+          "match": "\\b(state)\\s+([_\\p{L}\\p{Nl}][\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}]*)(?=\\s*[:=])",
+          "captures": {
+            "1": {
+              "name": "storage.type.state.myla"
+            },
+            "2": {
+              "name": "variable.other.member.myla"
+            }
+          }
+        },
+        {
           "name": "meta.const.myla",
           "match": "\\b(const)\\s+([_\\p{L}\\p{Nl}][\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}]*)",
           "captures": {
@@ -317,6 +341,10 @@
           "match": "\\b(import|from|as)\\b"
         },
         {
+          "name": "keyword.other.view.myla",
+          "match": "\\b(action|body|key)(?=\\s*\\{|\\s+(?!in\\b)[_\\p{L}\\p{Nl}(\"0-9])"
+        },
+        {
           "name": "keyword.other.myla",
           "match": "\\b(defer|priv)\\b"
         }
@@ -370,7 +398,7 @@
         },
         {
           "name": "keyword.operator.myla",
-          "match": "(?!)"
+          "match": "\\$"
         }
       ]
     },

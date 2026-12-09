@@ -34,7 +34,7 @@ IDENT 11 9 "text_field" end=11:19
 LPAREN 11 19 "(" end=11:20
 STRING 11 20 "First" end=11:27
 COMMA 11 27 "," end=11:28
-DOLLAR 11 29 "" end=11:30
+DOLLAR 11 29 "$" end=11:30
 IDENT 11 30 "all" end=11:33
 LBRACKET 11 33 "[" end=11:34
 INT 11 34 "0" int=0 end=11:35
