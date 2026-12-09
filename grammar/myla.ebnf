@@ -196,9 +196,8 @@ unary       = ( "-" | "!" | "~" ) unary @unary_expression | "await" unary @await
               (* the parser also lets a suffix follow a lambda whose body
                  can't take it, as in (x) => x as T [0]; write ((x) => …)[0] *)
 postfix     = primary ( "(" call_args? ")" trailing_block? @call_expression | "[" NL* index_part NL* "]" @index_expression
-                      | CONT_NL? "." member @field_expression | CONT_NL? "." IDENT trailing_block @call_expression
-                      | "?" @try_expression )* ;   (* x.on_tap { … }: a method with only a trailing block, D320, D421 *)
-member      = IDENT | TUPLE_INDEX | generic_call ;
+                      | CONT_NL? "." member @field_expression | "?" @try_expression )* ;
+member      = IDENT | TUPLE_INDEX | generic_call | block_call ;   (* x.on_tap { … }: a method with only a trailing block, D320, D421 *)
 call_args   = NL+ | NL* call_arg NL* ( "," NL* call_arg NL* )* ( "," NL* )? ;
 call_arg    = "_" @hole | IDENT ":" expression @named_argument | expression ;
               (* "_" alone: a partial-application hole; name: value, a named
@@ -293,6 +292,7 @@ field_pattern = IDENT ( ":" pattern )? ;
 @conflict named_type ;
 @conflict primary generic_call ;      (* "f<" and "x.f<": type arguments, or a comparison (D169) *)
 @conflict member generic_call ;
+@conflict member block_call ;
 @conflict if_stmt if_expr ;
 @conflict unit lambda ;               (* "()" before "=>": a lambda without parameters *)
 @conflict list_if if_expr ;           (* an if in a list: a final else makes it a value (D316) *)

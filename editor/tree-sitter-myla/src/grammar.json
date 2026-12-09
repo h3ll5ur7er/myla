@@ -3633,6 +3633,15 @@
           },
           "named": true,
           "value": "call_expression"
+        },
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_block_call"
+          },
+          "named": true,
+          "value": "call_expression"
         }
       ]
     },
@@ -6932,6 +6941,10 @@
     [
       "_member",
       "_generic_call"
+    ],
+    [
+      "_member",
+      "_block_call"
     ],
     [
       "if_stmt",
