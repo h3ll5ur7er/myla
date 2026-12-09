@@ -3808,8 +3808,16 @@ impl Parser {
                 Some(k) => { self.note_error(k.line, k.col, k.sp, format("the view '{}' has no state for 'key' to key", name)) },
                 None => {},
             }
-            // the body is the view's function, its parameters under their
-            // `%`-names (`plain_view_params`)
+            // the body is the view's function: its parameters keep their
+            // names (a call may name them), and the `%`-names its helpers'
+            // calls pass are bound to them
+            var plain: [Stmt] = []
+            for p in params {
+                let v = self.v_name(p.line, p.col, p.sp, p.name)
+                plain.push(self.v_stmt(p.line, p.col, p.sp, StmtKind.VarDecl("let", "%" + p.name, None, v)))
+            }
+            for st in self.body_returns(body) { plain.push(st) }
+            main_block = Block { line: body.line, col: body.col, sp: body.sp, stmts: plain }
         }
         for h in helpers {
             var hps = self.view_part_params(kw, params, state_type)
@@ -3833,24 +3841,11 @@ impl Parser {
         var vattrs = attrs
         vattrs.push(self.view_attr(l, c, sp, "view", name))
         let fd = FunData {
-            line: l, col: c, sp: sp, name: name, params: if has_state { params } else { self.plain_view_params(params) },
+            line: l, col: c, sp: sp, name: name, params: params,
             ret_type: Some(view_type), body: Some(main_block), attributes: vattrs,
             type_params: [], receiver: None, is_pub: is_pub, is_priv: false, is_async: false,
         }
         return self.mk_decl_at(l, c, sp, DeclKind.FunDecl(fd))
-    }
-
-    // A view without state is its body as a function, whose parameters
-    // are the `%`-names its first statements bind again (as a helper
-    // takes them), their defaults kept.
-    fun plain_view_params(var self, params: [Param]) -> [Param] {
-        var out: [Param] = []
-        for p in params {
-            var q = p
-            q.name = "%" + p.name
-            out.push(q)
-        }
-        return out
     }
 
     fun mk_decl_at(var self, line: int32, col: int32, sp: SrcSpan, k: DeclKind) -> Decl {
@@ -3912,7 +3907,8 @@ impl Parser {
     }
 
     // `$f` (D424): a binding to the view's state field `f`, `$form.title` to
-    // a field of a struct state (a plain path of fields): `%vl.view_bind(%s,
+    // a field of a struct state (a plain path of fields; a name before `(`
+    // is the binding's method, `$open.set(true)`): `%vl.view_bind(%s,
     // %s.value.form.title, (%t, %v) => { var %n = %t; %n.form.title = %v;
     // return %n })`.
     fun state_binding(var self) -> Expr {
@@ -3924,7 +3920,8 @@ impl Parser {
         }
         self.skip()
         var path: [str] = [first.lexeme]
-        while self.check(TokenKind.DOT) && self.peek_kind_at(1) == TokenKind.IDENT {
+        // a name before `(` is a method of the binding (`$open.set(true)`)
+        while self.check(TokenKind.DOT) && self.peek_kind_at(1) == TokenKind.IDENT && self.peek_kind_at(2) != TokenKind.LPAREN && self.peek_kind_at(2) != TokenKind.LT {
             self.skip()
             path.push(self.advance().lexeme)
         }

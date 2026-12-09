@@ -9105,9 +9105,14 @@ impl Checker {
         for a in args {
             ai += 1
             if block && ai == args.len() && n > 0 {
-                match slots[n - 1] { Some(x) => { return Err(terr_at(a.line, a.col, a.sp, "a trailing block is the last parameter's, which another argument gives")) }, None => {} }
-                slots[n - 1] = Some(a)
-                last = n - 1
+                // the last parameter no other argument gives: after a named
+                // one, `alert_button("Yes", role: .Default) { … }` gives
+                // the action (D421)
+                var k = n - 1
+                while k >= npos && k >= 0 && given_slot(slots[k]) { k -= 1 }
+                if k < npos || k < 0 { return Err(terr_at(a.line, a.col, a.sp, "a trailing block is the last parameter's, which another argument gives")) }
+                slots[k] = Some(a)
+                if k > last { last = k }
                 continue
             }
             let name = named_arg_name(a)
@@ -10628,50 +10633,114 @@ pub fun is_state_placeholder(t: TypeExpr) -> bool {
     }
 }
 
-// The variables an action block assigns (the first name of each place
-// assigned, `form.title = x` assigns `form`), outside the lambdas in it,
-// whose captures can't be changed.
+// The variables an action block may change: the first name of each place
+// it assigns (`form.title = x` assigns `form`) and of each method call's
+// receiver (`log.push(x)`, which may change it), outside the lambdas in
+// it, whose captures can't be changed. A view's state field among them is
+// a copy the block changes, written when it differs (`view_fire`).
 #test(block_of("{ a = 1\n if c { b.x += 2 } else { d[0] = 3 }\n f((x) => { e = x }) }"))[["a", "b", "d"]]
+#test(block_of("{ log.push(x)\n let n = q.pop() + 1\n match k { _ => { w.m.go() } } }"))[["log", "q", "w"]]
 pub fun assigned_roots(b: Block) -> [str] {
     var out: [str] = []
-    for st in b.stmts {
-        for n in stmt_assigned_roots(st) {
-            if !contains_str(out, n) { out.push(n) }
-        }
+    for st in b.stmts { out = with_names(out, stmt_roots(st)) }
+    return out
+}
+
+// `xs` and the names of `ys` it hasn't.
+#test(["a"], ["a", "b"])[["a", "b"]]
+fun with_names(xs: [str], ys: [str]) -> [str] {
+    var out = xs
+    for y in ys {
+        if y != "" && !contains_str(out, y) { out.push(y) }
     }
     return out
 }
 
-fun stmt_assigned_roots(st: Stmt) -> [str] {
+fun stmt_roots(st: Stmt) -> [str] {
     return match st.kind {
-        StmtKind.Assign(t, v) => [root_name(t)],
+        StmtKind.VarDecl(k, n, t, init) => expr_roots(init),
+        StmtKind.DestructDecl(k, b, t, init) => expr_roots(init),
+        StmtKind.Assign(t, v) => with_names(with_names([root_name(t)], expr_roots(t)), expr_roots(v)),
         StmtKind.IfS(c, then, el) => {
-            var out = assigned_roots(then)
+            var out = with_names(expr_roots(c), assigned_roots(then))
             match el {
-                Some(ElseTail.ElseBlock(b)) => { for n in assigned_roots(b) { out.push(n) } },
-                Some(ElseTail.ElseIf(x)) => { for n in stmt_assigned_roots(x) { out.push(n) } },
+                Some(ElseTail.ElseBlock(b)) => { out = with_names(out, assigned_roots(b)) },
+                Some(ElseTail.ElseIf(x)) => { out = with_names(out, stmt_roots(x)) },
                 None => {},
             }
             out
         },
-        StmtKind.WhileS(c, b) => assigned_roots(b),
-        StmtKind.ForS(v, lo, hi, b, it) => assigned_roots(b),
-        StmtKind.DeferS(b) => assigned_roots(b),
-        StmtKind.ExprStmt(x) => match x.kind {
-            ExprKind.MatchE(sc, arms) => {
-                var out: [str] = []
-                for a in arms {
-                    match a.body {
-                        ExprOrBlock.EB_Block(b) => { for n in assigned_roots(b) { out.push(n) } },
-                        ExprOrBlock.EB_Expr(y) => {},
-                    }
+        StmtKind.WhileS(c, b) => with_names(expr_roots(c), assigned_roots(b)),
+        StmtKind.ForS(v, lo, hi, b, it) => {
+            var out = assigned_roots(b)
+            for x in [lo, hi, it] {
+                match x {
+                    Some(e) => { out = with_names(out, expr_roots(e)) },
+                    None => {},
                 }
-                out
-            },
-            _ => [],
+            }
+            out
         },
+        StmtKind.ReturnS(v, bec) => match v {
+            Some(e) => expr_roots(e),
+            None => [],
+        },
+        StmtKind.ExprStmt(x) => expr_roots(x),
+        StmtKind.DeferS(b) => assigned_roots(b),
         _ => [],
     }
+}
+
+// The receivers' first names of the method calls in `e`, outside its
+// lambdas.
+fun expr_roots(e: Expr) -> [str] {
+    return match e.kind {
+        ExprKind.Unary(op, x) => expr_roots(x),
+        ExprKind.Binary(op, l, r) => with_names(expr_roots(l), expr_roots(r)),
+        ExprKind.Call(c, args, targs) => {
+            var out = match c.kind {
+                ExprKind.GetField(recv, m) => with_names([root_name(recv)], expr_roots(recv)),
+                _ => expr_roots(c),
+            }
+            for a in args { out = with_names(out, expr_roots(a)) }
+            out
+        },
+        ExprKind.GetField(x, f) => expr_roots(x),
+        ExprKind.StructLit(n, fs) => {
+            var out: [str] = []
+            for f in fs { out = with_names(out, expr_roots(f.value)) }
+            out
+        },
+        ExprKind.TupleLit(xs) => exprs_roots(xs),
+        ExprKind.ListLit(xs) => exprs_roots(xs),
+        ExprKind.MapLit(es) => {
+            var out: [str] = []
+            for m in es { out = with_names(with_names(out, expr_roots(m.key)), expr_roots(m.value)) }
+            out
+        },
+        ExprKind.TupleIndex(x, i) => expr_roots(x),
+        ExprKind.Index(x, i) => with_names(expr_roots(x), expr_roots(i)),
+        ExprKind.MatchE(sc, arms) => {
+            var out = expr_roots(sc)
+            for a in arms {
+                match a.body {
+                    ExprOrBlock.EB_Block(b) => { out = with_names(out, assigned_roots(b)) },
+                    ExprOrBlock.EB_Expr(y) => { out = with_names(out, expr_roots(y)) },
+                }
+            }
+            out
+        },
+        ExprKind.Try(x) => expr_roots(x),
+        ExprKind.Cast(x, t) => expr_roots(x),
+        ExprKind.Await(x) => expr_roots(x),
+        _ => [],
+    }
+}
+
+fun exprs_roots(xs: [Expr]) -> [str] {
+    var out: [str] = []
+    for x in xs { out = with_names(out, expr_roots(x)) }
+    return out
 }
 
 // Assigning the state field `n` of a view where it is only read: in its
@@ -15497,6 +15566,15 @@ fun by_position(args: [Expr]) -> Result<bool, CheckErr> {
         if name != "" { return Err(terr_at(a.line, a.col, a.sp, format("named argument '{}': a function value, a variant or a builtin takes its arguments by position", name))) }
     }
     return Ok(true)
+}
+
+// Whether an argument fills the parameter of `slot` (`positional_args`).
+#test(None)[false]
+fun given_slot(slot: Option<Expr>) -> bool {
+    return match slot {
+        Some(x) => true,
+        None => false,
+    }
 }
 
 // Whether `e` is a call's trailing block (D320).

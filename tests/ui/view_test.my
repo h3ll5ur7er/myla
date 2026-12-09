@@ -1,0 +1,332 @@
+// The `view` declaration (tier 3, D419 to D426, MYLA-1522 to MYLA-1526):
+// sugar over a slot (`local`, D390). Its state fields read as names, `$f`
+// binds one, action blocks (`action { … }` and a trailing block where an
+// `Action` is expected) assign them when they fire, helpers see the
+// parameters and the state, a `key` keys the state. On both runners.
+
+import std.test as t
+import ui
+from ui import by, Model, Context, Job, View, Binding, Action, vstack, hstack, text, button, text_field, toggle, for_each
+from ui.overlay import then
+
+// ---- state, helpers, action blocks, `$f` ------------------------------------
+
+view counter(label: str, start: int = 0) {
+    state count = start
+    state name = "x"
+    // a written type: an empty list says none
+    state log: [str] = []
+
+    // A helper sees the parameters and the state (D420); its action block
+    // assigns the state when it fires.
+    fun bump(by: int) -> Action {
+        return action {
+            count += by
+            log.push(f"+{by}")
+        }
+    }
+
+    fun line() -> str {
+        return f"{label}: {count} {name} [{log.len()}]"
+    }
+
+    body {
+        let doubled = count * 2
+        vstack {
+            text(line())
+            text(f"doubled {doubled}")
+            button("+1", bump(1))
+            // a trailing block where an `Action` is expected (D421)
+            button("+5") { count += 5 }
+            button("reset") {
+                count = start
+                log = []
+            }
+            text_field("Name", $name).id("name")
+        }
+    }
+}
+
+// A view without state is a function (D419).
+view caption(s: str, loud: bool = false) {
+    body {
+        text(if loud { s + "!" } else { s })
+    }
+}
+
+enum Msg { Saw(int), Add }
+
+struct App {
+    seen: [int],
+    adds: int,
+}
+
+impl Model<Msg, ()> for App {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Saw(n) => { self.seen.push(n) }
+            Add => { self.adds += 1 }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        // (the window is 320 by 240: what a test presses is in it)
+        return hstack(alignment: .Top) {
+            counter("c", start: 2)
+            vstack {
+                // an action block outside a view: its `Action` statements
+                // fire when it does
+                button("add twice") {
+                    cx.send(.Add)
+                    cx.send(.Add)
+                }
+                text(f"adds {self.adds}")
+                caption("hi")
+                caption("hey", loud: true)
+                reporter((n) => cx.send(Msg.Saw(n)))
+            }
+        }
+        .frame(width: 320, height: 240, alignment: .TopLeading)
+    }
+}
+
+// An action block's reads after its assignments see them; its `Action`
+// statements fire after its write, in order (D421).
+view reporter(saw: (int) -> Action) {
+    state n = 0
+
+    body {
+        button(f"report {n}") {
+            n += 1
+            saw(n)
+            n += 10
+            saw(n)
+        }
+    }
+}
+
+fun app() -> ui.TestApp<App, Msg, ()> {
+    return ui.test(App { seen: [], adds: 0 }, ())
+}
+
+#test
+async fun state_reads_as_names_and_action_blocks_assign_it() {
+    var a = app()
+    t.expect(a.exists(by.text("c: 2 x [0]")))
+    t.expect(a.exists(by.text("doubled 4")))
+    let bodies = a.rt.bodies
+    await a.press(by.label("+1"))
+    await a.press(by.label("+5"))
+    t.expect(a.exists(by.text("c: 8 x [1]")))
+    t.expect(a.exists(by.text("doubled 16")))
+    // a view's state is its slot's: no message, no body
+    t.expect_eq(a.rt.bodies, bodies)
+    await a.press(by.label("reset"))
+    t.expect(a.exists(by.text("c: 2 x [0]")))
+}
+
+#test
+async fun a_dollar_binding_writes_the_field() {
+    var a = app()
+    await a.type_into(by.id("name"), "yz")
+    t.expect(a.exists(by.text("c: 2 xyz [0]")))
+}
+
+#test
+fun a_view_without_state_is_a_function() {
+    var a = app()
+    t.expect(a.exists(by.text("hi")))
+    t.expect(a.exists(by.text("hey!")))
+}
+
+#test
+async fun reads_after_an_assignment_see_it_and_actions_fire_after_the_write() {
+    var a = app()
+    await a.press(by.label("report 0"))
+    t.expect(a.model().seen == [1, 11])
+    t.expect(a.exists(by.label("report 11")))
+}
+
+#test
+async fun an_action_block_outside_a_view_fires_its_actions_in_order() {
+    var a = app()
+    await a.press(by.label("add twice"))
+    t.expect_eq(a.model().adds, 2)
+}
+
+// ---- a struct state, `$form.title`, two blocks in one event ---------------
+
+#derive(Json, Eq)
+struct Form {
+    title: str,
+    urgent: bool,
+}
+
+view form_view(save: (Form) -> Action) {
+    state form = Form { title: "", urgent: false }
+    state asking = false
+    state saves = 0
+
+    body {
+        vstack {
+            text_field("Title", $form.title).id("title")
+            toggle("Urgent", $form.urgent)
+            text(f"{form.title}/{form.urgent}/{saves}")
+            button("Save") {
+                saves += 1
+                form.title = form.title + "."
+                save(form)
+            }
+            // two action blocks in one action: each writes from the value
+            // the view was built with; D416 composes the fields they changed
+            button("Both", then(action { saves += 100 }, action { form.urgent = true }))
+            // the same field twice: the later wins
+            button("Twice", then(action { saves = 7 }, action { saves = 9 }))
+            button("Ask", $asking.set(true))
+        }
+        // the alert's button and its dismissal (`$asking`'s write) compose
+        .alert("Sure?", "", is_presented: $asking) {
+            ui.alert_button("Yes", role: .Default) { saves += 10 }
+        }
+    }
+}
+
+struct Saver {
+    saved: [str],
+}
+
+impl Model<Form, ()> for Saver {
+    fun update(var self, msg: Form, cx: Context<Form, ()>) -> [Job] {
+        self.saved.push(msg.title)
+        return []
+    }
+
+    fun body(self, cx: Context<Form, ()>) -> View {
+        return form_view((f) => cx.send(f)).id("form")
+    }
+}
+
+fun saver() -> ui.TestApp<Saver, Form, ()> {
+    return ui.test(Saver { saved: [] }, ())
+}
+
+#test
+async fun a_path_binding_writes_a_field_of_a_struct_state() {
+    var a = saver()
+    await a.type_into(by.id("title"), "Tea")
+    await a.press(by.role(ui.Role.Toggle))
+    t.expect(a.exists(by.text("Tea/true/0")))
+}
+
+#test
+async fun an_action_block_assigns_a_field_of_a_struct_state() {
+    var a = saver()
+    await a.type_into(by.id("title"), "Tea")
+    await a.press(by.label("Save"))
+    t.expect(a.model().saved == ["Tea."])
+    t.expect(a.exists(by.text("Tea./false/1")))
+}
+
+#test
+async fun two_action_blocks_in_one_event_compose() {
+    var a = saver()
+    await a.press(by.label("Both"))
+    t.expect(a.exists(by.text("/true/100")))
+    await a.press(by.label("Twice"))
+    t.expect(a.exists(by.text("/true/9")))
+}
+
+#test
+async fun an_alerts_action_block_and_its_dismissal_compose() {
+    var a = saver()
+    await a.press(by.label("Ask"))
+    t.expect(a.exists(by.label("Yes")))
+    await a.press(by.label("Yes"))
+    t.expect(!a.exists(by.label("Yes")))
+    t.expect(a.exists(by.text("/false/10")))
+}
+
+// ---- keys, helpers as values ------------------------------------------------
+
+// The view keys its own state by its parameter (D422): another `topic`
+// starts it again.
+view draft_view(topic: str) {
+    key topic
+    state draft = ""
+
+    body {
+        text_field(topic, $draft).id("draft")
+    }
+}
+
+// A helper named without a call is a function (D420).
+view rows(names: [str]) {
+    state picked = ""
+
+    fun row(n: str) -> View {
+        return button(if n == picked { "> " + n } else { n }) { picked = n }
+    }
+
+    body {
+        vstack {
+            for_each(names, (n) => n, row)
+        }
+    }
+}
+
+enum KMsg { Topic(str), Epoch }
+
+struct Keyed {
+    topic: str,
+    epoch: int,
+}
+
+impl Model<KMsg, ()> for Keyed {
+    fun update(var self, msg: KMsg, cx: Context<KMsg, ()>) -> [Job] {
+        match msg {
+            Topic(s) => { self.topic = s }
+            Epoch => { self.epoch += 1 }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<KMsg, ()>) -> View {
+        return vstack {
+            // the caller's key beside the view's own: either one changed
+            // starts the state again
+            draft_view(self.topic).key(f"e{self.epoch}")
+            rows(["a", "b"])
+        }
+    }
+}
+
+fun keyed() -> ui.TestApp<Keyed, KMsg, ()> {
+    return ui.test(Keyed { topic: "one", epoch: 0 }, ())
+}
+
+fun sent(a: ui.TestApp<Keyed, KMsg, ()>, m: KMsg) -> ui.TestApp<Keyed, KMsg, ()> {
+    var app = a
+    app.rt.apply(m)
+    return app
+}
+
+#test
+async fun a_views_key_starts_its_state_again() {
+    var a = keyed()
+    await a.type_into(by.id("draft"), "abc")
+    t.expect_eq(a.find(by.id("draft")).value, "abc")
+    a = sent(a, KMsg.Epoch)
+    t.expect_eq(a.find(by.id("draft")).value, "")
+    await a.type_into(by.id("draft"), "de")
+    a = sent(a, KMsg.Topic("two"))
+    t.expect_eq(a.find(by.id("draft")).value, "")
+}
+
+#test
+async fun a_helper_passed_as_a_function_sees_the_state() {
+    var a = keyed()
+    await a.press(by.label("b"))
+    t.expect(a.exists(by.label("> b")))
+    t.expect(a.exists(by.label("a")))
+}
