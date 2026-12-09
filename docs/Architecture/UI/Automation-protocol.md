@@ -35,7 +35,7 @@ One client at a time, one JSON object a line (UTF-8, `\n`, a line at most 1 MiB)
 {"hello": {"protocol": 2, "windows": [{"id": 0, "title": "To do", "width": 400, "height": 300, "scale": 1.0, "headless": true}]}}
 ```
 
-A first line that isn't a `hello`, a wrong token or another protocol is answered `{"error": …}` and the connection closed; the program goes on and waits for another client. Once a session has started, its end (the client closed the connection, or died) is `close`: the program's window closes and its run ends, so a test that fails takes its program with it.
+A first line that isn't a `hello`, a wrong token, another protocol, or no line in ten seconds (so that a client that says nothing can't hold the server) is answered `{"error": …}` and the connection closed; the program goes on and waits for another client. Once a session has started, its end (the client closed the connection, or died) is `close`: the program's window closes and its run ends, so a test that fails takes its program with it.
 
 Requests are served one at a time by the UI task, after the program's own messages: a request is done, the jobs it started are started, the frame that followed is painted and shown, and then it is answered. A request that waits (`settle`, `wait`, a real window's `advance`) holds the ones after it until it is answered.
 

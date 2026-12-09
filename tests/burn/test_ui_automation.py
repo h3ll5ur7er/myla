@@ -222,6 +222,26 @@ class Protocol(unittest.TestCase):
         finally:
             s.rest()
 
+    def test_a_client_that_says_nothing_is_let_go_after_ten_seconds(self) -> None:
+        s = Session()
+        try:
+            # s's connection says nothing: the next client waits, then is served
+            where = s.line[len(ANNOUNCE + "listening on "):]
+            host, port = where.rsplit(":", 1)
+            start = time.monotonic()
+            self.assertEqual(json.loads(s.file.readline()), {"error": "no hello in 10000 ms"})
+            self.assertEqual(s.file.readline(), "")  # closed
+            self.assertGreaterEqual(time.monotonic() - start, 9.0)
+            s.file.close()
+            s.sock.close()
+            s.sock = socket.create_connection((host, int(port)), timeout=60)
+            s.file = s.sock.makefile("rw", encoding="utf-8", newline="\n")
+            self.assertEqual(s.hello()["hello"]["protocol"], 2)
+            self.assertEqual(s.ask({"close": True}), {"ok": True})
+            self.assertEqual(s.end()[0], 0)
+        finally:
+            s.rest()
+
     def test_the_clients_end_ends_the_program(self) -> None:
         s = Session()
         try:
