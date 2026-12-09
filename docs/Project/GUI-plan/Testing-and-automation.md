@@ -128,7 +128,7 @@ async fun the_built_app_saves_a_file() {
 
 ## Accessibility and automation are one tree
 
-The semantic tree (role, label, value, state, actions, rectangle of each element) is built once and has three readers: tests, the automation protocol, and later the system's accessibility interface (AT-SPI, UI Automation). A control without a label fails a test before it fails a screen reader's user. A lint, `app.audit()`, reports unlabelled controls, contrast below a threshold and targets smaller than a minimum.
+The semantic tree (role, label, value, state, actions, rectangle of each element) is built once and has three readers: tests, the automation protocol, and later the system's accessibility interface (AT-SPI, UI Automation). A control without a label fails a test before it fails a screen reader's user. A lint, `app.audit()`, reports unlabelled controls, contrast below a threshold and targets smaller than a minimum. How the system's interfaces would read the tree: [[Project/Proposals/Accessibility]] (2026-12-09).
 
 ## What it needs
 
