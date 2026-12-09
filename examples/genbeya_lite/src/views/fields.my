@@ -13,7 +13,7 @@
 // refusal) is its own state, keyed by the task's file.
 
 import ui
-from ui import View, Color, Binding, Action, vstack, hstack, text, spacer, button, picker, menu_picker, text_field, alert_button, circle
+from ui import View, Color, Binding, Action, vstack, hstack, text, spacer, button, picker, menu_picker, text_field, alert_button, circle, constant
 from core.settings import Settings
 from core.task import Task, sample, with_status
 from core.workflow import can_move, sample_settings
@@ -173,6 +173,9 @@ pub view fields_view(t: Task, s: Settings, in_use: [str], editable: bool, write:
             return text_field("Title", Binding { value: title, set: (d: str) => action { title = d; refused = "" } })
                 .font(.Title)
                 .id("title-field")
+                // the focus as it opens (MYLA-1365); leaving it with a
+                // click elsewhere keeps the draft, as before
+                .focused(constant(true))
                 .shortcut("escape") {
                     if editable {
                         editing = false

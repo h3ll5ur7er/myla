@@ -79,6 +79,20 @@ async fun a_refused_move_asks_for_nothing() {
 
 }
 
+// A click on the title shows its field with the focus (`.focused`,
+// MYLA-1365): what is typed next goes into it, without a second click.
+#test
+async fun the_title_field_takes_the_focus_as_it_opens() {
+    var t = fields_alone(true)
+    await t.press(by.id("title"))
+    assert(t.find(by.id("title-field")).focused)
+    await t.key(.End)
+    await t.send(Event.Text("!"))
+    await t.key(.Enter)
+    let asked = t.model().asked
+    assert(asked.len() == 1 && lines_of(asked[0])[2] == "title: " + sample().title + "!", asked.join("|"))
+}
+
 // The editor on a file of its own in a scratch folder.
 fun file_with(text: str) -> (str, str) {
     let root = test.temp_dir()
