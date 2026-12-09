@@ -540,8 +540,11 @@ fun fill_holes(slots: [Value], holes: [bool], argv: [Value]) -> [Value] {
 // imported type, which the loader names by the type's module
 // (`geo$Point.sum`, `[util$geo$P].w`), by the type alone (`Point.sum`,
 // `[P].w`, MYLA-1165); an operator method's own `$` stays (`V.mul$float64`,
-// D200).
+// D200). A function of the entry the loader qualified after all, as a
+// module importing the entry back names it past a local of its name
+// (`a$start`, MYLA-1554), by its own name.
 #test("area")["area"]
+#test("a$start")["start"]
 #test("Point.eq")["Point.eq"]
 #test("geo$Point.sum")["Point.sum"]
 #test("util$strings$Point.eq")["Point.eq"]
@@ -556,7 +559,15 @@ pub fun case_shown_name(name: str) -> str {
         if name[i] == '.' { dot = i }
         i += 1
     }
-    if dot < 0 { return name }
+    if dot < 0 {
+        var last = -1
+        i = 0
+        while i < name.len() {
+            if name[i] == '$' { last = i }
+            i += 1
+        }
+        return name[last + 1:]
+    }
     var sb = StringBuilder()
     var word = 0      // where the name being read starts
     i = 0

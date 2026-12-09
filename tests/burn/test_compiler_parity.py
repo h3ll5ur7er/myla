@@ -11441,10 +11441,15 @@ class TestCompilerParity(unittest.TestCase):
                                "        None => 0,\n    }\n}\n\n"
                                "pub fun plain() -> int {\n    return a.start() + a.LIMIT\n}\n", "b.my")
             main = write_program(tmp, "import .b as b\n\npub const LIMIT: int = 100\n\n"
-                                      "pub fun start() -> int {\n    return 1\n}\n\n"
+                                      "#test()[1]\npub fun start() -> int {\n    return 1\n}\n\n"
                                       "fun main() {\n    print(b.twice(5))\n    print(b.thrice(2))\n"
                                       "    print(b.plain())\n    let start = 7\n    print(start + LIMIT)\n}\n", "a.my")
             self.assertEqual(run_file_both_now(main), ("6\n207\n101\n107\n", "", 0))
+            # its cases named as the file writes it, not by the name the
+            # loader qualified it with
+            tested = subprocess.run([selfhost_tool("main"), "test", main, "--stdlib", STDLIB_ROOT, "--only", "start"],
+                                    capture_output=True, text=True, timeout=600)
+            self.assertEqual((tested.stdout, tested.returncode), ("PASS  start #1\n\n1/1 passed.\n", 0), tested.stderr)
 
     def test_json_derive_across_modules(self):
         # D172 (MYLA-385): `#derive(Json)` in a module whose names the loader
