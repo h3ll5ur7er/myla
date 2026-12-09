@@ -115,9 +115,9 @@ impl Model<Msg, ()> for Todo {
 }
 
 // The field for a new item. Its draft is the view's own: Add hands it to
-// `add` and empties the field. The action is made with the draft as it is
-// when Add is pressed and fires after the block's write, so the order of
-// the two lines doesn't matter (D421).
+// `add` and empties the field. The block runs when Add is pressed: `add`
+// is given the draft as it is on its line, so it stands before the line
+// that empties it, and it fires after the block's write (D421).
 view new_item(add: (str) -> Action) {
     state draft = ""
 
