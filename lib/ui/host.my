@@ -35,6 +35,8 @@ from .app import file_typeface
 from .fonts import Typeface, carried
 from .events import Semantic
 from .preview import Preview, Session, Command, Shown
+from .by import role_name, role_of_name
+import .geometry as geometry
 
 // The protocol's version, which `hello` says.
 pub const PROTOCOL: int = 1
@@ -430,15 +432,85 @@ pub fun frame_line(img: Image8, r: image.Rect, k: float) -> str {
 
 // A `tree`: each element's role, label, value, id, rectangle in points,
 // depth and states, in order.
-fun tree_line(ns: [Semantic]) -> str {
+pub fun tree_line(ns: [Semantic]) -> str {
+    return json.to_string(json.obj([("tree", nodes_json(ns))]))
+}
+
+// The elements `ns` as a `tree` (and protocol 2's `found`) holds them:
+// `{"nodes": [...]}`.
+pub fun nodes_json(ns: [Semantic]) -> Json {
     var items: [Json] = []
     for s in ns {
-        items.push(json.obj([("role", json.text(s.tag)), ("label", json.text(s.label)), ("value", json.text(s.value)),
-                             ("id", json.text(s.id)), ("x", json.num(s.rect.x)), ("y", json.num(s.rect.y)),
-                             ("w", json.num(s.rect.width)), ("h", json.num(s.rect.height)),
-                             ("depth", Json.Int(s.depth as int64)), ("disabled", Json.Bool(s.disabled)),
-                             ("focused", Json.Bool(s.focused)), ("pressed", Json.Bool(s.pressed)),
-                             ("hovered", Json.Bool(s.hovered))]))
+        items.push(node_json(s))
     }
-    return json.to_string(json.obj([("tree", json.obj([("nodes", json.arr(items))]))]))
+    return json.obj([("nodes", json.arr(items))])
+}
+
+// One element: its role (the tag `tree_text` prints, as protocol 1 has it),
+// label, value, id, rectangle in points, depth and states; protocol 2 adds
+// `kind` (the `Role`'s name, as `by.role` takes it), the selection (anchor
+// and caret, bytes) and the text selected, which a protocol 1 client passes
+// over.
+pub fun node_json(s: Semantic) -> Json {
+    let (anchor, caret) = s.selection
+    return json.obj([("role", json.text(s.tag)), ("label", json.text(s.label)), ("value", json.text(s.value)),
+                     ("id", json.text(s.id)), ("x", json.num(s.rect.x)), ("y", json.num(s.rect.y)),
+                     ("w", json.num(s.rect.width)), ("h", json.num(s.rect.height)),
+                     ("depth", Json.Int(s.depth as int64)), ("disabled", Json.Bool(s.disabled)),
+                     ("focused", Json.Bool(s.focused)), ("pressed", Json.Bool(s.pressed)),
+                     ("hovered", Json.Bool(s.hovered)), ("kind", json.text(role_name(s.role))),
+                     ("selection", json.arr([Json.Int(anchor as int64), Json.Int(caret as int64)])),
+                     ("selected", json.text(s.selected))])
+}
+
+// The element `node_json` wrote, as the in-process driver has it (its node
+// in the display list unknown: -1), or why `j` is none.
+pub fun node_of(j: Json) -> Result<Semantic, str> {
+    let kind = text_field(j, "kind")
+    let Some(r) = role_of_name(kind) else {
+        return Err(f"an element of no role '{kind}'")
+    }
+    var sel = (-1, -1)
+    if let Some(Array(xs)) = json.field(j, "selection") {
+        if xs.len() == 2 {
+            sel = (xs[0].as_int().unwrap_or(-1i64) as int, xs[1].as_int().unwrap_or(-1i64) as int)
+        }
+    }
+    let rect = geometry.rect(number(j, "x")?, number(j, "y")?, number(j, "w")?, number(j, "h")?)
+    let depth = match json.field(j, "depth") {
+        Some(d) => d.as_int().unwrap_or(0i64) as int
+        None => 0
+    }
+    return Ok(Semantic { role: r, tag: text_field(j, "role"), label: text_field(j, "label"), value: text_field(j, "value"),
+                         id: text_field(j, "id"), rect: rect, depth: depth, disabled: flag(j, "disabled"),
+                         focused: flag(j, "focused"), pressed: flag(j, "pressed"), hovered: flag(j, "hovered"),
+                         selection: sel, selected: text_field(j, "selected"), node: -1 })
+}
+
+// The elements of a `tree`'s or a `found`'s `{"nodes": [...]}`.
+pub fun nodes_of(j: Json) -> Result<[Semantic], str> {
+    let Some(Array(items)) = json.field(j, "nodes") else {
+        return Err("no \"nodes\"")
+    }
+    var out: [Semantic] = []
+    for it in items {
+        out.push(node_of(it)?)
+    }
+    return Ok(out)
+}
+
+// The string `j` has as `name`, "" for none.
+fun text_field(j: Json, name: str) -> str {
+    return match json.field(j, name) {
+        Some(v) => v.as_str().unwrap_or("")
+        None => ""
+    }
+}
+
+// The flag `j` has as `name`, false for none.
+fun flag(j: Json, name: str) -> bool {
+    return match json.field(j, name) {
+        Some(v) => v.as_bool().unwrap_or(false)
+        None => false
+    }
 }

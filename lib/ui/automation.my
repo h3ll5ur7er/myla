@@ -1,0 +1,918 @@
+// The automation server (MYLA-1282, MYLA-1550; docs/Architecture/UI.md,
+// "The automation server"): any program's run driven from another process.
+//
+// `MYLA_UI_AUTOMATION` turns it on: `HOST:PORT` on a loopback address
+// (`127.0.0.1:0`: a port the system picks) or `unix:PATH`; nothing else,
+// so it never listens on another interface. The run's loop (`app.my`'s
+// `ui_loop`) starts it in its group: a task accepts a client, checks its
+// `hello` (and the token `MYLA_UI_AUTOMATION_TOKEN` names, when set), and
+// turns each line it sends into a `Request` on a channel, waking the
+// window as a post to the inbox does (D361). The loop serves the requests
+// after it drains the inbox: one at a time, in order, each answered with
+// one line once the frame that followed it is painted.
+//
+// The protocol is version 2 of the preview's (`host.my`, protocol 1): its
+// lines are taken as they are (`commands_of`) and its answers' shapes
+// (`tree`, `frame`) kept; version 2 adds requests on elements found by a
+// query, waits, the clock, a screenshot, and an answer to every line.
+// The actions are the in-process driver's (`TestApp`'s methods, run on
+// the loop's runtime and window), so a remote press is a press of
+// `ui.test`, event for event.
+
+import std.task as task
+import std.net as net
+import std.json as json
+import std.bytes as bytes
+import std.process as process
+import std.io as io
+import std.fs as fs
+import std.time as time
+import std.image as image
+from std.json import Json
+from std.task import Group, Channel, Listener
+from std.window import Window, Event, Waker, Key, no_modifiers
+from std.ioerror import IoError
+import .by as by
+from .app import Model, Runtime
+from .test import TestApp
+from .by import Query, matches, query_of
+from .events import Semantic, semantics_of, tree_text
+from .host import commands_of, tree_line, nodes_json, frame_line
+from .preview import Command, scaled, pixels
+from .paint import painter_for
+from .theme import Color
+
+// The protocol's version, which `hello` says.
+pub const AUTOMATION_PROTOCOL: int = 2
+
+// What starts the lines the server writes on stderr: where it listens, or
+// why it doesn't (the launcher reads them).
+pub const ANNOUNCE: str = "myla-ui-automation: "
+
+// The longest line a client may send, in bytes.
+const MAX_LINE: int = 1048576
+
+// How long `settle` and `wait` wait when a request names no time.
+const DEFAULT_WAIT_MS: int = 5000
+
+// Where MYLA_UI_AUTOMATION says to listen.
+enum Where {
+    Off
+    Tcp(net.SocketAddr)
+    Unix(str)
+    Refused(str)
+}
+
+// Where the value `v` of MYLA_UI_AUTOMATION says to listen: nowhere when
+// it is empty; a loopback address and a port (`localhost` is 127.0.0.1);
+// `unix:` and a path; anything else refused, why said.
+fun where_of(v: str) -> Where {
+    let t = v.trim()
+    if t.len() == 0 {
+        return Where.Off
+    }
+    if let Some(path) = t.strip_prefix("unix:") {
+        if path.len() == 0 {
+            return Where.Refused("'unix:' names no path")
+        }
+        return Where.Unix(path)
+    }
+    var spelled = t
+    if let Some(port) = t.strip_prefix("localhost:") {
+        spelled = "127.0.0.1:" + port
+    }
+    return match net.parse_addr(spelled) {
+        Ok(a) => if a.ip.is_loopback() { Where.Tcp(a) } else { Where.Refused(f"{t} is not a loopback address (the server listens on loopback or a Unix socket only)") }
+        Err(e) => Where.Refused(f"'{t}' is no address: HOST:PORT on loopback, or unix:PATH")
+    }
+}
+
+// `where_of`'s answer as text, for its cases.
+#test("")["off"]
+#test("127.0.0.1:0")["tcp 127.0.0.1:0"]
+#test("localhost:4100")["tcp 127.0.0.1:4100"]
+#test("[::1]:0")["tcp [::1]:0"]
+#test("127.3.4.5:80")["tcp 127.3.4.5:80"]
+#test("unix:/tmp/a.sock")["unix /tmp/a.sock"]
+#test("0.0.0.0:4100")["refused: 0.0.0.0:4100 is not a loopback address (the server listens on loopback or a Unix socket only)"]
+#test("192.168.1.2:80")["refused: 192.168.1.2:80 is not a loopback address (the server listens on loopback or a Unix socket only)"]
+#test("example.com:80")["refused: 'example.com:80' is no address: HOST:PORT on loopback, or unix:PATH"]
+#test("unix:")["refused: 'unix:' names no path"]
+fun where_text(v: str) -> str {
+    return match where_of(v) {
+        Off => "off"
+        Tcp(a) => f"tcp {a}"
+        Unix(p) => f"unix {p}"
+        Refused(why) => f"refused: {why}"
+    }
+}
+
+// --- the connection --------------------------------------------------------------
+
+// A listening socket.
+enum Socket {
+    TcpL(net.TcpListener)
+    UnixL(net.UnixListener)
+}
+
+// A client's connection (a copy is the same connection).
+enum Conn {
+    TcpC(net.TcpStream)
+    UnixC(net.UnixStream)
+}
+
+impl Socket {
+    async fun accept(self) -> Result<Conn, IoError> {
+        return match self {
+            TcpL(l) => match await l.accept_async() {
+                Ok(s) => Ok(Conn.TcpC(s))
+                Err(e) => Err(e)
+            }
+            UnixL(l) => match await l.accept_async() {
+                Ok(s) => Ok(Conn.UnixC(s))
+                Err(e) => Err(e)
+            }
+        }
+    }
+
+    fun close(self) {
+        match self {
+            TcpL(l) => {
+                var x = l
+                let r = x.close()
+            }
+            UnixL(l) => {
+                var x = l
+                let r = x.close()
+            }
+        }
+    }
+}
+
+impl Conn {
+    async fun read(self, n: int) -> Result<[uint8], IoError> {
+        match self {
+            TcpC(s) => {
+                var x = s
+                return await x.read_async(n)
+            }
+            UnixC(s) => {
+                var x = s
+                return await x.read_async(n)
+            }
+        }
+    }
+
+    // The line `line` and a "\n" written.
+    async fun say(self, line: str) -> Result<(), IoError> {
+        let b = bytes.from_str(line + "\n")
+        match self {
+            TcpC(s) => {
+                var x = s
+                let n = await x.write_async(b)
+                return match n {
+                    Ok(_) => Ok(())
+                    Err(e) => Err(e)
+                }
+            }
+            UnixC(s) => {
+                var x = s
+                let n = await x.write_async(b)
+                return match n {
+                    Ok(_) => Ok(())
+                    Err(e) => Err(e)
+                }
+            }
+        }
+    }
+
+    fun close(self) {
+        match self {
+            TcpC(s) => {
+                var x = s
+                let r = x.close()
+            }
+            UnixC(s) => {
+                var x = s
+                let r = x.close()
+            }
+        }
+    }
+}
+
+// The lines a connection sends: what was read past the last line given.
+struct Lines {
+    conn: Conn,
+    buf: str,
+}
+
+impl Lines {
+    // The next line without its "\n" (and a "\r" before it); None at the
+    // connection's end; `InvalidData` for a line past `MAX_LINE`.
+    async fun next(var self) -> Result<Option<str>, IoError> {
+        while true {
+            if let Some(i) = self.buf.find("\n") {
+                var line = self.buf[:i]
+                self.buf = self.buf[i + 1:]
+                if line.ends_with("\r") {
+                    line = line[:line.len() - 1]
+                }
+                return Ok(Some(line))
+            }
+            if self.buf.len() > MAX_LINE {
+                return Err(IoError.InvalidData)
+            }
+            let chunk = await self.conn.read(65536)
+            let got = chunk?
+            if got.len() == 0 {
+                return Ok(None)
+            }
+            self.buf = self.buf + bytes.to_str(got)
+        }
+        unreachable()
+    }
+}
+
+// --- the requests ----------------------------------------------------------------
+
+// A request of protocol 2.
+pub enum Request {
+    // protocol 1's line: events (positions in points), a size, a theme, the
+    // tree, a redraw, the end
+    Old([Command])
+    // the elements a query matches
+    Find(Query)
+    // one of the in-process driver's actions (`press`, `double_click`,
+    // `triple_click`, `secondary_press`, `hover`, `press_and_hold`) on the
+    // element a query finds
+    Act(str, Query)
+    TypeInto(Query, str)
+    Scroll(Query, float, float)
+    Drag(Query, Query)
+    // the pointer let go
+    Release
+    // until no job runs and the inbox is empty, at most so many ms
+    Settle(int)
+    // until the query matches (or, `true`, matches nothing), at most so
+    // many ms
+    Wait(Query, bool, int)
+    // the frame clock moved on by so many ms
+    Advance(int)
+    Screenshot
+    Windows
+    Close
+    // a line that is no request: why
+    Bad(str)
+}
+
+// What the accepting task tells the loop.
+enum Incoming {
+    // a client said `hello`: its connection
+    Opened(Conn)
+    Line(Request)
+}
+
+// The request of the line `line`, or `Bad` and why it is none.
+#test("{\"press\": {\"by\": \"label\", \"text\": \"+\"}}")[Request.Act("press", by.label("+"))]
+#test("{\"type_into\": {\"by\": \"id\", \"text\": \"name\"}, \"text\": \"pears\"}")[Request.TypeInto(by.id("name"), "pears")]
+#test("{\"drag\": {\"by\": \"label\", \"text\": \"a\"}, \"to\": {\"by\": \"label\", \"text\": \"b\"}}")[Request.Drag(by.label("a"), by.label("b"))]
+#test("{\"scroll\": {\"by\": \"id\", \"text\": \"list\"}, \"dy\": -3}")[Request.Scroll(by.id("list"), 0.0, -3.0)]
+#test("{\"scroll\": {\"x\": 1, \"y\": 2, \"dx\": 0, \"dy\": -3}}")[Request.Old([Command.Input(Event.PointerMove(1.0, 2.0)), Command.Input(Event.Scroll(0.0, -3.0))])]
+#test("{\"settle\": true}")[Request.Settle(5000)]
+#test("{\"settle\": true, \"timeout\": 300}")[Request.Settle(300)]
+#test("{\"wait\": {\"by\": \"text\", \"text\": \"3 left\"}, \"gone\": true, \"timeout\": 50}")[Request.Wait(by.text("3 left"), true, 50)]
+#test("{\"advance\": 250}")[Request.Advance(250)]
+#test("{\"advance\": -1}")[Request.Bad("'advance' is a number of milliseconds from 0 to 3600000")]
+#test("{\"screenshot\": true}")[Request.Screenshot]
+#test("{\"quit\": true}")[Request.Close]
+#test("{\"close\": true}")[Request.Close]
+#test("{\"tree\": true}")[Request.Old([Command.Tree])]
+#test("{\"key\": \"Tab\"}")[Request.Old([Command.Input(Event.Key(Key.Tab, no_modifiers(), true)), Command.Input(Event.Key(Key.Tab, no_modifiers(), false))])]
+#test("{\"press\": {\"by\": \"size\"}}")[Request.Bad("a query is by \"id\", \"label\", \"text\" or \"role\", not \"size\"")]
+#test("{\"type_into\": {\"by\": \"id\", \"text\": \"name\"}}")[Request.Bad("'type_into' needs a \"text\"")]
+#test("{\"warp\": 1}")[Request.Bad("not a request of protocol 2")]
+#test("[1")[Request.Bad("not JSON: Expecting ',' delimiter")]
+pub fun request_of(line: str) -> Request {
+    let j = match json.parse(line) {
+        Ok(v) => v
+        Err(e) => { return Request.Bad(f"not JSON: {e.message()}") }
+    }
+    return match request_in(j) {
+        Ok(r) => r
+        Err(why) => Request.Bad(why)
+    }
+}
+
+// The request of the object `j`.
+fun request_in(j: Json) -> Result<Request, str> {
+    for name in ["press", "double_click", "triple_click", "secondary_press", "hover", "press_and_hold"] {
+        if let Some(q) = json.field(j, name) {
+            return Ok(Request.Act(name, query_of(q)?))
+        }
+    }
+    if let Some(q) = json.field(j, "find") {
+        return Ok(Request.Find(query_of(q)?))
+    }
+    if let Some(q) = json.field(j, "type_into") {
+        let Some(t) = json.field(j, "text") else {
+            return Err("'type_into' needs a \"text\"")
+        }
+        return Ok(Request.TypeInto(query_of(q)?, t.as_str().unwrap_or("")))
+    }
+    if let Some(q) = json.field(j, "drag") {
+        let Some(to) = json.field(j, "to") else {
+            return Err("'drag' needs a \"to\"")
+        }
+        return Ok(Request.Drag(query_of(q)?, query_of(to)?))
+    }
+    if let Some(q) = json.field(j, "scroll") {
+        // protocol 1's scroll is at a point; protocol 2's over an element
+        if json.field(q, "by").is_some() {
+            return Ok(Request.Scroll(query_of(q)?, float_or(j, "dx", 0.0), float_or(j, "dy", 0.0)))
+        }
+    }
+    if json.field(j, "release").is_some() {
+        return Ok(Request.Release)
+    }
+    if json.field(j, "settle").is_some() {
+        return Ok(Request.Settle(millis(j, "timeout", DEFAULT_WAIT_MS)?))
+    }
+    if let Some(q) = json.field(j, "wait") {
+        let gone = match json.field(j, "gone") {
+            Some(g) => g.as_bool().unwrap_or(false)
+            None => false
+        }
+        return Ok(Request.Wait(query_of(q)?, gone, millis(j, "timeout", DEFAULT_WAIT_MS)?))
+    }
+    if json.field(j, "advance").is_some() {
+        return Ok(Request.Advance(millis(j, "advance", 0)?))
+    }
+    if json.field(j, "screenshot").is_some() {
+        return Ok(Request.Screenshot)
+    }
+    if json.field(j, "windows").is_some() {
+        return Ok(Request.Windows)
+    }
+    if json.field(j, "close").is_some() {
+        return Ok(Request.Close)
+    }
+    // protocol 1's line, as the preview's host takes it
+    let cs = match commands_of(json.to_string(j)) {
+        Ok(cs) => cs
+        Err(why) => { return Err(if why == "not a command of protocol 1" { "not a request of protocol 2" } else { why }) }
+    }
+    if cs.len() == 1 {
+        if let Quit = cs[0] {
+            return Ok(Request.Close)
+        }
+    }
+    return Ok(Request.Old(cs))
+}
+
+// The number `j` has as `name`, `dflt` without.
+fun float_or(j: Json, name: str, dflt: float) -> float {
+    return match json.field(j, name) {
+        Some(v) => v.as_float().unwrap_or(dflt)
+        None => dflt
+    }
+}
+
+// The milliseconds `j` has as `name` (0 to an hour), `dflt` without.
+fun millis(j: Json, name: str, dflt: int) -> Result<int, str> {
+    let Some(v) = json.field(j, name) else {
+        return Ok(dflt)
+    }
+    let ms = v.as_float().unwrap_or(-1.0)
+    if ms < 0.0 || ms > 3600000.0 {
+        return Err(f"'{name}' is a number of milliseconds from 0 to 3600000")
+    }
+    return Ok(ms as int)
+}
+
+// The protocol a `hello` asks for, or why the line isn't one that may
+// open a session: the token must be `token`'s when that isn't empty.
+#test("{\"hello\": {\"protocol\": 2}}", "")[Ok(2)]
+#test("{\"hello\": {\"protocol\": 2, \"token\": \"abc\"}}", "abc")[Ok(2)]
+#test("{\"hello\": {\"protocol\": 2, \"token\": \"abd\"}}", "abc")[Err("a wrong token")]
+#test("{\"hello\": {\"protocol\": 2}}", "abc")[Err("a wrong token")]
+#test("{\"hello\": {\"protocol\": 1}}", "")[Err("protocol 1 isn't served here: 2 is")]
+#test("{\"tree\": true}", "")[Err("the first line is a hello")]
+fun hello_of(line: str, token: str) -> Result<int, str> {
+    let Ok(j) = json.parse(line) else {
+        return Err("the first line is a hello")
+    }
+    let Some(h) = json.field(j, "hello") else {
+        return Err("the first line is a hello")
+    }
+    if token.len() > 0 {
+        let given = match json.field(h, "token") {
+            Some(t) => t.as_str().unwrap_or("")
+            None => ""
+        }
+        if given != token {
+            return Err("a wrong token")
+        }
+    }
+    let p = match json.field(h, "protocol") {
+        Some(v) => v.as_int().unwrap_or(0i64) as int
+        None => AUTOMATION_PROTOCOL
+    }
+    if p != AUTOMATION_PROTOCOL {
+        return Err(f"protocol {p} isn't served here: {AUTOMATION_PROTOCOL} is")
+    }
+    return Ok(p)
+}
+
+// --- the answers -----------------------------------------------------------------
+
+// `{"error": why}`, with the tree's text when there is one.
+#test("no", "")["{\"error\":\"no\"}"]
+#test("no", "text \"a\"")["{\"error\":\"no\",\"tree\":\"text \\\"a\\\"\"}"]
+pub fun error_line(why: str, tree: str) -> str {
+    var members = [("error", json.text(why))]
+    if tree.len() > 0 {
+        members.push(("tree", json.text(tree)))
+    }
+    return json.to_string(json.obj(members))
+}
+
+const OK_LINE: str = "{\"ok\":true}"
+
+// --- the server ------------------------------------------------------------------
+
+// A request waited on.
+enum Pending {
+    // until no job runs, by the time (ns, `time.now_ns`)
+    Settling(int64)
+    // until the query matches (or, `true`, matches nothing), by the time
+    Waiting(Query, bool, int64)
+    // a real window's frame clock: until the time
+    Advancing(int64)
+}
+
+// The server of a run (internal to the loop): off, or the requests the
+// accepting task posts, the client's connection once it said `hello`, the
+// request waited on.
+pub struct Server {
+    priv on: bool,
+    priv incoming: Option<Channel<Incoming>>,
+    priv socket: Option<Socket>,
+    priv path: str,
+    priv conn: Option<Conn>,
+    priv pending: Option<Pending>,
+    priv waker: Option<Waker>,
+}
+
+// A server that is off.
+pub fun server_off() -> Server {
+    return Server { on: false, incoming: None, socket: None, path: "", conn: None, pending: None, waker: None }
+}
+
+// The server MYLA_UI_AUTOMATION asks for, started in the run's group `g`,
+// waking the window through `k`; off when the variable is unset or empty.
+// Where it listens, or why it doesn't, is said on stderr; a run it can't
+// serve goes on without it.
+pub async fun start(k: Waker, g: Group<()>) -> Server {
+    let at = match process.env("MYLA_UI_AUTOMATION") {
+        Some(v) => where_of(v)
+        None => Where.Off
+    }
+    var socket = match at {
+        Off => { return server_off() }
+        Refused(why) => {
+            io.eprintln(f"{ANNOUNCE}not served: {why}")
+            return server_off()
+        }
+        Tcp(a) => match net.listen(a) {
+            Ok(l) => Socket.TcpL(l)
+            Err(e) => {
+                io.eprintln(f"{ANNOUNCE}not served: no listening on {a}: {e}")
+                return server_off()
+            }
+        }
+        Unix(p) => match net.unix_listen(p) {
+            Ok(l) => Socket.UnixL(l)
+            Err(e) => {
+                io.eprintln(f"{ANNOUNCE}not served: no listening at {p}: {e}")
+                return server_off()
+            }
+        }
+    }
+    var path = ""
+    match socket {
+        TcpL(l) => {
+            match l.local_addr() {
+                Ok(a) => io.eprintln(f"{ANNOUNCE}listening on {a}")
+                Err(e) => io.eprintln(f"{ANNOUNCE}listening on an address it can't tell: {e}")
+            }
+        }
+        UnixL(l) => {
+            path = l.path()
+            io.eprintln(f"{ANNOUNCE}listening on unix:{path}")
+        }
+    }
+    let token = process.env("MYLA_UI_AUTOMATION_TOKEN").unwrap_or("")
+    let incoming: Channel<Incoming> = task.unbounded()
+    let s = socket
+    let accepting = await g.spawn(async () => { await accept_client(s, token, incoming, k) })
+    return Server { on: true, incoming: Some(incoming), socket: Some(socket), path: path, conn: None, pending: None,
+                    waker: Some(k) }
+}
+
+// The task that waits for a client: its `hello` checked (a wrong one
+// answered and the connection closed), then each line it sends posted as
+// a request and the window woken; its end is `Close`. One session: its
+// end ends the run.
+async fun accept_client(socket: Socket, token: str, incoming: Channel<Incoming>, k: Waker) {
+    while true {
+        let Ok(c) = await socket.accept() else {
+            return
+        }
+        var lines = Lines { conn: c, buf: "" }
+        let first = await lines.next()
+        let opened = match first {
+            Ok(Some(line)) => match hello_of(line.trim(), token) {
+                Ok(_) => true
+                Err(why) => {
+                    let said = await c.say(error_line(why, ""))
+                    false
+                }
+            }
+            _ => false
+        }
+        if !opened {
+            c.close()
+            continue
+        }
+        let sent = await incoming.send(Incoming.Opened(c))
+        k.wake()
+        while true {
+            let r = match await lines.next() {
+                Ok(Some(line)) => if line.trim().len() == 0 { None } else { Some(request_of(line.trim())) }
+                Ok(None) => Some(Request.Close)
+                Err(e) => Some(Request.Close)
+            }
+            if let Some(req) = r {
+                let s = await incoming.send(Incoming.Line(req))
+                k.wake()
+                if let Close = req {
+                    return
+                }
+            }
+        }
+    }
+}
+
+impl Server {
+    // Whether it serves (else the loop never asks it anything).
+    fun serving(self) -> bool {
+        return self.on
+    }
+
+    // A listener of the window's wakes, taken before the loop looks for
+    // the next event: a headless window, whose events end, waits on it for
+    // requests and posts instead of ending the run. None when off, or for a
+    // window that waits by itself.
+    fun bell(self, w: Window) -> Option<Listener> {
+        if !self.on || !w.is_headless() {
+            return None
+        }
+        return match self.waker {
+            Some(k) => Some(k.n.listen())
+            None => None
+        }
+    }
+
+    // The line `line` written to the client.
+    async fun say(var self, line: str) {
+        if let Some(c) = self.conn {
+            match await c.say(line) {
+                Ok(()) => {}
+                Err(_) => { self.conn = None }
+            }
+        }
+    }
+
+    // The connection and the socket closed, a Unix socket's file removed.
+    fun stop(var self) {
+        if let Some(c) = self.conn {
+            c.close()
+        }
+        self.conn = None
+        if let Some(s) = self.socket {
+            s.close()
+        }
+        self.socket = None
+        if self.path.len() > 0 {
+            let r = fs.remove_file(self.path)
+        }
+    }
+
+    // The window woken in `ms` milliseconds, a task of the group `g`: a
+    // wait's time running out ends the loop's wait.
+    async fun wake_in(self, ms: int, g: Group<()>) {
+        if let Some(k) = self.waker {
+            let t = await g.spawn(async () => {
+                await task.sleep(ms)
+                k.wake()
+            })
+        }
+    }
+}
+
+// The time `ms` milliseconds from now, in ns.
+fun after(ms: int) -> int64 {
+    return time.now_ns() + (ms as int64) * 1000000i64
+}
+
+// The driver of the run's runtime `rt` and window `w`: the in-process
+// test driver's actions, done on them.
+fun driver<S: Model<M, D>, M, D>(rt: Runtime<S, M, D>, w: Window) -> TestApp<S, M, D> {
+    let k = rt.env.scale
+    return TestApp { rt: rt, theme: rt.env.theme, face: rt.env.faces.regular, bold_face: rt.env.faces.bold,
+                     width: ((rt.width as float) / k) as int, height: ((rt.height as float) / k) as int, scale: k,
+                     clock_ms: 0i64, win: w }
+}
+
+// The run's state as a request leaves it: the server, the runtime, the
+// window, and whether the run goes on.
+pub struct Served<S, M, D> {
+    server: Server,
+    rt: Runtime<S, M, D>,
+    win: Window,
+    going: bool,
+}
+
+// The requests that wait served, in the group `g` (the run's, where the
+// jobs they ask for start), one at a time: a request waited on first, then
+// the new ones until one must be waited on.
+pub async fun serve<S: Model<M, D>, M, D>(sv: Server, rt: Runtime<S, M, D>, w: Window, g: Group<()>) -> Served<S, M, D> {
+    var st = Served { server: sv, rt: rt, win: w, going: true }
+    let Some(incoming) = sv.incoming else {
+        return st
+    }
+    if st.server.pending.is_some() {
+        st = await check_pending<S, M, D>(st, g)
+    }
+    while st.server.pending.is_none() && st.going {
+        match await incoming.try_recv() {
+            Ok(Opened(c)) => {
+                st.server.conn = Some(c)
+                await st.server.say(hello_answer(st.rt.env.scale, st.win))
+            }
+            Ok(Line(r)) => {
+                st = await take<S, M, D>(st, r, g)
+            }
+            Err(_) => { return st }
+        }
+    }
+    return st
+}
+
+// `hello`'s answer: the protocol and the window.
+fun hello_answer(k: float, w: Window) -> str {
+    return json.to_string(json.obj([("hello", json.obj([("protocol", Json.Int(AUTOMATION_PROTOCOL as int64)),
+                                                         ("windows", json.arr([window_json(k, w)]))]))]))
+}
+
+// A window as `hello` and `windows` give it: its number (lib/ui has one
+// window a run: 0), title, size in points, scale, whether it is headless.
+fun window_json(k: float, w: Window) -> Json {
+    let (pw, ph) = w.size()
+    return json.obj([("id", Json.Int(0i64)), ("title", json.text(w.title())),
+                     ("width", Json.Int((((pw as float) / k) as int) as int64)),
+                     ("height", Json.Int((((ph as float) / k) as int) as int64)), ("scale", Json.Float(k)),
+                     ("headless", Json.Bool(w.is_headless()))])
+}
+
+// The frame that follows, painted and shown when anything changed; the
+// jobs the request asked for started.
+async fun painted<S: Model<M, D>, M, D>(start: Served<S, M, D>, g: Group<()>) -> Served<S, M, D> {
+    var st = start
+    let n = await st.rt.drain()
+    await st.rt.start_jobs(g)
+    st.rt.tick(st.win.now())
+    if st.rt.dirty() {
+        let (img, rs) = st.rt.frame()
+        if rs.len() > 0 {
+            let shown = st.win.present(img, rs)
+        }
+    }
+    return st
+}
+
+// The semantic tree now.
+fun nodes_now<S: Model<M, D>, M, D>(st: Served<S, M, D>) -> (Served<S, M, D>, [Semantic]) {
+    var s = st
+    if s.rt.stale() {
+        s.rt.rebuild()
+    }
+    let ns = semantics_of(s.rt.nodes, s.rt.ui)
+    return (s, ns)
+}
+
+// The request `r` taken: done and answered, or kept to be waited on.
+async fun take<S: Model<M, D>, M, D>(start: Served<S, M, D>, r: Request, g: Group<()>) -> Served<S, M, D> {
+    var st = start
+    match r {
+        Bad(why) => { await st.server.say(error_line(why, "")) }
+        Close => {
+            await st.server.say(OK_LINE)
+            st.going = false
+        }
+        Windows => {
+            let line = json.to_string(json.obj([("windows", json.arr([window_json(st.rt.env.scale, st.win)]))]))
+            await st.server.say(line)
+        }
+        Find(q) => {
+            let (s, ns) = nodes_now(st)
+            st = s
+            var found: [Semantic] = []
+            for i in matches(q, ns) {
+                found.push(ns[i])
+            }
+            await st.server.say(json.to_string(json.obj([("found", nodes_json(found))])))
+        }
+        Old(cs) => { st = await take_old<S, M, D>(st, cs, g) }
+        Screenshot => {
+            st = await painted(st, g)
+            match st.win.screenshot() {
+                Ok(img) => { await st.server.say(frame_line(img, image.rect(0, 0, img.width, img.height), st.rt.env.scale)) }
+                Err(e) => { await st.server.say(error_line(f"no screenshot: {e}", "")) }
+            }
+        }
+        Settle(ms) => {
+            st.server.pending = Some(Pending.Settling(after(ms)))
+            await st.server.wake_in(ms, g)
+            st = await check_pending(st, g)
+        }
+        Wait(q, gone, ms) => {
+            st.server.pending = Some(Pending.Waiting(q, gone, after(ms)))
+            await st.server.wake_in(ms, g)
+            st = await check_pending(st, g)
+        }
+        Advance(ms) => {
+            if st.win.is_headless() {
+                // a headless window's clock is virtual: moved on at once
+                st.win.advance((ms as int64) * 1000000i64)
+                st = await painted(st, g)
+                await st.server.say(OK_LINE)
+            } else {
+                st.server.pending = Some(Pending.Advancing(after(ms)))
+                await st.server.wake_in(ms, g)
+            }
+        }
+        _ => { st = await act<S, M, D>(st, r, g) }
+    }
+    return st
+}
+
+// Protocol 1's commands done: events through the driver, as `ui.test`
+// sends them; a size, a theme, the tree; `{"ok":true}` after the frame.
+async fun take_old<S: Model<M, D>, M, D>(start: Served<S, M, D>, cs: [Command], g: Group<()>) -> Served<S, M, D> {
+    var st = start
+    for c in cs {
+        match c {
+            Input(e) => {
+                var app = driver(st.rt, st.win)
+                await app.send(scaled(e, st.rt.env.scale))
+                st.rt = app.rt
+                st.win = app.win
+            }
+            Resize(pw, ph, given) => {
+                if !st.win.is_headless() {
+                    await st.server.say(error_line("a real window is resized by its user", ""))
+                    return st
+                }
+                let k = if given > 0.0 { given } else { st.rt.env.scale }
+                st.win.inject(Event.Resize(pixels(pw, k), pixels(ph, k), k))
+                while let Some(e) = await st.win.next_event() {
+                    match e {
+                        Resize(_, _, _) => { await st.rt.event(e) }
+                        _ => {}
+                    }
+                }
+            }
+            Retheme(t) => {
+                st.rt.env.theme = t
+                st.rt.painter = painter_for(st.rt.width, st.rt.height, st.rt.env.scale, st.rt.env.faces, t.color(Color.Window))
+                st.rt.full = true
+                st.rt.look_dirty = true
+            }
+            Tree => {
+                st = await painted(st, g)
+                let (s, ns) = nodes_now(st)
+                st = s
+                await st.server.say(tree_line(ns))
+                return st
+            }
+            Redraw => { st.rt.full = true }
+            Quit => { st.going = false }
+        }
+    }
+    st = await painted(st, g)
+    await st.server.say(OK_LINE)
+    return st
+}
+
+// The element `q` finds, if it is exactly one: "" then, else the error's
+// line (with the tree).
+fun one_of(q: Query, ns: [Semantic]) -> str {
+    let n = matches(q, ns).len()
+    if n == 1 {
+        return ""
+    }
+    return error_line(f"{q} matches {n} elements, not one", tree_text(ns))
+}
+
+// One of the in-process driver's actions done by `TestApp`'s method on the
+// run's runtime and window, its queries checked first (an action whose
+// query doesn't find exactly one element does nothing).
+async fun act<S: Model<M, D>, M, D>(start: Served<S, M, D>, r: Request, g: Group<()>) -> Served<S, M, D> {
+    let (s0, ns) = nodes_now(start)
+    var st = s0
+    let qs = match r {
+        Act(_, q) => [q]
+        TypeInto(q, _) => [q]
+        Scroll(q, _, _) => [q]
+        Drag(a, b) => [a, b]
+        _ => []
+    }
+    for q in qs {
+        let wrong = one_of(q, ns)
+        if wrong.len() > 0 {
+            await st.server.say(wrong)
+            return st
+        }
+    }
+    var app = driver(st.rt, st.win)
+    match r {
+        Act(name, q) => {
+            match name {
+                "press" => { await app.press(q) }
+                "double_click" => { await app.double_click(q) }
+                "triple_click" => { await app.triple_click(q) }
+                "secondary_press" => { await app.secondary_press(q) }
+                "hover" => { await app.hover(q) }
+                "press_and_hold" => { await app.press_and_hold(q) }
+                _ => {}
+            }
+        }
+        TypeInto(q, t) => { await app.type_into(q, t) }
+        Scroll(q, dx, dy) => { await app.scroll(q, dx, dy) }
+        Drag(a, b) => { await app.drag(a, b) }
+        Release => { await app.release() }
+        _ => {}
+    }
+    st.rt = app.rt
+    st.win = app.win
+    st = await painted(st, g)
+    await st.server.say(OK_LINE)
+    return st
+}
+
+// The request waited on, answered if it is done or its time ran out.
+async fun check_pending<S: Model<M, D>, M, D>(start: Served<S, M, D>, g: Group<()>) -> Served<S, M, D> {
+    var st = await painted(start, g)
+    let Some(p) = st.server.pending else {
+        return st
+    }
+    let now = time.now_ns()
+    match p {
+        Settling(by) => {
+            let jobs = st.rt.running.len()
+            if jobs == 0 && !st.rt.dirty() {
+                st.server.pending = None
+                await st.server.say("{\"settled\":true}")
+            } else if now >= by {
+                st.server.pending = None
+                await st.server.say(f"{{\"settled\":false,\"jobs\":{jobs}}}")
+            }
+        }
+        Waiting(q, gone, by) => {
+            let (s, ns) = nodes_now(st)
+            st = s
+            let found = matches(q, ns)
+            if (found.len() > 0) != gone {
+                st.server.pending = None
+                var nodes: [Semantic] = []
+                for i in found {
+                    nodes.push(ns[i])
+                }
+                await st.server.say(json.to_string(json.obj([("found", nodes_json(nodes))])))
+            } else if now >= by {
+                st.server.pending = None
+                let what = if gone { f"{q} still matches {found.len()} elements" } else { f"{q} matches nothing" }
+                await st.server.say(error_line(f"{what} after the wait's time", tree_text(ns)))
+            }
+        }
+        Advancing(by) => {
+            if now >= by {
+                st.server.pending = None
+                st = await painted(st, g)
+                await st.server.say(OK_LINE)
+            }
+        }
+    }
+    return st
+}
