@@ -2333,6 +2333,14 @@ impl Parser {
                     let name = self.expect(TokenKind.IDENT, "field name or tuple index after '.'").lexeme
                     expr = self.mk_expr_at(st, dot.line, dot.column, ExprKind.GetField(expr, name))
                     self.chained(dot)
+                    // `x.on_tap { … }`: a method called with only a trailing
+                    // block, its parentheses left out as a name's may be
+                    // (D320); never in a condition, where `{` is the body's
+                    if self.block_arg_ahead(true) {
+                        let b = self.block_arg()
+                        expr = self.mk_expr_at(st, dot.line, dot.column, ExprKind.Call(expr, [b], []))
+                        self.chained_by(dot, CALL_WEIGHT)
+                    }
                 }
             } else if self.check(TokenKind.QUESTION) {
                 let q = self.advance()
@@ -3351,6 +3359,14 @@ pub fun view_state_name(view: str) -> str {
     return view + "$State"
 }
 
+// The name a view's body and helpers take the view's parameter `p` by
+// (bound again to `p` in them): no program spells it, no code can shadow
+// it, and it is none of the lowering's own (`%s`, the slot's binding).
+#test("s")["%_s"]
+pub fun hidden_param(p: str) -> str {
+    return "%_" + p
+}
+
 // Whether `xs` holds `s`.
 #test(["a", "b"], "b")[true]
 #test(["a"], "c")[false]
@@ -3689,7 +3705,7 @@ impl Parser {
                 Some(t) => Some(self.retyped(t)),
                 None => None,
             }
-            out.push(Param { line: p.line, col: p.col, sp: p.sp, name: "%" + p.name, ty: ty, default: None })
+            out.push(Param { line: p.line, col: p.col, sp: p.sp, name: hidden_param(p.name), ty: ty, default: None })
         }
         match state_type {
             Some(t) => { out.push(Param { line: kw.line, col: kw.column, sp: t.sp, name: "%s", ty: Some(self.retyped(t)), default: None }) },
@@ -3704,7 +3720,7 @@ impl Parser {
     fun view_part_lets(var self, params: [Param], states: [StateField]) -> [Stmt] {
         var out: [Stmt] = []
         for p in params {
-            let v = self.v_name(p.line, p.col, p.sp, "%" + p.name)
+            let v = self.v_name(p.line, p.col, p.sp, hidden_param(p.name))
             out.push(self.v_stmt(p.line, p.col, p.sp, StmtKind.VarDecl("let", p.name, None, v)))
         }
         for s in states {
@@ -3812,7 +3828,7 @@ impl Parser {
             var plain: [Stmt] = []
             for p in params {
                 let v = self.v_name(p.line, p.col, p.sp, p.name)
-                plain.push(self.v_stmt(p.line, p.col, p.sp, StmtKind.VarDecl("let", "%" + p.name, None, v)))
+                plain.push(self.v_stmt(p.line, p.col, p.sp, StmtKind.VarDecl("let", hidden_param(p.name), None, v)))
             }
             for st in self.body_returns(body) { plain.push(st) }
             main_block = Block { line: body.line, col: body.col, sp: body.sp, stmts: plain }
@@ -3888,7 +3904,7 @@ impl Parser {
     // The arguments every helper of the view `v` takes first.
     fun view_args(var self, v: ViewScope, at: Expr) -> [Expr] {
         var out: [Expr] = []
-        for p in v.params { out.push(self.v_name(at.line, at.col, at.sp, "%" + p)) }
+        for p in v.params { out.push(self.v_name(at.line, at.col, at.sp, hidden_param(p))) }
         if v.states.len() > 0 { out.push(self.v_name(at.line, at.col, at.sp, "%s")) }
         return out
     }

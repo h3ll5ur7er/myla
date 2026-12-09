@@ -229,7 +229,12 @@ fun view_keyword_at(real: [Placed], i: int32) -> bool {
     if n == "state" { return first && next == TokenKind.IDENT && (after == TokenKind.ASSIGN || after == TokenKind.COLON) }
     if n == "body" { return first && same && next == TokenKind.LBRACE }
     if n == "key" { return first && same && (next == TokenKind.IDENT || next == TokenKind.LPAREN || next == TokenKind.STRING || next == TokenKind.INT || next == TokenKind.SELF) }
-    return same && next == TokenKind.LBRACE && (i == 0 || real[i - 1].tok.kind != TokenKind.DOT)
+    // (`if action {`: a condition's name, whose `{` is the body's)
+    if i > 0 {
+        let p = real[i - 1].tok.kind
+        if p == TokenKind.DOT || p == TokenKind.IF || p == TokenKind.WHILE || p == TokenKind.MATCH || p == TokenKind.IN || p == TokenKind.AND || p == TokenKind.OR || p == TokenKind.BANG { return false }
+    }
+    return same && next == TokenKind.LBRACE
 }
 
 fun is_upper(s: str) -> bool {

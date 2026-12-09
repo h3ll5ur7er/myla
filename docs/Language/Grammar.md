@@ -165,7 +165,8 @@ unary       = ( "-" | "!" | "~" ) unary | "await" unary
               (* the parser also lets a suffix follow a lambda whose body
                  can't take it, as in (x) => x as T [0]; write ((x) => …)[0] *)
 postfix     = primary ( "(" call_args? ")" trailing_block? | "[" NL* index_part NL* "]"
-                      | CONT_NL? "." member | "?" )* ;
+                      | CONT_NL? "." member | CONT_NL? "." IDENT trailing_block
+                      | "?" )* ;   (* x.on_tap { … }: a method with only a trailing block, D320, D421 *)
 member      = IDENT | TUPLE_INDEX | generic_call ;
 call_args   = NL+ | NL* call_arg NL* ( "," NL* call_arg NL* )* ( "," NL* )? ;
 call_arg    = "_" | IDENT ":" expression | expression ;
