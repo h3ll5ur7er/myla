@@ -51,7 +51,7 @@ pub fun app_dirty(file: str, mode: editor.Mode) -> App {
 
 // Unsaved edits and the file changed on disk meanwhile (the banner's
 // comparison is its own, so it shows closed here: the picture test opens
-// it with `set_local`).
+// it with `set_state`).
 pub fun app_conflict() -> App {
     var a = app_dirty("tasks/Board/DEMO-4.md", editor.Mode.Source)
     a.pane.editor.theirs = Some(a.pane.editor.base + "Someone else's line.\n")
@@ -66,7 +66,7 @@ pub fun app_asking() -> App {
 }
 
 // The new-task dialog (its form is its own, so it shows blank here: the
-// picture test fills it in with `set_local`).
+// picture test fills it in with `set_state`).
 pub fun app_new_task() -> App {
     var a = app_editing("tasks/Board/DEMO-4.md", editor.Mode.Rendered)
     a.new_file = new_file.closed_form(a.settings.types, ["Board", "Editor"])

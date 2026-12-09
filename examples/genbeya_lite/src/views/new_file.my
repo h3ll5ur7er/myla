@@ -4,11 +4,11 @@
 // or not, the board's types and epics, why the last Create failed) and of
 // two requests: `create(form)`, which the app checks (`asked`) and carries
 // out (the core makes the file's name and text, the store writes it,
-// never over another), and `cancel`. The form is a slot of the dialog's
-// own (MYLA-1476): blank each time it opens.
+// never over another), and `cancel`. The form is the dialog's own, a
+// view's state (MYLA-1540): blank each time it opens.
 
 import ui
-from ui import View, Action, Binding, vstack, hstack, text, spacer, button, picker, menu_picker, text_field, local
+from ui import View, Action, Binding, vstack, hstack, text, spacer, button, picker, menu_picker, text_field
 from core.edit import NewTask
 from views.fields import PRIORITIES, shown_value, written_value
 
@@ -78,55 +78,32 @@ impl Dialog {
 
 // The dialog's content: the app presents it (`.dialog`) while `kind` is
 // Some, so its form starts blank each time.
-pub fun dialog_view(d: Dialog, create: (NewTask) -> Action, cancel: Action) -> View {
-    // SEAM (MYLA-1500): an overlay names its content's root after its
-    // kind, which hides a slot there from `app.local`: a stack around it
-    return vstack {
-        local("form", blank()) { (f) => d.form(f, create, cancel) }
-    }
-}
+pub view dialog_view(d: Dialog, create: (NewTask) -> Action, cancel: Action) {
+    // the form: a task's title, type, priority and epic, a page's title
+    state form = blank()
 
-impl Dialog {
-    fun form(self, form: Binding<NewTask>, create_with: (NewTask) -> Action, cancel: Action) -> View {
-        let task = self.kind == Some(Kind.Task)
-        let f = form.value
-        let create = create_with(f)
-        return vstack(spacing: 10, alignment: .Leading) {
+    body {
+        let task = d.kind == Some(Kind.Task)
+        vstack(spacing: 10, alignment: .Leading) {
             text(if task { "New task" } else { "New page" })
                 .font(.Headline)
-            text_field("Title", form.map<str>((x) => x.title, (t, x) => {
-                var n = x
-                n.title = t
-                return n
-            }))
+            text_field("Title", $form.title)
                 .id("new-title")
-                .shortcut("enter", create)
+                .shortcut("enter", create(form))
                 .frame(width: 360)
             if task {
-                row("Type", picker("", form.map<str>((x) => shown_value(x.type), (t, x) => {
-                    var n = x
-                    n.type = written_value(t)
-                    return n
-                }), ["none"].concat(self.types), (s) => s)
+                row("Type", picker("", Binding { value: shown_value(form.type), set: (x: str) => action { form.type = written_value(x) } }, ["none"].concat(d.types), (s) => s)
                     .picker_style(menu_picker)
                     .id("new-type"))
-                row("Priority", picker("", form.map<str>((x) => shown_value(x.priority), (p, x) => {
-                    var n = x
-                    n.priority = written_value(p)
-                    return n
-                }), ["none"].concat(PRIORITIES.split(",")), (s) => s)
+                row("Priority", picker("", Binding { value: shown_value(form.priority), set: (p: str) => action { form.priority = written_value(p) } }, ["none"].concat(PRIORITIES.split(",")), (s) => s)
                     .picker_style(menu_picker)
                     .id("new-priority"))
-                row("Epic", picker("", form.map<str>((x) => if x.epic.len() > 0 { x.epic } else { "(no epic)" }, (e, x) => {
-                    var n = x
-                    n.epic = if e == "(no epic)" { "" } else { e }
-                    return n
-                }), ["(no epic)"].concat(self.epics), (s) => s)
+                row("Epic", picker("", Binding { value: if form.epic.len() > 0 { form.epic } else { "(no epic)" }, set: (e: str) => action { form.epic = if e == "(no epic)" { "" } else { e } } }, ["(no epic)"].concat(d.epics), (s) => s)
                     .picker_style(menu_picker)
                     .id("new-epic"))
             }
-            if self.error.len() > 0 {
-                text(self.error)
+            if d.error.len() > 0 {
+                text(d.error)
                     .font(.Caption)
                     .foreground(.Danger)
                     .id("new-error")
@@ -134,11 +111,9 @@ impl Dialog {
             hstack(spacing: 8) {
                 spacer()
                 button("Cancel", cancel)
-
                     .button_style(ui.bordered)
                     .id("new-cancel")
-                button("Create", create)
-
+                button("Create", create(form))
                     .button_style(ui.prominent)
                     .id("new-create")
             }

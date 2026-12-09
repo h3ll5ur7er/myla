@@ -60,8 +60,8 @@ async fun source_beside_rendering_unsaved() {
 async fun the_banner_of_a_file_changed_on_disk() {
     if wanted() {
         var t = await window(app_conflict(), false)
-        // the comparison open: the banner's own state (a slot)
-        t.set_local(ui.by.id("conflict"), "comparing", true)
+        // the comparison open: the banner's own state (D423)
+        t.set_state(ui.by.id("conflict"), "comparing", true)
         t.expect_picture(pinned("edit_conflict"))
     }
 }
@@ -78,8 +78,8 @@ async fun the_question_before_leaving() {
 async fun the_new_task_dialog() {
     if wanted() {
         var t = await window(app_new_task(), true)
-        // half filled in: the form is the dialog's own (a slot)
-        t.set_local(ui.by.id("new-title"), "form", NewTask { title: "Fold the wiki's tree", type: "", priority: "high", epic: "Editor" })
+        // half filled in: the form is the dialog's own state (D423)
+        t.set_state(ui.by.id("new-title"), "form", NewTask { title: "Fold the wiki's tree", type: "", priority: "high", epic: "Editor" })
         t.expect_picture(pinned("edit_new_task_dark"))
 
     }

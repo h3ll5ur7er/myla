@@ -1,9 +1,9 @@
 // Views without a model of their own (D394: a component without jobs is
-// a function of its data, its requests and its slots), hosted as models
-// for the driver and the previews: `Still` shows a view and changes
-// nothing (its slots still work: they are the element tree's), `Asking`
-// builds its view with a context whose messages are texts and keeps them,
-// so a test sees what the view asked for.
+// a function of its data, its requests and its own state), hosted as
+// models for the driver and the previews: `Still` shows a view and changes
+// nothing (a view's own state still works: it is the element tree's),
+// `Asking` builds its view with a context whose messages are texts and
+// keeps them, so a test sees what the view asked for.
 
 import ui
 from ui import Model, Context, Job, View

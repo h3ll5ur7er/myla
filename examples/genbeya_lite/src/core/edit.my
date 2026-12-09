@@ -108,8 +108,8 @@ fun sample_board() -> Settings {
                       statuses: ["todo", "done"], hidden: [], types: [] }
 }
 
-// What a new task is made of: the dialog's answers (the form a slot of
-// the dialog keeps, so Json too).
+// What a new task is made of: the dialog's answers (the form is the
+// dialog view's state, so Json too).
 #derive(Eq, Json)
 pub struct NewTask {
     title: str,
