@@ -15,7 +15,7 @@ import std.fs as fs
 import std.path as path
 import std.task as task
 import ui
-from ui import Model, Context, Job, View, Color, Binding, INFINITY, vstack, hstack, text, spacer, button, picker, menu_picker, circle, markdown, text_editor, constant, split, local
+from ui import Model, Context, Job, View, Action, Color, INFINITY, vstack, hstack, text, spacer, button, picker, menu_picker, circle, markdown, text_editor, constant, split
 from core.body import Shown, shown_of, file_line, marked
 from core.task import tick, box_of
 from core.frontmatter import lines_of
@@ -64,7 +64,7 @@ pub struct State {
     rendered: Shown,
     mode: Mode,
     // the file's text on disk when it changed under unsaved changes (the
-    // banner's comparison of the two is its own, a slot: MYLA-1476)
+    // banner's comparison of the two is its own, `conflict_view`'s state)
     theirs: Option<str>,
     // how many edits there were: a pause is the last edit's or nothing
     edits: int,
@@ -312,15 +312,7 @@ impl Model<Msg, ()> for State {
             self.toolbar(cx)
             if let Some(t) = self.theirs {
                 // gone with the banner: the next conflict starts closed
-                let mine = self.source
-                local("comparing", false) { (c) =>
-                    vstack(spacing: 6, alignment: .Leading) {
-                        banner(c, cx)
-                        if c.value {
-                            side_by_side(mine, t)
-                        }
-                    }
-                }
+                conflict_view(self.source, t, cx.send(.Theirs), cx.send(.Mine))
             }
             match self.mode {
                 Rendered => self.rendering(cx)
@@ -407,28 +399,38 @@ pub fun unsaved_mark() -> View {
         .tooltip("Unsaved changes")
 }
 
-// The banner of a file changed on disk under unsaved changes; whether the
-// two texts are compared is its own.
-fun banner(comparing: Binding<bool>, cx: Context<Msg, ()>) -> View {
-    return vstack(spacing: 6, alignment: .Leading) {
-        text("The file changed on disk since you began editing: whose text is kept?")
-            .font(.Callout)
-        hstack(spacing: 8) {
-            button(if comparing.value { "Hide" } else { "Compare" }, comparing.set(!comparing.value))
+// The banner of a file changed on disk under unsaved changes (`mine`, the
+// source; `theirs`, the file on disk), whose two answers are `reload` and
+// `keep`, and the texts side by side while they are compared: whether
+// they are is the view's own (MYLA-1540).
+view conflict_view(mine: str, theirs: str, reload: Action, keep: Action) {
+    state comparing = false
 
-                .id("compare")
-            spacer()
-            button("Reload theirs", cx.send(.Theirs))
-                .id("theirs")
-            button("Keep mine", cx.send(.Mine))
-                .id("mine")
+    body {
+        vstack(spacing: 6, alignment: .Leading) {
+            vstack(spacing: 6, alignment: .Leading) {
+                text("The file changed on disk since you began editing: whose text is kept?")
+                    .font(.Callout)
+                hstack(spacing: 8) {
+                    button(if comparing { "Hide" } else { "Compare" }) { comparing = !comparing }
+                        .id("compare")
+                    spacer()
+                    button("Reload theirs", reload)
+                        .id("theirs")
+                    button("Keep mine", keep)
+                        .id("mine")
+                }
+                .button_style(ui.bordered)
+            }
+            .padding(h: 10, v: 6)
+            .background(Color.Rgba(240, 160, 0, 48))
+            .corner_radius(6)
+            .id("conflict")
+            if comparing {
+                side_by_side(mine, theirs)
+            }
         }
-        .button_style(ui.bordered)
     }
-    .padding(h: 10, v: 6)
-    .background(Color.Rgba(240, 160, 0, 48))
-    .corner_radius(6)
-    .id("conflict")
 }
 
 // The two texts beside each other, read only.

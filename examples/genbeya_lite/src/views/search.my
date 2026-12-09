@@ -2,14 +2,14 @@
 // each with its id or path, its title and the line the text was found on.
 // The arrows move the selection (from the field too), Enter or a click
 // opens it. A function (D394, MYLA-1479): the query and the hits are the
-// app's (its search job finds them, `Results`); the hit picked is a slot
-// of the list's own (MYLA-1476), the best hit until the user picks
-// another, kept by the query (a new query starts with the best hit
-// again); a new query and opening a hit are requests it is given (the app
-// runs the search job and goes where a hit leads).
+// app's (its search job finds them, `Results`); the hit picked is the
+// list's own, the state of a view (`hits_view`, MYLA-1540), the best hit
+// until the user picks another, keyed by the query (a new query starts
+// with the best hit again); a new query and opening a hit are requests it
+// is given (the app runs the search job and goes where a hit leads).
 
 import ui
-from ui import View, Action, Color, Binding, INFINITY, vstack, hstack, text, spacer, text_field, list, empty, local
+from ui import View, Action, Color, Binding, INFINITY, vstack, hstack, text, spacer, text_field, list, empty
 from core.search import Hit, ranked
 from views.card import chip
 
@@ -73,7 +73,6 @@ pub fun search_view(r: Results, query: (str) -> Action, open: (str) -> Action) -
     let pages = r.hits.len() - tasks
     let found = f"{counted(tasks, "task")}, {counted(pages, "page")}"
     let status = if r.query.trim().len() == 0 { "Type to search the tasks and the wiki" } else if r.done { found } else { f"Searching… {found} so far" }
-    let hits = r.hits
     return vstack(spacing: 8, alignment: .Leading) {
         text_field("Search tasks and pages", Binding { value: r.query, set: query })
             .id("search-field")
@@ -83,27 +82,30 @@ pub fun search_view(r: Results, query: (str) -> Action, open: (str) -> Action) -
             .id("search-status")
         // the arrows move the selection from the field too, Enter opens
         // it: a shortcut is the window's
-        local("picked", "") { (p) =>
-            hits_view(hits, p, open)
-        }
-        .key(r.query)
+        hits_view(r.hits, open)
+            .key(r.query)
     }
     .padding(12)
 }
 
-// The hits as a list, the selection `picked`'s (`selected_of`).
-fun hits_view(hits: [Hit], picked: Binding<str>, open: (str) -> Action) -> View {
-    let sel = selected_of(hits, picked.value)
-    return ui.with_env((e) => list(hits, row_key) { (h) => hit_row(h, row_key(h) == sel, open(row_key(h))) }
-        .row_height(hit_height(e))
-        .selection(Binding { value: sel, set: picked.set })
-        .id("search-hits"))
-        .shortcut("down", picked.set(stepped(hits, sel, 1)))
-        .shortcut("up", picked.set(stepped(hits, sel, -1)))
-        .shortcut("enter", open(sel))
+// The hits as a list; the selection is the hit picked while it is among
+// them, else the best (`selected_of`).
+view hits_view(hits: [Hit], open: (str) -> Action) {
+    // the row key picked, "" for none
+    state picked = ""
+
+    body {
+        let sel = selected_of(hits, picked)
+        ui.with_env((e) => list(hits, row_key) { (h) => hit_row(h, row_key(h) == sel, open(row_key(h))) }
+            .row_height(hit_height(e))
+            // not `$picked`: the list shows `sel`, which falls back to the best
+            .selection(Binding { value: sel, set: (k: str) => action { picked = k } })
+            .id("search-hits"))
+            .shortcut("down") { picked = stepped(hits, sel, 1) }
+            .shortcut("up") { picked = stepped(hits, sel, -1) }
+            .shortcut("enter", open(sel))
+    }
 }
-
-
 
 // `n` of `word`, in the plural but for one.
 #test(1, "page")["1 page"]

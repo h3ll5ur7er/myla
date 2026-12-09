@@ -517,7 +517,7 @@ async fun main() {
 
 `map` makes the child's context post through the parent's (`Context.relay`, a closure: the parent's poster with `wrap` applied), so the nesting goes as deep as wanted (the example's app holds a board that holds its columns: `Msg.Board(board.Msg.Column(i, column.Msg.Select(key)))`). A child's jobs are the parent's jobs: their answers come back wrapped. `tests/ui/component_test.my` tests actions, bindings, jobs and senders through `map`.
 
-**A component without jobs is a function** (D394, [[MYLA-1479]]): of its data, its requests as `(T) -> Action` parameters and its own state as slots. Genbeya Lite's filter bar, findings panel, search, new-file dialog, task fields, sidebar, columns, board, wiki tree and the task pane's shell are written so; only the two editors (the task pane's and the wiki page's), which run jobs, stay models. The parent passes what the view shows and builds each request from a message of its own:
+**A component without jobs is a function** (D394, [[MYLA-1479]]): of its data, its requests as `(T) -> Action` parameters and its own state as slots (declared as a `view`'s `state` since D419: Genbeya Lite's fields, search hits, new-file form and conflict banner, [[MYLA-1540]]). Genbeya Lite's filter bar, findings panel, search, new-file dialog, task fields, sidebar, columns, board, wiki tree and the task pane's shell are written so; only the two editors (the task pane's and the wiki page's), which run jobs, stay models. The parent passes what the view shows and builds each request from a message of its own:
 
 ```myla fragment
 // the view: its data, a binding for what the program may set, its requests
