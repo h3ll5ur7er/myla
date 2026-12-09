@@ -1,0 +1,585 @@
+// The automation server's client (MYLA-1282, MYLA-1551; docs/Architecture/UI.md,
+// "The automation server"): a program started in a process of its own
+// and driven through its automation server (`automation.my`) with the
+// in-process driver's calls, so an end-to-end test reads like a `ui.test`
+// one:
+//
+//     var app = await ui.launch(program, ["show"]).expect("the program starts")
+//     await app.press(by.label("+"))
+//     expect_eq(await app.tree(), "...")
+//     let end = await app.close()
+//
+// `launch` starts the program with `MYLA_UI_AUTOMATION=127.0.0.1:0`, a
+// fresh token (`MYLA_UI_AUTOMATION_TOKEN`) and, unless a real window is
+// asked for, `MYLA_WINDOW=headless`; it reads the program's stderr up to
+// the line saying where the server listens, connects and says `hello`.
+// Each call is one request and its one answer. A call that fails (the
+// program gone, an answer late, an element not found) kills the program
+// first, then fails the test with the program's stderr in the message;
+// the program also ends by itself when the connection does, so a test
+// process that dies takes its program with it.
+
+import std.task as task
+import std.time as time
+import std.net as net
+import std.json as json
+import std.bytes as bytes
+import std.process as process
+import std.io as io
+import std.png as png
+import std.uuid as uuid
+import std.encoding as encoding
+import std.test as stdtest
+import std.image as image
+from std.json import Json
+from std.process import Child, ChildStderr, ChildStdout, Stdio, ExitStatus
+from std.io import Read, Pollable
+from std.window import Key, Modifiers, no_modifiers, key_name
+from std.image import Image8, Layout
+from .by import Query, query_json, matches
+from .events import Semantic, tree_text
+from .host import nodes_of
+from .automation import ANNOUNCE, AUTOMATION_PROTOCOL
+from .test import check_picture
+
+// A program driven through its automation server (`launch`). Its fields
+// are internal. Keep one and call its methods (`var app`): a copy reaches
+// the same program, but each copy keeps its own place in the answers.
+pub struct RemoteApp {
+    priv child: Child,
+    priv conn: net.TcpStream,
+    priv lines: net.LineReader,
+    priv err: io.Buffered<ChildStderr>,
+    priv out: io.Buffered<ChildStdout>,
+    // what the program wrote on stderr and stdout so far
+    priv said: str,
+    priv printed: str,
+    priv width: int,
+    priv height: int,
+    priv scale: float,
+    // how long an answer may take, in milliseconds
+    priv patience: int,
+    priv done: bool,
+}
+
+// The program `program` started with the arguments `args` (and the
+// environment variables `env` beside the server's) and connected to: a
+// headless window unless `window`, a minute to start in and `answer_ms`
+// for each answer. Why not when it doesn't start, says it can't be served
+// (on wasm32, where there are no sockets), or doesn't answer; the program
+// is ended then.
+pub async fun launch(program: str, args: [str], env: [(str, str)] = [], window: bool = false, answer_ms: int = 30000) -> Result<RemoteApp, str> {
+    let token = f"{uuid.v4()}"
+    var cmd = process.command(program).args(args).env("MYLA_UI_AUTOMATION", "127.0.0.1:0").env("MYLA_UI_AUTOMATION_TOKEN", token)
+    if !window {
+        cmd = cmd.env("MYLA_WINDOW", "headless")
+    }
+    for (name, value) in env {
+        cmd = cmd.env(name, value)
+    }
+    cmd = cmd.stdin_from(Stdio.Null).stdout_from(Stdio.Piped).stderr_from(Stdio.Piped)
+    var child = match cmd.spawn() {
+        Ok(c) => c
+        Err(e) => { return Err(f"{program} doesn't start: {e}") }
+    }
+    let Some(stderr) = child.take_stderr() else {
+        return ended(child, "", "no stderr to read")
+    }
+    let Some(stdout) = child.take_stdout() else {
+        return ended(child, "", "no stdout to read")
+    }
+    let reader = io.buffered(stderr)
+    let heard = await task.timeout(60000, async () => await announced(reader))
+    let Some((err, said, where)) = heard else {
+        return ended(child, "", "no line from the automation server in 60 s")
+    }
+    let addr_text = match where {
+        Ok(a) => a
+        Err(why) => { return ended(child, said, why) }
+    }
+    let Ok(addr) = net.parse_addr(addr_text) else {
+        return ended(child, said, f"the server listens on '{addr_text}', which isn't an address")
+    }
+    let conn = match await net.connect_async(addr) {
+        Ok(c) => c
+        Err(e) => { return ended(child, said, f"no connection to {addr}: {e}") }
+    }
+    var app = RemoteApp { child: child, conn: conn, lines: net.line_reader(conn), err: err, out: io.buffered(stdout),
+                          said: said, printed: "", width: 0, height: 0, scale: 1.0, patience: answer_ms, done: false }
+    let hello = json.obj([("hello", json.obj([("protocol", Json.Int(AUTOMATION_PROTOCOL as int64)), ("token", json.text(token))]))])
+    match await app.ask(hello) {
+        Ok(j) => {
+            if let Some(Array(ws)) = json.at(j, "hello.windows") {
+                if ws.len() > 0 {
+                    app.width = int_of(ws[0], "width")
+                    app.height = int_of(ws[0], "height")
+                    app.scale = match json.field(ws[0], "scale") {
+                        Some(k) => k.as_float().unwrap_or(1.0)
+                        None => 1.0
+                    }
+                }
+            }
+        }
+        Err(why) => {
+            app.end()
+            return Err(f"{program}'s automation server: {why}{app.stderr_note()}")
+        }
+    }
+    return Ok(app)
+}
+
+// The child killed and reaped, and why it failed, with what it said.
+fun ended(c: Child, said: str, why: str) -> Result<RemoteApp, str> {
+    var child = c
+    let k = child.kill()
+    let w = child.wait()
+    return Err(why + note(said))
+}
+
+// What the program said on stderr, as a note after a failure ("" for
+// nothing): its last 4,000 bytes.
+fun note(said: str) -> str {
+    if said.trim().len() == 0 {
+        return ""
+    }
+    let tail = if said.len() > 4000 { said[said.len() - 4000:] } else { said }
+    return f"\nthe program's stderr:\n{tail}"
+}
+
+// The program's stderr read up to the server's line: the reader, what came
+// before it, and the address the line names, or why there is none (the
+// server isn't served, the stream ended).
+async fun announced(start: io.Buffered<ChildStderr>) -> (io.Buffered<ChildStderr>, str, Result<str, str>) {
+    var r = start
+    var said = StringBuilder()
+    while true {
+        match await r.read_line_async() {
+            Ok(Some(line)) => {
+                if let Some(rest) = line.strip_prefix(ANNOUNCE) {
+                    if let Some(at) = rest.strip_prefix("listening on ") {
+                        return (r, said.build(), Ok(at.trim()))
+                    }
+                    return (r, said.build(), Err(rest.trim()))
+                }
+                said.append(line + "\n", 0, line.len() + 1)
+            }
+            Ok(None) => { return (r, said.build(), Err("the program ended before its automation server listened")) }
+            Err(e) => { return (r, said.build(), Err(f"its stderr: {e}")) }
+        }
+    }
+    unreachable()
+}
+
+// What `r` holds now, taken without waiting (at most `wait_ms` for the
+// first bytes), after `so_far`: the reader again, the text, and whether
+// the stream ended.
+fun taken<R: Read + Pollable>(r: io.Buffered<R>, so_far: str, wait_ms: int) -> (io.Buffered<R>, str, bool) {
+    var b = r
+    var sb = StringBuilder()
+    sb.append(so_far, 0, so_far.len())
+    var ms = wait_ms
+    var ended = false
+    while !ended && b.ready(ms) {
+        ms = 0
+        match b.read(65536) {
+            Ok(chunk) => {
+                if chunk.len() == 0 {
+                    ended = true
+                } else {
+                    let t = bytes.to_str(chunk)
+                    sb.append(t, 0, t.len())
+                }
+            }
+            Err(_) => { ended = true }
+        }
+    }
+    return (b, sb.build(), ended)
+}
+
+// The integer `j` has as `name`, 0 for none.
+fun int_of(j: Json, name: str) -> int {
+    return match json.field(j, name) {
+        Some(v) => v.as_int().unwrap_or(0i64) as int
+        None => 0
+    }
+}
+
+// A key's modifiers as the protocol writes them: `ctrl+shift`, "" for none.
+#test(no_modifiers())[""]
+#test(Modifiers { shift: true, ctrl: true, alt: false, meta: false })["shift+ctrl"]
+fun mods_text(m: Modifiers) -> str {
+    var parts: [str] = []
+    if m.shift {
+        parts.push("shift")
+    }
+    if m.ctrl {
+        parts.push("ctrl")
+    }
+    if m.alt {
+        parts.push("alt")
+    }
+    if m.meta {
+        parts.push("meta")
+    }
+    return parts.join("+")
+}
+
+impl RemoteApp {
+    // What the program wrote on stderr so far (what it said before the
+    // server's line too).
+    fun stderr(var self) -> str {
+        self.hear()
+        return self.said
+    }
+
+    // What the program wrote on stdout so far (all of it once `close`
+    // returned).
+    fun stdout(var self) -> str {
+        self.hear()
+        return self.printed
+    }
+
+    // The window's size in points, as `hello` gave it.
+    fun size(self) -> (int, int) {
+        return (self.width, self.height)
+    }
+
+    // The window's scale.
+    fun scale(self) -> float {
+        return self.scale
+    }
+
+    // What the program's stderr and stdout hold now, taken without
+    // waiting (a program that writes much would otherwise block on a full
+    // pipe).
+    priv fun hear(var self) {
+        let both = self.hear_for(0)
+    }
+
+    // `hear`, waiting up to `ms` for each stream: whether both ended.
+    priv fun hear_for(var self, ms: int) -> bool {
+        let (e, said, err_ended) = taken(self.err, self.said, ms)
+        self.err = e
+        self.said = said
+        let (o, printed, out_ended) = taken(self.out, self.printed, ms)
+        self.out = o
+        self.printed = printed
+        return err_ended && out_ended
+    }
+
+    priv fun stderr_note(var self) -> str {
+        self.hear()
+        return note(self.said)
+    }
+
+    // The program killed and reaped, the connection closed (nothing when
+    // it ended already).
+    priv fun end(var self) {
+        if self.done {
+            return
+        }
+        self.done = true
+        self.hear()
+        let c = self.conn.close()
+        let k = self.child.kill()
+        let w = self.child.wait()
+    }
+
+    // The program ended, then the test failed with `why` and its stderr.
+    priv fun fail(var self, why: str) {
+        self.end()
+        stdtest.fail(why + note(self.said))
+    }
+
+    // The request `req` and its answer, or why there is none: the
+    // server's `error` (with its tree), the connection's end, an answer
+    // late.
+    priv async fun ask(var self, req: Json) -> Result<Json, str> {
+        if self.done {
+            return Err("the program has ended")
+        }
+        let sent = await self.conn.write_async(bytes.from_str(json.to_string(req) + "\n"))
+        if let Err(e) = sent {
+            return Err(f"the request couldn't be sent: {e}")
+        }
+        let lines = self.lines
+        let got = await task.timeout(self.patience, async () => {
+            var r = lines
+            let l = await r.read_line_async()
+            return (r, l)
+        })
+        let Some((r, line)) = got else {
+            return Err(f"no answer in {self.patience} ms to {json.to_string(req)}")
+        }
+        self.lines = r
+        let text = match line {
+            Ok(Some(t)) => t
+            Ok(None) => { return Err("the program closed the connection (it ended)") }
+            Err(e) => { return Err(f"the answer couldn't be read: {e}") }
+        }
+        let j = match json.parse(text) {
+            Ok(v) => v
+            Err(e) => { return Err(f"an answer that isn't JSON: {text}") }
+        }
+        if let Some(e) = json.field(j, "error") {
+            var why = e.as_str().unwrap_or("")
+            if let Some(t) = json.field(j, "tree") {
+                why = why + ", in:\n" + t.as_str().unwrap_or("")
+            }
+            return Err(why)
+        }
+        return Ok(j)
+    }
+
+    // `ask`, a failure failing the test.
+    priv async fun must(var self, req: Json) -> Json {
+        match await self.ask(req) {
+            Ok(j) => { return j }
+            Err(why) => {
+                self.fail(why)
+                return Json.Null
+            }
+        }
+    }
+
+    // --- what the window shows, as `TestApp` has it ----------------------------
+
+    // The semantic tree now.
+    async fun nodes(var self) -> [Semantic] {
+        let j = await self.must(json.obj([("tree", Json.Bool(true))]))
+        return self.nodes_in(j, "tree")
+    }
+
+    priv fun nodes_in(var self, j: Json, name: str) -> [Semantic] {
+        let Some(inner) = json.field(j, name) else {
+            self.fail(f"an answer without '{name}': {json.to_string(j)}")
+            return []
+        }
+        match nodes_of(inner) {
+            Ok(ns) => { return ns }
+            Err(why) => {
+                self.fail(f"a tree that can't be read: {why}")
+                return []
+            }
+        }
+    }
+
+    // The semantic tree as text, a line an element (`TestApp.tree`'s).
+    async fun tree(var self) -> str {
+        return tree_text(await self.nodes())
+    }
+
+    // The elements `q` matches, as the server finds them.
+    async fun find_all(var self, q: Query) -> [Semantic] {
+        let j = await self.must(json.obj([("find", query_json(q))]))
+        return self.nodes_in(j, "found")
+    }
+
+    // How many elements `q` matches.
+    async fun count(var self, q: Query) -> int {
+        return (await self.find_all(q)).len()
+    }
+
+    async fun exists(var self, q: Query) -> bool {
+        return await self.count(q) > 0
+    }
+
+    // The one element `q` matches; a failure, with the tree, for none or
+    // several.
+    async fun find(var self, q: Query) -> Semantic {
+        let found = await self.find_all(q)
+        if found.len() != 1 {
+            let t = await self.tree()
+            self.fail(f"{q} matches {found.len()} elements, not one, in:\n{t}")
+        }
+        return found[0]
+    }
+
+    // --- actions, as `TestApp` does them (the server runs its methods) ----------
+
+    priv async fun act(var self, name: str, q: Query) {
+        let j = await self.must(json.obj([(name, query_json(q))]))
+    }
+
+    // A press and release of the pointer at the centre of the element `q`.
+    async fun press(var self, q: Query) {
+        await self.act("press", q)
+    }
+
+    async fun double_click(var self, q: Query) {
+        await self.act("double_click", q)
+    }
+
+    async fun triple_click(var self, q: Query) {
+        await self.act("triple_click", q)
+    }
+
+    // The secondary button's press and release (a context menu's click).
+    async fun secondary_press(var self, q: Query) {
+        await self.act("secondary_press", q)
+    }
+
+    // The pointer moved over the element `q`.
+    async fun hover(var self, q: Query) {
+        await self.act("hover", q)
+    }
+
+    // The pointer pressed on the element `q` and held (`release` lets go).
+    async fun press_and_hold(var self, q: Query) {
+        await self.act("press_and_hold", q)
+    }
+
+    async fun release(var self) {
+        let j = await self.must(json.obj([("release", Json.Bool(true))]))
+    }
+
+    // The text `s` typed into the element `q`, which is clicked first.
+    async fun type_into(var self, q: Query, s: str) {
+        let j = await self.must(json.obj([("type_into", query_json(q)), ("text", json.text(s))]))
+    }
+
+    // The text `s` typed where the focus is.
+    async fun type_text(var self, s: str) {
+        let j = await self.must(json.obj([("text", json.text(s))]))
+    }
+
+    // A key pressed and released.
+    async fun key(var self, k: Key, mods: Modifiers = no_modifiers()) {
+        let j = await self.must(json.obj([("key", json.text(key_name(k))), ("mods", json.text(mods_text(mods)))]))
+    }
+
+    // A wheel's steps over the element `q`.
+    async fun scroll(var self, q: Query, dx: float, dy: float) {
+        let j = await self.must(json.obj([("scroll", query_json(q)), ("dx", Json.Float(dx)), ("dy", Json.Float(dy))]))
+    }
+
+    // The element `source` dragged to the centre of `to` and dropped there.
+    async fun drag(var self, source: Query, to: Query) {
+        let j = await self.must(json.obj([("drag", query_json(source)), ("to", query_json(to))]))
+    }
+
+    // The window's size in points (a headless window's: a real one is
+    // resized by its user).
+    async fun resize(var self, w: int, h: int) {
+        let j = await self.must(json.obj([("resize", json.obj([("width", Json.Int(w as int64)), ("height", Json.Int(h as int64))]))]))
+        self.width = w
+        self.height = h
+    }
+
+    // The theme `"light"` or `"dark"`.
+    async fun set_theme(var self, name: str) {
+        let j = await self.must(json.obj([("theme", json.text(name))]))
+    }
+
+    // --- time ----------------------------------------------------------------
+
+    // The jobs run and their messages applied until none runs and the
+    // inbox is empty, at most `timeout_ms`: whether that happened (a job
+    // that never ends, a file watcher's, never lets it; `wait_for` waits
+    // for what a test expects to see instead).
+    async fun settle(var self, timeout_ms: int = 5000) -> bool {
+        let j = await self.must(json.obj([("settle", Json.Bool(true)), ("timeout", Json.Int(timeout_ms as int64))]))
+        return match json.field(j, "settled") {
+            Some(b) => b.as_bool().unwrap_or(false)
+            None => false
+        }
+    }
+
+    // The elements `q` matches once it matches any, the frames painted
+    // meanwhile; a failure, with the tree, when it matches none after
+    // `timeout_ms`.
+    async fun wait_for(var self, q: Query, timeout_ms: int = 10000) -> [Semantic] {
+        let j = await self.must(json.obj([("wait", query_json(q)), ("timeout", Json.Int(timeout_ms as int64))]))
+        return self.nodes_in(j, "found")
+    }
+
+    // Once `q` matches nothing; a failure when it still does after
+    // `timeout_ms`.
+    async fun wait_gone(var self, q: Query, timeout_ms: int = 10000) {
+        let j = await self.must(json.obj([("wait", query_json(q)), ("gone", Json.Bool(true)), ("timeout", Json.Int(timeout_ms as int64))]))
+    }
+
+    // The frame clock moved on by `ms`, a frame painted: a headless
+    // window's virtual clock at once (a caret's blink, an animation
+    // follow it), a real window's in real time.
+    async fun advance(var self, ms: int) {
+        let j = await self.must(json.obj([("advance", Json.Int(ms as int64))]))
+    }
+
+    // --- pictures ---------------------------------------------------------------
+
+    // The window's picture now, RGBA, at its scale.
+    async fun picture(var self) -> Image8 {
+        let j = await self.must(json.obj([("screenshot", Json.Bool(true))]))
+        let b64 = match json.at(j, "frame.png") {
+            Some(v) => v.as_str().unwrap_or("")
+            None => ""
+        }
+        let data = match encoding.base64_decode(b64) {
+            Ok(d) => d
+            Err(e) => {
+                self.fail(f"a screenshot that isn't base64: {e}")
+                return image_none()
+            }
+        }
+        return match png.decode(data) {
+            Ok(img) => img.convert(Layout.Rgba)
+            Err(e) => {
+                self.fail(f"a screenshot that isn't a PNG: {e}")
+                image_none()
+            }
+        }
+    }
+
+    // The picture compared with the PNG at `path`, as `TestApp`'s
+    // `expect_picture` compares it (`MYLA_PIN_PICTURES=1` accepts).
+    async fun expect_picture(var self, path: str) {
+        let img = await self.picture()
+        let msg = check_picture(img, path)
+        if msg.len() > 0 {
+            self.fail(msg)
+        }
+    }
+
+    // --- the end ---------------------------------------------------------------
+
+    // The window closed, as its user closes it: the program goes on after
+    // its run and ends; its exit status (-1 when a signal ended it, or it
+    // didn't end within the answer's time and was killed).
+    async fun close(var self) -> int {
+        let j = await self.must(json.obj([("close", Json.Bool(true))]))
+        let c = self.conn.close()
+        // what it writes as it ends read to the streams' ends, so that a
+        // full pipe can't hold it up
+        let until = time.now_ns() + (self.patience as int64) * 1000000i64
+        while !self.hear_for(20) && time.now_ns() < until {
+        }
+        var child = self.child
+        let waited = await task.timeout(self.patience, async () => {
+            var ch = child
+            let st = await ch.wait_async()
+            return st
+        })
+        self.done = true
+        self.hear()
+        return match waited {
+            Some(Ok(Exited(code))) => code
+            Some(_) => -1
+            None => {
+                let k = self.child.kill()
+                let w = self.child.wait()
+                -1
+            }
+        }
+    }
+
+    // The program killed at once (a test's `defer`; nothing when it ended).
+    fun kill(var self) {
+        self.end()
+    }
+}
+
+// A picture of one pixel, for a failure's path that must return one.
+fun image_none() -> Image8 {
+    return image.new<uint8>(1, 1, Layout.Rgba, 0u8)
+}

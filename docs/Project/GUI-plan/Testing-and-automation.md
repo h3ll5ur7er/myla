@@ -76,6 +76,9 @@ fun the_settings_sheet_looks_right() {
 
 ### 5. End to end
 
+> [!NOTE]
+> **Built on 2026-12-09** ([[MYLA-1282]], [[MYLA-1550]] to [[MYLA-1552]]): the server in every program's run, as below, speaking protocol 2 (the preview's protocol 1 with requests on elements, waits, the clock and a screenshot, an answer to every request: [[Architecture/UI/Automation-protocol]]), and the client `ui.launch(program, args)` with the in-process driver's calls ([[Architecture/UI#the-automation-server]]). As built it differs from this sketch in a few places: `ui.launch` is lib/ui's, not std.test's (std can't import lib/ui); the window is closed with `close()` (`quit` is protocol 1's word for it); `key` takes a `Key` and `Modifiers` as the driver's does; the server listens on loopback or a Unix socket only and takes a token; `settle` has a limit, because jobs run in real time in a program and one that never ends never settles, and `wait_for(q)` waits for what a test expects to see; `advance` moves a headless window's virtual frame clock (a real window's waits). lib/ui has one window a run, so `windows` lists one. End-to-end tests launch `examples/ui_todo.my` (`tests/ui_automation/`) and Genbeya Lite (`examples/genbeya_lite/tests/automation_test.my`), headless; a run's window events are recorded with `MYLA_UI_RECORD` and replayed with `MYLA_WINDOW_EVENTS` ([[MYLA-1553]]); a recording as requests by query is [[MYLA-1556]].
+
 The built program, as a user starts it. Two parts:
 
 **An automation server inside every program**, off by default. Started with `MYLA_UI_AUTOMATION=127.0.0.1:0` (or a Unix socket), the framework serves a small protocol, JSON lines over the socket, from the UI task:
@@ -115,6 +118,7 @@ async fun the_built_app_saves_a_file() {
 - **Messages are values.** With `#derive(Json)` on the message type, a session is a list. The probe encoded `[Msg.SetAge(41), Msg.SetName("Grace")]` as `[{"SetAge":41},{"SetName":"Grace"}]`, decoded it and replayed it onto a fresh model to the same state. A bug report can be "this model, these messages"; a regression test is the same file.
 - **Events are values too**, one level lower: the window module's `Event`s with their times. Recording them works for every state model, and replaying them through the headless window with the virtual clock reproduces the pictures.
 - A recorder that turns a session into a level 3 test (queries instead of coordinates) is a tool for later.
+- A session of the automation server is a list of requests already, by query: a run's events are recorded (`MYLA_UI_RECORD`, [[MYLA-1553]]) and replayed through a headless window; recording them as requests by query is [[MYLA-1556]], with its design.
 
 ## Generated tests
 

@@ -3,6 +3,8 @@
 // `by.id("save")`, `by.label("+")`, `by.text("3 items")`, `by.role(.Button)`,
 // `by.within(by.id("row-3"), by.role(.Toggle))`.
 
+import std.json as json
+from std.json import Json
 from .view import Role
 from .events import Semantic
 
@@ -83,6 +85,102 @@ pub fun role_name(r: Role) -> str {
         Tab => "Tab"
         TabList => "TabList"
     }
+}
+
+// The role `role_name` names so (the automation protocol's `kind`, a
+// query's `role`); None for a name of no role.
+#test("TextField")[Some(Role.TextField)]
+#test("TabList")[Some(Role.TabList)]
+#test("toggle")[None]
+pub fun role_of_name(name: str) -> Option<Role> {
+    return match name {
+        "Group" => Some(Role.Group)
+        "Text" => Some(Role.Text)
+        "Image" => Some(Role.Image)
+        "Shape" => Some(Role.Shape)
+        "Button" => Some(Role.Button)
+        "Toggle" => Some(Role.Toggle)
+        "TextField" => Some(Role.TextField)
+        "Slider" => Some(Role.Slider)
+        "Separator" => Some(Role.Separator)
+        "Stepper" => Some(Role.Stepper)
+        "Picker" => Some(Role.Picker)
+        "Progress" => Some(Role.Progress)
+        "Link" => Some(Role.Link)
+        "ScrollView" => Some(Role.ScrollView)
+        "List" => Some(Role.List)
+        "Row" => Some(Role.Row)
+        "TextArea" => Some(Role.TextArea)
+        "Menu" => Some(Role.Menu)
+        "MenuItem" => Some(Role.MenuItem)
+        "Dialog" => Some(Role.Dialog)
+        "Tooltip" => Some(Role.Tooltip)
+        "Tab" => Some(Role.Tab)
+        "TabList" => Some(Role.TabList)
+        _ => None
+    }
+}
+
+// A query as the automation protocol writes it (MYLA-1282, protocol 2):
+// `{"by":"label","text":"+"}`, `{"by":"role","role":"Button"}`, and the
+// query it is inside as `"within"`.
+#test(label("+"))["{\"by\":\"label\",\"text\":\"+\"}"]
+#test(within(id("row"), role(Role.Toggle)))["{\"by\":\"role\",\"role\":\"Toggle\",\"within\":{\"by\":\"id\",\"text\":\"row\"}}"]
+fun query_text(q: Query) -> str {
+    return json.to_string(query_json(q))
+}
+
+// `query_text`'s value.
+pub fun query_json(q: Query) -> Json {
+    var members = [("by", json.text(q.what))]
+    if q.what == "role" {
+        members.push(("role", json.text(role_name(q.role))))
+    } else {
+        members.push(("text", json.text(q.text)))
+    }
+    if q.outer.len() > 0 {
+        members.push(("within", query_json(q.outer[0])))
+    }
+    return json.obj(members)
+}
+
+// The query `query_json` wrote, or why `j` is none.
+#test(json.obj([("by", json.text("text")), ("text", json.text("3 left"))]))[Ok(text("3 left"))]
+#test(json.obj([("by", json.text("role")), ("role", json.text("Button")), ("within", json.obj([("by", json.text("id")), ("text", json.text("r"))]))]))[Ok(within(id("r"), role(Role.Button)))]
+#test(json.obj([("by", json.text("colour"))]))[Err("a query is by \"id\", \"label\", \"text\" or \"role\", not \"colour\"")]
+#test(json.obj([("by", json.text("role")), ("role", json.text("Knob"))]))[Err("no role \"Knob\"")]
+#test(json.obj([("by", json.text("id"))]))[Err("a query by id has a \"text\"")]
+#test(json.text("x"))[Err("a query is an object with \"by\"")]
+pub fun query_of(j: Json) -> Result<Query, str> {
+    let Some(by) = json.field(j, "by") else {
+        return Err("a query is an object with \"by\"")
+    }
+    let what = by.as_str().unwrap_or("")
+    var q = id("")
+    if what == "role" {
+        let name = match json.field(j, "role") {
+            Some(r) => r.as_str().unwrap_or("")
+            None => ""
+        }
+        let Some(r) = role_of_name(name) else {
+            return Err(f"no role \"{name}\"")
+        }
+        q = role(r)
+    } else if what == "id" || what == "label" || what == "text" {
+        let Some(t) = json.field(j, "text") else {
+            return Err(f"a query by {what} has a \"text\"")
+        }
+        let Some(s) = t.as_str() else {
+            return Err("a query's \"text\" is a string")
+        }
+        q = Query { what: what, text: s, role: Role.Group, outer: [] }
+    } else {
+        return Err(f"a query is by \"id\", \"label\", \"text\" or \"role\", not \"{what}\"")
+    }
+    if let Some(o) = json.field(j, "within") {
+        q.outer = [query_of(o)?]
+    }
+    return Ok(q)
 }
 
 fun alone(q: Query, s: Semantic) -> bool {

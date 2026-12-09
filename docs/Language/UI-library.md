@@ -30,6 +30,7 @@ A module's `pub` items include the framework's own machinery, which its modules 
 | `ui.layout` | `layout_of`, `boxes` |
 | `ui.events` | `Semantic`, `tree_text` |
 | `ui.test` | `TestApp`, `test`, `TEST_FONT` |
+| `ui.remote` | `RemoteApp`, `launch` |
 | `ui.preview` | `Preview`, `preview`, `preview_with`, `preview_view` |
 | `ui.textarea` | `text_editor`, `framed_editor`, `plain_editor`, `TextEditorState` |
 | `ui.richtext` | `Span`, `span`, `rich_text`, `measured_rows` |
@@ -505,6 +506,47 @@ What a host gives a preview and gets back, in `ui.preview` (not in the facade):
 | `frame_line(img: Image8, r: image.Rect, k: float) -> str` | A `frame` line: the rectangle `r` of `img` as a PNG in base64 |
 | `cursor_line(c: Cursor) -> str` | A `cursor` line (optional in protocol 1, [[MYLA-1219]]): `{"cursor":"text"}`, CSS's names (`default`, `pointer`, `not-allowed`; `resize-horizontal` and the like) |
 | `PROTOCOL` | The protocol's version, 1 |
+
+## End to end: `ui.launch` and the automation server
+
+Every run (`run`, `run_with`, `run_on`, `run_titled`) serves the automation protocol when `MYLA_UI_AUTOMATION` asks for it (a loopback `HOST:PORT`, or `unix:PATH`; [[Architecture/UI#the-automation-server]], the protocol: [[Architecture/UI/Automation-protocol]], [[MYLA-1282]]). `ui.remote` is its client: the in-process driver's calls against a program in a process of its own.
+
+`launch(program: str, args: [str], env: [(str, str)] = [], window: bool = false, answer_ms: int = 30000) -> Result<RemoteApp, str>` is `async`: `program` started with `args`, the server turned on (`127.0.0.1:0`, a fresh token), its window headless unless `window`, the variables `env` added; its stderr read up to the server's line (a minute at most), the connection made, `hello` said. `Err` says why not (it doesn't start, isn't served, ends, doesn't answer), with what the program wrote on stderr; the program is ended then. In a project's `tests/`, `test.program()` is the built program to launch.
+
+| `RemoteApp` method | Does |
+| --- | --- |
+| `tree() -> str`, `nodes() -> [Semantic]` | `async`: the semantic tree, as `TestApp`'s (`node` is -1: the display list stays in the program) |
+| `find(q: Query) -> Semantic`, `find_all(q: Query) -> [Semantic]` | `async`: the one element `q` matches (a failure, with the tree, for none or several); every one |
+| `count(q: Query) -> int`, `exists(q: Query) -> bool` | `async`: how many match; whether any does |
+| `press(q: Query)`, `double_click(q: Query)`, `triple_click(q: Query)`, `secondary_press(q: Query)`, `hover(q: Query)`, `press_and_hold(q: Query)`, `release()` | `async`: `TestApp`'s actions of those names, done by the program's server with `TestApp`'s methods |
+| `type_into(q: Query, s: str)`, `type_text(s: str)` | `async`: the element pressed, then `s` typed; `s` typed where the focus is |
+| `key(k: Key, mods: Modifiers = no_modifiers())` | `async`: a key pressed and released |
+| `scroll(q: Query, dx: float, dy: float)`, `drag(source: Query, to: Query)` | `async`: a wheel's steps over the element; the element dragged to `to`'s centre and dropped |
+| `resize(w: int, h: int)`, `set_theme(name: str)` | `async`: a headless window's size in points; the theme `"light"` or `"dark"` |
+| `settle(timeout_ms: int = 5000) -> bool` | `async`: until no job runs and nothing is left to paint, at most `timeout_ms`: whether that happened (jobs run on their own in the program: one that never ends never settles) |
+| `wait_for(q: Query, timeout_ms: int = 10000) -> [Semantic]`, `wait_gone(q: Query, timeout_ms: int = 10000)` | `async`: until `q` matches (its elements), until it matches nothing; a failure, with the tree, at the timeout |
+| `advance(ms: int)` | `async`: the frame clock moved on (a headless window's virtual clock at once, a real window's in real time) and a frame painted |
+| `picture() -> Image8`, `expect_picture(path: str)` | `async`: the window's screenshot, RGBA; compared with the PNG at `path` as `TestApp.expect_picture` compares it |
+| `close() -> int` | `async`: the window closed as its user closes it, the program waited for: its exit status (-1 for a signal, or killed when it doesn't end within `answer_ms`) |
+| `kill()` | The program killed at once (for a `defer`; nothing once it ended) |
+| `stdout() -> str`, `stderr() -> str` | What the program wrote so far (all of it once `close` returned) |
+| `size() -> (int, int)`, `scale() -> float` | The window's size in points and its scale, as `hello` gave them |
+
+A call that fails (an element not found, the program gone, an answer later than `answer_ms`) kills the program, then fails the test with the program's stderr. The program also ends when its connection does, so a test process that dies leaves nothing behind.
+
+What the protocol is made of, shared by the server, the client and the preview's host (not in the facade):
+
+| Item | Does |
+| --- | --- |
+| `AUTOMATION_PROTOCOL`, `ANNOUNCE` (`ui.automation`) | The protocol's version, 2; what starts the server's line on stderr, `"myla-ui-automation: "` |
+| `from_env(k: Waker, g: Group<()>) -> Server`, `server_off() -> Server`, `struct Server` (`ui.automation`) | `async`: the server `MYLA_UI_AUTOMATION` asks for, started in the run's group, waking the window through `k`; a server that is off. Its fields and methods are `priv`: the loop's |
+| `serve<S: Model<M, D>, M, D>(sv: Server, rt: Runtime<S, M, D>, w: Window, g: Group<()>) -> Served<S, M, D>`, `struct Served<S, M, D> { server: Server, rt: Runtime<S, M, D>, win: Window, going: bool }` (`ui.automation`) | `async`: the requests waiting served, one at a time, each answered after its frame; the run's state as they leave it, and whether it goes on |
+| `query_json(q: Query) -> Json`, `query_of(j: Json) -> Result<Query, str>` (`ui.by`) | A query in the protocol's form (`{"by":"label","text":"+"}`, `{"by":"role","role":"Button"}`, `"within"`), and back |
+| `role_of_name(name: str) -> Option<Role>` (`ui.by`) | The role `role_name` names so |
+| `tree_line(ns: [Semantic]) -> str`, `nodes_json(ns: [Semantic]) -> Json` (`ui.host`) | A `tree` line; the elements as a `tree` and a `found` hold them |
+| `node_of(j: Json) -> Result<Semantic, str>`, `nodes_of(j: Json) -> Result<[Semantic], str>` (`ui.host`) | An element of a tree's JSON, and the elements of `{"nodes": [...]}` |
+| `recorder_from_env() -> Recorder`, `struct Recorder` (`ui.automation`) | The recorder `MYLA_UI_RECORD` asks for (off without it): each window event the loop takes, but frames and wakes, written to the file it names in std.window's text form, which `MYLA_WINDOW_EVENTS` replays in a headless window ([[MYLA-1553]]). Its field and methods are `priv`: the loop's |
+| `pixels(n: int, scale: float) -> int`, `scaled(e: Event, k: float) -> Event` (`ui.preview`) | Points in pixels; an event's positions in points in pixels at `k` |
 
 ## Pictures and layout without a model
 

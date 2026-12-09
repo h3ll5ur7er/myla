@@ -687,6 +687,29 @@ async fun the_buttons_count() {
 
 **Pictures**: `app.expect_picture("tests/pictures/counter.png")` compares the window's pixels with a PNG. When they differ or the file is missing it fails and writes `counter.png.new.png` and a difference picture `counter.png.diff.png` beside it; `MYLA_PIN_PICTURES=1` accepts the new picture. Compare pictures in native tests (`myla test --native`): painting a frame interpreted takes seconds. A picture depends on the font, so a test that compares one loads a font file (the repository's tests use the vendored `tests/burn/data/images/fonts/MylaTestSans.ttf`, `ui.TEST_FONT`, found from the repository's root).
 
+**End to end**: the built program, started as a user starts it, in a process of its own. Every program that calls `ui.run` (or `run_with`, `run_on`, `run_titled`) has an automation server, off until `MYLA_UI_AUTOMATION` names a loopback port or a Unix socket; `ui.launch(program, args)` starts the program with it on and its window headless, and gives a `RemoteApp` with the driver's calls, `await`ed because each is a request to the other process. In a project's `tests/`, `test.program()` is the built program:
+
+```myla fragment
+import std.test as test
+from std.test import expect
+import ui
+from ui import by
+
+#test
+async fun the_built_counter_counts() {
+    var app = (await ui.launch(test.program(), [])).expect("the counter starts")
+    defer {
+        app.kill()
+    }
+    await app.press(by.label("+"))
+    expect((await app.find(by.text("1"))).label == "1")
+    print(await app.tree())
+    expect(await app.close() == 0)
+}
+```
+
+What changes: jobs run on their own, as in the program (there is no `model()`; check what the window shows, and `wait_for(q)` until it shows it, as `settle()` can't end while a job runs forever); `advance(ms)` moves a headless window's frame clock; `picture()` is a screenshot. A failed call ends the program first, with what it wrote on stderr in the message; `close()` closes the window as its user would and gives the exit status, after which `stdout()` has all the program printed. The protocol is JSON lines, so a script in any language can drive a program too ([[Architecture/UI/Automation-protocol]]).
+
 ## Running it
 
 To open a window, `main` calls `ui.run(model, deps)`, or `ui.run_with(model, deps, options, first)` to set the title, the size, the theme and the font:

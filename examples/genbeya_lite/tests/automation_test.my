@@ -1,0 +1,132 @@
+// End to end through lib/ui's automation server (MYLA-1552): the built
+// program (`test.program()`), started as a user starts it, on a copy of
+// the fixture, its window headless, driven with `ui.launch` (MYLA-1551).
+// Nothing here is the app's own mode: the server is any lib/ui program's
+// (`MYLA_UI_AUTOMATION`, which `ui.launch` sets), the window the one
+// `main` opens. Elements are found in the semantic tree, the files on disk
+// looked at afterwards.
+
+import std.fs as fs
+import std.path as path
+import std.task as task
+import std.test as test
+import std.process as process
+from std.test import expect, expect_eq, fail
+from std.window import Key, modifiers
+import ui
+from ui import by, RemoteApp, Semantic
+from .fixture import fixture_copy
+
+// The app on `root`, its window at the end-to-end suite's size, the board
+// loaded (its cards shown).
+async fun started(root: str) -> RemoteApp {
+    var app = match await ui.launch(test.program(), [root]) {
+        Ok(a) => a
+        Err(why) => {
+            fail(f"Genbeya Lite doesn't start: {why}")
+            unreachable()
+        }
+    }
+    // as tests/burn/test_genbeya_lite.py's end-to-end tests have it
+    await app.resize(1920, 900)
+    let cards = await app.wait_for(by.id("card-tasks/Board/DEMO-4.md"))
+    return app
+}
+
+// The `status:` the task file `rel` of `root` has on disk.
+fun status_on_disk(root: str, rel: str) -> str {
+    let text = fs.read_to_string(path.join(root, rel)).unwrap_or("")
+    for line in text.split("\n") {
+        if let Some(v) = line.strip_prefix("status: ") {
+            return v.trim()
+        }
+    }
+    return ""
+}
+
+// Once the file `rel` of `root` says `status: want`, at most ten seconds:
+// the app writes it in a job of its own, after the answer.
+async fun until_status(root: str, rel: str, want: str) {
+    var waited = 0
+    while status_on_disk(root, rel) != want {
+        if waited >= 10000 {
+            fail(f"{rel} still says 'status: {status_on_disk(root, rel)}', not '{want}', after 10 s")
+        }
+        await task.sleep(20)
+        waited += 20
+    }
+}
+
+// The labels of `ns`.
+fun labels(ns: [Semantic]) -> str {
+    var out: [str] = []
+    for n in ns {
+        out.push(n.label)
+    }
+    return out.join(", ")
+}
+
+#test
+async fun the_board_loads_and_the_filter_narrows_it() {
+    var app = await started(fixture_copy())
+    defer {
+        app.kill()
+    }
+    expect_eq((await app.find(by.id("status"))).label, "12 tasks, 5 pages, 15 findings")
+    expect_eq((await app.find(by.id("filter-count"))).label, "11 tasks")
+    await app.type_into(by.id("filter-text"), "board")
+    let narrowed = await app.wait_for(by.label("5 of 11 tasks"))
+    expect_eq(narrowed[0].id, "filter-count")
+    // a job that never ends (the files looked at on disk) never settles
+    expect(!await app.settle(timeout_ms: 100))
+    expect_eq(await app.close(), 0)
+    expect_eq(app.stdout(), "closed with 12 tasks\n")
+}
+
+#test
+async fun a_card_dragged_to_a_column_moves_its_file_and_ctrl_z_takes_it_back() {
+    let root = fixture_copy()
+    var app = await started(root)
+    defer {
+        app.kill()
+    }
+    let rel = "tasks/Board/DEMO-4.md"
+    await app.drag(by.id(f"card-{rel}"), by.id("drop-in-progress"))
+    // the board at once, the file once the app's job wrote it
+    expect(await app.exists(by.within(by.id("drop-in-progress"), by.id(f"card-{rel}"))))
+    await until_status(root, rel, "in-progress")
+    await app.key(Key.Char('z'), modifiers(false, true, false, false))
+    await until_status(root, rel, "todo")
+    let back = await app.wait_for(by.within(by.id("drop-todo"), by.id(f"card-{rel}")))
+    expect_eq(await app.close(), 0)
+}
+
+#test
+async fun a_task_opened_shows_its_pane_and_the_window_is_pictured() {
+    var app = await started(fixture_copy())
+    defer {
+        app.kill()
+    }
+    await app.press(by.id("card-tasks/Editor/DEMO-7.md"))
+    let title = await app.wait_for(by.id("title"))
+    expect_eq(labels(title), "Tick a box from the task's pane")
+    // the frame the press led to, as the window shows it: the size asked
+    // for, and the pinned picture where pictures are compared
+    let img = await app.picture()
+    expect_eq(f"{img.width}x{img.height}", "1920x900")
+    if test_pictures() {
+        await app.expect_picture(pinned("automation-task-open"))
+    }
+    expect_eq(await app.close(), 0)
+}
+
+fun test_pictures() -> bool {
+    return process.env("GENBEYA_PICTURES").unwrap_or("") == "1"
+}
+
+// Where the pinned pictures are, from the project's folder or the
+// repository's root.
+fun pinned(name: str) -> str {
+    let base = if fs.is_dir("tests/pictures") { "tests/pictures" } else { "examples/genbeya_lite/tests/pictures" }
+    return path.join(base, name + ".png")
+}

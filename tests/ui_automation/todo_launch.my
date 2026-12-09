@@ -1,0 +1,37 @@
+// How the end-to-end tests of examples/ui_todo.my start it (MYLA-1552):
+// `tests/burn/test_ui_automation.py` builds the program and names it in
+// UI_TODO_PROGRAM, and, for another target's program, the emulator that
+// runs it in UI_TODO_RUNNER (`qemu-aarch64`; a program of the test's own
+// target needs none, Windows' under Wine included).
+
+import std.process as process
+from std.test import fail
+import ui
+from ui import RemoteApp
+
+// The command that starts the to-do list in its own window (`show`).
+pub fun command() -> [str] {
+    let p = process.env("UI_TODO_PROGRAM").unwrap_or("")
+    if p.len() == 0 {
+        fail("UI_TODO_PROGRAM names no program: tests/burn/test_ui_automation.py builds examples/ui_todo.my and sets it")
+    }
+    let runner = process.env("UI_TODO_RUNNER").unwrap_or("")
+    return if runner.len() > 0 { [runner, p, "show"] } else { [p, "show"] }
+}
+
+// The to-do list started, headless, and connected to.
+pub async fun started() -> RemoteApp {
+    return await started_with([])
+}
+
+// The to-do list started with the environment variables `env` too.
+pub async fun started_with(env: [(str, str)]) -> RemoteApp {
+    let c = command()
+    match await ui.launch(c[0], c[1:], env: env) {
+        Ok(app) => { return app }
+        Err(why) => {
+            fail(f"the to-do list doesn't start: {why}")
+            unreachable()
+        }
+    }
+}

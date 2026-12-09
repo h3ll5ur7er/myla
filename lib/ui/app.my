@@ -25,6 +25,7 @@ from .binding import Binding
 from .local import merged
 from std.json import Json
 from .scroll import Blit, scroll_damage, scroll_world
+import .automation as automation
 
 // What reaches the UI task: a message, or the end of a job (internal).
 pub enum Input<M> {
@@ -710,6 +711,10 @@ pub fun frame_colors_of(t: Theme) -> FrameColors {
 async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g: Group<()>) -> (S, Window) {
     var rt = start
     var w = win
+    // the automation server, when MYLA_UI_AUTOMATION asks for it (MYLA-1282)
+    var auto = await automation.from_env(w.waker(), g)
+    // the window's events written to a file, when MYLA_UI_RECORD names one
+    var rec = automation.recorder_from_env()
     await rt.start_jobs(g)
     while true {
         if rt.tint {
@@ -726,15 +731,23 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
             // what the clock draws (a caret, a progress bar) needs frames
             w.request_frame()
         }
+        // a headless window served waits for its client (taken before the
+        // look, so that a wake after it ends the wait)
+        let bell = auto.bell(w)
         let next = await w.next_event()
         match next {
             None => {
-                if rt.running.len() == 0 || !w.is_headless() {
-                    break
-                }
-                // a headless window's events are used up: wait for the jobs
-                if let Some(i) = await rt.cx.inbox.recv() {
-                    rt.take(i)
+                if let Some(l) = bell {
+                    // a request, a post or a job's end wakes it
+                    let woke = await l.wait()
+                } else {
+                    if rt.running.len() == 0 || !w.is_headless() {
+                        break
+                    }
+                    // a headless window's events are used up: wait for the jobs
+                    if let Some(i) = await rt.cx.inbox.recv() {
+                        rt.take(i)
+                    }
                 }
             }
             Some(e) => {
@@ -756,6 +769,7 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
                     _ => {
                         // input at the frame clock's time: a double click
                         // is counted on it (MYLA-1216)
+                        rec.take(e)
                         rt.tick(w.now())
                         await rt.event(e)
                         await rt.clip_with(w)
@@ -769,6 +783,18 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
         }
         let n = await rt.drain()
         await rt.start_jobs(g)
+        if auto.serving() {
+            // the client's requests, after the inbox: each answered once the
+            // frame that followed it is painted
+            let st = await automation.serve<S, M, D>(auto, rt, w, g)
+            auto = st.server
+            rt = st.rt
+            w = st.win
+            if !st.going {
+                w.close()
+                break
+            }
+        }
         if let Some(title) = rt.title {
             let t = title(rt.model)
             if t != w.title() {
@@ -779,6 +805,8 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
             w.request_frame()
         }
     }
+    auto.stop()
+    rec.stop()
     await g.cancel_all()
     return (rt.model, w)
 }
