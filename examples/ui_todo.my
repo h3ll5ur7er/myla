@@ -1,5 +1,5 @@
 // A to-do list (MYLA-1184): a text field whose draft is the view's own (a
-// slot, MYLA-1477: only Add hands the model the text), rows keyed by
+// `view` with a `state`, D419: only Add hands the model the text), rows keyed by
 // their item's id (each with a toggle and a remove button, dragged to
 // another row's place to reorder them, MYLA-1304), a count, a clear button
 // disabled when there is nothing to clear. Run with `show` it
@@ -14,9 +14,7 @@ import std.png as png
 import std.window as window
 from ui.app import run_on, run_with, options
 from ui.app import Model, Context, Job, context_for_tests
-from ui.view import View, text, vstack, hstack, button, spacer, divider, for_each
-from ui.overlay import then
-from ui.local import local
+from ui.view import View, Action, text, vstack, hstack, button, spacer, divider, for_each
 from ui.controls import toggle, text_field
 from ui.theme import Font, Color
 from ui.preview import Preview, preview
@@ -86,16 +84,7 @@ impl Model<Msg, ()> for Todo {
         return vstack(spacing: 12, alignment: .Leading) {
             text("To do")
                 .font(.Title)
-            // the draft is the view's: Add empties it and hands the model
-            // the text
-            local("draft", "") { (draft) =>
-                hstack {
-                    text_field("New item", draft)
-                        .id("draft")
-                    button("Add", then(draft.set(""), cx.send(Msg.Add(draft.value))))
-                        .disabled(draft.value.trim().len() == 0)
-                }
-            }
+            new_item((s) => cx.send(Msg.Add(s)))
             divider()
             // each row dragged onto another takes that row's place
             for i in 0..self.items.len() {
@@ -122,6 +111,26 @@ impl Model<Msg, ()> for Todo {
         }
         .padding(20)
         .frame(max_width: 1000000000, max_height: 1000000000, alignment: .TopLeading)
+    }
+}
+
+// The field for a new item. Its draft is the view's own: Add hands it to
+// `add` and empties the field. The action is made with the draft as it is
+// when Add is pressed and fires after the block's write, so the order of
+// the two lines doesn't matter (D421).
+view new_item(add: (str) -> Action) {
+    state draft = ""
+
+    body {
+        hstack {
+            text_field("New item", $draft)
+                .id("draft")
+            button("Add") {
+                add(draft)
+                draft = ""
+            }
+            .disabled(draft.trim().len() == 0)
+        }
     }
 }
 
