@@ -1,0 +1,114 @@
+// End to end (MYLA-1552): examples/ui_todo.my built and run in a process of
+// its own, headless, driven through its automation server (MYLA-1550) with
+// `ui.launch` (MYLA-1551), as a user drives it: elements found in its
+// semantic tree, pressed, typed into, dragged. `tests/burn/test_ui_automation.py`
+// builds the program and names it in UI_TODO_PROGRAM, then runs these cases
+// interpreted and natively.
+
+import std.process as process
+from std.test import expect, expect_eq, fail
+from std.window import Key, Modifiers
+import ui
+from ui import by, RemoteApp, Role, Semantic
+from ui.test import test as driver
+from ...examples.ui_todo import todo
+
+// The program, built.
+fun program() -> str {
+    return process.env("UI_TODO_PROGRAM").unwrap_or("")
+}
+
+// The to-do list started in its own window (`show`), headless.
+async fun started() -> RemoteApp {
+    if program().len() == 0 {
+        fail("UI_TODO_PROGRAM names no program: tests/burn/test_ui_automation.py builds examples/ui_todo.my and sets it")
+    }
+    match await ui.launch(program(), ["show"]) {
+        Ok(app) => { return app }
+        Err(why) => {
+            fail(f"the to-do list doesn't start: {why}")
+            unreachable()
+        }
+    }
+}
+
+// The labels of the elements `ns`, in order, joined.
+fun labels(ns: [Semantic]) -> str {
+    var out: [str] = []
+    for n in ns {
+        out.push(n.label)
+    }
+    return out.join(", ")
+}
+
+// The tree the server gives is the in-process driver's, line for line, at
+// the window's size.
+#test
+async fun the_tree_is_the_in_process_drivers() {
+    var app = await started()
+    defer {
+        app.kill()
+    }
+    let (w, h) = app.size()
+    expect_eq(f"{w}x{h}", "400x300")
+    var local = driver(todo(), ()).size(w, h)
+    expect_eq(await app.tree(), local.tree())
+    expect_eq(await app.close(), 0)
+}
+
+// An item added through the field and the button, ticked, and the done ones
+// cleared, each step seen in the tree; the window closed ends the program.
+#test
+async fun adding_ticking_and_clearing() {
+    var app = await started()
+    defer {
+        app.kill()
+    }
+    expect(await app.exists(by.text("1 left")))
+    await app.type_into(by.id("draft"), "Tea")
+    await app.press(by.label("Add"))
+    let found = await app.wait_for(by.label("Tea"))
+    expect(found[0].role == Role.Toggle)
+    expect(await app.exists(by.text("2 left")))
+    expect_eq((await app.find(by.id("draft"))).value, "")
+    await app.press(by.label("Tea"))
+    expect(await app.exists(by.text("1 left")))
+    await app.press(by.label("Clear done"))
+    await app.wait_gone(by.label("Tea"))
+    expect_eq(labels(await app.find_all(by.role(Role.Toggle))), "Write the UI guide")
+    expect(await app.settle())
+    // closed as a user closes it: the program goes on after its run
+    expect_eq(await app.close(), 0)
+    expect_eq(app.stdout(), "ended with 1 items\n")
+}
+
+// The keyboard alone: Tab to the field, the text typed, Tab to Add, Enter.
+#test
+async fun the_keyboard_adds_an_item() {
+    var app = await started()
+    defer {
+        app.kill()
+    }
+    await app.key(Key.Tab)
+    expect((await app.find(by.id("draft"))).focused)
+    await app.type_text("Milk")
+    await app.key(Key.Tab)
+    await app.key(Key.Enter)
+    expect_eq(labels(await app.find_all(by.role(Role.Toggle))), "Buy pears, Write the UI guide, Milk")
+    expect_eq(await app.close(), 0)
+}
+
+// A row dragged onto the first takes its place, through the pointer's
+// events the server makes as `TestApp.drag` makes them.
+#test
+async fun dragging_a_row_reorders() {
+    var app = await started()
+    defer {
+        app.kill()
+    }
+    await app.drag(by.label("Write the UI guide"), by.label("Buy pears"))
+    expect_eq(labels(await app.find_all(by.role(Role.Toggle))), "Write the UI guide, Buy pears")
+    expect_eq(await app.count(by.role(Role.Toggle)), 2)
+    expect_eq(await app.count(by.label("Nothing like this")), 0)
+    expect_eq(await app.close(), 0)
+}
