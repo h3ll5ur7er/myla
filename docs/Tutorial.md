@@ -17,6 +17,6 @@ Why the language is the way it is: [[Why Myla]]. Everything in full: [[Language]
 | [[Tutorial/Modules-tests-and-projects]] | Imports, `#test`, `myla test`, `myla new` | `attributes.my`, `modules/` |
 | [[Tutorial/Files-and-errors]] | Files, processes, errors as values | `readfile/`, `subprocess/` |
 | [[Tutorial/Concurrency]] | `async`, `await`, actors, channels | `concurrency.my` |
-| [[Tutorial/Building-a-user-interface]] | A window with `lib/ui`: a model and its messages, views and modifiers, bindings, jobs, themes, testing with `ui.test` | `ui_counter.my`, `ui_todo.my`, `ui_converter.my`, `ui_settings.my`, `ui_timer.my`, `ui_notes.my`; a bigger one, the project `genbeya_lite/` |
+| [[Tutorial/Building-a-user-interface]] | A window with `lib/ui`: a model and its messages, views and modifiers, bindings, a view's own state (`view`), jobs, themes, testing with `ui.test` | `ui_counter.my`, `ui_todo.my`, `ui_converter.my`, `ui_settings.my`, `ui_timer.my`, `ui_notes.my`; a bigger one, the project `genbeya_lite/` |
 
 [SUBPAGES]

@@ -312,7 +312,109 @@ Rows can be dragged: `.draggable("task", it.id)` on a row and `.drop_target(acce
 
 ## A view's own state
 
-Some state belongs to a view and to nobody else: whether a disclosure is open, a title's draft while it is being edited. The program never reads it, so it needs no field in the model, no message and no arm in `update`. `local(name, initial) { (b) => view }` gives a view a *slot* of its own, kept by its element as a list keeps a row's focus, and a `Binding` to it:
+Some state belongs to a view and to nobody else: whether a disclosure is open, a title's draft while it is being edited, how many times a counter was pressed. The program never reads it, so it needs no field in the model, no message and no arm in `update`. A `view` declares it (D419):
+
+```myla
+import ui
+from ui import by, Model, Context, Job, View, Action, vstack, hstack, text, button, text_field
+
+// A disclosure: whether it is open is the view's own.
+view disclosure(title: str, content: View) {
+    state open = false
+
+    body {
+        vstack(alignment: .Leading) {
+            button(if open { "v " + title } else { "> " + title }) { open = !open }
+            if open {
+                content
+            }
+        }
+    }
+}
+
+// The title edited in place: whether it is edited and the draft are the
+// view's, the saved title the program's (`save`).
+view title_editor(title: str, save: (str) -> Action) {
+    state editing = false
+    state draft = ""
+
+    body {
+        if editing {
+            hstack {
+                text_field("Title", $draft).id("draft")
+                button("Save") {
+                    save(draft)
+                    editing = false
+                }
+            }
+        } else {
+            button(title) {
+                draft = title
+                editing = true
+            }
+        }
+    }
+}
+
+enum Msg { Rename(str) }
+
+struct Notes {
+    title: str,
+    body: str,
+}
+
+impl Model<Msg, ()> for Notes {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Rename(t) => { self.title = t }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(alignment: .Leading) {
+            title_editor(self.title, (t) => cx.send(.Rename(t)))
+            disclosure("Notes", text(self.body))
+        }
+    }
+}
+
+#main
+async fun main() {
+    var app = ui.test(Notes { title: "Shopping", body: "Buy milk" }, ())
+    print(app.exists(by.text("Buy milk")))
+    await app.press(by.label("> Notes"))
+    print(app.exists(by.text("Buy milk")))
+    await app.press(by.label("Shopping"))
+    await app.type_into(by.id("draft"), " list")
+    print(app.model().title)
+    await app.press(by.label("Save"))
+    print(app.model().title)
+    print(app.state<bool>(by.label("v Notes"), "open") == Some(true))
+}
+// output:
+// false
+// true
+// Shopping
+// Shopping list
+// true
+```
+
+- `view name(parameters) { … }` is a function that returns a `View`: it is called like one, `disclosure("Notes", text(…))`, with named arguments and defaults. `pub view` exports it.
+- `state f = initial` declares a piece of the view's state; its type is its first value's, or written when that says none (`state items: [str] = []`). The first value may use the parameters (`state draft = title`), and counts only when the view first appears. A state's type must be one std.json encodes: numbers, `bool`, `str`, lists, `Option`, and your own structs and enums with `#derive(Json)`. A parameter and a state field can't share a name.
+- `body { … }` builds the view: `let`s, then the view it shows (an `if` with every `else` too). In it, and in the view's helpers, a state field reads as a name. It can't be assigned there: the body only builds.
+- An **action block** changes the state: `action { … }` is an `Action`, and a trailing block where an `Action` is expected is one too, after a button (`button("+") { n += 1 }`), a modifier (`.on_tap { … }`, `.shortcut("escape") { … }`) or named arguments (`alert_button("Delete", role: .Destructive) { … }`). Its code runs when the action fires. Its assignments to state (`=`, `+=`, `form.title = …`, `log.push(x)`) become one write of the view's state, and a read after an assignment in the block sees the new value. Its statements of type `Action` (`save(draft)`, `cx.send(…)`) fire after the write, in order, made with the values they had where they stand: in `title_editor` `save(draft)` takes the draft before `editing = false`, whatever their order.
+- `$f` is a `Binding` to the state field `f`, for a control (`text_field("Title", $draft)`, `toggle("Done", $done)`, `.alert(…, is_presented: $asking)`); `$form.title` binds a field of a struct state. A binding that converts or does more is written by hand, with an action block in its `set`: `Binding { value: shown(kind), set: (s: str) => action { kind = parsed(s) } }`.
+- `fun`s beside `body` are the view's helpers (D420): they see its parameters and its state as the body does, and are called by their names (`row(item)`, or `row` as a function, `for_each(items, (it) => it.id, row)`); a helper can't have a state field's name.
+- A write doesn't go through `update`: the window is matched again with the views it has, and `body` isn't asked. Two action blocks that fire in one event (an alert's button and its dismissal) both take: each changes the fields it assigns (D416).
+- A view's state lives as long as its element ([[#lists-and-identity]]): another key resets it, a list's row scrolled out of view forgets it, and a view that leaves the window starts again when it comes back. A `key k` line among the view's members keys its state by its parameters (`key task.path`: another task's view starts again); a caller's `.key(…)` works beside it, and either one changing starts the state again (D422).
+- The rule: what the program, a job or another view reads or sets goes in the model, through `cx.bind`; what only the view's own actions change is the view's state. It holds for every kind of a view's state: whether an overlay shows, a list's selection, a split's position and the focus are a binding where the program sets them, and the view's own otherwise. The focus is bound with `.focused(b)`: `text_field("Title", t).focused(cx.bind(self.editing, Msg.Edit))` takes the focus when `editing` turns true, so a field shown to be typed into needs no click first, and sets `editing` to false when the user moves on ([[Architecture/UI#state-the-program-may-set]] has an example with a key too). `examples/ui_todo.my` keeps its new item's draft in a view (`new_item`: Add sends `Msg.Add(text)` and empties the field, so the model hears only the text).
+- In a test, read the state's effect in the window first (`exists`, `find`); `app.state<T>(query, "field")` reads a field of the nearest view's state around (or else inside) the element the query finds, `"view_name.field"` where another view's is nearer, and `app.set_state(query, "field", value)` starts a view in a state (D423). A preview starts every view at its first values; a view whose state a preview should show takes that value as a parameter (`state open = starts_open`), or a model's preview starts it: `ui.preview(app, ()).set_state(by.label("> Notes"), "open", true)`.
+- A view without state is a function: write it as `fun`, or as a `view` with only a `body`.
+
+### What a view is made of: `local`
+
+A `view` with state is a function around a *slot*, `local(name, initial) { (b) => view }`: a value its element keeps, as a list keeps a row's focus, and a `Binding` to it (D390). The view's state fields are one struct, the slot's value; a read is `b.value.f`, an action block's write `b.set(…)` of a struct with the fields it changed. `local` is there to use directly for a one-off flag inside a function, where a declaration is too much:
 
 ```myla
 import ui
@@ -357,11 +459,7 @@ async fun main() {
 // true
 ```
 
-- The value's type is anything std.json encodes: numbers, `bool`, `str`, lists, `Option`, and your own structs and enums with `#derive(Json)` (`from std.json import Json`).
-- A write through the binding doesn't go through `update`: the window is matched again with the views it has, and `body` isn't asked.
-- A slot lives as long as its element ([[#lists-and-identity]]): another key resets it (`title_view(task).key(task.id)` starts each task's title unedited), a list's row scrolled out of view forgets it, and a view that leaves the window starts again when it comes back.
-- The rule: what the program, a job or another view reads or sets goes in the model, through `cx.bind`; what only the view's own actions change can be a slot. It holds for every kind of a view's state: whether an overlay shows, a list's selection, a split's position and the focus are a binding where the program sets them, and the view's own (a slot's binding) otherwise. The focus is bound with `.focused(b)`: `text_field("Title", t).focused(cx.bind(self.editing, Msg.Edit))` takes the focus when `editing` turns true, so a field shown to be typed into needs no click first, and sets `editing` to false when the user moves on ([[Architecture/UI#state-the-program-may-set]] has an example with a key too). `examples/ui_todo.my` keeps its new item's draft in one (the Add button empties it and sends `Msg.Add(text)`, so the model hears only the text), and `examples/ui_notes.my` whether an alert asks before deleting.
-- In a test, read a slot's effect in the window first (`exists`, `find`); `app.local<T>(query, name)` reads the slot itself, the one around (or else inside) the element the query finds, and `app.set_local(query, name, value)` starts a view in a state. A preview starts every slot at its initial value, so a view whose state a preview should show takes that value as a parameter (`disclosure(title, opened: true, …)`), or a model's preview starts it: `ui.preview(app, ()).set_local(by.label("> Notes"), "open", true)`.
+`app.local<T>(query, name)` and `app.set_local(query, name, value)` read and start a slot by its name, and `Preview.set_local` starts one in a preview. A slot's write is the whole value, made from the one the view was built with: two writes of one event compose field by field (D416).
 
 ## Background work: jobs
 
@@ -541,15 +639,19 @@ button("Delete", cx.send(.Asking(true)))
     }
 ```
 
-Where nothing but the view itself opens it, the binding can be a slot's ([[#a-views-own-state]]), and the model needs neither the flag nor `Asking`:
+Where nothing but the view itself opens it, the flag can be the view's own state ([[#a-views-own-state]]), and the model needs neither the flag nor `Asking`:
 
 ```myla fragment
-local("asking", false) { (ask) =>
-    button("Delete", ask.set(true))
-        .alert("Delete the note?", "It can't be undone.", is_presented: ask) {
-            alert_button("Cancel", no_action(), role: .Cancel)
-            alert_button("Delete", cx.send(.Delete), role: .Destructive)
-        }
+view asking_delete(delete: Action) {
+    state asking = false
+
+    body {
+        button("Delete") { asking = true }
+            .alert("Delete the note?", "It can't be undone.", is_presented: $asking) {
+                alert_button("Cancel", no_action(), role: .Cancel)
+                alert_button("Delete", delete, role: .Destructive)
+            }
+    }
 }
 ```
 

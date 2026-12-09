@@ -937,6 +937,26 @@ def _corpus() -> list[str]:
                   + glob.glob(os.path.join(_REPO, "lib", "std", "*.my")))
 
 
+def _view_keyword_at(line: str, column: int, lexeme: str) -> bool:
+    """Whether `lexeme` at the 1-based `column` of `line` is a `view`'s soft
+    keyword where it stands as one (D419, D421, D422): `view name(`, a
+    member's `state name =`, `body {`, `key …`, and `action {`."""
+    import re
+    if lexeme not in ("view", "state", "body", "key", "action"):
+        return False
+    before, after = line[:column - 1], line[column - 1 + len(lexeme):]
+    first = before.strip() in ("", "pub")
+    if lexeme == "view":
+        return re.match(r"\s+\w+\s*\(", after) is not None
+    if lexeme == "state":
+        return first and re.match(r"\s+\w+\s*[:=]", after) is not None
+    if lexeme == "body":
+        return first and after.lstrip().startswith("{")
+    if lexeme == "key":
+        return first and re.match(r"\s+[\w(\"]", after) is not None
+    return after.lstrip().startswith("{")
+
+
 def _named_argument_at(source_lines: list[str], pos: tuple[int, int]) -> bool:
     """Whether the identifier at `pos` (0-based line, UTF-16 column) is a
     named argument's name: after a `(` or `,`, before a `:` (D317)."""
@@ -1103,6 +1123,8 @@ class TestResolutionCorpus(unittest.TestCase):
                 continue
             if lexeme in ("int", "float"):
                 continue    # the type names that are identifiers, never resolved, also a method's name (`r.float()`, `sc.int()`)
+            if _view_keyword_at(source_lines[line - 1], column, lexeme):
+                continue    # a view's soft keyword where it stands as one (D419, D421, D422)
             if member:
                 continue    # a member, or an attribute's name
             if not source_lines[line - 1][column - 1:].startswith(lexeme):

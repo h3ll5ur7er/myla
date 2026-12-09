@@ -540,7 +540,7 @@ What stays clumsy, from writing the example (its README and [[MYLA-1301]] say mo
 
 ## A view's own state
 
-State that only the view's own actions change, a disclosure's open flag or a title's draft while it is edited, is a *slot* its element keeps, as it keeps a scroll offset (D390 to D393, [[MYLA-1474]], [[Project/Proposals/View-local-state]]). The model has no field for it, the message enum no variant, `update` no arm:
+State that only the view's own actions change, a disclosure's open flag or a title's draft while it is edited, is a *slot* its element keeps, as it keeps a scroll offset (D390 to D393, [[MYLA-1474]], [[Project/Proposals/View-local-state]]). The model has no field for it, the message enum no variant, `update` no arm. A program usually declares it with a `view` ([[#the-view-declaration]], D419), which is a slot underneath; `local` is the slot itself:
 
 ```myla
 import ui
@@ -599,6 +599,60 @@ How it works, in lib/ui alone (no language feature, no primitive):
 - **The memo** (D378) needs nothing: the matcher turns the slot into views before it writes their fingerprints, so a slot's change is a change of its child's fingerprint. `tests/ui/memo_test.my`'s slot scene runs with the memo and without, and natively (`memo_pictures_test.my`) compares the picture painted where the damage said with the whole one repainted after each write.
 
 The rule (D393): a view's state goes through a binding where the program must set or read it, and is kept by the view otherwise. A slot's type must derive `Json` (no functions, no tuples); its cost is a conversion a slot and a match, microseconds (the proposal's spikes). A slot's write against the same change as a message, natively (`tests/ui/local_bench.my`: a disclosure above 200 rows of text, 400 by 300 points at scale 2, medians of 40 clicks, three runs, 2026-12-07): the rebuild after it 0.50–0.55 ms as a slot, 0.52–0.54 ms as a message, the whole click with its frame 2.8–3.0 ms either way; the slot asked `body` no time, the message 40 times. Tests: `tests/ui/local_test.my` (both runners and wasm32-wasi: a disclosure open while its parent rebuilds, slots of four types, rows keyed and unkeyed, a key changed, a type changed, a row scrolled away, the semantic tree).
+
+### The `view` declaration
+
+A program writes a view's own state as a `view` (tier 3, D419 to D426, [[MYLA-1522]] to [[MYLA-1526]]), which the compiler's front end lowers to a slot, so the interpreter and the back ends see ordinary code. `selfhost/parser.my`'s `lower_view` makes, of
+
+```myla fragment
+view counter(label: str) {
+    key label
+    state count = 0
+
+    fun bump(by: int) -> Action {
+        return action { count += by }
+    }
+
+    body {
+        button(f"{label}: {count}", bump(1))
+    }
+}
+```
+
+these declarations (written as source here; the parser builds the nodes, each at the place of the code it came from):
+
+```myla fragment
+import ui.view as %vw                  // once a file: what the lowering names
+import ui.binding as %vb
+import ui.local as %vl
+
+#derive(Json)
+struct counter$State { count: %state }  // the field's type: its first value's, by the checker
+
+fun counter(label: str) -> %vw.View {
+    return %vl.local("view:counter#" + format("{}", label), counter$State { count: 0 }, (%s) => counter$body(label, %s))
+}
+
+fun counter$body(%_label: str, %s: %vb.Binding<counter$State>) -> %vw.View {
+    let label = %_label                 // the parameters, under names no code shadows
+    let count = %s.value.count          // each state field, at its `state` line
+    return button(f"{label}: {count}", counter$bump(%_label, %s, 1))
+}
+
+fun counter$bump(%_label: str, %s: %vb.Binding<counter$State>, by: int) -> Action {
+    let label = %_label
+    let count = %s.value.count
+    return action { count += by }      // the checker lowers this (below)
+}
+```
+
+- **Names no program spells.** `$` and `%` are in no identifier a program writes (`$` only in the loader's qualified names), so the generated struct, functions, parameters and imports can't collide with the program's; a message unmangles `counter$bump` as `counter.bump`, and the messages about a view name its parts as written ("the helper 'bump' of the view 'counter' expects 1 argument(s), got 2"). Each declaration carries `#%view(role, view)`, by which the checker, the language server and `myla doc` tell a view's parts.
+- **The state's types** are the checker's (`resolve_view_states`, after the impls, so a first value may call a method): each field without a written type gets its first value's, inferred with the view's parameters in scope; the struct's `#derive(Json)` is written then (`synthesize_derives` leaves it), and a field that isn't `ToJson + FromJson` is an error at its `state` line (D426).
+- **An action block** (`action { … }`, a trailing block where an `Action` is expected) is the checker's too, as only the expected type tells it from a lambda or a collecting block (`infer_action`). It becomes `view_action((%acts_0) => { var count = %s.value.count; var %acts = %acts_0; …; return view_fire(%s, counter$State { count: count }, %acts) })`: the block's code runs when the action fires (`ui.view.view_action`, D411), each state field it may change is a `var` copy (a read after an assignment sees it), its statements of type `Action` are pushed to `%acts` as a collecting block's are (D321), and `ui.local.view_fire` writes the new state, when it differs, before firing them in order. A block that changes no state fires its actions (`view_fire_all`). Two blocks of one event compose as two slot writes do (D416): each is made from the value the view was built with, so the later's changed fields are laid over the earlier's result.
+- **`$f`** is `view_bind(%s, %s.value.f, (%t, %v) => { var %n = %t; %n.f = %v; return %n })` (`ui.local.view_bind`), `$form.title` the same with the path.
+- **Keys.** The `key` text joins the slot's name, which is its element's kind (`local:view:counter#a`): another key is another element, beside a caller's `.key(…)` on the view.
+- **Tests and previews** find a view's slot by its tag (`ui.local.is_view_tag`, `events.view_slot_around`) and a field in its stored object: `TestApp.state`, `set_state`, `Preview.set_state` (D423).
+- The lexer keeps a view's helpers' bodies where it skips function bodies (an implicit module's, MYLA-359), as the parser lowers them with the view. Nothing of this is in `selfhost/`, `tools/` or `lib/` (D207): the seed knows no `view`.
 
 ### State the program may set
 
