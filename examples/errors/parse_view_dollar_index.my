@@ -1,0 +1,17 @@
+//~ parse error: '$' binds a plain path of state fields ('$form.title'), not a call, an index or a tuple's field
+// `$form.title` binds a field path of a struct state; anything else is a
+// binding written by hand (D424).
+from ui.view import View
+from ui.controls import text_field
+
+view names() {
+    state all = ["a", "b"]
+
+    body {
+        text_field("First", $all[0])
+    }
+}
+
+fun main() {
+    let v = names()
+}

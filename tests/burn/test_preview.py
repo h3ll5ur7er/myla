@@ -499,6 +499,63 @@ class SlotTests(unittest.TestCase):
         self.assertIn("no slot 'open' around or inside what by.id(\"nowhere\") matches", err)
 
 
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+class ViewTests(unittest.TestCase):
+    """`view` declarations in a preview (D419, D423): `#preview` on a view,
+    listed as the view it is; a model's preview starts a view's state field
+    with `Preview.set_state`."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tmp = tempfile.mkdtemp(prefix="myla-preview-views-")
+        cls.env = dict(os.environ, XDG_CACHE_HOME=os.path.join(cls.tmp, "cache"))
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def start(self, only: str) -> Session:
+        s = Session(self.env, f"{DATA}/views.my", "--only", only, "--font", FONT)
+        self.addCleanup(s.close)
+        self.assertEqual(s.expect("hello")["showing"], only)
+        s.expect("frame")
+        return s
+
+    def tree(self, s: Session) -> dict:
+        s.send({"tree": True})
+        return {n["id"]: n for n in s.expect("tree")["nodes"] if n["id"]}
+
+    def press(self, s: Session, node: dict) -> list[dict]:
+        x, y = node["x"] + node["w"] / 2, node["y"] + node["h"] / 2
+        s.send({"pointer": "move", "x": x, "y": y})
+        s.send({"pointer": "down", "x": x, "y": y, "button": "left"})
+        s.send({"pointer": "up", "x": x, "y": y, "button": "left"})
+        return s.frames_until_quiet()
+
+    def test_a_view_is_listed_as_a_preview(self) -> None:
+        proc = subprocess.run([_myla(), "preview", "--stdlib", STDLIB_ROOT, "--list", f"{DATA}/views.my"], cwd=_REPO,
+                              capture_output=True, text=True, timeout=120)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        got = json.loads(proc.stdout)
+        self.assertEqual([(p["name"], p["title"], p["line"], p["kind"]) for p in got],
+                         [("counting", "Counter", 23, "view"), ("started", "Started", 51, "model")])
+
+    def test_a_view_s_preview_keeps_its_state(self) -> None:
+        s = self.start("counting")
+        nodes = self.tree(s)
+        self.assertEqual(nodes["count"]["label"], "pressed 0 in 0")
+        self.press(s, nodes["count"])
+        self.assertEqual(self.tree(s)["count"]["label"], "pressed 2 in 1")
+
+    def test_a_model_s_preview_starts_a_view_s_state_field(self) -> None:
+        s = self.start("started")
+        nodes = self.tree(s)
+        self.assertEqual(nodes["title"]["label"], "A page")
+        self.assertEqual(nodes["count"]["label"], "pressed 5 in 3")
+        self.press(s, nodes["count"])
+        self.assertEqual(self.tree(s)["count"]["label"], "pressed 6 in 4")
+
+
 def _alive(pid: int) -> bool:
     """Whether the process `pid` runs (a zombie, ended and not yet reaped by
     init, doesn't)."""

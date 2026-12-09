@@ -32,6 +32,78 @@ pub fun local_tag(s: LocalSpec) -> str {
     return "local:" + s.name
 }
 
+// Whether the tag `tag` is the slot of a `view` declaration's state (D419:
+// its slot is named `view:<name>`, `view:<name>#<key>` with a `key`, D422),
+// of the view `view`, or of any view for "".
+#test("local:view:hits", "hits")[true]
+#test("local:view:hits#q", "hits")[true]
+#test("local:view:hits", "")[true]
+#test("local:view:hits_view", "hits")[false]
+#test("local:open", "")[false]
+pub fun is_view_tag(tag: str, view: str) -> bool {
+    let head = "local:view:"
+    if !tag.starts_with(head) {
+        return false
+    }
+    if view == "" {
+        return true
+    }
+    let rest = tag[head.len():]
+    return rest == view || rest.starts_with(view + "#")
+}
+
+// A view's state field as a test or a preview names it (D423): `"field"`,
+// or `"view_name.field"` where the view must be named; the view's name
+// ("" for the nearest view's) and the field.
+#test("picked")[("", "picked")]
+#test("hits_view.picked")[("hits_view", "picked")]
+pub fun state_path(path: str) -> (str, str) {
+    var i = 0
+    while i < path.len() {
+        if path[i] == '.' {
+            return (path[:i], path[i + 1:])
+        }
+        i += 1
+    }
+    return ("", path)
+}
+
+// The field `k` of the object `j` (a view's state, D423), None when it has
+// none.
+#test(Json.Object([("a", Json.Int(1i64))]), "a")[Some(Json.Int(1i64))]
+#test(Json.Object([("a", Json.Int(1i64))]), "b")[None]
+#test(Json.Null, "a")[None]
+pub fun json_field(j: Json, k: str) -> Option<Json> {
+    return match j {
+        Object(fs) => field(fs, k)
+        _ => None
+    }
+}
+
+// The object `j` with its field `k` set to `v` (the field added when it
+// has none; `j` itself when it is no object).
+#test(Json.Object([("a", Json.Int(1i64)), ("b", Json.Null)]), "a", Json.Bool(true))[Json.Object([("a", Json.Bool(true)), ("b", Json.Null)])]
+#test(Json.Object([]), "a", Json.Null)[Json.Object([("a", Json.Null)])]
+pub fun json_with(j: Json, k: str, v: Json) -> Json {
+    let Object(fs) = j else {
+        return j
+    }
+    var out: [(str, Json)] = []
+    var found = false
+    for (n, x) in fs {
+        if n == k {
+            out.push((n, v))
+            found = true
+        } else {
+            out.push((n, x))
+        }
+    }
+    if !found {
+        out.push((k, v))
+    }
+    return Json.Object(out)
+}
+
 // Whether the tag `tag` is a slot's (the semantic tree passes over it).
 #test("local:open")[true]
 #test("vstack")[false]

@@ -1,0 +1,5 @@
+type error: a statement of an action block gives a 'int32': only an 'Action', which fires after the block's writes, or no value can stand there (D421)
+  --> examples/errors/type_view_action_value.my:12:19
+   |
+12 |             count * 2
+   |             ^^^^^^^^^

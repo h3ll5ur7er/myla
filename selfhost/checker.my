@@ -3381,7 +3381,8 @@ impl Checker {
         var out: [str] = []
         var i = self.frames.len() - 1
         while i >= 0 {
-            for nm in self.frames[i].names { out.push(nm) }
+            // not the names only generated code has (`%s`, a view's `%p`)
+            for nm in self.frames[i].names { if !nm.starts_with("%") { out.push(nm) } }
             i = i - 1
         }
         return out
@@ -9057,6 +9058,16 @@ impl Checker {
     fun call_arity(var self, e: Expr, sig: FuncSig, skip: int32, given: int32, what: str) -> Result<bool, CheckErr> {
         let total = sig.params.len() - skip
         let optional = trailing_defaults(sig.decl.params)
+        if (given > total || given < total - optional) && view_role(sig.decl.attributes) == "helper" {
+            // a view's helper, without what the lowering passes first (D420)
+            var hidden = 0
+            for p in sig.decl.params { if p.name.starts_with("%") { hidden += 1 } }
+            let view = view_of_decl(sig.decl.attributes)
+            let own = unqualified(sig.decl.name)
+            let words = format("the helper '{}' of the view '{}'", own, view)
+            if optional == 0 { return Err(terr_at(e.line, e.col, e.sp, format("{} expects {} argument(s), got {}", words, total - hidden, given - hidden))) }
+            return Err(terr_at(e.line, e.col, e.sp, format("{} expects {} to {} argument(s), got {}", words, total - optional - hidden, total - hidden, given - hidden)))
+        }
         if given > total || given < total - optional {
             if optional == 0 { return Err(terr_at(e.line, e.col, e.sp, format("{} expects {} argument(s), got {}", what, total, given))) }
             return Err(terr_at(e.line, e.col, e.sp, format("{} expects {} to {} argument(s), got {}", what, total - optional, total, given)))
@@ -9260,6 +9271,8 @@ impl Checker {
                     self.type_params = []
                     self.bounds_cur = []
                     self.key_ctx = false
+                    let role = view_role(fd.attributes)
+                    if role == "body" || role == "view" { return Err(terr_at(fd.line, fd.col, fd.sp, format("the body of the view '{}' must end with the view it shows (D419)", view_of_decl(fd.attributes)))) }
                     return Err(terr_at(fd.line, fd.col, fd.sp, format("function '{}' may finish without returning a '{}'", fd.name, opt_type_name(sig.ret))))
                 }
             },
@@ -10851,6 +10864,8 @@ impl Checker {
             var ok = true
             var fields: [(str, Type)] = []
             for fd in self.structs[si].fields {
+                // a field whose type had its error has no impl written
+                if has_error(fd.ty) { ok = false }
                 if !serial_field_ok(json_serial(), fd.ty, names) {
                     ok = false
                     var at = Field { line: decl.line, col: decl.col, sp: decl.sp, name: fd.name, ty: TypeExpr { id: 0, line: 0, col: 0, sp: no_span(), kind: TypeKind.TRef("", []) }, is_priv: false }

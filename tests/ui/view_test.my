@@ -330,3 +330,32 @@ async fun a_helper_passed_as_a_function_sees_the_state() {
     t.expect(a.exists(by.label("> b")))
     t.expect(a.exists(by.label("a")))
 }
+
+// ---- the test driver reaches a view's state (D423) --------------------------
+
+#test
+async fun the_driver_reads_a_views_state_by_field() {
+    var a = app()
+    // the nearest view's state around the element found
+    t.expect(a.state<int>(by.label("+1"), "count") == Some(2))
+    await a.press(by.label("+5"))
+    t.expect(a.state<int>(by.label("+1"), "count") == Some(7))
+    // named where another view's is nearer, or inside the element found
+    t.expect(a.state<str>(by.label("+1"), "counter.name") == Some("x"))
+    t.expect(a.state<int>(by.label("report 0"), "reporter.n") == Some(0))
+    // no such field, view or value of that type
+    t.expect(a.state<int>(by.label("+1"), "missing") == None)
+    t.expect(a.state<int>(by.label("+1"), "nowhere.count") == None)
+    t.expect(a.state<str>(by.label("+1"), "count") == None)
+}
+
+#test
+async fun the_driver_sets_a_views_state_up() {
+    var a = saver()
+    a.set_state(by.id("title"), "form", Form { title: "Set", urgent: true })
+    a.set_state(by.id("title"), "form_view.saves", 3)
+    t.expect(a.exists(by.text("Set/true/3")))
+    // a write goes on from there
+    await a.press(by.label("Save"))
+    t.expect(a.model().saved == ["Set."])
+}

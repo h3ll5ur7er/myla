@@ -1,0 +1,8 @@
+(import (ipath 0 ["ui" "view"]) [(iitem "text" nil)] nil false)
+(fun "pairs" [] (tref "%vw.View" []) (block [(return (call (getfield (name "%vl") "local") [(str "view:pairs") (structlit "pairs$State" [(finit "pair" (tuple [(int 1 nil false) (str "one")]))]) (lambda [(param "%s" nil)] nil (call (name "pairs$body") [(name "%s")]))]))]) [(attr "%view" [(str "view") (str "pairs")] nil)] [] nil false)
+(import (ipath 0 ["ui" "view"]) nil "%vw" false)
+(import (ipath 0 ["ui" "binding"]) nil "%vb" false)
+(import (ipath 0 ["ui" "local"]) nil "%vl" false)
+(struct "pairs$State" [(field "pair" (tref "%state" []))] [(attr "derive" [(name "Json")] nil) (attr "%view" [(str "state") (str "pairs")] nil)] [] false)
+(fun "pairs$body" [(param "%s" (tref "%vb.Binding" [(tref "pairs$State" [])]))] (tref "%vw.View" []) (block [(vardecl "let" "pair" nil (getfield (getfield (name "%s") "value") "pair")) (return (call (name "text") [(tindex (name "pair") 1)]))]) [(attr "%view" [(str "body") (str "pairs")] nil)] [] nil false)
+(fun "main" [] nil (block [(vardecl "let" "v" nil (call (name "pairs") []))]) [] [] nil false)

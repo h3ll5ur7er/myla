@@ -1,0 +1,5 @@
+parse error: 'state' declares a view's state, among its members: 'view name(…) { state f = initial … body { … } }' (D419)
+  --> examples/errors/parse_view_state_outside.my:5:5
+  |
+5 |     state count = 0
+  |     ^^^^^

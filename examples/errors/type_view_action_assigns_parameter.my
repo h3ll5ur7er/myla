@@ -1,0 +1,20 @@
+//~ type error: an action block changes only its view's state, and 'title' isn't a state field of the view
+//~ help: to keep 'title' between events, make it a 'state' of the view
+// An action block's assignments are writes of the view's state (D421); a
+// parameter is the caller's.
+from ui.view import button
+
+view renamer(title: str) {
+    state edits = 0
+
+    body {
+        button("Rename") {
+            edits += 1
+            title = "new"
+        }
+    }
+}
+
+fun main() {
+    let v = renamer("x")
+}

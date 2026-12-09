@@ -1,0 +1,1 @@
+err 5 5 5:5-5:10 parse: 'state' declares a view's state, among its members: 'view name(…) { state f = initial … body { … } }' (D419)

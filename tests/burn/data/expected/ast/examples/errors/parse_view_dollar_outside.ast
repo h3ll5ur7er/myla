@@ -1,0 +1,1 @@
+err 7 31 7:31-7:36 parse: '$name' binds a state field of a view, and this code isn't in a view (D424)

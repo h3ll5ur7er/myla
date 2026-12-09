@@ -1,0 +1,5 @@
+parse error: expected 'state', 'fun', 'key' or 'body' in the view 'card', found 'let'
+  --> examples/errors/parse_view_member.my:7:5
+  |
+7 |     let size = title.len()
+  |     ^^^

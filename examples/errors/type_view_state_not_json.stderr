@@ -1,0 +1,6 @@
+type error: the state 'pair' of the view 'pairs' has type '(int32, str)', which a view can't keep: a state's type must be ToJson and FromJson, as a slot's is (D426) (a tuple has no JSON form: make it a struct)
+  --> examples/errors/type_view_state_not_json.my:8:11
+  |
+8 |     state pair = (1, "one")
+  |           ^^^^
+help: '#derive(Json)' on a struct or enum gives it both; a function or a tuple has no JSON form

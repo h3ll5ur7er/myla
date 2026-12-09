@@ -1,0 +1,3 @@
+(import (ipath 0 ["ui" "view"]) [(iitem "View" nil) (iitem "button" nil)] nil false)
+(fun "counter" [] (tref "View" []) (block [(vardecl "var" "n" nil (int 0 nil false)) (return (call (name "button") [(str "+") (binary "%block" (hole) (lambda [] nil (block [(assign (name "n") (binary "+" (name "n") (int 1 nil false)))])))]))]) [] [] nil false)
+(fun "main" [] nil (block [(vardecl "let" "v" nil (call (name "counter") []))]) [] [] nil false)

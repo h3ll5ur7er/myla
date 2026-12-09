@@ -28,7 +28,8 @@ from .app import Model, Context, Job, Runtime, runtime_with
 from .fonts import Typeface
 from .paint import painter_for
 from .layout import NEVER
-from .events import Semantic, semantics, semantics_of, slot_around
+from .events import Semantic, semantics, semantics_of, slot_around, view_slot_around
+from .local import state_path, json_with
 from .by import Query, matches
 from std.json import Json, ToJson
 import std.io as io
@@ -82,6 +83,9 @@ pub struct SlotStart {
     priv query: Query,
     priv name: str,
     priv value: Json,
+    // a field of a view's state (`Preview.set_state`, D423): `name` is the
+    // view's ("" for the nearest one), `value` the field's; "" for a slot
+    priv field: str,
 }
 
 // A preview: a model and its dependencies, erased (`run`, given the slots
@@ -169,7 +173,17 @@ impl Preview {
     // it). A slot not found is said on stderr and passed over.
     fun set_local<T: ToJson>(self, q: Query, name: str, value: T) -> Preview {
         var p = self
-        p.slots.push(SlotStart { query: q, name: name, value: value.to_json() })
+        p.slots.push(SlotStart { query: q, name: name, value: value.to_json(), field: "" })
+        return p
+    }
+
+    // The state field `path` (`"field"`, `"view_name.field"`) of the view
+    // around the element `q` finds started at `value` (D423), found as
+    // `TestApp.set_state` finds it, when `set_local`'s slots are started.
+    fun set_state<T: ToJson>(self, q: Query, path: str, value: T) -> Preview {
+        let (view, f) = state_path(path)
+        var p = self
+        p.slots.push(SlotStart { query: q, name: view, value: value.to_json(), field: f })
         return p
     }
 }
@@ -259,9 +273,21 @@ pub async fun serve_slots<S: Model<M, D>, M, D>(model: S, deps: D, first: [M], s
         }
         let ss = semantics_of(rt.nodes, rt.ui)
         let found = matches(st.query, ss)
-        let eid = if found.len() == 1 { slot_around(rt.nodes, ss[found[0]].node, st.name) } else { 0 }
+        let field = st.field != ""
+        var eid = 0
+        if found.len() == 1 {
+            eid = if field { view_slot_around(rt.nodes, ss[found[0]].node, st.name) } else { slot_around(rt.nodes, ss[found[0]].node, st.name) }
+        }
         if eid == 0 {
-            io.eprintln(f"myla preview: no slot '{st.name}' around or inside what {st.query} matches ({found.len()} elements)")
+            let what = if field { f"view's state for '{st.field}'" } else { f"slot '{st.name}'" }
+            io.eprintln(f"myla preview: no {what} around or inside what {st.query} matches ({found.len()} elements)")
+        } else if field {
+            let j = match rt.ui.slots.get(eid) {
+                Some(x) => x
+                None => rt.ui.locals[eid]
+            }
+            rt.ui.slots[eid] = json_with(j, st.field, st.value)
+            rt.look_dirty = true
         } else {
             rt.ui.slots[eid] = st.value
             rt.look_dirty = true

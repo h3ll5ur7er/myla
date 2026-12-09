@@ -1,0 +1,15 @@
+//~ parse error: '$title' binds a state field: 'title' is a parameter of the view 'title_field'
+// Only a view's state can be bound with `$` (D424); a parameter is the
+// caller's value, which a binding parameter would change.
+from ui.view import View
+from ui.controls import text_field
+
+view title_field(title: str) {
+    body {
+        text_field("Title", $title)
+    }
+}
+
+fun main() {
+    let v = title_field("x")
+}

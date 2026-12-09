@@ -1,0 +1,16 @@
+//~ parse error: the state 'asking' has the name of a parameter of the view 'asking_delete'
+// A parameter and a state field can't share a name (D426): a parameter
+// that gives the state its first value takes another one.
+from ui.view import button
+
+view asking_delete(asking: bool) {
+    state asking = asking
+
+    body {
+        button("Delete", $asking.set(true))
+    }
+}
+
+fun main() {
+    let v = asking_delete(false)
+}

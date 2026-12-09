@@ -1,0 +1,5 @@
+parse error: the view 'empty' has no 'body': write 'body { … }' with the view it shows
+  --> examples/errors/parse_view_no_body.my:4:6
+  |
+4 | view empty(title: str) {
+  |      ^^^^^

@@ -1,0 +1,5 @@
+parse error: '$name' binds a state field of a view, and this code isn't in a view (D424)
+  --> examples/errors/parse_view_dollar_outside.my:7:31
+  |
+7 |     return text_field("Name", $name)
+  |                               ^^^^^
