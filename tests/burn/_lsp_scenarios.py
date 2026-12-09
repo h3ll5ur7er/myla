@@ -341,8 +341,58 @@ class LspRequestHelpers:
 
 
 
+VIEW_SOURCE = ("import ui\n"
+               "from ui import Action, text_field, button, vstack\n"
+               "\n"
+               "view counter(label: str) {\n"
+               "    state count = 0\n"
+               "    state name = \"\"\n"
+               "\n"
+               "    fun bump(by: int) -> Action {\n"
+               "        return action { count += by }\n"
+               "    }\n"
+               "\n"
+               "    body {\n"
+               "        vstack {\n"
+               "            button(label, bump(count))\n"
+               "            text_field(\"Name\", $name)\n"
+               "        }\n"
+               "    }\n"
+               "}\n")
+
+
 class LspRequestScenarios(LspRequestHelpers):
     """The cases of tests/unit/test_lsp_features.py as requests."""
+
+    # -- a `view` declaration (D419, MYLA-1527): as it was written ------------
+
+    def test_a_view_s_outline(self):
+        [view] = self.symbols(VIEW_SOURCE)
+        self.assertEqual((view["name"], view["detail"], view["selectionRange"]),
+                         ("counter", "view counter(label: str)", rng(3, 5, 12)))
+        self.assertEqual([(c["name"], c["detail"], c["selectionRange"]) for c in view["children"]],
+                         [("count", "state count", rng(4, 10, 15)), ("name", "state name", rng(5, 10, 14)),
+                          ("bump", "fun bump(by: int) -> Action", rng(7, 8, 12))])
+
+    def test_a_view_s_names_lead_to_what_it_declares(self):
+        uri = self.open(VIEW_SOURCE)
+        # a state field read in a helper and in the body, `$name`, a helper,
+        # a parameter
+        self.assertEqual(self.at("textDocument/definition", uri, 8, 24), {"uri": uri, "range": rng(4, 10, 15)})
+        self.assertEqual(self.at("textDocument/definition", uri, 13, 31), {"uri": uri, "range": rng(4, 10, 15)})
+        self.assertEqual(self.at("textDocument/definition", uri, 14, 32), {"uri": uri, "range": rng(5, 10, 14)})
+        self.assertEqual(self.at("textDocument/definition", uri, 13, 26), {"uri": uri, "range": rng(7, 8, 12)})
+        self.assertEqual(self.at("textDocument/definition", uri, 13, 19), {"uri": uri, "range": rng(3, 13, 18)})
+        self.assertEqual(self.at("textDocument/hover", uri, 3, 8)["contents"]["value"],
+                         "```myla\nview counter(label: str)\n```")
+        self.assertEqual(self.at("textDocument/hover", uri, 13, 26)["contents"]["value"],
+                         "```myla\nfun bump(by: int) -> Action\n```")
+
+    def test_completion_inside_a_view_offers_its_state_and_helpers(self):
+        uri = self.open(VIEW_SOURCE.replace("button(label, bump(count))", "button(label, bump(c))"))
+        labels = set(self.labels(uri, 13, 32))
+        self.assertTrue({"count", "name", "label", "bump"} <= labels, labels)
+        self.assertFalse([l for l in labels if "$" in l or l.startswith("%")], labels)
 
     # -- capabilities --------------------------------------------------------
 

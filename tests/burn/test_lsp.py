@@ -1310,6 +1310,16 @@ class SemanticTokenScenarios:
         ]
         self.assertEqual(got, expect)
 
+    def test_a_view_s_soft_keywords(self) -> None:
+        # D419, D421, D422: keywords where they stand as such, names elsewhere
+        from ._lsp_scenarios import VIEW_SOURCE
+        got = self.kinds(self.semantic(VIEW_SOURCE))
+        words = [(t, k) for (t, k, m) in got if t in ("view", "state", "body", "action", "$")]
+        self.assertEqual(words, [("view", "keyword"), ("state", "keyword"), ("state", "keyword"),
+                                 ("action", "keyword"), ("body", "keyword"), ("$", "operator")])
+        names = self.kinds(self.semantic("fun f(state: int, view: int) -> int {\n    let body = state + view\n    return body\n}\n"))
+        self.assertNotIn("keyword", [k for (t, k, m) in names if t in ("state", "view", "body")])
+
     def test_classification_by_resolution(self) -> None:
         # MYLA-1262: what the neighbour rules got wrong: a function value, a
         # constant named like a type, a `var`, a type parameter, a module

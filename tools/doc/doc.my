@@ -13,7 +13,7 @@ import std.json as json
 from ...selfhost.parser import parse_source
 from ...selfhost.lexer import lex
 from ...selfhost.ast import Decl, DeclKind, TypeExpr, TypeKind
-from ..lsp.symbols import Symbol, SymKind, outline_parsed, type_str, kind_eq, is_priv_detail
+from ..lsp.symbols import Symbol, SymKind, outline_parsed, type_str, kind_eq, is_priv_detail, is_view_detail, view_role_of
 from ..lsp.text import lines_of
 
 // One documented declaration: `kind` is function, struct, enum, trait,
@@ -175,13 +175,16 @@ fun item_of(lines: [str], s: Symbol, target: str, trait_name: str, members: [Ite
     let (doc, tests) = doc_above(lines, at)
     var signature = shown(s.detail)
     match s.kind {
-        SymKind.Field => { signature = f"{s.name}: {s.detail}" },
+        // a view's state field says so (D419)
+        SymKind.Field => { signature = if s.detail.starts_with("state ") { s.detail } else { f"{s.name}: {s.detail}" } },
         SymKind.EnumMember => { signature = s.name + s.detail },
         SymKind.Constant => { signature = f"const {s.name}: {s.detail}" },
         SymKind.TypeAlias => { signature = f"typealias {s.name} = {s.detail}" },
         _ => {},
     }
-    return Item { name: s.name, kind: kind_name(s.kind), signature: signature, doc: doc, tests: tests, line: at + 1, target: target, trait_name: trait_name, members: members }
+    // a `view` is listed as the view it is, not as its lowering (D419)
+    let kind = if is_view_detail(s.detail) { "view" } else { kind_name(s.kind) }
+    return Item { name: s.name, kind: kind, signature: signature, doc: doc, tests: tests, line: at + 1, target: target, trait_name: trait_name, members: members }
 }
 
 // The documented API of the module `name` in `path`, whose text is
@@ -206,7 +209,9 @@ pub fun document(name: str, path: str, source: str) -> Result<Module, str> {
     }
     var decls: [Decl] = []
     for d in parsed.program.decls {
-        if !is_import(d) { decls.push(d) }
+        // a view's lowering but its function has no top-level symbol (D419)
+        let role = view_role_of(d)
+        if !is_import(d) && (role == "" || role == "view") { decls.push(d) }
     }
     if decls.len() != tops.len() { return Err(f"{path}: {decls.len()} declarations but {tops.len()} outline symbols") }
     // the types this module keeps private: their impls aren't API
@@ -254,6 +259,23 @@ fun documents_a_small_module() -> bool {
     assert(m.items[1].members[0].tests == ["#test(P { x: 1, cache: 0 })[2]"])
     assert(m.items[1].members.len() == 1, "a priv method is no API (D395)")
     assert(m.items[2].signature == "const ONE: int" && m.items[2].line == 28)
+    return true
+}
+
+// A `view` (D419) is documented as the view it is: its parameters, its
+// state and helpers its members, nothing of its lowering.
+#test()[true]
+fun documents_a_view() -> bool {
+    let src = "// std.demo: a demo.\n\nimport ui\n\n// A counter.\npub view counter(label: str) {\n    // how far it counted\n    state count = 0\n\n    fun bump(by: int) -> ui.Action {\n        return action { count += by }\n    }\n\n    body {\n        ui.button(label, bump(1))\n    }\n}\n"
+    let m = match document("std.demo", "demo.my", src) {
+        Ok(m) => m,
+        Err(e) => { panic(e) },
+    }
+    assert(m.items.len() == 1, f"{m.items.len()}")
+    assert(m.items[0].kind == "view" && m.items[0].signature == "view counter(label: str)" && m.items[0].doc == "A counter.", to_json([m]))
+    assert(m.items[0].members.len() == 2, f"{m.items[0].members.len()}")
+    assert(m.items[0].members[0].name == "count" && m.items[0].members[0].doc == "how far it counted" && m.items[0].members[0].signature == "state count", to_json([m]))
+    assert(m.items[0].members[1].signature == "fun bump(by: int) -> ui.Action", to_json([m]))
     return true
 }
 
