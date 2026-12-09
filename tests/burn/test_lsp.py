@@ -937,6 +937,26 @@ def _corpus() -> list[str]:
                   + glob.glob(os.path.join(_REPO, "lib", "std", "*.my")))
 
 
+def _view_keyword_at(line: str, column: int, lexeme: str) -> bool:
+    """Whether `lexeme` at the 1-based `column` of `line` is a `view`'s soft
+    keyword where it stands as one (D419, D421, D422): `view name(`, a
+    member's `state name =`, `body {`, `key …`, and `action {`."""
+    import re
+    if lexeme not in ("view", "state", "body", "key", "action"):
+        return False
+    before, after = line[:column - 1], line[column - 1 + len(lexeme):]
+    first = before.strip() in ("", "pub")
+    if lexeme == "view":
+        return re.match(r"\s+\w+\s*\(", after) is not None
+    if lexeme == "state":
+        return first and re.match(r"\s+\w+\s*[:=]", after) is not None
+    if lexeme == "body":
+        return first and after.lstrip().startswith("{")
+    if lexeme == "key":
+        return first and re.match(r"\s+[\w(\"]", after) is not None
+    return after.lstrip().startswith("{")
+
+
 def _named_argument_at(source_lines: list[str], pos: tuple[int, int]) -> bool:
     """Whether the identifier at `pos` (0-based line, UTF-16 column) is a
     named argument's name: after a `(` or `,`, before a `:` (D317)."""
@@ -1103,6 +1123,8 @@ class TestResolutionCorpus(unittest.TestCase):
                 continue
             if lexeme in ("int", "float"):
                 continue    # the type names that are identifiers, never resolved, also a method's name (`r.float()`, `sc.int()`)
+            if _view_keyword_at(source_lines[line - 1], column, lexeme):
+                continue    # a view's soft keyword where it stands as one (D419, D421, D422)
             if member:
                 continue    # a member, or an attribute's name
             if not source_lines[line - 1][column - 1:].startswith(lexeme):
@@ -1310,6 +1332,16 @@ class SemanticTokenScenarios:
         ]
         self.assertEqual(got, expect)
 
+    def test_a_view_s_soft_keywords(self) -> None:
+        # D419, D421, D422: keywords where they stand as such, names elsewhere
+        from ._lsp_scenarios import VIEW_SOURCE
+        got = self.kinds(self.semantic(VIEW_SOURCE))
+        words = [(t, k) for (t, k, m) in got if t in ("view", "state", "body", "action", "$")]
+        self.assertEqual(words, [("view", "keyword"), ("state", "keyword"), ("state", "keyword"),
+                                 ("action", "keyword"), ("body", "keyword"), ("$", "operator")])
+        names = self.kinds(self.semantic("fun f(state: int, view: int) -> int {\n    let body = state + view\n    return body\n}\n"))
+        self.assertNotIn("keyword", [k for (t, k, m) in names if t in ("state", "view", "body")])
+
     def test_classification_by_resolution(self) -> None:
         # MYLA-1262: what the neighbour rules got wrong: a function value, a
         # constant named like a type, a `var`, a type parameter, a module
@@ -1365,7 +1397,7 @@ class SemanticTokenScenarios:
                     self.assertFalse(any(covered[line][start:start + length]), f"overlap at {line}:{start}")
                     covered[line][start:start + length] = b"\x01" * length
                     last = (line, start + length - 1)
-                    if typ == "keyword":
+                    if typ == "keyword" and not _view_keyword_at(lines[line], start + 1, tok):
                         self.assertIn(tok, keywords | {"_"})
                     elif typ == "number":
                         self.assertRegex(tok, r"^[0-9]")

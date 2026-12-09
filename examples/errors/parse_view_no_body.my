@@ -1,0 +1,10 @@
+//~ parse error: the view 'empty' has no 'body'
+// A view shows what its `body` gives (D419).
+
+view empty(title: str) {
+    state open = false
+}
+
+fun main() {
+    let v = empty("x")
+}

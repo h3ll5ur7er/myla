@@ -1,0 +1,22 @@
+//~ type error: the helper 'row' of the view 'rows' expects 1 argument(s), got 2
+// A helper is called with its own arguments; the view's parameters and
+// state reach it by themselves (D420).
+from ui.view import View, vstack, text
+
+view rows(names: [str]) {
+    state picked = 0
+
+    fun row(n: str) -> View {
+        return text(n)
+    }
+
+    body {
+        vstack {
+            row(names[0], picked)
+        }
+    }
+}
+
+fun main() {
+    let v = rows(["a"])
+}

@@ -207,9 +207,34 @@ fun simple_type(k: TokenKind) -> int32 {
         TokenKind.ARROW | TokenKind.FATARROW | TokenKind.PIPEGT | TokenKind.PIPE | TokenKind.DOTDOT | TokenKind.EQ => T_OPERATOR,
         TokenKind.NE | TokenKind.LE | TokenKind.GE | TokenKind.AND | TokenKind.OR | TokenKind.PLUS | TokenKind.MINUS => T_OPERATOR,
         TokenKind.STAR | TokenKind.SLASH | TokenKind.PERCENT | TokenKind.AMP | TokenKind.CARET | TokenKind.TILDE => T_OPERATOR,
-        TokenKind.LT | TokenKind.GT | TokenKind.BANG | TokenKind.ASSIGN | TokenKind.QUESTION => T_OPERATOR,
+        TokenKind.LT | TokenKind.GT | TokenKind.BANG | TokenKind.ASSIGN | TokenKind.QUESTION | TokenKind.DOLLAR => T_OPERATOR,
         _ => -1,
     }
+}
+
+// Whether the identifier `real[i]` is a soft keyword of a `view` where it
+// stands as one (D419, D421, D422): `view` before a name and `(`; `state`
+// first on its line before a name and `=` or `:`; `body` first on its line
+// before `{`; `key` first on its line before an expression; `action` before
+// `{` on its line. Anywhere else the word is a name.
+fun view_keyword_at(real: [Placed], i: int32) -> bool {
+    let t = real[i].tok
+    let n = t.lexeme
+    if n != "view" && n != "state" && n != "body" && n != "key" && n != "action" { return false }
+    let first = i == 0 || real[i - 1].line != real[i].line
+    let next = if i + 1 < real.len() { real[i + 1].tok.kind } else { TokenKind.EOF }
+    let same = i + 1 < real.len() && real[i + 1].line == real[i].line
+    let after = if i + 2 < real.len() { real[i + 2].tok.kind } else { TokenKind.EOF }
+    if n == "view" { return next == TokenKind.IDENT && after == TokenKind.LPAREN }
+    if n == "state" { return first && next == TokenKind.IDENT && (after == TokenKind.ASSIGN || after == TokenKind.COLON) }
+    if n == "body" { return first && same && next == TokenKind.LBRACE }
+    if n == "key" { return first && same && (next == TokenKind.IDENT || next == TokenKind.LPAREN || next == TokenKind.STRING || next == TokenKind.INT || next == TokenKind.SELF) }
+    // (`if action {`: a condition's name, whose `{` is the body's)
+    if i > 0 {
+        let p = real[i - 1].tok.kind
+        if p == TokenKind.DOT || p == TokenKind.IF || p == TokenKind.WHILE || p == TokenKind.MATCH || p == TokenKind.IN || p == TokenKind.AND || p == TokenKind.OR || p == TokenKind.BANG { return false }
+    }
+    return same && next == TokenKind.LBRACE
 }
 
 fun is_upper(s: str) -> bool {
@@ -311,7 +336,7 @@ pub fun tokens_of(source: str, toks: [Token], classes: [int64: int32], symbols: 
                     Some(c) => c,
                     None => -1,
                 }
-                if name == "_" {
+                if name == "_" || view_keyword_at(real, i) {
                     ty = T_KEYWORD
                 } else if class >= 0 {
                     ty = class / 8

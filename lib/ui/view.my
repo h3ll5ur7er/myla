@@ -35,6 +35,26 @@ pub fun no_action() -> Action {
     return Action { fire: async () => {} }
 }
 
+// What an action block lowers to (D421, `action { … }`, a trailing block
+// where an `Action` is expected): `make` runs when the action fires, not
+// when the view is built (D411), and its action fires then.
+pub fun view_action(make: ([Action]) -> Action) -> Action {
+    return Action { fire: async () => {
+        let a = make([])
+        await a.fire()
+    } }
+}
+
+// The `Action` statements of an action block that assigns no state, fired
+// in order (D421).
+pub fun view_fire_all(acts: [Action]) -> Action {
+    return Action { fire: async () => {
+        for a in acts {
+            await a.fire()
+        }
+    } }
+}
+
 #derive(Eq, Hash)
 pub enum Axis { Vertical, Horizontal }
 

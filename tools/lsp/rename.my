@@ -30,8 +30,13 @@ pub struct Edit { path: str, range: Range, text: str }
 #test("print", false, false)[""]
 #test("int", false, true)["'int' is a built-in type's name"]
 #test("größe", false, false)[""]
+#test("state", false, false)[""] // a view's soft keywords are names elsewhere (D419)
+#test("key", false, false)[""]
 pub fun name_problem(name: str, top: bool, a_type: bool) -> str {
-    if soft_keywords().contains(name) { return f"'{name}' is a keyword" }
+    // `view`, `state`, `body`, `key` and `action` are keywords only in a
+    // view's places (D419, D421), and common names everywhere else
+    let named = ["view", "state", "body", "key", "action"].contains(name)
+    if soft_keywords().contains(name) && !named { return f"'{name}' is a keyword" }
     if name == "_" { return "'_' binds nothing: it is no name" }
     let toks = match lex(name) {
         Ok(t) => t,

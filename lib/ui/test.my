@@ -19,7 +19,8 @@ from std.image import Image8, Layout
 from .theme import Theme, Color, light
 from .app import Model, Runtime, runtime_with
 from .fonts import Typeface, typeface
-from .events import Semantic, semantics_of, tree_text, slot_around
+from .events import Semantic, semantics_of, tree_text, slot_around, view_slot_around
+from .local import state_path, json_field, json_with
 from .by import Query, matches
 from .shortcuts import conflicts
 
@@ -233,6 +234,50 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
             stdtest.fail(f"no slot '{name}' around or inside what {q} matches")
         }
         self.rt.ui.slots[eid] = v.to_json()
+        self.rt.look_dirty = true
+    }
+
+    // The state field `path` of the `view` around the element `q` finds
+    // (D423): `"field"` of the nearest view's state enclosing it, else of
+    // the first inside it, as `local` finds a slot; `"view_name.field"` of
+    // that view's. Its value now as a `T`; None when there is no such view,
+    // field or value of that type.
+    fun state<T: FromJson>(var self, q: Query, path: str) -> Option<T> {
+        let (view, f) = state_path(path)
+        let at = self.find(q).node
+        let eid = view_slot_around(self.rt.nodes, at, view)
+        if eid == 0 {
+            return None
+        }
+        let j = match self.rt.ui.slots.get(eid) {
+            Some(x) => x
+            None => self.rt.ui.locals[eid]
+        }
+        let Some(v) = json_field(j, f) else {
+            return None
+        }
+        return T.from_json(v).ok()
+    }
+
+    // The state field `path` of the view around the element `q` finds (as
+    // `state` finds it) set to `v`, as an action block's write would: a test
+    // starts a view in a state of its own (D423). A failure when there is
+    // no such view or field.
+    fun set_state<T: ToJson>(var self, q: Query, path: str, v: T) {
+        let (view, f) = state_path(path)
+        let at = self.find(q).node
+        let eid = view_slot_around(self.rt.nodes, at, view)
+        if eid == 0 {
+            stdtest.fail(f"no view's state around or inside what {q} matches for '{path}'")
+        }
+        let j = match self.rt.ui.slots.get(eid) {
+            Some(x) => x
+            None => self.rt.ui.locals[eid]
+        }
+        if json_field(j, f).is_none() {
+            stdtest.fail(f"the view's state around what {q} matches has no field '{f}'")
+        }
+        self.rt.ui.slots[eid] = json_with(j, f, v.to_json())
         self.rt.look_dirty = true
     }
 

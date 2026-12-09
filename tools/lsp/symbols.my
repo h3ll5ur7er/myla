@@ -10,7 +10,7 @@
 from ...selfhost.lexer import lex, lex_lazy
 from ...selfhost.parser import parse_ids_with, parse_source_lazy, type_expr_of
 from ...selfhost.tokens import Token, TokenKind, no_span
-from ...selfhost.ast import Decl, DeclKind, FunData, TypeExpr, TypeKind, Field, Variant, Program, TypeParam
+from ...selfhost.ast import Decl, DeclKind, FunData, TypeExpr, TypeKind, Field, Variant, Program, TypeParam, Attribute, ExprKind
 from .text import lines_of, to_lsp, code_points, Pos
 
 pub enum SymKind {
@@ -166,6 +166,12 @@ impl Builder {
     fun decl(var self, d: Decl) {
         match d.kind {
             DeclKind.StructDecl(name, fields, attrs, tps, is_pub, act) => {
+                if view_part(attrs, 0) == "state" {
+                    // a view's state fields are the view's members (D419)
+                    let parent = self.view_symbol(view_part(attrs, 1))
+                    for f in fields { self.add(f.line, f.col, f.name, SymKind.Field, state_detail(f), f.name, false, parent, false) }
+                    return
+                }
                 var kw = "struct"
                 if act { kw = "actor" }
                 let k = self.add(d.line, d.col, name, SymKind.Struct, header(is_pub, kw, name, tps), name, false, -1, fields.len() > 0)
@@ -184,7 +190,20 @@ impl Builder {
                 let k = self.add(d.line, d.col, t, SymKind.Impl, impl_header(target, tps, tr, targs), type_head(target), true, -1, methods.len() > 0)
                 for m in methods { self.fun_symbol(m, k) }
             },
-            DeclKind.FunDecl(fd) => { self.fun_symbol(fd, -1) },
+            DeclKind.FunDecl(fd) => {
+                // a view as it was written: its function, its state and
+                // helpers its members, its body nothing (D419)
+                let role = view_part(fd.attributes, 0)
+                if role == "view" {
+                    self.add(fd.line, fd.col, fd.name, SymKind.Function, view_signature(fd), fd.name, false, -1, true)
+                } else if role == "helper" {
+                    let parent = self.view_symbol(view_part(fd.attributes, 1))
+                    let own = helper_name(fd.name)
+                    self.add(fd.line, fd.col, own, SymKind.Function, helper_signature(fd, own), own, false, parent, false)
+                } else if role != "body" {
+                    self.fun_symbol(fd, -1)
+                }
+            },
             DeclKind.ConstDecl(name, ty, value, attrs, is_pub) => {
                 self.add(d.line, d.col, name, SymKind.Constant, type_str(ty), name, false, -1, false)
             },
@@ -202,6 +221,16 @@ impl Builder {
             None => {},
         }
         self.add(fd.line, fd.col, fd.name, kind, signature(fd), fd.name, false, parent, false)
+    }
+
+    // The symbol of the view `name` (-1 for none): the last top-level one.
+    fun view_symbol(self, name: str) -> int32 {
+        var i = self.out.len() - 1
+        while i >= 0 {
+            if self.out[i].parent == -1 && self.out[i].name == name && is_view_detail(self.out[i].detail) { return i }
+            i -= 1
+        }
+        return -1
     }
 
     // Add a symbol for the declaration at (line, col); its index.
@@ -413,6 +442,90 @@ pub fun is_priv_detail(detail: str) -> bool {
 pub fun without_priv(detail: str) -> str {
     if is_priv_detail(detail) { return detail[5:] }
     return detail
+}
+
+// The part of a `view` (D419) a declaration is, by the `#%view(role, view)`
+// the parser's lowering gives it: argument 0 its role ("view", "state",
+// "body", "helper"), 1 the view's name; "" for any other declaration.
+fun view_part(attrs: [Attribute], i: int32) -> str {
+    for a in attrs {
+        if a.name == "%view" && a.args.len() == 2 {
+            match a.args[i].kind {
+                ExprKind.StrLit(s) => { return s },
+                _ => {},
+            }
+        }
+    }
+    return ""
+}
+
+// The part of a `view` the declaration `d` is ("" for none, D419).
+pub fun view_role_of(d: Decl) -> str {
+    return match d.kind {
+        DeclKind.StructDecl(name, fields, attrs, tps, is_pub, act) => view_part(attrs, 0),
+        DeclKind.FunDecl(fd) => view_part(fd.attributes, 0),
+        _ => "",
+    }
+}
+
+// Whether a symbol's detail is a view's (`view_signature`).
+#test("pub view v(a: int)")[true]
+#test("fun f()")[false]
+pub fun is_view_detail(detail: str) -> bool {
+    return detail.starts_with("view ") || detail.starts_with("pub view ")
+}
+
+// A helper's own name, without its view's: `bump` of `counter$bump`.
+#test("counter$bump")["bump"]
+#test("m$counter$bump")["bump"]
+fun helper_name(name: str) -> str {
+    var start = 0
+    var i = 0
+    while i < name.len() {
+        if name[i] == '$' { start = i + 1 }
+        i += 1
+    }
+    return name[start:]
+}
+
+// A state field's detail: `state count`, `state log: [str]` where its type
+// is written (the checker gives the others theirs).
+#test(Field { line: 1, col: 1, sp: no_span(), name: "n", ty: type_expr_of("int"), is_priv: false })["state n: int"]
+pub fun state_detail(f: Field) -> str {
+    let t = type_str(f.ty)
+    if t == "%state" { return "state " + f.name }
+    return "state " + f.name + ": " + t
+}
+
+// `pub view counter(label: str, start: int = 0)`: a view as it was written.
+pub fun view_signature(fd: FunData) -> str {
+    var sb = StringBuilder()
+    if fd.is_pub { sb.append("pub ") }
+    sb.append("view " + fd.name + "(")
+    var first = true
+    for p in fd.params {
+        if !first { sb.append(", ") }
+        sb.append(p.name + ": ")
+        match p.ty {
+            Some(t) => { sb.append(type_str(t)) },
+            None => { sb.append("?") },
+        }
+        first = false
+    }
+    sb.append(")")
+    return sb.build()
+}
+
+// A view's helper as it was written: `fun bump(by: int) -> Action`, without
+// what the lowering passes it first (the view's parameters, its state).
+fun helper_signature(fd: FunData, own: str) -> str {
+    var g = fd
+    g.name = own
+    var ps = fd.params
+    ps = []
+    for p in fd.params { if !p.name.starts_with("%") { ps.push(p) } }
+    g.params = ps
+    return signature(g)
 }
 
 // `fun name(self, a: T) -> R`

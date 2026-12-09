@@ -1,0 +1,21 @@
+//~ type error: an action block can't 'return'
+// An action block's code runs when the action fires (D421); it isn't a
+// function's body.
+from ui.view import button
+
+view counter() {
+    state count = 0
+
+    body {
+        button("+") {
+            if count > 9 {
+                return
+            }
+            count += 1
+        }
+    }
+}
+
+fun main() {
+    let v = counter()
+}

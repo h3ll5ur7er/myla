@@ -1,0 +1,14 @@
+//~ type error: an action block outside a view has no state to change: 'n' is a variable it captures
+//~ help: state a view keeps is a 'state' of a 'view' (D419)
+// Outside a view an action block runs code and fires actions when it
+// fires (D421), but has no state to assign.
+from ui.view import View, button
+
+fun counter() -> View {
+    var n = 0
+    return button("+") { n += 1 }
+}
+
+fun main() {
+    let v = counter()
+}

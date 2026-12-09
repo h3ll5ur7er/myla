@@ -1,0 +1,17 @@
+//~ type error: the state 'pair' of the view 'pairs' has type '(int32, str)', which a view can't keep
+//~ help: '#derive(Json)' on a struct or enum gives it both
+// A view keeps its state as a slot keeps its value, as JSON (D426): a
+// state's type must be ToJson and FromJson.
+from ui.view import text
+
+view pairs() {
+    state pair = (1, "one")
+
+    body {
+        text(pair.1)
+    }
+}
+
+fun main() {
+    let v = pairs()
+}

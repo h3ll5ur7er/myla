@@ -1,0 +1,5 @@
+parse error: the helper 'title' has the name of a state field of the view 'editor': a helper can't share a state field's name (D420)
+  --> examples/errors/parse_view_helper_state_clash.my:9:5
+  |
+9 |     fun title() -> View {
+  |     ^^^

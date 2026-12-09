@@ -1,0 +1,16 @@
+//~ parse error: expected 'state', 'fun', 'key' or 'body' in the view 'card', found 'let'
+// A view's members are its state, its helpers, its key and its body
+// (D419): a value its body needs is a `let` inside `body`.
+from ui.view import text
+
+view card(title: str) {
+    let size = title.len()
+
+    body {
+        text(f"{size}")
+    }
+}
+
+fun main() {
+    let v = card("x")
+}

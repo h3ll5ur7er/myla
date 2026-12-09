@@ -1,0 +1,8 @@
+(import (ipath 0 ["ui" "view"]) [(iitem "button" nil)] nil false)
+(fun "counter" [] (tref "%vw.View" []) (block [(return (call (getfield (name "%vl") "local") [(str "view:counter") (structlit "counter$State" [(finit "count" (int 0 nil false))]) (lambda [(param "%s" nil)] nil (call (name "counter$body") [(name "%s")]))]))]) [(attr "%view" [(str "view") (str "counter")] nil)] [] nil false)
+(import (ipath 0 ["ui" "view"]) nil "%vw" false)
+(import (ipath 0 ["ui" "binding"]) nil "%vb" false)
+(import (ipath 0 ["ui" "local"]) nil "%vl" false)
+(struct "counter$State" [(field "count" (tref "%state" []))] [(attr "derive" [(name "Json")] nil) (attr "%view" [(str "state") (str "counter")] nil)] [] false)
+(fun "counter$body" [(param "%s" (tref "%vb.Binding" [(tref "counter$State" [])]))] (tref "%vw.View" []) (block [(vardecl "let" "count" nil (getfield (getfield (name "%s") "value") "count")) (return (call (name "button") [(str "+") (binary "%block" (hole) (lambda [] nil (block [(if (binary ">" (name "count") (int 9 nil false)) (block [(return nil)]) nil) (assign (name "count") (binary "+" (name "count") (int 1 nil false)))])))]))]) [(attr "%view" [(str "body") (str "counter")] nil)] [] nil false)
+(fun "main" [] nil (block [(vardecl "let" "v" nil (call (name "counter") []))]) [] [] nil false)

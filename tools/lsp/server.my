@@ -829,7 +829,9 @@ impl Server {
             for u in t.res.uses {
                 if same_def(u.def, def) && text_in(d.text, u.range) == t.token { edits.push(Edit { path: d.path, range: u.range, text: new }) }
             }
-        } else if !crosses_files(def.kind) {
+        } else if !crosses_files(def.kind) || def.detail.starts_with("state ") {
+            // (a view's state field too: its body and helpers read it as
+            // locals declared at its name, D419)
             // a local, a type parameter: this document; a binding that is a
             // field pattern's name too keeps the field's (`P { x: new }`)
             var fields: [int64: bool] = [:]

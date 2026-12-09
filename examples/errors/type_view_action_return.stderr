@@ -1,0 +1,5 @@
+type error: an action block can't 'return': its statements run when the action fires, and its 'Action' statements fire after its writes (D421)
+  --> examples/errors/type_view_action_return.my:12:17
+   |
+12 |                 return
+   |                 ^^^^^^

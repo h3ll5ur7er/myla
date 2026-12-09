@@ -1,0 +1,6 @@
+type error: an action block outside a view has no state to change: 'n' is a variable it captures, a copy of its own
+  --> examples/errors/type_view_action_outside_view.my:9:26
+  |
+9 |     return button("+") { n += 1 }
+  |                          ^
+help: state a view keeps is a 'state' of a 'view' (D419); a change for the program goes through an action, 'cx.send(…)'

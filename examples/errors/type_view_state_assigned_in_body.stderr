@@ -1,0 +1,6 @@
+type error: 'count' is the view's state: it changes only in an action block, whose code runs when the action fires
+  --> examples/errors/type_view_state_assigned_in_body.my:11:9
+   |
+11 |         count = 1
+   |         ^^^^^
+help: write 'action { count = … }', or a block after a button or a modifier that takes an action: 'button("…") { count = … }' (D421)

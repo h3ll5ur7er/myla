@@ -98,7 +98,7 @@ import from const break continue if else while for in true false
 bool str int8 int16 int32 int64 uint8 uint16 uint32 uint64
 ```
 
-`defer` and `priv` are *soft* keywords: identifiers the parser takes as the keyword only in their place, `defer` before a statement's block (D135), `priv` before a field's name or a method's `fun` (D395, [[Language/Modules#private-fields-and-methods]]), so `let defer = 1` and `let priv = 2` are still names.
+`defer`, `priv`, `view`, `state`, `body`, `key` and `action` are *soft* keywords: identifiers the parser takes as the keyword only in their place, `defer` before a statement's block (D135), `priv` before a field's name or a method's `fun` (D395, [[Language/Modules#private-fields-and-methods]]), `view` before a declaration's name and `(`, `state`, `body` and `key` among a view's members (D419, D422), `action` before a block (D421, [[Language/UI-library#a-views-own-state-view-declarations-and-uilocal]]), so `let defer = 1`, `let priv = 2` and `let state = view.body` are still names. `$` is a token of its own, before a view's state field (`$draft`, D424).
 
 The list is the grammar description's `@keywords` ([[grammar/myla.ebnf]]), which the lexer's lists in [[selfhost/tokens.my]] follow, checked both ways by the grammar tool and `test_grammar` ([[MYLA-583]], D337). A new hard keyword is added there on purpose, with what it costs: every program that uses the word as a name stops parsing, so the repository's own uses are renamed first; a word that can't take that cost is soft (`@soft`, `soft_keywords()`). The steps are in `tests/burn/test_grammar.py`'s docstring.
 

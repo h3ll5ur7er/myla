@@ -12,7 +12,7 @@ pub enum TokenKind {
     PLUS, MINUS, STAR, SLASH, PERCENT, AMP, CARET, TILDE,
     LT, GT, BANG, ASSIGN,
     LPAREN, RPAREN, LBRACE, RBRACE, LBRACKET, RBRACKET,
-    COMMA, COLON, DOT, HASH, QUESTION,
+    COMMA, COLON, DOT, HASH, QUESTION, DOLLAR,
     NEWLINE, SEMI, EOF,
 }
 
@@ -64,12 +64,13 @@ pub fun keywords() -> [str] {
 }
 
 // The soft keywords: identifiers the parser recognises in place (`defer`
-// before a statement's block, D135; `priv` before a field or a method, D395),
-// the words of `@soft` in grammar/myla.ebnf (MYLA-583). A name may still be
-// spelt so.
-#test()[["defer", "priv"]]
+// before a statement's block, D135; `priv` before a field or a method, D395;
+// `view` before a declaration's name and `(`, `state`, `body` and `key`
+// among a view's members, D419; `action` before a block, D421), the words
+// of `@soft` in grammar/myla.ebnf (MYLA-583). A name may still be spelt so.
+#test()[["defer", "priv", "view", "state", "body", "key", "action"]]
 pub fun soft_keywords() -> [str] {
-    return ["defer", "priv"]
+    return ["defer", "priv", "view", "state", "body", "key", "action"]
 }
 
 // Whether keywords() and keyword_kind agree: each word is a keyword whose
@@ -264,6 +265,7 @@ pub fun kind_name(k: TokenKind) -> str {
         TokenKind.DOT => "DOT",
         TokenKind.HASH => "HASH",
         TokenKind.QUESTION => "QUESTION",
+        TokenKind.DOLLAR => "DOLLAR",
         TokenKind.NEWLINE => "NEWLINE",
         TokenKind.SEMI => "SEMI",
         TokenKind.EOF => "EOF",

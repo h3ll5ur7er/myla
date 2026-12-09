@@ -18,7 +18,7 @@ from .overlay import OverlayWorld, overlay_world, EDIT_MENU_TAG
 from .textfield import dots, printable
 from .textarea import bounded
 from std.json import Json
-from .local import SlotQueue, is_local_tag
+from .local import SlotQueue, is_local_tag, is_view_tag
 
 // The interaction state (internal): pressed, hovered, focused, the element
 // holding the pointer, the text fields' editing state. `clicks` counts the
@@ -916,6 +916,25 @@ pub fun slot_around(ns: [Node], at: int, name: str) -> int {
     }
     for j in at..ns[at].end + 1 {
         if ns[j].tag == tag {
+            return ns[j].eid
+        }
+    }
+    return 0
+}
+
+// The element of the slot of the view `view`'s state ("" for any view's,
+// D423) around the node `at` (the nearest enclosing it), else the first
+// inside it, as `slot_around` finds a slot by name; 0 for none.
+pub fun view_slot_around(ns: [Node], at: int, view: str) -> int {
+    var i = at
+    while i >= 0 {
+        if is_view_tag(ns[i].tag, view) {
+            return ns[i].eid
+        }
+        i = ns[i].parent
+    }
+    for j in at..ns[at].end + 1 {
+        if is_view_tag(ns[j].tag, view) {
             return ns[j].eid
         }
     }

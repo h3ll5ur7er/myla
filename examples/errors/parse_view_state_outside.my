@@ -1,0 +1,11 @@
+//~ parse error: 'state' declares a view's state, among its members
+// `state` is a member of a `view` (D419): a function keeps a value in a
+// `var`, a view's own state is a `state` of a `view`.
+fun counter() -> int {
+    state count = 0
+    return count
+}
+
+fun main() {
+    print(counter())
+}

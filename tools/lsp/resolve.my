@@ -20,7 +20,7 @@ from ...selfhost.parser import parse_source, parse_ids_with, named_arg_name, IMP
 from ...selfhost.tokens import Token, TokenKind, no_span
 from ...selfhost.loader import normalize, LoadOptions, load_options, source_text, implicit_modules, is_std_module, is_reserved_name, package_of, program_package
 from ...selfhost.ast import Program, Decl, DeclKind, FunData, TypeExpr, TypeKind, Expr, ExprKind, ExprOrBlock, Stmt, StmtKind, Block, ElseTail, Pattern, PatternKind, MatchArm, Param, BindElem, TypeParam, Attribute, ImportPath, ImportItem, FieldInit, FieldPat
-from .symbols import Symbol, SymKind, Range, module_outline, outline_parsed, type_str, is_priv_detail, without_priv
+from .symbols import Symbol, SymKind, Range, module_outline, outline_parsed, type_str, is_priv_detail, without_priv, is_view_detail, kind_eq
 from .text import LineIndex, line_index, code_points, Pos
 from .calls import param_labels, param_name
 from .types import base_of, method_key, type_args, index_of, suffix_type, iter_of, success_of, result_of, header_params, subst, is_builtin_type, tuple_elems, sig_type_params, sig_param_types, unify
@@ -241,6 +241,11 @@ fun globals_of(path: str, symbols: [Symbol]) -> [str: Global] {
             var ms: [Def] = []
             match members.get(i) { Some(x) => { ms = x }, None => {} }
             out[s.name] = Global { def: sym_def(path, s), members: ms }
+        }
+        // a view's helper, by the name its calls have (`counter$bump`, D420)
+        if s.parent >= 0 && is_view_detail(symbols[s.parent].detail) && kind_eq(s.kind, SymKind.Function) {
+            let mangled = symbols[s.parent].name + "$" + s.name
+            if !out.contains(mangled) { out[mangled] = Global { def: sym_def(path, s), members: [] } }
         }
         i = i + 1
     }
@@ -529,6 +534,9 @@ impl Resolver {
         if k < 0 { return }
         let d = Def { name: name, path: self.path, range: self.range_of(k), kind: kind, detail: detail, ty: ty }
         self.defs.push(d)
+        // no use stands on a declaration's name: the code a `view` lowers
+        // to passes its parameters on by names placed at them (D419)
+        self.used[k] = true
         if self.scopes.len() > 0 { self.scopes[self.scopes.len() - 1].push(d) }
     }
 
@@ -566,7 +574,9 @@ impl Resolver {
 
     fun use_name(var self, line: int32, col: int32, name: str) {
         match self.lookup(name) {
-            Some(d) => { self.use_at(line, col, name, d) },
+            // a view's helper is called by the name it has in its view
+            // (`bump` for `counter$bump`, D420)
+            Some(d) => { self.use_at(line, col, if name.contains("$") { d.name } else { name }, d) },
             None => {
                 if self.modules.contains(name) { self.use_at(line, col, name, module_def(name, self.modules[name])) }
             },
@@ -1081,7 +1091,9 @@ impl Resolver {
                 self.expected = shown
                 self.expr(init)                  // `let x = x + 1` sees the outer x
                 if shown == "" { shown = self.type_of(init) }
-                self.declare(s.line, s.col, name, DefKind.Local(k), shown)
+                // a view's state field, read at its `state` line (D419)
+                let kind = if is_state_read(init) { "state" } else { k }
+                self.declare(s.line, s.col, name, DefKind.Local(kind), shown)
             },
             StmtKind.DestructDecl(k, binding, ty, init) => {
                 var shown = ""
@@ -1213,6 +1225,14 @@ impl Resolver {
                 }
             },
             ExprKind.Call(callee, args, targs) => {
+                // `$form.title` (D424): the state field it names first
+                if is_state_binding(callee, args) {
+                    match first_state_field(args[1]) {
+                        Some(f) => { self.use_name(e.line, e.col, f) },
+                        None => {},
+                    }
+                    return
+                }
                 match callee.kind {
                     // a method of the field's name takes the call (MYLA-406)
                     ExprKind.GetField(recv, field) => {
@@ -2055,6 +2075,39 @@ pub fun at_position(r: Resolution, pos: Pos) -> Option<Def> {
         if d.range.start.line == pos.line && d.range.start.character <= pos.character && pos.character <= d.range.end.character { return Some(d) }
     }
     return None
+}
+
+// Whether the call `callee(args)` is what `$f` lowers to (D424):
+// `%vl.view_bind(%s, %s.value.f…, put)`.
+fun is_state_binding(callee: Expr, args: [Expr]) -> bool {
+    if args.len() != 3 { return false }
+    return match callee.kind {
+        ExprKind.GetField(m, f) => f == "view_bind" && (match m.kind { ExprKind.Name(n) => n == "%vl", _ => false }),
+        _ => false,
+    }
+}
+
+// Whether `e` is `%s.value.f`: how a view's body and helpers read its
+// state field `f` (D419).
+fun is_state_read(e: Expr) -> bool {
+    return match e.kind {
+        ExprKind.GetField(inner, f) => match first_state_field(e) {
+            Some(x) => x == f,
+            None => false,
+        },
+        _ => false,
+    }
+}
+
+// The state field `%s.value.f.g…` starts from: `f`.
+fun first_state_field(e: Expr) -> Option<str> {
+    return match e.kind {
+        ExprKind.GetField(inner, f) => match inner.kind {
+            ExprKind.GetField(slot, v) => if v == "value" && (match slot.kind { ExprKind.Name(n) => n == "%s", _ => false }) { Some(f) } else { first_state_field(inner) },
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 // How hover shows a declaration that isn't a global.

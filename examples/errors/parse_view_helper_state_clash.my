@@ -1,0 +1,20 @@
+//~ parse error: the helper 'title' has the name of a state field of the view 'editor'
+// A helper sees the state as the body does (D420), so it can't take a
+// state field's name.
+from ui.view import View, text
+
+view editor() {
+    state title = ""
+
+    fun title() -> View {
+        return text(title)
+    }
+
+    body {
+        title()
+    }
+}
+
+fun main() {
+    let v = editor()
+}

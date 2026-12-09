@@ -1,5 +1,15 @@
 # View declaration compared
 
+> [!NOTE]
+> **Built, 2026-12-09** (D419 to D426, [[MYLA-1522]] to [[MYLA-1530]]): the four (b) views below compile and run as `tests/ui/view_fields_test.my`, `view_form_test.my`, `view_search_test.my` and `view_alert_test.my` (interpreted, natively and on wasm32-wasi), adapted to stand alone with a small stand-in for Genbeya Lite's core. Their lines (code): the fields 202 (170), the form 46 (42), the search's hit 40 (30), the alert 14 (10). Where reality differed from the sketch:
+>
+> - **A4 is gone.** Since D416 two writes of one event compose field by field, so an action block that calls a helper's (`save_title` calling `ask`) no longer undoes the first block's writes: each changes the fields it assigns. The fields view keeps the sketch's three `match`es, which still read well, but needn't.
+> - **A10:** a test names a field, not the view and the field: `t.state<str>(q, "picked")`, `"hits_view.picked"` where another view's state is nearer (D423); `set_state` likewise, and `Preview.set_state`.
+> - **The form** is one `state form = blank()` with `$form.title` and hand-written bindings for the pickers that convert (D424): 46 lines, not 50; the picture test fills it with one `set_state` of a `NewTask`.
+> - **A9:** a view may key its own state, `key t.path` (D422); the fields keep the caller's `.key(t.path)`, which works beside it.
+> - **Two parser additions** the sketch took for granted: `.on_tap { … }`, a method called with only a trailing block, and a trailing block after named arguments being the last parameter no argument gives (`alert_button("Move", role: .Default) { … }`).
+> - The helpers, `action { }` in a binding's `set`, the parameter renamed from the state's name (A6) and the hand-written selection binding were as sketched.
+
 The first step of [[MYLA-1482]]: the owner decides D397 (whether to build tier 3, a `view` declaration with `state` fields, [[Project/Proposals/View-local-state#c-a-view-declaration-tier-3]]) later, from source. This page shows four real views of Genbeya Lite and `ui_notes` twice: **(a)** as they are in the repository, with slots (`local`, D390), quoted from the files at `f02291e7`; **(b)** as they would be written with a `view` declaration under option C's rules, as well as those rules honestly allow. Written on 8 December 2026; nothing here is decided, and nothing is recommended. Part of [[Project/Proposals]].
 
 The (b) code is a sketch: it isn't compiled, and its fences are `myla fragment`, as the proposal's are, so the wiki's block test skips them. The (a) code is quoted as it stands; where a quote leaves something out, a line says so. Lines are counted from the quotes as shown: all lines, and "code" lines (neither blank nor a comment).

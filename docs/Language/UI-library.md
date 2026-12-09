@@ -306,9 +306,20 @@ A view says what it carries, another what it takes, and a drop is a message ([[M
 | `tree<T, K: Format>(roots: [T], children: (T) -> [T], key: (T) -> K, row: (T) -> View) -> View` | A list (all of a list's modifiers apply) of the roots and, under a node expanded, its children, indented 16 points a level with a disclosure mark; `children` is asked only for expanded nodes and the rows built. A press on a mark toggles its node; on a focused tree with a selection, right expands then goes to the first child, left collapses then goes to the parent, Enter and Space toggle. A mark is a `disclosure` in the tree, its label the node's key, its value `expanded` or `collapsed` |
 | `expansion(b: Binding<[str]>)` | A method of `View`, on a tree: the nodes expanded are the binding's keys (else the element's own) |
 
-## A view's own state: `ui.local`
+## A view's own state: `view` declarations and `ui.local`
 
-State that only the view's own actions change (a disclosure's open flag, a title's draft while it is edited, which mode a pane shows) is a *slot* its element keeps (D390 to D393, [[MYLA-1474]], [[Architecture/UI#a-views-own-state]]); the model has no field, no message and no arm for it.
+State that only the view's own actions change (a disclosure's open flag, a title's draft while it is edited, which mode a pane shows) is a *slot* its element keeps (D390 to D393, [[MYLA-1474]], [[Architecture/UI#a-views-own-state]]); the model has no field, no message and no arm for it. A program declares it with a `view` (D419 to D426, [[Tutorial/Building-a-user-interface#a-views-own-state]]), which the compiler lowers to `local` (the forms below; a whole example in the tutorial):
+
+| Form | Is |
+| --- | --- |
+| `view name(parameters) { members }`, `pub view` | A function `name(parameters) -> View`; with state, `local("view:name", …)` around its body. A view without state is its body as a function. `#preview` stands on a view without parameters |
+| `state f = initial`, `state f: T = initial` | A field of the view's state, a generated `#derive(Json)` struct no program names; `T` must be `ToJson + FromJson` (D426). `initial` sees the parameters only and counts when the view first appears; a parameter and a state field can't share a name |
+| `body { … }` | The view shown: `let`s, then a view (or an `if` with every `else`). State reads as names; it can't be assigned here |
+| `fun helper(…) -> R { … }` | A helper (D420), seeing the parameters and the state; called `helper(x)`, or `helper` as a function value. Not named as a state field, a parameter or `body`; no attributes |
+| `key expression` | The state keyed by the parameters (D422): the key's text joins the slot's name, so another key is another element, and a caller's `.key(…)` works beside it |
+| `action { … }` | An `Action` (D421, anywhere, not only in a view): its code runs when it fires; assignments to the view's state (`=`, `op=`, a struct state's fields, a mutating method such as `push`) are one write of the state, a read after an assignment sees it, and its `Action` statements fire after the write, in order. Outside a view it has no state to assign and fires its actions. A trailing block where an `Action` is expected is one: `button("+") { n += 1 }`, `.on_tap { … }` (a method with only a trailing block leaves out its `()`), `alert_button("Yes", role: .Default) { … }` (after named arguments, the last parameter no argument gives) |
+| `$f`, `$form.title` | A `Binding` to the state field `f`, or to a field of a struct state (a plain path; `$open.set(true)` calls the binding's method). Anything else is a `Binding` written by hand with `action { … }` in its `set` |
+
 
 | Item | Does |
 | --- | --- |
@@ -441,6 +452,8 @@ The faces lib/ui draws text with ([[MYLA-1283]], [[MYLA-1331]], [[Architecture/U
 | `cursor() -> Cursor` | The pointer's shape now, std.window's `Cursor` ([[MYLA-1219]]): what the window was given |
 | `local<T: FromJson>(q: Query, name: str) -> Option<T>` | The slot `name` ([[#a-views-own-state-uilocal]], D398) around the element `q` finds (the nearest enclosing it), else the first inside it: its value now, the initial one until a write; None for no such slot or a value that isn't a `T`. For what a test can't read in the tree |
 | `set_local<T: ToJson>(q: Query, name: str, v: T)` | That slot set to `v`, as a write through its binding would (the views matched again, no `body`): a test starts a view in a state; a failure without such a slot |
+| `state<T: FromJson>(q: Query, path: str) -> Option<T>` | A field of a `view`'s state (D423): `"field"` of the nearest view around the element `q` finds (else the first inside it, as `local` finds a slot), `"view_name.field"` of that view's; None for no such view, field or value of that type |
+| `set_state<T: ToJson>(q: Query, path: str, v: T)` | That field set to `v`, as an action block's write would; a failure without such a view or field |
 | `expect_picture(path: str)` | The picture compared with the PNG at `path`; a failure, with `<path>.new.png` and `<path>.diff.png` written, when it differs or is missing; `MYLA_PIN_PICTURES=1` accepts. Natively (`myla test --native`): painting interpreted takes seconds |
 
 Also `fresh()` (the tree rebuilt if it is behind). `struct TestApp<S, M, D>`'s fields are `priv` but `rt` (the runtime, which a test may look into: `app.rt.bodies`, `app.rt.ui.kept_elements()`), `face` and `scale`.
@@ -468,7 +481,8 @@ A function marked `#preview` ([[Language/Attributes-and-testing#preview]], [[MYL
 | `preview_view(v: View) -> Preview` | A view in a model that does nothing: drawn, hover and focus work, and slots ([[#a-views-own-state-uilocal]]) keep what its events write. `myla preview` wraps a `#preview` that returns a `View` in it |
 | (slots) | Every slot of a preview starts at its initial value and keeps what the session's events write; a new session starts again (D398). A view whose state a preview shows takes that state's first value as a parameter, or the preview starts the slot with `set_local` |
 | `p.set_local<T: ToJson>(q: Query, name: str, value: T) -> Preview` | The slot `name` around the element `q` finds (the nearest enclosing it, else the first inside it, as the test driver's `set_local` finds it) started at `value`: after `first`'s messages, before the first frame, in the order given (D415 proposed, [[MYLA-1501]]). `preview(app(), ()).set_local(by.id("title"), "form", "Draft")` shows a model's dialog half filled in. A slot not found is said on stderr and passed over |
-| `struct SlotStart` | A slot a preview starts, as `set_local` keeps it (its fields `priv`: the query, the slot's name, the value as a `Json`) |
+| `p.set_state<T: ToJson>(q: Query, path: str, value: T) -> Preview` | A field of a `view`'s state (`"field"`, `"view_name.field"`, found as `TestApp.set_state` finds it) started at `value`, with `set_local`'s slots (D423) |
+| `struct SlotStart` | A slot a preview starts, as `set_local` keeps it (its fields `priv`: the query, the slot's name, the value as a `Json`, and for `set_state` the field) |
 | `p.theme(t: Theme)`, `p.size(w: int, h: int)`, `p.scale(k: float)` | Each a `Preview` changed: its own theme (the host's theme picker leaves it), size in points, scale. A `#preview`'s `width:`, `height:` and `scale:` come before `size` and `scale` |
 
 What a host gives a preview and gets back, in `ui.preview` (not in the facade):
@@ -507,6 +521,7 @@ An `Env` for them comes from `env(theme, scale, face)` or `env_for(theme, scale,
 `pub` because the library's modules share them; they change without notice. Their fields and helper methods are `priv` ([[MYLA-1481]], D395), which no program reaches, but what the repository's own users (the examples, Genbeya Lite, `tests/ui/`, the previews' data and the wiki's blocks) read from outside the library, which stays public so that no program loses what it could do:
 
 - `Runtime` (`TestApp.rt`): its fields `model`, `model_dirty`, `look_dirty`, `full`, `cx`, `ui`, `nodes`, `element`, `engine`, `damage`, `blits`, `bodies`, `wake`, and its methods `apply`, `drain`, `event`, `rebuild`, `frame`, `tick`; `Context.inbox`.
+- What a `view` lowers to (D419, D421, D424): `view_action`, `view_fire_all` (`ui.view`), `view_fire`, `view_bind`, and for tests and previews `is_view_tag`, `state_path`, `json_field`, `json_with` (`ui.local`), `view_slot_around` (`ui.events`).
 - `Interaction`: `fields`, `marks`, `scroll`, `overlay`, `slots`, its methods `handle` and `kept_elements` (the elements the maps kept by element hold, for a test of D392); `Marks.focused`, `hovered`; `Element.eid`, `tag`, `key`, `kids`.
 - `Node`: all its fields (the display list, which tests read and the pictures' tests check); `Outline.rect`; `FieldState.anchor`, `caret`, `origin`, `scroll`; `Engine.keep` and `para_layout`; `Painter.canvas`, `paint_all`, `paint_ops`, `paint_region`.
 - `ScrollWorld.states`, `text`, `panes`, `dnd`, `px`, `py`; `ScrollState.content`; `PaneWorld.splits`; `DragWorld.over`, `px`; `TextWorld.areas`; `AreaState.anchor`, `caret`, `lines`, `port`, `reveal`, `row`, `rows`, `text_x`, `text_y`, `view`; `ParaLayout.lines`, `ParaLine.pieces`, `height`; `Piece.span`; `GlyphRun.layout`, `y`; `OverlayWorld.float`.

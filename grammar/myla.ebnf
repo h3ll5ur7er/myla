@@ -93,7 +93,7 @@ CONT_NL      = NL+ ;   (* line breaks before a line that continues: it starts
                           than "-" (D315) *)
 
 declaration  = attribute* ( "pub"? item_decl | impl_decl ) | import_decl | "pub" pub_import ;
-item_decl    = struct_decl | enum_decl | fun_decl | trait_decl | typealias_decl | const_decl ;
+item_decl    = struct_decl | enum_decl | fun_decl | trait_decl | typealias_decl | const_decl | view_decl ;
 
 attribute    = "#" IDENT ( "(" attr_args? ")" )? ( "[" expr_list? "]" )? NL* ;
 attr_args    = NL+ | NL* attr_arg NL* ( "," NL* attr_arg NL* )* ( "," NL* )? ;
@@ -121,6 +121,13 @@ method_params = ( receiver | param ) NL* ( "," NL* param NL* )* ( "," NL* )? ;
 receiver     = "self" | "var" "self" ;
 
 trait_decl   = "trait" IDENT type_params? "{" SEP* ( method_head SEP* )* "}" ;
+
+view_decl    = "view" IDENT "(" NL* ( param NL* ( "," NL* param NL* )* ( "," NL* )? )? ")"
+               "{" SEP* ( view_member SEP+ )* view_body SEP* ( fun_decl SEP* )* "}" ;
+               (* a view's own state as slots (D419): one body, helpers beside it (D420) *)
+view_member  = "state" IDENT ( ":" type )? "=" NL* expression @state_field | "key" expression @view_key | fun_decl ;
+view_body    = "body" block ;
+               (* a state's type is its first value's unless written (D419); key: D422 *)
 
 typealias_decl = "typealias" IDENT "=" NL* type ;
 const_decl   = "const" IDENT ":" type "=" NL* expression ;
@@ -190,7 +197,7 @@ unary       = ( "-" | "!" | "~" ) unary @unary_expression | "await" unary @await
                  can't take it, as in (x) => x as T [0]; write ((x) => …)[0] *)
 postfix     = primary ( "(" call_args? ")" trailing_block? @call_expression | "[" NL* index_part NL* "]" @index_expression
                       | CONT_NL? "." member @field_expression | "?" @try_expression )* ;
-member      = IDENT | TUPLE_INDEX | generic_call ;
+member      = IDENT | TUPLE_INDEX | generic_call | block_call ;   (* x.on_tap { … }: a method with only a trailing block, D320, D421 *)
 call_args   = NL+ | NL* call_arg NL* ( "," NL* call_arg NL* )* ( "," NL* )? ;
 call_arg    = "_" @hole | IDENT ":" expression @named_argument | expression ;
               (* "_" alone: a partial-application hole; name: value, a named
@@ -202,10 +209,12 @@ primary     = INT | FLOAT | CHAR | STRING | fstring | "true" @boolean | "false" 
             | "self" @self | IDENT | block_call | generic_call | struct_literal | "(" NL* expression NL* ")" @paren_expression
             | "(" NL* ")" @unit | tuple | list | map | match_expr | if_expr
             | prim_type "." member @field_expression
-            | "." IDENT @implicit_variant ;
+            | "." IDENT @implicit_variant | "$" IDENT ( "." IDENT )* @state_binding ;
               (* "()": the unit value, D138; int64.zero(): a type's function,
                  D172; .Name: a variant of the enum the context expects, D318,
-                 never at the start of a line *)
+                 never at the start of a line; $f, $form.title: a binding to a
+                 view's state field, D424; "action" block, a block_call by its
+                 shape, is an action block, D421 *)
 generic_call @call_expression = IDENT type_args "(" call_args? ")" trailing_block? ;
 block_call @call_expression = IDENT trailing_block ;
 trailing_block = block ;
@@ -263,6 +272,9 @@ field_pattern = IDENT ( ":" pattern )? ;
 @soft "_" ;                  (* an identifier the parser treats specially *)
 @soft "defer" ;                 (* a keyword only before the block of a statement, D135 *)
 @soft "priv" ;                  (* a keyword only before a field's name or a method's fun, D395 *)
+@soft "view" ;                  (* a keyword only before a declaration's name and "(", D419 *)
+@soft "state" "body" "key" ;    (* keywords only among a view's members, D419, D422 *)
+@soft "action" ;                (* a keyword only before a block, D421 *)
 @lexical fstring ;
 @scanner NL CONT_NL ;           (* a line break before a line that continues, D315 *)
 
@@ -280,6 +292,7 @@ field_pattern = IDENT ( ":" pattern )? ;
 @conflict named_type ;
 @conflict primary generic_call ;      (* "f<" and "x.f<": type arguments, or a comparison (D169) *)
 @conflict member generic_call ;
+@conflict member block_call ;
 @conflict if_stmt if_expr ;
 @conflict unit lambda ;               (* "()" before "=>": a lambda without parameters *)
 @conflict list_if if_expr ;           (* an if in a list: a final else makes it a value (D316) *)
@@ -287,6 +300,7 @@ field_pattern = IDENT ( ":" pattern )? ;
 @conflict statement element_block ;   (* an expression, then a line break: a statement, or the block's value *)
 @conflict block element_block ;       (* "if c {": a list_if's block or an if_expr's *)
 @conflict from_import ;               (* a trailing "," then a line break: the next declaration, or the next name (MYLA-589) *)
+@conflict state_binding ;             (* "$form.title": a path of state fields, or a field of "$form"'s binding (D424) *)
 
 @restrict cond struct_literal lambda trailing_block block_call ;          (* a lambda's body would take the "{" *)
 @restrict guard struct_literal paren_expression unit tuple lambda trailing_block block_call ;   (* "(…) =>" would read as a lambda *)
@@ -296,6 +310,7 @@ field_pattern = IDENT ( ":" pattern )? ;
 @restrict list generic_call ;
 @restrict map generic_call ;
 @restrict fstring NL CONT_NL ;                            (* f-strings are single-line *)
+@restrict program view_decl state_binding ;               (* their names must agree (D419, D424), which samples' don't *)
 
 @sample IDENT "x" "y" "count" "Point" "_t" "f" "größe" "π" ;
 @sample INT "0" "7" "42" "0xff" "0b1010" "1_000" "255u8" "3i64" ;

@@ -1,0 +1,6 @@
+type error: 'draft' is the view's state: it changes only in an action block, whose code runs when the action fires
+  --> examples/errors/type_view_state_assigned_in_lambda.my:14:13
+   |
+14 |             draft = s
+   |             ^^^^^
+help: write 'action { draft = … }', or a block after a button or a modifier that takes an action: 'button("…") { draft = … }' (D421)

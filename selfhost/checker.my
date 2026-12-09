@@ -12,7 +12,7 @@
 // collected, up to MAX_ERRORS: the same errors in the same order as types.py
 // (MYLA-65, D80).
 
-from .parser import parse_source, parse_qualified, Parsed, expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of, decl_of, is_let_else_marker, named_arg_name, IMPLICIT_ENUM, BLOCK_ARG, COLLECT
+from .parser import parse_source, parse_qualified, Parsed, expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of, decl_of, is_let_else_marker, named_arg_name, IMPLICIT_ENUM, BLOCK_ARG, COLLECT, ACTION_BLOCK
 from .ast import int_text, is_unread_body
 from .util import format_specs
 from std.fmt import parse_spec, spec_need
@@ -2707,7 +2707,7 @@ pub struct Binding { ty: Type, mutable: bool, line: int32, col: int32, sp: SrcSp
 // again from 0), and whether it is a collecting block (D321, `collecting`:
 // the checker's own lambda, whose parameter is `%list…`), whose errors say
 // so (MYLA-1000).
-pub struct LamAt { base: int32, line: int32, col: int32, sp: SrcSpan, defer_at: int32, loop_depth: int32, collecting: bool }
+pub struct LamAt { base: int32, line: int32, col: int32, sp: SrcSpan, defer_at: int32, loop_depth: int32, collecting: bool, action: bool }
 // A function with a `#main` attribute: where it is, its name and declaration.
 pub struct MainAt { line: int32, col: int32, sp: SrcSpan, name: str, id: int32 }
 pub struct Frame { names: [str], binds: [Binding] }
@@ -3381,7 +3381,8 @@ impl Checker {
         var out: [str] = []
         var i = self.frames.len() - 1
         while i >= 0 {
-            for nm in self.frames[i].names { out.push(nm) }
+            // not the names only generated code has (`%s`, a view's `%p`)
+            for nm in self.frames[i].names { if !nm.starts_with("%") { out.push(nm) } }
             i = i - 1
         }
         return out
@@ -3899,7 +3900,9 @@ impl Checker {
                             self.record(terr_at(f.line, f.col, f.sp, format("duplicate field '{}' in struct '{}'", f.name, n)))?
                             continue
                         }
-                        let ft = self.resolve_part(f.ty)?
+                        // a view's state field without a written type: its first
+                        // value's, once known (`resolve_view_states`, D419)
+                        let ft = if is_state_placeholder(f.ty) { Type.TError } else { self.resolve_part(f.ty)? }
                         fs.push(FieldT { name: f.name, ty: ft })
                         if f.is_priv {
                             // an actor's fields are its own methods' already (D89)
@@ -4992,10 +4995,22 @@ impl Checker {
             ExprKind.BoolLit(b) => Ok(Some(Type.TBool)),
             ExprKind.Name(n) => Ok(Some(self.infer_name(e, n, expected)?)),
             ExprKind.Unary(op, x) => Ok(Some(self.infer_unary(e, op, x, expected)?)),
-            // a named argument the call's callee didn't take by name (D317)
-            ExprKind.Binary(op, l, r) if op == "%named" => { by_position([e])?; Ok(None) },
-            // a call's trailing block, the lambda its parameter asks for (D320)
-            ExprKind.Binary(op, l, r) if op == BLOCK_ARG => Ok(Some(self.infer_block_arg(e, r, expected)?)),
+            // the parser's marked forms, by their `%` (one test for the
+            // three): a named argument the call's callee didn't take by
+            // name (D317), a call's trailing block, the lambda its parameter
+            // asks for (D320), `action { … }` (D421)
+            ExprKind.Binary(op, l, r) if op.len() > 1 && op[0] == '%' => {
+                if op == "%named" {
+                    by_position([e])?
+                    Ok(None)
+                } else if op == BLOCK_ARG {
+                    Ok(Some(self.infer_block_arg(e, r, expected)?))
+                } else if op == ACTION_BLOCK {
+                    Ok(Some(self.infer_action(e, r)?))
+                } else {
+                    Ok(Some(self.infer_binary(e, op, l, r, expected)?))
+                }
+            },
             ExprKind.Binary(op, l, r) => Ok(Some(self.infer_binary(e, op, l, r, expected)?)),
             ExprKind.Call(c, args, targs) => {
                 self.call_kind_id = -1
@@ -5271,6 +5286,8 @@ impl Checker {
     fun infer_block_arg(var self, e: Expr, lam: Expr, expected: Option<Type>) -> Result<Type, CheckErr> {
         match expected {
             Some(Type.TList(el)) => { return self.collecting_block(e, lam, el) },
+            // where an `Action` is expected, an action block (D421)
+            Some(Type.TStruct(n, a)) => { if n == ACTION_TYPE { return self.infer_action(e, lam) } },
             _ => {},
         }
         let ft = match expected { Some(t) => strip_async(t), None => Type.TError }
@@ -5331,7 +5348,7 @@ impl Checker {
         let start = list + "_0"
         let lt = Type.TList(elem)
         var stmts: [Stmt] = [Stmt { id: self.fresh_id(), line: b.line, col: b.col, sp: b.sp, kind: StmtKind.VarDecl("var", list, None, Expr { id: self.fresh_id(), line: b.line, col: b.col, sp: b.sp, kind: ExprKind.Name(start) }) }]
-        for st in self.collect_block(b, list, elem)?.stmts { stmts.push(st) }
+        for st in self.collect_block(b, list, elem, false)?.stmts { stmts.push(st) }
         stmts.push(Stmt { id: self.fresh_id(), line: b.line, col: b.col, sp: b.sp, kind: StmtKind.ReturnS(Some(Expr { id: self.fresh_id(), line: b.line, col: b.col, sp: b.sp, kind: ExprKind.Name(list) }), false) })
         let param = Param { line: b.line, col: b.col, sp: b.sp, name: start, ty: None, default: None }
         let fun_lam = Expr { id: self.fresh_id(), line: lam.line, col: lam.col, sp: lam.sp, kind: ExprKind.Lambda([param], None, ExprOrBlock.EB_Block(Block { line: b.line, col: b.col, sp: b.sp, stmts: stmts }), false) }
@@ -5350,15 +5367,19 @@ impl Checker {
     // what each is once its type is known) and the blocks of its `if`,
     // `for`, `while` and `match` statements collecting too (D321). A
     // `return` or `become` is an error: the block is no function's body.
-    fun collect_block(var self, b: Block, list: str, elem: Type) -> Result<Block, CheckErr> {
+    fun collect_block(var self, b: Block, list: str, elem: Type, action: bool) -> Result<Block, CheckErr> {
         var out: [Stmt] = []
         for st in b.stmts {
             let k = match st.kind {
-                StmtKind.ExprStmt(x) => StmtKind.ExprStmt(self.collect_expr(x, list, elem)?),
-                StmtKind.IfS(c, then, el) => StmtKind.IfS(c, self.collect_block(then, list, elem)?, self.collect_else(el, list, elem)?),
-                StmtKind.WhileS(c, body) => StmtKind.WhileS(c, self.collect_block(body, list, elem)?),
-                StmtKind.ForS(v, lo, hi, body, it) => StmtKind.ForS(v, lo, hi, self.collect_block(body, list, elem)?, it),
-                StmtKind.ReturnS(v, bec) => { return Err(terr_at(st.line, st.col, st.sp, format("a collecting block can't '{}': it isn't a function's body, it gives the list", if bec { "become" } else { "return" }))) },
+                StmtKind.ExprStmt(x) => StmtKind.ExprStmt(self.collect_expr(x, list, elem, action)?),
+                StmtKind.IfS(c, then, el) => StmtKind.IfS(c, self.collect_block(then, list, elem, action)?, self.collect_else(el, list, elem, action)?),
+                StmtKind.WhileS(c, body) => StmtKind.WhileS(c, self.collect_block(body, list, elem, action)?),
+                StmtKind.ForS(v, lo, hi, body, it) => StmtKind.ForS(v, lo, hi, self.collect_block(body, list, elem, action)?, it),
+                StmtKind.ReturnS(v, bec) => {
+                    let word = if bec { "become" } else { "return" }
+                    if action { return Err(terr_at(st.line, st.col, st.sp, format("an action block can't '{}': its statements run when the action fires, and its 'Action' statements fire after its writes (D421)", word))) }
+                    return Err(terr_at(st.line, st.col, st.sp, format("a collecting block can't '{}': it isn't a function's body, it gives the list", word)))
+                },
                 _ => st.kind,
             }
             out.push(Stmt { id: st.id, line: st.line, col: st.col, sp: st.sp, kind: k })
@@ -5366,11 +5387,11 @@ impl Checker {
         return Ok(Block { line: b.line, col: b.col, sp: b.sp, stmts: out })
     }
 
-    fun collect_else(var self, el: Option<ElseTail>, list: str, elem: Type) -> Result<Option<ElseTail>, CheckErr> {
+    fun collect_else(var self, el: Option<ElseTail>, list: str, elem: Type, action: bool) -> Result<Option<ElseTail>, CheckErr> {
         return match el {
-            Some(ElseTail.ElseBlock(b)) => Ok(Some(ElseTail.ElseBlock(self.collect_block(b, list, elem)?))),
+            Some(ElseTail.ElseBlock(b)) => Ok(Some(ElseTail.ElseBlock(self.collect_block(b, list, elem, action)?))),
             Some(ElseTail.ElseIf(s)) => {
-                let inner = self.collect_block(Block { line: s.line, col: s.col, sp: s.sp, stmts: [s] }, list, elem)?
+                let inner = self.collect_block(Block { line: s.line, col: s.col, sp: s.sp, stmts: [s] }, list, elem, action)?
                 Ok(Some(ElseTail.ElseIf(inner.stmts[0])))
             },
             None => Ok(None),
@@ -5379,14 +5400,14 @@ impl Checker {
 
     // An expression statement of a collecting block: a `match` statement
     // with its arms collecting, any other expression `%collect(x)`.
-    fun collect_expr(var self, x: Expr, list: str, elem: Type) -> Result<Expr, CheckErr> {
+    fun collect_expr(var self, x: Expr, list: str, elem: Type, action: bool) -> Result<Expr, CheckErr> {
         match x.kind {
             ExprKind.MatchE(sc, arms) => {
                 var arms2: [MatchArm] = []
                 for a in arms {
                     let body = match a.body {
-                        ExprOrBlock.EB_Block(bl) => ExprOrBlock.EB_Block(self.collect_block(bl, list, elem)?),
-                        ExprOrBlock.EB_Expr(y) => ExprOrBlock.EB_Expr(self.collect_expr(y, list, elem)?),
+                        ExprOrBlock.EB_Block(bl) => ExprOrBlock.EB_Block(self.collect_block(bl, list, elem, action)?),
+                        ExprOrBlock.EB_Expr(y) => ExprOrBlock.EB_Expr(self.collect_expr(y, list, elem, action)?),
                     }
                     arms2.push(MatchArm { line: a.line, col: a.col, sp: a.sp, pattern: a.pattern, guard: a.guard, body: body })
                 }
@@ -5395,7 +5416,7 @@ impl Checker {
             _ => {},
         }
         let call = Expr { id: self.fresh_id(), line: x.line, col: x.col, sp: x.sp, kind: ExprKind.Call(Expr { id: self.fresh_id(), line: x.line, col: x.col, sp: x.sp, kind: ExprKind.Name(COLLECT) }, [x], []) }
-        self.collects[call.id] = Collect { list: list, elem: elem }
+        self.collects[call.id] = Collect { list: list, elem: elem, action: action }
         return Ok(call)
     }
 
@@ -5420,6 +5441,7 @@ impl Checker {
                 self.rewrites[e.id] = x
                 return Ok(None)
             }
+            if c.action { return Err(terr_at(x.line, x.col, x.sp, format("a statement of an action block gives a '{}': only an 'Action', which fires after the block's writes, or no value can stand there (D421)", type_name(t)))) }
             return Err(terr_at(x.line, x.col, x.sp, format("a statement of a block collecting '{}' gives a '{}': only a '{}', a '{}' or no value can stand there", type_name(lt), type_name(t), type_name(c.elem), type_name(lt))))
         }
         let target = Expr { id: self.fresh_id(), line: x.line, col: x.col, sp: x.sp, kind: ExprKind.Name(c.list) }
@@ -8072,7 +8094,11 @@ impl Checker {
                 // `x[i] = v` on a struct or enum by its `IndexSet` (D200)
                 if self.check_index_set(s, target, value)? { return Ok(0) }
                 let lv = self.check_lvalue(target)?
-                if !lv.mutable { return Err(with_notes(terr_at(s.line, s.col, s.sp, "cannot assign to an immutable binding (declare it with 'var')"), self.declared_at(target))) }
+                if !lv.mutable {
+                    let root = root_name(target)
+                    if self.is_state_let(root) { return Err(state_assign_err(target, root)) }
+                    return Err(with_notes(terr_at(s.line, s.col, s.sp, "cannot assign to an immutable binding (declare it with 'var')"), self.declared_at(target)))
+                }
                 let vt = self.expect_value(value, Some(lv.ty))?
                 if !type_eq(vt, lv.ty) { return Err(terr_at(s.line, s.col, s.sp, format("cannot assign '{}' to '{}'", type_name(vt), type_name(lv.ty)))) }
                 Ok(0)
@@ -8979,6 +9005,10 @@ impl Checker {
                 // one would reach neither the variable nor its next call (D93)
                 if self.lams.len() > 0 && self.frame_of(n) >= 0 && self.frame_of(n) < self.lams[self.lams.len() - 1].base {
                     if self.in_collecting() { return Err(with_notes(terr_at(e.line, e.col, e.sp, format("a collecting block can't change '{}': it reads the variables around it", n)), [Note { label: "help", msg: format("give the block's values to the list, and change '{}' before or after the call", n), line: 0, col: 0, sp: no_span() }])) }
+                    // a view's state outside an action block, or something
+                    // else in one (D421)
+                    if self.is_state_let(n) { return Err(state_assign_err(e, n)) }
+                    if self.lams[self.lams.len() - 1].action { return Err(self.action_assign_err(e, n)) }
                     return Err(with_notes(terr_at(e.line, e.col, e.sp, format("a lambda can't change '{}', a variable it captures: it holds a copy of its own", n)), [Note { label: "help", msg: "return the new value, or keep shared state in an actor", line: 0, col: 0, sp: no_span() }]))
                 }
                 match self.lookup(n) { Some(b) => Ok(LValue { ty: b.ty, mutable: b.mutable }), None => Err(with_notes(terr_at(e.line, e.col, e.sp, format("unknown name '{}'", n)), did_you_mean(n, self.scope_names()))) }
@@ -9039,6 +9069,7 @@ impl Checker {
         let total = sig.params.len() - skip
         let optional = trailing_defaults(sig.decl.params)
         if given > total || given < total - optional {
+            if view_role(sig.decl.attributes) == "helper" { return Err(self.helper_arity_err(e, sig, total, optional, given)) }
             if optional == 0 { return Err(terr_at(e.line, e.col, e.sp, format("{} expects {} argument(s), got {}", what, total, given))) }
             return Err(terr_at(e.line, e.col, e.sp, format("{} expects {} to {} argument(s), got {}", what, total - optional, total, given)))
         }
@@ -9053,6 +9084,17 @@ impl Checker {
             self.fill_decls[self.cur_decl] = true
         }
         return Ok(true)
+    }
+
+    // A view's helper called with too few or too many arguments: counted
+    // without what the lowering passes first (D420).
+    fun helper_arity_err(self, e: Expr, sig: FuncSig, total: int32, optional: int32, given: int32) -> CheckErr {
+        var hidden = 0
+        for p in sig.decl.params { if p.name.starts_with("%") { hidden += 1 } }
+        let view = view_of_decl(sig.decl.attributes)
+        let words = format("the helper '{}' of the view '{}'", unqualified(sig.decl.name), view)
+        if optional == 0 { return terr_at(e.line, e.col, e.sp, format("{} expects {} argument(s), got {}", words, total - hidden, given - hidden)) }
+        return terr_at(e.line, e.col, e.sp, format("{} expects {} to {} argument(s), got {}", words, total - optional - hidden, total - hidden, given - hidden))
     }
 
     // The arguments of the call `e` in its parameters' order (D317,
@@ -9086,9 +9128,14 @@ impl Checker {
         for a in args {
             ai += 1
             if block && ai == args.len() && n > 0 {
-                match slots[n - 1] { Some(x) => { return Err(terr_at(a.line, a.col, a.sp, "a trailing block is the last parameter's, which another argument gives")) }, None => {} }
-                slots[n - 1] = Some(a)
-                last = n - 1
+                // the last parameter no other argument gives: after a named
+                // one, `alert_button("Yes", role: .Default) { … }` gives
+                // the action (D421)
+                var k = n - 1
+                while k >= npos && k >= 0 && given_slot(slots[k]) { k -= 1 }
+                if k < npos || k < 0 { return Err(terr_at(a.line, a.col, a.sp, "a trailing block is the last parameter's, which another argument gives")) }
+                slots[k] = Some(a)
+                if k > last { last = k }
                 continue
             }
             let name = named_arg_name(a)
@@ -9236,6 +9283,8 @@ impl Checker {
                     self.type_params = []
                     self.bounds_cur = []
                     self.key_ctx = false
+                    let role = view_role(fd.attributes)
+                    if role == "body" || role == "view" { return Err(terr_at(fd.line, fd.col, fd.sp, format("the body of the view '{}' must end with the view it shows (D419)", view_of_decl(fd.attributes)))) }
                     return Err(terr_at(fd.line, fd.col, fd.sp, format("function '{}' may finish without returning a '{}'", fd.name, opt_type_name(sig.ret))))
                 }
             },
@@ -9760,6 +9809,9 @@ impl Checker {
             if self.skipped_decls.contains(pos) { continue }
             self.cur_decl = decl.id
             let attrs = decl_attrs(decl)
+            // a view's state is derived once its fields' types are known
+            // (`resolve_view_states`, D419)
+            if view_role(attrs) == "state" { continue }
             let is_se = match decl.kind { DeclKind.StructDecl(n, f, a, t, p, act) => true, DeclKind.EnumDecl(n, v, a, t, p) => true, _ => false }
             for attr in attrs {
                 if attr.name != "derive" { continue }
@@ -10551,6 +10603,481 @@ fun allow_attrs(attrs: [Attribute]) -> [Attribute] {
     return out
 }
 
+// =========================================================================
+// `view` declarations (D419 to D426) and action blocks (D421)
+// =========================================================================
+//
+// The parser lowers a `view` into a function, a body function, helpers and
+// a `#derive(Json)` struct of its state (parser.my, `lower_view`). What
+// needs types is here: the state's field types from their first values
+// (`resolve_view_states`), and action blocks (`infer_action`), which only
+// a known expected type tells from a trailing block of another kind.
+
+// lib/ui's types and functions an action block lowers to, by their names
+// in the program (`ui$view`, `ui$local`, as `PREVIEW_VIEW` is named).
+const ACTION_TYPE: str = "ui$view$Action"
+const VIEW_ACTION: str = "ui$view$view_action"
+const VIEW_FIRE_ALL: str = "ui$view$view_fire_all"
+const VIEW_FIRE: str = "ui$local$view_fire"
+
+// The part of a `view` (D419) a declaration is, by the `#%view(role,
+// view)` the parser's lowering gives it: "view", "state", "body",
+// "helper", or "" for any other declaration.
+#test(decl_attrs(decl_of("view v() { body { 1 } }")))["view"]
+#test(decl_attrs(decl_of("fun f() { }")))[""]
+pub fun view_role(attrs: [Attribute]) -> str {
+    return view_attr_arg(attrs, 0)
+}
+
+// The name of the view a declaration is part of ("" for none).
+#test(decl_attrs(decl_of("view v() { body { 1 } }")))["v"]
+pub fun view_of_decl(attrs: [Attribute]) -> str {
+    return view_attr_arg(attrs, 1)
+}
+
+fun view_attr_arg(attrs: [Attribute], i: int32) -> str {
+    for a in attrs {
+        if a.name == "%view" && a.args.len() == 2 {
+            match a.args[i].kind {
+                ExprKind.StrLit(s) => { return s },
+                _ => {},
+            }
+        }
+    }
+    return ""
+}
+
+// Whether `t` is the type a view's state field is written without
+// (`state f = v`): its first value's, once the checker knows it.
+#test(type_expr_of("%state"))[false] // `%` isn't a name a program spells
+#test(type_expr_of("int"))[false]
+pub fun is_state_placeholder(t: TypeExpr) -> bool {
+    return match t.kind {
+        TypeKind.TRef(n, a) => n == "%state",
+        _ => false,
+    }
+}
+
+// The variables an action block may change: the first name of each place
+// it assigns (`form.title = x` assigns `form`) and of each method call's
+// receiver (`log.push(x)`, which may change it), outside the lambdas in
+// it, whose captures can't be changed. A view's state field among them is
+// a copy the block changes, written when it differs (`view_fire`).
+#test(block_of("{ a = 1\n if c { b.x += 2 } else { d[0] = 3 }\n f((x) => { e = x }) }"))[["a", "b", "d"]]
+#test(block_of("{ log.push(x)\n let n = q.pop() + 1\n match k { _ => { w.m.go() } } }"))[["log", "q", "w"]]
+pub fun assigned_roots(b: Block) -> [str] {
+    var out: [str] = []
+    for st in b.stmts { out = with_names(out, stmt_roots(st)) }
+    return out
+}
+
+// `xs` and the names of `ys` it hasn't.
+#test(["a"], ["a", "b"])[["a", "b"]]
+fun with_names(xs: [str], ys: [str]) -> [str] {
+    var out = xs
+    for y in ys {
+        if y != "" && !contains_str(out, y) { out.push(y) }
+    }
+    return out
+}
+
+fun stmt_roots(st: Stmt) -> [str] {
+    return match st.kind {
+        StmtKind.VarDecl(k, n, t, init) => expr_roots(init),
+        StmtKind.DestructDecl(k, b, t, init) => expr_roots(init),
+        StmtKind.Assign(t, v) => with_names(with_names([root_name(t)], expr_roots(t)), expr_roots(v)),
+        StmtKind.IfS(c, then, el) => {
+            var out = with_names(expr_roots(c), assigned_roots(then))
+            match el {
+                Some(ElseTail.ElseBlock(b)) => { out = with_names(out, assigned_roots(b)) },
+                Some(ElseTail.ElseIf(x)) => { out = with_names(out, stmt_roots(x)) },
+                None => {},
+            }
+            out
+        },
+        StmtKind.WhileS(c, b) => with_names(expr_roots(c), assigned_roots(b)),
+        StmtKind.ForS(v, lo, hi, b, it) => {
+            var out = assigned_roots(b)
+            for x in [lo, hi, it] {
+                match x {
+                    Some(e) => { out = with_names(out, expr_roots(e)) },
+                    None => {},
+                }
+            }
+            out
+        },
+        StmtKind.ReturnS(v, bec) => match v {
+            Some(e) => expr_roots(e),
+            None => [],
+        },
+        StmtKind.ExprStmt(x) => expr_roots(x),
+        StmtKind.DeferS(b) => assigned_roots(b),
+        _ => [],
+    }
+}
+
+// The receivers' first names of the method calls in `e`, outside its
+// lambdas.
+fun expr_roots(e: Expr) -> [str] {
+    return match e.kind {
+        ExprKind.Unary(op, x) => expr_roots(x),
+        ExprKind.Binary(op, l, r) => with_names(expr_roots(l), expr_roots(r)),
+        ExprKind.Call(c, args, targs) => {
+            var out = match c.kind {
+                ExprKind.GetField(recv, m) => with_names([root_name(recv)], expr_roots(recv)),
+                _ => expr_roots(c),
+            }
+            for a in args { out = with_names(out, expr_roots(a)) }
+            out
+        },
+        ExprKind.GetField(x, f) => expr_roots(x),
+        ExprKind.StructLit(n, fs) => {
+            var out: [str] = []
+            for f in fs { out = with_names(out, expr_roots(f.value)) }
+            out
+        },
+        ExprKind.TupleLit(xs) => exprs_roots(xs),
+        ExprKind.ListLit(xs) => exprs_roots(xs),
+        ExprKind.MapLit(es) => {
+            var out: [str] = []
+            for m in es { out = with_names(with_names(out, expr_roots(m.key)), expr_roots(m.value)) }
+            out
+        },
+        ExprKind.TupleIndex(x, i) => expr_roots(x),
+        ExprKind.Index(x, i) => with_names(expr_roots(x), expr_roots(i)),
+        ExprKind.MatchE(sc, arms) => {
+            var out = expr_roots(sc)
+            for a in arms {
+                match a.body {
+                    ExprOrBlock.EB_Block(b) => { out = with_names(out, assigned_roots(b)) },
+                    ExprOrBlock.EB_Expr(y) => { out = with_names(out, expr_roots(y)) },
+                }
+            }
+            out
+        },
+        ExprKind.Try(x) => expr_roots(x),
+        ExprKind.Cast(x, t) => expr_roots(x),
+        ExprKind.Await(x) => expr_roots(x),
+        _ => [],
+    }
+}
+
+fun exprs_roots(xs: [Expr]) -> [str] {
+    var out: [str] = []
+    for x in xs { out = with_names(out, expr_roots(x)) }
+    return out
+}
+
+// Assigning the state field `n` of a view where it is only read: in its
+// body or helper, or a lambda that isn't an action block (D421).
+fun state_assign_err(at: Expr, n: str) -> CheckErr {
+    return with_notes(terr_at(at.line, at.col, at.sp, format("'{}' is the view's state: it changes only in an action block, whose code runs when the action fires", n)), [Note { label: "help", msg: format("write 'action {{ {} = … }}', or a block after a button or a modifier that takes an action: 'button(\"…\") {{ {} = … }}' (D421)", n, n), line: 0, col: 0, sp: no_span() }])
+}
+
+impl Checker {
+    // The struct of the view's state whose slot's binding `%s` the code
+    // being checked sees (a view's body or helper, D419), "" for none.
+    fun state_struct(self) -> str {
+        let b = match self.lookup("%s") {
+            Some(x) => x,
+            None => { return "" },
+        }
+        return match b.ty {
+            Type.TStruct(bn, args) => if args.len() == 1 { match args[0] { Type.TStruct(sn, sa) => sn, _ => "" } } else { "" },
+            _ => "",
+        }
+    }
+
+    // Whether `n` is a state field of the view being checked, read as its
+    // body's or helper's `let` (D419), not a variable of the same name.
+    fun is_state_let(self, n: str) -> bool {
+        if n == "" { return false }
+        let sn = self.state_struct()
+        if sn == "" { return false }
+        let b = match self.lookup(n) {
+            Some(x) => x,
+            None => { return false },
+        }
+        if b.mutable { return false }
+        for d in self.decls {
+            match d.kind {
+                DeclKind.StructDecl(name, fields, attrs, tps, isp, act) => {
+                    if name == sn {
+                        for f in fields {
+                            if f.name == n { return f.line == b.line && f.col == b.col }
+                        }
+                        return false
+                    }
+                },
+                _ => {},
+            }
+        }
+        return false
+    }
+
+    // An action block assigning `n`, which isn't a state field of its view.
+    fun action_assign_err(self, at: Expr, n: str) -> CheckErr {
+        if self.state_struct() == "" {
+            return with_notes(terr_at(at.line, at.col, at.sp, format("an action block outside a view has no state to change: '{}' is a variable it captures, a copy of its own", n)), [Note { label: "help", msg: "state a view keeps is a 'state' of a 'view' (D419); a change for the program goes through an action, 'cx.send(…)'", line: 0, col: 0, sp: no_span() }])
+        }
+        return with_notes(terr_at(at.line, at.col, at.sp, format("an action block changes only its view's state, and '{}' isn't a state field of the view: the block holds a copy of it", n)), [Note { label: "help", msg: format("to keep '{}' between events, make it a 'state' of the view; a change for the program goes through an action, 'cx.send(…)'", n), line: 0, col: 0, sp: no_span() }])
+    }
+
+    // The types of the state fields of each `view` written without one,
+    // from their first values, the view's parameters in scope as in the
+    // view's function; then the state struct's `ToJson` and `FromJson`
+    // (its `#derive(Json)`, which `synthesize_derives` leaves), resolved
+    // as `resolve_impls` resolves the others. Run after the impls, so a
+    // first value may call a method. A type that can't be inferred or that
+    // a slot can't keep (D426) is an error at the `state` line.
+    fun resolve_view_states(var self) -> Result<int32, CheckErr> {
+        // a program with a view has lib/ui's slots (its hidden import)
+        if self.func_idx(VIEW_FIRE) < 0 { return Ok(0) }
+        var targets: [Decl] = []
+        var pos = -1
+        for decl in self.decls {
+            pos += 1
+            if self.skipped_decls.contains(pos) { continue }
+            match decl.kind {
+                DeclKind.StructDecl(n, fields, attrs, tps, isp, act) => {
+                    if view_role(attrs) == "state" {
+                        self.type_view_state(decl, n, fields, view_of_decl(attrs))?
+                        targets.push(decl)
+                    }
+                },
+                _ => {},
+            }
+        }
+        if targets.len() == 0 { return Ok(0) }
+        let pre = match self.serial_prefix(json_serial()) {
+            Some(p) => p,
+            None => {
+                for d in targets {
+                    self.cur_decl = d.id
+                    self.record(terr_at(d.line, d.col, d.sp, "a view keeps its state as lib/ui's slots do, through std.json: 'import ui'"))?
+                }
+                return Ok(0)
+            },
+        }
+        // the types that are `ToJson` (and `FromJson`) now
+        var names: [str] = [pre + "Json"]
+        for d in targets { names.push(decl_kind_name(d)) }
+        for p in self.trait_impls {
+            if p.trait_name == pre + "FromJson" && !contains_str(names, p.key) { names.push(p.key) }
+        }
+        let first_new = self.impl_decls.len()
+        for decl in targets {
+            self.cur_decl = decl.id
+            let name = decl_kind_name(decl)
+            let view = view_of_decl(decl_attrs(decl))
+            let written = match decl.kind {
+                DeclKind.StructDecl(n, fields, attrs, tps, isp, act) => fields,
+                _ => [],
+            }
+            let si = self.struct_idx(name)
+            var ok = true
+            var fields: [(str, Type)] = []
+            for fd in self.structs[si].fields {
+                // a field whose type had its error has no impl written
+                if has_error(fd.ty) { ok = false }
+                if !serial_field_ok(json_serial(), fd.ty, names) {
+                    ok = false
+                    var at = Field { line: decl.line, col: decl.col, sp: decl.sp, name: fd.name, ty: TypeExpr { id: 0, line: 0, col: 0, sp: no_span(), kind: TypeKind.TRef("", []) }, is_priv: false }
+                    for w in written { if w.name == fd.name { at = w } }
+                    self.record(with_notes(terr_at(at.line, at.col, at.sp, format("the state '{}' of the view '{}' has type '{}', which a view can't keep: a state's type must be ToJson and FromJson, as a slot's is (D426){}", fd.name, view, type_name(fd.ty), serial_note(json_serial(), fd.ty))), [Note { label: "help", msg: "'#derive(Json)' on a struct or enum gives it both; a function or a tuple has no JSON form", line: 0, col: 0, sp: no_span() }]))?
+                }
+                fields.push((fd.name, fd.ty))
+            }
+            if !ok {
+                self.mark_serial_broken(json_serial(), name)
+                continue
+            }
+            self.add_derived_impl(derived_struct_src(json_serial(), name, [], pre, fields), "Json", decl)
+        }
+        var i = first_new
+        while i < self.impl_decls.len() {
+            let d = self.impl_decls[i]
+            self.cur_decl = d.id
+            match d.kind {
+                DeclKind.ImplDecl(target_te, methods, tps, trait_name, trait_args_te, dattrs) => {
+                    self.resolve_impl(d, target_te, methods, tps, trait_name, trait_args_te)?
+                },
+                _ => {},
+            }
+            i += 1
+        }
+        return Ok(0)
+    }
+
+    // The fields of the view `view`'s state struct `name` without a
+    // written type typed from their first values, in the view's function
+    // (`return local(…, name { f: first, … }, …)`). When one fails, the
+    // view's function isn't checked again, so its error is said once.
+    fun type_view_state(var self, decl: Decl, name: str, fields: [Field], view: str) -> Result<int32, CheckErr> {
+        var open = false
+        for f in fields { if is_state_placeholder(f.ty) { open = true } }
+        if !open { return Ok(0) }
+        // the view's function: the struct's name without `$State`
+        let fname = name[:name.len() - 6]
+        let fi = self.func_idx(fname)
+        if fi < 0 { return Ok(0) }
+        let sig = self.functions[fi]
+        let fd = sig.decl
+        var inits: [FieldInit] = []
+        match fd.body {
+            Some(b) => {
+                if b.stmts.len() > 0 {
+                    match b.stmts[0].kind {
+                        StmtKind.ReturnS(Some(r), bec) => {
+                            match r.kind {
+                                ExprKind.Call(c, args, targs) => {
+                                    if args.len() > 1 {
+                                        match args[1].kind {
+                                            ExprKind.StructLit(sn, fis) => { inits = fis },
+                                            _ => {},
+                                        }
+                                    }
+                                },
+                                _ => {},
+                            }
+                        },
+                        _ => {},
+                    }
+                }
+            },
+            None => {},
+        }
+        self.reset_state(sig.decl_id)
+        self.fun_name = fname
+        self.push_scope()
+        var i = 0
+        while i < fd.params.len() && i < sig.params.len() {
+            let p = fd.params[i]
+            self.define_at(p.name, sig.params[i], false, p.line, p.col, p.sp)
+            i += 1
+        }
+        let si = self.struct_idx(name)
+        var fs = self.structs[si].fields
+        var failed = false
+        for f in fields {
+            if !is_state_placeholder(f.ty) { continue }
+            var init: Option<Expr> = None
+            for fi2 in inits { if fi2.name == f.name { init = Some(fi2.value) } }
+            let Some(e) = init else {
+                continue
+            }
+            let typed = match self.infer(e, None) {
+                Ok(Some(t)) => {
+                    if contains_type_param(t) || has_error(t) {
+                        if !has_error(t) { self.record(self.state_type_err(f, view, e))? }
+                        None
+                    } else { Some(t) }
+                },
+                Ok(None) => {
+                    self.record(terr_at(e.line, e.col, e.sp, format("the first value of the state '{}' has no value", f.name)))?
+                    None
+                },
+                Err(err) => {
+                    if err.msg.starts_with("cannot infer") { self.record(self.state_type_err(f, view, e))? } else { self.record(err)? }
+                    None
+                },
+            }
+            match typed {
+                Some(t) => {
+                    var k = 0
+                    while k < fs.len() {
+                        if fs[k].name == f.name { fs[k] = FieldT { name: f.name, ty: t } }
+                        k += 1
+                    }
+                },
+                None => { failed = true },
+            }
+        }
+        self.pop_scope()
+        let old = self.structs[si]
+        self.structs[si] = StructInfo { name: old.name, type_params: old.type_params, fields: fs, line: old.line, col: old.col, sp: old.sp, id: old.id }
+        if failed { self.skipped_fns[fname] = true }
+        return Ok(0)
+    }
+
+    // A state field whose first value doesn't say its type (`[]`, `None`).
+    fun state_type_err(self, f: Field, view: str, e: Expr) -> CheckErr {
+        return with_notes(terr_at(e.line, e.col, e.sp, format("the first value of the state '{}' of the view '{}' doesn't say its type", f.name, view)), [Note { label: "help", msg: format("write the type: 'state {}: T = …' (an empty list: 'state {}: [str] = []')", f.name, f.name), line: 0, col: 0, sp: no_span() }])
+    }
+
+    // An action block (D421): `action { … }`, or a call's trailing block
+    // where an `Action` is expected, `e`, its block `lam`'s, lowered to
+    //
+    //     view_action((%actsN_0) => {
+    //         var f = %s.value.f                   // each field it assigns
+    //         var %actsN = %actsN_0
+    //         …                                    // the block, each `Action`
+    //                                              // statement pushed
+    //         return view_fire(%s, S { f: f, g: %s.value.g, … }, %actsN)
+    //     })
+    //
+    // so its code runs when the action fires (D411), a read after an
+    // assignment sees it, the state it assigns is written once (a view's
+    // body or helper has the slot's binding `%s`), and its `Action`
+    // statements fire after, in order; one that assigns no state fires
+    // them (`view_fire_all`). Put in the block's place by `fill_in`.
+    fun infer_action(var self, e: Expr, lam: Expr) -> Result<Type, CheckErr> {
+        if self.struct_idx(ACTION_TYPE) < 0 {
+            return Err(terr_at(e.line, e.col, e.sp, "an action block makes lib/ui's 'Action', and lib/ui isn't imported: 'import ui'"))
+        }
+        let action_t = Type.TStruct(ACTION_TYPE, [])
+        let b = match lam.kind {
+            ExprKind.Lambda(ps, rt, ExprOrBlock.EB_Block(bl), asy) => bl,
+            _ => Block { line: e.line, col: e.col, sp: e.sp, stmts: [] },
+        }
+        let l = b.line
+        let c = b.col
+        let sp = b.sp
+        let sname = self.state_struct()
+        var fields: [FieldT] = []
+        if sname != "" { fields = self.structs[self.struct_idx(sname)].fields }
+        let roots = assigned_roots(b)
+        var assigned: [str] = []
+        for f in fields { if contains_str(roots, f.name) { assigned.push(f.name) } }
+        let list = format("%acts{}", e.id)
+        let start = list + "_0"
+        var stmts: [Stmt] = []
+        for f in assigned {
+            stmts.push(Stmt { id: self.fresh_id(), line: l, col: c, sp: sp, kind: StmtKind.VarDecl("var", f, None, self.state_read(l, c, sp, f)) })
+        }
+        stmts.push(Stmt { id: self.fresh_id(), line: l, col: c, sp: sp, kind: StmtKind.VarDecl("var", list, None, Expr { id: self.fresh_id(), line: l, col: c, sp: sp, kind: ExprKind.Name(start) }) })
+        for st in self.collect_block(b, list, action_t, true)?.stmts { stmts.push(st) }
+        let acts = Expr { id: self.fresh_id(), line: l, col: c, sp: sp, kind: ExprKind.Name(list) }
+        var fire = Expr { id: self.fresh_id(), line: l, col: c, sp: sp, kind: ExprKind.Call(Expr { id: self.fresh_id(), line: l, col: c, sp: sp, kind: ExprKind.Name(VIEW_FIRE_ALL) }, [acts], []) }
+        if assigned.len() > 0 {
+            var inits: [FieldInit] = []
+            for f in fields {
+                let v = if contains_str(assigned, f.name) { Expr { id: self.fresh_id(), line: l, col: c, sp: sp, kind: ExprKind.Name(f.name) } } else { self.state_read(l, c, sp, f.name) }
+                inits.push(FieldInit { line: l, col: c, sp: sp, name: f.name, value: v })
+            }
+            let now = Expr { id: self.fresh_id(), line: l, col: c, sp: sp, kind: ExprKind.StructLit(sname, inits) }
+            let slot = Expr { id: self.fresh_id(), line: l, col: c, sp: sp, kind: ExprKind.Name("%s") }
+            fire = Expr { id: self.fresh_id(), line: l, col: c, sp: sp, kind: ExprKind.Call(Expr { id: self.fresh_id(), line: l, col: c, sp: sp, kind: ExprKind.Name(VIEW_FIRE) }, [slot, now, acts], []) }
+        }
+        stmts.push(Stmt { id: self.fresh_id(), line: l, col: c, sp: sp, kind: StmtKind.ReturnS(Some(fire), false) })
+        let param = Param { line: l, col: c, sp: sp, name: start, ty: None, default: None }
+        let fun_lam = Expr { id: self.fresh_id(), line: lam.line, col: lam.col, sp: lam.sp, kind: ExprKind.Lambda([param], None, ExprOrBlock.EB_Block(Block { line: l, col: c, sp: sp, stmts: stmts }), false) }
+        let call = Expr { id: e.id, line: e.line, col: e.col, sp: e.sp, kind: ExprKind.Call(Expr { id: self.fresh_id(), line: e.line, col: e.col, sp: e.sp, kind: ExprKind.Name(VIEW_ACTION) }, [fun_lam], []) }
+        let t = self.expect_value(call, Some(action_t))?
+        self.rewrites[e.id] = call
+        self.fill_decls[self.cur_decl] = true
+        return Ok(t)
+    }
+
+    // `%s.value.f`: the state field `f` as the view was built with it.
+    fun state_read(var self, l: int32, c: int32, sp: SrcSpan, f: str) -> Expr {
+        let slot = Expr { id: self.fresh_id(), line: l, col: c, sp: sp, kind: ExprKind.Name("%s") }
+        let value = Expr { id: self.fresh_id(), line: l, col: c, sp: sp, kind: ExprKind.GetField(slot, "value") }
+        return Expr { id: self.fresh_id(), line: l, col: c, sp: sp, kind: ExprKind.GetField(value, f) }
+    }
+}
+
+
 // The types a `#preview` function returns (MYLA-1263): lib/ui's own, by
 // their names in the program (the library's modules are `ui$view`,
 // `ui$preview`; a program's own `ui/view.my` is `ui$$view`, loader `own_tag`).
@@ -11149,6 +11676,8 @@ impl Checker {
         let is_fun = match decl.kind { DeclKind.FunDecl(fd) => true, _ => false }
         let is_impl = match decl.kind { DeclKind.ImplDecl(a, b, c, d, e, f) => true, _ => false }
         for attr in attrs {
+            // the parts of a `view` the parser's lowering marks (D419)
+            if attr.name == "%view" { continue }
             self.named_args_only_for_preview(attr)?
             if attr.name == "derive" { continue }
             if attr.name == "allow" {
@@ -11726,6 +12255,7 @@ impl Checker {
         self.resolve_traits()?
         self.synthesize_derives()?
         self.resolve_impls()?
+        self.resolve_view_states()?
         self.validate_bounds()?
         self.check_derived_fields()?
         self.check_pending_keys()?
@@ -13779,7 +14309,8 @@ impl Checker {
         self.in_guard = false
         self.lambda_depth = self.lambda_depth + 1
         let collecting = params.len() == 1 && params[0].name.starts_with("%list")
-        self.lams.push(LamAt { base: self.frames.len() - 1, line: e.line, col: e.col, sp: e.sp, defer_at: self.defer_at, loop_depth: self.loop_depth, collecting: collecting })
+        let action = params.len() == 1 && params[0].name.starts_with("%acts")
+        self.lams.push(LamAt { base: self.frames.len() - 1, line: e.line, col: e.col, sp: e.sp, defer_at: self.defer_at, loop_depth: self.loop_depth, collecting: collecting, action: action })
         // a loop around a lambda is no loop of its body (MYLA-1000: `break`
         // in one was accepted)
         self.loop_depth = 0
@@ -14879,7 +15410,7 @@ fun is_name_byte(b: uint8) -> bool {
 
 // A statement of a collecting block (D321): the variable of the list it
 // adds to, and the list's element type.
-pub struct Collect { list: str, elem: Type }
+pub struct Collect { list: str, elem: Type, action: bool }
 
 pub struct Fills { defaults: [int32: [Expr]], fors: [int32: Stmt], renames: [int32: str], rewrites: [int32: Expr] }
 
@@ -15064,6 +15595,15 @@ fun by_position(args: [Expr]) -> Result<bool, CheckErr> {
         if name != "" { return Err(terr_at(a.line, a.col, a.sp, format("named argument '{}': a function value, a variant or a builtin takes its arguments by position", name))) }
     }
     return Ok(true)
+}
+
+// Whether an argument fills the parameter of `slot` (`positional_args`).
+#test(None)[false]
+fun given_slot(slot: Option<Expr>) -> bool {
+    return match slot {
+        Some(x) => true,
+        None => false,
+    }
 }
 
 // Whether `e` is a call's trailing block (D320).
