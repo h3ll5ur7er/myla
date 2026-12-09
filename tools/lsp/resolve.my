@@ -1091,7 +1091,9 @@ impl Resolver {
                 self.expected = shown
                 self.expr(init)                  // `let x = x + 1` sees the outer x
                 if shown == "" { shown = self.type_of(init) }
-                self.declare(s.line, s.col, name, DefKind.Local(k), shown)
+                // a view's state field, read at its `state` line (D419)
+                let kind = if is_state_read(init) { "state" } else { k }
+                self.declare(s.line, s.col, name, DefKind.Local(kind), shown)
             },
             StmtKind.DestructDecl(k, binding, ty, init) => {
                 var shown = ""
@@ -2081,6 +2083,18 @@ fun is_state_binding(callee: Expr, args: [Expr]) -> bool {
     if args.len() != 3 { return false }
     return match callee.kind {
         ExprKind.GetField(m, f) => f == "view_bind" && (match m.kind { ExprKind.Name(n) => n == "%vl", _ => false }),
+        _ => false,
+    }
+}
+
+// Whether `e` is `%s.value.f`: how a view's body and helpers read its
+// state field `f` (D419).
+fun is_state_read(e: Expr) -> bool {
+    return match e.kind {
+        ExprKind.GetField(inner, f) => match first_state_field(e) {
+            Some(x) => x == f,
+            None => false,
+        },
         _ => false,
     }
 }

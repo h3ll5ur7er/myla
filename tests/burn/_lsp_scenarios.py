@@ -387,6 +387,7 @@ class LspRequestScenarios(LspRequestHelpers):
                          "```myla\nview counter(label: str)\n```")
         self.assertEqual(self.at("textDocument/hover", uri, 13, 26)["contents"]["value"],
                          "```myla\nfun bump(by: int) -> Action\n```")
+        self.assertEqual(self.at("textDocument/hover", uri, 8, 24)["contents"]["value"], "```myla\nstate count\n```")
 
     def test_completion_inside_a_view_offers_its_state_and_helpers(self):
         uri = self.open(VIEW_SOURCE.replace("button(label, bump(count))", "button(label, bump(c))"))

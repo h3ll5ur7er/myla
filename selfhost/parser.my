@@ -3367,6 +3367,32 @@ pub fun hidden_param(p: str) -> str {
     return "%_" + p
 }
 
+// A view's declarations as the lowering makes them (D419): the view's
+// function first, then lib/ui's hidden imports (once a file), the state's
+// struct, the body and each helper.
+#test
+fun a_view_lowers_to_ordinary_declarations() {
+    let src = "view v(a: int) {\n    state n = a\n    fun h() -> int { return n }\n    body { x }\n}\n"
+    let p = match parse_source(src, 0) {
+        Ok(x) => x,
+        Err(d) => { panic(d.msg) },
+    }
+    var names: [str] = []
+    for d in p.program.decls {
+        let n = match d.kind {
+            DeclKind.FunDecl(fd) => fd.name,
+            DeclKind.StructDecl(sn, fs, attrs, tps, isp, act) => sn,
+            DeclKind.ImportDecl(path, items, alias, isp) => match alias {
+                Some(a) => a,
+                None => "",
+            },
+            _ => "?",
+        }
+        names.push(n)
+    }
+    assert(names == ["v", "%vw", "%vb", "%vl", "v$State", "v$body", "v$h"])
+}
+
 // Whether `xs` holds `s`.
 #test(["a", "b"], "b")[true]
 #test(["a"], "c")[false]
