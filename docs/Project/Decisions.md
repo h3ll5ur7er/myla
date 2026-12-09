@@ -6,12 +6,19 @@ Links in the early entries point at the design documents in [[Archive]], where t
 
 ## Adding a decision
 
-Add a row at the top with the next number (D427, …; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D434, …; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) are proposed; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
 | # | Date | Decision | Changed by |
 | --- | --- | --- | --- |
+| [D433](#d433) | 2026-12-09 | A view's slot is named `view:<name>[#key]` |  |
+| [D432](#d432) | 2026-12-09 | An action block writes its view's state once, and only when it changed |  |
+| [D431](#d431) | 2026-12-09 | The view declaration's words are soft keywords, and `$` is a token |  |
+| [D430](#d430) | 2026-12-09 | A method with only a trailing block drops its `()`, and a trailing block may follow named arguments |  |
+| [D429](#d429) | 2026-12-09 | A state may write its type, and must where the first value doesn't say it |  |
+| [D428](#d428) | 2026-12-09 | A view's `key` is a member line and composes with the caller's `.key` |  |
+| [D427](#d427) | 2026-12-09 | Action blocks work outside a view too |  |
 | [D426](#d426) | 2026-12-09 | A state field's type derives `Json`, and a parameter and a state field can't share a name |  |
 | [D425](#d425) | 2026-12-09 | The guide teaches `view` first |  |
 | [D424](#d424) | 2026-12-09 | `$` binds a field of a struct state |  |
@@ -419,6 +426,69 @@ Add a row at the top with the next number (D427, …; D419 to D426 (the `view` d
 | [D1](#d1) | 2026-06-26 | v0.0 is statically typed, statement-oriented, value-semantics structs, … |  |
 
 ## December 2026
+
+<a id="d433"></a>
+### D433: A view's slot is named `view:<name>[#key]`
+
+*2026-12-09*
+
+**Decision.** *(proposed)* `app.state(q, "f")` finds the nearest view slot around, else inside, the element; `"v.f"` names the view ([[MYLA-1525]])
+
+**Rationale.** The slot's name is what tests and previews address (D423), so it has to be one a reader can predict
+
+<a id="d432"></a>
+### D432: An action block writes its view's state once, and only when it changed
+
+*2026-12-09*
+
+**Decision.** *(proposed)* The block works on a copy of the fields it assigns or calls methods on, and makes one write when the encoded state differs from the built one ([[MYLA-1523]])
+
+**Rationale.** A block that changes nothing costs no frame; one write per block is what D416 composes
+
+<a id="d431"></a>
+### D431: The view declaration's words are soft keywords, and `$` is a token
+
+*2026-12-09*
+
+**Decision.** *(proposed)* `view`, `state`, `body`, `key` and `action` stay usable as names (the repository uses them 163, 349, 868, 1543 and 52 times); views are top-level only and their helpers take no attributes ([[MYLA-1522]])
+
+**Rationale.** Reserving them would break existing programs, lib/ui's own `key` and `body` among them
+
+<a id="d430"></a>
+### D430: A method with only a trailing block drops its `()`, and a trailing block may follow named arguments
+
+*2026-12-09*
+
+**Decision.** *(proposed)* `x.on_tap { … }` is `x.on_tap({ … })`; in `alert_button("Yes", role: .Default) { … }` the block fills the last parameter no other argument gives ([[MYLA-1523]])
+
+**Rationale.** The forms the comparison page's sketches used; without them a view's actions need a pair of parentheses around every block
+
+<a id="d429"></a>
+### D429: A state may write its type, and must where the first value doesn't say it
+
+*2026-12-09*
+
+**Decision.** *(proposed)* `state f: T = v` is allowed and required for `[]`, `None` and the like; first values and keys see the parameters only, not helpers or `$` ([[MYLA-1522]])
+
+**Rationale.** Inference from the first value covers most states; an empty list has no element type to infer
+
+<a id="d428"></a>
+### D428: A view's `key` is a member line and composes with the caller's `.key`
+
+*2026-12-09*
+
+**Decision.** *(proposed)* `key <expr>` stands among the view's members, not in its head; its text is part of the slot's name, and a caller's `.key(…)` still applies: the state starts again when either changes ([[MYLA-1524]])
+
+**Rationale.** The head stays a function's head; two ways to key that override each other would surprise
+
+<a id="d427"></a>
+### D427: Action blocks work outside a view too
+
+*2026-12-09*
+
+**Decision.** *(proposed)* `action { … }` and a trailing action block may stand in any code; outside a view they have no state to assign and fire their `Action` statements in order ([[MYLA-1523]])
+
+**Rationale.** One form for "do these when fired" everywhere; a slot-style function can use it for its messages
 
 <a id="d426"></a>
 ### D426: A state field's type derives `Json`, and a parameter and a state field can't share a name
