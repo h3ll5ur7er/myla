@@ -78,6 +78,7 @@ SUITES = [
     # schedule they had without it (the timing tests among them, test_http's
     # and test_stdio's, run beside the same neighbours)
     "tests.burn.test_router",
+    "tests.burn.test_ui_automation",
 ]
 
 # A test that reads the x86-64 code ends there, skipped, on another target,

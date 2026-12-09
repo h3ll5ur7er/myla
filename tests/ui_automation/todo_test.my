@@ -2,35 +2,15 @@
 // its own, headless, driven through its automation server (MYLA-1550) with
 // `ui.launch` (MYLA-1551), as a user drives it: elements found in its
 // semantic tree, pressed, typed into, dragged. `tests/burn/test_ui_automation.py`
-// builds the program and names it in UI_TODO_PROGRAM, then runs these cases
-// interpreted and natively.
+// builds the program (`todo_launch.my` says how it is named), then runs
+// these cases interpreted and natively.
 
-import std.process as process
 from std.test import expect, expect_eq, fail
-from std.window import Key, Modifiers
-import ui
-from ui import by, RemoteApp, Role, Semantic
+from std.window import Key
+from ui import by, Role, Semantic
 from ui.test import test as driver
 from ...examples.ui_todo import todo
-
-// The program, built.
-fun program() -> str {
-    return process.env("UI_TODO_PROGRAM").unwrap_or("")
-}
-
-// The to-do list started in its own window (`show`), headless.
-async fun started() -> RemoteApp {
-    if program().len() == 0 {
-        fail("UI_TODO_PROGRAM names no program: tests/burn/test_ui_automation.py builds examples/ui_todo.my and sets it")
-    }
-    match await ui.launch(program(), ["show"]) {
-        Ok(app) => { return app }
-        Err(why) => {
-            fail(f"the to-do list doesn't start: {why}")
-            unreachable()
-        }
-    }
-}
+from .todo_launch import started
 
 // The labels of the elements `ns`, in order, joined.
 fun labels(ns: [Semantic]) -> str {

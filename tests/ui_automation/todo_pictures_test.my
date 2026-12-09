@@ -1,0 +1,30 @@
+// End to end, pictures (MYLA-1552): the to-do list's window as the built
+// program shows it, through the automation server's screenshot, is the
+// in-process driver's picture pixel for pixel, and the pinned one. Natively
+// only (`tests/burn/test_ui_automation.py`): the in-process picture is
+// painted here, which takes minutes interpreted.
+
+from std.test import expect, expect_eq
+from ui import by
+from ui.test import test as driver
+from ...examples.ui_todo import todo
+from .todo_launch import started
+
+// The window after an item is added, as the screenshot gives it.
+#test
+async fun the_screenshot_is_the_in_process_picture() {
+    var app = await started()
+    defer {
+        app.kill()
+    }
+    await app.type_into(by.id("draft"), "Tea")
+    await app.press(by.label("Add"))
+    let remote = await app.picture()
+    expect_eq(f"{remote.width}x{remote.height}", "400x300")
+    var local = driver(todo(), ()).size(400, 300)
+    await local.type_into(by.id("draft"), "Tea")
+    await local.press(by.label("Add"))
+    expect(remote == local.picture(), "the screenshot is the in-process driver's picture")
+    await app.expect_picture("tests/ui_automation/pictures/todo-tea.png")
+    expect_eq(await app.close(), 0)
+}
