@@ -451,7 +451,7 @@ pub fun nodes_json(ns: [Semantic]) -> Json {
 // `kind` (the `Role`'s name, as `by.role` takes it), the selection (anchor
 // and caret, bytes) and the text selected, which a protocol 1 client passes
 // over.
-pub fun node_json(s: Semantic) -> Json {
+fun node_json(s: Semantic) -> Json {
     let (anchor, caret) = s.selection
     return json.obj([("role", json.text(s.tag)), ("label", json.text(s.label)), ("value", json.text(s.value)),
                      ("id", json.text(s.id)), ("x", json.num(s.rect.x)), ("y", json.num(s.rect.y)),

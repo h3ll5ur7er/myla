@@ -122,7 +122,7 @@ enum Conn {
 }
 
 impl Socket {
-    async fun accept(self) -> Result<Conn, IoError> {
+    priv async fun accept(self) -> Result<Conn, IoError> {
         return match self {
             TcpL(l) => match await l.accept_async() {
                 Ok(s) => Ok(Conn.TcpC(s))
@@ -135,7 +135,7 @@ impl Socket {
         }
     }
 
-    fun close(self) {
+    priv fun close(self) {
         match self {
             TcpL(l) => {
                 var x = l
@@ -150,7 +150,7 @@ impl Socket {
 }
 
 impl Conn {
-    async fun read(self, n: int) -> Result<[uint8], IoError> {
+    priv async fun read(self, n: int) -> Result<[uint8], IoError> {
         match self {
             TcpC(s) => {
                 var x = s
@@ -164,7 +164,7 @@ impl Conn {
     }
 
     // The line `line` and a "\n" written.
-    async fun say(self, line: str) -> Result<(), IoError> {
+    priv async fun say(self, line: str) -> Result<(), IoError> {
         let b = bytes.from_str(line + "\n")
         match self {
             TcpC(s) => {
@@ -186,7 +186,7 @@ impl Conn {
         }
     }
 
-    fun close(self) {
+    priv fun close(self) {
         match self {
             TcpC(s) => {
                 var x = s
@@ -209,7 +209,7 @@ struct Lines {
 impl Lines {
     // The next line without its "\n" (and a "\r" before it); None at the
     // connection's end; `InvalidData` for a line past `MAX_LINE`.
-    async fun next(var self) -> Result<Option<str>, IoError> {
+    priv async fun next(var self) -> Result<Option<str>, IoError> {
         while true {
             if let Some(i) = self.buf.find("\n") {
                 var line = self.buf[:i]
@@ -236,7 +236,7 @@ impl Lines {
 // --- the requests ----------------------------------------------------------------
 
 // A request of protocol 2.
-pub enum Request {
+enum Request {
     // protocol 1's line: events (positions in points), a size, a theme, the
     // tree, a redraw, the end
     Old([Command])
@@ -292,7 +292,7 @@ enum Incoming {
 #test("{\"type_into\": {\"by\": \"id\", \"text\": \"name\"}}")[Request.Bad("'type_into' needs a \"text\"")]
 #test("{\"warp\": 1}")[Request.Bad("not a request of protocol 2")]
 #test("[1")[Request.Bad("not JSON: Expecting ',' delimiter")]
-pub fun request_of(line: str) -> Request {
+fun request_of(line: str) -> Request {
     let j = match json.parse(line) {
         Ok(v) => v
         Err(e) => { return Request.Bad(f"not JSON: {e.message()}") }
@@ -428,7 +428,7 @@ fun hello_of(line: str, token: str) -> Result<int, str> {
 // `{"error": why}`, with the tree's text when there is one.
 #test("no", "")["{\"error\":\"no\"}"]
 #test("no", "text \"a\"")["{\"error\":\"no\",\"tree\":\"text \\\"a\\\"\"}"]
-pub fun error_line(why: str, tree: str) -> str {
+fun error_line(why: str, tree: str) -> str {
     var members = [("error", json.text(why))]
     if tree.len() > 0 {
         members.push(("tree", json.text(tree)))
@@ -472,7 +472,7 @@ pub fun server_off() -> Server {
 // waking the window through `k`; off when the variable is unset or empty.
 // Where it listens, or why it doesn't, is said on stderr; a run it can't
 // serve goes on without it.
-pub async fun start(k: Waker, g: Group<()>) -> Server {
+pub async fun from_env(k: Waker, g: Group<()>) -> Server {
     let at = match process.env("MYLA_UI_AUTOMATION") {
         Some(v) => where_of(v)
         None => Where.Off
@@ -565,7 +565,7 @@ async fun accept_client(socket: Socket, token: str, incoming: Channel<Incoming>,
 
 impl Server {
     // Whether it serves (else the loop never asks it anything).
-    fun serving(self) -> bool {
+    priv fun serving(self) -> bool {
         return self.on
     }
 
@@ -573,7 +573,7 @@ impl Server {
     // the next event: a headless window, whose events end, waits on it for
     // requests and posts instead of ending the run. None when off, or for a
     // window that waits by itself.
-    fun bell(self, w: Window) -> Option<Listener> {
+    priv fun bell(self, w: Window) -> Option<Listener> {
         if !self.on || !w.is_headless() {
             return None
         }
@@ -584,7 +584,7 @@ impl Server {
     }
 
     // The line `line` written to the client.
-    async fun say(var self, line: str) {
+    priv async fun say(var self, line: str) {
         if let Some(c) = self.conn {
             match await c.say(line) {
                 Ok(()) => {}
@@ -594,7 +594,7 @@ impl Server {
     }
 
     // The connection and the socket closed, a Unix socket's file removed.
-    fun stop(var self) {
+    priv fun stop(var self) {
         if let Some(c) = self.conn {
             c.close()
         }
@@ -610,7 +610,7 @@ impl Server {
 
     // The window woken in `ms` milliseconds, a task of the group `g`: a
     // wait's time running out ends the loop's wait.
-    async fun wake_in(self, ms: int, g: Group<()>) {
+    priv async fun wake_in(self, ms: int, g: Group<()>) {
         if let Some(k) = self.waker {
             let t = await g.spawn(async () => {
                 await task.sleep(ms)

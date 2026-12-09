@@ -1,0 +1,83 @@
+# Automation protocol
+
+The protocol of lib/ui's automation server, version 2 ([[MYLA-1282]], [[MYLA-1550]]; how it is built: [[Architecture/UI#the-automation-server]]). Version 1 is `myla preview`'s ([[Project/Editor-plan#myla-preview]], `lib/ui/host.my`); version 2 takes its lines as they are and keeps its answers' shapes, and adds requests on elements, waits, the clock and a screenshot. The client in Myla is `ui.launch` ([[Language/UI-library#end-to-end-uilaunch-and-the-automation-server]]); `tests/burn/test_ui_automation.py` speaks it from Python.
+
+[TOC]
+
+## Turning it on
+
+| Variable | Means |
+| --- | --- |
+| `MYLA_UI_AUTOMATION=HOST:PORT` | Listen on TCP at a loopback address: `127.0.0.1` (any `127.x.y.z`), `[::1]`, or `localhost` (127.0.0.1). Port 0: one the system picks |
+| `MYLA_UI_AUTOMATION=unix:PATH` | Listen on a Unix-domain socket at `PATH` (Linux; the file is removed when the run ends). Not on Windows, whose std.net has none |
+| unset or empty | No server: one environment lookup a run, nothing else |
+| `MYLA_UI_AUTOMATION_TOKEN=SECRET` | A client's `hello` must carry `SECRET` |
+
+Anything else (`0.0.0.0:0`, another machine's address, a name) is refused: the server never listens on another interface. The program says where it listens, or why not, in one line on its standard error as its run starts, before its first frame:
+
+```text
+myla-ui-automation: listening on 127.0.0.1:40213
+myla-ui-automation: listening on unix:/tmp/app.sock
+myla-ui-automation: not served: 0.0.0.0:0 is not a loopback address (the server listens on loopback or a Unix socket only)
+myla-ui-automation: not served: no listening on 127.0.0.1:0: unsupported (Unsupported)
+```
+
+That line is how a launcher learns the port. A run that isn't served goes on without the server (wasm32 has no sockets: the last line). Each run of a program (each `ui.run`, `run_with`, `run_on`, `run_titled`) serves; the environment is inherited by the program's children, which serve too if they are lib/ui programs.
+
+**Security.** Loopback is reachable by every user of the machine, and a Unix socket by whoever can reach its file: a client that connects can do anything the window's user can. Set a token whenever the machine is shared (`ui.launch` always sets a fresh one); a Unix socket in a directory only you can enter is private without one. Nothing else (the model, the program's messages, the files) is exposed: only what a user could see and do.
+
+## The session
+
+One client at a time, one JSON object a line (UTF-8, `\n`, a line at most 1 MiB), one answer line for each request, in order. The client speaks first:
+
+```json
+{"hello": {"protocol": 2, "token": "SECRET"}}
+{"hello": {"protocol": 2, "windows": [{"id": 0, "title": "To do", "width": 400, "height": 300, "scale": 1.0, "headless": true}]}}
+```
+
+A first line that isn't a `hello`, a wrong token or another protocol is answered `{"error": …}` and the connection closed; the program goes on and waits for another client. Once a session has started, its end (the client closed the connection, or died) is `close`: the program's window closes and its run ends, so a test that fails takes its program with it.
+
+Requests are served one at a time by the UI task, after the program's own messages: a request is done, the jobs it started are started, the frame that followed is painted and shown, and then it is answered. A request that waits (`settle`, `wait`, a real window's `advance`) holds the ones after it until it is answered.
+
+## Queries
+
+An element is found the way the in-process driver finds it (`by.my`), in the semantic tree:
+
+| Query | Matches |
+| --- | --- |
+| `{"by": "id", "text": "save"}` | The element the program named `.id("save")` |
+| `{"by": "label", "text": "+"}` | An element whose label is `+`: a button's or a toggle's text, a field's placeholder, a text |
+| `{"by": "text", "text": "3 left"}` | A text showing `3 left`, or a field holding it |
+| `{"by": "role", "role": "Button"}` | An element of the role (a `Role`'s name: `Button`, `Toggle`, `TextField`, `List`, `Row`, …) |
+| `{…, "within": Q}` | What the query matches inside an element `Q` matches |
+
+An action's query must match exactly one element; otherwise the answer is an error with the tree, and nothing is done.
+
+## Requests
+
+| Request | Does | Answer |
+| --- | --- | --- |
+| `{"tree": true}` | | `{"tree": {"nodes": [N, …]}}` |
+| `{"find": Q}` | Every element `Q` matches | `{"found": {"nodes": [N, …]}}` (maybe none) |
+| `{"press": Q}`, `{"double_click": Q}`, `{"triple_click": Q}`, `{"secondary_press": Q}`, `{"hover": Q}`, `{"press_and_hold": Q}` | The in-process driver's action of that name at the element's centre | `{"ok": true}` |
+| `{"release": true}` | The pointer let go | `{"ok": true}` |
+| `{"type_into": Q, "text": "Tea"}` | The element pressed (so focused), then the text typed | `{"ok": true}` |
+| `{"scroll": Q, "dx": 0, "dy": -3}` | A wheel's steps over the element | `{"ok": true}` |
+| `{"drag": Q, "to": Q2}` | The element dragged to `Q2`'s centre and dropped | `{"ok": true}` |
+| `{"settle": true, "timeout": 5000}` | Until no job runs and nothing is left to paint, at most `timeout` ms (5000 without) | `{"settled": true}`, or `{"settled": false, "jobs": 1}` at the timeout: a job that never ends (a file watcher) never settles |
+| `{"wait": Q, "gone": false, "timeout": 5000}` | Until `Q` matches an element (with `"gone": true`, none), the frames painted meanwhile | `{"found": {"nodes": [...]}}`, or an error at the timeout, with the tree |
+| `{"advance": 250}` | The frame clock moved on by 250 ms: a headless window's virtual clock at once; a real window's by waiting that long | `{"ok": true}` |
+| `{"screenshot": true}` | | Protocol 1's `frame` of the whole window: `{"frame": {"width", "height", "scale", "x": 0, "y": 0, "w", "h", "png"}}`, the PNG in base64, pixels |
+| `{"windows": true}` | | `{"windows": [W]}`: lib/ui has one window a run |
+| `{"close": true}` (or protocol 1's `{"quit": true}`) | The window closed as its user closes it: the run ends, the program goes on after it | `{"ok": true}` |
+| Protocol 1's lines: `{"key": "Tab", "mods": "ctrl+shift", "down": true}`, `{"text": "abc"}`, `{"pointer": "down", "x": 10, "y": 20, "button": "left"}`, `{"scroll": {"x", "y", "dx", "dy"}}`, `{"resize": {"width", "height", "scale"}}`, `{"theme": "dark"}`, `{"redraw": true}` | As in protocol 1 (positions and sizes in points; a key without `down` is pressed and released); `resize` on a headless window only | `{"ok": true}` (`tree` as above) |
+
+Errors are `{"error": "why"}`, with `"tree"` (the tree as text, `TestApp.tree()`'s form) when a query is concerned: `{"error": "by.label(\"Nope\") matches 0 elements, not one", "tree": "vstack\n  text \"To do\"\n…"}`, `{"error": "not a request of protocol 2"}`, `{"error": "not JSON: …"}`, `{"error": "a real window is resized by its user"}`.
+
+An element `N` is protocol 1's (`role`: the tag `tree()` prints, `label`, `value`, `id`, `x`, `y`, `w`, `h` in points, `depth`, `disabled`, `focused`, `pressed`, `hovered`) with three more: `kind` (the `Role`'s name, as a query names it), `selection` (`[anchor, caret]`, byte offsets in the value; `[-1, -1]` for none) and `selected` (the text selected, its first 1,000 bytes).
+
+A window `W` is `{"id": 0, "title", "width", "height" (points), "scale", "headless"}`.
+
+## Time
+
+A headless window's frame clock is virtual: it moves only by its frames (a sixtieth of a second each) and `advance`, so what the clock draws (a caret's blink, an indeterminate progress bar, a tooltip's delay) is reproducible. Jobs run in real time, as they do in the program: `task.sleep` in a job is real (std.task's virtual time is the interpreter's `MYLA_TIME=virtual`, not native code's), which is why `wait` exists.

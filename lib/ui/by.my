@@ -126,7 +126,7 @@ pub fun role_of_name(name: str) -> Option<Role> {
 // query it is inside as `"within"`.
 #test(label("+"))["{\"by\":\"label\",\"text\":\"+\"}"]
 #test(within(id("row"), role(Role.Toggle)))["{\"by\":\"role\",\"role\":\"Toggle\",\"within\":{\"by\":\"id\",\"text\":\"row\"}}"]
-pub fun query_text(q: Query) -> str {
+fun query_text(q: Query) -> str {
     return json.to_string(query_json(q))
 }
 
