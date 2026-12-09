@@ -21,8 +21,8 @@ From this folder, with `build/myla` bootstrapped (`scripts/bootstrap.sh` at the 
 ../../build/myla run ../.. --bench=notch:20  # a frame by phase (body, rebuild, paint); also select, first, search
 ../../build/myla run ../.. --bench=targets:40 # MYLA-1379's five numbers (first frame, notch, selection, a keystroke's rebuild and paint), medians, on a temporary copy of the board
 ../../build/myla run ../.. --picture=out.png --scene=search:drag --size=1280x800   # also filter:…, palette:…, drag:refused, drag:ask
-build/genbeya_lite tests/fixtures/repo --automation --font ../../tests/burn/data/images/fonts/MylaTestSans.ttf
-                                           # served over the preview protocol on stdin/stdout: the end-to-end tests'
+MYLA_WINDOW=headless MYLA_UI_AUTOMATION=127.0.0.1:0 build/genbeya_lite tests/fixtures/repo
+                                           # driven through lib/ui's automation server, as the end-to-end tests drive it (ui.launch)
 ../../build/myla run ../.. --picture=board.png [--open=tasks/GUI/MYLA-1301.md | --wiki=Home] [--dark]   # --wiki takes a title shown in the tree
 ../../build/myla test                      # every #test of src/ and tests/ (add --native for native code)
 ```
@@ -97,6 +97,9 @@ tests/
   watch_test.my      files changed on disk
   pictures_test.my   pictures of the main previews (native, GENBEYA_PICTURES=1)
   card_test.my       a card's padding as numbers, in both fonts
+  e2e.my             the end-to-end tests' start (ui.launch on a copy of the fixture), files and waits
+  automation_test.my the built program driven through lib/ui's automation server: board, drag, search, palette, files changed on disk, a monkey
+  automation_edit_test.my  the same for editing: save, leaving with unsaved changes, a status refused, a conflict
 ```
 
 **Which pictures use which font.** `tests/pictures/carried_*.png` (the window with a task open, light and dark; the cards in each state, light and dark; the task pane; the search) are drawn in Fira Code, the font the tools carry and a window draws with; every other picture of `tests/pictures/` is drawn in the test font (`tests/burn/data/images/fonts/MylaTestSans.ttf`, a proportional face), which the layouts were first tuned with. `--picture` and `--edit-pictures` draw in the carried font, with `--test-font` in the test font. Sizes that hold text come from the font's metrics (MYLA-1420): a card is as tall as its lines (`card_size`: 92 points in the test font, 97 in Fira Code), a column as wide as a title line of 28 characters (`column_width`), the search's, the findings' and the filter bar's rows the same way; `tests/card_test.my` asserts the card's padding in both.

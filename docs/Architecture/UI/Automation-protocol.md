@@ -63,7 +63,7 @@ An action's query must match exactly one element; otherwise the answer is an err
 | `{"release": true}` | The pointer let go | `{"ok": true}` |
 | `{"type_into": Q, "text": "Tea"}` | The element pressed (so focused), then the text typed | `{"ok": true}` |
 | `{"scroll": Q, "dx": 0, "dy": -3}` | A wheel's steps over the element | `{"ok": true}` |
-| `{"drag": Q, "to": Q2}` | The element dragged to `Q2`'s centre and dropped | `{"ok": true}` |
+| `{"drag": Q, "to": Q2}` | The element dragged to `Q2`'s centre and dropped. Both centres must be in view: where the window doesn't show one (scrolled away, past the window's edge) the answer is an error saying so, with the tree, and nothing is done ([[MYLA-1555]]) | `{"ok": true}` |
 | `{"settle": true, "timeout": 5000}` | Until no job runs and nothing is left to paint, at most `timeout` ms (5000 without) | `{"settled": true}`, or `{"settled": false, "jobs": 1}` at the timeout: a job that never ends (a file watcher) never settles |
 | `{"wait": Q, "gone": false, "timeout": 5000}` | Until `Q` matches an element (with `"gone": true`, none), the frames painted meanwhile | `{"found": {"nodes": [...]}}`, or an error at the timeout, with the tree |
 | `{"advance": 250}` | The frame clock moved on by 250 ms: a headless window's virtual clock at once; a real window's by waiting that long | `{"ok": true}` |

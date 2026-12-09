@@ -395,6 +395,15 @@ impl RemoteApp {
         return found[0]
     }
 
+    // The request `req`, any line of the protocol (protocol 1's events at
+    // a point among them: `{"pointer": "down", "x": 10, "y": 20}`), sent as
+    // it is: its answer; a failure, with the tree, for an error answer.
+    // For what the methods below don't say: a monkey's events, a recorded
+    // session's requests replayed (`replay`).
+    async fun request(var self, req: Json) -> Json {
+        return await self.must(req)
+    }
+
     // --- actions, as `TestApp` does them (the server runs its methods) ----------
 
     priv async fun act(var self, name: str, q: Query) {

@@ -861,6 +861,17 @@ async fun act<S: Model<M, D>, M, D>(start: Served<S, M, D>, r: Request, g: Group
         }
     }
     var app = driver(st.rt, st.win)
+    // a drag presses and drops at the centres, which the window must show
+    // (else the driver's drag would fail the program as a test's)
+    if let Drag(a, b) = r {
+        for q in [a, b] {
+            if let Err(why) = app.drag_aim(q) {
+                st.rt = app.rt
+                await st.server.say(error_line(why, tree_text(ns)))
+                return st
+            }
+        }
+    }
     match r {
         Act(name, q) => {
             match name {

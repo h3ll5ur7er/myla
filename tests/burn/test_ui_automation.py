@@ -19,7 +19,7 @@ suites run for) and run in its own window (`show`), headless:
   its emulator.
 
 Genbeya Lite's end-to-end tests through the server are its own
-(`examples/genbeya_lite/tests/automation_test.my`, run by
+(`examples/genbeya_lite/tests/automation_test.my` and `automation_edit_test.my`, run by
 `test_genbeya_lite`'s native run).
 
 On wasm32 there are no sockets and no processes: the program says it isn't
@@ -189,6 +189,34 @@ class Protocol(unittest.TestCase):
             self.assertEqual(len(s.ask({"find": {"by": "role", "role": "Toggle"}})["found"]["nodes"]), 2)
             # protocol 1's quit closes too
             self.assertEqual(s.ask({"quit": True}), {"ok": True})
+            self.assertEqual(s.end()[0], 0)
+        finally:
+            s.rest()
+
+    def test_a_drag_to_an_element_out_of_view_says_so(self) -> None:
+        # MYLA-1555: a drag aims at the target's centre; where the window
+        # doesn't show that point (the window too small, the element
+        # scrolled away), the release lands on nothing and nothing moved,
+        # silently. The answer says why now, and nothing is done
+        s = Session()
+        try:
+            s.hello()
+            self.assertEqual(s.ask({"resize": {"width": 400, "height": 80}}), {"ok": True})
+            row = s.ask({"find": {"by": "label", "text": "Write the UI guide"}})["found"]["nodes"][0]
+            self.assertGreater(row["y"] + row["h"] / 2, 80)
+            out = s.ask({"drag": {"by": "label", "text": "Buy pears"}, "to": {"by": "label", "text": "Write the UI guide"}})
+            self.assertIn("by.label(\"Write the UI guide\")'s centre", out.get("error", ""), out)
+            self.assertIn("isn't in view", out["error"])
+            self.assertIn("toggle \"Buy pears\"", out["tree"])
+            found = s.ask({"find": {"by": "role", "role": "Toggle"}})["found"]["nodes"]
+            self.assertEqual([n["label"] for n in found], ["Buy pears", "Write the UI guide"])
+            # in view, the drag is done
+            self.assertEqual(s.ask({"resize": {"width": 400, "height": 300}}), {"ok": True})
+            self.assertEqual(s.ask({"drag": {"by": "label", "text": "Buy pears"},
+                                    "to": {"by": "label", "text": "Write the UI guide"}}), {"ok": True})
+            found = s.ask({"find": {"by": "role", "role": "Toggle"}})["found"]["nodes"]
+            self.assertEqual([n["label"] for n in found], ["Write the UI guide", "Buy pears"])
+            self.assertEqual(s.ask({"close": True}), {"ok": True})
             self.assertEqual(s.end()[0], 0)
         finally:
             s.rest()
