@@ -5,7 +5,8 @@
 // functions the picture tests use too.
 
 import ui
-from ui import View, Preview, vstack, hstack, light, dark, preview, preview_view, with_env, INFINITY, no_action, context_for_tests
+from views.host import preview_view
+from ui import View, Preview, vstack, hstack, light, dark, preview, with_env, INFINITY, no_action, context_for_tests
 from core.task import Task, parse_task
 from core.wiki import Page, page_of, tree_order
 from core.store import load_board
@@ -78,7 +79,7 @@ pub fun sample_sidebar() -> sidebar.State {
     s.epics = [("", 1), ("Board", 5), ("Editor", 6)]
     s.total = 12
     s.epic = Some("Board")
-    s.status = "12 tasks, 5 pages, 15 findings"
+    s.status = ui.Label.Plain("12 tasks, 5 pages, 15 findings")
     return s
 }
 

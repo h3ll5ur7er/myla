@@ -6,6 +6,7 @@
 // keeps them, so a test sees what the view asked for.
 
 import ui
+import msg
 from ui import Model, Context, Job, View
 
 pub struct Still {
@@ -18,8 +19,15 @@ impl Model<int, ()> for Still {
     }
 
     fun body(self, cx: Context<int, ()>) -> View {
-        return self.view
+        // the app's words, as the app's root gives them (MYLA-1640)
+        return self.view.messages(msg.DOMAIN, msg.catalog_for)
     }
+}
+
+// The preview of a view of the app's, with the app's words (lib/ui's
+// `preview_view` of it, MYLA-1640).
+pub fun preview_view(v: View) -> ui.Preview {
+    return ui.preview_view(v.messages(msg.DOMAIN, msg.catalog_for))
 }
 
 pub struct Asking {
@@ -39,6 +47,6 @@ impl Model<str, ()> for Asking {
     }
 
     fun body(self, cx: Context<str, ()>) -> View {
-        return self.view(cx)
+        return self.view(cx).messages(msg.DOMAIN, msg.catalog_for)
     }
 }

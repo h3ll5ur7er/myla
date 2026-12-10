@@ -9,7 +9,8 @@
 // `model.my`, which holds the messages and their dispatch.
 
 import std.path as path
-from ui import Context, Job
+from ui import Context, Job, Label
+import msg
 from core.task import parse_task
 from core.store import TaskFile, stamp_of
 from core.wiki import page_of, tree_order
@@ -278,7 +279,7 @@ impl App {
                 if i >= 0 {
                     self.replace_text(i, s.was)
                 }
-                self.notice = f"Not saved: {e}"
+                self.notice = Label.Said(msg.not_saved(f"{e}"))
             }
         }
         return []

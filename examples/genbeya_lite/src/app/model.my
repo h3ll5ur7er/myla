@@ -12,6 +12,10 @@
 
 import std.path as path
 import ui
+import msg as tr
+import std.i18n as i18n
+from std.i18n import Catalog
+from ui import Label
 from ui import Model, Context, Job, View, light, dark, alert_button
 from core.settings import Settings, default_settings, columns
 from core.task import Task, parse_task
@@ -39,7 +43,7 @@ import views.filter_bar as filter_bar
 from views.filter_bar import Offer
 from views.board import BoardAsks
 import views.search as search
-from app.history import Place, History, no_history, place_words
+from app.history import Place, History, no_history, place_words, place_message
 from app.searching import Found
 from app.commands import Do, commands_of
 from app.moves import Plan, Moved, plan
@@ -113,8 +117,9 @@ pub struct App {
     failed: str,
     // the open task's file, "" for none
     open: str,
-    // a line about the last thing that didn't go as asked
-    notice: str,
+    // a line about the last thing that didn't go as asked (a message: it
+    // follows a switch of language)
+    notice: Label,
     sidebar: sidebar.State,
     board: board.State,
     pane: task_pane.State,
@@ -151,20 +156,25 @@ pub struct App {
     checks: [(str, str)],
     checks_shown: bool,
     watch_ms: int,
+    // MYLA-1640: the locale the window speaks ("": the system's, the
+    // reference in a test), and its catalog once one was asked for (the
+    // window's title is made with it; None: the reference's words)
+    lang: str,
+    cat: Option<Catalog>,
 }
 
 // The app for the repository at `root`, nothing read yet (`Msg.Load`
 // reads it).
 pub fun app_at(root: str) -> App {
     return App { root: root, settings: default_settings(), files: [], tasks: [], stamps: [:], pages: [], problems: [],
-                 findings: [:], loading: false, failed: "", open: "", notice: "", sidebar: sidebar.sidebar_of(""),
+                 findings: [:], loading: false, failed: "", open: "", notice: Label.Plain(""), sidebar: sidebar.sidebar_of(""),
                  board: board.board_of([]), pane: task_pane.empty_pane(), tree: wiki_tree.tree_of([]),
                  page: wiki_page.no_page(), leaving: None, after_save: None, dirty: [:], new_file: new_file.closed_form([], []), pane_before: 0.0,
                  filter: no_filter(), offer: filter_bar.no_offer(),
                  search: search.search_of(""), history: no_history(), palette: false,
                  sidebar_at: SIDEBAR_WIDTH as float, pane_at: PANE_WIDTH as float,
                  asking: false, ask: plan(default_settings(), [], [], ""), undo: [],
-                 checks: [], checks_shown: false, watch_ms: 0 }
+                 checks: [], checks_shown: false, watch_ms: 0, lang: "", cat: None }
 }
 
 // The app over a board read already (the core's `load_board`): for tests
@@ -234,15 +244,21 @@ impl App {
         self.sidebar.status = self.status_line()
     }
 
-    fun status_line(self) -> str {
+    fun status_line(self) -> Label {
         if self.failed.len() > 0 {
-            return self.failed
+            return Label.Plain(self.failed)
         }
         if self.loading {
-            return f"Reading {self.tasks.len()} of {self.files.len()} tasks…"
+            return Label.Said(tr.reading_tasks(self.tasks.len(), self.files.len()))
         }
         let n = self.findings.values().fold(0, (acc, fs) => acc + fs.len())
-        return f"{self.tasks.len()} tasks, {self.pages.len()} pages, {n} findings"
+        return Label.Said(tr.board_status(self.tasks.len(), self.pages.len(), n))
+    }
+
+    // The window speaks the locale `tag` ("": the system's).
+    fun speak(var self, tag: str) {
+        self.lang = tag
+        self.cat = Some(tr.catalog_for(if tag.len() > 0 { [tag] } else { i18n.system_locales() }))
     }
 
     // The board check's findings shown by their files; the load is over.
@@ -279,7 +295,7 @@ impl App {
     fun open_task(var self, key: str) {
         let same = key == self.open && self.pane.editor.path == key
         self.open = key
-        self.notice = ""
+        self.notice = Label.Plain("")
         if same {
             if let Some(t) = self.tasks.find((t) => t.path == key) {
                 self.pane.show(t)
@@ -296,7 +312,7 @@ impl App {
 
     // The page `p` opened in the wiki: its file read by the page's job.
     fun open_page(var self, p: str, cx: Context<Msg, ()>) -> [Job] {
-        self.notice = ""
+        self.notice = Label.Plain("")
         self.sidebar.section = sidebar.Section.Wiki
         self.tree.reveal(p)
         self.page.names_nothing = self.names_nothing()
@@ -310,18 +326,25 @@ impl App {
         match link_destination(self.settings.prefix, self.tasks, self.pages, exists_below(self.root), target) {
             Task(key) => { return self.go(Place.Board(key), cx) }
             Page(p) => { return self.go(Place.Wiki(p), cx) }
-            Stay(why) => { self.notice = why }
+            Stay(why) => { self.notice = Label.Plain(why) }
         }
         return []
     }
 }
 
-// The window's title: the board's name, where the window is, the filter.
+// The window's title: the board's name, where the window is, the filter;
+// in the window's language once it has a catalog (MYLA-1640).
 pub fun window_title(a: App) -> str {
-    let name = if a.settings.name.len() > 0 { a.settings.name } else { "Genbeya Lite" }
     let words = a.filter.words()
-    let filter = if words.len() > 0 && a.sidebar.section == sidebar.Section.Board { f" — filtered: {words}" } else { "" }
-    return f"{name} — {place_words(a.place())}{filter}"
+    let filtered = words.len() > 0 && a.sidebar.section == sidebar.Section.Board
+    let Some(cat) = a.cat else {
+        let name = if a.settings.name.len() > 0 { a.settings.name } else { "Genbeya Lite" }
+        let filter = if filtered { f" — filtered: {words}" } else { "" }
+        return f"{name} — {place_words(a.place())}{filter}"
+    }
+    let name = if a.settings.name.len() > 0 { a.settings.name } else { cat.text(tr.app_name()) }
+    let place = cat.text(place_message(a.place()))
+    return cat.text(if filtered { tr.window_title_filtered(name, place, words) } else { tr.window_title(name, place) })
 }
 
 impl App {
@@ -330,7 +353,7 @@ impl App {
         match msg {
             Load => {
                 self.loading = true
-                self.sidebar.status = "Reading the board…"
+                self.sidebar.status = Label.Said(tr.reading_board())
                 let to = LoadReports { started: cx.sender(Msg.Started), arrived: cx.sender(Msg.Arrived),
                                        checked: cx.sender(Msg.Checked), failed: cx.sender(Msg.Failed) }
                 return [load(self.root, to)]
@@ -483,20 +506,23 @@ impl Model<Msg, ()> for App {
             .commands(cmds)
             .shortcut("ctrl+shift+p", cx.send(Msg.Do(Do.Palette)))
             .command_palette(is_presented: cx.bind(self.palette, Msg.Palette), commands: cmds)
-            .alert(f"Move to {self.ask.to}?", self.ask.question, is_presented: cx.bind(self.asking, Msg.Asking)) {
-                ui.alert_button("Cancel", ui.no_action(), role: .Cancel)
-                ui.alert_button("Move", cx.send(Msg.Confirm), role: .Default)
+            .alert(tr.move_question(self.ask.to), self.ask.question, is_presented: cx.bind(self.asking, Msg.Asking)) {
+                ui.alert_button(tr.cancel(), ui.no_action(), role: .Cancel)
+                ui.alert_button(tr.move(), cx.send(Msg.Confirm), role: .Default)
             }
-            .alert("Unsaved changes", "The file has changes that aren't saved. Save them before you leave?",
+            .alert(tr.unsaved(), tr.unsaved_question(),
                    is_presented: cx.bind(self.leaving != None, Msg.LeaveShown)) {
-                alert_button("Cancel", cx.send(.Leaving(.Cancel)), role: .Cancel)
-                alert_button("Discard", cx.send(.Leaving(.Discard)), role: .Destructive)
-                alert_button("Save", cx.send(.Leaving(.Save)), role: .Default)
+                alert_button(tr.cancel(), cx.send(.Leaving(.Cancel)), role: .Cancel)
+                alert_button(tr.discard(), cx.send(.Leaving(.Discard)), role: .Destructive)
+                alert_button(tr.save(), cx.send(.Leaving(.Save)), role: .Default)
             }
             .dialog(is_presented: cx.bind(self.new_file.kind != None, Msg.FileDialog)) {
                 new_file.dialog_view(self.new_file, (f) => cx.send(Msg.MakeFile(f)), cx.send(Msg.FileDialog(false)))
             }
 
             .theme(if self.sidebar.dark { dark() } else { light() })
+            // its words: the catalogs, the locale picked (MYLA-1640)
+            .messages(tr.DOMAIN, tr.catalog_for)
+            .locale(self.lang)
     }
 }

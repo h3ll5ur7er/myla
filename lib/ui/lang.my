@@ -45,6 +45,17 @@ impl Labelled for Label {
     }
 }
 
+// A label in a line of text (a test's message): a plain one as it is, a
+// message as `{domain:key}`; a view shows a message in its language.
+impl Format for Label {
+    fun format(self, spec: str) -> str {
+        return match self {
+            Plain(s) => s
+            Said(m) => unknown_domain(m)
+        }
+    }
+}
+
 // The text a plain label shows; "" for a message (made text later).
 #test(Label.Plain("a"))["a"]
 pub fun plain_of(l: Label) -> str {

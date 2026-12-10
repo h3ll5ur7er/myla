@@ -13,6 +13,7 @@
 // refusal) is its own state, keyed by the task's file.
 
 import ui
+import msg
 from ui import View, Color, Binding, Action, vstack, hstack, text, spacer, button, picker, menu_picker, text_field, alert_button, circle, constant
 from core.settings import Settings
 from core.task import Task, sample, with_status
@@ -33,6 +34,12 @@ pub fun shown_value(v: str) -> str {
 #test("bug")["bug"]
 pub fun written_value(v: str) -> str {
     return if v == "none" { "" } else { v }
+}
+
+// A menu's title of the value `v`: "none" in the window's language, any
+// other as it is (a type, a priority: the board's words).
+pub fun value_title(v: str) -> ui.Label {
+    return if v == "none" { ui.Label.Said(msg.none()) } else { ui.Label.Plain(v) }
 }
 
 // The task `t`'s front matter as controls under the board's settings
@@ -124,17 +131,17 @@ pub view fields_view(t: Task, s: Settings, in_use: [str], editable: bool, write:
         let statuses = if s.statuses.contains(t.status) { s.statuses } else { s.statuses.concat([t.status]) }
         vstack(spacing: 6, alignment: .Leading) {
             title_row()
-            field("Status", picker("", Binding { value: t.status, set: status }, statuses, (x) => x)
+            field(msg.status(), picker("", Binding { value: t.status, set: status }, statuses, (x) => x)
                 .picker_style(menu_picker)
                 // its name is the text beside it, which a screen reader doesn't join to it
-                .accessibility_label("Status")
+                .accessibility_label(msg.status())
                 .id("status-menu")
-                .alert(f"Move {t.id} to {asking}?", question, is_presented: Binding { value: asking.len() > 0, set: (on: bool) => action { if !on { refused = ""; asking = "" } } }) {
-                    alert_button("Cancel", role: .Cancel) {
+                .alert(msg.move_task_question(t.id, asking), question, is_presented: Binding { value: asking.len() > 0, set: (on: bool) => action { if !on { refused = ""; asking = "" } } }) {
+                    alert_button(msg.cancel(), role: .Cancel) {
                         refused = ""
                         asking = ""
                     }
-                    alert_button("Move", role: .Default) {
+                    alert_button(msg.move(), role: .Default) {
                         if asking.len() > 0 { ask(with_status(t.text, asking)) }
                     }
                 })
@@ -144,24 +151,24 @@ pub view fields_view(t: Task, s: Settings, in_use: [str], editable: bool, write:
                     .foreground(.Danger)
                     .id("refused")
             }
-            field("Priority", hstack(spacing: 6) {
+            field(msg.priority(), hstack(spacing: 6) {
                 circle()
                     .foreground(priority_color(t.priority))
                     .frame(width: 8, height: 8)
-                picker("", Binding { value: shown_value(t.priority), set: (p: str) => ask(with_field(t.text, "priority", written_value(p))) }, ["none"].concat(PRIORITIES.split(",")), (x) => x)
+                picker("", Binding { value: shown_value(t.priority), set: (p: str) => ask(with_field(t.text, "priority", written_value(p))) }, ["none"].concat(PRIORITIES.split(",")), value_title)
                     .picker_style(menu_picker)
                     // its name is the text beside it, which a screen reader doesn't join to it
-                    .accessibility_label("Priority")
+                    .accessibility_label(msg.priority())
                     .id("priority-menu")
             })
-            field("Type", picker("", Binding { value: shown_value(t.type), set: (x: str) => ask(with_field(t.text, "type", written_value(x))) }, types, (x) => x)
+            field(msg.type(), picker("", Binding { value: shown_value(t.type), set: (x: str) => ask(with_field(t.text, "type", written_value(x))) }, types, value_title)
                 .picker_style(menu_picker)
                 // its name is the text beside it, which a screen reader doesn't join to it
-                .accessibility_label("Type")
+                .accessibility_label(msg.type())
                 .id("type-menu"))
-            field("Epic", text(if t.epic.len() > 0 { t.epic } else { "none" }))
-            field("Labels", labels())
-            field("File", text(t.path).foreground(.SecondaryText).line_limit(1))
+            field(msg.epic(), text(if t.epic.len() > 0 { ui.Label.Plain(t.epic) } else { ui.Label.Said(msg.none()) }))
+            field(msg.labels(), labels())
+            field(msg.file(), text(t.path).foreground(.SecondaryText).line_limit(1))
         }
         .disabled(!editable)
         // one Enter for both fields: a shortcut is the window's, the deepest
@@ -176,7 +183,7 @@ pub view fields_view(t: Task, s: Settings, in_use: [str], editable: bool, write:
     fun title_row() -> View {
         if editing {
             // not `$title`: typing clears the refusal too
-            return text_field("Title", Binding { value: title, set: (d: str) => action { title = d; refused = "" } })
+            return text_field(msg.title(), Binding { value: title, set: (d: str) => action { title = d; refused = "" } })
                 .font(.Title)
                 .id("title-field")
                 // the focus as it opens (MYLA-1365); leaving it with a
@@ -190,7 +197,7 @@ pub view fields_view(t: Task, s: Settings, in_use: [str], editable: bool, write:
                 }
         }
         let shown = t.title
-        return text(if shown.len() > 0 { shown } else { "(no title)" })
+        return text(if shown.len() > 0 { ui.Label.Plain(shown) } else { ui.Label.Said(msg.no_title()) })
             .font(.Title)
             .on_tap {
                 if editable {
@@ -200,7 +207,7 @@ pub view fields_view(t: Task, s: Settings, in_use: [str], editable: bool, write:
                 }
             }
             .id("title")
-            .tooltip("Click to edit the title")
+            .tooltip(msg.edit_title())
     }
 
     // The labels as chips with a remove mark, a field to add one and,
@@ -216,16 +223,16 @@ pub view fields_view(t: Task, s: Settings, in_use: [str], editable: bool, write:
                         button("×") { ask(with_labels(t.text, t.labels.filter((x) => x != l))) }
                             .button_style(chip_mark)
                             .font(.Caption)
-                            .accessibility_label(f"Remove the label {l}")
+                            .accessibility_label(msg.remove_label(l))
                             .id(f"remove-{l}")
-                            .tooltip(f"Remove the label {l}")
+                            .tooltip(msg.remove_label(l))
                     }
                     .padding(h: 6, v: 1)
                     .background(Color.Rgba(128, 128, 128, 40))
                     .corner_radius(4)
                 }
             }
-            text_field("Add a label", Binding { value: label, set: (d: str) => action { label = d; refused = "" } })
+            text_field(msg.add_label(), Binding { value: label, set: (d: str) => action { label = d; refused = "" } })
                 .id("label-field")
                 .frame(width: 160)
             // SEAM (MYLA-1361): a popover takes the focus and the keys from
@@ -259,7 +266,7 @@ fun chip_mark(s: ui.ButtonState) -> View {
 }
 
 // A row of a name and its value.
-fun field(name: str, value: View) -> View {
+fun field<L: ui.Labelled>(name: L, value: View) -> View {
     return hstack(spacing: 8, alignment: .Center) {
         text(name)
             .font(.Caption)

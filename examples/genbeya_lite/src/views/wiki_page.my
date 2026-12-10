@@ -7,6 +7,7 @@
 // written) it takes from the editor's `out`.
 
 import ui
+import msg
 from ui import Model, Context, Job, View, INFINITY, vstack, hstack, text, spacer, button, progress_indeterminate
 import views.editor as editor
 from views.editor import Out, read
@@ -77,7 +78,7 @@ impl Model<Msg, ()> for State {
 
     fun body(self, cx: Context<Msg, ()>) -> View {
         if self.path.len() == 0 {
-            return text("Pick a page.")
+            return text(msg.pick_page())
                 .foreground(.SecondaryText)
                 .padding(16)
                 .fill(alignment: .Top)
@@ -92,7 +93,7 @@ impl Model<Msg, ()> for State {
                     editor.unsaved_mark()
                 }
                 spacer()
-                button("New page", cx.send(.New))
+                button(msg.new_page(), cx.send(.New))
                     .button_style(ui.bordered)
                     .id("new-page")
             }

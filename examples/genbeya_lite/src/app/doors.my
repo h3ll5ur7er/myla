@@ -7,7 +7,8 @@
 // model.
 
 import std.path as path
-from ui import Context, Job
+from ui import Context, Job, Label
+import msg
 from core.filter import Filter, no_filter
 from core.task import with_status
 from app.model import App, Msg
@@ -110,7 +111,7 @@ impl App {
                        dark: self.sidebar.dark, can_back: self.history.back.len() > 0,
                        can_forward: self.history.ahead.len() > 0, filtered: !self.filter.is_empty(),
                        can_undo: self.undo.len() > 0, editing: self.editing().path.len() > 0,
-                       mode: self.editing().mode, unsaved: self.unsaved() }
+                       mode: self.editing().mode, unsaved: self.unsaved(), lang: self.lang }
     }
 
     // A command run.
@@ -123,6 +124,7 @@ impl App {
             Back => { return self.travel(true, cx) }
             Forward => { return self.travel(false, cx) }
             Dark => { self.sidebar.dark = !self.sidebar.dark }
+            Speak(tag) => { self.speak(tag) }
             Reload => { return self.update(Msg.Load, cx) }
             Close => { return self.go(Place.Board(""), cx) }
             ClearFilter => {
@@ -148,7 +150,7 @@ impl App {
             self.ask = p
             self.asking = true
         }
-        self.notice = summary(p.moving.len(), p.staying, to)
+        self.notice = Label.Plain(summary(p.moving.len(), p.staying, to))
         return jobs
     }
 
@@ -181,7 +183,7 @@ impl App {
                 jobs.extend(self.write_status(i, m.was, cx))
             }
         }
-        self.notice = if self.undo.len() == 1 { "Move undone" } else { f"{self.undo.len()} moves undone" }
+        self.notice = Label.Said(msg.moves_undone(self.undo.len()))
         self.undo = []
         return jobs
     }
@@ -192,11 +194,11 @@ impl App {
         let text = match with_status(t.text, to) {
             Ok(s) => s
             Err(e) => {
-                self.notice = e
+                self.notice = Label.Plain(e)
                 return []
             }
         }
-        self.notice = ""
+        self.notice = Label.Plain("")
         self.replace_text(i, text)
         return [save_file(self.root, t.path, t.text, text, cx.sender(Msg.Saved))]
     }
@@ -228,7 +230,7 @@ impl App {
             }
         }
         if l.gone.len() > 0 {
-            self.notice = f"No longer readable: {l.gone.join(", ")}"
+            self.notice = Label.Said(msg.unreadable(l.gone.join(", ")))
         }
         var jobs = self.watching(cx)
         if l.loaded.len() > 0 || l.gone.len() > 0 {

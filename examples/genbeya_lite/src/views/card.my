@@ -5,6 +5,7 @@
 // the column it is in selects it.
 
 import ui
+import msg
 from ui import View, Env, Color, Font, vstack, hstack, text, spacer, circle, rounded, empty
 from core.task import Task
 
@@ -97,7 +98,7 @@ pub fun chip(s: str, tint: Color) -> View {
 // two, so the bottom padding is always there; the chips on one line, cut
 // too, the first ones kept whole first.
 pub fun card(c: CardInfo, selected: bool, s: CardSize) -> View {
-    let title = if c.title.len() > 0 { c.title } else { "(no title)" }
+    let title = if c.title.len() > 0 { ui.Label.Plain(c.title) } else { ui.Label.Said(msg.no_title()) }
     let labels = c.labels[:3]
     return vstack(spacing: GAP, alignment: .Leading) {
         hstack(spacing: 6) {

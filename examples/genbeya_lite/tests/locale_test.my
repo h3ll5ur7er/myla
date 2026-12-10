@@ -1,0 +1,105 @@
+// Genbeya Lite in Swiss German (MYLA-1640): the app's words are messages
+// of locales/*.ftl (src/msg.my), lib/ui's its own; the tests run in the
+// reference locale (en-GB) unless they say otherwise. In de-CH: the
+// sidebar, the status line, a task's fields, the context menu, the
+// palette and an alert; a switch through the commands at run time, which
+// the window's title and a notice kept in the model follow; elements found
+// by message in either language.
+
+import std.window as window
+from std.window import Key, Event, modifiers
+from std.test import expect_eq
+import ui
+from ui import by, TestApp
+from app.model import App, Msg, window_title
+from app.commands import Do
+from app.headless import driver
+from .fixture import fixture_root, fixture_copy
+import msg
+
+fun app(root: str, tag: str) -> TestApp<App, Msg, ()> {
+    return driver(root, "", 1920, 900, 1.0).expect("driver").locale(tag)
+}
+
+#test
+async fun the_board_in_swiss_german() {
+    var t = app(fixture_root(), "de-CH")
+    expect_eq(t.find(by.id("status")).label, "12 Aufgaben, 5 Seiten, 15 Befunde")
+    expect_eq(t.find(by.message(msg.search())).label, "Suche")
+    expect_eq(t.find(by.message(msg.all_epics())).label, "Alle Epics 12")
+    expect_eq(t.find(by.id("filter-count")).label, "11 Aufgaben")
+    expect_eq(t.find(by.id("filter-text")).label, "Nach ID oder Titel filtern")
+    assert(t.exists(by.text("Wählen Sie eine Karte, um ihre Aufgabe hier zu sehen.")))
+    expect_eq(t.lang_tag(), "de-CH")
+    // a task's fields; the data (states, types) stay the board's words
+    await t.press(by.id("card-tasks/Board/DEMO-4.md"))
+    expect_eq(t.find(by.id("close")).label, "Schliessen")
+    expect_eq(t.find(by.id("status-menu")).label, "Status")
+    expect_eq(t.find(by.message(msg.add_label())).label, "Label hinzufügen")
+    expect_eq(t.find(by.id("new-task")).label, "Neue Aufgabe")
+}
+
+#test
+async fun menus_the_palette_and_an_alert_in_swiss_german() {
+    var t = app(fixture_root(), "de-CH")
+    await t.secondary_press(by.id("card-tasks/Board/DEMO-4.md"))
+    expect_eq(t.find(by.within(by.role(ui.Role.Menu), by.message(msg.open()))).label, "Öffnen")
+    assert(t.exists(by.label("DEMO-4 kopieren")))
+    await t.key(Key.Escape)
+    await t.key(Key.Char('k'), modifiers(false, true, false, false))
+    expect_eq(t.find(by.id("palette-query")).label, "Befehl eingeben")
+    assert(t.exists(by.label("Zum Board")))
+    await t.type_into(by.id("palette-query"), "sprache")
+    assert(t.exists(by.label("Sprache: English (UK)")))
+}
+
+#test
+async fun a_switch_at_run_time_takes_effect_at_once() {
+    let root = fixture_copy()
+    var t = app(root, "")
+    let file = "tasks/Board/DEMO-4.md"
+    // a notice kept in the model as a message
+    await t.secondary_press(by.id(f"card-{file}"))
+    await t.hover(by.label("Move to"))
+    await t.key(Key.Right)
+    await t.press(by.within(by.role(ui.Role.Menu), by.label("backlog")))
+    await t.settle()
+    await t.key(Key.Char('z'), modifiers(false, true, false, false))
+    await t.settle()
+    expect_eq(t.find(by.id("notice")).label, "Move undone")
+    assert(t.find(by.id("status")).label.starts_with("12 tasks, 5 pages, "))
+    // the command, as the palette and the Commands menu run it
+    t.rt.apply(Msg.Do(Do.Speak("de-CH")))
+    expect_eq(t.find(by.id("notice")).label, "Verschiebung rückgängig gemacht")
+    assert(t.find(by.id("status")).label.starts_with("12 Aufgaben, 5 Seiten, "))
+    expect_eq(t.find(by.message(msg.board())).label, "Board")
+    expect_eq(window_title(t.model()), "Demo — Board")
+    expect_eq(t.lang_tag(), "de-CH")
+    // and back: the same elements, found by message in either language
+    t.rt.apply(Msg.Do(Do.Speak("en-GB")))
+    expect_eq(t.find(by.id("notice")).label, "Move undone")
+    expect_eq(t.find(by.message(msg.reload())).label, "Reload")
+}
+
+// The same steps by message in any locale: the reference's run in the
+// other tests, these in two others (each a case: a case is a load).
+async fun by_message_in(tag: str) {
+    var t = app(fixture_root(), tag)
+    await t.press(by.message(msg.wiki()))
+    await t.settle()
+    assert(t.exists(by.message(msg.new_page())), tag)
+    await t.press(by.message(msg.board()))
+    await t.press(by.id("card-tasks/Board/DEMO-4.md"))
+    await t.press(by.message(msg.close()))
+    expect_eq(t.model().open, "")
+}
+
+#test
+async fun by_message_in_swiss_german() {
+    await by_message_in("de-CH")
+}
+
+#test
+async fun by_message_in_the_pseudo_locale() {
+    await by_message_in("qps")
+}

@@ -5,6 +5,9 @@
 // `App.go` (app/model.my), which records the place it leaves here; going
 // back or forward moves between the two lists without recording.
 
+import msg
+from std.i18n import Message
+
 #derive(Eq)
 pub enum Place {
     // the board, with the task in that file open ("" for none)
@@ -60,6 +63,15 @@ impl History {
         var ahead = self.ahead
         let to = ahead.pop()
         return Some((History { back: self.back.concat([now]), ahead: ahead }, to))
+    }
+}
+
+// A place as a message, in the window's language (MYLA-1640).
+pub fun place_message(p: Place) -> Message {
+    return match p {
+        Board(key) => if key.len() > 0 { msg.place_board_task(key.split("/")[^1].strip_suffix(".md").unwrap_or(key)) } else { msg.board() }
+        Wiki(page) => msg.place_wiki(page)
+        Search(q) => msg.place_search(q)
     }
 }
 

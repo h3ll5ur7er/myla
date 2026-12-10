@@ -205,8 +205,7 @@ pub trait Model<M, D> {
 // serif), else the font the tools carry (Fira Code, `ui.fonts`), so a
 // program looks the same on every machine (MYLA-1283).
 pub struct Options {
-    // a `str` or a message, made text in the window's language
-    title: Label,
+    title: str,
     width: int,
     height: int,
     theme: Theme,
@@ -225,11 +224,13 @@ pub struct Options {
     // (MYLA-1635)
     priv locales: Option<[str]>,
     priv catalogs: [(str, ([str]) -> Catalog)],
+    // the title when it is a message (`title` is then "")
+    priv said_title: Option<Message>,
 }
 
 pub fun options() -> Options {
-    return Options { title: Label.Plain("Myla"), width: 480, height: 320, theme: light(), face: None, bold_face: None, font_path: "",
-                     family: None, system_frame: false, bridges: [], locales: None, catalogs: [] }
+    return Options { title: "Myla", width: 480, height: 320, theme: light(), face: None, bold_face: None, font_path: "",
+                     family: None, system_frame: false, bridges: [], locales: None, catalogs: [], said_title: None }
 }
 
 impl Options {
@@ -237,8 +238,26 @@ impl Options {
     // language, and again after a language switch).
     fun title<L: Labelled>(self, t: L) -> Options {
         var o = self
-        o.title = t.label()
+        match t.label() {
+            Plain(s) => {
+                o.title = s
+                o.said_title = None
+            }
+            Said(m) => {
+                o.title = ""
+                o.said_title = Some(m)
+            }
+        }
         return o
+    }
+
+    // The window's title as it opens: a message's made text in the
+    // language the run starts in.
+    fun title_text(self) -> str {
+        return match self.said_title {
+            Some(m) => lang_from(self).text(m)
+            None => self.title
+        }
     }
 
     // The locale the window speaks (`"de-CH"`; `"qps"` the pseudo-locale;
@@ -833,10 +852,7 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
         let l = lang_from(o)
         self.env.lang = l
         self.cx.lang = l
-        self.said_title = match o.title {
-            Said(m) => Some(m)
-            Plain(_) => None
-        }
+        self.said_title = o.said_title
         self.look_dirty = true
     }
 
@@ -1061,7 +1077,7 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
 // The model run in a window of its own (the system's; headless with
 // `MYLA_WINDOW=headless`), titled and sized by `o`: the model as it ends.
 pub async fun run_with<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first: [M]) -> Result<S, window.WindowError> {
-    let w = window.open(lang_from(o).text_of(o.title), o.width, o.height)?
+    let w = window.open(o.title_text(), o.width, o.height)?
     let (end, _) = await run_on(model, deps, o, first, w)
     return Ok(end)
 }

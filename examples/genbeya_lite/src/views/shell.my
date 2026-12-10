@@ -7,7 +7,7 @@
 // in a narrow window the pane gives way first, then the sidebar.
 
 import ui
-from ui import View, Color, Binding, INFINITY, vstack, text, split, SplitKeep
+from ui import Label, View, Color, Binding, INFINITY, vstack, text, split, SplitKeep
 
 pub const SIDEBAR_WIDTH: int = 210
 pub const PANE_WIDTH: int = 380
@@ -20,9 +20,9 @@ pub const SIDEBAR_MIN: int = 150
 // The frame around the three parts; `pane` None leaves the content the
 // room. `sidebar_at` and `pane_at` are the dividers' positions: the
 // sidebar's width and the pane's, in points.
-pub fun shell(sidebar: View, content: View, pane: Option<View>, notice: str, sidebar_at: Binding<float>, pane_at: Binding<float>) -> View {
+pub fun shell(sidebar: View, content: View, pane: Option<View>, notice: Label, sidebar_at: Binding<float>, pane_at: Binding<float>) -> View {
     let middle = vstack(spacing: 0, alignment: .Leading) {
-        if notice.len() > 0 {
+        if notice != Label.Plain("") {
             text(notice)
                 .font(.Callout)
                 .line_limit(1)

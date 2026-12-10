@@ -7,6 +7,7 @@
 // and the counts are the app's figures (`Offer`).
 
 import ui
+import msg
 from ui import View, Color, Binding, hstack, text, spacer, button, button_view, text_field, menu_button, item, separator
 from core.filter import Filter, no_filter
 
@@ -37,18 +38,18 @@ pub fun bar_view(filter: Binding<Filter>, offer: Offer) -> View {
         hstack(spacing: 6) {
             // wide enough for its placeholder in the face it is
             // drawn in (MYLA-1420)
-            text_field(PLACEHOLDER, filter.map<str>((x) => x.text, (t, x) => Filter { epic: x.epic, labels: x.labels, type: x.type, priority: x.priority, text: t }))
+            text_field(msg.filter_placeholder(), filter.map<str>((x) => x.text, (t, x) => Filter { epic: x.epic, labels: x.labels, type: x.type, priority: x.priority, text: t }))
                 .frame(width: field_width(e))
                 .id("filter-text")
-            menu_button("Labels") {
+            menu_button(msg.labels()) {
                 for l in offer.labels {
                     item(l, set(f.toggled(l))).checked(f.labels.contains(l))
                 }
             }
             .button_style(ui.bordered)
             .id("filter-labels")
-            menu_button("Type") {
-                item("Any type", set(with_type(f, ""))).checked(f.type.len() == 0)
+            menu_button(msg.type()) {
+                item(msg.any_type(), set(with_type(f, ""))).checked(f.type.len() == 0)
                 separator()
                 for t in offer.types {
                     item(t, set(with_type(f, t))).checked(f.type == t)
@@ -56,8 +57,8 @@ pub fun bar_view(filter: Binding<Filter>, offer: Offer) -> View {
             }
             .button_style(ui.bordered)
             .id("filter-type")
-            menu_button("Priority") {
-                item("Any priority", set(with_priority(f, ""))).checked(f.priority.len() == 0)
+            menu_button(msg.priority()) {
+                item(msg.any_priority(), set(with_priority(f, ""))).checked(f.priority.len() == 0)
                 separator()
                 for p in offer.priorities {
                     item(p, set(with_priority(f, p))).checked(f.priority == p)
@@ -66,7 +67,7 @@ pub fun bar_view(filter: Binding<Filter>, offer: Offer) -> View {
             .button_style(ui.bordered)
             .id("filter-priority")
             spacer()
-            text(if f.is_empty() { f"{offer.total} tasks" } else { f"{offer.shown} of {offer.total} tasks" })
+            text(if f.is_empty() { msg.task_count(offer.total) } else { msg.tasks_shown(offer.shown, offer.total) })
                 .font(.Caption)
                 .foreground(.SecondaryText)
                 .line_limit(1)
@@ -79,7 +80,7 @@ pub fun bar_view(filter: Binding<Filter>, offer: Offer) -> View {
                     chip(words, set(f.without(id)))
                         .id(f"chip-{id}")
                 }
-                button("Clear all", set(no_filter()))
+                button(msg.clear_all(), set(no_filter()))
                     .button_style(ui.plain)
                     .font(.Caption)
                     .id("filter-clear")
@@ -107,7 +108,7 @@ pub const PLACEHOLDER: str = "Filter by id or title"
 // both sides and the caret's room, at least 200 points (MYLA-1420): 200
 // with the test font, 220 with the carried one.
 pub fun field_width(e: ui.Env) -> int {
-    return (e.text_width(PLACEHOLDER) + 2 * e.theme.control.padding_h + 2).max(200)
+    return (e.text_width(e.text_of(msg.filter_placeholder())) + 2 * e.theme.control.padding_h + 2).max(200)
 }
 
 // A row of the bar's height in `e`: a control's (a body line, its padding,
