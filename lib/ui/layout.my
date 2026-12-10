@@ -12,7 +12,7 @@ from std.image import Image8
 from std.window import Key, Modifiers
 from .geometry import Size, Point, Rect, Proposal, Insets, Alignment, HAlign, VAlign, INFINITY, rect, size, aligned, h_fraction, v_fraction, fractions, num
 from .theme import Color, Font
-from .view import View, Kind, Mod, Env, Axis, Shape, Role, Action, FrameSpec, StackSpec, env_inside, env_with, AccessState, Access, ValueRange, state_bit, no_access
+from .view import View, Kind, Mod, Env, Axis, Shape, Role, Action, FrameSpec, StackSpec, env_inside, env_with, AccessState, Access, ValueRange, Live, state_bit, no_access
 from .element import Matcher, Marks, Element, matcher, no_marks, no_element
 from .scroll import ScrollWorld, ScrollInfo, scroll_world
 from .list import RowInfo
@@ -146,6 +146,10 @@ pub struct Engine {
     priv wake: int64,
     priv scroll: ScrollWorld,
     priv overlay: OverlayWorld,
+    // the live regions laid out (`.live`, MYLA-1581): each element, how
+    // its changes are announced and its text, for the runtime to compare
+    // with the last frame's
+    priv lives: [(int, Live, str)],
 }
 
 // No time: nothing drawn changes with the clock.
@@ -153,7 +157,39 @@ pub const NEVER: int64 = 9223372036854775807
 
 pub fun engine() -> Engine {
     return Engine { memo: [:], keep: true, frame: 0, texts: [:], nodes: [], focused: 0, fields: [:], wake: NEVER, scroll: scroll_world(),
-                    overlay: overlay_world() }
+                    overlay: overlay_world(), lives: [] }
+}
+
+// The text of a live region placed as the nodes `start` to `end`: its own
+// label and value (`label`, `value`: its node isn't written yet), then
+// the labels and values of what is inside it that the tree shows, joined
+// by spaces.
+fun live_text(nodes: [Node], start: int, end: int, label: str, value: str) -> str {
+    var parts: [str] = []
+    for t in [label, value] {
+        if t.len() > 0 && !parts.contains(t) {
+            parts.push(t)
+        }
+    }
+    var skip = -1
+    for j in start + 1..end + 1 {
+        let n = nodes[j]
+        if j <= skip {
+            continue
+        }
+        if n.hidden {
+            skip = n.end
+            continue
+        }
+        if n.label.len() > 0 {
+            parts.push(n.label)
+        }
+        // a scroll view's or a list's value is its offset, not text
+        if n.value.len() > 0 && n.value != n.label && n.role != Role.ScrollView && n.role != Role.List {
+            parts.push(n.value)
+        }
+    }
+    return parts.join(" ")
 }
 
 // A proposal's width (`wide`) or height as bits: a number's, or a NaN's
@@ -555,8 +591,15 @@ impl Engine {
         var env = e
         var radius = 0.0
         var inner_clip = clip
-        // a heading's level (`.accessibility_heading`)
+        // what the view is to assistive technology: a heading's level
+        // (`.accessibility_heading`), its name, its description, left out
+        // of the tree, its changes announced (MYLA-1581); the outermost
+        // modifier wins
         var heading = 0
+        var name = ""
+        var hint = ""
+        var ax_hidden = false
+        var live = Live.Off
         var level = v.mods.len()
         while level > 0 {
             let m = v.mods[level - 1]
@@ -608,6 +651,22 @@ impl Engine {
                 AccessHeading(n) => {
                     if heading == 0 {
                         heading = n
+                    }
+                }
+                AccessLabel(x) => {
+                    if name.len() == 0 {
+                        name = x
+                    }
+                }
+                AccessHint(x) => {
+                    if hint.len() == 0 {
+                        hint = x
+                    }
+                }
+                AccessHidden => { ax_hidden = true }
+                SetLive(l) => {
+                    if live == Live.Off {
+                        live = l
                     }
                 }
                 _ => { env = env_with(env, m) }
@@ -742,12 +801,26 @@ impl Engine {
         }
         post = post.reversed()
         let end = self.nodes.len() - 1
+        if name.len() > 0 {
+            // a field's placeholder describes it once a name names it
+            if role == Role.TextField && hint.len() == 0 {
+                hint = label
+            }
+            label = name
+        }
         var access: Option<Access> = None
-        if range.is_some() || heading > 0 {
+        if range.is_some() || heading > 0 || hint.len() > 0 || ax_hidden || live != Live.Off {
             var a = no_access()
             a.range = range
             a.level = heading
+            a.hint = hint
+            a.hidden = ax_hidden
+            a.live = live
             access = Some(a)
+        }
+        if live != Live.Off && !env.hidden && !ax_hidden {
+            // its text, for the runtime to announce when it changes
+            self.lives.push((v.eid, live, live_text(self.nodes, index, end, label, value)))
         }
         self.nodes[index] = Node { eid: v.eid, parent: parent, depth: depth, end: end, tag: v.tag(), rect: r, clip: clip,
                                    pre: pre, post: post, role: role, label: label, value: value, id: v.id, handler: handler,
@@ -782,6 +855,7 @@ impl Engine {
             self.memo = fresh
         }
         self.nodes = []
+        self.lives = []
         self.wake = NEVER
         var re = e
         re.fp = env_fp(e)

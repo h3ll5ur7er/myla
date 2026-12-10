@@ -257,6 +257,28 @@ pub fun action_of_name(name: str) -> Option<AccessAction> {
 #derive(Eq, Hash)
 pub enum Live { Off, Polite, Assertive }
 
+// Something said to assistive technology (MYLA-1581): `cx.announce(text)`
+// (element 0), or a live region's text that changed (`.live`, its
+// element), and how.
+#derive(Eq)
+pub struct Announcement {
+    text: str,
+    live: Live,
+    eid: int,
+}
+
+impl Format for Announcement {
+    fun format(self, spec: str) -> str {
+        let how = match self.live {
+            Off => "off"
+            Polite => "polite"
+            Assertive => "assertive"
+        }
+        let q = "\""
+        return f"{how} {q}{self.text}{q}"
+    }
+}
+
 // A slider's, a stepper's or a progress bar's numbers: its bounds, the
 // step its keys move it by (0: none, a progress bar's) and where it is.
 #derive(Eq)
@@ -398,9 +420,14 @@ pub enum Mod {
     SetTheme(Theme)
     Environment(str, str)
     Style((Styles) -> Styles)
-    // the view's node to assistive technology (MYLA-1580): a heading of a
-    // level
+    // the view's node to assistive technology (MYLA-1580, MYLA-1581): a
+    // heading of a level, its name, its description, left out of the
+    // tree, its changes announced
     AccessHeading(int)
+    AccessLabel(str)
+    AccessHint(str)
+    AccessHidden
+    SetLive(Live)
 }
 
 // A view. `kind` and `mods` are what was built; `key`, `id`, `tap` and
@@ -458,7 +485,7 @@ pub fun env_inside(v: View, e: Env) -> Env {
 fun inherits(m: Mod) -> bool {
     return match m {
         Padding(_) | Frame(_) | Background(_) | Border(_, _) | CornerRadius(_) | Shadow(_, _, _, _) | Opacity(_) | Clipped | Offset(_, _) => false
-        AccessHeading(_) => false
+        AccessHeading(_) | AccessLabel(_) | AccessHint(_) | AccessHidden | SetLive(_) => false
         _ => true
     }
 }
@@ -818,6 +845,41 @@ impl View {
     // every editor inside them, `false` none.
     fun ligatures(self, on: bool = true) -> View {
         return self.environment(LIGATURES, if on { "on" } else { "off" })
+    }
+
+    // The view's name to assistive technology (MYLA-1581, SwiftUI's
+    // `accessibilityLabel`): what a screen reader says for it and what
+    // `by.label` finds, in place of its text. An image or a button made of
+    // an icon has no text, so it needs one; a text field's name is its
+    // placeholder without one (the placeholder is then its description).
+    fun accessibility_label(self, s: str) -> View {
+        return self.with(Mod.AccessLabel(s))
+    }
+
+    // The view's description to assistive technology: what a screen reader
+    // says after its name and role, when the name alone doesn't say what it
+    // does ("Deletes the task").
+    fun accessibility_hint(self, s: str) -> View {
+        return self.with(Mod.AccessHint(s))
+    }
+
+    // The view and what is inside it left out of the semantic tree, but
+    // drawn and taking input as before: decoration a screen reader should
+    // pass over (an icon beside a text that says the same, a divider drawn
+    // with shapes). `hidden()` hides it from the eye too.
+    fun accessibility_hidden(self, yes: bool = true) -> View {
+        if !yes {
+            return self
+        }
+        return self.with(Mod.AccessHidden)
+    }
+
+    // A change of the view's text (its label and value, a container's
+    // texts inside) announced by a screen reader, politely (when it is done
+    // speaking) or at once (`.Assertive`): a status line, a count of items
+    // left, an error under a field. ARIA's `aria-live`.
+    fun live(self, how: Live = Live.Polite) -> View {
+        return self.with(Mod.SetLive(how))
     }
 
     // A heading of the level `level` (1 to 6) to assistive technology

@@ -23,7 +23,7 @@ from .events import Semantic, semantics_of, tree_text, slot_around, view_slot_ar
 from .local import state_path, json_field, json_with
 from .by import Query, matches
 from .shortcuts import conflicts
-from .view import AccessAction
+from .view import AccessAction, Announcement
 import .access as access
 
 // The vendored test font, so pictures don't depend on the machine.
@@ -61,7 +61,10 @@ pub fun test_face() -> Option<font.Font> {
 // font).
 pub fun test<S: Model<M, D>, M, D>(model: S, deps: D) -> TestApp<S, M, D> {
     let face = test_face()
-    return TestApp { rt: runtime_with(model, deps, light(), typeface(face), 320, 240, 1.0), theme: light(), face: face,
+    var rt = runtime_with(model, deps, light(), typeface(face), 320, 240, 1.0)
+    // the driver hears what is announced (MYLA-1581)
+    rt.hearing = true
+    return TestApp { rt: rt, theme: light(), face: face,
                      bold_face: None, width: 320, height: 240, scale: 1.0, clock_ms: 0i64, win: window.headless(1, 1, 1.0) }
 }
 
@@ -71,6 +74,7 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
         let px = ((self.width as float) * self.scale) as int
         let py = ((self.height as float) * self.scale) as int
         t.rt = runtime_with(self.rt.model, self.rt.cx.deps, self.theme, typeface(self.face, self.bold_face), px, py, self.scale)
+        t.rt.hearing = true
         return t
     }
 
@@ -317,6 +321,15 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
     // `textarea`, a paragraph, a `markdown` page), its first 1,000 bytes.
     fun selected_text(var self, q: Query) -> str {
         return self.find(q).selected
+    }
+
+    // What was said to assistive technology so far, in order (MYLA-1581):
+    // `cx.announce`'s texts, and each live region's (`.live`) text that
+    // changed from one frame to the next (the tree rebuilt first, so a
+    // change just made is heard).
+    fun announcements(var self) -> [Announcement] {
+        self.fresh()
+        return self.rt.said
     }
 
     // The whole text of rich text selected now (what a copy takes).

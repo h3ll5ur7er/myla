@@ -14,7 +14,7 @@ from std.task import Group, TaskId
 from std.window import Window, Event, Waker, FrameColors
 from std.image import Image8
 from .theme import Theme, Color, light
-from .view import View, Action, Env, env_for, empty
+from .view import View, Action, Env, Live, Announcement, env_for, empty
 from .fonts import Typeface, typeface, carried
 from .element import Element, matcher, no_element
 from .layout import Node, Engine, engine, NEVER
@@ -36,17 +36,21 @@ pub enum Input<M> {
 
 // Work `update` asks for: an async closure run as a task of its own. A job
 // with a key cancels the running job of that key first (the latest wins).
+// A job that says something (`cx.announce`, internal: `say`, `live`)
+// runs nothing: what it says is announced when `update` returns it.
 pub struct Job {
     key: str,
     run: async () -> (),
+    priv say: str,
+    priv live: Live,
 }
 
 pub fun job(f: async () -> ()) -> Job {
-    return Job { key: "", run: f }
+    return Job { key: "", run: f, say: "", live: Live.Off }
 }
 
 pub fun keyed_job(key: str, f: async () -> ()) -> Job {
-    return Job { key: key, run: f }
+    return Job { key: key, run: f, say: "", live: Live.Off }
 }
 
 // A way back to the UI task for a job, a task or an actor: `await
@@ -113,6 +117,15 @@ impl<M, D> Context<M, D> {
         return Binding { value: value, set: (x: T) => Action { fire: async () => {
             await post(to(x))
         } } }
+    }
+
+    // `text` said by a screen reader, though nothing on screen shows it
+    // (MYLA-1581): "Saved", "3 results". Returned from `update`, it is
+    // announced as `update` returns, politely (when the screen reader is
+    // done speaking) or at once (`.Assertive`). A text that is on screen
+    // and changes is better a live region (`.live()`).
+    fun announce(self, text: str, how: Live = Live.Polite) -> Job {
+        return Job { key: "", run: async () => {}, say: text, live: if how == Live.Off { Live.Polite } else { how } }
     }
 
     // A job that runs `f` and posts the message `to` makes of its result.
@@ -344,6 +357,12 @@ pub struct Runtime<S, M, D> {
     priv title: Option<(S) -> str>,
     // the window's frame in the theme's colours (MYLA-1432)
     priv tint: bool,
+    // what is said to assistive technology (MYLA-1581), kept only while
+    // something hears it (`hearing`: the test driver, a bridge): the
+    // announcements, and the live regions' texts of the last frame
+    priv hearing: bool,
+    priv said: [Announcement],
+    priv lives: [int: (Live, str)],
 }
 
 // A runtime for `model` with `deps`, in a window of `width` by `height`
@@ -360,7 +379,8 @@ pub fun runtime_with<S: Model<M, D>, M, D>(model: S, deps: D, theme: Theme, tf: 
                      have_body: false, element: no_element(), next_eid: 0, engine: engine(), nodes: [], ui: interaction(),
                      painter: painter_for(width, height, scale, tf, theme.color(Color.Window)), width: width, height: height,
                      model_dirty: true, look_dirty: true, full: true, damage: [], pending: [], running: [:], keyed: [:],
-                     next_job: 0, rebuilds: 0, bodies: 0, frames: 0, clock: 0i64, wake: NEVER, blits: [], title: None, tint: false }
+                     next_job: 0, rebuilds: 0, bodies: 0, frames: 0, clock: 0i64, wake: NEVER, blits: [], title: None, tint: false,
+                     hearing: false, said: [], lives: [:] }
 }
 
 impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
@@ -379,7 +399,15 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
         var model = self.model
         let jobs = model.update(m, self.cx)
         self.model = model
-        self.pending.extend(jobs)
+        for j in jobs {
+            if j.say.len() > 0 {
+                if self.hearing {
+                    self.said.push(Announcement { text: j.say, live: j.live, eid: 0 })
+                }
+            } else {
+                self.pending.push(j)
+            }
+        }
         self.model_dirty = true
     }
 
@@ -627,6 +655,9 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
         }
         let old = self.nodes
         self.nodes = self.engine.nodes
+        if self.hearing && (self.engine.lives.len() > 0 || self.lives.len() > 0) {
+            self.hear_lives()
+        }
         if self.full {
             self.damage = [image.rect(0, 0, self.width, self.height)]
             self.blits = []
@@ -639,6 +670,21 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
         self.model_dirty = false
         self.look_dirty = false
         self.rebuilds += 1
+    }
+
+    // The live regions' texts compared with the last frame's: each that
+    // changed announced (one that appeared isn't: it was never said).
+    priv fun hear_lives(var self) {
+        var now: [int: (Live, str)] = [:]
+        for (eid, how, text) in self.engine.lives {
+            now[eid] = (how, text)
+            if let Some((_, was)) = self.lives.get(eid) {
+                if was != text && text.len() > 0 {
+                    self.said.push(Announcement { text: text, live: how, eid: eid })
+                }
+            }
+        }
+        self.lives = now
     }
 
     // The frame clock at `now` ns: what is drawn by it (a caret's blink, an

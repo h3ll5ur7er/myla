@@ -22,8 +22,9 @@ pub fun id(s: str) -> Query {
     return Query { what: "id", text: s, role: Role.Group, outer: [] }
 }
 
-// An element whose label is `s`: a button's or a toggle's text, a text
-// field's placeholder, a text.
+// An element whose label (its name) is `s`: a button's or a toggle's
+// text, a text field's placeholder, a text; what `.accessibility_label`
+// names it, in place of any of these (MYLA-1581).
 pub fun label(s: str) -> Query {
     return Query { what: "label", text: s, role: Role.Group, outer: [] }
 }
