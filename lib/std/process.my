@@ -5,6 +5,7 @@ from .io import Read, Write, Pollable, buffered
 from .ioerror import IoError, from_cause, code_number, NOT_FOUND, PERMISSION_DENIED, UNSUPPORTED, CANCELLED, INVALID_INPUT, BAD_HANDLE
 import .bytes as bytes_m
 from .platform import TARGET // the cases' statuses on Windows (MYLA-727)
+import .platform as os // `uid`
 
 // The process command-line arguments, captured at startup. `args()[0]` is the
 // program name as invoked; the remainder are its arguments.
@@ -26,6 +27,18 @@ pub fun env(name: str) -> Option<str> {
         return None
     }
     return Some(value)
+}
+
+// The process's real user id, as the system numbers users (`getuid` on
+// Linux, which can't fail; D-Bus's `AUTH EXTERNAL` sends it, MYLA-1584);
+// `None` where users have no number: on Windows (a user is a security
+// identifier there) and on wasm32 (WASI has no users).
+pub fun uid() -> Option<int64> {
+    let u = os.uid()
+    if u < 0 {
+        return None
+    }
+    return Some(u)
 }
 
 // --- Subprocess execution (D29 follow-on) ---------------------------------

@@ -94,6 +94,7 @@ type error: unknown function 'nope'
 
 - x86-64 Windows ([[MYLA-165]], D209 to D216): the x86-64 backend's code as a PE32+ console program that links only system DLLs, through LLVM's assembler and linker, with `lib/std/platform_windows.my` over the Windows API; tested under Wine and on a Windows runner, and bootstrapped on Windows itself from `bootstrap/seed-windows.s` ([[Architecture/Native-backend]], [[Development/Bootstrap]]).
 - [[Architecture/Website]]: the website, with the docs, the standard library's reference, a playground and a course on the wasm32 checker and interpreter (D208, [[MYLA-159]]).
+- Talking to the desktop without libc ([[MYLA-1584]], D453): `std.dbus` speaks D-Bus over std.net's Unix sockets in Myla, the wire format, `AUTH EXTERNAL` with `std.process.uid()` and a connection task that matches replies to async calls by serial, delivers signals to subscriptions and serves exported objects in tasks of their own; the interpreter takes std.platform's `uid` over, as no system call is open to it ([[Language/Standard-library/Dbus#how-it-works]]). It is the transport of Linux's accessibility bridge (AT-SPI2, [[Project/Proposals/Accessibility]]), beside std.window's place of a window on the screen ([[MYLA-1590]]).
 
 Not built yet: macOS ([[MYLA-164]]), after the work the reflection lists ([[MYLA-62]]).
 

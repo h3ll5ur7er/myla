@@ -33,7 +33,7 @@ from .linux_calls import SYS_CLOCK_GETTIME, SYS_EPOLL_PWAIT, SYS_EPOLL_CTL, SYS_
 from .linux_calls import SYS_CHDIR, SYS_MEMFD_CREATE, SYS_LSEEK, SYS_RT_SIGACTION, SYS_GETPID, SYS_KILL, SYS_PIDFD_OPEN, SYS_GETRANDOM
 from .linux_calls import SYS_SOCKET, SYS_BIND, SYS_LISTEN, SYS_CONNECT, SYS_GETSOCKNAME, SYS_GETPEERNAME, SYS_SENDTO, SYS_RECVFROM
 from .linux_calls import SYS_SETSOCKOPT, SYS_GETSOCKOPT, SYS_SHUTDOWN, SYS_SENDMSG, SYS_RECVMSG, SYS_ACCEPT4, SYS_IOCTL, SYS_FCNTL
-from .linux_calls import SYS_READLINKAT
+from .linux_calls import SYS_READLINKAT, SYS_GETUID
 
 // The target this module is the platform layer of, as `--target` names it:
 // the target a program built with it runs on (x86-64 or aarch64 Linux,
@@ -1213,6 +1213,12 @@ pub fun try_reap(pid: int64, out: int64) -> int64 {
 // The signal `sig` sent to the process `pid`: 0, or minus its cause.
 pub fun kill(pid: int64, sig: int64) -> int64 {
     return sys(SYS_KILL, pid, sig, 0)
+}
+
+// The process's real user id (`getuid`, which can't fail), as std.process's
+// `uid` gives it (MYLA-1584); minus UNSUPPORTED where the system has none.
+pub fun uid() -> int64 {
+    return sys(SYS_GETUID, 0, 0, 0)
 }
 
 // --- sockets (MYLA-346) ----------------------------------------------------------

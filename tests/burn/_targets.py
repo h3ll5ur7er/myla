@@ -26,6 +26,9 @@ SUITES = [
     # every platform module the same interface, in Myla's terms (MYLA-701)
     "tests.burn.test_platform_interface",
     "tests.burn.test_net",
+    # std.dbus against a private dbus-daemon (MYLA-1584): Linux's, and
+    # `Unsupported` on wasm32 and Windows (DbusUnsupported)
+    "tests.burn.test_dbus",
     "tests.burn.test_term",
     "tests.burn.test_http",
     # a deadline's end and a cancel beside many timers (MYLA-456)

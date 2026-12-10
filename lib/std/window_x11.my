@@ -758,6 +758,22 @@ pub fun selection_notify(time: int64, requestor: int64, selection: int64, target
     return o.b
 }
 
+// TranslateCoordinates (40): the point (`x`, `y`) of the window `src` in
+// the coordinates of the window `dst` (MYLA-1590).
+#test(1i64, 2i64, 0, -1)["2800040001000000020000000000ffff"]
+fun translate_hex(src: int64, dst: int64, x: int, y: int) -> str {
+    return hex(translate_coordinates(src, dst, x, y))
+}
+
+pub fun translate_coordinates(src: int64, dst: int64, x: int, y: int) -> [uint8] {
+    var o = request(40, 0)
+    o.u32(src)
+    o.u32(dst)
+    o.u16(x as int64)
+    o.u16(y as int64)
+    return o.done()
+}
+
 // GetInputFocus (43): a request with a reply and no effect, for a round trip.
 pub fun get_input_focus() -> [uint8] {
     var o = request(43, 0)
@@ -900,8 +916,12 @@ pub enum XEvent {
     Focus(bool)
     // a rectangle to paint again, and how many Expose events follow
     Expose(int, int, int, int, int)
-    // the window's size
-    Configure(int, int)
+    // the window's size, its corner's place (in its parent's coordinates;
+    // in the root's in one a window manager sent, MYLA-1590) and whether it
+    // was sent (SendEvent)
+    Configure(int, int, int, int, bool)
+    // the window was given another parent (a window manager's frame)
+    Reparent
     // a client message: its type atom and first 32-bit word
     Message(int64, int64)
     // the keyboard's mapping changed
@@ -933,7 +953,8 @@ pub fun decode_event(p: [uint8]) -> XEvent {
         9 => XEvent.Focus(true)
         10 => XEvent.Focus(false)
         12 => XEvent.Expose(u16_at(p, 8), u16_at(p, 10), u16_at(p, 12), u16_at(p, 14), u16_at(p, 16))
-        22 => XEvent.Configure(u16_at(p, 20), u16_at(p, 22))
+        21 => XEvent.Reparent
+        22 => XEvent.Configure(u16_at(p, 20), u16_at(p, 22), i16_at(p, 16), i16_at(p, 18), (p[0] & 128u8) != 0u8)
         33 => XEvent.Message(u32_at(p, 8), u32_at(p, 12))
         34 => XEvent.MappingChanged
         28 => XEvent.PropertyNotify(u32_at(p, 4), u32_at(p, 8), p[16] as int)
@@ -962,7 +983,9 @@ fun packet_of(kind: int, fields: [(int, int)]) -> [uint8] {
 #test(2, 38, 1)["key 38 1 true"]
 #test(131, 24, 4)["key 24 4 false"]
 #test(4, 1, 0)["button 1 true 5 -2"]
-#test(22, 0, 0)["configure 300 200"]
+#test(22, 0, 0)["configure 300 200 at 0 0 false"]
+#test(150, 0, 0)["configure 300 200 at 0 0 true"] // sent by a window manager
+#test(21, 0, 0)["reparent"]
 #test(12, 0, 0)["expose 1 2 3 4 0"]
 #test(77, 0, 0)["other 77"]
 fun decoded(kind: int, detail: int, state: int) -> str {
@@ -974,7 +997,8 @@ fun decoded(kind: int, detail: int, state: int) -> str {
     return match decode_event(p) {
         Key(code, st, down) => f"key {code} {st} {down}"
         MouseButton(b, down, x, y, st) => f"button {b} {down} {x} {y}"
-        Configure(w, h) => f"configure {w} {h}"
+        Configure(w, h, x, y, sent) => f"configure {w} {h} at {x} {y} {sent}"
+        Reparent => "reparent"
         Expose(x, y, w, h, n) => f"expose {x} {y} {w} {h} {n}"
         Other(k) => f"other {k}"
         _ => "another"
@@ -1510,6 +1534,13 @@ impl Conn {
             return Err(XError.Protocol("GetImage gave fewer pixels than asked"))
         }
         return Ok(bgrx_to_rgba(r[32:32 + w * h * 4], w, h, self.setup.image_lsb))
+    }
+
+    // The window's top-left corner on the screen (the root window's
+    // coordinates): TranslateCoordinates, a round trip (MYLA-1590).
+    fun origin(var self) -> Result<(int, int), XError> {
+        let r = self.reply(translate_coordinates(self.window, self.setup.root, 0, 0))?
+        return Ok((i16_at(r, 12), i16_at(r, 14)))
     }
 
     // The display's scale from the resource manager's `Xft.dpi` (96 is 1),

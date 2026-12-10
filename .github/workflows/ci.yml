@@ -51,10 +51,10 @@ jobs:
         with:
           go-version: "1.24"
           cache: false
-      - name: gdb for the debug-information tests (MYLA-156), lldb for their Windows one (MYLA-757); clang, lld and qemu-user for the aarch64 ones (MYLA-163); llvm-dlltool and Wine for the Windows ones (MYLA-702)
+      - name: gdb for the debug-information tests (MYLA-156), lldb for their Windows one (MYLA-757); clang, lld and qemu-user for the aarch64 ones (MYLA-163); llvm-dlltool and Wine for the Windows ones (MYLA-702); dbus-daemon, dbus-send and gdbus for std.dbus's (MYLA-1584)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq gdb lldb clang lld llvm qemu-user wine64
+          sudo apt-get install -y -qq gdb lldb clang lld llvm qemu-user wine64 dbus-daemon dbus-bin libglib2.0-bin
           gdb --version | head -1
           lldb --version | head -1
           clang --version | head -1
@@ -105,10 +105,10 @@ jobs:
         with:
           go-version: "1.24"
           cache: false
-      - name: gdb for the debug-information tests (MYLA-156); clang and lld for the wasm32 ones (MYLA-158), llvm-dlltool and lld-link for the Windows builds some read (MYLA-702)
+      - name: gdb for the debug-information tests (MYLA-156); clang and lld for the wasm32 ones (MYLA-158), llvm-dlltool and lld-link for the Windows builds some read (MYLA-702); dbus-daemon, dbus-send and gdbus for std.dbus's (MYLA-1584)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq gdb clang lld llvm
+          sudo apt-get install -y -qq gdb clang lld llvm dbus-daemon dbus-bin libglib2.0-bin
           gdb --version | head -1
           clang --version | head -1
           ld.lld --version | head -1
@@ -182,10 +182,10 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
-      - name: clang, lld (ld.lld, wasm-ld) and qemu-user
+      - name: clang, lld (ld.lld, wasm-ld) and qemu-user; dbus-daemon, dbus-send and gdbus for std.dbus's suite (MYLA-1584)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq clang lld qemu-user
+          sudo apt-get install -y -qq clang lld qemu-user dbus-daemon dbus-bin libglib2.0-bin
       - name: llvm-dlltool and Wine (Ubuntu's wine64 puts it at /usr/lib/wine/wine64, which scripts/test-target.py finds)
         if: matrix.target == 'x86_64-windows'
         run: |

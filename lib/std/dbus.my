@@ -1,0 +1,3242 @@
+// std.dbus — D-Bus, a client and a peer in plain Myla over std.net's Unix
+// sockets (MYLA-1584, D453): no libdbus, no libc.
+//
+// - The wire format: a `Value` is one D-Bus value of any type (the basic
+//   types, strings, object paths, signatures, arrays, dictionaries,
+//   structs, variants); `encode` and `decode` turn a `Message` (a method
+//   call, a return, an error or a signal, with its header fields) into the
+//   bytes of the protocol and back, little-endian written, both byte orders
+//   read, every length read checked against what is there and against the
+//   specification's limits, so a broken or hostile peer gives
+//   `DbusError.Malformed`, never a runtime error or a hang.
+// - A connection: `await dbus.session()`, `await dbus.system()` or `await
+//   dbus.connect(address)` authenticate (`AUTH EXTERNAL` with the uid) and
+//   say `Hello`; `bus.run()` is the connection's task, which reads every
+//   message, hands each reply to the call waiting for it, each signal to
+//   the subscriptions it matches and each method call to the object
+//   exported at its path, in a task of its own. `bus.call` waits for its
+//   reply with the calling task suspended, at most a timeout; nothing here
+//   blocks a worker.
+// - Serving objects: `bus.export(path, interfaces, handler)` (or
+//   `export_tree` for every path below a prefix) answers method calls and
+//   properties through one async handler; `org.freedesktop.DBus.Peer`,
+//   `Introspectable` (from the interfaces' descriptions) and `Properties`
+//   are answered here, and a call nobody serves gets the standard error.
+//
+// On Windows and wasm32 (no Unix sockets) a connection is `Unsupported`;
+// the wire format works on every target. [[Language/Standard-library/Dbus]]
+// has the whole API with examples.
+
+from .ioerror import IoError
+import .bytes as bytes_m // from_str, to_str, utf8_error
+import .net as net
+from .net import UnixStream, Shutdown
+import .task as task
+import .process as process
+import .fs as fs
+import .num as num // format_float
+import .float as float_m // from_bits, to_bits
+import .str as str_m // find, starts_with, split, trim
+import .list as list_m // extend
+import .option as option_m // unwrap_or
+import .map as map_m // get
+from .platform import TARGET
+
+// --- limits (the specification's) ------------------------------------------------
+
+// The longest message, header and body: 128 MiB.
+pub const MAX_MESSAGE: int = 134217728
+// The longest array, in bytes: 64 MiB.
+pub const MAX_ARRAY: int = 67108864
+// How deeply values may nest: 32 arrays and 32 structs in a signature, and
+// at most 64 containers (variants included) in a value read.
+pub const MAX_DEPTH: int = 64
+const MAX_ARRAYS: int = 32
+const MAX_STRUCTS: int = 32
+// The longest signature and the longest name (bus, interface, member).
+const MAX_SIGNATURE: int = 255
+const MAX_NAME: int = 255
+// The longest line of the authentication.
+const MAX_AUTH_LINE: int = 16384
+// How much one read of the socket asks for.
+const READ_CHUNK: int = 65536
+// How many signals a subscription holds before it drops the next ones.
+const SUB_QUEUE: int = 1024
+// How many encoded messages wait for the writer.
+const OUT_QUEUE: int = 64
+
+// How long a call waits for its reply by default, in milliseconds: 25 s,
+// libdbus's default.
+pub const DEFAULT_TIMEOUT_MS: int = 25000
+
+// The bus itself: its name, its object and its interface.
+pub const BUS_NAME: str = "org.freedesktop.DBus"
+pub const BUS_PATH: str = "/org/freedesktop/DBus"
+pub const BUS_INTERFACE: str = "org.freedesktop.DBus"
+
+// The standard interfaces every object has.
+pub const PEER: str = "org.freedesktop.DBus.Peer"
+pub const INTROSPECTABLE: str = "org.freedesktop.DBus.Introspectable"
+pub const PROPERTIES: str = "org.freedesktop.DBus.Properties"
+
+// The standard errors' names.
+pub const ERROR_FAILED: str = "org.freedesktop.DBus.Error.Failed"
+pub const ERROR_UNKNOWN_METHOD: str = "org.freedesktop.DBus.Error.UnknownMethod"
+pub const ERROR_UNKNOWN_OBJECT: str = "org.freedesktop.DBus.Error.UnknownObject"
+pub const ERROR_UNKNOWN_INTERFACE: str = "org.freedesktop.DBus.Error.UnknownInterface"
+pub const ERROR_UNKNOWN_PROPERTY: str = "org.freedesktop.DBus.Error.UnknownProperty"
+pub const ERROR_PROPERTY_READ_ONLY: str = "org.freedesktop.DBus.Error.PropertyReadOnly"
+pub const ERROR_INVALID_ARGS: str = "org.freedesktop.DBus.Error.InvalidArgs"
+
+// A message's flags.
+pub const NO_REPLY_EXPECTED: uint8 = 1
+pub const NO_AUTO_START: uint8 = 2
+pub const ALLOW_INTERACTIVE_AUTHORIZATION: uint8 = 4
+
+// `request_name`'s flags.
+pub const NAME_ALLOW_REPLACEMENT: uint32 = 1
+pub const NAME_REPLACE_EXISTING: uint32 = 2
+pub const NAME_DO_NOT_QUEUE: uint32 = 4
+
+// --- errors ----------------------------------------------------------------------
+
+// Why something D-Bus failed.
+#derive(Eq)
+pub enum DbusError {
+    // an address that names no bus this module can reach
+    Address(str)
+    // the socket's
+    Io(IoError)
+    // the bus refused the authentication, or answered what isn't the
+    // protocol
+    Auth(str)
+    // bytes that are no D-Bus message: a length past the limits, a value
+    // cut short, an invalid signature, nesting too deep
+    Malformed(str)
+    // a message that can't be sent as it is: an invalid name, path or
+    // signature, a value that doesn't match its array's signature
+    Invalid(str)
+    // the error a peer replied: its name and its text
+    Remote(str, str)
+    // no reply in the time given
+    TimedOut
+    // the connection has ended
+    Closed
+    // a target without Unix sockets
+    Unsupported(str)
+}
+
+impl DbusError {
+    // The reason in words.
+    #test(DbusError.Remote("org.example.Error.Nope", "no"))["org.example.Error.Nope: no"]
+    #test(DbusError.Malformed("cut short"))["malformed message: cut short"]
+    #test(DbusError.TimedOut)["no reply in time"]
+    fun message(self) -> str {
+        return match self {
+            Address(s) => f"no usable bus address: {s}"
+            Io(e) => f"{e}"
+            Auth(s) => f"authentication failed: {s}"
+            Malformed(s) => f"malformed message: {s}"
+            Invalid(s) => f"can't be sent: {s}"
+            Remote(name, text) => remote_text(name, text)
+            TimedOut => "no reply in time"
+            Closed => "the connection has ended"
+            Unsupported(s) => f"unsupported: {s}"
+        }
+    }
+
+    // A remote error's name (`org.freedesktop.DBus.Error.UnknownMethod`),
+    // "" for the others.
+    #test(DbusError.Remote("org.example.Error.Nope", "no"))["org.example.Error.Nope"]
+    #test(DbusError.Closed)[""]
+    fun name(self) -> str {
+        return match self {
+            Remote(name, _) => name
+            _ => ""
+        }
+    }
+}
+
+impl Format for DbusError {
+    fun format(self, spec: str) -> str {
+        return self.message()
+    }
+}
+
+fun remote_text(name: str, text: str) -> str {
+    if text.len() == 0 {
+        return name
+    }
+    return f"{name}: {text}"
+}
+
+// --- values ------------------------------------------------------------------------
+
+// One D-Bus value. An array and a dictionary carry their elements'
+// signatures, so an empty one has a type; `ay` is read as `Bytes`, and
+// either form is written as `ay`.
+#derive(Eq)
+pub enum Value {
+    Byte(uint8)
+    Bool(bool)
+    Int16(int16)
+    Uint16(uint16)
+    Int32(int32)
+    Uint32(uint32)
+    Int64(int64)
+    Uint64(uint64)
+    Double(float64)
+    Str(str)
+    // an object path (`o`)
+    Path(str)
+    // a signature (`g`)
+    Signature(str)
+    // a Unix file descriptor's index among the message's (`h`); this
+    // module passes no descriptors
+    Fd(uint32)
+    // `ay`
+    Bytes([uint8])
+    // `a<t>`: the elements' signature, the elements
+    Array(str, [Value])
+    // `a{kv}`: the keys' signature, the values', the entries
+    Dict(str, str, [(Value, Value)])
+    // `(…)`: the fields, one at least
+    Struct([Value])
+    // `v`
+    Variant(Value)
+}
+
+impl Value {
+    // Its signature: `s`, `as`, `a{sv}`, `(iiii)`, `v`.
+    #test(Value.Str("x"))["s"]
+    #test(Value.Array("(so)", []))["a(so)"]
+    #test(Value.Dict("s", "v", []))["a{sv}"]
+    #test(Value.Struct([Value.Int32(1), Value.Str("a")]))["(is)"]
+    #test(Value.Variant(Value.Byte(1u8)))["v"]
+    #test(Value.Bytes([]))["ay"]
+    fun signature(self) -> str {
+        return match self {
+            Byte(_) => "y"
+            Bool(_) => "b"
+            Int16(_) => "n"
+            Uint16(_) => "q"
+            Int32(_) => "i"
+            Uint32(_) => "u"
+            Int64(_) => "x"
+            Uint64(_) => "t"
+            Double(_) => "d"
+            Str(_) => "s"
+            Path(_) => "o"
+            Signature(_) => "g"
+            Fd(_) => "h"
+            Bytes(_) => "ay"
+            Array(e, _) => "a" + e
+            Dict(k, v, _) => "a{" + k + v + "}"
+            Struct(xs) => struct_signature(xs)
+            Variant(_) => "v"
+        }
+    }
+
+    // A variant's content (a variant's in a variant too), the value
+    // itself otherwise: what the readers below look through.
+    #test(Value.Variant(Value.Variant(Value.Int32(3))))[Value.Int32(3)]
+    #test(Value.Int32(3))[Value.Int32(3)]
+    fun inner(self) -> Value {
+        var v = self
+        while true {
+            match v {
+                Variant(x) => { v = x }
+                _ => { return v }
+            }
+        }
+        unreachable()
+    }
+
+    // A string's, an object path's or a signature's text.
+    #test(Value.Variant(Value.Str("hi")))[Some("hi")]
+    #test(Value.Path("/a"))[Some("/a")]
+    #test(Value.Int32(1))[None]
+    fun as_str(self) -> Option<str> {
+        return match self.inner() {
+            Str(s) => Some(s)
+            Path(s) => Some(s)
+            Signature(s) => Some(s)
+            _ => None
+        }
+    }
+
+    #test(Value.Bool(true))[Some(true)]
+    #test(Value.Int32(1))[None]
+    fun as_bool(self) -> Option<bool> {
+        return match self.inner() {
+            Bool(b) => Some(b)
+            _ => None
+        }
+    }
+
+    // An integer of any width as an `int64`; a `uint64` past its range is
+    // `None`.
+    #test(Value.Uint32(4000000000u32))[Some(4000000000i64)]
+    #test(Value.Int16(-3i16))[Some(-3i64)]
+    #test(Value.Uint64(18446744073709551615u64))[None]
+    #test(Value.Str("1"))[None]
+    fun as_int(self) -> Option<int64> {
+        return match self.inner() {
+            Byte(x) => Some(x as int64)
+            Int16(x) => Some(x as int64)
+            Uint16(x) => Some(x as int64)
+            Int32(x) => Some(x as int64)
+            Uint32(x) => Some(x as int64)
+            Int64(x) => Some(x)
+            Uint64(x) => if x > 9223372036854775807u64 { None } else { Some(x as int64) }
+            Fd(x) => Some(x as int64)
+            _ => None
+        }
+    }
+
+    #test(Value.Double(1.5))[Some(1.5)]
+    #test(Value.Int32(1))[None]
+    fun as_double(self) -> Option<float64> {
+        return match self.inner() {
+            Double(x) => Some(x)
+            _ => None
+        }
+    }
+
+    // An array's elements (`ay`'s as `Byte`s) or a struct's fields.
+    #test(Value.Struct([Value.Int32(1)]))[Some([Value.Int32(1)])]
+    #test(Value.Bytes([7u8]))[Some([Value.Byte(7u8)])]
+    #test(Value.Str("x"))[None]
+    fun items(self) -> Option<[Value]> {
+        return match self.inner() {
+            Array(_, xs) => Some(xs)
+            Struct(xs) => Some(xs)
+            Bytes(b) => Some(byte_values(b))
+            _ => None
+        }
+    }
+
+    // A dictionary's entries.
+    fun entries(self) -> Option<[(Value, Value)]> {
+        return match self.inner() {
+            Dict(_, _, es) => Some(es)
+            _ => None
+        }
+    }
+
+    // The value of a dictionary with string keys (`a{sv}`, `a{ss}`) under
+    // `key`, a variant's content: `None` without such an entry.
+    #test(dict_sv([("Name", Value.Str("a")), ("N", Value.Int32(2))]), "N")[Some(Value.Int32(2))]
+    #test(dict_sv([]), "N")[None]
+    fun get(self, key: str) -> Option<Value> {
+        let Some(es) = self.entries() else { return None }
+        for (k, v) in es {
+            if k.as_str() == Some(key) {
+                return Some(v.inner())
+            }
+        }
+        return None
+    }
+
+    // `ay`'s bytes.
+    #test(Value.Bytes([1u8]))[Some([1u8])]
+    #test(Value.Array("y", [Value.Byte(2u8)]))[Some([2u8])]
+    fun as_bytes(self) -> Option<[uint8]> {
+        return match self.inner() {
+            Bytes(b) => Some(b)
+            Array(e, xs) => if e == "y" { values_bytes(xs) } else { None }
+            _ => None
+        }
+    }
+
+    // An array's strings (`as`, `ao`): `None` if an element isn't one.
+    #test(strs(["a", "b"]))[Some(["a", "b"])]
+    #test(Value.Int32(1))[None]
+    fun as_strs(self) -> Option<[str]> {
+        let Some(xs) = self.items() else { return None }
+        var out: [str] = []
+        for x in xs {
+            let Some(s) = x.as_str() else { return None }
+            out.push(s)
+        }
+        return Some(out)
+    }
+
+    // `a(so)`'s pairs: a bus name and an object path each (AT-SPI's
+    // references to objects).
+    #test(refs([(":1.2", "/a")]))[Some([(":1.2", "/a")])]
+    #test(strs(["a"]))[None]
+    fun as_refs(self) -> Option<[(str, str)]> {
+        let Some(xs) = self.items() else { return None }
+        var out: [(str, str)] = []
+        for x in xs {
+            let Some(fs) = x.items() else { return None }
+            if fs.len() != 2 {
+                return None
+            }
+            let Some(name) = fs[0].as_str() else { return None }
+            let Some(path) = fs[1].as_str() else { return None }
+            out.push((name, path))
+        }
+        return Some(out)
+    }
+
+    // A struct's or an array's integers (`(iiii)`, `au`): `None` if one
+    // isn't.
+    #test(ints([1, -2, 3, 4]))[Some([1i64, -2i64, 3i64, 4i64])]
+    #test(Value.Struct([Value.Str("x")]))[None]
+    fun as_ints(self) -> Option<[int64]> {
+        let Some(xs) = self.items() else { return None }
+        var out: [int64] = []
+        for x in xs {
+            let Some(n) = x.as_int() else { return None }
+            out.push(n)
+        }
+        return Some(out)
+    }
+}
+
+impl Format for Value {
+    // A text form close to GVariant's: `'text'`, `uint32 7`, `[1, 2]`,
+    // `{'a': <1>}`, `(1, 'x')`, `<'v'>`, `@as []`; the spec is ignored.
+    #test(Value.Struct([Value.Int32(1), Value.Str("it's")]), "")["(1, 'it\\'s')"]
+    #test(dict_sv([("a", Value.Uint32(7u32))]), "")["{'a': <uint32 7>}"]
+    #test(Value.Array("s", []), "")["@as []"]
+    #test(Value.Struct([Value.Path("/a")]), "")["(objectpath '/a',)"]
+    fun format(self, spec: str) -> str {
+        return value_text(self)
+    }
+}
+
+fun value_text(v: Value) -> str {
+    return match v {
+        Byte(x) => f"byte {x}"
+        Bool(b) => if b { "true" } else { "false" }
+        Int16(x) => f"int16 {x}"
+        Uint16(x) => f"uint16 {x}"
+        Int32(x) => f"{x}"
+        Uint32(x) => f"uint32 {x}"
+        Int64(x) => f"int64 {x}"
+        Uint64(x) => f"uint64 {x}"
+        Double(x) => num.format_float(x)
+        Str(s) => quoted(s)
+        Path(s) => "objectpath " + quoted(s)
+        Signature(s) => "signature " + quoted(s)
+        Fd(x) => f"handle {x}"
+        Bytes(b) => if b.len() == 0 { "@ay []" } else { list_text(byte_values(b)) }
+        Array(e, xs) => if xs.len() == 0 { "@a" + e + " []" } else { list_text(xs) }
+        Dict(k, w, es) => if es.len() == 0 { "@a{" + k + w + "} {}" } else { dict_text(es) }
+        Struct(xs) => struct_text(xs)
+        Variant(x) => "<" + value_text(x) + ">"
+    }
+}
+
+fun list_text(xs: [Value]) -> str {
+    var parts: [str] = []
+    for x in xs {
+        parts.push(value_text(x))
+    }
+    return "[" + parts.join(", ") + "]"
+}
+
+fun dict_text(es: [(Value, Value)]) -> str {
+    var parts: [str] = []
+    for (k, v) in es {
+        parts.push(value_text(k) + ": " + value_text(v))
+    }
+    return "{" + parts.join(", ") + "}"
+}
+
+fun struct_text(xs: [Value]) -> str {
+    var parts: [str] = []
+    for x in xs {
+        parts.push(value_text(x))
+    }
+    if parts.len() == 1 {
+        return "(" + parts[0] + ",)"
+    }
+    return "(" + parts.join(", ") + ")"
+}
+
+// `s` in single quotes, a quote and a backslash escaped.
+#test("it's")["'it\\'s'"]
+fun quoted(s: str) -> str {
+    return "'" + s.replace("\\", "\\\\").replace("'", "\\'") + "'"
+}
+
+fun struct_signature(xs: [Value]) -> str {
+    var sb = StringBuilder()
+    sb.append("(", 0, 1)
+    for x in xs {
+        let s = x.signature()
+        sb.append(s, 0, s.len())
+    }
+    sb.append(")", 0, 1)
+    return sb.build()
+}
+
+fun byte_values(b: [uint8]) -> [Value] {
+    var out: [Value] = []
+    for x in b {
+        out.push(Value.Byte(x))
+    }
+    return out
+}
+
+fun values_bytes(xs: [Value]) -> Option<[uint8]> {
+    var out: [uint8] = []
+    for x in xs {
+        match x {
+            Byte(b) => out.push(b)
+            _ => { return None }
+        }
+    }
+    return Some(out)
+}
+
+// The signature of `vs` one after another: a body's.
+#test([Value.Str("a"), Value.Uint32(1u32)])["su"]
+#test([])[""]
+pub fun signature_of(vs: [Value]) -> str {
+    var sb = StringBuilder()
+    for v in vs {
+        let s = v.signature()
+        sb.append(s, 0, s.len())
+    }
+    return sb.build()
+}
+
+// --- building values ---------------------------------------------------------------
+
+// `as`: an array of strings.
+#test(["a"])[Value.Array("s", [Value.Str("a")])]
+pub fun strs(xs: [str]) -> Value {
+    var out: [Value] = []
+    for x in xs {
+        out.push(Value.Str(x))
+    }
+    return Value.Array("s", out)
+}
+
+// `a{sv}`, the usual dictionary of properties and options: each value
+// wrapped in a variant.
+#test([("a", Value.Int32(1))])[Value.Dict("s", "v", [(Value.Str("a"), Value.Variant(Value.Int32(1)))])]
+pub fun dict_sv(entries: [(str, Value)]) -> Value {
+    var out: [(Value, Value)] = []
+    for (k, v) in entries {
+        out.push((Value.Str(k), Value.Variant(v)))
+    }
+    return Value.Dict("s", "v", out)
+}
+
+// `a(so)`: pairs of a bus name and an object path (AT-SPI's references to
+// objects).
+#test([(":1.1", "/x")])[Value.Array("(so)", [Value.Struct([Value.Str(":1.1"), Value.Path("/x")])])]
+pub fun refs(xs: [(str, str)]) -> Value {
+    var out: [Value] = []
+    for (name, path) in xs {
+        out.push(Value.Struct([Value.Str(name), Value.Path(path)]))
+    }
+    return Value.Array("(so)", out)
+}
+
+// A struct of `int32`s: `ints([x, y, w, h])` is a box's `(iiii)`.
+#test([1, 2])[Value.Struct([Value.Int32(1), Value.Int32(2)])]
+pub fun ints(xs: [int]) -> Value {
+    var out: [Value] = []
+    for x in xs {
+        out.push(Value.Int32(x))
+    }
+    return Value.Struct(out)
+}
+
+// --- signatures and names --------------------------------------------------------
+
+// Whether `c` is a basic type's code.
+fun is_basic(c: uint8) -> bool {
+    return c == 'y' || c == 'b' || c == 'n' || c == 'q' || c == 'i' || c == 'u' || c == 'x' || c == 't' || c == 'd' || c == 's' || c == 'o' || c == 'g' || c == 'h'
+}
+
+// Where a value of the type of code `c` is aligned to.
+#test('y' as uint8)[1]
+#test('n' as uint8)[2]
+#test('s' as uint8)[4]
+#test('(' as uint8)[8]
+fun align_of(c: uint8) -> int {
+    if c == 'y' || c == 'g' || c == 'v' {
+        return 1
+    }
+    if c == 'n' || c == 'q' {
+        return 2
+    }
+    if c == 'x' || c == 't' || c == 'd' || c == '(' || c == '{' {
+        return 8
+    }
+    return 4
+}
+
+// The end of the single complete type that starts at `s[i]`, inside
+// `arrays` arrays and `structs` structs (dictionary entries count as
+// structs); -1 if none starts there or it nests too deeply.
+#test("a{sv}i", 0, 0, 0)[5]
+#test("(ii", 0, 0, 0)[-1]
+#test("()", 0, 0, 0)[-1]
+#test("{sv}", 0, 0, 0)[-1]
+#test("a{vs}", 0, 0, 0)[-1]
+fun type_end(s: str, i: int, arrays: int, structs: int) -> int {
+    if i >= s.len() {
+        return -1
+    }
+    let c = s[i]
+    if is_basic(c) || c == 'v' {
+        return i + 1
+    }
+    if c == 'a' {
+        if arrays >= MAX_ARRAYS {
+            return -1
+        }
+        if i + 1 < s.len() && s[i + 1] == '{' {
+            if structs >= MAX_STRUCTS || i + 2 >= s.len() || !is_basic(s[i + 2]) {
+                return -1
+            }
+            let v = type_end(s, i + 3, arrays + 1, structs + 1)
+            if v < 0 || v >= s.len() || s[v] != '}' {
+                return -1
+            }
+            return v + 1
+        }
+        return type_end(s, i + 1, arrays + 1, structs)
+    }
+    if c == '(' {
+        if structs >= MAX_STRUCTS || i + 1 >= s.len() || s[i + 1] == ')' {
+            return -1
+        }
+        var j = i + 1
+        while j < s.len() && s[j] != ')' {
+            j = type_end(s, j, arrays, structs + 1)
+            if j < 0 {
+                return -1
+            }
+        }
+        if j >= s.len() {
+            return -1
+        }
+        return j + 1
+    }
+    return -1
+}
+
+// Whether `s` is a signature: complete types one after another, at most 255
+// bytes, 32 arrays and 32 structs deep.
+#test("")[true]
+#test("a{sv}(iiii)as")[true]
+#test("a")[false]
+#test("(")[false]
+#test("r")[false]
+#test("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaay")[true] // 32 arrays
+#test("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaay")[false] // 33
+pub fun valid_signature(s: str) -> bool {
+    if s.len() > MAX_SIGNATURE {
+        return false
+    }
+    var i = 0
+    while i < s.len() {
+        i = type_end(s, i, 0, 0)
+        if i < 0 {
+            return false
+        }
+    }
+    return true
+}
+
+// Whether `s` is one complete type (a variant's signature, an array's
+// element).
+#test("a{sv}")[true]
+#test("ii")[false]
+#test("")[false]
+pub fun single_type(s: str) -> bool {
+    return s.len() > 0 && s.len() <= MAX_SIGNATURE && type_end(s, 0, 0, 0) == s.len()
+}
+
+fun is_name_char(c: uint8) -> bool {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+fun is_digit(c: uint8) -> bool {
+    return c >= '0' && c <= '9'
+}
+
+// Whether `p` is an object path: `/`, or `/` and elements of letters,
+// digits and `_` joined by `/`, none empty.
+#test("/")[true]
+#test("/org/a11y/atspi/accessible/root")[true]
+#test("/a/")[false]
+#test("a/b")[false]
+#test("/a//b")[false]
+#test("/a-b")[false]
+pub fun valid_path(p: str) -> bool {
+    if p.len() == 0 || p[0] != '/' {
+        return false
+    }
+    if p.len() == 1 {
+        return true
+    }
+    if p[p.len() - 1] == '/' {
+        return false
+    }
+    for i in 1..p.len() {
+        let c = p[i]
+        if c == '/' {
+            if p[i - 1] == '/' {
+                return false
+            }
+        } else if !is_name_char(c) {
+            return false
+        }
+    }
+    return true
+}
+
+// Whether `s` is a member's name: letters, digits and `_`, not starting
+// with a digit.
+#test("GetRole")[true]
+#test("1x")[false]
+#test("a.b")[false]
+pub fun valid_member(s: str) -> bool {
+    if s.len() == 0 || s.len() > MAX_NAME || is_digit(s[0]) {
+        return false
+    }
+    for i in 0..s.len() {
+        if !is_name_char(s[i]) {
+            return false
+        }
+    }
+    return true
+}
+
+// Whether `s` is an interface's or an error's name: two elements at least,
+// joined by `.`, each of letters, digits and `_`, not starting with a digit.
+#test("org.a11y.atspi.Accessible")[true]
+#test("org")[false]
+#test("org..x")[false]
+#test("org.1x")[false]
+pub fun valid_interface(s: str) -> bool {
+    if s.len() == 0 || s.len() > MAX_NAME {
+        return false
+    }
+    let parts = s.split(".")
+    if parts.len() < 2 {
+        return false
+    }
+    for p in parts {
+        if !valid_member(p) {
+            return false
+        }
+    }
+    return true
+}
+
+// Whether `s` is a bus name: a unique one (`:1.42`) or a well-known one
+// (`org.a11y.Bus`; `-` allowed, no element starting with a digit).
+#test(":1.42")[true]
+#test("org.a11y.Bus")[true]
+#test("org.my-app.x")[true]
+#test("org")[false]
+#test("org.2x")[false]
+#test(":")[false]
+pub fun valid_bus_name(s: str) -> bool {
+    if s.len() == 0 || s.len() > MAX_NAME {
+        return false
+    }
+    let unique = s[0] == ':'
+    let body = if unique { s[1:] } else { s }
+    let parts = body.split(".")
+    if parts.len() < 2 {
+        return false
+    }
+    for p in parts {
+        if p.len() == 0 || (!unique && is_digit(p[0])) {
+            return false
+        }
+        for i in 0..p.len() {
+            if !is_name_char(p[i]) && p[i] != '-' {
+                return false
+            }
+        }
+    }
+    return true
+}
+
+// --- the wire: writing -------------------------------------------------------------
+
+// Bytes written from a message's start, so that alignment is the message's.
+struct Wire {
+    out: [uint8],
+}
+
+impl Wire {
+    fun pad(var self, n: int) {
+        while self.out.len() % n != 0 {
+            self.out.push(0u8)
+        }
+    }
+
+    fun u8(var self, v: uint8) {
+        self.out.push(v)
+    }
+
+    fun u16(var self, v: uint16) {
+        self.pad(2)
+        self.out.push(v as uint8)
+        self.out.push((v >> 8) as uint8)
+    }
+
+    fun u32(var self, v: uint32) {
+        self.pad(4)
+        self.out.push(v as uint8)
+        self.out.push((v >> 8) as uint8)
+        self.out.push((v >> 16) as uint8)
+        self.out.push((v >> 24) as uint8)
+    }
+
+    fun u64(var self, v: uint64) {
+        self.pad(8)
+        self.out.push(v as uint8)
+        self.out.push((v >> 8) as uint8)
+        self.out.push((v >> 16) as uint8)
+        self.out.push((v >> 24) as uint8)
+        self.out.push((v >> 32) as uint8)
+        self.out.push((v >> 40) as uint8)
+        self.out.push((v >> 48) as uint8)
+        self.out.push((v >> 56) as uint8)
+    }
+
+    fun set_u32(var self, at: int, v: uint32) {
+        self.out[at] = v as uint8
+        self.out[at + 1] = (v >> 8) as uint8
+        self.out[at + 2] = (v >> 16) as uint8
+        self.out[at + 3] = (v >> 24) as uint8
+    }
+
+    // A string, a path's text: its length, its bytes, a NUL.
+    fun text(var self, s: str) {
+        self.u32(s.len() as uint32)
+        self.out.extend(bytes_m.from_str(s))
+        self.out.push(0u8)
+    }
+
+    // A signature: its length in a byte, its bytes, a NUL.
+    fun sig(var self, s: str) {
+        self.out.push(s.len() as uint8)
+        self.out.extend(bytes_m.from_str(s))
+        self.out.push(0u8)
+    }
+
+    // `v` marshalled, `depth` containers deep: an error for what the
+    // protocol can't carry.
+    fun value(var self, v: Value, depth: int) -> Result<(), str> {
+        if depth > MAX_DEPTH {
+            return Err("values nested too deeply")
+        }
+        match v {
+            Byte(x) => self.u8(x)
+            Bool(b) => self.u32(if b { 1u32 } else { 0u32 })
+            Int16(x) => self.u16(x as uint16)
+            Uint16(x) => self.u16(x)
+            Int32(x) => self.u32(x as uint32)
+            Uint32(x) => self.u32(x)
+            Int64(x) => self.u64(x as uint64)
+            Uint64(x) => self.u64(x)
+            Double(x) => self.u64(x.to_bits())
+            Str(s) => {
+                check_text(s)?
+                self.text(s)
+            }
+            Path(s) => {
+                if !valid_path(s) {
+                    return Err(f"'{s}' is no object path")
+                }
+                self.text(s)
+            }
+            Signature(s) => {
+                if !valid_signature(s) {
+                    return Err(f"'{s}' is no signature")
+                }
+                self.sig(s)
+            }
+            Fd(x) => self.u32(x)
+            Bytes(b) => {
+                if b.len() > MAX_ARRAY {
+                    return Err("an array longer than 64 MiB")
+                }
+                self.u32(b.len() as uint32)
+                self.out.extend(b)
+            }
+            Array(e, xs) => {
+                if !single_type(e) || type_end("a" + e, 0, 0, 0) != e.len() + 1 {
+                    return Err(f"'a{e}' is no array's signature")
+                }
+                self.u32(0u32)
+                let at = self.out.len() - 4
+                self.pad(align_of(e[0]))
+                let start = self.out.len()
+                for x in xs {
+                    let s = x.signature()
+                    if s != e {
+                        return Err(f"an element of signature '{s}' in an array of '{e}'")
+                    }
+                    self.value(x, depth + 1)?
+                }
+                self.array_end(at, start)?
+            }
+            Dict(k, w, es) => {
+                let whole = "a{" + k + w + "}"
+                if k.len() != 1 || !valid_signature(whole) {
+                    return Err(f"'{whole}' is no dictionary's signature")
+                }
+                self.u32(0u32)
+                let at = self.out.len() - 4
+                self.pad(8)
+                let start = self.out.len()
+                for (a, b) in es {
+                    if a.signature() != k || b.signature() != w {
+                        return Err(f"an entry of '{a.signature()}' to '{b.signature()}' in '{whole}'")
+                    }
+                    self.pad(8)
+                    self.value(a, depth + 1)?
+                    self.value(b, depth + 1)?
+                }
+                self.array_end(at, start)?
+            }
+            Struct(xs) => {
+                if xs.len() == 0 {
+                    return Err("an empty struct")
+                }
+                if !single_type(struct_signature(xs)) {
+                    return Err(f"'{struct_signature(xs)}' is no signature")
+                }
+                self.pad(8)
+                for x in xs {
+                    self.value(x, depth + 1)?
+                }
+            }
+            Variant(x) => {
+                let s = x.signature()
+                if !single_type(s) {
+                    return Err(f"a variant of '{s}'")
+                }
+                self.sig(s)
+                self.value(x, depth + 1)?
+            }
+        }
+        return Ok(())
+    }
+
+    // A header field: aligned to 8, its code, its value as a variant (a
+    // name or path checked before, so it can't fail).
+    fun field(var self, code: int, v: Value) {
+        self.pad(8)
+        self.u8(code as uint8)
+        self.sig(v.signature())
+        let r = self.value(v, 1)
+    }
+
+    // An array's length, now that its elements from `start` are written,
+    // put at `at`.
+    fun array_end(var self, at: int, start: int) -> Result<(), str> {
+        let n = self.out.len() - start
+        if n > MAX_ARRAY {
+            return Err("an array longer than 64 MiB")
+        }
+        self.set_u32(at, n as uint32)
+        return Ok(())
+    }
+}
+
+// A string the protocol can carry: UTF-8 without a NUL.
+fun check_text(s: str) -> Result<(), str> {
+    if s.contains("\0") {
+        return Err("a string with a NUL")
+    }
+    match bytes_m.utf8_error(bytes_m.from_str(s)) {
+        Some(i) => { return Err(f"a string that isn't UTF-8 (at byte {i})") }
+        None => {}
+    }
+    return Ok(())
+}
+
+// `vs` marshalled one after another, from offset 0 (a body's, aligned as
+// a body is).
+#test([Value.Byte(1u8), Value.Uint32(2u32)])[Ok([1u8, 0u8, 0u8, 0u8, 2u8, 0u8, 0u8, 0u8])]
+#test([Value.Str("ab")])[Ok([2u8, 0u8, 0u8, 0u8, 97u8, 98u8, 0u8])]
+#test([Value.Array("i", [Value.Str("x")])])[Err(DbusError.Invalid("an element of signature 's' in an array of 'i'"))]
+pub fun marshal(vs: [Value]) -> Result<[uint8], DbusError> {
+    var w = Wire { out: [] }
+    for v in vs {
+        match w.value(v, 0) {
+            Ok(()) => {}
+            Err(why) => { return Err(DbusError.Invalid(why)) }
+        }
+    }
+    return Ok(w.out)
+}
+
+// --- the wire: reading -------------------------------------------------------------
+
+// A message's bytes read from its start: positions are the message's, so
+// alignment is too. Every read checks its bytes against `end`.
+struct Unwire {
+    b: [uint8],
+    at: int,
+    big: bool,
+}
+
+impl Unwire {
+    // To the next multiple of `n`, over padding that must be zeros.
+    fun align(var self, n: int, end: int) -> Result<(), str> {
+        let to = (self.at + n - 1) / n * n
+        if to > end {
+            return Err("cut short")
+        }
+        for i in self.at..to {
+            if self.b[i] != 0u8 {
+                return Err("padding that isn't zero")
+            }
+        }
+        self.at = to
+        return Ok(())
+    }
+
+    fun need(self, n: int, end: int) -> Result<(), str> {
+        if n < 0 || self.at > end - n {
+            return Err("cut short")
+        }
+        return Ok(())
+    }
+
+    fun u8(var self, end: int) -> Result<uint8, str> {
+        self.need(1, end)?
+        let v = self.b[self.at]
+        self.at += 1
+        return Ok(v)
+    }
+
+    fun u16(var self, end: int) -> Result<uint16, str> {
+        self.align(2, end)?
+        self.need(2, end)?
+        let p = self.at
+        self.at = p + 2
+        let lo = if self.big { self.b[p + 1] } else { self.b[p] }
+        let hi = if self.big { self.b[p] } else { self.b[p + 1] }
+        return Ok((lo as uint16) | ((hi as uint16) << 8))
+    }
+
+    fun u32(var self, end: int) -> Result<uint32, str> {
+        self.align(4, end)?
+        self.need(4, end)?
+        let p = self.at
+        self.at = p + 4
+        return Ok(u32_of(self.b, p, self.big))
+    }
+
+    fun u64(var self, end: int) -> Result<uint64, str> {
+        self.align(8, end)?
+        self.need(8, end)?
+        let p = self.at
+        self.at = p + 8
+        let first = u32_of(self.b, p, self.big) as uint64
+        let second = u32_of(self.b, p + 4, self.big) as uint64
+        if self.big {
+            return Ok((first << 32) | second)
+        }
+        return Ok((second << 32) | first)
+    }
+
+    // A length (an array's, a string's) of at most `most` bytes.
+    fun length(var self, end: int, most: int) -> Result<int, str> {
+        let n = self.u32(end)? as int64
+        if n > most as int64 {
+            return Err(f"a length of {n} bytes, past the limit of {most}")
+        }
+        return Ok(n as int)
+    }
+
+    // A string or an object path's text: UTF-8 without a NUL, NUL-ended.
+    fun text(var self, end: int) -> Result<str, str> {
+        let n = self.length(end, MAX_MESSAGE)?
+        self.need(n + 1, end)?
+        let p = self.at
+        if self.b[p + n] != 0u8 {
+            return Err("a string without its NUL")
+        }
+        let s = bytes_m.to_str(self.b[p:p + n])
+        check_text(s)?
+        self.at = p + n + 1
+        return Ok(s)
+    }
+
+    // A signature: a length byte, the bytes, a NUL; valid.
+    fun sig(var self, end: int) -> Result<str, str> {
+        let n = self.u8(end)? as int
+        self.need(n + 1, end)?
+        let p = self.at
+        if self.b[p + n] != 0u8 {
+            return Err("a signature without its NUL")
+        }
+        let s = bytes_m.to_str(self.b[p:p + n])
+        if !valid_signature(s) {
+            return Err("an invalid signature")
+        }
+        self.at = p + n + 1
+        return Ok(s)
+    }
+
+    // The value of the complete type at `s[i]` (a valid signature's), and
+    // where in `s` the next type starts; `depth` containers deep, the bytes
+    // before `end`.
+    fun value(var self, s: str, i: int, end: int, depth: int) -> Result<(Value, int), str> {
+        let c = s[i]
+        if c == 'y' {
+            return Ok((Value.Byte(self.u8(end)?), i + 1))
+        }
+        if c == 'b' {
+            let x = self.u32(end)?
+            if x > 1u32 {
+                return Err(f"a boolean of {x}")
+            }
+            return Ok((Value.Bool(x == 1u32), i + 1))
+        }
+        if c == 'n' {
+            return Ok((Value.Int16(self.u16(end)? as int16), i + 1))
+        }
+        if c == 'q' {
+            return Ok((Value.Uint16(self.u16(end)?), i + 1))
+        }
+        if c == 'i' {
+            return Ok((Value.Int32(self.u32(end)? as int32), i + 1))
+        }
+        if c == 'u' {
+            return Ok((Value.Uint32(self.u32(end)?), i + 1))
+        }
+        if c == 'h' {
+            return Ok((Value.Fd(self.u32(end)?), i + 1))
+        }
+        if c == 'x' {
+            return Ok((Value.Int64(self.u64(end)? as int64), i + 1))
+        }
+        if c == 't' {
+            return Ok((Value.Uint64(self.u64(end)?), i + 1))
+        }
+        if c == 'd' {
+            return Ok((Value.Double(float_m.from_bits(self.u64(end)?)), i + 1))
+        }
+        if c == 's' {
+            return Ok((Value.Str(self.text(end)?), i + 1))
+        }
+        if c == 'o' {
+            let p = self.text(end)?
+            if !valid_path(p) {
+                return Err("an invalid object path")
+            }
+            return Ok((Value.Path(p), i + 1))
+        }
+        if c == 'g' {
+            return Ok((Value.Signature(self.sig(end)?), i + 1))
+        }
+        if depth >= MAX_DEPTH {
+            return Err("values nested too deeply")
+        }
+        if c == 'v' {
+            let vs = self.sig(end)?
+            if !single_type(vs) {
+                return Err(f"a variant of '{vs}'")
+            }
+            let (x, _) = self.value(vs, 0, end, depth + 1)?
+            return Ok((Value.Variant(x), i + 1))
+        }
+        if c == '(' {
+            self.align(8, end)?
+            var fields: [Value] = []
+            var j = i + 1
+            while s[j] != ')' {
+                let (x, next) = self.value(s, j, end, depth + 1)?
+                fields.push(x)
+                j = next
+            }
+            return Ok((Value.Struct(fields), j + 1))
+        }
+        // an array
+        let n = self.length(end, MAX_ARRAY)?
+        let after = type_end(s, i, 0, 0)
+        if s[i + 1] == '{' {
+            self.align(8, end)?
+            let stop = self.at + n
+            if stop > end {
+                return Err("cut short")
+            }
+            let k = s[i + 2:i + 3]
+            let w = s[i + 3:after - 1]
+            var es: [(Value, Value)] = []
+            while self.at < stop {
+                self.align(8, stop)?
+                let (a, _) = self.value(s, i + 2, stop, depth + 1)?
+                let (b, _) = self.value(s, i + 3, stop, depth + 1)?
+                es.push((a, b))
+            }
+            return Ok((Value.Dict(k, w, es), after))
+        }
+        let e = s[i + 1:after]
+        self.align(align_of(s[i + 1]), end)?
+        let stop = self.at + n
+        if stop > end {
+            return Err("cut short")
+        }
+        if e == "y" {
+            let b = self.b[self.at:stop]
+            self.at = stop
+            return Ok((Value.Bytes(b), after))
+        }
+        var xs: [Value] = []
+        while self.at < stop {
+            let (x, _) = self.value(s, i + 1, stop, depth + 1)?
+            xs.push(x)
+        }
+        return Ok((Value.Array(e, xs), after))
+    }
+}
+
+// Four bytes at `p` of `b` as a `uint32` of the byte order.
+fun u32_of(b: [uint8], p: int, big: bool) -> uint32 {
+    if big {
+        return ((b[p] as uint32) << 24) | ((b[p + 1] as uint32) << 16) | ((b[p + 2] as uint32) << 8) | (b[p + 3] as uint32)
+    }
+    return (b[p] as uint32) | ((b[p + 1] as uint32) << 8) | ((b[p + 2] as uint32) << 16) | ((b[p + 3] as uint32) << 24)
+}
+
+// The values of the signature `sig` marshalled in `b` from its start, in the
+// byte order given (`big`: big-endian): `marshal`'s inverse. Every byte must
+// be read.
+#test("su", [2u8, 0u8, 0u8, 0u8, 97u8, 98u8, 0u8, 0u8, 7u8, 0u8, 0u8, 0u8], false)[Ok([Value.Str("ab"), Value.Uint32(7u32)])]
+#test("u", [0u8, 0u8, 0u8, 7u8], true)[Ok([Value.Uint32(7u32)])]
+#test("u", [0u8, 0u8, 7u8], false)[Err(DbusError.Malformed("cut short"))]
+#test("s", [255u8, 255u8, 255u8, 127u8, 97u8], false)[Err(DbusError.Malformed("a length of 2147483647 bytes, past the limit of 134217728"))]
+#test("b", [2u8, 0u8, 0u8, 0u8], false)[Err(DbusError.Malformed("a boolean of 2"))]
+#test("y", [1u8, 2u8], false)[Err(DbusError.Malformed("1 bytes past the values"))]
+#test("a", [], false)[Err(DbusError.Malformed("an invalid signature 'a'"))]
+pub fun unmarshal(sig: str, b: [uint8], big: bool) -> Result<[Value], DbusError> {
+    if !valid_signature(sig) {
+        return Err(DbusError.Malformed(f"an invalid signature '{sig}'"))
+    }
+    var r = Unwire { b: b, at: 0, big: big }
+    let vs = body_values(r, sig, b.len())?
+    return Ok(vs)
+}
+
+// The values of `sig` read by `r` up to `end`, which they must reach.
+fun body_values(r: Unwire, sig: str, end: int) -> Result<[Value], DbusError> {
+    var rd = r
+    var vs: [Value] = []
+    var i = 0
+    while i < sig.len() {
+        match rd.value(sig, i, end, 0) {
+            Ok((v, next)) => {
+                vs.push(v)
+                i = next
+            }
+            Err(why) => { return Err(DbusError.Malformed(why)) }
+        }
+    }
+    if rd.at != end {
+        return Err(DbusError.Malformed(f"{end - rd.at} bytes past the values"))
+    }
+    return Ok(vs)
+}
+
+// --- messages ----------------------------------------------------------------------
+
+// What a message is.
+#derive(Eq)
+pub enum MessageKind {
+    Call
+    Return
+    Error
+    Signal
+}
+
+// A message: its kind, flags and serial, its header fields ("" or 0 where
+// absent) and its body. `signature` is the body's (`encode` writes the
+// body's own).
+#derive(Eq)
+pub struct Message {
+    kind: MessageKind,
+    flags: uint8,
+    serial: uint32,
+    path: str,
+    interface: str,
+    member: str,
+    error_name: str,
+    reply_serial: uint32,
+    destination: str,
+    sender: str,
+    signature: str,
+    body: [Value],
+}
+
+fun blank(kind: MessageKind) -> Message {
+    return Message { kind: kind, flags: 0u8, serial: 0u32, path: "", interface: "", member: "", error_name: "",
+                     reply_serial: 0u32, destination: "", sender: "", signature: "", body: [] }
+}
+
+// A method call of `member` of `interface` on the object `path` of the
+// peer `destination` (a bus name; "" on a connection without a bus).
+pub fun method_call(destination: str, path: str, interface: str, member: str, args: [Value]) -> Message {
+    var m = blank(MessageKind.Call)
+    m.destination = destination
+    m.path = path
+    m.interface = interface
+    m.member = member
+    m.body = args
+    m.signature = signature_of(args)
+    return m
+}
+
+// A signal `member` of `interface` from the object `path`, to whoever
+// subscribed to it.
+pub fun signal(path: str, interface: str, member: str, args: [Value]) -> Message {
+    var m = blank(MessageKind.Signal)
+    m.path = path
+    m.interface = interface
+    m.member = member
+    m.body = args
+    m.signature = signature_of(args)
+    return m
+}
+
+impl Message {
+    // The return of this method call, carrying `args`.
+    fun reply(self, args: [Value]) -> Message {
+        var m = blank(MessageKind.Return)
+        m.reply_serial = self.serial
+        m.destination = self.sender
+        m.body = args
+        m.signature = signature_of(args)
+        return m
+    }
+
+    // The error `name` replied to this method call, with the text `text`.
+    fun error(self, name: str, text: str) -> Message {
+        var m = blank(MessageKind.Error)
+        m.reply_serial = self.serial
+        m.destination = self.sender
+        m.error_name = name
+        m.body = [Value.Str(text)]
+        m.signature = "s"
+        return m
+    }
+
+    // The `i`th value of the body.
+    fun arg(self, i: int) -> Option<Value> {
+        if i < 0 || i >= self.body.len() {
+            return None
+        }
+        return Some(self.body[i])
+    }
+
+    // Whether this is a method call whose sender waits for a reply.
+    fun expects_reply(self) -> bool {
+        return self.kind == MessageKind.Call && (self.flags & NO_REPLY_EXPECTED) == 0u8
+    }
+
+    // An error's text: its first value when that is a string.
+    fun error_text(self) -> str {
+        if self.body.len() > 0 {
+            return self.body[0].as_str().unwrap_or("")
+        }
+        return ""
+    }
+}
+
+fun kind_code(k: MessageKind) -> uint8 {
+    return match k {
+        Call => 1u8
+        Return => 2u8
+        Error => 3u8
+        Signal => 4u8
+    }
+}
+
+
+// What `m` lacks or has wrong to be sent, or "".
+fun header_problem(m: Message) -> str {
+    if m.serial == 0u32 {
+        return "a serial of 0"
+    }
+    if m.path != "" && !valid_path(m.path) {
+        return f"'{m.path}' is no object path"
+    }
+    if m.interface != "" && !valid_interface(m.interface) {
+        return f"'{m.interface}' is no interface name"
+    }
+    if m.member != "" && !valid_member(m.member) {
+        return f"'{m.member}' is no member name"
+    }
+    if m.error_name != "" && !valid_interface(m.error_name) {
+        return f"'{m.error_name}' is no error name"
+    }
+    if m.destination != "" && !valid_bus_name(m.destination) {
+        return f"'{m.destination}' is no bus name"
+    }
+    if m.sender != "" && !valid_bus_name(m.sender) {
+        return f"'{m.sender}' is no bus name"
+    }
+    if m.kind == MessageKind.Call && (m.path == "" || m.member == "") {
+        return "a method call without its path or member"
+    }
+    if m.kind == MessageKind.Signal && (m.path == "" || m.interface == "" || m.member == "") {
+        return "a signal without its path, interface or member"
+    }
+    if m.kind == MessageKind.Error && m.error_name == "" {
+        return "an error without its name"
+    }
+    if (m.kind == MessageKind.Return || m.kind == MessageKind.Error) && m.reply_serial == 0u32 {
+        return "a reply without the serial it replies to"
+    }
+    return ""
+}
+
+// The bytes of `m` (little-endian), its serial `m.serial` (not 0), its
+// signature its body's. `Invalid` for a message the protocol can't carry:
+// an invalid name or path, a field its kind needs missing, a value that
+// doesn't match its array's signature, more than `MAX_MESSAGE` bytes.
+pub fun encode(m: Message) -> Result<[uint8], DbusError> {
+    let problem = header_problem(m)
+    if problem != "" {
+        return Err(DbusError.Invalid(problem))
+    }
+    let sig = signature_of(m.body)
+    if !valid_signature(sig) {
+        return Err(DbusError.Invalid(f"a body of signature '{sig}'"))
+    }
+    var w = Wire { out: [] }
+    w.u8('l' as uint8)
+    w.u8(kind_code(m.kind))
+    w.u8(m.flags)
+    w.u8(1u8)
+    w.u32(0u32)
+    w.u32(m.serial)
+    w.u32(0u32)
+    if m.path != "" { w.field(1, Value.Path(m.path)) }
+    if m.interface != "" { w.field(2, Value.Str(m.interface)) }
+    if m.member != "" { w.field(3, Value.Str(m.member)) }
+    if m.error_name != "" { w.field(4, Value.Str(m.error_name)) }
+    if m.reply_serial != 0u32 { w.field(5, Value.Uint32(m.reply_serial)) }
+    if m.destination != "" { w.field(6, Value.Str(m.destination)) }
+    if m.sender != "" { w.field(7, Value.Str(m.sender)) }
+    if sig != "" { w.field(8, Value.Signature(sig)) }
+    w.set_u32(12, (w.out.len() - 16) as uint32)
+    w.pad(8)
+    let body_at = w.out.len()
+    for v in m.body {
+        match w.value(v, 0) {
+            Ok(()) => {}
+            Err(why) => { return Err(DbusError.Invalid(why)) }
+        }
+    }
+    if w.out.len() > MAX_MESSAGE {
+        return Err(DbusError.Invalid(f"a message of {w.out.len()} bytes, past the limit of {MAX_MESSAGE}"))
+    }
+    w.set_u32(4, (w.out.len() - body_at) as uint32)
+    return Ok(w.out)
+}
+
+// The length of the message that starts at `b[at]`, once its first 16 bytes
+// are there: 0 before. `Malformed` for a byte order, a version or a length
+// that is no D-Bus message's.
+fun length_at(b: [uint8], at: int) -> Result<int, DbusError> {
+    if b.len() - at < 16 {
+        return Ok(0)
+    }
+    let order = b[at]
+    if order != 'l' && order != 'B' {
+        return Err(DbusError.Malformed(f"the byte order {order}"))
+    }
+    if b[at + 3] != 1u8 {
+        return Err(DbusError.Malformed(f"the protocol version {b[at + 3]}"))
+    }
+    let big = order == 'B'
+    let body = u32_of(b, at + 4, big) as int64
+    let fields = u32_of(b, at + 12, big) as int64
+    if fields > MAX_ARRAY as int64 {
+        return Err(DbusError.Malformed(f"header fields of {fields} bytes"))
+    }
+    let total = (16i64 + fields + 7i64) / 8i64 * 8i64 + body
+    if total > MAX_MESSAGE as int64 {
+        return Err(DbusError.Malformed(f"a message of {total} bytes, past the limit of {MAX_MESSAGE}"))
+    }
+    return Ok(total as int)
+}
+
+// The length of the message that starts `b`, once its first 16 bytes are
+// there (0 before), so a reader knows how much to wait for; `Malformed`
+// for a header no message has, a length past `MAX_MESSAGE` among them.
+#test([108u8, 1u8, 0u8, 1u8, 0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 9u8, 0u8, 0u8, 0u8])[Ok(32)]
+#test([108u8, 1u8])[Ok(0)]
+#test([120u8, 1u8, 0u8, 1u8, 0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 9u8, 0u8, 0u8, 0u8])[Err(DbusError.Malformed("the byte order 120"))]
+#test([108u8, 1u8, 0u8, 1u8, 0u8, 0u8, 0u8, 255u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8])[Err(DbusError.Malformed("a message of 4278190096 bytes, past the limit of 134217728"))]
+pub fun message_length(b: [uint8]) -> Result<int, DbusError> {
+    return length_at(b, 0)
+}
+
+// The message in `b`, all of it: the inverse of `encode`, of either byte
+// order. `Malformed` for anything that isn't exactly one message: a byte
+// order, version or type unknown, a length past the limits or past the
+// bytes, a header field of the wrong type, a field its kind needs
+// missing, an invalid signature, values nested too deeply, a body that
+// doesn't fill its length.
+pub fun decode(b: [uint8]) -> Result<Message, DbusError> {
+    let n = length_at(b, 0)?
+    if n == 0 || b.len() < n {
+        return Err(DbusError.Malformed("cut short"))
+    }
+    if b.len() > n {
+        return Err(DbusError.Malformed(f"{b.len() - n} bytes past the message"))
+    }
+    let big = b[0] == 'B'
+    var m = match b[1] {
+        1u8 => blank(MessageKind.Call)
+        2u8 => blank(MessageKind.Return)
+        3u8 => blank(MessageKind.Error)
+        4u8 => blank(MessageKind.Signal)
+        _ => { return Err(DbusError.Malformed(f"the message type {b[1]}")) }
+    }
+    m.flags = b[2]
+    m.serial = u32_of(b, 8, big)
+    if m.serial == 0u32 {
+        return Err(DbusError.Malformed("a serial of 0"))
+    }
+    let fields_end = 16 + (u32_of(b, 12, big) as int)
+    var r = Unwire { b: b, at: 12, big: big }
+    let fields = match r.value("a(yv)", 0, fields_end, 0) {
+        Ok((v, _)) => v.items().unwrap_or([])
+        Err(why) => { return Err(DbusError.Malformed(why)) }
+    }
+    if r.at != fields_end {
+        return Err(DbusError.Malformed("header fields past their length"))
+    }
+    for f in fields {
+        let parts = f.items().unwrap_or([])
+        let code = parts[0].as_int().unwrap_or(0i64)
+        let v = parts[1].inner()
+        let ok = match code {
+            1i64 => take_text(v, "o")
+            2i64 => take_text(v, "s")
+            3i64 => take_text(v, "s")
+            4i64 => take_text(v, "s")
+            5i64 => take_text(v, "u")
+            6i64 => take_text(v, "s")
+            7i64 => take_text(v, "s")
+            8i64 => take_text(v, "g")
+            9i64 => take_text(v, "u")
+            _ => true
+        }
+        if !ok {
+            return Err(DbusError.Malformed(f"the header field {code} of type '{v.signature()}'"))
+        }
+        let text = v.as_str().unwrap_or("")
+        if code == 1i64 { m.path = text }
+        if code == 2i64 { m.interface = text }
+        if code == 3i64 { m.member = text }
+        if code == 4i64 { m.error_name = text }
+        if code == 5i64 { m.reply_serial = v.as_int().unwrap_or(0i64) as uint32 }
+        if code == 6i64 { m.destination = text }
+        if code == 7i64 { m.sender = text }
+        if code == 8i64 { m.signature = text }
+    }
+    match r.align(8, n) {
+        Ok(()) => {}
+        Err(why) => { return Err(DbusError.Malformed(why)) }
+    }
+    m.body = body_values(r, m.signature, n)?
+    let problem = header_problem(m)
+    if problem != "" {
+        return Err(DbusError.Malformed(problem))
+    }
+    return Ok(m)
+}
+
+// Whether the header field `v` has the signature `want`.
+fun take_text(v: Value, want: str) -> bool {
+    return v.signature() == want
+}
+
+// --- addresses -----------------------------------------------------------------------
+
+// A bus's socket: a path in the file system, or Linux's abstract name
+// (a path starting with NUL, as std.net takes it), and the server's GUID
+// if the address names one.
+#derive(Eq)
+pub struct BusAddress {
+    path: str,
+    guid: str,
+}
+
+// The sockets an address names, in the order to try them (`;` separates
+// addresses): `unix:path=…` and `unix:abstract=…`, their values
+// `%`-escaped. Transports this module can't use (`tcp:`, `autolaunch:`,
+// …) are left out; `Address` when none is left.
+#test("unix:path=/run/user/1000/bus")[Ok([BusAddress { path: "/run/user/1000/bus", guid: "" }])]
+#test("unix:abstract=/tmp/dbus-x,guid=0123;tcp:host=h")[Ok([BusAddress { path: "\0/tmp/dbus-x", guid: "0123" }])]
+#test("unix:path=/a%20b")[Ok([BusAddress { path: "/a b", guid: "" }])]
+#test("tcp:host=localhost,port=1")[Err(DbusError.Address("no unix:path or unix:abstract in 'tcp:host=localhost,port=1'"))]
+#test("unix:path=/a%2")[Err(DbusError.Address("no unix:path or unix:abstract in 'unix:path=/a%2'"))]
+pub fun parse_address(s: str) -> Result<[BusAddress], DbusError> {
+    var out: [BusAddress] = []
+    for one in s.split(";") {
+        let Some(colon) = one.find(":") else { continue }
+        if one[:colon] != "unix" {
+            continue
+        }
+        var path = ""
+        var guid = ""
+        var good = true
+        for kv in one[colon + 1:].split(",") {
+            let Some(eq) = kv.find("=") else {
+                good = false
+                continue
+            }
+            let Some(value) = unescape(kv[eq + 1:]) else {
+                good = false
+                continue
+            }
+            let key = kv[:eq]
+            if key == "path" {
+                path = value
+            } else if key == "abstract" {
+                path = "\0" + value
+            } else if key == "guid" {
+                guid = value
+            }
+        }
+        if good && path.len() > 0 {
+            out.push(BusAddress { path: path, guid: guid })
+        }
+    }
+    if out.len() == 0 {
+        return Err(DbusError.Address(f"no unix:path or unix:abstract in '{s}'"))
+    }
+    return Ok(out)
+}
+
+// An address's value with its `%xx` escapes decoded; `None` for a broken
+// escape. (std.url's `percent_decode` reads `+` too, which D-Bus doesn't
+// mean.)
+#test("a%2fb")[Some("a/b")]
+#test("a%2")[None]
+fun unescape(s: str) -> Option<str> {
+    if !s.contains("%") {
+        return Some(s)
+    }
+    var out: [uint8] = []
+    var i = 0
+    while i < s.len() {
+        if s[i] == '%' {
+            if i + 2 >= s.len() {
+                return None
+            }
+            let hi = hex_digit(s[i + 1])
+            let lo = hex_digit(s[i + 2])
+            if hi < 0 || lo < 0 {
+                return None
+            }
+            out.push((hi * 16 + lo) as uint8)
+            i += 3
+        } else {
+            out.push(s[i])
+            i += 1
+        }
+    }
+    return Some(bytes_m.to_str(out))
+}
+
+fun hex_digit(c: uint8) -> int {
+    if c >= '0' && c <= '9' {
+        return (c - '0') as int
+    }
+    if c >= 'a' && c <= 'f' {
+        return (c - 'a') as int + 10
+    }
+    if c >= 'A' && c <= 'F' {
+        return (c - 'A') as int + 10
+    }
+    return -1
+}
+
+// The session bus's address: `DBUS_SESSION_BUS_ADDRESS`, else the bus at
+// `$XDG_RUNTIME_DIR/bus` (where systemd's user session puts it).
+pub fun session_address() -> Result<str, DbusError> {
+    match process.env("DBUS_SESSION_BUS_ADDRESS") {
+        Some(a) => { if a.len() > 0 { return Ok(a) } }
+        None => {}
+    }
+    match process.env("XDG_RUNTIME_DIR") {
+        Some(d) => {
+            if d.len() > 0 && fs.exists(d + "/bus") {
+                return Ok("unix:path=" + d + "/bus")
+            }
+        }
+        None => {}
+    }
+    return Err(DbusError.Address("DBUS_SESSION_BUS_ADDRESS is not set and there is no $XDG_RUNTIME_DIR/bus"))
+}
+
+// The system bus's address: `DBUS_SYSTEM_BUS_ADDRESS`, else the standard
+// socket.
+pub fun system_address() -> str {
+    match process.env("DBUS_SYSTEM_BUS_ADDRESS") {
+        Some(a) => { if a.len() > 0 { return a } }
+        None => {}
+    }
+    return "unix:path=/var/run/dbus/system_bus_socket"
+}
+
+// --- serving objects -------------------------------------------------------------------
+
+// A method's description: its name, its arguments' signature, its result's.
+#derive(Eq)
+pub struct MethodInfo {
+    name: str,
+    args: str,
+    result: str,
+}
+
+// A property's description: its name, its signature, whether it may be set.
+#derive(Eq)
+pub struct PropertyInfo {
+    name: str,
+    signature: str,
+    writable: bool,
+}
+
+// A signal's description: its name and its values' signature.
+#derive(Eq)
+pub struct SignalInfo {
+    name: str,
+    signature: str,
+}
+
+// An interface an exported object serves: what introspection shows, and
+// what calls and properties are checked against before its handler sees
+// them. Built with `interface(name)` and its methods.
+#derive(Eq)
+pub struct Interface {
+    name: str,
+    methods: [MethodInfo],
+    properties: [PropertyInfo],
+    signals: [SignalInfo],
+}
+
+// An interface without members yet: `interface("org.example.Counter")
+// .method("Add", "i", "i").property("Count", "i")`.
+pub fun interface(name: str) -> Interface {
+    return Interface { name: name, methods: [], properties: [], signals: [] }
+}
+
+impl Interface {
+    // With the method `name`, taking `args` and giving `result` (signatures).
+    fun method(self, name: str, args: str, result: str) -> Interface {
+        var i = self
+        i.methods.push(MethodInfo { name: name, args: args, result: result })
+        return i
+    }
+
+    // With the read-only property `name` of the signature `signature`.
+    fun property(self, name: str, signature: str) -> Interface {
+        var i = self
+        i.properties.push(PropertyInfo { name: name, signature: signature, writable: false })
+        return i
+    }
+
+    // With the property `name`, which `Properties.Set` may set.
+    fun writable_property(self, name: str, signature: str) -> Interface {
+        var i = self
+        i.properties.push(PropertyInfo { name: name, signature: signature, writable: true })
+        return i
+    }
+
+    // With the signal `name`, carrying values of `signature`.
+    fun signal(self, name: str, signature: str) -> Interface {
+        var i = self
+        i.signals.push(SignalInfo { name: name, signature: signature })
+        return i
+    }
+
+    fun method_named(self, name: str) -> Option<MethodInfo> {
+        for m in self.methods {
+            if m.name == name {
+                return Some(m)
+            }
+        }
+        return None
+    }
+
+    fun property_named(self, name: str) -> Option<PropertyInfo> {
+        for p in self.properties {
+            if p.name == name {
+                return Some(p)
+            }
+        }
+        return None
+    }
+
+    // What makes it no interface to export, or "".
+    fun problem(self) -> str {
+        if !valid_interface(self.name) {
+            return f"'{self.name}' is no interface name"
+        }
+        for m in self.methods {
+            if !valid_member(m.name) || !valid_signature(m.args) || !valid_signature(m.result) {
+                return f"the method '{m.name}' ({m.args}) -> ({m.result}) of {self.name}"
+            }
+        }
+        for p in self.properties {
+            if !valid_member(p.name) || !single_type(p.signature) {
+                return f"the property '{p.name}' of '{p.signature}' of {self.name}"
+            }
+        }
+        for s in self.signals {
+            if !valid_member(s.name) || !valid_signature(s.signature) {
+                return f"the signal '{s.name}' ({s.signature}) of {self.name}"
+            }
+        }
+        return ""
+    }
+}
+
+// What an exported object's handler is asked.
+pub enum Request {
+    // a method call of one of its interfaces, its arguments checked against
+    // the method's signature
+    Call(Message)
+    // a property's value: the object's path, the interface, the property
+    Get(str, str, str)
+    // a property set: the path, the interface, the property, the value (of
+    // the property's signature)
+    Set(str, str, str, Value)
+}
+
+// A handler's answer.
+pub enum Reply {
+    // the method's results (a `Get`'s: the property's value; a `Set`'s:
+    // none)
+    Return([Value])
+    // an error's name and its text
+    Error(str, str)
+}
+
+// The answer `org.freedesktop.DBus.Error.Failed` with the text `text`.
+pub fun failed(text: str) -> Reply {
+    return Reply.Error(ERROR_FAILED, text)
+}
+
+// An object a connection serves.
+struct Exported {
+    path: str,
+    // every path below `path` too
+    tree: bool,
+    interfaces: [Interface],
+    handler: async (Request) -> Reply,
+}
+
+impl Exported {
+    fun interface_named(self, name: str) -> Option<Interface> {
+        for i in self.interfaces {
+            if i.name == name {
+                return Some(i)
+            }
+        }
+        return None
+    }
+}
+
+// --- signals ---------------------------------------------------------------------------
+
+// Which signals a subscription takes: every field "" matches anything.
+// Built with `rule()` and its methods; its `text()` is the bus's match rule.
+#derive(Eq)
+pub struct Rule {
+    sender: str,
+    path: str,
+    path_namespace: str,
+    interface: str,
+    member: str,
+    arg0: str,
+}
+
+// Every signal.
+pub fun rule() -> Rule {
+    return Rule { sender: "", path: "", path_namespace: "", interface: "", member: "", arg0: "" }
+}
+
+impl Rule {
+    // From the bus name `s` (a well-known name is followed to its owner).
+    fun sender(self, s: str) -> Rule {
+        var r = self
+        r.sender = s
+        return r
+    }
+
+    // From the object `p`.
+    fun path(self, p: str) -> Rule {
+        var r = self
+        r.path = p
+        return r
+    }
+
+    // From `p` or an object below it.
+    fun path_namespace(self, p: str) -> Rule {
+        var r = self
+        r.path_namespace = p
+        return r
+    }
+
+    // Of the interface `i`.
+    fun interface(self, i: str) -> Rule {
+        var r = self
+        r.interface = i
+        return r
+    }
+
+    // Named `m`.
+    fun member(self, m: str) -> Rule {
+        var r = self
+        r.member = m
+        return r
+    }
+
+    // Whose first value is the string `s`.
+    fun arg0(self, s: str) -> Rule {
+        var r = self
+        r.arg0 = s
+        return r
+    }
+
+    // The bus's match rule: `type='signal',interface='…',…`.
+    #test(rule().interface("org.a11y.atspi.Event.Object").member("StateChanged"))["type='signal',interface='org.a11y.atspi.Event.Object',member='StateChanged'"]
+    #test(rule().arg0("it's"))["type='signal',arg0='it'\\''s'"]
+    fun text(self) -> str {
+        var t = "type='signal'"
+        t = t + rule_part("sender", self.sender)
+        t = t + rule_part("path", self.path)
+        t = t + rule_part("path_namespace", self.path_namespace)
+        t = t + rule_part("interface", self.interface)
+        t = t + rule_part("member", self.member)
+        t = t + rule_part("arg0", self.arg0)
+        return t
+    }
+
+    // Whether the signal `m` matches, its sender compared with `owner` (the
+    // unique name the rule's sender had when subscribed; "" not to compare).
+    fun matches(self, m: Message, owner: str) -> bool {
+        if m.kind != MessageKind.Signal {
+            return false
+        }
+        if owner != "" && m.sender != owner {
+            return false
+        }
+        if self.path != "" && m.path != self.path {
+            return false
+        }
+        if self.path_namespace != "" && !in_namespace(m.path, self.path_namespace) {
+            return false
+        }
+        if self.interface != "" && m.interface != self.interface {
+            return false
+        }
+        if self.member != "" && m.member != self.member {
+            return false
+        }
+        if self.arg0 != "" {
+            let first = match m.arg(0) {
+                Some(v) => match v {
+                    Str(s) => s
+                    _ => ""
+                }
+                None => ""
+            }
+            if first != self.arg0 {
+                return false
+            }
+        }
+        return true
+    }
+}
+
+fun rule_part(key: str, value: str) -> str {
+    if value == "" {
+        return ""
+    }
+    return "," + key + "='" + value.replace("'", "'\\''") + "'"
+}
+
+// Whether `path` is `ns` or below it.
+#test("/a/b", "/a")[true]
+#test("/ab", "/a")[false]
+#test("/x", "/")[true]
+fun in_namespace(path: str, ns: str) -> bool {
+    if ns == "/" || path == ns {
+        return true
+    }
+    return path.starts_with(ns + "/")
+}
+
+// The signals a `subscribe` takes, as they come: `next()` waits for the
+// next one.
+pub struct Subscription {
+    id: int,
+    rule: Rule,
+    queue: task.Channel<Message>,
+}
+
+impl Subscription {
+    // The next signal, waiting for it; `None` once the connection ended or
+    // the subscription was dropped.
+    async fun next(self) -> Option<Message> {
+        return await self.queue.recv()
+    }
+
+    // `next`, waiting at most `ms` milliseconds.
+    async fun next_timeout(self, ms: int) -> Option<Message> {
+        return match await self.queue.recv_timeout(ms) {
+            Ok(m) => Some(m)
+            Err(_) => None
+        }
+    }
+}
+
+// --- the connection ------------------------------------------------------------------
+
+// What `request_name` got.
+#derive(Eq)
+pub enum NameReply {
+    PrimaryOwner
+    InQueue
+    Exists
+    AlreadyOwner
+}
+
+// A subscription the connection task delivers to.
+struct Sub {
+    id: int,
+    rule: Rule,
+    owner: str,
+    queue: task.Channel<Message>,
+}
+
+// The connection's state, which its task and its callers share.
+actor Core {
+    serial: uint32,
+    pending: [uint32: task.Channel<Result<Message, DbusError>>],
+    objects: [Exported],
+    subs: [Sub],
+    next_sub: int,
+    closing: bool,
+    ended: bool,
+    // whether it ended because `close` asked
+    asked: bool,
+    why: DbusError,
+    dropped: int,
+}
+
+impl Core {
+    // A serial nobody used, never 0.
+    fun next_serial(var self) -> uint32 {
+        self.serial = self.serial.wrapping_add(1u32)
+        if self.serial == 0u32 {
+            self.serial = 1u32
+        }
+        return self.serial
+    }
+
+    // The reply to `serial` to go to `ch`: false once the connection ended.
+    fun expect(var self, serial: uint32, ch: task.Channel<Result<Message, DbusError>>) -> bool {
+        if self.ended {
+            return false
+        }
+        self.pending[serial] = ch
+        return true
+    }
+
+    // Where the reply to `serial` goes, taken out (a reply nobody waits for
+    // any more: none).
+    fun take(var self, serial: uint32) -> Option<task.Channel<Result<Message, DbusError>>> {
+        let ch = self.pending.get(serial)
+        if ch.is_some() {
+            self.pending.remove(serial)
+        }
+        return ch
+    }
+
+    fun export(var self, e: Exported) {
+        var kept: [Exported] = []
+        for o in self.objects {
+            if o.path != e.path {
+                kept.push(o)
+            }
+        }
+        kept.push(e)
+        self.objects = kept
+    }
+
+    fun unexport(var self, path: str) -> bool {
+        var kept: [Exported] = []
+        for o in self.objects {
+            if o.path != path {
+                kept.push(o)
+            }
+        }
+        let gone = kept.len() < self.objects.len()
+        self.objects = kept
+        return gone
+    }
+
+    // The object at `path`: exported there, or a tree's above it (the
+    // nearest).
+    fun object_at(self, path: str) -> Option<Exported> {
+        var best: Option<Exported> = None
+        var best_len = -1
+        for o in self.objects {
+            if o.path == path {
+                return Some(o)
+            }
+            if o.tree && in_namespace(path, o.path) && o.path.len() > best_len {
+                best = Some(o)
+                best_len = o.path.len()
+            }
+        }
+        return best
+    }
+
+    // The names of the nodes right below `path` that lead to an exported
+    // object, sorted.
+    fun children(self, path: str) -> [str] {
+        var names: [str] = []
+        let prefix = if path == "/" { "/" } else { path + "/" }
+        for o in self.objects {
+            if o.path.len() > prefix.len() && o.path.starts_with(prefix) {
+                let rest = o.path[prefix.len():]
+                let name = match rest.find("/") {
+                    Some(k) => rest[:k]
+                    None => rest
+                }
+                if !names.contains(name) {
+                    names.push(name)
+                }
+            }
+        }
+        names.sort()
+        return names
+    }
+
+    fun add_sub(var self, rule: Rule, owner: str, queue: task.Channel<Message>) -> int {
+        self.next_sub += 1
+        self.subs.push(Sub { id: self.next_sub, rule: rule, owner: owner, queue: queue })
+        return self.next_sub
+    }
+
+    fun drop_sub(var self, id: int) -> bool {
+        var kept: [Sub] = []
+        for s in self.subs {
+            if s.id != id {
+                kept.push(s)
+            }
+        }
+        let gone = kept.len() < self.subs.len()
+        self.subs = kept
+        return gone
+    }
+
+    // The queues of the subscriptions the signal `m` matches.
+    fun subscribers(self, m: Message) -> [task.Channel<Message>] {
+        var out: [task.Channel<Message>] = []
+        for s in self.subs {
+            if s.rule.matches(m, s.owner) {
+                out.push(s.queue)
+            }
+        }
+        return out
+    }
+
+    fun note_dropped(var self) {
+        self.dropped += 1
+    }
+
+    fun dropped_count(self) -> int {
+        return self.dropped
+    }
+
+    fun close_asked(var self) {
+        self.closing = true
+    }
+
+    // Whether the connection ended because `close` asked, rather than the
+    // peer or the bytes it sent.
+    fun ended_by_close(self) -> bool {
+        return self.asked
+    }
+
+    // Why the connection ended, or None while it runs.
+    fun ending(self) -> Option<DbusError> {
+        if self.ended {
+            return Some(self.why)
+        }
+        return None
+    }
+
+    // The connection ended for `why`: the calls waiting and the
+    // subscriptions, taken out, to be told.
+    fun end(var self, why: DbusError) -> ([task.Channel<Result<Message, DbusError>>], [task.Channel<Message>]) {
+        self.ended = true
+        self.asked = self.closing && why == DbusError.Closed
+        self.why = why
+        var calls: [task.Channel<Result<Message, DbusError>>] = []
+        for (_, ch) in self.pending.items() {
+            calls.push(ch)
+        }
+        self.pending = [:]
+        var queues: [task.Channel<Message>] = []
+        for s in self.subs {
+            queues.push(s.queue)
+        }
+        self.subs = []
+        return (calls, queues)
+    }
+}
+
+// A connection to a bus (or a peer): made by `connect`, `session` or
+// `system`, already authenticated and named (`unique_name()`). Run its task,
+// `bus.run()`, while you use it: the task reads every message, so a call
+// gets its reply, a subscription its signals and an exported object its
+// calls only while it runs. Copies are the same connection.
+pub struct Bus {
+    core: Core,
+    stream: UnixStream,
+    out: task.Channel<[uint8]>,
+    name: str,
+    guid: str,
+    // bytes read during `Hello` past its reply
+    rest: [uint8],
+}
+
+// A connection to the bus at `address` (`unix:path=…`, `unix:abstract=…`,
+// several separated by `;`, tried in turn): authenticated (`AUTH EXTERNAL`
+// with the process's uid) and named by `Hello`, within `timeout_ms`
+// milliseconds. `Unsupported` on Windows and wasm32.
+pub async fun connect(address: str, timeout_ms: int = 25000) -> Result<Bus, DbusError> {
+    if TARGET == "x86_64-windows" || TARGET == "wasm32-wasi" {
+        return Err(DbusError.Unsupported(f"D-Bus on {TARGET} (no Unix sockets)"))
+    }
+    let addrs = parse_address(address)?
+    var last = DbusError.Address(address)
+    for a in addrs {
+        match await net.unix_connect_async(a.path) {
+            Ok(s) => { return await handshake(s, timeout_ms) }
+            Err(e) => { last = DbusError.Io(e) }
+        }
+    }
+    return Err(last)
+}
+
+// The session bus (`session_address`).
+pub async fun session(timeout_ms: int = 25000) -> Result<Bus, DbusError> {
+    if TARGET == "x86_64-windows" || TARGET == "wasm32-wasi" {
+        return Err(DbusError.Unsupported(f"D-Bus on {TARGET} (no Unix sockets)"))
+    }
+    let a = session_address()?
+    return await connect(a, timeout_ms)
+}
+
+// The system bus (`system_address`).
+pub async fun system(timeout_ms: int = 25000) -> Result<Bus, DbusError> {
+    return await connect(system_address(), timeout_ms)
+}
+
+// The authentication and `Hello` on `s`, within `ms`; the stream closed if
+// they fail.
+async fun handshake(s: UnixStream, ms: int) -> Result<Bus, DbusError> {
+    let got = await task.timeout(ms, async () => await greet(s))
+    let r = match got {
+        Some(r) => r
+        None => Err(DbusError.TimedOut)
+    }
+    match r {
+        Ok(b) => {}
+        Err(e) => {
+            var st = s
+            let c = st.close()
+        }
+    }
+    return r
+}
+
+// The digits of `s`'s bytes in hexadecimal, as `AUTH EXTERNAL` sends the uid.
+#test("1000")["31303030"]
+fun hex_text(s: str) -> str {
+    let digits = "0123456789abcdef"
+    var sb = StringBuilder()
+    for i in 0..s.len() {
+        let c = s[i] as int
+        sb.append(digits, c / 16, c / 16 + 1)
+        sb.append(digits, c % 16, c % 16 + 1)
+    }
+    return sb.build()
+}
+
+// A line of the authentication from `s`, after the bytes `buf` already
+// read: the line without its `\r\n`, and what was read past it.
+async fun auth_line(s: UnixStream, buf: [uint8]) -> Result<(str, [uint8]), DbusError> {
+    var st = s
+    var b = buf
+    while true {
+        let text = bytes_m.to_str(b)
+        match text.find("\r\n") {
+            Some(k) => { return Ok((text[:k], b[k + 2:])) }
+            None => {}
+        }
+        if b.len() > MAX_AUTH_LINE {
+            return Err(DbusError.Auth("a line longer than 16 KiB"))
+        }
+        let chunk = match await st.read_async(4096) {
+            Ok(c) => c
+            Err(e) => { return Err(DbusError.Io(e)) }
+        }
+        if chunk.len() == 0 {
+            return Err(DbusError.Auth("the bus closed the connection"))
+        }
+        b.extend(chunk)
+    }
+    unreachable()
+}
+
+async fun send_text(s: UnixStream, text: str) -> Result<(), DbusError> {
+    var st = s
+    return match await st.write_async(bytes_m.from_str(text)) {
+        Ok(_) => Ok(())
+        Err(e) => Err(DbusError.Io(e))
+    }
+}
+
+// `AUTH EXTERNAL` (with the uid, or without where there is none: the bus
+// then takes the socket's credentials), `BEGIN`, `Hello`.
+async fun greet(s: UnixStream) -> Result<Bus, DbusError> {
+    let auth = match process.uid() {
+        Some(u) => "AUTH EXTERNAL " + hex_text(f"{u}") + "\r\n"
+        None => "AUTH EXTERNAL\r\n"
+    }
+    (await send_text(s, "\0" + auth))?
+    var (line, rest) = (await auth_line(s, []))?
+    if line == "DATA" {
+        (await send_text(s, "DATA\r\n"))?
+        let (l2, r2) = (await auth_line(s, rest))?
+        line = l2
+        rest = r2
+    }
+    if !line.starts_with("OK ") {
+        return Err(DbusError.Auth(line))
+    }
+    let guid = line[3:]
+    let hello = method_call(BUS_NAME, BUS_PATH, BUS_INTERFACE, "Hello", [])
+    var first = hello
+    first.serial = 1u32
+    var bytes = bytes_m.from_str("BEGIN\r\n")
+    bytes.extend(encode(first)?)
+    var st = s
+    match await st.write_async(bytes) {
+        Ok(_) => {}
+        Err(e) => { return Err(DbusError.Io(e)) }
+    }
+    // the reply to Hello: the messages before it (none, from a bus) dropped
+    var buf = rest
+    while true {
+        let n = length_at(buf, 0)?
+        if n > 0 && buf.len() >= n {
+            let m = decode(buf[:n])?
+            buf = buf[n:]
+            if m.reply_serial == 1u32 && m.kind == MessageKind.Return {
+                let name = match m.arg(0) {
+                    Some(v) => v.as_str().unwrap_or("")
+                    None => ""
+                }
+                let core = Core { serial: 1u32, pending: [:], objects: [], subs: [], next_sub: 0, closing: false,
+                                  ended: false, asked: false, why: DbusError.Closed, dropped: 0 }
+                let out: task.Channel<[uint8]> = task.channel(OUT_QUEUE)
+                return Ok(Bus { core: core, stream: s, out: out, name: name, guid: guid, rest: buf })
+            }
+            if m.reply_serial == 1u32 && m.kind == MessageKind.Error {
+                return Err(DbusError.Remote(m.error_name, m.error_text()))
+            }
+            continue
+        }
+        let chunk = match await st.read_async(READ_CHUNK) {
+            Ok(c) => c
+            Err(e) => { return Err(DbusError.Io(e)) }
+        }
+        if chunk.len() == 0 {
+            return Err(DbusError.Closed)
+        }
+        buf.extend(chunk)
+    }
+    unreachable()
+}
+
+impl Bus {
+    // The connection's unique name on the bus (`:1.42`).
+    fun unique_name(self) -> str {
+        return self.name
+    }
+
+    // The connection's task: reads every message until the connection ends,
+    // replies to their calls, signals to their subscriptions, method calls
+    // to the exported objects (each answered in a task of its own, so a
+    // handler may call out itself). `Ok` once `close` ended it; why it ended
+    // otherwise (`Closed` when the bus went away, `Malformed` when it sent
+    // what is no message, `Io`). It closes the socket when it ends.
+    async fun run(self) -> Result<(), DbusError> {
+        async let writer = write_loop(self)
+        let why = await task.group_with(task.group_options().discard(), async (g: task.Group<()>) => await read_loop(self, g))
+        await self.out.close()
+        await writer
+        var st = self.stream
+        let c = st.close()
+        if await self.core.ended_by_close() {
+            return Ok(())
+        }
+        return Err(why)
+    }
+
+    // The connection ended: nothing more is read, the calls being answered
+    // are answered and what was sent goes out, then `run` shuts the socket
+    // and returns `Ok`. A handler may close its connection too.
+    async fun close(self) {
+        await self.core.close_asked()
+        let r = self.stream.shutdown(Shutdown.Read)
+    }
+
+    // Why the connection ended, or None while it runs.
+    async fun ended(self) -> Option<DbusError> {
+        return await self.core.ending()
+    }
+
+    // How many signals were dropped because their subscription held 1024
+    // not yet taken.
+    async fun dropped_signals(self) -> int {
+        return await self.core.dropped_count()
+    }
+
+    // `m` sent with a new serial, which it gives; no reply waited for.
+    // After the reading ended it still goes out while `run` drains what is
+    // queued (a handler's reply to a call read before); `Closed` once `run`
+    // has returned.
+    async fun send(self, m: Message) -> Result<uint32, DbusError> {
+        var msg = m
+        msg.serial = await self.core.next_serial()
+        let b = encode(msg)?
+        return match await self.out.send(b) {
+            Ok(()) => Ok(msg.serial)
+            Err(_) => Err(DbusError.Closed)
+        }
+    }
+
+    // The method call `m` sent, and its reply, waiting at most `timeout_ms`
+    // milliseconds (negative: as long as it takes): the `Return`, or
+    // `Remote(name, text)` for an error reply, `TimedOut`, `Closed`.
+    async fun call_message(self, m: Message, timeout_ms: int = 25000) -> Result<Message, DbusError> {
+        if m.kind != MessageKind.Call {
+            return Err(DbusError.Invalid("call_message sends method calls"))
+        }
+        var msg = m
+        msg.serial = await self.core.next_serial()
+        let b = encode(msg)?
+        let ch: task.Channel<Result<Message, DbusError>> = task.channel(1)
+        if !(await self.core.expect(msg.serial, ch)) {
+            return Err((await self.core.ending()).unwrap_or(DbusError.Closed))
+        }
+        match await self.out.send(b) {
+            Ok(()) => {}
+            Err(_) => {
+                let gone = await self.core.take(msg.serial)
+                return Err(DbusError.Closed)
+            }
+        }
+        let got = if timeout_ms < 0 {
+            match await ch.recv() {
+                Some(r) => Ok(r)
+                None => Err(task.ChannelError.Closed)
+            }
+        } else {
+            await ch.recv_timeout(timeout_ms)
+        }
+        return match got {
+            Ok(r) => match r {
+                Ok(reply) => reply_result(reply)
+                Err(e) => Err(e)
+            }
+            Err(e) => {
+                let gone = await self.core.take(msg.serial)
+                if e == task.ChannelError.TimedOut { Err(DbusError.TimedOut) } else { Err(DbusError.Closed) }
+            }
+        }
+    }
+
+    // `member` of `interface` called on `path` of `destination` with `args`:
+    // the reply's values.
+    async fun call(self, destination: str, path: str, interface: str, member: str, args: [Value],
+                   timeout_ms: int = 25000) -> Result<[Value], DbusError> {
+        let reply = await self.call_message(method_call(destination, path, interface, member, args), timeout_ms)
+        return match reply {
+            Ok(m) => Ok(m.body)
+            Err(e) => Err(e)
+        }
+    }
+
+    // The signal `member` of `interface` sent from `path` with `args`.
+    async fun emit(self, path: str, interface: str, member: str, args: [Value]) -> Result<(), DbusError> {
+        let sent = (await self.send(signal(path, interface, member, args)))?
+        return Ok(())
+    }
+
+    // `org.freedesktop.DBus.Properties.PropertiesChanged` from `path`:
+    // `changed` with their new values, `invalidated` without.
+    async fun emit_properties_changed(self, path: str, interface: str, changed: [(str, Value)],
+                                      invalidated: [str]) -> Result<(), DbusError> {
+        return await self.emit(path, PROPERTIES, "PropertiesChanged",
+                               [Value.Str(interface), dict_sv(changed), strs(invalidated)])
+    }
+
+    // The object at `path` served by `handler`, with `interfaces` (replacing
+    // what was exported there).
+    async fun export(self, path: str, interfaces: [Interface], handler: async (Request) -> Reply) -> Result<(), DbusError> {
+        return await self.export_at(path, false, interfaces, handler)
+    }
+
+    // `export` for `prefix` and every path below it (one object per element
+    // of a tree, AT-SPI's): the handler reads the path from its request.
+    async fun export_tree(self, prefix: str, interfaces: [Interface], handler: async (Request) -> Reply) -> Result<(), DbusError> {
+        return await self.export_at(prefix, true, interfaces, handler)
+    }
+
+    async fun export_at(self, path: str, tree: bool, interfaces: [Interface], handler: async (Request) -> Reply) -> Result<(), DbusError> {
+        if !valid_path(path) {
+            return Err(DbusError.Invalid(f"'{path}' is no object path"))
+        }
+        for i in interfaces {
+            let p = i.problem()
+            if p != "" {
+                return Err(DbusError.Invalid(p))
+            }
+        }
+        await self.core.export(Exported { path: path, tree: tree, interfaces: interfaces, handler: handler })
+        return Ok(())
+    }
+
+    // The object at `path` no longer served: false if none was.
+    async fun unexport(self, path: str) -> bool {
+        return await self.core.unexport(path)
+    }
+
+    // The signals `r` matches, from now on: the bus is asked to send them
+    // (`AddMatch`), and the subscription's `next()` gives them. A
+    // subscription holds 1024 signals not yet taken; past that, the next
+    // ones are dropped rather than holding up the connection.
+    async fun subscribe(self, r: Rule) -> Result<Subscription, DbusError> {
+        var owner = r.sender
+        if owner != "" && !owner.starts_with(":") && owner != BUS_NAME {
+            owner = match await self.call(BUS_NAME, BUS_PATH, BUS_INTERFACE, "GetNameOwner", [Value.Str(r.sender)]) {
+                Ok(vs) => if vs.len() > 0 { vs[0].as_str().unwrap_or("") } else { "" }
+                Err(_) => ""
+            }
+        }
+        let queue: task.Channel<Message> = task.channel(SUB_QUEUE)
+        let id = await self.core.add_sub(r, owner, queue)
+        match await self.call(BUS_NAME, BUS_PATH, BUS_INTERFACE, "AddMatch", [Value.Str(r.text())]) {
+            Ok(_) => {}
+            Err(e) => {
+                let gone = await self.core.drop_sub(id)
+                await queue.close()
+                return Err(e)
+            }
+        }
+        return Ok(Subscription { id: id, rule: r, queue: queue })
+    }
+
+    // The subscription `s` dropped: its `next()` gives `None` once the
+    // signals it holds are taken, and the bus is told (`RemoveMatch`).
+    async fun unsubscribe(self, s: Subscription) -> Result<(), DbusError> {
+        let gone = await self.core.drop_sub(s.id)
+        await s.queue.close()
+        let r = (await self.call(BUS_NAME, BUS_PATH, BUS_INTERFACE, "RemoveMatch", [Value.Str(s.rule.text())]))?
+        return Ok(())
+    }
+
+    // The well-known name `name` asked for (`flags`: `NAME_ALLOW_REPLACEMENT`,
+    // `NAME_REPLACE_EXISTING`, `NAME_DO_NOT_QUEUE`).
+    async fun request_name(self, name: str, flags: uint32 = 0u32) -> Result<NameReply, DbusError> {
+        let vs = (await self.call(BUS_NAME, BUS_PATH, BUS_INTERFACE, "RequestName", [Value.Str(name), Value.Uint32(flags)]))?
+        let code = if vs.len() > 0 { vs[0].as_int().unwrap_or(0i64) } else { 0i64 }
+        return match code {
+            1i64 => Ok(NameReply.PrimaryOwner)
+            2i64 => Ok(NameReply.InQueue)
+            3i64 => Ok(NameReply.Exists)
+            4i64 => Ok(NameReply.AlreadyOwner)
+            _ => Err(DbusError.Malformed(f"RequestName replied {code}"))
+        }
+    }
+
+    // The well-known name `name` given up.
+    async fun release_name(self, name: str) -> Result<(), DbusError> {
+        let vs = (await self.call(BUS_NAME, BUS_PATH, BUS_INTERFACE, "ReleaseName", [Value.Str(name)]))?
+        return Ok(())
+    }
+
+    // The property `name` of `interface` of the object `path` of
+    // `destination` (`Properties.Get`), its variant opened.
+    async fun get_property(self, destination: str, path: str, interface: str, name: str) -> Result<Value, DbusError> {
+        let vs = (await self.call(destination, path, PROPERTIES, "Get", [Value.Str(interface), Value.Str(name)]))?
+        if vs.len() != 1 {
+            return Err(DbusError.Malformed(f"Properties.Get replied {vs.len()} values"))
+        }
+        return Ok(vs[0].inner())
+    }
+
+    // Every property of `interface` (`Properties.GetAll`): an `a{sv}`, whose
+    // `get(name)` reads one.
+    async fun get_all_properties(self, destination: str, path: str, interface: str) -> Result<Value, DbusError> {
+        let vs = (await self.call(destination, path, PROPERTIES, "GetAll", [Value.Str(interface)]))?
+        if vs.len() != 1 {
+            return Err(DbusError.Malformed(f"Properties.GetAll replied {vs.len()} values"))
+        }
+        return Ok(vs[0])
+    }
+
+    // The property `name` set to `v` (`Properties.Set`).
+    async fun set_property(self, destination: str, path: str, interface: str, name: str, v: Value) -> Result<(), DbusError> {
+        let vs = (await self.call(destination, path, PROPERTIES, "Set", [Value.Str(interface), Value.Str(name), Value.Variant(v)]))?
+        return Ok(())
+    }
+
+    // The object's introspection XML (`Introspectable.Introspect`).
+    async fun introspect(self, destination: str, path: str) -> Result<str, DbusError> {
+        let vs = (await self.call(destination, path, INTROSPECTABLE, "Introspect", []))?
+        if vs.len() != 1 {
+            return Err(DbusError.Malformed(f"Introspect replied {vs.len()} values"))
+        }
+        return Ok(vs[0].as_str().unwrap_or(""))
+    }
+
+    // `Peer.Ping`: whether `destination` answers.
+    async fun ping(self, destination: str) -> Result<(), DbusError> {
+        let vs = (await self.call(destination, "/", PEER, "Ping", []))?
+        return Ok(())
+    }
+}
+
+// A reply message as a call's result: an error reply is `Remote`.
+fun reply_result(reply: Message) -> Result<Message, DbusError> {
+    if reply.kind == MessageKind.Error {
+        return Err(DbusError.Remote(reply.error_name, reply.error_text()))
+    }
+    return Ok(reply)
+}
+
+// The connection's writer: the encoded messages of `out`, in order, until
+// it is closed; after a failed write the rest is dropped. Then the socket
+// is shut both ways, which ends the reader.
+async fun write_loop(bus: Bus) {
+    var st = bus.stream
+    var healthy = true
+    while true {
+        let Some(b) = await bus.out.recv() else { break }
+        if healthy {
+            match await st.write_async(b) {
+                Ok(_) => {}
+                Err(_) => { healthy = false }
+            }
+        }
+    }
+    let r = st.shutdown(Shutdown.Both)
+}
+
+// The connection's reader: messages taken from the socket and dispatched,
+// until it ends; then the calls waiting are told why and the subscriptions
+// closed. Gives why it ended.
+async fun read_loop(bus: Bus, g: task.Group<()>) -> DbusError {
+    var st = bus.stream
+    var buf = bus.rest
+    var why = DbusError.Closed
+    var going = true
+    while going {
+        var at = 0
+        while going {
+            match length_at(buf, at) {
+                Ok(n) => {
+                    if n == 0 || buf.len() - at < n {
+                        break
+                    }
+                    match decode(buf[at:at + n]) {
+                        Ok(m) => { await dispatch(bus, g, m) }
+                        Err(e) => {
+                            why = e
+                            going = false
+                        }
+                    }
+                    at += n
+                }
+                Err(e) => {
+                    why = e
+                    going = false
+                }
+            }
+        }
+        if !going {
+            break
+        }
+        if at > 0 {
+            buf = buf[at:]
+        }
+        match await st.read_async(READ_CHUNK) {
+            Ok(chunk) => {
+                if chunk.len() == 0 {
+                    going = false
+                } else {
+                    buf.extend(chunk)
+                }
+            }
+            Err(e) => {
+                why = DbusError.Io(e)
+                going = false
+            }
+        }
+    }
+    let (calls, queues) = await bus.core.end(why)
+    for ch in calls {
+        let r = await ch.try_send(Err(why))
+    }
+    for q in queues {
+        await q.close()
+    }
+    // the socket shut, so the bus sees the end even while the writer drains
+    let r = st.shutdown(Shutdown.Read)
+    return why
+}
+
+// One message read: a reply to its call, a signal to its subscriptions, a
+// method call to a task of the group that answers it.
+async fun dispatch(bus: Bus, g: task.Group<()>, m: Message) {
+    if m.kind == MessageKind.Return || m.kind == MessageKind.Error {
+        match await bus.core.take(m.reply_serial) {
+            Some(ch) => { let r = await ch.try_send(Ok(m)) }
+            None => {}
+        }
+        return
+    }
+    if m.kind == MessageKind.Signal {
+        let queues = await bus.core.subscribers(m)
+        for q in queues {
+            match await q.try_send(m) {
+                Ok(()) => {}
+                Err(_) => { await bus.core.note_dropped() }
+            }
+        }
+        return
+    }
+    let id = await g.spawn(async () => { await answer(bus, m) })
+}
+
+// The method call `m` answered, if its sender waits for a reply.
+async fun answer(bus: Bus, m: Message) {
+    let reply = await reply_to(bus, m)
+    if !m.expects_reply() {
+        return
+    }
+    match await bus.send(reply) {
+        Ok(_) => {}
+        Err(e) => {
+            // a reply the protocol can't carry (a handler's bad error name,
+            // values that don't fit): the caller gets Failed rather than
+            // waiting for its timeout
+            if e != DbusError.Closed {
+                let r = await bus.send(m.error(ERROR_FAILED, f"the reply couldn't be sent: {e}"))
+            }
+        }
+    }
+}
+
+// The reply to the method call `m`: the standard interfaces' answered here,
+// the rest by the object exported at its path.
+async fun reply_to(bus: Bus, m: Message) -> Message {
+    if m.interface == PEER {
+        if m.member == "Ping" && m.signature == "" {
+            return m.reply([])
+        }
+        if m.member == "GetMachineId" && m.signature == "" {
+            return match machine_id() {
+                Some(id) => m.reply([Value.Str(id)])
+                None => m.error(ERROR_FAILED, "no machine id")
+            }
+        }
+        return m.error(ERROR_UNKNOWN_METHOD, f"no method {m.member}({m.signature}) of {PEER}")
+    }
+    if m.interface == INTROSPECTABLE && m.member == "Introspect" && m.signature == "" {
+        let found = await bus.core.object_at(m.path)
+        let kids = await bus.core.children(m.path)
+        if found.is_none() && kids.len() == 0 && m.path != "/" {
+            return m.error(ERROR_UNKNOWN_OBJECT, f"no object at {m.path}")
+        }
+        let ifaces = match found {
+            Some(o) => o.interfaces
+            None => []
+        }
+        return m.reply([Value.Str(introspection_xml(ifaces, kids))])
+    }
+    let Some(obj) = await bus.core.object_at(m.path) else {
+        return m.error(ERROR_UNKNOWN_OBJECT, f"no object at {m.path}")
+    }
+    if m.interface == PROPERTIES {
+        return await properties(obj, m)
+    }
+    var iface: Option<Interface> = None
+    if m.interface != "" {
+        iface = obj.interface_named(m.interface)
+        if iface.is_none() {
+            return m.error(ERROR_UNKNOWN_INTERFACE, f"no interface {m.interface} at {m.path}")
+        }
+    } else {
+        for i in obj.interfaces {
+            if iface.is_none() && i.method_named(m.member).is_some() {
+                iface = Some(i)
+            }
+        }
+    }
+    let Some(i) = iface else {
+        return m.error(ERROR_UNKNOWN_METHOD, f"no method {m.member} at {m.path}")
+    }
+    let Some(info) = i.method_named(m.member) else {
+        return m.error(ERROR_UNKNOWN_METHOD, f"no method {m.member} of {i.name}")
+    }
+    if info.args != m.signature {
+        return m.error(ERROR_INVALID_ARGS, f"{i.name}.{m.member} takes ({info.args}), not ({m.signature})")
+    }
+    let answered = await obj.handler(Request.Call(m))
+    return match answered {
+        Return(vs) => {
+            let got = signature_of(vs)
+            if got != info.result {
+                m.error(ERROR_FAILED, f"{i.name}.{m.member} gives ({info.result}); its handler gave ({got})")
+            } else {
+                m.reply(vs)
+            }
+        }
+        Error(name, text) => m.error(name, text)
+    }
+}
+
+// `org.freedesktop.DBus.Properties`' answer, through the handler of `obj`.
+async fun properties(obj: Exported, m: Message) -> Message {
+    if m.member == "Get" && m.signature == "ss" {
+        let iname = m.body[0].as_str().unwrap_or("")
+        let pname = m.body[1].as_str().unwrap_or("")
+        return match await property_value(obj, m.path, iname, pname) {
+            Ok(v) => m.reply([Value.Variant(v)])
+            Err((name, text)) => m.error(name, text)
+        }
+    }
+    if m.member == "GetAll" && m.signature == "s" {
+        let iname = m.body[0].as_str().unwrap_or("")
+        var es: [(str, Value)] = []
+        var found = iname == ""
+        for i in obj.interfaces {
+            if iname == "" || i.name == iname {
+                found = true
+                for p in i.properties {
+                    match await property_value(obj, m.path, i.name, p.name) {
+                        Ok(v) => es.push((p.name, v))
+                        Err((name, text)) => { return m.error(name, text) }
+                    }
+                }
+            }
+        }
+        if !found {
+            return m.error(ERROR_UNKNOWN_INTERFACE, f"no interface {iname} at {m.path}")
+        }
+        return m.reply([dict_sv(es)])
+    }
+    if m.member == "Set" && m.signature == "ssv" {
+        let iname = m.body[0].as_str().unwrap_or("")
+        let pname = m.body[1].as_str().unwrap_or("")
+        let v = m.body[2].inner()
+        let Some(i) = obj.interface_named(iname) else {
+            return m.error(ERROR_UNKNOWN_INTERFACE, f"no interface {iname} at {m.path}")
+        }
+        let Some(p) = i.property_named(pname) else {
+            return m.error(ERROR_UNKNOWN_PROPERTY, f"no property {pname} of {iname}")
+        }
+        if !p.writable {
+            return m.error(ERROR_PROPERTY_READ_ONLY, f"{iname}.{pname} is read-only")
+        }
+        if v.signature() != p.signature {
+            return m.error(ERROR_INVALID_ARGS, f"{iname}.{pname} is '{p.signature}', not '{v.signature()}'")
+        }
+        return match await obj.handler(Request.Set(m.path, iname, pname, v)) {
+            Return(_) => m.reply([])
+            Error(name, text) => m.error(name, text)
+        }
+    }
+    return m.error(ERROR_UNKNOWN_METHOD, f"no method {m.member}({m.signature}) of {PROPERTIES}")
+}
+
+// The property `pname` of `iname` of `obj` at `path`, from its handler,
+// checked against its signature; the error to reply otherwise.
+async fun property_value(obj: Exported, path: str, iname: str, pname: str) -> Result<Value, (str, str)> {
+    let Some(i) = obj.interface_named(iname) else {
+        return Err((ERROR_UNKNOWN_INTERFACE, f"no interface {iname} at {path}"))
+    }
+    let Some(p) = i.property_named(pname) else {
+        return Err((ERROR_UNKNOWN_PROPERTY, f"no property {pname} of {iname}"))
+    }
+    return match await obj.handler(Request.Get(path, iname, pname)) {
+        Return(vs) => {
+            if vs.len() != 1 || vs[0].signature() != p.signature {
+                Err((ERROR_FAILED, f"{iname}.{pname} is '{p.signature}'; its handler gave ({signature_of(vs)})"))
+            } else {
+                Ok(vs[0])
+            }
+        }
+        Error(name, text) => Err((name, text))
+    }
+}
+
+// The machine's id, as `Peer.GetMachineId` gives it.
+fun machine_id() -> Option<str> {
+    for p in ["/etc/machine-id", "/var/lib/dbus/machine-id"] {
+        match fs.read_to_string(p) {
+            Ok(t) => {
+                let id = t.trim()
+                if id.len() > 0 {
+                    return Some(id)
+                }
+            }
+            Err(_) => {}
+        }
+    }
+    return None
+}
+
+// --- introspection ---------------------------------------------------------------------
+
+// The introspection XML of an object with `ifaces` (and the standard ones)
+// and the child nodes `kids`.
+pub fun introspection_xml(ifaces: [Interface], kids: [str]) -> str {
+    var x = "<!DOCTYPE node PUBLIC \"-//freedesktop//DTD D-BUS Object Introspection 1.0//EN\"\n"
+    x = x + " \"http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd\">\n<node>\n"
+    var all = standard_interfaces()
+    all.extend(ifaces)
+    for i in all {
+        x = x + interface_xml(i)
+    }
+    for k in kids {
+        x = x + f"  <node name=\"{k}\"/>\n"
+    }
+    return x + "</node>\n"
+}
+
+fun standard_interfaces() -> [Interface] {
+    return [
+        interface(PEER).method("Ping", "", "").method("GetMachineId", "", "s"),
+        interface(INTROSPECTABLE).method("Introspect", "", "s"),
+        interface(PROPERTIES).method("Get", "ss", "v").method("GetAll", "s", "a{sv}").method("Set", "ssv", "").signal("PropertiesChanged", "sa{sv}as"),
+    ]
+}
+
+#test(interface("a.B").method("M", "s", "u"))["  <interface name=\"a.B\">\n    <method name=\"M\">\n      <arg type=\"s\" direction=\"in\"/>\n      <arg type=\"u\" direction=\"out\"/>\n    </method>\n  </interface>\n"]
+fun interface_xml(i: Interface) -> str {
+    var x = f"  <interface name=\"{i.name}\">\n"
+    for m in i.methods {
+        x = x + f"    <method name=\"{m.name}\">\n"
+        x = x + args_xml(m.args, " direction=\"in\"") + args_xml(m.result, " direction=\"out\"")
+        x = x + "    </method>\n"
+    }
+    for s in i.signals {
+        x = x + f"    <signal name=\"{s.name}\">\n" + args_xml(s.signature, "") + "    </signal>\n"
+    }
+    for p in i.properties {
+        let access = if p.writable { "readwrite" } else { "read" }
+        x = x + f"    <property name=\"{p.name}\" type=\"{xml_text(p.signature)}\" access=\"{access}\"/>\n"
+    }
+    return x + "  </interface>\n"
+}
+
+// An `<arg>` for each complete type of `sig`.
+fun args_xml(sig: str, direction: str) -> str {
+    var x = ""
+    var i = 0
+    while i < sig.len() {
+        let j = type_end(sig, i, 0, 0)
+        if j < 0 {
+            return x
+        }
+        x = x + f"      <arg type=\"{xml_text(sig[i:j])}\"{direction}/>\n"
+        i = j
+    }
+    return x
+}
+
+fun xml_text(s: str) -> str {
+    return s.replace("&", "&amp;").replace("\"", "&quot;")
+}
+
+// --- the wire format's cases (MYLA-1584) -------------------------------------------------
+// The golden bytes: GLib's (`Gio.DBusMessage.to_blob`, GLib 2.80) read, and
+// this module's own, which GLib reads back (`new_from_blob`); a broken or
+// hostile peer's bytes are errors, never a runtime error.
+
+// GLib's `Hello`, little-endian (its fields in another order than ours).
+fun glib_hello() -> [uint8] {
+    return [108u8, 1u8, 0u8, 1u8, 0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 110u8, 0u8, 0u8, 0u8, 1u8, 1u8, 111u8, 0u8, 21u8, 0u8, 0u8, 0u8, 47u8, 111u8, 114u8, 103u8, 47u8, 102u8, 114u8, 101u8, 101u8, 100u8, 101u8, 115u8, 107u8, 116u8, 111u8, 112u8, 47u8, 68u8, 66u8, 117u8, 115u8, 0u8, 0u8, 0u8, 2u8, 1u8, 115u8, 0u8, 20u8, 0u8, 0u8, 0u8, 111u8, 114u8, 103u8, 46u8, 102u8, 114u8, 101u8, 101u8, 100u8, 101u8, 115u8, 107u8, 116u8, 111u8, 112u8, 46u8, 68u8, 66u8, 117u8, 115u8, 0u8, 0u8, 0u8, 0u8, 6u8, 1u8, 115u8, 0u8, 20u8, 0u8, 0u8, 0u8, 111u8, 114u8, 103u8, 46u8, 102u8, 114u8, 101u8, 101u8, 100u8, 101u8, 115u8, 107u8, 116u8, 111u8, 112u8, 46u8, 68u8, 66u8, 117u8, 115u8, 0u8, 0u8, 0u8, 0u8, 3u8, 1u8, 115u8, 0u8, 5u8, 0u8, 0u8, 0u8, 72u8, 101u8, 108u8, 108u8, 111u8, 0u8, 0u8, 0u8]
+}
+
+// GLib's signal `(sa{sv}(iiii)ay)`, big-endian, with NO_REPLY_EXPECTED.
+fun glib_signal_big() -> [uint8] {
+    return [66u8, 4u8, 1u8, 1u8, 0u8, 0u8, 0u8, 54u8, 0u8, 0u8, 0u8, 5u8, 0u8, 0u8, 0u8, 88u8, 1u8, 1u8, 111u8, 0u8, 0u8, 0u8, 0u8, 4u8, 47u8, 97u8, 47u8, 98u8, 0u8, 0u8, 0u8, 0u8, 2u8, 1u8, 115u8, 0u8, 0u8, 0u8, 0u8, 17u8, 111u8, 114u8, 103u8, 46u8, 101u8, 120u8, 97u8, 109u8, 112u8, 108u8, 101u8, 46u8, 73u8, 102u8, 97u8, 99u8, 101u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 8u8, 1u8, 103u8, 0u8, 14u8, 115u8, 97u8, 123u8, 115u8, 118u8, 125u8, 40u8, 105u8, 105u8, 105u8, 105u8, 41u8, 97u8, 121u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u8, 1u8, 115u8, 0u8, 0u8, 0u8, 0u8, 7u8, 67u8, 104u8, 97u8, 110u8, 103u8, 101u8, 100u8, 0u8, 0u8, 0u8, 0u8, 1u8, 120u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 16u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8, 107u8, 0u8, 1u8, 117u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 7u8, 0u8, 0u8, 0u8, 1u8, 255u8, 255u8, 255u8, 254u8, 0u8, 0u8, 0u8, 3u8, 0u8, 0u8, 0u8, 4u8, 0u8, 0u8, 0u8, 2u8, 104u8, 105u8]
+}
+
+fun sample_signal() -> Message {
+    var s = signal("/a/b", "org.example.Iface", "Changed",
+                   [Value.Str("x"), dict_sv([("k", Value.Uint32(7u32))]), ints([1, -2, 3, 4]), Value.Bytes([104u8, 105u8])])
+    s.serial = 5u32
+    return s
+}
+
+#test
+fun reads_glibs_hello() -> Result<(), DbusError> {
+    let m = decode(glib_hello())?
+    assert(m.kind == MessageKind.Call && m.serial == 1u32 && m.flags == 0u8)
+    assert(m.path == BUS_PATH && m.interface == BUS_INTERFACE && m.member == "Hello")
+    assert(m.destination == BUS_NAME && m.signature == "" && m.body.len() == 0)
+    return Ok(())
+}
+
+#test
+fun writes_hello_as_glib_reads_it() -> Result<(), DbusError> {
+    var m = method_call(BUS_NAME, BUS_PATH, BUS_INTERFACE, "Hello", [])
+    m.serial = 1u32
+    let b = encode(m)?
+    // the fixed header: little-endian, a call, no flags, version 1, no body,
+    // serial 1, 109 bytes of fields
+    assert(b[:16] == [108u8, 1u8, 0u8, 1u8, 0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 109u8, 0u8, 0u8, 0u8])
+    // GLib's fields, ours in the order of their codes: path and interface,
+    // member (padded to 8), destination, the header padded to 8
+    let g = glib_hello()
+    assert(b[16:80] == g[16:80])
+    var member = g[112:126]
+    member.extend([0u8, 0u8])
+    assert(b[80:96] == member)
+    assert(b[96:125] == g[80:109])
+    assert(b.len() == 128)
+    assert(decode(b)? == m)
+    return Ok(())
+}
+
+#test
+fun reads_a_big_endian_signal() -> Result<(), DbusError> {
+    let m = decode(glib_signal_big())?
+    var want = sample_signal()
+    want.flags = NO_REPLY_EXPECTED
+    assert(m == want)
+    assert(f"{m.body[1]}" == "{'k': <uint32 7>}")
+    assert(m.body[2].as_ints() == Some([1i64, -2i64, 3i64, 4i64]))
+    assert(m.body[1].get("k") == Some(Value.Uint32(7u32)))
+    let mine = encode(want)?
+    assert(decode(mine)? == want)
+    return Ok(())
+}
+
+#test
+fun round_trips_every_type() -> Result<(), DbusError> {
+    let vs = [Value.Byte(255u8), Value.Bool(true), Value.Int16(-32768i16), Value.Uint16(65535u16), Value.Int32(-1),
+              Value.Uint32(4294967295u32), Value.Int64(-9223372036854775807i64), Value.Uint64(18446744073709551615u64),
+              Value.Double(-0.5), Value.Str("é\u{1F600}"), Value.Path("/"), Value.Signature("a{sv}"), Value.Fd(3u32),
+              Value.Bytes([]), Value.Array("s", []), Value.Array("ai", [Value.Array("i", [Value.Int32(1)])]),
+              Value.Dict("u", "as", [(Value.Uint32(1u32), strs(["a", "b"]))]), refs([(":1.1", "/x/y")]),
+              Value.Struct([Value.Byte(1u8), Value.Struct([Value.Int64(2i64)])]), Value.Variant(Value.Variant(Value.Str("v")))]
+    var m = method_call(":1.7", "/obj", "org.example.All", "Take", vs)
+    m.serial = 9u32
+    m.sender = ":1.8"
+    let back = decode(encode(m)?)?
+    assert(back == m)
+    assert(back.signature == "ybnqiuxtdsoghayasaaia{uas}a(so)(y(x))v")
+    return Ok(())
+}
+
+// `msg` with the 4 bytes at `at` (a length) set to `v`, little-endian.
+fun with_u32(msg: [uint8], at: int, v: uint32) -> [uint8] {
+    var b = msg
+    b[at] = v as uint8
+    b[at + 1] = (v >> 8) as uint8
+    b[at + 2] = (v >> 16) as uint8
+    b[at + 3] = (v >> 24) as uint8
+    return b
+}
+
+// A method call with the body `body` of the signature `sig`, marshalled by
+// hand: what a broken peer may send.
+fun call_with_body(sig: str, body: [uint8]) -> [uint8] {
+    var w = Wire { out: [] }
+    w.u8('l' as uint8)
+    w.u8(1u8)
+    w.u8(0u8)
+    w.u8(1u8)
+    w.u32(body.len() as uint32)
+    w.u32(2u32)
+    w.u32(0u32)
+    w.field(1, Value.Path("/a"))
+    w.field(3, Value.Str("M"))
+    w.pad(8)
+    w.u8(8u8)
+    w.sig("g")
+    w.sig(sig)
+    w.set_u32(12, (w.out.len() - 16) as uint32)
+    w.pad(8)
+    w.out.extend(body)
+    return w.out
+}
+
+fun malformed_why(b: [uint8]) -> str {
+    return match decode(b) {
+        Ok(_) => "decoded"
+        Err(e) => match e {
+            Malformed(why) => why
+            _ => f"{e}"
+        }
+    }
+}
+
+#test
+fun rejects_what_isnt_a_message() {
+    let h = glib_hello()
+    // cut short, or with bytes after it
+    assert(malformed_why(h[:100]) == "cut short")
+    assert(malformed_why(h[:10]) == "cut short")
+    var longer = h
+    longer.push(0u8)
+    assert(malformed_why(longer) == "1 bytes past the message")
+    // the type 0 and the version 2
+    var t = h
+    t[1] = 0u8
+    assert(malformed_why(t) == "the message type 0")
+    t = h
+    t[3] = 2u8
+    assert(malformed_why(t) == "the protocol version 2")
+    // a serial of 0
+    assert(malformed_why(with_u32(h, 8, 0u32)) == "a serial of 0")
+    // a body length past the limit, and fields past theirs
+    assert(malformed_why(with_u32(h, 4, 4294967295u32)) == "a message of 4294967423 bytes, past the limit of 134217728")
+    assert(malformed_why(with_u32(h, 12, 67108865u32)) == "header fields of 67108865 bytes")
+    // a path's length past the fields
+    assert(malformed_why(with_u32(h, 20, 1000u32)) == "cut short")
+    // the path field as a string
+    t = h
+    t[18] = 's' as uint8
+    assert(malformed_why(t) == "the header field 1 of type 's'")
+    // a method call without its member: the member field's code made unknown
+    t = h
+    t[112] = 200u8
+    assert(malformed_why(t) == "a method call without its path or member")
+}
+
+#test
+fun rejects_broken_bodies() {
+    // a boolean of 2, a string without its NUL, one with a NUL in it, one
+    // that isn't UTF-8, padding that isn't zero
+    assert(malformed_why(call_with_body("b", [2u8, 0u8, 0u8, 0u8])) == "a boolean of 2")
+    assert(malformed_why(call_with_body("s", [1u8, 0u8, 0u8, 0u8, 97u8, 98u8])) == "a string without its NUL")
+    assert(malformed_why(call_with_body("s", [3u8, 0u8, 0u8, 0u8, 97u8, 0u8, 98u8, 0u8])) == "a string with a NUL")
+    assert(malformed_why(call_with_body("s", [1u8, 0u8, 0u8, 0u8, 255u8, 0u8])) == "a string that isn't UTF-8 (at byte 0)")
+    assert(malformed_why(call_with_body("yu", [1u8, 9u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8])) == "padding that isn't zero")
+    // an invalid signature in the header
+    assert(malformed_why(call_with_body("a", [])) == "an invalid signature")
+    // an array's length past the body, and elements that overrun it
+    assert(malformed_why(call_with_body("ai", [8u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8])) == "cut short")
+    assert(malformed_why(call_with_body("ai", [2u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8])) == "cut short")
+    // an array longer than 64 MiB
+    assert(malformed_why(call_with_body("ay", [1u8, 0u8, 0u8, 8u8])) == "a length of 134217729 bytes, past the limit of 67108864")
+    // a variant whose signature is two types, and an invalid object path
+    assert(malformed_why(call_with_body("v", [2u8, 105u8, 105u8, 0u8])) == "a variant of 'ii'")
+    assert(malformed_why(call_with_body("o", [2u8, 0u8, 0u8, 0u8, 47u8, 47u8, 0u8])) == "an invalid object path")
+    // values left over past the signature
+    assert(malformed_why(call_with_body("y", [1u8, 2u8])) == "1 bytes past the values")
+}
+
+#test
+fun bounds_the_nesting_of_variants() {
+    // 63 variants in one another hold a byte; 64 are one too many
+    var ok: [uint8] = []
+    for i in 0..63 {
+        ok.extend([1u8, 118u8, 0u8])
+    }
+    var bomb = ok
+    bomb.extend([1u8, 118u8, 0u8])
+    ok.extend([1u8, 121u8, 0u8, 7u8])
+    bomb.extend([1u8, 121u8, 0u8, 7u8])
+    assert(malformed_why(call_with_body("v", ok)) == "decoded")
+    assert(malformed_why(call_with_body("v", bomb)) == "values nested too deeply")
+    // nor can one be written
+    var v = Value.Byte(1u8)
+    for i in 0..70 {
+        v = Value.Variant(v)
+    }
+    assert(marshal([v]) == Err(DbusError.Invalid("values nested too deeply")))
+}
+
+#test
+fun refuses_to_write_what_the_bus_would_reject() {
+    var m = method_call("org.example", "/a/", "org.example.I", "M", [])
+    m.serial = 1u32
+    assert(encode(m) == Err(DbusError.Invalid("'/a/' is no object path")))
+    m.path = "/a"
+    m.member = "a.b"
+    assert(encode(m) == Err(DbusError.Invalid("'a.b' is no member name")))
+    m.member = "M"
+    m.interface = "nodots"
+    assert(encode(m) == Err(DbusError.Invalid("'nodots' is no interface name")))
+    m.interface = "org.example.I"
+    m.serial = 0u32
+    assert(encode(m) == Err(DbusError.Invalid("a serial of 0")))
+    m.serial = 1u32
+    m.body = [Value.Str("a\0b")]
+    assert(encode(m) == Err(DbusError.Invalid("a string with a NUL")))
+    m.body = [Value.Struct([])]
+    assert(encode(m) == Err(DbusError.Invalid("a body of signature '()'")))
+    m.body = [Value.Dict("as", "s", [])]
+    assert(encode(m) == Err(DbusError.Invalid("a body of signature 'a{ass}'")))
+}
+
+#test
+fun answers_a_reply_and_an_error() {
+    var call = method_call("org.example", "/a", "org.example.I", "M", [Value.Int32(1)])
+    call.serial = 7u32
+    call.sender = ":1.3"
+    let r = call.reply([Value.Str("ok")])
+    assert(r.kind == MessageKind.Return && r.reply_serial == 7u32 && r.destination == ":1.3" && r.signature == "s")
+    let e = call.error(ERROR_UNKNOWN_METHOD, "no")
+    assert(e.kind == MessageKind.Error && e.error_name == ERROR_UNKNOWN_METHOD && e.error_text() == "no")
+    assert(reply_result(e) == Err(DbusError.Remote(ERROR_UNKNOWN_METHOD, "no")))
+    assert(call.expects_reply())
+}
+
+#test
+fun writes_introspection() {
+    let x = introspection_xml([interface("org.example.I").property("Name", "s").signal("Changed", "as")], ["b", "c"])
+    assert(x.contains("<interface name=\"org.freedesktop.DBus.Peer\">"))
+    assert(x.contains("    <property name=\"Name\" type=\"s\" access=\"read\"/>\n"))
+    assert(x.contains("    <signal name=\"Changed\">\n      <arg type=\"as\"/>\n    </signal>\n"))
+    assert(x.contains("  <node name=\"b\"/>\n  <node name=\"c\"/>\n</node>\n"))
+}

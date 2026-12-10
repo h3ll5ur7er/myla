@@ -607,6 +607,9 @@ struct Headless {
     // the clipboard and the selection (MYLA-1042): its own, or another
     // headless window's after `share_clipboard`
     board: Board,
+    // where it is on its imagined screen (MYLA-1590): (0, 0) until
+    // `set_origin` moves it
+    origin: (int, int),
 }
 
 // An X11 window (MYLA-986): the connection, the events decoded and not
@@ -621,6 +624,10 @@ struct X11Window {
     scale: float,
     next_frame: int64,
     presented: int,
+    // its top-left corner on the screen, as the window manager last said
+    // (a synthetic ConfigureNotify) or a TranslateCoordinates found;
+    // None when a move or a new parent made it unknown (MYLA-1590)
+    origin: Option<(int, int)>,
 }
 
 // A window of Windows' own (MYLA-1106): std.platform's window, the
@@ -795,7 +802,7 @@ pub fun headless(width: int, height: int, scale: float) -> Window {
         panic(f"headless: a window of {width}x{height}")
     }
     let h = Headless { queue: [Event.Resize(width, height, scale)], picture: blank_picture(width, height), presented: 0,
-                       board: Board { clipboard: "", selection: "" } }
+                       board: Board { clipboard: "", selection: "" }, origin: (0, 0) }
     return Window { backend: Backend.InMemory(h), width: width, height: height, scale: scale, title: "",
                     frame_wanted: false, clock: Clock.Virtual(0), closed: false, wakes: None, cursor: Cursor.Arrow,
                     colors: no_frame_colors() }
@@ -841,7 +848,7 @@ pub fun open(title: str, width: int, height: int) -> Result<Window, WindowError>
     }
     let scale = conn.scale()
     let xw = X11Window { conn: conn, pending: [Event.Resize(width, height, scale)], shown: blank_picture(width, height),
-                         width: width, height: height, scale: scale, next_frame: 0, presented: 0 }
+                         width: width, height: height, scale: scale, next_frame: 0, presented: 0, origin: None }
     return Ok(Window { backend: Backend.X11(xw), width: width, height: height, scale: scale, title: title,
                        frame_wanted: false, clock: Clock.System, closed: false, wakes: None, cursor: Cursor.Arrow,
                        colors: no_frame_colors() })
@@ -1532,13 +1539,18 @@ impl X11Window {
                     let r = self.conn.put(self.shown.data, self.shown.width, cut.x, cut.y, cut.w, cut.h)
                 }
             }
-            Configure(w, h) => {
+            Configure(w, h, x, y, sent) => {
                 if (w != self.width || h != self.height) && w > 0 && h > 0 {
                     self.width = w
                     self.height = h
                     self.pending.push(Event.Resize(w, h, self.scale))
                 }
+                // a window manager's (ICCCM 4.1.5) is in the root's
+                // coordinates; the server's own is in the parent's, which
+                // is a frame's under a window manager: asked again
+                self.origin = if sent { Some((x, y)) } else { None }
             }
+            Reparent => { self.origin = None }
             Message(kind, data) => {
                 if kind == self.conn.wm_protocols && data == self.conn.wm_delete {
                     self.pending.push(Event.Close)
@@ -2274,6 +2286,65 @@ impl Window {
             X11(_) => false
             Win32(_) => false
             Web(_) => false
+        }
+    }
+
+    // The top-left corner of the window's client area on the screen, in
+    // device pixels (MYLA-1590): X11's from the window manager's
+    // ConfigureNotify or a TranslateCoordinates round trip, a headless
+    // window's where `set_origin` put it ((0, 0) at first). `None` where the
+    // system doesn't say: in a page (a browser tells no page where its
+    // canvas is on the screen), on Windows until std.platform calls
+    // `ClientToScreen` (MYLA-1615), and on a closed window.
+    fun origin(var self) -> Option<(int, int)> {
+        if self.closed {
+            return None
+        }
+        match self.backend {
+            InMemory(h) => { return Some(h.origin) }
+            X11(xw) => {
+                match xw.origin {
+                    Some(o) => { return Some(o) }
+                    None => {}
+                }
+                var st = xw
+                let r = st.conn.origin()
+                match r {
+                    Ok(o) => { st.origin = Some(o) }
+                    Err(_) => {}
+                }
+                self.backend = Backend.X11(st)
+                return match r {
+                    Ok(o) => Some(o)
+                    Err(_) => None
+                }
+            }
+            Win32(_) => { return None }
+            Web(_) => { return None }
+        }
+    }
+
+    // The point (`x`, `y`) of the client area, in pixels, on the screen:
+    // `origin()` added; `None` where that is.
+    #test(headless(4, 4, 1.0), 3, 2)[Some((3, 2))]
+    fun to_screen(var self, x: int, y: int) -> Option<(int, int)> {
+        return match self.origin() {
+            Some((ox, oy)) => Some((ox + x, oy + y))
+            None => None
+        }
+    }
+
+    // A headless window moved to (`x`, `y`) of its imagined screen, as a
+    // window manager would move a real one: what `origin` gives then. On
+    // the other backends nothing: the user moves their windows.
+    fun set_origin(var self, x: int, y: int) {
+        match self.backend {
+            InMemory(h) => {
+                var st = h
+                st.origin = (x, y)
+                self.backend = Backend.InMemory(st)
+            }
+            _ => {}
         }
     }
 

@@ -103,6 +103,9 @@ pub const B_BUILD: int32 = 80
 pub const B_TASKS_WAITING: int32 = 81
 pub const B_TEST_TOOL: int32 = 82
 pub const B_READ_LINK: int32 = 83
+// not a builtin: std.platform's `uid`, which the interpreter takes over
+// (`interp_codes`): a system call, which only native code makes (MYLA-1584)
+pub const B_UID: int32 = 84
 
 // Each builtin's name and its code: the one list of the builtins.
 pub fun builtin_codes() -> [str: int32] {
@@ -365,18 +368,20 @@ pub fun is_rt_function_code(c: int32) -> bool {
     return c == B_STAT || c == B_MKDIR || c == B_UNLINK || c == B_RMDIR || c == B_RENAME || c == B_GETCWD || c == B_READ_FILE || c == B_WRITE_FILE || c == B_LIST_DIR || c == B_GETENV || c == B_RUN || c == B_READ || c == B_POLL || c == B_ARGS || c == B_WRITE || c == B_CLOCK_NS || c == B_SLEEP_NS || c == B_DISARM || c == B_SPAWN || c == B_RUN_WITH || c == B_SPAWN_WITH || c == B_REAP || c == B_KILL || c == B_CLOSE || c == B_STR_TO_BYTES || c == B_BYTES_TO_STR || c == B_READ_BYTES || c == B_WRITE_BYTES || c == B_TASKS_WAITING
 }
 
-// The interpreter's codes: the builtins', and std.task's `cancel`, which it
-// takes over (`B_TASK_CANCEL`).
+// The interpreter's codes: the builtins', and std.task's `cancel` and
+// std.platform's `uid`, which it takes over (`B_TASK_CANCEL`, `B_UID`).
 #test()[true]
 fun interp_codes_take_cancel() -> bool {
     return code_of(interp_codes(builtin_codes()), "std$task$cancel") == B_TASK_CANCEL
 }
 
-// `codes` with std.task's `cancel`, which the interpreter runs itself.
-#test(["print": 1])[["print": 1, "std$task$cancel": B_TASK_CANCEL]]
+// `codes` with std.task's `cancel` and std.platform's `uid`, which the
+// interpreter runs itself.
+#test(["print": 1])[["print": 1, "std$task$cancel": B_TASK_CANCEL, "std$platform$uid": B_UID]]
 pub fun interp_codes(codes: [str: int32]) -> [str: int32] {
     var m = codes
     m["std$task$cancel"] = B_TASK_CANCEL
+    m["std$platform$uid"] = B_UID
     return m
 }
 
