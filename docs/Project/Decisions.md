@@ -6,7 +6,7 @@ Links in the early entries point at the design documents in [[Archive]], where t
 
 ## Adding a decision
 
-Add a row at the top with the next number (D472, …; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D472 to D479 aren't used yet; D459 to D465 are kept for the accessibility tree's lane; D466 to D471 (std.dbus, the window's place, 2026-12-10) are proposed; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D472, …; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D472 to D479 aren't used yet; D459 to D471 (accessibility's tree, audit and snapshot; std.dbus, the window's place; 2026-12-10) are proposed; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
@@ -27,6 +27,13 @@ Add a row at the top with the next number (D472, …; D480 to D488 (internationa
 | [D468](#d468) | 2026-12-10 | A D-Bus subscription holds at most 1024 signals |  |
 | [D467](#d467) | 2026-12-10 | A D-Bus connection runs in a task the program starts |  |
 | [D466](#d466) | 2026-12-10 | `std.dbus` is a module of std |  |
+| [D465](#d465) | 2026-12-10 | `cx.announce` is a job that runs nothing |  |
+| [D464](#d464) | 2026-12-10 | The snapshot's API as built |  |
+| [D463](#d463) | 2026-12-10 | The audit's rules as built |  |
+| [D462](#d462) | 2026-12-10 | lib/ui's themes should meet AA for the token pairs its own styles use |  |
+| [D461](#d461) | 2026-12-10 | The accessibility modifiers and a field's name |  |
+| [D460](#d460) | 2026-12-10 | Actions by name never use a pointer |  |
+| [D459](#d459) | 2026-12-10 | The semantic tree's elements have numbers and parents |  |
 | [D458](#d458) | 2026-12-10 | Each bridge is tested in CI against the platform's tree |  |
 | [D457](#d457) | 2026-12-10 | `app.audit()` reports names, contrast, target sizes and focus order |  |
 | [D456](#d456) | 2026-12-10 | The snapshot is built only while a bridge has a client |  |
@@ -594,6 +601,69 @@ Add a row at the top with the next number (D472, …; D480 to D488 (internationa
 **Decision.** *(proposed)* Connections on Linux only; the wire format, the values and the validators on every target, where `connect` answers `Unsupported` ([[MYLA-1584]])
 
 **Rationale.** D-Bus serves more than accessibility (notifications, portals); code that builds messages should compile everywhere
+
+<a id="d465"></a>
+### D465: `cx.announce` is a job that runs nothing
+
+*2026-12-10*
+
+**Decision.** *(proposed)* What it says is taken when `update` returns; a live region speaks when its text changes, not when it appears; announcements are kept only while something hears them ([[MYLA-1581]])
+
+**Rationale.** `update` already answers with jobs; an announcement nobody hears must not pile up
+
+<a id="d464"></a>
+### D464: The snapshot's API as built
+
+*2026-12-10*
+
+**Decision.** *(proposed)* A bridge is an async function with an `AccessPort`, given by `Options.bridge`; the loop publishes only while one listens and only when a rebuilt tree differs; the diff is by element number and leaves out bounds, hover and press ([[MYLA-1583]])
+
+**Rationale.** D450 and D456 made concrete; about 0.12 ms a keystroke with a listener at 12 elements, nothing measurable without
+
+<a id="d463"></a>
+### D463: The audit's rules as built
+
+*2026-12-10*
+
+**Decision.** *(proposed)* Contrast from the display list's fills at the text's centre, disabled text exempt; targets under 24 × 24 points with WCAG 2.5.8's exceptions; focus order judged within a column and along a line; a finding names its element by the recorder's query ([[MYLA-1582]])
+
+**Rationale.** WCAG 2.2 AA's bar, without reading pixels; a finding a test can assert on and a person can find
+
+<a id="d462"></a>
+### D462: lib/ui's themes should meet AA for the token pairs its own styles use
+
+*2026-12-10*
+
+**Decision.** *(proposed; the owner's to decide)* Accent on control (light 4.37, dark 4.01), accent on border (3.61, 3.22), secondary text on control (4.04, 4.41) and the light green on white (4.40) are below 4.5:1 today; fixing them repaints most pinned pictures ([[MYLA-1582]])
+
+**Rationale.** The audit found them; a library whose defaults fail its own audit teaches the wrong thing
+
+<a id="d461"></a>
+### D461: The accessibility modifiers and a field's name
+
+*2026-12-10*
+
+**Decision.** *(proposed)* `.accessibility_label` replaces the element's label (so `by.label` finds it), `.accessibility_hint`, `.accessibility_hidden`, `.live`; a text field's name is its label, else its placeholder, and beside a label the placeholder is the hint; the modifiers aren't inherited and the outermost wins ([[MYLA-1581]])
+
+**Rationale.** One name for tests, automation and assistive technology; a placeholder disappears when a person types, a label doesn't
+
+<a id="d460"></a>
+### D460: Actions by name never use a pointer
+
+*2026-12-10*
+
+**Decision.** *(proposed)* `Runtime.perform(eid, action, text)` goes through the element's handler or the keyboard's path; what an element offers is derived from its handler, role and states ([[MYLA-1580]])
+
+**Rationale.** A screen reader's "press" has no point; an element out of view must still be operable
+
+<a id="d459"></a>
+### D459: The semantic tree's elements have numbers and parents
+
+*2026-12-10*
+
+**Decision.** *(proposed)* `Semantic` carries `eid`, the same across frames, and `parent` (0: the window, an implicit root that isn't printed); states are states (`has(.Checked)`), and `tree()` prints in its brackets the ones that used to be words in `value` ([[MYLA-1580]])
+
+**Rationale.** A bridge must name an element across frames; a state inside the value can't be mapped to a platform's
 
 <a id="d458"></a>
 ### D458: Each bridge is tested in CI against the platform's tree
