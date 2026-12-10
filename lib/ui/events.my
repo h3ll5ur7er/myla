@@ -1146,8 +1146,8 @@ impl Interaction {
             let picked = st.text[lo:hi]
             if st.dot > 0.0 {
                 // a secure field's characters are its dots, a cluster each
-                let a = chars_before(dots(st.text[:st.anchor.clamp(0, st.text.len())]), 1000000)
-                let c = chars_before(dots(st.text[:st.caret.clamp(0, st.text.len())]), 1000000)
+                let a = dots(st.text[:st.anchor.clamp(0, st.text.len())]).chars().len()
+                let c = dots(st.text[:st.caret.clamp(0, st.text.len())]).chars().len()
                 return Picked { bytes: (st.anchor, st.caret), text: dots(picked), chars: (a, c) }
             }
             return Picked { bytes: (st.anchor, st.caret), text: bounded([picked]), chars: (chars_before(st.text, st.anchor), chars_before(st.text, st.caret)) }
