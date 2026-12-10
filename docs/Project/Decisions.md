@@ -6,12 +6,21 @@ Links in the early entries point at the design documents in [[Archive]], where t
 
 ## Adding a decision
 
-Add a row at the top with the next number (D472, …; D480 to D488 are kept for [[Project/Proposals/Internationalization]]'s proposals and D459 to D465 for the accessibility tree's lane; D466 to D471 (std.dbus, the window's place, 2026-12-10) are proposed; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D472, …; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D472 to D479 aren't used yet; D459 to D465 are kept for the accessibility tree's lane; D466 to D471 (std.dbus, the window's place, 2026-12-10) are proposed; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
 | # | Date | Decision | Changed by |
 | --- | --- | --- | --- |
+| [D488](#d488) | 2026-12-10 | Pseudo-locales are built in |  |
+| [D487](#d487) | 2026-12-10 | The first version's text scope |  |
+| [D486](#d486) | 2026-12-10 | Right-to-left waits: neither mirroring nor bidirectional text in the first version |  |
+| [D485](#d485) | 2026-12-10 | lib/ui's own strings are the `ui` domain's catalogs |  |
+| [D484](#d484) | 2026-12-10 | Locale data is a CLDR subset generated into std, one module per locale |  |
+| [D483](#d483) | 2026-12-10 | No global locale |  |
+| [D482](#d482) | 2026-12-10 | `myla i18n` checks and generates |  |
+| [D481](#d481) | 2026-12-10 | Catalogs are files in a strict subset of Fluent's syntax |  |
+| [D480](#d480) | 2026-12-10 | Messages are values |  |
 | [D471](#d471) | 2026-12-10 | On X11 a window manager's ConfigureNotify gives the place, anything else is asked |  |
 | [D470](#d470) | 2026-12-10 | `Window.origin()` is an `Option` |  |
 | [D469](#d469) | 2026-12-10 | The interpreter may answer a std.platform function itself |  |
@@ -450,6 +459,87 @@ Add a row at the top with the next number (D472, …; D480 to D488 are kept for 
 | [D1](#d1) | 2026-06-26 | v0.0 is statically typed, statement-oriented, value-semantics structs, … |  |
 
 ## December 2026
+
+<a id="d488"></a>
+### D488: Pseudo-locales are built in
+
+*2026-12-10*
+
+**Decision.** `qps` (letters made accented look-alikes within the carried font, about 40 % longer, each message bracketed); the audit runs under them and reports plain text, truncation, clipping and elements outside the window Without `qps-rtl` for now (D486). ([[Project/Proposals/Internationalization]])
+
+**Rationale.** Untranslated, clipped and concatenated text shows without a translator; the probe's own press outside the window went unreported
+
+<a id="d487"></a>
+### D487: The first version's text scope
+
+*2026-12-10*
+
+**Decision.** scripts written left to right without shaping, in the carried font widened by Greek, Cyrillic and the rest of Latin, plus the system's TrueType faces by fallback (CJK); default-ignorables skipped. Bidi, shaping, vertical text, colour emoji, collation and input methods are decided again after it is used ([[Project/Proposals/Internationalization]])
+
+**Rationale.** The probe drew Latin, Greek, Cyrillic and CJK right with fonts alone, Hebrew and Arabic wrong without bidi and shaping
+
+<a id="d486"></a>
+### D486: Right-to-left waits: neither mirroring nor bidirectional text in the first version
+
+*2026-12-10*
+
+**Decision.** *(the owner, 2026-12-10, against the proposal's mirroring first: "both later")* A direction in the environment, mirrored layout and bidirectional text are decided together after the first version is used; nothing in the first version may assume left to right where leading and trailing are already said ([[MYLA-1644]], [[MYLA-1650]], [[MYLA-1651]]) ([[Project/Proposals/Internationalization]])
+
+**Rationale.** The first languages are all written left to right; mirroring without bidirectional text would serve no real language
+
+<a id="d485"></a>
+### D485: lib/ui's own strings are the `ui` domain's catalogs
+
+*2026-12-10*
+
+**Decision.** the first locales below, the chord names included; a program may add a locale lib/ui lacks, checked against lib/ui's reference The owner's first locales, 2026-12-10: English as the reference (`en-GB`, the spelling the repository's texts use, with `en-US` beside it) and `de-CH`; French, Italian and Vietnamese next. ([[Project/Proposals/Internationalization]])
+
+**Rationale.** A library's strings must be translatable without the program passing anything down
+
+<a id="d484"></a>
+### D484: Locale data is a CLDR subset generated into std, one module per locale
+
+*2026-12-10*
+
+**Decision.** (plural rules as data, number symbols and patterns, month and weekday names, date, time, relative-time and list patterns), by a script from CLDR's release, and carried only for the locales a program ships; formatting is Myla's own and the same on every target (no libc locale, ICU or `Intl`) ([[Project/Proposals/Internationalization]])
+
+**Rationale.** About 1 to 2 KB a locale; unreferenced constants aren't in a binary (verified); pictures must match across targets
+
+<a id="d483"></a>
+### D483: No global locale
+
+*2026-12-10*
+
+**Decision.** lib/ui keeps the locale and the catalogs by domain in its environment (`.locale(tag)`, `Options.locale`, the system's by default, part of `Env.fp`); jobs return messages or capture a catalog; programs without a window hold a `Catalog`; tests choose their locale and default to the reference, never the machine's ([[Project/Proposals/Internationalization]])
+
+**Rationale.** Myla has no globals or trait objects; the environment is how a theme already reaches every view
+
+<a id="d482"></a>
+### D482: `myla i18n` checks and generates
+
+*2026-12-10*
+
+**Decision.** every locale against the reference (unknown messages and variables, selects without a default and syntax are errors; untranslated messages and plural keys a locale never chooses are warnings) and the typed module, generated and committed; `myla test` and CI run the check; a `[i18n]` table in `myla.toml`; no build hook, no loader or checker change, no seed stage The owner, 2026-12-10: the module is committed. ([[Project/Proposals/Internationalization]])
+
+**Rationale.** The compiler then checks every use; a committed module is ordinary source the language server understands; nothing in the compiler uses the feature (D207)
+
+<a id="d481"></a>
+### D481: Catalogs are files in a strict subset of Fluent's syntax
+
+*2026-12-10*
+
+**Decision.** `locales/<tag>.ftl`, the reference locale's (English unless `myla.toml` says otherwise) defining the messages; its comments give the arguments' types by Mozilla's `Variables:` convention, else `int` for a variable that selects by number and `str` otherwise; no term parameters, custom functions or isolation marks The owner, 2026-12-10: a format that is widely used. ([[Project/Proposals/Internationalization]])
+
+**Rationale.** Translators edit text in a format their tools read; the subset is closed enough to check; files stay valid Fluent
+
+<a id="d480"></a>
+### D480: Messages are values
+
+*2026-12-10*
+
+**Decision.** A program's translatable texts are `i18n.Message`s (a domain, a key, typed arguments) made by generated functions (`msg.files_deleted(n)`), resolved against a `Catalog` where they are shown: by lib/ui from its environment, by `cx.text(m)` in `update`, by `cat.text(m)` elsewhere The owner, 2026-12-10: it must work in any program, a command-line tool as much as a window; it does, the catalog and its messages are std's, and lib/ui only resolves them for a view. ([[Project/Proposals/Internationalization]])
+
+**Rationale.** A view needs no locale, a switch is one environment change, a kept message follows the language, the semantic tree and tests know a text's message; the probe ran the shape on today's lib/ui
 
 <a id="d471"></a>
 ### D471: On X11 a window manager's ConfigureNotify gives the place, anything else is asked

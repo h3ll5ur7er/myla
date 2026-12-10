@@ -650,6 +650,8 @@ resolve: 1239 ns a message (2387895 bytes); catalog("pl"): 19155 ns
 
 ## Proposed decisions
 
+> Decided by the owner on 2026-12-10 and recorded in [[Project/Decisions]] (D480 to D488), with these answers to the open questions: (1) Fluent; (2) messages must be usable in any program, a command-line tool included, which D480 gives; (3) the generated module is committed; (4) `en-GB` (the reference), `en-US` and `de-CH` first, then French, Italian and Vietnamese; (5) right-to-left, mirroring included, later (D486 as recorded differs from the row below); (6) catalogs loaded at run time later.
+
 For the owner to accept, change or reject; not recorded in [[Project/Decisions]].
 
 | # | Decision | Rationale |
