@@ -129,7 +129,8 @@ pub async fun serve(listing: str, entries: [Entry]) {
     let bell = task.notifier()
     let s = Session { commands: commands, bell: bell, faces: preview_faces(flag_value(argv, "--font")),
                       theme: p.theme.unwrap_or(light()), own_theme: p.theme.is_some(), width: width, height: height,
-                      scale: scale, show: async (x: Shown) => { show_line(x) } }
+                      scale: scale, show: async (x: Shown) => { show_line(x) },
+                      locale: p.locale.unwrap_or(""), own_locale: p.locale.is_some() }
     let run = p.run
     let slots = p.slots
     // the lines that came before the first frame count for it (a panel's
@@ -293,6 +294,13 @@ pub fun commands_of(line: str) -> Result<[Command], str> {
             "dark" => Ok([Command.Retheme(dark())])
             _ => Err("a theme is \"light\" or \"dark\"")
         }
+    }
+    if let Some(t) = json.field(j, "locale") {
+        // the locale the panel picked (MYLA-1643): a tag, "" the reference
+        let Some(tag) = t.as_str() else {
+            return Err("a locale is a tag such as \"de-CH\"")
+        }
+        return Ok([Command.Relocale(tag)])
     }
     if json.field(j, "tree").is_some() {
         return Ok([Command.Tree])

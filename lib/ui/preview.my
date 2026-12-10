@@ -42,6 +42,9 @@ pub enum Command {
     Resize(int, int, float)
     // another theme: taken unless the preview set its own
     Retheme(Theme)
+    // another locale (`"de-CH"`, `"qps"`; `""` the reference): taken
+    // unless the preview set its own (MYLA-1643)
+    Relocale(str)
     // the semantic tree, shown at once
     Tree
     // the whole picture again, in the next frame (a panel shown again)
@@ -75,6 +78,10 @@ pub struct Session {
     height: int,
     scale: float,
     show: async (Shown) -> (),
+    // the locale to start in (`""`: the reference), and whether it is the
+    // preview's own (a `Relocale` is ignored then)
+    locale: str,
+    own_locale: bool,
 }
 
 // A slot a preview starts in a state (`Preview.set_local`, MYLA-1501): the
@@ -93,6 +100,8 @@ pub struct SlotStart {
 // scale (0: the host's), and slots started in a state.
 pub struct Preview {
     theme: Option<Theme>,
+    // the locale it is shown in, whatever the host's (MYLA-1643)
+    locale: Option<str>,
     width: int,
     height: int,
     scale: float,
@@ -110,7 +119,7 @@ pub fun preview<S: Model<M, D>, M, D>(model: S, deps: D) -> Preview {
 // `preview`, the messages `first` applied before the first frame (a job a
 // model starts at once: a ticking clock).
 pub fun preview_with<S: Model<M, D>, M, D>(model: S, deps: D, first: [M]) -> Preview {
-    return Preview { theme: None, width: 0, height: 0, scale: 0.0, slots: [], run: async (s: Session, slots: [SlotStart]) => {
+    return Preview { theme: None, locale: None, width: 0, height: 0, scale: 0.0, slots: [], run: async (s: Session, slots: [SlotStart]) => {
         await serve_slots<S, M, D>(model, deps, first, slots, s)
     } }
 }
@@ -146,6 +155,14 @@ impl Preview {
     fun theme(self, t: Theme) -> Preview {
         var p = self
         p.theme = Some(t)
+        return p
+    }
+
+    // The locale it is shown in (`"de-CH"`, `"qps"` the pseudo-locale),
+    // whatever the host's: a preview per locale (MYLA-1643).
+    fun locale(self, tag: str) -> Preview {
+        var p = self
+        p.locale = Some(tag)
         return p
     }
 
@@ -258,6 +275,9 @@ pub async fun serve_slots<S: Model<M, D>, M, D>(model: S, deps: D, first: [M], s
     let t0 = time.now_ns()
     w.set_clock(() => time.now_ns() - t0)
     var rt: Runtime<S, M, D> = runtime_with(model, deps, s.theme, s.faces, px, py, s.scale)
+    if s.locale.len() > 0 {
+        rt.set_lang(rt.lang().with_tags([s.locale]))
+    }
     // the window's first event, its size, is the runtime's already
     let sized = await w.next_event()
     // every post to the inbox wakes the loop as the host's commands do
@@ -328,6 +348,12 @@ async fun preview_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Windo
                                 rt.painter = painter_for(rt.width, rt.height, rt.env.scale, rt.env.faces, t.color(Color.Window))
                                 rt.full = true
                                 rt.look_dirty = true
+                            }
+                        }
+                        Relocale(tag) => {
+                            if !s.own_locale {
+                                rt.set_lang(rt.lang().with_tags(if tag.len() > 0 { [tag] } else { [] }))
+                                rt.full = true
                             }
                         }
                         Tree => {

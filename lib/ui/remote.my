@@ -69,10 +69,14 @@ pub struct RemoteApp {
 // headless window unless `window`, a minute to start in and `answer_ms`
 // for each answer. Why not when it doesn't start, says it can't be served
 // (on wasm32, where there are no sockets), or doesn't answer; the program
-// is ended then.
-pub async fun launch(program: str, args: [str], env: [(str, str)] = [], window: bool = false, answer_ms: int = 30000) -> Result<RemoteApp, str> {
+// is ended then. The program speaks the locale `locale` (`"de-CH"`,
+// `"qps"`), by default its reference locale, never the machine's
+// (MYLA-1636: `MYLA_LOCALE`, which `i18n.system_locales()` reads first).
+pub async fun launch(program: str, args: [str], env: [(str, str)] = [], window: bool = false, answer_ms: int = 30000, locale: str = "") -> Result<RemoteApp, str> {
     let token = f"{uuid.v4()}"
     var cmd = process.command(program).args(args).env("MYLA_UI_AUTOMATION", "127.0.0.1:0").env("MYLA_UI_AUTOMATION_TOKEN", token)
+    // `C` names no locale: the program's reference then
+    cmd = cmd.env("MYLA_LOCALE", if locale.len() > 0 { locale } else { "C" })
     if !window {
         cmd = cmd.env("MYLA_WINDOW", "headless")
     }
@@ -513,6 +517,13 @@ impl RemoteApp {
     // The theme `"light"` or `"dark"`.
     async fun set_theme(var self, name: str) {
         let j = await self.must(json.obj([("theme", json.text(name))]))
+    }
+
+    // The locale the window speaks from now on (`"de-CH"`, `"qps"`; `""`
+    // the reference), as a preview's panel switches it (MYLA-1636); a
+    // program's own `.locale(…)` at its root wins.
+    async fun set_locale(var self, tag: str) {
+        let j = await self.must(json.obj([("locale", json.text(tag))]))
     }
 
     // --- time ----------------------------------------------------------------

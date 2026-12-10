@@ -831,6 +831,11 @@ async fun take_old<S: Model<M, D>, M, D>(start: Served<S, M, D>, cs: [Command], 
                 st.rt.full = true
                 st.rt.look_dirty = true
             }
+            Relocale(tag) => {
+                // another locale, as a preview's panel picks one (MYLA-1643)
+                st.rt.set_lang(st.rt.lang().with_tags(if tag.len() > 0 { [tag] } else { [] }))
+                st.rt.full = true
+            }
             Tree => {
                 st = await painted(st, g)
                 let (s, ns) = nodes_now(st)

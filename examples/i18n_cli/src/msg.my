@@ -87,7 +87,9 @@ pub fun catalog_for(tags: [str]) -> Catalog {
     return i18n.catalog_of(DOMAIN, tags, sources(), REFERENCE)
 }
 
-fun sources() -> [Source] {
+// The shipped locales' catalogs and data: a program that adds a locale a
+// library lacks passes them on beside its own (`i18n.catalog_of`).
+pub fun sources() -> [Source] {
     return [
         Source { tag: "en-GB", text: CATALOG_EN_GB, locale: locale_en_gb.locale },
         Source { tag: "de-CH", text: CATALOG_DE_CH, locale: locale_de_ch.locale },

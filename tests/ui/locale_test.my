@@ -13,6 +13,7 @@ import std.locale_en_gb as en_gb
 import std.locale_de_ch as de_ch
 from std.window import Key
 import ui
+from ui.record import query_for
 from ui import by, Model, Context, Job, View, Role, vstack, hstack, text, button, toggle, text_field, picker, item, menu_button, tab, tabs, alert_button, with_env
 
 // ---- a program's catalogs, as `myla i18n gen` writes them (cut) ------------
@@ -83,7 +84,7 @@ impl Model<Msg, ()> for Files {
             text(self.status).id("status")
             text(f"{self.deleted} plain").id("plain")
             button(m("cancel"), cx.send(.Delete)).id("delete").tooltip(m("tip"))
-            toggle(m("wifi"), cx.bind(self.wifi, Msg.Wifi)).id("wifi")
+            toggle(m("wifi"), cx.bind(self.wifi, Msg.Wifi))
             text_field(m("name"), cx.bind(self.name, Msg.Name)).id("name")
             picker("", cx.bind(self.size, Msg.Size), ["small", "large"], (s) => m(s)).id("size").accessibility_label(m("open"))
             menu_button(m("open")) {
@@ -120,7 +121,7 @@ async fun the_reference_locale_by_default() {
     var a = app()
     t.expect_eq(a.find(by.id("title")).label, "Files")
     t.expect_eq(a.find(by.id("delete")).label, "Cancel")
-    t.expect_eq(a.find(by.id("wifi")).label, "Wi-Fi")
+    t.expect_eq(a.find(by.role(Role.Toggle)).label, "Wi-Fi")
     t.expect_eq(a.find(by.id("name")).label, "Your name")
     t.expect_eq(a.find(by.id("number")).label, "1,234.5")
     t.expect_eq(a.lang_tag(), "en-GB")
@@ -145,7 +146,7 @@ async fun a_message_kept_in_the_model_follows_a_switch() {
 #test
 async fun the_driver_chooses_the_locale() {
     var a = app().locale("de-CH")
-    t.expect_eq(a.find(by.id("wifi")).label, "WLAN")
+    t.expect_eq(a.find(by.role(Role.Toggle)).label, "WLAN")
     t.expect_eq(a.find(by.id("name")).label, "Ihr Name")
     t.expect_eq(a.find(by.id("size")).label, "Öffnen")
     t.expect_eq(a.find(within_size("Gross")).label, "Gross")
@@ -211,10 +212,33 @@ async fun update_speaks_the_windows_language() {
 async fun the_snapshot_carries_the_language() {
     var a = app().locale("de-CH")
     let p = a.listen()
-    await a.press(by.id("wifi"))
+    await a.press(by.role(Role.Toggle))
     let us = await p.poll()
     t.expect(us.len() >= 1)
     let u = us[^1]
     t.expect_eq(u.snapshot.lang, "de-CH")
     t.expect(u.snapshot.nodes.any((s) => s.message == Some(m("cancel"))))
+}
+
+#test
+async fun the_recorder_finds_a_message_by_its_key() {
+    for tag in ["", "de-CH"] {
+        var a = app().locale(tag)
+        let ns = a.nodes()
+        var at = -1
+        var plain = -1
+        for i in 0..ns.len() {
+            if ns[i].role == Role.Toggle {
+                at = i
+            }
+            if ns[i].id == "plain" {
+                plain = i
+            }
+        }
+        // no id: its message's key, which replays in any language
+        let q = query_for(ns, at).expect("a query")
+        t.expect_eq(f"{q}", "by.message_key(\"demo:wifi\")")
+        let p = query_for(ns, plain).expect("a query")
+        t.expect_eq(f"{p}", "by.id(\"plain\")")
+    }
 }
