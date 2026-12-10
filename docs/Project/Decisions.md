@@ -6,12 +6,19 @@ Links in the early entries point at the design documents in [[Archive]], where t
 
 ## Adding a decision
 
-Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI bridge and the browser's mirror, 2026-12-10) are proposed; D504 to D510 are kept for lib/ui's internationalization, so the next free number is D511; D489 isn't used; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D472 to D479 (std.i18n and `myla i18n` as built, 2026-12-10) are proposed; D459 to D471 (accessibility's tree, audit and snapshot; std.dbus, the window's place; 2026-12-10) are proposed; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI bridge and the browser's mirror, 2026-12-10) are proposed; D504 to D510 (internationalization in lib/ui, 2026-12-10) are proposed, so the next free number is D511; D489 isn't used; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D472 to D479 (std.i18n and `myla i18n` as built, 2026-12-10) are proposed; D459 to D471 (accessibility's tree, audit and snapshot; std.dbus, the window's place; 2026-12-10) are proposed; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
 | # | Date | Decision | Changed by |
 | --- | --- | --- | --- |
+| [D510](#d510) | 2026-12-10 | `progress` and `text_editor` keep `str` labels for now |  |
+| [D509](#d509) | 2026-12-10 | A generated module's `sources()` is public |  |
+| [D508](#d508) | 2026-12-10 | A picture of a locale is named `name.<tag>.png` |  |
+| [D507](#d507) | 2026-12-10 | The language audit |  |
+| [D506](#d506) | 2026-12-10 | Which locale a run, a test and a launched program have |  |
+| [D505](#d505) | 2026-12-10 | A program's catalogs reach lib/ui through `.messages` |  |
+| [D504](#d504) | 2026-12-10 | A label is anything `Labelled` |  |
 | [D503](#d503) | 2026-12-10 | An announcement is a line in a live region, removed after five seconds |  |
 | [D502](#d502) | 2026-12-10 | The mirror's roles |  |
 | [D501](#d501) | 2026-12-10 | A click on a mirror element is an action, never a pointer event |  |
@@ -488,6 +495,69 @@ Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI b
 | [D1](#d1) | 2026-06-26 | v0.0 is statically typed, statement-oriented, value-semantics structs, … |  |
 
 ## December 2026
+
+<a id="d510"></a>
+### D510: `progress` and `text_editor` keep `str` labels for now
+
+*2026-12-10*
+
+**Decision.** *(proposed)* A generic parameter can't have a default value ([[MYLA-1701]])
+
+**Rationale.** The two views whose label is optional; the language's limit, not a choice
+
+<a id="d509"></a>
+### D509: A generated module's `sources()` is public
+
+*2026-12-10*
+
+**Decision.** *(proposed)* So a program can add a locale to a library's domain, checked against the library's reference ([[MYLA-1637]])
+
+**Rationale.** D485: lib/ui ships three locales, a program may need a fourth
+
+<a id="d508"></a>
+### D508: A picture of a locale is named `name.<tag>.png`
+
+*2026-12-10*
+
+**Decision.** *(proposed)* ([[MYLA-1643]])
+
+**Rationale.** The reference's pictures keep their names, so none had to change
+
+<a id="d507"></a>
+### D507: The language audit
+
+*2026-12-10*
+
+**Decision.** *(proposed)* `app.language_audit()` under the `qps` pseudo-locale reports text that came from no message, truncated and clipped text and elements outside the window; `.verbatim()` marks text that is content, not interface; what a scroll view clips is exempt ([[MYLA-1641]])
+
+**Rationale.** D488: untranslated and squeezed text shows without a translator; a file's name must not be reported
+
+<a id="d506"></a>
+### D506: Which locale a run, a test and a launched program have
+
+*2026-12-10*
+
+**Decision.** *(proposed)* A run the system's; `.locale("")` leaves it as it is and no tags mean the reference; a test the reference unless it says otherwise; `ui.launch` starts its program in the reference (`MYLA_LOCALE=C`) unless given one ([[MYLA-1636]])
+
+**Rationale.** D483: a test must not depend on the machine it runs on
+
+<a id="d505"></a>
+### D505: A program's catalogs reach lib/ui through `.messages`
+
+*2026-12-10*
+
+**Decision.** *(proposed)* `.messages(domain, catalog_for)` on a view or `Options.messages`; a message of a domain nobody registered shows `{domain:key}` ([[MYLA-1635]])
+
+**Rationale.** D483: no global registry; the generated module's function is all a program passes
+
+<a id="d504"></a>
+### D504: A label is anything `Labelled`
+
+*2026-12-10*
+
+**Decision.** *(proposed)* `str`, `i18n.Message` and `Label` are; every place a view takes a label accepts one. A message becomes text when the views are matched, from the environment's language, and the semantic tree keeps its key; a plain string builds the view it built before ([[MYLA-1635]])
+
+**Rationale.** D480 in lib/ui: a view needs no locale and a kept message follows a switch. The cost: a wrong label's error names a bound instead of `str` ([[MYLA-1700]])
 
 <a id="d503"></a>
 ### D503: An announcement is a line in a live region, removed after five seconds
