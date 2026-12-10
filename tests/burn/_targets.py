@@ -29,6 +29,10 @@ SUITES = [
     # std.dbus against a private dbus-daemon (MYLA-1584): Linux's, and
     # `Unsupported` on wasm32 and Windows (DbusUnsupported)
     "tests.burn.test_dbus",
+    # lib/ui's AT-SPI2 bridge on a private bus (MYLA-1587): Linux's; a
+    # program for wasm32 or Windows builds none and says nothing
+    # (NoBridgeElsewhere)
+    "tests.burn.test_atspi",
     "tests.burn.test_term",
     "tests.burn.test_http",
     # a deadline's end and a cancel beside many timers (MYLA-456)

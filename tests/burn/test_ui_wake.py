@@ -142,7 +142,9 @@ class UiLoopWakes(unittest.TestCase):
                 path = write_program(tmp, PROGRAM)
                 binary = os.path.join(tmp, "prog")
                 native_build(Program(path), binary)
-                env = dict(os.environ, DISPLAY=f":{display}", XAUTHORITY="/nonexistent")
+                # (no AT-SPI bridge: a test never reaches the desktop's
+                # session bus, MYLA-1585)
+                env = dict(os.environ, DISPLAY=f":{display}", XAUTHORITY="/nonexistent", MYLA_UI_ACCESSIBILITY="off")
                 env.pop("MYLA_WINDOW", None)
                 proc = subprocess.Popen([binary], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
                 lines: list[str] = []

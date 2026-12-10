@@ -29,6 +29,7 @@ import .automation as automation
 import .record as record
 from .access import AccessHub, AccessPort, no_hub, bridges_off
 from .mirror import with_mirror
+import .atspi as atspi
 
 // What reaches the UI task: a message, or the end of a job (internal).
 pub enum Input<M> {
@@ -810,7 +811,14 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
             }
             let started = await g.spawn(bridge_task(b.0, port))
         }
+        if atspi.atspi_wanted(w.is_headless()) {
+            // Linux's accessibility bridge, AT-SPI2 (MYLA-1585, D453)
+            let port = rt.bridge(Some(w.waker()))
+            let started = await g.spawn(bridge_task(atspi.atspi_bridge, port))
+        }
     }
+    // whether the window has the keyboard's focus, for the bridges
+    var active = true
     await rt.start_jobs(g)
     while true {
         if rt.tint {
@@ -863,10 +871,13 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
                         }
                         if rt.hub_on() {
                             // the tree after the frame, to the bridges
-                            await rt.publish(w.title())
+                            await rt.publish(w.title(), w.origin(), active)
                         }
                     }
                     _ => {
+                        if let Focus(on) = e {
+                            active = on
+                        }
                         // input at the frame clock's time: a double click
                         // is counted on it (MYLA-1216)
                         rec.take(e)
@@ -899,7 +910,7 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
             if rt.hub_on() && !rt.dirty() {
                 // a bridge that just listens, or asked for a whole
                 // snapshot, gets one though no frame is due
-                await rt.publish(w.title())
+                await rt.publish(w.title(), w.origin(), active)
             }
         }
         if auto.serving() {

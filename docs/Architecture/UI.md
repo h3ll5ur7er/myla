@@ -203,12 +203,124 @@ sequenceDiagram
     L->>B: Update { …, refused: [] }
 ```
 
-- **A bridge** is an `async (AccessPort) -> ()` given to `Options.bridge(f, listening: false)`; `ui_loop` starts each as a task of the run's group with its port, from its start until the window closes (`MYLA_UI_ACCESSIBILITY=off`: none). The future AT-SPI bridge ([[MYLA-1585]]) is such a function, started by lib/ui itself where a desktop has an accessibility bus; the browser's mirror ([[MYLA-1588]], [[#the-browsers-mirror]]) is one with `listening: true` (D456: it must exist before a screen reader looks), which lib/ui starts itself on a page's window and whose body copies each update into the page through an import; Windows' MSAA objects ([[MYLA-1591]]) a bridge that writes each snapshot into the window's record for the runtime's routines to answer from. A test gets one from the driver: `app.listen()`.
+- **A bridge** is an `async (AccessPort) -> ()` given to `Options.bridge(f, listening: false)`; `ui_loop` starts each as a task of the run's group with its port, from its start until the window closes (`MYLA_UI_ACCESSIBILITY=off`: none). The AT-SPI bridge ([[MYLA-1585]], [[#the-at-spi2-bridge]]) is such a function, started by lib/ui itself where a desktop has an accessibility bus; the browser's mirror ([[MYLA-1588]], [[#the-browsers-mirror]]) is one with `listening: true` (D456: it must exist before a screen reader looks), which lib/ui starts itself on a page's window and whose body copies each update into the page through an import; Windows' MSAA objects ([[MYLA-1591]]) a bridge that writes each snapshot into the window's record for the runtime's routines to answer from. A test gets one from the driver: `app.listen()`.
 - **`AccessPort`** (copies reach one connection): `listen(on)` (sent updates from now on, or no more: a bridge listens while it has a client), `act(eid, a, text)` (an action by element number, done at the loop's next turn by `Runtime.perform`), `whole()` (a whole snapshot at the next turn), `next()` (waits for the next update; None once the run ended), `poll()` (those waiting). Requests go on a channel and wake the window, as the automation server's do (D361); the loop takes them after the inbox each turn (`serve_access`, one comparison while no bridge has a port), and the actions' messages are applied before the frame.
-- **`Update { snapshot, changes, whole, refused }`**: after each frame whose tree was rebuilt (and after a turn that served a `listen` or `whole`, though no frame is due) the loop builds a `Snapshot { title, width, height, scale, focus, nodes: [Semantic] }` and the `Change`s since the last one sent (`diff(a, b)`, by element number): `Removed(eid, parent)`, `Added(Semantic)` (an element whose parent changed is both), then each kept element's `Named`, `Valued` (or `Edited(eid, at, gone, came)` in characters for a field or an editor), `Described`, `States(eid, gained, lost)` (focus, hover and the press aside), `Ranged`, `Caret` (the selection in characters), then `Focus(from, to)` and `Title`; and `Said(Announcement)` for what was announced or what a live region changed to. A first update, or one asked for, is `whole`, its changes only what was said. A rebuild to the same tree (a caret's blink) sends nothing. `refused` says why actions couldn't be done (`element 12 can't toggle`). `Update.text()` prints the changes a line each: `focus 3 -> 5`, `states 5 +checked`, `text 12 at 0 -"" +"Tea"`, `said polite "Saved"`.
+- **`Update { snapshot, changes, whole, refused, origin, active }`**: after each frame whose tree was rebuilt (and after a turn that served a `listen` or `whole`, though no frame is due) the loop builds a `Snapshot { title, width, height, scale, focus, nodes: [Semantic] }` and the `Change`s since the last one sent (`diff(a, b)`, by element number): `Removed(eid, parent)`, `Added(Semantic)` (an element whose parent changed is both), then each kept element's `Named`, `Valued` (or `Edited(eid, at, gone, came)` in characters for a field or an editor), `Described`, `States(eid, gained, lost)` (focus, hover and the press aside), `Ranged`, `Caret` (the selection in characters), then `Focus(from, to)` and `Title`; and `Said(Announcement)` for what was announced or what a live region changed to. A first update, or one asked for, is `whole`, its changes only what was said. A rebuild to the same tree (a caret's blink) sends nothing. `refused` says why actions couldn't be done (`element 12 can't toggle`). `Update.text()` prints the changes a line each: `focus 3 -> 5`, `states 5 +checked`, `text 12 at 0 -"" +"Tea"`, `said polite "Saved"`.
 - **What each bridge makes of it** (from the proposal's tables): AT-SPI emits `ChildrenChanged` for `Added`/`Removed` (on the parent), `PropertyChange` for `Named`/`Valued`/`Described`, `StateChanged` for each state gained or lost and for `Focus`, `TextChanged` and `TextCaretMoved` for `Edited` and `Caret`, `Announcement` for `Said`, and answers `GetChildren`, `GetExtents`, `GetState` from the snapshot; UIA raises structure, property, focus and notification events; the mirror adds, removes and updates DOM elements by number.
 - **Cost.** Nothing is built while no bridge listens: the loop's added work is one comparison a turn (`bridged`), another after a frame (`hub_on`), and the test driver's `publish` returns at once. Measured natively (2026-12-10, `s7/A1`, a to-do list of 12 and of 200 items in a scroll view, 400×300 points at scale 2, a keystroke into its field and the frame after it through the driver, best of five runs of 200): without a listener 381–437 µs before the change and 413–481 µs after (12 items), 3,356–3,960 µs and 3,370–3,956 µs (200 items), the same within the shared machine's noise; through `run_on`'s loop, 400 keystrokes 127.5–136.2 ms before and 131.3–143.7 ms after (best of seven, three runs each). Listening, each keystroke's update (the semantic tree, the snapshot, the diff) adds about 120 µs at 12 items (450 → 580 µs) and about 1.1 ms at 200 (3.4 → 4.5 ms).
-- **Not yet**: characters' and lines' boxes for a text interface (gap 5: the snapshot has the selection in characters, not the geometry), the window's place on the screen ([[MYLA-1590]]), bounds changes in the diff (a bridge reads the boxes from the snapshot), a headless run that waits for a bridge's requests as it waits for the automation server's.
+- **The window** ([[MYLA-1585]]): an update also carries `origin`, the window's top-left corner on the screen in pixels (`Window.origin()`, [[MYLA-1590]]; `None` where the system doesn't say), and `active`, whether it has the keyboard's focus (the window's `Focus` events); `publish(title, origin, active)` sends an update when either changes, though the tree didn't.
+- **Not yet**: characters' and lines' boxes for a text interface (gap 5: the snapshot has the selection in characters, not the geometry), bounds changes in the diff (a bridge reads the boxes from the snapshot), a headless run that waits for a bridge's requests as it waits for the automation server's.
+
+### The AT-SPI2 bridge
+
+Linux's bridge ([[MYLA-1585]], [[MYLA-1586]], D453; `ui/atspi.my`): AT-SPI2 spoken in Myla over [[Language/Standard-library/Dbus]], a bridge of the kind above that lib/ui starts by itself. What it serves was checked against libatspi 2.52 (the library Orca uses) and at-spi2-core's registry on a private bus ([[MYLA-1587]], `tests/burn/test_atspi.py`); what a screen reader *says* with it is unverified until someone with Orca checks ([[MYLA-1592]]).
+
+```mermaid
+sequenceDiagram
+    participant C as client (Orca, libatspi)
+    participant R as registry
+    participant B as bridge (a task of the run's group)
+    participant L as UI task (ui_loop)
+    B->>R: Socket.Embed((unique name, /org/a11y/atspi/accessible/root))
+    R-->>B: the desktop's reference
+    C->>B: GetChildren, GetRole, Name, GetState, GetExtents, …
+    Note over B: the first: port.listen(), a wait for the first snapshot
+    B->>L: port.listen()
+    L->>B: Update (whole)
+    B-->>C: answered from the snapshot
+    C->>B: Action.DoAction(0)
+    B->>L: port.act(eid, .Press)
+    B-->>C: true (at once)
+    L->>B: Update { changes }
+    B->>C: object:state-changed, children-changed, … (signals)
+```
+
+- **When it runs.** `ui_loop` starts it beside `Options.bridge`'s on x86-64 and aarch64 Linux unless `MYLA_UI_ACCESSIBILITY=off`; for a headless window only when `AT_SPI_BUS_ADDRESS` names a bus (a test's), so that no test run reaches a desktop's bus (`atspi_wanted`). Windows and wasm32 build none and say nothing. It finds the accessibility bus in `AT_SPI_BUS_ADDRESS`, else by `org.a11y.Bus.GetAddress` on the session bus; with neither (no desktop, no at-spi2-core) it ends without a word. X11's `AT_SPI_BUS` root property, libatspi's other place, isn't read.
+- **Registering.** It connects (3 s at most), serves every element at once with one handler (`export_tree` under `/org/a11y/atspi/accessible`: the application `…/root`, the window `…/0`, each element `…/<eid>`), an empty `org.a11y.atspi.Cache.GetItems` (libatspi asks for it first; empty, it asks each element), calls the registry's `Socket.Embed` and keeps the desktop's reference as the root's parent, then asks the registry for its listeners (`GetRegisteredEvents`) and subscribes to `EventListenerRegistered`. The registry's own call (`Properties.Set` of the application's `Id`) isn't a client's.
+- **Nothing before a client** (D456). Listening starts at a client's first call (any but the `Application` interface's) or when an event listener is registered (a screen reader already running, or starting later); that first call waits for the loop's first snapshot (3 s at most). Until then the bridge has built nothing and sent nothing: `test_atspi.WithoutAClient` watches the bus with `dbus-monitor` while a check box is pressed and text typed, and sees only `Hello`, `Embed`, `GetRegisteredEvents`, `AddMatch` from the program and the registry's `Set` to it.
+- **Answers** come from the latest snapshot (`AtspiTree.answer` and `property`, pure functions the bridge's actor runs): no query waits for the UI task, and a call that arrives while the program calls the registry is answered all the same (std.dbus answers each call in a task of its own). **Actions** (`Action.DoAction`, `Component.GrabFocus` and `ScrollTo`, `Selection.SelectChild`, `Value.CurrentValue` set, `EditableText`) go to the loop as `port.act` and are answered `true` at once, as AT-SPI allows; what they change comes back as events.
+- **Events** from each update's changes (`events_of`), as signals `(siiva{sv})` on the element's path, properties empty: `Added` → `object:children-changed:add` on the parent with the child's index and reference, `Removed` → `…:remove` (its index in the snapshot before); `Named` → `object:property-change:accessible-name`, `Described` → `accessible-description`, `Valued` → `accessible-value` (its text; an element with a range gives its number on `Ranged` instead); `States` → `object:state-changed:<name>` per the states table, both directions; `Focus(a, b)` → `state-changed:focused` 0 on `a`, 1 on `b`, and `focus:` on `b`; `Edited` → `object:text-changed:delete` then `:insert` (offset and length in characters, a secure field's as dots); `Caret` → `object:text-caret-moved` and, when there is or was a selection, `text-selection-changed`; `Said` → `object:announcement` (1 polite, 2 assertive; on the live element, or the window); `Title` → `accessible-name` on the window; `active` changed → `window:activate`/`window:deactivate` and `state-changed:active` on the window. The first update after listening starts gives `window:create`, `window:activate` and the focus's `state-changed:focused`.
+- **A bus that misbehaves** (refuses, never answers, hangs up, sends what is no message; `test_atspi.HostileBus` with test_dbus's fake bus) ends the bridge with one line on stderr, `myla-ui-atspi: the accessibility bus ended: malformed message: the byte order 71`; the program runs on. The run's end cancels the bridge, which closes its connection without a word.
+
+The mapping (numbers from `atspi-constants.h`, at-spi2-core 2.52; `role_number`, `state_bits`, `state_events`, `action_label`):
+
+| lib/ui `Role` | AT-SPI role | Interfaces besides `Accessible`, `Component` |
+| --- | --- | --- |
+| the application (root) | `APPLICATION` (75), the program's file name | `Application` (`ToolkitName` "Myla"), no `Component` |
+| the window (element 0) | `FRAME` (23), the window's title | |
+| `Group` | `PANEL` (39) | |
+| `Text` | `LABEL` (29); `HEADING` (83) with a level | `Text` (its label) |
+| `Image` | `IMAGE` (27) | |
+| `Shape` | left out (decoration) | |
+| `Button` | `PUSH_BUTTON` (43) | `Action` |
+| `Toggle` | `CHECK_BOX` (7) | `Action` ("toggle") |
+| `TextField` | `ENTRY` (79); `PASSWORD_TEXT` (40) when secure | `Text`, `EditableText` |
+| `TextArea` | `TEXT` (61) | `Text` |
+| `Slider` | `SLIDER` (51) | `Value` (settable), `Action` |
+| `Stepper` | `SPIN_BUTTON` (52) | `Value`, `Action` |
+| `Picker` | `PANEL` (39) | `Action` |
+| `Progress` | `PROGRESS_BAR` (42) | `Value` |
+| `Link` | `LINK` (88) | `Action` |
+| `ScrollView` | `SCROLL_PANE` (49) | |
+| `List` | `LIST` (31); `TREE` (65) when its rows have levels | `Selection` |
+| `Row` | `LIST_ITEM` (32); `TREE_ITEM` (91) with a level | `Action` ("select", "expand", "collapse") |
+| `Menu`, `MenuItem` | `POPUP_MENU` (41), `MENU_ITEM` (35) | `Action` |
+| `Dialog` | `DIALOG` (16) | |
+| `Tooltip` | `TOOL_TIP` (64) | |
+| `TabList`, `Tab` | `PAGE_TAB_LIST` (38), `PAGE_TAB` (37) | `Selection` (its tabs, which sit inside the tab bar's look); `Action` |
+| `Separator` | `SEPARATOR` (50) | |
+
+| lib/ui | AT-SPI state (`GetState`) | event name |
+| --- | --- | --- |
+| always | `VISIBLE`; `SHOWING` when its box is in the window | |
+| not `disabled` | `ENABLED`, `SENSITIVE` | `enabled`, `sensitive` |
+| `Focusable`, `focused`, `pressed` | `FOCUSABLE`, `FOCUSED`, `PRESSED` | `focusable`; `focused` from `Focus` |
+| a toggle; `Checked`; `Mixed` | `CHECKABLE`; `CHECKED`; `INDETERMINATE` | `checked`; `indeterminate` |
+| a row or a tab; `Selected` | `SELECTABLE`; `SELECTED` | `selected` |
+| `Expandable`; `Expanded` | `EXPANDABLE`, `COLLAPSED` or `EXPANDED`; a menu's button `HAS_POPUP` | `expandable`; `expanded` and `collapsed` |
+| `Editable`, `ReadOnly`, `MultiLine` (a field without: `SINGLE_LINE`) | `EDITABLE`, `READ_ONLY`, `MULTI_LINE` | `editable`, `read-only`, `multi-line` |
+| `Modal`, `Busy` | `MODAL`, `BUSY` and `INDETERMINATE` | `modal`, `busy` |
+| a text, a field, an editor | `SELECTABLE_TEXT` | |
+| a slider | `HORIZONTAL` | |
+| the window | `ACTIVE` while it has the keyboard's focus, `RESIZABLE` | `active`, `window:activate` |
+| `Secure`, `Draggable`, `Dragging`, `Hovered` | none | none |
+
+`AccessAction` as AT-SPI's actions: `Press` "click", `Toggle` "toggle", `Increment`/`Decrement`, `Expand`/`Collapse`, `ShowMenu` "showmenu", `Select`, in that order (a client's "activate" is the first); `Focus` is `Component.GrabFocus`, `ScrollIntoView` `Component.ScrollTo`, `SetValue` the `Value.CurrentValue` property, `SetText` `EditableText`. `GetAttributes` gives `toolkit` (Myla), `id`, `level`, `posinset`/`setsize` (a row's index and its list's count, rows not built included), `live`/`container-live`. `Description` is the hint, `AccessibleId` the `id`. Boxes (`GetExtents`) are the element's in pixels (points × scale), in the window, its parent or on the screen (the window's `origin` added; on Wayland, which has no screen coordinates, the window's). `GetAccessibleAtPoint` gives the last drawn element under the point.
+
+**Text** ([[MYLA-1586]]): `Text` on fields (their value; a secure field's as dots), editors and texts (their label), offsets in characters: `CharacterCount`, `CaretOffset` (`Semantic.chars`), `GetText`, `GetStringAtOffset` by character, word (a run of letters and digits, or of the rest), sentence (to `.`, `!`, `?` or a line's end), line and paragraph (both the text's own lines, its `\n`s), the older `GetTextAt/Before/AfterOffset` by their boundaries, `GetCharacterAtOffset`, `GetNSelections`/`GetSelection` (the field's or editor's selection). `EditableText` on what offers `SetText`: `SetTextContents`, `InsertText` and `DeleteText`/`CutText` (each the whole new text set), `CopyText` (nothing: the bridge has no clipboard), `PasteText` (false). What the snapshot doesn't give: characters' boxes (`GetCharacterExtents` and `GetRangeExtents` answer the element's box), the lines a text wraps into on the screen, text attributes (none), `GetOffsetAtPoint` (-1), setting the caret or the selection (`SetCaretOffset`, `SetSelection`, `AddSelection`: false), rich text's links (`Hypertext`).
+
+**What a client sees**: the to-do list (`examples/ui_todo.my`), walked by libatspi (`Atspi.get_desktop(0)`; roles, names and states as libatspi gives them):
+
+```text
+application 'ui_todo'
+  frame 'To do' [active, enabled, resizable, sensitive, showing, visible]
+    panel '' [enabled, sensitive, showing, visible]
+      label 'To do' [enabled, selectable-text, sensitive, showing, visible]
+      panel '' [enabled, sensitive, showing, visible]
+        entry 'New item' [editable, enabled, focusable, selectable-text, sensitive, showing, single-line, visible]
+        push button 'Add' [showing, visible]
+      separator '' [enabled, sensitive, showing, visible]
+      panel '' [enabled, sensitive, showing, visible]
+        panel '1' [enabled, focusable, sensitive, showing, visible]
+          panel '' [enabled, sensitive, showing, visible]
+            check box 'Buy pears' [checkable, checked, enabled, focusable, sensitive, showing, visible]
+            push button 'Remove' [enabled, focusable, sensitive, showing, visible]
+      panel '' [enabled, sensitive, showing, visible]
+        panel '2' [enabled, focusable, sensitive, showing, visible]
+          panel '' [enabled, sensitive, showing, visible]
+            check box 'Write the UI guide' [checkable, enabled, focusable, sensitive, showing, visible]
+            push button 'Remove' [enabled, focusable, sensitive, showing, visible]
+      panel '' [enabled, sensitive, showing, visible]
+        label '1 left' [enabled, selectable-text, sensitive, showing, visible]
+        panel '' [enabled, sensitive, visible]
+        push button 'Clear done' [enabled, focusable, sensitive, showing, visible]
+```
+
+("Add" is disabled while the field is empty; `panel '1'` is a row's drag source, named by its payload, [[MYLA-1670]]; the unnamed panels are the stacks, [[MYLA-1671]].)
+
+**Cost** (native, x86-64, 2026-12-10 at `7db6fa49` plus this change; the to-do list served headless through the automation server, a start up to its first settled frame and 200 keystrokes into its field each answered after its frame, five runs each): before the change 6.2–7.2 ms to start and 837–865 µs a keystroke; after it, without a bus 5.2–7.0 ms and 871–1,036 µs, with the bus and the registry but no client 5.7–9.2 ms and 905–957 µs (the same within the shared machine's noise: nothing is built), with libatspi listening for events 6.5–7.8 ms and 964–1,032 µs (the snapshot, the diff and the signals). The to-do list's binary grows from 2,267,376 to 2,615,376 bytes (+348 KB: std.dbus and the bridge, in every lib/ui program for Linux).
+
+**Not yet**: what a screen reader says (unverified: the names of actions Orca expects, whether it wants properties in the events' dictionary, whether it needs key events through the registry's `DeviceEventController`, which GTK 3 forwarded), characters' boxes and wrapped lines ([[MYLA-1672]]), the caret and the selection set by a client ([[MYLA-1673]]), `Hypertext` for rich text's links, `Table` for grids, relations (`GetRelationSet` is empty), X11's `AT_SPI_BUS` property, `org.a11y.Status`'s `IsEnabled` (the bridge connects regardless, as GTK does).
 
 What stays open of the twelve gaps the proposal lists is on [[Project/Proposals/Accessibility#what-the-semantic-tree-is-missing]].
 

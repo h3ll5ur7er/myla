@@ -352,12 +352,17 @@ pub fun diff(a: Snapshot, b: Snapshot) -> [Change] {
 // What the loop sends a bridge after a frame whose tree changed: the
 // snapshot, what changed since the last one it sent (`whole`: none, the
 // first one or one asked for, so the bridge builds from the snapshot), and
-// why the actions asked since couldn't be done.
+// why the actions asked since couldn't be done; the window's top-left
+// corner on the screen in pixels (`Window.origin()`, None where the system
+// doesn't say) and whether it has the keyboard's focus (MYLA-1585: AT-SPI's
+// screen coordinates and its window events).
 pub struct Update {
     snapshot: Snapshot,
     changes: [Change],
     whole: bool,
     refused: [str],
+    origin: Option<(int, int)>,
+    active: bool,
 }
 
 impl Update {
@@ -448,11 +453,14 @@ pub struct AccessHub {
     priv whole: bool,
     priv refused: [str],
     priv said_at: int,
+    // the window's place and focus as last sent
+    priv window: (Option<(int, int)>, bool),
 }
 
 // A run's hub with no bridge.
 pub fun no_hub() -> AccessHub {
-    return AccessHub { ports: [], listening: [], on: false, last: None, built: -1, whole: true, refused: [], said_at: 0 }
+    return AccessHub { ports: [], listening: [], on: false, last: None, built: -1, whole: true, refused: [], said_at: 0,
+                      window: (None, true) }
 }
 
 // Whether `MYLA_UI_ACCESSIBILITY` turns every bridge off (D456).
@@ -528,8 +536,10 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
     // After a frame: a snapshot sent to each bridge that listens when the
     // tree was rebuilt since the last one, something was said, an action
     // was refused or a whole one was asked for; nothing at all while none
-    // listens (D456). `title` is the window's.
-    async fun publish(var self, title: str) {
+    // listens (D456). `title` is the window's, `origin` its place on the
+    // screen, `active` whether it has the keyboard's focus (a change of
+    // either is sent too).
+    async fun publish(var self, title: str, origin: Option<(int, int)> = None, active: bool = true) {
         if !self.hub.on {
             return
         }
@@ -537,7 +547,8 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
             self.rebuild()
         }
         let said = self.said.len() > self.hub.said_at
-        if self.rebuilds == self.hub.built && !self.hub.whole && !said && self.hub.refused.len() == 0 {
+        let moved = self.hub.window != (origin, active)
+        if self.rebuilds == self.hub.built && !self.hub.whole && !said && self.hub.refused.len() == 0 && !moved {
             return
         }
         let ns = semantics_of(self.nodes, self.ui)
@@ -566,18 +577,20 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
         for i in self.hub.said_at..self.said.len() {
             changes.push(Change.Said(self.said[i]))
         }
-        if !whole && changes.len() == 0 && self.hub.refused.len() == 0 && self.hub.last == Some(snap) {
+        if !whole && changes.len() == 0 && self.hub.refused.len() == 0 && self.hub.last == Some(snap) && !moved {
             // rebuilt to the same tree (a caret's blink): nothing to send
             self.hub.built = self.rebuilds
             return
         }
-        let u = Update { snapshot: snap, changes: changes, whole: whole, refused: self.hub.refused }
+        let u = Update { snapshot: snap, changes: changes, whole: whole, refused: self.hub.refused, origin: origin,
+                         active: active }
         for i in 0..self.hub.ports.len() {
             if self.hub.listening[i] {
                 let sent = await self.hub.ports[i].updates.send(u)
             }
         }
         self.hub.last = Some(snap)
+        self.hub.window = (origin, active)
         self.hub.built = self.rebuilds
         self.hub.whole = false
         self.hub.refused = []

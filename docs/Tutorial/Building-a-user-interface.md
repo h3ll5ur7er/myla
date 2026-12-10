@@ -785,6 +785,12 @@ The first button is found: a screen reader would say only "button". `app.audit()
 
 The same tree reaches a screen reader without any code of the program's. Built for the browser (`--target wasm32-wasi`, on a page through `tools/wasm/window_host.mjs`, as the website's demos are), a window is a canvas, and lib/ui keeps invisible elements over it, one for each element of the tree, with its role, name and states, where the canvas draws it: the browser hands them to the system's screen reader, a text field is a real input field, and what the screen reader does to an element (press it, focus it, type into it) comes back to the program as the keyboard's would ([[Architecture/UI#the-browsers-mirror]]). So a name given with `.accessibility_label` is what a visitor of the page hears too. On Linux and Windows the system's own interfaces are next ([[Project/Proposals/Accessibility]]).
 
+### Trying it with a screen reader on Linux
+
+On Linux nothing needs to be written: a lib/ui program serves its window to the desktop's accessibility interface, AT-SPI2, by itself ([[Architecture/UI#the-at-spi2-bridge]]), and builds nothing for it until a screen reader or an inspector asks. To hear it, start Orca (GNOME's screen reader, `orca`, or Super+Alt+S in GNOME), run the program in its window (`build/myla run examples/ui_todo.my show`), and press Tab: Orca should say each control's name and role ("New item, entry", "Buy pears, check box, checked"), and the text typed into a field. To look at the tree instead of listening, Accerciser (`accerciser`, at-spi2-core's inspector) shows the program under its file's name with its window, the elements' roles, names, states and boxes, and can press a button through its actions.
+
+This was checked with libatspi, the library Orca and Accerciser are built on, not with Orca itself: what Orca says is for someone who uses it to confirm ([[MYLA-1592]]). If nothing shows, the desktop may not run an accessibility bus (`gsettings set org.gnome.desktop.interface toolkit-accessibility true` turns it on in GNOME, from knowledge: not checked here), and `MYLA_UI_ACCESSIBILITY=off` must not be set.
+
 ## Running it
 
 To open a window, `main` calls `ui.run(model, deps)`, or `ui.run_with(model, deps, options, first)` to set the title, the size, the theme and the font:
