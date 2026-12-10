@@ -1,0 +1,431 @@
+// The browser's accessibility bridge (MYLA-1588, MYLA-1589, D455, D456):
+// in a page a window is a <canvas>, which has no accessibility tree, so
+// the page's host keeps a *mirror* over it, invisible elements with ARIA
+// roles, names and states, one per element of the semantic tree, in each
+// element's box (tools/wasm/mirror.mjs). This bridge keeps it: lib/ui
+// starts it on a page's window that has a mirror (`with_mirror`), listening
+// from the first frame (D456: a screen reader looks before it asks), and
+// copies each update into the page (`encode`) through std.window_page's
+// `Mirror`, one import of `myla_window` (`access`); what a screen reader
+// does to a mirror element (a press, a toggle, focus, a field's text)
+// comes back as text (`parse_actions`) and goes to the loop as the port's
+// actions, never as a pointer's events.
+//
+// What goes to the page is JSON, by element number: a whole tree at first
+// (`whole`), then what changed. Each element is
+// `{"e": eid, "p": parent, "r": role, "n": name, "v": value, "d":
+// description, "b": [x, y, w, h], "s": states, "a": actions, "l": level,
+// "i": index, "c": count, "g": [min, max, step, now], "k": [anchor,
+// caret], "id": id}` (states and actions as `state_bit`'s and
+// `action_bit`'s bits, boxes in the window's points, the selection in
+// characters; members that are empty, zero or none left out); an update
+// is `{"whole": 1, "add": [elements], "gone": [eids], "set": [{"e": eid,
+// and the members that changed}], "order": [every eid in order, after
+// elements came or went], "focus": eid, "size": [w, h], "title": t,
+// "said": [[text, "polite" | "assertive"]]}`, the members present only
+// when they say something. The diff's `Added` and `Removed` say which
+// elements came and went; the members of the others are compared here,
+// as the page needs every box and place in a list, which the diff leaves
+// to the snapshot.
+
+import std.task as task
+from std.window import Window
+import std.window_page as page
+from .view import Role, AccessAction, Live, ValueRange, action_name, access_actions
+from .events import Semantic
+from .geometry import num
+from .access import AccessPort, Update, Change, Snapshot
+
+// The bridges `bs` with the page's mirror's added, listening from the
+// first frame, where `w` is a page's window whose host keeps a mirror;
+// else `bs` as they are (every other window, a headless one, a host
+// without a mirror).
+pub fun with_mirror(bs: [(async (AccessPort) -> (), bool)], w: Window) -> [(async (AccessPort) -> (), bool)] {
+    if w.is_headless() {
+        return bs
+    }
+    match page.mirror() {
+        Ok(m) => {
+            var out = bs
+            out.push((mirror_bridge(m), true))
+            return out
+        }
+        Err(_) => { return bs }
+    }
+}
+
+// The mirror's bridge. (Its body is a block: MYLA-1600.)
+fun mirror_bridge(m: page.Mirror) -> async (AccessPort) -> () {
+    return async (port: AccessPort) => {
+        await keep(m, port)
+    }
+}
+
+// Each update copied into the page, while the actions taken there go to
+// the loop, until the run ends.
+async fun keep(m: page.Mirror, port: AccessPort) {
+    async let taken = take_actions(m, port)
+    var last: Option<Snapshot> = None
+    while true {
+        let Some(u) = await port.next() else {
+            break
+        }
+        let r = m.send(encode(u, last))
+        last = Some(u.snapshot)
+    }
+    task.cancel(taken)
+    await taken
+}
+
+// The page's actions, as they come, sent to the loop.
+async fun take_actions(m: page.Mirror, port: AccessPort) {
+    while !task.cancelled() {
+        await m.wait()
+        if task.cancelled() {
+            return
+        }
+        for a in parse_actions(m.take()) {
+            await port.act(a.0, a.1, a.2)
+        }
+    }
+}
+
+// ---- what goes to the page ----------------------------------------------------
+
+// `s` as a JSON string.
+#test("a")["\"a\""]
+#test("say \"hi\"\n\\")["\"say \\\"hi\\\"\\n\\\\\""]
+#test("tab\there")["\"tab\\there\""]
+#test("\u{1}ü")["\"\\u0001ü\""]
+pub fun json_text(s: str) -> str {
+    var sb = StringBuilder(s.len() + 2)
+    sb.append("\"")
+    var start = 0
+    var i = 0
+    while i < s.len() {
+        let b = s[i]
+        if b == '"' || b == '\\' || b < 32 {
+            sb.append(s, start, i)
+            if b == '"' {
+                sb.append("\\\"")
+            } else if b == '\\' {
+                sb.append("\\\\")
+            } else if b == '\n' {
+                sb.append("\\n")
+            } else if b == '\r' {
+                sb.append("\\r")
+            } else if b == '\t' {
+                sb.append("\\t")
+            } else {
+                sb.append(if b < 16 { "\\u000" } else { "\\u001" })
+                sb.append("0123456789abcdef", (b % 16) as int, (b % 16) as int + 1)
+            }
+            start = i + 1
+        }
+        i += 1
+    }
+    sb.append(s, start, s.len())
+    sb.append("\"")
+    return sb.build()
+}
+
+// The role's name as the page's mirror takes it.
+#test(Role.TextField)["textfield"]
+#test(Role.MenuItem)["menuitem"]
+pub fun role_name(r: Role) -> str {
+    return match r {
+        Group => "group"
+        Text => "text"
+        Image => "image"
+        Shape => "shape"
+        Button => "button"
+        Toggle => "toggle"
+        TextField => "textfield"
+        Slider => "slider"
+        Separator => "separator"
+        Stepper => "stepper"
+        Picker => "picker"
+        Progress => "progress"
+        Link => "link"
+        ScrollView => "scrollview"
+        List => "list"
+        Row => "row"
+        Menu => "menu"
+        MenuItem => "menuitem"
+        Dialog => "dialog"
+        Tooltip => "tooltip"
+        TextArea => "textarea"
+        Tab => "tab"
+        TabList => "tablist"
+    }
+}
+
+fun range_json(r: ValueRange) -> str {
+    return f"[{num(r.min)},{num(r.max)},{num(r.step)},{num(r.now)}]"
+}
+
+fun box_json(s: Semantic) -> str {
+    return f"[{num(s.rect.x)},{num(s.rect.y)},{num(s.rect.width)},{num(s.rect.height)}]"
+}
+
+// Whether `s` has a text with a selection the page mirrors.
+fun texty(s: Semantic) -> bool {
+    return s.role == Role.TextField || s.role == Role.TextArea
+}
+
+// The element `s` whole, its empty members left out.
+pub fun element_json(s: Semantic) -> str {
+    var out: [str] = [f"\"e\":{s.eid}", f"\"p\":{s.parent}", f"\"r\":\"{role_name(s.role)}\""]
+    if s.label.len() > 0 {
+        out.push("\"n\":" + json_text(s.label))
+    }
+    if s.value.len() > 0 {
+        out.push("\"v\":" + json_text(s.value))
+    }
+    if s.hint.len() > 0 {
+        out.push("\"d\":" + json_text(s.hint))
+    }
+    out.push("\"b\":" + box_json(s))
+    if s.bits != 0 {
+        out.push(f"\"s\":{s.bits}")
+    }
+    if s.acts != 0 {
+        out.push(f"\"a\":{s.acts}")
+    }
+    if s.level != 0 {
+        out.push(f"\"l\":{s.level}")
+    }
+    if s.index != 0 {
+        out.push(f"\"i\":{s.index}")
+    }
+    if s.count != 0 {
+        out.push(f"\"c\":{s.count}")
+    }
+    if let Some(r) = s.range {
+        out.push("\"g\":" + range_json(r))
+    }
+    if texty(s) {
+        out.push(f"\"k\":[{s.chars.0},{s.chars.1}]")
+    }
+    if s.id.len() > 0 {
+        out.push("\"id\":" + json_text(s.id))
+    }
+    return "{" + out.join(",") + "}"
+}
+
+// What of the element changed from `a` to `b` (the same element in two
+// snapshots), as members; none when nothing did.
+pub fun changed_members(a: Semantic, b: Semantic) -> [str] {
+    var out: [str] = []
+    if a.label != b.label {
+        out.push("\"n\":" + json_text(b.label))
+    }
+    if a.value != b.value {
+        out.push("\"v\":" + json_text(b.value))
+    }
+    if a.hint != b.hint {
+        out.push("\"d\":" + json_text(b.hint))
+    }
+    if a.rect != b.rect {
+        out.push("\"b\":" + box_json(b))
+    }
+    if a.bits != b.bits {
+        out.push(f"\"s\":{b.bits}")
+    }
+    if a.acts != b.acts {
+        out.push(f"\"a\":{b.acts}")
+    }
+    if a.level != b.level {
+        out.push(f"\"l\":{b.level}")
+    }
+    if a.index != b.index {
+        out.push(f"\"i\":{b.index}")
+    }
+    if a.count != b.count {
+        out.push(f"\"c\":{b.count}")
+    }
+    if a.range != b.range {
+        out.push("\"g\":" + match b.range {
+            Some(r) => range_json(r)
+            None => "null"
+        })
+    }
+    if texty(b) && a.chars != b.chars {
+        out.push(f"\"k\":[{b.chars.0},{b.chars.1}]")
+    }
+    if a.id != b.id {
+        out.push("\"id\":" + json_text(b.id))
+    }
+    return out
+}
+
+fun said_json(text: str, how: Live) -> str {
+    let h = match how {
+        Assertive => "assertive"
+        _ => "polite"
+    }
+    return f"[{json_text(text)},\"{h}\"]"
+}
+
+fun order_json(snap: Snapshot) -> str {
+    var ids: [str] = []
+    for s in snap.nodes {
+        ids.push(f"{s.eid}")
+    }
+    return "[" + ids.join(",") + "]"
+}
+
+// The update `u` as the page's mirror takes it, `last` the snapshot sent
+// before it (None: none was, so the mirror is built whole).
+pub fun encode(u: Update, last: Option<Snapshot>) -> str {
+    let snap = u.snapshot
+    var out: [str] = []
+    var said: [str] = []
+    for c in u.changes {
+        if let Said(a) = c {
+            said.push(said_json(a.text, a.live))
+        }
+    }
+    let before = match last {
+        Some(b) => b
+        None => snap
+    }
+    let whole = u.whole || last == None
+    if whole {
+        var all: [str] = []
+        for s in snap.nodes {
+            all.push(element_json(s))
+        }
+        out.push("\"whole\":1")
+        out.push("\"title\":" + json_text(snap.title))
+        out.push(f"\"size\":[{num(snap.width)},{num(snap.height)}]")
+        out.push(f"\"focus\":{snap.focus}")
+        out.push("\"add\":[" + all.join(",") + "]")
+        out.push("\"order\":" + order_json(snap))
+    } else {
+        var at: [int: int] = [:]
+        for i in 0..before.nodes.len() {
+            at[before.nodes[i].eid] = i
+        }
+        var gone: [str] = []
+        var came: [int: bool] = [:]
+        var added: [str] = []
+        for c in u.changes {
+            match c {
+                Removed(e, _) => { gone.push(f"{e}") }
+                Added(s) => {
+                    came[s.eid] = true
+                    added.push(element_json(s))
+                }
+                _ => {}
+            }
+        }
+        var set: [str] = []
+        for s in snap.nodes {
+            if came.contains(s.eid) {
+                continue
+            }
+            if let Some(i) = at.get(s.eid) {
+                let ms = changed_members(before.nodes[i], s)
+                if ms.len() > 0 {
+                    set.push("{" + f"\"e\":{s.eid}," + ms.join(",") + "}")
+                }
+            }
+        }
+        if gone.len() > 0 {
+            out.push("\"gone\":[" + gone.join(",") + "]")
+        }
+        if added.len() > 0 {
+            out.push("\"add\":[" + added.join(",") + "]")
+        }
+        if set.len() > 0 {
+            out.push("\"set\":[" + set.join(",") + "]")
+        }
+        if gone.len() > 0 || added.len() > 0 {
+            out.push("\"order\":" + order_json(snap))
+        }
+        if snap.focus != before.focus {
+            out.push(f"\"focus\":{snap.focus}")
+        }
+        if snap.width != before.width || snap.height != before.height {
+            out.push(f"\"size\":[{num(snap.width)},{num(snap.height)}]")
+        }
+        if snap.title != before.title {
+            out.push("\"title\":" + json_text(snap.title))
+        }
+    }
+    if said.len() > 0 {
+        out.push("\"said\":[" + said.join(",") + "]")
+    }
+    return "{" + out.join(",") + "}"
+}
+
+// ---- what comes from the page ---------------------------------------------------
+
+// The action named `name` (`action_name`'s), None for a name it isn't.
+#test("press")[Some(AccessAction.Press)]
+#test("set-text")[Some(AccessAction.SetText)]
+#test("jump")[None]
+pub fun action_named(name: str) -> Option<AccessAction> {
+    for a in access_actions() {
+        if action_name(a) == name {
+            return Some(a)
+        }
+    }
+    return None
+}
+
+// The actions the page wrote, one after another, each `<eid> <action>
+// <n>:<text>\n` (`n` the text's length in bytes, so that a text may hold
+// any character, line breaks included): each element's number, action and
+// text, in order. What can't be read ends the list (the page and this
+// side are one program's, so that is a bug of the page's).
+pub fun parse_actions(s: str) -> [(int, AccessAction, str)] {
+    var out: [(int, AccessAction, str)] = []
+    var i = 0
+    while i < s.len() {
+        let Some(sp) = s.find_from(" ", i) else {
+            break
+        }
+        let Some(sp2) = s.find_from(" ", sp + 1) else {
+            break
+        }
+        let Some(colon) = s.find_from(":", sp2 + 1) else {
+            break
+        }
+        let Some(eid) = numbers_of(s[i:sp]) else {
+            break
+        }
+        let Some(a) = action_named(s[sp + 1:sp2]) else {
+            break
+        }
+        let Some(n) = numbers_of(s[sp2 + 1:colon]) else {
+            break
+        }
+        let end = colon + 1 + n
+        if end + 1 > s.len() {
+            break
+        }
+        out.push((eid, a, s[colon + 1:end]))
+        i = end + 1
+    }
+    return out
+}
+
+// A decimal number of digits alone, None for anything else.
+#test("42")[Some(42)]
+#test("")[None]
+#test("4a")[None]
+fun numbers_of(s: str) -> Option<int> {
+    if s.len() == 0 || s.len() > 9 {
+        return None
+    }
+    var n = 0
+    for c in s {
+        if c < '0' || c > '9' {
+            return None
+        }
+        n = n * 10 + (c - '0')
+    }
+    return Some(n)
+}

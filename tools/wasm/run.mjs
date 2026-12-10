@@ -48,13 +48,14 @@ const module = new WebAssembly.Module(readFileSync(file));
 // MYLA_CANVAS_EVENTS (a list of [kind, a, b, c]) after its first RESIZE;
 // MYLA_CANVAS_FRAMES names a directory for the picture after each present
 // (`page-<n>.rgba`, from 1) and its title, cursor and clipboard at the end
-// (`page.json`)
+// (`page.json`); MYLA_CANVAS_MIRROR names a file for the accessibility
+// mirror's tree and messages at the end (the fake keeps none without it)
 let canvas = null;
 let imports = wasi.imports();
 if (WebAssembly.Module.imports(module).some((i) => i.module === "myla_window")) {
   const events = process.env.MYLA_CANVAS_EVENTS ? JSON.parse(readFileSync(process.env.MYLA_CANVAS_EVENTS, "utf8")) : [];
   canvas = new FakeCanvas({ scale: Number(process.env.MYLA_CANVAS_SCALE || "1"), events,
-    keepFrames: !!process.env.MYLA_CANVAS_FRAMES }).attach(wasi);
+    keepFrames: !!process.env.MYLA_CANVAS_FRAMES, mirror: !!process.env.MYLA_CANVAS_MIRROR }).attach(wasi);
   imports = { ...imports, ...canvas.imports() };
 }
 const instance = new WebAssembly.Instance(module, imports);
@@ -81,6 +82,11 @@ if (canvas && process.env.MYLA_CANVAS_FRAMES) {
   canvas.frames.forEach((f, i) => writeFileSync(`${dir}/page-${i + 1}.rgba`, f));
   writeFileSync(`${dir}/page.json`, JSON.stringify({ title: canvas.titleText, cursor: canvas.cursorName,
     clipboard: canvas.clipboardText, width: canvas.width, height: canvas.height, presented: canvas.presented }));
+}
+if (canvas && canvas.mirror && process.env.MYLA_CANVAS_MIRROR) {
+  const m = canvas.mirror.model;
+  writeFileSync(process.env.MYLA_CANVAS_MIRROR, JSON.stringify({ tree: m.tree(), focus: m.focus, size: m.size,
+    title: m.title, said: m.said, messages: canvas.mirror.log }));
 }
 if (process.env.MYLA_WASM_MEMORY_OUT) {
   writeFileSync(process.env.MYLA_WASM_MEMORY_OUT, `${instance.exports.memory.buffer.byteLength}\n`);

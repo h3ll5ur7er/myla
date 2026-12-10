@@ -38,6 +38,16 @@
 //                                   kept for the next call
 //   grab(buf, width, height)        the canvas's pixels, RGBA, at buf
 //   close()                         no more events
+//   access(ptr, len, buf, cap, out) the accessibility mirror (MYLA-1588,
+//                                   mirror.mjs): the message of `len`
+//                                   bytes at ptr applied (none for 0); at
+//                                   out the descriptor of its actions'
+//                                   queue (ready while actions wait), and
+//                                   with cap > 0 at out + 4 the length of
+//                                   the actions waiting, taken and written
+//                                   at buf when they fit (else kept for the
+//                                   next call); ENOTSUP for a host without
+//                                   a mirror (a fake canvas unless asked)
 //
 // The events' kinds (lib/std/window_page.my decodes them; positions in
 // pixels times 8): RESIZE (w, h, scale x 1000), KEY (code, mods, pressed:
@@ -46,6 +56,8 @@
 // 5 forward), WHEEL (dx x 120, dy x 120, in notches right and down),
 // FOCUS (on), CLOSE, FRAME (ms). `node tools/wasm/canvas.mjs` runs the
 // fake's own checks.
+
+import { MirrorModel } from "./mirror.mjs";
 
 export const KIND = { RESIZE: 1, KEY: 2, TEXT: 3, MOVE: 4, BUTTON: 5, WHEEL: 6, FOCUS: 7, CLOSE: 8, FRAME: 9 };
 // the DOM's names of std.window's named keys, in `Key`'s order
@@ -108,6 +120,9 @@ export class WindowImports {
     this.isClosed = false;
     this.presented = 0;
     this.clip = null;           // a text longer than the program's buffer, kept
+    this.mirror = null;         // the accessibility mirror, where the host keeps one
+    this.mirrorFd = null;
+    this.mirrorKept = null;     // actions longer than the program's buffer, kept
     this.enc = new TextEncoder();
     this.dec = new TextDecoder();
   }
@@ -244,6 +259,34 @@ export class WindowImports {
           this.closed();
           return 0;
         },
+        access: (ptr, len, buf, cap, out) => {
+          const m = this.mirror;
+          if (!m || this.isClosed) return ENOTSUP;
+          if (this.mirrorFd === null) this.mirrorFd = this.wasi.addWaitable(m);
+          if (len > 0) {
+            try {
+              m.apply(this.dec.decode(new Uint8Array(this.memory.buffer, ptr, len).slice()));
+            } catch (e) {
+              console.error(`the accessibility mirror: ${e && e.stack || e}`);
+              return EINVAL;
+            }
+          }
+          const v = this.view();
+          v.setInt32(out, this.mirrorFd, true);
+          if (cap <= 0) {
+            v.setInt32(out + 4, 0, true);
+            return 0;
+          }
+          const bytes = this.mirrorKept ?? this.enc.encode(m.takeActions());
+          v.setInt32(out + 4, bytes.length, true);
+          if (bytes.length <= cap) {
+            new Uint8Array(this.memory.buffer, buf, bytes.length).set(bytes);
+            this.mirrorKept = null;
+          } else {
+            this.mirrorKept = bytes;
+          }
+          return 0;
+        },
       },
     };
   }
@@ -265,8 +308,9 @@ export class WindowImports {
 // `[WAIT]` (kind 0, the fake's own) holds the events after it until the
 // program shows a picture: a script's "close once the window is drawn".
 export class FakeCanvas extends WindowImports {
-  constructor({ scale = 1, events = [], keepFrames = false } = {}) {
+  constructor({ scale = 1, events = [], keepFrames = false, mirror = false } = {}) {
     super();
+    if (mirror) this.mirror = new FakeMirror(this);
     this.scale = scale;
     this.queue = events.map((e) => e.map((w) => w | 0));
     this.picture = null;
@@ -324,6 +368,27 @@ export class FakeCanvas extends WindowImports {
 
   writeClipboard(text) { this.clipboardText = text; }
   readClipboard() { return this.clipboardText; }
+}
+
+// The accessibility mirror of a fake canvas made with `mirror: true`
+// (MYLA-1588): the model alone (mirror.mjs's `MirrorModel`), each message
+// kept as the program sent it; no action ever comes.
+export class FakeMirror {
+  constructor(host) {
+    this.host = host;
+    this.model = new MirrorModel();
+    this.log = [];
+  }
+
+  apply(text) {
+    this.model.apply(JSON.parse(text));
+    this.log.push(text);
+  }
+
+  takeActions() { return ""; }
+  ready() { return false; }
+  whenReady() { return new Promise(() => {}); }
+  stalled() { this.host.stalled(); }
 }
 
 // The fake's own checks, on a memory of its own standing for a program's.

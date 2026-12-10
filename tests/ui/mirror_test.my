@@ -1,0 +1,230 @@
+// The browser's mirror's side in lib/ui (MYLA-1588, MYLA-1589,
+// `ui/mirror.my`): the updates the test driver's port gives, encoded as the
+// page's host takes them (a whole tree, then what changed, by element
+// number), and the actions the page writes read back. The page itself is
+// tests/burn/test_window_mirror.py's.
+
+import std.test as t
+import std.json as json
+from std.json import Json
+import ui
+from ui import by, Model, Context, Job, View, AccessAction, AccessPort, Update, Snapshot, vstack, text, button, toggle, text_field, secure_field
+from ui.mirror import encode, parse_actions, element_json
+
+enum Msg { Add, Flip(bool), Name(str), Secret(str) }
+
+struct Shop {
+    n: int,
+    on: bool,
+    name: str,
+    secret: str,
+}
+
+impl Model<Msg, ()> for Shop {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Add => {
+                self.n += 1
+                return [cx.announce("Added")]
+            }
+            Flip(b) => { self.on = b }
+            Name(s) => { self.name = s }
+            Secret(s) => { self.secret = s }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 6) {
+            text(f"{self.n} in the cart").id("count")
+            button("Add", cx.send(.Add)).id("add")
+            if self.n < 2 {
+                toggle("Gift \"wrap\"", cx.bind(self.on, Msg.Flip)).id("gift")
+            }
+            text_field("Name", cx.bind(self.name, Msg.Name)).id("name")
+            secure_field("Password", cx.bind(self.secret, Msg.Secret)).id("secret")
+        }
+    }
+}
+
+fun shop() -> ui.TestApp<Shop, Msg, ()> {
+    return ui.test(Shop { n: 0, on: false, name: "", secret: "" }, ()).size(320, 240)
+}
+
+// The member `k` of the object `j`.
+fun at(j: Json, k: str) -> Json {
+    return json.field(j, k).expect(f"no member {k}")
+}
+
+fun js(j: Json) -> str {
+    return json.to_string(j)
+}
+
+fun has(j: Json, k: str) -> bool {
+    return match json.field(j, k) {
+        Some(_) => true
+        None => false
+    }
+}
+
+fun parsed(s: str) -> Json {
+    return json.parse(s).expect("JSON")
+}
+
+fun ints(j: Json) -> [int] {
+    var out: [int] = []
+    if let Array(xs) = j {
+        for x in xs {
+            if let Int(n) = x {
+                out.push(n as int)
+            }
+        }
+    }
+    return out
+}
+
+#test
+async fun the_first_update_is_the_whole_tree() {
+    var a = shop()
+    let p = a.listen()
+    await a.settle()
+    let us = await p.poll()
+    t.expect_eq(us.len(), 1)
+    let m = parsed(encode(us[0], None))
+    t.expect_eq(js(at(m, "whole")), "1")
+    t.expect_eq(js(at(m, "title")), "\"\"")
+    t.expect_eq(js(at(m, "size")), "[320,240]")
+    var eids: [int] = []
+    for s in us[0].snapshot.nodes {
+        eids.push(s.eid)
+    }
+    t.expect(ints(at(m, "order")) == eids)
+    // each element whole: the toggle's name with its quotes, its states and
+    // actions as bits, its box in points
+    let gift = a.find(by.id("gift"))
+    let g = parsed(element_json(gift))
+    t.expect_eq(js(at(g, "e")), f"{gift.eid}")
+    t.expect_eq(js(at(g, "r")), "\"toggle\"")
+    t.expect_eq(js(at(g, "n")), "\"Gift \\\"wrap\\\"\"")
+    t.expect_eq(js(at(g, "id")), "\"gift\"")
+    t.expect(!has(g, "k"))
+    let name = parsed(element_json(a.find(by.id("name"))))
+    t.expect_eq(js(at(name, "k")), "[0,0]")
+}
+
+#test
+async fun then_what_changed_by_element_number() {
+    var a = shop()
+    let p = a.listen()
+    await a.settle()
+    let first = (await p.poll())[0]
+    let gift = a.find(by.id("gift"))
+    await a.press(by.id("gift"))
+    var last = first.snapshot
+    var got: [Json] = []
+    for u in await p.poll() {
+        got.push(parsed(encode(u, Some(last))))
+        last = u.snapshot
+    }
+    // (a press is three events, each a frame) the toggle's states
+    // (checked, focused) and the focus; no element came or went, so no
+    // order
+    var focused = false
+    var found = false
+    for m in got {
+        t.expect(!has(m, "whole") && !has(m, "order"))
+        if has(m, "focus") {
+            focused = js(at(m, "focus")) == f"{gift.eid}"
+        }
+        if let Some(Array(xs)) = json.field(m, "set") {
+            for x in xs {
+                if js(at(x, "e")) == f"{gift.eid}" && has(x, "s") && !has(x, "n") {
+                    found = true
+                }
+            }
+        }
+    }
+    t.expect(focused && found)
+    // typed into the field: its value and its caret
+    await a.type_into(by.id("name"), "Tea")
+    let field = a.find(by.id("name"))
+    var text = ""
+    for u in await p.poll() {
+        text = encode(u, Some(last))
+        last = u.snapshot
+    }
+    t.expect(text.contains("{" + f"\"e\":{field.eid},\"v\":\"Tea\""))
+    t.expect(text.contains("\"k\":[3,3]"))
+    // a secure field's value is its dots
+    await a.type_into(by.id("secret"), "pw")
+    for u in await p.poll() {
+        text = encode(u, Some(last))
+        last = u.snapshot
+    }
+    t.expect(text.contains("\"v\":\"••\""))
+}
+
+#test
+async fun elements_come_and_go_and_what_is_said_is_sent() {
+    var a = shop()
+    let p = a.listen()
+    await a.settle()
+    var last = (await p.poll())[0].snapshot
+    let gift = a.find(by.id("gift"))
+    await a.press(by.id("add"))
+    await a.press(by.id("add"))
+    var gone: [int] = []
+    var said: [str] = []
+    var orders = 0
+    for u in await p.poll() {
+        let m = parsed(encode(u, Some(last)))
+        last = u.snapshot
+        if let Some(g) = json.field(m, "gone") {
+            gone.extend(ints(g))
+        }
+        if let Some(o) = json.field(m, "order") {
+            orders += 1
+            t.expect(!ints(o).contains(gift.eid))
+        }
+        if let Some(Array(xs)) = json.field(m, "said") {
+            for x in xs {
+                said.push(json.to_string(x))
+            }
+        }
+    }
+    // the toggle went (with what wrapped it), and nothing gone is left
+    t.expect(gone.contains(gift.eid))
+    for e in gone {
+        t.expect(last.element(e) == None)
+    }
+    t.expect_eq(orders, 1)
+    t.expect(said == ["[\"Added\",\"polite\"]", "[\"Added\",\"polite\"]"])
+}
+
+#test
+fun the_page_s_actions_are_read_back() {
+    let got = parse_actions("12 press 0:\n7 set-text 12:Ada\nLovelace\n3 focus 0:\n")
+    t.expect_eq(got.len(), 3)
+    t.expect(got[0] == (12, AccessAction.Press, ""))
+    t.expect(got[1] == (7, AccessAction.SetText, "Ada\nLovelace"))
+    t.expect(got[2] == (3, AccessAction.Focus, ""))
+    // bytes, not characters; what can't be read ends the list
+    t.expect(parse_actions("5 set-text 5:Zoë!\n") == [(5, AccessAction.SetText, "Zoë!")])
+    t.expect_eq(parse_actions("5 jump 0:\n9 press 0:\n").len(), 0)
+    t.expect_eq(parse_actions("5 press 9:short\n").len(), 0)
+    t.expect_eq(parse_actions("").len(), 0)
+}
+
+#test
+async fun a_page_s_action_does_what_the_loop_does() {
+    var a = shop()
+    let p = a.listen()
+    await a.settle()
+    let s = await p.poll()
+    let add = a.find(by.id("add"))
+    for x in parse_actions(f"{add.eid} press 0:\n") {
+        await p.act(x.0, x.1, x.2)
+    }
+    await a.settle()
+    t.expect_eq(a.model().n, 1)
+}
