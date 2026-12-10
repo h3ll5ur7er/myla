@@ -6,7 +6,7 @@ Links in the early entries point at the design documents in [[Archive]], where t
 
 ## Adding a decision
 
-Add a row at the top with the next number (D504, …; D497 to D503 (the browser's mirror, 2026-12-10) are proposed and D490 to D496 kept for the AT-SPI bridge's lane; D504 to D510 are kept for lib/ui's internationalization, so the next free number is D511; D489 isn't used; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D472 to D479 (std.i18n and `myla i18n` as built, 2026-12-10) are proposed; D459 to D471 (accessibility's tree, audit and snapshot; std.dbus, the window's place; 2026-12-10) are proposed; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D504, …; D490 to D503 (the AT-SPI bridge and the browser's mirror, 2026-12-10) are proposed; D504 to D510 are kept for lib/ui's internationalization, so the next free number is D511; D489 isn't used; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D472 to D479 (std.i18n and `myla i18n` as built, 2026-12-10) are proposed; D459 to D471 (accessibility's tree, audit and snapshot; std.dbus, the window's place; 2026-12-10) are proposed; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
@@ -19,6 +19,13 @@ Add a row at the top with the next number (D504, …; D497 to D503 (the browser'
 | [D499](#d499) | 2026-12-10 | The program owns a mirrored field's text and caret |  |
 | [D498](#d498) | 2026-12-10 | One import, `access`, carries both ways |  |
 | [D497](#d497) | 2026-12-10 | lib/ui starts the browser's mirror itself |  |
+| [D496](#d496) | 2026-12-10 | Unnamed layout groups are panels for now |  |
+| [D495](#d495) | 2026-12-10 | The AT-SPI bridge is tested with libatspi, and with a Myla client |  |
+| [D494](#d494) | 2026-12-10 | The window's place and focus travel in `Update` |  |
+| [D493](#d493) | 2026-12-10 | `EditableText` edits are whole-text replacements |  |
+| [D492](#d492) | 2026-12-10 | The bridge answers from the snapshot alone |  |
+| [D491](#d491) | 2026-12-10 | What counts as a client |  |
+| [D490](#d490) | 2026-12-10 | The AT-SPI bridge is on by default on Linux where an accessibility bus is found |  |
 | [D488](#d488) | 2026-12-10 | Pseudo-locales are built in |  |
 | [D487](#d487) | 2026-12-10 | The first version's text scope |  |
 | [D486](#d486) | 2026-12-10 | Right-to-left waits: neither mirroring nor bidirectional text in the first version |  |
@@ -544,6 +551,69 @@ Add a row at the top with the next number (D504, …; D497 to D503 (the browser'
 **Decision.** *(proposed)* On any page window whose host answers `myla_window.access`, listening from the first frame (D456); `runWindowProgram(…, {mirror: false})` or `&mirror=0` gives the page as it was ([[MYLA-1588]])
 
 **Rationale.** Accessibility must not depend on the program asking; a host without the import, or a page that opts out, loses nothing
+
+<a id="d496"></a>
+### D496: Unnamed layout groups are panels for now
+
+*2026-12-10*
+
+**Decision.** *(proposed)* Whether to fold them out of the tree is decided after a check with Orca ([[MYLA-1671]], [[MYLA-1592]])
+
+**Rationale.** Only a screen reader's user can say whether they are noise
+
+<a id="d495"></a>
+### D495: The AT-SPI bridge is tested with libatspi, and with a Myla client
+
+*2026-12-10*
+
+**Decision.** *(proposed)* libatspi through the system Python's bindings against at-spi2-core's registry on a private bus, required in CI's x86-64 job; a std.dbus client and a registry written in Myla, needing only `dbus-daemon`, everywhere else, aarch64 under qemu included ([[MYLA-1587]])
+
+**Rationale.** D458: libatspi is what Orca and Accerciser are built on; a second client that needs nothing installed keeps the other targets covered
+
+<a id="d494"></a>
+### D494: The window's place and focus travel in `Update`
+
+*2026-12-10*
+
+**Decision.** *(proposed)* `origin` and `active` beside the snapshot, not in it, and an update is published when either changes ([[MYLA-1585]])
+
+**Rationale.** They change without the tree changing; the snapshot and its diff stay as D464 has them
+
+<a id="d493"></a>
+### D493: `EditableText` edits are whole-text replacements
+
+*2026-12-10*
+
+**Decision.** *(proposed)* Set, insert, delete and cut go to the loop as `SetText`; setting the caret or the selection is refused until there is an action for it ([[MYLA-1586]], [[MYLA-1673]])
+
+**Rationale.** The one text action the tree offers today; shared with the browser's mirror ([[MYLA-1685]])
+
+<a id="d492"></a>
+### D492: The bridge answers from the snapshot alone
+
+*2026-12-10*
+
+**Decision.** *(proposed)* Pure functions of the latest snapshot inside an actor, one handler for the whole tree, the cache exported empty; an action is answered at once and goes to the loop as a request ([[MYLA-1585]])
+
+**Rationale.** D450: no query waits for the UI task; one handler instead of an object per element keeps registering cheap
+
+<a id="d491"></a>
+### D491: What counts as a client
+
+*2026-12-10*
+
+**Decision.** *(proposed)* Any call but the registry's own on `Application`, or a listener registered with the registry; from then on the snapshot is kept for the rest of the run ([[MYLA-1585]])
+
+**Rationale.** D456 made concrete: with a bus and no client nothing is built or sent beyond registering; stopping again when clients leave gains little
+
+<a id="d490"></a>
+### D490: The AT-SPI bridge is on by default on Linux where an accessibility bus is found
+
+*2026-12-10*
+
+**Decision.** *(proposed)* Through `AT_SPI_BUS_ADDRESS`, else the session bus's `org.a11y.Bus`; silent without one. A headless window gets it only when `AT_SPI_BUS_ADDRESS` is set, so a test never reaches a desktop's bus; `MYLA_UI_ACCESSIBILITY=off` turns it off ([[MYLA-1585]])
+
+**Rationale.** A person who needs a screen reader must not have to ask each program for it; a test must never talk to the machine's desktop
 
 <a id="d488"></a>
 ### D488: Pseudo-locales are built in
