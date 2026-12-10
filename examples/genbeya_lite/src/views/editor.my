@@ -364,11 +364,12 @@ impl State {
     // The mode, the unsaved mark, Save and Revert, the last news.
     fun toolbar(self, cx: Context<Msg, ()>) -> View {
         return hstack(spacing: 8) {
-            picker("", cx.bind(self.mode, Msg.Show), [Mode.Rendered, Mode.Source, Mode.Both], mode_label)
+            ui.with_env((e) => picker("", cx.bind(self.mode, Msg.Show), [Mode.Rendered, Mode.Source, Mode.Both], mode_label)
                 .picker_style(menu_picker)
                 .accessibility_label(tr.show())
-                // at least 130 points: wider where the mode's word is (MYLA-1641)
-                .frame(min_width: 130)
+                // 130 points, wider where the longest mode's word needs it
+                // (MYLA-1641: the language audit found it cut in `qps`)
+                .frame(width: mode_width(e)))
                 .id("mode")
                 .tooltip(tr.mode_tip())
             if self.dirty() {
@@ -398,6 +399,16 @@ impl State {
             }
         }
     }
+}
+
+// The mode picker's width in `e`: 130 points, or the longest mode's word
+// and the picker's chrome (its padding, the chevron, the focus ring).
+pub fun mode_width(e: ui.Env) -> int {
+    var w = 0
+    for m in [Mode.Rendered, Mode.Source, Mode.Both] {
+        w = w.max(e.text_width(e.text_of(mode_label(m))))
+    }
+    return (w + 2 * e.theme.control.padding_h + 8 + 8 + 6).max(130)
 }
 
 // The news `n` in the reference's words (en-GB), for a measurement's

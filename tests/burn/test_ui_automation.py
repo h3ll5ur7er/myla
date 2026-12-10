@@ -181,7 +181,7 @@ class Protocol(unittest.TestCase):
             self.assertEqual(several["error"], "by.label(\"Remove\") matches 2 elements, not one")
             self.assertEqual(s.ask({"warp": 1}), {"error": "not a request of protocol 2"})
             self.assertEqual(s.ask({"press": {"by": "size"}}),
-                             {"error": "a query is by \"id\", \"label\", \"text\" or \"role\", not \"size\""})
+                             {"error": "a query is by \"id\", \"label\", \"text\", \"message\", \"message_key\" or \"role\", not \"size\""})
             s.send({"oops": True})
             self.file_write_raw(s, "not json\n")
             self.assertEqual(s.answer(), {"error": "not a request of protocol 2"})
