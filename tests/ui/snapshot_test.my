@@ -182,9 +182,9 @@ async fun a_bridges_actions_come_back_as_requests() {
 #test
 async fun two_snapshots_diff_by_element_number() {
     var a = shop()
-    let s0 = Snapshot { title: "Shop", width: 320.0, height: 300.0, scale: 1.0, focus: 0, nodes: a.nodes() }
+    let s0 = Snapshot { title: "Shop", width: 320.0, height: 300.0, scale: 1.0, focus: 0, nodes: a.nodes(), lang: "en-GB" }
     await a.press(by.id("add"))
-    let s1 = Snapshot { title: "Shop, 1", width: 320.0, height: 300.0, scale: 1.0, focus: a.find(by.id("add")).eid, nodes: a.nodes() }
+    let s1 = Snapshot { title: "Shop, 1", width: 320.0, height: 300.0, scale: 1.0, focus: a.find(by.id("add")).eid, nodes: a.nodes(), lang: "en-GB" }
     var lines: [str] = []
     for c in diff(s0, s1) {
         lines.push(f"{c}")

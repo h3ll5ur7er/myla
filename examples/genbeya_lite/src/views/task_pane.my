@@ -11,6 +11,7 @@
 // context.
 
 import ui
+import msg
 from ui import Context, Job, View, Action, INFINITY, vstack, hstack, text, spacer, divider, button, progress
 from core.task import Task
 from core.settings import Settings
@@ -73,7 +74,7 @@ impl State {
 pub fun pane_view(p: State, ecx: Context<editor.Msg, ()>, close: Action, new: Action) -> View {
     let Some(t) = p.task else {
         return vstack(spacing: 10) {
-            text("Select a card to see its task here.")
+            text(msg.select_card())
                 .foreground(.SecondaryText)
             new_button(new)
         }
@@ -88,21 +89,21 @@ impl State {
         return vstack(spacing: 0, alignment: .Leading) {
             vstack(spacing: 10, alignment: .Leading) {
                 hstack(spacing: 6) {
-                    text(t.id)
+                    text(t.id).verbatim()
                         .font(.Caption)
                         .foreground(.SecondaryText)
                     if t.type.len() > 0 {
-                        chip(t.type, type_tint(t.type))
+                        chip(t.type, type_tint(t.type)).verbatim()
                     }
                     if self.editor.dirty() {
                         editor.unsaved_mark()
                     }
                     spacer()
                     new_button(new)
-                    button("Close", close)
+                    button(msg.close(), close)
                         .button_style(ui.plain)
                         .id("close")
-                        .tooltip("Escape")
+                        .tooltip(msg.escape())
                 }
                 fields.fields_view(
                     t,
@@ -120,7 +121,7 @@ impl State {
                                 .foreground(.Danger)
                         }
                         if self.findings.len() > 3 {
-                            text(f"and {self.findings.len() - 3} more")
+                            text(msg.more_findings(self.findings.len() - 3))
                                 .font(.Caption)
                                 .foreground(.SecondaryText)
                         }
@@ -129,7 +130,7 @@ impl State {
                 }
                 if t.checks.len() > 0 {
                     hstack(spacing: 8) {
-                        text(f"Checklist  {t.ticked()}/{t.checks.len()}")
+                        text(msg.checklist(t.ticked(), t.checks.len()))
                             .font(.Headline)
                             .id("checklist")
                         progress((t.ticked() as float) / (t.checks.len() as float))
@@ -151,7 +152,7 @@ impl State {
 
 // The button that asks for a new task (ctrl+n).
 fun new_button(new: Action) -> View {
-    return button("New task", new)
+    return button(msg.new_task(), new)
 
         .button_style(ui.plain)
         .id("new-task")

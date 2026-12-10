@@ -528,7 +528,9 @@ pub fun module_text(s: Setup, cats: [Catalog], sigs: [Signature]) -> str {
     sb.append("\n// The catalog for a reader who wants the tags `tags`, most wanted first\n")
     sb.append("// (`i18n.system_locales()`).\n")
     sb.append("pub fun catalog_for(tags: [str]) -> Catalog {\n    return i18n.catalog_of(DOMAIN, tags, sources(), REFERENCE)\n}\n")
-    sb.append("\nfun sources() -> [Source] {\n    return [\n")
+    sb.append("\n// The shipped locales' catalogs and data: a program that adds a locale a\n")
+    sb.append("// library lacks passes them on beside its own (`i18n.catalog_of`).\n")
+    sb.append("pub fun sources() -> [Source] {\n    return [\n")
     for c in cats {
         let m = "locale_" + data_of[c.tag].to_lower().replace("-", "_")
         sb.append(f"        Source {{ tag: {literal(c.tag)}, text: {const_name(c.tag)}, locale: {m}.locale }},\n")

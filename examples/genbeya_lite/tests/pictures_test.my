@@ -101,6 +101,20 @@ async fun the_smallest_window() {
     }
 }
 
+// ---- in Swiss German (MYLA-1640): the same views, a picture a locale ---------
+
+#test
+async fun the_window_and_the_task_pane_in_swiss_german() {
+    if wanted() {
+        var t = await sized(ui.test(sample_app("tasks/Editor/DEMO-7.md", false), ()).locale("de-CH"), 1280, 800)
+        t.expect_picture(pinned("window.de-CH"))
+        var p = await sized(ui.test(Still { view: pane_shown(sample_pane()) }, ()).locale("de-CH"), 380, 560)
+        p.expect_picture(pinned("task_pane.de-CH"))
+        var s = await sized(ui.test(Still { view: sidebar_shown(sample_sidebar()) }, ()).locale("de-CH"), 210, 520)
+        s.expect_picture(pinned("sidebar.de-CH"))
+    }
+}
+
 // ---- wave 2's board (MYLA-1308 to MYLA-1310) --------------------------------
 
 #test

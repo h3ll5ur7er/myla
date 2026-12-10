@@ -49,6 +49,7 @@ An element is found the way the in-process driver finds it (`by.my`), in the sem
 | `{"by": "label", "text": "+"}` | An element whose label is `+`: a button's or a toggle's text, a field's placeholder, a text |
 | `{"by": "text", "text": "3 left"}` | A text showing `3 left`, or a field holding it |
 | `{"by": "role", "role": "Button"}` | An element of the role (a `Role`'s name: `Button`, `Toggle`, `TextField`, `List`, `Row`, …) |
+| `{"by": "message", "message": {"domain": "ui", "key": "copy", "args": []}}`, `{"by": "message_key", "text": "ui:copy"}` | The element whose label came from that message, in any language (its arguments too; `message_key` whatever they are: [[MYLA-1636]]) |
 | `{…, "within": Q}` | What the query matches inside an element `Q` matches |
 
 An action's query must match exactly one element; otherwise the answer is an error with the tree, and nothing is done.
@@ -71,7 +72,7 @@ An action's query must match exactly one element; otherwise the answer is an err
 | `{"windows": true}` | | `{"windows": [W]}`: lib/ui has one window a run |
 | `{"audit": true}` | The accessibility audit of the window now, as `TestApp.audit()` ([[MYLA-1582]]) | `{"audit": [{"rule", "query", "eid", "kind", "x", "y", "w", "h", "detail"}, …]}` (none: `[]`) |
 | `{"close": true}` (or protocol 1's `{"quit": true}`) | The window closed as its user closes it: the run ends, the program goes on after it | `{"ok": true}` |
-| Protocol 1's lines: `{"key": "Tab", "mods": "ctrl+shift", "down": true}`, `{"text": "abc"}`, `{"pointer": "down", "x": 10, "y": 20, "button": "left"}`, `{"scroll": {"x", "y", "dx", "dy"}}`, `{"resize": {"width", "height", "scale"}}`, `{"theme": "dark"}`, `{"redraw": true}` | As in protocol 1 (positions and sizes in points; a key without `down` is pressed and released); `resize` on a headless window only | `{"ok": true}` (`tree` as above) |
+| Protocol 1's lines: `{"key": "Tab", "mods": "ctrl+shift", "down": true}`, `{"text": "abc"}`, `{"pointer": "down", "x": 10, "y": 20, "button": "left"}`, `{"scroll": {"x", "y", "dx", "dy"}}`, `{"resize": {"width", "height", "scale"}}`, `{"theme": "dark"}`, `{"locale": "de-CH"}` (the window speaks it from now on, unless the program's root says otherwise: [[MYLA-1636]]), `{"redraw": true}` | As in protocol 1 (positions and sizes in points; a key without `down` is pressed and released); `resize` on a headless window only | `{"ok": true}` (`tree` as above) |
 
 Errors are `{"error": "why"}`, with `"tree"` (the tree as text, `TestApp.tree()`'s form) when a query is concerned: `{"error": "by.label(\"Nope\") matches 0 elements, not one", "tree": "vstack\n  text \"To do\"\n…"}`, `{"error": "not a request of protocol 2"}`, `{"error": "not JSON: …"}`, `{"error": "a real window is resized by its user"}`.
 
@@ -89,6 +90,7 @@ What assistive technology needs of an element ([[MYLA-1580]], D451) came later w
 | `level` | Only on a heading (1 to 6) and a tree's row (its depth from 1) |
 | `index`, `count` | Only on a list's row: its place from 1 and the list's count, the rows not built included |
 | `hint`, `live` | Only when set: the description (`.accessibility_hint`), `polite` or `assertive` (`.live`) |
+| `message` | Only when its label came from a message ([[MYLA-1636]]): `{"domain", "key", "args"}`, each argument `[name, {"int"|"float"|"str"|"time": value}]` |
 
 A toggle's, a tab's, a row's, a menu item's, a disclosure mark's, an indeterminate progress bar's and a draggable's state is no longer a word in `value` (`"on"`, `"selected"`, `"busy"`, …): it is in `states`.
 
@@ -125,7 +127,7 @@ A window `W` is `{"id": 0, "title", "width", "height" (points), "scale", "headle
 | A wheel's steps over an element | `{"scroll": Q, "dx": …, "dy": …}`, the steps in a row over one element added up |
 | Moves without a button, the window's size, its focus | nothing: a replay runs at its own size |
 
-Before each action a `{"wait": Q, "timeout": 10000}` for what it finds (but where the action before found the same), so that a replay waits for the jobs the person waited for. The element is the one on top under the pointer, else the next one out up to the one that takes the press; its query is `by.id` where it has an id, else `by.label`, else its label, else its role, within the nearest element around it that has an id or a label of its own, each checked against the tree of the moment to find that element alone. An element no query finds alone is recorded as protocol 1's `pointer` lines at the point (and a wheel as its `scroll` at a point), which replay at the recording's size only.
+Before each action a `{"wait": Q, "timeout": 10000}` for what it finds (but where the action before found the same), so that a replay waits for the jobs the person waited for. The element is the one on top under the pointer, else the next one out up to the one that takes the press; its query is `by.id` where it has an id, else `by.message_key` where its label came from a message (a recording replays in any language), else `by.label`, else its label, else its role, within the nearest element around it that has an id or a label of its own, each checked against the tree of the moment to find that element alone. An element no query finds alone is recorded as protocol 1's `pointer` lines at the point (and a wheel as its `scroll` at a point), which replay at the recording's size only.
 
 `RemoteApp.replay(path)` sends a recording's lines through `ui.launch`'s connection, each answered before the next (a wait that runs out fails the test, with the tree); `ui.record`'s `test_source(recording, name, start, imports)` prints it as a Myla test file, a call of `RemoteApp` for each request (`await app.press(by.label("Add"))`), anything else through `app.request(…)`. `tests/ui_automation/todo_test.my` records a session on the to-do list from pixel events, compares the recording with `todo_session.jsonl` and replays it in a window of another size; `todo_recorded_test.my` is its printed test.
 

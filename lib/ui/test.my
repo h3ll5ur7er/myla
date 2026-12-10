@@ -26,7 +26,8 @@ from .shortcuts import conflicts
 from .view import AccessAction, Announcement
 import .access as access
 from .access import AccessPort
-from .audit import Finding, audit_of
+from .audit import Finding, audit_of, language_audit_of
+from std.i18n import Catalog
 
 // The vendored test font, so pictures don't depend on the machine.
 pub const TEST_FONT: str = "tests/burn/data/images/fonts/MylaTestSans.ttf"
@@ -77,9 +78,33 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
         let px = ((self.width as float) * self.scale) as int
         let py = ((self.height as float) * self.scale) as int
         t.rt = runtime_with(self.rt.model, self.rt.cx.deps, self.theme, typeface(self.face, self.bold_face), px, py, self.scale)
+        t.rt.set_lang(self.rt.lang())
         t.rt.hearing = true
         t.rt.keep_said = true
         return t
+    }
+
+    // The window speaks the locale `tag` (MYLA-1636: `"de-CH"`, `"qps"` the
+    // pseudo-locale; `""` each domain's reference). A test runs in the
+    // reference locale unless it says so, never in the machine's.
+    fun locale(self, tag: str) -> TestApp<S, M, D> {
+        var t = self
+        t.rt.set_lang(self.rt.lang().with_tags(if tag.len() > 0 { [tag] } else { [] }))
+        return t.remake()
+    }
+
+    // The catalogs of the messages of `domain` (a generated module's
+    // `catalog_for`), as `Options.messages` gives them a run.
+    fun messages(self, domain: str, make: ([str]) -> Catalog) -> TestApp<S, M, D> {
+        var t = self
+        t.rt.set_lang(self.rt.lang().with_messages(domain, make))
+        return t.remake()
+    }
+
+    // The tag of the locale the window speaks (negotiated: `de-CH`).
+    fun lang_tag(var self) -> str {
+        self.fresh()
+        return self.rt.lang_tag()
     }
 
     // Drawn with the faces `tf` (`ui.carried()`: the font the tools carry,
@@ -349,6 +374,16 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
         self.fresh()
         return audit_of(self.rt.nodes, semantics_of(self.rt.nodes, self.rt.ui), self.theme.color(Color.Window),
                         self.width as float, self.height as float)
+    }
+
+    // What the window shows that won't survive translation (MYLA-1641):
+    // text that is no message, text cut or clipped, elements outside the
+    // window. Run it in the pseudo-locale, `.locale("qps")`, whose words are
+    // longer and bracketed.
+    fun language_audit(var self) -> [Finding] {
+        self.fresh()
+        return language_audit_of(self.rt.nodes, semantics_of(self.rt.nodes, self.rt.ui), self.face,
+                                 self.width as float, self.height as float)
     }
 
     // What was said to assistive technology so far, in order (MYLA-1581):

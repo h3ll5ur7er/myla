@@ -19,7 +19,10 @@ from .element import Matcher
 from .events import Interaction, EditPort, EditCommand, edit_bit, edit_action
 from .controls import PickerState, Part, part, focus_ring, faded, lines_bounds
 from .overlay import LayerSpec, LayerKind, Placement, panel
-from .shortcuts import Shortcut, shortcut_title, parse_chord
+from .shortcuts import Shortcut, shortcut_title, parse_chord, shortcut_words
+from .lang import Labelled, Label
+from .view import labelled
+import .messages as words
 
 // A menu's settings (internal): whether it opens at a secondary click
 // (else from its anchor, a button), and whether it is a submenu (beside
@@ -69,10 +72,10 @@ pub const TYPE_AHEAD_NS: int64 = 1000000000
 
 // ---- views ----------------------------------------------------------------
 
-// A menu item: its title, and the action it fires (then every menu
-// closes).
-pub fun item(title: str, action: Action) -> View {
-    return view_of(Kind.Layer(LayerSpec.Item(ItemSpec { title: title, action: action, chord: "", checked: false, sub: false, lit: false }), []))
+// A menu item: its title (a `str` or a message), and the action it fires
+// (then every menu closes).
+pub fun item<L: Labelled>(title: L, action: Action) -> View {
+    return labelled(title, (s: str) => view_of(Kind.Layer(LayerSpec.Item(ItemSpec { title: s, action: action, chord: "", checked: false, sub: false, lit: false }), [])))
 }
 
 // The framework's context menu of a text view around `v` (MYLA-1215):
@@ -87,14 +90,14 @@ pub fun text_menu(v: View, port: EditPort, all: bool) -> View {
     let off = (c: EditCommand) => (port.can & edit_bit(c)) == 0
     var items: [View] = []
     if all {
-        items.push(item("Cut", edit_action(port, .Cut)).shortcut("ctrl+x").disabled(off(.Cut)))
+        items.push(item(words.cut(), edit_action(port, .Cut)).shortcut("ctrl+x").disabled(off(.Cut)))
     }
-    items.push(item("Copy", edit_action(port, .Copy)).shortcut("ctrl+c").disabled(off(.Copy)))
+    items.push(item(words.copy(), edit_action(port, .Copy)).shortcut("ctrl+c").disabled(off(.Copy)))
     if all {
-        items.push(item("Paste", edit_action(port, .Paste)).shortcut("ctrl+v").disabled(off(.Paste)))
+        items.push(item(words.paste(), edit_action(port, .Paste)).shortcut("ctrl+v").disabled(off(.Paste)))
     }
     items.push(separator())
-    items.push(item("Select all", edit_action(port, .SelectAll)).shortcut("ctrl+a").disabled(off(.SelectAll)))
+    items.push(item(words.select_all(), edit_action(port, .SelectAll)).shortcut("ctrl+a").disabled(off(.SelectAll)))
     return v.edit_context_menu(items)
 }
 
@@ -113,9 +116,9 @@ pub fun glyph(shape: GlyphShape) -> View {
     return view_of(Kind.Layer(LayerSpec.Glyph(shape), []))
 }
 
-// A button showing `label` and a chevron that opens a menu of `items`
-// below it.
-pub fun menu_button(label: str, items: [View] = []) -> View {
+// A button showing `label` (a `str` or a message) and a chevron that opens
+// a menu of `items` below it.
+pub fun menu_button<L: Labelled>(label: L, items: [View] = []) -> View {
     let anchor = button_view(hstack(spacing: 6) {
         text(label)
         glyph(GlyphShape.ChevronDown).frame(width: 8, height: 8)
@@ -124,7 +127,11 @@ pub fun menu_button(label: str, items: [View] = []) -> View {
 }
 
 // An item that opens a menu of `items` beside it.
-pub fun submenu(title: str, items: [View] = []) -> View {
+pub fun submenu<L: Labelled>(title: L, items: [View] = []) -> View {
+    return labelled(title, (s: str) => submenu_of(s, items))
+}
+
+fun submenu_of(title: str, items: [View]) -> View {
     let anchor = view_of(Kind.Layer(LayerSpec.Item(ItemSpec { title: title, action: no_action(), chord: "", checked: false, sub: true, lit: false }), []))
     return view_of(Kind.Layer(LayerSpec.Menu(MenuSpec { context: false, sub: true, keys: keys_of_items(items), fallback: false }), [anchor, menu_panel(items)]))
 }
@@ -146,6 +153,10 @@ impl View {
 
     // On a menu item: a check mark before its title while `yes`.
     fun checked(self, yes: bool = true) -> View {
+        return self.through((v: View) => v.checked_here(yes))
+    }
+
+    priv fun checked_here(self, yes: bool) -> View {
         var v = self
         match self.kind {
             Layer(s, kids) => {
@@ -201,9 +212,10 @@ pub fun menu_picker(s: PickerState) -> View {
     })
 }
 
-// An item's look: a check mark's column, the title, the shortcut, a
-// submenu's chevron; on the accent colour while highlighted.
-fun item_look(s: ItemSpec, lit: bool, enabled: bool) -> View {
+// An item's look: a check mark's column, the title, the shortcut (as
+// `keys` names it, in the window's language), a submenu's chevron; on the
+// accent colour while highlighted.
+fun item_look(s: ItemSpec, keys: str, lit: bool, enabled: bool) -> View {
     let fg = if lit && enabled { Color.OnAccent } else if enabled { Color.Text } else { Color.SecondaryText }
     return hstack(spacing: 6) {
         if s.checked {
@@ -214,7 +226,7 @@ fun item_look(s: ItemSpec, lit: bool, enabled: bool) -> View {
         text(s.title)
         spacer(min: 16)
         if s.chord.len() > 0 {
-            text(shortcut_title(s.chord)).foreground(if lit && enabled { Color.OnAccent } else { Color.SecondaryText })
+            text(keys).foreground(if lit && enabled { Color.OnAccent } else { Color.SecondaryText })
         }
         if s.sub {
             glyph(GlyphShape.ChevronRight).frame(width: 8, height: 8)
@@ -232,7 +244,7 @@ fun item_look(s: ItemSpec, lit: bool, enabled: bool) -> View {
 impl Matcher {
     // A menu view without its content while it is closed; an item with its
     // look.
-    priv fun menu_view(self, v: View, spec: LayerSpec, eid: int, e: Env) -> View {
+    priv fun menu_view(var self, v: View, spec: LayerSpec, eid: int, e: Env) -> View {
         match spec {
             Menu(m) => {
                 var kids = v.children()
@@ -261,9 +273,27 @@ impl Matcher {
                 }
                 return v
             }
-            Item(s) => { return v.with_children([item_look(s, self.marks.focused == eid || s.lit, !e.disabled)]) }
+            Item(s) => {
+                let keys = if s.chord.len() > 0 { self.shortcut_text(s.chord, e) } else { "" }
+                return v.with_children([item_look(s, keys, self.marks.focused == eid || s.lit, !e.disabled)])
+            }
             _ => { return v }
         }
+    }
+}
+
+impl Matcher {
+    // The shortcut `chord` (`"ctrl+shift+p"`) as a menu shows it in the
+    // language of `e`: `Ctrl+Shift+P`, `Strg+Umschalt+P` (MYLA-1637).
+    priv fun shortcut_text(var self, chord: str, e: Env) -> str {
+        var parts: [str] = []
+        for l in shortcut_words(chord) {
+            parts.push(match l {
+                Plain(t) => t
+                Said(m) => self.said_text(m, e.lang)
+            })
+        }
+        return parts.join("+")
     }
 }
 
@@ -289,6 +319,9 @@ fun keys_of_items(items: [View]) -> [Shortcut] {
             }
             Layer(LayerSpec.Menu(m), _) => { out.extend(m.keys) }
             Group(kids) => { out.extend(keys_of_items(kids)) }
+            // an item titled by a message: its shortcut doesn't depend on
+            // the title's text
+            Said(_, build) => { out.extend(keys_of_items([build("")])) }
             _ => {}
         }
     }

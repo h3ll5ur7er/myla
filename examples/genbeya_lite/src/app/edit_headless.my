@@ -182,7 +182,7 @@ pub async fun measure_editing(root: str) -> Result<[str], str> {
         let t4 = time.now()
         await t.key(.Char('s'), ctrl())
         await t.settle()
-        out.push(f"{mode}: ctrl+s to saved ({t.model().pane.editor.news}): {t4.elapsed().as_micros() / 1000i64}.{t4.elapsed().as_micros() % 1000i64 / 100i64} ms")
+        out.push(f"{mode}: ctrl+s to saved ({editor.news_words(t.model().pane.editor.news)}): {t4.elapsed().as_micros() / 1000i64}.{t4.elapsed().as_micros() % 1000i64 / 100i64} ms")
     }
     return Ok(out)
 }

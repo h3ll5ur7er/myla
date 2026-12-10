@@ -1,0 +1,122 @@
+// lib/ui's own words (MYLA-1637, D485): a text's context menu, the
+// shortcuts' key names, the command palette and an alert's OK are the `ui`
+// domain's messages, in the window's language (en-GB, the reference;
+// en-US; de-CH); a program adds a locale lib/ui lacks by giving the `ui`
+// domain catalogs of its own, lib/ui's beside them. Trees and labels on
+// both runners.
+
+import std.test as t
+import std.i18n as i18n
+from std.i18n import Catalog, Source
+import std.locale_fr as fr
+import ui
+from ui import by, Model, Context, Job, View, Role, vstack, text, text_field, button, command
+from std.window import Key
+
+#derive(Eq)
+enum Msg { Name(str), Palette(bool), Ask(bool), Saved }
+
+struct Form {
+    name: str,
+    palette: bool,
+    asking: bool,
+    saved: int,
+}
+
+impl Model<Msg, ()> for Form {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Name(s) => { self.name = s }
+            Palette(b) => { self.palette = b }
+            Ask(b) => { self.asking = b }
+            Saved => { self.saved += 1 }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 8, alignment: .Leading) {
+            text_field("Name", cx.bind(self.name, Msg.Name)).id("name")
+            button("Ask", cx.send(.Ask(true))).id("ask")
+                .alert("Saved", "", is_presented: cx.bind(self.asking, Msg.Ask))
+        }
+        .padding(8)
+        .frame(max_width: ui.INFINITY, max_height: ui.INFINITY, alignment: .TopLeading)
+        .command_palette(is_presented: cx.bind(self.palette, Msg.Palette), commands: [
+            command("save", "Save", cx.send(.Saved)).shortcut("ctrl+shift+s"),
+        ])
+    }
+}
+
+fun app(tag: str) -> ui.TestApp<Form, Msg, ()> {
+    return ui.test(Form { name: "Ada", palette: false, asking: false, saved: 0 }, ()).size(480, 360).locale(tag)
+}
+
+// The labels of the menu items open now.
+fun items(given: ui.TestApp<Form, Msg, ()>) -> str {
+    var a = given
+    var out: [str] = []
+    for s in a.nodes() {
+        if s.role == Role.MenuItem {
+            out.push(s.label)
+        }
+    }
+    return out.join(", ")
+}
+
+// The texts drawn now that hold `part` (an item's shortcut is drawn, not
+// in the tree).
+fun drawn(a: ui.TestApp<Form, Msg, ()>, part: str) -> bool {
+    return a.rt.nodes.any((n) => n.label.contains(part))
+}
+
+#test
+async fun a_texts_menu_in_each_language() {
+    var a = app("")
+    await a.secondary_press(by.id("name"))
+    t.expect_eq(items(a), "Cut, Copy, Paste, Select all")
+    t.expect(drawn(a, "Ctrl+X"))
+    t.expect_eq(a.find(by.message(ui.messages.paste())).label, "Paste")
+    var d = app("de-CH")
+    await d.secondary_press(by.id("name"))
+    t.expect_eq(items(d), "Ausschneiden, Kopieren, Einfügen, Alles auswählen")
+    t.expect(drawn(d, "Strg+X"))
+    // found by its message in any language, and it works
+    await d.press(by.message(ui.messages.select_all()))
+    t.expect_eq(d.selected_text(by.id("name")), "Ada")
+    var u = app("en-US")
+    await u.secondary_press(by.id("name"))
+    t.expect_eq(items(u), "Cut, Copy, Paste, Select all")
+}
+
+#test
+async fun the_palette_and_an_alert_in_swiss_german() {
+    var d = app("de-CH")
+    d.rt.apply(Msg.Palette(true))
+    t.expect_eq(d.find(by.id("palette-query")).label, "Befehl eingeben")
+    t.expect(drawn(d, "Strg+Umschalt+S"))
+    await d.type_into(by.id("palette-query"), "zz")
+    t.expect_eq(d.find(by.message(ui.messages.palette_none())).label, "Keine passenden Befehle")
+    var a = app("de-CH")
+    await a.press(by.id("ask"))
+    t.expect_eq(a.find(by.message(ui.messages.ok())).label, "OK")
+    await a.key(Key.Enter)
+    t.expect(!a.model().asking)
+}
+
+// lib/ui has no French: a program adds it, its `ui` catalog lib/ui's
+// locales and its own (`myla i18n check` checks the file against lib/ui's
+// reference, lib/ui/locales/en-GB.ftl).
+const UI_FR: str = "cut = Couper\ncopy = Copier\npaste = Coller\nselect_all = Tout sélectionner\nkey_ctrl = Ctrl\n"
+
+fun ui_with_french(tags: [str]) -> Catalog {
+    return i18n.catalog_of(ui.UI_DOMAIN, tags, ui.messages.sources().concat([Source { tag: "fr", text: UI_FR, locale: fr.locale }]), ui.messages.REFERENCE)
+}
+
+#test
+async fun a_program_adds_a_locale_lib_ui_lacks() {
+    var a = app("fr").messages(ui.UI_DOMAIN, ui_with_french)
+    await a.secondary_press(by.id("name"))
+    t.expect_eq(items(a), "Couper, Copier, Coller, Tout sélectionner")
+    t.expect_eq(a.lang_tag(), "fr")
+}

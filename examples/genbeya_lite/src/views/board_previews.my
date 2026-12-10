@@ -6,7 +6,8 @@
 // The samples are functions the picture tests use too.
 
 import ui
-from ui import View, Preview, DropState, preview, preview_view, dark, constant, no_action
+from views.host import preview_view
+from ui import View, Preview, DropState, preview, dark, constant, no_action
 from core.filter import no_filter
 from core.search import Hit
 from app.model import App

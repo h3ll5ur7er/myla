@@ -30,6 +30,10 @@ import .record as record
 from .access import AccessHub, AccessPort, no_hub, bridges_off
 from .mirror import with_mirror
 import .atspi as atspi
+from .lang import Lang, Label, Labelled, lang_of, catalog_key, UI_DOMAIN
+from .view import env_inside
+import std.i18n as i18n
+from std.i18n import Message, Catalog, Locale
 
 // What reaches the UI task: a message, or the end of a job (internal).
 pub enum Input<M> {
@@ -73,6 +77,8 @@ pub struct Context<M, D> {
     deps: D,
     priv waker: Option<Waker>,
     priv relay: Option<async (M) -> ()>,
+    // the window's language as the last frame had it (MYLA-1635)
+    priv lang: Lang,
 }
 
 // The UI task's window woken after a post to its inbox, so that its loop
@@ -127,8 +133,30 @@ impl<M, D> Context<M, D> {
     // announced as `update` returns, politely (when the screen reader is
     // done speaking) or at once (`.Assertive`). A text that is on screen
     // and changes is better a live region (`.live()`).
-    fun announce(self, text: str, how: Live = Live.Polite) -> Job {
-        return Job { key: "", run: async () => {}, say: text, live: if how == Live.Off { Live.Polite } else { how } }
+    fun announce<L: Labelled>(self, text: L, how: Live = Live.Polite) -> Job {
+        return Job { key: "", run: async () => {}, say: self.lang.text_of(text), live: if how == Live.Off { Live.Polite } else { how } }
+    }
+
+    // The text of `l` (a message) in the window's language, as its last
+    // frame showed it (MYLA-1635): for what `update` needs as a string (the
+    // clipboard, a file's name). A message kept in the model and shown by
+    // a view follows a language switch by itself; a string made here
+    // doesn't.
+    fun text<L: Labelled>(self, l: L) -> str {
+        return self.lang.text_of(l)
+    }
+
+    // The window's language: its tags, the locale that formats numbers and
+    // dates (`cx.lang().locale()`), the catalog of a domain
+    // (`cx.lang().catalog(d)`, a value a job can take along).
+    fun lang(self) -> Lang {
+        return self.lang
+    }
+
+    // The locale whose data formats numbers and dates in the window's
+    // language (std.i18n's `number`, `date`, … take it).
+    fun locale(self) -> Locale {
+        return self.lang.locale()
     }
 
     // A job that runs `f` and posts the message `to` makes of its result.
@@ -149,7 +177,7 @@ impl<M, D> Context<M, D> {
         let unread: task.Channel<Input<C>> = task.unbounded()
         return Context { inbox: unread, deps: self.deps, waker: self.waker, relay: Some(async (c: C) => {
             await post(wrap(c))
-        }) }
+        }), lang: self.lang }
     }
 }
 
@@ -163,7 +191,7 @@ pub fun context_for_tests<M>() -> Context<M, ()> {
 // `#test` cases of a model that has dependencies.
 pub fun context_with<M, D>(deps: D) -> Context<M, D> {
     let inbox: task.Channel<Input<M>> = task.unbounded()
-    return Context { inbox: inbox, deps: deps, waker: None, relay: None }
+    return Context { inbox: inbox, deps: deps, waker: None, relay: None, lang: lang_of([]) }
 }
 
 // A program's model: `update` applies a message (and may ask for jobs),
@@ -193,17 +221,63 @@ pub struct Options {
     // accessibility bridges the loop starts (`bridge`, MYLA-1583), and
     // whether each listens from the first frame
     priv bridges: [(async (AccessPort) -> (), bool)],
+    // the locales the window speaks, most wanted first (None: the
+    // system's, `i18n.system_locales()`), and catalogs by domain
+    // (MYLA-1635)
+    priv locales: Option<[str]>,
+    priv catalogs: [(str, ([str]) -> Catalog)],
+    // the title when it is a message (`title` is then "")
+    priv said_title: Option<Message>,
 }
 
 pub fun options() -> Options {
     return Options { title: "Myla", width: 480, height: 320, theme: light(), face: None, bold_face: None, font_path: "",
-                     family: None, system_frame: false, bridges: [] }
+                     family: None, system_frame: false, bridges: [], locales: None, catalogs: [], said_title: None }
 }
 
 impl Options {
-    fun title(self, t: str) -> Options {
+    // The window's title: a `str` or a message (made text in the window's
+    // language, and again after a language switch).
+    fun title<L: Labelled>(self, t: L) -> Options {
         var o = self
-        o.title = t
+        match t.label() {
+            Plain(s) => {
+                o.title = s
+                o.said_title = None
+            }
+            Said(m) => {
+                o.title = ""
+                o.said_title = Some(m)
+            }
+        }
+        return o
+    }
+
+    // The window's title as it opens: a message's made text in the
+    // language the run starts in.
+    fun title_text(self) -> str {
+        return match self.said_title {
+            Some(m) => lang_from(self).text(m)
+            None => self.title
+        }
+    }
+
+    // The locale the window speaks (`"de-CH"`; `"qps"` the pseudo-locale;
+    // `""` each domain's reference); by default the system's
+    // (`i18n.system_locales()`: `MYLA_LOCALE`, `LANGUAGE`, `LANG`, …). A
+    // view's `.locale(tag)` changes it for what is inside.
+    fun locale(self, tag: str) -> Options {
+        var o = self
+        o.locales = Some(if tag.len() > 0 { [tag] } else { [] })
+        return o
+    }
+
+    // The catalogs of the messages of `domain` (a generated module's
+    // `catalog_for`), for every view and for `cx.text`; a view's
+    // `.messages(domain, f)` does it for what is inside.
+    fun messages(self, domain: str, make: ([str]) -> Catalog) -> Options {
+        var o = self
+        o.catalogs.push((domain, make))
         return o
     }
 
@@ -389,6 +463,10 @@ pub struct Runtime<S, M, D> {
     priv hub: AccessHub,
     priv bridges: [(async (AccessPort) -> (), bool)],
     priv keep_said: bool,
+    // the catalogs made so far (MYLA-1635), by `catalog_key`
+    priv cats: [str: Catalog],
+    // the window's title when it is a message (`Options.title`)
+    priv said_title: Option<Message>,
 }
 
 // A runtime for `model` with `deps`, in a window of `width` by `height`
@@ -401,12 +479,12 @@ pub fun runtime<S: Model<M, D>, M, D>(model: S, deps: D, theme: Theme, face: Opt
 pub fun runtime_with<S: Model<M, D>, M, D>(model: S, deps: D, theme: Theme, tf: Typeface, width: int, height: int, scale: float) -> Runtime<S, M, D> {
     let inbox: task.Channel<Input<M>> = task.unbounded()
     let e = env_for(theme, scale, tf)
-    return Runtime { model: model, cx: Context { inbox: inbox, deps: deps, waker: None, relay: None }, env: e, body: empty(),
+    return Runtime { model: model, cx: Context { inbox: inbox, deps: deps, waker: None, relay: None, lang: e.lang }, env: e, body: empty(),
                      have_body: false, element: no_element(), next_eid: 0, engine: engine(), nodes: [], ui: interaction(),
                      painter: painter_for(width, height, scale, tf, theme.color(Color.Window)), width: width, height: height,
                      model_dirty: true, look_dirty: true, full: true, damage: [], pending: [], running: [:], keyed: [:],
                      next_job: 0, rebuilds: 0, bodies: 0, frames: 0, clock: 0i64, wake: NEVER, blits: [], title: None, tint: false,
-                     hearing: false, said: [], lives: [:], hub: no_hub(), bridges: [], keep_said: false }
+                     hearing: false, said: [], lives: [:], hub: no_hub(), bridges: [], keep_said: false, cats: [:], said_title: None }
 }
 
 impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
@@ -638,6 +716,8 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
             self.bodies += 1
         }
         self.env.now = self.clock
+        // the catalogs made so far, for `with_env`'s `text_of` (MYLA-1635)
+        self.env.lang = self.env.lang.with_made(self.cats)
         // what the text views' menus and a program's editing commands can do
         self.env.edit = self.ui.refresh_edits(self.nodes)
         let k = self.env.scale
@@ -649,7 +729,11 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
             m.overlay = self.ui.overlay // lane O
             m.slots = self.ui.slots
             m.slot_queue = self.ui.slot_queue
+            m.cats = self.cats
+            self.cats = [:]
             let (rv, el) = m.resolve(self.body, self.env, self.element)
+            self.cats = m.cats
+            m.cats = [:]
             self.next_eid = m.next
             self.element = el
             m.scroll = scroll_world()
@@ -679,6 +763,8 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
             self.wake = m.wake.min(g.wake)
             passes = if g.scroll.again { passes + 1 } else { 2 }
         }
+        // `cx.text` speaks the language of the window's root view
+        self.cx.lang = env_inside(self.body, self.env).lang.with_made(self.cats)
         let old = self.nodes
         self.nodes = self.engine.nodes
         if self.hearing && (self.engine.lives.len() > 0 || self.lives.len() > 0) {
@@ -751,6 +837,58 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
     }
 }
 
+// The language a run of the options `o` starts in: the locales asked for
+// (the system's when none), lib/ui's catalogs and those given.
+pub fun lang_from(o: Options) -> Lang {
+    var l = lang_of(o.locales.unwrap_or(i18n.system_locales()))
+    for (d, make) in o.catalogs {
+        l = l.with_messages(d, make)
+    }
+    return l
+}
+
+impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
+    // The run speaks the language `o` asks for (MYLA-1635); a title that
+    // is a message is made text again when it changes.
+    fun speak(var self, o: Options) {
+        let l = lang_from(o)
+        self.env.lang = l
+        self.cx.lang = l
+        self.said_title = o.said_title
+        self.look_dirty = true
+    }
+
+    // The language the views of the run start in (the test driver's
+    // `.locale(tag)`, MYLA-1636): the tags asked for, and a domain's
+    // catalogs.
+    fun set_lang(var self, l: Lang) {
+        self.env.lang = l
+        self.cx.lang = l
+        self.look_dirty = true
+    }
+
+    // The language the run's views start in.
+    fun lang(self) -> Lang {
+        return self.env.lang
+    }
+
+    // The tag of the locale the window's root speaks (negotiated: `de-CH`
+    // for `de_CH.UTF-8`), its main catalog made once and kept.
+    fun lang_tag(var self) -> str {
+        let l = self.cx.lang
+        let d = if l.main.len() > 0 && l.speaks(l.main) { l.main } else { UI_DOMAIN }
+        let key = catalog_key(d, l.tags)
+        if let Some(c) = self.cats.get(key) {
+            return c.tag
+        }
+        if let Some(c) = l.catalog(d) {
+            self.cats[key] = c
+            return c.tag
+        }
+        return ""
+    }
+}
+
 // The model run in the window `win` until the window closes or, for a
 // headless window, its events are used up and no job runs: the model and
 // the window as they end. `first` are messages applied before the first
@@ -758,6 +896,7 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
 pub async fun run_on<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first: [M], win: Window) -> (S, Window) {
     let (w0, h0) = win.size()
     var rt: Runtime<S, M, D> = runtime_with(model, deps, o.theme, typeface_of(o), w0, h0, win.scale())
+    rt.speak(o)
     // every post wakes the window's wait (MYLA-1190)
     var w = win
     rt.cx.waker = Some(w.waker())
@@ -930,6 +1069,12 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
             if t != w.title() {
                 w.set_title(t)
             }
+        } else if let Some(m) = rt.said_title {
+            // a title that is a message follows a language switch
+            let t = rt.cx.lang.text(m)
+            if t != w.title() {
+                w.set_title(t)
+            }
         }
         if rt.dirty() {
             w.request_frame()
@@ -945,7 +1090,7 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
 // The model run in a window of its own (the system's; headless with
 // `MYLA_WINDOW=headless`), titled and sized by `o`: the model as it ends.
 pub async fun run_with<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first: [M]) -> Result<S, window.WindowError> {
-    let w = window.open(o.title, o.width, o.height)?
+    let w = window.open(o.title_text(), o.width, o.height)?
     let (end, _) = await run_on(model, deps, o, first, w)
     return Ok(end)
 }
@@ -955,6 +1100,8 @@ pub async fun run_with<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, firs
 pub async fun run_titled<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first: [M], win: Window, title: (S) -> str) -> (S, Window) {
     let (w0, h0) = win.size()
     var rt: Runtime<S, M, D> = runtime_with(model, deps, o.theme, typeface_of(o), w0, h0, win.scale())
+    rt.speak(o)
+    rt.said_title = None
     rt.title = Some(title)
     var w = win
     w.set_title(title(rt.model))

@@ -11,6 +11,7 @@
 // from its menu, a card opened.
 
 import ui
+import msg
 from ui import View, Action, Binding, Color, DropState, DragPayload, DropInfo, vstack, hstack, text, spacer, list, item, separator, submenu, drop_zone, with_env
 from core.workflow import Verdict
 from views.card import CardInfo, CardSize, card, card_size
@@ -108,7 +109,7 @@ impl State {
             }
             .padding(h: 6, v: 4)
             if self.cards.len() == 0 {
-                text("No tasks")
+                text(msg.no_tasks())
                     .font(.Callout)
                     .foreground(.SecondaryText)
                     .padding(h: 6, v: 8)
@@ -140,8 +141,8 @@ impl State {
         return card(c, selected, size)
             .padding(ROW_PAD)
             .context_menu() {
-                item("Open", asks.open(key))
-                submenu("Move to") {
+                item(msg.open(), asks.open(key))
+                submenu(msg.move_to()) {
                     for to in self.statuses {
                         item(to, asks.move_to(key, to))
 
@@ -151,7 +152,7 @@ impl State {
                 separator()
                 // the id on the clipboard (MYLA-1215), through the runtime
                 // the environment names
-                ui.with_env((e) => item(f"Copy {id}", ui.copy_action(e, id)))
+                ui.with_env((e) => item(msg.copy_id(id), ui.copy_action(e, id)))
             }
     }
 }

@@ -75,7 +75,7 @@ async fun a_preview_paints_then_answers_its_host() {
     let s = Session { commands: commands, bell: bell, faces: ui.typeface(None), theme: ui.light(), own_theme: false, width: 120,
                       height: 80, scale: 1.0, show: async (x: Shown) => {
                           let r = await shown.send(x)
-                      } }
+                      }, locale: "", own_locale: false }
     let first: [Msg] = []
     let done = await task.group(async (g: Group<()>) => {
         let id = await g.spawn(async () => {

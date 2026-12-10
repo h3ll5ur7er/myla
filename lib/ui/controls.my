@@ -22,6 +22,8 @@ from .element import Matcher
 from .textfield import editor_view
 from .events import EditPort
 from .menu import text_menu
+from .lang import Labelled, Label
+from .view import labelled, labelled_all
 
 // ---- what a style is given ----------------------------------------------
 
@@ -213,25 +215,28 @@ pub fun hides_inside(r: Role) -> bool {
 
 // ---- the controls ----------------------------------------------------------
 
-// A switch with a label, on when the binding's value is true.
-pub fun toggle(label: str, b: Binding<bool>) -> View {
-    return toggle_of(label, b.value, b.set)
+// A switch with a label (a `str` or a message), on when the binding's
+// value is true.
+pub fun toggle<L: Labelled>(label: L, b: Binding<bool>) -> View {
+    return labelled(label, (s: str) => toggle_of(s, b.value, b.set))
 }
 
 // A box that is checked when the binding's value is true: a toggle with
 // the checkbox style.
-pub fun checkbox(label: str, b: Binding<bool>) -> View {
-    return toggle_of(label, b.value, b.set).toggle_style(checkbox_toggle)
+pub fun checkbox<L: Labelled>(label: L, b: Binding<bool>) -> View {
+    return labelled(label, (s: str) => toggle_of(s, b.value, b.set).toggle_style(checkbox_toggle))
 }
 
-// A field of one line of text; `placeholder` shows while it is empty.
-pub fun text_field(placeholder: str, b: Binding<str>) -> View {
-    return field_of(placeholder, b.value, b.set)
+// A field of one line of text; `placeholder` (a `str` or a message) shows
+// while it is empty, and names it to assistive technology unless
+// `.accessibility_label` does.
+pub fun text_field<L: Labelled>(placeholder: L, b: Binding<str>) -> View {
+    return labelled(placeholder, (s: str) => field_of(s, b.value, b.set))
 }
 
 // A text field that shows a dot for each character (a password).
-pub fun secure_field(placeholder: str, b: Binding<str>) -> View {
-    return field_of(placeholder, b.value, b.set, secure: true)
+pub fun secure_field<L: Labelled>(placeholder: L, b: Binding<str>) -> View {
+    return labelled(placeholder, (s: str) => field_of(s, b.value, b.set, secure: true))
 }
 
 // A slider from `min` to `max`.
@@ -241,24 +246,25 @@ pub fun slider(b: Binding<float>, min: float = 0.0, max: float = 1.0) -> View {
 
 // A value stepped by `step` between `min` and `max`, with a minus and a
 // plus; the arrow keys step it too.
-pub fun stepper(label: str, b: Binding<int>, min: int = -2147483648, max: int = 2147483647, step: int = 1) -> View {
-    return view_of(Kind.Control(Ctl.Stepper(StepperSpec { label: label, value: b.value, min: min, max: max, step: step, set: b.set }), []))
+pub fun stepper<L: Labelled>(label: L, b: Binding<int>, min: int = -2147483648, max: int = 2147483647, step: int = 1) -> View {
+    return labelled(label, (s: str) => view_of(Kind.Control(Ctl.Stepper(StepperSpec { label: s, value: b.value, min: min, max: max, step: step, set: b.set }), [])))
 }
 
 // One of `choices`, shown as a row of segments titled by `title`; the
-// arrow keys choose the one beside.
-pub fun picker<T: Eq>(label: str, b: Binding<T>, choices: [T], title: (T) -> str) -> View {
-    var titles: [str] = []
+// arrow keys choose the one beside. The label and the titles are `str`s
+// or messages.
+pub fun picker<T: Eq, L: Labelled, I: Labelled>(label: L, b: Binding<T>, choices: [T], title: (T) -> I) -> View {
+    var labels = [label.label()]
     var at = -1
     for i in 0..choices.len() {
-        titles.push(title(choices[i]))
+        labels.push(title(choices[i]).label())
         if choices[i] == b.value {
             at = i
         }
     }
     let set = b.set
-    return view_of(Kind.Control(Ctl.Picker(PickerSpec { label: label, options: titles, selected: at,
-                                                        set: (i: int) => set(choices[i]) }), []))
+    return labelled_all(labels, (ss: [str]) => view_of(Kind.Control(Ctl.Picker(PickerSpec { label: ss[0], options: ss[1:], selected: at,
+                                                                                         set: (i: int) => set(choices[i]) }), [])))
 }
 
 // How much of a task is done, `value` from 0 to 1.
@@ -272,7 +278,7 @@ pub fun progress_indeterminate(label: str = "") -> View {
 }
 
 // A title with an icon before it.
-pub fun label(title: str, icon: View) -> View {
+pub fun label<L: Labelled>(title: L, icon: View) -> View {
     return hstack(spacing: 6) {
         icon
         text(title)
@@ -280,8 +286,8 @@ pub fun label(title: str, icon: View) -> View {
 }
 
 // Text that does `action` when clicked, as a link does.
-pub fun link(title: str, action: Action) -> View {
-    return view_of(Kind.Control(Ctl.Link(title, action), []))
+pub fun link<L: Labelled>(title: L, action: Action) -> View {
+    return labelled(title, (s: str) => view_of(Kind.Control(Ctl.Link(s, action), [])))
 }
 
 // A check mark, a minus or a plus, drawn with lines in the foreground

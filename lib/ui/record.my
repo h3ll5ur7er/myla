@@ -14,7 +14,9 @@
 // key protocol 1's `{"key": …, "mods": …}`. Each action is written after a
 // `{"wait": Q}` for the element it finds, so a replay waits for the jobs
 // the person waited for. A query is `by.id` where the element has one,
-// else `by.label`, else its label or role within the nearest element
+// else `by.message_key` where its label came from a message (it replays
+// in any language), else `by.label`, else one of those or its role within
+// the nearest element
 // around it that has a query of its own; each is checked to match that
 // element alone in the tree of the moment. An element no query finds
 // alone is pressed where the person pressed (protocol 1's `pointer`),
@@ -124,14 +126,23 @@ fun own_query(ns: [Semantic], i: int) -> Option<Query> {
     if e.id.len() > 0 && alone(by.id(e.id), ns, i) {
         return Some(by.id(e.id))
     }
+    // a label that came from a message: found by its key, so the session
+    // replays in any language (MYLA-1636)
+    if let Some(m) = e.message {
+        let k = by.message_key(m.domain + ":" + m.key)
+        if alone(k, ns, i) {
+            return Some(k)
+        }
+    }
     if e.label.len() > 0 && alone(by.label(e.label), ns, i) {
         return Some(by.label(e.label))
     }
     return None
 }
 
-// The query that finds the element `i` of `ns` alone: its own, else its
-// label or its role within the nearest element around it that has one of
+// The query that finds the element `i` of `ns` alone: its own (its id,
+// its message's key, its label), else its message's key, its label or its
+// role within the nearest element around it that has one of
 // its own; None when there is none.
 pub fun query_for(ns: [Semantic], i: int) -> Option<Query> {
     if let Some(q) = own_query(ns, i) {
@@ -141,6 +152,12 @@ pub fun query_for(ns: [Semantic], i: int) -> Option<Query> {
     var a = parent_of(ns, i)
     while a >= 0 {
         if let Some(qa) = own_query(ns, a) {
+            if let Some(m) = e.message {
+                let k = by.within(qa, by.message_key(m.domain + ":" + m.key))
+                if alone(k, ns, i) {
+                    return Some(k)
+                }
+            }
             if e.label.len() > 0 && alone(by.within(qa, by.label(e.label)), ns, i) {
                 return Some(by.within(qa, by.label(e.label)))
             }

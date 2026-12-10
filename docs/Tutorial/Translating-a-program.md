@@ -142,3 +142,7 @@ warning: locales/de-CH.ftl: 'title' isn't translated; 'de-CH' shows the referenc
 ```
 
 `myla test` runs the check in a project with `[i18n]`, so a broken translation or a module someone forgot to regenerate fails the tests, and CI with them.
+
+## 7. In a window
+
+A program with a window passes messages to its views instead of strings, and lib/ui makes them text in the window's language, which a user can switch while it runs: [[Tutorial/Building-a-user-interface#speaking-more-than-one-language]].

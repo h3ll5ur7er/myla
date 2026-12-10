@@ -19,6 +19,7 @@ from .textfield import dots, printable
 from .textarea import bounded
 from std.json import Json
 from .local import SlotQueue, is_local_tag, is_view_tag
+from std.i18n import Message
 
 // The interaction state (internal): pressed, hovered, focused, the element
 // holding the pointer, the text fields' editing state. `clicks` counts the
@@ -906,6 +907,9 @@ pub struct Semantic {
     hint: str,
     live: Live,
     chars: (int, int),
+    // the message its label came from (MYLA-1636), None for a plain text:
+    // what `by.message` finds, in any language
+    message: Option<Message>,
     // its states and actions as bits (`state_bit`, `action_bit`)
     priv bits: int,
     priv acts: int,
@@ -1061,7 +1065,7 @@ pub fun semantics_with(nodes: [Node], marks: Marks, sel: (Node) -> Picked) -> [S
         out.push(Semantic { role: n.role, tag: n.tag, label: n.label, value: n.value, id: id, rect: n.rect, depth: d,
                             disabled: n.disabled, focused: focused, pressed: pressed, hovered: hovered,
                             selection: p.bytes, selected: p.text, eid: n.eid, parent: up, range: a.range, level: a.level,
-                            index: a.index, count: a.count, hint: a.hint, live: a.live, chars: p.chars,
+                            index: a.index, count: a.count, hint: a.hint, live: a.live, chars: p.chars, message: a.message,
                             bits: bits, acts: actions_of(n, bits, inside), node: i })
         if hides_inside(n.role) {
             skip_until = n.end

@@ -6,6 +6,7 @@
 // check), opening and hiding are requests it is given.
 
 import ui
+import msg
 from ui import View, Action, INFINITY, vstack, hstack, text, spacer, button, list
 
 // A finding's row key: its place in the list and its file.
@@ -23,10 +24,10 @@ pub fun findings_view(lines: [(str, str)], open: (str) -> Action, hide: Action) 
     }
     return vstack(spacing: 4, alignment: .Leading) {
         hstack(spacing: 6) {
-            text(f"The board check: {lines.len()} findings")
+            text(msg.findings_title(lines.len()))
                 .font(.Headline)
             spacer()
-            button("Hide", hide)
+            button(msg.hide(), hide)
                 .button_style(ui.plain)
                 .id("findings-hide")
         }

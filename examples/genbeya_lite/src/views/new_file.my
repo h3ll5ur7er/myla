@@ -8,9 +8,10 @@
 // view's state (MYLA-1540): blank each time it opens.
 
 import ui
+import msg
 from ui import View, Action, Binding, vstack, hstack, text, spacer, button, picker, menu_picker, text_field
 from core.edit import NewTask
-from views.fields import PRIORITIES, shown_value, written_value
+from views.fields import PRIORITIES, shown_value, written_value, value_title
 
 #derive(Eq)
 pub enum Kind {
@@ -85,27 +86,27 @@ pub view dialog_view(d: Dialog, create: (NewTask) -> Action, cancel: Action) {
     body {
         let task = d.kind == Some(Kind.Task)
         vstack(spacing: 10, alignment: .Leading) {
-            text(if task { "New task" } else { "New page" })
+            text(if task { msg.new_task() } else { msg.new_page() })
                 .font(.Headline)
-            text_field("Title", $form.title)
+            text_field(msg.title(), $form.title)
                 .id("new-title")
                 .shortcut("enter", create(form))
                 .frame(width: 360)
             if task {
-                row("Type", picker("", Binding { value: shown_value(form.type), set: (x: str) => action { form.type = written_value(x) } }, ["none"].concat(d.types), (s) => s)
+                row(msg.type(), picker("", Binding { value: shown_value(form.type), set: (x: str) => action { form.type = written_value(x) } }, ["none"].concat(d.types), value_title)
                     .picker_style(menu_picker)
                     // its name is the text beside it, which a screen reader doesn't join to it
-                    .accessibility_label("Type")
+                    .accessibility_label(msg.type())
                     .id("new-type"))
-                row("Priority", picker("", Binding { value: shown_value(form.priority), set: (p: str) => action { form.priority = written_value(p) } }, ["none"].concat(PRIORITIES.split(",")), (s) => s)
+                row(msg.priority(), picker("", Binding { value: shown_value(form.priority), set: (p: str) => action { form.priority = written_value(p) } }, ["none"].concat(PRIORITIES.split(",")), value_title)
                     .picker_style(menu_picker)
                     // its name is the text beside it, which a screen reader doesn't join to it
-                    .accessibility_label("Priority")
+                    .accessibility_label(msg.priority())
                     .id("new-priority"))
-                row("Epic", picker("", Binding { value: if form.epic.len() > 0 { form.epic } else { "(no epic)" }, set: (e: str) => action { form.epic = if e == "(no epic)" { "" } else { e } } }, ["(no epic)"].concat(d.epics), (s) => s)
+                row(msg.epic(), picker("", Binding { value: if form.epic.len() > 0 { form.epic } else { "(no epic)" }, set: (e: str) => action { form.epic = if e == "(no epic)" { "" } else { e } } }, ["(no epic)"].concat(d.epics), (s) => if s == "(no epic)" { ui.Label.Said(msg.no_epic()) } else { ui.Label.Plain(s) })
                     .picker_style(menu_picker)
                     // its name is the text beside it, which a screen reader doesn't join to it
-                    .accessibility_label("Epic")
+                    .accessibility_label(msg.epic())
                     .id("new-epic"))
             }
             if d.error.len() > 0 {
@@ -116,10 +117,10 @@ pub view dialog_view(d: Dialog, create: (NewTask) -> Action, cancel: Action) {
             }
             hstack(spacing: 8) {
                 spacer()
-                button("Cancel", cancel)
+                button(msg.cancel(), cancel)
                     .button_style(ui.bordered)
                     .id("new-cancel")
-                button("Create", create(form))
+                button(msg.create(), create(form))
                     .button_style(ui.prominent)
                     .id("new-create")
             }
@@ -129,12 +130,14 @@ pub view dialog_view(d: Dialog, create: (NewTask) -> Action, cancel: Action) {
     }
 }
 
-fun row(name: str, value: View) -> View {
+fun row<L: ui.Labelled>(name: L, value: View) -> View {
     return hstack(spacing: 8) {
-        text(name)
+        // 64 points, or as wide as the name is in a longer language
+        // (MYLA-1641: the language audit found the pseudo-locale's cut)
+        ui.with_env((e) => text(name)
             .font(.Caption)
             .foreground(.SecondaryText)
-            .frame(width: 64, alignment: .Leading)
+            .frame(width: e.text_width(e.text_of(name), .Caption).max(64), alignment: .Leading))
         value
         spacer()
     }

@@ -295,7 +295,7 @@ enum Incoming {
 #test("{\"close\": true}")[Request.Close]
 #test("{\"tree\": true}")[Request.Old([Command.Tree])]
 #test("{\"key\": \"Tab\"}")[Request.Old([Command.Input(Event.Key(Key.Tab, no_modifiers(), true)), Command.Input(Event.Key(Key.Tab, no_modifiers(), false))])]
-#test("{\"press\": {\"by\": \"size\"}}")[Request.Bad("a query is by \"id\", \"label\", \"text\" or \"role\", not \"size\"")]
+#test("{\"press\": {\"by\": \"size\"}}")[Request.Bad("a query is by \"id\", \"label\", \"text\", \"message\", \"message_key\" or \"role\", not \"size\"")]
 #test("{\"type_into\": {\"by\": \"id\", \"text\": \"name\"}}")[Request.Bad("'type_into' needs a \"text\"")]
 #test("{\"warp\": 1}")[Request.Bad("not a request of protocol 2")]
 #test("[1")[Request.Bad("not JSON: Expecting ',' delimiter")]
@@ -830,6 +830,11 @@ async fun take_old<S: Model<M, D>, M, D>(start: Served<S, M, D>, cs: [Command], 
                 st.rt.painter = painter_for(st.rt.width, st.rt.height, st.rt.env.scale, st.rt.env.faces, t.color(Color.Window))
                 st.rt.full = true
                 st.rt.look_dirty = true
+            }
+            Relocale(tag) => {
+                // another locale, as a preview's panel picks one (MYLA-1643)
+                st.rt.set_lang(st.rt.lang().with_tags(if tag.len() > 0 { [tag] } else { [] }))
+                st.rt.full = true
             }
             Tree => {
                 st = await painted(st, g)

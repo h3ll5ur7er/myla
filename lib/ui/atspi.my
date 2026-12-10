@@ -554,7 +554,7 @@ pub fun atspi_tree(snap: Snapshot, bus_name: str, app_name: str) -> AtspiTree {
 
 // An empty snapshot: the window before the loop sent one.
 pub fun no_snapshot() -> Snapshot {
-    return Snapshot { title: "", width: 0.0, height: 0.0, scale: 1.0, focus: 0, nodes: [] }
+    return Snapshot { title: "", width: 0.0, height: 0.0, scale: 1.0, focus: 0, nodes: [], lang: "" }
 }
 
 // The object path of the element `eid` (0: the window).

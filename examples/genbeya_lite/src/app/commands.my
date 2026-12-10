@@ -6,6 +6,8 @@
 // refuse is in the list, disabled, so the palette doesn't offer it.
 
 import ui
+import msg
+from std.i18n import Message
 from ui import Context, Command, command
 from core.settings import Settings
 from core.task import Task
@@ -40,6 +42,8 @@ pub enum Do {
     ShowAs(editor.Mode)
     NewTask
     NewPage
+    // MYLA-1640: the window speaks the locale of that tag
+    Speak(str)
 }
 
 // What the commands depend on.
@@ -59,35 +63,54 @@ pub struct Facts {
     editing: bool,
     mode: editor.Mode,
     unsaved: bool,
+    // MYLA-1640: the locale the window speaks ("": the system's)
+    lang: str,
+}
+
+// The languages the window speaks: each tag and its name in its own
+// language (MYLA-1640).
+#test()[[("en-GB", "English (UK)"), ("en-US", "English (US)"), ("de-CH", "Deutsch (Schweiz)")]]
+pub fun languages() -> [(str, str)] {
+    return [("en-GB", "English (UK)"), ("en-US", "English (US)"), ("de-CH", "Deutsch (Schweiz)")]
 }
 
 // The words of a move's command, and whether it may run, from the rules.
-#test("X-1", "review", Verdict.Allowed)[("Move X-1 to review", true)]
-#test("X-1", "done", Verdict.Ask("2 boxes are not ticked"))[("Move X-1 to done…", true)]
-#test("X-1", "review", Verdict.Refused("review needs evidence"))[("Move X-1 to review (review needs evidence)", false)]
-pub fun move_title(id: str, to: str, v: Verdict) -> (str, bool) {
+pub fun move_title(id: str, to: str, v: Verdict) -> (Message, bool) {
     return match v {
-        Allowed => (f"Move {id} to {to}", true)
-        Ask(_) => (f"Move {id} to {to}…", true)
-        Refused(why) => (f"Move {id} to {to} ({why})", false)
+        Allowed => (msg.move_command(id, to), true)
+        Ask(_) => (msg.move_command_asks(id, to), true)
+        Refused(why) => (msg.move_command_refused(id, to, why), false)
     }
+}
+
+// A move's command in the reference's words (en-GB).
+fun move_words(id: str, to: str, v: Verdict) -> (str, bool) {
+    let (m, ok) = move_title(id, to, v)
+    return (msg.catalog("en-GB").text(m), ok)
+}
+
+#test
+fun a_moves_words() {
+    assert(move_words("X-1", "review", Verdict.Allowed) == ("Move X-1 to review", true))
+    assert(move_words("X-1", "done", Verdict.Ask("2 boxes are not ticked")) == ("Move X-1 to done…", true))
+    assert(move_words("X-1", "review", Verdict.Refused("review needs evidence")) == ("Move X-1 to review (review needs evidence)", false))
 }
 
 // The commands, in the palette's order before it ranks them.
 pub fun commands_of(f: Facts, cx: Context<Do, ()>) -> [Command] {
     var out = [
-        command("board", "Go to the board", cx.send(.ShowBoard)).shortcut("ctrl+1"),
-        command("wiki", "Go to the wiki", cx.send(.ShowWiki)).shortcut("ctrl+2"),
-        command("search", "Search tasks and pages", cx.send(.ShowSearch)).shortcut("ctrl+f"),
-        command("palette", "Show all commands", cx.send(.Palette)).shortcut("ctrl+k"),
-        command("back", "Back", cx.send(.Back)).shortcut("alt+left").enabled(f.can_back),
-        command("forward", "Forward", cx.send(.Forward)).shortcut("alt+right").enabled(f.can_forward),
-        command("dark", if f.dark { "Use the light look" } else { "Use the dark look" }, cx.send(.Dark)).shortcut("ctrl+shift+l"),
-        command("reload", "Reload the board", cx.send(.Reload)).shortcut("f5"),
-        command("clear-filter", "Clear the filter", cx.send(.ClearFilter)).enabled(f.filtered),
-        command("findings", "Show or hide the board check's findings", cx.send(.Findings)).shortcut("ctrl+shift+f"),
-        command("undo", "Undo the last move", cx.send(.Undo)).shortcut("ctrl+z").enabled(f.can_undo),
-        command("close", "Close the task", cx.send(.Close)).shortcut("ctrl+w").enabled(f.open.is_some()),
+        command("board", msg.go_board(), cx.send(.ShowBoard)).shortcut("ctrl+1"),
+        command("wiki", msg.go_wiki(), cx.send(.ShowWiki)).shortcut("ctrl+2"),
+        command("search", msg.search_all(), cx.send(.ShowSearch)).shortcut("ctrl+f"),
+        command("palette", msg.show_commands(), cx.send(.Palette)).shortcut("ctrl+k"),
+        command("back", msg.back(), cx.send(.Back)).shortcut("alt+left").enabled(f.can_back),
+        command("forward", msg.forward(), cx.send(.Forward)).shortcut("alt+right").enabled(f.can_forward),
+        command("dark", if f.dark { msg.use_light() } else { msg.use_dark() }, cx.send(.Dark)).shortcut("ctrl+shift+l"),
+        command("reload", msg.reload_board(), cx.send(.Reload)).shortcut("f5"),
+        command("clear-filter", msg.clear_filter(), cx.send(.ClearFilter)).enabled(f.filtered),
+        command("findings", msg.show_findings(), cx.send(.Findings)).shortcut("ctrl+shift+f"),
+        command("undo", msg.undo_move(), cx.send(.Undo)).shortcut("ctrl+z").enabled(f.can_undo),
+        command("close", msg.close_task(), cx.send(.Close)).shortcut("ctrl+w").enabled(f.open.is_some()),
     ]
     if let Some(t) = f.open {
         for i in 0..f.settings.statuses.len() {
@@ -99,19 +122,23 @@ pub fun commands_of(f: Facts, cx: Context<Do, ()>) -> [Command] {
         }
     }
     if f.editing {
-        out.push(command("save", "Save the file", cx.send(.Save)).shortcut("ctrl+s").enabled(f.unsaved))
-        out.push(command("revert", "Revert the file's unsaved changes", cx.send(.Revert)).enabled(f.unsaved))
+        out.push(command("save", msg.save_file(), cx.send(.Save)).shortcut("ctrl+s").enabled(f.unsaved))
+        out.push(command("revert", msg.revert_file(), cx.send(.Revert)).enabled(f.unsaved))
         let toggled = if f.mode == editor.Mode.Rendered { editor.Mode.Source } else { editor.Mode.Rendered }
-        out.push(command("toggle-source", if toggled == editor.Mode.Source { "Edit the source" } else { "Show it rendered" }, cx.send(.ShowAs(toggled)))
+        out.push(command("toggle-source", if toggled == editor.Mode.Source { msg.edit_source() } else { msg.show_rendered() }, cx.send(.ShowAs(toggled)))
             .shortcut("ctrl+e"))
         for m in [editor.Mode.Rendered, editor.Mode.Source, editor.Mode.Both] {
-            out.push(command(f"show:{editor.mode_title(m)}", f"Show the file: {editor.mode_title(m)}", cx.send(.ShowAs(m))).enabled(m != f.mode))
+            out.push(command(f"show:{editor.mode_title(m)}", msg.show_file_as(editor.mode_title(m)), cx.send(.ShowAs(m))).enabled(m != f.mode))
         }
     }
-    out.push(command("new-task", "New task…", cx.send(.NewTask)).shortcut("ctrl+n"))
-    out.push(command("new-page", "New page…", cx.send(.NewPage)))
+    out.push(command("new-task", msg.new_task_command(), cx.send(.NewTask)).shortcut("ctrl+n"))
+    out.push(command("new-page", msg.new_page_command(), cx.send(.NewPage)))
+    // the languages, each by its own name: the window speaks it at once
+    for (tag, name) in languages() {
+        out.push(command(f"lang:{tag}", msg.speak(name), cx.send(.Speak(tag))).enabled(f.lang != tag))
+    }
     for t in f.tasks {
-        out.push(command(f"open:{t.path}", f"Open {t.id}: {t.title}", cx.send(.Open(t.path))))
+        out.push(command(f"open:{t.path}", msg.open_task(t.id, t.title), cx.send(.Open(t.path))))
     }
     return out
 }

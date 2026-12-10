@@ -7,6 +7,8 @@ import std.json as json
 from std.json import Json
 from .view import Role
 from .events import Semantic
+from std.i18n import Message
+from .host import message_json, message_of
 
 // A query (its fields are internal).
 #derive(Eq)
@@ -15,28 +17,43 @@ pub struct Query {
     priv text: str,
     priv role: Role,
     priv outer: [Query],
+    // `message`'s (MYLA-1636)
+    priv said: Option<Message>,
 }
 
 // The element the program named with `.id(s)`.
 pub fun id(s: str) -> Query {
-    return Query { what: "id", text: s, role: Role.Group, outer: [] }
+    return Query { what: "id", text: s, role: Role.Group, outer: [], said: None }
 }
 
 // An element whose label (its name) is `s`: a button's or a toggle's
 // text, a text field's placeholder, a text; what `.accessibility_label`
 // names it, in place of any of these (MYLA-1581).
 pub fun label(s: str) -> Query {
-    return Query { what: "label", text: s, role: Role.Group, outer: [] }
+    return Query { what: "label", text: s, role: Role.Group, outer: [], said: None }
 }
 
 // A text showing `s`, or a field holding it.
 pub fun text(s: str) -> Query {
-    return Query { what: "text", text: s, role: Role.Group, outer: [] }
+    return Query { what: "text", text: s, role: Role.Group, outer: [], said: None }
+}
+
+// An element whose label came from the message `m` (MYLA-1636): its key
+// and its arguments the same, in whatever language the window speaks. A
+// test that finds elements by message runs in every locale.
+pub fun message(m: Message) -> Query {
+    return Query { what: "message", text: m.domain + ":" + m.key, role: Role.Group, outer: [], said: Some(m) }
+}
+
+// An element whose label came from the message `key` (`"cancel"`, or
+// `"ui:copy"` with its domain), whatever its arguments.
+pub fun message_key(key: str) -> Query {
+    return Query { what: "message_key", text: key, role: Role.Group, outer: [], said: None }
 }
 
 // An element of the role `r`.
 pub fun role(r: Role) -> Query {
-    return Query { what: "role", text: "", role: r, outer: [] }
+    return Query { what: "role", text: "", role: r, outer: [], said: None }
 }
 
 // The elements `inner` matches inside one `outer` matches.
@@ -50,6 +67,7 @@ impl Format for Query {
     fun format(self, spec: str) -> str {
         let me = match self.what {
             "role" => f"by.role({role_name(self.role)})"
+            "message" => f"by.message({self.text})"
             w => f"by.{w}(\"{self.text}\")"
         }
         if self.outer.len() > 0 {
@@ -136,6 +154,8 @@ pub fun query_json(q: Query) -> Json {
     var members = [("by", json.text(q.what))]
     if q.what == "role" {
         members.push(("role", json.text(role_name(q.role))))
+    } else if let Some(m) = q.said {
+        members.push(("message", message_json(m)))
     } else {
         members.push(("text", json.text(q.text)))
     }
@@ -148,7 +168,7 @@ pub fun query_json(q: Query) -> Json {
 // The query `query_json` wrote, or why `j` is none.
 #test(json.obj([("by", json.text("text")), ("text", json.text("3 left"))]))[Ok(text("3 left"))]
 #test(json.obj([("by", json.text("role")), ("role", json.text("Button")), ("within", json.obj([("by", json.text("id")), ("text", json.text("r"))]))]))[Ok(within(id("r"), role(Role.Button)))]
-#test(json.obj([("by", json.text("colour"))]))[Err("a query is by \"id\", \"label\", \"text\" or \"role\", not \"colour\"")]
+#test(json.obj([("by", json.text("colour"))]))[Err("a query is by \"id\", \"label\", \"text\", \"message\", \"message_key\" or \"role\", not \"colour\"")]
 #test(json.obj([("by", json.text("role")), ("role", json.text("Knob"))]))[Err("no role \"Knob\"")]
 #test(json.obj([("by", json.text("id"))]))[Err("a query by id has a \"text\"")]
 #test(json.text("x"))[Err("a query is an object with \"by\"")]
@@ -167,16 +187,21 @@ pub fun query_of(j: Json) -> Result<Query, str> {
             return Err(f"no role \"{name}\"")
         }
         q = role(r)
-    } else if what == "id" || what == "label" || what == "text" {
+    } else if what == "message" {
+        let Some(mj) = json.field(j, "message") else {
+            return Err("a query by message has a \"message\"")
+        }
+        q = message(message_of(mj)?)
+    } else if what == "id" || what == "label" || what == "text" || what == "message_key" {
         let Some(t) = json.field(j, "text") else {
             return Err(f"a query by {what} has a \"text\"")
         }
         let Some(s) = t.as_str() else {
             return Err("a query's \"text\" is a string")
         }
-        q = Query { what: what, text: s, role: Role.Group, outer: [] }
+        q = Query { what: what, text: s, role: Role.Group, outer: [], said: None }
     } else {
-        return Err(f"a query is by \"id\", \"label\", \"text\" or \"role\", not \"{what}\"")
+        return Err(f"a query is by \"id\", \"label\", \"text\", \"message\", \"message_key\" or \"role\", not \"{what}\"")
     }
     if let Some(o) = json.field(j, "within") {
         q.outer = [query_of(o)?]
@@ -190,6 +215,11 @@ fun alone(q: Query, s: Semantic) -> bool {
         "label" => s.label == q.text
         "text" => (s.role == Role.Text && s.label == q.text) || (s.role == Role.TextField && s.value == q.text)
         "role" => s.role == q.role
+        "message" => s.message.is_some() && s.message == q.said
+        "message_key" => match s.message {
+            Some(m) => m.key == q.text || m.domain + ":" + m.key == q.text
+            None => false
+        }
         _ => false
     }
 }

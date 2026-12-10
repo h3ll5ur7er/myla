@@ -7,7 +7,8 @@
 // its requests: a place, an epic, the other look, reading the board again.
 
 import ui
-from ui import View, Action, Color, ButtonState, Command, vstack, hstack, text, spacer, divider, button, button_view, scroll_view, menu_button, menu_from
+from ui import View, Action, Color, ButtonState, Command, Label, Labelled, vstack, hstack, text, spacer, divider, button, button_view, scroll_view, menu_button, menu_from
+import msg
 
 #derive(Eq)
 pub enum Section {
@@ -26,14 +27,15 @@ pub struct State {
     epics: [(str, int)],
     total: int,
     // what the loading says, or the board's figures once loaded
-    status: str,
+    // a message: it follows a switch of language (MYLA-1640)
+    status: Label,
     dark: bool,
     // the app's commands (app/commands.my), for the menu
     commands: [Command],
 }
 
 pub fun sidebar_of(name: str) -> State {
-    return State { name: name, section: Section.Board, epic: None, epics: [], total: 0, status: "", dark: false, commands: [] }
+    return State { name: name, section: Section.Board, epic: None, epics: [], total: 0, status: Label.Plain(""), dark: false, commands: [] }
 }
 
 // The sidebar `s`: `show(section)` goes to a place, `epic(e)` filters the
@@ -46,22 +48,24 @@ pub fun sidebar_view(s: State, show: (Section) -> Action, epic: (Option<str>) ->
 impl State {
     fun shown(self, show: (Section) -> Action, epic: (Option<str>) -> Action, toggle_dark: Action, reload: Action) -> View {
         return vstack(spacing: 2, alignment: .Leading) {
-            text(if self.name.len() > 0 { self.name } else { "Genbeya Lite" })
+            text(if self.name.len() > 0 { Label.Plain(self.name) } else { Label.Said(msg.app_name()) })
+                .verbatim(self.name.len() > 0)
                 .font(.Headline)
                 .padding(h: 10, v: 8)
-            place("Board", self.section == Section.Board, show(Section.Board))
-            place("Wiki", self.section == Section.Wiki, show(Section.Wiki))
-            place("Search", self.section == Section.Search, show(Section.Search))
+            place(msg.board(), self.section == Section.Board, show(Section.Board))
+            place(msg.wiki(), self.section == Section.Wiki, show(Section.Wiki))
+            place(msg.search(), self.section == Section.Search, show(Section.Search))
             divider()
                 .padding(v: 6)
-            text("Epics")
+            text(msg.epics())
                 .font(.Caption)
                 .foreground(.SecondaryText)
                 .padding(h: 10, v: 2)
             scroll_view(spacing: 2) {
-                row("All epics", self.total, self.epic == None, epic(None))
+                row(msg.all_epics(), self.total, self.epic == None, epic(None))
                 for (e, n) in self.epics {
-                    row(if e.len() > 0 { e } else { "(no epic)" }, n, self.epic == Some(e), epic(Some(e)))
+                    row(if e.len() > 0 { Label.Plain(e) } else { Label.Said(msg.no_epic()) }, n, self.epic == Some(e), epic(Some(e)))
+                        .verbatim(e.len() > 0)
                 }
             }
             spacer()
@@ -72,14 +76,14 @@ impl State {
                 .line_limit(2)
                 .padding(h: 10, v: 4)
                 .id("status")
-            menu_button("Commands", menu_from(self.commands))
+            menu_button(msg.commands(), menu_from(self.commands))
                 .button_style(ui.bordered)
                 .id("commands")
                 .padding(h: 8, v: 2)
             hstack(spacing: 6) {
-                button("Reload", reload)
+                button(msg.reload(), reload)
                     .button_style(ui.bordered)
-                button(if self.dark { "Light" } else { "Dark" }, toggle_dark)
+                button(if self.dark { msg.light() } else { msg.dark() }, toggle_dark)
 
                     .button_style(ui.bordered)
             }
@@ -90,13 +94,13 @@ impl State {
 }
 
 // A place to go: the whole row a button, the current one highlighted.
-pub fun place(title: str, current: bool, action: ui.Action) -> View {
+pub fun place<L: Labelled>(title: L, current: bool, action: ui.Action) -> View {
     return button_view(text(title), action)
         .button_style((s) => look(s, current))
 }
 
 // An epic and its count; picking it filters the board.
-pub fun row(title: str, count: int, current: bool, action: ui.Action) -> View {
+pub fun row<L: Labelled>(title: L, count: int, current: bool, action: ui.Action) -> View {
     return button_view(hstack(spacing: 6) {
         text(title)
             .line_limit(1)

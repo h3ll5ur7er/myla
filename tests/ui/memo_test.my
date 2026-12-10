@@ -3,7 +3,7 @@
 // compared after every step, on both runners (the pictures natively:
 // memo_pictures_test.my).
 
-from .memo_scenes import gallery_steps, every_scene, editor_scene, scroll_scene, list_scene, measured_scene, menu_scene, drag_scene, panes_scene, reader_scene, slots_scene
+from .memo_scenes import gallery_steps, every_scene, editor_scene, scroll_scene, list_scene, measured_scene, menu_scene, drag_scene, panes_scene, reader_scene, slots_scene, locale_scene
 
 #test
 async fun a_card_whose_theme_font_and_line_limit_change() {
@@ -63,4 +63,9 @@ async fun the_environment_read_rich_text_and_markdown() {
 #test
 async fun views_own_state_in_slots() {
     await slots_scene(false)
+}
+
+#test
+async fun a_language_switched() {
+    await locale_scene(false)
 }

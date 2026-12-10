@@ -43,6 +43,9 @@ from .element import Matcher, flatten
 from .events import Interaction, find
 from .controls import Part, part
 from .list import ListSpec
+from .lang import Label, Labelled, plain_of
+from .view import Mod
+from std.i18n import Message
 
 // ---- what a program sees ------------------------------------------------
 
@@ -66,7 +69,8 @@ pub struct TabState {
 // only while it is selected.
 pub struct TabItem<T> {
     value: T,
-    title: str,
+    // a `str` or a message (MYLA-1635)
+    title: Label,
     content: () -> View,
 }
 
@@ -82,7 +86,8 @@ pub struct SplitSpec {
 }
 
 pub struct TabBarSpec {
-    priv titles: [str],
+    // messages made text by the matcher
+    priv titles: [Label],
     priv selected: int,
     priv choose: [Action],
     priv style: (TabState) -> View,
@@ -150,14 +155,14 @@ pub fun split(axis: Axis = Axis.Horizontal, at: float = 0.5, keep: SplitKeep = S
 }
 
 // A tab of `tabs`: its value, its title, its content.
-pub fun tab<T>(value: T, title: str, content: () -> View) -> TabItem<T> {
-    return TabItem { value: value, title: title, content: content }
+pub fun tab<T, L: Labelled>(value: T, title: L, content: () -> View) -> TabItem<T> {
+    return TabItem { value: value, title: title.label(), content: content }
 }
 
 // A tab bar over the selected tab's content; a tab chosen sets the
 // binding's value.
 pub fun tabs<T: Eq>(selection: Binding<T>, children: [TabItem<T>]) -> View {
-    var titles: [str] = []
+    var titles: [Label] = []
     var choose: [Action] = []
     var at = -1
     let set = selection.set
@@ -275,6 +280,9 @@ impl View {
 
     // On tabs: each tab's look is `f` of its state.
     fun tab_style(self, f: (TabState) -> View) -> View {
+        if let Said(_, _) = self.kind {
+            return self.through((v: View) => v.tab_style(f))
+        }
         var v = self
         match self.kind {
             Stack(st, kids) => {
@@ -415,7 +423,7 @@ pub fun value_of(keep: SplitKeep, first: float, avail: float) -> float {
 impl Matcher {
     // A split's panes clipped and its divider; a tab bar's tabs; a tab's
     // look from its state.
-    priv fun pane_look(self, v: View, eid: int, e: Env) -> View {
+    priv fun pane_look(var self, v: View, eid: int, e: Env) -> View {
         match v.kind {
             Pane(p, kids) => {
                 match p {
@@ -427,16 +435,35 @@ impl Matcher {
                         let grip = view_of(Kind.Pane(PaneKind.Grip(s.axis, 0.0), []))
                         return v.with_children([panes[0].clipped(), panes[1].clipped(), grip])
                     }
-                    TabBar(b) => {
+                    TabBar(given) => {
                         let focused = self.marks.focused == eid
+                        // the titles made text: the bar's value is the
+                        // chosen one's
+                        var b = given
+                        var said: [Option<Message>] = []
+                        for i in 0..b.titles.len() {
+                            match b.titles[i] {
+                                Said(m) => {
+                                    b.titles[i] = Label.Plain(self.said_text(m, e.lang))
+                                    said.push(Some(m))
+                                }
+                                Plain(_) => { said.push(None) }
+                            }
+                        }
+                        var out = v
+                        out.kind = Kind.Pane(PaneKind.TabBar(b), kids)
                         var items: [View] = []
                         for i in 0..b.titles.len() {
-                            items.push(view_of(Kind.Pane(PaneKind.Tab(TabSpec { title: b.titles[i], selected: i == b.selected, focused: focused,
-                                                                                 action: b.choose[i], style: b.style }), [])))
+                            var t = view_of(Kind.Pane(PaneKind.Tab(TabSpec { title: plain_of(b.titles[i]), selected: i == b.selected, focused: focused,
+                                                                             action: b.choose[i], style: b.style }), []))
+                            if let Some(m) = said[i] {
+                                t = t.with(Mod.Message(m))
+                            }
+                            items.push(t)
                         }
                         items.push(spacer())
                         let row = hstack(spacing: 0, alignment: .Bottom, children: items)
-                        return v.with_children([vstack(spacing: 0, alignment: .Leading) {
+                        return out.with_children([vstack(spacing: 0, alignment: .Leading) {
                             row
                             divider()
                         }])
@@ -580,7 +607,7 @@ impl Engine {
                 for kid in kids {
                     self.place(kid, e, r, index, depth, clip)
                 }
-                let chosen = if b.selected >= 0 && b.selected < b.titles.len() { b.titles[b.selected] } else { "" }
+                let chosen = if b.selected >= 0 && b.selected < b.titles.len() { plain_of(b.titles[b.selected]) } else { "" }
                 return part(Role.TabList, "", chosen, Handler.Keys(tab_keys(b)), true)
             }
             Tab(t) => {

@@ -9,6 +9,7 @@
 // is given (the app runs the search job and goes where a hit leads).
 
 import ui
+import msg
 from ui import View, Action, Color, Binding, INFINITY, vstack, hstack, text, spacer, text_field, list, empty
 from core.search import Hit, ranked
 from views.card import chip
@@ -71,10 +72,9 @@ pub fun stepped(hits: [Hit], at: str, by: int) -> str {
 pub fun search_view(r: Results, query: (str) -> Action, open: (str) -> Action) -> View {
     let tasks = r.hits.count((h) => h.kind == "task")
     let pages = r.hits.len() - tasks
-    let found = f"{counted(tasks, "task")}, {counted(pages, "page")}"
-    let status = if r.query.trim().len() == 0 { "Type to search the tasks and the wiki" } else if r.done { found } else { f"Searching… {found} so far" }
+    let status = if r.query.trim().len() == 0 { msg.search_prompt() } else if r.done { msg.found(tasks, pages) } else { msg.searching(tasks, pages) }
     return vstack(spacing: 8, alignment: .Leading) {
-        text_field("Search tasks and pages", Binding { value: r.query, set: query })
+        text_field(msg.search_placeholder(), Binding { value: r.query, set: query })
             .id("search-field")
         text(status)
             .font(.Caption)
@@ -100,7 +100,8 @@ view hits_view(hits: [Hit], open: (str) -> Action) {
             .row_height(hit_height(e))
             // not `$picked`: the list shows `sel`, which falls back to the best
             .selection(Binding { value: sel, set: (k: str) => action { picked = k } })
-            .id("search-hits"))
+            .id("search-hits")
+            .verbatim())
             .shortcut("down") { picked = stepped(hits, sel, 1) }
             .shortcut("up") { picked = stepped(hits, sel, -1) }
             .shortcut("enter", open(sel))
@@ -125,7 +126,7 @@ pub fun hit_height(e: ui.Env) -> int {
 
 // A hit: its kind, id or path and title, and the line it was found on.
 pub fun hit_row(h: Hit, selected: bool, open: ui.Action) -> View {
-    let where_ = if h.line > 0 { f"line {h.line}: {h.snippet}" } else { "in its id or title" }
+    let where_ = if h.line > 0 { msg.hit_line(h.line, h.snippet) } else { msg.hit_title() }
     return vstack(spacing: 3, alignment: .Leading) {
         hstack(spacing: 6) {
             chip(h.kind, if h.kind == "task" { Color.Rgba(10, 132, 255, 56) } else { Color.Rgba(48, 176, 96, 56) })
