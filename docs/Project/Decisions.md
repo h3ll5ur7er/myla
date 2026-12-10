@@ -6,7 +6,7 @@ Links in the early entries point at the design documents in [[Archive]], where t
 
 ## Adding a decision
 
-Add a row at the top with the next number (D472, …; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D472 to D479 aren't used yet; D459 to D471 (accessibility's tree, audit and snapshot; std.dbus, the window's place; 2026-12-10) are proposed; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D504, …; D490 to D503 are kept for the accessibility bridges' lanes; D489 isn't used; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D472 to D479 (std.i18n and `myla i18n` as built, 2026-12-10) are proposed; D459 to D471 (accessibility's tree, audit and snapshot; std.dbus, the window's place; 2026-12-10) are proposed; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
@@ -21,6 +21,14 @@ Add a row at the top with the next number (D472, …; D480 to D488 (internationa
 | [D482](#d482) | 2026-12-10 | `myla i18n` checks and generates |  |
 | [D481](#d481) | 2026-12-10 | Catalogs are files in a strict subset of Fluent's syntax |  |
 | [D480](#d480) | 2026-12-10 | Messages are values |  |
+| [D479](#d479) | 2026-12-10 | `myla test` runs the catalog check |  |
+| [D478](#d478) | 2026-12-10 | Limits on a catalog, and what a message may be called |  |
+| [D477](#d477) | 2026-12-10 | The system's locales, in order |  |
+| [D476](#d476) | 2026-12-10 | Locale data is generated from ICU through Node for now |  |
+| [D475](#d475) | 2026-12-10 | A region of the reference's language isn't told its messages are untranslated |  |
+| [D474](#d474) | 2026-12-10 | A fallback in the requested language is formatted as the requested locale |  |
+| [D473](#d473) | 2026-12-10 | A message argument's type where the reference's comments don't say |  |
+| [D472](#d472) | 2026-12-10 | Catalogs are compiled into the generated module as text |  |
 | [D471](#d471) | 2026-12-10 | On X11 a window manager's ConfigureNotify gives the place, anything else is asked |  |
 | [D470](#d470) | 2026-12-10 | `Window.origin()` is an `Option` |  |
 | [D469](#d469) | 2026-12-10 | The interpreter may answer a std.platform function itself |  |
@@ -547,6 +555,78 @@ Add a row at the top with the next number (D472, …; D480 to D488 (internationa
 **Decision.** A program's translatable texts are `i18n.Message`s (a domain, a key, typed arguments) made by generated functions (`msg.files_deleted(n)`), resolved against a `Catalog` where they are shown: by lib/ui from its environment, by `cx.text(m)` in `update`, by `cat.text(m)` elsewhere The owner, 2026-12-10: it must work in any program, a command-line tool as much as a window; it does, the catalog and its messages are std's, and lib/ui only resolves them for a view. ([[Project/Proposals/Internationalization]])
 
 **Rationale.** A view needs no locale, a switch is one environment change, a kept message follows the language, the semantic tree and tests know a text's message; the probe ran the shape on today's lib/ui
+
+<a id="d479"></a>
+### D479: `myla test` runs the catalog check
+
+*2026-12-10*
+
+**Decision.** *(proposed)* As one test case of a project with an `[i18n]` table, a stale generated module included ([[MYLA-1634]])
+
+**Rationale.** D482 asked for it; a forgotten `gen` fails where people look
+
+<a id="d478"></a>
+### D478: Limits on a catalog, and what a message may be called
+
+*2026-12-10*
+
+**Decision.** *(proposed)* Placeables nest at most 12 deep and a message resolves at most 200; a cycle prints its name; a message's id is a Myla function's name ([[MYLA-1631]])
+
+**Rationale.** A translation file is input from outside; an id that is a keyword couldn't be called
+
+<a id="d477"></a>
+### D477: The system's locales, in order
+
+*2026-12-10*
+
+**Decision.** *(proposed)* `MYLA_LOCALE` alone if set; else `LANGUAGE` (not under `C`), `LC_ALL`, `LC_MESSAGES`, `LANG`, then the system's own (Windows' preferred UI languages); one list for messages and formats ([[MYLA-1638]])
+
+**Rationale.** What gettext's programs do, with one variable to override for a test or a person
+
+<a id="d476"></a>
+### D476: Locale data is generated from ICU through Node for now
+
+*2026-12-10*
+
+**Decision.** *(proposed)* `scripts/gen_std_cldr.py` reads Node's `Intl` (ICU 78.3, CLDR 48) and tests compare every format with it; the plural rules are written by hand and checked against `Intl.PluralRules` before anything is written; CLDR's own JSON is [[MYLA-1657]] ([[MYLA-1632]])
+
+**Rationale.** The data's source is on every development machine and in CI; D484's "from CLDR's release" follows when more locales are wanted
+
+<a id="d475"></a>
+### D475: A region of the reference's language isn't told its messages are untranslated
+
+*2026-12-10*
+
+**Decision.** *(proposed)* `myla i18n check` warns about untranslated messages only for other languages ([[MYLA-1634]])
+
+**Rationale.** en-US with two messages of its own would otherwise warn about every other one
+
+<a id="d474"></a>
+### D474: A fallback in the requested language is formatted as the requested locale
+
+*2026-12-10*
+
+**Decision.** *(proposed)* en-US text taken from en-GB's catalog shows en-US dates and numbers; text from another language keeps its own locale's formats ([[MYLA-1631]])
+
+**Rationale.** A regional catalog then holds only the words that differ; an English sentence with German number formats would read wrong
+
+<a id="d473"></a>
+### D473: A message argument's type where the reference's comments don't say
+
+*2026-12-10*
+
+**Decision.** *(proposed)* `int` for a variable that selects, `float` for one only in `NUMBER`, `DateTime` for one only in `DATETIME`, `str` otherwise; Fluent's `Number`, `String` and `Date` are read as these; a time is kept as Unix seconds ([[MYLA-1631]])
+
+**Rationale.** D481's rule completed; `Message` stays `Eq` and `Hash`
+
+<a id="d472"></a>
+### D472: Catalogs are compiled into the generated module as text
+
+*2026-12-10*
+
+**Decision.** *(proposed)* The module `myla i18n gen` writes holds each locale's catalog as a constant, parsed when a catalog is made; loading them at run time is [[MYLA-1646]] ([[MYLA-1634]])
+
+**Rationale.** No file embedding or build hook exists; a binary carries its translations and needs no files beside it
 
 <a id="d471"></a>
 ### D471: On X11 a window manager's ConfigureNotify gives the place, anything else is asked
