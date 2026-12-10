@@ -6,12 +6,18 @@ Links in the early entries point at the design documents in [[Archive]], where t
 
 ## Adding a decision
 
-Add a row at the top with the next number (D459, …; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D472, …; D480 to D488 are kept for [[Project/Proposals/Internationalization]]'s proposals and D459 to D465 for the accessibility tree's lane; D466 to D471 (std.dbus, the window's place, 2026-12-10) are proposed; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
 | # | Date | Decision | Changed by |
 | --- | --- | --- | --- |
+| [D471](#d471) | 2026-12-10 | On X11 a window manager's ConfigureNotify gives the place, anything else is asked |  |
+| [D470](#d470) | 2026-12-10 | `Window.origin()` is an `Option` |  |
+| [D469](#d469) | 2026-12-10 | The interpreter may answer a std.platform function itself |  |
+| [D468](#d468) | 2026-12-10 | A D-Bus subscription holds at most 1024 signals |  |
+| [D467](#d467) | 2026-12-10 | A D-Bus connection runs in a task the program starts |  |
+| [D466](#d466) | 2026-12-10 | `std.dbus` is a module of std |  |
 | [D458](#d458) | 2026-12-10 | Each bridge is tested in CI against the platform's tree |  |
 | [D457](#d457) | 2026-12-10 | `app.audit()` reports names, contrast, target sizes and focus order |  |
 | [D456](#d456) | 2026-12-10 | The snapshot is built only while a bridge has a client |  |
@@ -444,6 +450,60 @@ Add a row at the top with the next number (D459, …; D450 to D458 (accessibilit
 | [D1](#d1) | 2026-06-26 | v0.0 is statically typed, statement-oriented, value-semantics structs, … |  |
 
 ## December 2026
+
+<a id="d471"></a>
+### D471: On X11 a window manager's ConfigureNotify gives the place, anything else is asked
+
+*2026-12-10*
+
+**Decision.** *(proposed)* `XEvent.Configure` carries the position and whether it was synthetic; after the server's own or a ReparentNotify the next `origin()` asks with TranslateCoordinates ([[MYLA-1590]])
+
+**Rationale.** The server's own event gives coordinates in the parent, which a reparenting window manager makes meaningless
+
+<a id="d470"></a>
+### D470: `Window.origin()` is an `Option`
+
+*2026-12-10*
+
+**Decision.** *(proposed)* The client area's place on the screen where the platform says it; a headless window has one, set with `set_origin`; a page has none; Windows' is [[MYLA-1615]] ([[MYLA-1590]])
+
+**Rationale.** Accessibility's bounds are in screen coordinates; a page's canvas has no place a program may know
+
+<a id="d469"></a>
+### D469: The interpreter may answer a std.platform function itself
+
+*2026-12-10*
+
+**Decision.** *(proposed)* Where only a system call can answer (`uid`), the interpreter takes the function over by its name, as it does `std.task`'s, instead of a new primitive ([[MYLA-1584]])
+
+**Rationale.** No seed change for one system call; the interpreter can't make system calls
+
+<a id="d468"></a>
+### D468: A D-Bus subscription holds at most 1024 signals
+
+*2026-12-10*
+
+**Decision.** *(proposed)* Past that, signals are dropped and counted (`dropped_signals`) ([[MYLA-1584]])
+
+**Rationale.** A reader that falls behind must not stall the connection or grow without bound
+
+<a id="d467"></a>
+### D467: A D-Bus connection runs in a task the program starts
+
+*2026-12-10*
+
+**Decision.** *(proposed)* `bus.run()` reads, writes and answers; `bus.close()` ends it; each incoming call is answered in a task of its own, in no promised order ([[MYLA-1584]])
+
+**Rationale.** Structured concurrency as everywhere in std: no hidden task; a slow handler must not hold up the others
+
+<a id="d466"></a>
+### D466: `std.dbus` is a module of std
+
+*2026-12-10*
+
+**Decision.** *(proposed)* Connections on Linux only; the wire format, the values and the validators on every target, where `connect` answers `Unsupported` ([[MYLA-1584]])
+
+**Rationale.** D-Bus serves more than accessibility (notifications, portals); code that builds messages should compile everywhere
 
 <a id="d458"></a>
 ### D458: Each bridge is tested in CI against the platform's tree
