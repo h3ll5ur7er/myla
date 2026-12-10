@@ -48,6 +48,8 @@ from .menu import MenuSpec, ItemSpec, GlyphShape, Opened, is_menu_key, type_ahea
 from .shortcuts import Shortcut, KeyEntry
 from .palette import PaletteSpec
 from .local import is_local_tag
+from .lang import Label, Labelled, plain_of
+import .messages as words
 
 // Where an overlay goes: below, above or beside its anchor (flipped to the
 // other side where it doesn't fit), at the window's centre, or at the top
@@ -68,7 +70,8 @@ pub struct Presented {
     priv dismiss: Action,
     priv placement: Placement,
     priv modal: bool,
-    priv initial: str,
+    // a message's made text by the matcher
+    priv initial: Label,
     priv cancel: Option<Action>,
     priv accept: Option<Action>,
 }
@@ -82,7 +85,7 @@ pub enum LayerSpec {
     Glyph(GlyphShape)
     Keys([Shortcut])
     Palette(PaletteSpec)
-    Tip(str)
+    Tip(Label)
 }
 
 // A layer as the last layout placed it (internal): the element of its
@@ -246,7 +249,7 @@ impl View {
     // `content` in a panel beside the view (`placement`) while the binding
     // is true; a press outside or Escape sets it to false. Not modal.
     fun popover(self, is_presented: Binding<bool>, placement: Placement = Placement.Below, content: [View] = []) -> View {
-        let p = Presented { kind: LayerKind.Popover, dismiss: is_presented.set(false), placement: placement, modal: false, initial: "", cancel: None, accept: None }
+        let p = Presented { kind: LayerKind.Popover, dismiss: is_presented.set(false), placement: placement, modal: false, initial: Label.Plain(""), cancel: None, accept: None }
         return presented(self, is_presented, p, panel(one(content, 8)))
     }
 
@@ -254,13 +257,13 @@ impl View {
     // true, over the dimmed window, which takes no input meanwhile;
     // Escape sets it to false.
     fun dialog(self, is_presented: Binding<bool>, content: [View] = []) -> View {
-        let p = Presented { kind: LayerKind.Dialog, dismiss: is_presented.set(false), placement: Placement.Center, modal: true, initial: "", cancel: None, accept: None }
+        let p = Presented { kind: LayerKind.Dialog, dismiss: is_presented.set(false), placement: Placement.Center, modal: true, initial: Label.Plain(""), cancel: None, accept: None }
         return presented(self, is_presented, p, panel(one(content, 8)))
     }
 
     // A dialog at the top of the window, centred across.
     fun sheet(self, is_presented: Binding<bool>, content: [View] = []) -> View {
-        let p = Presented { kind: LayerKind.Sheet, dismiss: is_presented.set(false), placement: Placement.Top, modal: true, initial: "", cancel: None, accept: None }
+        let p = Presented { kind: LayerKind.Sheet, dismiss: is_presented.set(false), placement: Placement.Top, modal: true, initial: Label.Plain(""), cancel: None, accept: None }
         return presented(self, is_presented, p, panel(one(content, 8)))
     }
 
@@ -269,9 +272,9 @@ impl View {
     // button closes it after its action; Enter presses the default one,
     // Escape the cancel one; the window behind is dimmed and takes no
     // input.
-    fun alert(self, title: str, message: str, is_presented: Binding<bool>, buttons: [AlertButton] = []) -> View {
+    fun alert<T: Labelled, L: Labelled>(self, title: T, message: L, is_presented: Binding<bool>, buttons: [AlertButton] = []) -> View {
+        let given = if buttons.len() > 0 { buttons } else { [alert_button(words.ok(), no_action(), role: ButtonRole.Default)] }
         let close = is_presented.set(false)
-        let given = if buttons.len() > 0 { buttons } else { [alert_button("OK", no_action(), role: ButtonRole.Default)] }
         // the default: the one so marked, else the last that doesn't cancel
         var def = -1
         for i in 0..given.len() {
@@ -301,7 +304,7 @@ impl View {
         }
         let content = vstack(spacing: 12, alignment: .Leading) {
             text(title).font(.Headline)
-            if message.len() > 0 {
+            if message.label() != Label.Plain("") {
                 text(message).foreground(.SecondaryText)
             }
             hstack(spacing: 8, children: row)
@@ -309,7 +312,7 @@ impl View {
         .padding(16)
         .frame(width: 280)
         let p = Presented { kind: LayerKind.Alert, dismiss: close, placement: Placement.Center, modal: true,
-                            initial: if def >= 0 { given[def].title } else { "" }, cancel: cancel, accept: accept }
+                            initial: if def >= 0 { given[def].title } else { Label.Plain("") }, cancel: cancel, accept: accept }
         return presented(self, is_presented, p, panel(content))
     }
 }
@@ -323,15 +326,15 @@ impl View {
     // `text` shown below the pointer after it has rested on the view for
     // `TOOLTIP_NS` (on the frame clock), gone when it moves or a button is
     // pressed. It takes no input.
-    fun tooltip(self, text: str) -> View {
-        return view_of(Kind.Layer(LayerSpec.Tip(text), [self]))
+    fun tooltip<L: Labelled>(self, l: L) -> View {
+        return view_of(Kind.Layer(LayerSpec.Tip(l.label()), [self]))
     }
 }
 
 impl Matcher {
     // A tooltip's anchor, with its tip once the pointer has rested on it
     // long enough; until then the clock is asked to wake the tree then.
-    priv fun tip_view(var self, v: View, s: str, eid: int, e: Env) -> View {
+    priv fun tip_view(var self, v: View, s: Label, eid: int, e: Env) -> View {
         let kids = v.children()
         if self.overlay.tip != eid || kids.len() == 0 {
             return v
@@ -357,15 +360,16 @@ impl Matcher {
 #derive(Eq, Hash)
 pub enum ButtonRole { Normal, Default, Cancel, Destructive }
 
-// A button of an alert.
+// A button of an alert: its title (a `str` or a message), its action,
+// its role.
 pub struct AlertButton {
-    title: str,
+    title: Label,
     action: Action,
     role: ButtonRole,
 }
 
-pub fun alert_button(title: str, action: Action, role: ButtonRole = ButtonRole.Normal) -> AlertButton {
-    return AlertButton { title: title, action: action, role: role }
+pub fun alert_button<L: Labelled>(title: L, action: Action, role: ButtonRole = ButtonRole.Normal) -> AlertButton {
+    return AlertButton { title: title.label(), action: action, role: role }
 }
 
 // A destructive button's look: the bordered one, its label in the danger
@@ -421,8 +425,21 @@ impl Matcher {
     // it is `e`: a closed menu without its content, an item with its look.
     priv fun layer_view(var self, v: View, spec: LayerSpec, eid: int, e: Env) -> View {
         return match spec {
-            Present(_) | Keys(_) => v
-            Palette(ps) => self.palette_view(v, ps)
+            Present(p) => {
+                if let Said(m) = p.initial {
+                    // the button focused when it opens is found by its
+                    // title as shown
+                    var q = p
+                    q.initial = Label.Plain(self.said_text(m, e.lang))
+                    var out = v
+                    out.kind = Kind.Layer(LayerSpec.Present(q), v.children())
+                    out
+                } else {
+                    v
+                }
+            }
+            Keys(_) => v
+            Palette(ps) => self.palette_view(v, ps, e)
             Tip(s) => self.tip_view(v, s, eid, e)
             _ => self.menu_view(v, spec, eid, e)
         }
@@ -508,7 +525,7 @@ impl Engine {
                     self.place(kids[0], e, r, index, depth + 1, clip)
                 }
                 if kids.len() > 1 {
-                    self.queue_layer(v.eid, p.kind, kids[1], e, r, p.placement, p.modal, Some(p.dismiss), p.cancel, p.accept, p.initial)
+                    self.queue_layer(v.eid, p.kind, kids[1], e, r, p.placement, p.modal, Some(p.dismiss), p.cancel, p.accept, plain_of(p.initial))
                 }
                 return part(Role.Group, "", "", Handler.Inert, false)
             }

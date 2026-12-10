@@ -22,6 +22,9 @@ from .overlay import LayerSpec, layer_tag, layer_text
 from .dnd import DndKind, dnd_tag
 from .containers import PaneKind, pane_tag
 from .local import LocalSpec, local_tag
+from .lang import Lang, Label, Labelled, lang_of, number_in, integer_in, date_in, time_in
+from std.i18n import Message, Catalog, Locale, Style
+from std.time import DateTime
 
 // What a button holds: an async closure the program's typed code made
 // (`cx.send(msg)`), which posts a message to the UI task's inbox. Only the
@@ -306,11 +309,32 @@ pub struct Access {
     level: int,
     index: int,
     count: int,
+    // the message its label came from (MYLA-1636): a view made of a
+    // message's text, a button whose label is one
+    message: Option<Message>,
 }
 
 // An element's access with nothing set.
 pub fun no_access() -> Access {
-    return Access { name: "", hint: "", live: Live.Off, hidden: false, range: None, level: 0, index: 0, count: 0 }
+    return Access { name: "", hint: "", live: Live.Off, hidden: false, range: None, level: 0, index: 0, count: 0, message: None }
+}
+
+// The message the view `v`'s text came from: the outermost noted on it,
+// else the first inside it (a button's label of an icon and a text).
+pub fun said_message(v: View) -> Option<Message> {
+    var i = v.mods.len()
+    while i > 0 {
+        i -= 1
+        if let Message(m) = v.mods[i] {
+            return Some(m)
+        }
+    }
+    for k in v.children() {
+        if let Some(m) = said_message(k) {
+            return Some(m)
+        }
+    }
+    return None
 }
 
 // A stack's settings.
@@ -365,9 +389,13 @@ pub struct Env {
     // (`edit_commands`, MYLA-1215)
     edit: EditPort,
     // what a size can depend on (the theme, the scale, the face, the font,
-    // the line limit) as a number: the layout's memo keys answers by it
-    // (MYLA-1379; written by the layout and `env_with`, internal)
+    // the line limit, the locale) as a number: the layout's memo keys
+    // answers by it (MYLA-1379; written by the layout and `env_with`,
+    // internal)
     fp: uint64,
+    // the language: the locales asked for and the catalogs that make
+    // messages text (MYLA-1635, `.locale(tag)`, `.messages(domain, f)`)
+    lang: Lang,
 }
 
 // The kind of a view. A control's `[View]` is its look, which the
@@ -397,6 +425,9 @@ pub enum Kind {
     Pane(PaneKind, [View])
     // a view's own state (`local`), its one child made by the matcher
     Local(LocalSpec, [View])
+    // a view made of a message's text (MYLA-1635): the matcher makes the
+    // text in the environment's language and the view of it
+    Said(Message, (str) -> View)
 }
 
 // A modifier. Those down to `Hidden` wrap the view (they see its box);
@@ -428,6 +459,13 @@ pub enum Mod {
     AccessHint(str)
     AccessHidden
     SetLive(Live)
+    // the message the view's label came from (written by the matcher when
+    // it makes a `Said` view: the semantic tree carries it, MYLA-1636)
+    Message(Message)
+    // the locales asked for inside (`.locale(tag)`), and a domain's
+    // catalogs (`.messages(domain, f)`)
+    Locale([str])
+    Messages(str, ([str]) -> Catalog)
 }
 
 // A view. `kind` and `mods` are what was built; `key`, `id`, `tap` and
@@ -461,7 +499,7 @@ pub fun env(t: Theme, scale: float, face: Option<font.Font>) -> Env {
 pub fun env_for(t: Theme, scale: float, tf: Typeface) -> Env {
     return Env { theme: t, scale: scale, face: tf.regular, faces: tf, font: Font.Body, foreground: None, disabled: false,
                  line_limit: 0, button_style: prominent, values: [:], axis: Axis.Vertical, hidden: false,
-                 styles: default_styles(), now: 0i64, edit: no_edit_port(), fp: 0u64 }
+                 styles: default_styles(), now: 0i64, edit: no_edit_port(), fp: 0u64, lang: lang_of([]) }
 }
 
 // The environment inside `v`, placed where the environment is `e`: its
@@ -485,7 +523,7 @@ pub fun env_inside(v: View, e: Env) -> Env {
 fun inherits(m: Mod) -> bool {
     return match m {
         Padding(_) | Frame(_) | Background(_) | Border(_, _) | CornerRadius(_) | Shadow(_, _, _, _) | Opacity(_) | Clipped | Offset(_, _) => false
-        AccessHeading(_) | AccessLabel(_) | AccessHint(_) | AccessHidden | SetLive(_) => false
+        AccessHeading(_) | AccessLabel(_) | AccessHint(_) | AccessHidden | SetLive(_) | Message(_) => false
         _ => true
     }
 }
@@ -519,6 +557,11 @@ pub fun env_with(e: Env, m: Mod) -> Env {
             }
         }
         Style(f) => { out.styles = f(out.styles) }
+        Locale(tags) => {
+            out.lang = e.lang.with_tags(tags)
+            out.fp = hash.new().add_u64(e.fp).add_u64(0x4c4f4341u64).add_str(tags.join(",")).finish()
+        }
+        Messages(d, f) => { out.lang = e.lang.with_messages(d, f) }
         _ => {}
     }
     return out
@@ -526,9 +569,47 @@ pub fun env_with(e: Env, m: Mod) -> Env {
 
 // ---- leaves -------------------------------------------------------------
 
-// Text, wrapped at the width it is offered.
-pub fun text(s: str) -> View {
+// Text, wrapped at the width it is offered: a `str` (an f-string), or a
+// message made text in the language of the environment where it is placed
+// (MYLA-1635).
+pub fun text<L: Labelled>(l: L) -> View {
+    return labelled(l, plain_text)
+}
+
+// Text of a `str` (what `text` makes of one).
+pub fun plain_text(s: str) -> View {
     return view_of(Kind.Text(s))
+}
+
+// ---- labels -------------------------------------------------------------
+
+// The view `build` makes of the label `l`'s text: at once for a plain
+// text; for a message, where the view is placed, in the environment's
+// language (the matcher makes the text, then the view, and notes the
+// message on it for the semantic tree). How a function that takes a label
+// takes a message too.
+pub fun labelled<L: Labelled>(l: L, build: (str) -> View) -> View {
+    return match l.label() {
+        Plain(s) => build(s)
+        Said(m) => view_of(Kind.Said(m, build))
+    }
+}
+
+// The view `build` makes of the labels' texts, in order (a picker's
+// titles, an alert's buttons); the first message among them is the one
+// the semantic tree notes.
+pub fun labelled_all(ls: [Label], build: ([str]) -> View) -> View {
+    return labels_from(ls, 0, [], build)
+}
+
+fun labels_from(ls: [Label], at: int, done: [str], build: ([str]) -> View) -> View {
+    if at >= ls.len() {
+        return build(done)
+    }
+    return match ls[at] {
+        Plain(s) => labels_from(ls, at + 1, done.concat([s]), build)
+        Said(m) => view_of(Kind.Said(m, (s: str) => labels_from(ls, at + 1, done.concat([s]), build)))
+    }
 }
 
 // An image, a pixel to a point.
@@ -664,12 +745,45 @@ impl Env {
         }
         return (device / k - 0.001).ceil() as int
     }
+
+    // The text of the label `l` in this environment's language (a message
+    // made text by its catalog), for a view made in `with_env`.
+    fun text_of<L: Labelled>(self, l: L) -> str {
+        return self.lang.text_of(l)
+    }
+
+    // The locale of this environment's language, whose data formats
+    // numbers and dates (std.i18n's `number`, `date`, … take it).
+    fun locale(self) -> Locale {
+        return self.lang.locale()
+    }
+
+    // `x` as this environment's locale writes numbers: `1,234.5` in en-GB,
+    // `1'234.5` in de-CH.
+    fun number(self, x: float, min_fraction: int = 0, max_fraction: int = 3) -> str {
+        return number_in(self.lang, x, min_fraction: min_fraction, max_fraction: max_fraction)
+    }
+
+    // The integer `n` as this environment's locale writes it.
+    fun integer(self, n: int64) -> str {
+        return integer_in(self.lang, n)
+    }
+
+    // The date of `t` in this environment's locale's pattern of `style`.
+    fun date(self, t: DateTime, style: Style = Style.Medium) -> str {
+        return date_in(self.lang, t, style)
+    }
+
+    // The time of day of `t` in this environment's locale's pattern.
+    fun time_of_day(self, t: DateTime, style: Style = Style.Short) -> str {
+        return time_in(self.lang, t, style)
+    }
 }
 
 // ---- controls -----------------------------------------------------------
 
-// A button with a text label.
-pub fun button(label: str, action: Action) -> View {
+// A button with a text label (a `str` or a message).
+pub fun button<L: Labelled>(label: L, action: Action) -> View {
     return view_of(Kind.Button(text(label), action, []))
 }
 
@@ -852,15 +966,58 @@ impl View {
     // `by.label` finds, in place of its text. An image or a button made of
     // an icon has no text, so it needs one; a text field's name is its
     // placeholder without one (the placeholder is then its description).
-    fun accessibility_label(self, s: str) -> View {
-        return self.with(Mod.AccessLabel(s))
+    fun accessibility_label<L: Labelled>(self, l: L) -> View {
+        let v = self
+        return labelled(l, (s: str) => v.with(Mod.AccessLabel(s)))
     }
 
     // The view's description to assistive technology: what a screen reader
     // says after its name and role, when the name alone doesn't say what it
     // does ("Deletes the task").
-    fun accessibility_hint(self, s: str) -> View {
-        return self.with(Mod.AccessHint(s))
+    fun accessibility_hint<L: Labelled>(self, l: L) -> View {
+        let v = self
+        return labelled(l, (s: str) => v.with(Mod.AccessHint(s)))
+    }
+
+    // The locales the views inside speak (MYLA-1635): `tag` (`"de-CH"`,
+    // `"qps"` for the pseudo-locale); `""` leaves the locale as it is
+    // around the view (a model's choice of "the default": the system's in
+    // a window, the reference in a test). A message inside is made text in
+    // the best of the locales its catalogs ship. At a window's root it is
+    // the window's language.
+    fun locale(self, tag: str) -> View {
+        if tag.len() == 0 {
+            return self
+        }
+        return self.with(Mod.Locale([tag]))
+    }
+
+    // The locales the views inside speak, most wanted first (the system's:
+    // `i18n.system_locales()`; `[]`: each domain's reference locale).
+    fun locales(self, tags: [str]) -> View {
+        return self.with(Mod.Locale(tags))
+    }
+
+    // The catalogs of the messages of `domain` inside, by the tags asked for:
+    // a generated module's `catalog_for` (`.messages(msg.DOMAIN,
+    // msg.catalog_for)`). lib/ui's own domain, `ui`, has its catalogs; a
+    // program that gives others for it adds a locale lib/ui lacks.
+    fun messages(self, domain: str, make: ([str]) -> Catalog) -> View {
+        return self.with(Mod.Messages(domain, make))
+    }
+
+    // `f` applied to the view: to the one a message's view makes, where the
+    // message is made text (for a modifier that changes the view's kind,
+    // as a menu item's `.checked`).
+    fun through(self, f: (View) -> View) -> View {
+        return match self.kind {
+            Said(m, b) => {
+                var v = self
+                v.kind = Kind.Said(m, (s: str) => b(s).through(f))
+                v
+            }
+            _ => f(self)
+        }
     }
 
     // The view and what is inside it left out of the semantic tree, but
@@ -945,6 +1102,7 @@ impl View {
             Dnd(d, _) => dnd_tag(d)
             Pane(p, _) => pane_tag(p)
             Local(s, _) => local_tag(s)
+            Said(_, _) => "said"
         }
     }
 

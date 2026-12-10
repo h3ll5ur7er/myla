@@ -130,9 +130,11 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
 
 // The accessibility tree as the UI loop published it after a frame: the
 // window (its title, its size in points, its scale, the element focused,
-// 0 for none) and its elements in order, each with its number and its
-// parent's (0: the window). A bridge answers a screen reader's queries
-// from the latest one without asking the UI task.
+// 0 for none, its language: the tag of the locale its root speaks,
+// `en-GB`, `de-CH`, MYLA-1636) and its elements in order, each with its
+// number and its parent's (0: the window). A bridge answers a screen
+// reader's queries from the latest one without asking the UI task (and
+// gives the language as AT-SPI's `Locale`, the mirror's `lang`).
 #derive(Eq)
 pub struct Snapshot {
     title: str,
@@ -141,6 +143,7 @@ pub struct Snapshot {
     scale: float,
     focus: int,
     nodes: [Semantic],
+    lang: str,
 }
 
 impl Snapshot {
@@ -552,7 +555,8 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
             Some(f) => f(self.model)
             None => title
         }
-        let snap = Snapshot { title: t, width: (self.width as float) / k, height: (self.height as float) / k, scale: k, focus: focus, nodes: ns }
+        let snap = Snapshot { title: t, width: (self.width as float) / k, height: (self.height as float) / k, scale: k, focus: focus, nodes: ns,
+                              lang: self.lang_tag() }
         var changes: [Change] = []
         var whole = self.hub.whole
         match self.hub.last {

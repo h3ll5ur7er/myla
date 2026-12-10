@@ -15,6 +15,8 @@ from .scroll import ScrollWorld, scroll_world
 from .overlay import OverlayWorld, overlay_world
 from std.json import Json
 from .local import SlotQueue, local_child
+from .lang import Lang, catalog_key, unknown_domain
+from std.i18n import Message, Catalog
 
 // An element: its number, its kind's name, its key, its children.
 #derive(Eq)
@@ -56,11 +58,15 @@ pub struct Matcher {
     priv slots: [int: Json],
     priv slot_queue: SlotQueue,
     priv locals: [int: Json],
+    // the catalogs made so far, by `catalog_key` (lent by the runtime:
+    // a catalog is made once, when a message of its domain is first shown
+    // in its locale, MYLA-1635)
+    priv cats: [str: Catalog],
 }
 
 pub fun matcher(next: int, marks: Marks) -> Matcher {
     return Matcher { next: next, gone: [], marks: marks, wake: 9223372036854775807, scroll: scroll_world(), overlay: overlay_world(),
-                     slots: [:], slot_queue: None, locals: [:] }
+                     slots: [:], slot_queue: None, locals: [:], cats: [:] }
 }
 
 // The children of a container with groups joined into it: a group's
@@ -131,6 +137,9 @@ fun mod_fp(h: Hasher, m: Mod) -> Hasher {
         AccessHint(x) => h.add_u64(21u64).add_str(x)
         AccessHidden => h.add_u64(22u64)
         SetLive(l) => h.add_u64(23u64).add(l)
+        Message(m) => h.add_u64(24u64).add(m)
+        Locale(tags) => h.add_u64(25u64).add_str(tags.join(","))
+        Messages(d, _) => h.add_u64(26u64).add_str(d)
     }
 }
 
@@ -204,43 +213,102 @@ fun needs_env(k: Kind) -> bool {
     }
 }
 
-// `v` with its `with_env` made (the reader's modifiers outside the
-// result's), and a group alone turned into a vertical stack.
-fun made(v: View, e: Env) -> View {
-    match v.kind {
-        Reader(f) => {
-            var r = made(f(env_inside(v, e)), e)
-            for m in v.mods {
-                r.mods.push(m)
-            }
-            if r.key.len() == 0 {
-                r.key = v.key
-            }
-            if r.id.len() == 0 {
-                r.id = v.id
-            }
-            if r.tap.is_none() {
-                r.tap = v.tap
-            }
-            return r
-        }
-        Group(kids) => {
-            var s = vstack(children: kids)
-            s.mods = v.mods
-            s.key = v.key
-            s.id = v.id
-            s.tap = v.tap
-            return s
-        }
-        _ => { return v }
+// `r`, made of the reader or message `v`, with `v`'s modifiers outside its
+// own and `v`'s key, id and tap where it has none.
+fun outside(made: View, v: View) -> View {
+    var r = made
+    for m in v.mods {
+        r.mods.push(m)
+    }
+    if r.key.len() == 0 {
+        r.key = v.key
+    }
+    if r.id.len() == 0 {
+        r.id = v.id
+    }
+    if r.tap.is_none() {
+        r.tap = v.tap
+    }
+    return r
+}
+
+// Whether `v` or a view inside it is a message's (`Said`), still to be
+// made text.
+fun has_said(v: View) -> bool {
+    return match v.kind {
+        Said(_, _) => true
+        _ => v.children().any(has_said)
     }
 }
 
 impl Matcher {
+    // `v` with its `with_env` made (the reader's modifiers outside the
+    // result's), a message's view made of its text (the message noted on
+    // it, outermost), and a group alone turned into a vertical stack.
+    priv fun made(var self, v: View, e: Env) -> View {
+        match v.kind {
+            Reader(f) => {
+                var r = self.made(f(env_inside(v, e)), e)
+                return outside(r, v)
+            }
+            Said(m, build) => {
+                var r = self.made(build(self.said_text(m, env_inside(v, e).lang)), e)
+                r = outside(r, v)
+                r.mods.push(Mod.Message(m))
+                return r
+            }
+            Group(kids) => {
+                var s = vstack(children: kids)
+                s.mods = v.mods
+                s.key = v.key
+                s.id = v.id
+                s.tap = v.tap
+                return s
+            }
+            _ => { return v }
+        }
+    }
+
+    // The text of the message `m` in the language `l`: by its domain's
+    // catalog for `l`'s tags, made the first time and kept.
+    priv fun said_text(var self, m: Message, l: Lang) -> str {
+        let key = catalog_key(m.domain, l.tags)
+        if let Some(c) = self.cats.get(key) {
+            return c.text(m)
+        }
+        if let Some(c) = l.made_catalog(m.domain) {
+            self.cats[key] = c
+            return c.text(m)
+        }
+        if let Some(make) = l.maker(m.domain) {
+            let c = make(l.tags)
+            self.cats[key] = c
+            return c.text(m)
+        }
+        return unknown_domain(m)
+    }
+
+    // `v` with every message's view inside it made (a button's label,
+    // which the semantic tree reads before its look is matched).
+    priv fun said_made(var self, v: View, e: Env) -> View {
+        if !has_said(v) {
+            return v
+        }
+        if let Said(_, _) = v.kind {
+            return self.made(v, e)
+        }
+        let inside = env_inside(v, e)
+        var kids: [View] = []
+        for k in v.children() {
+            kids.push(self.said_made(k, inside))
+        }
+        return v.with_children(kids)
+    }
+
     // The view `v`, placed where the environment is `e`, matched with the
     // element `old` (`eid` 0: none): the view resolved, with its element.
     priv fun resolve(var self, given: View, e: Env, old: Element) -> (View, Element) {
-        var v = made(given, e)
+        var v = self.made(given, e)
         let tag = v.tag()
         var eid = 0
         if old.eid > 0 && old.tag == tag {
@@ -261,7 +329,10 @@ impl Matcher {
         let inside = env_inside(v, e)
         // a control's look, from its state
         match v.kind {
-            Button(label, a, _) => {
+            Button(given_label, a, look) => {
+                // a message in the label made text now: the tree reads it
+                let label = self.said_made(given_label, inside)
+                v.kind = Kind.Button(label, a, look)
                 let st = ButtonState { label: label, pressed: self.marks.pressed == eid, hovered: self.marks.hovered == eid,
                                        focused: self.marks.focused == eid, enabled: !inside.disabled }
                 let f = inside.button_style
@@ -277,7 +348,7 @@ impl Matcher {
             Local(spec, _) => {
                 // the slot's value read back now that its element is known
                 self.locals[eid] = spec.first
-                v = v.with_children([made(local_child(spec, eid, self.slots.get(eid), self.slot_queue), inside)])
+                v = v.with_children([self.made(local_child(spec, eid, self.slots.get(eid), self.slot_queue), inside)])
             }
             _ => {}
         }

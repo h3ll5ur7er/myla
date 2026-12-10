@@ -1,0 +1,220 @@
+// Labels that are messages (MYLA-1635, MYLA-1636, D480, D483): a view
+// takes a std.i18n `Message` wherever it takes a label; the matcher makes
+// it text in the language of the environment (`.locale(tag)`, the test
+// driver's `.locale(tag)`, the reference by default), so a message kept in
+// the model follows a switch; the semantic tree carries it (`by.message`),
+// and `cx.text`, `cx.announce`, numbers and the snapshot speak the window's
+// language. Trees and numbers on both runners.
+
+import std.test as t
+import std.i18n as i18n
+from std.i18n import Message, Arg, Catalog, Source
+import std.locale_en_gb as en_gb
+import std.locale_de_ch as de_ch
+from std.window import Key
+import ui
+from ui import by, Model, Context, Job, View, Role, vstack, hstack, text, button, toggle, text_field, picker, item, menu_button, tab, tabs, alert_button, with_env
+
+// ---- a program's catalogs, as `myla i18n gen` writes them (cut) ------------
+
+const DOMAIN: str = "demo"
+const EN: str = "title = Files\ncancel = Cancel\n# Variables:\n#   $n (int) - how many\nfiles_deleted = { $n ->\n    [0] No files deleted\n    [one] One file deleted\n   *[other] { $n } files deleted\n}\nwifi = Wi-Fi\nname = Your name\nsmall = Small\nlarge = Large\nopen = Open\nsure = Delete it?\nkeep = Keep\nfirst = First\nsecond = Second\ntip = Deletes the files\nsaved = Saved\n"
+const DE: str = "title = Dateien\ncancel = Abbrechen\nfiles_deleted = { $n ->\n    [0] Keine Dateien gelöscht\n    [one] Eine Datei gelöscht\n   *[other] { $n } Dateien gelöscht\n}\nwifi = WLAN\nname = Ihr Name\nsmall = Klein\nlarge = Gross\nopen = Öffnen\nsure = Löschen?\nkeep = Behalten\nfirst = Erste\nsecond = Zweite\ntip = Löscht die Dateien\nsaved = Gespeichert\n"
+
+fun m(key: str) -> Message {
+    return Message { domain: DOMAIN, key: key, args: [] }
+}
+
+fun files_deleted(n: int) -> Message {
+    return Message { domain: DOMAIN, key: "files_deleted", args: [("n", Arg.Int(n as int64))] }
+}
+
+fun catalog_for(tags: [str]) -> Catalog {
+    return i18n.catalog_of(DOMAIN, tags, [Source { tag: "en-GB", text: EN, locale: en_gb.locale }, Source { tag: "de-CH", text: DE, locale: de_ch.locale }], "en-GB")
+}
+
+// ---- a model that keeps a message ------------------------------------------
+
+#derive(Eq)
+enum Msg { Delete, Lang(str), Wifi(bool), Name(str), Size(str), Tab(int), Ask(bool), Copy }
+
+struct Files {
+    deleted: int,
+    status: Message,
+    lang: str,
+    wifi: bool,
+    name: str,
+    size: str,
+    tab: int,
+    asking: bool,
+    copied: str,
+}
+
+fun files() -> Files {
+    return Files { deleted: 0, status: files_deleted(0), lang: "", wifi: false, name: "", size: "small", tab: 0, asking: false, copied: "" }
+}
+
+impl Model<Msg, ()> for Files {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Delete => {
+                self.deleted += 2
+                // a message, not a string: shown in the language of the moment
+                self.status = files_deleted(self.deleted)
+                return [cx.announce(m("saved"))]
+            }
+            Lang(l) => { self.lang = l }
+            Wifi(b) => { self.wifi = b }
+            Name(s) => { self.name = s }
+            Size(s) => { self.size = s }
+            Tab(i) => { self.tab = i }
+            Ask(b) => { self.asking = b }
+            Copy => {
+                // what `update` needs as a string, in the window's language
+                self.copied = cx.text(self.status)
+            }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 6, alignment: .Leading) {
+            text(m("title")).id("title")
+            text(self.status).id("status")
+            text(f"{self.deleted} plain").id("plain")
+            button(m("cancel"), cx.send(.Delete)).id("delete").tooltip(m("tip"))
+            toggle(m("wifi"), cx.bind(self.wifi, Msg.Wifi)).id("wifi")
+            text_field(m("name"), cx.bind(self.name, Msg.Name)).id("name")
+            picker("", cx.bind(self.size, Msg.Size), ["small", "large"], (s) => m(s)).id("size").accessibility_label(m("open"))
+            menu_button(m("open")) {
+                item(m("first"), cx.send(.Tab(0))).shortcut("ctrl+shift+1")
+                item("Plain", cx.send(.Tab(1))).checked(true)
+            }
+            .id("menu")
+            tabs(cx.bind(self.tab, Msg.Tab)) {
+                tab(0, m("first"), () => text("one"))
+                tab(1, m("second"), () => text("two"))
+            }
+            .id("tabs")
+            button("Ask", cx.send(.Ask(true))).id("ask")
+                .alert(m("sure"), "", is_presented: cx.bind(self.asking, Msg.Ask)) {
+                    alert_button(m("keep"), cx.send(.Ask(false)), role: .Cancel)
+                    alert_button(m("cancel"), cx.send(.Delete), role: .Default)
+                }
+            with_env((e) => text(e.number(1234.5))).id("number")
+        }
+        .padding(8)
+        .messages(DOMAIN, catalog_for)
+        .locale(self.lang)
+    }
+}
+
+fun app() -> ui.TestApp<Files, Msg, ()> {
+    return ui.test(files(), ()).size(420, 520)
+}
+
+// ---- cases ------------------------------------------------------------------
+
+#test
+async fun the_reference_locale_by_default() {
+    var a = app()
+    t.expect_eq(a.find(by.id("title")).label, "Files")
+    t.expect_eq(a.find(by.id("delete")).label, "Cancel")
+    t.expect_eq(a.find(by.id("wifi")).label, "Wi-Fi")
+    t.expect_eq(a.find(by.id("name")).label, "Your name")
+    t.expect_eq(a.find(by.id("number")).label, "1,234.5")
+    t.expect_eq(a.lang_tag(), "en-GB")
+}
+
+#test
+async fun a_message_kept_in_the_model_follows_a_switch() {
+    var a = app()
+    await a.press(by.id("delete"))
+    t.expect_eq(a.find(by.id("status")).label, "2 files deleted")
+    await a.press(by.id("delete"))
+    await a.settle()
+    a.rt.apply(Msg.Lang("de-CH"))
+    t.expect_eq(a.find(by.id("status")).label, "4 Dateien gelöscht")
+    t.expect_eq(a.find(by.id("title")).label, "Dateien")
+    t.expect_eq(a.find(by.id("delete")).label, "Abbrechen")
+    t.expect_eq(a.find(by.id("plain")).label, "4 plain")
+    t.expect_eq(a.find(by.id("number")).label, "1'234.5")
+    t.expect_eq(a.lang_tag(), "de-CH")
+}
+
+#test
+async fun the_driver_chooses_the_locale() {
+    var a = app().locale("de-CH")
+    t.expect_eq(a.find(by.id("wifi")).label, "WLAN")
+    t.expect_eq(a.find(by.id("name")).label, "Ihr Name")
+    t.expect_eq(a.find(by.id("size")).label, "Öffnen")
+    t.expect_eq(a.find(within_size("Gross")).label, "Gross")
+    var q = app().locale("qps")
+    t.expect_eq(q.find(by.id("title")).label, "[Fíĺéš··]")
+}
+
+fun within_size(label: str) -> ui.by.Query {
+    return by.within(by.id("size"), by.label(label))
+}
+
+#test
+async fun elements_are_found_by_message_in_any_language() {
+    for tag in ["", "de-CH", "qps"] {
+        var a = app().locale(tag)
+        t.expect(a.find(by.message(m("cancel"))).role == Role.Button)
+        t.expect(a.find(by.message(m("wifi"))).role == Role.Toggle)
+        t.expect(a.find(by.message(m("name"))).role == Role.TextField)
+        t.expect_eq(a.find(by.message_key("title")).id, "title")
+        t.expect_eq(a.count(by.message_key("files_deleted")), 1)
+        await a.press(by.message(m("cancel")))
+        t.expect(a.find(by.message(files_deleted(2))).id == "status")
+        t.expect_eq(a.count(by.message(files_deleted(3))), 0)
+        t.expect_eq(a.find(by.message_key("demo:files_deleted")).id, "status")
+        // a plain text carries no message
+        t.expect(a.find(by.id("plain")).message.is_none())
+    }
+}
+
+#test
+async fun menus_tabs_tooltips_and_alerts_speak_too() {
+    var a = app().locale("de-CH")
+    t.expect_eq(a.find(by.within(by.id("menu"), by.role(Role.Button))).label, "Öffnen")
+    await a.press(by.id("menu"))
+    let first = a.find(by.within(by.role(Role.Menu), by.message(m("first"))))
+    t.expect(first.role == Role.MenuItem)
+    t.expect_eq(first.label, "Erste")
+    // the shortcut's keys in lib/ui's own words, its title's message kept
+    t.expect(a.rt.nodes.any((n) => n.label == "Strg+Umschalt+1"))
+    await a.key(Key.Escape)
+    t.expect(a.find(by.message(m("second"))).role == Role.Tab)
+    t.expect(a.find(by.within(by.role(Role.TabList), by.message(m("first")))).role == Role.Tab)
+    t.expect_eq(a.find(by.message(m("second"))).label, "Zweite")
+    await a.press(by.id("ask"))
+    t.expect_eq(a.find(by.message(m("sure"))).label, "Löschen?")
+    t.expect_eq(a.find(by.message(m("keep"))).label, "Behalten")
+    // Enter presses the default button, found by its title as shown
+    await a.key(Key.Enter)
+    t.expect_eq(a.model().deleted, 2)
+}
+
+#test
+async fun update_speaks_the_windows_language() {
+    var a = app().locale("de-CH")
+    await a.press(by.id("delete"))
+    let said = a.announcements()
+    t.expect_eq(said[said.len() - 1].text, "Gespeichert")
+    a.rt.apply(Msg.Copy)
+    t.expect_eq(a.model().copied, "2 Dateien gelöscht")
+}
+
+#test
+async fun the_snapshot_carries_the_language() {
+    var a = app().locale("de-CH")
+    let p = a.listen()
+    await a.press(by.id("wifi"))
+    let us = await p.poll()
+    t.expect(us.len() >= 1)
+    let u = us[^1]
+    t.expect_eq(u.snapshot.lang, "de-CH")
+    t.expect(u.snapshot.nodes.any((s) => s.message == Some(m("cancel"))))
+}

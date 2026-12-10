@@ -12,7 +12,8 @@ from std.image import Image8
 from std.window import Key, Modifiers
 from .geometry import Size, Point, Rect, Proposal, Insets, Alignment, HAlign, VAlign, INFINITY, rect, size, aligned, h_fraction, v_fraction, fractions, num
 from .theme import Color, Font
-from .view import View, Kind, Mod, Env, Axis, Shape, Role, Action, FrameSpec, StackSpec, env_inside, env_with, AccessState, Access, ValueRange, Live, state_bit, no_access
+from .view import View, Kind, Mod, Env, Axis, Shape, Role, Action, FrameSpec, StackSpec, env_inside, env_with, AccessState, Access, ValueRange, Live, state_bit, no_access, said_message
+from std.i18n import Message
 from .element import Matcher, Marks, Element, matcher, no_marks, no_element
 from .scroll import ScrollWorld, ScrollInfo, scroll_world
 from .list import RowInfo
@@ -208,6 +209,11 @@ const KEPT_FRAMES: int = 2
 // the theme, the scale, the faces, the font and the line limit.
 fun env_fp(e: Env) -> uint64 {
     var h = hash.new().add(e.theme).add_u64(e.scale.to_bits()).add(e.font).add_i32(e.line_limit)
+    if e.lang.tags.len() > 0 {
+        // the locale (MYLA-1635); none, the reference's, keeps the number
+        // it had before there were locales
+        h = h.add_str(e.lang.tags.join(","))
+    }
     if let Some(f) = e.face {
         h = face_fp(h, f)
     }
@@ -466,7 +472,7 @@ impl Engine {
                 return self.kind_size(View { kind: Kind.Stack(StackSpec { axis: Axis.Vertical, spacing: 8, h: HAlign.Center, v: VAlign.Center }, kids),
                                              mods: [], key: "", id: "", tap: None, priority: 0, eid: 0, fp: 0u64 }, e, p)
             }
-            Reader(_) => { return size(0.0, 0.0) }
+            Reader(_) | Said(_, _) => { return size(0.0, 0.0) }
             Button(_, _, look) => { return self.look_size(look, e, p) }
             Toggle(_, _, _, look) => { return self.look_size(look, e, p) }
             Field(_, _, _, _, look) => { return self.look_size(look, e, p) }
@@ -600,6 +606,8 @@ impl Engine {
         var hint = ""
         var ax_hidden = false
         var live = Live.Off
+        // the message its label came from (MYLA-1636)
+        var said: Option<Message> = None
         var level = v.mods.len()
         while level > 0 {
             let m = v.mods[level - 1]
@@ -667,6 +675,11 @@ impl Engine {
                 SetLive(l) => {
                     if live == Live.Off {
                         live = l
+                    }
+                }
+                Message(msg) => {
+                    if said.is_none() {
+                        said = Some(msg)
                     }
                 }
                 _ => { env = env_with(env, m) }
@@ -751,6 +764,9 @@ impl Engine {
             Button(l, a, look) => {
                 role = Role.Button
                 label = l.text_content()
+                if said.is_none() {
+                    said = said_message(l)
+                }
                 handler = Handler.Tap(a)
                 focusable = true
                 for kid in look {
@@ -809,13 +825,14 @@ impl Engine {
             label = name
         }
         var access: Option<Access> = None
-        if range.is_some() || heading > 0 || hint.len() > 0 || ax_hidden || live != Live.Off {
+        if range.is_some() || heading > 0 || hint.len() > 0 || ax_hidden || live != Live.Off || said.is_some() {
             var a = no_access()
             a.range = range
             a.level = heading
             a.hint = hint
             a.hidden = ax_hidden
             a.live = live
+            a.message = said
             access = Some(a)
         }
         if live != Live.Off && !env.hidden && !ax_hidden {

@@ -38,6 +38,7 @@ from .view import AccessState, AccessAction, Live, ValueRange, state_bit, action
 from .preview import Preview, Session, Command, Shown
 from .by import role_name, role_of_name
 import .geometry as geometry
+from std.i18n import Message, Arg
 
 // The protocol's version, which `hello` says.
 pub const PROTOCOL: int = 1
@@ -481,6 +482,9 @@ fun node_json(s: Semantic) -> Json {
     if let Some(r) = s.range {
         members.push(("range", json.obj([("min", json.num(r.min)), ("max", json.num(r.max)), ("step", json.num(r.step)), ("now", json.num(r.now))])))
     }
+    if let Some(m) = s.message {
+        members.push(("message", message_json(m)))
+    }
     if s.level > 0 {
         members.push(("level", Json.Int(s.level as int64)))
     }
@@ -495,6 +499,52 @@ fun node_json(s: Semantic) -> Json {
         members.push(("live", json.text(live_name(s.live))))
     }
     return json.obj(members)
+}
+
+// A message as the protocol writes it (MYLA-1636): `{"domain": "ui",
+// "key": "copy", "args": [["n", {"int": 3}], …]}`, each argument by its
+// type: `int`, `float`, `str` or `time` (Unix seconds).
+pub fun message_json(m: Message) -> Json {
+    var args: [Json] = []
+    for (name, a) in m.args {
+        let v = match a {
+            Int(n) => json.obj([("int", Json.Int(n))])
+            Float(x) => json.obj([("float", json.num(x))])
+            Str(t) => json.obj([("str", json.text(t))])
+            Time(t) => json.obj([("time", Json.Int(t))])
+        }
+        args.push(json.arr([json.text(name), v]))
+    }
+    return json.obj([("domain", json.text(m.domain)), ("key", json.text(m.key)), ("args", json.arr(args))])
+}
+
+// The message `message_json` wrote, or why `j` is none.
+pub fun message_of(j: Json) -> Result<Message, str> {
+    var args: [(str, Arg)] = []
+    if let Some(Array(items)) = json.field(j, "args") {
+        for it in items {
+            let Array(pair) = it else {
+                return Err("an argument that isn't [name, value]")
+            }
+            if pair.len() != 2 {
+                return Err("an argument that isn't [name, value]")
+            }
+            let name = pair[0].as_str().unwrap_or("")
+            let v = pair[1]
+            if let Some(n) = json.field(v, "int") {
+                args.push((name, Arg.Int(n.as_int().unwrap_or(0i64))))
+            } else if let Some(x) = json.field(v, "float") {
+                args.push((name, Arg.Float(x.as_float().unwrap_or(0.0))))
+            } else if let Some(t) = json.field(v, "str") {
+                args.push((name, Arg.Str(t.as_str().unwrap_or(""))))
+            } else if let Some(t) = json.field(v, "time") {
+                args.push((name, Arg.Time(t.as_int().unwrap_or(0i64))))
+            } else {
+                return Err(f"the argument '{name}' has no type")
+            }
+        }
+    }
+    return Ok(Message { domain: text_field(j, "domain"), key: text_field(j, "key"), args: args })
 }
 
 // The name of a way of announcing, as the protocol writes it.
@@ -550,13 +600,17 @@ pub fun node_of(j: Json) -> Result<Semantic, str> {
     if let Some(rj) = json.field(j, "range") {
         range = Some(ValueRange { min: number(rj, "min")?, max: number(rj, "max")?, step: number(rj, "step")?, now: number(rj, "now")? })
     }
+    var said: Option<Message> = None
+    if let Some(mj) = json.field(j, "message") {
+        said = Some(message_of(mj)?)
+    }
     return Ok(Semantic { role: r, tag: text_field(j, "role"), label: text_field(j, "label"), value: text_field(j, "value"),
                          id: text_field(j, "id"), rect: rect, depth: whole(j, "depth"), disabled: flag(j, "disabled"),
                          focused: flag(j, "focused"), pressed: flag(j, "pressed"), hovered: flag(j, "hovered"),
                          selection: sel, selected: text_field(j, "selected"), eid: whole(j, "eid"), parent: whole(j, "parent"),
                          range: range, level: whole(j, "level"), index: whole(j, "index"), count: whole(j, "count"),
                          hint: text_field(j, "hint"), live: live_of_name(text_field(j, "live")), chars: pair(j, "chars"),
-                         bits: bits, acts: acts, node: -1 })
+                         message: said, bits: bits, acts: acts, node: -1 })
 }
 
 // The whole number `j` has as `name`, 0 for none.

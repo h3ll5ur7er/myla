@@ -1,0 +1,215 @@
+// The language a window speaks (MYLA-1635, D480, D483): labels that are
+// messages, and the locale and catalogs that make them text. A view takes
+// a label as a `str` (an f-string too) or as a std.i18n `Message`, through
+// the trait `Labelled`; a message is kept in the view until the matcher
+// makes it text against the environment's `Lang` (the tags asked for and a
+// catalog maker for each domain), so a message kept in a model follows a
+// language switch, and the semantic tree knows which message a text came
+// from. Catalogs are made when a message of their domain is first shown
+// in a locale, and kept by the runtime (`Lang.made`), so a program that
+// shows no message parses none.
+
+import std.i18n as i18n
+from std.i18n import Message, Catalog, Locale, Style
+from std.time import DateTime
+import .messages as messages
+
+// A label: a text as it is, or a message made text where it is shown.
+#derive(Eq, Hash)
+pub enum Label {
+    Plain(str)
+    Said(Message)
+}
+
+// What a view's label can be: a `str` (an f-string is one) or a
+// `Message` (`msg.cancel()`, made by the module `myla i18n gen` writes).
+pub trait Labelled {
+    fun label(self) -> Label
+}
+
+impl Labelled for str {
+    fun label(self) -> Label {
+        return Label.Plain(self)
+    }
+}
+
+impl Labelled for Message {
+    fun label(self) -> Label {
+        return Label.Said(self)
+    }
+}
+
+impl Labelled for Label {
+    fun label(self) -> Label {
+        return self
+    }
+}
+
+// The text a plain label shows; "" for a message (made text later).
+#test(Label.Plain("a"))["a"]
+pub fun plain_of(l: Label) -> str {
+    return match l {
+        Plain(s) => s
+        Said(_) => ""
+    }
+}
+
+// The domain of lib/ui's own messages (D485).
+pub const UI_DOMAIN: str = "ui"
+
+// The language of a subtree (internal but for `tags`): the locales asked
+// for, most wanted first (`[]`: each domain's reference locale; `["qps"]`
+// the pseudo-locale), the catalog of each domain for a list of tags (a
+// generated module's `catalog_for`; lib/ui's own `ui` always), the
+// program's first domain (`main`, whose catalog's locale formats numbers
+// and dates), and the catalogs made so far (`made`, by `catalog_key`).
+pub struct Lang {
+    tags: [str],
+    priv makers: [str: ([str]) -> Catalog],
+    priv main: str,
+    priv made: [str: Catalog],
+}
+
+// The language of `tags`, with lib/ui's own catalogs.
+pub fun lang_of(tags: [str]) -> Lang {
+    var ms: [str: ([str]) -> Catalog] = [:]
+    ms[UI_DOMAIN] = messages.catalog_for
+    return Lang { tags: tags, makers: ms, main: "", made: [:] }
+}
+
+// Where the catalog of `domain` for `tags` is kept.
+#test("demo", ["de-CH", "en"])["demo|de-CH,en"]
+pub fun catalog_key(domain: str, tags: [str]) -> str {
+    return domain + "|" + tags.join(",")
+}
+
+impl Lang {
+    // The language with `tags` asked for.
+    fun with_tags(self, tags: [str]) -> Lang {
+        var l = self
+        l.tags = tags
+        return l
+    }
+
+    // The language with `make` giving the catalogs of `domain`.
+    fun with_messages(self, domain: str, make: ([str]) -> Catalog) -> Lang {
+        var l = self
+        l.makers[domain] = make
+        if l.main.len() == 0 && domain != UI_DOMAIN {
+            l.main = domain
+        }
+        return l
+    }
+
+    // The language with the catalogs `made` kept (the runtime's).
+    fun with_made(self, made: [str: Catalog]) -> Lang {
+        var l = self
+        l.made = made
+        return l
+    }
+
+    // The catalog of `domain` in this language: one made already, else made
+    // now (not kept: the matcher keeps what it makes); None for a domain
+    // no catalog maker was given for.
+    fun catalog(self, domain: str) -> Option<Catalog> {
+        if let Some(c) = self.made.get(catalog_key(domain, self.tags)) {
+            return Some(c)
+        }
+        if let Some(make) = self.makers.get(domain) {
+            return Some(make(self.tags))
+        }
+        return None
+    }
+
+    // Whether a catalog maker was given for `domain`.
+    fun speaks(self, domain: str) -> bool {
+        return self.makers.contains(domain)
+    }
+
+    // The maker of `domain`'s catalogs (internal: the matcher keeps what it
+    // makes).
+    fun maker(self, domain: str) -> Option<([str]) -> Catalog> {
+        return self.makers.get(domain)
+    }
+
+    // A catalog made already of `domain` (internal).
+    fun made_catalog(self, domain: str) -> Option<Catalog> {
+        return self.made.get(catalog_key(domain, self.tags))
+    }
+
+    // The text of `m`: its domain's catalog's, or `{domain:key}` for a
+    // domain nobody gave catalogs for (`.messages(domain, f)`).
+    fun text(self, m: Message) -> str {
+        return match self.catalog(m.domain) {
+            Some(c) => c.text(m)
+            None => unknown_domain(m)
+        }
+    }
+
+    // The text of `l` in this language.
+    fun text_of<L: Labelled>(self, l: L) -> str {
+        return match l.label() {
+            Plain(s) => s
+            Said(m) => self.text(m)
+        }
+    }
+
+    // The catalog whose locale formats numbers and dates: the program's
+    // first domain's, else lib/ui's own.
+    fun main_catalog(self) -> Catalog {
+        if self.main.len() > 0 {
+            if let Some(c) = self.catalog(self.main) {
+                return c
+            }
+        }
+        return match self.catalog(UI_DOMAIN) {
+            Some(c) => c
+            None => messages.catalog_for(self.tags)
+        }
+    }
+
+    // The locale whose data formats numbers and dates in this language.
+    fun locale(self) -> Locale {
+        return self.main_catalog().locale()
+    }
+
+    // The tag of the locale shown (negotiated: `de-CH` for `de_CH.UTF-8`,
+    // the reference for none, `qps` for the pseudo-locale): the window's
+    // language to assistive technology.
+    fun tag(self) -> str {
+        return self.main_catalog().tag
+    }
+}
+
+// What a message of a domain without catalogs shows.
+pub fun unknown_domain(m: Message) -> str {
+    return "{" + m.domain + ":" + m.key + "}"
+}
+
+// ---- numbers and dates in a language ------------------------------------------
+
+// `x` as the language writes numbers (`1'234.5` in de-CH, `1,234.5` in
+// en-GB), with at most `max_fraction` digits after the point.
+pub fun number_in(l: Lang, x: float, min_fraction: int = 0, max_fraction: int = 3) -> str {
+    return i18n.number(x, l.locale(), min_fraction: min_fraction, max_fraction: max_fraction)
+}
+
+// The integer `n` as the language writes it.
+pub fun integer_in(l: Lang, n: int64) -> str {
+    return i18n.integer(n, l.locale())
+}
+
+// The fraction `x` (0.25) as a percentage (`25%`, `25 %`).
+pub fun percent_in(l: Lang, x: float) -> str {
+    return i18n.percent(x, l.locale())
+}
+
+// The date of `t` in the language's pattern of `style`.
+pub fun date_in(l: Lang, t: DateTime, style: Style) -> str {
+    return i18n.date(t, style, l.locale())
+}
+
+// The time of day of `t` in the language's pattern of `style`.
+pub fun time_in(l: Lang, t: DateTime, style: Style) -> str {
+    return i18n.time_of_day(t, style, l.locale())
+}

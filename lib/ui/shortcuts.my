@@ -27,6 +27,8 @@ from .controls import Part, part
 from .overlay import LayerSpec
 from .menu import ItemSpec, item
 from .textarea import area_takes
+from .lang import Label, Labelled
+import .messages as words
 
 // A key with the modifiers held with it.
 #derive(Eq, Hash)
@@ -59,7 +61,8 @@ pub struct KeyEntry {
 // show and do. Its `id` names it (to a program and a test).
 pub struct Command {
     id: str,
-    title: str,
+    // a `str` or a message (MYLA-1635)
+    title: Label,
     action: Action,
     chord: str,
     enabled: bool,
@@ -151,6 +154,51 @@ pub fun chord_text(c: Chord) -> str {
     return parts.join("+")
 }
 
+// The words of the shortcut `text` as a menu shows it, `+` between them:
+// a key that has a name (Ctrl, Shift, PageDown, Space) lib/ui's message
+// for it, a letter or a function key as it is; a text that isn't a chord
+// as it was written.
+pub fun shortcut_words(text: str) -> [Label] {
+    let Some(c) = parse_chord(text) else {
+        return [Label.Plain(text)]
+    }
+    var out: [Label] = []
+    if c.mods.ctrl { out.push(Label.Said(words.key_ctrl())) }
+    if c.mods.alt { out.push(Label.Said(words.key_alt())) }
+    if c.mods.shift { out.push(Label.Said(words.key_shift())) }
+    if c.mods.meta { out.push(Label.Said(if primary_is_meta() { words.key_cmd() } else { words.key_meta() })) }
+    out.push(key_word(c.key))
+    return out
+}
+
+// A key's name as a message, or its text (a letter, a function key).
+fun key_word(k: Key) -> Label {
+    return match k {
+        Char(c) => if c == ' ' { Label.Said(words.key_space()) } else { Label.Plain(f"{c}".to_upper()) }
+        F(n) => Label.Plain(f"F{n}")
+        Enter => Label.Said(words.key_enter())
+        Tab => Label.Said(words.key_tab())
+        Backspace => Label.Said(words.key_backspace())
+        Escape => Label.Said(words.key_escape())
+        Up => Label.Said(words.key_up())
+        Down => Label.Said(words.key_down())
+        Left => Label.Said(words.key_left())
+        Right => Label.Said(words.key_right())
+        Home => Label.Said(words.key_home())
+        End => Label.Said(words.key_end())
+        PageUp => Label.Said(words.key_page_up())
+        PageDown => Label.Said(words.key_page_down())
+        Insert => Label.Said(words.key_insert())
+        Delete => Label.Said(words.key_delete())
+        Shift => Label.Said(words.key_shift())
+        Control => Label.Said(words.key_control())
+        Alt => Label.Said(words.key_alt())
+        Meta => Label.Said(words.key_meta())
+        CapsLock => Label.Said(words.key_caps_lock())
+        _ => Label.Plain(key_title(k))
+    }
+}
+
 // A shortcut's text as a menu shows it: the chord's, or the text as it
 // was written when it isn't one.
 #test("ctrl+shift+p")["Ctrl+Shift+P"]
@@ -229,6 +277,11 @@ impl View {
     // and enabled. On a menu item: the keys shown beside its title, firing
     // the item (`action` is left out).
     fun shortcut(self, chord: str, action: Action = no_action()) -> View {
+        if let Said(_, _) = self.kind {
+            // an item titled by a message: its spec is in the view the
+            // message makes
+            return self.through((v: View) => v.shortcut(chord, action: action))
+        }
         var v = self
         match self.kind {
             Layer(s, kids) => {
@@ -271,9 +324,9 @@ pub fun shortcuts_of(list: [Command]) -> [Shortcut] {
     return out
 }
 
-// A command: an id, a title, an action.
-pub fun command(id: str, title: str, action: Action) -> Command {
-    return Command { id: id, title: title, action: action, chord: "", enabled: true }
+// A command: an id, a title (a `str` or a message), an action.
+pub fun command<L: Labelled>(id: str, title: L, action: Action) -> Command {
+    return Command { id: id, title: title.label(), action: action, chord: "", enabled: true }
 }
 
 // The editing commands of the focused text view (a field, an editor,
@@ -285,10 +338,10 @@ pub fun edit_commands(e: Env) -> [Command] {
     let port = e.edit
     let on = (c: EditCommand) => (port.can & edit_bit(c)) != 0
     return [
-        command("edit.cut", "Cut", edit_action(port, .Cut)).shortcut("ctrl+x").enabled(on(.Cut)),
-        command("edit.copy", "Copy", edit_action(port, .Copy)).shortcut("ctrl+c").enabled(on(.Copy)),
-        command("edit.paste", "Paste", edit_action(port, .Paste)).shortcut("ctrl+v").enabled(on(.Paste)),
-        command("edit.select_all", "Select all", edit_action(port, .SelectAll)).shortcut("ctrl+a").enabled(on(.SelectAll)),
+        command("edit.cut", words.cut(), edit_action(port, .Cut)).shortcut("ctrl+x").enabled(on(.Cut)),
+        command("edit.copy", words.copy(), edit_action(port, .Copy)).shortcut("ctrl+c").enabled(on(.Copy)),
+        command("edit.paste", words.paste(), edit_action(port, .Paste)).shortcut("ctrl+v").enabled(on(.Paste)),
+        command("edit.select_all", words.select_all(), edit_action(port, .SelectAll)).shortcut("ctrl+a").enabled(on(.SelectAll)),
     ]
 }
 
