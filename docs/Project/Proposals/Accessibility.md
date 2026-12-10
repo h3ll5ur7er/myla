@@ -344,7 +344,7 @@ About 10 to 12 rounds of work to step 5: steps 1 and 2 two rounds, step 3 a lane
 
 ## Proposed decisions
 
-Proposed, not decided: rows for [[Project/Decisions]] once the owner accepts them.
+Accepted by the owner on 2026-12-10 and recorded in [[Project/Decisions]]. The owner has no screen reader to check with, so the manual check of D458 ([[MYLA-1592]]) waits for someone who has; the bridges are built and tested against each platform's tree meanwhile.
 
 | # | Decision | Rationale |
 | --- | --- | --- |

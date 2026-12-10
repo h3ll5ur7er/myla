@@ -6,12 +6,21 @@ Links in the early entries point at the design documents in [[Archive]], where t
 
 ## Adding a decision
 
-Add a row at the top with the next number (D443, …; D450 to D458 are kept for [[Project/Proposals/Accessibility]]'s proposals; D434 to D442 (the automation server and its follow-ups, 2026-12-09) are proposed; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D459, …; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
 | # | Date | Decision | Changed by |
 | --- | --- | --- | --- |
+| [D458](#d458) | 2026-12-10 | Each bridge is tested in CI against the platform's tree |  |
+| [D457](#d457) | 2026-12-10 | `app.audit()` reports names, contrast, target sizes and focus order |  |
+| [D456](#d456) | 2026-12-10 | The snapshot is built only while a bridge has a client |  |
+| [D455](#d455) | 2026-12-10 | The browser's bridge is an ARIA mirror over the canvas |  |
+| [D454](#d454) | 2026-12-10 | Windows' bridge implements COM in the runtime, MSAA first |  |
+| [D453](#d453) | 2026-12-10 | Linux's bridge is AT-SPI2 spoken in Myla, over a `std.dbus` module |  |
+| [D452](#d452) | 2026-12-10 | The order of the accessibility work |  |
+| [D451](#d451) | 2026-12-10 | The semantic tree is completed before any bridge |  |
+| [D450](#d450) | 2026-12-10 | Assistive technology is served from an accessibility snapshot |  |
 | [D442](#d442) | 2026-12-09 | A session is recorded as requests by query |  |
 | [D441](#d441) | 2026-12-09 | A driver's drag refuses an element the window doesn't show |  |
 | [D440](#d440) | 2026-12-09 | Genbeya Lite's end-to-end tests drive it through the automation server | D377 |
@@ -436,12 +445,93 @@ Add a row at the top with the next number (D443, …; D450 to D458 are kept for 
 
 ## December 2026
 
+<a id="d458"></a>
+### D458: Each bridge is tested in CI against the platform's tree
+
+*2026-12-10*
+
+**Decision.** Each bridge is tested in CI against the platform's tree, not a screen reader: AT-SPI2 by a Myla D-Bus client on a private bus (libatspi through `pyatspi` where installable), MSAA and UIA by the Windows runner's UIA client and Wine, the mirror by Playwright's accessibility tree; the owner checks each bridge once with a real screen reader and the findings go on its task ([[Project/Proposals/Accessibility]])
+
+**Rationale.** No screen reader can be heard in CI; the client libraries screen readers use are the next best witness
+
+<a id="d457"></a>
+### D457: `app.audit()` reports names, contrast, target sizes and focus order
+
+*2026-12-10*
+
+**Decision.** `app.audit()` in the test driver reports unnamed controls and images, text contrast below 4.5:1 (3:1 for large text), targets below 24 × 24 points and focus order against reading order, as findings a test asserts on ([[Project/Proposals/Accessibility]])
+
+**Rationale.** The plan's audit (level 4 of testing); WCAG 2.x AA's thresholds and 2.2's target size are the usual bar; the display list knows the colours, so no pixels are needed
+
+<a id="d456"></a>
+### D456: The snapshot is built only while a bridge has a client
+
+*2026-12-10*
+
+**Decision.** The snapshot is built only while a bridge has a client (an AT-SPI client's first call, a `WM_GETOBJECT`), except the browser's mirror, which is kept from the first frame; `MYLA_UI_ACCESSIBILITY=off` turns every bridge off ([[Project/Proposals/Accessibility]])
+
+**Rationale.** Nothing should cost a program that nobody reads with assistive technology; a screen reader in a browser looks before it calls anything
+
+<a id="d455"></a>
+### D455: The browser's bridge is an ARIA mirror over the canvas
+
+*2026-12-10*
+
+**Decision.** The browser's bridge is a mirror: invisible ARIA elements over the canvas, kept by the page's host from the snapshot through one more `myla_window` import, focus kept on the mirror, a screen reader's actions sent back as records, text fields as real `<input>`s and `<textarea>`s, the canvas `aria-hidden` ([[Project/Proposals/Accessibility]])
+
+**Rationale.** A canvas has no accessibility tree; the browser bridges the DOM to every system's interface; Chromium builds the expected tree from such a mirror (probe); native inputs give text navigation and input methods
+
+<a id="d454"></a>
+### D454: Windows' bridge implements COM in the runtime, MSAA first
+
+*2026-12-10*
+
+**Decision.** Windows' bridge implements COM in the runtime: objects whose methods are routines of `selfhost/runtime_x86.my` that answer from the snapshot kept in the window's record under its lock (as `WM_PAINT` is answered from the picture), actions put in the window's ring as records; MSAA's `IAccessible` first, UI Automation's providers later; no callback FFI for this ([[Project/Proposals/Accessibility]])
+
+**Rationale.** COM calls arrive on the window's thread or the system's, and wait; Myla code can't run there, and a callback FFI would still have to wait for the UI task. Calling COM (for tests) is possible today through `win_call`
+
+<a id="d453"></a>
+### D453: Linux's bridge is AT-SPI2 spoken in Myla, over a `std.dbus` module
+
+*2026-12-10*
+
+**Decision.** Linux's bridge is AT-SPI2 spoken in Myla: a `std.dbus` module (the wire format, `AUTH EXTERNAL`, a connection task) over std.net's Unix sockets, and the bridge a task in the run's group, as the automation server is; no libdbus or libatspi ([[Project/Proposals/Accessibility]])
+
+**Rationale.** No libc (the toolchain's rule); the probe served AT-SPI-shaped calls in 271 lines of plain Myla natively, on aarch64 and interpreted; D-Bus is useful to std beyond accessibility
+
+<a id="d452"></a>
+### D452: The order of the accessibility work
+
+*2026-12-10*
+
+**Decision.** The order: the tree and the audit, then the browser's mirror and AT-SPI2 side by side, then MSAA on Windows; UI Automation providers decided again after the owner's check with screen readers; macOS with its target ([[Project/Proposals/Accessibility]])
+
+**Rationale.** Cheapest reach first (the mirror serves every system through the browser), no language work before runtime work (AT-SPI verified by probe), the smallest Windows step before the largest
+
+<a id="d451"></a>
+### D451: The semantic tree is completed before any bridge
+
+*2026-12-10*
+
+**Decision.** The semantic tree is completed before any bridge: a public element number and parent, states as states (checked, selected, expanded, focusable, editable, multi-line, secure, modal, busy), a value range, heading levels, a row's index and count, the window as the root, actions by name; `.accessibility_label`, `.accessibility_hint`, `.accessibility_hidden`, `.live` and `cx.announce` ([[Project/Proposals/Accessibility]])
+
+**Rationale.** Every platform needs the same additions (the mapping tables); today states are words in `value`, images have no names, and the bridges couldn't name an element across frames
+
+<a id="d450"></a>
+### D450: Assistive technology is served from an accessibility snapshot
+
+*2026-12-10*
+
+**Decision.** lib/ui serves assistive technology from an **accessibility snapshot**: the semantic tree with element numbers, parents and the fields below, published by the UI loop after each frame whose tree changed, with a diff by element number; each platform's bridge answers queries from the latest snapshot and never waits for the UI task; actions come back to the loop as requests, as the automation server's do ([[Project/Proposals/Accessibility]])
+
+**Rationale.** A screen reader's queries are many and synchronous; served by the UI loop each would wait for a frame (the automation server's `tree` 0.3 ms, a `press` 3.8 ms), and on Windows and macOS the system calls on threads where no Myla code can run
+
 <a id="d442"></a>
 ### D442: A session is recorded as requests by query
 
 *2026-12-09*
 
-**Decision.** *(proposed)* `MYLA_UI_RECORD_REQUESTS=PATH` writes protocol 2 requests: a query by id, else label, else within the nearest element with an id or a label, each checked to match one element; a `wait` before each action; points where no query is unique. `RemoteApp.replay` sends a recording and `ui.record.test_source` prints it as a test ([[MYLA-1556]])
+**Decision.** `MYLA_UI_RECORD_REQUESTS=PATH` writes protocol 2 requests: a query by id, else label, else within the nearest element with an id or a label, each checked to match one element; a `wait` before each action; points where no query is unique. `RemoteApp.replay` sends a recording and `ui.record.test_source` prints it as a test ([[MYLA-1556]])
 
 **Rationale.** A recording by query survives a layout change, which one of window events (D439) doesn't; a printed test is the start of one a person finishes
 
@@ -450,7 +540,7 @@ Add a row at the top with the next number (D443, …; D450 to D458 are kept for 
 
 *2026-12-09*
 
-**Decision.** *(proposed)* In-process and in the server, a drag whose source's or target's centre is out of view fails and says so, with what the window shows of it ([[MYLA-1555]])
+**Decision.** In-process and in the server, a drag whose source's or target's centre is out of view fails and says so, with what the window shows of it ([[MYLA-1555]])
 
 **Rationale.** Such a drag sent events that changed nothing and said nothing; a person couldn't do it either
 
@@ -459,7 +549,7 @@ Add a row at the top with the next number (D443, …; D450 to D458 are kept for 
 
 *2026-12-09*
 
-**Decision.** *(proposed; replaces D377)* They are Myla tests on `ui.launch`; the program's own `--automation` mode and its Python client are retired ([[MYLA-1555]])
+**Decision.** *(replaces D377)* They are Myla tests on `ui.launch`; the program's own `--automation` mode and its Python client are retired ([[MYLA-1555]])
 
 **Rationale.** Every lib/ui program serves protocol 2 now, so there is one way to drive a program, and the tests read as `ui.test` ones do
 
@@ -468,7 +558,7 @@ Add a row at the top with the next number (D443, …; D450 to D458 are kept for 
 
 *2026-12-09*
 
-**Decision.** *(proposed)* `MYLA_UI_RECORD=PATH` writes each event the loop takes in std.window's text form, which `MYLA_WINDOW_EVENTS` replays in a headless window; recording by query is [[MYLA-1556]] ([[MYLA-1553]])
+**Decision.** `MYLA_UI_RECORD=PATH` writes each event the loop takes in std.window's text form, which `MYLA_WINDOW_EVENTS` replays in a headless window; recording by query is [[MYLA-1556]] ([[MYLA-1553]])
 
 **Rationale.** The cheapest record and replay there is, on a form that already existed; it breaks when the layout changes, which recording by query answers
 
@@ -477,7 +567,7 @@ Add a row at the top with the next number (D443, …; D450 to D458 are kept for 
 
 *2026-12-09*
 
-**Decision.** *(proposed)* `ui.launch(program, args, env, window, answer_ms) -> Result<RemoteApp, str>`; `RemoteApp`'s methods mirror `TestApp`'s as async calls, `settle` gives a `bool` because jobs run in real time, `wait_for` and `wait_gone` are added, and a failing call kills the program before failing the test ([[MYLA-1551]])
+**Decision.** `ui.launch(program, args, env, window, answer_ms) -> Result<RemoteApp, str>`; `RemoteApp`'s methods mirror `TestApp`'s as async calls, `settle` gives a `bool` because jobs run in real time, `wait_for` and `wait_gone` are added, and a failing call kills the program before failing the test ([[MYLA-1551]])
 
 **Rationale.** std can't import lib/ui, so the client can't live in std.test; an end-to-end test reads like an in-process one
 
@@ -486,7 +576,7 @@ Add a row at the top with the next number (D443, …; D450 to D458 are kept for 
 
 *2026-12-09*
 
-**Decision.** *(proposed)* The loop wraps its runtime and window in a `TestApp` for each request, so input goes to the runtime, not through the window system ([[MYLA-1550]])
+**Decision.** The loop wraps its runtime and window in a `TestApp` for each request, so input goes to the runtime, not through the window system ([[MYLA-1550]])
 
 **Rationale.** One implementation of press, type and drag, so a remote test and an in-process one can't drift apart
 
@@ -495,7 +585,7 @@ Add a row at the top with the next number (D443, …; D450 to D458 are kept for 
 
 *2026-12-09*
 
-**Decision.** *(proposed)* An optional token (`MYLA_UI_AUTOMATION_TOKEN`) the client's `hello` must carry, which `ui.launch` always sets fresh; ten seconds for a hello; one client at a time, whose disconnect ends the run; the model and its messages aren't exposed ([[MYLA-1550]])
+**Decision.** An optional token (`MYLA_UI_AUTOMATION_TOKEN`) the client's `hello` must carry, which `ui.launch` always sets fresh; ten seconds for a hello; one client at a time, whose disconnect ends the run; the model and its messages aren't exposed ([[MYLA-1550]])
 
 **Rationale.** Another local process could otherwise drive the program; a test that dies must not leave its program behind
 
@@ -504,7 +594,7 @@ Add a row at the top with the next number (D443, …; D450 to D458 are kept for 
 
 *2026-12-09*
 
-**Decision.** *(proposed)* Protocol 2 accepts protocol 1's lines unchanged and adds requests on elements by query (`by`'s queries as JSON), `settle`, `wait`, `advance`, `screenshot`, `windows` and `close`; one answer per request, in order, written after the frame that followed; no frames unasked ([[MYLA-1550]], [[Architecture/UI/Automation-protocol]])
+**Decision.** Protocol 2 accepts protocol 1's lines unchanged and adds requests on elements by query (`by`'s queries as JSON), `settle`, `wait`, `advance`, `screenshot`, `windows` and `close`; one answer per request, in order, written after the frame that followed; no frames unasked ([[MYLA-1550]], [[Architecture/UI/Automation-protocol]])
 
 **Rationale.** One protocol to learn and to keep; an answer after the frame is what makes a test's next step see the result
 
@@ -513,7 +603,7 @@ Add a row at the top with the next number (D443, …; D450 to D458 are kept for 
 
 *2026-12-09*
 
-**Decision.** *(proposed)* Its value is a loopback `HOST:PORT` (port 0: the system picks) or `unix:PATH`; anything else is refused and the run goes on unserved. Unset, it costs one lookup per run. The program says where it listens in one line on stderr, `myla-ui-automation: listening on …` or `not served: …` ([[MYLA-1550]])
+**Decision.** Its value is a loopback `HOST:PORT` (port 0: the system picks) or `unix:PATH`; anything else is refused and the run goes on unserved. Unset, it costs one lookup per run. The program says where it listens in one line on stderr, `myla-ui-automation: listening on …` or `not served: …` ([[MYLA-1550]])
 
 **Rationale.** A server in every program must be off unless asked for and unreachable from another machine; a line on stderr tells a launcher a port the system picked
 
