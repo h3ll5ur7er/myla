@@ -783,6 +783,12 @@ async fun main() {
 
 The first button is found: a screen reader would say only "button". `app.audit()` in a project's own tests keeps it from coming back; `ui.launch`'s `RemoteApp` has `audit()` too.
 
+### Trying it with a screen reader on Linux
+
+On Linux nothing needs to be written: a lib/ui program serves its window to the desktop's accessibility interface, AT-SPI2, by itself ([[Architecture/UI#the-at-spi2-bridge]]), and builds nothing for it until a screen reader or an inspector asks. To hear it, start Orca (GNOME's screen reader, `orca`, or Super+Alt+S in GNOME), run the program in its window (`build/myla run examples/ui_todo.my show`), and press Tab: Orca should say each control's name and role ("New item, entry", "Buy pears, check box, checked"), and the text typed into a field. To look at the tree instead of listening, Accerciser (`accerciser`, at-spi2-core's inspector) shows the program under its file's name with its window, the elements' roles, names, states and boxes, and can press a button through its actions.
+
+This was checked with libatspi, the library Orca and Accerciser are built on, not with Orca itself: what Orca says is for someone who uses it to confirm ([[MYLA-1592]]). If nothing shows, the desktop may not run an accessibility bus (`gsettings set org.gnome.desktop.interface toolkit-accessibility true` turns it on in GNOME, from knowledge: not checked here), and `MYLA_UI_ACCESSIBILITY=off` must not be set.
+
 ## Running it
 
 To open a window, `main` calls `ui.run(model, deps)`, or `ui.run_with(model, deps, options, first)` to set the title, the size, the theme and the font:

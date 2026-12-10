@@ -1,0 +1,1806 @@
+// The Linux accessibility bridge: AT-SPI2 spoken in Myla (MYLA-1585,
+// MYLA-1586, D453; docs/Architecture/UI.md, "The AT-SPI2 bridge").
+//
+// A bridge of `ui/access.my` (an `async (AccessPort) -> ()`) that the run's
+// loop starts by itself on Linux where an accessibility bus can be found
+// (`atspi_wanted`): it connects to that bus with std.dbus, registers the
+// program with the registry (`Socket.Embed`) and serves one object per
+// element (`/org/a11y/atspi/accessible/<eid>`, the window `.../0`, the
+// application `.../root`) from the latest snapshot the loop sent it, never
+// asking the UI task. A screen reader's first call, or an event listener
+// registered with the registry, turns listening on (D456: nothing is built
+// before); from then on each update's changes become AT-SPI's events, and
+// the actions a client asks for go back to the loop as `port.act`.
+//
+// The answers are pure functions of the snapshot (`AtspiTree.answer`,
+// `events_of`), tested without a bus (tests/ui/atspi_test.my) and through
+// libatspi on a private bus (tests/burn/test_atspi.py). What isn't verified
+// against a real screen reader is marked "(unverified)".
+
+import std.dbus as dbus
+import std.task as task
+import std.process as process
+import std.io as io
+from std.dbus import Value, Message, Request, Reply, Bus, Interface
+from std.platform import TARGET
+from .access import AccessPort, Snapshot, Update, Change
+from .events import Semantic
+from .view import Role, AccessState, AccessAction
+
+// What starts the line the bridge writes on stderr when it stops.
+const ATSPI_ANNOUNCE: str = "myla-ui-atspi: "
+
+const PREFIX: str = "/org/a11y/atspi/accessible"
+const ROOT: str = "/org/a11y/atspi/accessible/root"
+const NULL_PATH: str = "/org/a11y/atspi/null"
+const REGISTRY: str = "org.a11y.atspi.Registry"
+const REGISTRY_PATH: str = "/org/a11y/atspi/registry"
+const ACCESSIBLE: str = "org.a11y.atspi.Accessible"
+const APPLICATION: str = "org.a11y.atspi.Application"
+const COMPONENT: str = "org.a11y.atspi.Component"
+const ACTION: str = "org.a11y.atspi.Action"
+const VALUE: str = "org.a11y.atspi.Value"
+const SELECTION: str = "org.a11y.atspi.Selection"
+const TEXT: str = "org.a11y.atspi.Text"
+const EDITABLE_TEXT: str = "org.a11y.atspi.EditableText"
+const EVENT_OBJECT: str = "org.a11y.atspi.Event.Object"
+const EVENT_WINDOW: str = "org.a11y.atspi.Event.Window"
+const EVENT_FOCUS: str = "org.a11y.atspi.Event.Focus"
+
+// How long the first call waits for the loop's first snapshot, in ms.
+const FIRST_SNAPSHOT_MS: int = 3000
+
+// How long connecting and the registry may take, in ms.
+const CONNECT_MS: int = 3000
+
+// ---- the mapping (the tables of docs/Architecture/UI.md) --------------------
+// Numbers from at-spi2-core's `atspi-constants.h` (2.52).
+
+// AT-SPI's roles used here.
+const ROLE_CHECK_BOX: int = 7
+const ROLE_DIALOG: int = 16
+const ROLE_FILLER: int = 20
+const ROLE_FRAME: int = 23
+const ROLE_IMAGE: int = 27
+const ROLE_LABEL: int = 29
+const ROLE_LIST: int = 31
+const ROLE_LIST_ITEM: int = 32
+const ROLE_MENU_ITEM: int = 35
+const ROLE_PAGE_TAB: int = 37
+const ROLE_PAGE_TAB_LIST: int = 38
+const ROLE_PANEL: int = 39
+const ROLE_PASSWORD_TEXT: int = 40
+const ROLE_POPUP_MENU: int = 41
+const ROLE_PROGRESS_BAR: int = 42
+const ROLE_PUSH_BUTTON: int = 43
+const ROLE_SCROLL_PANE: int = 49
+const ROLE_SEPARATOR: int = 50
+const ROLE_SLIDER: int = 51
+const ROLE_SPIN_BUTTON: int = 52
+const ROLE_TEXT: int = 61
+const ROLE_TOOL_TIP: int = 64
+const ROLE_TREE: int = 65
+const ROLE_APPLICATION: int = 75
+const ROLE_ENTRY: int = 79
+const ROLE_HEADING: int = 83
+const ROLE_LINK: int = 88
+const ROLE_TREE_ITEM: int = 91
+
+// AT-SPI's states used here (bit numbers of `GetState`'s two words).
+const ST_ACTIVE: int = 1
+const ST_BUSY: int = 3
+const ST_CHECKED: int = 4
+const ST_COLLAPSED: int = 5
+const ST_EDITABLE: int = 7
+const ST_ENABLED: int = 8
+const ST_EXPANDABLE: int = 9
+const ST_EXPANDED: int = 10
+const ST_FOCUSABLE: int = 11
+const ST_FOCUSED: int = 12
+const ST_HORIZONTAL: int = 14
+const ST_MODAL: int = 16
+const ST_MULTI_LINE: int = 17
+const ST_PRESSED: int = 20
+const ST_RESIZABLE: int = 21
+const ST_SELECTABLE: int = 22
+const ST_SELECTED: int = 23
+const ST_SENSITIVE: int = 24
+const ST_SHOWING: int = 25
+const ST_SINGLE_LINE: int = 26
+const ST_VISIBLE: int = 30
+const ST_INDETERMINATE: int = 32
+const ST_SELECTABLE_TEXT: int = 38
+const ST_CHECKABLE: int = 41
+const ST_HAS_POPUP: int = 42
+const ST_READ_ONLY: int = 43
+
+// The AT-SPI role of the element `s` (its kind; a list's whose rows have
+// levels is a tree, `tree`).
+#test(Role.Button, 0, false, false)[43]
+#test(Role.Text, 2, false, false)[83] // a heading
+#test(Role.TextField, 0, true, false)[40] // a secure field
+#test(Role.List, 0, false, true)[65]
+#test(Role.Row, 1, false, false)[91]
+#test(Role.Row, 0, false, false)[32]
+pub fun role_number(r: Role, level: int, secure: bool, tree: bool) -> int {
+    return match r {
+        Group => ROLE_PANEL
+        Text => if level > 0 { ROLE_HEADING } else { ROLE_LABEL }
+        Image => ROLE_IMAGE
+        Shape => ROLE_FILLER
+        Button => ROLE_PUSH_BUTTON
+        Toggle => ROLE_CHECK_BOX
+        TextField => if secure { ROLE_PASSWORD_TEXT } else { ROLE_ENTRY }
+        Slider => ROLE_SLIDER
+        Separator => ROLE_SEPARATOR
+        Stepper => ROLE_SPIN_BUTTON
+        Picker => ROLE_PANEL
+        Progress => ROLE_PROGRESS_BAR
+        Link => ROLE_LINK
+        ScrollView => ROLE_SCROLL_PANE
+        List => if tree { ROLE_TREE } else { ROLE_LIST }
+        Row => if level > 0 { ROLE_TREE_ITEM } else { ROLE_LIST_ITEM }
+        Menu => ROLE_POPUP_MENU
+        MenuItem => ROLE_MENU_ITEM
+        Dialog => ROLE_DIALOG
+        Tooltip => ROLE_TOOL_TIP
+        TextArea => ROLE_TEXT
+        Tab => ROLE_PAGE_TAB
+        TabList => ROLE_PAGE_TAB_LIST
+    }
+}
+
+// The role's name as AT-SPI spells it (`GetRoleName`).
+#test(43)["push button"]
+#test(23)["frame"]
+#test(999)["unknown"]
+pub fun role_name(n: int) -> str {
+    return match n {
+        7 => "check box"
+        16 => "dialog"
+        20 => "filler"
+        23 => "frame"
+        27 => "image"
+        29 => "label"
+        31 => "list"
+        32 => "list item"
+        35 => "menu item"
+        37 => "page tab"
+        38 => "page tab list"
+        39 => "panel"
+        40 => "password text"
+        41 => "popup menu"
+        42 => "progress bar"
+        43 => "push button"
+        49 => "scroll pane"
+        50 => "separator"
+        51 => "slider"
+        52 => "spin button"
+        61 => "text"
+        64 => "tool tip"
+        65 => "tree"
+        75 => "application"
+        79 => "entry"
+        83 => "heading"
+        88 => "link"
+        91 => "tree item"
+        _ => "unknown"
+    }
+}
+
+// The AT-SPI state names an `AccessState` gained or lost is announced as
+// (`object:state-changed:<name>`), each with whether it means the state
+// itself (true) or its opposite (`Disabled` is "enabled" and "sensitive"
+// lost). Focus, hover, the press, a secure field, dragging: none.
+pub fun state_events(s: AccessState) -> [(str, bool)] {
+    return match s {
+        Disabled => [("enabled", false), ("sensitive", false)]
+        Focusable => [("focusable", true)]
+        Checked => [("checked", true)]
+        Mixed => [("indeterminate", true)]
+        Selected => [("selected", true)]
+        Expandable => [("expandable", true)]
+        Expanded => [("expanded", true), ("collapsed", false)]
+        Editable => [("editable", true)]
+        ReadOnly => [("read-only", true)]
+        MultiLine => [("multi-line", true)]
+        Modal => [("modal", true)]
+        Busy => [("busy", true)]
+        _ => []
+    }
+}
+
+// The AT-SPI action an `AccessAction` is offered as (`Action.GetName`),
+// "" for those served by another interface (`Component.GrabFocus`,
+// `ScrollTo`, `Value.CurrentValue`, `EditableText`). (unverified: the
+// names Orca expects; it does an element's first action, which is its
+// press or its toggle here.)
+#test(AccessAction.Press)["click"]
+#test(AccessAction.Focus)[""]
+pub fun action_label(a: AccessAction) -> str {
+    return match a {
+        Press => "click"
+        Toggle => "toggle"
+        Increment => "increment"
+        Decrement => "decrement"
+        Expand => "expand"
+        Collapse => "collapse"
+        ShowMenu => "showmenu"
+        Select => "select"
+        _ => ""
+    }
+}
+
+// The element's AT-SPI states as bits (`GetState`'s words: bits 0 to 31,
+// then 32 to 63), `showing` whether its box is in the window.
+pub fun state_bits(s: Semantic, showing: bool) -> int64 {
+    var b = 0i64
+    let set = (n: int) => 1i64 << (n as int64)
+    b = b | set(ST_VISIBLE)
+    if showing {
+        b = b | set(ST_SHOWING)
+    }
+    if !s.disabled {
+        b = b | set(ST_ENABLED) | set(ST_SENSITIVE)
+    }
+    if s.has(AccessState.Focusable) {
+        b = b | set(ST_FOCUSABLE)
+    }
+    if s.focused {
+        b = b | set(ST_FOCUSED)
+    }
+    if s.pressed {
+        b = b | set(ST_PRESSED)
+    }
+    if s.role == Role.Toggle {
+        b = b | set(ST_CHECKABLE)
+    }
+    if s.has(AccessState.Checked) {
+        b = b | set(ST_CHECKED)
+    }
+    if s.has(AccessState.Mixed) || s.has(AccessState.Busy) {
+        b = b | set(ST_INDETERMINATE)
+    }
+    if s.role == Role.Row || s.role == Role.Tab {
+        b = b | set(ST_SELECTABLE)
+    }
+    if s.has(AccessState.Selected) {
+        b = b | set(ST_SELECTED)
+    }
+    if s.has(AccessState.Expandable) {
+        b = b | set(ST_EXPANDABLE)
+        if s.has(AccessState.Expanded) {
+            b = b | set(ST_EXPANDED)
+        } else {
+            b = b | set(ST_COLLAPSED)
+        }
+        if s.role == Role.Button {
+            b = b | set(ST_HAS_POPUP)
+        }
+    }
+    if s.has(AccessState.Editable) {
+        b = b | set(ST_EDITABLE)
+    }
+    if s.has(AccessState.ReadOnly) {
+        b = b | set(ST_READ_ONLY)
+    }
+    if s.has(AccessState.MultiLine) {
+        b = b | set(ST_MULTI_LINE)
+    } else {
+        if s.role == Role.TextField {
+            b = b | set(ST_SINGLE_LINE)
+        }
+    }
+    if s.has(AccessState.Modal) {
+        b = b | set(ST_MODAL)
+    }
+    if s.has(AccessState.Busy) {
+        b = b | set(ST_BUSY)
+    }
+    if s.role == Role.Slider {
+        b = b | set(ST_HORIZONTAL)
+    }
+    if text_role(s) {
+        b = b | set(ST_SELECTABLE_TEXT)
+    }
+    return b
+}
+
+// The window's states: active while it has the keyboard's focus.
+fun frame_bits(active: bool) -> int64 {
+    let set = (n: int) => 1i64 << (n as int64)
+    var b = set(ST_ENABLED) | set(ST_SENSITIVE) | set(ST_VISIBLE) | set(ST_SHOWING) | set(ST_RESIZABLE)
+    if active {
+        b = b | set(ST_ACTIVE)
+    }
+    return b
+}
+
+// The names of the states of `bits`, for tests and dumps.
+#test(3i64)["invalid active"]
+#test(8796093022208i64)["read-only"] // bit 43
+pub fun state_names(bits: int64) -> str {
+    let names = ["invalid", "active", "armed", "busy", "checked", "collapsed", "defunct", "editable", "enabled",
+                 "expandable", "expanded", "focusable", "focused", "has-tooltip", "horizontal", "iconified", "modal",
+                 "multi-line", "multiselectable", "opaque", "pressed", "resizable", "selectable", "selected",
+                 "sensitive", "showing", "single-line", "stale", "transient", "vertical", "visible",
+                 "manages-descendants", "indeterminate", "required", "truncated", "animated", "invalid-entry",
+                 "supports-autocompletion", "selectable-text", "is-default", "visited", "checkable", "has-popup",
+                 "read-only"]
+    var out: [str] = []
+    for i in 0..names.len() {
+        if bits & (1i64 << (i as int64)) != 0i64 {
+            out.push(names[i])
+        }
+    }
+    return out.join(" ")
+}
+
+// Whether the element has a text AT-SPI reads (`Text`): a field, an
+// editor, a text.
+fun text_role(s: Semantic) -> bool {
+    return s.role == Role.TextField || s.role == Role.TextArea || s.role == Role.Text
+}
+
+// The interfaces the element `s` has, besides `Accessible`.
+pub fun interfaces_of(s: Semantic) -> [str] {
+    var out = [ACCESSIBLE, COMPONENT]
+    if actions_of(s).len() > 0 {
+        out.push(ACTION)
+    }
+    if s.range.is_some() {
+        out.push(VALUE)
+    }
+    if s.role == Role.List || s.role == Role.TabList {
+        out.push(SELECTION)
+    }
+    if text_role(s) {
+        out.push(TEXT)
+    }
+    if s.can(AccessAction.SetText) {
+        out.push(EDITABLE_TEXT)
+    }
+    return out
+}
+
+// The element's actions as `Action` offers them, in order.
+pub fun actions_of(s: Semantic) -> [AccessAction] {
+    var out: [AccessAction] = []
+    for a in s.actions() {
+        if action_label(a) != "" {
+            out.push(a)
+        }
+    }
+    return out
+}
+
+// ---- text, in characters (MYLA-1586) ----------------------------------------
+
+// The text AT-SPI's `Text` reads of the element: a field's or an editor's
+// value (a secure field's as dots), a text's label.
+pub fun text_of(s: Semantic) -> str {
+    if s.role == Role.Text {
+        return if s.label.len() > 0 { s.label } else { s.value }
+    }
+    if s.has(AccessState.Secure) {
+        return "\u{2022}".repeat(s.value.chars().len())
+    }
+    return s.value
+}
+
+fun joined(cs: [char]) -> str {
+    var sb = StringBuilder()
+    for c in cs {
+        let t = f"{c}"
+        sb.append(t, 0, t.len())
+    }
+    return sb.build()
+}
+
+fun word_char(c: char) -> bool {
+    return c.is_alnum() || c == '_' || (c as int32) > 127
+}
+
+// The characters `start` to `end` of `s` (`end` -1: to the end), clamped.
+#test("añbc", 1, 3)["ñb"]
+#test("abc", 1, -1)["bc"]
+#test("abc", 5, 9)[""]
+pub fun chars_range(s: str, start: int, end: int) -> str {
+    let cs = s.chars()
+    let a = start.clamp(0, cs.len())
+    let e = if end < 0 { cs.len() } else { end.clamp(a, cs.len()) }
+    return joined(cs[a:e])
+}
+
+// The unit of `s` around the character `at`, by AT-SPI's granularity
+// (`GetStringAtOffset`: 0 a character, 1 a word, 2 a sentence, 3 a line,
+// 4 a paragraph, which is a line here): the text, its start and its end in
+// characters. Lines are the text's own (its `\n`s), not the lines it
+// wraps into on the screen, which the snapshot doesn't have.
+#test("ab cd", 4, 1)[("cd", 3, 5)]
+#test("ab cd", 1, 1)[("ab", 0, 2)]
+#test("ab cd", 2, 1)[(" ", 2, 3)]
+#test("one\ntwo", 5, 3)[("two", 4, 7)]
+#test("one\ntwo", 1, 3)[("one", 0, 3)]
+#test("Hi. Yes!", 5, 2)[("Yes!", 4, 8)]
+#test("añ", 1, 0)[("ñ", 1, 2)]
+#test("ab", 7, 0)[("", 2, 2)]
+pub fun unit_at(s: str, at: int, granularity: int) -> (str, int, int) {
+    let cs = s.chars()
+    let n = cs.len()
+    if at < 0 || at >= n {
+        return ("", n, n)
+    }
+    var a = at
+    var e = at + 1
+    if granularity == 1 {
+        let w = word_char(cs[at])
+        while a > 0 && word_char(cs[a - 1]) == w && cs[a - 1] != '\n' {
+            a -= 1
+        }
+        while e < n && word_char(cs[e]) == w && cs[e] != '\n' {
+            e += 1
+        }
+    } else if granularity == 2 {
+        // from after the last end of a sentence (and its spaces) before it,
+        // to its own end mark
+        a = at
+        while a > 0 && !sentence_end(cs, a - 1) {
+            a -= 1
+        }
+        while a < at && cs[a].is_space() {
+            a += 1
+        }
+        e = at
+        while e < n && !sentence_end(cs, e) {
+            e += 1
+        }
+        e = (e + 1).min(n)
+    } else if granularity == 3 || granularity == 4 {
+        if cs[at] == '\n' {
+            a = at
+            e = at
+        } else {
+            while a > 0 && cs[a - 1] != '\n' {
+                a -= 1
+            }
+            e = at
+            while e < n && cs[e] != '\n' {
+                e += 1
+            }
+        }
+    }
+    return (joined(cs[a:e]), a, e)
+}
+
+fun sentence_end(cs: [char], i: int) -> bool {
+    return cs[i] == '.' || cs[i] == '!' || cs[i] == '?' || cs[i] == '\n'
+}
+
+// `GetTextAtOffset`'s boundary types (0 a character, 1 and 2 a word's start
+// and end, 3 and 4 a sentence's, 5 and 6 a line's) as `unit_at`'s
+// granularity; a line taken at its start keeps its `\n`.
+fun boundary_unit(s: str, at: int, boundary: int) -> (str, int, int) {
+    let g = match boundary {
+        0 => 0
+        1 | 2 => 1
+        3 | 4 => 2
+        _ => 3
+    }
+    let (t, a, e) = unit_at(s, at, g)
+    if boundary == 5 {
+        let cs = s.chars()
+        if e < cs.len() && cs[e] == '\n' {
+            return (t + "\n", a, e + 1)
+        }
+    }
+    return (t, a, e)
+}
+
+// The unit before (`dir` -1) or after (1) the one at `at`.
+#test("ab cd ef", 4, 1, 1)[("ef", 6, 8)]
+#test("ab cd ef", 4, 1, -1)[("ab", 0, 2)]
+#test("ab", 0, 1, -1)[("", 0, 0)]
+pub fun unit_beside(s: str, at: int, boundary: int, dir: int) -> (str, int, int) {
+    let (t, a, e) = boundary_unit(s, at, boundary)
+    var p = if dir < 0 { a - 1 } else { e }
+    let n = s.chars().len()
+    // a word's neighbour across the spaces between
+    while boundary > 0 && boundary < 3 && p >= 0 && p < n && !word_char(s.chars()[p]) {
+        p += dir
+    }
+    if p < 0 {
+        return ("", 0, 0)
+    }
+    if p >= n {
+        return ("", n, n)
+    }
+    return boundary_unit(s, p, boundary)
+}
+
+// `s` with the characters `start` to `end` replaced by `came` (an edit
+// through `EditableText`, done as a whole text set: `SetText`).
+#test("abcd", 1, 3, "X")["aXd"]
+#test("ab", 2, 2, "ñ")["abñ"]
+#test("ab", 9, 1, "c")["abc"]
+pub fun spliced(s: str, start: int, end: int, came: str) -> str {
+    let cs = s.chars()
+    let a = start.clamp(0, cs.len())
+    let e = end.clamp(a, cs.len())
+    return joined(cs[:a]) + came + joined(cs[e:])
+}
+
+// ---- the tree as AT-SPI sees it ---------------------------------------------
+
+// What the bridge answers from: the latest snapshot, the window's place on
+// the screen (None: on Wayland, or not known) and whether it is active,
+// the connection's unique name, the program's name, the registry's
+// reference to the desktop, the id the registry gave the application.
+pub struct AtspiTree {
+    snap: Snapshot,
+    origin: Option<(int, int)>,
+    active: bool,
+    bus_name: str,
+    app_name: str,
+    desktop: (str, str),
+    app_id: int,
+}
+
+// A tree of the snapshot `snap` for the connection `bus_name`.
+pub fun atspi_tree(snap: Snapshot, bus_name: str, app_name: str) -> AtspiTree {
+    return AtspiTree { snap: snap, origin: None, active: true, bus_name: bus_name, app_name: app_name,
+                       desktop: ("", NULL_PATH), app_id: 0 }
+}
+
+// An empty snapshot: the window before the loop sent one.
+pub fun no_snapshot() -> Snapshot {
+    return Snapshot { title: "", width: 0.0, height: 0.0, scale: 1.0, focus: 0, nodes: [] }
+}
+
+// The object path of the element `eid` (0: the window).
+#test(12)["/org/a11y/atspi/accessible/12"]
+pub fun path_of(eid: int) -> str {
+    return f"{PREFIX}/{eid}"
+}
+
+// The element number of an object path: -1 for the application's root,
+// -2 for no element's.
+#test("/org/a11y/atspi/accessible/7")[7]
+#test("/org/a11y/atspi/accessible/root")[-1]
+#test("/org/a11y/atspi/accessible/x")[-2]
+#test("/elsewhere")[-2]
+pub fun eid_of(path: str) -> int {
+    if path == ROOT {
+        return -1
+    }
+    let Some(rest) = path.strip_prefix(PREFIX + "/") else {
+        return -2
+    }
+    if rest.len() == 0 || rest.len() > 9 {
+        return -2
+    }
+    var n = 0
+    for c in rest {
+        if c < '0' || c > '9' {
+            return -2
+        }
+        n = n * 10 + (c - '0')
+    }
+    return n
+}
+
+// What an answer asks the loop to do besides replying: an action on an
+// element (`text`: a value or a text to set).
+pub struct Answer {
+    reply: Reply,
+    act: Option<(int, AccessAction, str)>,
+}
+
+fun ok(vs: [Value]) -> Answer {
+    return Answer { reply: Reply.Return(vs), act: None }
+}
+
+fun acted(v: bool, eid: int, a: AccessAction, text: str) -> Answer {
+    return Answer { reply: Reply.Return([Value.Bool(v)]), act: Some((eid, a, text)) }
+}
+
+fun refused(name: str, text: str) -> Answer {
+    return Answer { reply: Reply.Error(name, text), act: None }
+}
+
+fun yes(v: bool) -> Answer {
+    return ok([Value.Bool(v)])
+}
+
+fun box_value(x: int, y: int, w: int, h: int) -> Value {
+    return Value.Struct([Value.Int32(x), Value.Int32(y), Value.Int32(w), Value.Int32(h)])
+}
+
+fun px(v: float, k: float) -> int {
+    return (v * k).round() as int
+}
+
+impl AtspiTree {
+    // The reference `(so)` of the element `eid` (0: the window).
+    priv fun reference(self, eid: int) -> Value {
+        return Value.Struct([Value.Str(self.bus_name), Value.Path(path_of(eid))])
+    }
+
+    priv fun root_ref(self) -> Value {
+        return Value.Struct([Value.Str(self.bus_name), Value.Path(ROOT)])
+    }
+
+    priv fun null_ref(self) -> Value {
+        return Value.Struct([Value.Str(""), Value.Path(NULL_PATH)])
+    }
+
+    // The element `eid` as the tree shows it: None for the window (0), a
+    // decoration (`Shape`) or one the snapshot hasn't.
+    priv fun element(self, eid: int) -> Option<Semantic> {
+        if eid <= 0 {
+            return None
+        }
+        return match self.snap.element(eid) {
+            Some(s) => if s.role == Role.Shape { None } else { Some(s) }
+            None => None
+        }
+    }
+
+    // Whether the path names something served: the root, the window, an
+    // element of the snapshot.
+    priv fun serves(self, eid: int) -> bool {
+        return eid == -1 || eid == 0 || self.element(eid).is_some()
+    }
+
+    // The children of `eid` (0: the window's), decorations left out.
+    priv fun kids(self, eid: int) -> [Semantic] {
+        return self.snap.nodes.filter((s) => s.parent == eid && s.role != Role.Shape)
+    }
+
+    // Where `eid` is among its parent's children (the window: 0 in the
+    // application; -1 if not found).
+    priv fun index_in_parent(self, eid: int) -> int {
+        if eid == 0 {
+            return 0
+        }
+        let Some(s) = self.element(eid) else {
+            return -1
+        }
+        let ks = self.kids(s.parent)
+        for i in 0..ks.len() {
+            if ks[i].eid == eid {
+                return i
+            }
+        }
+        return -1
+    }
+
+    // Whether the list `eid` is a tree (its rows have levels).
+    priv fun is_tree(self, eid: int) -> bool {
+        for k in self.kids(eid) {
+            if k.role == Role.Row && k.level > 0 {
+                return true
+            }
+        }
+        return false
+    }
+
+    priv fun role_of(self, s: Semantic) -> int {
+        return role_number(s.role, s.level, s.has(AccessState.Secure), s.role == Role.List && self.is_tree(s.eid))
+    }
+
+    // The element's box in window pixels.
+    priv fun window_box(self, s: Semantic) -> (int, int, int, int) {
+        let k = self.snap.scale
+        let r = s.rect
+        return (px(r.x, k), px(r.y, k), px(r.width, k), px(r.height, k))
+    }
+
+    // Whether the element's box is in the window.
+    priv fun showing(self, s: Semantic) -> bool {
+        let r = s.rect
+        return r.width > 0.0 && r.height > 0.0 && r.x < self.snap.width && r.y < self.snap.height &&
+            r.x + r.width > 0.0 && r.y + r.height > 0.0
+    }
+
+    // The box of `eid` (0: the window) in `coord` (0 the screen, 1 the
+    // window, 2 its parent): the screen's is the window's moved by the
+    // window's origin where it is known (on Wayland there are no screen
+    // coordinates: the window's then).
+    priv fun extents(self, eid: int, coord: int) -> (int, int, int, int) {
+        let k = self.snap.scale
+        var (x, y, w, h) = (0, 0, px(self.snap.width, k), px(self.snap.height, k))
+        if let Some(s) = self.element(eid) {
+            let (bx, by, bw, bh) = self.window_box(s)
+            x = bx
+            y = by
+            w = bw
+            h = bh
+            if coord == 2 {
+                if let Some(p) = self.element(s.parent) {
+                    let (qx, qy, _, _) = self.window_box(p)
+                    return (x - qx, y - qy, w, h)
+                }
+                return (x, y, w, h)
+            }
+        }
+        if coord == 0 {
+            if let Some((ox, oy)) = self.origin {
+                return (x + ox, y + oy, w, h)
+            }
+        }
+        return (x, y, w, h)
+    }
+
+    // A point in `coord` as a point of the window, in pixels.
+    priv fun window_point(self, eid: int, x: int, y: int, coord: int) -> (int, int) {
+        if coord == 0 {
+            if let Some((ox, oy)) = self.origin {
+                return (x - ox, y - oy)
+            }
+        }
+        if coord == 2 {
+            if let Some(s) = self.element(eid) {
+                if let Some(p) = self.element(s.parent) {
+                    let (qx, qy, _, _) = self.window_box(p)
+                    return (x + qx, y + qy)
+                }
+            }
+        }
+        return (x, y)
+    }
+
+    // Whether `a` is `b` or inside it (0: the window holds everything).
+    priv fun within(self, a: int, b: int) -> bool {
+        var e = a
+        var steps = 0
+        while e > 0 && steps < 10000 {
+            if e == b {
+                return true
+            }
+            e = match self.snap.element(e) {
+                Some(s) => s.parent
+                None => 0
+            }
+            steps += 1
+        }
+        return b == 0
+    }
+
+    // The topmost element inside `eid` under the window's point (`x`, `y`)
+    // in pixels (the last drawn), or None.
+    priv fun at_point(self, eid: int, x: int, y: int) -> Option<Semantic> {
+        var i = self.snap.nodes.len() - 1
+        while i >= 0 {
+            let s = self.snap.nodes[i]
+            if s.role != Role.Shape && s.eid != eid && self.within(s.eid, eid) {
+                let (bx, by, bw, bh) = self.window_box(s)
+                if x >= bx && y >= by && x < bx + bw && y < by + bh {
+                    return Some(s)
+                }
+            }
+            i -= 1
+        }
+        return None
+    }
+
+    // `GetState`'s two words of `eid`.
+    priv fun states(self, eid: int) -> [int64] {
+        let bits = if eid == 0 {
+            frame_bits(self.active)
+        } else {
+            match self.element(eid) {
+                Some(s) => state_bits(s, self.showing(s))
+                None => 0i64
+            }
+        }
+        return [bits & 4294967295i64, (bits >> 32i64) & 4294967295i64]
+    }
+
+    // The element's attributes (`GetAttributes`): the toolkit, a heading's
+    // or a tree row's level, a row's place in its list, a live region's
+    // politeness (Firefox's and Chromium's names for them).
+    priv fun attributes(self, eid: int) -> [(str, str)] {
+        var out = [("toolkit", "Myla")]
+        let Some(s) = self.element(eid) else {
+            return out
+        }
+        if s.id.len() > 0 {
+            out.push(("id", s.id))
+        }
+        if s.level > 0 {
+            out.push(("level", f"{s.level}"))
+        }
+        if s.index > 0 {
+            out.push(("posinset", f"{s.index}"))
+            out.push(("setsize", f"{s.count}"))
+        }
+        let live = match s.live {
+            Off => ""
+            Polite => "polite"
+            Assertive => "assertive"
+        }
+        if live != "" {
+            out.push(("live", live))
+            out.push(("container-live", live))
+        }
+        return out
+    }
+
+    priv fun name_of(self, eid: int) -> str {
+        if eid == -1 {
+            return self.app_name
+        }
+        if eid == 0 {
+            return self.snap.title
+        }
+        return match self.element(eid) {
+            Some(s) => s.label
+            None => ""
+        }
+    }
+
+    // A property's value (`Properties.Get`).
+    fun property(self, path: str, iface: str, name: str) -> Reply {
+        let eid = eid_of(path)
+        if !self.serves(eid) {
+            return Reply.Error(dbus.ERROR_UNKNOWN_OBJECT, f"no element at {path}")
+        }
+        let s = self.element(eid)
+        if iface == ACCESSIBLE {
+            return match name {
+                "Name" => Reply.Return([Value.Str(self.name_of(eid))])
+                "Description" => Reply.Return([Value.Str(match s { Some(x) => x.hint, None => "" })])
+                "Parent" => Reply.Return([self.parent_ref(eid)])
+                "ChildCount" => Reply.Return([Value.Int32(self.child_count(eid))])
+                "Locale" => Reply.Return([Value.Str("")])
+                "AccessibleId" => Reply.Return([Value.Str(match s { Some(x) => x.id, None => "" })])
+                "HelpText" => Reply.Return([Value.Str("")])
+                _ => Reply.Error(dbus.ERROR_UNKNOWN_PROPERTY, f"no property {name}")
+            }
+        }
+        if iface == APPLICATION {
+            return match name {
+                "ToolkitName" => Reply.Return([Value.Str("Myla")])
+                "Version" => Reply.Return([Value.Str("1")])
+                "AtspiVersion" => Reply.Return([Value.Str("2.1")])
+                "Id" => Reply.Return([Value.Int32(self.app_id)])
+                _ => Reply.Error(dbus.ERROR_UNKNOWN_PROPERTY, f"no property {name}")
+            }
+        }
+        if iface == ACTION {
+            let n = match s { Some(x) => actions_of(x).len(), None => 0 }
+            return Reply.Return([Value.Int32(n)])
+        }
+        if iface == VALUE {
+            let Some(x) = s else {
+                return Reply.Error(dbus.ERROR_UNKNOWN_INTERFACE, "the window has no value")
+            }
+            let Some(r) = x.range else {
+                return Reply.Error(dbus.ERROR_UNKNOWN_INTERFACE, f"element {eid} has no value range")
+            }
+            return match name {
+                "MinimumValue" => Reply.Return([Value.Double(r.min)])
+                "MaximumValue" => Reply.Return([Value.Double(r.max)])
+                "MinimumIncrement" => Reply.Return([Value.Double(r.step)])
+                "CurrentValue" => Reply.Return([Value.Double(r.now)])
+                "Text" => Reply.Return([Value.Str(x.value)])
+                _ => Reply.Error(dbus.ERROR_UNKNOWN_PROPERTY, f"no property {name}")
+            }
+        }
+        if iface == SELECTION {
+            return Reply.Return([Value.Int32(self.selected_kids(eid).len())])
+        }
+        if iface == TEXT {
+            let Some(x) = s else {
+                return Reply.Error(dbus.ERROR_UNKNOWN_INTERFACE, "the window has no text")
+            }
+            return match name {
+                "CharacterCount" => Reply.Return([Value.Int32(text_of(x).chars().len())])
+                "CaretOffset" => Reply.Return([Value.Int32(caret_of(x))])
+                _ => Reply.Error(dbus.ERROR_UNKNOWN_PROPERTY, f"no property {name}")
+            }
+        }
+        return Reply.Error(dbus.ERROR_UNKNOWN_INTERFACE, f"no interface {iface} at {path}")
+    }
+
+    priv fun parent_ref(self, eid: int) -> Value {
+        if eid == -1 {
+            return Value.Struct([Value.Str(self.desktop.0), Value.Path(self.desktop.1)])
+        }
+        if eid == 0 {
+            return self.root_ref()
+        }
+        return match self.element(eid) {
+            Some(s) => self.reference(s.parent)
+            None => self.null_ref()
+        }
+    }
+
+    priv fun child_count(self, eid: int) -> int {
+        if eid == -1 {
+            return 1
+        }
+        return self.kids(eid).len()
+    }
+
+    priv fun child_refs(self, eid: int) -> [Value] {
+        if eid == -1 {
+            return [self.reference(0)]
+        }
+        var out: [Value] = []
+        for k in self.kids(eid) {
+            out.push(self.reference(k.eid))
+        }
+        return out
+    }
+
+    // The items `Selection` chooses among in the list or tab list `eid`:
+    // its rows or tabs, whose nearest list or tab list it is (a tab bar's
+    // tabs sit inside its look's groups, not right under it).
+    priv fun items(self, eid: int) -> [Semantic] {
+        var out: [Semantic] = []
+        for s in self.snap.nodes {
+            if (s.role == Role.Row || s.role == Role.Tab) && self.owner(s) == eid {
+                out.push(s)
+            }
+        }
+        return out
+    }
+
+    priv fun owner(self, s: Semantic) -> int {
+        var p = s.parent
+        var steps = 0
+        while p > 0 && steps < 10000 {
+            let Some(q) = self.snap.element(p) else {
+                return 0
+            }
+            if q.role == Role.List || q.role == Role.TabList {
+                return p
+            }
+            p = q.parent
+            steps += 1
+        }
+        return 0
+    }
+
+    priv fun selected_kids(self, eid: int) -> [Semantic] {
+        return self.items(eid).filter((k) => k.has(AccessState.Selected))
+    }
+
+    priv fun interfaces(self, eid: int) -> [str] {
+        if eid == -1 {
+            return [ACCESSIBLE, APPLICATION]
+        }
+        if eid == 0 {
+            return [ACCESSIBLE, COMPONENT]
+        }
+        return match self.element(eid) {
+            Some(s) => interfaces_of(s)
+            None => []
+        }
+    }
+
+    // The answer to the method call `m` (its arguments already checked
+    // against the method's signature by std.dbus), and the action it asks
+    // the loop for.
+    fun answer(self, m: Message) -> Answer {
+        let eid = eid_of(m.path)
+        if !self.serves(eid) {
+            return refused(dbus.ERROR_UNKNOWN_OBJECT, f"no element at {m.path}")
+        }
+        let iface = m.interface
+        let has = self.interfaces(eid)
+        if iface != "" && !has.contains(iface) {
+            return refused(dbus.ERROR_UNKNOWN_INTERFACE, f"{m.path} has no {iface}")
+        }
+        let s = self.element(eid)
+        let int_arg = (i: int) => (m.arg(i).unwrap_or(Value.Int32(0)).as_int().unwrap_or(0i64)) as int
+        let member = m.member
+        if iface == ACCESSIBLE || (iface == "" && accessible_member(member)) {
+            return self.accessible(eid, member, int_arg(0))
+        }
+        if iface == APPLICATION {
+            return match member {
+                "GetLocale" => ok([Value.Str("")])
+                "GetApplicationBusAddress" => ok([Value.Str("")])
+                _ => refused(dbus.ERROR_UNKNOWN_METHOD, f"no {member}")
+            }
+        }
+        if iface == COMPONENT {
+            return self.component(eid, member, m)
+        }
+        let Some(x) = s else {
+            return refused(dbus.ERROR_UNKNOWN_METHOD, f"no {member} on the window")
+        }
+        if iface == ACTION {
+            let acts = actions_of(x)
+            let i = int_arg(0)
+            if member == "GetActions" {
+                var vs: [Value] = []
+                for a in acts {
+                    vs.push(Value.Struct([Value.Str(action_label(a)), Value.Str(action_label(a)), Value.Str("")]))
+                }
+                return ok([Value.Array("(sss)", vs)])
+            }
+            if i < 0 || i >= acts.len() {
+                return refused(dbus.ERROR_INVALID_ARGS, f"no action {i} of element {eid}")
+            }
+            return match member {
+                "GetName" | "GetLocalizedName" | "GetDescription" => ok([Value.Str(action_label(acts[i]))])
+                "GetKeyBinding" => ok([Value.Str("")])
+                "DoAction" => acted(true, eid, acts[i], "")
+                _ => refused(dbus.ERROR_UNKNOWN_METHOD, f"no {member}")
+            }
+        }
+        if iface == SELECTION {
+            let ks = self.items(eid)
+            let picked = self.selected_kids(eid)
+            let i = int_arg(0)
+            return match member {
+                "GetSelectedChild" => if i >= 0 && i < picked.len() { ok([self.reference(picked[i].eid)]) } else { ok([self.null_ref()]) }
+                "SelectChild" => {
+                    if i < 0 || i >= ks.len() {
+                        yes(false)
+                    } else if ks[i].can(AccessAction.Select) {
+                        acted(true, ks[i].eid, AccessAction.Select, "")
+                    } else if ks[i].can(AccessAction.Press) {
+                        acted(true, ks[i].eid, AccessAction.Press, "")
+                    } else {
+                        yes(false)
+                    }
+                }
+                "IsChildSelected" => yes(i >= 0 && i < ks.len() && ks[i].has(AccessState.Selected))
+                _ => yes(false)
+            }
+        }
+        if iface == TEXT {
+            return self.text(x, member, m)
+        }
+        if iface == EDITABLE_TEXT {
+            let t = text_of(x)
+            return match member {
+                "SetTextContents" => acted(true, eid, AccessAction.SetText, m.arg(0).unwrap_or(Value.Str("")).as_str().unwrap_or(""))
+                "InsertText" => {
+                    let came = chars_range(m.arg(1).unwrap_or(Value.Str("")).as_str().unwrap_or(""), 0, int_arg(2))
+                    acted(true, eid, AccessAction.SetText, spliced(t, int_arg(0), int_arg(0), came))
+                }
+                "DeleteText" | "CutText" => acted(true, eid, AccessAction.SetText, spliced(t, int_arg(0), int_arg(1), ""))
+                "CopyText" => ok([])
+                _ => yes(false)
+            }
+        }
+        return refused(dbus.ERROR_UNKNOWN_METHOD, f"no {member} of {iface}")
+    }
+
+    priv fun accessible(self, eid: int, member: str, i: int) -> Answer {
+        return match member {
+            "GetChildAtIndex" => {
+                let rs = self.child_refs(eid)
+                if i >= 0 && i < rs.len() { ok([rs[i]]) } else { ok([self.null_ref()]) }
+            }
+            "GetChildren" => ok([Value.Array("(so)", self.child_refs(eid))])
+            "GetIndexInParent" => ok([Value.Int32(if eid == -1 { -1 } else { self.index_in_parent(eid) })])
+            "GetRelationSet" => ok([Value.Array("(ua(so))", [])])
+            "GetRole" | "GetRoleName" | "GetLocalizedRoleName" => {
+                let r = if eid == -1 {
+                    ROLE_APPLICATION
+                } else if eid == 0 {
+                    ROLE_FRAME
+                } else {
+                    match self.element(eid) {
+                        Some(s) => self.role_of(s)
+                        None => 0
+                    }
+                }
+                if member == "GetRole" { ok([Value.Uint32(r as uint32)]) } else { ok([Value.Str(role_name(r))]) }
+            }
+            "GetState" => {
+                let w = self.states(eid)
+                ok([Value.Array("u", [Value.Uint32(w[0] as uint32), Value.Uint32(w[1] as uint32)])])
+            }
+            "GetAttributes" => {
+                var es: [(Value, Value)] = []
+                for (k, v) in self.attributes(eid) {
+                    es.push((Value.Str(k), Value.Str(v)))
+                }
+                ok([Value.Dict("s", "s", es)])
+            }
+            "GetApplication" => ok([self.root_ref()])
+            "GetInterfaces" => ok([dbus.strs(self.interfaces(eid))])
+            _ => refused(dbus.ERROR_UNKNOWN_METHOD, f"no {member}")
+        }
+    }
+
+    priv fun component(self, eid: int, member: str, m: Message) -> Answer {
+        let int_arg = (i: int) => (m.arg(i).unwrap_or(Value.Int32(0)).as_int().unwrap_or(0i64)) as int
+        let s = self.element(eid)
+        return match member {
+            "GetExtents" => {
+                let (x, y, w, h) = self.extents(eid, int_arg(0))
+                ok([box_value(x, y, w, h)])
+            }
+            "GetPosition" => {
+                let (x, y, _, _) = self.extents(eid, int_arg(0))
+                ok([Value.Int32(x), Value.Int32(y)])
+            }
+            "GetSize" => {
+                let (_, _, w, h) = self.extents(eid, 1)
+                ok([Value.Int32(w), Value.Int32(h)])
+            }
+            "Contains" => {
+                let (x, y) = self.window_point(eid, int_arg(0), int_arg(1), int_arg(2))
+                let (bx, by, bw, bh) = self.extents(eid, 1)
+                yes(x >= bx && y >= by && x < bx + bw && y < by + bh)
+            }
+            "GetAccessibleAtPoint" => {
+                let (x, y) = self.window_point(eid, int_arg(0), int_arg(1), int_arg(2))
+                match self.at_point(eid, x, y) {
+                    Some(hit) => ok([self.reference(hit.eid)])
+                    None => ok([self.null_ref()])
+                }
+            }
+            // AT-SPI's layers: a widget 3, a popup 5, a window 7
+            "GetLayer" => ok([Value.Uint32(if eid == 0 { 7u32 } else { 3u32 })])
+            "GetMDIZOrder" => ok([Value.Int16(0i16)])
+            "GetAlpha" => ok([Value.Double(1.0)])
+            "GrabFocus" => match s {
+                Some(x) => if x.can(AccessAction.Focus) { acted(true, eid, AccessAction.Focus, "") } else { yes(false) }
+                None => yes(false)
+            }
+            "ScrollTo" | "ScrollToPoint" => match s {
+                Some(x) => if x.can(AccessAction.ScrollIntoView) { acted(true, eid, AccessAction.ScrollIntoView, "") } else { yes(false) }
+                None => yes(false)
+            }
+            _ => yes(false)
+        }
+    }
+
+    // `Text`'s methods on the element `s` (MYLA-1586). What the snapshot
+    // doesn't give: characters' boxes (`GetCharacterExtents` and
+    // `GetRangeExtents` give the element's box), the lines a text wraps
+    // into (lines are its `\n`s), text attributes (none), setting the caret
+    // or the selection (refused).
+    priv fun text(self, s: Semantic, member: str, m: Message) -> Answer {
+        let int_arg = (i: int) => (m.arg(i).unwrap_or(Value.Int32(0)).as_int().unwrap_or(0i64)) as int
+        let t = text_of(s)
+        let n = t.chars().len()
+        let unit = (r: (str, int, int)) => ok([Value.Str(r.0), Value.Int32(r.1), Value.Int32(r.2)])
+        let no_attrs = Value.Dict("s", "s", [])
+        return match member {
+            "GetText" => ok([Value.Str(chars_range(t, int_arg(0), int_arg(1)))])
+            "GetStringAtOffset" => unit(unit_at(t, int_arg(0), int_arg(1)))
+            "GetTextAtOffset" => unit(boundary_unit(t, int_arg(0), int_arg(1)))
+            "GetTextBeforeOffset" => unit(unit_beside(t, int_arg(0), int_arg(1), -1))
+            "GetTextAfterOffset" => unit(unit_beside(t, int_arg(0), int_arg(1), 1))
+            "GetCharacterAtOffset" => {
+                let at = int_arg(0)
+                ok([Value.Int32(if at >= 0 && at < n { (t.chars()[at] as int32) } else { 0 })])
+            }
+            "GetNSelections" => ok([Value.Int32(if selection_of(s).0 != selection_of(s).1 { 1 } else { 0 })])
+            "GetSelection" => {
+                let (a, b) = selection_of(s)
+                if a != b && int_arg(0) == 0 { ok([Value.Int32(a), Value.Int32(b)]) } else { ok([Value.Int32(0), Value.Int32(0)]) }
+            }
+            "GetAttributes" | "GetAttributeRun" => ok([no_attrs, Value.Int32(0), Value.Int32(n)])
+            "GetDefaultAttributes" | "GetDefaultAttributeSet" => ok([no_attrs])
+            "GetAttributeValue" => ok([Value.Str("")])
+            "GetCharacterExtents" => {
+                // (the element's box: the snapshot has no characters' boxes)
+                let (x, y, w, h) = self.extents(s.eid, int_arg(1))
+                ok([Value.Int32(x), Value.Int32(y), Value.Int32(w), Value.Int32(h)])
+            }
+            "GetRangeExtents" => {
+                let (rx, ry, rw, rh) = self.extents(s.eid, int_arg(2))
+                ok([box_value(rx, ry, rw, rh)])
+            }
+            "GetOffsetAtPoint" => ok([Value.Int32(-1)])
+            "GetBoundedRanges" => ok([Value.Array("(iisv)", [])])
+            "ScrollSubstringTo" | "ScrollSubstringToPoint" => if s.can(AccessAction.ScrollIntoView) { acted(true, s.eid, AccessAction.ScrollIntoView, "") } else { yes(false) }
+            _ => yes(false)
+        }
+    }
+}
+
+fun accessible_member(m: str) -> bool {
+    return ["GetChildAtIndex", "GetChildren", "GetIndexInParent", "GetRelationSet", "GetRole", "GetRoleName",
+            "GetLocalizedRoleName", "GetState", "GetAttributes", "GetApplication", "GetInterfaces"].contains(m)
+}
+
+// The caret of a field or an editor in characters (`CaretOffset`), 0 for
+// none.
+fun caret_of(s: Semantic) -> int {
+    return if s.chars.1 >= 0 { s.chars.1 } else { 0 }
+}
+
+// The selection of a field or an editor in characters, ordered.
+fun selection_of(s: Semantic) -> (int, int) {
+    let (a, c) = s.chars
+    if a < 0 || c < 0 {
+        return (0, 0)
+    }
+    return (a.min(c), a.max(c))
+}
+
+// ---- the interfaces as std.dbus checks calls against them --------------------
+
+// The interfaces every element's object is exported with (one handler for
+// the tree; `GetInterfaces` says which each element has).
+pub fun atspi_interfaces() -> [Interface] {
+    let accessible = described(ACCESSIBLE,
+        [("GetChildAtIndex", "i", "(so)"), ("GetChildren", "", "a(so)"), ("GetIndexInParent", "", "i"),
+         ("GetRelationSet", "", "a(ua(so))"), ("GetRole", "", "u"), ("GetRoleName", "", "s"),
+         ("GetLocalizedRoleName", "", "s"), ("GetState", "", "au"), ("GetAttributes", "", "a{ss}"),
+         ("GetApplication", "", "(so)"), ("GetInterfaces", "", "as")],
+        [("Name", "s", false), ("Description", "s", false), ("Parent", "(so)", false), ("ChildCount", "i", false),
+         ("Locale", "s", false), ("AccessibleId", "s", false), ("HelpText", "s", false)])
+    let application = described(APPLICATION, [("GetLocale", "u", "s"), ("GetApplicationBusAddress", "", "s")],
+        [("ToolkitName", "s", false), ("Version", "s", false), ("AtspiVersion", "s", false), ("Id", "i", true)])
+    let component = described(COMPONENT,
+        [("Contains", "iiu", "b"), ("GetAccessibleAtPoint", "iiu", "(so)"), ("GetExtents", "u", "(iiii)"),
+         ("GetPosition", "u", "ii"), ("GetSize", "", "ii"), ("GetLayer", "", "u"), ("GetMDIZOrder", "", "n"),
+         ("GrabFocus", "", "b"), ("GetAlpha", "", "d"), ("SetExtents", "iiiiu", "b"), ("SetPosition", "iiu", "b"),
+         ("SetSize", "ii", "b"), ("ScrollTo", "u", "b"), ("ScrollToPoint", "uii", "b")],
+        [])
+    let action = described(ACTION,
+        [("GetDescription", "i", "s"), ("GetName", "i", "s"), ("GetLocalizedName", "i", "s"),
+         ("GetKeyBinding", "i", "s"), ("GetActions", "", "a(sss)"), ("DoAction", "i", "b")],
+        [("NActions", "i", false)])
+    let value = described(VALUE, [],
+        [("MinimumValue", "d", false), ("MaximumValue", "d", false), ("MinimumIncrement", "d", false),
+         ("CurrentValue", "d", true), ("Text", "s", false)])
+    let selection = described(SELECTION,
+        [("GetSelectedChild", "i", "(so)"), ("SelectChild", "i", "b"), ("DeselectSelectedChild", "i", "b"),
+         ("IsChildSelected", "i", "b"), ("SelectAll", "", "b"), ("ClearSelection", "", "b"), ("DeselectChild", "i", "b")],
+        [("NSelectedChildren", "i", false)])
+    let text = described(TEXT,
+        [("GetStringAtOffset", "iu", "sii"), ("GetText", "ii", "s"), ("SetCaretOffset", "i", "b"),
+         ("GetTextBeforeOffset", "iu", "sii"), ("GetTextAtOffset", "iu", "sii"), ("GetTextAfterOffset", "iu", "sii"),
+         ("GetCharacterAtOffset", "i", "i"), ("GetAttributeValue", "is", "s"), ("GetAttributes", "i", "a{ss}ii"),
+         ("GetDefaultAttributes", "", "a{ss}"), ("GetCharacterExtents", "iu", "iiii"), ("GetOffsetAtPoint", "iiu", "i"),
+         ("GetNSelections", "", "i"), ("GetSelection", "i", "ii"), ("AddSelection", "ii", "b"),
+         ("RemoveSelection", "i", "b"), ("SetSelection", "iii", "b"), ("GetRangeExtents", "iiu", "(iiii)"),
+         ("GetBoundedRanges", "iiiiuuu", "a(iisv)"), ("GetAttributeRun", "ib", "a{ss}ii"),
+         ("GetDefaultAttributeSet", "", "a{ss}"), ("ScrollSubstringTo", "iiu", "b"),
+         ("ScrollSubstringToPoint", "iiuii", "b")],
+        [("CharacterCount", "i", false), ("CaretOffset", "i", false)])
+    let editable = described(EDITABLE_TEXT,
+        [("SetTextContents", "s", "b"), ("InsertText", "isi", "b"), ("CopyText", "ii", ""), ("CutText", "ii", "b"),
+         ("DeleteText", "ii", "b"), ("PasteText", "i", "b")],
+        [])
+    return [accessible, application, component, action, value, selection, text, editable]
+}
+
+// The interface `name` with the methods `ms` (name, arguments, result) and
+// the properties `ps` (name, signature, writable).
+fun described(name: str, ms: [(str, str, str)], ps: [(str, str, bool)]) -> Interface {
+    var i = dbus.interface(name)
+    for (m, args, result) in ms {
+        i = i.method(m, args, result)
+    }
+    for (p, sig, writable) in ps {
+        i = if writable { i.writable_property(p, sig) } else { i.property(p, sig) }
+    }
+    return i
+}
+
+// ---- events (MYLA-1585, MYLA-1586) ------------------------------------------
+
+// One AT-SPI event: the object it is about, its interface
+// (`org.a11y.atspi.Event.Object`, `.Window`, `.Focus`), its member, its
+// detail, its two numbers, its value.
+#derive(Eq)
+pub struct Event {
+    path: str,
+    iface: str,
+    member: str,
+    detail: str,
+    one: int,
+    two: int,
+    value: Value,
+}
+
+impl Format for Event {
+    fun format(self, spec: str) -> str {
+        let kind = self.iface.replace("org.a11y.atspi.Event.", "").to_lower()
+        let at = if self.path == ROOT { "root" } else { f"{eid_of(self.path)}" }
+        return f"{kind}:{self.member}:{self.detail} {at} {self.one} {self.two} {self.value}"
+    }
+}
+
+// The signal of the event `e`: `(siiva{sv})`, its properties empty
+// (unverified: whether Orca needs any there).
+pub fun signal_of(e: Event) -> Message {
+    return dbus.signal(e.path, e.iface, e.member,
+                       [Value.Str(e.detail), Value.Int32(e.one), Value.Int32(e.two), Value.Variant(e.value),
+                        Value.Dict("s", "v", [])])
+}
+
+fun object_event(eid: int, member: str, detail: str, one: int, two: int, v: Value) -> Event {
+    return Event { path: path_of(eid), iface: EVENT_OBJECT, member: member, detail: detail, one: one, two: two, value: v }
+}
+
+fun zero() -> Value {
+    return Value.Int32(0)
+}
+
+// The events of an update's changes, the tree after it being `t` and the
+// one before `was` (None for the first): children added and removed (on
+// the parent, with the child's index), names, values and descriptions,
+// states, the focus, text inserted and deleted, the caret and the
+// selection, what was said, the window's title; then the window activated
+// or deactivated when that changed.
+pub fun events_of(t: AtspiTree, was: Option<AtspiTree>, changes: [Change]) -> [Event] {
+    var out: [Event] = []
+    for c in changes {
+        match c {
+            Added(s) => {
+                if s.role != Role.Shape {
+                    out.push(object_event(s.parent, "ChildrenChanged", "add", t.index_in_parent(s.eid), 0,
+                                          t.reference(s.eid)))
+                }
+            }
+            Removed(e, p) => {
+                let at = match was {
+                    Some(w) => w.index_in_parent(e)
+                    None => -1
+                }
+                out.push(object_event(p, "ChildrenChanged", "remove", at, 0, t.reference(e)))
+            }
+            Named(e, name) => {
+                out.push(object_event(e, "PropertyChange", "accessible-name", 0, 0, Value.Str(name)))
+            }
+            Valued(e, v) => {
+                let has_range = match t.element(e) {
+                    Some(s) => s.range.is_some()
+                    None => false
+                }
+                if !has_range {
+                    out.push(object_event(e, "PropertyChange", "accessible-value", 0, 0, Value.Str(v)))
+                }
+            }
+            Described(e, d) => {
+                out.push(object_event(e, "PropertyChange", "accessible-description", 0, 0, Value.Str(d)))
+            }
+            Edited(e, at, gone, came) => {
+                let secure = match t.element(e) {
+                    Some(s) => s.has(AccessState.Secure)
+                    None => false
+                }
+                let shown = (x: str) => if secure { "\u{2022}".repeat(x.chars().len()) } else { x }
+                if gone.len() > 0 {
+                    out.push(object_event(e, "TextChanged", "delete", at, gone.chars().len(), Value.Str(shown(gone))))
+                }
+                if came.len() > 0 {
+                    out.push(object_event(e, "TextChanged", "insert", at, came.chars().len(), Value.Str(shown(came))))
+                }
+            }
+            States(e, gained, lost) => {
+                for s in gained {
+                    for (name, same) in state_events(s) {
+                        out.push(object_event(e, "StateChanged", name, if same { 1 } else { 0 }, 0, zero()))
+                    }
+                }
+                for s in lost {
+                    for (name, same) in state_events(s) {
+                        out.push(object_event(e, "StateChanged", name, if same { 0 } else { 1 }, 0, zero()))
+                    }
+                }
+            }
+            Ranged(e, r) => {
+                if let Some(x) = r {
+                    out.push(object_event(e, "PropertyChange", "accessible-value", 0, 0, Value.Double(x.now)))
+                }
+            }
+            Caret(e, sel) => {
+                let before = match was {
+                    Some(w) => match w.element(e) {
+                        Some(s) => s.chars
+                        None => (-1, -1)
+                    }
+                    None => (-1, -1)
+                }
+                if sel.1 >= 0 && sel.1 != before.1 {
+                    out.push(object_event(e, "TextCaretMoved", "", sel.1, 0, zero()))
+                }
+                if sel.0 != sel.1 || before.0 != before.1 {
+                    out.push(object_event(e, "TextSelectionChanged", "", 0, 0, zero()))
+                }
+            }
+            Focus(was_at, to) => {
+                if was_at > 0 && t.element(was_at).is_some() {
+                    out.push(object_event(was_at, "StateChanged", "focused", 0, 0, zero()))
+                }
+                if to > 0 {
+                    out.push(object_event(to, "StateChanged", "focused", 1, 0, zero()))
+                    out.push(Event { path: path_of(to), iface: EVENT_FOCUS, member: "Focus", detail: "", one: 0, two: 0,
+                                     value: zero() })
+                }
+            }
+            Said(a) => {
+                let how = match a.live {
+                    Off => 0
+                    Polite => 1
+                    Assertive => 2
+                }
+                let at = if t.element(a.eid).is_some() { a.eid } else { 0 }
+                out.push(object_event(at, "Announcement", "", how, 0, Value.Str(a.text)))
+            }
+            Title(name) => {
+                out.push(object_event(0, "PropertyChange", "accessible-name", 0, 0, Value.Str(name)))
+            }
+        }
+    }
+    let before = match was {
+        Some(w) => w.active
+        None => false
+    }
+    if t.active != before {
+        let member = if t.active { "Activate" } else { "Deactivate" }
+        out.push(Event { path: path_of(0), iface: EVENT_WINDOW, member: member, detail: "", one: 0, two: 0,
+                         value: Value.Str(t.snap.title) })
+        out.push(object_event(0, "StateChanged", "active", if t.active { 1 } else { 0 }, 0, zero()))
+    }
+    return out
+}
+
+// The events a client that comes when the window is there gets once: the
+// window created, then activated, then the focus (Orca's minimum, from
+// knowledge: unverified).
+pub fun first_events(t: AtspiTree) -> [Event] {
+    var out = [Event { path: path_of(0), iface: EVENT_WINDOW, member: "Create", detail: "", one: 0, two: 0,
+                       value: Value.Str(t.snap.title) }]
+    if t.active {
+        out.push(Event { path: path_of(0), iface: EVENT_WINDOW, member: "Activate", detail: "", one: 0, two: 0,
+                         value: Value.Str(t.snap.title) })
+    }
+    if t.snap.focus > 0 && t.element(t.snap.focus).is_some() {
+        out.push(object_event(t.snap.focus, "StateChanged", "focused", 1, 0, zero()))
+    }
+    return out
+}
+
+// The tree as text, an element a line indented by its depth: its role's
+// name, its name, its states, as a client walking it sees them (for tests
+// and the documentation's dump).
+pub fun tree_dump(t: AtspiTree) -> str {
+    var lines = [f"application \"{t.app_name}\"", f"  frame \"{t.snap.title}\" [{state_names(frame_bits(t.active))}]"]
+    lines.extend(dump_kids(t, 0, 2))
+    return lines.join("\n")
+}
+
+fun dump_kids(t: AtspiTree, eid: int, depth: int) -> [str] {
+    var out: [str] = []
+    for k in t.kids(eid) {
+        let w = t.states(k.eid)
+        let bits = w[0] | (w[1] << 32i64)
+        var line = "  ".repeat(depth) + role_name(t.role_of(k))
+        if k.label.len() > 0 {
+            line = line + f" \"{k.label}\""
+        }
+        out.push(line + f" [{state_names(bits)}]")
+        out.extend(dump_kids(t, k.eid, depth + 1))
+    }
+    return out
+}
+
+// ---- the bridge -------------------------------------------------------------
+
+// Whether lib/ui starts the AT-SPI bridge by itself (D456, D490): on Linux,
+// unless `MYLA_UI_ACCESSIBILITY=off`; for a headless window only when
+// `AT_SPI_BUS_ADDRESS` names a bus (a test's), so that a test run never
+// reaches the desktop's.
+pub fun atspi_wanted(headless: bool) -> bool {
+    if TARGET != "x86_64-linux" && TARGET != "aarch64-linux" {
+        return false
+    }
+    if process.env("MYLA_UI_ACCESSIBILITY").unwrap_or("") == "off" {
+        return false
+    }
+    if headless {
+        return process.env("AT_SPI_BUS_ADDRESS").unwrap_or("").len() > 0
+    }
+    return true
+}
+
+// The bridge's state shared by the calls it answers (each a task of the
+// connection's) and the task that takes the loop's updates: the tree,
+// whether a snapshot came, whether listening was asked for.
+actor Served {
+    tree: AtspiTree,
+    have: bool,
+    asked: bool,
+}
+
+impl Served {
+    // Whether this is the first sign of a client: listening is to be asked.
+    fun ask(var self) -> bool {
+        if self.asked {
+            return false
+        }
+        self.asked = true
+        return true
+    }
+
+    fun ready(self) -> bool {
+        return self.have
+    }
+
+    fun answer(self, m: Message) -> Answer {
+        return self.tree.answer(m)
+    }
+
+    fun property(self, path: str, iface: str, name: str) -> Reply {
+        return self.tree.property(path, iface, name)
+    }
+
+    fun element(self, eid: int) -> Option<Semantic> {
+        return self.tree.element(eid)
+    }
+
+    fun set_id(var self, id: int) {
+        self.tree.app_id = id
+    }
+
+    fun set_desktop(var self, d: (str, str)) {
+        self.tree.desktop = d
+    }
+
+    // The update `u` taken: the events it makes (the first one's: the
+    // window created, activated and its focus).
+    fun take(var self, u: Update) -> [Event] {
+        var t = self.tree
+        t.snap = u.snapshot
+        t.origin = u.origin
+        t.active = u.active
+        let was = self.tree
+        let first = !self.have
+        self.tree = t
+        self.have = true
+        if first {
+            var out = first_events(t)
+            out.extend(events_of(t, Some(t), u.changes))
+            return out
+        }
+        return events_of(t, Some(was), u.changes)
+    }
+}
+
+// What starts the line on stderr, then why the bridge stopped.
+fun say(why: str) {
+    io.eprintln(ATSPI_ANNOUNCE + why)
+}
+
+// The accessibility bus's address: `AT_SPI_BUS_ADDRESS`, else what
+// `org.a11y.Bus.GetAddress` on the session bus says; None when there is
+// neither (no desktop, no at-spi2-core: the bridge then says nothing).
+// (X11's `AT_SPI_BUS` root property, libatspi's second place, isn't read:
+// a desktop with X11 has the session bus's service too.)
+async fun a11y_address() -> Option<str> {
+    let given = process.env("AT_SPI_BUS_ADDRESS").unwrap_or("")
+    if given.len() > 0 {
+        return Some(given)
+    }
+    let Ok(session) = await dbus.session(CONNECT_MS) else {
+        return None
+    }
+    async let c = session.run()
+    let r = await session.call("org.a11y.Bus", "/org/a11y/bus", "org.a11y.Bus", "GetAddress", [], CONNECT_MS)
+    await session.close()
+    let ended = await c
+    return match r {
+        Ok(vs) => if vs.len() == 1 { vs[0].as_str() } else { None }
+        Err(_) => None
+    }
+}
+
+// The program's name, as the application's: its file's, without a folder.
+fun program_name() -> str {
+    let args = process.args()
+    if args.len() == 0 {
+        return "myla"
+    }
+    let parts = args[0].split("/")
+    return parts[parts.len() - 1]
+}
+
+// The handler of every element's object.
+fun handler_of(st: Served, port: AccessPort, ready: task.Notifier) -> async (Request) -> Reply {
+    return async (req: Request) => {
+        return await serve(st, port, ready, req)
+    }
+}
+
+// Whether a request is a client's (a screen reader's, Accerciser's), which
+// turns listening on, rather than the registry's bookkeeping (the
+// application's id it sets, its toolkit it reads).
+fun from_client(req: Request) -> bool {
+    return match req {
+        Call(m) => m.interface != APPLICATION
+        Get(path, iface, name) => iface != APPLICATION
+        Set(path, iface, name, v) => iface != APPLICATION
+    }
+}
+
+// One request answered from the latest snapshot; a client's first one
+// turns listening on and waits (at most `FIRST_SNAPSHOT_MS`) for the
+// loop's first snapshot. An action is sent to the loop and answered at
+// once (AT-SPI's actions may complete later).
+async fun serve(st: Served, port: AccessPort, ready: task.Notifier, req: Request) -> Reply {
+    if from_client(req) {
+        if await st.ask() {
+            await port.listen()
+        }
+        var waited = 0
+        while !(await st.ready()) && waited < FIRST_SNAPSHOT_MS {
+            let woke = await ready.wait_timeout(20)
+            waited += 20
+        }
+    }
+    match req {
+        Call(m) => {
+            let a = await st.answer(m)
+            if let Some((eid, act, text)) = a.act {
+                await port.act(eid, act, text)
+            }
+            return a.reply
+        }
+        Get(path, iface, name) => { return await st.property(path, iface, name) }
+        Set(path, iface, name, v) => {
+            if iface == APPLICATION && name == "Id" {
+                await st.set_id(v.as_int().unwrap_or(0i64) as int)
+                return Reply.Return([])
+            }
+            let eid = eid_of(path)
+            if iface == VALUE && name == "CurrentValue" {
+                let Some(s) = await st.element(eid) else {
+                    return Reply.Error(dbus.ERROR_UNKNOWN_OBJECT, f"no element at {path}")
+                }
+                if !s.can(AccessAction.SetValue) {
+                    return Reply.Error(dbus.ERROR_PROPERTY_READ_ONLY, f"element {eid}'s value can't be set")
+                }
+                await port.act(eid, AccessAction.SetValue, f"{v.as_double().unwrap_or(0.0)}")
+                return Reply.Return([])
+            }
+            return Reply.Error(dbus.ERROR_PROPERTY_READ_ONLY, f"{iface}.{name} is read-only")
+        }
+    }
+}
+
+// The connection's task; when the bus ends it (it went away, it sent what
+// is no message), a line on stderr and no more snapshots.
+async fun run_bus(bus: Bus, port: AccessPort) {
+    match await bus.run() {
+        Ok(()) => {}
+        Err(e) => {
+            // (the run's end cancels the bridge: nothing to say then)
+            if !task.cancelled() {
+                say(f"the accessibility bus ended: {e}")
+                await port.listen(false)
+            }
+        }
+    }
+}
+
+// The registry's listeners: an event listener registered (Orca starting
+// after the program) is a client too.
+async fun watch_listeners(sub: dbus.Subscription, st: Served, port: AccessPort) {
+    while true {
+        let Some(m) = await sub.next() else {
+            return
+        }
+        if await st.ask() {
+            await port.listen()
+        }
+    }
+}
+
+// The AT-SPI2 bridge (MYLA-1585, D453): a bridge of `Options.bridge`'s
+// kind that lib/ui starts by itself (`atspi_wanted`). It finds the
+// accessibility bus, connects, serves the elements' objects, registers
+// with the registry (`Socket.Embed`), and from a client's first call (or
+// a registered event listener) on takes the loop's updates and emits their
+// events. A bus that isn't there ends it silently; one that refuses,
+// vanishes or sends what is no message, with a line on stderr; never the
+// program.
+pub async fun atspi_bridge(port: AccessPort) {
+    let Some(address) = await a11y_address() else {
+        return
+    }
+    let bus = match await dbus.connect(address, CONNECT_MS) {
+        Ok(b) => b
+        Err(e) => {
+            say(f"no accessibility bus at {address}: {e}")
+            return
+        }
+    }
+    async let conn = run_bus(bus, port)
+    let st = Served { tree: atspi_tree(no_snapshot(), bus.unique_name(), program_name()), have: false, asked: false }
+    let ready = task.notifier()
+    var going = true
+    match await bus.export_tree(PREFIX, atspi_interfaces(), handler_of(st, port, ready)) {
+        Ok(()) => {}
+        Err(e) => {
+            say(f"the elements couldn't be served: {e}")
+            going = false
+        }
+    }
+    if going {
+        // libatspi asks for a cache first; an empty one makes it ask each
+        // element (the elements change every frame)
+        let cache = described("org.a11y.atspi.Cache", [("GetItems", "", "a((so)(so)(so)iiassusau)")], [])
+        let empty = async (req: Request) => {
+            return Reply.Return([Value.Array("((so)(so)(so)iiassusau)", [])])
+        }
+        let cached = await bus.export("/org/a11y/atspi/cache", [cache], empty)
+        let me = Value.Struct([Value.Str(bus.unique_name()), Value.Path(ROOT)])
+        match await bus.call(REGISTRY, ROOT, "org.a11y.atspi.Socket", "Embed", [me], CONNECT_MS) {
+            Ok(vs) => {
+                if vs.len() == 1 {
+                    let fields = vs[0].items().unwrap_or([])
+                    if fields.len() == 2 {
+                        await st.set_desktop((fields[0].as_str().unwrap_or(""), fields[1].as_str().unwrap_or(NULL_PATH)))
+                    }
+                }
+            }
+            Err(e) => {
+                // (a bus that ended is said by `run_bus`: one line)
+                if (await bus.ended()).is_none() {
+                    say(f"the registry didn't take the application: {e}")
+                }
+                going = false
+            }
+        }
+    }
+    if going {
+        // listeners already registered (a screen reader running): a client
+        match await bus.call(REGISTRY, REGISTRY_PATH, REGISTRY, "GetRegisteredEvents", [], CONNECT_MS) {
+            Ok(vs) => {
+                let n = if vs.len() == 1 { vs[0].items().unwrap_or([]).len() } else { 0 }
+                if n > 0 && await st.ask() {
+                    await port.listen()
+                }
+            }
+            Err(_) => {}
+        }
+    }
+    if going {
+        match await bus.subscribe(dbus.rule().interface(REGISTRY).member("EventListenerRegistered")) {
+            Ok(sub) => {
+                async let watch = watch_listeners(sub, st, port)
+                await take_updates(bus, port, st, ready)
+                await close_unless_ended(bus)
+                await watch
+            }
+            Err(e) => { await take_updates(bus, port, st, ready) }
+        }
+    }
+    await close_unless_ended(bus)
+    await conn
+}
+
+// The connection closed, unless the bus already ended it: a close then
+// would make `run` say it ended by the close, and `run_bus` wouldn't say
+// why it did.
+async fun close_unless_ended(bus: Bus) {
+    if (await bus.ended()).is_none() {
+        await bus.close()
+    }
+}
+
+// The loop's updates until the run ends: each one's events emitted.
+async fun take_updates(bus: Bus, port: AccessPort, st: Served, ready: task.Notifier) {
+    while true {
+        let Some(u) = await port.next() else {
+            return
+        }
+        let evs = await st.take(u)
+        ready.notify_all()
+        for e in evs {
+            match await bus.send(signal_of(e)) {
+                Ok(_) => {}
+                Err(_) => { return }
+            }
+        }
+    }
+}
