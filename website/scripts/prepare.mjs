@@ -64,7 +64,7 @@ for (const d of DEMOS) {
     source: fs.readFileSync(path.join(REPO_ROOT, d.file), "utf8") });
 }
 fs.writeFileSync(path.join(demos, "demos.json"), JSON.stringify(shown));
-for (const f of ["window_host.mjs", "canvas.mjs", "wasi.mjs", "mem_fs.mjs"]) {
+for (const f of ["window_host.mjs", "canvas.mjs", "mirror.mjs", "wasi.mjs", "mem_fs.mjs"]) {
   fs.copyFileSync(path.join(REPO_ROOT, "tools", "wasm", f), path.join(demos, f));
 }
 

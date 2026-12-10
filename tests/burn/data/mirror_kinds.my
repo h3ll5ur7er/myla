@@ -1,0 +1,77 @@
+// The accessibility mirror's kinds of elements (tests/burn/test_window_mirror.py,
+// MYLA-1588, MYLA-1589): a heading, a field, a secure field, an editor, a
+// slider, a stepper, a picker, two progress bars, a link, a button that
+// announces, a live text and a list with a selection, in a window of 360
+// by 640 points. Built for wasm32-wasi and run in a page, and natively with
+// its window headless for its tree (`show`).
+
+import ui
+from ui import Model, Context, Job, View, vstack, hstack, text, button, text_field, secure_field, slider, stepper, picker, progress, progress_indeterminate, link, list, text_editor, options, run_with
+
+enum Msg { Name(str), Secret(str), Notes(str), Level(float), Count(int), Size(str), Pick(str), Save }
+
+struct Kinds {
+    name: str,
+    secret: str,
+    notes: str,
+    level: float,
+    count: int,
+    size: str,
+    picked: str,
+    saved: int,
+}
+
+impl Model<Msg, ()> for Kinds {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Name(s) => { self.name = s }
+            Secret(s) => { self.secret = s }
+            Notes(s) => { self.notes = s }
+            Level(x) => { self.level = x }
+            Count(n) => { self.count = n }
+            Size(s) => { self.size = s }
+            Pick(s) => { self.picked = s }
+            Save => {
+                self.saved += 1
+                return [cx.announce("Saved")]
+            }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 8, alignment: .Leading) {
+            text("Kinds").font(.Title).accessibility_heading(1)
+            text_field("Name", cx.bind(self.name, Msg.Name)).id("name")
+            secure_field("Password", cx.bind(self.secret, Msg.Secret)).id("secret")
+            text_editor(cx.bind(self.notes, Msg.Notes), placeholder: "Notes").id("notes").frame(height: 60)
+            slider(cx.bind(self.level, Msg.Level), min: 0.0, max: 10.0).id("level")
+            stepper("Count", cx.bind(self.count, Msg.Count), min: 0, max: 5).id("count")
+            picker("Size", cx.bind(self.size, Msg.Size), ["S", "M", "L"]) { (s) => s }
+            progress(0.25, label: "Upload")
+            progress_indeterminate(label: "Sync")
+            hstack(spacing: 8) {
+                button("Save", cx.send(.Save)).id("save")
+                link("Help", cx.send(.Save))
+            }
+            text(f"{self.saved} saved").live().id("saved")
+            list(["a", "b", "c"], (s) => s) { (s) => text(f"Row {s}") }
+                .row_height(20)
+                .selection(cx.bind(self.picked, Msg.Pick))
+                .id("rows")
+                .frame(height: 70)
+        }
+        .padding(12)
+        .frame(max_width: ui.INFINITY, max_height: ui.INFINITY, alignment: .TopLeading)
+    }
+}
+
+#main
+async fun main() {
+    let k = Kinds { name: "", secret: "", notes: "", level: 2.0, count: 1, size: "M", picked: "", saved: 0 }
+    let first: [Msg] = []
+    match await run_with(k, (), options().title("Kinds").size(360, 640), first) {
+        Ok(end) => print(f"ended: {end.name}|{end.notes}|{end.saved}")
+        Err(e) => print(f"no window: {e}")
+    }
+}

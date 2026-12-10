@@ -34,10 +34,12 @@ const W_MEMORY_GROW: int32 = 22
 // numbered from W_WINDOW_FIRST in std.platform, each one's parameters (all
 // i32) and an errno back, as WASI's give. A module imports them only when
 // its program opens a window (std.platform's `window_open` reached), so a
-// program without one asks its host for nothing more than WASI.
+// program without one asks its host for nothing more than WASI. `access`
+// serves the page's accessibility mirror (MYLA-1588, D455).
 fun window_calls() -> [(str, str)] {
     return [("open", "iii"), ("size", "i"), ("present", "iiiiiii"), ("take", "iii"), ("title", "ii"), ("frame", ""),
-        ("cursor", "i"), ("clipboard_set", "ii"), ("clipboard_get", "iii"), ("grab", "iii"), ("close", "")]
+        ("cursor", "i"), ("clipboard_set", "ii"), ("clipboard_get", "iii"), ("grab", "iii"), ("close", ""),
+        ("access", "iiiii")]
 }
 
 const W_WINDOW_FIRST: int32 = 32

@@ -141,6 +141,45 @@ pub fun char_text(cp: int) -> Option<str> {
     return Some(f"{(cp as char)}")
 }
 
+// The page's accessibility mirror (MYLA-1588, D455): invisible elements
+// the host keeps over the canvas for assistive technology, from what a
+// program sends it (lib/ui's snapshot of its semantic tree, encoded), and
+// the actions a screen reader did to them, as text, for the program to
+// take. Its descriptor is ready, for the poller, while actions wait.
+pub struct Mirror {
+    fd: int64,
+}
+
+// The mirror of the page's window, once it is open: the cause where the
+// host has none (UNSUPPORTED off wasm32, on a host without a mirror).
+pub fun mirror() -> Result<Mirror, int64> {
+    let (r, fd, _) = os.window_access("", false)
+    if r < 0 {
+        return Err(-r)
+    }
+    return Ok(Mirror { fd: fd })
+}
+
+impl Mirror {
+    // `text` given to the mirror: 0, or minus a cause.
+    fun send(self, text: str) -> int64 {
+        let (r, _, _) = os.window_access(text, false)
+        return r
+    }
+
+    // The actions the mirror's elements were given since the last take,
+    // as the host wrote them ("" for none).
+    fun take(self) -> str {
+        let (r, _, text) = os.window_access("", true)
+        return text
+    }
+
+    // The task suspended until actions wait.
+    async fun wait(self) {
+        await __wait_readable(self.fd as int32)
+    }
+}
+
 // A window in a page: its descriptor (0 once closed), which is also its
 // record in std.platform.
 pub struct Page {

@@ -23,7 +23,7 @@
 <main>
   <h1 id="heading">A Myla window in a page</h1>
   <p>A program built with <code>myla build --target wasm32-wasi</code> that opens a <code>std.window</code>, here on a canvas
-  (<code>tools/wasm/window_host.mjs</code>). Query: <code>?wasm=counter.wasm&amp;args=show&amp;fill=1</code>.</p>
+  (<code>tools/wasm/window_host.mjs</code>). Query: <code>?wasm=counter.wasm&amp;args=show&amp;fill=1</code> (<code>&amp;mirror=0</code>: no accessibility mirror).</p>
   <div id="frame"><canvas id="canvas"></canvas></div>
   <div id="status"></div>
 </main>
@@ -45,7 +45,7 @@
     const started = performance.now();
     try {
       const run = await runWindowProgram(document.getElementById("canvas"), fetch(q.get("wasm") ?? "counter.wasm"),
-        { args, fill, stdout: log, stderr: log });
+        { args, fill, mirror: q.get("mirror") !== "0", stdout: log, stderr: log });
       window.windowHost = run.host;
       window.windowState = "running";
       window.windowStarted = started;

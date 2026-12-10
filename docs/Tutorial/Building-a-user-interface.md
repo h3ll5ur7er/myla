@@ -783,6 +783,8 @@ async fun main() {
 
 The first button is found: a screen reader would say only "button". `app.audit()` in a project's own tests keeps it from coming back; `ui.launch`'s `RemoteApp` has `audit()` too.
 
+The same tree reaches a screen reader without any code of the program's. Built for the browser (`--target wasm32-wasi`, on a page through `tools/wasm/window_host.mjs`, as the website's demos are), a window is a canvas, and lib/ui keeps invisible elements over it, one for each element of the tree, with its role, name and states, where the canvas draws it: the browser hands them to the system's screen reader, a text field is a real input field, and what the screen reader does to an element (press it, focus it, type into it) comes back to the program as the keyboard's would ([[Architecture/UI#the-browsers-mirror]]). So a name given with `.accessibility_label` is what a visitor of the page hears too. On Linux and Windows the system's own interfaces are next ([[Project/Proposals/Accessibility]]).
+
 ## Running it
 
 To open a window, `main` calls `ui.run(model, deps)`, or `ui.run_with(model, deps, options, first)` to set the title, the size, the theme and the font:

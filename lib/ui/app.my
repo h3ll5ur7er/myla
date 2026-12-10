@@ -28,6 +28,7 @@ from .scroll import Blit, scroll_damage, scroll_world
 import .automation as automation
 import .record as record
 from .access import AccessHub, AccessPort, no_hub, bridges_off
+from .mirror import with_mirror
 
 // What reaches the UI task: a message, or the end of a job (internal).
 pub enum Input<M> {
@@ -799,9 +800,10 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
     // the session written as requests by query, when MYLA_UI_RECORD_REQUESTS
     // names a file (MYLA-1556)
     var scribe = record.scribe_from_env()
-    // the accessibility bridges, each a task with its port (MYLA-1583)
+    // the accessibility bridges, each a task with its port (MYLA-1583); a
+    // page's mirror among them (MYLA-1588)
     if !bridges_off() {
-        for b in rt.bridges {
+        for b in with_mirror(rt.bridges, w) {
             let port = rt.bridge(Some(w.waker()))
             if b.1 {
                 rt.listen_from_start()

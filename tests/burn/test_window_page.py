@@ -179,7 +179,7 @@ class Imports(unittest.TestCase):
         got = self.imports(PROGRAM)
         self.assertEqual([i for i in got if not i.startswith("wasi_snapshot_preview1.")],
                          ["myla_window." + n for n in ("open", "size", "present", "take", "title", "frame", "cursor",
-                                                       "clipboard_set", "clipboard_get", "grab", "close")])
+                                                       "clipboard_set", "clipboard_get", "grab", "close", "access")])
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
@@ -277,7 +277,7 @@ def _have_playwright() -> bool:
 # their pictures at scale 1): the counter's "+", the settings' name field
 # and its dark-mode toggle.
 POINTS = {"plus": [143, 88], "name": [200, 116], "toggle": [305, 212]}
-PAGE_FILES = ("window.html", "window_host.mjs", "canvas.mjs", "wasi.mjs", "mem_fs.mjs")
+PAGE_FILES = ("window.html", "window_host.mjs", "canvas.mjs", "mirror.mjs", "wasi.mjs", "mem_fs.mjs")
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)

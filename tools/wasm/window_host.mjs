@@ -21,15 +21,19 @@
 // its pixels the program's picture (`putImageData`; CSS shows it at the
 // size asked for, or the container's with `fill`), the device pixel ratio
 // its scale, a ResizeObserver its resizes, pointer events (captured while a
-// button is down), the wheel in notches, keys by their DOM `key` from a
-// hidden <textarea> that also takes the text typed (composition and dead
-// keys included), focus, `requestAnimationFrame` for frames, CSS cursors,
-// `navigator.clipboard` where the browser allows it (ENOTSUP where not:
-// std.window's `Unsupported`), the document's title.
+// button is down), the wheel in notches, keys by their DOM `key` and the
+// text typed (composition and dead keys included), focus,
+// `requestAnimationFrame` for frames, CSS cursors, `navigator.clipboard`
+// where the browser allows it (ENOTSUP where not: std.window's
+// `Unsupported`), the document's title; and the accessibility mirror over
+// the canvas (mirror.mjs, MYLA-1588: `mirror: false` keeps none), whose
+// elements then take the keys, the text and the focus, else a hidden
+// <textarea> does.
 
 import { Wasi } from "./wasi.mjs";
 import { MemFs } from "./mem_fs.mjs";
 import { WindowImports, KIND, keyCode, mods, ENOTSUP } from "./canvas.mjs";
+import { PageMirror } from "./mirror.mjs";
 
 // Whether this browser can run a window program: JSPI's two functions.
 export function canRunWindows() {
@@ -42,12 +46,23 @@ export function canRunWindows() {
 const CAPTURED = new Set(["Tab", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp",
   "PageDown", "Enter", "Escape", " ", "Delete"]);
 
+// Whether a key press types its `key` as text: one character, with no
+// control or command key (AltGr's, which browsers report as Control and
+// Alt, does type).
+function typesText(e) {
+  if ([...e.key].length !== 1 || CAPTURED.has(e.key)) return false;
+  return !(e.ctrlKey || e.metaKey) || (e.getModifierState && e.getModifierState("AltGraph"));
+}
+
 export class PageCanvas extends WindowImports {
   // `canvas`: the element; `fill`: its CSS size its container's (else the
   // size the program asks for); `title`: whether the program's title is
   // the document's.
-  constructor(canvas, { fill = false, title = true } = {}) {
+  // `mirror`: an accessibility mirror kept over the canvas (MYLA-1588).
+  constructor(canvas, { fill = false, title = true, mirror = true } = {}) {
     super();
+    this.wantsMirror = mirror;
+    this.hasFocus = false;
     this.canvas = canvas;
     this.fill = fill;
     this.setsTitle = title;
@@ -99,46 +114,84 @@ export class PageCanvas extends WindowImports {
     return [pw, ph, this.ratio()];
   }
 
-  // The DOM's events as the program's.
+  // The DOM's events as the program's. The keys and the keyboard's focus
+  // are taken from the accessibility mirror (mirror.mjs, MYLA-1588) where
+  // the page keeps one: its element of lib/ui's focus has the DOM's focus,
+  // its fields' <input>s take the text typed; else from a hidden
+  // <textarea> over the canvas, as before the mirror.
   listen() {
     const c = this.canvas;
-    // the keyboard and the text: a <textarea> over the canvas, transparent
-    const input = document.createElement("textarea");
-    input.setAttribute("aria-label", "the window's keyboard input");
-    input.setAttribute("autocapitalize", "off");
-    input.setAttribute("autocomplete", "off");
-    input.setAttribute("spellcheck", "false");
-    Object.assign(input.style, { position: "absolute", opacity: "0", width: "1px", height: "1px", padding: "0",
-      border: "0", resize: "none", overflow: "hidden", pointerEvents: "none", left: "0", top: "0" });
-    c.insertAdjacentElement("afterend", input);
-    this.input = input;
-    this.cleanups.push(() => input.remove());
     const parent = c.parentElement;
     if (parent && getComputedStyle(parent).position === "static") parent.style.position = "relative";
+    let keys;
+    if (this.wantsMirror) {
+      this.mirror = new PageMirror(this, c);
+      this.cleanups.push(() => this.mirror.close());
+      keys = this.mirror.root;
+    } else {
+      // the keyboard and the text: a <textarea> over the canvas, transparent
+      const input = document.createElement("textarea");
+      input.setAttribute("aria-label", "the window's keyboard input");
+      input.setAttribute("autocapitalize", "off");
+      input.setAttribute("autocomplete", "off");
+      input.setAttribute("spellcheck", "false");
+      Object.assign(input.style, { position: "absolute", opacity: "0", width: "1px", height: "1px", padding: "0",
+        border: "0", resize: "none", overflow: "hidden", pointerEvents: "none", left: "0", top: "0" });
+      c.insertAdjacentElement("afterend", input);
+      this.input = input;
+      this.cleanups.push(() => input.remove());
+      keys = input;
+    }
 
-    this.on(input, "keydown", (e) => {
+    this.on(keys, "keydown", (e) => {
       if (e.isComposing || e.key === "Process") return;
       this.push([KIND.KEY, keyCode(e.key, e.keyCode), mods(e), 1]);
       if (CAPTURED.has(e.key) || /^F[0-9]+$/.test(e.key)) e.preventDefault();
+      // a mirror's element that isn't a field takes no text of its own: the
+      // key's character is the text the hidden <textarea> would have taken
+      else if (this.mirror && e.target.tagName === "DIV" && typesText(e)) this.typed(e.key);
     });
-    this.on(input, "keyup", (e) => {
+    this.on(keys, "keyup", (e) => {
       if (e.isComposing || e.key === "Process") return;
       this.push([KIND.KEY, keyCode(e.key, e.keyCode), mods(e), 0]);
     });
-    this.on(input, "compositionstart", () => { this.composing = true; });
-    this.on(input, "compositionend", (e) => {
-      this.composing = false;
-      this.typed(e.data || "");
-    });
-    this.on(input, "input", (e) => {
-      if (this.composing || e.isComposing) return;
-      if (e.inputType === "insertText" || e.inputType === "insertReplacementText" || e.inputType === "insertFromPaste") {
-        this.typed(e.data ?? input.value);
-      }
-      input.value = "";
-    });
-    this.on(input, "focus", () => this.push([KIND.FOCUS, 1, 0, 0]));
-    this.on(input, "blur", () => this.push([KIND.FOCUS, 0, 0, 0]));
+    if (this.mirror) {
+      // the window has the keyboard while the mirror has the DOM's focus;
+      // the focus moving inside it is lib/ui's focus moving, not the window's
+      this.on(keys, "focusin", (e) => {
+        if (this.hasFocus) return;
+        this.hasFocus = true;
+        this.push([KIND.FOCUS, 1, 0, 0]);
+        if (e.target === keys) this.mirror.follow();
+      });
+      this.on(keys, "focusout", (e) => {
+        if (this.mirror.contains(e.relatedTarget)) return;
+        this.hasFocus = false;
+        this.push([KIND.FOCUS, 0, 0, 0]);
+      });
+    } else {
+      const input = keys;
+      this.on(input, "compositionstart", () => { this.composing = true; });
+      this.on(input, "compositionend", (e) => {
+        this.composing = false;
+        this.typed(e.data || "");
+      });
+      this.on(input, "input", (e) => {
+        if (this.composing || e.isComposing) return;
+        if (e.inputType === "insertText" || e.inputType === "insertReplacementText" || e.inputType === "insertFromPaste") {
+          this.typed(e.data ?? input.value);
+        }
+        input.value = "";
+      });
+      this.on(input, "focus", () => {
+        this.hasFocus = true;
+        this.push([KIND.FOCUS, 1, 0, 0]);
+      });
+      this.on(input, "blur", () => {
+        this.hasFocus = false;
+        this.push([KIND.FOCUS, 0, 0, 0]);
+      });
+    }
 
     // the pointer, in the canvas's pixels (times 8)
     const at = (e) => {
@@ -157,7 +210,11 @@ export class PageCanvas extends WindowImports {
       this.push([KIND.MOVE, x, y, 0]);
       this.push([KIND.BUTTON, (e.button + 1) | 256, x, y]);
       // the keyboard follows the click, without scrolling the page
-      if (document.activeElement !== input) input.focus({ preventScroll: true });
+      if (this.mirror) {
+        if (!this.mirror.contains(document.activeElement)) this.mirror.focusEl(this.mirror.keyTarget());
+      } else if (document.activeElement !== this.input) {
+        this.input.focus({ preventScroll: true });
+      }
       e.preventDefault();
     });
     this.on(c, "pointerup", (e) => {
@@ -191,6 +248,7 @@ export class PageCanvas extends WindowImports {
         this.reportedRatio = ratio;
         this.resized(pw, ph, ratio);
       }
+      if (this.mirror) this.mirror.layout();
     };
     const observer = new ResizeObserver(report);
     observer.observe(c);
@@ -292,12 +350,13 @@ export class PageCanvas extends WindowImports {
 // The program of `source` (a Response, the bytes, or a compiled Module)
 // run with a window on `canvas`: `args` its arguments after its name,
 // `files` the files it sees (a MemFs's: `{"path": text or bytes}`), `stdout`
-// and `stderr` given what it writes. Gives `{ host, exit }`: the canvas's
+// and `stderr` given what it writes, `mirror` whether the page keeps an
+// accessibility mirror over the canvas. Gives `{ host, exit }`: the canvas's
 // host and a promise of the exit code (a trap is a runtime error on
 // stderr and 1, as myla.mjs has it). Throws where `canRunWindows()` is
 // false.
 export async function runWindowProgram(canvas, source, { args = [], files = {}, env = {}, fill = false, title = true,
-  stdout = () => {}, stderr = () => {} } = {}) {
+  mirror = true, stdout = () => {}, stderr = () => {} } = {}) {
   if (!canRunWindows()) throw new Error("this browser can't run a window program: it has no WebAssembly JSPI");
   let module = await source;
   if (typeof Response !== "undefined" && module instanceof Response) module = await WebAssembly.compileStreaming(module);
@@ -305,7 +364,7 @@ export async function runWindowProgram(canvas, source, { args = [], files = {}, 
   const dec = new TextDecoder();
   const wasi = new Wasi({ args: ["program", ...args], env: { PWD: "/", ...env }, fs: new MemFs(files), jspi: true,
     stdin: () => 0, stdout: (u8) => stdout(dec.decode(u8)), stderr: (u8) => stderr(dec.decode(u8)) });
-  const host = new PageCanvas(canvas, { fill, title }).attach(wasi);
+  const host = new PageCanvas(canvas, { fill, title, mirror }).attach(wasi);
   const instance = await WebAssembly.instantiate(module, { ...wasi.imports(), ...host.imports() });
   const exit = wasi.startAsync(instance).catch((e) => {
     if (!(e instanceof WebAssembly.RuntimeError || e instanceof RangeError)) throw e;
