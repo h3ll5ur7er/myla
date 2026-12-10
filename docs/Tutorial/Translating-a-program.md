@@ -1,0 +1,144 @@
+# Translating a program
+
+A program that speaks more than one language keeps its texts out of its code: in **catalogs**, one file a locale, which translators edit. Myla checks them against each other and turns them into ordinary functions, so the compiler checks every use (D480 to D484). This chapter walks through the example `examples/i18n_cli/`, a command-line program in British English, American English and Swiss German; the same works in a program with a window. The reference is [[Language/Standard-library/I18n]] and [[Architecture/Project-tool#message-catalogs-myla-i18n]].
+
+[TOC]
+
+## 1. Say where the catalogs are
+
+A project names its catalogs in `myla.toml`; every key has a default, so `[i18n]` alone is enough:
+
+```toml
+[package]
+name = "i18n_cli"
+version = "0.1.0"
+
+[i18n]
+reference = "en-GB"     # the locale whose catalog defines the messages
+locales = "locales"     # one <tag>.ftl per locale
+module = "src/msg.my"   # what `myla i18n gen` writes
+```
+
+## 2. Write the reference catalog
+
+`locales/en-GB.ftl` declares every message. The syntax is Fluent's (translators' tools read it): `id = text`, `{ $name }` for an argument, and a select for what changes with a number or a word. The comment above a message is for the translator; its `Variables:` lines give the arguments' types, which become the function's parameters:
+
+```text
+# The button that closes a dialog and changes nothing.
+cancel = Cancel
+
+# Shown after files were deleted.
+# Variables:
+#   $n (int) - how many files were deleted
+files_deleted = { $n ->
+    [0] No files deleted
+    [one] One file deleted
+   *[other] { $n } files deleted
+}
+
+# Variables:
+#   $name (str) - who invited the reader
+#   $gender (str) - "female", "male" or anything else
+invited = { $gender ->
+    [female] { $name } invited you to her party
+    [male] { $name } invited you to his party
+   *[other] { $name } invited you to their party
+}
+```
+
+`[0]` is the exact number 0, `[one]` the plural category CLDR gives 1 in English, and `*[other]` the default, which every select must have. `{ NUMBER($size, maximumFractionDigits: 1) }` and `{ DATETIME($when, dateStyle: "long") }` format by the reader's locale.
+
+## 3. Generate the module
+
+```sh
+myla i18n gen
+```
+
+writes `src/msg.my`: a function per message that returns a `Message` (a value: its key and its arguments, not yet text), and `catalog(tag)`, which gives the catalog that turns messages into text for a locale. Commit it beside the catalogs; it is ordinary Myla, so the editor finds `msg.files_deleted` and shows its texts.
+
+```myla fragment
+// src/msg.my, as `myla i18n gen` writes it (cut)
+// Shown after files were deleted.
+// en-GB: {$n -> [0] No files deleted [one] One file deleted *[other] {$n} files deleted}
+// de-CH: {$n -> [0] Keine Dateien gelöscht [one] Eine Datei gelöscht *[other] {$n} Dateien gelöscht}
+pub fun files_deleted(n: int) -> Message {
+    return Message { domain: DOMAIN, key: "files_deleted", args: [("n", Arg.Int(n as int64))] }
+}
+```
+
+## 4. Use the messages
+
+The program gets a catalog once, for the locale it was asked for or the system's (`LANG`, `LANGUAGE`, Windows' languages; `MYLA_LOCALE` over them), and asks it for text where it prints:
+
+```myla fragment
+import std.process as process
+import std.i18n as i18n
+import msg
+
+fun main() {
+    let cat = msg.catalog_for(i18n.system_locales())
+    print(cat.text(msg.cancel()))
+    for n in [0, 1, 2, 1234] {
+        print(cat.text(msg.files_deleted(n)))
+    }
+    print(cat.text(msg.invited("Alex", "female")))
+    print(i18n.number(1234567.891, cat.locale()))
+}
+```
+
+`msg.files_deleted("x")`, `msg.files_deleted()` and a misspelt `msg.file_deleted(n)` don't compile. Numbers, dates, lists and relative times without a message are formatted by the locale's data directly: `i18n.number`, `i18n.date`, `i18n.list`, `i18n.relative`.
+
+## 5. Add a locale
+
+A translator copies the reference and translates it, `locales/de-CH.ftl`:
+
+```text
+cancel = Abbrechen
+
+files_deleted = { $n ->
+    [0] Keine Dateien gelöscht
+    [one] Eine Datei gelöscht
+   *[other] { $n } Dateien gelöscht
+}
+
+invited = { $gender ->
+    [female] { $name } hat dich zu ihrer Party eingeladen
+    [male] { $name } hat dich zu seiner Party eingeladen
+   *[other] { $name } hat dich zur Party eingeladen
+}
+```
+
+A locale translates what it needs: `locales/en-US.ftl` of the example holds only `colour_scheme = Color scheme` and its own `language`, and takes the rest from en-GB (with American dates). Then `myla i18n gen` again, and the program speaks Swiss German:
+
+```text
+$ myla run -- --locale de-CH
+Deutsch (de-CH)
+Abbrechen | Farbschema
+Keine Dateien gelöscht; Eine Datei gelöscht; 2 Dateien gelöscht; 1'234 Dateien gelöscht
+Alex hat dich zu ihrer Party eingeladen; Sam hat dich zur Party eingeladen
+Bericht der Dateien vom 25. Dezember 2026 um 21:30: 1'234.6 MB, 3. Platz
+1'234'567.891 | 26% | CHF-1'234.50
+Freitag, 25. Dezember 2026 | 25.12.26 | 21:30
+Alex, Sam und Kim | vor 3 Tagen | morgen
+```
+
+`--locale qps` shows the pseudo-locale: every text accented, longer and in brackets (`[Çáñçéĺ···]`), so that a text that isn't a message, or one that doesn't fit, shows before anyone translates.
+
+## 6. Check the catalogs
+
+```sh
+myla i18n check
+```
+
+compares every locale with the reference and the module with the catalogs. A mistake is an error with its line and how to fix it; a missing translation is a warning. On a broken German catalog (`tests/i18n/errors/broken_locale/`, its messages cut to five):
+
+```text
+error: locales/de-CH.ftl:1: 'cancel' has no argument $count (it has none)
+warning: locales/de-CH.ftl:5: 'files_deleted': [few] is no plural category of 'de-CH' and is never chosen
+error: locales/de-CH.ftl:9:11: a select needs exactly one default variant, *[other] …; it has none
+error: locales/de-CH.ftl:16: 'titel' is no message of the reference locale (en-GB.ftl); remove it or add it there (did you mean 'title'?)
+warning: locales/de-CH.ftl: 'title' isn't translated; 'de-CH' shows the reference's text
+…
+```
+
+`myla test` runs the check in a project with `[i18n]`, so a broken translation or a module someone forgot to regenerate fails the tests, and CI with them.

@@ -17,7 +17,9 @@
 // runs it, `myla interp [args...]` interprets it, `myla test` and
 // `myla check` take every file under `src/`; and `myla new <name>` creates a
 // project, `myla clean [--deps]` removes `build/` (and `.myla/`), `myla fetch
-// [--update]` resolves the Git dependencies and writes `myla.lock` (MYLA-95).
+// [--update]` resolves the Git dependencies and writes `myla.lock` (MYLA-95);
+// `myla i18n check|gen` checks the message catalogs and writes their module
+// (i18n_cmd.my, MYLA-1634).
 //
 // The options, before or after the file: `--stdlib <dir>`, `--package
 // name=dir` (repeatable), a dependency whose modules `import name…` finds in
@@ -43,6 +45,7 @@ from .run_cmd import cmd_run, user_cache_root
 from .preview_cmd import cmd_preview
 from .interp import TestOptions, all_tests, DEFAULT_TIMEOUT
 from .project import dir_package, program_name
+from .i18n_cmd import cmd_i18n
 from .project_cmd import project_build, project_run, project_interp, project_test, project_check, project_clean, project_new, project_fetch, ends_with
 
 // The usage text, a line each (MYLA-178: `--help` prints it on stdout).
@@ -75,6 +78,9 @@ fun usage_lines() -> [str] {
         "  check [options]                      type-check every file under src/",
         "  clean [--deps]                       remove build/ (--deps: and the fetched dependencies, .myla/)",
         "  fetch [--update]                     resolve the Git dependencies, check them out and write myla.lock",
+        "  i18n  check|gen [--locales <dir>] [--reference <tag>] [--module <file.my>] [--domain <name>]  the message",
+        "                                       catalogs (myla.toml's [i18n]): check them against the reference's, or",
+        "                                       write their typed module",
         "options:",
         "  --stdlib <dir>        the directory holding std/ (default: $MYLA_STDLIB, else the standard library built into myla)",
         "  --package <name=dir>  a dependency: imports of <name> resolve in <dir> (repeatable); --package <dir>: named by",
@@ -232,7 +238,7 @@ fun main() {
         for l in usage_lines() { println(l) }
         exit(0)
     }
-    let known = ["run", "interp", "test", "build", "check", "repl", "preview", "new", "clean", "fetch"]
+    let known = ["run", "interp", "test", "build", "check", "repl", "preview", "new", "clean", "fetch", "i18n"]
     var ok = false
     for k in known { if k == cmd { ok = true } }
     if !ok {
@@ -246,6 +252,8 @@ fun main() {
     // zeroed whole, with an occasional stall (`run` asks for them once it
     // builds, run_cmd.my)
     if cmd == "check" || cmd == "build" { heap_huge_pages() }
+    // the catalogs' command takes its own arguments (MYLA-1634)
+    if cmd == "i18n" { exit(cmd_i18n(argv[2:])) }
     var cl = CommandLine { file: "", opts: load_options(""), output: "", debug: false, checked: false, target: host(), deps: false, update: false, name: "", lib: false, tests: all_tests(), native: false, font: "", rest: [] }
     match parse_command_line(argv) {
         Ok(c) => { cl = c },

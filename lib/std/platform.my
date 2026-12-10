@@ -1221,6 +1221,13 @@ pub fun uid() -> int64 {
     return sys(SYS_GETUID, 0, 0, 0)
 }
 
+// The user's languages beyond the environment's variables, for std.i18n's
+// `system_locales` (MYLA-1638): none on Linux, where `LANGUAGE`, `LC_ALL`,
+// `LC_MESSAGES` and `LANG` say it all.
+pub fun locale_names() -> [str] {
+    return []
+}
+
 // --- sockets (MYLA-346) ----------------------------------------------------------
 // What std.net needs, over the BSD socket calls. A socket is a handle (here
 // a descriptor) that only these functions take: data is sent and received

@@ -1,0 +1,12 @@
+[package]
+name = "i18n_cli"
+version = "0.1.0"
+description = "A command-line program in three locales: catalogs, the generated module, formatting"
+
+# The message catalogs (MYLA-1634): `myla i18n gen` writes src/msg.my from
+# locales/*.ftl, `myla i18n check` and `myla test` check them.
+[i18n]
+reference = "en-GB"
+locales = "locales"
+module = "src/msg.my"
+domain = "i18n_cli"

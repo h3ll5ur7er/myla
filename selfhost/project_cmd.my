@@ -24,6 +24,7 @@ from .run_cmd import cmd_run
 from .test_programs import test_program_of, test_program_report
 from .project import find_manifest, loader_packages, relative_path, parent_dir, name_error, Project, Package, Source
 from .fetch import checked_out_project, fetch
+from .i18n_cmd import check_project
 
 // The project found from the working directory `cwd`.
 struct Here { cwd: str, project: Project }
@@ -177,6 +178,21 @@ pub fun project_test(base: LoadOptions, sel: TestOptions, native: bool, target: 
     var files = 0
     var broken = 0
     var programs: [str] = []
+    if sel.only == "" && !sel.list {
+        // the message catalogs, where the project has them (MYLA-1634, D482)
+        match check_project(h.project.manifest) {
+            Some(status) => {
+                if !write_report("== myla i18n check\n") { return 1 }
+                total = total + 1
+                files = files + 1
+                if status == 0 {
+                    passed = passed + 1
+                    if !write_report("PASS  the catalogs\n") { return 1 }
+                } else if !write_report("FAIL  the catalogs (above)\n") { return 1 }
+            },
+            None => {},
+        }
+    }
     var sources = source_files(h.project.root.dir + "/src")
     for path in source_files(tests_dir) {
         let text = match read_to_string(path) { Ok(t) => t, Err(e) => "" }

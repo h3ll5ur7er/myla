@@ -96,7 +96,7 @@ async fun main() {
 
 Structs, enums with payloads and `match`, tuples, lists and maps, strings and `char` (UTF-8), `float32`/`float64`; generics (monomorphized), traits with operator overloading and `#derive(Eq)`; methods, closures, pipelines (`x |> f(y)`), composition (`f >> g`) and partial application (`f(_, 2)`); guaranteed tail calls (`become`); modules with `pub` and packages; `#test(args)[expected]` cases next to the code they test; `async`/`await`, structured child tasks (`async let`, `std.task`) and actors on a multi-threaded native runtime.
 
-The standard library has I/O and files (`std.io`, `std.fs`), processes (`std.process`), JSON and TOML (`std.json`, `std.toml`), formatting (`std.fmt`, `std.num`), slices (`std.slice`), mathematics (`std.math`), a clock (`std.time`) and tasks (`std.task`: groups, cancellation, sleep and timeouts).
+The standard library has I/O and files (`std.io`, `std.fs`), processes (`std.process`), JSON and TOML (`std.json`, `std.toml`), formatting (`std.fmt`, `std.num`), slices (`std.slice`), mathematics (`std.math`), a clock (`std.time`), tasks (`std.task`: groups, cancellation, sleep and timeouts) and translations (`std.i18n`: messages from Fluent catalogs that `myla i18n gen` turns into typed functions, numbers, dates and lists in CLDR's formats; [Translating a program](docs/Tutorial/Translating-a-program.md)).
 
 The reference is the wiki, starting at [Language](docs/Language.md); the reasons behind each rule are the numbered decisions on [Decisions](docs/Project/Decisions.md).
 
