@@ -207,6 +207,17 @@ async fun pausing_keeps_the_time_left() {
     assert(app.find(ui.by.label("+")).disabled == false)
 }
 
+// The window passes the accessibility audit (MYLA-1582): every control
+// named, text at its contrast, targets big enough, Tab in reading order.
+#test
+async fun passes_the_accessibility_audit() {
+    for th in [ui.light(), ui.dark()] {
+        var app = ui.test(timer(2), fake_clock(FakeTime { ms: 0 })).size(320, 240).theme(th)
+        let found = ui.findings_text(app.audit())
+        assert(found == "", found)
+    }
+}
+
 #main
 async fun main() {
     let args = process.args()

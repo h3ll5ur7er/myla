@@ -332,6 +332,16 @@ fun notes_preview() -> ui.Preview {
         .theme(ui.dark())
 }
 
+// The window passes the accessibility audit (MYLA-1582): every control
+// named, text at its contrast, targets big enough, Tab in reading order.
+#test
+async fun passes_the_accessibility_audit() {
+    var app = ui.test(sample(), Store { shelf: Shelf { notes: [], writes: 0 }, delay: 0 }).size(420, 260)
+    await app.press(ui.by.label("Ideas"))
+    let found = ui.findings_text(app.audit())
+    assert(found == "", found)
+}
+
 #main
 async fun main() {
     let args = process.args()

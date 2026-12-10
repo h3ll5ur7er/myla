@@ -349,6 +349,7 @@ impl State {
         return hstack(spacing: 8) {
             picker("", cx.bind(self.mode, Msg.Show), [Mode.Rendered, Mode.Source, Mode.Both], mode_title)
                 .picker_style(menu_picker)
+                .accessibility_label("Show")
                 .frame(width: 130)
                 .id("mode")
                 .tooltip("ctrl+e: the source and back")

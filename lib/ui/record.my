@@ -133,7 +133,7 @@ fun own_query(ns: [Semantic], i: int) -> Option<Query> {
 // The query that finds the element `i` of `ns` alone: its own, else its
 // label or its role within the nearest element around it that has one of
 // its own; None when there is none.
-fun query_for(ns: [Semantic], i: int) -> Option<Query> {
+pub fun query_for(ns: [Semantic], i: int) -> Option<Query> {
     if let Some(q) = own_query(ns, i) {
         return Some(q)
     }

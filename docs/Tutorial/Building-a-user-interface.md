@@ -727,6 +727,62 @@ fun main() {
 
 It prints a `#test` that starts the program with `started()` (from the imports you give), does each step with `RemoteApp`'s call (`await app.press(by.label("+"))`) after `wait_for` its element, and closes the window; what the session should have ended with is yours to add. An element without an id or a label of its own is found within one that has one; where none is, the press is recorded at its point, which replays only at the recording's size: give such elements an `.id`.
 
+## Accessibility
+
+A screen reader reads a window through its **semantic tree**, the same tree the tests query: each element's role, name, value and states. lib/ui fills it in by itself for what has text (a button's label, a toggle's, a field's placeholder), but not for what has none, and it can't know what a picture means. Three habits keep a window usable without a mouse or without sight:
+
+- **Name what has no text.** An `image`, a `button_view` made of an icon, a slider: `.accessibility_label("Delete")` gives the name a screen reader says (and `by.label` finds). A field whose name is a text beside it gets the name too; its placeholder then becomes its description. `.accessibility_hint("Removes the task")` adds a description when the name isn't enough.
+- **Hide decoration, announce changes.** `.accessibility_hidden()` leaves an ornament out of the tree (it is still drawn). `.live()` on a status line makes a screen reader say its new text when it changes; `cx.announce("Saved")`, returned from `update`, says something that isn't on screen.
+- **Run the audit in a test.** `app.audit()` lists what an assistive tool would trip over: a control or an image without a name, text whose colour against what is under it is below 4.5:1 (3:1 for large text), something to press smaller than 24 by 24 points next to another, Tab going against the reading order. Each finding names its element by a query and says why.
+
+```myla
+import ui
+from ui import by, Model, Context, Job, View, vstack, hstack, text, button_view, circle
+
+enum Msg { Add }
+
+struct Cart {
+    n: int,
+}
+
+impl Model<Msg, ()> for Cart {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        self.n += 1
+        return [cx.announce("Added")]
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 8) {
+            text(f"{self.n} in the cart").live()
+            hstack {
+                button_view(circle().frame(width: 16, height: 16), cx.send(.Add))
+                button_view(circle().frame(width: 16, height: 16), cx.send(.Add))
+                    .accessibility_label("Add one")
+            }
+        }
+        .padding(16)
+    }
+}
+
+#main
+async fun main() {
+    var app = ui.test(Cart { n: 0 }, ())
+    for f in app.audit() {
+        print(f"{f.rule} {f.query}: {f.detail}")
+    }
+    await app.press(by.label("Add one"))
+    for a in app.announcements() {
+        print(a)
+    }
+}
+// output:
+// name element 4: a button without a name: give it .accessibility_label (or .accessibility_hidden for decoration)
+// polite "Added"
+// polite "1 in the cart"
+```
+
+The first button is found: a screen reader would say only "button". `app.audit()` in a project's own tests keeps it from coming back; `ui.launch`'s `RemoteApp` has `audit()` too.
+
 ## Running it
 
 To open a window, `main` calls `ui.run(model, deps)`, or `ui.run_with(model, deps, options, first)` to set the title, the size, the theme and the font:

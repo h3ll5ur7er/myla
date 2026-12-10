@@ -1,0 +1,479 @@
+// The accessibility audit (MYLA-1582, D457; docs/Architecture/UI.md,
+// "Accessibility"): what a test can find wrong with a window before a
+// screen reader's user does, from the semantic tree and the display list,
+// without pixels.
+//
+// - `name`: a control or an image without a name (WCAG 4.1.2, 1.1.1);
+// - `contrast`: text whose colour against what is painted under it is
+//   below 4.5:1, 3:1 for large text (24 points and more) (WCAG 1.4.3);
+// - `target`: something to press smaller than 24 by 24 points, unless a
+//   circle of 24 points around its centre touches no other target or an
+//   element around it does the same (WCAG 2.5.8);
+// - `focus-order`: Tab going back up a column or left along a line, against
+//   the reading order (WCAG 2.4.3).
+//
+// Each finding names the element by a query that finds it alone (as the
+// recorder's queries do, `record.my`), its box and the rule.
+
+import std.image as image
+import std.num as num
+from .geometry import Rect, rect
+from .view import Role, AccessAction, AccessState
+from .layout import Node, Op
+from .events import Semantic
+from .record import query_for
+from .by import role_name, role_of_name
+import std.json as json
+from std.json import Json
+
+// What the audit found: the rule broken (`name`, `contrast`, `target`,
+// `focus-order`), the element (a query that finds it alone, its number, its
+// role and its box) and what is wrong.
+#derive(Eq)
+pub struct Finding {
+    rule: str,
+    query: str,
+    eid: int,
+    role: Role,
+    rect: Rect,
+    detail: str,
+}
+
+impl Format for Finding {
+    fun format(self, spec: str) -> str {
+        return f"{self.rule} {self.query} at {self.rect}: {self.detail}"
+    }
+}
+
+// A finding as the automation protocol writes it (`{"audit": true}`'s
+// answer, MYLA-1582): its rule, query, element number, role's name, box
+// in points and what is wrong.
+pub fun finding_json(f: Finding) -> Json {
+    return json.obj([("rule", json.text(f.rule)), ("query", json.text(f.query)), ("eid", Json.Int(f.eid as int64)),
+                     ("kind", json.text(role_name(f.role))), ("x", json.num(f.rect.x)), ("y", json.num(f.rect.y)),
+                     ("w", json.num(f.rect.width)), ("h", json.num(f.rect.height)), ("detail", json.text(f.detail))])
+}
+
+// The finding `finding_json` wrote, or why `j` is none.
+#test(finding_json(Finding { rule: "name", query: "by.id(\"x\")", eid: 7, role: Role.Image, rect: rect(1.0, 2.5, 16.0, 16.0), detail: "an image" }))[Ok(Finding { rule: "name", query: "by.id(\"x\")", eid: 7, role: Role.Image, rect: rect(1.0, 2.5, 16.0, 16.0), detail: "an image" })]
+pub fun finding_of(j: Json) -> Result<Finding, str> {
+    let text = (name: str) => match json.field(j, name) {
+        Some(v) => v.as_str().unwrap_or("")
+        None => ""
+    }
+    let n = (name: str) => match json.field(j, name) {
+        Some(v) => v.as_float().unwrap_or(0.0)
+        None => 0.0
+    }
+    let Some(r) = role_of_name(text("kind")) else {
+        return Err(f"a finding of no role '{text("kind")}'")
+    }
+    return Ok(Finding { rule: text("rule"), query: text("query"), eid: n("eid") as int, role: r,
+                        rect: rect(n("x"), n("y"), n("w"), n("h")), detail: text("detail") })
+}
+
+// The findings a line each, as a test compares them ("" for none).
+pub fun findings_text(fs: [Finding]) -> str {
+    var out: [str] = []
+    for f in fs {
+        out.push(f"{f}")
+    }
+    return out.join("\n")
+}
+
+// The smallest target, in points (WCAG 2.2's 2.5.8, AA).
+pub const TARGET: float = 24.0
+
+// The text size from which text is large (18 points of print, 24 CSS
+// pixels: lib/ui's points are CSS pixels).
+pub const LARGE_TEXT: float = 24.0
+
+// What a window of `w` by `h` points whose background is `bg`, showing the
+// display list `nodes` and the semantic tree `ns` of them, breaks: names,
+// then contrast, targets and the focus order, each in the tree's order.
+pub fun audit_of(nodes: [Node], ns: [Semantic], bg: image.Color, w: float, h: float) -> [Finding] {
+    let window = rect(0.0, 0.0, w, h)
+    var out: [Finding] = []
+    out.extend(names(ns))
+    out.extend(contrasts(nodes, ns, bg, window))
+    var vis: [Rect] = []
+    for s in ns {
+        vis.push(seen(nodes, s).intersect(window))
+    }
+    out.extend(targets(ns, vis))
+    out.extend(focus_order(ns, vis))
+    return out
+}
+
+// The finding `rule` with `detail` about the element `i` of `ns`.
+fun finding(ns: [Semantic], i: int, rule: str, detail: str) -> Finding {
+    let s = ns[i]
+    let q = match query_for(ns, i) {
+        Some(x) => f"{x}"
+        None => f"element {s.eid}"
+    }
+    return Finding { rule: rule, query: q, eid: s.eid, role: s.role, rect: s.rect, detail: detail }
+}
+
+// Whether a role names something a user operates or reads that needs a
+// name of its own.
+fun needs_name(r: Role) -> bool {
+    return match r {
+        Button | Toggle | TextField | Slider | Stepper | Picker | Link | MenuItem | Tab | Image | TextArea => true
+        _ => false
+    }
+}
+
+// A word for a role, in a finding.
+fun role_word(r: Role) -> str {
+    return match r {
+        TextField => "text field"
+        TextArea => "text editor"
+        MenuItem => "menu item"
+        _ => role_name(r).to_lower()
+    }
+}
+
+// The controls and images without a name.
+fun names(ns: [Semantic]) -> [Finding] {
+    var out: [Finding] = []
+    for i in 0..ns.len() {
+        let s = ns[i]
+        if needs_name(s.role) && s.label.trim().len() == 0 {
+            out.push(finding(ns, i, "name", f"a {role_word(s.role)} without a name: give it .accessibility_label (or .accessibility_hidden for decoration)"))
+        }
+    }
+    return out
+}
+
+// ---- contrast ---------------------------------------------------------------
+
+// A colour's relative luminance (WCAG 2.x).
+#test(image.rgb(255u8, 255u8, 255u8))[1.0]
+#test(image.rgb(0u8, 0u8, 0u8))[0.0]
+pub fun luminance(c: image.Color) -> float {
+    let lin = (v: uint8) => {
+        let x = (v as float) / 255.0
+        return if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).pow(2.4) }
+    }
+    return 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
+}
+
+// The contrast ratio of two opaque colours, 1 to 21.
+#test(image.rgb(0u8, 0u8, 0u8), image.rgb(255u8, 255u8, 255u8))[21.0]
+#test(image.rgb(119u8, 119u8, 119u8), image.rgb(255u8, 255u8, 255u8))[4.478089453577214]
+pub fun contrast(a: image.Color, b: image.Color) -> float {
+    let la = luminance(a)
+    let lb = luminance(b)
+    return (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+// `top` painted over `under` at `alpha` (0 to 1) times its own.
+fun over(top: image.Color, under: image.Color, alpha: float) -> image.Color {
+    let a = (top.a as float) / 255.0 * alpha
+    let mix = (t: uint8, u: uint8) => ((t as float) * a + (u as float) * (1.0 - a)).round() as uint8
+    return image.rgb(mix(top.r, under.r), mix(top.g, under.g), mix(top.b, under.b))
+}
+
+// A colour as `#rrggbb`.
+#test(image.rgb(255u8, 0u8, 16u8))["#ff0010"]
+fun hex(c: image.Color) -> str {
+    return f"#{c.r:02x}{c.g:02x}{c.b:02x}"
+}
+
+// What is painted, in order, as far as the backdrop of a text goes: a
+// rectangle filled with a colour at an opacity, or a picture (`known`
+// false: its colours aren't looked at).
+struct Paint {
+    area: Rect,
+    color: image.Color,
+    alpha: float,
+    known: bool,
+}
+
+// The colour under the point `(x, y)`: the window's, then each fill over
+// it in order; None when a picture is under it and no opaque fill covers
+// the picture.
+fun backdrop(paints: [Paint], bg: image.Color, x: float, y: float) -> Option<image.Color> {
+    var c = bg
+    var unknown = false
+    for p in paints {
+        if p.area.contains(x, y) {
+            if p.known {
+                c = over(p.color, c, p.alpha)
+                if p.color.a == 255u8 && p.alpha >= 1.0 {
+                    unknown = false
+                }
+            } else {
+                unknown = true
+            }
+        }
+    }
+    return if unknown { None } else { Some(c) }
+}
+
+// The element of the semantic tree a node belongs to: its own, else the
+// nearest around it (a control's look is its control's); -1 for none.
+fun element_of(nodes: [Node], at: [int: int], i: int) -> int {
+    var j = i
+    while j >= 0 {
+        if let Some(e) = at.get(j) {
+            return e
+        }
+        j = nodes[j].parent
+    }
+    return -1
+}
+
+// The texts drawn below their contrast: each text's colour against the
+// fills painted under the middle of its box before it.
+fun contrasts(nodes: [Node], ns: [Semantic], bg: image.Color, window: Rect) -> [Finding] {
+    var at: [int: int] = [:]
+    for i in 0..ns.len() {
+        at[ns[i].node] = i
+    }
+    var out: [Finding] = []
+    var paints: [Paint] = []
+    // the layers open: the last node inside each, its opacity
+    var layers: [(int, float)] = []
+    var seen: [str: bool] = [:]
+    var skip = -1
+    for i in 0..nodes.len() {
+        let n = nodes[i]
+        while layers.len() > 0 && layers[layers.len() - 1].0 < i {
+            let l = layers.pop()
+        }
+        if i <= skip {
+            continue
+        }
+        if n.hidden {
+            skip = n.end
+            continue
+        }
+        var alpha = 1.0
+        for (_, a) in layers {
+            alpha *= a
+        }
+        let clip = n.clip.intersect(window)
+        for op in n.pre {
+            match op {
+                Fill(o, c) => { paints.push(Paint { area: o.rect.intersect(clip), color: c, alpha: alpha, known: true }) }
+                Picture(_, r) => { paints.push(Paint { area: r.intersect(clip), color: image.rgb(0u8, 0u8, 0u8), alpha: alpha, known: false }) }
+                PushLayer(a, _) => {
+                    layers.push((n.end, a))
+                    alpha *= a
+                }
+                Text(run) => {
+                    if !n.disabled && run.text.trim().len() > 0 {
+                        let f = check_text(nodes, ns, at, i, run.rect.intersect(clip), run.color, alpha, run.px >= LARGE_TEXT, run.text, paints, bg)
+                        if let Some(x) = f {
+                            let key = f"{x}"
+                            if !seen.contains(key) {
+                                seen[key] = true
+                                out.push(x)
+                            }
+                        }
+                    }
+                }
+                Glyphs(g) => {
+                    if !n.disabled && g.text.trim().len() > 0 {
+                        let r = rect(g.x, g.y, g.width, g.height)
+                        let f = check_text(nodes, ns, at, i, r.intersect(clip), g.color, alpha, false, g.text, paints, bg)
+                        if let Some(x) = f {
+                            let key = f"{x}"
+                            if !seen.contains(key) {
+                                seen[key] = true
+                                out.push(x)
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    return out
+}
+
+// The finding about a text `text` in `r` (seen; empty: not seen) drawn in
+// `color` at `alpha` over `paints`, if its contrast is too low.
+fun check_text(nodes: [Node], ns: [Semantic], at: [int: int], i: int, r: Rect, color: image.Color, alpha: float, large: bool,
+               text: str, paints: [Paint], bg: image.Color) -> Option<Finding> {
+    if r.width <= 0.0 || r.height <= 0.0 {
+        return None
+    }
+    let e = element_of(nodes, at, i)
+    if e < 0 {
+        return None
+    }
+    let c = r.center()
+    let Some(under) = backdrop(paints, bg, c.x, c.y) else {
+        return None
+    }
+    let fg = over(color, under, alpha)
+    let ratio = contrast(fg, under)
+    let need = if large { 3.0 } else { 4.5 }
+    if ratio >= need {
+        return None
+    }
+    let cs = text.chars()
+    var shown = text
+    if cs.len() > 24 {
+        var sb = StringBuilder()
+        for k in 0..21 {
+            sb.append(f"{cs[k]}", 0, f"{cs[k]}".len())
+        }
+        shown = sb.build() + "…"
+    }
+    return Some(finding(ns, e, "contrast", f"\"{shown}\" {ratio:.2}:1, needs {need:.1}:1 ({hex(fg)} on {hex(under)})"))
+}
+
+// The part of the element `s` that shows: its box within the clips around
+// it (a row scrolled half out of its list), from the display list `nodes`
+// when it is known (a remote tree's isn't: its box).
+fun seen(nodes: [Node], s: Semantic) -> Rect {
+    if s.node >= 0 && s.node < nodes.len() {
+        return s.rect.intersect(nodes[s.node].clip)
+    }
+    return s.rect
+}
+
+// ---- targets ------------------------------------------------------------------
+
+// Whether an element is something to press, drag or type into.
+fun is_target(s: Semantic) -> bool {
+    if s.disabled {
+        return false
+    }
+    for a in [AccessAction.Press, AccessAction.Toggle, AccessAction.Increment, AccessAction.Decrement, AccessAction.SetValue,
+              AccessAction.SetText, AccessAction.ShowMenu, AccessAction.Expand, AccessAction.Collapse, AccessAction.Select] {
+        if s.can(a) {
+            return true
+        }
+    }
+    return false
+}
+
+// The square of `TARGET` around `r`'s centre.
+fun reach(r: Rect) -> Rect {
+    let c = r.center()
+    return rect(c.x - TARGET / 2.0, c.y - TARGET / 2.0, TARGET, TARGET)
+}
+
+// Whether two rectangles overlap with some area.
+fun meet(a: Rect, b: Rect) -> bool {
+    let x = a.intersect(b)
+    return x.width > 0.0 && x.height > 0.0
+}
+
+// The targets smaller than 24 by 24 points that are too close to others,
+// and that nothing around them does in their place.
+fun targets(ns: [Semantic], vis: [Rect]) -> [Finding] {
+    var ts: [int] = []
+    for i in 0..ns.len() {
+        if is_target(ns[i]) && vis[i].width > 0.0 && vis[i].height > 0.0 {
+            ts.push(i)
+        }
+    }
+    var index: [int: int] = [:]
+    for i in 0..ns.len() {
+        index[ns[i].eid] = i
+    }
+    var out: [Finding] = []
+    for i in ts {
+        let s = ns[i]
+        if s.rect.width >= TARGET - 0.01 && s.rect.height >= TARGET - 0.01 {
+            continue
+        }
+        // a link in a paragraph is inline (an exception of 2.5.8)
+        if s.role == Role.Link && s.parent > 0 && index.contains(s.parent) && ns[index[s.parent]].role == Role.Text {
+            continue
+        }
+        // what the element does, an element around it does too: equivalent
+        if s.parent > 0 && index.contains(s.parent) && does_as_much(ns[index[s.parent]], s) {
+            continue
+        }
+        // spacing: its circle of 24 touches no other target
+        var close = false
+        for j in ts {
+            if j != i {
+                let o = ns[j]
+                let inside = o.rect.contains(s.rect.x + s.rect.width / 2.0, s.rect.y + s.rect.height / 2.0)
+                let theirs = if o.rect.width < TARGET || o.rect.height < TARGET { reach(o.rect) } else { o.rect }
+                if !inside && meet(reach(s.rect), theirs) {
+                    close = true
+                }
+            }
+        }
+        if close {
+            out.push(finding(ns, i, "target", f"{s.rect.width:.0}x{s.rect.height:.0} points, under 24x24 and closer than 24 to another target"))
+        }
+    }
+    return out
+}
+
+// Whether `outer` offers every action of `inner` that presses something.
+fun does_as_much(outer: Semantic, inner: Semantic) -> bool {
+    if outer.disabled {
+        return false
+    }
+    for a in [AccessAction.Press, AccessAction.Toggle, AccessAction.Increment, AccessAction.Decrement, AccessAction.Expand,
+              AccessAction.Collapse, AccessAction.ShowMenu, AccessAction.Select] {
+        if inner.can(a) && !outer.can(a) {
+            return false
+        }
+    }
+    return true
+}
+
+// ---- focus order ---------------------------------------------------------------
+
+// The element at the root of the element `i`'s part of the tree: the
+// window's child it is in (the root view, or a layer).
+fun root_of(ns: [Semantic], index: [int: int], i: int) -> int {
+    var j = i
+    while ns[j].parent > 0 && index.contains(ns[j].parent) {
+        j = index[ns[j].parent]
+    }
+    return j
+}
+
+// Tab's steps that go against the reading order: to an element above in
+// the same column, or to the left on the same line. Columns side by side
+// are read one after the other, so a step from the bottom of one to the top
+// of the next is none.
+fun focus_order(ns: [Semantic], vis: [Rect]) -> [Finding] {
+    var index: [int: int] = [:]
+    for i in 0..ns.len() {
+        index[ns[i].eid] = i
+    }
+    var order: [int] = []
+    for i in 0..ns.len() {
+        if ns[i].has(AccessState.Focusable) && vis[i].width > 0.0 && vis[i].height > 0.0 {
+            order.push(i)
+        }
+    }
+    var out: [Finding] = []
+    for k in 1..order.len() {
+        let a = vis[order[k - 1]]
+        let b = vis[order[k]]
+        if root_of(ns, index, order[k - 1]) != root_of(ns, index, order[k]) {
+            continue
+        }
+        let across = b.x < a.max_x() && a.x < b.max_x()
+        let down = (b.max_y().min(a.max_y()) - b.y.max(a.y)) >= a.height.min(b.height) / 2.0
+        if across && b.max_y() <= a.y + 0.5 {
+            out.push(finding(ns, order[k], "focus-order", f"Tab goes up to it from {query_text(ns, order[k - 1])} below"))
+        } else if down && b.max_x() <= a.x + 0.5 {
+            out.push(finding(ns, order[k], "focus-order", f"Tab goes left to it from {query_text(ns, order[k - 1])} on its line"))
+        }
+    }
+    return out
+}
+
+fun query_text(ns: [Semantic], i: int) -> str {
+    return match query_for(ns, i) {
+        Some(q) => f"{q}"
+        None => f"element {ns[i].eid}"
+    }
+}

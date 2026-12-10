@@ -137,7 +137,9 @@ pub fun card(c: CardInfo, selected: bool, s: CardSize) -> View {
             if c.boxes > 0 {
                 text(f"{c.ticked}/{c.boxes}")
                     .font(.Caption)
-                    .foreground(if c.ticked == c.boxes { Color.Success } else { Color.SecondaryText })
+                    // all ticked stands out; the light theme's green is
+                    // under 4.5:1 on a card (the accessibility audit, MYLA-1582)
+                    .foreground(if c.ticked == c.boxes { Color.Text } else { Color.SecondaryText })
                     .layout_priority(labels.len() + 1)
             }
         }

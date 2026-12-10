@@ -7,7 +7,7 @@
 
 from std.test import expect, expect_eq, fail
 from std.window import Key
-from ui import by, Role, Semantic
+from ui import by, Role, Semantic, findings_text
 from ui.test import test as driver
 from ...examples.ui_todo import todo
 from .todo_launch import started, started_with
@@ -37,6 +37,21 @@ async fun the_tree_is_the_in_process_drivers() {
     expect_eq(f"{w}x{h}", "400x300")
     var local = driver(todo(), ()).size(w, h)
     expect_eq(await app.tree(), local.tree())
+    expect_eq(await app.close(), 0)
+}
+
+// The accessibility audit done by the program is the in-process driver's
+// (MYLA-1582): nothing found in the to-do list.
+#test
+async fun the_audit_is_the_in_process_drivers() {
+    var app = await started()
+    defer {
+        app.kill()
+    }
+    var local = driver(todo(), ()).size(400, 300)
+    let here = findings_text(local.audit())
+    expect_eq(findings_text(await app.audit()), here)
+    expect_eq(here, "")
     expect_eq(await app.close(), 0)
 }
 

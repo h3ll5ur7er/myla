@@ -100,7 +100,7 @@ impl State {
                     .font(.Headline)
                 text(f"{self.cards.len()}")
                     .font(.Caption)
-                    .foreground(.SecondaryText)
+                    .foreground(.Text)
                     .padding(h: 6, v: 1)
                     .background(.Control)
                     .corner_radius(8)

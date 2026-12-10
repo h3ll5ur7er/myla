@@ -126,6 +126,8 @@ pub view fields_view(t: Task, s: Settings, in_use: [str], editable: bool, write:
             title_row()
             field("Status", picker("", Binding { value: t.status, set: status }, statuses, (x) => x)
                 .picker_style(menu_picker)
+                // its name is the text beside it, which a screen reader doesn't join to it
+                .accessibility_label("Status")
                 .id("status-menu")
                 .alert(f"Move {t.id} to {asking}?", question, is_presented: Binding { value: asking.len() > 0, set: (on: bool) => action { if !on { refused = ""; asking = "" } } }) {
                     alert_button("Cancel", role: .Cancel) {
@@ -148,10 +150,14 @@ pub view fields_view(t: Task, s: Settings, in_use: [str], editable: bool, write:
                     .frame(width: 8, height: 8)
                 picker("", Binding { value: shown_value(t.priority), set: (p: str) => ask(with_field(t.text, "priority", written_value(p))) }, ["none"].concat(PRIORITIES.split(",")), (x) => x)
                     .picker_style(menu_picker)
+                    // its name is the text beside it, which a screen reader doesn't join to it
+                    .accessibility_label("Priority")
                     .id("priority-menu")
             })
             field("Type", picker("", Binding { value: shown_value(t.type), set: (x: str) => ask(with_field(t.text, "type", written_value(x))) }, types, (x) => x)
                 .picker_style(menu_picker)
+                // its name is the text beside it, which a screen reader doesn't join to it
+                .accessibility_label("Type")
                 .id("type-menu"))
             field("Epic", text(if t.epic.len() > 0 { t.epic } else { "none" }))
             field("Labels", labels())
@@ -206,9 +212,11 @@ pub view fields_view(t: Task, s: Settings, in_use: [str], editable: bool, write:
                 for l in t.labels {
                     hstack(spacing: 2) {
                         text(l).font(.Caption)
+                        // "×" says "times": its name says what it does
                         button("×") { ask(with_labels(t.text, t.labels.filter((x) => x != l))) }
-                            .button_style(ui.plain)
+                            .button_style(chip_mark)
                             .font(.Caption)
+                            .accessibility_label(f"Remove the label {l}")
                             .id(f"remove-{l}")
                             .tooltip(f"Remove the label {l}")
                     }
@@ -234,6 +242,20 @@ pub view fields_view(t: Task, s: Settings, in_use: [str], editable: bool, write:
             }
         }
     }
+}
+
+// A chip's remove mark: `plain` in the text's colour, not the accent's,
+// which on a chip's grey in the dark look is under 4.5:1 (the
+// accessibility audit, MYLA-1582).
+fun chip_mark(s: ui.ButtonState) -> View {
+    var v = s.label.foreground(if s.pressed { Color.SecondaryText } else { Color.Text }).padding(h: 4, v: 2)
+    if s.focused {
+        v = v.border(Color.Accent, width: 1)
+    }
+    if !s.enabled {
+        v = v.opacity(0.4)
+    }
+    return v
 }
 
 // A row of a name and its value.

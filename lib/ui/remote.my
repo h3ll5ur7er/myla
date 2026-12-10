@@ -42,6 +42,7 @@ from .events import Semantic, tree_text
 from .host import nodes_of
 from .automation import ANNOUNCE, AUTOMATION_PROTOCOL
 from .test import check_picture
+from .audit import Finding, finding_of
 
 // A program driven through its automation server (`launch`). Its fields
 // are internal. Keep one and call its methods (`var app`): a copy reaches
@@ -589,6 +590,22 @@ impl RemoteApp {
     // The window closed, as its user closes it: the program goes on after
     // its run and ends; its exit status (-1 when a signal ended it, or it
     // didn't end within the answer's time and was killed).
+    // What the accessibility audit finds wrong with the window now, as the
+    // in-process driver's `audit()` (MYLA-1582), done by the program.
+    async fun audit(var self) -> [Finding] {
+        let j = await self.must(json.obj([("audit", Json.Bool(true))]))
+        var out: [Finding] = []
+        if let Some(Array(xs)) = json.field(j, "audit") {
+            for x in xs {
+                match finding_of(x) {
+                    Ok(f) => out.push(f)
+                    Err(why) => { self.fail(f"an audit's answer: {why}") }
+                }
+            }
+        }
+        return out
+    }
+
     async fun close(var self) -> int {
         let j = await self.must(json.obj([("close", Json.Bool(true))]))
         let c = self.conn.close()

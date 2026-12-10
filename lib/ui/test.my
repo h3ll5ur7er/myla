@@ -25,6 +25,7 @@ from .by import Query, matches
 from .shortcuts import conflicts
 from .view import AccessAction, Announcement
 import .access as access
+from .audit import Finding, audit_of
 
 // The vendored test font, so pictures don't depend on the machine.
 pub const TEST_FONT: str = "tests/burn/data/images/fonts/MylaTestSans.ttf"
@@ -321,6 +322,18 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
     // `textarea`, a paragraph, a `markdown` page), its first 1,000 bytes.
     fun selected_text(var self, q: Query) -> str {
         return self.find(q).selected
+    }
+
+    // What an accessibility audit finds wrong with the window now
+    // (MYLA-1582, D457): controls and images without a name, text below
+    // its contrast (4.5:1, 3:1 from 24 points), targets under 24 by 24
+    // points too close to others, Tab going against the reading order.
+    // Each finding names its element by a query, its box and the rule;
+    // none is a window that passes.
+    fun audit(var self) -> [Finding] {
+        self.fresh()
+        return audit_of(self.rt.nodes, semantics_of(self.rt.nodes, self.rt.ui), self.theme.color(Color.Window),
+                        self.width as float, self.height as float)
     }
 
     // What was said to assistive technology so far, in order (MYLA-1581):

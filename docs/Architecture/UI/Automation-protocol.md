@@ -69,6 +69,7 @@ An action's query must match exactly one element; otherwise the answer is an err
 | `{"advance": 250}` | The frame clock moved on by 250 ms: a headless window's virtual clock at once; a real window's by waiting that long | `{"ok": true}` |
 | `{"screenshot": true}` | | Protocol 1's `frame` of the whole window: `{"frame": {"width", "height", "scale", "x": 0, "y": 0, "w", "h", "png"}}`, the PNG in base64, pixels |
 | `{"windows": true}` | | `{"windows": [W]}`: lib/ui has one window a run |
+| `{"audit": true}` | The accessibility audit of the window now, as `TestApp.audit()` ([[MYLA-1582]]) | `{"audit": [{"rule", "query", "eid", "kind", "x", "y", "w", "h", "detail"}, …]}` (none: `[]`) |
 | `{"close": true}` (or protocol 1's `{"quit": true}`) | The window closed as its user closes it: the run ends, the program goes on after it | `{"ok": true}` |
 | Protocol 1's lines: `{"key": "Tab", "mods": "ctrl+shift", "down": true}`, `{"text": "abc"}`, `{"pointer": "down", "x": 10, "y": 20, "button": "left"}`, `{"scroll": {"x", "y", "dx", "dy"}}`, `{"resize": {"width", "height", "scale"}}`, `{"theme": "dark"}`, `{"redraw": true}` | As in protocol 1 (positions and sizes in points; a key without `down` is pressed and released); `resize` on a headless window only | `{"ok": true}` (`tree` as above) |
 

@@ -75,7 +75,10 @@ pub fun section(title: str, rows: [View]) -> View {
 pub fun labelled_slider(label: str, shown: str, b: ui.Binding<float>, lo: float, hi: float) -> View {
     return hstack {
         text(label)
+        // the text before it says what it is; a screen reader needs it said
+        // on the slider itself
         slider(b, min: lo, max: hi)
+            .accessibility_label(label)
             .id(label)
         text(shown)
             .font(.Caption)
@@ -208,6 +211,17 @@ async fun a_slider_moves_by_keys() {
     await app.key(Key.Right)
     assert(app.model().volume == 55.0)
     assert(app.exists(ui.by.text("55 %")))
+}
+
+// The window passes the accessibility audit (MYLA-1582): every control
+// named, text at its contrast, targets big enough, Tab in reading order.
+#test
+async fun passes_the_accessibility_audit() {
+    for th in [light(), dark()] {
+        var app = ui.test(defaults(), ()).size(360, 520).theme(th)
+        let found = ui.findings_text(app.audit())
+        assert(found == "", found)
+    }
 }
 
 #main

@@ -30,6 +30,7 @@ A module's `pub` items include the framework's own machinery, which its modules 
 | `ui.layout` | `layout_of`, `boxes` |
 | `ui.events` | `Semantic`, `tree_text` |
 | `ui.test` | `TestApp`, `test`, `TEST_FONT` |
+| `ui.audit` | `Finding`, `findings_text` |
 | `ui.remote` | `RemoteApp`, `launch` |
 | `ui.preview` | `Preview`, `preview`, `preview_with`, `preview_view` |
 | `ui.textarea` | `text_editor`, `framed_editor`, `plain_editor`, `TextEditorState` |
@@ -453,6 +454,7 @@ The faces lib/ui draws text with ([[MYLA-1283]], [[MYLA-1331]], [[Architecture/U
 | `double_click(q: Query)`, `triple_click(q: Query)` | `async`: two (three) presses and releases at the element's centre at one time on the frame clock ([[MYLA-1216]]); `clicks(q, n)` for `n`. Presses apart in time (`advance`) or more than 4 points apart, or with a key or text between, are separate clicks |
 | `pointer_drag(x0: float, y0: float, x1: float, y1: float, steps: int = 4, n: int = 1, shift: bool = false)` | `async`: the pointer pressed at `(x0, y0)` points (after `n - 1` clicks: 2 is a double click's drag), moved to `(x1, y1)` in `steps` steps, released; shift held with `shift` |
 | `selection(q: Query) -> (int, int)`, `selected_text(q: Query) -> str` | The element's selection as `Semantic` holds it: anchor and caret, its text selected ([[MYLA-1221]]) |
+| `audit() -> [Finding]` | What an accessibility audit finds wrong with the window now ([[MYLA-1582]], D457; `ui.audit`): `name` (a control or an image without a name), `contrast` (text below 4.5:1 against what is painted under it, 3:1 from 24 points; disabled text is exempt), `target` (something to press under 24×24 points whose 24-point circle touches another target, unless an element around it does the same or it is a link in a paragraph), `focus-order` (Tab going up a column or left along a line). `struct Finding { rule: str, query: str, eid: int, role: Role, rect: Rect, detail: str }` prints as `contrast by.id("faint") at 8,101 29x17: "faint" 1.54:1, needs 4.5:1 (#c8c8c8 on #f5f5f7)`; `findings_text(fs)` writes them a line each ("" for none), `audit_of(nodes, ns, bg, w, h)` is the audit of any display list, `finding_json` and `finding_of` the protocol's form |
 | `announcements() -> [Announcement]` | What was said to assistive technology so far ([[MYLA-1581]]): `cx.announce`'s texts (element 0) and the live regions' texts that changed, `struct Announcement { text: str, live: Live, eid: int }`, printed `polite "Saved"` |
 | `act(q: Query, a: AccessAction, text: str = "")` | `async`: the action `a` done to the element as assistive technology does it, without a pointer ([[MYLA-1580]], `Runtime.perform`): `.Press`, `.Toggle`, `.Increment`, `.Decrement`, `.SetValue` (`text` a number), `.SetText` (`text` the field's new text), `.Expand`, `.Collapse`, `.ShowMenu`, `.Select`, `.Focus`, `.ScrollIntoView`; then the messages posted applied. A failure when the element doesn't offer it (`Semantic.can`) |
 | `rich_selection() -> str` | The whole text of the rich text selected now: what a copy takes |
@@ -537,6 +539,7 @@ Every run (`run`, `run_with`, `run_on`, `run_titled`) serves the automation prot
 | `wait_for(q: Query, timeout_ms: int = 10000) -> [Semantic]`, `wait_gone(q: Query, timeout_ms: int = 10000)` | `async`: until `q` matches (its elements), until it matches nothing; a failure, with the tree, at the timeout |
 | `advance(ms: int)` | `async`: the frame clock moved on (a headless window's virtual clock at once, a real window's in real time) and a frame painted |
 | `picture() -> Image8`, `expect_picture(path: str)` | `async`: the window's screenshot, RGBA; compared with the PNG at `path` as `TestApp.expect_picture` compares it |
+| `audit() -> [Finding]` | `async`: the accessibility audit done by the program, as `TestApp.audit()` ([[MYLA-1582]]) |
 | `close() -> int` | `async`: the window closed as its user closes it, the program waited for: its exit status (-1 for a signal, or killed when it doesn't end within `answer_ms`) |
 | `kill()` | The program killed at once (for a `defer`; nothing once it ended) |
 | `stdout() -> str`, `stderr() -> str` | What the program wrote so far (all of it once `close` returned) |
