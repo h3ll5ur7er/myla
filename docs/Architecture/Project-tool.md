@@ -95,6 +95,11 @@ path = "vendor/big"
 | `….path` | string | A package directory (holding a `myla.toml`), relative to this manifest's directory, or absolute |
 | `….git` | string | A Git URL, anything `git clone` accepts. A local repository's path is taken from this manifest's directory and normalised, and a `file://` URL's path normalised, as the project records it (in messages and `myla.lock`); a remote URL is kept as written ([[MYLA-195]]) |
 | `….tag`, `….branch`, `….rev` | string | At most one, with `git` only; `rev` is a full 40-digit commit id; none means the remote's default branch (`HEAD`) |
+| `i18n` | table | The message catalogs of `myla i18n` ([#message-catalogs-myla-i18n](#message-catalogs-myla-i18n), [[MYLA-1634]]); every key optional |
+| `i18n.reference` | string | The reference locale, whose catalog defines the messages (default `"en-GB"`, D485), in its canonical form |
+| `i18n.locales` | string | The catalogs' folder, relative to the package directory (default `"locales"`): one `<tag>.ftl` per locale |
+| `i18n.module` | string | The generated module, a `.my` file under `src/` (default `"src/msg.my"`) |
+| `i18n.domain` | string | The messages' domain (default the package's name) |
 
 A dependency has exactly one of `path` and `git`. Its name must equal the `package.name` in its own manifest, so a package is imported by one name everywhere. Unknown tables and keys are errors (a misspelt `[dependecies]` would otherwise be ignored); a later version may add tables, such as build configuration (D73 (1)).
 
@@ -216,6 +221,10 @@ A package's modules get the ids they would have if the package directory were `<
 | `myla check` | Type-checks every `.my` file under `src/` with the packages; prints nothing when all is well | Every file's errors (up to 20 each, D80) |
 | `myla fetch [--update]` | Resolves the Git dependencies of the whole build: for each one without a current lock entry (or each one, with `--update`), asks the remote for the commit, checks it out into `.myla/deps/<name>-<commit>/` if that directory doesn't exist, and writes `myla.lock` | Git isn't installed; Git fails (its stderr is shown with the dependency's name and URL); a reference doesn't exist; a dependency error as for `build` |
 | `myla clean` | Removes `build/` (with `--deps` also `.myla/`) | A file can't be removed |
+| `myla i18n check` | Checks the catalogs of `[i18n]` against the reference's and that the generated module is what `gen` writes (below) | Each finding as `error:` or `warning:`, `file:line[:col]: what; how to fix it`, then `2 errors, 1 warning`; exit 1 for an error |
+| `myla i18n gen` | The same check, then writes the module | As for `check`; nothing is written after an error |
+
+A project with an `[i18n]` table has `myla test` run `myla i18n check` first, as one more test (`== myla i18n check`, `PASS  the catalogs`), so CI catches a stale module or a broken translation ([[MYLA-1634]], D482).
 
 `myla test` and `myla check` load each file as an entry with `src/` as the project root, so a nested file such as `src/geo/round.my` resolves absolute imports from `src/` as `src/main.my` does; the files of `tests/` too. A test program is run through the tool itself, `myla interp tests/greets.my --root src --package …` with its input on stdin (the `--root` option is what carries the project root into file mode), so a runtime error prints as `myla interp` prints it. The loader therefore gets a project root parameter that defaults to the entry's directory ([[MYLA-92]]). `myla test` runs only the cases declared in the file itself (its functions' names are the ones the loader doesn't qualify with a module id), and so does `myla test file.my` in both CLIs ([[MYLA-187]]: it used to run every linked module's cases, the standard library's too). Paths in messages and the program's `argv[0]` are relative to the working directory (`src/main.my`, or `../main.my` from `src/util/`). A Git dependency whose locked commit isn't checked out yet is checked out first (printing `fetching …` on stderr); one without a current lock entry stops the command with ``run `myla fetch` ``. The commands are [[selfhost/project_cmd.my]], Git is [[selfhost/fetch.my]]; what they share with the file commands is [[selfhost/driver.my]].
 
@@ -232,6 +241,23 @@ manifest error: two versions of package 'util': path ../util (required by app) a
 ```
 
 An error without a position is `myla: <file>: <message>` (`myla: /home/ada/app/myla.toml: missing table [package]`), or `myla: <message>` without a file. Fetching prints one line per dependency (`fetching json5 v1.2.0 (4f3c2a1)`); a build prints nothing but errors.
+
+## Message catalogs: myla i18n
+
+A program's translatable texts are messages (D480): the reference locale's catalog, `locales/en-GB.ftl` in a strict subset of Fluent (D481, [[Language/Standard-library/I18n#the-catalog-syntax]]), defines them with their arguments' types; the other locales' catalogs translate them. `myla i18n gen` ([[selfhost/i18n_cmd.my]], D482) writes a typed module, `src/msg.my`, which the program imports and which is committed: a function per message (`pub fun files_deleted(n: int) -> Message`, its catalogs' texts in its comment), `locales()`, `catalog(tag)` and `catalog_for(tags)`, every catalog's text as a constant (the first version compiles the catalogs in; loading them at run time is [[MYLA-1646]]) and the `std.locale_*` module of each locale's data (its own, one along its tag or of its language, else the reference's, with a warning). The compiler then checks every use: `msg.files_deleted("x")`, `msg.files_deleted()` and `msg.file_deleted(n)` are type errors. The output is deterministic (the reference first, then the locales by tag; the messages in the reference's order), so a stale module shows in a diff and in the check.
+
+`myla i18n check` reads the same catalogs and reports, for each locale against the reference:
+
+| Error | Warning |
+| --- | --- |
+| A syntax error, with its column (`a select needs exactly one default variant, *[other] …; it has none`) | A message the locale doesn't translate (`'title' isn't translated; 'de-CH' shows the reference's text`), except in a region of the reference's own language (en-US beside en-GB takes the rest from it) |
+| A message the reference lacks (`'titel' is no message of the reference locale (en-GB.ftl); remove it or add it there (did you mean 'title'?)`) | A plural key the locale never chooses (`[few] is no plural category of 'de-CH' and is never chosen`) |
+| A variable the message isn't given (`'cancel' has no argument $count (it has none)`), or used as its type can't be (`'due' uses $when (DateTime) in NUMBER(…)`) | A category the locale chooses that a select on a number lacks (`'fr' chooses [many], which the select lacks; those numbers show *[other]`) |
+| In the reference: a name no Myla function can have, a keyword, a message twice, an unknown or conflicting type, a reference to nothing, a cycle, a term that uses a variable | A locale std has no data for (`std has no locale data for 'pl' (it has en-GB, …); its plurals, numbers and dates follow 'en-GB'`) |
+| A catalog's file name that isn't its canonical tag (`rename it de-CH.ftl`), a `qps.ftl` (the pseudo-locale is computed) | |
+| The module isn't what `gen` writes: ``src/msg.my isn't what the catalogs make; run `myla i18n gen` `` | |
+
+Without a manifest, or to override it, the options `--locales <dir>`, `--reference <tag>`, `--module <file.my>` and `--domain <name>` say where; the error corpus of the check is `tests/i18n/errors/` ([[MYLA-1634]]). The example is `examples/i18n_cli/`, the walk-through [[Tutorial/Translating-a-program]].
 
 ## Git
 

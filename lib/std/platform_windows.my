@@ -3287,6 +3287,49 @@ pub fun uid() -> int64 {
     return -UNSUPPORTED
 }
 
+// The user's languages as BCP 47 tags, most wanted first, for std.i18n's
+// `system_locales` (MYLA-1638): the display languages
+// `GetUserPreferredUILanguages` gives (MUI_LANGUAGE_NAME, a list of
+// NUL-terminated names ending with an empty one), then the user's locale,
+// `GetUserDefaultLocaleName` (its formats' region). Both are kernel32's.
+pub fun locale_names() -> [str] {
+    var out: [str] = []
+    let count = __alloc(8)
+    let size = __alloc(8)
+    __store64(count, 0)
+    __store64(size, 0)
+    let sized = win_call(__rt_get("__imp_GetUserPreferredUILanguages"), [8, count, 0, size]) & LOW32
+    let n = __load64(size) & LOW32
+    if sized != 0 && n > 1 && n < 65536 {
+        let buf = __alloc(2 * n + 2)
+        if (win_call(__rt_get("__imp_GetUserPreferredUILanguages"), [8, count, buf, size]) & LOW32) != 0 {
+            let units = units_at(buf, n)
+            var start = 0
+            var i = 0
+            while i < units.len() {
+                if units[i] == 0 {
+                    if i > start {
+                        out.push(utf8_of(units, start, i))
+                    }
+                    start = i + 1
+                }
+                i += 1
+            }
+        }
+        __free(buf)
+    }
+    __free(count)
+    __free(size)
+    // LOCALE_NAME_MAX_LENGTH is 85 units, its NUL included
+    let name = __alloc(2 * 85)
+    let len = __syscall(__rt_get("__imp_GetUserDefaultLocaleName"), name, 85, 0) & LOW32
+    if len > 1 && len <= 85 {
+        out.push(utf8_of(units_at(name, len - 1), 0, len as int - 1))
+    }
+    __free(name)
+    return out
+}
+
 // --- sockets and the I/O completion port (MYLA-706: ws2_32, D212) ----------------------
 // What std.net needs, over Winsock 2 (`WSAStartup` before the first socket,
 // `sock_open`). A socket is a SOCKET, which std.rt's handle table holds

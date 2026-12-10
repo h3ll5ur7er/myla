@@ -1,0 +1,11 @@
+error: broken_locale/de-CH.ftl:9:11: a select needs exactly one default variant, *[other] …; it has none
+error: broken_locale/de-CH.ftl:1: 'cancel' has no argument $count (it has none)
+warning: broken_locale/de-CH.ftl:5: 'files_deleted': [few] is no plural category of 'de-CH' and is never chosen
+error: broken_locale/de-CH.ftl:14: 'due' uses $when (DateTime) in NUMBER(…)
+error: broken_locale/de-CH.ftl:16: 'titel' is no message of the reference locale (en-GB.ftl); remove it or add it there (did you mean 'title'?)
+warning: broken_locale/de-CH.ftl: 'invited' isn't translated; 'de-CH' shows the reference's text
+warning: broken_locale/de-CH.ftl: 'title' isn't translated; 'de-CH' shows the reference's text
+warning: broken_locale/fr.ftl:3: 'files_deleted': 'fr' chooses [many], which the select lacks; those numbers show *[other]
+error: broken_locale/fr.ftl:8: 'title' references the term '-produit', which this catalog doesn't define; terms aren't taken from the reference
+warning: broken_locale/fr.ftl: 'due' isn't translated; 'fr' shows the reference's text
+5 errors, 5 warnings

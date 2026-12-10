@@ -23,6 +23,7 @@ The mode is chosen by the arguments, not by the directory: **file mode** when th
 | `myla check` | project: checks every file under `src/`; prints **nothing** on success (no `ok`) |
 | `myla clean [--deps]` | removes `build/` (and `.myla/`); needs only the manifest |
 | `myla fetch [--update]` | resolves Git dependencies, checks them out, writes `myla.lock` (`--update`: ignores the lock and re-resolves every one) |
+| `myla i18n check\|gen [--locales d] [--reference tag] [--module f.my] [--domain n]` | the message catalogs (`[i18n]` of `myla.toml`, `selfhost/i18n_cmd.my`, MYLA-1634): `check` compares each `locales/<tag>.ftl` with the reference's and the module with what `gen` writes (`error: locales/de-CH.ftl:1: 'cancel' has no argument $count (it has none)`, warnings for untranslated messages and plural keys, `N errors, M warnings`, exit 1 for an error); `gen` checks, then writes the typed module (`src/msg.my`: a function per message returning `i18n.Message`, `catalog(tag)`, `catalog_for(tags)`, `locales()`). A project's `myla test` runs the check first (`== myla i18n check`) |
 
 Options valid with every command, before or after the file:
 
@@ -183,7 +184,7 @@ shapes = { path = "../shapes" }                                  # relative to t
 geo = { git = "https://example.org/geo.git", tag = "v1.2" }      # or branch = "main", or rev = "<40 hex>", or none: default branch
 ```
 
-- Only `[package]` and `[dependencies]` at the top; any other key is a `manifest error: unknown key …` with its position. A dependency is a table with exactly one of `path`/`git`, at most one of `tag`/`branch`/`rev` (only with `git`); `shapes = "1.0"` is an error.
+- Only `[package]`, `[dependencies]` and `[i18n]` (`reference = "en-GB"`, `locales = "locales"`, `module = "src/msg.my"`, `domain` = the package's name; all optional, MYLA-1634) at the top; any other key is a `manifest error: unknown key …` with its position. A dependency is a table with exactly one of `path`/`git`, at most one of `tag`/`branch`/`rev` (only with `git`); `shapes = "1.0"` is an error.
 - A dependency must have `myla.toml` whose `name` (else its folder's name; a Git checkout's, its key) equals its key, and a library `src/<name>.my`; it is imported as `import shapes` (`shapes.greeting(…)`) or `from shapes import greeting`, and its other modules as `from shapes.util import …`. One version per name across the graph (`two versions of package 'x': …`).
 - Layout: `src/main.my` (program), `src/<name>.my` (library), `tests/`, `build/` (output), `.myla/deps/<name>-<commit>/` (Git checkouts, never changed afterwards; cloned into `….partial`, then renamed).
 - Git: `git` on `PATH`, `GIT_TERMINAL_PROMPT=0`. A Git dependency with no current lock entry is an error for every command but `fetch` (`dependency 'geo' is not locked: run `myla fetch``); a locked commit not checked out yet is checked out by `build`/`run`/`test`/`check` (`fetching geo tag v1.2 (0c296e7)` on stderr).
@@ -204,6 +205,7 @@ geo = { git = "https://example.org/geo.git", tag = "v1.2" }      # or branch = "
 | `MYLA_THREADS` | native binaries | worker count; default the CPUs the process may use; clamped to 1..32; ignored on wasm32 and by the interpreter |
 | `MYLA_SCHED` | `myla interp`, native binaries (`myla run`'s too) | ready-task order: default newest first; `fifo` oldest first; `seed:N` pseudo-random end per task; exact spelling (`Fifo` is the default). Not read by `myla test` |
 | `MYLA_TIME=virtual` | `myla interp` only (not a built program, so not `myla run`) | the interpreter's monotonic clock jumps to the next deadline when no task is ready (sleeps cost nothing); wall clock unaffected |
+| `MYLA_LOCALE` | `std.i18n.system_locales()` | the user's languages over `LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG` and Windows' own: a tag or tags separated by `:` (`qps` the pseudo-locale) |
 | `MYLA_LOG` | `std.log` | `error`, `warn` (default, also for unknown values), `info`, `debug`, `off`; any case |
 | `MYLA_EMULATOR` | `myla test --target` | the command the harness and test programs run under (`node tools/wasm/run.mjs`) |
 | `MYLA_TEST_PROGRAM`, `MYLA_TEST_DIR`, `MYLA_TEST_EMULATOR`, `MYLA_TEST_TOOL`, `MYLA_TEST_TIMEOUT` | set by `myla test` for harnesses | `test.program()`, the scratch root, the emulator for child cases, a case's time limit in seconds (`--timeout`; none when unset), the harness's own path for the test tool (`__test_tool()`: the child std.process's cases start, `<harness> --test-tool <step>…`, interpreted `myla --test-tool …`, MYLA-727) |
@@ -262,6 +264,7 @@ A literal format spec in `format`/an f-string is checked at compile time (`type 
 | `scripts/build-page.sh [OUT=build/page]` | the wasm playground: `play.wasm` + `tools/wasm/{page.html,myla.mjs,wasi.mjs,mem_fs.mjs}` |
 | `scripts/gen_treesitter.sh` | `editor/tree-sitter-myla` and the VS Code TextMate grammar from `grammar/myla.ebnf` |
 | `scripts/gen_std_int.py [--check]` | generates `lib/std/int.my` (don't edit it by hand) |
+| `scripts/gen_std_cldr.py [--check\|--oracle]` | generates `lib/std/locale_*.my` from CLDR through Node's `Intl` (plural rules typed from memory, checked against `Intl.PluralRules`); `--oracle` writes `tests/burn/data/i18n_oracle.json`, what `tests/burn/test_i18n.py` compares std.i18n's output with |
 | `scripts/gen_unicode_tables.py` | `selfhost/unicode.my` identifier tables |
 | `scripts/test_coverage.py [DIR]` | share of value-returning functions with `#test` (target 80 %) |
 | `scripts/to_methods.py FILE…` | rewrites `push(xs, v)`-style calls to methods |

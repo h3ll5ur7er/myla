@@ -850,6 +850,13 @@ pub fun uid() -> int64 {
     return ENOSYS
 }
 
+// The user's languages beyond the environment's variables (MYLA-1638): none
+// under WASI, whose host passes `LANG` and the others if it passes any; a
+// page's `navigator.languages` would need an import of its own.
+pub fun locale_names() -> [str] {
+    return []
+}
+
 // --- sockets (MYLA-346): none ------------------------------------------------------
 // WASI preview 1 has no sockets: every call fails with UNSUPPORTED, which std.net
 // reports as `Unsupported`, and there is no system configuration to read.

@@ -1,0 +1,66 @@
+// A command-line program in three locales (MYLA-1634, D480 to D484): its
+// texts are messages of the catalogs in locales/, made by the functions of
+// src/msg.my (which `myla i18n gen` writes) and resolved by a catalog;
+// numbers, dates, lists and relative times are formatted by the locale's
+// CLDR data. The locale is `--locale <tag>`'s, else the system's
+// (`MYLA_LOCALE`, `LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`, Windows' own),
+// else the reference, en-GB.
+//
+//   myla run -- --locale de-CH
+//   LANG=de_CH.UTF-8 myla run
+import std.process as process
+import std.time as time
+import std.i18n as i18n
+from std.i18n import Catalog, Style, Unit
+import msg
+
+// The tags `--locale` asks for, `[]` for none.
+#test(["i18n_cli", "--locale", "de-CH"])[["de-CH"]]
+#test(["i18n_cli", "--locale"])[[]]
+#test(["i18n_cli"])[[]]
+fun requested(argv: [str]) -> [str] {
+    var k = 1
+    while k + 1 < argv.len() {
+        if argv[k] == "--locale" {
+            return [argv[k + 1]]
+        }
+        k += 1
+    }
+    return []
+}
+
+// What the program prints in the locale `tag`.
+#test("de-CH")["Deutsch (de-CH)"]
+#test("en-US")["American English (en-US)"]
+#test("qps")["[Éñĝĺíšĥ (qps)···]"]
+fun first_line(tag: str) -> str {
+    return lines(msg.catalog(tag))[0]
+}
+
+// The messages, then values formatted directly by the locale's data.
+fun lines(cat: Catalog) -> [str] {
+    let loc = cat.locale()
+    let when = time.datetime(2026, 12, 25, 21, 30, 0, 0).expect("a date")
+    var deleted: [str] = []
+    for n in [0, 1, 2, 1234] {
+        deleted.push(cat.text(msg.files_deleted(n)))
+    }
+    return [
+        cat.text(msg.language(cat.tag)),
+        cat.text(msg.cancel()) + " | " + cat.text(msg.colour_scheme()),
+        deleted.join("; "),
+        cat.text(msg.invited("Alex", "female")) + "; " + cat.text(msg.invited("Sam", "other")),
+        cat.text(msg.report(when, 1234.56, 3)),
+        i18n.number(1234567.891, loc) + " | " + i18n.percent(0.256, loc) + " | " + i18n.currency(-1234.5, "CHF", loc),
+        i18n.date(when, Style.Full, loc) + " | " + i18n.date(when, Style.Short, loc) + " | " + i18n.time_of_day(when, Style.Short, loc),
+        i18n.list(["Alex", "Sam", "Kim"], loc) + " | " + i18n.relative(-3, Unit.Day, loc) + " | " + i18n.relative(1, Unit.Day, loc),
+    ]
+}
+
+fun main() {
+    let asked = requested(process.args())
+    let cat = msg.catalog_for(if asked.len() > 0 { asked } else { i18n.system_locales() })
+    for l in lines(cat) {
+        print(l)
+    }
+}

@@ -1,0 +1,200 @@
+// std.i18n's formatting against ICU's (MYLA-1632, MYLA-1633): reads the
+// cases and Intl's answers from tests/burn/data/i18n_oracle.json (written
+// by `scripts/gen_std_cldr.py --oracle`), formats every case for every
+// shipped locale and prints each difference, then a count. Run by
+// tests/burn/test_i18n.py, interpreted and natively.
+import std.fs as fs
+import std.json as json
+import std.process as process
+import std.time as time
+import std.i18n as i18n
+from std.json import Json
+from std.i18n import Locale, Style, Unit
+import std.locale_en_gb as en_gb
+import std.locale_en_us as en_us
+import std.locale_de_ch as de_ch
+import std.locale_de as de
+import std.locale_fr as fr
+import std.locale_it as it
+import std.locale_vi as vi
+
+#test("de-CH")["de-CH"]
+fun locale_named(tag: str) -> str {
+    return locale_of(tag).data.tag
+}
+
+fun locale_of(tag: str) -> Locale {
+    return match tag {
+        "en-GB" => en_gb.locale()
+        "en-US" => en_us.locale()
+        "de-CH" => de_ch.locale()
+        "de" => de.locale()
+        "fr" => fr.locale()
+        "it" => it.locale()
+        _ => vi.locale()
+    }
+}
+
+fun list_of(j: Option<Json>) -> [Json] {
+    return match j {
+        Some(v) => v.as_list().unwrap_or([])
+        None => []
+    }
+}
+
+fun text_of(j: Json) -> str {
+    return j.as_str().unwrap_or("?")
+}
+
+fun float_of(j: Json) -> float {
+    return j.as_float().unwrap_or(0.0)
+}
+
+#test("day")[Unit.Day]
+fun unit_of(name: str) -> Unit {
+    return match name {
+        "second" => Unit.Second
+        "minute" => Unit.Minute
+        "hour" => Unit.Hour
+        "day" => Unit.Day
+        "week" => Unit.Week
+        "month" => Unit.Month
+        "quarter" => Unit.Quarter
+        _ => Unit.Year
+    }
+}
+
+struct Tally {
+    cases: int,
+    wrong: int,
+}
+
+impl Tally {
+    fun see(var self, tag: str, kind: str, k: int, got: str, want: str) {
+        self.cases += 1
+        if got != want {
+            self.wrong += 1
+            if self.wrong <= 60 {
+                print(f"{tag} {kind} #{k}: got '{got}', ICU '{want}'")
+            }
+        }
+    }
+}
+
+fun main() {
+    let argv = process.args()
+    let path = if argv.len() > 1 { argv[1] } else { "tests/burn/data/i18n_oracle.json" }
+    let text = match fs.read_to_string(path) {
+        Ok(t) => t
+        Err(e) => {
+            print(f"cannot read {path}")
+            process.exit(2)
+        }
+    }
+    let doc = match json.parse(text) {
+        Ok(d) => d
+        Err(e) => {
+            print(f"{path}: {e}")
+            process.exit(2)
+        }
+    }
+    let cases = json.field(doc, "cases").unwrap_or(Json.Null)
+    let numbers = list_of(json.field(cases, "numbers"))
+    let integers = list_of(json.field(cases, "integers"))
+    let fractions = list_of(json.field(cases, "fractions"))
+    let currencies = list_of(json.field(cases, "currencies"))
+    let plurals = list_of(json.field(cases, "plurals"))
+    let dates = list_of(json.field(cases, "dates"))
+    let lists = list_of(json.field(cases, "lists"))
+    let relative = list_of(json.field(cases, "relative"))
+    var t = Tally { cases: 0, wrong: 0 }
+    let locales = json.field(doc, "locales").unwrap_or(Json.Null).as_object().unwrap_or([])
+    for (tag, want) in locales {
+        let loc = locale_of(tag)
+        let w_number = list_of(json.field(want, "number"))
+        let w_number2 = list_of(json.field(want, "number2"))
+        for k in 0..numbers.len() {
+            let x = float_of(numbers[k])
+            t.see(tag, "number", k, i18n.number(x, loc), text_of(w_number[k]))
+            t.see(tag, "number2", k, i18n.number(x, loc, 2, 2), text_of(w_number2[k]))
+        }
+        let w_integer = list_of(json.field(want, "integer"))
+        let w_ordinal = list_of(json.field(want, "ordinal"))
+        var ok = 0
+        for k in 0..integers.len() {
+            let s = text_of(integers[k])
+            let n = parse_int64(s)
+            t.see(tag, "integer", k, i18n.integer(n, loc), text_of(w_integer[k]))
+            if n >= 0 && n < 1000000000000000 {
+                t.see(tag, "ordinal", k, loc.ordinal_of(n).key(), text_of(w_ordinal[ok]))
+                ok += 1
+            }
+        }
+        let w_percent = list_of(json.field(want, "percent"))
+        for k in 0..fractions.len() {
+            t.see(tag, "percent", k, i18n.percent(float_of(fractions[k]), loc), text_of(w_percent[k]))
+        }
+        let w_currency = list_of(json.field(want, "currency"))
+        for k in 0..currencies.len() {
+            let pair = currencies[k].as_list().unwrap_or([])
+            t.see(tag, "currency", k, i18n.currency(float_of(pair[0]), text_of(pair[1]), loc), text_of(w_currency[k]))
+        }
+        let w_plural = list_of(json.field(want, "plural"))
+        for k in 0..plurals.len() {
+            let pair = plurals[k].as_list().unwrap_or([])
+            let v = pair[1].as_int().unwrap_or(0) as int
+            t.see(tag, "plural", k, loc.plural_of(float_of(pair[0]), v, v).key(), text_of(w_plural[k]))
+        }
+        let w_date = list_of(json.field(want, "date"))
+        let w_time = list_of(json.field(want, "time"))
+        let w_datetime = list_of(json.field(want, "datetime"))
+        var j = 0
+        for k in 0..dates.len() {
+            let f = dates[k].as_list().unwrap_or([])
+            var xs: [int] = []
+            for v in f {
+                xs.push(v.as_int().unwrap_or(0) as int)
+            }
+            let when = time.datetime(xs[0], xs[1], xs[2], xs[3], xs[4], xs[5], 0).expect("a date of the cases")
+            for st in [Style.Full, Style.Long, Style.Medium, Style.Short] {
+                t.see(tag, "date", j, i18n.date(when, st, loc), text_of(w_date[j]))
+                t.see(tag, "time", j, i18n.time_of_day(when, st, loc), text_of(w_time[j]))
+                t.see(tag, "datetime", j, i18n.date_time(when, st, Style.Short, loc), text_of(w_datetime[j]))
+                j += 1
+            }
+        }
+        let w_list = list_of(json.field(want, "list"))
+        let w_list_or = list_of(json.field(want, "list_or"))
+        for k in 0..lists.len() {
+            var xs: [str] = []
+            for v in lists[k].as_list().unwrap_or([]) {
+                xs.push(text_of(v))
+            }
+            t.see(tag, "list", k, i18n.list(xs, loc), text_of(w_list[k]))
+            t.see(tag, "list_or", k, i18n.list_or(xs, loc), text_of(w_list_or[k]))
+        }
+        let w_relative = list_of(json.field(want, "relative"))
+        for k in 0..relative.len() {
+            let pair = relative[k].as_list().unwrap_or([])
+            let n = pair[0].as_int().unwrap_or(0)
+            t.see(tag, "relative", k, i18n.relative(n, unit_of(text_of(pair[1])), loc), text_of(w_relative[k]))
+        }
+    }
+    print(f"{t.cases} cases, {t.wrong} differ from ICU")
+}
+
+#test("-9223372036854775808")[-9223372036854775807i64 - 1]
+#test("1234")[1234i64]
+fun parse_int64(s: str) -> int64 {
+    var neg = false
+    var x: int64 = 0
+    for c in s {
+        if c == '-' {
+            neg = true
+        } else {
+            // (accumulated negative, so that the least int64 fits)
+            x = x * 10 - (c - '0') as int64
+        }
+    }
+    return if neg { x } else { -x }
+}

@@ -1,0 +1,3607 @@
+// std.i18n: messages as values, catalogs in a subset of Fluent, plural
+// rules, locale tags and formatting by a locale's data (D480 to D488,
+// MYLA-1631, MYLA-1633).
+//
+// - A `Message` is a domain, a key and typed arguments, made by the
+//   functions `myla i18n gen` writes (`msg.files_deleted(n)`); it is a
+//   value, compared and kept like any other, and becomes text only where a
+//   `Catalog` resolves it: `cat.text(m)`.
+// - A `Catalog` is a domain's layers: the locale's catalog, those along its
+//   tag (`de-CH`, then `de`) and the reference locale's last, each with its
+//   locale's data. A message comes from the first layer that has it.
+// - Catalogs are files in a strict subset of Fluent's syntax (D481):
+//   messages, terms, attributes, comments, selects on plural categories and
+//   exact numbers, `NUMBER` and `DATETIME`; `parse` reads one and gives every
+//   error with its line, what is wrong and how to fix it.
+// - A `Locale` is the data of one locale (CLDR's, from the `std.locale_*`
+//   modules that `scripts/gen_std_cldr.py` writes) with its plural rules
+//   parsed once: `i18n.number(x, loc)`, `date`, `time`, `list`, `relative`,
+//   `currency`, `percent` format by it, the same bytes on every target.
+// - `qps` is the pseudo-locale (D488): the reference's text with accented
+//   letters, about 40 % longer, each message in brackets.
+
+import std.str as str_m
+import std.list as list_m
+import std.option as option_m
+import std.map as map_m
+import std.float as float_m
+import std.num as num
+import std.time as time
+import std.process as process
+import .platform as os // `locale_names`
+from std.time import DateTime
+
+// --- Plural categories and rules ------------------------------------------------------
+
+// CLDR's plural categories.
+#derive(Eq, Hash)
+pub enum Plural {
+    Zero
+    One
+    Two
+    Few
+    Many
+    Other
+}
+
+impl Plural {
+    // Its name in rules and catalogs: `one`.
+    #test(Plural.Few)["few"]
+    fun key(self) -> str {
+        return match self {
+            Zero => "zero"
+            One => "one"
+            Two => "two"
+            Few => "few"
+            Many => "many"
+            Other => "other"
+        }
+    }
+}
+
+impl Format for Plural {
+    fun format(self, spec: str) -> str {
+        return self.key()
+    }
+}
+
+// The category of a name, if it is one.
+#test("few")[Some(Plural.Few)]
+#test("three")[None]
+pub fun plural_of_key(k: str) -> Option<Plural> {
+    return match k {
+        "zero" => Some(Plural.Zero)
+        "one" => Some(Plural.One)
+        "two" => Some(Plural.Two)
+        "few" => Some(Plural.Few)
+        "many" => Some(Plural.Many)
+        "other" => Some(Plural.Other)
+        _ => None
+    }
+}
+
+// CLDR's operands of a number as it is shown: `i` its integer digits, `v`
+// the count of its visible fraction digits and `f` those digits, `w` and `t`
+// the same without trailing zeros, `e` the exponent of a compact number
+// (always 0 here). `n` (the absolute value) is `i` when `f` is 0.
+#derive(Eq)
+pub struct Operands {
+    i: int64,
+    v: int,
+    w: int,
+    f: int64,
+    t: int64,
+    e: int,
+}
+
+// The operands of an integer.
+#test(-3i64)[Operands { i: 3, v: 0, w: 0, f: 0, t: 0, e: 0 }]
+pub fun operands_of_int(x: int64) -> Operands {
+    var i = x
+    if i < 0 {
+        // (the least int64 has no positive twin; its last digit decides
+        // every rule, and 8 is as good as 9223372036854775808)
+        i = if i == -9223372036854775807 - 1 { 9223372036854775807 - 7 } else { -i }
+    }
+    return Operands { i: i, v: 0, w: 0, f: 0, t: 0, e: 0 }
+}
+
+// The operands of a number written in decimal (`"1.50"`, `"-3"`); digits
+// past the 18th are left out of `i` and `f`.
+#test("1.50")[Operands { i: 1, v: 2, w: 1, f: 50, t: 5, e: 0 }]
+#test("-0.0")[Operands { i: 0, v: 1, w: 0, f: 0, t: 0, e: 0 }]
+#test("12")[Operands { i: 12, v: 0, w: 0, f: 0, t: 0, e: 0 }]
+pub fun operands(s: str) -> Operands {
+    var i: int64 = 0
+    var f: int64 = 0
+    var v = 0
+    var frac = false
+    var idigits = 0
+    var fdigits = ""
+    for c in s {
+        if c == '.' {
+            frac = true
+        } else if c >= '0' && c <= '9' {
+            let d = (c - '0') as int64
+            if frac {
+                v += 1
+                if v <= 18 {
+                    f = f * 10 + d
+                    fdigits = fdigits + f"{c}"
+                }
+            } else if idigits < 18 {
+                i = i * 10 + d
+                if i > 0 {
+                    idigits += 1
+                }
+            } else {
+                // keep the last 18 digits: the rules look at i % 10^k
+                i = (i % 100000000000000000) * 10 + d
+            }
+        }
+    }
+    var t = f
+    var w = fdigits.len()
+    while w > 0 && t % 10 == 0 {
+        t = t / 10
+        w -= 1
+    }
+    return Operands { i: i, v: v, w: w, f: f, t: t, e: 0 }
+}
+
+// One relation of a rule: `i % 10 = 2..4`, `v != 0`, `n = 0,1`.
+#derive(Eq)
+struct Relation {
+    operand: uint8,
+    modulo: int64,
+    negate: bool,
+    ranges: [(int64, int64)],
+}
+
+// A locale's plural rules (cardinal or ordinal), parsed once: each
+// category but `other` with its condition, an `or` of `and`s of relations.
+// The first category whose condition holds is the number's; else `other`.
+#derive(Eq)
+pub struct Rules {
+    text: str,
+    rules: [(Plural, [[Relation]])],
+}
+
+// The rules of CLDR's syntax, `one: i = 1 and v = 0; few: …`: categories
+// separated by `;`, each `name: condition`, conditions of relations joined
+// by `and` and `or`, a relation `operand [% m] (= | !=) ranges` with the
+// operands n, i, v, w, f, t, e and c (c and e are 0) and ranges `a`, `a..b`,
+// joined by `,`. CLDR's samples (`@integer …`) are ignored.
+#test("")[Ok(Rules { text: "", rules: [] })]
+#test("one: i == 1")[Err("plural rule 'one': '==' is no relation; write '=' or '!='")]
+#test("uno: i = 1")[Err("plural rule 'uno': no plural category (zero, one, two, few, many, other)")]
+#test("one: q = 1")[Err("plural rule 'one': 'q' is no operand (n, i, v, w, f, t, e, c)")]
+#test("one: i = 1..")[Err("plural rule 'one': '1..' is no range; write a, a..b or a list of them")]
+pub fun parse_rules(text: str) -> Result<Rules, str> {
+    var out: [(Plural, [[Relation]])] = []
+    for part in text.split(";") {
+        var rule = part
+        let at = rule.find("@")
+        match at {
+            Some(k) => { rule = rule[:k] }
+            None => {}
+        }
+        if rule.trim().len() == 0 {
+            continue
+        }
+        let kv = rule.splitn(":", 2)
+        let name = kv[0].trim()
+        if kv.len() != 2 {
+            return Err(f"plural rule '{name}': expected 'category: condition'")
+        }
+        let cat = match plural_of_key(name) {
+            Some(c) => c
+            None => { return Err(f"plural rule '{name}': no plural category (zero, one, two, few, many, other)") }
+        }
+        var ors: [[Relation]] = []
+        for alt in split_words(kv[1], "or") {
+            var ands: [Relation] = []
+            for rel in split_words(alt, "and") {
+                ands.push(parse_relation(name, rel)?)
+            }
+            ors.push(ands)
+        }
+        if cat != Plural.Other {
+            out.push((cat, ors))
+        }
+    }
+    return Ok(Rules { text: text, rules: out })
+}
+
+// `s` split at the word `w` standing alone.
+fun split_words(s: str, w: str) -> [str] {
+    var out: [str] = []
+    var cur: [str] = []
+    for word in s.words() {
+        if word == w {
+            out.push(cur.join(" "))
+            cur = []
+        } else {
+            cur.push(word)
+        }
+    }
+    out.push(cur.join(" "))
+    return out
+}
+
+fun parse_relation(rule: str, rel: str) -> Result<Relation, str> {
+    // the words, with `%`, `=` and `!=` made words of their own
+    let spaced = rel.replace("!=", " ! ").replace("%", " % ").replace("=", " = ").replace(" !  =  ", " != ")
+    var t = spaced.replace(" ! ", " != ").words()
+    if t.len() == 0 {
+        return Err(f"plural rule '{rule}': an empty condition")
+    }
+    let name = t[0]
+    if name.len() != 1 || !"nivwftec".contains(name) {
+        return Err(f"plural rule '{rule}': '{name}' is no operand (n, i, v, w, f, t, e, c)")
+    }
+    var k = 1
+    var m: int64 = 0
+    if k < t.len() && t[k] == "%" {
+        if k + 1 >= t.len() {
+            return Err(f"plural rule '{rule}': '%' needs a number after it")
+        }
+        m = match digits_value(t[k + 1]) {
+            Some(x) => x
+            None => { return Err(f"plural rule '{rule}': '{t[k + 1]}' is no modulus") }
+        }
+        if m == 0 {
+            return Err(f"plural rule '{rule}': '% 0'")
+        }
+        k += 2
+    }
+    if k >= t.len() {
+        return Err(f"plural rule '{rule}': '{rel.trim()}' has no '=' or '!='")
+    }
+    let op = t[k]
+    if op == "=" && k + 1 < t.len() && t[k + 1] == "=" {
+        return Err(f"plural rule '{rule}': '==' is no relation; write '=' or '!='")
+    }
+    if op != "=" && op != "!=" {
+        return Err(f"plural rule '{rule}': '{op}' is no relation; write '=' or '!='")
+    }
+    if k + 2 != t.len() {
+        return Err(f"plural rule '{rule}': expected one list of ranges after '{op}' in '{rel.trim()}'")
+    }
+    var ranges: [(int64, int64)] = []
+    for r in t[k + 1].split(",") {
+        let ab = r.split("..")
+        let lo = digits_value(ab[0])
+        let hi = if ab.len() == 2 { digits_value(ab[1]) } else { lo }
+        if ab.len() > 2 || lo == None || hi == None {
+            return Err(f"plural rule '{rule}': '{r}' is no range; write a, a..b or a list of them")
+        }
+        ranges.push((lo.unwrap_or(0), hi.unwrap_or(0)))
+    }
+    return Ok(Relation { operand: name[0], modulo: m, negate: op == "!=", ranges: ranges })
+}
+
+// The value of a string of 1 to 18 decimal digits.
+#test("120")[Some(120i64)]
+#test("")[None]
+#test("1x")[None]
+fun digits_value(s: str) -> Option<int64> {
+    if s.len() == 0 || s.len() > 18 {
+        return None
+    }
+    var x: int64 = 0
+    for c in s {
+        if c < '0' || c > '9' {
+            return None
+        }
+        x = x * 10 + (c - '0') as int64
+    }
+    return Some(x)
+}
+
+impl Rules {
+    // The category of the number with the operands `o`.
+    fun select(self, o: Operands) -> Plural {
+        for (cat, ors) in self.rules {
+            for ands in ors {
+                var all = true
+                for r in ands {
+                    if all && !holds(r, o) {
+                        all = false
+                    }
+                }
+                if all {
+                    return cat
+                }
+            }
+        }
+        return Plural.Other
+    }
+
+    // The categories the rules can give, `other` last.
+    fun categories(self) -> [Plural] {
+        var out: [Plural] = []
+        for (cat, ors) in self.rules {
+            if !out.contains(cat) {
+                out.push(cat)
+            }
+        }
+        out.push(Plural.Other)
+        return out
+    }
+}
+
+fun holds(r: Relation, o: Operands) -> bool {
+    var x: int64 = 0
+    var whole = true
+    let c = r.operand
+    if c == 'n' {
+        x = o.i
+        whole = o.f == 0
+    } else if c == 'i' {
+        x = o.i
+    } else if c == 'v' {
+        x = o.v as int64
+    } else if c == 'w' {
+        x = o.w as int64
+    } else if c == 'f' {
+        x = o.f
+    } else if c == 't' {
+        x = o.t
+    } else if c == 'e' || c == 'c' {
+        x = o.e as int64
+    }
+    if r.modulo > 0 {
+        x = x % r.modulo
+    }
+    var hit = false
+    if whole {
+        for (lo, hi) in r.ranges {
+            if x >= lo && x <= hi {
+                hit = true
+            }
+        }
+    }
+    return if r.negate { !hit } else { hit }
+}
+
+// --- Locale tags ----------------------------------------------------------------------
+
+// A BCP 47 tag's language, script and region (`de-CH`, `zh-Hant-TW`,
+// `sr-Latn`), with its variants; extensions (`-u-…`, `-x-…`) are dropped.
+#derive(Eq)
+pub struct Tag {
+    language: str,
+    script: str,
+    region: str,
+    variants: [str],
+}
+
+impl Tag {
+    // The tag in its canonical case: `de-CH`, `zh-Hant-TW`.
+    #test(Tag { language: "zh", script: "Hant", region: "TW", variants: [] })["zh-Hant-TW"]
+    fun to_str(self) -> str {
+        var s = self.language
+        if self.script.len() > 0 {
+            s = s + "-" + self.script
+        }
+        if self.region.len() > 0 {
+            s = s + "-" + self.region
+        }
+        for v in self.variants {
+            s = s + "-" + v
+        }
+        return s
+    }
+}
+
+impl Format for Tag {
+    fun format(self, spec: str) -> str {
+        return self.to_str()
+    }
+}
+
+// The tag in `s`, `-` or `_` between its parts, in any case (`de_ch`,
+// `DE-ch`); a POSIX locale's encoding and modifier (`de_CH.UTF-8@euro`) are
+// dropped. `und` is a language too.
+#test("de_CH.UTF-8")[Ok(Tag { language: "de", script: "", region: "CH", variants: [] })]
+#test("ZH-hant-tw")[Ok(Tag { language: "zh", script: "Hant", region: "TW", variants: [] })]
+#test("es-419")[Ok(Tag { language: "es", script: "", region: "419", variants: [] })]
+#test("de-CH-1996-u-co-phonebk")[Ok(Tag { language: "de", script: "", region: "CH", variants: ["1996"] })]
+#test("")[Err("'' is no language tag: it needs a language of 2 or 3 letters, as en or de-CH")]
+#test("german")[Err("'german' is no language tag: it needs a language of 2 or 3 letters, as en or de-CH")]
+#test("de-C")[Err("'de-C' is no language tag: 'C' is no script (4 letters), region (2 letters or 3 digits) or variant")]
+pub fun parse_tag(s: str) -> Result<Tag, str> {
+    var text = s
+    for cut in [".", "@"] {
+        match text.find(cut) {
+            Some(k) => { text = text[:k] }
+            None => {}
+        }
+    }
+    let parts = text.replace("_", "-").split("-")
+    let lang = parts[0].to_lower()
+    if lang.len() < 2 || lang.len() > 3 || !all_letters(lang) {
+        return Err(f"'{s}' is no language tag: it needs a language of 2 or 3 letters, as en or de-CH")
+    }
+    var tag = Tag { language: lang, script: "", region: "", variants: [] }
+    var k = 1
+    while k < parts.len() {
+        let p = parts[k]
+        if p.len() == 1 && k + 1 < parts.len() {
+            // an extension or a private use: the rest belongs to it
+            break
+        }
+        if p.len() == 4 && all_letters(p) && tag.script.len() == 0 && tag.region.len() == 0 && tag.variants.len() == 0 {
+            tag.script = p[:1].to_upper() + p[1:].to_lower()
+        } else if ((p.len() == 2 && all_letters(p)) || (p.len() == 3 && all_digits(p))) && tag.region.len() == 0 && tag.variants.len() == 0 {
+            tag.region = p.to_upper()
+        } else if (p.len() >= 5 && p.len() <= 8) || (p.len() == 4 && p[0] >= '0' && p[0] <= '9') {
+            tag.variants.push(p.to_lower())
+        } else {
+            return Err(f"'{s}' is no language tag: '{p}' is no script (4 letters), region (2 letters or 3 digits) or variant")
+        }
+        k += 1
+    }
+    return Ok(tag)
+}
+
+fun all_letters(s: str) -> bool {
+    for c in s {
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+            return false
+        }
+    }
+    return true
+}
+
+fun all_digits(s: str) -> bool {
+    for c in s {
+        if c < '0' || c > '9' {
+            return false
+        }
+    }
+    return true
+}
+
+// The tag in its canonical form, or `s` as it is when it is none.
+#test("en_gb")["en-GB"]
+#test("qps")["qps"]
+#test("C")["C"]
+pub fun canonical(s: str) -> str {
+    return match parse_tag(s) {
+        Ok(t) => t.to_str()
+        Err(e) => s
+    }
+}
+
+// The tags a locale falls back along, itself first: CLDR's truncation,
+// `de-Latn-CH` to `de-Latn` to `de` (a variant goes first).
+#test("de-CH")[["de-CH", "de"]]
+#test("zh-Hant-TW")[["zh-Hant-TW", "zh-Hant", "zh"]]
+#test("de-CH-1996")[["de-CH-1996", "de-CH", "de"]]
+#test("x")[["x"]]
+pub fun fallbacks(tag: str) -> [str] {
+    let t = match parse_tag(tag) {
+        Ok(t) => t
+        Err(e) => { return [tag] }
+    }
+    var out: [str] = []
+    var cur = t
+    while true {
+        out.push(cur.to_str())
+        if cur.variants.len() > 0 {
+            cur.variants.pop()
+        } else if cur.region.len() > 0 {
+            cur.region = ""
+        } else if cur.script.len() > 0 {
+            cur.script = ""
+        } else {
+            break
+        }
+    }
+    return out
+}
+
+// The tag of `available` that serves a reader who asked for `requested`
+// (most wanted first) best: for each requested tag in turn, the first
+// available one along its fallbacks (`de-CH-1996` → `de-CH` → `de`); then,
+// for each, the first available one of the same language (`de-AT` → `de-CH`);
+// else `default`. Tags are compared in their canonical form; `qps`, the
+// pseudo-locale, is found only by its name.
+#test(["de-AT", "fr"], ["en-GB", "de-CH", "fr"], "en-GB")["fr"]
+#test(["de-AT"], ["en-GB", "de-CH", "fr"], "en-GB")["de-CH"]
+#test(["de_CH.UTF-8"], ["en-GB", "de", "de-CH"], "en-GB")["de-CH"]
+#test(["de-LI"], ["en-GB", "de", "de-CH"], "en-GB")["de"]
+#test(["pt", "es"], ["en-GB", "de-CH"], "en-GB")["en-GB"]
+#test(["en-US"], ["en-GB", "en-US"], "en-GB")["en-US"]
+#test(["en-AU"], ["en-GB", "en-US"], "en-GB")["en-GB"]
+pub fun negotiate(requested: [str], available: [str], default: str) -> str {
+    var avail: [str] = []
+    for a in available {
+        avail.push(canonical(a))
+    }
+    for r in requested {
+        for f in fallbacks(canonical(r)) {
+            let k = avail.index_of(f)
+            match k {
+                Some(i) => { return available[i] }
+                None => {}
+            }
+        }
+    }
+    for r in requested {
+        let lang = match parse_tag(r) {
+            Ok(t) => t.language
+            Err(e) => ""
+        }
+        if lang.len() == 0 {
+            continue
+        }
+        for k in 0..avail.len() {
+            match parse_tag(avail[k]) {
+                Ok(t) => {
+                    if t.language == lang {
+                        return available[k]
+                    }
+                }
+                Err(e) => {}
+            }
+        }
+    }
+    return default
+}
+
+// --- A locale's data ------------------------------------------------------------------
+
+// A currency's format in a locale: `positive` and `negative` patterns
+// with `#` for the number (`€#`, `-€#`, `# €`, `CHF-#`), and its digits.
+#derive(Eq)
+pub struct Currency {
+    code: str,
+    positive: str,
+    negative: str,
+    digits: int,
+}
+
+// One locale's data, a CLDR subset (D484), as `scripts/gen_std_cldr.py`
+// writes it into `std.locale_<tag>`: the plural rules in CLDR's syntax;
+// number symbols; the least count of digits before a group separator
+// (`min_grouping`: 2 makes 1234 ungrouped); the percent pattern (`#` the
+// number); currencies; month names (January first) and weekday names
+// (Monday first); date, time and date-time patterns in CLDR's pattern
+// syntax, full, long, medium and short (the date-time ones with `{1}` the
+// date and `{0}` the time); the day periods; UTC's names; list patterns
+// (`{0}`, `{1}`: the start, middle, end and two-item patterns); relative
+// times, keyed `day:-1` for a named one and `day:past:one` for a pattern
+// with `{0}`.
+#derive(Eq)
+pub struct LocaleData {
+    tag: str,
+    plural: str,
+    ordinal: str,
+    decimal: str,
+    group: str,
+    minus: str,
+    min_grouping: int,
+    percent: str,
+    currencies: [Currency],
+    months_wide: [str],
+    months_abbr: [str],
+    days_wide: [str],
+    date_patterns: [str],
+    time_patterns: [str],
+    datetime_patterns: [str],
+    am: str,
+    pm: str,
+    utc_short: str,
+    utc_long: str,
+    list_and: [str],
+    list_or: [str],
+    relative: [(str, str)],
+}
+
+// A locale: its data, and its plural rules parsed.
+#derive(Eq)
+pub struct Locale {
+    data: LocaleData,
+    cardinal: Rules,
+    ordinal: Rules,
+}
+
+// The locale of `d`; rules that don't parse are a failure, as only
+// generated data reaches here.
+pub fun locale_of(d: LocaleData) -> Locale {
+    let c = match parse_rules(d.plural) {
+        Ok(r) => r
+        Err(e) => { panic(f"locale {d.tag}: {e}") }
+    }
+    let o = match parse_rules(d.ordinal) {
+        Ok(r) => r
+        Err(e) => { panic(f"locale {d.tag}: {e}") }
+    }
+    return Locale { data: d, cardinal: c, ordinal: o }
+}
+
+impl Locale {
+    // The locale's tag.
+    fun tag(self) -> str {
+        return self.data.tag
+    }
+
+    // The plural category of the integer `n` (`[one]`, `[other]`).
+    fun plural(self, n: int64) -> Plural {
+        return self.cardinal.select(operands_of_int(n))
+    }
+
+    // The plural category of `x` as `number` shows it with these fraction
+    // digits (`1.0` is `other` in English where `1` is `one`).
+    fun plural_of(self, x: float, min_fraction: int = 0, max_fraction: int = 3) -> Plural {
+        let d = rounded(dec_of_float(x), clamp_digits(max_fraction))
+        return self.cardinal.select(operands(plain_text(d, clamp_digits(min_fraction))))
+    }
+
+    // The ordinal category of `n` (English: 1st `one`, 2nd `two`, 3rd `few`).
+    fun ordinal_of(self, n: int64) -> Plural {
+        return self.ordinal.select(operands_of_int(n))
+    }
+}
+
+// --- Numbers --------------------------------------------------------------------------
+
+// A decimal: its digits without leading or trailing zeros ("" for zero),
+// how many of them stand before the point (`point`, may be negative or
+// past the digits), and its sign.
+#derive(Eq)
+struct Dec {
+    neg: bool,
+    digits: str,
+    point: int,
+}
+
+#test(1234.5)[Dec { neg: false, digits: "12345", point: 4 }]
+#test(-0.0012)[Dec { neg: true, digits: "12", point: -2 }]
+#test(0.0)[Dec { neg: false, digits: "", point: 0 }]
+#test(1e21)[Dec { neg: false, digits: "1", point: 22 }]
+fun dec_of_float(x: float) -> Dec {
+    let neg = x < 0.0 || (x == 0.0 && 1.0 / x < 0.0)
+    let a = if x < 0.0 { -x } else { x }
+    if a == 0.0 {
+        return Dec { neg: neg, digits: "", point: 0 }
+    }
+    let (m, e) = num.shortest_digits(a.to_bits())
+    let ds = f"{m}"
+    return trimmed_dec(Dec { neg: neg, digits: ds, point: ds.len() + e })
+}
+
+#test(-9223372036854775807i64 - 1)[Dec { neg: true, digits: "9223372036854775808", point: 19 }]
+#test(1200i64)[Dec { neg: false, digits: "12", point: 4 }]
+fun dec_of_int(x: int64) -> Dec {
+    let s = f"{x}"
+    let neg = x < 0
+    let ds = if neg { s[1:] } else { s }
+    if x == 0 {
+        return Dec { neg: false, digits: "", point: 0 }
+    }
+    return trimmed_dec(Dec { neg: neg, digits: ds, point: ds.len() })
+}
+
+// Without trailing zeros.
+fun trimmed_dec(d: Dec) -> Dec {
+    var n = d.digits.len()
+    while n > 0 && d.digits[n - 1] == '0' {
+        n -= 1
+    }
+    var out = d
+    out.digits = d.digits[:n]
+    if n == 0 {
+        out.point = 0
+    }
+    return out
+}
+
+// `d` rounded to `frac` digits after the point, half away from zero (as
+// ICU's `halfExpand`, ECMA-402's default, does to the shortest decimal).
+#test(Dec { neg: false, digits: "1005", point: 1 }, 2)[Dec { neg: false, digits: "101", point: 1 }]
+#test(Dec { neg: false, digits: "9996", point: 1 }, 2)[Dec { neg: false, digits: "1", point: 2 }]
+#test(Dec { neg: true, digits: "4", point: -1 }, 1)[Dec { neg: true, digits: "", point: 0 }]
+#test(Dec { neg: false, digits: "5", point: 0 }, 0)[Dec { neg: false, digits: "1", point: 1 }]
+fun rounded(d: Dec, frac: int) -> Dec {
+    let keep = d.point + frac
+    if keep >= d.digits.len() {
+        return d
+    }
+    if keep < 0 {
+        return Dec { neg: d.neg, digits: "", point: 0 }
+    }
+    let up = d.digits[keep] >= '5'
+    var ds = d.digits[:keep]
+    var point = d.point
+    if up {
+        // add one at the last kept digit, carrying
+        var bytes = ds.bytes()
+        var k = bytes.len() - 1
+        var carry = true
+        while carry && k >= 0 {
+            if bytes[k] == '9' {
+                bytes[k] = '0'
+                k -= 1
+            } else {
+                bytes[k] = bytes[k] + 1
+                carry = false
+            }
+        }
+        var sb = StringBuilder()
+        if carry {
+            sb.append("1")
+            point += 1
+        }
+        for b in bytes {
+            sb.append(f"{b as char}")
+        }
+        ds = sb.build()
+    }
+    return trimmed_dec(Dec { neg: d.neg, digits: ds, point: point })
+}
+
+// The digits before the point, at least `min_int` of them.
+fun int_digits(d: Dec, min_int: int) -> str {
+    var sb = StringBuilder()
+    var n = 0
+    if d.point > 0 {
+        let have = if d.point < d.digits.len() { d.point } else { d.digits.len() }
+        n = d.point
+        for _ in n..min_int {
+            sb.append("0")
+        }
+        sb.append(d.digits, 0, have)
+        for _ in have..d.point {
+            sb.append("0")
+        }
+    } else {
+        for _ in 0..(if min_int > 1 { min_int } else { 1 }) {
+            sb.append("0")
+        }
+    }
+    return sb.build()
+}
+
+// The digits after the point (all of them: `d` is rounded first), at least
+// `min_frac` of them.
+fun frac_digits(d: Dec, min_frac: int) -> str {
+    var sb = StringBuilder()
+    var n = 0
+    if d.point < 0 {
+        for _ in d.point..0 {
+            sb.append("0")
+            n += 1
+        }
+    }
+    let fstart = if d.point > 0 { d.point } else { 0 }
+    if fstart < d.digits.len() {
+        sb.append(d.digits, fstart, d.digits.len())
+        n += d.digits.len() - fstart
+    }
+    for _ in n..min_frac {
+        sb.append("0")
+    }
+    return sb.build()
+}
+
+// `d` as plain decimal text (`1.50`, the sign left out), for the plural
+// operands.
+fun plain_text(d: Dec, min_frac: int) -> str {
+    let f = frac_digits(d, min_frac)
+    return if f.len() > 0 { int_digits(d, 1) + "." + f } else { int_digits(d, 1) }
+}
+
+fun clamp_digits(k: int) -> int {
+    return if k < 0 { 0 } else if k > 20 { 20 } else { k }
+}
+
+// How a number is written: the least digits before the point, the least
+// and most after it, whether groups are separated, a percent (the number
+// times 100), and a currency's code (`""` for none).
+#derive(Eq, Hash)
+pub struct NumberOptions {
+    min_int: int,
+    min_frac: int,
+    max_frac: int,
+    grouping: bool,
+    percent: bool,
+    currency: str,
+    ordinal: bool,
+}
+
+// The default: as `number(x, loc)` writes it, up to 3 fraction digits.
+pub fun number_options() -> NumberOptions {
+    return NumberOptions { min_int: 1, min_frac: 0, max_frac: 3, grouping: true, percent: false, currency: "", ordinal: false }
+}
+
+// The integer digits `ds` with the locale's group separator every three
+// digits, when there are enough of them (CLDR's minimum grouping digits).
+fun grouped(ds: str, d: LocaleData) -> str {
+    let n = ds.len()
+    if n < 4 || n - 3 < d.min_grouping {
+        return ds
+    }
+    var sb = StringBuilder()
+    for k in 0..n {
+        if k > 0 && (n - k) % 3 == 0 {
+            sb.append(d.group)
+        }
+        sb.append(ds, k, k + 1)
+    }
+    return sb.build()
+}
+
+// `d` written by the options without its sign.
+fun dec_text(d: Dec, o: NumberOptions, data: LocaleData) -> str {
+    let r = rounded(d, clamp_digits(o.max_frac))
+    let ip = int_digits(r, o.min_int)
+    let whole = if o.grouping { grouped(ip, data) } else { ip }
+    let fp = frac_digits(r, clamp_digits(o.min_frac))
+    return if fp.len() > 0 { whole + data.decimal + fp } else { whole }
+}
+
+// Whether `d` rounds to zero at these fraction digits.
+fun rounds_to_zero(d: Dec, frac: int) -> bool {
+    return rounded(d, frac).digits.len() == 0
+}
+
+fun with_sign(d: Dec, body: str, data: LocaleData) -> str {
+    // (a negative number that rounds to zero keeps its sign, as ICU's does)
+    return if d.neg { data.minus + body } else { body }
+}
+
+// `x` written by the options: grouping, the decimal sign and the minus of
+// the locale; a percent by its percent pattern; a currency by its pattern
+// and digits (`min_frac` and `max_frac` then don't count).
+fun format_dec(d: Dec, o: NumberOptions, loc: Locale) -> str {
+    let data = loc.data
+    if o.currency.len() > 0 {
+        let c = currency_of(data, o.currency)
+        var co = o
+        co.min_frac = c.digits
+        co.max_frac = c.digits
+        let body = dec_text(d, co, data)
+        let pat = if d.neg && !rounds_to_zero(d, c.digits) { c.negative } else if d.neg { c.negative } else { c.positive }
+        return pat.replace("#", body).replace("-", data.minus)
+    }
+    if o.percent {
+        let p = Dec { neg: d.neg, digits: d.digits, point: if d.digits.len() > 0 { d.point + 2 } else { 0 } }
+        return with_sign(p, data.percent.replace("#", dec_text(p, o, data)), data)
+    }
+    return with_sign(d, dec_text(d, o, data), data)
+}
+
+// The currency `code`'s format in the locale: its own when the locale has
+// it, else the code before the number.
+fun currency_of(data: LocaleData, code: str) -> Currency {
+    for c in data.currencies {
+        if c.code == code {
+            return c
+        }
+    }
+    return Currency { code: code, positive: code + "\u{a0}#", negative: "-" + code + "\u{a0}#", digits: 2 }
+}
+
+// `x` in the locale's way, at most `max_fraction` digits after the point
+// (rounded half away from zero), at least `min_fraction`: `1,234.5` in
+// en-GB, `1'234.5` in de-CH, `1 234,5` in fr.
+pub fun number(x: float, loc: Locale, min_fraction: int = 0, max_fraction: int = 3) -> str {
+    var o = number_options()
+    o.min_frac = min_fraction
+    o.max_frac = if max_fraction < min_fraction { min_fraction } else { max_fraction }
+    return format_dec(dec_of_float(x), o, loc)
+}
+
+// The integer `n` in the locale's way: `1,234` (en-GB), `1234` (it).
+pub fun integer(n: int64, loc: Locale) -> str {
+    return format_dec(dec_of_int(n), number_options(), loc)
+}
+
+// `x` written by `o`.
+pub fun number_with(x: float, o: NumberOptions, loc: Locale) -> str {
+    return format_dec(dec_of_float(x), o, loc)
+}
+
+// `x` (0.25 for 25 %) as a percentage: `25%` (en-GB), `25 %` (fr).
+pub fun percent(x: float, loc: Locale, max_fraction: int = 0) -> str {
+    var o = number_options()
+    o.percent = true
+    o.max_frac = max_fraction
+    return format_dec(dec_of_float(x), o, loc)
+}
+
+// An amount of the currency `code` (ISO 4217: `EUR`, `CHF`): `€1,234.50`
+// (en-GB), `CHF 1'234.50` (de-CH), `1 234,50 €` (fr); the currency's
+// digits (0 for JPY and VND).
+pub fun currency(amount: float, code: str, loc: Locale) -> str {
+    var o = number_options()
+    o.currency = code
+    return format_dec(dec_of_float(amount), o, loc)
+}
+
+// --- Dates and times ------------------------------------------------------------------
+
+// The four lengths CLDR has for dates and times.
+#derive(Eq, Hash)
+pub enum Style {
+    Full
+    Long
+    Medium
+    Short
+}
+
+fun style_index(s: Style) -> int {
+    return match s {
+        Full => 0
+        Long => 1
+        Medium => 2
+        Short => 3
+    }
+}
+
+// The style a catalog names (`"short"`), if it is one.
+#test("medium")[Some(Style.Medium)]
+#test("tiny")[None]
+pub fun style_of(name: str) -> Option<Style> {
+    return match name {
+        "full" => Some(Style.Full)
+        "long" => Some(Style.Long)
+        "medium" => Some(Style.Medium)
+        "short" => Some(Style.Short)
+        _ => None
+    }
+}
+
+// The date of `t` in the locale's pattern of that style: `25 Dec 2026`
+// (en-GB, medium), `25.12.26` (de-CH, short). Times are UTC's (std.time has
+// no time zones yet).
+pub fun date(t: DateTime, style: Style, loc: Locale) -> str {
+    return format_pattern(pattern_at(loc.data.date_patterns, style), t, loc.data)
+}
+
+// The time of day of `t`: `21:30` (en-GB, short), `9:30 PM` (en-US).
+pub fun time_of_day(t: DateTime, style: Style, loc: Locale) -> str {
+    return format_pattern(pattern_at(loc.data.time_patterns, style), t, loc.data)
+}
+
+// The date and the time of `t`, joined as the locale joins them for the
+// date's style: `25 December 2026 at 21:30`.
+pub fun date_time(t: DateTime, date_style: Style, time_style: Style, loc: Locale) -> str {
+    let glue = pattern_at(loc.data.datetime_patterns, date_style)
+    return glued(glue, date(t, date_style, loc), time_of_day(t, time_style, loc))
+}
+
+// A date-time pattern (`{1} 'at' {0}`) with the date for `{1}` and the time
+// for `{0}`, its quoted text unquoted.
+#test("{1} 'at' {0}", "D", "T")["D at T"]
+#test("'{0}''s' {0}", "D", "T")["{0}'s T"]
+fun glued(p: str, d: str, t: str) -> str {
+    var sb = StringBuilder()
+    var k = 0
+    var quoted = false
+    while k < p.len() {
+        let c = p[k]
+        if c == '\'' {
+            if k + 1 < p.len() && p[k + 1] == '\'' {
+                sb.append("'")
+                k += 2
+                continue
+            }
+            quoted = !quoted
+            k += 1
+            continue
+        }
+        if !quoted && c == '{' && k + 2 < p.len() && p[k + 2] == '}' && (p[k + 1] == '0' || p[k + 1] == '1') {
+            sb.append(if p[k + 1] == '1' { d } else { t })
+            k += 3
+            continue
+        }
+        sb.append(p, k, k + 1)
+        k += 1
+    }
+    return sb.build()
+}
+
+fun pattern_at(ps: [str], s: Style) -> str {
+    let k = style_index(s)
+    return if k < ps.len() { ps[k] } else { "" }
+}
+
+fun padded(x: int, width: int) -> str {
+    return f"{x}".pad_start(width, '0')
+}
+
+fun name_at(names: [str], k: int) -> str {
+    return if k >= 0 && k < names.len() { names[k] } else { f"{k + 1}" }
+}
+
+// `t` written by a CLDR pattern: `y` the year (`yy` two digits), `M` and
+// `L` the month (`MM` two digits, `MMM` abbreviated, `MMMM` wide), `d` the
+// day, `E` the weekday (wide), `h` (1 to 12) and `H` (0 to 23) the hour, `m`
+// the minute, `s` the second, `a` the day period, `z` UTC's short name
+// (`zzzz` its long one); text in `'…'` (`''` a quote) and other characters
+// as they are.
+#test("d.MM.yy 'um' H:mm", DateTime { year: 2026, month: 1, day: 5, hour: 9, minute: 7, second: 3, nanosecond: 0 }, test_data())["5.01.26 um 9:07"]
+#test("EEEE, MMMM d, y 'at' h:mm a ''ok''", DateTime { year: 2026, month: 12, day: 25, hour: 0, minute: 30, second: 0, nanosecond: 0 }, test_data())["Friday, December 25, 2026 at 12:30 AM 'ok'"]
+fun format_pattern(p: str, t: DateTime, d: LocaleData) -> str {
+    var sb = StringBuilder()
+    var k = 0
+    let n = p.len()
+    while k < n {
+        let c = p[k]
+        if c == '\'' {
+            if k + 1 < n && p[k + 1] == '\'' {
+                sb.append("'")
+                k += 2
+                continue
+            }
+            var j = k + 1
+            while j < n {
+                if p[j] == '\'' {
+                    if j + 1 < n && p[j + 1] == '\'' {
+                        sb.append("'")
+                        j += 2
+                        continue
+                    }
+                    break
+                }
+                sb.append(p, j, j + 1)
+                j += 1
+            }
+            k = j + 1
+            continue
+        }
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+            var j = k
+            while j < n && p[j] == c {
+                j += 1
+            }
+            let w = j - k
+            sb.append(field_text(c, w, t, d))
+            k = j
+            continue
+        }
+        sb.append(p, k, k + 1)
+        k += 1
+    }
+    return sb.build()
+}
+
+fun field_text(c: uint8, w: int, t: DateTime, d: LocaleData) -> str {
+    if c == 'y' {
+        return if w == 2 { padded(t.year % 100, 2) } else { padded(t.year, w) }
+    }
+    if c == 'M' || c == 'L' {
+        if w >= 4 {
+            return name_at(d.months_wide, t.month - 1)
+        }
+        if w == 3 {
+            return name_at(d.months_abbr, t.month - 1)
+        }
+        return padded(t.month, w)
+    }
+    if c == 'd' {
+        return padded(t.day, w)
+    }
+    if c == 'E' || c == 'c' || c == 'e' {
+        return name_at(d.days_wide, t.weekday().number() - 1)
+    }
+    if c == 'h' {
+        let h = t.hour % 12
+        return padded(if h == 0 { 12 } else { h }, w)
+    }
+    if c == 'H' {
+        return padded(t.hour, w)
+    }
+    if c == 'm' {
+        return padded(t.minute, w)
+    }
+    if c == 's' {
+        return padded(t.second, w)
+    }
+    if c == 'a' || c == 'b' || c == 'B' {
+        return if t.hour < 12 { d.am } else { d.pm }
+    }
+    if c == 'z' || c == 'v' || c == 'V' || c == 'O' {
+        return if w >= 4 { d.utc_long } else { d.utc_short }
+    }
+    var sb = StringBuilder()
+    for _ in 0..w {
+        sb.append(f"{c as char}")
+    }
+    return sb.build()
+}
+
+// --- Lists and relative times ---------------------------------------------------------
+
+// The items joined as the locale writes "a, b and c" (`list_and`), or by
+// one of its patterns (start, middle, end, two).
+fun joined(xs: [str], pats: [str]) -> str {
+    let n = xs.len()
+    if n == 0 {
+        return ""
+    }
+    if n == 1 {
+        return xs[0]
+    }
+    if pats.len() < 4 {
+        return xs.join(", ")
+    }
+    if n == 2 {
+        return pats[3].replace("{0}", xs[0]).replace("{1}", xs[1])
+    }
+    // from the end: end(x[n-2], x[n-1]), then middles, then the start
+    var acc = pats[2].replace("{0}", xs[n - 2]).replace("{1}", xs[n - 1])
+    var k = n - 3
+    while k >= 1 {
+        acc = pats[1].replace("{0}", xs[k]).replace("{1}", acc)
+        k -= 1
+    }
+    return pats[0].replace("{0}", xs[0]).replace("{1}", acc)
+}
+
+// `xs` as a list: `a, b and c` (en-GB), `a, b, and c` (en-US), `a, b und c`.
+pub fun list(xs: [str], loc: Locale) -> str {
+    return joined(xs, loc.data.list_and)
+}
+
+// `xs` as alternatives: `a, b or c`.
+pub fun list_or(xs: [str], loc: Locale) -> str {
+    return joined(xs, loc.data.list_or)
+}
+
+// The units of a relative time.
+#derive(Eq, Hash)
+pub enum Unit {
+    Second
+    Minute
+    Hour
+    Day
+    Week
+    Month
+    Quarter
+    Year
+}
+
+fun unit_name(u: Unit) -> str {
+    return match u {
+        Second => "second"
+        Minute => "minute"
+        Hour => "hour"
+        Day => "day"
+        Week => "week"
+        Month => "month"
+        Quarter => "quarter"
+        Year => "year"
+    }
+}
+
+fun relative_entry(d: LocaleData, key: str) -> Option<str> {
+    for (k, v) in d.relative {
+        if k == key {
+            return Some(v)
+        }
+    }
+    return None
+}
+
+// `n` units from now: `yesterday`, `in 3 days`, `2 hours ago`, `vorgestern`;
+// the locale's name for the offset where it has one, else its pattern for
+// the past (`n` < 0) or the future, by `n`'s plural category.
+pub fun relative(n: int64, unit: Unit, loc: Locale) -> str {
+    let u = unit_name(unit)
+    match relative_entry(loc.data, f"{u}:{n}") {
+        Some(s) => { return s }
+        None => {}
+    }
+    let a = if n < 0 { -n } else { n }
+    let dir = if n < 0 { "past" } else { "future" }
+    let cat = loc.plural(a).key()
+    let pat = match relative_entry(loc.data, f"{u}:{dir}:{cat}") {
+        Some(p) => p
+        None => relative_entry(loc.data, f"{u}:{dir}:other").unwrap_or("{0}")
+    }
+    return pat.replace("{0}", integer(a, loc))
+}
+
+// --- The system's locales -------------------------------------------------------------
+
+// The languages the user of this process wants, most wanted first, as
+// canonical tags (MYLA-1638): `MYLA_LOCALE` alone when it is set (a tag, or
+// tags separated by `:`); else GNU's `LANGUAGE` list (unless the locale is
+// `C` or `POSIX`), then the first of `LC_ALL`, `LC_MESSAGES` and `LANG`
+// (`de_CH.UTF-8` → `de-CH`); then what the system says beyond them (Windows'
+// display languages and locale). `C`, `POSIX` and what is no tag are left
+// out, as are repeats; `[]` when nothing names a language. A program passes
+// them to its generated `catalog_for`, which falls back to the reference.
+pub fun system_locales() -> [str] {
+    return locales_from(process.env, os.locale_names())
+}
+
+// `system_locales` of an environment `get` and the system's own `extra`.
+#test(env_of(["LANG=de_CH.UTF-8"]), [])[["de-CH"]]
+#test(env_of(["LANGUAGE=fr_CA:fr:en", "LANG=de_CH.UTF-8"]), [])[["fr-CA", "fr", "en", "de-CH"]]
+#test(env_of(["LANGUAGE=fr", "LC_ALL=C", "LANG=de_CH.UTF-8"]), [])[[]] // C ignores LANGUAGE
+#test(env_of(["LC_MESSAGES=it_IT@euro", "LANG=de_DE"]), ["vi-VN"])[["it-IT", "vi-VN"]]
+#test(env_of(["MYLA_LOCALE=qps", "LANG=de_DE"]), ["vi-VN"])[["qps"]]
+#test(env_of([]), ["en-US", "de-CH", "en-US"])[["en-US", "de-CH"]]
+fun locales_from(get: (str) -> Option<str>, extra: [str]) -> [str] {
+    let own = get("MYLA_LOCALE").unwrap_or("")
+    if own.len() > 0 {
+        return tags_in(own.split(":"), [])
+    }
+    var base = ""
+    for name in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        let v = get(name).unwrap_or("")
+        if base.len() == 0 && v.len() > 0 {
+            base = v
+        }
+    }
+    let posix = base == "C" || base == "POSIX" || base.starts_with("C.") || base.starts_with("POSIX.")
+    var names: [str] = []
+    if !posix {
+        for t in get("LANGUAGE").unwrap_or("").split(":") {
+            names.push(t)
+        }
+    }
+    names.push(base)
+    if posix {
+        return tags_in(names, [])
+    }
+    return tags_in(names, extra)
+}
+
+fun tags_in(names: [str], extra: [str]) -> [str] {
+    var out: [str] = []
+    for n in names.concat(extra) {
+        if n.len() == 0 || n == "C" || n == "POSIX" || n.starts_with("C.") {
+            continue
+        }
+        let t = if n == "qps" { n } else {
+            match parse_tag(n) {
+                Ok(tag) => tag.to_str()
+                Err(e) => ""
+            }
+        }
+        if t.len() > 0 && !out.contains(t) {
+            out.push(t)
+        }
+    }
+    return out
+}
+
+// An environment of `NAME=value` lines, for the cases.
+fun env_of(pairs: [str]) -> (str) -> Option<str> {
+    return (name: str) => {
+        for p in pairs {
+            if p.starts_with(name + "=") {
+                return Some(p[name.len() + 1:])
+            }
+        }
+        return None
+    }
+}
+
+// --- Messages -------------------------------------------------------------------------
+
+// A message's argument: an integer, a float, a text, or a time (Unix
+// seconds, shown in UTC).
+#derive(Eq, Hash)
+pub enum Arg {
+    Int(int64)
+    Float(float)
+    Str(str)
+    Time(int64)
+}
+
+// A message: a value until a catalog makes it text (D480). `domain` names
+// the catalogs it belongs to (a program's, a library's), `key` the message
+// (`files_deleted`, or `search.placeholder` for an attribute), `args` its
+// arguments by name.
+#derive(Eq, Hash)
+pub struct Message {
+    domain: str,
+    key: str,
+    args: [(str, Arg)],
+}
+
+// A message of `domain` without arguments; `with_int`, `with_str`, … add
+// them (the generated functions write the struct whole).
+pub fun message(domain: str, key: str) -> Message {
+    return Message { domain: domain, key: key, args: [] }
+}
+
+impl Message {
+    fun with_int(self, name: str, v: int64) -> Message {
+        var m = self
+        m.args.push((name, Arg.Int(v)))
+        return m
+    }
+
+    fun with_float(self, name: str, v: float) -> Message {
+        var m = self
+        m.args.push((name, Arg.Float(v)))
+        return m
+    }
+
+    fun with_str(self, name: str, v: str) -> Message {
+        var m = self
+        m.args.push((name, Arg.Str(v)))
+        return m
+    }
+
+    fun with_time(self, name: str, t: DateTime) -> Message {
+        var m = self
+        m.args.push((name, Arg.Time(t.to_unix())))
+        return m
+    }
+
+    // The argument `name`, if the message has it.
+    fun arg(self, name: str) -> Option<Arg> {
+        for (k, v) in self.args {
+            if k == name {
+                return Some(v)
+            }
+        }
+        return None
+    }
+}
+
+// --- The catalog syntax ---------------------------------------------------------------
+
+// The options of `NUMBER(…)` and `DATETIME(…)` in a catalog.
+#derive(Eq)
+pub struct Call {
+    number: bool,
+    options: NumberOptions,
+    date_style: str,
+    time_style: str,
+}
+
+// A selector: a variable, or `NUMBER($v, …)` (whose options set the
+// operands and the plural kind).
+#derive(Eq)
+pub struct Selector {
+    name: str,
+    call: Call,
+    line: int,
+}
+
+// A variant of a select: its key (`one`, `0`, `female`), whether it is the
+// default (`*[…]`), its pattern.
+#derive(Eq)
+pub struct Variant {
+    key: str,
+    default: bool,
+    pattern: [Part],
+    line: int,
+}
+
+// A piece of a pattern: text, a variable, a reference to a message (and its
+// attribute) or a term, a number literal, a call, a select.
+#derive(Eq)
+pub enum Part {
+    Text(str)
+    Var(str, int)
+    MessageRef(str, str, int)
+    TermRef(str, int)
+    Literal(str)
+    Fun(str, Call, int)
+    Select(Selector, [Variant])
+}
+
+// An attribute: `.placeholder = …`.
+#derive(Eq)
+pub struct Attribute {
+    name: str,
+    pattern: [Part],
+    line: int,
+}
+
+// A message or a term (`term`, its id without the `-`) of a catalog: its
+// value (`has_value` false for a message of attributes only), attributes,
+// line and the comment above it (without the `# `).
+#derive(Eq)
+pub struct Entry {
+    id: str,
+    term: bool,
+    has_value: bool,
+    value: [Part],
+    attributes: [Attribute],
+    line: int,
+    comment: str,
+}
+
+// A catalog file's error: where (line and column, from 1), what, how to fix
+// it.
+#derive(Eq)
+pub struct CatalogError {
+    line: int,
+    col: int,
+    text: str,
+}
+
+impl CatalogError {
+    fun message(self) -> str {
+        return f"{self.line}:{self.col}: {self.text}"
+    }
+}
+
+impl Format for CatalogError {
+    fun format(self, spec: str) -> str {
+        return self.message()
+    }
+}
+
+// The deepest nesting of placeables and selects a catalog may have.
+const MAX_DEPTH: int = 12
+
+// The parser's state: the source, where it is, how deep.
+struct Parser {
+    s: str,
+    i: int,
+    depth: int,
+    starts: [int],
+}
+
+// A failure inside an entry, at a byte offset.
+struct Fail {
+    at: int,
+    text: str,
+}
+
+fun is_id_start(c: uint8) -> bool {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+fun is_id_char(c: uint8) -> bool {
+    return is_id_start(c) || (c >= '0' && c <= '9') || c == '_' || c == '-'
+}
+
+// The byte offset `at` of `s` as a line and a column (in characters), from 1.
+fun line_col(s: str, at: int) -> (int, int) {
+    var line = 1
+    var start = 0
+    let end = if at < s.len() { at } else { s.len() }
+    for k in 0..end {
+        if s[k] == '\n' {
+            line += 1
+            start = k + 1
+        }
+    }
+    var col = 1
+    for k in start..end {
+        // count characters, not bytes: skip UTF-8 continuation bytes
+        if (s[k] & 192) != 128 {
+            col += 1
+        }
+    }
+    return (line, col)
+}
+
+// The offsets where the lines of `s` start.
+#test("a\nbc\n")[[0, 2, 5]]
+fun line_starts(s: str) -> [int] {
+    var out = [0]
+    for k in 0..s.len() {
+        if s[k] == '\n' {
+            out.push(k + 1)
+        }
+    }
+    return out
+}
+
+impl Parser {
+    // the line (from 1) of the byte offset `at`
+    fun line_at(self, at: int) -> int {
+        var lo = 0
+        var hi = self.starts.len()
+        while hi - lo > 1 {
+            let mid = (lo + hi) / 2
+            if self.starts[mid] <= at {
+                lo = mid
+            } else {
+                hi = mid
+            }
+        }
+        return lo + 1
+    }
+
+    fun peek(self) -> uint8 {
+        return if self.i < self.s.len() { self.s[self.i] } else { 0u8 }
+    }
+
+    fun peek_at(self, k: int) -> uint8 {
+        return if k < self.s.len() { self.s[k] } else { 0u8 }
+    }
+
+    fun at_end(self) -> bool {
+        return self.i >= self.s.len()
+    }
+
+    fun fail(self, text: str) -> Fail {
+        return Fail { at: self.i, text: text }
+    }
+
+    // spaces on this line
+    fun skip_inline(var self) -> int {
+        let start = self.i
+        while self.peek() == ' ' {
+            self.i += 1
+        }
+        return self.i - start
+    }
+
+    // spaces and line ends
+    fun skip_blank(var self) {
+        while self.peek() == ' ' || self.peek() == '\n' {
+            self.i += 1
+        }
+    }
+
+    fun identifier(var self) -> Result<str, Fail> {
+        if !is_id_start(self.peek()) {
+            let c = self.peek()
+            let shown = if c == 0 { "the end" } else if c == '\n' { "the line's end" } else { f"'{self.char_here()}'" }
+            return Err(self.fail(f"expected a name (a letter, then letters, digits, '_' or '-'), found {shown}"))
+        }
+        let start = self.i
+        while is_id_char(self.peek()) {
+            self.i += 1
+        }
+        return Ok(self.s[start:self.i])
+    }
+
+    // the character at the cursor, as text
+    fun char_here(self) -> str {
+        var j = self.i + 1
+        while j < self.s.len() && (self.s[j] & 192) == 128 {
+            j += 1
+        }
+        return self.s[self.i:j]
+    }
+
+    // After a line end at `self.i`: whether the next non-blank line goes on
+    // with the pattern (it is indented and doesn't start with `[`, `*`, `.`
+    // or `}`, or it starts with `{`); and where that line starts.
+    fun continuation(self) -> (bool, int) {
+        var j = self.i
+        var line_start = j
+        while j < self.s.len() {
+            if self.s[j] == '\n' {
+                j += 1
+                line_start = j
+                continue
+            }
+            if self.s[j] == ' ' {
+                j += 1
+                continue
+            }
+            break
+        }
+        if j >= self.s.len() {
+            return (false, line_start)
+        }
+        let c = self.s[j]
+        if c == '{' {
+            return (true, line_start)
+        }
+        if j == line_start {
+            return (false, line_start)
+        }
+        if c == '[' || c == '*' || c == '.' || c == '}' {
+            return (false, line_start)
+        }
+        return (true, line_start)
+    }
+
+    // A pattern: inline text after `= ` or `] `, or a block on the next
+    // indented lines; the common indentation of its lines goes, as does
+    // whitespace at its end (Fluent's rules).
+    fun pattern(var self) -> Result<[Part], Fail> {
+        self.skip_inline()
+        var block = false
+        if self.peek() == '\n' || self.at_end() {
+            let (goes_on, line_start) = self.continuation()
+            if !goes_on {
+                return Ok([])
+            }
+            block = true
+            self.i = line_start
+        }
+        // pieces: text, indents (a line end and spaces) and placeables
+        var parts: [Part] = []
+        var indents: [int] = []
+        var common = 1000000
+        if block {
+            let n = self.skip_inline()
+            common = n
+            parts.push(Part.Text(" ".repeat(n)))
+            indents.push(parts.len() - 1)
+        }
+        while !self.at_end() {
+            let c = self.peek()
+            if c == '\n' {
+                let (goes_on, line_start) = self.continuation()
+                if !goes_on {
+                    break
+                }
+                // the blank lines in between, then this line's indentation
+                var newlines = 0
+                for k in self.i..line_start {
+                    if self.s[k] == '\n' {
+                        newlines += 1
+                    }
+                }
+                self.i = line_start
+                let n = self.skip_inline()
+                if self.peek() != '{' || n > 0 {
+                    if n < common {
+                        common = n
+                    }
+                }
+                parts.push(Part.Text("\n".repeat(newlines) + " ".repeat(n)))
+                indents.push(parts.len() - 1)
+                continue
+            }
+            if c == '{' {
+                parts.push(self.placeable()?)
+                continue
+            }
+            if c == '}' {
+                return Err(self.fail("a '}' that closes nothing; write { \"}\" } for the character"))
+            }
+            // (a text's bytes read directly: the loop that most of a
+            // catalog's bytes go through)
+            let start = self.i
+            let src = self.s
+            let n = src.len()
+            var j = start
+            while j < n && src[j] != '{' && src[j] != '}' && src[j] != '\n' {
+                j += 1
+            }
+            self.i = j
+            parts.push(Part.Text(src[start:j]))
+        }
+        if common == 1000000 {
+            common = 0
+        }
+        // dedent, join adjacent texts, trim the end
+        var out: [Part] = []
+        for k in 0..parts.len() {
+            var p = parts[k]
+            if indents.contains(k) {
+                match p {
+                    Text(t) => {
+                        let cut = if common < t.len() { t.len() - common } else { 0 }
+                        // (an indentation's spaces follow its line ends)
+                        let nl = t.count("\n")
+                        let keep = if cut < nl { nl } else { cut }
+                        p = Part.Text(t[:keep])
+                    }
+                    _ => {}
+                }
+                if k == 0 && block {
+                    // the block's first line starts the value
+                    p = Part.Text("")
+                }
+            }
+            match p {
+                Text(t) => {
+                    if t.len() == 0 {
+                        continue
+                    }
+                    if out.len() > 0 {
+                        match out[out.len() - 1] {
+                            Text(prev) => {
+                                out[out.len() - 1] = Part.Text(prev + t)
+                                continue
+                            }
+                            _ => {}
+                        }
+                    }
+                    out.push(p)
+                }
+                _ => out.push(p)
+            }
+        }
+        if out.len() > 0 {
+            match out[out.len() - 1] {
+                Text(t) => {
+                    var n = t.len()
+                    while n > 0 && (t[n - 1] == ' ' || t[n - 1] == '\n') {
+                        n -= 1
+                    }
+                    if n == 0 {
+                        out.pop()
+                    } else {
+                        out[out.len() - 1] = Part.Text(t[:n])
+                    }
+                }
+                _ => {}
+            }
+        }
+        return Ok(out)
+    }
+
+    // `{ … }`: an expression or a select.
+    fun placeable(var self) -> Result<Part, Fail> {
+        let open = self.i
+        self.i += 1
+        self.depth += 1
+        if self.depth > MAX_DEPTH {
+            return Err(Fail { at: open, text: f"placeables nested deeper than {MAX_DEPTH}; split the message" })
+        }
+        self.skip_blank()
+        let expr_at = self.i
+        let e = self.expression()?
+        self.skip_blank()
+        if self.peek() == '-' && self.peek_at(self.i + 1) == '>' {
+            self.i += 2
+            let sel = match e {
+                Var(v, line) => Selector { name: v, call: variable_call(), line: line }
+                Fun(name, call, line) => {
+                    if !call.number {
+                        return Err(Fail { at: expr_at, text: "a select on DATETIME(…); select on a variable or NUMBER(…)" })
+                    }
+                    Selector { name: name, call: call, line: line }
+                }
+                _ => { return Err(Fail { at: expr_at, text: "only a variable ($n) or NUMBER($n, …) can select; a message, term or literal can't" }) }
+            }
+            let variants = self.variants(open)?
+            self.skip_blank()
+            if self.peek() != '}' {
+                return Err(self.fail("a select without its closing '}'; put it on a line of its own after the variants"))
+            }
+            self.i += 1
+            self.depth -= 1
+            return Ok(Part.Select(sel, variants))
+        }
+        if self.peek() != '}' {
+            let what = if self.at_end() { "the end of the file" } else if self.peek() == '\n' { "the line's end" } else { f"'{self.char_here()}'" }
+            let (ol, oc) = line_col(self.s, open)
+            let (hl, _) = line_col(self.s, self.i)
+            if hl > ol {
+                // (a placeable may span lines; the one left open is the mistake)
+                return Err(Fail { at: open, text: f"this placeable isn't closed: expected '}}', found {what} at line {hl}" })
+            }
+            return Err(self.fail(f"expected '}}' to close the placeable opened at column {oc}, found {what}"))
+        }
+        self.i += 1
+        self.depth -= 1
+        return Ok(e)
+    }
+
+    // the variants of a select, after `->`
+    fun variants(var self, open: int) -> Result<[Variant], Fail> {
+        var out: [Variant] = []
+        var defaults = 0
+        while true {
+            self.skip_blank()
+            let c = self.peek()
+            let is_default = c == '*'
+            if c != '[' && !is_default {
+                break
+            }
+            let at = self.i
+            if is_default {
+                self.i += 1
+                if self.peek() != '[' {
+                    return Err(self.fail("expected '[' after '*': a default variant is *[key]"))
+                }
+                defaults += 1
+            }
+            self.i += 1
+            self.skip_blank()
+            let key = self.variant_key()?
+            self.skip_blank()
+            if self.peek() != ']' {
+                return Err(self.fail(f"expected ']' after the variant key '{key}'"))
+            }
+            self.i += 1
+            let p = self.pattern()?
+            for v in out {
+                if v.key == key {
+                    return Err(Fail { at: at, text: f"the variant [{key}] twice in one select" })
+                }
+            }
+            out.push(Variant { key: key, default: is_default, pattern: p, line: self.line_at(at) })
+        }
+        if out.len() == 0 {
+            return Err(self.fail("a select needs variants after '->', one a line: [one] …, *[other] …"))
+        }
+        if defaults != 1 {
+            let n = if defaults == 0 { "none" } else { f"{defaults}" }
+            return Err(Fail { at: open, text: f"a select needs exactly one default variant, *[other] …; it has {n}" })
+        }
+        return Ok(out)
+    }
+
+    fun variant_key(var self) -> Result<str, Fail> {
+        let c = self.peek()
+        if (c >= '0' && c <= '9') || c == '-' {
+            return self.number_literal()
+        }
+        return self.identifier()
+    }
+
+    fun number_literal(var self) -> Result<str, Fail> {
+        let start = self.i
+        if self.peek() == '-' {
+            self.i += 1
+        }
+        let digits_at = self.i
+        while self.peek() >= '0' && self.peek() <= '9' {
+            self.i += 1
+        }
+        if self.i == digits_at {
+            return Err(self.fail("expected a digit"))
+        }
+        if self.peek() == '.' {
+            self.i += 1
+            let frac_at = self.i
+            while self.peek() >= '0' && self.peek() <= '9' {
+                self.i += 1
+            }
+            if self.i == frac_at {
+                return Err(self.fail("expected a digit after '.'"))
+            }
+        }
+        return Ok(self.s[start:self.i])
+    }
+
+    fun expression(var self) -> Result<Part, Fail> {
+        let c = self.peek()
+        let line = self.line_at(self.i)
+        if c == '"' {
+            return Ok(Part.Text(self.string_literal()?))
+        }
+        if c == '$' {
+            self.i += 1
+            return Ok(Part.Var(self.identifier()?, line))
+        }
+        if (c >= '0' && c <= '9') || (c == '-' && self.peek_at(self.i + 1) >= '0' && self.peek_at(self.i + 1) <= '9') {
+            return Ok(Part.Literal(self.number_literal()?))
+        }
+        if c == '-' {
+            self.i += 1
+            let id = self.identifier()?
+            if self.peek() == '.' {
+                return Err(self.fail(f"a term's attribute (-{id}.…) can't be shown or select here; use a message's attribute or a term of its own"))
+            }
+            self.skip_inline()
+            if self.peek() == '(' {
+                return Err(self.fail(f"terms take no arguments here (-{id}(…)); write a term for each case"))
+            }
+            return Ok(Part.TermRef(id, line))
+        }
+        if c == '{' {
+            return Err(self.fail("a placeable inside a placeable ({ { … } }); write one pair of braces"))
+        }
+        if is_id_start(c) {
+            let start = self.i
+            let id = self.identifier()?
+            let after_id = self.i
+            self.skip_inline()
+            if self.peek() == '(' {
+                return self.call(id, start, line)
+            }
+            self.i = after_id
+            if self.peek() == '.' {
+                self.i += 1
+                let attr = self.identifier()?
+                return Ok(Part.MessageRef(id, attr, line))
+            }
+            return Ok(Part.MessageRef(id, "", line))
+        }
+        if c == '}' {
+            return Err(self.fail("an empty placeable { }; write { $variable }, { message } or { \"text\" }"))
+        }
+        let what = if self.at_end() { "the end of the file" } else if c == '\n' { "the line's end" } else { f"'{self.char_here()}'" }
+        return Err(self.fail(f"expected a variable ($name), a message, a term (-name), a string or NUMBER(…)/DATETIME(…), found {what}"))
+    }
+
+    fun string_literal(var self) -> Result<str, Fail> {
+        self.i += 1
+        var sb = StringBuilder()
+        while true {
+            if self.at_end() || self.peek() == '\n' {
+                return Err(self.fail("a string without its closing '\"' on this line"))
+            }
+            let c = self.peek()
+            if c == '"' {
+                self.i += 1
+                break
+            }
+            if c == '\\' {
+                let e = self.peek_at(self.i + 1)
+                if e == '\\' || e == '"' {
+                    sb.append(self.s, self.i + 1, self.i + 2)
+                    self.i += 2
+                    continue
+                }
+                if e == 'u' || e == 'U' {
+                    let n = if e == 'u' { 4 } else { 6 }
+                    let hex = if self.i + 2 + n <= self.s.len() { self.s[self.i + 2:self.i + 2 + n] } else { "" }
+                    match hex_value(hex, n) {
+                        Some(v) => {
+                            if (v >= 55296 && v <= 57343) || v > 1114111 {
+                                return Err(self.fail(f"'\\{e as char}{hex}' is no Unicode scalar value"))
+                            }
+                            sb.append(f"{(v as uint32) as char}")
+                            self.i += 2 + n
+                            continue
+                        }
+                        None => { return Err(self.fail(f"'\\{e as char}' needs {n} hex digits")) }
+                    }
+                }
+                return Err(self.fail("unknown escape in a string; the escapes are \\\\, \\\", \\uXXXX and \\UXXXXXX"))
+            }
+            let start = self.i
+            self.i += 1
+            while !self.at_end() && (self.s[self.i] & 192) == 128 {
+                self.i += 1
+            }
+            sb.append(self.s, start, self.i)
+        }
+        return Ok(sb.build())
+    }
+
+    // `NUMBER(…)` or `DATETIME(…)`
+    fun call(var self, name: str, start: int, line: int) -> Result<Part, Fail> {
+        if name != "NUMBER" && name != "DATETIME" {
+            return Err(Fail { at: start, text: f"'{name}(…)' is no function of the catalogs; only NUMBER(…) and DATETIME(…) are" })
+        }
+        self.i += 1
+        self.skip_blank()
+        if self.peek() != '$' {
+            return Err(self.fail(f"{name} takes a variable first: {name}($name, …)"))
+        }
+        self.i += 1
+        let v = self.identifier()?
+        var c = plain_call()
+        c.number = name == "NUMBER"
+        while true {
+            self.skip_blank()
+            if self.peek() == ')' {
+                self.i += 1
+                break
+            }
+            if self.peek() != ',' {
+                return Err(self.fail(f"expected ',' or ')' in {name}(…)"))
+            }
+            self.i += 1
+            self.skip_blank()
+            let opt_at = self.i
+            let opt = self.identifier()?
+            self.skip_blank()
+            if self.peek() != ':' {
+                return Err(self.fail(f"expected ':' after the option {opt}"))
+            }
+            self.i += 1
+            self.skip_blank()
+            let value = if self.peek() == '"' { self.string_literal()? } else { self.number_literal()? }
+            match set_option(c, opt, value) {
+                Ok(n) => { c = n }
+                Err(e) => { return Err(Fail { at: opt_at, text: e }) }
+            }
+        }
+        if c.number && (c.date_style.len() > 0 || c.time_style.len() > 0) {
+            return Err(Fail { at: start, text: "NUMBER takes no dateStyle or timeStyle" })
+        }
+        return Ok(Part.Fun(v, c, line))
+    }
+}
+
+fun plain_call() -> Call {
+    return Call { number: true, options: number_options(), date_style: "", time_style: "" }
+}
+
+// A select on a variable itself: NUMBER's defaults where it is a number,
+// but no NUMBER call (`number` false tells the check so).
+fun variable_call() -> Call {
+    var c = plain_call()
+    c.number = false
+    return c
+}
+
+// A digit count option's value, 0 to 20.
+fun digit_option(opt: str, value: str) -> Result<int, str> {
+    return match digits_value(value) {
+        Some(x) => {
+            if x > 20 {
+                Err(f"{opt}: {value} is more than 20 digits")
+            } else {
+                Ok(x as int)
+            }
+        }
+        None => Err(f"{opt}: expected a count of digits, 0 to 20, not '{value}'")
+    }
+}
+
+#test(plain_call(), "style", "percent")[Ok(Call { number: true, options: NumberOptions { min_int: 1, min_frac: 0, max_frac: 3, grouping: true, percent: true, currency: "", ordinal: false }, date_style: "", time_style: "" })]
+#test(plain_call(), "maximumFractionDigits", "99")[Err("maximumFractionDigits: 99 is more than 20 digits")]
+#test(plain_call(), "colour", "red")[Err("'colour' is no option of NUMBER or DATETIME here; NUMBER has minimumIntegerDigits, minimumFractionDigits, maximumFractionDigits, useGrouping, style, currency and type, DATETIME dateStyle and timeStyle")]
+fun set_option(c: Call, opt: str, value: str) -> Result<Call, str> {
+    var out = c
+    if opt == "minimumIntegerDigits" {
+        out.options.min_int = digit_option(opt, value)?
+    } else if opt == "minimumFractionDigits" {
+        out.options.min_frac = digit_option(opt, value)?
+        if out.options.max_frac < out.options.min_frac {
+            out.options.max_frac = out.options.min_frac
+        }
+    } else if opt == "maximumFractionDigits" {
+        out.options.max_frac = digit_option(opt, value)?
+    } else if opt == "useGrouping" {
+        if value == "false" || value == "0" {
+            out.options.grouping = false
+        } else if value == "true" || value == "1" {
+            out.options.grouping = true
+        } else {
+            return Err(f"useGrouping: \"true\" or \"false\", not '{value}'")
+        }
+    } else if opt == "style" {
+        if value == "percent" {
+            out.options.percent = true
+        } else if value == "currency" {
+            if out.options.currency.len() == 0 {
+                out.options.currency = "?"
+            }
+        } else if value != "decimal" {
+            return Err(f"style: \"decimal\", \"percent\" or \"currency\", not '{value}'")
+        }
+    } else if opt == "currency" {
+        if value.len() != 3 || !all_letters(value) {
+            return Err(f"currency: an ISO 4217 code of three letters (\"EUR\"), not '{value}'")
+        }
+        out.options.currency = value.to_upper()
+    } else if opt == "type" {
+        if value == "ordinal" {
+            out.options.ordinal = true
+        } else if value != "cardinal" {
+            return Err(f"type: \"cardinal\" or \"ordinal\", not '{value}'")
+        }
+    } else if opt == "dateStyle" || opt == "timeStyle" {
+        if style_of(value) == None {
+            return Err(f"{opt}: \"full\", \"long\", \"medium\" or \"short\", not '{value}'")
+        }
+        if opt == "dateStyle" {
+            out.date_style = value
+        } else {
+            out.time_style = value
+        }
+    } else {
+        return Err(f"'{opt}' is no option of NUMBER or DATETIME here; NUMBER has minimumIntegerDigits, minimumFractionDigits, maximumFractionDigits, useGrouping, style, currency and type, DATETIME dateStyle and timeStyle")
+    }
+    return Ok(out)
+}
+
+fun hex_value(s: str, n: int) -> Option<int> {
+    if s.len() != n {
+        return None
+    }
+    var v = 0
+    for c in s {
+        var d = 0
+        if c >= '0' && c <= '9' {
+            d = c - '0'
+        } else if c >= 'a' && c <= 'f' {
+            d = c - 'a' + 10
+        } else if c >= 'A' && c <= 'F' {
+            d = c - 'A' + 10
+        } else {
+            return None
+        }
+        v = v * 16 + d
+    }
+    return Some(v)
+}
+
+// The entries of a catalog file and its errors (each with its line, what
+// and how to fix it); an entry with an error is left out, the others kept,
+// so that a broken entry doesn't hide the rest. Line ends may be `\r\n`.
+pub fun parse_catalog(source: str) -> ([Entry], [CatalogError]) {
+    let s = source.replace("\r\n", "\n")
+    var p = Parser { s: s, i: 0, depth: 0, starts: line_starts(s) }
+    var entries: [Entry] = []
+    var errors: [CatalogError] = []
+    var comment: [str] = []
+    while !p.at_end() {
+        let c = p.peek()
+        if c == '\n' {
+            // a blank line ends a comment's hold on the next entry
+            comment = []
+            p.i += 1
+            continue
+        }
+        let entry_at = p.i
+        var failed: Option<Fail> = None
+        if c == '#' {
+            var level = 0
+            while p.peek() == '#' {
+                level += 1
+                p.i += 1
+            }
+            if level > 3 {
+                failed = Some(Fail { at: entry_at, text: "a comment starts with #, ## or ###, not more" })
+            } else if p.peek() != ' ' && p.peek() != '\n' && !p.at_end() {
+                failed = Some(Fail { at: p.i, text: "a comment needs a space after its '#': # text" })
+            } else {
+                if p.peek() == ' ' {
+                    p.i += 1
+                }
+                let start = p.i
+                let end = match s.find_from("\n", start) {
+                    Some(k) => k
+                    None => s.len()
+                }
+                p.i = end
+                if level == 1 {
+                    comment.push(s[start:p.i])
+                } else {
+                    comment = []
+                }
+                p.i += 1
+                continue
+            }
+        } else if c == ' ' {
+            // a blank line of spaces, or text that belongs to no entry
+            var j = p.i
+            while p.peek_at(j) == ' ' {
+                j += 1
+            }
+            if j >= s.len() || s[j] == '\n' {
+                p.i = j
+                continue
+            }
+            failed = Some(Fail { at: j, text: "an indented line outside a message; indent only a message's further lines, after its 'id = …' line" })
+        } else if c == '-' || is_id_start(c) {
+            match entry(p, comment) {
+                Ok((e, q)) => {
+                    entries.push(e)
+                    p = q
+                }
+                Err(f) => { failed = Some(f) }
+            }
+            comment = []
+        } else {
+            failed = Some(Fail { at: p.i, text: f"expected a message (id = text), a term (-id = text) or a comment (# text), found '{p.char_here()}'" })
+        }
+        match failed {
+            Some(f) => {
+                let (line, col) = line_col(s, f.at)
+                errors.push(CatalogError { line: line, col: col, text: f.text })
+                comment = []
+                // skip to the next line that can start an entry
+                p.i = if f.at > entry_at { f.at } else { entry_at }
+                while !p.at_end() {
+                    if p.peek() == '\n' {
+                        let n = p.peek_at(p.i + 1)
+                        if n == '#' || n == '-' || is_id_start(n) {
+                            p.i += 1
+                            break
+                        }
+                    }
+                    p.i += 1
+                }
+                p.depth = 0
+            }
+            None => {}
+        }
+    }
+    return (entries, errors)
+}
+
+// One message or term at the cursor, and the parser after it.
+fun entry(start: Parser, comment: [str]) -> Result<(Entry, Parser), Fail> {
+    var p = start
+    let at = p.i
+    let term = p.peek() == '-'
+    if term {
+        p.i += 1
+    }
+    let id = p.identifier()?
+    p.skip_inline()
+    if p.peek() != '=' {
+        let found = if p.at_end() || p.peek() == '\n' { "the line's end" } else { f"'{p.char_here()}'" }
+        return Err(p.fail(f"expected '=' after '{if term { "-" } else { "" }}{id}', found {found}"))
+    }
+    p.i += 1
+    let value = p.pattern()?
+    var attrs: [Attribute] = []
+    while true {
+        // an attribute: a line end, spaces, `.name = …`
+        var j = p.i
+        while p.peek_at(j) == '\n' || p.peek_at(j) == ' ' {
+            j += 1
+        }
+        if p.peek_at(j) != '.' || j == p.i {
+            break
+        }
+        // the `.` must be indented
+        if p.peek_at(j - 1) == '\n' {
+            return Err(Fail { at: j, text: "an attribute's line must be indented: '    .name = …'" })
+        }
+        p.i = j + 1
+        let attr_at = j
+        let name = p.identifier()?
+        p.skip_inline()
+        if p.peek() != '=' {
+            return Err(p.fail(f"expected '=' after the attribute '.{name}'"))
+        }
+        p.i += 1
+        let ap = p.pattern()?
+        if ap.len() == 0 {
+            return Err(Fail { at: attr_at, text: f"the attribute '.{name}' has no text" })
+        }
+        for a in attrs {
+            if a.name == name {
+                return Err(Fail { at: attr_at, text: f"the attribute '.{name}' twice" })
+            }
+        }
+        attrs.push(Attribute { name: name, pattern: ap, line: p.line_at(attr_at) })
+    }
+    if value.len() == 0 {
+        if term {
+            return Err(Fail { at: at, text: f"the term '-{id}' has no value; write -{id} = text" })
+        }
+        if attrs.len() == 0 {
+            return Err(Fail { at: at, text: f"the message '{id}' has no text; write {id} = text, or remove it" })
+        }
+    }
+    // the rest of the line must be empty
+    p.skip_inline()
+    if !p.at_end() && p.peek() != '\n' {
+        return Err(p.fail(f"unexpected '{p.char_here()}' after the end of '{id}'"))
+    }
+    let e = Entry { id: id, term: term, has_value: value.len() > 0, value: value, attributes: attrs, line: p.line_at(at), comment: comment.join("\n") }
+    return Ok((e, p))
+}
+
+// --- Catalogs -------------------------------------------------------------------------
+
+// A locale's catalog in a domain: its messages and terms by id, and its
+// locale's data.
+pub struct Layer {
+    tag: str,
+    locale: Locale,
+    messages: [str: Entry],
+    terms: [str: Entry],
+}
+
+// The layer of the catalog file `source` for `loc`, with the entries that
+// parsed (`parse_catalog` reports the others).
+pub fun layer(tag: str, source: str, loc: Locale) -> Layer {
+    let (entries, errors) = parse_catalog(source)
+    var ms: [str: Entry] = [:]
+    var ts: [str: Entry] = [:]
+    for e in entries {
+        if e.term {
+            ts[e.id] = e
+        } else {
+            ms[e.id] = e
+        }
+    }
+    return Layer { tag: tag, locale: loc, messages: ms, terms: ts }
+}
+
+// What resolves messages of one domain: the layers from the locale's to the
+// reference's; `pseudo` brackets every message (`qps`).
+pub struct Catalog {
+    domain: str,
+    tag: str,
+    layers: [Layer],
+    pseudo: bool,
+}
+
+// A shipped locale's catalog: its tag, its file's text and its data.
+pub struct Source {
+    tag: str,
+    text: str,
+    locale: () -> Locale,
+}
+
+// The catalog of `domain` for a reader who asked for the tags `requested`,
+// most wanted first (`qps` first for the pseudo-locale): the best shipped
+// locale (`negotiate`) and the shipped ones along its tag, then the
+// reference's (`reference`, one of `sources`), each with its data. What the
+// generated `catalog(tag)` and `catalog_for(tags)` call.
+pub fun catalog_of(domain: str, requested: [str], sources: [Source], reference: str) -> Catalog {
+    var tags: [str] = []
+    for s in sources {
+        tags.push(s.tag)
+    }
+    var ref_layer = Layer { tag: reference, locale: empty_locale(reference), messages: [:], terms: [:] }
+    for s in sources {
+        if s.tag == reference {
+            let f = s.locale
+            ref_layer = layer(s.tag, s.text, f())
+        }
+    }
+    let first = if requested.len() > 0 { canonical(requested[0]) } else { "" }
+    if first == "qps" || first == "qps-ploc" {
+        return Catalog { domain: domain, tag: "qps", layers: [pseudo_layer(ref_layer)], pseudo: true }
+    }
+    let chosen = negotiate(requested, tags, reference)
+    var layers: [Layer] = []
+    for t in fallbacks(chosen) {
+        if t == reference {
+            continue
+        }
+        for s in sources {
+            if canonical(s.tag) == t {
+                let f = s.locale
+                layers.push(layer(s.tag, s.text, f()))
+            }
+        }
+    }
+    layers.push(ref_layer)
+    // a text of a fallback in the locale's own language (en-US's from
+    // en-GB's) is formatted as the locale formats: 12/25/26, not 25/12/2026
+    let lead = layers[0].locale
+    let lang = language_of(lead.data.tag)
+    for k in 1..layers.len() {
+        if language_of(layers[k].tag) == lang {
+            layers[k].locale = lead
+        }
+    }
+    return Catalog { domain: domain, tag: chosen, layers: layers, pseudo: false }
+}
+
+fun language_of(tag: str) -> str {
+    return match parse_tag(tag) {
+        Ok(t) => t.language
+        Err(e) => tag
+    }
+}
+
+// A catalog of one layer: `source`'s messages in the locale `loc`.
+pub fun single(domain: str, source: str, loc: Locale) -> Catalog {
+    let l = layer(loc.data.tag, source, loc)
+    return Catalog { domain: domain, tag: loc.data.tag, layers: [l], pseudo: false }
+}
+
+// A locale with no data: no plural categories but `other`, ASCII numbers,
+// ISO dates.
+fun empty_locale(tag: str) -> Locale {
+    return locale_of(LocaleData { tag: tag, plural: "", ordinal: "", decimal: ".", group: ",", minus: "-", min_grouping: 1, percent: "#%", currencies: [], months_wide: [], months_abbr: [], days_wide: [], date_patterns: ["y-MM-dd", "y-MM-dd", "y-MM-dd", "y-MM-dd"], time_patterns: ["HH:mm:ss z", "HH:mm:ss z", "HH:mm:ss", "HH:mm"], datetime_patterns: ["{1} {0}", "{1} {0}", "{1} {0}", "{1} {0}"], am: "AM", pm: "PM", utc_short: "UTC", utc_long: "UTC", list_and: [], list_or: [], relative: [] })
+}
+
+// How many placeables one message may resolve, references included: a
+// catalog whose messages reference each other in a tree can't make a text
+// of millions of pieces.
+const MAX_PLACEABLES: int = 200
+
+// The state of one resolution: the text so far, the placeables left, the
+// messages being resolved (to catch a cycle).
+struct Resolver {
+    sb: StringBuilder,
+    budget: int,
+    stack: [str],
+    letters: int,
+}
+
+impl Catalog {
+    // The locale whose data formats numbers and dates in the catalog's own
+    // messages: its first layer's.
+    fun locale(self) -> Locale {
+        return self.layers[0].locale
+    }
+
+    // Whether some layer has the message `key` (`id` or `id.attribute`).
+    fun has(self, key: str) -> bool {
+        return self.find(key) >= 0
+    }
+
+    // The layer the text of `key` comes from: -1 for none.
+    fun find(self, key: str) -> int {
+        let (id, attr) = split_key(key)
+        for k in 0..self.layers.len() {
+            match self.layers[k].messages.get(id) {
+                Some(e) => {
+                    if attr.len() == 0 && e.has_value {
+                        return k
+                    }
+                    for a in e.attributes {
+                        if a.name == attr {
+                            return k
+                        }
+                    }
+                }
+                None => {}
+            }
+        }
+        return -1
+    }
+
+    // The text of `m`: from the first layer that has it, with its arguments
+    // in their places, numbers and dates in that layer's locale's way, the
+    // variant of each select chosen (an exact key, then the plural category,
+    // then the default). A message no layer has shows as `{key}`, one of
+    // another domain as `{domain:key}`, an argument it lacks as `{$name}`.
+    fun text(self, m: Message) -> str {
+        if m.domain != self.domain && m.domain.len() > 0 && self.domain.len() > 0 {
+            return "{" + m.domain + ":" + m.key + "}"
+        }
+        let k = self.find(m.key)
+        if k < 0 {
+            return "{" + m.key + "}"
+        }
+        let (id, attr) = split_key(m.key)
+        var r = Resolver { sb: StringBuilder(), budget: MAX_PLACEABLES, stack: [m.key], letters: 0 }
+        r.message(self, k, id, attr, m.args)
+        let s = r.sb.build()
+        return if self.pseudo { "[" + s + padding(r.letters) + "]" } else { s }
+    }
+}
+
+// `id.attr` as `(id, attr)`; `attr` is `""` for the value.
+#test("search.placeholder")[("search", "placeholder")]
+#test("cancel")[("cancel", "")]
+fun split_key(key: str) -> (str, str) {
+    return match key.find(".") {
+        Some(k) => (key[:k], key[k + 1:])
+        None => (key, "")
+    }
+}
+
+impl Resolver {
+    // the message `id` (or its attribute) of the layer `k` and the layers
+    // after it
+    fun message(var self, cat: Catalog, k: int, id: str, attr: str, args: [(str, Arg)]) {
+        var li = k
+        while li < cat.layers.len() {
+            match cat.layers[li].messages.get(id) {
+                Some(e) => {
+                    if attr.len() == 0 && e.has_value {
+                        self.pattern(cat, li, e.value, args)
+                        return
+                    }
+                    for a in e.attributes {
+                        if a.name == attr {
+                            self.pattern(cat, li, a.pattern, args)
+                            return
+                        }
+                    }
+                }
+                None => {}
+            }
+            li += 1
+        }
+        self.sb.append(if attr.len() > 0 { "{" + id + "." + attr + "}" } else { "{" + id + "}" })
+    }
+
+    fun pattern(var self, cat: Catalog, k: int, ps: [Part], args: [(str, Arg)]) {
+        let loc = cat.layers[k].locale
+        for p in ps {
+            match p {
+                Text(t) => {
+                    if cat.pseudo {
+                        let (a, n) = accented(t)
+                        self.sb.append(a)
+                        self.letters += n
+                    } else {
+                        self.sb.append(t)
+                    }
+                }
+                Literal(t) => {
+                    match num.parse_float(t) {
+                        Some(x) => { self.sb.append(number(x, loc)) }
+                        None => { self.sb.append(t) }
+                    }
+                }
+                _ => {
+                    self.budget -= 1
+                    if self.budget < 0 {
+                        self.sb.append("{…}")
+                        return
+                    }
+                    self.placeable(cat, k, loc, p, args)
+                }
+            }
+        }
+    }
+
+    fun placeable(var self, cat: Catalog, k: int, loc: Locale, p: Part, args: [(str, Arg)]) {
+        match p {
+            Var(v, line) => {
+                match arg_of(args, v) {
+                    Some(a) => { self.sb.append(arg_text(a, plain_call(), loc)) }
+                    None => { self.sb.append("{$" + v + "}") }
+                }
+            }
+            Fun(v, call, line) => {
+                match arg_of(args, v) {
+                    Some(a) => { self.sb.append(arg_text(a, call, loc)) }
+                    None => { self.sb.append("{$" + v + "}") }
+                }
+            }
+            MessageRef(id, attr, line) => {
+                let key = if attr.len() > 0 { id + "." + attr } else { id }
+                if self.stack.contains(key) || self.stack.len() > MAX_DEPTH {
+                    self.sb.append("{" + key + "}")
+                    return
+                }
+                self.stack.push(key)
+                self.message(cat, k, id, attr, args)
+                self.stack.pop()
+            }
+            TermRef(id, line) => {
+                let key = "-" + id
+                if self.stack.contains(key) || self.stack.len() > MAX_DEPTH {
+                    self.sb.append("{-" + id + "}")
+                    return
+                }
+                var li = k
+                while li < cat.layers.len() {
+                    match cat.layers[li].terms.get(id) {
+                        Some(e) => {
+                            self.stack.push(key)
+                            // a term sees no arguments
+                            self.pattern(cat, li, e.value, [])
+                            self.stack.pop()
+                            return
+                        }
+                        None => {}
+                    }
+                    li += 1
+                }
+                self.sb.append("{-" + id + "}")
+            }
+            Select(sel, variants) => {
+                let v = choose(sel, arg_of(args, sel.name), variants, loc)
+                self.pattern(cat, k, v.pattern, args)
+            }
+            Text(t) => { self.sb.append(t) }
+            Literal(t) => { self.sb.append(t) }
+        }
+    }
+}
+
+fun arg_of(args: [(str, Arg)], name: str) -> Option<Arg> {
+    for (k, v) in args {
+        if k == name {
+            return Some(v)
+        }
+    }
+    return None
+}
+
+// An argument's text: a number by the call's options, a time by its styles
+// (a short date when it names none), a text as it is.
+fun arg_text(a: Arg, c: Call, loc: Locale) -> str {
+    return match a {
+        Int(x) => format_dec(dec_of_int(x), c.options, loc)
+        Float(x) => format_dec(dec_of_float(x), c.options, loc)
+        Str(s) => s
+        Time(secs) => time_text(time.from_unix_ns(0), secs, c, loc)
+    }
+}
+
+fun time_text(epoch: DateTime, secs: int64, c: Call, loc: Locale) -> str {
+    let t = match time.from_unix(secs, 0) {
+        Ok(t) => t
+        Err(e) => epoch
+    }
+    let ds = style_of(c.date_style)
+    let ts = style_of(c.time_style)
+    return match (ds, ts) {
+        (Some(d), Some(x)) => date_time(t, d, x, loc)
+        (Some(d), None) => date(t, d, loc)
+        (None, Some(x)) => time_of_day(t, x, loc)
+        (None, None) => date(t, Style.Short, loc)
+    }
+}
+
+// The variant a select shows for the value `a`: one whose key is the value
+// (a number compared as a number), then the value's plural category (by the
+// selector's options: the fraction digits, cardinal or ordinal), then the
+// default.
+fun choose(sel: Selector, a: Option<Arg>, vs: [Variant], loc: Locale) -> Variant {
+    var cat = ""
+    match a {
+        Some(Int(x)) => {
+            let d = rounded(dec_of_int(x), clamp_digits(sel.call.options.max_frac))
+            cat = category_of(d, sel.call.options, loc)
+            for v in vs {
+                if key_is_number(v.key, d) {
+                    return v
+                }
+            }
+        }
+        Some(Float(x)) => {
+            let d = rounded(dec_of_float(x), clamp_digits(sel.call.options.max_frac))
+            cat = category_of(d, sel.call.options, loc)
+            for v in vs {
+                if key_is_number(v.key, d) {
+                    return v
+                }
+            }
+        }
+        Some(Str(s)) => {
+            for v in vs {
+                if v.key == s {
+                    return v
+                }
+            }
+        }
+        _ => {}
+    }
+    if cat.len() > 0 {
+        for v in vs {
+            if v.key == cat {
+                return v
+            }
+        }
+    }
+    for v in vs {
+        if v.default {
+            return v
+        }
+    }
+    return vs[0]
+}
+
+fun category_of(d: Dec, o: NumberOptions, loc: Locale) -> str {
+    let ops = operands(plain_text(d, clamp_digits(o.min_frac)))
+    let rules = if o.ordinal { loc.ordinal } else { loc.cardinal }
+    return rules.select(ops).key()
+}
+
+// Whether a variant's key is a number equal to `d`.
+fun key_is_number(key: str, d: Dec) -> bool {
+    if key.len() == 0 {
+        return false
+    }
+    let c = key[0]
+    if !((c >= '0' && c <= '9') || c == '-') {
+        return false
+    }
+    return match num.parse_float(key) {
+        Some(x) => {
+            let kd = dec_of_float(x)
+            kd.digits == d.digits && kd.point == d.point && (kd.neg == d.neg || kd.digits.len() == 0)
+        }
+        None => false
+    }
+}
+
+// --- The pseudo-locale ----------------------------------------------------------------
+
+// Every ASCII letter that has an accented look-alike in Latin-1 or Latin
+// Extended-A (the carried font's) made one, and the text about 40 % longer
+// (a `·` for every 2.5 letters), so that untranslated, clipped and
+// concatenated text shows (D488).
+#test("Files")["Fíĺéš··"]
+#test("{ok}")["{öķ}·"]
+#test("")[""]
+pub fun pseudo_text(t: str) -> str {
+    let (s, letters) = accented(t)
+    return s + padding(letters)
+}
+
+// The dots that make a text of `letters` letters about 40 % longer.
+fun padding(letters: int) -> str {
+    return "·".repeat((letters * 4 + 9) / 10)
+}
+
+// `t` with its letters accented, and how many ASCII letters it has.
+#test("ok!")[("öķ!", 2)]
+fun accented(t: str) -> (str, int) {
+    let plain = "acdeghijklnorstuwyzACDEGHIJKLNORSTUWYZ"
+    let to = ["á", "ç", "ď", "é", "ĝ", "ĥ", "í", "ĵ", "ķ", "ĺ", "ñ", "ö", "ř", "š", "ť", "ü", "ŵ", "ý", "ž", "Å", "Ç", "Ď", "É", "Ĝ", "Ĥ", "Î", "Ĵ", "Ķ", "Ĺ", "Ñ", "Ö", "Ř", "Š", "Ť", "Ü", "Ŵ", "Ý", "Ž"]
+    var sb = StringBuilder()
+    var letters = 0
+    for c in t {
+        var done = false
+        if c < '\u{80}' {
+            match plain.find(f"{c}") {
+                Some(k) => {
+                    sb.append(to[k])
+                    done = true
+                }
+                None => {}
+            }
+        }
+        if !done {
+            sb.append(f"{c}")
+        }
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+            letters += 1
+        }
+    }
+    return (sb.build(), letters)
+}
+
+// `l` as the pseudo-locale's layer: its texts are made pseudo when they are
+// resolved (the catalog's `pseudo`), so the layer is the reference's under
+// the tag `qps`.
+pub fun pseudo_layer(l: Layer) -> Layer {
+    var out = l
+    out.tag = "qps"
+    return out
+}
+
+// --- Checking catalogs ----------------------------------------------------------------
+
+// A message's argument as the reference declares it: its name and its
+// type, one of `int`, `int64`, `float`, `str` and `DateTime`.
+#derive(Eq)
+pub struct Param {
+    name: str,
+    ty: str,
+}
+
+// A message of the reference with its arguments (those of the messages it
+// references included), for the generated function and the check of the
+// other locales.
+#derive(Eq)
+pub struct Signature {
+    key: str,
+    params: [Param],
+    line: int,
+    comment: str,
+}
+
+// What `check` found: an error or a warning, at a line of a file.
+#derive(Eq)
+pub struct Finding {
+    error: bool,
+    line: int,
+    text: str,
+}
+
+// The types a comment's `Variables:` lines may name, and the names of
+// Fluent's convention they stand for.
+#test("Number")["float"]
+#test("String")["str"]
+#test("int")["int"]
+#test("bool")[""]
+pub fun param_type(name: str) -> str {
+    return match name {
+        "int" => "int"
+        "int64" => "int64"
+        "float" => "float"
+        "str" => "str"
+        "DateTime" => "DateTime"
+        "String" => "str"
+        "Number" => "float"
+        "Date" => "DateTime"
+        _ => ""
+    }
+}
+
+// What the variables of a pattern are used for: names in their order,
+// the kind of each use (`plural` a select on numbers or plural categories,
+// `select` on other keys, `number`, `date`, `text`).
+struct Uses {
+    names: [str],
+    kinds: [str: [str]],
+    refs: [str],
+    terms: [str],
+}
+
+fun note_use(u: Uses, name: str, kind: str) -> Uses {
+    var out = u
+    if !out.names.contains(name) {
+        out.names.push(name)
+    }
+    var ks = out.kinds.get_or(name, [])
+    if !ks.contains(kind) {
+        ks.push(kind)
+    }
+    out.kinds[name] = ks
+    return out
+}
+
+fun uses_of(ps: [Part], acc: Uses) -> Uses {
+    var u = acc
+    for p in ps {
+        match p {
+            Var(v, line) => { u = note_use(u, v, "text") }
+            Fun(v, call, line) => { u = note_use(u, v, if call.number { "number" } else { "date" }) }
+            MessageRef(id, attr, line) => {
+                let key = if attr.len() > 0 { id + "." + attr } else { id }
+                if !u.refs.contains(key) {
+                    u.refs.push(key)
+                }
+            }
+            TermRef(id, line) => {
+                if !u.terms.contains(id) {
+                    u.terms.push(id)
+                }
+            }
+            Select(sel, vs) => {
+                // a NUMBER(…) selector, or keys that are numbers or categories
+                var numeric = sel.call.number
+                for v in vs {
+                    let c = v.key[0]
+                    if (c >= '0' && c <= '9') || c == '-' || (plural_of_key(v.key) != None && v.key != "other") {
+                        numeric = true
+                    }
+                }
+                u = note_use(u, sel.name, if numeric { "plural" } else { "select" })
+                for v in vs {
+                    u = uses_of(v.pattern, u)
+                }
+            }
+            _ => {}
+        }
+    }
+    return u
+}
+
+
+fun empty_uses() -> Uses {
+    return Uses { names: [], kinds: [:], refs: [], terms: [] }
+}
+
+// The patterns of an entry: its value's (`""`) and its attributes'.
+fun patterns_of(e: Entry) -> [(str, [Part])] {
+    var out: [(str, [Part])] = []
+    if e.has_value {
+        out.push(("", e.value))
+    }
+    for a in e.attributes {
+        out.push((a.name, a.pattern))
+    }
+    return out
+}
+
+// The types the comment declares, `$name (type) - text` lines after a
+// `Variables:` line.
+fun declared(comment: str) -> [(str, str)] {
+    var out: [(str, str)] = []
+    var on = false
+    for line in comment.split("\n") {
+        let l = line.trim()
+        if l == "Variables:" {
+            on = true
+            continue
+        }
+        if on && l.starts_with("$") {
+            let rest = l[1:]
+            match rest.find("(") {
+                Some(open) => {
+                    let name = rest[:open].trim()
+                    let close = rest.find(")").unwrap_or(rest.len())
+                    if close > open {
+                        out.push((name, rest[open + 1:close].trim()))
+                    }
+                }
+                None => {}
+            }
+        }
+    }
+    return out
+}
+
+// The type of a variable from its uses when the comment declares none:
+// `int` for a plural select, `float` for NUMBER, `DateTime` for DATETIME,
+// `str` otherwise; with "" when the uses conflict.
+fun inferred(kinds: [str]) -> str {
+    var ty = "str"
+    for k in kinds {
+        let t = if k == "plural" { "int" } else if k == "number" { "float" } else if k == "date" { "DateTime" } else { "" }
+        if t.len() > 0 {
+            if ty != "str" && ty != t && !(ty == "int" && t == "float") && !(ty == "float" && t == "int") {
+                return ""
+            }
+            if ty == "str" || t == "int" {
+                ty = t
+            }
+        }
+    }
+    return ty
+}
+
+// Whether a variable of type `ty` may be used so.
+fun fits(ty: str, kind: str) -> bool {
+    let numeric = ty == "int" || ty == "int64" || ty == "float"
+    if kind == "plural" || kind == "number" {
+        return numeric
+    }
+    if kind == "date" {
+        return ty == "DateTime"
+    }
+    if kind == "select" {
+        return ty == "str" || numeric
+    }
+    return true
+}
+
+// The signatures of the reference's messages (each attribute one of its
+// own, `id.attr`), in the file's order, and the errors that make a
+// generated module impossible: names that are no Myla function's, unknown
+// or conflicting types, references to nothing, cycles.
+pub fun signatures(entries: [Entry], file: str) -> ([Signature], [Finding]) {
+    var findings: [Finding] = []
+    var by_key: [str: (Uses, int, str)] = [:]
+    var order: [str] = []
+    var terms: [str: Entry] = [:]
+    var messages: [str: Entry] = [:]
+    for e in entries {
+        if e.term {
+            if terms.contains(e.id) {
+                findings.push(Finding { error: true, line: e.line, text: f"the term '-{e.id}' twice; the first is at line {terms[e.id].line}" })
+            }
+            terms[e.id] = e
+        } else {
+            if messages.contains(e.id) {
+                findings.push(Finding { error: true, line: e.line, text: f"the message '{e.id}' twice; the first is at line {messages[e.id].line}" })
+            }
+            messages[e.id] = e
+        }
+    }
+    for e in entries {
+        if e.term {
+            continue
+        }
+        let problem = function_name_error(e.id)
+        if problem.len() > 0 {
+            findings.push(Finding { error: true, line: e.line, text: problem })
+        }
+        for (attr, ps) in patterns_of(e) {
+            let key = if attr.len() > 0 { e.id + "." + attr } else { e.id }
+            if attr.len() > 0 {
+                let fname = e.id + "_" + attr.replace("-", "_")
+                if messages.contains(fname) {
+                    findings.push(Finding { error: true, line: e.line, text: f"'{key}' would make the function {fname}, which the message '{fname}' makes too; rename one" })
+                }
+                let ap = function_name_error(attr)
+                if ap.len() > 0 {
+                    findings.push(Finding { error: true, line: e.line, text: f"attribute '.{attr}': " + ap })
+                }
+            }
+            if !order.contains(key) {
+                order.push(key)
+                by_key[key] = (uses_of(ps, empty_uses()), e.line, e.comment)
+            }
+        }
+    }
+    // the terms' patterns may not use variables (terms take no arguments)
+    for (id, t) in terms.items() {
+        var tu = empty_uses()
+        for (attr, ps) in patterns_of(t) {
+            tu = uses_of(ps, tu)
+        }
+        if tu.names.len() > 0 {
+            findings.push(Finding { error: true, line: t.line, text: f"the term '-{id}' uses ${tu.names[0]}; a term sees no arguments: move the text into the message" })
+        }
+    }
+    var out: [Signature] = []
+    for key in order {
+        let (u, line, comment) = by_key[key]
+        // the variables of this message and of those it references, in turn
+        var names = u.names
+        var kinds = u.kinds
+        var seen: [str] = [key]
+        var todo = u.refs
+        var all_terms = u.terms
+        while todo.len() > 0 {
+            let r = todo.pop()
+            if r == key {
+                findings.push(Finding { error: true, line: line, text: f"'{key}' references itself through other messages; break the cycle" })
+                continue
+            }
+            if seen.contains(r) {
+                continue
+            }
+            seen.push(r)
+            match by_key.get(r) {
+                Some((ru, rl, rc)) => {
+                    for n in ru.names {
+                        if !names.contains(n) {
+                            names.push(n)
+                        }
+                        var ks = kinds.get_or(n, [])
+                        for kk in ru.kinds.get_or(n, []) {
+                            if !ks.contains(kk) {
+                                ks.push(kk)
+                            }
+                        }
+                        kinds[n] = ks
+                    }
+                    for x in ru.refs {
+                        todo.push(x)
+                    }
+                    for x in ru.terms {
+                        if !all_terms.contains(x) {
+                            all_terms.push(x)
+                        }
+                    }
+                }
+                None => {
+                    // (reported where it is written, not by each message that reaches it)
+                    if u.refs.contains(r) {
+                        findings.push(Finding { error: true, line: line, text: f"'{key}' references '{r}', which isn't in {file}" })
+                    }
+                }
+            }
+        }
+        for t in all_terms {
+            if !terms.contains(t) {
+                findings.push(Finding { error: true, line: line, text: f"'{key}' references the term '-{t}', which isn't in {file}" })
+            }
+        }
+        // the declared types first, in the comment's order
+        let decl = declared(comment)
+        var params: [Param] = []
+        for (n, t) in decl {
+            if !names.contains(n) {
+                findings.push(Finding { error: true, line: line, text: f"'{key}': the comment declares ${n}, which the message doesn't use; remove the line or use it" })
+                continue
+            }
+            let ty = param_type(t)
+            if ty.len() == 0 {
+                findings.push(Finding { error: true, line: line, text: f"'{key}': ${n} ({t}) is no type of a message's argument; write int, int64, float, str or DateTime" })
+                continue
+            }
+            params.push(Param { name: n, ty: ty })
+        }
+        for n in names {
+            var has = false
+            for p in params {
+                if p.name == n {
+                    has = true
+                }
+            }
+            if !has {
+                var named = false
+                for (dn, dt) in decl {
+                    if dn == n {
+                        named = true
+                    }
+                }
+                if named {
+                    continue
+                }
+                let ty = inferred(kinds.get_or(n, []))
+                if ty.len() == 0 {
+                    findings.push(Finding { error: true, line: line, text: f"'{key}' uses ${n} as a number and as a date; declare its type in a '# Variables:' comment" })
+                    continue
+                }
+                params.push(Param { name: n, ty: ty })
+            }
+        }
+        for p in params {
+            let pname_problem = function_name_error(p.name)
+            if pname_problem.len() > 0 {
+                findings.push(Finding { error: true, line: line, text: f"'{key}': ${p.name}: " + pname_problem })
+            }
+            for k in kinds.get_or(p.name, []) {
+                if !fits(p.ty, k) {
+                    findings.push(Finding { error: true, line: line, text: f"'{key}' uses ${p.name} ({p.ty}) {kind_text(k)}; declare another type or use it otherwise" })
+                }
+            }
+        }
+        out.push(Signature { key: key, params: params, line: line, comment: comment })
+    }
+    return (out, findings)
+}
+
+fun kind_text(k: str) -> str {
+    return match k {
+        "plural" => "in a select on numbers"
+        "number" => "in NUMBER(…)"
+        "date" => "in DATETIME(…)"
+        _ => "so"
+    }
+}
+
+// Why `name` can't be a Myla function's name, or "".
+#test("files_deleted")[""]
+#test("files-deleted")["'files-deleted' can't be a Myla function's name; write files_deleted"]
+#test("Title")["'Title' can't be a Myla function's name; write title"]
+#test("match")["'match' is a Myla keyword; rename the message"]
+pub fun function_name_error(name: str) -> str {
+    let fixed = name.replace("-", "_").to_lower()
+    if fixed != name {
+        return f"'{name}' can't be a Myla function's name; write {fixed}"
+    }
+    let keywords = ["fun", "let", "var", "if", "else", "match", "for", "in", "while", "return", "break", "continue", "struct", "enum", "trait", "impl", "import", "from", "as", "pub", "true", "false", "const", "async", "await", "actor", "typealias", "become", "str", "bool", "self", "Self", "and", "or", "not", "defer", "catalog", "locales", "reference", "domain"]
+    if keywords.contains(name) {
+        return if name == "catalog" || name == "locales" || name == "reference" || name == "domain" { f"'{name}' is a name the generated module uses itself; rename the message" } else { f"'{name}' is a Myla keyword; rename the message" }
+    }
+    return ""
+}
+
+// A locale's catalog checked against the reference's signatures (D482):
+// errors for messages the reference lacks, variables a message isn't given,
+// variables used as their type can't be, references to nothing, cycles and
+// variants a select can't have; warnings for messages not translated, plural
+// keys the locale never chooses and categories it chooses that a select
+// lacks. `ref_file` names the reference in the texts.
+pub fun check_locale(entries: [Entry], sigs: [Signature], loc: Locale, ref_file: str) -> [Finding] {
+    var out: [Finding] = []
+    var by_key: [str: Signature] = [:]
+    for s in sigs {
+        by_key[s.key] = s
+    }
+    var messages: [str: Entry] = [:]
+    var terms: [str: Entry] = [:]
+    for e in entries {
+        if e.term {
+            if terms.contains(e.id) {
+                out.push(Finding { error: true, line: e.line, text: f"the term '-{e.id}' twice; the first is at line {terms[e.id].line}" })
+            }
+            terms[e.id] = e
+            continue
+        }
+        if messages.contains(e.id) {
+            out.push(Finding { error: true, line: e.line, text: f"the message '{e.id}' twice; the first is at line {messages[e.id].line}" })
+        }
+        messages[e.id] = e
+    }
+    let cats = loc.cardinal.categories()
+    let ords = loc.ordinal.categories()
+    for e in entries {
+        if e.term {
+            var tu = empty_uses()
+            for (attr, ps) in patterns_of(e) {
+                tu = uses_of(ps, tu)
+            }
+            if tu.names.len() > 0 {
+                out.push(Finding { error: true, line: e.line, text: f"the term '-{e.id}' uses ${tu.names[0]}; a term sees no arguments: move the text into the message" })
+            }
+            continue
+        }
+        for (attr, ps) in patterns_of(e) {
+            let key = if attr.len() > 0 { e.id + "." + attr } else { e.id }
+            var sig = Signature { key: key, params: [], line: 0, comment: "" }
+            match by_key.get(key) {
+                Some(s) => { sig = s }
+                None => {
+                    out.push(Finding { error: true, line: e.line, text: f"'{key}' is no message of the reference locale ({ref_file}); remove it or add it there" + near_miss(key, sigs) })
+                    continue
+                }
+            }
+            let u = uses_of(ps, empty_uses())
+            for n in u.names {
+                var ty = ""
+                for p in sig.params {
+                    if p.name == n {
+                        ty = p.ty
+                    }
+                }
+                if ty.len() == 0 {
+                    let has = if sig.params.len() == 0 { "it has none" } else { "it has " + params_text(sig.params) }
+                    out.push(Finding { error: true, line: e.line, text: f"'{key}' has no argument ${n} ({has})" })
+                    continue
+                }
+                for k in u.kinds.get_or(n, []) {
+                    if !fits(ty, k) {
+                        out.push(Finding { error: true, line: e.line, text: f"'{key}' uses ${n} ({ty}) {kind_text(k)}" })
+                    }
+                }
+            }
+            for r in u.refs {
+                if !by_key.contains(r) {
+                    out.push(Finding { error: true, line: e.line, text: f"'{key}' references '{r}', which the reference locale ({ref_file}) doesn't have" })
+                }
+            }
+            out = check_selects(ps, key, e.line, loc, cats, ords, numeric_params(sig), out)
+        }
+    }
+    for e in entries {
+        if e.term {
+            continue
+        }
+        for (attr, ps) in patterns_of(e) {
+            for t in uses_of(ps, empty_uses()).terms {
+                if !terms.contains(t) {
+                    out.push(Finding { error: true, line: e.line, text: f"'{e.id}' references the term '-{t}', which this catalog doesn't define; terms aren't taken from the reference" })
+                }
+            }
+        }
+    }
+    // cycles among this locale's own references
+    for (id, e) in messages.items() {
+        if reaches(messages, id, id, [], 0) {
+            out.push(Finding { error: true, line: e.line, text: f"'{id}' references itself through other messages; break the cycle" })
+        }
+    }
+    return out
+}
+
+// The reference's messages (keys) a catalog doesn't translate, in the
+// reference's order: a warning for another language, the expected case for
+// a region of the reference's own (en-US beside en-GB).
+pub fun untranslated(entries: [Entry], sigs: [Signature]) -> [str] {
+    var out: [str] = []
+    for s in sigs {
+        let (id, attr) = split_key(s.key)
+        var found = false
+        for e in entries {
+            if e.term || e.id != id {
+                continue
+            }
+            if attr.len() == 0 {
+                found = found || e.has_value
+            } else {
+                for a in e.attributes {
+                    if a.name == attr {
+                        found = true
+                    }
+                }
+            }
+        }
+        if !found {
+            out.push(s.key)
+        }
+    }
+    return out
+}
+
+// The selects of the reference's own catalog checked against its locale, as
+// `check_locale` checks another's.
+pub fun select_findings(entries: [Entry], sigs: [Signature], loc: Locale) -> [Finding] {
+    var out: [Finding] = []
+    for e in entries {
+        if e.term {
+            continue
+        }
+        for (attr, ps) in patterns_of(e) {
+            let key = if attr.len() > 0 { e.id + "." + attr } else { e.id }
+            for s in sigs {
+                if s.key == key {
+                    out = check_selects(ps, key, e.line, loc, loc.cardinal.categories(), loc.ordinal.categories(), numeric_params(s), out)
+                }
+            }
+        }
+    }
+    return out
+}
+
+// The names of a signature's numeric arguments.
+fun numeric_params(s: Signature) -> [str] {
+    var out: [str] = []
+    for p in s.params {
+        if p.ty == "int" || p.ty == "int64" || p.ty == "float" {
+            out.push(p.name)
+        }
+    }
+    return out
+}
+
+fun params_text(ps: [Param]) -> str {
+    var names: [str] = []
+    for p in ps {
+        names.push("$" + p.name)
+    }
+    return names.join(", ")
+}
+
+// " (did you mean 'x'?)" for a key that differs from a signature's by a
+// letter or two, else "".
+fun near_miss(key: str, sigs: [Signature]) -> str {
+    for s in sigs {
+        if distance(key, s.key) <= 2 {
+            return f" (did you mean '{s.key}'?)"
+        }
+    }
+    return ""
+}
+
+// The edit distance of two short ASCII names (bytes), capped at 3.
+#test("titel", "title")[2]
+#test("cancel", "cancel")[0]
+fun distance(a: str, b: str) -> int {
+    if a.len() > 40 || b.len() > 40 {
+        return 3
+    }
+    var prev: [int] = []
+    for j in 0..b.len() + 1 {
+        prev.push(j)
+    }
+    for i in 1..a.len() + 1 {
+        var cur = [i]
+        for j in 1..b.len() + 1 {
+            let cost = if a[i - 1] == b[j - 1] { 0 } else { 1 }
+            var best = prev[j - 1] + cost
+            if prev[j] + 1 < best {
+                best = prev[j] + 1
+            }
+            if cur[j - 1] + 1 < best {
+                best = cur[j - 1] + 1
+            }
+            cur.push(best)
+        }
+        prev = cur
+    }
+    let d = prev[b.len()]
+    return if d > 3 { 3 } else { d }
+}
+
+// Whether the message `id` reaches `target` through references (bounded).
+fun reaches(ms: [str: Entry], id: str, target: str, seen: [str], depth: int) -> bool {
+    if depth > 64 {
+        return false
+    }
+    let e = match ms.get(id) {
+        Some(e) => e
+        None => { return false }
+    }
+    var u = empty_uses()
+    for (attr, ps) in patterns_of(e) {
+        u = uses_of(ps, u)
+    }
+    var s = seen
+    for r in u.refs {
+        let (rid, ra) = split_key(r)
+        if rid == target {
+            return true
+        }
+        if s.contains(rid) {
+            continue
+        }
+        s.push(rid)
+        if reaches(ms, rid, target, s, depth + 1) {
+            return true
+        }
+    }
+    return false
+}
+
+// The selects of a pattern on a number (a variable among `numeric`, the
+// numeric arguments): a plural key the locale never chooses and categories
+// it chooses that the select lacks are warnings.
+fun check_selects(ps: [Part], key: str, line: int, loc: Locale, cats: [Plural], ords: [Plural], numeric: [str], acc: [Finding]) -> [Finding] {
+    var out = acc
+    for p in ps {
+        match p {
+            Select(sel, vs) => {
+                let rules = if sel.call.options.ordinal { ords } else { cats }
+                let on_number = numeric.contains(sel.name)
+                var keys: [str] = []
+                for v in vs {
+                    keys.push(v.key)
+                    match plural_of_key(v.key) {
+                        Some(c) => {
+                            if on_number && !rules.contains(c) {
+                                let kind = if sel.call.options.ordinal { "ordinal category" } else { "plural category" }
+                                out.push(Finding { error: false, line: v.line, text: f"'{key}': [{v.key}] is no {kind} of '{loc.data.tag}' and is never chosen" })
+                            }
+                        }
+                        None => {}
+                    }
+                }
+                if on_number {
+                    var missing: [str] = []
+                    for c in rules {
+                        if !keys.contains(c.key()) {
+                            missing.push(c.key())
+                        }
+                    }
+                    var default_key = ""
+                    for v in vs {
+                        if v.default {
+                            default_key = v.key
+                        }
+                    }
+                    var lacking: [str] = []
+                    for m in missing {
+                        if m != default_key && m != "other" {
+                            lacking.push("[" + m + "]")
+                        }
+                    }
+                    if lacking.len() > 0 {
+                        out.push(Finding { error: false, line: line, text: f"'{key}': '{loc.data.tag}' chooses {lacking.join(", ")}, which the select lacks; those numbers show *[{default_key}]" })
+                    }
+                }
+                for v in vs {
+                    out = check_selects(v.pattern, key, line, loc, cats, ords, numeric, out)
+                }
+            }
+            _ => {}
+        }
+    }
+    return out
+}
+
+// --- Test data ------------------------------------------------------------------------
+
+// English data for the module's own cases (the `std.locale_*` modules
+// import this one, so its cases can't import them).
+fun test_data() -> LocaleData {
+    return LocaleData { tag: "en-US", plural: "one: i = 1 and v = 0", ordinal: "one: n % 10 = 1 and n % 100 != 11; two: n % 10 = 2 and n % 100 != 12; few: n % 10 = 3 and n % 100 != 13", decimal: ".", group: ",", minus: "-", min_grouping: 1, percent: "#%", currencies: [Currency { code: "EUR", positive: "€#", negative: "-€#", digits: 2 }, Currency { code: "JPY", positive: "¥#", negative: "-¥#", digits: 0 }], months_wide: ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"], months_abbr: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], days_wide: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"], date_patterns: ["EEEE, MMMM d, y", "MMMM d, y", "MMM d, y", "M/d/yy"], time_patterns: ["h:mm:ss a zzzz", "h:mm:ss a z", "h:mm:ss a", "h:mm a"], datetime_patterns: ["{1} 'at' {0}", "{1} 'at' {0}", "{1}, {0}", "{1}, {0}"], am: "AM", pm: "PM", utc_short: "UTC", utc_long: "Coordinated Universal Time", list_and: ["{0}, {1}", "{0}, {1}", "{0}, and {1}", "{0} and {1}"], list_or: ["{0}, {1}", "{0}, {1}", "{0}, or {1}", "{0} or {1}"], relative: [("day:-1", "yesterday"), ("day:1", "tomorrow"), ("day:past:one", "{0} day ago"), ("day:past:other", "{0} days ago"), ("day:future:one", "in {0} day"), ("day:future:other", "in {0} days")] }
+}
+
+fun test_locale() -> Locale {
+    return locale_of(test_data())
+}
+
+// Polish rules (CLDR's), for the cases of four categories.
+fun polish() -> Locale {
+    var d = test_data()
+    d.tag = "pl"
+    d.plural = "one: i = 1 and v = 0; few: v = 0 and i % 10 = 2..4 and i % 100 != 12..14; many: v = 0 and i != 1 and i % 10 = 0..1 or v = 0 and i % 10 = 5..9 or v = 0 and i % 100 = 12..14"
+    d.decimal = ","
+    d.group = "\u{a0}"
+    d.min_grouping = 2
+    return locale_of(d)
+}
+
+#test
+fun plural_rules_select() {
+    let pl = polish()
+    var got: [str] = []
+    for n in [0i64, 1, 2, 4, 5, 12, 14, 21, 22, 25, 102, 112, 1234] {
+        got.push(pl.plural(n).key())
+    }
+    expect(got.join(" ") == "many one few few many many many many few many few many few", got.join(" "))
+    expect(pl.plural_of(1.5, 1, 1) == Plural.Other, "1.5")
+    let en = test_locale()
+    expect(en.plural(1) == Plural.One && en.plural_of(1.0, 1, 1) == Plural.Other, "en 1 and 1.0")
+    expect(en.ordinal_of(22) == Plural.Two && en.ordinal_of(13) == Plural.Other && en.ordinal_of(103) == Plural.Few, "ordinals")
+}
+
+#test
+fun numbers_format() {
+    let en = test_locale()
+    expect(number(1234567.891, en) == "1,234,567.891", number(1234567.891, en))
+    expect(number(-0.0004, en) == "-0", number(-0.0004, en))
+    expect(number(1.005, en, 0, 2) == "1.01", "half away from zero on the shortest decimal")
+    expect(number(2.5, en, 2, 2) == "2.50", number(2.5, en, 2, 2))
+    expect(number(1e21, en) == "1,000,000,000,000,000,000,000", number(1e21, en))
+    expect(integer(-9223372036854775807 - 1, en) == "-9,223,372,036,854,775,808", "int64's least")
+    expect(percent(0.256, en) == "26%", percent(0.256, en))
+    expect(currency(-1234.5, "EUR", en) == "-€1,234.50", currency(-1234.5, "EUR", en))
+    expect(currency(1234.5, "JPY", en) == "¥1,235", currency(1234.5, "JPY", en))
+    expect(currency(3.0, "XYZ", en) == "XYZ\u{a0}3.00", currency(3.0, "XYZ", en))
+    let pl = polish()
+    expect(integer(1234, pl) == "1234" && integer(12345, pl) == "12\u{a0}345", "min grouping 2")
+}
+
+#test
+fun dates_lists_relative() {
+    let en = test_locale()
+    let t = time.datetime(2026, 12, 25, 21, 30, 0, 0).expect("a date")
+    expect(date(t, Style.Full, en) == "Friday, December 25, 2026", date(t, Style.Full, en))
+    expect(date_time(t, Style.Long, Style.Short, en) == "December 25, 2026 at 9:30 PM", date_time(t, Style.Long, Style.Short, en))
+    expect(list(["a", "b", "c", "d"], en) == "a, b, c, and d", list(["a", "b", "c", "d"], en))
+    expect(list(["a", "b"], en) == "a and b" && list([], en) == "" && list_or(["x", "y", "z"], en) == "x, y, or z", "lists")
+    expect(relative(-1, Unit.Day, en) == "yesterday" && relative(-3, Unit.Day, en) == "3 days ago" && relative(1000, Unit.Day, en) == "in 1,000 days", "relative")
+}
+
+// The probe's catalogs (the design round's), English as the reference.
+const EN: str = "# The button that closes a dialog.\ncancel = Cancel\n\n# Variables:\n#   $n (int) - how many files\nfiles_deleted = { $n ->\n    [0] No files deleted\n    [one] One file deleted\n   *[other] { $n } files deleted\n}\n\n# Variables:\n#   $name (str) - who invited\n#   $gender (str) - female, male or other\ninvited = { $gender ->\n    [female] { $name } invited you to her party\n    [male] { $name } invited you to his party\n   *[other] { $name } invited you to their party\n}\n\n-app = Genbeya Lite\nsearch = Search { -app }\n    .placeholder = Title, tag\n        or text\ntitle = Files\nshared = { $count ->\n    [one] { $name } shared a photo ({ NUMBER($size, maximumFractionDigits: 1) } MB)\n   *[other] { $name } shared { $count } photos ({ NUMBER($size, maximumFractionDigits: 1) } MB)\n}\nbraces = Write { \"{\" }name{ \"}\" } { \"\\u00E9\" }\npadded = { \"  \" }indented\nblock =\n    First line\n      second, indented\n\n    after a blank line\n"
+
+const PL: str = "cancel = Anuluj\nfiles_deleted = { $n ->\n    [0] Nie usunięto żadnych plików\n    [one] Usunięto jeden plik\n    [few] Usunięto { $n } pliki\n    [many] Usunięto { $n } plików\n   *[other] Usunięto { $n } pliku\n}\n-app = Genbeya Lite PL\nsearch = Szukaj w { -app }\n"
+
+fun en_cat() -> Source {
+    return Source { tag: "en", text: EN, locale: test_locale }
+}
+
+fun pl_cat() -> Source {
+    return Source { tag: "pl", text: PL, locale: polish }
+}
+
+#test
+fun catalogs_resolve() {
+    let (entries, errors) = parse_catalog(EN)
+    expect(errors.len() == 0, if errors.len() > 0 { errors[0].message() } else { "" })
+    let en = catalog_of("app", ["en-GB"], [en_cat(), pl_cat()], "en")
+    expect(en.text(message("app", "cancel")) == "Cancel", "cancel")
+    expect(en.text(message("app", "files_deleted").with_int("n", 0)) == "No files deleted", "0")
+    expect(en.text(message("app", "files_deleted").with_int("n", 1)) == "One file deleted", "1")
+    expect(en.text(message("app", "files_deleted").with_int("n", 1234)) == "1,234 files deleted", "1234")
+    expect(en.text(message("app", "invited").with_str("name", "Alex").with_str("gender", "female")) == "Alex invited you to her party", "female")
+    expect(en.text(message("app", "invited").with_str("name", "Sam").with_str("gender", "x")) == "Sam invited you to their party", "other")
+    expect(en.text(message("app", "search")) == "Search Genbeya Lite", en.text(message("app", "search")))
+    expect(en.text(message("app", "search.placeholder")) == "Title, tag\nor text", en.text(message("app", "search.placeholder")))
+    expect(en.text(message("app", "shared").with_int("count", 3).with_str("name", "Ann").with_float("size", 2.25)) == "Ann shared 3 photos (2.3 MB)", en.text(message("app", "shared").with_int("count", 3).with_str("name", "Ann").with_float("size", 2.25)))
+    expect(en.text(message("app", "braces")) == "Write {name} é", en.text(message("app", "braces")))
+    expect(en.text(message("app", "padded")) == "  indented", en.text(message("app", "padded")))
+    expect(en.text(message("app", "block")) == "First line\n  second, indented\n\nafter a blank line", en.text(message("app", "block")))
+    expect(en.text(message("app", "nothing")) == "{nothing}" && en.text(message("lib", "cancel")) == "{lib:cancel}", "missing")
+    let pl = catalog_of("app", ["pl-PL"], [en_cat(), pl_cat()], "en")
+    var got: [str] = []
+    for n in [0i64, 1, 2, 5, 22, 1234] {
+        got.push(pl.text(message("app", "files_deleted").with_int("n", n)))
+    }
+    expect(got.join("; ") == "Nie usunięto żadnych plików; Usunięto jeden plik; Usunięto 2 pliki; Usunięto 5 plików; Usunięto 22 pliki; Usunięto 1234 pliki", got.join("; "))
+    expect(pl.text(message("app", "title")) == "Files" && pl.text(message("app", "search")) == "Szukaj w Genbeya Lite PL", "fallback, own term")
+    let q = catalog_of("app", ["qps"], [en_cat(), pl_cat()], "en")
+    expect(q.text(message("app", "files_deleted").with_int("n", 4)) == "[4 fíĺéš ďéĺéťéď·····]", q.text(message("app", "files_deleted").with_int("n", 4)))
+    expect(message("app", "x").with_int("n", 3) == message("app", "x").with_int("n", 3), "messages are values")
+}
+
+// The first error's text of a catalog.
+fun first_error(src: str) -> str {
+    let (entries, errors) = parse_catalog(src)
+    return if errors.len() > 0 { errors[0].message() } else { "" }
+}
+
+#test("a = { $n ->\n    [one] x\n    [other] y\n}\n")["1:5: a select needs exactly one default variant, *[other] …; it has none"]
+#test("a = x }\n")["1:7: a '}' that closes nothing; write { \"}\" } for the character"]
+#test("a = { $n\n")["1:5: this placeable isn't closed: expected '}', found the end of the file at line 2"]
+#test("a = { $n b }\n")["1:10: expected '}' to close the placeable opened at column 5, found 'b'"]
+#test("#oops\na = b\n")["1:2: a comment needs a space after its '#': # text"]
+#test("a b\n")["1:3: expected '=' after 'a', found 'b'"]
+#test("a = { FOO($n) }\n")["1:7: 'FOO(…)' is no function of the catalogs; only NUMBER(…) and DATETIME(…) are"]
+#test("a = { -t(x: 1) }\n")["1:9: terms take no arguments here (-t(…)); write a term for each case"]
+#test("a = { DATETIME($d) ->\n *[other] x\n}\n")["1:7: a select on DATETIME(…); select on a variable or NUMBER(…)"]
+#test("a = { \"\\q\" }\n")["1:8: unknown escape in a string; the escapes are \\\\, \\\", \\uXXXX and \\UXXXXXX"]
+#test("a =\n")["1:1: the message 'a' has no text; write a = text, or remove it"]
+#test("a = { { { { { { { { { { { { { x } } } } } } } } } } } } }\n")["1:7: a placeable inside a placeable ({ { … } }); write one pair of braces"]
+#test("  x\n")["1:3: an indented line outside a message; indent only a message's further lines, after its 'id = …' line"]
+#test("a = { $n -> \n    [one] x\n   *[other] y\n    [one] z\n}\n")["4:5: the variant [one] twice in one select"]
+#test("a = { NUMBER($n, style: \"money\") }\n")["1:18: style: \"decimal\", \"percent\" or \"currency\", not 'money'"]
+fun parse_errors(src: str) -> str {
+    return first_error(src)
+}
+
+#test
+fun hostile_catalogs() {
+    // nested selects as deep as allowed, then deeper
+    var src = "a = "
+    for k in 0..MAX_DEPTH + 2 {
+        src = src + "{ $n ->\n *[other] "
+    }
+    src = src + "x"
+    for k in 0..MAX_DEPTH + 2 {
+        src = src + "\n}"
+    }
+    expect(first_error(src + "\n").contains("nested deeper than"), first_error(src + "\n"))
+    // a cycle and a tree of references resolve to a bounded text
+    let cyc = "a = { b }\nb = { a }\n"
+    var tree = "m0 = x\n"
+    for k in 1..40 {
+        tree = tree + f"m{k} = {{ m{k - 1} }}{{ m{k - 1} }}\n"
+    }
+    let loc = test_locale()
+    let c = single("d", cyc + tree, loc)
+    expect(c.text(message("d", "a")) == "{a}", c.text(message("d", "a")))
+    expect(c.text(message("d", "m39")).len() < 2000, "bounded")
+    // garbage parses to errors, not failures
+    let (es, errs) = parse_catalog("\u{0}{}}{-[*\n= = =\n-\n.x = y\n")
+    expect(errs.len() > 0 && es.len() == 0, "garbage")
+}
+
+#test
+fun signatures_and_check() {
+    let (ref_entries, e1) = parse_catalog(EN)
+    let (sigs, f1) = signatures(ref_entries, "en.ftl")
+    expect(f1.len() == 0, if f1.len() > 0 { f1[0].text } else { "" })
+    var shown: [str] = []
+    for s in sigs {
+        var ps: [str] = []
+        for p in s.params {
+            ps.push(p.name + ": " + p.ty)
+        }
+        shown.push(s.key + "(" + ps.join(", ") + ")")
+    }
+    expect(shown.join(" ") == "cancel() files_deleted(n: int) invited(name: str, gender: str) search() search.placeholder() title() shared(count: int, name: str, size: float) braces() padded() block()", shown.join(" "))
+    let broken = "cancel = { $count } abbrechen\n\nfiles_deleted = { $n ->\n    [one] Eine Datei gelöscht\n    [few] Ein paar\n   *[other] { $n } Dateien gelöscht\n}\n\ntitel = Dateien\n"
+    let (de, e2) = parse_catalog(broken)
+    var texts: [str] = []
+    for f in check_locale(de, sigs, test_locale(), "en.ftl") {
+        texts.push(f"{if f.error { "error" } else { "warning" }}:{f.line}: {f.text}")
+    }
+    let all = texts.join("\n")
+    expect(all.contains("error:1: 'cancel' has no argument $count (it has none)"), all)
+    expect(all.contains("warning:5: 'files_deleted': [few] is no plural category of 'en-US' and is never chosen"), all)
+    expect(all.contains("error:9: 'titel' is no message of the reference locale (en.ftl); remove it or add it there (did you mean 'title'?)"), all)
+    expect(untranslated(de, sigs).join(" ") == "invited search search.placeholder title shared braces padded block", untranslated(de, sigs).join(" "))
+    let (bad, e3) = parse_catalog("a-b = x\nc = { d }\nd = { $x ->\n *[other] { DATETIME($x) }\n [one] y\n}\n")
+    let (s2, f2) = signatures(bad, "en.ftl")
+    var t2: [str] = []
+    for f in f2 {
+        t2.push(f.text)
+    }
+    let all2 = t2.join("\n")
+    expect(all2.contains("'a-b' can't be a Myla function's name; write a_b"), all2)
+    expect(all2.contains("'d' uses $x as a number and as a date"), all2)
+}
+
+fun expect(cond: bool, what: str) {
+    if !cond {
+        panic(f"expected: {what}")
+    }
+}

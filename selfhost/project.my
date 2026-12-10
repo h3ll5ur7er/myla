@@ -4,7 +4,8 @@
 //
 //   1. `find_manifest` looks for `myla.toml` in a directory and its parents.
 //   2. `parse_manifest` reads and checks one manifest (pure): `[package]` with
-//      `name` and `version`, `[dependencies]` with a `path` or a `git` each;
+//      `name` and `version`, `[dependencies]` with a `path` or a `git` each,
+//      `[i18n]` (`i18n_table`, MYLA-1634);
 //      unknown keys are errors. Errors point at the key or value in the file.
 //   3. `resolve_project` follows the dependencies breadth first, each name
 //      once: a path dependency at its directory, a Git dependency in its
@@ -556,6 +557,10 @@ pub fun parse_manifest(text: str, path: str) -> Result<Manifest, ProjectError> {
                 },
                 _ => { return Err(error_at(path, value_at(doc, [key]), format("'{}' must be a table", key))) },
             }
+        } else if key == "i18n" {
+            // the catalogs of `myla i18n` (MYLA-1634), checked here so that
+            // every command reports a mistake in them
+            let c = i18n_table(doc, path, v, "")?
         } else {
             let what = match v { Toml.Table(m) => "table", _ => "key" }
             return Err(error_at(path, key_at(doc, [key]), format("unknown {} '{}'", what, key)))
@@ -599,6 +604,72 @@ pub fun parse_manifest(text: str, path: str) -> Result<Manifest, ProjectError> {
         out.push(parse_dependency(doc, path, d.0, d.1)?)
     }
     return Ok(Manifest { name: name, version: version, deps: out, at: key_at(doc, ["package"]) })
+}
+
+// --- The catalogs: [i18n] (MYLA-1634, D482) -------------------------------------
+
+// Where a project's message catalogs are and what `myla i18n gen` makes of
+// them: the reference locale (`en-GB` unless set), the catalogs' folder
+// (`locales`) and the generated module (`src/msg.my`), both relative to the
+// package directory, and the messages' domain (the package's name).
+pub struct I18nConfig { reference: str, locales: str, module: str, domain: str }
+
+// The `[i18n]` table `v` of the manifest `doc` checked (`name`, the package's
+// name, is the domain's default).
+#test(doc_of("[i18n]\nreference = \"de-CH\"\n"), "m.toml", Toml.Table([("reference", Toml.Str("de-CH"))]), "app")[Ok(I18nConfig { reference: "de-CH", locales: "locales", module: "src/msg.my", domain: "app" })]
+#test(doc_of("[i18n]\nfolder = \"x\"\n"), "m.toml", Toml.Table([("folder", Toml.Str("x"))]), "app")[Err(error_at("m.toml", TomlPos { line: 2, col: 1, end_line: 2, end_col: 7 }, "unknown key 'folder' in [i18n] (it has reference, locales, module and domain)"))]
+#test(doc_of("[i18n]\nmodule = \"src/msg.txt\"\n"), "m.toml", Toml.Table([("module", Toml.Str("src/msg.txt"))]), "app")[Err(error_at("m.toml", TomlPos { line: 2, col: 10, end_line: 2, end_col: 23 }, "'i18n.module' must be a .my file under src/, as \"src/msg.my\""))]
+#test(doc_of("i18n = 1\n"), "m.toml", Toml.Int(1), "app")[Err(error_at("m.toml", TomlPos { line: 1, col: 8, end_line: 1, end_col: 9 }, "'i18n' must be a table"))]
+pub fun i18n_table(doc: TomlDoc, path: str, v: Toml, name: str) -> Result<I18nConfig, ProjectError> {
+    var c = I18nConfig { reference: "en-GB", locales: "locales", module: "src/msg.my", domain: name }
+    let members = match v {
+        Toml.Table(ms) => ms
+        _ => { return Err(error_at(path, value_at(doc, ["i18n"]), "'i18n' must be a table")) }
+    }
+    for m in members {
+        let (key, value) = m
+        let at = ["i18n", key]
+        if key != "reference" && key != "locales" && key != "module" && key != "domain" {
+            return Err(error_at(path, key_at(doc, at), format("unknown key '{}' in [i18n] (it has reference, locales, module and domain)", key)))
+        }
+        let s = match value {
+            Toml.Str(s) => s
+            _ => { return Err(error_at(path, value_at(doc, at), format("'i18n.{}' must be a string", key))) }
+        }
+        if s == "" || s.contains("..") || s.starts_with("/") || s.contains("\\") {
+            return Err(error_at(path, value_at(doc, at), format("'i18n.{}' must be a path inside the package, or a name", key)))
+        }
+        if key == "reference" { c.reference = s }
+        if key == "locales" { c.locales = s }
+        if key == "module" {
+            if !s.starts_with("src/") || !s.ends_with(".my") {
+                return Err(error_at(path, value_at(doc, at), "'i18n.module' must be a .my file under src/, as \"src/msg.my\""))
+            }
+            c.module = s
+        }
+        if key == "domain" { c.domain = s }
+    }
+    return Ok(c)
+}
+
+// The `[i18n]` table of the manifest `text` (the file `path`), if it has
+// one; `folder` names the package where `[package]` has no name.
+#test("[package]\nname = \"app\"\nversion = \"1\"\n", "m.toml", "f")[Ok(None)]
+#test("[package]\nversion = \"1\"\n[i18n]\nmodule = \"src/text.my\"\n", "m.toml", "greet")[Ok(Some(I18nConfig { reference: "en-GB", locales: "locales", module: "src/text.my", domain: "greet" }))]
+pub fun i18n_config(text: str, path: str, folder: str) -> Result<Option<I18nConfig>, ProjectError> {
+    let m = parse_manifest(text, path)?
+    let doc = match parse_doc(text) {
+        Ok(d) => d
+        Err(e) => { return Err(ProjectError { msg: e.msg, path: path, line: e.line, col: e.col, end_line: 0, end_col: 0 }) }
+    }
+    let name = if m.name != "" { m.name } else { folder }
+    for top in table_members(doc.root) {
+        let (key, v) = top
+        if key == "i18n" {
+            return Ok(Some(i18n_table(doc, path, v, name)?))
+        }
+    }
+    return Ok(None)
 }
 
 // The dependency `name = spec` of the manifest `doc` (the file `path`).

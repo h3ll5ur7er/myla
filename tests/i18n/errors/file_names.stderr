@@ -1,0 +1,4 @@
+error: file_names/de_ch.ftl: a catalog is named by its BCP 47 tag; rename it de-CH.ftl
+error: file_names/qps.ftl: qps is the pseudo-locale, computed from the reference; remove the file
+warning: file_names/pl.ftl: std has no locale data for 'pl' (it has en-GB, en-US, de-CH, de, fr, it, vi); its plurals, numbers and dates follow 'en-GB'
+2 errors, 1 warning

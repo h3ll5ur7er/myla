@@ -1,0 +1,541 @@
+// i18n_cmd.my -- `myla i18n check` and `myla i18n gen` (MYLA-1634, D482).
+//
+// A program's messages live in catalogs, `locales/<tag>.ftl` in a strict
+// subset of Fluent (D481), the reference locale's defining what exists. The
+// command reads them with std.i18n's parser and:
+//
+//   check  every locale against the reference: unknown messages, variables a
+//          message isn't given or can't use so, references to nothing,
+//          cycles, selects without one default and syntax are errors;
+//          untranslated messages, plural keys the locale never chooses and
+//          categories a select lacks are warnings; and the generated module
+//          is what `gen` would write. Exit status 1 for an error.
+//   gen    the same check, then the typed module (`src/msg.my`): a function
+//          per message returning an `i18n.Message`, `catalog(tag)`,
+//          `catalog_for(tags)` and `locales()`, the catalogs' text in it
+//          (compiled in: the first version loads none at run time, MYLA-1646).
+//          The output is deterministic; the module is committed (D482).
+//
+// Where: `myla.toml`'s `[i18n]` table (project.my's `I18nConfig`), or the
+// options `--locales <dir>`, `--reference <tag>`, `--module <file>` and
+// `--domain <name>`, which also override the table's values.
+
+from std.fs import read_to_string, write_to_file, list_dir, is_dir, is_file, current_dir
+from std.io import eprintln, println
+import std.i18n as i18n
+from std.i18n import Entry, Part, Signature, Finding, CatalogError, Param, Locale, Variant
+import std.locale_en_gb as locale_en_gb
+import std.locale_en_us as locale_en_us
+import std.locale_de_ch as locale_de_ch
+import std.locale_de as locale_de
+import std.locale_fr as locale_fr
+import std.locale_it as locale_it
+import std.locale_vi as locale_vi
+from .project import find_manifest, parent_dir, relative_path, join_path, i18n_config, I18nConfig, render_project_error, package_folder
+
+// The tags whose data std carries (`std.locale_<tag>`, written by
+// scripts/gen_std_cldr.py; test_i18n checks the two lists agree).
+#test()[["en-GB", "en-US", "de-CH", "de", "fr", "it", "vi"]]
+pub fun data_tags() -> [str] {
+    return ["en-GB", "en-US", "de-CH", "de", "fr", "it", "vi"]
+}
+
+// The data of one of `data_tags()`.
+fun data_locale(tag: str) -> Locale {
+    return match tag {
+        "en-GB" => locale_en_gb.locale()
+        "en-US" => locale_en_us.locale()
+        "de-CH" => locale_de_ch.locale()
+        "de" => locale_de.locale()
+        "fr" => locale_fr.locale()
+        "it" => locale_it.locale()
+        _ => locale_vi.locale()
+    }
+}
+
+// The data tag a catalog of `tag` takes: its own, one along its fallbacks,
+// one of its language, else "" (none: the reference's).
+#test("de-CH")["de-CH"]
+#test("de-AT")["de"]
+#test("en-AU")["en-GB"]
+#test("pl")[""]
+pub fun data_tag_for(tag: str) -> str {
+    return i18n.negotiate([tag], data_tags(), "")
+}
+
+// The data a catalog takes when std has none of its own: the reference's,
+// else en-GB's.
+#test("", "pl")["en-GB"]
+#test("", "de-AT")["de"]
+#test("fr", "en-GB")["fr"]
+fun fallback_data(dt: str, reference: str) -> str {
+    if dt != "" { return dt }
+    let r = data_tag_for(reference)
+    return if r == "" { "en-GB" } else { r }
+}
+
+// A tag's language (`de` of `de-CH`).
+#test("de-CH")["de"]
+#test("x")[""]
+fun language_of(tag: str) -> str {
+    return match i18n.parse_tag(tag) {
+        Ok(t) => t.language
+        Err(e) => ""
+    }
+}
+
+// What the command works on: the catalogs' folder, the reference, the
+// module, the domain, and how paths are shown (relative to `cwd`).
+pub struct Setup { locales: str, reference: str, module: str, domain: str, cwd: str }
+
+// A catalog read: its tag, its file as shown, its entries and parse errors.
+struct Catalog { tag: str, file: str, text: str, entries: [Entry], errors: [CatalogError] }
+
+// The counts of a check.
+struct Counts { errors: int, warnings: int }
+
+fun usage() {
+    eprintln("usage: myla i18n check|gen [--locales <dir>] [--reference <tag>] [--module <file.my>] [--domain <name>]")
+    eprintln("  check  check every catalog against the reference's and the generated module is current")
+    eprintln("  gen    check, then write the typed module of the messages")
+    eprintln("  Without options, myla.toml's [i18n] table says where (its defaults: locales/, en-GB, src/msg.my,")
+    eprintln("  the package's name as the domain).")
+}
+
+// `myla i18n <check|gen> [options]`, `argv` the arguments after `i18n`.
+pub fun cmd_i18n(argv: [str]) -> int32 {
+    if argv.len() == 0 || (argv[0] != "check" && argv[0] != "gen") {
+        if argv.len() > 0 { eprintln(f"myla i18n: unknown command '{argv[0]}'") }
+        usage()
+        return 2
+    }
+    let what = argv[0]
+    var opts: [(str, str)] = []
+    var j = 1
+    while j < argv.len() {
+        let a = argv[j]
+        if (a == "--locales" || a == "--reference" || a == "--module" || a == "--domain") && j + 1 < argv.len() {
+            opts.push((a[2:], argv[j + 1]))
+            j += 2
+        } else {
+            eprintln(f"myla i18n: unknown option '{a}'")
+            usage()
+            return 2
+        }
+    }
+    let setup = match find_setup(opts) {
+        Ok(s) => s
+        Err(msg) => {
+            eprintln(msg)
+            return 1
+        }
+    }
+    return run(setup, what == "gen")
+}
+
+// `myla i18n check` of the project whose manifest is `manifest`, for `myla
+// test` (D482): None when it has no `[i18n]` table, else its exit status.
+pub fun check_project(manifest: str) -> Option<int32> {
+    let text = match read_to_string(manifest) {
+        Ok(t) => t
+        Err(e) => { return None }
+    }
+    match i18n_config(text, manifest, package_folder(parent_dir(manifest))) {
+        Ok(Some(c)) => {}
+        Ok(None) => { return None }
+        Err(e) => { return None }
+    }
+    return match find_setup([]) {
+        Ok(s) => Some(run(s, false))
+        Err(msg) => {
+            eprintln(msg)
+            Some(1)
+        }
+    }
+}
+
+// The setup from the options and the manifest around the working directory.
+fun find_setup(opts: [(str, str)]) -> Result<Setup, str> {
+    let cwd = match current_dir() {
+        Ok(d) => d
+        Err(e) => { return Err("myla i18n: cannot find the working directory") }
+    }
+    var s = Setup { locales: "", reference: "en-GB", module: "", domain: "", cwd: cwd }
+    var base = cwd
+    var from_manifest = false
+    match find_manifest(cwd) {
+        Some(m) => {
+            let text = match read_to_string(m) {
+                Ok(t) => t
+                Err(e) => { return Err(f"myla i18n: cannot read {relative_path(cwd, m)}") }
+            }
+            base = parent_dir(m)
+            match i18n_config(text, relative_path(cwd, m), package_folder(base)) {
+                Ok(Some(c)) => {
+                    s.locales = join_path(base, c.locales)
+                    s.reference = c.reference
+                    s.module = join_path(base, c.module)
+                    s.domain = c.domain
+                    from_manifest = true
+                }
+                Ok(None) => {
+                    s.domain = package_folder(base)
+                }
+                Err(e) => { return Err(render_project_error(e)) }
+            }
+        }
+        None => {}
+    }
+    for (k, v) in opts {
+        if k == "locales" { s.locales = join_path(cwd, v) }
+        if k == "reference" { s.reference = v }
+        if k == "module" { s.module = join_path(cwd, v) }
+        if k == "domain" { s.domain = v }
+    }
+    if s.locales == "" {
+        return Err("myla i18n: no myla.toml with an [i18n] table here or above; add one, or give --locales <dir>")
+    }
+    if s.module == "" {
+        s.module = join_path(base, "src/msg.my")
+    }
+    if s.domain == "" {
+        s.domain = package_folder(s.locales)
+    }
+    match i18n.parse_tag(s.reference) {
+        Ok(t) => {
+            if t.to_str() != s.reference {
+                return Err(f"myla i18n: the reference '{s.reference}' is written {t.to_str()}")
+            }
+        }
+        Err(e) => { return Err("myla i18n: the reference: " + e) }
+    }
+    return Ok(s)
+}
+
+// The catalogs of the folder, the reference's first, then by tag; the
+// problems with the files' names.
+fun read_catalogs(s: Setup) -> Result<([Catalog], [str]), str> {
+    let shown_dir = relative_path(s.cwd, s.locales)
+    if !is_dir(s.locales) {
+        return Err(f"myla i18n: no folder {shown_dir} (the catalogs' folder)")
+    }
+    let names = match list_dir(s.locales) {
+        Ok(ns) => ns
+        Err(e) => { return Err(f"myla i18n: cannot list {shown_dir}") }
+    }
+    var problems: [str] = []
+    var cats: [Catalog] = []
+    var others: [Catalog] = []
+    for n in names {
+        if !n.ends_with(".ftl") {
+            continue
+        }
+        let path = s.locales + "/" + n
+        let file = relative_path(s.cwd, path)
+        let tag = n[:n.len() - 4]
+        if tag == "qps" {
+            problems.push(f"error: {file}: qps is the pseudo-locale, computed from the reference; remove the file")
+            continue
+        }
+        match i18n.parse_tag(tag) {
+            Ok(t) => {
+                if t.to_str() != tag {
+                    problems.push(f"error: {file}: a catalog is named by its BCP 47 tag; rename it {t.to_str()}.ftl")
+                    continue
+                }
+            }
+            Err(e) => {
+                problems.push(f"error: {file}: {e}")
+                continue
+            }
+        }
+        var text = ""
+        match read_to_string(path) {
+            Ok(t) => { text = t }
+            Err(e) => {
+                problems.push(f"error: {file}: cannot read it")
+                continue
+            }
+        }
+        let (entries, errors) = i18n.parse_catalog(text)
+        let c = Catalog { tag: tag, file: file, text: text, entries: entries, errors: errors }
+        if tag == s.reference {
+            cats.push(c)
+        } else {
+            others.push(c)
+        }
+    }
+    if cats.len() == 0 {
+        return Err(f"myla i18n: no {shown_dir}/{s.reference}.ftl, the reference locale's catalog")
+    }
+    others.sort_by((a: Catalog, b: Catalog) => a.tag < b.tag)
+    for c in others {
+        cats.push(c)
+    }
+    return Ok((cats, problems))
+}
+
+fun show(f: Finding, file: str) -> str {
+    let kind = if f.error { "error" } else { "warning" }
+    return if f.line > 0 { f"{kind}: {file}:{f.line}: {f.text}" } else { f"{kind}: {file}: {f.text}" }
+}
+
+fun count_text(n: int, noun: str) -> str {
+    return if n == 1 { f"1 {noun}" } else { f"{n} {noun}s" }
+}
+
+// The check, then (`gen`) the module written: 0, or 1 after an error.
+fun run(s: Setup, gen: bool) -> int32 {
+    let (cats, problems) = match read_catalogs(s) {
+        Ok(r) => r
+        Err(msg) => {
+            eprintln(msg)
+            return 1
+        }
+    }
+    var counts = Counts { errors: 0, warnings: 0 }
+    for p in problems {
+        eprintln(p)
+        counts.errors += 1
+    }
+    let reference = cats[0]
+    let (sigs, ref_findings) = i18n.signatures(reference.entries, reference.file)
+    let ref_name = reference.tag + ".ftl"
+    let ref_language = language_of(s.reference)
+    for k in 0..cats.len() {
+        let c = cats[k]
+        for e in c.errors {
+            eprintln(f"error: {c.file}:{e.line}:{e.col}: {e.text}")
+            counts.errors += 1
+        }
+        let dt = data_tag_for(c.tag)
+        let loc = data_locale(fallback_data(dt, s.reference))
+        var found: [Finding] = []
+        if dt == "" {
+            found.push(Finding { error: false, line: 0, text: f"std has no locale data for '{c.tag}' (it has {data_tags().join(", ")}); its plurals, numbers and dates follow '{fallback_data(dt, s.reference)}'" })
+        }
+        if k == 0 {
+            found = found.concat(ref_findings).concat(i18n.select_findings(c.entries, sigs, loc))
+        } else {
+            found = found.concat(i18n.check_locale(c.entries, sigs, loc, ref_name))
+            // a region of the reference's language takes the rest from it
+            if language_of(c.tag) != ref_language {
+                for key in i18n.untranslated(c.entries, sigs) {
+                    found.push(Finding { error: false, line: 0, text: f"'{key}' isn't translated; '{c.tag}' shows the reference's text" })
+                }
+            }
+        }
+        // by line, those of the whole file last
+        found.sort_by((a: Finding, b: Finding) => a.line > 0 && (b.line == 0 || a.line < b.line))
+        for f in found {
+            eprintln(show(f, c.file))
+            if f.error { counts.errors += 1 } else { counts.warnings += 1 }
+        }
+    }
+    let shown_module = relative_path(s.cwd, s.module)
+    if counts.errors == 0 {
+        let text = module_text(s, cats, sigs)
+        if gen {
+            match write_to_file(s.module, text) {
+                Ok(()) => {}
+                Err(e) => {
+                    eprintln(f"myla i18n: cannot write {shown_module}")
+                    return 1
+                }
+            }
+        } else {
+            let current = match read_to_string(s.module) {
+                Ok(t) => t
+                Err(e) => ""
+            }
+            if current != text {
+                let why = if is_file(s.module) { "isn't what the catalogs make" } else { "doesn't exist" }
+                eprintln(f"error: {shown_module} {why}; run `myla i18n gen`")
+                counts.errors += 1
+            }
+        }
+    }
+    let summary = f"{count_text(counts.errors, "error")}, {count_text(counts.warnings, "warning")}"
+    if counts.errors > 0 {
+        eprintln(summary)
+        return 1
+    }
+    if gen {
+        println(f"wrote {shown_module}: {count_text(sigs.len(), "message")} in {count_text(cats.len(), "locale")}; {summary}")
+    } else {
+        println(f"{count_text(cats.len(), "locale")}, {count_text(sigs.len(), "message")}: {summary}")
+    }
+    return 0
+}
+
+// --- The generated module ---------------------------------------------------------
+
+// `s` as a Myla string literal.
+#test("a \"b\"\n{ $c }\\")["\"a \\\"b\\\"\\n{ $c }\\\\\""]
+pub fun literal(s: str) -> str {
+    var sb = StringBuilder()
+    sb.append("\"")
+    for c in s {
+        if c == '\\' {
+            sb.append("\\\\")
+        } else if c == '"' {
+            sb.append("\\\"")
+        } else if c == '\n' {
+            sb.append("\\n")
+        } else if c == '\t' {
+            sb.append("\\t")
+        } else if c == '\r' {
+            sb.append("\\r")
+        } else if (c as int) < 32 || c == '\u{7f}' {
+            sb.append(f"\\u{{{c as int:x}}}")
+        } else {
+            sb.append(f"{c}")
+        }
+    }
+    sb.append("\"")
+    return sb.build()
+}
+
+// A pattern on one line, for the module's comments.
+#test([Part.Text("No files"), Part.Var("n", 1)])["No files{$n}"]
+pub fun one_line(ps: [Part]) -> str {
+    var sb = StringBuilder()
+    for p in ps {
+        match p {
+            Text(t) => { sb.append(t.replace("\n", " ")) }
+            Var(v, l) => { sb.append("{$" + v + "}") }
+            MessageRef(id, attr, l) => { sb.append("{" + (if attr.len() > 0 { id + "." + attr } else { id }) + "}") }
+            TermRef(id, l) => { sb.append("{-" + id + "}") }
+            Literal(t) => { sb.append("{" + t + "}") }
+            Fun(v, call, l) => { sb.append(if call.number { "{NUMBER($" + v + ")}" } else { "{DATETIME($" + v + ")}" }) }
+            Select(sel, vs) => {
+                sb.append("{$" + sel.name + " ->")
+                for v in vs {
+                    sb.append(if v.default { " *[" } else { " [" })
+                    sb.append(v.key + "] " + one_line(v.pattern))
+                }
+                sb.append("}")
+            }
+        }
+    }
+    return sb.build()
+}
+
+// The function's name of a message's key (`search.placeholder` →
+// `search_placeholder`).
+#test("search.placeholder")["search_placeholder"]
+pub fun function_name(key: str) -> str {
+    return key.replace(".", "_").replace("-", "_")
+}
+
+fun arg_expr(p: Param) -> str {
+    return match p.ty {
+        "int" => f"Arg.Int({p.name} as int64)"
+        "int64" => f"Arg.Int({p.name})"
+        "float" => f"Arg.Float({p.name})"
+        "DateTime" => f"Arg.Time({p.name}.to_unix())"
+        _ => f"Arg.Str({p.name})"
+    }
+}
+
+// The const's name of a catalog's text.
+#test("de-CH")["CATALOG_DE_CH"]
+fun const_name(tag: str) -> str {
+    return "CATALOG_" + tag.to_upper().replace("-", "_")
+}
+
+// The pattern of a key in a catalog's entries, if it has one.
+fun pattern_of(entries: [Entry], key: str) -> Option<[Part]> {
+    let dot = key.find(".")
+    let id = match dot { Some(k) => key[:k], None => key }
+    let attr = match dot { Some(k) => key[k + 1:], None => "" }
+    for e in entries {
+        if e.term || e.id != id { continue }
+        if attr == "" {
+            if e.has_value { return Some(e.value) }
+        } else {
+            for a in e.attributes {
+                if a.name == attr { return Some(a.pattern) }
+            }
+        }
+    }
+    return None
+}
+
+// The module `myla i18n gen` writes: deterministic, every catalog's text in
+// it, one function per message.
+pub fun module_text(s: Setup, cats: [Catalog], sigs: [Signature]) -> str {
+    var sb = StringBuilder()
+    let dir = relative_path(parent_dir(s.module), s.locales)
+    sb.append(f"// Generated by `myla i18n gen` from {relative_path(s.cwd, s.locales)}/*.ftl (the reference {s.reference}); don't\n")
+    sb.append("// edit it: change the catalogs and run `myla i18n gen` again (`myla i18n check`\n")
+    sb.append("// and `myla test` say when it is stale). Each function makes a message, a\n")
+    sb.append("// value that a catalog makes text: `msg.catalog(tag).text(msg.f(…))`.\n\n")
+    sb.append("import std.i18n as i18n\n")
+    sb.append("from std.i18n import Message, Arg, Catalog, Source\n")
+    var uses_time = false
+    for sig in sigs {
+        for p in sig.params {
+            if p.ty == "DateTime" { uses_time = true }
+        }
+    }
+    if uses_time {
+        sb.append("from std.time import DateTime\n")
+    }
+    // the data modules, each once, in the catalogs' order
+    var data: [str] = []
+    var data_of: [str: str] = [:]
+    for c in cats {
+        let dt = fallback_data(data_tag_for(c.tag), s.reference)
+        data_of[c.tag] = dt
+        if !data.contains(dt) { data.push(dt) }
+    }
+    for dt in data {
+        let m = "locale_" + dt.to_lower().replace("-", "_")
+        sb.append(f"import std.{m} as {m}\n")
+    }
+    sb.append("\n")
+    sb.append(f"// The messages' domain.\npub const DOMAIN: str = {literal(s.domain)}\n\n")
+    sb.append(f"// The reference locale, whose catalog defines the messages.\npub const REFERENCE: str = {literal(s.reference)}\n")
+    for sig in sigs {
+        sb.append("\n")
+        for line in sig.comment.split("\n") {
+            if line.len() > 0 { sb.append("// " + line + "\n") }
+        }
+        for c in cats {
+            match pattern_of(c.entries, sig.key) {
+                Some(ps) => { sb.append(f"// {c.tag}: {one_line(ps)}\n") }
+                None => {}
+            }
+        }
+        var params: [str] = []
+        var args: [str] = []
+        for p in sig.params {
+            params.push(f"{p.name}: {p.ty}")
+            args.push(f"({literal(p.name)}, {arg_expr(p)})")
+        }
+        sb.append(f"pub fun {function_name(sig.key)}({params.join(", ")}) -> Message {{\n")
+        sb.append(f"    return Message {{ domain: DOMAIN, key: {literal(sig.key)}, args: [{args.join(", ")}] }}\n")
+        sb.append("}\n")
+    }
+    sb.append("\n// The shipped locales, the reference first.\npub fun locales() -> [str] {\n    return [")
+    var tags: [str] = []
+    for c in cats { tags.push(literal(c.tag)) }
+    sb.append(tags.join(", ") + "]\n}\n")
+    sb.append("\n// The catalog for a reader who asked for `tag` (`de-CH`, `de_CH.UTF-8`, `qps` for\n")
+    sb.append("// the pseudo-locale): the best shipped locale and its fallbacks, then the reference.\n")
+    sb.append("pub fun catalog(tag: str) -> Catalog {\n    return i18n.catalog_of(DOMAIN, [tag], sources(), REFERENCE)\n}\n")
+    sb.append("\n// The catalog for a reader who wants the tags `tags`, most wanted first\n")
+    sb.append("// (`i18n.system_locales()`).\n")
+    sb.append("pub fun catalog_for(tags: [str]) -> Catalog {\n    return i18n.catalog_of(DOMAIN, tags, sources(), REFERENCE)\n}\n")
+    sb.append("\nfun sources() -> [Source] {\n    return [\n")
+    for c in cats {
+        let m = "locale_" + data_of[c.tag].to_lower().replace("-", "_")
+        sb.append(f"        Source {{ tag: {literal(c.tag)}, text: {const_name(c.tag)}, locale: {m}.locale }},\n")
+    }
+    sb.append("    ]\n}\n")
+    for c in cats {
+        sb.append(f"\n// {dir}/{c.tag}.ftl\nconst {const_name(c.tag)}: str = {literal(c.text.replace("\r\n", "\n"))}\n")
+    }
+    return sb.build()
+}

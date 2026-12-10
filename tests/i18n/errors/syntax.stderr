@@ -1,0 +1,12 @@
+error: syntax/en-GB.ftl:1:2: a comment needs a space after its '#': # text
+error: syntax/en-GB.ftl:4:14: a select needs exactly one default variant, *[other] …; it has none
+error: syntax/en-GB.ftl:9:16: a select needs exactly one default variant, *[other] …; it has 2
+error: syntax/en-GB.ftl:14:17: this placeable isn't closed: expected '}', found 's' at line 16
+error: syntax/en-GB.ftl:16:11: a '}' that closes nothing; write { "}" } for the character
+error: syntax/en-GB.ftl:18:14: 'UPPER(…)' is no function of the catalogs; only NUMBER(…) and DATETIME(…) are
+error: syntax/en-GB.ftl:20:21: terms take no arguments here (-brand(…)); write a term for each case
+error: syntax/en-GB.ftl:22:13: unknown escape in a string; the escapes are \\, \", \uXXXX and \UXXXXXX
+error: syntax/en-GB.ftl:24:23: maximumFractionDigits: 42 is more than 20 digits
+error: syntax/en-GB.ftl:26:12: a placeable inside a placeable ({ { … } }); write one pair of braces
+error: syntax/en-GB.ftl:30:1: the message 'empty' has no text; write empty = text, or remove it
+11 errors, 0 warnings
