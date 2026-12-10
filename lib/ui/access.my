@@ -1,0 +1,163 @@
+// Accessibility (docs/Architecture/UI.md, "Accessibility"; D450, D451):
+// what assistive technology does to an element by its number, without a
+// pointer (MYLA-1580). The semantic tree says what each element offers
+// (`Semantic.can`); `Runtime.perform` does it the way the keyboard or the
+// element's own handler would, so a screen reader's "activate" reaches a
+// button scrolled out of view, a row of a lazy list or a menu's button
+// alike, and nothing is pressed under a pointer.
+
+from std.window import Event, Key, no_modifiers
+import std.num as num
+from .view import Action, AccessAction, action_name
+from .layout import Node, Handler
+from .events import Interaction, semantics_of, find
+from .scroll import revealed
+from .geometry import point
+from .app import Model, Runtime
+
+impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
+    // The action `a` done to the element `eid` (`text`: the value of
+    // `SetValue`, the text of `SetText`): the actions it fires fired (their
+    // messages then wait in the inbox, as an event's do). "" when done,
+    // else why not: no such element, or it doesn't offer `a` (disabled, or
+    // not that kind of element).
+    async fun perform(var self, eid: int, a: AccessAction, text: str = "") -> str {
+        if self.stale() {
+            self.rebuild()
+        }
+        let i = find(self.nodes, eid)
+        if i < 0 {
+            return f"no element {eid}"
+        }
+        var offered = false
+        for s in semantics_of(self.nodes, self.ui) {
+            if s.eid == eid {
+                offered = s.can(a)
+            }
+        }
+        if !offered {
+            return f"element {eid} can't {action_name(a)}"
+        }
+        let n = self.nodes[i]
+        var acts: [Action] = []
+        var ui = self.ui
+        ui.changed = false
+        ui.now = self.clock
+        let m = ui.marks
+        match a {
+            Focus => {
+                ui.mark(m.pressed, m.hovered, eid)
+                acts = ui.focus_moved(self.nodes, m.focused)
+            }
+            Press => {
+                if let Some(layer) = ui.overlay.triggers.get(eid) {
+                    // a menu's button: what a click does
+                    if ui.overlay.open.contains(layer) {
+                        ui.overlay.open.remove(layer)
+                        ui.changed = true
+                    } else {
+                        ui.open_menu(layer, true, point(0.0, 0.0))
+                    }
+                }
+                if let Tap(act) = n.handler {
+                    acts = [act]
+                }
+            }
+            ShowMenu => {
+                if let Some(layer) = ui.overlay.triggers.get(eid) {
+                    ui.open_menu(layer, true, point(0.0, 0.0))
+                }
+            }
+            Toggle => {
+                if let Switch(on, f) = n.handler {
+                    acts = [f(!on)]
+                }
+            }
+            Increment | Decrement => {
+                // the keyboard's way: focused, then the arrow
+                ui.mark(m.pressed, m.hovered, eid)
+                acts = ui.focus_moved(self.nodes, m.focused)
+                let k = if a == AccessAction.Increment { Key.Right } else { Key.Left }
+                acts.extend(ui.handle(self.nodes, Event.Key(k, no_modifiers(), true), self.env.scale))
+                acts.extend(ui.handle(self.nodes, Event.Key(k, no_modifiers(), false), self.env.scale))
+            }
+            SetValue => {
+                if let Slide(_, lo, hi, f) = n.handler {
+                    let Some(x) = num.parse_float(text) else {
+                        return f"'{text}' isn't a number"
+                    }
+                    acts = [f(x.clamp(lo, hi))]
+                }
+            }
+            SetText => {
+                if let Edit(_, f) = n.handler {
+                    acts = [f(text)]
+                }
+            }
+            Expand | Collapse => { acts = ui.expand(self.nodes, i, a == AccessAction.Expand) }
+            Select => {
+                if let Row(r) = n.handler {
+                    if let Some(info) = ui.scroll.lists.get(r.list) {
+                        ui.mark(m.pressed, m.hovered, r.list)
+                        acts = ui.pick_row(r.list, info, r.index, false, false)
+                    }
+                }
+            }
+            ScrollIntoView => { ui.reveal(self.nodes, i, self.env.scale) }
+        }
+        self.ui = ui
+        if ui.changed {
+            self.look_dirty = true
+        }
+        for act in acts {
+            await act.fire()
+        }
+        await self.run_slots()
+        return ""
+    }
+}
+
+impl Interaction {
+    // The tree's row of the node `i` (a row, or a disclosure mark inside
+    // one) expanded (`open`) or collapsed: the actions to fire.
+    priv fun expand(var self, nodes: [Node], i: int, open: bool) -> [Action] {
+        let n = nodes[i]
+        if let Row(r) = n.handler {
+            if let Some(info) = self.scroll.lists.get(r.list) {
+                return self.toggle(r.list, info.key_at(r.index), open)
+            }
+            return []
+        }
+        // a disclosure mark: its tree is the nearest list around it that is one
+        var p = n.parent
+        while p >= 0 {
+            if self.scroll.panes.trees.contains(nodes[p].eid) {
+                return self.toggle(nodes[p].eid, n.label, open)
+            }
+            p = nodes[p].parent
+        }
+        return []
+    }
+
+    // The node `i` brought into view in the nearest scroll view, list or
+    // editor around it, as a focus moved there would be.
+    priv fun reveal(var self, nodes: [Node], i: int, k: float) {
+        var p = nodes[i].parent
+        while p >= 0 {
+            if let Scroller(info) = nodes[p].handler {
+                if let Some(st) = self.scroll.states.get(info.eid) {
+                    let (x, y) = revealed(st, nodes[i].rect, k)
+                    if x != st.x || y != st.y {
+                        var moved = st
+                        moved.x = x
+                        moved.y = y
+                        self.scroll.states[info.eid] = moved
+                        self.changed = true
+                    }
+                }
+                return
+            }
+            p = nodes[p].parent
+        }
+    }
+}

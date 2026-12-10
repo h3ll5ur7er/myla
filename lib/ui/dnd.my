@@ -28,7 +28,7 @@ import std.test as stdtest
 from std.window import Event, Key, Button
 from .geometry import Rect, Size, Proposal, Point, rect, size, num
 from .theme import Color
-from .view import View, Kind, Env, Role, Action, view_of
+from .view import View, Kind, Env, Role, Action, view_of, AccessState
 from .layout import Engine, Node, Handler
 from .element import Matcher
 from .events import Interaction, hit, find
@@ -349,9 +349,11 @@ impl Engine {
         let active = self.scroll.dnd.active
         match d {
             Source(s) => {
-                let value = if active && self.scroll.dnd.source == v.eid { "dragging" } else { "draggable" }
+                // states, not words in the value (MYLA-1580)
+                let dragging = active && self.scroll.dnd.source == v.eid
                 self.scroll.dnd.next_sources[v.eid] = SourceInfo { payload: s.payload, look: s.look, env: e, rect: r }
-                return part(Role.Group, s.payload.text, value, Handler.Inert, s.focusable && !e.disabled)
+                return part(Role.Group, s.payload.text, "", Handler.Inert, s.focusable && !e.disabled)
+                    .with_state(if dragging { AccessState.Dragging } else { AccessState.Draggable }, true)
             }
             Target(t) => {
                 // a list inside reports where a row would go

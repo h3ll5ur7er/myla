@@ -279,7 +279,7 @@ class ServingTests(unittest.TestCase):
             self.assertLessEqual(f["y"] + f["h"], toggle["y"] + toggle["h"] + 8)
             self.assertLess(len(f["png"]), 8000)
         self.assert_picture(canvas, "form-wifi")
-        self.assertTrue(self.tree_node(s, "wifi")["value"] in ("on", "true"), self.tree_node(s, "wifi"))
+        self.assertIn("checked", self.tree_node(s, "wifi")["states"], self.tree_node(s, "wifi"))
 
     def test_typing_into_a_text_field(self) -> None:
         s = self.start("the_form")

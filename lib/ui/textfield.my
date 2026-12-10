@@ -26,7 +26,7 @@ import std.unicode as unicode
 from std.window import Key, Modifiers
 from .geometry import Rect, rect
 from .theme import Color
-from .view import View, Kind, Env, Action, Role, view_of
+from .view import View, Kind, Env, Action, Role, view_of, AccessState
 from .layout import Engine, Node, Handler, FieldState, Op, Outline, TextRun, bitmap_scale
 from .events import Interaction
 from .controls import Ctl, Part, part
@@ -448,6 +448,8 @@ impl Engine {
             self.place(kid, e, r, index, depth, clip)
         }
         return part(Role.TextField, placeholder, if secure { dots(st.text) } else { st.text }, Handler.Edit(st.text, f), true)
+            .with_state(AccessState.Editable, true)
+            .with_state(AccessState.Secure, secure)
     }
 
     // The drawing of the field `field`'s text in `r`: the selection, the

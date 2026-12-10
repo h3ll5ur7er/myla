@@ -36,7 +36,7 @@
 from std.window import Event, Key, Modifiers
 from .geometry import Rect, Point, Size, Proposal, INFINITY, rect, size, num
 from .theme import Color
-from .view import View, Kind, Env, Role, Action, Axis, view_of, vstack, hstack, text, rectangle, empty, divider, spacer
+from .view import View, Kind, Env, Role, Action, Axis, view_of, vstack, hstack, text, rectangle, empty, divider, spacer, AccessState, state_bit
 from .binding import Binding
 from .layout import Engine, Node, Handler, Op, Outline
 from .element import Matcher, flatten
@@ -587,10 +587,10 @@ impl Engine {
                 for kid in kids {
                     self.place(kid, e, r, index, depth, clip)
                 }
-                return part(Role.Tab, t.title, if t.selected { "selected" } else { "" }, Handler.Tap(t.action), false)
+                return part(Role.Tab, t.title, "", Handler.Tap(t.action), false).with_state(AccessState.Selected, t.selected)
             }
             Disclosure(k, open) => {
-                var out = part(Role.Group, k, if open { "expanded" } else { "collapsed" }, Handler.Inert, false)
+                var out = part(Role.Group, k, "", Handler.Inert, false).with_state(AccessState.Expandable, true).with_state(AccessState.Expanded, open)
                 if !e.hidden {
                     let c = r.center()
                     let d = (r.width.min(r.height)) * 0.22
@@ -799,7 +799,7 @@ impl Interaction {
                 var p = n.parent
                 while p >= 0 {
                     if self.scroll.panes.trees.contains(nodes[p].eid) {
-                        return Some(self.toggle(nodes[p].eid, n.label, n.value != "expanded"))
+                        return Some(self.toggle(nodes[p].eid, n.label, n.states & state_bit(AccessState.Expanded) == 0))
                     }
                     p = nodes[p].parent
                 }

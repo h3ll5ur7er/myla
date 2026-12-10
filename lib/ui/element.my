@@ -126,6 +126,7 @@ fun mod_fp(h: Hasher, m: Mod) -> Hasher {
         SetTheme(t) => h.add_u64(16u64).add(t)
         Environment(k, x) => h.add_u64(17u64).add_str(k).add_str(x)
         Style(_) => h.add_u64(18u64)
+        AccessHeading(n) => h.add_u64(19u64).add_i32(n)
     }
 }
 

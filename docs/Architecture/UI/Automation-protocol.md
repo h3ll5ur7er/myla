@@ -76,6 +76,21 @@ Errors are `{"error": "why"}`, with `"tree"` (the tree as text, `TestApp.tree()`
 
 An element `N` is protocol 1's (`role`: the tag `tree()` prints, `label`, `value`, `id`, `x`, `y`, `w`, `h` in points, `depth`, `disabled`, `focused`, `pressed`, `hovered`) with three more: `kind` (the `Role`'s name, as a query names it), `selection` (`[anchor, caret]`, byte offsets in the value; `[-1, -1]` for none) and `selected` (the text selected, its first 1,000 bytes).
 
+What assistive technology needs of an element ([[MYLA-1580]], D451) came later within protocol 2, as members a client that doesn't know them passes over (the protocol's number stays 2, and `ui.launch` reads an element without them as before: states from the four flags, no actions, element number 0):
+
+| Member | Is |
+| --- | --- |
+| `eid`, `parent` | The element's number, the same across frames while it lives, and its parent's (`0`: the window, the tree's root) |
+| `states` | Its states by name: `disabled`, `focused`, `pressed`, `hovered`, `focusable`, `checked`, `mixed`, `selected`, `expandable`, `expanded`, `editable`, `read-only`, `multi-line`, `secure`, `modal`, `busy`, `draggable`, `dragging` |
+| `actions` | What can be done to it without a pointer: `press`, `toggle`, `increment`, `decrement`, `expand`, `collapse`, `show-menu`, `scroll-into-view`, `set-value`, `set-text`, `focus`, `select` |
+| `chars` | `selection` in characters (code points) |
+| `range` | Only on a slider, a stepper and a progress bar: `{"min", "max", "step", "now"}` (a progress bar's step 0) |
+| `level` | Only on a heading (1 to 6) and a tree's row (its depth from 1) |
+| `index`, `count` | Only on a list's row: its place from 1 and the list's count, the rows not built included |
+| `hint`, `live` | Only when set: the description (`.accessibility_hint`), `polite` or `assertive` (`.live`) |
+
+A toggle's, a tab's, a row's, a menu item's, a disclosure mark's, an indeterminate progress bar's and a draggable's state is no longer a word in `value` (`"on"`, `"selected"`, `"busy"`, …): it is in `states`.
+
 A window `W` is `{"id": 0, "title", "width", "height" (points), "scale", "headless"}`.
 
 ## Recording

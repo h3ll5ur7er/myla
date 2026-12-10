@@ -220,7 +220,7 @@ async fun main() {
 // HELLO, ADA!
 // vstack
 //   field "Your name" = "Ada" #name
-//   toggle "Shout" = "on" [focused]
+//   toggle "Shout" [checked, focused]
 //   text "HELLO, ADA!"
 ```
 

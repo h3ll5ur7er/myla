@@ -23,6 +23,8 @@ from .events import Semantic, semantics_of, tree_text, slot_around, view_slot_ar
 from .local import state_path, json_field, json_with
 from .by import Query, matches
 from .shortcuts import conflicts
+from .view import AccessAction
+import .access as access
 
 // The vendored test font, so pictures don't depend on the machine.
 pub const TEST_FONT: str = "tests/burn/data/images/fonts/MylaTestSans.ttf"
@@ -147,6 +149,23 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
     // actions posted applied (their jobs wait for `settle`).
     async fun send(var self, e: Event) {
         await self.rt.event(e)
+        await self.rt.clip_with(self.win)
+        let n = await self.rt.drain()
+    }
+
+    // The action `a` done to the element `q` as assistive technology does
+    // it, without a pointer (MYLA-1580): `.Press` fires a button, `.Toggle`
+    // flips a toggle, `.Increment` steps a slider, `.SetText` replaces a
+    // field's text with `text`, `.Expand` opens a tree's row, `.Focus`
+    // focuses, `.ScrollIntoView` scrolls it into view; then the messages
+    // its actions posted applied. A failure when the element doesn't offer
+    // `a` (`Semantic.can`).
+    async fun act(var self, q: Query, a: AccessAction, text: str = "") {
+        let s = self.find(q)
+        let why = await self.rt.perform(s.eid, a, text)
+        if why.len() > 0 {
+            stdtest.fail(f"{q}: {why}")
+        }
         await self.rt.clip_with(self.win)
         let n = await self.rt.drain()
     }

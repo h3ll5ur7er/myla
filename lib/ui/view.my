@@ -66,6 +66,231 @@ pub enum Shape { Rectangle, Rounded(int), Capsule, Circle }
 #derive(Eq, Hash)
 pub enum Role { Group, Text, Image, Shape, Button, Toggle, TextField, Slider, Separator, Stepper, Picker, Progress, Link, ScrollView, List, Row, Menu, MenuItem, Dialog, Tooltip, TextArea, Tab, TabList }
 
+// A state of an element as assistive technology sees it (MYLA-1580,
+// D451): `Semantic.has(s)`. `Checked` a toggle or a menu item on (`Mixed`
+// neither), `Selected` a row, a tab or a picker's segment chosen,
+// `Expandable` what opens and closes (a tree's row, a menu's button) and
+// `Expanded` while it is open, `Editable` a field or an editor that takes
+// text (`ReadOnly` one that doesn't), `Modal` a dialog's layer (what is
+// under it inert), `Busy` a task under way whose end isn't known.
+#derive(Eq, Hash)
+pub enum AccessState {
+    Disabled
+    Focused
+    Pressed
+    Hovered
+    Focusable
+    Checked
+    Mixed
+    Selected
+    Expandable
+    Expanded
+    Editable
+    ReadOnly
+    MultiLine
+    Secure
+    Modal
+    Busy
+    Draggable
+    Dragging
+}
+
+// The states in the order `Semantic.states()` lists them.
+pub fun access_states() -> [AccessState] {
+    return [AccessState.Disabled, AccessState.Focused, AccessState.Pressed, AccessState.Hovered, AccessState.Focusable,
+            AccessState.Checked, AccessState.Mixed, AccessState.Selected, AccessState.Expandable, AccessState.Expanded,
+            AccessState.Editable, AccessState.ReadOnly, AccessState.MultiLine, AccessState.Secure, AccessState.Modal,
+            AccessState.Busy, AccessState.Draggable, AccessState.Dragging]
+}
+
+// The state's bit in a set of states (an `int`, internal).
+#test(AccessState.Disabled)[1]
+#test(AccessState.Checked)[32]
+pub fun state_bit(s: AccessState) -> int {
+    return match s {
+        Disabled => 1
+        Focused => 2
+        Pressed => 4
+        Hovered => 8
+        Focusable => 16
+        Checked => 32
+        Mixed => 64
+        Selected => 128
+        Expandable => 256
+        Expanded => 512
+        Editable => 1024
+        ReadOnly => 2048
+        MultiLine => 4096
+        Secure => 8192
+        Modal => 16384
+        Busy => 32768
+        Draggable => 65536
+        Dragging => 131072
+    }
+}
+
+// The state's name, as the automation protocol and the snapshot's diff
+// write it.
+#test(AccessState.ReadOnly)["read-only"]
+#test(AccessState.MultiLine)["multi-line"]
+pub fun state_name(s: AccessState) -> str {
+    return match s {
+        Disabled => "disabled"
+        Focused => "focused"
+        Pressed => "pressed"
+        Hovered => "hovered"
+        Focusable => "focusable"
+        Checked => "checked"
+        Mixed => "mixed"
+        Selected => "selected"
+        Expandable => "expandable"
+        Expanded => "expanded"
+        Editable => "editable"
+        ReadOnly => "read-only"
+        MultiLine => "multi-line"
+        Secure => "secure"
+        Modal => "modal"
+        Busy => "busy"
+        Draggable => "draggable"
+        Dragging => "dragging"
+    }
+}
+
+// The state `state_name` names so; None for a name of no state.
+#test("read-only")[Some(AccessState.ReadOnly)]
+#test("on")[None]
+pub fun state_of_name(name: str) -> Option<AccessState> {
+    for s in access_states() {
+        if state_name(s) == name {
+            return Some(s)
+        }
+    }
+    return None
+}
+
+// What assistive technology can do to an element without a pointer
+// (MYLA-1580, D451): `Semantic.can(a)`, done by the runtime when a bridge
+// asks (`AccessPort.act`, MYLA-1583). `Press` a button, a link, a menu
+// item, a tab; `Toggle` a toggle; `Increment` and `Decrement` a slider, a
+// stepper, a picker; `Expand` and `Collapse` a tree's row; `ShowMenu` a
+// menu's button; `ScrollIntoView` an element inside a scroll view;
+// `SetValue` a slider (a number); `SetText` a text field; `Focus` what
+// takes focus; `Select` a row.
+#derive(Eq, Hash)
+pub enum AccessAction {
+    Press
+    Toggle
+    Increment
+    Decrement
+    Expand
+    Collapse
+    ShowMenu
+    ScrollIntoView
+    SetValue
+    SetText
+    Focus
+    Select
+}
+
+// The actions in the order `Semantic.actions()` lists them.
+pub fun access_actions() -> [AccessAction] {
+    return [AccessAction.Press, AccessAction.Toggle, AccessAction.Increment, AccessAction.Decrement, AccessAction.Expand,
+            AccessAction.Collapse, AccessAction.ShowMenu, AccessAction.ScrollIntoView, AccessAction.SetValue,
+            AccessAction.SetText, AccessAction.Focus, AccessAction.Select]
+}
+
+// The action's bit in a set of actions (an `int`, internal).
+#test(AccessAction.Toggle)[2]
+pub fun action_bit(a: AccessAction) -> int {
+    return match a {
+        Press => 1
+        Toggle => 2
+        Increment => 4
+        Decrement => 8
+        Expand => 16
+        Collapse => 32
+        ShowMenu => 64
+        ScrollIntoView => 128
+        SetValue => 256
+        SetText => 512
+        Focus => 1024
+        Select => 2048
+    }
+}
+
+// The action's name, as AT-SPI's `Action.GetName` and the automation
+// protocol write it.
+#test(AccessAction.ShowMenu)["show-menu"]
+#test(AccessAction.ScrollIntoView)["scroll-into-view"]
+pub fun action_name(a: AccessAction) -> str {
+    return match a {
+        Press => "press"
+        Toggle => "toggle"
+        Increment => "increment"
+        Decrement => "decrement"
+        Expand => "expand"
+        Collapse => "collapse"
+        ShowMenu => "show-menu"
+        ScrollIntoView => "scroll-into-view"
+        SetValue => "set-value"
+        SetText => "set-text"
+        Focus => "focus"
+        Select => "select"
+    }
+}
+
+// The action `action_name` names so; None for a name of no action.
+#test("set-text")[Some(AccessAction.SetText)]
+#test("click")[None]
+pub fun action_of_name(name: str) -> Option<AccessAction> {
+    for a in access_actions() {
+        if action_name(a) == name {
+            return Some(a)
+        }
+    }
+    return None
+}
+
+// How a change of an element's text is announced (`.live(…)`, ARIA's
+// `aria-live`): not at all, when the screen reader is done speaking, or
+// at once.
+#derive(Eq, Hash)
+pub enum Live { Off, Polite, Assertive }
+
+// A slider's, a stepper's or a progress bar's numbers: its bounds, the
+// step its keys move it by (0: none, a progress bar's) and where it is.
+#derive(Eq)
+pub struct ValueRange {
+    min: float,
+    max: float,
+    step: float,
+    now: float,
+}
+
+// What an element is to assistive technology beyond its role, label and
+// value (internal, on a node when it has any): the name and description
+// a program gave (`.accessibility_label`, `.accessibility_hint`), whether
+// a change of its text is announced (`.live`), whether it is left out of
+// the semantic tree (`.accessibility_hidden`), a value's range, a
+// heading's level (1 to 6; 0: none), a row's place in its list (`index`
+// from 1 of `count`; 0: none).
+#derive(Eq)
+pub struct Access {
+    name: str,
+    hint: str,
+    live: Live,
+    hidden: bool,
+    range: Option<ValueRange>,
+    level: int,
+    index: int,
+    count: int,
+}
+
+// An element's access with nothing set.
+pub fun no_access() -> Access {
+    return Access { name: "", hint: "", live: Live.Off, hidden: false, range: None, level: 0, index: 0, count: 0 }
+}
+
 // A stack's settings.
 #derive(Eq)
 pub struct StackSpec {
@@ -173,6 +398,9 @@ pub enum Mod {
     SetTheme(Theme)
     Environment(str, str)
     Style((Styles) -> Styles)
+    // the view's node to assistive technology (MYLA-1580): a heading of a
+    // level
+    AccessHeading(int)
 }
 
 // A view. `kind` and `mods` are what was built; `key`, `id`, `tap` and
@@ -230,6 +458,7 @@ pub fun env_inside(v: View, e: Env) -> Env {
 fun inherits(m: Mod) -> bool {
     return match m {
         Padding(_) | Frame(_) | Background(_) | Border(_, _) | CornerRadius(_) | Shadow(_, _, _, _) | Opacity(_) | Clipped | Offset(_, _) => false
+        AccessHeading(_) => false
         _ => true
     }
 }
@@ -589,6 +818,13 @@ impl View {
     // every editor inside them, `false` none.
     fun ligatures(self, on: bool = true) -> View {
         return self.environment(LIGATURES, if on { "on" } else { "off" })
+    }
+
+    // A heading of the level `level` (1 to 6) to assistive technology
+    // (MYLA-1580): what a screen reader's heading navigation jumps
+    // between. Markdown's headings are; a program's title text can say so.
+    fun accessibility_heading(self, level: int = 1) -> View {
+        return self.with(Mod.AccessHeading(level.clamp(1, 6)))
     }
 
     // The test driver's name for the view.
