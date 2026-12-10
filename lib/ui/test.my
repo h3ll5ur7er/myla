@@ -25,6 +25,7 @@ from .by import Query, matches
 from .shortcuts import conflicts
 from .view import AccessAction, Announcement
 import .access as access
+from .access import AccessPort
 from .audit import Finding, audit_of
 
 // The vendored test font, so pictures don't depend on the machine.
@@ -63,8 +64,9 @@ pub fun test_face() -> Option<font.Font> {
 pub fun test<S: Model<M, D>, M, D>(model: S, deps: D) -> TestApp<S, M, D> {
     let face = test_face()
     var rt = runtime_with(model, deps, light(), typeface(face), 320, 240, 1.0)
-    // the driver hears what is announced (MYLA-1581)
+    // the driver hears what is announced (MYLA-1581) and keeps it
     rt.hearing = true
+    rt.keep_said = true
     return TestApp { rt: rt, theme: light(), face: face,
                      bold_face: None, width: 320, height: 240, scale: 1.0, clock_ms: 0i64, win: window.headless(1, 1, 1.0) }
 }
@@ -76,6 +78,7 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
         let py = ((self.height as float) * self.scale) as int
         t.rt = runtime_with(self.rt.model, self.rt.cx.deps, self.theme, typeface(self.face, self.bold_face), px, py, self.scale)
         t.rt.hearing = true
+        t.rt.keep_said = true
         return t
     }
 
@@ -156,6 +159,17 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
         await self.rt.event(e)
         await self.rt.clip_with(self.win)
         let n = await self.rt.drain()
+        await self.rt.publish("")
+    }
+
+    // A bridge's port to this app, listening (MYLA-1583): after each of
+    // the driver's steps that changed the tree (an event, `act`, `settle`,
+    // `advance`) an update comes on it, as the run's loop sends them after
+    // a frame; the actions the port asks for are done at `settle()`.
+    fun listen(var self) -> AccessPort {
+        let p = self.rt.bridge(None)
+        self.rt.listen_from_start()
+        return p
     }
 
     // The action `a` done to the element `q` as assistive technology does
@@ -173,6 +187,7 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
         }
         await self.rt.clip_with(self.win)
         let n = await self.rt.drain()
+        await self.rt.publish("")
     }
 
     // A press and release of the pointer at the centre of the element `q`.
@@ -438,10 +453,16 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
     // The jobs asked for run, and the messages they post applied, until no
     // job runs and the inbox is empty.
     async fun settle(var self) {
+        if self.rt.bridged() {
+            // a bridge's actions first, as the loop serves them
+            await self.rt.serve_access()
+            let n = await self.rt.drain()
+        }
         let rt = self.rt
         var done = await task.group(async (g: Group<()>) => await settle_in<S, M, D>(rt, g))
         done.keyed = [:]
         self.rt = done
+        await self.rt.publish("")
     }
 
     // The frame clock moved on by `ms`, a frame painted: a caret's blink
@@ -450,6 +471,13 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
         self.clock_ms += ms as int64
         self.rt.tick(self.clock_ms * 1000000i64)
         let f = self.rt.frame()
+    }
+
+    // `advance` and then an update to the bridges listening (the driver's
+    // `advance` isn't async, so a test that listens calls this).
+    async fun advance_and_publish(var self, ms: int) {
+        self.advance(ms)
+        await self.rt.publish("")
     }
 
     // The window's picture now, RGBA, at the scale.

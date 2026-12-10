@@ -1,0 +1,259 @@
+// The accessibility snapshot and its diff (MYLA-1583, D450, D456): what the
+// UI loop publishes to a bridge after a frame whose tree changed, only
+// while one listens; actions by element number coming back as requests.
+// Through the test driver (`app.listen()`) and through `run_on`'s loop on
+// a headless window (`Options.bridge`). Numbers and text, on both runners.
+
+import std.test as t
+import std.task as task
+import std.window as window
+from std.window import Key
+import ui
+from ui import by, Model, Context, Job, View, Role, AccessAction, AccessPort, Update, Snapshot, vstack, hstack, text, button, toggle, text_field, options, run_on
+from ui.access import diff
+
+enum Msg { Add, Flip(bool), Name(str), Ask(bool), Save }
+
+struct Shop {
+    n: int,
+    on: bool,
+    name: str,
+    asking: bool,
+}
+
+impl Model<Msg, ()> for Shop {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Add => { self.n += 1 }
+            Flip(b) => { self.on = b }
+            Name(s) => { self.name = s }
+            Ask(b) => { self.asking = b }
+            Save => { return [cx.announce("Saved")] }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 6, alignment: .Leading) {
+            text(f"{self.n} in the cart").live().id("count")
+            button("Add", cx.send(.Add)).id("add")
+            toggle("Gift wrap", cx.bind(self.on, Msg.Flip)).id("gift")
+            text_field("Name", cx.bind(self.name, Msg.Name)).id("name")
+            button("Save", cx.send(.Save)).id("save")
+            button("Ask", cx.send(.Ask(true)))
+                .id("ask")
+                .dialog(is_presented: cx.bind(self.asking, Msg.Ask)) {
+                    vstack {
+                        text("Sure?")
+                        button("Done", cx.send(.Ask(false)))
+                    }
+                    .padding(12)
+                }
+        }
+        .frame(max_width: ui.INFINITY, max_height: ui.INFINITY, alignment: .TopLeading)
+    }
+}
+
+fun shop() -> ui.TestApp<Shop, Msg, ()> {
+    return ui.test(Shop { n: 0, on: false, name: "", asking: false }, ()).size(320, 300)
+}
+
+// The updates waiting on `p` (a press is three events, each a frame) as
+// one: the last snapshot, every change and refusal, whole if any was.
+async fun one(p: AccessPort) -> Update {
+    let us = await p.poll()
+    t.expect(us.len() >= 1)
+    var u = us[^1]
+    var changes: [ui.Change] = []
+    var refused: [str] = []
+    for x in us {
+        changes.extend(x.changes)
+        refused.extend(x.refused)
+        u.whole = u.whole || x.whole
+    }
+    u.changes = changes
+    u.refused = refused
+    return u
+}
+
+#test
+async fun nothing_is_built_while_nobody_listens() {
+    var a = shop()
+    await a.press(by.id("add"))
+    t.expect(!a.rt.hub_on() && !a.rt.bridged())
+    // a port made, not listening: still nothing sent
+    let p = a.rt.bridge(None)
+    await a.press(by.id("add"))
+    t.expect_eq((await p.poll()).len(), 0)
+}
+
+#test
+async fun the_first_update_is_whole_then_changes_follow() {
+    var a = shop()
+    let p = a.listen()
+    await a.press(by.id("add"))
+    let first = await one(p)
+    t.expect(first.whole)
+    t.expect_eq(first.snapshot.nodes.len(), a.nodes().len())
+    let add = a.find(by.id("add"))
+    t.expect_eq(first.snapshot.focus, add.eid)
+    t.expect_eq(first.snapshot.width, 320.0)
+    let count = a.find(by.id("count"))
+    // what it said: the live count changed
+    // the focus came with the press, the live count changed and said so
+    t.expect_eq(first.text(), f"focus 0 -> {add.eid}\nname {count.eid} \"1 in the cart\"\nsaid polite \"1 in the cart\"")
+    await a.press(by.id("add"))
+    let u = await one(p)
+    t.expect(!u.whole)
+    t.expect_eq(u.text(), f"name {count.eid} \"2 in the cart\"\nsaid polite \"2 in the cart\"")
+    // a step that changes nothing sends nothing
+    await a.press(by.id("add"))
+    let more = await p.poll()
+    await a.hover(by.id("add"))
+    t.expect_eq((await p.poll()).len(), 0)
+}
+
+#test
+async fun states_focus_text_and_the_caret_are_changes() {
+    var a = shop()
+    let p = a.listen()
+    await a.settle()
+    let w = await p.poll()
+    let gift = a.find(by.id("gift"))
+    let add = a.find(by.id("add"))
+    await a.press(by.id("gift"))
+    let u = await one(p)
+    t.expect_eq(u.text(), f"focus 0 -> {gift.eid}\nstates {gift.eid} +checked")
+    let name = a.find(by.id("name"))
+    await a.type_into(by.id("name"), "Tea")
+    let v = await one(p)
+    t.expect_eq(v.text(), f"focus {gift.eid} -> {name.eid}\ntext {name.eid} at 0 -\"\" +\"Tea\"\ncaret {name.eid} 3,3")
+    await a.key(Key.Left)
+    t.expect_eq((await one(p)).text(), f"caret {name.eid} 2,2")
+}
+
+#test
+async fun a_dialog_comes_and_goes_and_what_is_said_is_sent() {
+    var a = shop()
+    let p = a.listen()
+    await a.settle()
+    let w = await p.poll()
+    await a.press(by.id("ask"))
+    let u = await one(p)
+    let d = a.find(by.role(Role.Dialog))
+    let done = a.find(by.label("Done"))
+    t.expect(u.text().contains(f"added {d.eid} dialog in 0"))
+    t.expect(u.text().contains(f"added {done.eid} button \"Done\" in {d.eid}"))
+    t.expect(u.snapshot.element(d.eid).is_some())
+    t.expect_eq(u.snapshot.children(0).len(), 2)
+    await a.press(by.label("Done"))
+    let v = await one(p)
+    t.expect(v.text().contains(f"removed {d.eid} from 0"))
+    t.expect(v.text().contains(f"removed {done.eid} from {d.eid}"))
+    await a.press(by.id("save"))
+    t.expect(((await one(p)).text()).contains("said polite \"Saved\""))
+}
+
+#test
+async fun a_bridges_actions_come_back_as_requests() {
+    var a = shop()
+    let p = a.listen()
+    await a.settle()
+    let first = await one(p)
+    let add = first.snapshot.nodes.filter((s) => s.id == "add")[0]
+    let gift = first.snapshot.nodes.filter((s) => s.id == "gift")[0]
+    await p.act(add.eid, AccessAction.Press)
+    await p.act(gift.eid, AccessAction.Toggle)
+    await p.act(gift.eid, AccessAction.SetText, "no")
+    await p.act(424242, AccessAction.Press)
+    // done when the loop serves them: here, at `settle`
+    t.expect_eq(a.model().n, 0)
+    await a.settle()
+    t.expect(a.model().n == 1 && a.model().on)
+    let u = await one(p)
+    t.expect_eq(u.refused.join("; "), f"element {gift.eid} can't set-text; no element 424242")
+    t.expect(u.text().contains(f"states {gift.eid} +checked"))
+    // a whole snapshot when asked for
+    await p.whole()
+    await a.settle()
+    t.expect((await one(p)).whole)
+}
+
+#test
+async fun two_snapshots_diff_by_element_number() {
+    var a = shop()
+    let s0 = Snapshot { title: "Shop", width: 320.0, height: 300.0, scale: 1.0, focus: 0, nodes: a.nodes() }
+    await a.press(by.id("add"))
+    let s1 = Snapshot { title: "Shop, 1", width: 320.0, height: 300.0, scale: 1.0, focus: a.find(by.id("add")).eid, nodes: a.nodes() }
+    var lines: [str] = []
+    for c in diff(s0, s1) {
+        lines.push(f"{c}")
+    }
+    let count = a.find(by.id("count")).eid
+    let add = a.find(by.id("add")).eid
+    t.expect_eq(lines.join("\n"), f"name {count} \"1 in the cart\"\nfocus 0 -> {add}\ntitle \"Shop, 1\"")
+    t.expect_eq(diff(s1, s1).len(), 0)
+}
+
+// ---- through the run's loop --------------------------------------------------
+
+#test
+async fun the_loop_publishes_to_a_bridge_that_listens() {
+    var w = window.headless(320, 300, 1.0)
+    // Tab focuses the button, Enter presses it, twice
+    for line in ["key tab down", "key enter down", "key enter down"] {
+        if let Ok(e) = window.parse_event(line) {
+            w.inject(e)
+        }
+    }
+    let ports: task.Channel<AccessPort> = task.unbounded()
+    let o = options().bridge(async (p: AccessPort) => {
+        let s = await ports.send(p)
+    }, listening: true)
+    let first: [Msg] = []
+    let (end, _) = await run_on(Shop { n: 0, on: false, name: "", asking: false }, (), o, first, w)
+    t.expect_eq(end.n, 2)
+    let Ok(p) = await ports.try_recv() else {
+        t.fail("no bridge started")
+        return
+    }
+    // the injected events come before the first frame: one whole
+    // snapshot, with what was said meanwhile
+    let us = await p.poll()
+    t.expect(us.len() >= 1)
+    t.expect(us[0].whole)
+    var all: [str] = []
+    for u in us {
+        all.push(u.text())
+    }
+    let text = all.join("\n")
+    t.expect(text.contains("said polite \"1 in the cart\""))
+    t.expect(text.contains("said polite \"2 in the cart\""))
+    let last = us[^1].snapshot
+    t.expect_eq(last.title, "")
+    let add = last.nodes.filter((s) => s.id == "add")[0]
+    t.expect_eq(last.focus, add.eid)
+    t.expect_eq(last.element(add.eid).unwrap_or(last.nodes[0]).label, "Add")
+}
+
+#test
+async fun a_bridge_that_doesnt_listen_gets_nothing() {
+    var w = window.headless(320, 300, 1.0)
+    for line in ["key tab down", "key enter down"] {
+        if let Ok(e) = window.parse_event(line) {
+            w.inject(e)
+        }
+    }
+    let ports: task.Channel<AccessPort> = task.unbounded()
+    let o = options().bridge(async (p: AccessPort) => {
+        let s = await ports.send(p)
+    })
+    let first: [Msg] = []
+    let (end, _) = await run_on(Shop { n: 0, on: false, name: "", asking: false }, (), o, first, w)
+    t.expect_eq(end.n, 1)
+    let Ok(p) = await ports.try_recv() else {
+        t.fail("no bridge started")
+        return
+    }
+    t.expect_eq((await p.poll()).len(), 0)
+}

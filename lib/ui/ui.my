@@ -22,6 +22,7 @@ pub from .layout import layout_of, boxes
 pub from .events import Semantic, tree_text, EditCommand, copy_action
 pub from .test import TestApp, test, TEST_FONT
 pub from .audit import Finding, findings_text
+pub from .access import Snapshot, Change, Update, AccessPort, AccessRequest
 pub from .remote import RemoteApp, launch
 pub import .by as by
 pub from .preview import Preview, preview, preview_with, preview_view
