@@ -6,12 +6,19 @@ Links in the early entries point at the design documents in [[Archive]], where t
 
 ## Adding a decision
 
-Add a row at the top with the next number (D504, …; D490 to D503 are kept for the accessibility bridges' lanes; D489 isn't used; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D472 to D479 (std.i18n and `myla i18n` as built, 2026-12-10) are proposed; D459 to D471 (accessibility's tree, audit and snapshot; std.dbus, the window's place; 2026-12-10) are proposed; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D504, …; D497 to D503 (the browser's mirror, 2026-12-10) are proposed and D490 to D496 kept for the AT-SPI bridge's lane; D504 to D510 are kept for lib/ui's internationalization, so the next free number is D511; D489 isn't used; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D472 to D479 (std.i18n and `myla i18n` as built, 2026-12-10) are proposed; D459 to D471 (accessibility's tree, audit and snapshot; std.dbus, the window's place; 2026-12-10) are proposed; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
 | # | Date | Decision | Changed by |
 | --- | --- | --- | --- |
+| [D503](#d503) | 2026-12-10 | An announcement is a line in a live region, removed after five seconds |  |
+| [D502](#d502) | 2026-12-10 | The mirror's roles |  |
+| [D501](#d501) | 2026-12-10 | A click on a mirror element is an action, never a pointer event |  |
+| [D500](#d500) | 2026-12-10 | With a mirror, keys and the window's focus come from the mirror |  |
+| [D499](#d499) | 2026-12-10 | The program owns a mirrored field's text and caret |  |
+| [D498](#d498) | 2026-12-10 | One import, `access`, carries both ways |  |
+| [D497](#d497) | 2026-12-10 | lib/ui starts the browser's mirror itself |  |
 | [D488](#d488) | 2026-12-10 | Pseudo-locales are built in |  |
 | [D487](#d487) | 2026-12-10 | The first version's text scope |  |
 | [D486](#d486) | 2026-12-10 | Right-to-left waits: neither mirroring nor bidirectional text in the first version |  |
@@ -474,6 +481,69 @@ Add a row at the top with the next number (D504, …; D490 to D503 are kept for 
 | [D1](#d1) | 2026-06-26 | v0.0 is statically typed, statement-oriented, value-semantics structs, … |  |
 
 ## December 2026
+
+<a id="d503"></a>
+### D503: An announcement is a line in a live region, removed after five seconds
+
+*2026-12-10*
+
+**Decision.** *(proposed)* ([[MYLA-1588]])
+
+**Rationale.** A live region speaks additions; old lines must not be read again by someone browsing the page
+
+<a id="d502"></a>
+### D502: The mirror's roles
+
+*2026-12-10*
+
+**Decision.** *(proposed)* Anything pressable that isn't a button is a button, a picker's segments are radios, a list is a list, a listbox or a tree by its rows, the root a region named by the window's title ([[MYLA-1588]])
+
+**Rationale.** ARIA has fewer roles than lib/ui; these are what Chromium's tree showed as expected
+
+<a id="d501"></a>
+### D501: A click on a mirror element is an action, never a pointer event
+
+*2026-12-10*
+
+**Decision.** *(proposed)* The mirror's root has `opacity: 0`, `pointer-events: none` and `overflow: clip`; a click or a focus an element didn't ask for goes to `port.act` as the first fitting action ([[MYLA-1588]])
+
+**Rationale.** D460's rule in the page; the canvas keeps every real pointer event
+
+<a id="d500"></a>
+### D500: With a mirror, keys and the window's focus come from the mirror
+
+*2026-12-10*
+
+**Decision.** *(proposed)* DOM focus follows lib/ui's focus, the hidden textarea isn't made, and the window counts as focused while focus is anywhere in the mirror ([[MYLA-1588]])
+
+**Rationale.** A screen reader announces what has DOM focus; a second, hidden focus target would be what it reads
+
+<a id="d499"></a>
+### D499: The program owns a mirrored field's text and caret
+
+*2026-12-10*
+
+**Decision.** *(proposed)* A text field is a real `<input>`, an editor a `<textarea>`, each a view of lib/ui's text and selection, set again at every change (not while an input method composes); typed or inserted text goes back as text records, any other change as the whole new text ([[MYLA-1589]])
+
+**Rationale.** Two owners of one caret can't agree; the browser's input methods and dictation still work because the element is real
+
+<a id="d498"></a>
+### D498: One import, `access`, carries both ways
+
+*2026-12-10*
+
+**Decision.** *(proposed)* The tree's changes go to the page as JSON by element number; a screen reader's actions come back as text through a queue with a descriptor of its own, which the bridge waits on through the poller. It is the twelfth entry of the compiler's `window_calls` and needs no Stage commit, the seed never compiling for wasm32 ([[MYLA-1588]])
+
+**Rationale.** D389's rule holds (imported only when reached); one call keeps the host's interface small
+
+<a id="d497"></a>
+### D497: lib/ui starts the browser's mirror itself
+
+*2026-12-10*
+
+**Decision.** *(proposed)* On any page window whose host answers `myla_window.access`, listening from the first frame (D456); `runWindowProgram(…, {mirror: false})` or `&mirror=0` gives the page as it was ([[MYLA-1588]])
+
+**Rationale.** Accessibility must not depend on the program asking; a host without the import, or a page that opts out, loses nothing
 
 <a id="d488"></a>
 ### D488: Pseudo-locales are built in
