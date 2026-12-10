@@ -80,7 +80,7 @@ async fun a_texts_menu_in_each_language() {
     var d = app("de-CH")
     await d.secondary_press(by.id("name"))
     t.expect_eq(items(d), "Ausschneiden, Kopieren, Einfügen, Alles auswählen")
-    t.expect(drawn(d, "Strg+X"))
+    t.expect(drawn(d, "Ctrl+X"))
     // found by its message in any language, and it works
     await d.press(by.message(ui.messages.select_all()))
     t.expect_eq(d.selected_text(by.id("name")), "Ada")
@@ -94,7 +94,7 @@ async fun the_palette_and_an_alert_in_swiss_german() {
     var d = app("de-CH")
     d.rt.apply(Msg.Palette(true))
     t.expect_eq(d.find(by.id("palette-query")).label, "Befehl eingeben")
-    t.expect(drawn(d, "Strg+Umschalt+S"))
+    t.expect(drawn(d, "Ctrl+Shift+S"))
     await d.type_into(by.id("palette-query"), "zz")
     t.expect_eq(d.find(by.message(ui.messages.palette_none())).label, "Keine passenden Befehle")
     var a = app("de-CH")

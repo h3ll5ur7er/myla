@@ -17,27 +17,27 @@ ok = OK
 palette_prompt = Befehl eingeben
 palette_none = Keine passenden Befehle
 
-## Key names, as a menu shows a shortcut (Strg+Umschalt+P)
+## Key names, as a menu shows a shortcut (Ctrl+Shift+P): the names printed on a Swiss keyboard's keys, which are the English ones (the owner, 2026-12-10)
 
-key_ctrl = Strg
+key_ctrl = Ctrl
 key_alt = Alt
-key_shift = Umschalt
+key_shift = Shift
 key_cmd = Cmd
 key_meta = Meta
-key_control = Steuerung
-key_space = Leertaste
-key_enter = Eingabe
+key_control = Control
+key_space = Space
+key_enter = Enter
 key_tab = Tab
-key_backspace = Rücktaste
-key_escape = Esc
-key_up = Nach oben
-key_down = Nach unten
-key_left = Nach links
-key_right = Nach rechts
-key_home = Pos1
-key_end = Ende
-key_page_up = Bild auf
-key_page_down = Bild ab
-key_insert = Einfg
-key_delete = Entf
-key_caps_lock = Feststelltaste
+key_backspace = Backspace
+key_escape = Escape
+key_up = Up
+key_down = Down
+key_left = Left
+key_right = Right
+key_home = Home
+key_end = End
+key_page_up = PageUp
+key_page_down = PageDown
+key_insert = Insert
+key_delete = Delete
+key_caps_lock = CapsLock

@@ -65,7 +65,7 @@ pub fun palette_none() -> Message {
 }
 
 // en-GB: Ctrl
-// de-CH: Strg
+// de-CH: Ctrl
 pub fun key_ctrl() -> Message {
     return Message { domain: DOMAIN, key: "key_ctrl", args: [] }
 }
@@ -77,7 +77,7 @@ pub fun key_alt() -> Message {
 }
 
 // en-GB: Shift
-// de-CH: Umschalt
+// de-CH: Shift
 pub fun key_shift() -> Message {
     return Message { domain: DOMAIN, key: "key_shift", args: [] }
 }
@@ -96,19 +96,19 @@ pub fun key_meta() -> Message {
 }
 
 // en-GB: Control
-// de-CH: Steuerung
+// de-CH: Control
 pub fun key_control() -> Message {
     return Message { domain: DOMAIN, key: "key_control", args: [] }
 }
 
 // en-GB: Space
-// de-CH: Leertaste
+// de-CH: Space
 pub fun key_space() -> Message {
     return Message { domain: DOMAIN, key: "key_space", args: [] }
 }
 
 // en-GB: Enter
-// de-CH: Eingabe
+// de-CH: Enter
 pub fun key_enter() -> Message {
     return Message { domain: DOMAIN, key: "key_enter", args: [] }
 }
@@ -120,79 +120,79 @@ pub fun key_tab() -> Message {
 }
 
 // en-GB: Backspace
-// de-CH: Rücktaste
+// de-CH: Backspace
 pub fun key_backspace() -> Message {
     return Message { domain: DOMAIN, key: "key_backspace", args: [] }
 }
 
 // en-GB: Escape
-// de-CH: Esc
+// de-CH: Escape
 pub fun key_escape() -> Message {
     return Message { domain: DOMAIN, key: "key_escape", args: [] }
 }
 
 // en-GB: Up
-// de-CH: Nach oben
+// de-CH: Up
 pub fun key_up() -> Message {
     return Message { domain: DOMAIN, key: "key_up", args: [] }
 }
 
 // en-GB: Down
-// de-CH: Nach unten
+// de-CH: Down
 pub fun key_down() -> Message {
     return Message { domain: DOMAIN, key: "key_down", args: [] }
 }
 
 // en-GB: Left
-// de-CH: Nach links
+// de-CH: Left
 pub fun key_left() -> Message {
     return Message { domain: DOMAIN, key: "key_left", args: [] }
 }
 
 // en-GB: Right
-// de-CH: Nach rechts
+// de-CH: Right
 pub fun key_right() -> Message {
     return Message { domain: DOMAIN, key: "key_right", args: [] }
 }
 
 // en-GB: Home
-// de-CH: Pos1
+// de-CH: Home
 pub fun key_home() -> Message {
     return Message { domain: DOMAIN, key: "key_home", args: [] }
 }
 
 // en-GB: End
-// de-CH: Ende
+// de-CH: End
 pub fun key_end() -> Message {
     return Message { domain: DOMAIN, key: "key_end", args: [] }
 }
 
 // en-GB: PageUp
-// de-CH: Bild auf
+// de-CH: PageUp
 pub fun key_page_up() -> Message {
     return Message { domain: DOMAIN, key: "key_page_up", args: [] }
 }
 
 // en-GB: PageDown
-// de-CH: Bild ab
+// de-CH: PageDown
 pub fun key_page_down() -> Message {
     return Message { domain: DOMAIN, key: "key_page_down", args: [] }
 }
 
 // en-GB: Insert
-// de-CH: Einfg
+// de-CH: Insert
 pub fun key_insert() -> Message {
     return Message { domain: DOMAIN, key: "key_insert", args: [] }
 }
 
 // en-GB: Delete
-// de-CH: Entf
+// de-CH: Delete
 pub fun key_delete() -> Message {
     return Message { domain: DOMAIN, key: "key_delete", args: [] }
 }
 
 // en-GB: CapsLock
-// de-CH: Feststelltaste
+// de-CH: CapsLock
 pub fun key_caps_lock() -> Message {
     return Message { domain: DOMAIN, key: "key_caps_lock", args: [] }
 }
@@ -228,7 +228,7 @@ pub fun sources() -> [Source] {
 const CATALOG_EN_GB: str = "### lib/ui's own words (MYLA-1637, D485): the reference catalog of the\n### `ui` domain. `myla i18n gen --locales lib/ui/locales --module\n### lib/ui/messages.my --domain ui` writes lib/ui/messages.my from it.\n\n## A text view's context menu, and the editing commands\n\n# Cuts the selected text to the clipboard.\ncut = Cut\n# Copies the selected text to the clipboard.\ncopy = Copy\n# Pastes the clipboard's text at the caret.\npaste = Paste\n# Selects all of a text.\nselect_all = Select all\n\n## Dialogs\n\n# The button of an alert that has no buttons of its own.\nok = OK\n\n## The command palette\n\n# The palette's field, while nothing is typed.\npalette_prompt = Type a command\n# Shown when no command matches what was typed.\npalette_none = No matching commands\n\n## Key names, as a menu shows a shortcut (Ctrl+Shift+P)\n\nkey_ctrl = Ctrl\nkey_alt = Alt\nkey_shift = Shift\n# The command key of a Mac.\nkey_cmd = Cmd\nkey_meta = Meta\nkey_control = Control\nkey_space = Space\nkey_enter = Enter\nkey_tab = Tab\nkey_backspace = Backspace\nkey_escape = Escape\nkey_up = Up\nkey_down = Down\nkey_left = Left\nkey_right = Right\nkey_home = Home\nkey_end = End\nkey_page_up = PageUp\nkey_page_down = PageDown\nkey_insert = Insert\nkey_delete = Delete\nkey_caps_lock = CapsLock\n"
 
 // locales/de-CH.ftl
-const CATALOG_DE_CH: str = "### lib/ui's own words in Swiss High German (de-CH): no ß; the key names as\n### German Windows writes them in menus.\n\n## A text view's context menu, and the editing commands\n\ncut = Ausschneiden\ncopy = Kopieren\npaste = Einfügen\nselect_all = Alles auswählen\n\n## Dialogs\n\nok = OK\n\n## The command palette\n\npalette_prompt = Befehl eingeben\npalette_none = Keine passenden Befehle\n\n## Key names, as a menu shows a shortcut (Strg+Umschalt+P)\n\nkey_ctrl = Strg\nkey_alt = Alt\nkey_shift = Umschalt\nkey_cmd = Cmd\nkey_meta = Meta\nkey_control = Steuerung\nkey_space = Leertaste\nkey_enter = Eingabe\nkey_tab = Tab\nkey_backspace = Rücktaste\nkey_escape = Esc\nkey_up = Nach oben\nkey_down = Nach unten\nkey_left = Nach links\nkey_right = Nach rechts\nkey_home = Pos1\nkey_end = Ende\nkey_page_up = Bild auf\nkey_page_down = Bild ab\nkey_insert = Einfg\nkey_delete = Entf\nkey_caps_lock = Feststelltaste\n"
+const CATALOG_DE_CH: str = "### lib/ui's own words in Swiss High German (de-CH): no ß; the key names as\n### German Windows writes them in menus.\n\n## A text view's context menu, and the editing commands\n\ncut = Ausschneiden\ncopy = Kopieren\npaste = Einfügen\nselect_all = Alles auswählen\n\n## Dialogs\n\nok = OK\n\n## The command palette\n\npalette_prompt = Befehl eingeben\npalette_none = Keine passenden Befehle\n\n## Key names, as a menu shows a shortcut (Ctrl+Shift+P): the names printed on a Swiss keyboard's keys, which are the English ones (the owner, 2026-12-10)\n\nkey_ctrl = Ctrl\nkey_alt = Alt\nkey_shift = Shift\nkey_cmd = Cmd\nkey_meta = Meta\nkey_control = Control\nkey_space = Space\nkey_enter = Enter\nkey_tab = Tab\nkey_backspace = Backspace\nkey_escape = Escape\nkey_up = Up\nkey_down = Down\nkey_left = Left\nkey_right = Right\nkey_home = Home\nkey_end = End\nkey_page_up = PageUp\nkey_page_down = PageDown\nkey_insert = Insert\nkey_delete = Delete\nkey_caps_lock = CapsLock\n"
 
 // locales/en-US.ftl
 const CATALOG_EN_US: str = "### lib/ui's own words in American English: nothing differs from en-GB, the\n### reference, which gives them all (its dates and numbers are en-US's).\n"

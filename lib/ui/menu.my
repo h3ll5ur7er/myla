@@ -284,7 +284,7 @@ impl Matcher {
 
 impl Matcher {
     // The shortcut `chord` (`"ctrl+shift+p"`) as a menu shows it in the
-    // language of `e`: `Ctrl+Shift+P`, `Strg+Umschalt+P` (MYLA-1637).
+    // language of `e`: `Ctrl+Shift+P`, the same in `de-CH`, whose keys are printed so (MYLA-1637).
     priv fun shortcut_text(var self, chord: str, e: Env) -> str {
         var parts: [str] = []
         for l in shortcut_words(chord) {

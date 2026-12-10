@@ -185,7 +185,7 @@ async fun menus_tabs_tooltips_and_alerts_speak_too() {
     t.expect(first.role == Role.MenuItem)
     t.expect_eq(first.label, "Erste")
     // the shortcut's keys in lib/ui's own words, its title's message kept
-    t.expect(a.rt.nodes.any((n) => n.label == "Strg+Umschalt+1"))
+    t.expect(a.rt.nodes.any((n) => n.label == "Ctrl+Shift+1"))
     await a.key(Key.Escape)
     t.expect(a.find(by.message(m("second"))).role == Role.Tab)
     t.expect(a.find(by.within(by.role(Role.TabList), by.message(m("first")))).role == Role.Tab)
