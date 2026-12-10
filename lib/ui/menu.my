@@ -156,7 +156,7 @@ impl View {
         return self.through((v: View) => v.checked_here(yes))
     }
 
-    fun checked_here(self, yes: bool) -> View {
+    priv fun checked_here(self, yes: bool) -> View {
         var v = self
         match self.kind {
             Layer(s, kids) => {

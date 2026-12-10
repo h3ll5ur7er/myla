@@ -113,7 +113,7 @@ impl Lang {
     }
 
     // The language with the catalogs `made` kept (the runtime's).
-    fun with_made(self, made: [str: Catalog]) -> Lang {
+    priv fun with_made(self, made: [str: Catalog]) -> Lang {
         var l = self
         l.made = made
         return l
@@ -139,12 +139,12 @@ impl Lang {
 
     // The maker of `domain`'s catalogs (internal: the matcher keeps what it
     // makes).
-    fun maker(self, domain: str) -> Option<([str]) -> Catalog> {
+    priv fun maker(self, domain: str) -> Option<([str]) -> Catalog> {
         return self.makers.get(domain)
     }
 
     // A catalog made already of `domain` (internal).
-    fun made_catalog(self, domain: str) -> Option<Catalog> {
+    priv fun made_catalog(self, domain: str) -> Option<Catalog> {
         return self.made.get(catalog_key(domain, self.tags))
     }
 
@@ -167,7 +167,7 @@ impl Lang {
 
     // The catalog whose locale formats numbers and dates: the program's
     // first domain's, else lib/ui's own.
-    fun main_catalog(self) -> Catalog {
+    priv fun main_catalog(self) -> Catalog {
         if self.main.len() > 0 {
             if let Some(c) = self.catalog(self.main) {
                 return c
