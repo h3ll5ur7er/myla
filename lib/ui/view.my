@@ -312,11 +312,14 @@ pub struct Access {
     // the message its label came from (MYLA-1636): a view made of a
     // message's text, a button whose label is one
     message: Option<Message>,
+    // its text isn't translated on purpose (`.verbatim()`, MYLA-1641): the
+    // language audit passes over it
+    verbatim: bool,
 }
 
 // An element's access with nothing set.
 pub fun no_access() -> Access {
-    return Access { name: "", hint: "", live: Live.Off, hidden: false, range: None, level: 0, index: 0, count: 0, message: None }
+    return Access { name: "", hint: "", live: Live.Off, hidden: false, range: None, level: 0, index: 0, count: 0, message: None, verbatim: false }
 }
 
 // The message the view `v`'s text came from: the outermost noted on it,
@@ -580,6 +583,9 @@ pub fun text<L: Labelled>(l: L) -> View {
 pub fun plain_text(s: str) -> View {
     return view_of(Kind.Text(s))
 }
+
+// The environment's value `.verbatim()` sets.
+pub const VERBATIM: str = "ui.verbatim"
 
 // ---- labels -------------------------------------------------------------
 
@@ -977,6 +983,13 @@ impl View {
     fun accessibility_hint<L: Labelled>(self, l: L) -> View {
         let v = self
         return labelled(l, (s: str) => v.with(Mod.AccessHint(s)))
+    }
+
+    // The text inside isn't translated, on purpose (MYLA-1641): user
+    // content (a task's title, a file's name), ids, code. The language
+    // audit doesn't report it as text that isn't a message.
+    fun verbatim(self, yes: bool = true) -> View {
+        return self.environment(VERBATIM, if yes { "on" } else { "off" })
     }
 
     // The locales the views inside speak (MYLA-1635): `tag` (`"de-CH"`,

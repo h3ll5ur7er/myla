@@ -18,6 +18,10 @@
 //                       --test-font; WHAT as app/headless.my's `picture` takes it)
 //     --edit-pictures=DIR   PNGs of editing the task --open=FILE (writes nothing else; --test-font)
 //     --measure-edit    typing into a 500-line task (writes tasks/MYLA-99999.md: use a copy)
+//
+// The window speaks the system's language (`MYLA_LOCALE`, `LANG`, …) among
+// en-GB, en-US and de-CH (locales/); the Commands menu and the palette
+// switch it.
 
 import std.process as process
 import std.io as io
@@ -165,6 +169,8 @@ async fun main() {
             // the files on disk are looked at once a second
             var start = app_at(root)
             start.watch_ms = 1000
+            // the system's language (MYLA_LOCALE, LANG, …), the title's too
+            start.speak("")
             let (a, _) = await run_titled(start, (), o, [Msg.Load], w, window_title)
             print(f"closed with {a.tasks.len()} tasks")
         }

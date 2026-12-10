@@ -10,7 +10,7 @@ import std.window as window
 from std.window import Key, Event, modifiers
 from std.test import expect_eq
 import ui
-from ui import by, TestApp
+from ui import by, TestApp, findings_text
 from app.model import App, Msg, window_title
 from app.commands import Do
 from app.headless import driver
@@ -102,4 +102,15 @@ async fun by_message_in_swiss_german() {
 #test
 async fun by_message_in_the_pseudo_locale() {
     await by_message_in("qps")
+}
+
+// The language audit in the pseudo-locale (MYLA-1641): every word of the
+// app's is a message (the board's own are marked `.verbatim()`), and none
+// is cut, clipped or pushed out of the window once longer.
+#test
+async fun the_language_audit_finds_nothing_in_the_pseudo_locale() {
+    var t = app(fixture_root(), "qps")
+    expect_eq(findings_text(t.language_audit()), "")
+    await t.press(by.id("card-tasks/Board/DEMO-4.md"))
+    expect_eq(findings_text(t.language_audit()), "")
 }

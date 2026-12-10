@@ -132,10 +132,12 @@ pub view dialog_view(d: Dialog, create: (NewTask) -> Action, cancel: Action) {
 
 fun row<L: ui.Labelled>(name: L, value: View) -> View {
     return hstack(spacing: 8) {
-        text(name)
+        // 64 points, or as wide as the name is in a longer language
+        // (MYLA-1641: the language audit found the pseudo-locale's cut)
+        ui.with_env((e) => text(name)
             .font(.Caption)
             .foreground(.SecondaryText)
-            .frame(width: 64, alignment: .Leading)
+            .frame(width: e.text_width(e.text_of(name), .Caption).max(64), alignment: .Leading))
         value
         spacer()
     }

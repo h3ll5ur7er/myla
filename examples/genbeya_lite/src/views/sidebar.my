@@ -49,6 +49,7 @@ impl State {
     fun shown(self, show: (Section) -> Action, epic: (Option<str>) -> Action, toggle_dark: Action, reload: Action) -> View {
         return vstack(spacing: 2, alignment: .Leading) {
             text(if self.name.len() > 0 { Label.Plain(self.name) } else { Label.Said(msg.app_name()) })
+                .verbatim(self.name.len() > 0)
                 .font(.Headline)
                 .padding(h: 10, v: 8)
             place(msg.board(), self.section == Section.Board, show(Section.Board))
@@ -64,6 +65,7 @@ impl State {
                 row(msg.all_epics(), self.total, self.epic == None, epic(None))
                 for (e, n) in self.epics {
                     row(if e.len() > 0 { Label.Plain(e) } else { Label.Said(msg.no_epic()) }, n, self.epic == Some(e), epic(Some(e)))
+                        .verbatim(e.len() > 0)
                 }
             }
             spacer()

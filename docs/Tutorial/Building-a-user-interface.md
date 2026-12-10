@@ -826,6 +826,39 @@ fun big_number() -> View {
 
 It takes no parameters and returns a `View` or a `ui.Preview`; the title, `width:` and `height:` (points) and `scale:` are optional, and `.theme(ui.dark())` on a `Preview` fixes its theme. Nothing else changes: `myla run` and `myla test` ignore the attribute, and a test may call the function. `build/myla preview counter.my --list` lists a file's previews; the VS Code extension's panel runs `myla preview` and draws its frames ([[Getting-started#myla-preview]]). `examples/ui_counter.my`, `ui_todo.my` and `ui_settings.my` have some.
 
+## Speaking more than one language
+
+A program that speaks several languages keeps its words in catalogs, `locales/en-GB.ftl` and its siblings, and `myla i18n gen` turns them into a module of functions that make messages ([[Tutorial/Translating-a-program]] walks through it for a program without a window). In a window, a view takes a message wherever it takes a label, and shows it in the language of where it is placed:
+
+```myla fragment
+import msg
+
+fun body(self, cx: Context<Msg, ()>) -> View {
+    return vstack(spacing: 8) {
+        text(msg.title())
+        text(self.status)                               // a Message the model keeps
+        button(msg.delete(), cx.send(.Delete))
+        text(self.file_name).verbatim()                 // the user's: never translated
+        with_env((e) => text(e.number(self.size)))     // 1,234.5 or 1'234.5
+    }
+    .messages(msg.DOMAIN, msg.catalog_for)
+    .locale(self.lang)                                  // "": the system's language
+}
+```
+
+Keep messages, not strings, in the model (`self.status = msg.files_deleted(n)`): when the user picks another language (`self.lang = "de-CH"` in `update`), the next frame shows everything in it, the status too. Where `update` needs a string (the clipboard, a file's name) `cx.text(m)` gives it.
+
+Tests speak the reference locale unless they say otherwise, and find elements by message, so one test runs in every language:
+
+```myla fragment
+var app = ui.test(Files { … }, ()).locale("de-CH")
+await app.press(by.message(msg.delete()))
+assert(app.find(by.id("status")).label == "2 Dateien gelöscht")
+let found = app.locale("qps").language_audit()     // words that aren't messages, text that doesn't fit
+```
+
+The pseudo-locale `qps` makes every message longer and bracketed: text a catalog didn't make shows at once, and so does text that won't fit once it is translated. Genbeya Lite speaks British and American English and Swiss German this way ([[Project/Genbeya-lite#languages]]).
+
 ## What isn't there yet
 
 A list's sections ([[MYLA-1226]]), formats other than text on the clipboard, animation, input methods and right-to-left text. [[Architecture/UI#what-it-doesnt-do-yet]] keeps the list.

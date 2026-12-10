@@ -12,7 +12,7 @@ from std.image import Image8
 from std.window import Key, Modifiers
 from .geometry import Size, Point, Rect, Proposal, Insets, Alignment, HAlign, VAlign, INFINITY, rect, size, aligned, h_fraction, v_fraction, fractions, num
 from .theme import Color, Font
-from .view import View, Kind, Mod, Env, Axis, Shape, Role, Action, FrameSpec, StackSpec, env_inside, env_with, AccessState, Access, ValueRange, Live, state_bit, no_access, said_message
+from .view import View, Kind, Mod, Env, Axis, Shape, Role, Action, FrameSpec, StackSpec, env_inside, env_with, AccessState, Access, ValueRange, Live, state_bit, no_access, said_message, VERBATIM
 from std.i18n import Message
 from .element import Matcher, Marks, Element, matcher, no_marks, no_element
 from .scroll import ScrollWorld, ScrollInfo, scroll_world
@@ -825,7 +825,9 @@ impl Engine {
             label = name
         }
         var access: Option<Access> = None
-        if range.is_some() || heading > 0 || hint.len() > 0 || ax_hidden || live != Live.Off || said.is_some() {
+        // text not translated on purpose (`.verbatim()`, MYLA-1641)
+        let verbatim = env.values.len() > 0 && env.values.get(VERBATIM) == Some("on")
+        if range.is_some() || heading > 0 || hint.len() > 0 || ax_hidden || live != Live.Off || said.is_some() || verbatim {
             var a = no_access()
             a.range = range
             a.level = heading
@@ -833,6 +835,7 @@ impl Engine {
             a.hidden = ax_hidden
             a.live = live
             a.message = said
+            a.verbatim = verbatim
             access = Some(a)
         }
         if live != Live.Off && !env.hidden && !ax_hidden {

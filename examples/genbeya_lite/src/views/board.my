@@ -113,6 +113,9 @@ pub fun board_view(b: State, asks: BoardAsks) -> View {
         }
     })
     .id("board")
+    // the board's words (states, titles, types, labels) are its data, not
+    // the app's: not translated (MYLA-1641)
+    .verbatim()
 }
 
 // The requests of the column `i`.

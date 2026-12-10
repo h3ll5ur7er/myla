@@ -6,6 +6,10 @@ What it does in this first version: the board's columns side by side (one per wo
 
 Wave 2's board (MYLA-1308 to MYLA-1310): a filter bar (epic, labels, type, priority, text; its chips; the window's title says it), a search over the tasks and the wiki as a job that the next keystroke cancels, the command palette (`ctrl+k`) and shortcuts for everything from one list of commands (also the sidebar's Commands menu), back and forward (`alt+left`, `alt+right`), panes the user resizes (`split`), cards dragged between columns under the workflow's rules (a refusing column says why, done with open boxes asks), several at once, a card's menu, undo of the last move (`ctrl+z`), files changed on disk seen, the board check's findings in a panel (`ctrl+shift+f`). Editing (MYLA-1307): below.
 
+## Languages
+
+Genbeya Lite speaks British English (the reference), American English and Swiss German (MYLA-1640): its words are messages of `locales/en-GB.ftl`, `en-US.ftl` and `de-CH.ftl`, which `myla i18n gen` turns into `src/msg.my` (committed; `myla i18n check` and `myla test` check them). It starts in the system's language (`MYLA_LOCALE=de-CH ../../build/myla run ../..`, or `LANG`); the Commands menu and the palette (`ctrl+k`, type "language" or "Sprache") switch it at once. The board's own words (states, types, labels, epics, titles) are data and stay as they are.
+
 ## Running it
 
 From this folder, with `build/myla` bootstrapped (`scripts/bootstrap.sh` at the repository's root):

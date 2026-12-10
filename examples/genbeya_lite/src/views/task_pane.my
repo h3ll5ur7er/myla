@@ -89,11 +89,11 @@ impl State {
         return vstack(spacing: 0, alignment: .Leading) {
             vstack(spacing: 10, alignment: .Leading) {
                 hstack(spacing: 6) {
-                    text(t.id)
+                    text(t.id).verbatim()
                         .font(.Caption)
                         .foreground(.SecondaryText)
                     if t.type.len() > 0 {
-                        chip(t.type, type_tint(t.type))
+                        chip(t.type, type_tint(t.type)).verbatim()
                     }
                     if self.editor.dirty() {
                         editor.unsaved_mark()

@@ -89,6 +89,7 @@ impl Model<Msg, ()> for State {
                     .font(.Caption)
                     .foreground(.SecondaryText)
                     .id("page-path")
+                    .verbatim()
                 if self.editor.dirty() {
                     editor.unsaved_mark()
                 }

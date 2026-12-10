@@ -351,12 +351,14 @@ impl State {
         return text_editor(cx.bind(self.source, Msg.Edit), placeholder: "The file's text")
             .line_numbers()
             .id("source")
+            .verbatim()
     }
 
     // The rendering of `shown`: references that name nothing struck.
     fun rendering(self, cx: Context<Msg, ()>) -> View {
         return markdown(self.rendered.text, on_link: (t) => cx.send(.Link(t)), on_tick: (n) => cx.send(.Tick(n)))
             .id("rendered")
+            .verbatim()
     }
 
     // The mode, the unsaved mark, Save and Revert, the last news.
@@ -365,7 +367,8 @@ impl State {
             picker("", cx.bind(self.mode, Msg.Show), [Mode.Rendered, Mode.Source, Mode.Both], mode_label)
                 .picker_style(menu_picker)
                 .accessibility_label(tr.show())
-                .frame(width: 130)
+                // at least 130 points: wider where the mode's word is (MYLA-1641)
+                .frame(min_width: 130)
                 .id("mode")
                 .tooltip(tr.mode_tip())
             if self.dirty() {

@@ -12,6 +12,19 @@
 // - `focus-order`: Tab going back up a column or left along a line, against
 //   the reading order (WCAG 2.4.3).
 //
+// The language audit (MYLA-1641, D488; `language_audit_of`), run in the
+// pseudo-locale `qps`, where every message is bracketed and about 40 %
+// longer:
+//
+// - `plain-text`: a label with letters and no bracket, so no message: a
+//   string in the code, which no translation reaches (user content, ids
+//   and code are marked `.verbatim()` and passed over);
+// - `truncated`: text cut by its line limit, or wider or taller than its
+//   box;
+// - `clipped`: an element whose box an ancestor's clip cuts;
+// - `outside`: an element partly outside the window (neither for what
+//   is inside a scroll view, a list or an editor: it is scrolled to).
+//
 // Each finding names the element by a query that finds it alone (as the
 // recorder's queries do, `record.my`), its box and the rule.
 
@@ -25,6 +38,8 @@ from .record import query_for
 from .by import role_name, role_of_name
 import std.json as json
 from std.json import Json
+import std.font as font
+from .layout import breaks_words
 
 // What the audit found: the rule broken (`name`, `contrast`, `target`,
 // `focus-order`), the element (a query that finds it alone, its number, its
@@ -476,4 +491,98 @@ fun query_text(ns: [Semantic], i: int) -> str {
         Some(q) => f"{q}"
         None => f"element {ns[i].eid}"
     }
+}
+
+// ---- the language audit (MYLA-1641) -----------------------------------------
+
+// What a window of `w` by `h` points shows that won't survive translation
+// (run it in `qps`): text that is no message, text cut or clipped, elements
+// outside the window. `face` measures text (None: the sizes aren't
+// checked).
+pub fun language_audit_of(nodes: [Node], ns: [Semantic], face: Option<font.Font>, w: float, h: float) -> [Finding] {
+    let window = rect(0.0, 0.0, w, h)
+    var out: [Finding] = []
+    for i in 0..ns.len() {
+        let s = ns[i]
+        if s.node < 0 || s.node >= nodes.len() {
+            continue
+        }
+        let n = nodes[s.node]
+        let verbatim = match n.access {
+            Some(a) => a.verbatim
+            None => false
+        }
+        if !verbatim && plain_words(s.label) {
+            out.push(finding(ns, i, "plain-text", f"\"{s.label}\" is no message: no catalog translates it (mark user content `.verbatim()`)"))
+        }
+        // what is inside a scroll view, a list or an editor is meant to be
+        // partly out of view: scrolled to, not clipped
+        if s.rect.width > 0.0 && s.rect.height > 0.0 && !s.can(AccessAction.ScrollIntoView) {
+            let seen_r = s.rect.intersect(n.clip)
+            if !inside(s.rect, window) {
+                out.push(finding(ns, i, "outside", f"{s.rect} is partly outside the window, {w}x{h}"))
+            } else if seen_r.width + 0.5 < s.rect.width || seen_r.height + 0.5 < s.rect.height {
+                out.push(finding(ns, i, "clipped", f"{s.rect} is cut by a clip to {seen_r}"))
+            }
+        }
+        if let Some(f) = face {
+            let why = cut_text(n, f, verbatim)
+            if why.len() > 0 {
+                out.push(finding(ns, i, "truncated", why))
+            }
+        }
+    }
+    return out
+}
+
+// Whether `a` lies within `b`, give or take half a point.
+fun inside(a: Rect, b: Rect) -> bool {
+    return a.x >= b.x - 0.5 && a.y >= b.y - 0.5 && a.x + a.width <= b.x + b.width + 0.5 && a.y + a.height <= b.y + b.height + 0.5
+}
+
+// Whether a label is words a catalog didn't make: letters, and no bracket
+// (the pseudo-locale brackets every message).
+#test("Save")[true]
+#test("[Šåvé··]")[false]
+#test("[Áĺĺ Éṕíćš] 12")[false]
+#test("12")[false]
+#test("")[false]
+pub fun plain_words(label: str) -> bool {
+    if label.contains("[") {
+        return false
+    }
+    for c in label {
+        if c.is_alpha() {
+            return true
+        }
+    }
+    return false
+}
+
+// Why the text the node `n` draws doesn't fit its box: cut by its line
+// limit (unless it is verbatim: user content cut by a line limit is
+// meant to be), or taller or wider than the box; "" when it fits.
+fun cut_text(n: Node, f: font.Font, verbatim: bool) -> str {
+    for op in n.pre {
+        if let Text(run) = op {
+            var opts = font.layout_options().with_max_width(run.wrap as float32).with_break_words(breaks_words(run.text))
+            if run.lines > 0 {
+                opts = opts.with_max_lines(run.lines).with_truncation(font.Truncation.End)
+            }
+            if run.rect.width > n.rect.width + 1.0 || run.rect.height > n.rect.height + 1.0 {
+                return f"\"{run.text}\" takes {run.rect.width}x{run.rect.height} points in a box of {n.rect.width}x{n.rect.height}"
+            }
+            let l = font.layout(f, run.text, run.px as float32, opts)
+            if l.truncated && !verbatim {
+                return f"\"{run.text}\" is cut at {run.lines} lines"
+            }
+            if (l.width as float) > run.rect.width + 1.0 {
+                return f"\"{run.text}\" is {l.width as float} points wide in a box of {run.rect.width}"
+            }
+            if (l.height as float) > run.rect.height + 1.0 {
+                return f"\"{run.text}\" is {l.height as float} points tall in a box of {run.rect.height}"
+            }
+        }
+    }
+    return ""
 }

@@ -26,7 +26,7 @@ from .shortcuts import conflicts
 from .view import AccessAction, Announcement
 import .access as access
 from .access import AccessPort
-from .audit import Finding, audit_of
+from .audit import Finding, audit_of, language_audit_of
 from std.i18n import Catalog
 
 // The vendored test font, so pictures don't depend on the machine.
@@ -374,6 +374,16 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
         self.fresh()
         return audit_of(self.rt.nodes, semantics_of(self.rt.nodes, self.rt.ui), self.theme.color(Color.Window),
                         self.width as float, self.height as float)
+    }
+
+    // What the window shows that won't survive translation (MYLA-1641):
+    // text that is no message, text cut or clipped, elements outside the
+    // window. Run it in the pseudo-locale, `.locale("qps")`, whose words are
+    // longer and bracketed.
+    fun language_audit(var self) -> [Finding] {
+        self.fresh()
+        return language_audit_of(self.rt.nodes, semantics_of(self.rt.nodes, self.rt.ui), self.face,
+                                 self.width as float, self.height as float)
     }
 
     // What was said to assistive technology so far, in order (MYLA-1581):

@@ -207,6 +207,7 @@ pub view fields_view(t: Task, s: Settings, in_use: [str], editable: bool, write:
                 }
             }
             .id("title")
+            .verbatim()
             .tooltip(msg.edit_title())
     }
 
@@ -268,12 +269,16 @@ fun chip_mark(s: ui.ButtonState) -> View {
 // A row of a name and its value.
 fun field<L: ui.Labelled>(name: L, value: View) -> View {
     return hstack(spacing: 8, alignment: .Center) {
-        text(name)
+        // 64 points, or as wide as the name is in a longer language
+        // (MYLA-1641: the language audit found the pseudo-locale's cut)
+        ui.with_env((e) => text(name)
             .font(.Caption)
             .foreground(.SecondaryText)
-            .frame(width: 64, alignment: .Leading)
+            .frame(width: e.text_width(e.text_of(name), .Caption).max(64), alignment: .Leading))
+        // a field's value is the task's: data
         value
             .font(.Callout)
+            .verbatim()
         spacer()
     }
 }

@@ -100,7 +100,8 @@ view hits_view(hits: [Hit], open: (str) -> Action) {
             .row_height(hit_height(e))
             // not `$picked`: the list shows `sel`, which falls back to the best
             .selection(Binding { value: sel, set: (k: str) => action { picked = k } })
-            .id("search-hits"))
+            .id("search-hits")
+            .verbatim())
             .shortcut("down") { picked = stepped(hits, sel, 1) }
             .shortcut("up") { picked = stepped(hits, sel, -1) }
             .shortcut("enter", open(sel))

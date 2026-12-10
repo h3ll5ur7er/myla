@@ -93,6 +93,8 @@ pub fun tree_view(t: State, open: (str) -> Action, expand: ([str]) -> Action) ->
         .selection(Binding { value: t.selected, set: open })
         .expansion(Binding { value: t.expanded, set: expand })
         .id("wiki-tree")
+        // the pages' titles: data
+        .verbatim()
 }
 
 
