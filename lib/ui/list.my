@@ -17,7 +17,7 @@ import std.list as list_m
 from std.window import Key
 from .geometry import Rect, Size, Proposal, Alignment, INFINITY, rect, size, num
 from .theme import Color
-from .view import View, Kind, Env, Role, Action, view_of, zstack, hstack, vstack, empty
+from .view import View, Kind, Env, Role, Action, view_of, zstack, hstack, vstack, empty, AccessState, state_bit, no_access
 from .binding import Binding
 from .layout import Engine, Node, Op, Outline, Handler
 from .element import Matcher, flatten
@@ -359,8 +359,28 @@ impl Engine {
         n.tag = "row"
         n.role = Role.Row
         n.handler = Handler.Row(RowInfo { list: eid, index: i })
+        // its place among the list's rows, built or not (D360), and
+        // selected as a state (MYLA-1580)
+        var a = n.access.unwrap_or(no_access())
+        a.index = i + 1
+        a.count = spec.count
+        if let Some(t) = spec.tree {
+            if let Some(rows) = t.rows {
+                // a tree's row: its level (from 1), open or closed
+                if i < rows.count {
+                    a.level = rows.depth_at(i) + 1
+                }
+                if i < rows.count && rows.has_kids(i) {
+                    n.states = n.states | state_bit(AccessState.Expandable)
+                    if t.open.contains(key) {
+                        n.states = n.states | state_bit(AccessState.Expanded)
+                    }
+                }
+            }
+        }
+        n.access = Some(a)
         if spec.selected.contains(key) {
-            n.value = if n.value == "dragging" { "selected, dragging" } else { "selected" }
+            n.states = n.states | state_bit(AccessState.Selected)
             n.pre = [Op.Fill(outline(n.rect), mark)].concat(n.pre)
         }
         if spec.separators && i < spec.count - 1 {

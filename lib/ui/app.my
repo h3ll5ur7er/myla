@@ -14,7 +14,7 @@ from std.task import Group, TaskId
 from std.window import Window, Event, Waker, FrameColors
 from std.image import Image8
 from .theme import Theme, Color, light
-from .view import View, Action, Env, env_for, empty
+from .view import View, Action, Env, Live, Announcement, env_for, empty
 from .fonts import Typeface, typeface, carried
 from .element import Element, matcher, no_element
 from .layout import Node, Engine, engine, NEVER
@@ -27,6 +27,7 @@ from std.json import Json
 from .scroll import Blit, scroll_damage, scroll_world
 import .automation as automation
 import .record as record
+from .access import AccessHub, AccessPort, no_hub, bridges_off
 
 // What reaches the UI task: a message, or the end of a job (internal).
 pub enum Input<M> {
@@ -36,17 +37,21 @@ pub enum Input<M> {
 
 // Work `update` asks for: an async closure run as a task of its own. A job
 // with a key cancels the running job of that key first (the latest wins).
+// A job that says something (`cx.announce`, internal: `say`, `live`)
+// runs nothing: what it says is announced when `update` returns it.
 pub struct Job {
     key: str,
     run: async () -> (),
+    priv say: str,
+    priv live: Live,
 }
 
 pub fun job(f: async () -> ()) -> Job {
-    return Job { key: "", run: f }
+    return Job { key: "", run: f, say: "", live: Live.Off }
 }
 
 pub fun keyed_job(key: str, f: async () -> ()) -> Job {
-    return Job { key: key, run: f }
+    return Job { key: key, run: f, say: "", live: Live.Off }
 }
 
 // A way back to the UI task for a job, a task or an actor: `await
@@ -115,6 +120,15 @@ impl<M, D> Context<M, D> {
         } } }
     }
 
+    // `text` said by a screen reader, though nothing on screen shows it
+    // (MYLA-1581): "Saved", "3 results". Returned from `update`, it is
+    // announced as `update` returns, politely (when the screen reader is
+    // done speaking) or at once (`.Assertive`). A text that is on screen
+    // and changes is better a live region (`.live()`).
+    fun announce(self, text: str, how: Live = Live.Polite) -> Job {
+        return Job { key: "", run: async () => {}, say: text, live: if how == Live.Off { Live.Polite } else { how } }
+    }
+
     // A job that runs `f` and posts the message `to` makes of its result.
     fun perform<T>(self, f: async () -> T, to: (T) -> M) -> Job {
         let post = self.poster()
@@ -174,11 +188,14 @@ pub struct Options {
     // the system's frame left as it is (`system_frame()`), not tinted with
     // the theme (MYLA-1432)
     system_frame: bool,
+    // accessibility bridges the loop starts (`bridge`, MYLA-1583), and
+    // whether each listens from the first frame
+    priv bridges: [(async (AccessPort) -> (), bool)],
 }
 
 pub fun options() -> Options {
     return Options { title: "Myla", width: 480, height: 320, theme: light(), face: None, bold_face: None, font_path: "",
-                     family: None, system_frame: false }
+                     family: None, system_frame: false, bridges: [] }
 }
 
 impl Options {
@@ -226,6 +243,20 @@ impl Options {
     fun system_frame(self, yes: bool = true) -> Options {
         var o = self
         o.system_frame = yes
+        return o
+    }
+
+    // An accessibility bridge (MYLA-1583, D450): `f` runs as a task of the
+    // run's group with its port to the loop, from the loop's start until
+    // the window closes; it asks for snapshots with `port.listen()` while it
+    // has a client, reads them with `port.next()`, and sends actions with
+    // `port.act(eid, a)`. With `listening`, it is sent updates from the
+    // first frame without asking (D456: a browser's mirror must exist
+    // before a screen reader looks). `MYLA_UI_ACCESSIBILITY=off` starts
+    // none.
+    fun bridge(self, f: async (AccessPort) -> (), listening: bool = false) -> Options {
+        var o = self
+        o.bridges.push((f, listening))
         return o
     }
 
@@ -344,6 +375,18 @@ pub struct Runtime<S, M, D> {
     priv title: Option<(S) -> str>,
     // the window's frame in the theme's colours (MYLA-1432)
     priv tint: bool,
+    // what is said to assistive technology (MYLA-1581), kept only while
+    // something hears it (`hearing`: the test driver, a bridge): the
+    // announcements, and the live regions' texts of the last frame
+    priv hearing: bool,
+    priv said: [Announcement],
+    priv lives: [int: (Live, str)],
+    // the bridges (MYLA-1583): their ports, what was sent them; the
+    // bridges to start with the loop (`Options.bridge`); whether what is
+    // said is kept after it is sent (the test driver's log)
+    priv hub: AccessHub,
+    priv bridges: [(async (AccessPort) -> (), bool)],
+    priv keep_said: bool,
 }
 
 // A runtime for `model` with `deps`, in a window of `width` by `height`
@@ -360,7 +403,8 @@ pub fun runtime_with<S: Model<M, D>, M, D>(model: S, deps: D, theme: Theme, tf: 
                      have_body: false, element: no_element(), next_eid: 0, engine: engine(), nodes: [], ui: interaction(),
                      painter: painter_for(width, height, scale, tf, theme.color(Color.Window)), width: width, height: height,
                      model_dirty: true, look_dirty: true, full: true, damage: [], pending: [], running: [:], keyed: [:],
-                     next_job: 0, rebuilds: 0, bodies: 0, frames: 0, clock: 0i64, wake: NEVER, blits: [], title: None, tint: false }
+                     next_job: 0, rebuilds: 0, bodies: 0, frames: 0, clock: 0i64, wake: NEVER, blits: [], title: None, tint: false,
+                     hearing: false, said: [], lives: [:], hub: no_hub(), bridges: [], keep_said: false }
 }
 
 impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
@@ -379,7 +423,15 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
         var model = self.model
         let jobs = model.update(m, self.cx)
         self.model = model
-        self.pending.extend(jobs)
+        for j in jobs {
+            if j.say.len() > 0 {
+                if self.hearing {
+                    self.said.push(Announcement { text: j.say, live: j.live, eid: 0 })
+                }
+            } else {
+                self.pending.push(j)
+            }
+        }
         self.model_dirty = true
     }
 
@@ -627,6 +679,9 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
         }
         let old = self.nodes
         self.nodes = self.engine.nodes
+        if self.hearing && (self.engine.lives.len() > 0 || self.lives.len() > 0) {
+            self.hear_lives()
+        }
         if self.full {
             self.damage = [image.rect(0, 0, self.width, self.height)]
             self.blits = []
@@ -639,6 +694,21 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
         self.model_dirty = false
         self.look_dirty = false
         self.rebuilds += 1
+    }
+
+    // The live regions' texts compared with the last frame's: each that
+    // changed announced (one that appeared isn't: it was never said).
+    priv fun hear_lives(var self) {
+        var now: [int: (Live, str)] = [:]
+        for (eid, how, text) in self.engine.lives {
+            now[eid] = (how, text)
+            if let Some((_, was)) = self.lives.get(eid) {
+                if was != text && text.len() > 0 {
+                    self.said.push(Announcement { text: text, live: how, eid: eid })
+                }
+            }
+        }
+        self.lives = now
     }
 
     // The frame clock at `now` ns: what is drawn by it (a caret's blink, an
@@ -690,6 +760,7 @@ pub async fun run_on<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first:
     var w = win
     rt.cx.waker = Some(w.waker())
     rt.tint = !o.system_frame
+    rt.bridges = o.bridges
     for m in first {
         rt.apply(m)
     }
@@ -708,6 +779,15 @@ pub fun frame_colors_of(t: Theme) -> FrameColors {
     return FrameColors { dark: lum(bg) < lum(fg), caption: Some(t.color(Color.Surface)), text: Some(fg), border: Some(t.color(Color.Border)) }
 }
 
+// The task of the bridge `f` with its port. (Its body is a block: an
+// expression-bodied `async () => await f(port)` with a struct argument
+// isn't lowered natively, MYLA-1600.)
+fun bridge_task(f: async (AccessPort) -> (), port: AccessPort) -> async () -> () {
+    return async () => {
+        await f(port)
+    }
+}
+
 // The UI task's loop in the group `g`.
 async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g: Group<()>) -> (S, Window) {
     var rt = start
@@ -719,6 +799,16 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
     // the session written as requests by query, when MYLA_UI_RECORD_REQUESTS
     // names a file (MYLA-1556)
     var scribe = record.scribe_from_env()
+    // the accessibility bridges, each a task with its port (MYLA-1583)
+    if !bridges_off() {
+        for b in rt.bridges {
+            let port = rt.bridge(Some(w.waker()))
+            if b.1 {
+                rt.listen_from_start()
+            }
+            let started = await g.spawn(bridge_task(b.0, port))
+        }
+    }
     await rt.start_jobs(g)
     while true {
         if rt.tint {
@@ -769,6 +859,10 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
                                 let shown = w.present(img, rs)
                             }
                         }
+                        if rt.hub_on() {
+                            // the tree after the frame, to the bridges
+                            await rt.publish(w.title())
+                        }
                     }
                     _ => {
                         // input at the frame clock's time: a double click
@@ -794,6 +888,18 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
         }
         let n = await rt.drain()
         await rt.start_jobs(g)
+        if rt.bridged() {
+            // the bridges' requests, after the inbox, as the automation
+            // server's (one comparison while there is no bridge)
+            await rt.serve_access()
+            let m = await rt.drain()
+            await rt.start_jobs(g)
+            if rt.hub_on() && !rt.dirty() {
+                // a bridge that just listens, or asked for a whole
+                // snapshot, gets one though no frame is due
+                await rt.publish(w.title())
+            }
+        }
         if auto.serving() {
             // the client's requests, after the inbox: each answered once the
             // frame that followed it is painted
@@ -841,6 +947,7 @@ pub async fun run_titled<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, fi
     w.set_title(title(rt.model))
     rt.cx.waker = Some(w.waker())
     rt.tint = !o.system_frame
+    rt.bridges = o.bridges
     for m in first {
         rt.apply(m)
     }

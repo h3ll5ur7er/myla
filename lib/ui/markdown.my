@@ -888,7 +888,7 @@ impl Page {
     fun block(self, b: Block, row: int, n: int) -> View {
         match b {
             Heading(level, xs) => {
-                let v = self.para(spans_of(xs, true, false, false, Some(heading_font(level))), row, n)
+                let v = self.para(spans_of(xs, true, false, false, Some(heading_font(level))), row, n).accessibility_heading(level)
                 if level <= 2 {
                     return vstack(spacing: 4, alignment: .Leading) {
                         v

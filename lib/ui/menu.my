@@ -13,7 +13,7 @@
 from std.window import Key
 from .geometry import Rect, Point, Proposal, Size, size, rect, point, INFINITY
 from .theme import Color
-from .view import View, Kind, Env, Role, Action, view_of, vstack, hstack, text, spacer, empty, divider, button_view, no_action, with_env
+from .view import View, Kind, Env, Role, Action, view_of, vstack, hstack, text, spacer, empty, divider, button_view, no_action, with_env, AccessState, state_bit
 from .layout import Engine, Op, Handler
 from .element import Matcher
 from .events import Interaction, EditPort, EditCommand, edit_bit, edit_action
@@ -319,6 +319,14 @@ impl Engine {
                     self.overlay.next_contexts.push((v.eid, anchor_index))
                 } else if kids.len() > 0 {
                     self.overlay.next_triggers[kids[0].eid] = v.eid
+                    // its button opens and closes it (MYLA-1580)
+                    if anchor_index < self.nodes.len() {
+                        var bits = state_bit(AccessState.Expandable)
+                        if kids.len() > 1 {
+                            bits = bits | state_bit(AccessState.Expanded)
+                        }
+                        self.nodes[anchor_index].states = self.nodes[anchor_index].states | bits
+                    }
                 }
                 // a closed menu's items' shortcuts; a context menu's only
                 // while the focus is in its anchor
@@ -347,7 +355,7 @@ impl Engine {
                 for kid in kids {
                     self.place(kid, e, r, index, depth + 1, clip)
                 }
-                return part(Role.MenuItem, s.title, if s.checked { "checked" } else { "" }, Handler.Tap(s.action), true)
+                return part(Role.MenuItem, s.title, "", Handler.Tap(s.action), true).with_state(AccessState.Checked, s.checked)
             }
             Glyph(g) => {
                 var out = part(Role.Shape, "", "", Handler.Inert, false)

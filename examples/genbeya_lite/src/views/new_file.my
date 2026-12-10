@@ -94,12 +94,18 @@ pub view dialog_view(d: Dialog, create: (NewTask) -> Action, cancel: Action) {
             if task {
                 row("Type", picker("", Binding { value: shown_value(form.type), set: (x: str) => action { form.type = written_value(x) } }, ["none"].concat(d.types), (s) => s)
                     .picker_style(menu_picker)
+                    // its name is the text beside it, which a screen reader doesn't join to it
+                    .accessibility_label("Type")
                     .id("new-type"))
                 row("Priority", picker("", Binding { value: shown_value(form.priority), set: (p: str) => action { form.priority = written_value(p) } }, ["none"].concat(PRIORITIES.split(",")), (s) => s)
                     .picker_style(menu_picker)
+                    // its name is the text beside it, which a screen reader doesn't join to it
+                    .accessibility_label("Priority")
                     .id("new-priority"))
                 row("Epic", picker("", Binding { value: if form.epic.len() > 0 { form.epic } else { "(no epic)" }, set: (e: str) => action { form.epic = if e == "(no epic)" { "" } else { e } } }, ["(no epic)"].concat(d.epics), (s) => s)
                     .picker_style(menu_picker)
+                    // its name is the text beside it, which a screen reader doesn't join to it
+                    .accessibility_label("Epic")
                     .id("new-epic"))
             }
             if d.error.len() > 0 {

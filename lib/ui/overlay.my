@@ -38,7 +38,7 @@
 from std.window import Event, Key, Button, Modifiers
 from .geometry import Size, Point, Rect, Proposal, rect, size, point
 from .theme import Color
-from .view import View, Kind, Env, Role, Action, ButtonState, view_of, vstack, hstack, text, spacer, button, no_action, prominent, with_env
+from .view import View, Kind, Env, Role, Action, ButtonState, view_of, vstack, hstack, text, spacer, button, no_action, prominent, with_env, AccessState, state_bit
 from .binding import Binding
 from .layout import Engine, Node, Op, Outline, Handler
 from .element import Matcher, matcher, no_marks, no_element
@@ -562,7 +562,7 @@ impl Engine {
                 self.nodes.push(Node { eid: -p.eid, parent: -1, depth: 0, end: start, tag: "scrim", rect: window, clip: window,
                                        pre: [Op.Fill(Outline { rect: window, radius: 0.0, oval: false }, p.env.theme.color(Color.Shadow))],
                                        post: [], role: Role.Group, label: "", value: "", id: "", handler: Handler.Inert,
-                                       disabled: false, hidden: true, focusable: false })
+                                       disabled: false, hidden: true, focusable: false, states: 0, access: None })
             }
             let top = self.nodes.len()
             let most = size((w - 2.0 * MARGIN).max(0.0), (h - 2.0 * MARGIN).max(0.0))
@@ -581,6 +581,10 @@ impl Engine {
             self.overlay.placing = -1
             self.nodes[top].role = role_of(p.kind)
             self.nodes[top].tag = kind_name(p.kind)
+            if p.modal {
+                // what is under it inert, to assistive technology too
+                self.nodes[top].states = self.nodes[top].states | state_bit(AccessState.Modal)
+            }
             let end = self.nodes.len() - 1
             var eids: [int] = []
             for i in top..end + 1 {

@@ -179,7 +179,10 @@ The rest of `Semantic`:
 
 ### What the semantic tree is missing
 
-Read from `Semantic`, `Node`, `semantics_with` and the controls on 2026-12-09. Each gap is a field or a modifier in lib/ui, none a language change:
+Read from `Semantic`, `Node`, `semantics_with` and the controls on 2026-12-09. Each gap is a field or a modifier in lib/ui, none a language change.
+
+> [!NOTE]
+> **Status, 2026-12-10** (lane A1, [[MYLA-1580]] to [[MYLA-1583]]). Closed: 1 (identity: `Semantic.eid` and `parent`), 2 (states as states; `required`, `invalid` and `visited` stay out: no lib/ui feature sets them; a picker's segments aren't marked selected), 3 (`.accessibility_label`, `.accessibility_hint`, `.accessibility_hidden`; a field's label, else its placeholder), 4 (`range`), 8 (`.live`, `cx.announce`), 11 (the snapshot's diff), 12 (actions by name, done by `Runtime.perform`; custom actions later). Partly: 5 (the selection in characters, no character or line boxes yet), 6 (heading levels, a row's index and count, a tree's row's level, scroll into view; no grid or table structure), 9 (the window is the root, `parent` 0, its title in the snapshot; a dialog's layer `modal`). Open: 7 (relations, later as planned) and 10 (the window's place on the screen, [[MYLA-1590]]).
 
 1. **Identity.** A bridge names elements across frames (AT-SPI object paths, UIA runtime ids, the mirror's elements, MSAA child ids): `Node.eid` is stable (D353) but `Semantic` doesn't carry it; its `priv node` is an index valid for one frame. Needed: a public `eid`, and the parent's (today only `depth`, from which the structure is rebuilt by order).
 2. **States in words.** A toggle's state is its `value` `"on"`/`"off"` ([[lib/ui/layout.my#L686-L690]]), a tab's `"selected"` ([[lib/ui/containers.my#L584-L590]]). Needed as states: `checked` (and mixed), `selected` (rows, tabs, picker segments), `expanded`/`collapsed` (a tree's rows, a disclosure, a menu's trigger), `focusable` (on `Node`, not on `Semantic`), `editable` and `read_only`, `multi_line`, `secure`, `modal` (a dialog's layer), `busy` (an indeterminate progress), `required`, `invalid`, `visited`.
@@ -347,7 +350,7 @@ About 10 to 12 rounds of work to step 5: steps 1 and 2 two rounds, step 3 a lane
 
 ## Proposed decisions
 
-Accepted by the owner on 2026-12-10 and recorded in [[Project/Decisions]]. The owner has no screen reader to check with, so the manual check of D458 ([[MYLA-1592]]) waits for someone who has; the bridges are built and tested against each platform's tree meanwhile.
+Accepted by the owner on 2026-12-10 and recorded in [[Project/Decisions]]. Steps 1 and 2 of the order were built the same day ([[MYLA-1580]] to [[MYLA-1583]], [[Architecture/UI#accessibility]]); the status of each gap is under [[#what-the-semantic-tree-is-missing]]. The owner has no screen reader to check with, so the manual check of D458 ([[MYLA-1592]]) waits for someone who has; the bridges are built and tested against each platform's tree meanwhile.
 
 | # | Decision | Rationale |
 | --- | --- | --- |

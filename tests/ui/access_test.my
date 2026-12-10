@@ -1,0 +1,314 @@
+// The semantic tree for assistive technology (MYLA-1580, D451): element
+// numbers stable across frames and parents, states as states (not words in
+// the value), ranges, a heading's level, a row's place in its list, the
+// actions an element offers by name, a text's selection in characters, and
+// the automation protocol's JSON form of all of it. Trees and numbers, on
+// both runners.
+
+import std.test as t
+from std.window import Key, Event
+import ui
+import ui.host as host
+from ui import by, Model, Context, Job, View, Role, AccessState, AccessAction, ValueRange, Semantic, vstack, hstack, text, button, toggle, text_field, secure_field, slider, menu_button, item, markdown, text_editor, tree, list
+from .containers_model import files_app, tabs_app
+
+enum Msg { Add, Flip(bool), Name(str), Secret(str), Level(float), Note(str), Ask(bool), Did }
+
+struct Form {
+    n: int,
+    on: bool,
+    name: str,
+    secret: str,
+    level: float,
+    note: str,
+    asking: bool,
+}
+
+impl Model<Msg, ()> for Form {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Add => { self.n += 1 }
+            Flip(b) => { self.on = b }
+            Name(s) => { self.name = s }
+            Secret(s) => { self.secret = s }
+            Level(x) => { self.level = x }
+            Note(s) => { self.note = s }
+            Ask(b) => { self.asking = b }
+            Did => {}
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 6, alignment: .Leading) {
+            hstack {
+                text(f"{self.n}").id("count")
+                button("Add", cx.send(.Add)).id("add")
+            }
+            .id("row")
+            toggle("Wi-Fi", cx.bind(self.on, Msg.Flip)).id("wifi")
+            text_field("Name", cx.bind(self.name, Msg.Name)).id("name")
+            secure_field("Password", cx.bind(self.secret, Msg.Secret)).id("secret")
+            slider(cx.bind(self.level, Msg.Level), min: 0.0, max: 10.0).id("level")
+            text_editor(cx.bind(self.note, Msg.Note)).id("note").frame(height: 60)
+            text_editor(cx.bind("fixed", Msg.Note)).read_only().id("fixed").frame(height: 30)
+            menu_button("File") {
+                item("New", cx.send(.Did))
+            }
+            .id("file")
+            button("Ask", cx.send(.Ask(true)))
+                .id("ask")
+                .dialog(is_presented: cx.bind(self.asking, Msg.Ask)) {
+                    vstack {
+                        text("Sure?")
+                        button("Done", cx.send(.Ask(false))).id("done")
+                    }
+                }
+        }
+        .frame(max_width: ui.INFINITY, max_height: ui.INFINITY, alignment: .TopLeading)
+    }
+}
+
+fun form() -> ui.TestApp<Form, Msg, ()> {
+    return ui.test(Form { n: 0, on: false, name: "", secret: "", level: 2.5, note: "", asking: false }, ()).size(320, 400)
+}
+
+#test
+async fun an_element_keeps_its_number_across_frames() {
+    var a = form()
+    let add = a.find(by.id("add"))
+    let count = a.find(by.id("count"))
+    t.expect(add.eid > 0 && count.eid > 0 && add.eid != count.eid)
+    await a.press(by.id("add"))
+    await a.press(by.id("add"))
+    t.expect_eq(a.find(by.id("count")).label, "2")
+    // the text changed, the element is the same
+    t.expect_eq(a.find(by.id("count")).eid, count.eid)
+    t.expect_eq(a.find(by.id("add")).eid, add.eid)
+    // every element has a number of its own
+    var seen: [int: bool] = [:]
+    for s in a.nodes() {
+        t.expect(s.eid > 0 && !seen.contains(s.eid))
+        seen[s.eid] = true
+    }
+}
+
+#test
+async fun parents_are_element_numbers_and_the_window_is_the_root() {
+    var a = form()
+    let row = a.find(by.id("row"))
+    t.expect_eq(a.find(by.id("add")).parent, row.eid)
+    t.expect_eq(a.find(by.id("count")).parent, row.eid)
+    let ns = a.nodes()
+    // the root view is the window's child
+    t.expect_eq(ns[0].parent, 0)
+    t.expect_eq(row.parent, ns[0].eid)
+    // a layer is the window's child too
+    await a.press(by.id("ask"))
+    let d = a.find(by.role(Role.Dialog))
+    t.expect_eq(d.parent, 0)
+    t.expect(d.has(AccessState.Modal))
+    t.expect_eq(a.find(by.id("done")).parent, d.eid)
+}
+
+#test
+async fun states_are_states_not_words() {
+    var a = form()
+    let wifi = a.find(by.id("wifi"))
+    t.expect(!wifi.has(AccessState.Checked) && wifi.has(AccessState.Focusable))
+    t.expect_eq(wifi.value, "")
+    await a.press(by.id("wifi"))
+    t.expect(a.find(by.id("wifi")).has(AccessState.Checked))
+    t.expect(a.tree().contains("toggle \"Wi-Fi\" #wifi [checked, focused]"))
+    let name = a.find(by.id("name"))
+    t.expect(name.has(AccessState.Editable) && !name.has(AccessState.Secure) && !name.has(AccessState.MultiLine))
+    t.expect(a.find(by.id("secret")).has(AccessState.Secure))
+    let note = a.find(by.id("note"))
+    t.expect(note.has(AccessState.Editable) && note.has(AccessState.MultiLine) && !note.has(AccessState.ReadOnly))
+    let fixed = a.find(by.id("fixed"))
+    t.expect(fixed.has(AccessState.ReadOnly) && !fixed.has(AccessState.Editable))
+    // a menu's button opens and closes
+    let file = a.find(by.label("File"))
+    t.expect(file.has(AccessState.Expandable) && !file.has(AccessState.Expanded))
+    t.expect(file.can(AccessAction.ShowMenu) && file.can(AccessAction.Press))
+    await a.press(by.label("File"))
+    t.expect(a.find(by.label("File")).has(AccessState.Expanded))
+    t.expect_eq(a.find(by.role(Role.Menu)).parent, 0)
+    t.expect(!a.find(by.role(Role.Menu)).has(AccessState.Modal))
+}
+
+#test
+async fun a_slider_has_its_range_and_actions() {
+    var a = form()
+    let s = a.find(by.id("level"))
+    t.expect(s.range == Some(ValueRange { min: 0.0, max: 10.0, step: 0.5, now: 2.5 }))
+    t.expect_eq(s.actions().len(), 4)
+    t.expect(s.can(AccessAction.Increment) && s.can(AccessAction.Decrement) && s.can(AccessAction.SetValue) && s.can(AccessAction.Focus))
+    t.expect(a.find(by.id("name")).can(AccessAction.SetText))
+}
+
+#test
+async fun a_selection_is_in_characters_too() {
+    var a = form()
+    await a.type_into(by.id("name"), "añb")
+    await a.key(Key.Left)
+    let n = a.find(by.id("name"))
+    // the caret before the b: byte 3, character 2
+    t.expect_eq(f"{n.selection.0},{n.selection.1} {n.chars.0},{n.chars.1}", "3,3 2,2")
+    // a secure field's characters are its dots, a cluster each
+    await a.type_into(by.id("secret"), "e\u{301}x")
+    let sec = a.find(by.id("secret"))
+    t.expect_eq(f"{sec.selection.1} {sec.chars.1}", "4 2")
+    t.expect(n.chars == (2, 2))
+    await a.type_into(by.id("note"), "é")
+    await a.key(Key.Enter)
+    await a.send(Event.Text("ü"))
+    let e = a.find(by.id("note"))
+    t.expect_eq(f"{e.selection.0},{e.selection.1} {e.chars.0},{e.chars.1}", "5,5 3,3")
+}
+
+#test
+async fun tabs_and_a_trees_rows_say_where_they_are() {
+    var tb = tabs_app()
+    t.expect(tb.find(by.label("Board")).has(AccessState.Selected))
+    t.expect(!tb.find(by.label("Wiki")).has(AccessState.Selected))
+    t.expect(tb.find(by.role(Role.TabList)).can(AccessAction.Increment))
+    var f = files_app(false)
+    let rows = rows_of(f.nodes())
+    t.expect_eq(rows.len(), 3)
+    t.expect(rows[0].index == 1 && rows[0].count == 3 && rows[0].level == 1)
+    t.expect(rows[0].has(AccessState.Expandable) && !rows[0].has(AccessState.Expanded) && rows[0].can(AccessAction.Expand))
+    t.expect(!rows[2].has(AccessState.Expandable))
+    t.expect(f.tree().contains("[collapsed]"))
+    await f.press(by.label("docs"))
+    await f.key(Key.Right)
+    let open = rows_of(f.nodes())
+    t.expect_eq(open.len(), 5)
+    t.expect(open[0].has(AccessState.Expanded) && open[0].has(AccessState.Selected) && open[0].can(AccessAction.Collapse))
+    t.expect(open[1].level == 2 && open[1].index == 2 && open[1].count == 5)
+}
+
+// The rows of the semantic tree, in order.
+fun rows_of(ns: [Semantic]) -> [Semantic] {
+    return ns.filter((s) => s.role == Role.Row)
+}
+
+#test(3)[[0, 1, 2]]
+fun numbers(n: int) -> [int] {
+    var out: [int] = []
+    for i in 0..n {
+        out.push(i)
+    }
+    return out
+}
+
+struct Doc {
+    n: int,
+}
+
+impl Model<Msg, ()> for Doc {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 4) {
+            markdown("# Title\n\nSome text.\n\n### Part\n\nMore.").id("page").frame(width: 300, height: 160)
+            list(numbers(self.n), (i) => i) { (i) => text(f"Item {i}") }.row_height(20).id("items").frame(width: 300, height: 100)
+        }
+    }
+}
+
+#test
+async fun headings_have_levels_and_a_lazy_lists_rows_their_place() {
+    var a = ui.test(Doc { n: 1000 }, ()).size(320, 280)
+    t.expect_eq(a.find(by.label("Title")).level, 1)
+    t.expect_eq(a.find(by.label("Part")).level, 3)
+    t.expect_eq(a.find(by.label("Some text.")).level, 0)
+    // the rows built are a few of the thousand; each knows where it is
+    let rows = rows_of(a.nodes())
+    t.expect(rows.len() < 20)
+    t.expect(rows[0].index == 1 && rows[0].count == 1000)
+    t.expect(rows[1].index == 2 && rows[1].count == 1000)
+    t.expect(rows[0].can(AccessAction.Select) && rows[0].can(AccessAction.ScrollIntoView))
+    t.expect(!a.find(by.id("items")).can(AccessAction.ScrollIntoView))
+}
+
+// Two elements alike in every public field, their states and actions.
+fun same(a: Semantic, b: Semantic) -> bool {
+    return a.role == b.role && a.tag == b.tag && a.label == b.label && a.value == b.value && a.id == b.id && a.rect == b.rect
+        && a.depth == b.depth && a.disabled == b.disabled && a.focused == b.focused && a.pressed == b.pressed
+        && a.hovered == b.hovered && a.selection == b.selection && a.selected == b.selected && a.eid == b.eid
+        && a.parent == b.parent && a.range == b.range && a.level == b.level && a.index == b.index && a.count == b.count
+        && a.hint == b.hint && a.live == b.live && a.chars == b.chars && a.states() == b.states() && a.actions() == b.actions()
+}
+
+#test
+async fun the_protocols_json_carries_it_all() {
+    var a = form()
+    await a.type_into(by.id("name"), "añb")
+    await a.press(by.id("wifi"))
+    var d = ui.test(Doc { n: 50 }, ()).size(320, 280)
+    var f = files_app(false)
+    await f.press(by.label("docs"))
+    await f.key(Key.Right)
+    for ns in [a.nodes(), d.nodes(), f.nodes()] {
+        let back = host.nodes_of(host.nodes_json(ns)).expect("the tree read back")
+        t.expect_eq(back.len(), ns.len())
+        for i in 0..ns.len() {
+            t.expect(same(ns[i], back[i]))
+        }
+    }
+}
+
+#test
+async fun actions_are_done_by_name_without_a_pointer() {
+    var a = form()
+    await a.act(by.id("add"), AccessAction.Press)
+    t.expect_eq(a.model().n, 1)
+    // nothing was pressed or hovered: no pointer moved
+    t.expect(!a.find(by.id("add")).pressed && !a.find(by.id("add")).hovered)
+    await a.act(by.id("wifi"), AccessAction.Toggle)
+    t.expect(a.model().on)
+    await a.act(by.id("level"), AccessAction.Increment)
+    t.expect_eq(a.model().level, 3.0)
+    t.expect(a.find(by.id("level")).focused)
+    await a.act(by.id("level"), AccessAction.Decrement)
+    await a.act(by.id("level"), AccessAction.Decrement)
+    t.expect_eq(a.model().level, 2.0)
+    await a.act(by.id("level"), AccessAction.SetValue, "12")
+    t.expect_eq(a.model().level, 10.0)
+    await a.act(by.id("name"), AccessAction.SetText, "Ada")
+    t.expect_eq(a.model().name, "Ada")
+    t.expect_eq(a.find(by.id("name")).value, "Ada")
+    await a.act(by.id("secret"), AccessAction.Focus)
+    t.expect(a.find(by.id("secret")).focused)
+    await a.act(by.label("File"), AccessAction.ShowMenu)
+    t.expect(a.exists(by.role(Role.Menu)))
+    // the menu opened by the keys: its first item focused
+    t.expect(a.find(by.label("New")).focused)
+}
+
+#test
+async fun a_trees_rows_expand_and_a_lists_rows_are_selected_and_scrolled_to() {
+    var f = files_app(false)
+    await f.act(by.label("/docs"), AccessAction.Expand)
+    t.expect_eq(rows_of(f.nodes()).len(), 5)
+    await f.act(by.label("/docs"), AccessAction.Collapse)
+    t.expect_eq(rows_of(f.nodes()).len(), 3)
+    // a row by its number, as a bridge names it
+    let first = rows_of(f.nodes())[0]
+    t.expect_eq(await f.rt.perform(first.eid, AccessAction.Select), "")
+    await f.settle()
+    t.expect_eq(f.model().selected, "/docs")
+    t.expect(rows_of(f.nodes())[0].has(AccessState.Selected))
+    t.expect_eq(await f.rt.perform(first.eid, AccessAction.Toggle), f"element {first.eid} can't toggle")
+    t.expect_eq(await f.rt.perform(999999, AccessAction.Press), "no element 999999")
+    var d = ui.test(Doc { n: 1000 }, ()).size(320, 280)
+    let rows = rows_of(d.nodes())
+    let below = d.find(by.text(f"Item {rows.len() - 1}"))
+    t.expect(below.rect.y > d.find(by.id("items")).rect.max_y())
+    await d.act(by.text(f"Item {rows.len() - 1}"), AccessAction.ScrollIntoView)
+    let now = d.find(by.text(f"Item {rows.len() - 1}"))
+    t.expect(now.rect.max_y() <= d.find(by.id("items")).rect.max_y())
+}

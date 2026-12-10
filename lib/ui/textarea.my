@@ -35,7 +35,7 @@ import std.list as list_m
 from std.window import Event, Key, Button, Modifiers, Cursor
 from .geometry import Rect, Size, Proposal, rect, size, num
 from .theme import Color, Theme
-from .view import View, Kind, Env, Action, Role, view_of, zstack
+from .view import View, Kind, Env, Action, Role, view_of, zstack, AccessState, state_bit
 from .binding import Binding
 from .layout import Engine, Node, Op, Outline, TextRun, Handler, bitmap_scale
 from .element import Matcher
@@ -605,6 +605,29 @@ impl AreaState {
             n += self.lines[i].len() + 1
         }
         return n + p.at
+    }
+
+    // The offset of `p` in the text joined in characters (code points), as
+    // AT-SPI counts (MYLA-1580): the lines before it read once.
+    priv fun char_offset_of(self, p: Pos) -> int {
+        var n = 0
+        for i in 0..p.line.min(self.lines.len()) {
+            for c in self.lines[i] {
+                n += 1
+            }
+            n += 1
+        }
+        if p.line < self.lines.len() {
+            for c in self.lines[p.line][:p.at.clamp(0, self.lines[p.line].len())] {
+                n += 1
+            }
+        }
+        return n
+    }
+
+    // The anchor and the caret in characters.
+    priv fun char_selection(self) -> (int, int) {
+        return (self.char_offset_of(self.anchor), self.char_offset_of(self.caret))
     }
 
     // The selection's ends, first first.
@@ -1273,10 +1296,12 @@ pub struct AreaPlaced {
     priv value: str,
     priv handler: Handler,
     priv focusable: bool,
+    // the states the layout knows (`state_bit`s, MYLA-1580)
+    priv states: int,
 }
 
 fun inert(role: Role) -> AreaPlaced {
-    return AreaPlaced { pre: [], post: [], role: role, label: "", value: "", handler: Handler.Inert, focusable: false }
+    return AreaPlaced { pre: [], post: [], role: role, label: "", value: "", handler: Handler.Inert, focusable: false, states: 0 }
 }
 
 fun offer(p: Option<float>, fallback: float) -> float {
@@ -1453,7 +1478,8 @@ impl Engine {
         self.scroll.text.areas[whole] = st
         return AreaPlaced { pre: [Op.PushClip(Outline { rect: r, radius: 0.0, oval: false })], post: self.bars(eid, ss, true, e, inner),
                             role: Role.TextArea, label: spec.placeholder, value: bounded(st.lines),
-                            handler: Handler.Scroller(ScrollInfo { eid: eid, x: ss.x, y: ss.y, axes: axes, view: r }), focusable: !e.disabled }
+                            handler: Handler.Scroller(ScrollInfo { eid: eid, x: ss.x, y: ss.y, axes: axes, view: r }), focusable: !e.disabled,
+                            states: state_bit(AccessState.MultiLine) | state_bit(if spec.read_only { AccessState.ReadOnly } else { AccessState.Editable }) }
     }
 }
 

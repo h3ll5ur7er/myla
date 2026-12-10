@@ -129,7 +129,7 @@ async fun only_the_selected_tab_is_built() {
     t.expect(!app.exists(by.text("Home page")))
     let tree = app.tree()
     t.expect(tree.contains("tablist = \"Board\""))
-    t.expect(tree.contains("tab \"Board\" = \"selected\""))
+    t.expect(tree.contains("tab \"Board\" [selected]"))
     t.expect(tree.contains("tab \"Wiki\""))
     await app.press(by.label("Wiki"))
     t.expect(app.model().page == Page.Wiki)
@@ -172,7 +172,7 @@ fun rows(a: ui.TestApp<Files, FMsg, ()>) -> int {
 async fun a_tree_shows_its_roots_and_expands_by_its_marks() {
     var app = files_app(false)
     t.expect_eq(rows(app), 3)
-    t.expect(app.tree().contains("disclosure \"/docs\" = \"collapsed\""))
+    t.expect(app.tree().contains("disclosure \"/docs\" [collapsed]"))
     // a leaf has no mark
     t.expect(!app.tree().contains("disclosure \"README\""))
     await app.press(by.label("/docs"))

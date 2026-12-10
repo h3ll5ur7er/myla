@@ -19,6 +19,7 @@ from ui.controls import toggle, text_field
 from ui.theme import Font, Color
 from ui.preview import Preview, preview
 from ui.test import test as driver
+import ui
 import ui.by as by
 
 #derive(Eq)
@@ -187,6 +188,17 @@ async fun dragging_a_row_reorders() {
     await app.drag(by.label("Write the UI guide"), by.label("Buy pears"))
     assert(app.model().items[0].title == "Write the UI guide")
     assert(app.model().items[1].title == "Buy pears")
+}
+
+// The window passes the accessibility audit (MYLA-1582): every control
+// named, text at its contrast, targets big enough, Tab in reading order.
+#test
+async fun passes_the_accessibility_audit() {
+    for th in [ui.light(), ui.dark()] {
+        var app = driver(todo(), ()).size(400, 300).theme(th)
+        let found = ui.findings_text(app.audit())
+        assert(found == "", found)
+    }
 }
 
 #main

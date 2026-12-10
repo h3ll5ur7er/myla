@@ -8,7 +8,7 @@
 import std.test as t
 from std.window import Event, Key, Button, Modifiers, modifiers, no_modifiers
 import ui
-from ui import by, Model, Context, Job, View, TestApp, Role, vstack, text, rich_text, span, markdown
+from ui import by, Model, Context, Job, View, TestApp, Role, AccessState, vstack, text, rich_text, span, markdown
 from ui.layout import Op
 from ui.view import env
 from ui.theme import light
@@ -72,8 +72,8 @@ async fun tab_reaches_each_link_and_enter_fires_it() {
 #test
 async fun a_task_box_ticks_with_its_line() {
     var a = page(SAMPLE)
-    t.expect_eq(a.find(by.label("write the tests")).value, "off")
-    t.expect_eq(a.find(by.label("see them fail")).value, "on")
+    t.expect(!a.find(by.label("write the tests")).has(AccessState.Checked))
+    t.expect(a.find(by.label("see them fail")).has(AccessState.Checked))
     await a.press(by.label("see them fail"))
     await a.press(by.label("write the tests"))
     t.expect(a.model().ticked == [6, 5])

@@ -69,12 +69,28 @@ An action's query must match exactly one element; otherwise the answer is an err
 | `{"advance": 250}` | The frame clock moved on by 250 ms: a headless window's virtual clock at once; a real window's by waiting that long | `{"ok": true}` |
 | `{"screenshot": true}` | | Protocol 1's `frame` of the whole window: `{"frame": {"width", "height", "scale", "x": 0, "y": 0, "w", "h", "png"}}`, the PNG in base64, pixels |
 | `{"windows": true}` | | `{"windows": [W]}`: lib/ui has one window a run |
+| `{"audit": true}` | The accessibility audit of the window now, as `TestApp.audit()` ([[MYLA-1582]]) | `{"audit": [{"rule", "query", "eid", "kind", "x", "y", "w", "h", "detail"}, …]}` (none: `[]`) |
 | `{"close": true}` (or protocol 1's `{"quit": true}`) | The window closed as its user closes it: the run ends, the program goes on after it | `{"ok": true}` |
 | Protocol 1's lines: `{"key": "Tab", "mods": "ctrl+shift", "down": true}`, `{"text": "abc"}`, `{"pointer": "down", "x": 10, "y": 20, "button": "left"}`, `{"scroll": {"x", "y", "dx", "dy"}}`, `{"resize": {"width", "height", "scale"}}`, `{"theme": "dark"}`, `{"redraw": true}` | As in protocol 1 (positions and sizes in points; a key without `down` is pressed and released); `resize` on a headless window only | `{"ok": true}` (`tree` as above) |
 
 Errors are `{"error": "why"}`, with `"tree"` (the tree as text, `TestApp.tree()`'s form) when a query is concerned: `{"error": "by.label(\"Nope\") matches 0 elements, not one", "tree": "vstack\n  text \"To do\"\n…"}`, `{"error": "not a request of protocol 2"}`, `{"error": "not JSON: …"}`, `{"error": "a real window is resized by its user"}`.
 
 An element `N` is protocol 1's (`role`: the tag `tree()` prints, `label`, `value`, `id`, `x`, `y`, `w`, `h` in points, `depth`, `disabled`, `focused`, `pressed`, `hovered`) with three more: `kind` (the `Role`'s name, as a query names it), `selection` (`[anchor, caret]`, byte offsets in the value; `[-1, -1]` for none) and `selected` (the text selected, its first 1,000 bytes).
+
+What assistive technology needs of an element ([[MYLA-1580]], D451) came later within protocol 2, as members a client that doesn't know them passes over (the protocol's number stays 2, and `ui.launch` reads an element without them as before: states from the four flags, no actions, element number 0):
+
+| Member | Is |
+| --- | --- |
+| `eid`, `parent` | The element's number, the same across frames while it lives, and its parent's (`0`: the window, the tree's root) |
+| `states` | Its states by name: `disabled`, `focused`, `pressed`, `hovered`, `focusable`, `checked`, `mixed`, `selected`, `expandable`, `expanded`, `editable`, `read-only`, `multi-line`, `secure`, `modal`, `busy`, `draggable`, `dragging` |
+| `actions` | What can be done to it without a pointer: `press`, `toggle`, `increment`, `decrement`, `expand`, `collapse`, `show-menu`, `scroll-into-view`, `set-value`, `set-text`, `focus`, `select` |
+| `chars` | `selection` in characters (code points) |
+| `range` | Only on a slider, a stepper and a progress bar: `{"min", "max", "step", "now"}` (a progress bar's step 0) |
+| `level` | Only on a heading (1 to 6) and a tree's row (its depth from 1) |
+| `index`, `count` | Only on a list's row: its place from 1 and the list's count, the rows not built included |
+| `hint`, `live` | Only when set: the description (`.accessibility_hint`), `polite` or `assertive` (`.live`) |
+
+A toggle's, a tab's, a row's, a menu item's, a disclosure mark's, an indeterminate progress bar's and a draggable's state is no longer a word in `value` (`"on"`, `"selected"`, `"busy"`, …): it is in `states`.
 
 A window `W` is `{"id": 0, "title", "width", "height" (points), "scale", "headless"}`.
 

@@ -331,7 +331,8 @@ class Protocol(unittest.TestCase):
             f.flush()
             answers = [json.loads(f.readline()) for _ in range(4)]
             self.assertEqual(answers[1], {"ok": True})
-            self.assertEqual(answers[2]["found"]["nodes"][0]["value"], "off")
+            # a toggle's state is a state, not a word in its value (MYLA-1580)
+            self.assertNotIn("checked", answers[2]["found"]["nodes"][0]["states"])
             self.assertEqual(answers[3], {"ok": True})
             f.close()
             sock.close()

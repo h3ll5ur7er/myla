@@ -41,6 +41,7 @@ from .host import commands_of, tree_line, nodes_json, frame_line
 from .preview import Command, scaled, pixels
 from .paint import painter_for
 from .theme import Color
+from .audit import audit_of, finding_json
 
 // The protocol's version, which `hello` says.
 pub const AUTOMATION_PROTOCOL: int = 2
@@ -263,6 +264,8 @@ enum Request {
     Advance(int)
     Screenshot
     Windows
+    // the accessibility audit (MYLA-1582)
+    Audit
     Close
     // a line that is no request: why
     Bad(str)
@@ -287,6 +290,7 @@ enum Incoming {
 #test("{\"advance\": 250}")[Request.Advance(250)]
 #test("{\"advance\": -1}")[Request.Bad("'advance' is a number of milliseconds from 0 to 3600000")]
 #test("{\"screenshot\": true}")[Request.Screenshot]
+#test("{\"audit\": true}")[Request.Audit]
 #test("{\"quit\": true}")[Request.Close]
 #test("{\"close\": true}")[Request.Close]
 #test("{\"tree\": true}")[Request.Old([Command.Tree])]
@@ -355,6 +359,9 @@ fun request_in(j: Json) -> Result<Request, str> {
     }
     if json.field(j, "windows").is_some() {
         return Ok(Request.Windows)
+    }
+    if json.field(j, "audit").is_some() {
+        return Ok(Request.Audit)
     }
     if json.field(j, "close").is_some() {
         return Ok(Request.Close)
@@ -738,6 +745,16 @@ async fun take<S: Model<M, D>, M, D>(start: Served<S, M, D>, r: Request, g: Grou
         Windows => {
             let line = json.to_string(json.obj([("windows", json.arr([window_json(st.rt.env.scale, st.win)]))]))
             await st.server.say(line)
+        }
+        Audit => {
+            let (s, ns) = nodes_now(st)
+            st = s
+            let k = st.rt.env.scale
+            var fs: [Json] = []
+            for f in audit_of(st.rt.nodes, ns, st.rt.env.theme.color(Color.Window), (st.rt.width as float) / k, (st.rt.height as float) / k) {
+                fs.push(finding_json(f))
+            }
+            await st.server.say(json.to_string(json.obj([("audit", json.arr(fs))])))
         }
         Find(q) => {
             let (s, ns) = nodes_now(st)

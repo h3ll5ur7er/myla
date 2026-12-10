@@ -6,7 +6,8 @@
 import std.test as t
 from std.window import Event, Key, Button, Modifiers, modifiers, no_modifiers
 import ui
-from ui import by, Model, Context, Job, View, Role, vstack, hstack, text, toggle, constant
+from ui.view import state_bit
+from ui import by, Model, Context, Job, View, Role, AccessState, vstack, hstack, text, toggle, constant
 from ui.element import Element
 from ui.list import list
 
@@ -190,7 +191,7 @@ async fun pressing_a_row_selects_it() {
     var app = app_of(shelf(100))
     await app.press(by.text("Item 2"))
     t.expect_eq(app.model().selected, "2")
-    t.expect_eq(app.tree(), "vstack\n  text \"Header\"\n  list = \"0,0\" #list [focused]\n    row\n      hstack\n        text \"Item 0\"\n    row\n      hstack\n        text \"Item 1\"\n    row = \"selected\"\n      hstack\n        text \"Item 2\"\n    row\n      hstack\n        text \"Item 3\"\n    row\n      hstack\n        text \"Item 4\"\n    row\n      hstack\n        text \"Item 5\"\n    row\n      hstack\n        text \"Item 6\"")
+    t.expect_eq(app.tree(), "vstack\n  text \"Header\"\n  list = \"0,0\" #list [focused]\n    row\n      hstack\n        text \"Item 0\"\n    row\n      hstack\n        text \"Item 1\"\n    row [selected]\n      hstack\n        text \"Item 2\"\n    row\n      hstack\n        text \"Item 3\"\n    row\n      hstack\n        text \"Item 4\"\n    row\n      hstack\n        text \"Item 5\"\n    row\n      hstack\n        text \"Item 6\"")
 }
 
 #test
@@ -259,7 +260,7 @@ fun separators_and_the_selected_look_are_drawn() {
     for n in app.rt.nodes {
         if n.role == Role.Row {
             lines += n.post.len()
-            if n.value == "selected" {
+            if n.states & state_bit(AccessState.Selected) != 0 {
                 marked += 1
                 t.expect(n.pre.len() > 0)
             }

@@ -23,6 +23,10 @@ from .events import Semantic, semantics_of, tree_text, slot_around, view_slot_ar
 from .local import state_path, json_field, json_with
 from .by import Query, matches
 from .shortcuts import conflicts
+from .view import AccessAction, Announcement
+import .access as access
+from .access import AccessPort
+from .audit import Finding, audit_of
 
 // The vendored test font, so pictures don't depend on the machine.
 pub const TEST_FONT: str = "tests/burn/data/images/fonts/MylaTestSans.ttf"
@@ -59,7 +63,11 @@ pub fun test_face() -> Option<font.Font> {
 // font).
 pub fun test<S: Model<M, D>, M, D>(model: S, deps: D) -> TestApp<S, M, D> {
     let face = test_face()
-    return TestApp { rt: runtime_with(model, deps, light(), typeface(face), 320, 240, 1.0), theme: light(), face: face,
+    var rt = runtime_with(model, deps, light(), typeface(face), 320, 240, 1.0)
+    // the driver hears what is announced (MYLA-1581) and keeps it
+    rt.hearing = true
+    rt.keep_said = true
+    return TestApp { rt: rt, theme: light(), face: face,
                      bold_face: None, width: 320, height: 240, scale: 1.0, clock_ms: 0i64, win: window.headless(1, 1, 1.0) }
 }
 
@@ -69,6 +77,8 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
         let px = ((self.width as float) * self.scale) as int
         let py = ((self.height as float) * self.scale) as int
         t.rt = runtime_with(self.rt.model, self.rt.cx.deps, self.theme, typeface(self.face, self.bold_face), px, py, self.scale)
+        t.rt.hearing = true
+        t.rt.keep_said = true
         return t
     }
 
@@ -149,6 +159,35 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
         await self.rt.event(e)
         await self.rt.clip_with(self.win)
         let n = await self.rt.drain()
+        await self.rt.publish("")
+    }
+
+    // A bridge's port to this app, listening (MYLA-1583): after each of
+    // the driver's steps that changed the tree (an event, `act`, `settle`,
+    // `advance`) an update comes on it, as the run's loop sends them after
+    // a frame; the actions the port asks for are done at `settle()`.
+    fun listen(var self) -> AccessPort {
+        let p = self.rt.bridge(None)
+        self.rt.listen_from_start()
+        return p
+    }
+
+    // The action `a` done to the element `q` as assistive technology does
+    // it, without a pointer (MYLA-1580): `.Press` fires a button, `.Toggle`
+    // flips a toggle, `.Increment` steps a slider, `.SetText` replaces a
+    // field's text with `text`, `.Expand` opens a tree's row, `.Focus`
+    // focuses, `.ScrollIntoView` scrolls it into view; then the messages
+    // its actions posted applied. A failure when the element doesn't offer
+    // `a` (`Semantic.can`).
+    async fun act(var self, q: Query, a: AccessAction, text: str = "") {
+        let s = self.find(q)
+        let why = await self.rt.perform(s.eid, a, text)
+        if why.len() > 0 {
+            stdtest.fail(f"{q}: {why}")
+        }
+        await self.rt.clip_with(self.win)
+        let n = await self.rt.drain()
+        await self.rt.publish("")
     }
 
     // A press and release of the pointer at the centre of the element `q`.
@@ -300,6 +339,27 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
         return self.find(q).selected
     }
 
+    // What an accessibility audit finds wrong with the window now
+    // (MYLA-1582, D457): controls and images without a name, text below
+    // its contrast (4.5:1, 3:1 from 24 points), targets under 24 by 24
+    // points too close to others, Tab going against the reading order.
+    // Each finding names its element by a query, its box and the rule;
+    // none is a window that passes.
+    fun audit(var self) -> [Finding] {
+        self.fresh()
+        return audit_of(self.rt.nodes, semantics_of(self.rt.nodes, self.rt.ui), self.theme.color(Color.Window),
+                        self.width as float, self.height as float)
+    }
+
+    // What was said to assistive technology so far, in order (MYLA-1581):
+    // `cx.announce`'s texts, and each live region's (`.live`) text that
+    // changed from one frame to the next (the tree rebuilt first, so a
+    // change just made is heard).
+    fun announcements(var self) -> [Announcement] {
+        self.fresh()
+        return self.rt.said
+    }
+
     // The whole text of rich text selected now (what a copy takes).
     fun rich_selection(var self) -> str {
         self.fresh()
@@ -393,10 +453,16 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
     // The jobs asked for run, and the messages they post applied, until no
     // job runs and the inbox is empty.
     async fun settle(var self) {
+        if self.rt.bridged() {
+            // a bridge's actions first, as the loop serves them
+            await self.rt.serve_access()
+            let n = await self.rt.drain()
+        }
         let rt = self.rt
         var done = await task.group(async (g: Group<()>) => await settle_in<S, M, D>(rt, g))
         done.keyed = [:]
         self.rt = done
+        await self.rt.publish("")
     }
 
     // The frame clock moved on by `ms`, a frame painted: a caret's blink
@@ -405,6 +471,13 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
         self.clock_ms += ms as int64
         self.rt.tick(self.clock_ms * 1000000i64)
         let f = self.rt.frame()
+    }
+
+    // `advance` and then an update to the bridges listening (the driver's
+    // `advance` isn't async, so a test that listens calls this).
+    async fun advance_and_publish(var self, ms: int) {
+        self.advance(ms)
+        await self.rt.publish("")
     }
 
     // The window's picture now, RGBA, at the scale.

@@ -15,7 +15,7 @@ import std.draw as draw
 from std.window import Key, Modifiers, Cursor
 from .geometry import Rect, Point, Proposal, Alignment, rect, size, Size, aligned, fractions, num
 from .theme import Color
-from .view import View, Kind, Mod, Env, Action, Role, ButtonState, no_action, view_of, toggle_of, field_of, slider_of, text, rectangle, rounded, capsule, circle, hstack, vstack, zstack, spacer, empty, with_env
+from .view import View, Kind, Mod, Env, Action, Role, ButtonState, AccessState, ValueRange, state_bit, no_action, view_of, toggle_of, field_of, slider_of, text, rectangle, rounded, capsule, circle, hstack, vstack, zstack, spacer, empty, with_env
 from .binding import Binding
 from .layout import Engine, Handler, Op
 from .element import Matcher
@@ -703,7 +703,9 @@ impl Matcher {
 // ---- layout ----------------------------------------------------------------
 
 // What placing a control gives the core's node: its role, label, value,
-// what it does with input, whether it takes focus, and its own drawing.
+// what it does with input, whether it takes focus, and its own drawing;
+// the states the layout knows (`state_bit`s) and a value's range
+// (MYLA-1580).
 pub struct Part {
     priv role: Role,
     priv label: str,
@@ -711,10 +713,33 @@ pub struct Part {
     priv handler: Handler,
     priv focusable: bool,
     priv ops: [Op],
+    priv states: int,
+    priv range: Option<ValueRange>,
 }
 
 pub fun part(role: Role, label: str, value: str, handler: Handler, focusable: bool) -> Part {
-    return Part { role: role, label: label, value: value, handler: handler, focusable: focusable, ops: [] }
+    return Part { role: role, label: label, value: value, handler: handler, focusable: focusable, ops: [], states: 0, range: None }
+}
+
+impl Part {
+    // The part with the states `s` too (`state_bit`s).
+    fun with_states(self, s: int) -> Part {
+        var p = self
+        p.states = p.states | s
+        return p
+    }
+
+    // The part's state `s` on when `on`.
+    fun with_state(self, s: AccessState, on: bool) -> Part {
+        return if on { self.with_states(state_bit(s)) } else { self }
+    }
+
+    // The part with the range `lo` to `hi`, stepped by `step`, at `now`.
+    fun with_range(self, lo: float, hi: float, step: float, now: float) -> Part {
+        var p = self
+        p.range = Some(ValueRange { min: lo, max: hi, step: step, now: now })
+        return p
+    }
 }
 
 fun offered(p: Option<float>, fallback: float) -> float {
@@ -868,7 +893,8 @@ impl Engine {
             Field(p, given, f, secure, look) => { return self.place_field(v.eid, p, given, f, secure, look, e, r, index, depth, clip) }
             Slider(x, lo, hi, f, look) => {
                 self.place_look(look, e, r, index, depth, clip)
-                return part(Role.Slider, "", num(x), Handler.Slide(x, lo, hi, f), true)
+                // the arrows move it a twentieth (events.my)
+                return part(Role.Slider, "", num(x), Handler.Slide(x, lo, hi, f), true).with_range(lo, hi, (hi - lo) / 20.0, x)
             }
             Control(c, kids) => {
                 match c {
@@ -922,6 +948,7 @@ impl Engine {
                     Stepper(sp) => {
                         self.place_look(kids, e, r, index, depth, clip)
                         return part(Role.Stepper, sp.label, f"{sp.value}", Handler.Keys(stepper_keys(sp)), true)
+                            .with_range(sp.min as float, sp.max as float, sp.step as float, sp.value as float)
                     }
                     Picker(pk) => {
                         self.place_look(kids, e, r, index, depth, clip)
@@ -930,11 +957,11 @@ impl Engine {
                     }
                     Progress(fr, l) => {
                         self.place_look(kids, e, r, index, depth, clip)
-                        let shown = match fr {
-                            Some(x) => f"{(x * 100.0).round() as int}%"
-                            None => "busy"
+                        // busy is a state, not a word in the value (MYLA-1580)
+                        return match fr {
+                            Some(x) => part(Role.Progress, l, f"{(x * 100.0).round() as int}%", Handler.Inert, false).with_range(0.0, 1.0, 0.0, x)
+                            None => part(Role.Progress, l, "", Handler.Inert, false).with_state(AccessState.Busy, true)
                         }
-                        return part(Role.Progress, l, shown, Handler.Inert, false)
                     }
                     Link(l, a) => {
                         self.place_look(kids, e, r, index, depth, clip)

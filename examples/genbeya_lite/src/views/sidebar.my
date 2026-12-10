@@ -111,7 +111,9 @@ pub fun row(title: str, count: int, current: bool, action: ui.Action) -> View {
 // The sidebar's rows: plain, tinted when hovered, filled with the
 // accent's tint when current, a ring when focused.
 pub fun look(s: ButtonState, current: bool) -> View {
-    let fill = if current { Color.Rgba(10, 100, 216, 48) } else if s.hovered { Color.Rgba(128, 128, 128, 32) } else { Color.Clear }
+    // light enough that the accent's text and a caption keep 4.5:1 on it
+    // (the accessibility audit, MYLA-1582)
+    let fill = if current { Color.Rgba(10, 100, 216, 20) } else if s.hovered { Color.Rgba(128, 128, 128, 32) } else { Color.Clear }
     var v = s.label
         .foreground(if current { Color.Accent } else { Color.Text })
         .padding(h: 10, v: 4)

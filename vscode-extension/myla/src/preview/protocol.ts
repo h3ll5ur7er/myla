@@ -159,6 +159,11 @@ export interface TreeNode {
   focused: boolean;
   pressed: boolean;
   hovered: boolean;
+  /** For assistive technology (MYLA-1580; absent from an older program): the element's number and its parent's (0: the window), its states and actions by name. */
+  eid?: number;
+  parent?: number;
+  states?: string[];
+  actions?: string[];
 }
 
 /** The semantic tree in order, `{"nodes": [...]}`; the panel passes it on. */

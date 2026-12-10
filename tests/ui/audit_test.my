@@ -1,0 +1,124 @@
+// The accessibility audit (MYLA-1582, D457): `app.audit()`'s findings for
+// a window with each defect, and none for one without. Numbers and text,
+// on both runners.
+
+import std.test as t
+import std.image as image
+from std.image import Layout
+import ui
+from ui import by, Model, Context, Job, View, Color, Finding, vstack, hstack, zstack, spacer, text, button, button_view, image as image_view, circle, text_field, slider, dark
+
+enum Msg { Go, Name(str), Level(float) }
+
+struct Bad {
+    fixed: bool,
+}
+
+impl Model<Msg, ()> for Bad {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        let pic = image.new<uint8>(16, 16, Layout.Rgba, 90u8)
+        let dot = circle().frame(width: 10, height: 10)
+        return vstack(spacing: 8, alignment: .Leading) {
+            if self.fixed {
+                image_view(pic).accessibility_label("Logo").id("logo")
+                text_field("", cx.bind("", Msg.Name)).accessibility_label("Name").id("name")
+                slider(cx.bind(0.5, Msg.Level)).accessibility_label("Volume").id("volume")
+                text("faint").foreground(.SecondaryText).id("faint")
+                hstack(spacing: 24) {
+                    button_view(dot, cx.send(.Go)).accessibility_label("Back").id("back")
+                    button_view(dot, cx.send(.Go)).accessibility_label("Next").id("next")
+                }
+                hstack {
+                    button("First", cx.send(.Go)).id("first")
+                    button("Second", cx.send(.Go)).id("second")
+                }
+            } else {
+                image_view(pic).id("logo")
+                text_field("", cx.bind("", Msg.Name)).id("name")
+                slider(cx.bind(0.5, Msg.Level)).id("volume")
+                text("faint").foreground(.Rgb(200, 200, 200)).id("faint")
+                hstack(spacing: 2) {
+                    button_view(dot, cx.send(.Go)).accessibility_label("Back").id("back").button_style(ui.plain)
+                    button_view(dot, cx.send(.Go)).accessibility_label("Next").id("next").button_style(ui.plain)
+                }
+                // the one on the right is drawn, so focused, first
+                zstack {
+                    hstack {
+                        spacer()
+                        button("Second", cx.send(.Go)).id("second")
+                    }
+                    hstack {
+                        button("First", cx.send(.Go)).id("first")
+                        spacer()
+                    }
+                }
+                .frame(width: 300)
+            }
+        }
+        .padding(8)
+        .frame(max_width: ui.INFINITY, max_height: ui.INFINITY, alignment: .TopLeading)
+    }
+}
+
+fun rules(fs: [Finding]) -> str {
+    var out: [str] = []
+    for f in fs {
+        out.push(f"{f.rule} {f.query}")
+    }
+    return out.join("\n")
+}
+
+#test
+async fun each_defect_is_found_with_its_element_and_rule() {
+    var a = ui.test(Bad { fixed: false }, ()).size(320, 300)
+    let fs = a.audit()
+    t.expect_eq(rules(fs), "name by.id(\"logo\")\nname by.id(\"name\")\nname by.id(\"volume\")\ncontrast by.id(\"faint\")\ntarget by.id(\"back\")\ntarget by.id(\"next\")\nfocus-order by.id(\"first\")")
+    // each finding says what is wrong, with the element's box
+    t.expect_eq(f"{fs[3]}", "contrast by.id(\"faint\") at 8,101 29x17: \"faint\" 1.54:1, needs 4.5:1 (#c8c8c8 on #f5f5f7)")
+    t.expect_eq(fs[3].rect, a.find(by.id("faint")).rect)
+    t.expect_eq(fs[4].detail, "18x14 points, under 24x24 and closer than 24 to another target")
+    t.expect(fs[6].detail.starts_with("Tab goes left to it from by.id(\"second\")"))
+}
+
+#test
+async fun a_window_without_defects_passes() {
+    var a = ui.test(Bad { fixed: true }, ()).size(320, 300)
+    t.expect_eq(rules(a.audit()), "")
+    // the theme's colours pass in the dark too
+    var d = ui.test(Bad { fixed: true }, ()).size(320, 300).theme(dark())
+    t.expect_eq(rules(d.audit()), "")
+}
+
+struct Looks {
+    n: int,
+}
+
+// A button whose look is pale white on grey, faded text in a layer, large
+// text that passes at 3:1, a disabled control's text (exempt).
+impl Model<Msg, ()> for Looks {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack(spacing: 8, alignment: .Leading) {
+            button("Pale", cx.send(.Go))
+                .button_style((s) => s.label.foreground(.Rgb(255, 255, 255)).padding(8).background(.Rgb(170, 170, 170)))
+            text("Faded").opacity(0.3).id("faded")
+            text("Big").font(.LargeTitle).foreground(.Rgb(140, 140, 140)).id("big")
+            button("Off", cx.send(.Go)).disabled()
+        }
+        .padding(8)
+    }
+}
+
+#test
+async fun a_controls_look_and_a_layers_opacity_count() {
+    var a = ui.test(Looks { n: 0 }, ()).size(320, 300)
+    let fs = a.audit()
+    t.expect_eq(rules(fs), "contrast by.label(\"Pale\")\ncontrast by.id(\"faded\")")
+}

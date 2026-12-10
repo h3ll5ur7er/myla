@@ -1,0 +1,636 @@
+// Accessibility (docs/Architecture/UI.md, "Accessibility"; D450, D451):
+// what assistive technology does to an element by its number, without a
+// pointer (MYLA-1580). The semantic tree says what each element offers
+// (`Semantic.can`); `Runtime.perform` does it the way the keyboard or the
+// element's own handler would, so a screen reader's "activate" reaches a
+// button scrolled out of view, a row of a lazy list or a menu's button
+// alike, and nothing is pressed under a pointer.
+//
+// And what every platform's bridge reads (MYLA-1583, D450, D456): after a
+// frame whose tree changed, while a bridge listens, the loop publishes a
+// `Snapshot` of the tree with the `Change`s since the last one, through
+// each bridge's `AccessPort`; the bridge's requests (listening on or off,
+// an action by element number) come back as the automation server's do,
+// on a channel that wakes the window, and are served between frames.
+
+import std.task as task
+import std.process as process
+from std.window import Event, Key, Waker, no_modifiers
+import std.num as numbers
+from .view import Action, AccessAction, AccessState, ValueRange, Announcement, action_name, state_name, state_bit, access_states
+from .layout import Node, Handler
+from .events import Interaction, Semantic, semantics_of, find
+from .scroll import revealed
+from .geometry import point, num
+from .app import Model, Runtime
+
+impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
+    // The action `a` done to the element `eid` (`text`: the value of
+    // `SetValue`, the text of `SetText`): the actions it fires fired (their
+    // messages then wait in the inbox, as an event's do). "" when done,
+    // else why not: no such element, or it doesn't offer `a` (disabled, or
+    // not that kind of element).
+    async fun perform(var self, eid: int, a: AccessAction, text: str = "") -> str {
+        if self.stale() {
+            self.rebuild()
+        }
+        let i = find(self.nodes, eid)
+        if i < 0 {
+            return f"no element {eid}"
+        }
+        var offered = false
+        for s in semantics_of(self.nodes, self.ui) {
+            if s.eid == eid {
+                offered = s.can(a)
+            }
+        }
+        if !offered {
+            return f"element {eid} can't {action_name(a)}"
+        }
+        let n = self.nodes[i]
+        var acts: [Action] = []
+        var ui = self.ui
+        ui.changed = false
+        ui.now = self.clock
+        let m = ui.marks
+        match a {
+            Focus => {
+                ui.mark(m.pressed, m.hovered, eid)
+                acts = ui.focus_moved(self.nodes, m.focused)
+            }
+            Press => {
+                if let Some(layer) = ui.overlay.triggers.get(eid) {
+                    // a menu's button: what a click does
+                    if ui.overlay.open.contains(layer) {
+                        ui.overlay.open.remove(layer)
+                        ui.changed = true
+                    } else {
+                        ui.open_menu(layer, true, point(0.0, 0.0))
+                    }
+                }
+                if let Tap(act) = n.handler {
+                    acts = [act]
+                }
+            }
+            ShowMenu => {
+                if let Some(layer) = ui.overlay.triggers.get(eid) {
+                    ui.open_menu(layer, true, point(0.0, 0.0))
+                }
+            }
+            Toggle => {
+                if let Switch(on, f) = n.handler {
+                    acts = [f(!on)]
+                }
+            }
+            Increment | Decrement => {
+                // the keyboard's way: focused, then the arrow
+                ui.mark(m.pressed, m.hovered, eid)
+                acts = ui.focus_moved(self.nodes, m.focused)
+                let k = if a == AccessAction.Increment { Key.Right } else { Key.Left }
+                acts.extend(ui.handle(self.nodes, Event.Key(k, no_modifiers(), true), self.env.scale))
+                acts.extend(ui.handle(self.nodes, Event.Key(k, no_modifiers(), false), self.env.scale))
+            }
+            SetValue => {
+                if let Slide(_, lo, hi, f) = n.handler {
+                    let Some(x) = numbers.parse_float(text) else {
+                        return f"'{text}' isn't a number"
+                    }
+                    acts = [f(x.clamp(lo, hi))]
+                }
+            }
+            SetText => {
+                if let Edit(_, f) = n.handler {
+                    acts = [f(text)]
+                }
+            }
+            Expand | Collapse => { acts = ui.expand(self.nodes, i, a == AccessAction.Expand) }
+            Select => {
+                if let Row(r) = n.handler {
+                    if let Some(info) = ui.scroll.lists.get(r.list) {
+                        ui.mark(m.pressed, m.hovered, r.list)
+                        acts = ui.pick_row(r.list, info, r.index, false, false)
+                    }
+                }
+            }
+            ScrollIntoView => { ui.reveal(self.nodes, i, self.env.scale) }
+        }
+        self.ui = ui
+        if ui.changed {
+            self.look_dirty = true
+        }
+        for act in acts {
+            await act.fire()
+        }
+        await self.run_slots()
+        return ""
+    }
+}
+
+// ---- the snapshot and its diff (MYLA-1583, D450, D456) ---------------------
+
+// The accessibility tree as the UI loop published it after a frame: the
+// window (its title, its size in points, its scale, the element focused,
+// 0 for none) and its elements in order, each with its number and its
+// parent's (0: the window). A bridge answers a screen reader's queries
+// from the latest one without asking the UI task.
+#derive(Eq)
+pub struct Snapshot {
+    title: str,
+    width: float,
+    height: float,
+    scale: float,
+    focus: int,
+    nodes: [Semantic],
+}
+
+impl Snapshot {
+    // The element `eid`, None when the snapshot has none of that number.
+    fun element(self, eid: int) -> Option<Semantic> {
+        for s in self.nodes {
+            if s.eid == eid {
+                return Some(s)
+            }
+        }
+        return None
+    }
+
+    // The elements whose parent is `eid` (0: the window's), in order.
+    fun children(self, eid: int) -> [Semantic] {
+        return self.nodes.filter((s) => s.parent == eid)
+    }
+}
+
+// What changed from one snapshot to the next, by element number: what a
+// bridge turns into the platform's events (AT-SPI's `ChildrenChanged`,
+// `PropertyChange`, `StateChanged`, `TextChanged`, `TextCaretMoved`,
+// `Announcement`; UIA's structure, property and notification events;
+// the mirror's DOM).
+#derive(Eq)
+pub enum Change {
+    // an element came (its parent in it)
+    Added(Semantic)
+    // an element went: its number and its parent's
+    Removed(int, int)
+    // its name, its value, its description
+    Named(int, str)
+    Valued(int, str)
+    Described(int, str)
+    // its text edited, in characters: where, what went, what came
+    Edited(int, int, str, str)
+    // its states: those gained, those lost (focus, hover and the press
+    // aside: focus is `Focus`, the other two a pointer's)
+    States(int, [AccessState], [AccessState])
+    // its numbers
+    Ranged(int, Option<ValueRange>)
+    // its selection or caret moved, in characters
+    Caret(int, (int, int))
+    // the focus moved from one element to another (0: none)
+    Focus(int, int)
+    // something said (`cx.announce`, a live region that changed)
+    Said(Announcement)
+    // the window's title
+    Title(str)
+}
+
+fun quote(s: str) -> str {
+    return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+}
+
+fun state_list(xs: [AccessState], sign: str) -> [str] {
+    var out: [str] = []
+    for x in xs {
+        out.push(sign + state_name(x))
+    }
+    return out
+}
+
+impl Format for Change {
+    fun format(self, spec: str) -> str {
+        return match self {
+            Added(s) => f"added {s.eid} {s.tag}{if s.label.len() > 0 { " " + quote(s.label) } else { "" }} in {s.parent}"
+            Removed(e, p) => f"removed {e} from {p}"
+            Named(e, t) => f"name {e} {quote(t)}"
+            Valued(e, t) => f"value {e} {quote(t)}"
+            Described(e, t) => f"hint {e} {quote(t)}"
+            Edited(e, at, gone, came) => f"text {e} at {at} -{quote(gone)} +{quote(came)}"
+            States(e, on, off) => f"states {e} {state_list(on, "+").concat(state_list(off, "-")).join(" ")}"
+            Ranged(e, r) => match r {
+                Some(x) => f"range {e} {num(x.now)} of {num(x.min)} to {num(x.max)}"
+                None => f"range {e} none"
+            }
+            Caret(e, c) => f"caret {e} {c.0},{c.1}"
+            Focus(a, b) => f"focus {a} -> {b}"
+            Said(a) => f"said {a}"
+            Title(t) => f"title {quote(t)}"
+        }
+    }
+}
+
+// The states a change of which is a `States` change.
+fun watched(bits: int) -> int {
+    return bits & ~(state_bit(AccessState.Focused) | state_bit(AccessState.Hovered) | state_bit(AccessState.Pressed))
+}
+
+// The states of `bits`, in order.
+fun states_of(bits: int) -> [AccessState] {
+    var out: [AccessState] = []
+    for s in access_states() {
+        if bits & state_bit(s) != 0 {
+            out.push(s)
+        }
+    }
+    return out
+}
+
+// An element's states as bits.
+fun bits_of(s: Semantic) -> int {
+    var b = 0
+    for x in s.states() {
+        b = b | state_bit(x)
+    }
+    return b
+}
+
+// The edit that makes `a` into `b`, in characters: where they first
+// differ, what of `a` went, what of `b` came (the end both keep left out).
+#test("abc", "abXc")[(2, "", "X")]
+#test("añb", "ab")[(1, "ñ", "")]
+#test("same", "same")[(4, "", "")]
+pub fun text_edit(a: str, b: str) -> (int, str, str) {
+    let x = a.chars()
+    let y = b.chars()
+    var p = 0
+    while p < x.len() && p < y.len() && x[p] == y[p] {
+        p += 1
+    }
+    var s = 0
+    while s < x.len() - p && s < y.len() - p && x[x.len() - 1 - s] == y[y.len() - 1 - s] {
+        s += 1
+    }
+    return (p, joined(x[p:x.len() - s]), joined(y[p:y.len() - s]))
+}
+
+fun joined(cs: [char]) -> str {
+    var sb = StringBuilder()
+    for c in cs {
+        let t = f"{c}"
+        sb.append(t, 0, t.len())
+    }
+    return sb.build()
+}
+
+// What changed from the snapshot `a` to `b`: elements gone (each with
+// its parent), elements come, then each kept element's changes in `b`'s
+// order, the focus, the title. An element whose parent changed is gone
+// and come again.
+pub fun diff(a: Snapshot, b: Snapshot) -> [Change] {
+    var old: [int: int] = [:]
+    for i in 0..a.nodes.len() {
+        old[a.nodes[i].eid] = i
+    }
+    var now: [int: int] = [:]
+    for i in 0..b.nodes.len() {
+        now[b.nodes[i].eid] = i
+    }
+    var out: [Change] = []
+    for s in a.nodes {
+        let moved = match now.get(s.eid) {
+            Some(j) => b.nodes[j].parent != s.parent
+            None => true
+        }
+        if moved {
+            out.push(Change.Removed(s.eid, s.parent))
+        }
+    }
+    var kept: [Change] = []
+    for t in b.nodes {
+        let Some(i) = old.get(t.eid) else {
+            out.push(Change.Added(t))
+            continue
+        }
+        let s = a.nodes[i]
+        if s.parent != t.parent {
+            out.push(Change.Added(t))
+            continue
+        }
+        if s.label != t.label {
+            kept.push(Change.Named(t.eid, t.label))
+        }
+        if s.value != t.value {
+            if t.has(AccessState.Editable) || t.has(AccessState.ReadOnly) {
+                let (at, gone, came) = text_edit(s.value, t.value)
+                kept.push(Change.Edited(t.eid, at, gone, came))
+            } else {
+                kept.push(Change.Valued(t.eid, t.value))
+            }
+        }
+        if s.hint != t.hint {
+            kept.push(Change.Described(t.eid, t.hint))
+        }
+        let sb = watched(bits_of(s))
+        let tb = watched(bits_of(t))
+        if sb != tb {
+            kept.push(Change.States(t.eid, states_of(tb & ~sb), states_of(sb & ~tb)))
+        }
+        if s.range != t.range {
+            kept.push(Change.Ranged(t.eid, t.range))
+        }
+        if s.chars != t.chars {
+            kept.push(Change.Caret(t.eid, t.chars))
+        }
+    }
+    out.extend(kept)
+    if a.focus != b.focus {
+        out.push(Change.Focus(a.focus, b.focus))
+    }
+    if a.title != b.title {
+        out.push(Change.Title(b.title))
+    }
+    return out
+}
+
+// What the loop sends a bridge after a frame whose tree changed: the
+// snapshot, what changed since the last one it sent (`whole`: none, the
+// first one or one asked for, so the bridge builds from the snapshot), and
+// why the actions asked since couldn't be done.
+pub struct Update {
+    snapshot: Snapshot,
+    changes: [Change],
+    whole: bool,
+    refused: [str],
+}
+
+impl Update {
+    // The changes a line each ("" for none).
+    fun text(self) -> str {
+        var out: [str] = []
+        for c in self.changes {
+            out.push(f"{c}")
+        }
+        return out.join("\n")
+    }
+}
+
+// What a bridge asks of the loop: to be sent snapshots (it has a client:
+// a screen reader asked something) or not any more, an action on an
+// element by its number (`text`: a value or a text to set), a whole
+// snapshot.
+#derive(Eq)
+pub enum AccessRequest {
+    Listen(bool)
+    Act(int, AccessAction, str)
+    Whole
+}
+
+// A bridge's end of its connection to the UI loop (D450): updates come in,
+// requests go out, each a channel; a request wakes the window, as a post
+// to the inbox does (D361). Copies reach the same connection.
+pub struct AccessPort {
+    priv updates: task.Channel<Update>,
+    priv requests: task.Channel<AccessRequest>,
+    priv waker: Option<Waker>,
+}
+
+impl AccessPort {
+    priv async fun ask(self, r: AccessRequest) {
+        let s = await self.requests.send(r)
+        if let Some(k) = self.waker {
+            k.wake()
+        }
+    }
+
+    // Snapshots sent from now on (`on`), or no more: a bridge listens
+    // while it has a client (D456); nothing is built while none listens.
+    async fun listen(self, on: bool = true) {
+        await self.ask(AccessRequest.Listen(on))
+    }
+
+    // The action `a` done to the element `eid` (`text`: a slider's value,
+    // a field's text) at the loop's next turn, as `Runtime.perform` does
+    // it; what it changes comes in the next update, why not in its
+    // `refused`.
+    async fun act(self, eid: int, a: AccessAction, text: str = "") {
+        await self.ask(AccessRequest.Act(eid, a, text))
+    }
+
+    // A whole snapshot sent at the loop's next turn.
+    async fun whole(self) {
+        await self.ask(AccessRequest.Whole)
+    }
+
+    // The next update, waited for; None once the run has ended.
+    async fun next(self) -> Option<Update> {
+        return await self.updates.recv()
+    }
+
+    // The updates sent so far that weren't taken, without waiting.
+    async fun poll(self) -> [Update] {
+        var out: [Update] = []
+        while true {
+            match await self.updates.try_recv() {
+                Ok(u) => { out.push(u) }
+                Err(_) => { return out }
+            }
+        }
+        return out
+    }
+}
+
+// The bridges' side of a run (internal): each port, whether its bridge
+// listens, the last snapshot sent, the rebuild it was made after, whether
+// a whole one is wanted, the actions refused since.
+pub struct AccessHub {
+    priv ports: [AccessPort],
+    priv listening: [bool],
+    priv on: bool,
+    priv last: Option<Snapshot>,
+    priv built: int,
+    priv whole: bool,
+    priv refused: [str],
+    priv said_at: int,
+}
+
+// A run's hub with no bridge.
+pub fun no_hub() -> AccessHub {
+    return AccessHub { ports: [], listening: [], on: false, last: None, built: -1, whole: true, refused: [], said_at: 0 }
+}
+
+// Whether `MYLA_UI_ACCESSIBILITY` turns every bridge off (D456).
+pub fun bridges_off() -> bool {
+    return process.env("MYLA_UI_ACCESSIBILITY").unwrap_or("") == "off"
+}
+
+impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
+    // A new bridge's port (not listening yet): the loop serves its
+    // requests and, once it listens, sends it updates. `waker` wakes the
+    // loop's window after each request (None: a test driver's loop,
+    // which looks at its requests in `settle`).
+    fun bridge(var self, waker: Option<Waker>) -> AccessPort {
+        let p = AccessPort { updates: task.unbounded(), requests: task.unbounded(), waker: waker }
+        self.hub.ports.push(p)
+        self.hub.listening.push(false)
+        return p
+    }
+
+    // The last bridge made listening already (`Options.bridge`'s
+    // `listening`, the test driver's `listen`).
+    fun listen_from_start(var self) {
+        self.hub.listening[self.hub.listening.len() - 1] = true
+        self.hub.on = true
+        self.hearing = true
+    }
+
+    // Whether a bridge listens: the loop then publishes after its frames.
+    fun hub_on(self) -> bool {
+        return self.hub.on
+    }
+
+    // Whether any bridge has a port: the loop then looks at their
+    // requests each turn (one comparison otherwise).
+    fun bridged(self) -> bool {
+        return self.hub.ports.len() > 0
+    }
+
+    // The bridges' requests taken: listening turned on or off, actions
+    // done (`perform`), whole snapshots asked for.
+    async fun serve_access(var self) {
+        for i in 0..self.hub.ports.len() {
+            let p = self.hub.ports[i]
+            while true {
+                match await p.requests.try_recv() {
+                    Ok(r) => {
+                        match r {
+                            Listen(on) => {
+                                self.hub.listening[i] = on
+                                self.hub.whole = true
+                            }
+                            Act(eid, a, text) => {
+                                let why = await self.perform(eid, a, text)
+                                if why.len() > 0 {
+                                    self.hub.refused.push(why)
+                                }
+                            }
+                            Whole => { self.hub.whole = true }
+                        }
+                    }
+                    Err(_) => { break }
+                }
+            }
+        }
+        let was = self.hub.on
+        self.hub.on = self.hub.listening.contains(true)
+        if self.hub.on && !was {
+            // what is said is kept from now on, for the bridges
+            self.hearing = true
+        }
+    }
+
+    // After a frame: a snapshot sent to each bridge that listens when the
+    // tree was rebuilt since the last one, something was said, an action
+    // was refused or a whole one was asked for; nothing at all while none
+    // listens (D456). `title` is the window's.
+    async fun publish(var self, title: str) {
+        if !self.hub.on {
+            return
+        }
+        if self.stale() {
+            self.rebuild()
+        }
+        let said = self.said.len() > self.hub.said_at
+        if self.rebuilds == self.hub.built && !self.hub.whole && !said && self.hub.refused.len() == 0 {
+            return
+        }
+        let ns = semantics_of(self.nodes, self.ui)
+        var focus = 0
+        for s in ns {
+            if s.focused {
+                focus = s.eid
+            }
+        }
+        let k = self.env.scale
+        let t = match self.title {
+            Some(f) => f(self.model)
+            None => title
+        }
+        let snap = Snapshot { title: t, width: (self.width as float) / k, height: (self.height as float) / k, scale: k, focus: focus, nodes: ns }
+        var changes: [Change] = []
+        var whole = self.hub.whole
+        match self.hub.last {
+            Some(a) => {
+                if !whole {
+                    changes = diff(a, snap)
+                }
+            }
+            None => { whole = true }
+        }
+        for i in self.hub.said_at..self.said.len() {
+            changes.push(Change.Said(self.said[i]))
+        }
+        if !whole && changes.len() == 0 && self.hub.refused.len() == 0 && self.hub.last == Some(snap) {
+            // rebuilt to the same tree (a caret's blink): nothing to send
+            self.hub.built = self.rebuilds
+            return
+        }
+        let u = Update { snapshot: snap, changes: changes, whole: whole, refused: self.hub.refused }
+        for i in 0..self.hub.ports.len() {
+            if self.hub.listening[i] {
+                let sent = await self.hub.ports[i].updates.send(u)
+            }
+        }
+        self.hub.last = Some(snap)
+        self.hub.built = self.rebuilds
+        self.hub.whole = false
+        self.hub.refused = []
+        if self.keep_said {
+            self.hub.said_at = self.said.len()
+        } else {
+            self.said = []
+            self.hub.said_at = 0
+        }
+    }
+}
+
+impl Interaction {
+    // The tree's row of the node `i` (a row, or a disclosure mark inside
+    // one) expanded (`open`) or collapsed: the actions to fire.
+    priv fun expand(var self, nodes: [Node], i: int, open: bool) -> [Action] {
+        let n = nodes[i]
+        if let Row(r) = n.handler {
+            if let Some(info) = self.scroll.lists.get(r.list) {
+                return self.toggle(r.list, info.key_at(r.index), open)
+            }
+            return []
+        }
+        // a disclosure mark: its tree is the nearest list around it that is one
+        var p = n.parent
+        while p >= 0 {
+            if self.scroll.panes.trees.contains(nodes[p].eid) {
+                return self.toggle(nodes[p].eid, n.label, open)
+            }
+            p = nodes[p].parent
+        }
+        return []
+    }
+
+    // The node `i` brought into view in the nearest scroll view, list or
+    // editor around it, as a focus moved there would be.
+    priv fun reveal(var self, nodes: [Node], i: int, k: float) {
+        var p = nodes[i].parent
+        while p >= 0 {
+            if let Scroller(info) = nodes[p].handler {
+                if let Some(st) = self.scroll.states.get(info.eid) {
+                    let (x, y) = revealed(st, nodes[i].rect, k)
+                    if x != st.x || y != st.y {
+                        var moved = st
+                        moved.x = x
+                        moved.y = y
+                        self.scroll.states[info.eid] = moved
+                        self.changed = true
+                    }
+                }
+                return
+            }
+            p = nodes[p].parent
+        }
+    }
+}

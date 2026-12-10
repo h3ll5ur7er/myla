@@ -34,6 +34,7 @@ from .theme import Theme, light, dark
 from .app import file_typeface
 from .fonts import Typeface, carried
 from .events import Semantic
+from .view import AccessState, AccessAction, Live, ValueRange, state_bit, action_bit, state_name, state_of_name, action_name, action_of_name
 from .preview import Preview, Session, Command, Shown
 from .by import role_name, role_of_name
 import .geometry as geometry
@@ -450,41 +451,143 @@ pub fun nodes_json(ns: [Semantic]) -> Json {
 // label, value, id, rectangle in points, depth and states; protocol 2 adds
 // `kind` (the `Role`'s name, as `by.role` takes it), the selection (anchor
 // and caret, bytes) and the text selected, which a protocol 1 client passes
-// over.
+// over. For assistive technology (MYLA-1580) protocol 2 adds, compatibly:
+// `eid` and `parent` (element numbers, 0 the window), `states` and
+// `actions` (their names), `chars` (the selection in characters); and,
+// only when an element has them, `range` (`min`, `max`, `step`, `now`),
+// `level`, `index` and `count`, `hint`, `live` (`polite`, `assertive`).
 fun node_json(s: Semantic) -> Json {
     let (anchor, caret) = s.selection
-    return json.obj([("role", json.text(s.tag)), ("label", json.text(s.label)), ("value", json.text(s.value)),
-                     ("id", json.text(s.id)), ("x", json.num(s.rect.x)), ("y", json.num(s.rect.y)),
-                     ("w", json.num(s.rect.width)), ("h", json.num(s.rect.height)),
-                     ("depth", Json.Int(s.depth as int64)), ("disabled", Json.Bool(s.disabled)),
-                     ("focused", Json.Bool(s.focused)), ("pressed", Json.Bool(s.pressed)),
-                     ("hovered", Json.Bool(s.hovered)), ("kind", json.text(role_name(s.role))),
-                     ("selection", json.arr([Json.Int(anchor as int64), Json.Int(caret as int64)])),
-                     ("selected", json.text(s.selected))])
+    let (ca, cc) = s.chars
+    var states: [Json] = []
+    for st in s.states() {
+        states.push(json.text(state_name(st)))
+    }
+    var acts: [Json] = []
+    for a in s.actions() {
+        acts.push(json.text(action_name(a)))
+    }
+    var members = [("role", json.text(s.tag)), ("label", json.text(s.label)), ("value", json.text(s.value)),
+                   ("id", json.text(s.id)), ("x", json.num(s.rect.x)), ("y", json.num(s.rect.y)),
+                   ("w", json.num(s.rect.width)), ("h", json.num(s.rect.height)),
+                   ("depth", Json.Int(s.depth as int64)), ("disabled", Json.Bool(s.disabled)),
+                   ("focused", Json.Bool(s.focused)), ("pressed", Json.Bool(s.pressed)),
+                   ("hovered", Json.Bool(s.hovered)), ("kind", json.text(role_name(s.role))),
+                   ("selection", json.arr([Json.Int(anchor as int64), Json.Int(caret as int64)])),
+                   ("selected", json.text(s.selected)),
+                   ("eid", Json.Int(s.eid as int64)), ("parent", Json.Int(s.parent as int64)),
+                   ("states", json.arr(states)), ("actions", json.arr(acts)),
+                   ("chars", json.arr([Json.Int(ca as int64), Json.Int(cc as int64)]))]
+    if let Some(r) = s.range {
+        members.push(("range", json.obj([("min", json.num(r.min)), ("max", json.num(r.max)), ("step", json.num(r.step)), ("now", json.num(r.now))])))
+    }
+    if s.level > 0 {
+        members.push(("level", Json.Int(s.level as int64)))
+    }
+    if s.count > 0 {
+        members.push(("index", Json.Int(s.index as int64)))
+        members.push(("count", Json.Int(s.count as int64)))
+    }
+    if s.hint.len() > 0 {
+        members.push(("hint", json.text(s.hint)))
+    }
+    if s.live != Live.Off {
+        members.push(("live", json.text(live_name(s.live))))
+    }
+    return json.obj(members)
+}
+
+// The name of a way of announcing, as the protocol writes it.
+#test(Live.Polite)["polite"]
+pub fun live_name(l: Live) -> str {
+    return match l {
+        Off => "off"
+        Polite => "polite"
+        Assertive => "assertive"
+    }
+}
+
+// The way of announcing `live_name` names so (Off for any other name).
+#test("assertive")[Live.Assertive]
+#test("loud")[Live.Off]
+pub fun live_of_name(name: str) -> Live {
+    return match name {
+        "polite" => Live.Polite
+        "assertive" => Live.Assertive
+        _ => Live.Off
+    }
 }
 
 // The element `node_json` wrote, as the in-process driver has it (its node
-// in the display list unknown: -1), or why `j` is none.
+// in the display list unknown: -1), or why `j` is none. A protocol 2 node
+// written before MYLA-1580 reads with its states from its flags, no actions
+// and no element numbers.
 pub fun node_of(j: Json) -> Result<Semantic, str> {
     let kind = text_field(j, "kind")
     let Some(r) = role_of_name(kind) else {
         return Err(f"an element of no role '{kind}'")
     }
-    var sel = (-1, -1)
-    if let Some(Array(xs)) = json.field(j, "selection") {
-        if xs.len() == 2 {
-            sel = (xs[0].as_int().unwrap_or(-1i64) as int, xs[1].as_int().unwrap_or(-1i64) as int)
+    let sel = pair(j, "selection")
+    let rect = geometry.rect(number(j, "x")?, number(j, "y")?, number(j, "w")?, number(j, "h")?)
+    var bits = 0
+    for (name, on) in [("disabled", flag(j, "disabled")), ("focused", flag(j, "focused")), ("pressed", flag(j, "pressed")), ("hovered", flag(j, "hovered"))] {
+        if on {
+            bits = bits | state_bit(state_of_name(name).unwrap_or(AccessState.Disabled))
         }
     }
-    let rect = geometry.rect(number(j, "x")?, number(j, "y")?, number(j, "w")?, number(j, "h")?)
-    let depth = match json.field(j, "depth") {
+    for name in names(j, "states") {
+        if let Some(st) = state_of_name(name) {
+            bits = bits | state_bit(st)
+        }
+    }
+    var acts = 0
+    for name in names(j, "actions") {
+        if let Some(a) = action_of_name(name) {
+            acts = acts | action_bit(a)
+        }
+    }
+    var range: Option<ValueRange> = None
+    if let Some(rj) = json.field(j, "range") {
+        range = Some(ValueRange { min: number(rj, "min")?, max: number(rj, "max")?, step: number(rj, "step")?, now: number(rj, "now")? })
+    }
+    return Ok(Semantic { role: r, tag: text_field(j, "role"), label: text_field(j, "label"), value: text_field(j, "value"),
+                         id: text_field(j, "id"), rect: rect, depth: whole(j, "depth"), disabled: flag(j, "disabled"),
+                         focused: flag(j, "focused"), pressed: flag(j, "pressed"), hovered: flag(j, "hovered"),
+                         selection: sel, selected: text_field(j, "selected"), eid: whole(j, "eid"), parent: whole(j, "parent"),
+                         range: range, level: whole(j, "level"), index: whole(j, "index"), count: whole(j, "count"),
+                         hint: text_field(j, "hint"), live: live_of_name(text_field(j, "live")), chars: pair(j, "chars"),
+                         bits: bits, acts: acts, node: -1 })
+}
+
+// The whole number `j` has as `name`, 0 for none.
+fun whole(j: Json, name: str) -> int {
+    return match json.field(j, name) {
         Some(d) => d.as_int().unwrap_or(0i64) as int
         None => 0
     }
-    return Ok(Semantic { role: r, tag: text_field(j, "role"), label: text_field(j, "label"), value: text_field(j, "value"),
-                         id: text_field(j, "id"), rect: rect, depth: depth, disabled: flag(j, "disabled"),
-                         focused: flag(j, "focused"), pressed: flag(j, "pressed"), hovered: flag(j, "hovered"),
-                         selection: sel, selected: text_field(j, "selected"), node: -1 })
+}
+
+// The pair of whole numbers `j` has as `name`, (-1, -1) for none.
+fun pair(j: Json, name: str) -> (int, int) {
+    if let Some(Array(xs)) = json.field(j, name) {
+        if xs.len() == 2 {
+            return (xs[0].as_int().unwrap_or(-1i64) as int, xs[1].as_int().unwrap_or(-1i64) as int)
+        }
+    }
+    return (-1, -1)
+}
+
+// The strings of the array `j` has as `name`, none for none.
+fun names(j: Json, name: str) -> [str] {
+    var out: [str] = []
+    if let Some(Array(xs)) = json.field(j, name) {
+        for x in xs {
+            if let Some(t) = x.as_str() {
+                out.push(t)
+            }
+        }
+    }
+    return out
 }
 
 // The elements of a `tree`'s or a `found`'s `{"nodes": [...]}`.

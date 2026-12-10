@@ -7,7 +7,7 @@
 import std.test as t
 from std.window import Key, modifiers
 import ui
-from ui import by, Model, Context, Job, View, TestApp, Role, Binding, vstack, hstack, text, circle, checkbox, stepper, picker, progress, progress_indeterminate, label, link
+from ui import by, Model, Context, Job, View, TestApp, Role, AccessState, AccessAction, ValueRange, Binding, vstack, hstack, text, circle, checkbox, stepper, picker, progress, progress_indeterminate, label, link
 from ui.layout import Node, Op
 
 #derive(Eq)
@@ -76,13 +76,22 @@ fun order() -> TestApp<Order, Msg, ()> {
 async fun the_tree_shows_each_control_with_its_role_and_value() {
     var a = order()
     let tree = a.tree()
-    t.expect(tree.contains("toggle \"I agree\" = \"off\" #agree"))
+    // a toggle's state is a state, not a word in its value (MYLA-1580)
+    t.expect(tree.contains("toggle \"I agree\" #agree"))
     t.expect(tree.contains("stepper \"Copies\" = \"1\" #copies"))
     t.expect(tree.contains("picker \"Size\" = \"M\" #size"))
     t.expect(tree.contains("progress \"Upload\" = \"40%\" #upload"))
     t.expect(tree.contains("link \"Help\" #help"))
-    t.expect(tree.contains("toggle \"Locked\" = \"on\" [disabled]"))
+    t.expect(tree.contains("toggle \"Locked\" [checked, disabled]"))
     t.expect_eq(a.find(by.role(Role.Stepper)).value, "1")
+    // the numbers as numbers: the stepper's bounds and step, the bar's
+    // fraction
+    t.expect(a.find(by.id("copies")).range == Some(ValueRange { min: 0.0, max: 3.0, step: 1.0, now: 1.0 }))
+    t.expect(a.find(by.id("upload")).range == Some(ValueRange { min: 0.0, max: 1.0, step: 0.0, now: 0.4 }))
+    t.expect(a.find(by.id("copies")).can(AccessAction.Increment) && a.find(by.id("copies")).can(AccessAction.Decrement))
+    t.expect(a.find(by.id("agree")).can(AccessAction.Toggle) && !a.find(by.id("agree")).can(AccessAction.Press))
+    t.expect(a.find(by.id("help")).can(AccessAction.Press) && a.find(by.id("help")).has(AccessState.Focusable))
+    t.expect(a.find(by.label("Locked")).actions().len() == 0)
     t.expect_eq(a.find(by.role(Role.Picker)).label, "Size")
     t.expect_eq(a.find(by.role(Role.Progress)).value, "40%")
     t.expect_eq(a.find(by.role(Role.Link)).label, "Help")
@@ -94,7 +103,8 @@ async fun a_checkbox_flips_by_pointer_and_by_space() {
     var a = order()
     await a.press(by.id("agree"))
     t.expect(a.model().agree)
-    t.expect_eq(a.find(by.id("agree")).value, "on")
+    t.expect(a.find(by.id("agree")).has(AccessState.Checked))
+    t.expect_eq(a.find(by.id("agree")).value, "")
     t.expect(a.find(by.id("agree")).focused)
     await a.key(Key.Char(' '))
     t.expect(!a.model().agree)
@@ -232,7 +242,7 @@ fun segment_x(a: TestApp<Order, Msg, ()>) -> float {
 #test
 async fun an_indeterminate_progress_moves_with_the_clock() {
     var a = ui.test(Order { agree: false, count: 1, size: Size.Medium, helped: 0, busy: true }, ()).size(280, 360)
-    t.expect_eq(a.find(by.id("busy")).value, "busy")
+    t.expect(a.find(by.id("busy")).has(AccessState.Busy) && a.find(by.id("busy")).range.is_none())
     a.advance(0)
     let x0 = segment_x(a)
     a.advance(400)

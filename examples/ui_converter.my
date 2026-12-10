@@ -161,6 +161,17 @@ async fun a_user_types_and_switches() {
     assert(app.exists(ui.by.text("Not a number")))
 }
 
+// The window passes the accessibility audit (MYLA-1582): every control
+// named, text at its contrast, targets big enough, Tab in reading order.
+#test
+async fun passes_the_accessibility_audit() {
+    for th in [ui.light(), ui.dark()] {
+        var app = ui.test(converter(), ()).size(420, 200).theme(th)
+        let found = ui.findings_text(app.audit())
+        assert(found == "", found)
+    }
+}
+
 #main
 async fun main() {
     let args = process.args()

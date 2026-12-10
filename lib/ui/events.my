@@ -7,7 +7,7 @@
 
 from std.window import Event, Key, Button, Modifiers, Cursor
 from .geometry import Rect, num
-from .view import Action, Role, Axis
+from .view import Action, Role, Axis, AccessState, AccessAction, ValueRange, Live, Access, state_bit, action_bit, access_states, access_actions, no_access
 from .layout import Node, Handler, FieldState
 from .view import Env
 from .element import Marks, no_marks
@@ -871,6 +871,17 @@ impl Interaction {
 // (a field's, an editor's text; (-1, -1) for an element without one, and
 // for rich text, whose positions are in its document), `selected` the text
 // selected, its first 1,000 bytes (MYLA-1221).
+//
+// For assistive technology (MYLA-1580, D451): `eid` is the element's
+// number, the same across frames while the element lives (D353), and
+// `parent` its parent's (0: the window, the tree's root); its states are
+// `has(s)` and `states()`, what can be done to it without a pointer
+// `can(a)` and `actions()`; `range` a slider's, a stepper's or a progress
+// bar's numbers, `level` a heading's level (a tree's row's depth from 1;
+// 0: none), `index` and `count` a row's place in its list (from 1; 0:
+// none), `hint` its description, `live` how a change of its text is
+// announced, `chars` its selection as `selection` is, in characters (code
+// points) rather than bytes, as AT-SPI counts.
 #derive(Eq)
 pub struct Semantic {
     role: Role,
@@ -886,9 +897,64 @@ pub struct Semantic {
     hovered: bool,
     selection: (int, int),
     selected: str,
+    eid: int,
+    parent: int,
+    range: Option<ValueRange>,
+    level: int,
+    index: int,
+    count: int,
+    hint: str,
+    live: Live,
+    chars: (int, int),
+    // its states and actions as bits (`state_bit`, `action_bit`)
+    priv bits: int,
+    priv acts: int,
     // its node's index in the frame's display list (internal: the test
     // driver finds what is around an element through it)
     priv node: int,
+}
+
+impl Semantic {
+    // Whether the element is in the state `s`.
+    fun has(self, s: AccessState) -> bool {
+        return self.bits & state_bit(s) != 0
+    }
+
+    // The element's states, in `AccessState`'s order.
+    fun states(self) -> [AccessState] {
+        var out: [AccessState] = []
+        for s in access_states() {
+            if self.bits & state_bit(s) != 0 {
+                out.push(s)
+            }
+        }
+        return out
+    }
+
+    // Whether assistive technology can do `a` to the element.
+    fun can(self, a: AccessAction) -> bool {
+        return self.acts & action_bit(a) != 0
+    }
+
+    // What can be done to the element, in `AccessAction`'s order.
+    fun actions(self) -> [AccessAction] {
+        var out: [AccessAction] = []
+        for a in access_actions() {
+            if self.acts & action_bit(a) != 0 {
+                out.push(a)
+            }
+        }
+        return out
+    }
+}
+
+// What a text view's node has selected (`semantics_with`'s question): the
+// anchor and caret in bytes, the text selected, and the anchor and caret in
+// characters.
+pub struct Picked {
+    bytes: (int, int),
+    text: str,
+    chars: (int, int),
 }
 
 // The semantic tree of a frame's nodes, in order: hidden nodes left out,
@@ -897,8 +963,8 @@ pub fun semantics(nodes: [Node], marks: Marks) -> [Semantic] {
     return semantics_with(nodes, marks, no_selection)
 }
 
-fun no_selection(n: Node) -> ((int, int), str) {
-    return ((-1, -1), "")
+fun no_selection(n: Node) -> Picked {
+    return Picked { bytes: (-1, -1), text: "", chars: (-1, -1) }
 }
 
 // The element of the slot `name` (`local`) around the node `at` (its own
@@ -942,42 +1008,112 @@ pub fun view_slot_around(ns: [Node], at: int, view: str) -> int {
 }
 
 // The semantic tree with each element's selection (`sel`, by its node).
-pub fun semantics_with(nodes: [Node], marks: Marks, sel: (Node) -> ((int, int), str)) -> [Semantic] {
+pub fun semantics_with(nodes: [Node], marks: Marks, sel: (Node) -> Picked) -> [Semantic] {
     var out: [Semantic] = []
     var carried: [int: str] = [:]
     var skip_until = -1
     var depth_of: [int: int] = [:]
+    // by node: the element number its children have as their parent's
+    // (a wrapper's is its parent's), and whether it is inside something
+    // that scrolls
+    var owner: [int: int] = [:]
+    var scrolled: [int: bool] = [:]
+    let none = no_access()
     for i in 0..nodes.len() {
         let n = nodes[i]
         if i <= skip_until {
             continue
         }
-        if n.hidden {
+        let a = n.access.unwrap_or(none)
+        if n.hidden || a.hidden {
             skip_until = n.end
             continue
         }
         // depth among the nodes kept
         let d = if n.parent >= 0 { depth_of.get_or(n.parent, -1) + 1 } else { 0 }
+        let up = if n.parent >= 0 { owner.get_or(n.parent, 0) } else { 0 }
+        let inside = n.parent >= 0 && (scrolled.get_or(n.parent, false) || scrolls_kids(nodes[n.parent]))
+        scrolled[i] = inside
         if n.tag == CLICKS_TAG || n.tag == CURSOR_TAG || n.tag == FOCUS_TAG || n.tag == EDIT_MENU_TAG || is_local_tag(n.tag) {
             // `.on_double_click`'s wrapper, a text's own menu and a slot
             // (`local`) aren't elements of their own here: an id set on
             // them is their first child's (the view they wrap)
             depth_of[i] = d - 1
+            owner[i] = up
             if n.id.len() > 0 {
                 carried[i + 1] = n.id
             }
             continue
         }
         depth_of[i] = d
-        let (range, picked) = sel(n)
+        owner[i] = n.eid
+        let p = sel(n)
         let id = if n.id.len() > 0 { n.id } else { carried.get_or(i, "") }
+        let focused = marks.focused == n.eid && n.eid > 0
+        let pressed = marks.pressed == n.eid && n.eid > 0
+        let hovered = marks.hovered == n.eid && n.eid > 0
+        var bits = n.states
+        if n.disabled { bits = bits | state_bit(AccessState.Disabled) }
+        if focused { bits = bits | state_bit(AccessState.Focused) }
+        if pressed { bits = bits | state_bit(AccessState.Pressed) }
+        if hovered { bits = bits | state_bit(AccessState.Hovered) }
+        if n.focusable { bits = bits | state_bit(AccessState.Focusable) }
         out.push(Semantic { role: n.role, tag: n.tag, label: n.label, value: n.value, id: id, rect: n.rect, depth: d,
-                            disabled: n.disabled, focused: marks.focused == n.eid && n.eid > 0,
-                            pressed: marks.pressed == n.eid && n.eid > 0, hovered: marks.hovered == n.eid && n.eid > 0,
-                            selection: range, selected: picked, node: i })
+                            disabled: n.disabled, focused: focused, pressed: pressed, hovered: hovered,
+                            selection: p.bytes, selected: p.text, eid: n.eid, parent: up, range: a.range, level: a.level,
+                            index: a.index, count: a.count, hint: a.hint, live: a.live, chars: p.chars,
+                            bits: bits, acts: actions_of(n, bits, inside), node: i })
         if hides_inside(n.role) {
             skip_until = n.end
         }
+    }
+    return out
+}
+
+// Whether what is inside the node `n` scrolls with it: a scroll view's, a
+// list's, an editor's content.
+fun scrolls_kids(n: Node) -> bool {
+    return match n.handler {
+        Scroller(_) => true
+        _ => false
+    }
+}
+
+// What assistive technology can do to the node `n` in the states `bits`
+// (`inside`: within something that scrolls), as `action_bit`s: from its
+// handler, its role and its states, as the runtime does them
+// (ui/access.my).
+fun actions_of(n: Node, bits: int, inside: bool) -> int {
+    var out = if inside { action_bit(AccessAction.ScrollIntoView) } else { 0 }
+    if n.disabled {
+        return out
+    }
+    let expandable = bits & state_bit(AccessState.Expandable) != 0
+    let expanded = bits & state_bit(AccessState.Expanded) != 0
+    match n.handler {
+        Tap(_) => {
+            out = out | action_bit(AccessAction.Press)
+            if expandable && n.role == Role.Button {
+                // a menu's button
+                out = out | action_bit(AccessAction.ShowMenu)
+            }
+        }
+        Switch(_, _) => { out = out | action_bit(AccessAction.Toggle) }
+        Slide(_, _, _, _) => { out = out | action_bit(AccessAction.Increment) | action_bit(AccessAction.Decrement) | action_bit(AccessAction.SetValue) }
+        Edit(_, _) => { out = out | action_bit(AccessAction.SetText) }
+        Keys(_) => {
+            if n.role == Role.Stepper || n.role == Role.Picker || n.role == Role.TabList {
+                out = out | action_bit(AccessAction.Increment) | action_bit(AccessAction.Decrement)
+            }
+        }
+        Row(_) => { out = out | action_bit(AccessAction.Select) }
+        _ => {}
+    }
+    if expandable && n.role != Role.Button {
+        out = out | action_bit(if expanded { AccessAction.Collapse } else { AccessAction.Expand })
+    }
+    if n.focusable {
+        out = out | action_bit(AccessAction.Focus)
     }
     return out
 }
@@ -989,20 +1125,40 @@ pub fun semantics_of(nodes: [Node], ui: Interaction) -> [Semantic] {
     return semantics_with(nodes, ui.marks, (n: Node) => ui.selection_of(n))
 }
 
+// How many characters (code points) the start of `s` up to the byte
+// offset `at` holds (as AT-SPI counts).
+#test("añb", 3)[2]
+#test("ab", 9)[2]
+pub fun chars_before(s: str, at: int) -> int {
+    var n = 0
+    for c in s[:at.clamp(0, s.len())] {
+        n += 1
+    }
+    return n
+}
+
 impl Interaction {
     // The selection of the element of the node `n`, as `Semantic` holds it.
-    priv fun selection_of(self, n: Node) -> ((int, int), str) {
+    priv fun selection_of(self, n: Node) -> Picked {
         if let Some(st) = self.fields.get(n.eid) {
             let lo = st.anchor.min(st.caret).clamp(0, st.text.len())
             let hi = st.anchor.max(st.caret).clamp(0, st.text.len())
             let picked = st.text[lo:hi]
-            return ((st.anchor, st.caret), if st.dot > 0.0 { dots(picked) } else { bounded([picked]) })
+            if st.dot > 0.0 {
+                // a secure field's characters are its dots, a cluster each
+                let a = dots(st.text[:st.anchor.clamp(0, st.text.len())]).chars().len()
+                let c = dots(st.text[:st.caret.clamp(0, st.text.len())]).chars().len()
+                return Picked { bytes: (st.anchor, st.caret), text: dots(picked), chars: (a, c) }
+            }
+            return Picked { bytes: (st.anchor, st.caret), text: bounded([picked]), chars: (chars_before(st.text, st.anchor), chars_before(st.text, st.caret)) }
         }
         let w = self.area_of(n.eid)
         if w >= 0 {
-            return self.scroll.text.areas[w].selection_info()
+            let area = self.scroll.text.areas[w]
+            let (bytes, picked) = area.selection_info()
+            return Picked { bytes: bytes, text: picked, chars: area.char_selection() }
         }
-        return ((-1, -1), self.scroll.text.selected_text(n.eid, true))
+        return Picked { bytes: (-1, -1), text: self.scroll.text.selected_text(n.eid, true), chars: (-1, -1) }
     }
 }
 
@@ -1024,6 +1180,15 @@ pub fun describe(s: Semantic) -> str {
         line = line + " #" + s.id
     }
     var states: [str] = []
+    // the states that were words in the value before MYLA-1580, then the
+    // interaction's
+    if s.has(AccessState.Checked) { states.push("checked") }
+    if s.has(AccessState.Mixed) { states.push("mixed") }
+    if s.has(AccessState.Selected) { states.push("selected") }
+    if s.has(AccessState.Expandable) { states.push(if s.has(AccessState.Expanded) { "expanded" } else { "collapsed" }) }
+    if s.has(AccessState.Busy) { states.push("busy") }
+    if s.has(AccessState.Draggable) { states.push("draggable") }
+    if s.has(AccessState.Dragging) { states.push("dragging") }
     if s.disabled { states.push("disabled") }
     if s.focused { states.push("focused") }
     if s.pressed { states.push("pressed") }

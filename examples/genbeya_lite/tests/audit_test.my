@@ -1,0 +1,62 @@
+// The accessibility audit (MYLA-1582, D457) over Genbeya Lite on the
+// fixture repository: the board, a task open, the wiki and the search, in
+// the light and dark looks. Every control named, text at its contrast,
+// targets big enough, Tab in reading order; what is left on purpose is
+// listed with its reason (`found`).
+
+import ui
+from ui import by, Role, TestApp, Finding, findings_text
+from app.model import App, Msg
+from app.headless import driver
+from .fixture import fixture_root
+
+fun app(open: str) -> TestApp<App, Msg, ()> {
+    return driver(fixture_root(), open, 1600, 900, 1.0).expect("driver")
+}
+
+// The findings of `t` now, but the ones left on purpose: a split's
+// divider takes the focus after both its panes, as lib/ui places it last
+// (over their edges, where its grip reaches into them), so Tab goes back
+// left to it. Moving it between the panes would change what a press near
+// it hits and what is drawn over what: lib/ui's to decide, not the app's.
+fun found(t: TestApp<App, Msg, ()>) -> str {
+    var a = t
+    var kept: [Finding] = []
+    for f in a.audit() {
+        if !(f.rule == "focus-order" && f.role == Role.Separator) {
+            kept.push(f)
+        }
+    }
+    return findings_text(kept)
+}
+
+#test
+async fun the_board_and_an_open_task_pass_the_audit() {
+    var t = app("")
+    let board = found(t)
+    assert(board == "", board)
+    var o = app("tasks/Board/DEMO-2.md")
+    let task = found(o)
+    assert(task == "", task)
+    // the dark look too, the pointer moved off the button that set it
+    await o.press(by.label("Dark"))
+    await o.hover(by.id("task-pane"))
+    let dark = found(o)
+    assert(dark == "", dark)
+    // the new task's dialog
+    await o.press(by.id("new-task"))
+    let dialog = found(o)
+    assert(dialog == "", dialog)
+}
+
+#test
+async fun the_wiki_and_the_search_pass_the_audit() {
+    var t = app("")
+    await t.press(by.label("Wiki"))
+    await t.settle()
+    let wiki = found(t)
+    assert(wiki == "", wiki)
+    await t.press(by.label("Search"))
+    let search = found(t)
+    assert(search == "", search)
+}
