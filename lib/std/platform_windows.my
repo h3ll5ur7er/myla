@@ -3281,6 +3281,12 @@ pub fun kill(pid: int64, sig: int64) -> int64 {
     return r
 }
 
+// Windows names a user by a security identifier, not a number: none here
+// (MYLA-1584).
+pub fun uid() -> int64 {
+    return -UNSUPPORTED
+}
+
 // --- sockets and the I/O completion port (MYLA-706: ws2_32, D212) ----------------------
 // What std.net needs, over Winsock 2 (`WSAStartup` before the first socket,
 // `sock_open`). A socket is a SOCKET, which std.rt's handle table holds

@@ -12,7 +12,9 @@
   back with GetImage, equal to the headless window's; then keys, buttons,
   the wheel, motion, focus and the close button sent to it by a tiny X
   client in Python (SendEvent) and printed by the program; the scale from
-  `Xft.dpi`; a display over TCP; a display that isn't there.
+  `Xft.dpi`; a display over TCP; a display that isn't there; the window's
+  place on the screen (MYLA-1590) after the server moved it and after a
+  window manager's synthetic ConfigureNotify, headless too.
 
 std.window's own `#test` cases cover the text form of events, the key
 conversions and the pixel conversion."""
@@ -459,6 +461,37 @@ class Headless(unittest.TestCase):
         self.assertEqual(out, ("no display: DISPLAY is not set\n", "", 0))
 
 
+# A headless window's place on its imagined screen (MYLA-1590): (0, 0),
+# then where `set_origin` puts it; a client point on the screen; none once
+# closed.
+ORIGIN_HEADLESS = """import std.window as window
+
+fun show(o: Option<(int, int)>) -> str {
+    return match o {
+        Some((x, y)) => f"({x}, {y})"
+        None => "none"
+    }
+}
+
+fun main() {
+    var w = window.headless(40, 30, 2.0)
+    print(show(w.origin()))
+    w.set_origin(100, -20)
+    print(show(w.origin()))
+    print(show(w.to_screen(5, 6)))
+    w.close()
+    print(show(w.origin()))
+}
+"""
+ORIGIN_HEADLESS_OUT = "(0, 0)\n(100, -20)\n(105, -14)\nnone\n"
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+class Origin(unittest.TestCase):
+    def test_a_headless_windows_place_on_the_screen(self):
+        self.assertEqual(run_both(ORIGIN_HEADLESS, {}), (ORIGIN_HEADLESS_OUT, "", 0))
+
+
 # --- X11 under Xvfb (MYLA-986) ----------------------------------------------------
 
 # A window opened on the display, a picture presented, read back with
@@ -768,6 +801,44 @@ class _X:
         self.reply()
 
 
+# The window's place on the screen under X11 (MYLA-1590), printed at each
+# focus event the test sends after moving it: the server's move (a real
+# ConfigureNotify, so asked again by TranslateCoordinates), then a window
+# manager's synthetic ConfigureNotify (taken as it is).
+ORIGIN_X11 = """import std.window as window
+from std.window import Event
+
+fun show(o: Option<(int, int)>) -> str {
+    return match o {
+        Some((x, y)) => f"({x}, {y})"
+        None => "none"
+    }
+}
+
+#main
+async fun main() {
+    var w = match window.open("origin", 64, 32) {
+        Ok(w) => w
+        Err(e) => {
+            print(f"{e}")
+            return
+        }
+    }
+    print(f"ready {w.id()} {show(w.origin())}")
+    while let Some(e) = await w.next_event() {
+        match e {
+            Focus(_) => print(f"{e} {show(w.origin())} {show(w.to_screen(1, 2))}")
+            Close => {
+                w.close()
+                print(show(w.origin()))
+            }
+            _ => {}
+        }
+    }
+}
+"""
+
+
 def xvfb_display():
     """A free display number."""
     for n in range(91, 140):
@@ -876,6 +947,49 @@ class X11(unittest.TestCase):
                                       capture_output=True, text=True, timeout=300, env=env)
                 self.assertEqual((proc.stdout.splitlines()[:2], proc.stderr, proc.returncode),
                                  (want.splitlines()[:2], "", 0))
+
+    def test_the_windows_place_on_the_screen(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_program(tmp, ORIGIN_X11)
+            binary = os.path.join(tmp, "prog")
+            native_build(Program(path), binary)
+            runs = {"interpreted": ([selfhost_tool("main"), "interp", path, "--stdlib", STDLIB_ROOT], None),
+                    "built": run_argv(binary, binary)}
+            for name, (argv, exe) in runs.items():
+                with self.subTest(runner=name):
+                    proc = subprocess.Popen(argv, executable=exe, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                            text=True, env=self.x_env())
+                    try:
+                        ready = proc.stdout.readline()
+                        if not ready.startswith("ready "):
+                            proc.kill()
+                            self.fail(ready + proc.stdout.read() + proc.stderr.read())
+                        wid = int(ready.split()[1])
+                        x = _X(self.display)
+                        # ConfigureWindow (12): x and y
+                        x.request(x.struct.pack("<BxHIHxxii", 12, 0, wid, 3, 40, 30))
+                        x.sync()
+                        x.send(wid, 2097152, x.struct.pack("<BBHIB23x", 9, 0, 0, wid, 0))       # FocusIn
+                        x.sync()
+                        time.sleep(0.2)
+                        # a window manager's ConfigureNotify: the root's coordinates
+                        x.send(wid, 131072, x.struct.pack("<BxHIIIhhHHHBx4x", 22, 0, wid, wid, 0, 300, 200, 64,
+                                                          32, 0, 0))
+                        x.send(wid, 2097152, x.struct.pack("<BBHIB23x", 10, 0, 0, wid, 0))      # FocusOut
+                        protocols, delete = x.atom("WM_PROTOCOLS"), x.atom("WM_DELETE_WINDOW")
+                        x.send(wid, 0, x.struct.pack("<BBHII5I", 33, 32, 0, wid, protocols, delete, 0, 0, 0, 0))
+                        x.sync()
+                        x.s.close()
+                        rest = proc.stdout.read()
+                        err = proc.stderr.read()
+                        proc.wait(60)
+                    finally:
+                        proc.kill()
+                        proc.stdout.close()
+                        proc.stderr.close()
+                    self.assertEqual((ready + rest, err, proc.returncode),
+                                     (f"ready {wid} (0, 0)\nfocus in (40, 30) (41, 32)\n"
+                                      "focus out (300, 200) (301, 202)\nnone\n", "", 0))
 
     def test_the_scale_from_xft_dpi(self):
         x = _X(self.display)

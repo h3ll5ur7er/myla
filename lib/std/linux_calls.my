@@ -50,6 +50,7 @@ pub const SYS_MEMFD_CREATE: int64 = 319
 pub const SYS_LSEEK: int64 = 8
 pub const SYS_RT_SIGACTION: int64 = 13
 pub const SYS_GETPID: int64 = 39
+pub const SYS_GETUID: int64 = 102
 pub const SYS_KILL: int64 = 62
 pub const SYS_PIDFD_OPEN: int64 = 434
 pub const SYS_GETRANDOM: int64 = 318

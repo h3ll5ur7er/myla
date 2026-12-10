@@ -4,6 +4,9 @@ The design round of the second half of step 4 of the GUI plan's order ([[Project
 
 [TOC]
 
+> [!NOTE]
+> **Status (2026-12-10).** The bridges' prerequisites in std are built, in review: `std.dbus` ([[MYLA-1584]], [[Language/Standard-library/Dbus]]), the probe's peer made a module (the wire format both ways, `AUTH EXTERNAL` with the new `std.process.uid()`, a connection task with async calls, signals, subscriptions, exported objects with `Properties`, `Introspectable` and `Peer`; tested against a private `dbus-daemon`, `dbus-send` and `gdbus`, and a hostile bus), and std.window's `origin()` ([[MYLA-1590]]: X11's TranslateCoordinates and ConfigureNotify; headless; `None` in a page and, until [[MYLA-1615]], on Windows). The AT-SPI2 bridge itself ([[MYLA-1585]]) is next.
+
 > [!IMPORTANT]
 > No screen reader runs in this container and it has no web access. What the platform sections say about AT-SPI2, UI Automation, MSAA and ARIA is written from knowledge and marked **(unverified)** where a detail matters and wasn't checked here. What *was* checked here is under [[#the-probes]]: a D-Bus peer in plain Myla serving AT-SPI-shaped calls, the accessibility tree Chromium builds from an invisible mirror over a canvas, and what Wine 9 exports for UI Automation and MSAA.
 
@@ -70,7 +73,7 @@ AT-SPI2 is the accessibility interface of every Linux desktop on X11 and Wayland
 
 **Orca's minimum** (from knowledge, unverified): a registered application whose root has a frame child (role `FRAME`, the window's title as its name); `Window:Activate` when the window gets focus; `Object:StateChanged:focused` on the element that takes the keyboard focus, with that element's role, name, states and (for a field) its `Text` interface. With that Orca speaks what Tab reaches. Its flat review and "where am I" add `GetChildren`/`GetExtents`; reading a field as the caret moves needs `Text` with `TextCaretMoved`; sliders need `Value`. Orca's own key handling on X11 comes from the registry (the toolkit may also forward keys through the registry's `DeviceEventController`, which GTK 3's bridge did; whether Orca still needs that from a toolkit is **unverified**).
 
-**What Myla lacks**: no D-Bus in std (nothing in `lib/`, `selfhost/` or `tools/` speaks it); no way to read the process's uid (the probe read `/proc/self/status`; a `getuid` system call in std.process is a small addition); window coordinates on the screen (std.window has no window position: X11's `TranslateCoordinates` gives it; on Wayland there are no screen coordinates and window-relative extents are what AT-SPI accepts there). Nothing in the language: the probe is plain Myla over `std.net`.
+**What Myla lacked** (built since: [[Language/Standard-library/Dbus]], `std.process.uid()`, `Window.origin()`): no D-Bus in std (nothing in `lib/`, `selfhost/` or `tools/` speaks it); no way to read the process's uid (the probe read `/proc/self/status`; a `getuid` system call in std.process is a small addition); window coordinates on the screen (std.window has no window position: X11's `TranslateCoordinates` gives it; on Wayland there are no screen coordinates and window-relative extents are what AT-SPI accepts there). Nothing in the language: the probe is plain Myla over `std.net`.
 
 ### Windows: UI Automation and MSAA
 

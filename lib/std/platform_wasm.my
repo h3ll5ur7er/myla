@@ -845,6 +845,11 @@ pub fun kill(pid: int64, sig: int64) -> int64 {
     return ENOSYS
 }
 
+// WASI has no users (MYLA-1584).
+pub fun uid() -> int64 {
+    return ENOSYS
+}
+
 // --- sockets (MYLA-346): none ------------------------------------------------------
 // WASI preview 1 has no sockets: every call fails with UNSUPPORTED, which std.net
 // reports as `Unsupported`, and there is no system configuration to read.
