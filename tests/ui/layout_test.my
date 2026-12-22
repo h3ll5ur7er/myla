@@ -191,7 +191,7 @@ fun a_label_of_one_word_is_never_broken() {
 #test
 fun a_label_does_not_wrap_where_its_row_has_room() {
     let e = with_font()
-    let padded = () => text("Hello world").padding(h: 20)
+    let padded = () => text("Hello world").padding(h: 20, v: 0)
     let plain = () => text("Hello world x").line_limit(1)
     let row = () => hstack(spacing: 0) {
         padded()
