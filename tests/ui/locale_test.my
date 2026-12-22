@@ -11,10 +11,11 @@ import std.i18n as i18n
 from std.i18n import Message, Arg, Catalog, Source
 import std.locale_en_gb as en_gb
 import std.locale_de_ch as de_ch
+import std.locale_fr as fr
 from std.window import Key
 import ui
 from ui.record import query_for
-from ui import by, Model, Context, Job, View, Role, vstack, hstack, text, button, toggle, text_field, picker, item, menu_button, tab, tabs, alert_button, with_env
+from ui import ValueRange, by, Model, Context, Job, View, Role, vstack, hstack, text, button, toggle, text_field, picker, item, menu_button, tab, tabs, alert_button, with_env
 
 // ---- a program's catalogs, as `myla i18n gen` writes them (cut) ------------
 
@@ -294,4 +295,58 @@ async fun an_element_says_its_language_where_it_changes() {
     var f = app().locale("fr")
     t.expect_eq(f.find(by.id("title")).label, "Files")
     t.expect_eq(f.lang_tag(), "en-GB")
+}
+
+// ---- the numbers lib/ui itself shows (MYLA-1719) -----------------------------
+
+#derive(Eq)
+enum NMsg { Level(float), Year(int) }
+
+struct Numbers {
+    level: float,
+    year: int,
+}
+
+impl Model<NMsg, ()> for Numbers {
+    fun update(var self, msg: NMsg, cx: Context<NMsg, ()>) -> [Job] {
+        match msg {
+            Level(x) => { self.level = x }
+            Year(n) => { self.year = n }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<NMsg, ()>) -> View {
+        return vstack {
+            ui.slider(cx.bind(self.level, NMsg.Level), min: -10.0, max: 10.0).id("level").live()
+            ui.stepper("Year", cx.bind(self.year, NMsg.Year)).id("year")
+            ui.progress(0.4, label: "Done").id("done")
+        }
+        .messages("numbers", (tags) => i18n.catalog_of("numbers", tags, [Source { tag: "en-GB", text: "a = A\n", locale: en_gb.locale }, Source { tag: "fr", text: "a = A\n", locale: fr.locale }], "en-GB"))
+    }
+}
+
+fun numbers(tag: str) -> ui.TestApp<Numbers, NMsg, ()> {
+    return ui.test(Numbers { level: 2.5, year: 2026 }, ()).size(300, 200).locale(tag)
+}
+
+fun values(a: ui.TestApp<Numbers, NMsg, ()>) -> str {
+    var b = a
+    return f"{b.find(by.id("level")).value} | {b.find(by.id("year")).value} | {b.find(by.id("done")).value}"
+}
+
+#test
+async fun lib_uis_own_numbers_are_the_languages() {
+    // the reference's as they were
+    t.expect_eq(values(numbers("")), "2.50 | 2026 | 40%")
+    t.expect_eq(values(numbers("en-GB")), "2.50 | 2026 | 40%")
+    // a stepper's number has no groups: it may be a year
+    var a = numbers("fr")
+    t.expect_eq(values(a), "2,50 | 2026 | 40\u{a0}%")
+    // the numbers behind them are numbers
+    t.expect(a.find(by.id("level")).range == Some(ValueRange { min: -10.0, max: 10.0, step: 1.0, now: 2.5 }))
+    // what is announced of a value is the same text
+    a.rt.apply(NMsg.Level(-3.25))
+    let said = a.announcements()
+    t.expect_eq(said[^1].text, "-3,25")
 }

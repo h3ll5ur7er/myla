@@ -15,7 +15,7 @@ from .scroll import ScrollWorld, scroll_world
 from .overlay import OverlayWorld, overlay_world
 from std.json import Json
 from .local import SlotQueue, local_child
-from .lang import Lang, catalog_key, unknown_domain
+from .lang import Lang, catalog_key, digits_in, unknown_domain
 from std.i18n import Message, Catalog
 
 // An element: its number, its kind's name, its key, its children.
@@ -286,6 +286,22 @@ impl Matcher {
             return c.text(m)
         }
         return unknown_domain(m)
+    }
+
+    // A number of lib/ui's own (`digits`) as the language `l` writes it: what
+    // a stepper draws (MYLA-1719). The catalog that says the locale is kept
+    // as a message's is.
+    priv fun number_text(var self, digits: str, l: Lang) -> str {
+        if l.unasked() {
+            return digits
+        }
+        let key = l.main_key()
+        let c = match self.cats.get(key) {
+            Some(k) => k
+            None => l.main_catalog()
+        }
+        self.cats[key] = c
+        return digits_in(digits, c.locale())
     }
 
     // `v` with every message's view inside it made (a button's label,

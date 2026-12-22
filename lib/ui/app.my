@@ -733,6 +733,8 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
             self.cats = [:]
             let (rv, el) = m.resolve(self.body, self.env, self.element)
             self.cats = m.cats
+            // the layout says numbers in a language too: from the same catalogs
+            self.env.lang = self.env.lang.with_made(self.cats)
             m.cats = [:]
             self.next_eid = m.next
             self.element = el

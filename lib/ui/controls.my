@@ -22,7 +22,7 @@ from .element import Matcher
 from .textfield import editor_view
 from .events import EditPort
 from .menu import text_menu
-from .lang import Labelled, Label
+from .lang import Labelled, Label, percent_text
 from .view import labelled, labelled_all
 
 // ---- what a style is given ----------------------------------------------
@@ -60,11 +60,13 @@ pub struct SliderState {
     enabled: bool,
 }
 
-// A stepper's state: its label, its value, whether each way is open, the
+// A stepper's state: its label, its value, the value as the language writes
+// it (without groups: it may be a year), whether each way is open, the
 // actions that step it, and the element's marks.
 pub struct StepperState {
     label: View,
     value: int,
+    text: str,
     can_decrement: bool,
     can_increment: bool,
     decrement: Action,
@@ -540,7 +542,7 @@ pub fun standard_stepper(s: StepperState) -> View {
         return faded(hstack(spacing: 8) {
             s.label
             spacer()
-            text(f"{s.value}")
+            text(s.text)
             focus_ring(parts, s.focused, t.radius.control)
         }, s.enabled)
     })
@@ -670,7 +672,7 @@ impl Matcher {
                     Stepper(sp) => {
                         let f = s.stepper
                         let set = sp.set
-                        return v.with_children([f(StepperState { label: text(sp.label), value: sp.value,
+                        return v.with_children([f(StepperState { label: text(sp.label), value: sp.value, text: self.number_text(f"{sp.value}", e.lang),
                                                                  can_decrement: sp.value > sp.min, can_increment: sp.value < sp.max,
                                                                  decrement: when_fired(() => set(stepped(sp, -sp.step))),
                                                                  increment: when_fired(() => set(stepped(sp, sp.step))),
@@ -888,6 +890,12 @@ impl Engine {
         }
     }
 
+    // The fraction `x` as a percentage in the environment's language.
+    priv fun percent_of(var self, x: float, e: Env) -> str {
+        let digits = f"{(x * 100.0).round() as int}"
+        return if e.lang.unasked() { digits + "%" } else { percent_text(digits, self.tongue_of(e.lang).locale()) }
+    }
+
     // A control of this module (or a field or a slider) placed in `r`, its
     // children under the node `index`: what its node is.
     priv fun place_part(var self, v: View, e: Env, r: Rect, index: int, depth: int, clip: Rect) -> Part {
@@ -900,7 +908,7 @@ impl Engine {
             Slider(x, lo, hi, f, look) => {
                 self.place_look(look, e, r, index, depth, clip)
                 // the arrows move it a twentieth (events.my)
-                return part(Role.Slider, "", num(x), Handler.Slide(x, lo, hi, f), true).with_range(lo, hi, (hi - lo) / 20.0, x)
+                return part(Role.Slider, "", self.number_text(num(x), e), Handler.Slide(x, lo, hi, f), true).with_range(lo, hi, (hi - lo) / 20.0, x)
             }
             Control(c, kids) => {
                 match c {
@@ -953,7 +961,7 @@ impl Engine {
                     }
                     Stepper(sp) => {
                         self.place_look(kids, e, r, index, depth, clip)
-                        return part(Role.Stepper, sp.label, f"{sp.value}", Handler.Keys(stepper_keys(sp)), true)
+                        return part(Role.Stepper, sp.label, self.number_text(f"{sp.value}", e), Handler.Keys(stepper_keys(sp)), true)
                             .with_range(sp.min as float, sp.max as float, sp.step as float, sp.value as float)
                     }
                     Picker(pk) => {
@@ -965,7 +973,7 @@ impl Engine {
                         self.place_look(kids, e, r, index, depth, clip)
                         // busy is a state, not a word in the value (MYLA-1580)
                         return match fr {
-                            Some(x) => part(Role.Progress, l, f"{(x * 100.0).round() as int}%", Handler.Inert, false).with_range(0.0, 1.0, 0.0, x)
+                            Some(x) => part(Role.Progress, l, self.percent_of(x, e), Handler.Inert, false).with_range(0.0, 1.0, 0.0, x)
                             None => part(Role.Progress, l, "", Handler.Inert, false).with_state(AccessState.Busy, true)
                         }
                     }

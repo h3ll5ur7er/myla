@@ -176,7 +176,7 @@ The controls that take a `Binding` never change the model: they fire the binding
 | `toggle_style(f: (ToggleState) -> View)` | `ToggleState { label: View, on: bool, pressed, hovered, focused, enabled: bool }` | `switch_toggle` (the default), `checkbox_toggle` |
 | `text_field_style(f: (TextFieldState) -> View)` | `TextFieldState { content: View, focused, hovered, enabled, empty: bool }`; `content` draws the text, its selection and its caret | `rounded_field` (the default), `plain_field` |
 | `slider_style(f: (SliderState) -> View)` | `SliderState { value, fraction, min, max: float, pressed, hovered, focused, enabled: bool }` | `standard_slider` |
-| `stepper_style(f: (StepperState) -> View)` | `StepperState { label: View, value: int, can_decrement, can_increment: bool, decrement, increment: Action, hovered, focused, enabled: bool }` | `standard_stepper` |
+| `stepper_style(f: (StepperState) -> View)` | `StepperState { label: View, value: int, text: str` (the value as the language writes it, [[MYLA-1719]])`, can_decrement, can_increment: bool, decrement, increment: Action, hovered, focused, enabled: bool }` | `standard_stepper` |
 | `picker_style(f: (PickerState) -> View)` | `PickerState { label: View, options: [str], selected: int, choose: [Action], hovered, focused, enabled: bool }` | `segmented_picker` |
 | `progress_style(f: (ProgressState) -> View)` | `ProgressState { label: View, fraction: Option<float>, phase: float }` | `bar_progress` |
 | `link_style(f: (LinkState) -> View)` | `LinkState { label: View, pressed, hovered, focused, enabled: bool }` | `underlined_link` |

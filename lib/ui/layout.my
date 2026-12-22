@@ -12,9 +12,9 @@ from std.image import Image8
 from std.window import Key, Modifiers
 from .geometry import Size, Point, Rect, Proposal, Insets, Alignment, HAlign, VAlign, INFINITY, rect, size, aligned, h_fraction, v_fraction, fractions, num
 from .theme import Color, Font
-from .lang import Lang
+from .lang import Lang, digits_in
 from .view import View, Kind, Mod, Env, Axis, Shape, Role, Action, FrameSpec, StackSpec, env_inside, env_with, AccessState, Access, ValueRange, Live, state_bit, no_access, said_message, VERBATIM
-from std.i18n import Message
+from std.i18n import Message, Catalog
 from .element import Matcher, Marks, Element, matcher, no_marks, no_element
 from .scroll import ScrollWorld, ScrollInfo, scroll_world
 from .list import RowInfo
@@ -153,10 +153,10 @@ pub struct Engine {
     // with the last frame's
     priv lives: [(int, Live, str)],
     // the languages of parts of the window (MYLA-1718): the tags asked for
-    // outside the root view, and each negotiated tag, by its catalog's key
-    // (negotiating may parse the catalog: once, not every frame)
+    // outside the root view, and the catalogs that say their locale and that no
+    // message needed yet, by key (each parsed once, not every frame)
     priv tags: [str],
-    priv tongues: [str: str],
+    priv tongues: [str: Catalog],
 }
 
 // No time: nothing drawn changes with the clock.
@@ -840,7 +840,7 @@ impl Engine {
         var access: Option<Access> = None
         // text not translated on purpose (`.verbatim()`, MYLA-1641)
         let verbatim = env.values.len() > 0 && env.values.get(VERBATIM) == Some("on")
-        let lang = if tongue && env.lang.tags != (if parent < 0 { self.tags } else { e.lang.tags }) { self.tongue_of(env.lang) } else { "" }
+        let lang = if tongue && env.lang.tags != (if parent < 0 { self.tags } else { e.lang.tags }) { self.tongue_of(env.lang).tag } else { "" }
         if lang.len() > 0 || range.is_some() || heading > 0 || hint.len() > 0 || ax_hidden || live != Live.Off || said.is_some() || verbatim {
             var a = no_access()
             a.range = range
@@ -873,15 +873,25 @@ pub fun lay_out(eng: Engine, v: View, w: float, h: float, e: Env) -> Engine {
 }
 
 impl Engine {
-    // The tag of the locale `l` speaks (negotiated), kept across frames.
-    priv fun tongue_of(var self, l: Lang) -> str {
+    // The catalog that says which locale `l` speaks (its negotiated tag, how
+    // it writes numbers): one made for a message, else made once and kept.
+    priv fun tongue_of(var self, l: Lang) -> Catalog {
         let key = l.main_key()
-        if let Some(t) = self.tongues.get(key) {
-            return t
+        if let Some(c) = l.made.get(key) {
+            return c
         }
-        let t = l.tag()
-        self.tongues[key] = t
-        return t
+        if let Some(c) = self.tongues.get(key) {
+            return c
+        }
+        let c = l.main_catalog()
+        self.tongues[key] = c
+        return c
+    }
+
+    // A number of lib/ui's own as the environment's language writes it: a
+    // control's value to assistive technology (MYLA-1719).
+    priv fun number_text(var self, digits: str, e: Env) -> str {
+        return if e.lang.unasked() { digits } else { digits_in(digits, self.tongue_of(e.lang).locale()) }
     }
 
     // `lay_out` in place: the runtime's engine is its own, so the memo
