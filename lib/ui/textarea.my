@@ -282,10 +282,9 @@ pub fun plain_editor(s: TextEditorState) -> View {
     return faded(s.content, s.enabled)
 }
 
-// An editor of many lines of the binding's text; `placeholder` shows while
-// it is empty. Lines wrap at its width (`.wraps(false)` scrolls sideways
-// instead); `.line_numbers()`, `.monospaced()`, `.read_only()`,
-// `.keeps_indent(false)` and `.text_editor_style(f)` change it.
+// A field for many lines of text, with undo. Change it with `.wraps(false)`,
+// `.line_numbers()`, `.monospaced()`, `.read_only()` and
+// `.text_editor_style(f)`.
 pub fun text_editor(b: Binding<str>, placeholder: str = "") -> View {
     let spec = AreaSpec { value: b.value, set: b.set, placeholder: placeholder, wrap: true, numbers: false, mono: false,
                           read_only: false, indent: true, style: framed_editor }

@@ -24,7 +24,7 @@ Step 1 of [[Project/Standard-library-roadmap/Images-vision-and-fonts]]. The code
 
 Branch `stdlib/MYLA-958`, from `claude/stdlib-image-vision-plan-gm6jy5` at `0ad529e`.
 
-**API** (all in `std.compress`, [[Language/Standard-library/Compress#lzw-and-packbits]]):
+**API** (all in `std.compress`, [[Language/Standard-library/Compress#compression-in-pictures]]):
 
 - `lzw_decode_gif(b: [uint8], min_code_size: int, max_output: int = 0x7FFFFFFF) -> Result<[uint8], CompressError>`, `lzw_encode_gif(b: [uint8], min_code_size: int) -> [uint8]`
 - `lzw_decode_tiff(b: [uint8], max_output: int = 0x7FFFFFFF) -> Result<[uint8], CompressError>`, `lzw_encode_tiff(b: [uint8]) -> [uint8]`

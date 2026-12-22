@@ -128,9 +128,7 @@ pub fun drop_zone(accepts: (DragPayload) -> bool, on_drop: (DragPayload, DropInf
     return view_of(Kind.Dnd(DndKind.Target(DropSpec { accepts: accepts, on_drop: on_drop, look: look }), []))
 }
 
-// The built-in looks: the source faded while it is dragged, a ring while
-// it has the focus; a target ringed in the accent colour while what is
-// over it is taken, in the danger colour while it is refused.
+// The usual look of something that is dragged: pale at its old place.
 pub fun dimmed_while_dragged(v: View, s: DragState) -> View {
     var out = v
     if s.dragging {
@@ -163,9 +161,8 @@ impl View {
         return drop_zone(accepts, on_drop, (s) => ringed_while_over(content, s))
     }
 
-    // On a list: its rows can be dragged to another place in it (and,
-    // carrying `kind` and their key, to other targets); a drop in the list
-    // fires `on_move(key, index)`, the index the row takes once moved.
+    // On a list: the user can drag its rows. `on_move(key, index)` says which
+    // row goes to which place.
     fun reorderable(self, on_move: (str, int) -> Action, kind: str = "row") -> View {
         var v = self
         match self.kind {
@@ -925,9 +922,9 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
         }
     }
 
-    // The element `source` dragged over the centre of `to` and held there
-    // (`drop_held` lets go): for pictures of a drag under way. A failure
-    // when the window doesn't show either centre (`drag_aim`).
+    // Drags `source` over `to` and holds it there, to look in between;
+    // `drop_held` lets go. The test fails if the window doesn't show one of
+    // them.
     async fun drag_over(var self, source: Query, to: Query) {
         let a = match self.drag_aim(source) {
             Ok(p) => p

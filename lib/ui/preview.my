@@ -88,9 +88,8 @@ pub struct SlotStart {
     priv field: str,
 }
 
-// A preview: a model and its dependencies, erased (`run`, given the slots
-// to start), and what it asks for itself: a theme, a size in points and a
-// scale (0: the host's), and slots started in a state.
+// What a `#preview` shows: a program or a view, and the theme, size and scale
+// it wants (0: as the editor likes).
 pub struct Preview {
     theme: Option<Theme>,
     // the locale it is shown in, whatever the host's
@@ -175,21 +174,16 @@ impl Preview {
         return p
     }
 
-    // The slot `name` (`local`) around the element `q` finds (its own
-    // view's, the nearest enclosing it), else the first inside it, started
-    // at `value`: set after the first messages, before the first frame, as
-    // the test driver's `set_local` sets it, in the order given (a slot
-    // inside a layer another one opens comes after it). A slot not found is
-    // said on stderr and passed over.
+    // The preview with a `local` value set. `q` finds an element inside or
+    // around the view that has it.
     fun set_local<T: ToJson>(self, q: Query, name: str, value: T) -> Preview {
         var p = self
         p.slots.push(SlotStart { query: q, name: name, value: value.to_json(), field: "" })
         return p
     }
 
-    // The state field `path` (`"field"`, `"view_name.field"`) of the view
-    // around the element `q` finds started at `value`, found as
-    // `TestApp.set_state` finds it, when `set_local`'s slots are started.
+    // The preview with a field of a view's state set, such as an open dialog:
+    // `set_state(by.label("More"), "open", true)`.
     fun set_state<T: ToJson>(self, q: Query, path: str, value: T) -> Preview {
         let (view, f) = state_path(path)
         var p = self

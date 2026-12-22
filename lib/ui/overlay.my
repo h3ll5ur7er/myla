@@ -49,9 +49,8 @@ from .local import is_local_tag
 from .lang import Label, Labelled, plain_of
 import .messages as words
 
-// Where an overlay goes: below, above or beside its anchor (flipped to the
-// other side where it doesn't fit), at the window's centre, or at the top
-// of the window (a little below its edge), centred across.
+// Where a popover goes: beside its view (on the other side where there is no
+// room), in the middle of the window, or at its top.
 #derive(Eq, Hash)
 pub enum Placement { Below, Above, Leading, Trailing, Center, Top }
 
@@ -265,11 +264,9 @@ impl View {
         return presented(self, is_presented, p, panel(one(content, 8)))
     }
 
-    // An alert at the window's centre while the binding is true: a title,
-    // a message, buttons in a row (none: an OK that closes it). Each
-    // button closes it after its action; Enter presses the default one,
-    // Escape the cancel one; the window behind is dimmed and takes no
-    // input.
+    // A question in the middle of the window while the binding is true;
+    // without buttons, it gets an OK. Enter presses the default button, Escape
+    // the one that cancels. Nothing else can be used meanwhile.
     fun alert<T: Labelled, L: Labelled>(self, title: T, message: L, is_presented: Binding<bool>, buttons: [AlertButton] = []) -> View {
         let given = if buttons.len() > 0 { buttons } else { [alert_button(words.ok(), no_action(), role: ButtonRole.Default)] }
         let close = is_presented.set(false)

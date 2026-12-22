@@ -108,10 +108,8 @@ pub fun is_local_tag(tag: str) -> bool {
     return tag.starts_with("local:")
 }
 
-// The view `build` makes of the slot `name`'s value, a `T` its element
-// keeps: `initial` until a write through the binding changes it, and again
-// once the element is gone (its key changed, its row scrolled away, it
-// left the tree). `name` tells slots of one element's place apart.
+// A view with one value of its own: `build` gets a binding to it. The value is
+// `initial` at first, and again after the view has been gone.
 pub fun local<T: ToJson + FromJson>(name: str, initial: T, build: (Binding<T>) -> View) -> View {
     let first = initial.to_json()
     return view_of(Kind.Local(LocalSpec { name: name, first: first, make: (j: Json, write: (Json) -> Action) => {

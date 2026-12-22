@@ -128,14 +128,9 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
 
 // ---- the snapshot and its diff (MYLA-1583, D450, D456) ---------------------
 
-// The accessibility tree as the UI loop published it after a frame: the
-// window (its title, its size in points, its scale, the element focused, 0
-// for none, its language: the tag of the locale its root speaks, `en-GB`,
-// `de-CH`) and its elements in order, each with its number and its parent's
-// (0: the window). A bridge answers a screen reader's queries from the
-// latest one without asking the UI task (and gives the language as AT-SPI's
-// `Locale`, the mirror's `lang`; a part in another one says it in its
-// element's `Semantic.lang`).
+// What the window shows, for an accessibility service: its elements in order,
+// each with its number and its parent's (0 is the window), the title, size,
+// scale and language.
 #derive(Eq)
 pub struct Snapshot {
     title: str,
@@ -164,11 +159,7 @@ impl Snapshot {
     }
 }
 
-// What changed from one snapshot to the next, by element number: what a
-// bridge turns into the platform's events (AT-SPI's `ChildrenChanged`,
-// `PropertyChange`, `StateChanged`, `TextChanged`, `TextCaretMoved`,
-// `Announcement`; UIA's structure, property and notification events;
-// the mirror's DOM).
+// What changed from one snapshot to the next.
 #derive(Eq)
 pub enum Change {
     // an element came (its parent in it)
@@ -379,10 +370,8 @@ impl Update {
     }
 }
 
-// What a bridge asks of the loop: to be sent snapshots (it has a client:
-// a screen reader asked something) or not any more, an action on an
-// element by its number (`text`: a value or a text to set), a whole
-// snapshot.
+// What an accessibility service asks of the window: to be told about changes,
+// to do something to an element, or to get everything again.
 #derive(Eq)
 pub enum AccessRequest {
     Listen(bool)

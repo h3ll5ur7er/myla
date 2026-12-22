@@ -30,16 +30,13 @@ pub trait Sample {
     fun to_unorm8(self) -> uint8
     // A sample from 0..255, scaled to the type's range.
     fun from_unorm8(v: uint8) -> Self
-    // The BT.601 luma of `r`, `g`, `b`: for the integers in fixed point,
-    // (R * 19595 + G * 38470 + B * 7471 + 0x8000) >> 16, which is what
-    // Pillow's `convert("L")` computes; for floats 0.299 R + 0.587 G + 0.114 B.
+    // The gray value of a colour, weighted as the eye sees it: 0.299 R + 0.587
+    // G + 0.114 B.
     fun luma(r: Self, g: Self, b: Self) -> Self
     // The sample times alpha `a` (premultiplying), rounded half up for
     // the integers: `v * a / max`.
     fun mul_alpha(self, a: Self) -> Self
-    // The sample divided by alpha `a` (unpremultiplying), truncated and
-    // clamped for the integers: `v * max / a`, as Pillow's "RGBa" to "RGBA";
-    // unchanged where `a` is 0.
+    // The value divided by the opacity `a`; unchanged where `a` is 0.
     fun div_alpha(self, a: Self) -> Self
 }
 
@@ -78,8 +75,7 @@ impl Sample for uint8 {
         return v
     }
 
-    // Pillow's `convert("L")` gives the same for every one of the 2^24
-    // triples (checked with Pillow 13 when this was written).
+    // The gray value of a colour, as the eye sees it.
     #test(10u8, 200u8, 30u8)[124u8]
     #test(255u8, 0u8, 0u8)[76u8]
     #test(0u8, 255u8, 0u8)[150u8]
@@ -91,7 +87,7 @@ impl Sample for uint8 {
         return (((r as uint32) * 19595u32 + (g as uint32) * 38470u32 + (b as uint32) * 7471u32 + 0x8000u32) >> 16) as uint8
     }
 
-    // Pillow's "RGBa": 200 * 128 / 255 is 100.4
+    // The value times the opacity `a`, rounded.
     #test(200u8, 128u8)[100u8]
     #test(255u8, 51u8)[51u8]
     #test(1u8, 128u8)[1u8]
@@ -99,7 +95,7 @@ impl Sample for uint8 {
         return (((self as uint32) * (a as uint32) + 127u32) / 255u32) as uint8
     }
 
-    // Pillow agrees on all 65536 pairs
+    // The value divided by the opacity `a`; unchanged where `a` is 0.
     #test(100u8, 128u8)[199u8]
     #test(1u8, 2u8)[127u8]
     #test(9u8, 3u8)[255u8]
@@ -137,7 +133,7 @@ impl Sample for uint16 {
         return (v + 0.5f32) as uint16
     }
 
-    // Rounded: (v * 255 + 32767) / 65535, as libpng scales 16 bits to 8.
+    // The value scaled to 0 to 255, rounded.
     #test(65535u16)[255u8]
     #test(0u16)[0u8]
     #test(32896u16)[128u8]
@@ -400,9 +396,9 @@ pub fun sample_count(width: int, height: int, channels: int) -> Option<int64> {
     return Some((width as int64) * (height as int64) * (channels as int64))
 }
 
-// Whether a decoder may allocate a `width` by `height` image of `channels`:
-// `Ok` if the pixels are at most `max_pixels` and the samples fit a list,
-// else `TooLarge` with the pixels asked for (`Corrupt` for a negative size).
+// Whether a picture of this size may be made: `TooLarge` if it has more than
+// `max_pixels` pixels or more values than a list can hold. For decoders,
+// before they reserve memory.
 #test(100, 100, 4, 20000i64)[Ok(())]
 #test(1000, 1000, 1, 20000i64)[Err(ImageError.TooLarge(1000000i64))]
 #test(40000, 40000, 4, 0x10000000i64)[Err(ImageError.TooLarge(1600000000i64))]
@@ -597,9 +593,8 @@ impl<S: Sample> Image<S> {
         return Image { width: self.width, height: self.height, layout: Layout.Gray, data: out }
     }
 
-    // The image in `layout`. Colour to gray is BT.601 luma (`S.luma`, as
-    // Pillow's and OpenCV's), gray to colour repeats the gray; gaining
-    // alpha makes it opaque, losing alpha drops it.
+    // The picture in another layout. Colours become gray by their brightness;
+    // opacity is added as solid, or dropped.
     fun convert(self, layout: Layout) -> Image<S> {
         if layout == self.layout {
             return self
@@ -677,8 +672,7 @@ impl<S: Sample> Image<S> {
         return Image { width: self.width, height: self.height, layout: self.layout, data: out }
     }
 
-    // The image in 8 bits: rounded and clamped from floats, 16 bits rounded
-    // as libpng scales them.
+    // The picture with 8 bits for each value.
     fun to_u8(self) -> Image8 {
         let d = self.data
         var out = list_m.filled(d.len(), 0u8)
@@ -729,9 +723,8 @@ impl<S: Sample> Image<S> {
         return Image { width: k.w, height: k.h, layout: self.layout, data: out }
     }
 
-    // Copies `src` with its top left corner at `(x, y)`, converted to this
-    // image's layout; what falls outside the image is left out. The pixels
-    // replace these, alpha included (std.draw blends).
+    // Copies `src` into this picture with its top left corner at `(x, y)`;
+    // what lies outside is left out. The pixels are replaced, not blended.
     fun paste(var self, src: Image<S>, x: int, y: int) {
         let s = if src.layout == self.layout { src } else { src.convert(self.layout) }
         let k = rect(x, y, s.width, s.height).intersect(self.bounds())
@@ -819,14 +812,12 @@ impl<S: Sample> Image<S> {
         return Image { width: self.width, height: self.height, layout: self.layout, data: p.out }
     }
 
-    // The image turned a quarter turn clockwise (Pillow's
-    // `Transpose.ROTATE_270`): `height` by `width`.
+    // The picture turned by 90 degrees clockwise.
     fun rotate90(self) -> Image<S> {
         return turned(self, 0, 1, self.height - 1, -1)
     }
 
-    // The image turned a quarter turn counter-clockwise (Pillow's
-    // `Transpose.ROTATE_90`, `rotate(90)`): `height` by `width`.
+    // The picture turned by 90 degrees counterclockwise.
     fun rotate270(self) -> Image<S> {
         return turned(self, self.width - 1, -1, 0, 1)
     }
@@ -837,15 +828,13 @@ impl<S: Sample> Image<S> {
         return turned(self, 0, 1, 0, 1)
     }
 
-    // The colour samples multiplied by alpha (`S.mul_alpha`: rounded for
-    // the integers, as Pillow's "RGBa"); an image without alpha unchanged.
+    // The colours multiplied by the opacity, which some blending needs.
+    // Without opacity, unchanged.
     fun premultiplied(self) -> Image<S> {
         return alpha_scaled(self, true)
     }
 
-    // The colour samples divided by alpha again (`S.div_alpha`: truncated
-    // and clamped for the integers, as Pillow's; unchanged where alpha is
-    // 0); an image without alpha unchanged.
+    // The colours divided by the opacity again.
     fun unpremultiplied(self) -> Image<S> {
         return alpha_scaled(self, false)
     }
@@ -1167,12 +1156,9 @@ impl Indexed {
     }
 }
 
-// The pixels of `img` inside `r` (clipped to the image; none if it misses
-// it) as BGRA bytes, row by row, `r`'s width a row: what X11's and
-// Windows' 32-bit pixmaps and DIBs hold, little-endian `0xAARRGGBB`
-// words. The colour premultiplied by alpha (rounded, as `premultiplied`),
-// or with `opaque` as it is and the alpha 255 (BGRX). Any layout; a layout
-// without alpha is opaque.
+// The pixels inside `r` as the bytes blue, green, red, alpha, row by row,
+// which is what window systems want. The colours are multiplied by the
+// opacity, or with `opaque` left as they are with full opacity.
 #test(Image { width: 2, height: 1, layout: Layout.Rgba, data: [10u8, 20u8, 30u8, 128u8, 1u8, 2u8, 3u8, 255u8] }, Rect { x: 0, y: 0, w: 2, h: 1 }, false)[[15u8, 10u8, 5u8, 128u8, 3u8, 2u8, 1u8, 255u8]]
 #test(Image { width: 2, height: 1, layout: Layout.Rgba, data: [10u8, 20u8, 30u8, 128u8, 1u8, 2u8, 3u8, 0u8] }, Rect { x: 0, y: 0, w: 2, h: 1 }, true)[[30u8, 20u8, 10u8, 255u8, 3u8, 2u8, 1u8, 255u8]] // opaque: BGRX
 #test(Image { width: 2, height: 2, layout: Layout.Rgba, data: [1u8, 2u8, 3u8, 255u8, 4u8, 5u8, 6u8, 255u8, 7u8, 8u8, 9u8, 0u8, 10u8, 11u8, 12u8, 255u8] }, Rect { x: 1, y: -1, w: 5, h: 5 }, false)[[6u8, 5u8, 4u8, 255u8, 12u8, 11u8, 10u8, 255u8]] // clipped to the image
@@ -1223,12 +1209,9 @@ pub fun to_bgra(img: Image8, r: Rect, opaque: bool = false) -> [uint8] {
     return out
 }
 
-// `img` reduced to at most `colors` colours (1 to 256; else a failure):
-// exactly its own colours if it has that few, else a palette by median
-// cut (Heckbert's: the box with the widest channel range split at its
-// median pixel, alpha a channel like the others), every pixel mapped to
-// the nearest colour, with Floyd–Steinberg dithering of red, green and
-// blue if `dither`. Deterministic, in integers.
+// The picture with at most `colors` colours, 1 to 256. If it has that few,
+// nothing changes. `dither` mixes dots of neighbouring colours, which looks
+// better in photos.
 pub fun quantize(img: Image8, colors: int, dither: bool = true) -> Indexed {
     if colors < 1 || colors > 256 {
         panic(f"quantize to {colors} colours: it takes 1 to 256")
@@ -1579,12 +1562,8 @@ impl Nearest {
     }
 }
 
-// The image as truecolor half blocks for a terminal, two pixels a
-// character cell (`▀`, its top the foreground and its bottom the
-// background), each line ending in a reset and a newline: `print` it.
-// Scaled down to `columns` wide (never up), the height in proportion,
-// each pixel the average of the source pixels it covers, weighted by
-// alpha; one less than half opaque is left to the terminal's background.
+// The picture as text for a terminal with colours, `columns` wide or less:
+// `print` it. Each character shows two pixels.
 pub fun ansi<S: Sample>(img: Image<S>, columns: int) -> str {
     let w = img.width
     let h = img.height
