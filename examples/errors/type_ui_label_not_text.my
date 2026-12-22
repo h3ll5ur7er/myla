@@ -1,0 +1,14 @@
+//~ type error: type 'int32' does not satisfy the bound 'L: Labelled' required by 'text': 'Labelled' is implemented for 'str', 'i18n.Message' and 'lang.Label'
+//~ span: view.text(clicks)
+//~ help: write it as text, in an f-string: f"{clicks}"
+// lib/ui's labels are generic (MYLA-1635): a number given as one is told what
+// a label can be (MYLA-1700).
+import ui.view as view
+
+fun counter(clicks: int) -> view.View {
+    return view.text(clicks)
+}
+
+fun main() {
+    let v = counter(3)
+}

@@ -266,7 +266,7 @@ Loops never count, `while true { return x }` included: add `unreachable()` after
 | `a lambda can't 'break' out of a loop around it` | a lambda is a function of its own: return a value and `break` after the call |
 | `cannot infer the type of lambda parameter 'x'; annotate it (e.g. 'x: int')` | |
 | `type parameter 'T' has no method 'm': it has no bounds …` / `… requires the bound 'T: Ord'` | add the bound |
-| `type 'X' does not satisfy the bound 'T: Ord' required by 'f'` | implement the trait for `X` |
+| `type 'X' does not satisfy the bound 'T: Ord' required by 'f'` (then `: 'Tr' is implemented for 'str' and 'P'` where at most four types are, MYLA-1700) | implement the trait for `X`, or pass one of those: `f"{n}"` for a lib/ui label |
 | `impl of trait 'Tr' for 'P' is missing method(s): a, b` / `declares method(s) not in the trait` / `does not match the trait signature (expected '(P) -> P')` | |
 | `a loop over the map '[str: int32]' visits its keys, of type 'str', not its entries` | `for (k, v) in m.items()` |
 | `module 'm' does not export 'f' (declarations are private unless marked 'pub')`, `import of 'x' collides with an existing name in this module — rename with 'as'`, `cannot resolve import 'x'` | module errors (`module error:` prefix) |
