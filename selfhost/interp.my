@@ -25,6 +25,7 @@ from std.process import exit
 import std.process as process_m  // `args`: the program `myla` was started as (MYLA-727)
 from std.fs import read_to_string, list_dir, make_dir_all, remove_dir_all, temp_root
 from std.test import timed_out  // a case's verdict past its time limit (D259), as natively
+import std.compress as compress_m  // `inflate`, run natively for a program (MYLA-1786)
 import std.path_style as style // `WINDOWS`: the separator of the machine the interpreter runs on
 from .parser import fused_compound
 from .parser import expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of  // AST values for #test cases (MYLA-184)
@@ -5737,15 +5738,7 @@ impl Interp {
         }
         if c == B_WRITE_BYTES {
             let fd = as_int(self.eval(args[0])) as int32
-            let s = match self.eval(args[1]) {
-                Value.VBytes(b) => b,
-                Value.VList(xs) => {
-                    var sb = StringBuilder(xs.len())
-                    for x in xs { sb.append_byte(as_int(x) as uint8) }
-                    sb.build()
-                },
-                _ => "",
-            }
+            let s = packed_bytes(self.eval(args[1]))
             if self.stop() { return Value.VUnit }
             if fd == 1 && self.testing {
                 self.captured.push(s)
@@ -5880,18 +5873,7 @@ impl Interp {
         }
         // a string's bytes as a list and back (MYLA-369)
         if c == B_STR_TO_BYTES { return Value.VBytes(as_str(self.eval(args[0]))) }
-        if c == B_BYTES_TO_STR {
-            match self.eval(args[0]) {
-                Value.VBytes(s) => { return Value.VStr(s) },
-                Value.VList(xs) => {
-                    var sb = StringBuilder(xs.len())
-                    for x in xs { sb.append_byte(as_int(x) as uint8) }
-                    return Value.VStr(sb.build())
-                }
-                _ => {}
-            }
-            return Value.VStr("")
-        }
+        if c == B_BYTES_TO_STR { return Value.VStr(packed_bytes(self.eval(args[0]))) }
         if c == B_PATH_STAT {
             let path = as_str(self.eval(args[0]))
             let follow = as_bool(self.eval(args[1]))
@@ -6092,6 +6074,13 @@ impl Interp {
             // std.list's `filled` built here at once, not by `n` interpreted
             // pushes (MYLA-949); the list is the same
             if nm == "std$list$filled" && argv.len() == 2 && !self.stop() { return filled_value(argv[0], argv[1]) }
+            // std.compress's `inflate` run natively, as the same function
+            // compiled into the interpreter (MYLA-1786): 10 µs a byte of
+            // output interpreted, 2 s for a font lib/ui carries. What it
+            // refuses is interpreted, for the error and its place.
+            if nm == "std$compress$inflate" && argv.len() == 2 && !self.stop() {
+                if let Some(v) = inflated_value(argv[0], argv[1]) { return v }
+            }
             self.bind_next(fi, e.id, None)
             self.note_caller(fi, e)
             return self.call_func(fi, argv)
@@ -8044,6 +8033,38 @@ fun join_parts(parts: [str]) -> str {
 #test(3, 3, 0, 0)[true]
 fun in_list_range(len: int64, dst: int64, src: int64, n: int64) -> bool {
     return n >= 0 && src >= 0 && dst >= 0 && src <= len - n && dst <= len - n
+}
+
+// The bytes of a `[uint8]` value as a string's.
+#test(Value.VList([Value.VInt(104), Value.VInt(105)]))["hi"]
+#test(Value.VBytes("hi"))["hi"]
+#test(Value.VUnit)[""]
+fun packed_bytes(v: Value) -> str {
+    return match v {
+        Value.VBytes(s) => s,
+        Value.VList(xs) => {
+            var sb = StringBuilder(xs.len())
+            for x in xs { sb.append_byte(as_int(x) as uint8) }
+            sb.build()
+        },
+        _ => "",
+    }
+}
+
+// The value std.compress's `inflate(b, max_output)` returns, None where it
+// fails (MYLA-1786).
+#test(Value.VList([Value.VInt(75), Value.VInt(4)]), Value.VInt(100))[None] // cut short
+#test(Value.VList([Value.VInt(75), Value.VInt(4), Value.VInt(2), Value.VInt(0)]), Value.VInt(100))[Some(Value.VEnum("Result", "Ok", [Value.VBytes("aaaa")]))]
+#test(Value.VList([Value.VInt(75), Value.VInt(4), Value.VInt(2), Value.VInt(0)]), Value.VInt(3))[None] // too large
+#test(Value.VList([Value.VInt(75), Value.VInt(4), Value.VInt(2), Value.VInt(0)]), Value.VInt(-1))[None] // a runtime error
+#allow(primitive)
+fun inflated_value(b: Value, max_output: Value) -> Option<Value> {
+    let most = as_int(max_output)
+    if most < 0 { return None }
+    return match compress_m.inflate(__str_to_bytes(packed_bytes(b)), most as int32) {
+        Ok(out) => Some(Value.VEnum("Result", "Ok", [bytes_to_value(out)])),
+        Err(e) => None,
+    }
 }
 
 // The list std.list's `filled(n, v)` returns: `n` copies of `v`, none when

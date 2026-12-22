@@ -1,78 +1,67 @@
 #!/usr/bin/env python3
-"""Generate the fonts lib/ui holds: `lib/ui/firacode.my`, the one it draws
-with when a program names none (MYLA-1283, MYLA-1331), a subset of Fira Code
-6.2, Regular and Bold, as two `str` constants of base-95 digits; and with
-`--family` another family, `lib/ui/mylamono.my` (`--family neon`, MYLA-1761),
-which a program imports to draw with it.
+"""Generate a font module for lib/ui: `lib/ui/mylamono.my`, the font it draws
+with when a program names none (MYLA-1761, MYLA-1762), and, with `--family`
+and `--out`, one of another family for a program of its own.
 
-The source is Fira Code's release 6.2 from its GitHub project, checked by
-its SHA-256 (the archive and the two TrueType files taken from it):
-
-    python3 scripts/gen_ui_font.py --fetch /tmp/firacode     # download, then write
-    python3 scripts/gen_ui_font.py --src /tmp/firacode       # write the module
-    python3 scripts/gen_ui_font.py --src /tmp/firacode --check   # fail if it isn't current
-    python3 scripts/gen_ui_font.py --src /tmp/firacode --cases   # and tests/ui/ligatures_test.my
-
-    python3 scripts/gen_ui_font.py --family neon --fetch /tmp/monaspace   # lib/ui/mylamono.my
-    python3 scripts/gen_ui_font.py --family neon --src /tmp/monaspace --check
+    python3 scripts/gen_ui_font.py --fetch /tmp/monaspace       # download, then write lib/ui/mylamono.my
+    python3 scripts/gen_ui_font.py --src /tmp/monaspace         # write it
+    python3 scripts/gen_ui_font.py --src /tmp/monaspace --check # fail if it isn't current
+    python3 scripts/gen_ui_font.py --src /tmp/monaspace --cases # and tests/ui/mylamono_test.my
     python3 scripts/gen_ui_font.py --family argon --coverage latin --faces regular,bold \\
-        --src /tmp/monaspace --out my_font.my                # a module of a program's own
+        --src /tmp/monaspace --out my_font.my                   # a module of a program's own
+    python3 scripts/gen_ui_font.py --family firacode --fetch /tmp/firacode --out firacode.my
 
-`--cases` also writes `tests/ui/ligatures_test.my`: for each string of
-`CASES`, the glyphs HarfBuzz (`pip install uharfbuzz`) gives it in each
-subset face with `calt` on, which std.font's GSUB must give too (for
-`--family neon`, `tests/ui/mylamono_test.my`, `MONO_CASES` too, with the
-features that module's typeface names).
+The program imports the module's function and names it as its typeface:
+
+    from .my_font import myla_mono_humanist
+    ui.run_with(options().typeface(myla_mono_humanist()), …)
+
+`--cases` also writes `tests/ui/mylamono_test.my`: for each string of `CASES`
+and `MONO_CASES`, the glyphs HarfBuzz (`pip install uharfbuzz`) gives it in
+the four faces, as text (`calt`) and as code (the ligatures too), which
+std.font's GSUB must give as well.
 
 It needs fontTools (`pip install fonttools`); the output is the same for the
 same fontTools version (the module names it), which the subset's bytes can
-depend on. The release isn't vendored (2.4 MB): its files' hashes are here
-and in `lib/ui/fonts/README.md`.
+depend on. The releases aren't vendored: their files' hashes are here, and
+the carried font's in `lib/ui/fonts/README.md`.
 
-What is kept of each face (`subset`): the characters of `UNICODES` (Basic
+Monaspace (`--family neon`, the default, `argon`, `xenon`, `radon`,
+`krypton`) comes from its release 1.400, two of its archives checked by their
+SHA-256. The static faces have CFF outlines, which std.font doesn't read, and
+the "frozen" ones TrueType outlines but every stylistic set merged into one
+feature; so a face is the frozen face's outlines with the static face's
+`GSUB` (the same glyphs by name). `--coverage` is `latin` (`UNICODES`: Basic
 Latin, Latin-1 Supplement, Latin Extended-A, general punctuation, the euro
 sign, arrows, mathematical operators, miscellaneous technical, box drawing,
-block elements, geometric shapes, miscellaneous symbols, dingbats), the
-glyphs Fira Code's `calt` and `liga` features substitute for them (its
-ligatures), and the tables std.font reads (`cmap`, `glyf`, `loca`, `hmtx`,
-`hhea`, `head`, `maxp`, `OS/2`, `name`, `post` as format 3) plus `GSUB` and
-`GDEF`; no hinting (std.font doesn't hint) and no `GPOS` (a monospaced face
-needs no kerning; its mark positioning is for combining accents, which the
-subset's precomposed letters don't need). The `name` table keeps every
-record, the copyright (name 0) and the licence (names 13 and 14) among them,
-and its version (name 5) says it is this subset.
+block elements, geometric shapes, miscellaneous symbols, dingbats),
+`vietnamese` (Latin Extended-B's and Additional's letters too) or `full`
+(Greek and Cyrillic too, the default); `--faces` the faces. The features kept
+are `calt` (texture healing), `liga` and `ss01` to `ss10` (ligatures). The
+line gap is put half above and half below the line (`fold_gap`), so that a
+line is as high alone as among others. Its licence declares the Reserved Font
+Names "Monaspace", "Neon", "Argon", "Xenon", "Radon" and "Krypton", so the
+subset is renamed (`rename`): "Myla Mono" and a word for the four others.
 
-The licence: the SIL Open Font License 1.1, whose text the module carries in
-its header and `lib/ui/fonts/OFL.txt` beside it. Fira Code declares no
-Reserved Font Name (its copyright line is "Copyright (c) 2014, The Fira Code
-Project Authors (https://github.com/tonsky/FiraCode)" with none after it), so
-the subset, a Modified Version, may keep the name; it says it is a subset in
-its version string.
+Fira Code (`--family firacode`, Regular and Bold) is its release 6.2, the
+archive and the two TrueType files checked by their SHA-256, cut to
+`UNICODES` and the glyphs of its `calt` ligatures. It declares no Reserved
+Font Name, so the subset keeps its name and says in its version string that
+it is a subset.
 
-Monaspace (`--family neon`, `argon`, `xenon`, `radon`, `krypton`) comes from
-its release 1.400, two of its archives checked by their SHA-256. The static
-faces have CFF outlines, which std.font doesn't read, and the "frozen" ones
-TrueType outlines but every stylistic set merged into one feature; so a face
-is the frozen face's outlines with the static face's `GSUB` (the same glyphs
-by name). `--coverage` is `latin` (`UNICODES`), `vietnamese` (Latin
-Extended-B's and Additional's letters too) or `full` (Greek and Cyrillic
-too, the default); `--faces` the faces. The features kept are `calt`
-(texture healing), `liga` and `ss01` to `ss10` (ligatures). The line gap is
-put half above and half below the line (`fold_gap`), so that a line is as
-high alone as among others. Its licence declares the Reserved Font Names
-"Monaspace", "Neon", "Argon", "Xenon", "Radon" and "Krypton", so the subset
-is renamed (`rename`): "Myla Mono" and a word for the four others. A face is
-deflated (raw DEFLATE) before it is written as digits, and the module has
-the function that makes the typeface; no other module of the library imports
-it, so a program that doesn't carries nothing of it.
+Of every face the tables std.font reads are kept, plus `GSUB` and `GDEF`; no
+hinting (std.font doesn't hint) and no `GPOS` (a monospaced face needs no
+kerning, and std.font composes a letter and its accents). The `name` table
+keeps the copyright (name 0) and the licence (names 13 and 14), and the
+module's header the licence's text (SIL Open Font License 1.1).
 
 How the bytes are stored (Myla's constants hold scalars and strings, and a
-string literal holds UTF-8 text): each four bytes, big-endian, as five digits
-in base 95, the byte `32 + digit` (printable ASCII; `"` and `\\` escaped in
-the source), the last group padded with zeros, each face one literal on
-one line; `REGULAR_LEN` and `BOLD_LEN`
-are the faces' lengths in bytes. `ui.fonts` decodes a face once, at its
-first use.
+string literal holds UTF-8 text): a face is deflated (raw DEFLATE), then each
+four bytes, big-endian, are five digits in base 95, the byte `32 + digit`
+(printable ASCII; `"` and `\\` escaped in the source), the last group padded
+with zeros, each face one literal on one line; `REGULAR_LEN` and its like are
+the deflated lengths in bytes. `ui.fonts` decodes a face once, when text
+first needs it.
 """
 from __future__ import annotations
 
@@ -86,14 +75,13 @@ import zipfile
 import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MODULE = os.path.join(ROOT, "lib", "ui", "firacode.my")
-OFL = os.path.join(ROOT, "lib", "ui", "fonts", "OFL.txt")
+OFL = os.path.join(ROOT, "scripts", "OFL-firacode.txt")
 VERSION = "6.2"
 URL = f"https://github.com/tonsky/FiraCode/releases/download/{VERSION}/Fira_Code_v{VERSION}.zip"
 ARCHIVE_SHA256 = "0949915ba8eb24d89fd93d10a7ff623f42830d7c5ffc3ecbf960e4ecad3e3e79"
 FACES = {
-    "REGULAR": ("ttf/FiraCode-Regular.ttf", "5992ab9640e2df491b2f609467b1de60e8bc39b2c28db184342a0592d98f6117"),
-    "BOLD": ("ttf/FiraCode-Bold.ttf", "41f6554e845e2f5b70adad3950122334b866aac436793b7742ade600067701be"),
+    "regular": ("ttf/FiraCode-Regular.ttf", "5992ab9640e2df491b2f609467b1de60e8bc39b2c28db184342a0592d98f6117"),
+    "bold": ("ttf/FiraCode-Bold.ttf", "41f6554e845e2f5b70adad3950122334b866aac436793b7742ade600067701be"),
 }
 UNICODES = [
     (0x0020, 0x007E),  # Basic Latin
@@ -119,8 +107,8 @@ MONO_ARCHIVES = {
     f"monaspace-frozen-v{MONO_VERSION}.zip": "f4a846421d1d6bb1233e5cb748d2afb85c7111b3da994a200504eaffd97a3a05",
 }
 MONO_OFL = os.path.join(ROOT, "lib", "ui", "fonts", "OFL-monaspace.txt")
-MONO_MODULE = os.path.join(ROOT, "lib", "ui", "mylamono.my")
-MONO_CASES_FILE = os.path.join(ROOT, "tests", "ui", "mylamono_test.my")
+MODULE = os.path.join(ROOT, "lib", "ui", "mylamono.my")
+CASES_FILE = os.path.join(ROOT, "tests", "ui", "mylamono_test.my")
 # Monaspace's families and the subset's names, which use no reserved one
 MONO_FAMILIES = {
     "neon": "Myla Mono",
@@ -146,7 +134,6 @@ COVERAGES = {
     "vietnamese": UNICODES + VIETNAMESE,
     "full": UNICODES + VIETNAMESE + GREEK_CYRILLIC,
 }
-CASES_FILE = os.path.join(ROOT, "tests", "ui", "ligatures_test.my")
 # Operators and the runs around them that Fira Code's contextual rules tell
 # apart (`====` is no `===` and `=`), code, and text with no ligature.
 CASES = [
@@ -324,79 +311,59 @@ def literal(digits: str) -> str:
     return '"' + digits.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def module(faces: dict[str, bytes]) -> str:
+def module(family: str, coverage: str, faces: dict[str, bytes], path: str) -> str:
+    """The module of a family's faces and its typeface, for `path`: lib/ui's
+    own, or one of a program's."""
     import fontTools
 
-    with open(OFL, encoding="utf-8") as fh:
+    fira = family == "firacode"
+    with open(OFL if fira else MONO_OFL, encoding="utf-8") as fh:
         licence = fh.read().rstrip("\n").split("\n")
-    out = [
-        "// GENERATED by scripts/gen_ui_font.py: don't edit (MYLA-1283).",
-        "//",
-        f"// Fira Code {VERSION} (github.com/tonsky/FiraCode), Regular and Bold, a subset",
-        f"// (made with fontTools {fontTools.version}): the face lib/ui draws with when a program",
-        "// names none (`ui.fonts`). Each four bytes are five base-95 digits, the byte",
-        "// `32 + digit`, big-endian; the lengths are the faces' in bytes.",
-        "//",
-        "// The font's licence, which goes with it (lib/ui/fonts/OFL.txt):",
-        "//",
-    ]
-    out += [("// " + line).rstrip() for line in licence]
-    out.append("")
-    for key, data in faces.items():
-        digits = encode(data)
-        out.append(f"// {key.title()}: {len(data)} bytes, SHA-256 {sha256(data)}")
-        out.append(f"pub const {key}_LEN: int = {len(data)}")
-        # one literal on one line: the checker folds a constant of 2,000
-        # lines joined by `+` at about six times the cost of lexing it
-        out.append(f"pub const {key}: str = {literal(digits)}")
-        out.append("")
-    return "\n".join(out)
-
-
-def mono_module(family: str, coverage: str, faces: dict[str, bytes], path: str) -> str:
-    """The module of a Monaspace family's faces and its typeface, for
-    `path`: lib/ui's own, or one of a program's."""
-    import fontTools
-
-    with open(MONO_OFL, encoding="utf-8") as fh:
-        licence = fh.read().rstrip("\n").split("\n")
-    name = MONO_FAMILIES[family]
+    name = "Fira Code" if fira else MONO_FAMILIES[family]
     function = name.lower().replace(" ", "_")
-    own = os.path.abspath(path) == MONO_MODULE
+    own = os.path.abspath(path) == MODULE
     module_name = os.path.basename(path).removesuffix(".my")
-    out = [
-        "// GENERATED by scripts/gen_ui_font.py: don't edit (MYLA-1761).",
-        "//",
-        f"// {name}: a subset ({coverage}) of Monaspace {family.title()} {MONO_VERSION} by GitHub and Lettermatic",
-        f"// (github.com/githubnext/monaspace), made with fontTools {fontTools.version} and renamed, as its",
-        "// licence asks. A program that imports this module draws with it:",
-        "//",
-        f"//     from {'ui.' if own else '.'}{module_name} import {function}",
-        f"//     ui.run_with(options().typeface({function}()), …)",
-        "//",
+    if fira:
+        origin = [f"// {name} {VERSION} (github.com/tonsky/FiraCode), a subset made with fontTools",
+                  f"// {fontTools.version}. A program that imports this module draws with it:"]
+    else:
+        origin = [f"// {name}: a subset ({coverage}) of Monaspace {family.title()} {MONO_VERSION} by GitHub and Lettermatic",
+                  f"// (github.com/githubnext/monaspace), made with fontTools {fontTools.version} and renamed, as its",
+                  "// licence asks. " + ("lib/ui draws with it when a program names no font" if own
+                                         else "A program that imports this module draws with it") + (" (`ui.fonts`)." if own else ":")]
+    out = ["// GENERATED by scripts/gen_ui_font.py: don't edit.", "//", *origin, "//"]
+    if not own:
+        out += [f"//     from .{module_name} import {function}",
+                f"//     ui.run_with(options().typeface({function}()), …)", "//"]
+    out += [
         "// Each face is deflated, then each four bytes five base-95 digits, the byte",
         "// `32 + digit`, big-endian; `_LEN` is the deflated length in bytes.",
         "//",
-        "// The font's licence, which goes with it (lib/ui/fonts/OFL-monaspace.txt):",
+        "// The font's licence, which goes with it:",
         "//",
     ]
     out += [("// " + line).rstrip() for line in licence]
-    out += ["", f"from {'.' if own else 'ui.'}fonts import Typeface, typeface, packed_face", ""]
+    out += ["", f"from {'.' if own else 'ui.'}fonts import Typeface, packed, packed_typeface", ""]
     for key, data in faces.items():
-        packed = deflated(data)
+        deflate = deflated(data)
         const = key.upper()
         out.append(f"// {MONO_FACES[key]}: {len(data)} bytes, SHA-256 {sha256(data)}")
-        out.append(f"const {const}_LEN: int = {len(packed)}")
-        out.append(f"const {const}: str = {literal(encode(packed))}")
+        out.append(f"const {const}_LEN: int = {len(deflate)}")
+        # one literal on one line: the checker folds a constant of 2,000
+        # lines joined by `+` at about six times the cost of lexing it
+        out.append(f"const {const}: str = {literal(encode(deflate))}")
         out.append("")
-    ligatures = ", ".join(f'"{t}"' for t in ["calt"] + MONO_LIGATURES)
-    args = [f"{key}: Some(packed_face({key.upper()}, {key.upper()}_LEN, [\"calt\"]))" for key in faces]
+    healing = [] if fira else ["calt"]
+    ligatures = ["calt"] if fira else ["calt"] + MONO_LIGATURES
+    tags = lambda ts: "[" + ", ".join(f'"{t}"' for t in ts) + "]"
+    rows = [f"packed({list(MONO_FACES).index(key)}, {key.upper()}, {key.upper()}_LEN, {tags(healing)})" for key in faces]
     out += [
-        f"// {name}'s faces, decoded (keep it: about 2 ms a face natively), texture",
-        "// healing (`calt`) on in all text, the ligatures in code.",
+        f"// {name}: the regular face decoded (keep it: about 2 ms natively), the",
+        "// others when text first needs them; " + ("the ligatures in code." if fira else "texture healing (`calt`) in all"),
+        *([] if fira else ["// text, the ligatures in code."]),
         f"pub fun {function}() -> Typeface {{",
-        "    return typeface(" + ",\n                    ".join(args) + ",",
-        f"                    ligatures: [{ligatures}])",
+        "    return packed_typeface([" + ",\n                            ".join(rows) + "],",
+        f"                           {tags(ligatures)})",
         "}",
         "",
     ]
@@ -416,7 +383,7 @@ def shaped(hb, font, text: str, features: list[str]) -> list[int]:
     return [i.codepoint for i in buf.glyph_infos]
 
 
-def mono_cases_module(faces: dict[str, bytes]) -> str:
+def cases_module(faces: dict[str, bytes]) -> str:
     """tests/ui/mylamono_test.my: HarfBuzz's glyphs for `CASES` and
     `MONO_CASES`, which are the same in the four faces."""
     import uharfbuzz as hb
@@ -432,14 +399,13 @@ def mono_cases_module(faces: dict[str, bytes]) -> str:
             lists.append(", ".join(str(i) for i in ids[0]))
         rows.append(f"        ({myla_string(text)}, [{lists[0]}], [{lists[1]}]),")
     return "\n".join([
-        "// GENERATED by scripts/gen_ui_font.py --family neon --cases: don't edit (MYLA-1761).",
+        "// GENERATED by scripts/gen_ui_font.py --cases: don't edit.",
         "//",
         f"// The glyphs HarfBuzz (uharfbuzz {hb.__version__}) gives each string in Myla Mono, the same in its",
         "// four faces: with texture healing alone, as text is drawn, and with the",
         "// ligatures too, as code is. std.font's GSUB must give them.",
         "",
         "import std.font as font",
-        "from ui.fonts import Typeface",
         "from ui.mylamono import myla_mono",
         "",
         "fun cases() -> [(str, [int], [int])] {",
@@ -450,7 +416,7 @@ def mono_cases_module(faces: dict[str, bytes]) -> str:
         "",
         "#test",
         "fun the_faces_and_their_glyphs() {",
-        "    let t = myla_mono()",
+        "    let t = myla_mono().unpacked()",
         "    var wrong: [str] = []",
         "    for (face, weight, italic) in [(t.regular, 400, false), (t.bold, 700, false), (t.italic, 400, true), (t.bold_italic, 700, true)] {",
         '        let f = face.expect("a face")',
@@ -478,86 +444,39 @@ def myla_string(text: str) -> str:
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def cases_module(faces: dict[str, bytes]) -> str:
-    """tests/ui/ligatures_test.my: HarfBuzz's glyphs for `CASES`."""
-    import uharfbuzz as hb
-
-    fonts = {key: hb.Font(hb.Face(hb.Blob(data))) for key, data in faces.items()}
-    rows = []
-    for text in CASES:
-        ids = []
-        for key in faces:
-            ids.append(", ".join(str(g) for g in shaped(hb, fonts[key], text, ["calt"])))
-        rows.append(f"        ({myla_string(text)}, [{ids[0]}], [{ids[1]}]),")
-    return "\n".join([
-        "// GENERATED by scripts/gen_ui_font.py --cases: don't edit (MYLA-1283).",
-        "//",
-        f"// The glyphs HarfBuzz (uharfbuzz {hb.__version__}) gives each string in the carried faces of",
-        "// Fira Code (Regular, Bold) with `calt` on: std.font's GSUB must give the",
-        "// same, a glyph a character (Fira Code's ligatures keep the advances).",
-        "",
-        "import std.font as font",
-        "from ui.fonts import carried",
-        "",
-        "fun cases() -> [(str, [int], [int])] {",
-        "    return [",
-        *rows,
-        "    ]",
-        "}",
-        "",
-        "#test",
-        "fun the_ligatures_are_harfbuzz_s() {",
-        "    let t = carried()",
-        '    let r = t.regular.expect("a regular face").with_features(["calt"])',
-        '    let b = t.bold.expect("a bold face").with_features(["calt"])',
-        "    var wrong: [str] = []",
-        "    for (text, want_r, want_b) in cases() {",
-        "        if font.glyphs_of(r, text) != want_r || font.glyphs_of(b, text) != want_b {",
-        "            wrong.push(text)",
-        "        }",
-        "    }",
-        '    let which = wrong.join(" | ")',
-        '    assert(wrong.len() == 0, f"{wrong.len()} differ from HarfBuzz: {which}")',
-        "}",
-        "",
-    ])
-
-
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    p.add_argument("--family", choices=["firacode", *MONO_FAMILIES], default="firacode", help="the family (default: firacode)")
+    p.add_argument("--family", choices=["firacode", *MONO_FAMILIES], default="neon", help="the family (default: neon)")
     p.add_argument("--fetch", metavar="DIR", help="download the release into DIR, then write")
-    p.add_argument("--src", metavar="DIR", help="a directory holding FiraCode-Regular.ttf and FiraCode-Bold.ttf, or Monaspace's archives")
+    p.add_argument("--src", metavar="DIR", help="a directory holding Monaspace's archives, or FiraCode-Regular.ttf and FiraCode-Bold.ttf")
     p.add_argument("--coverage", choices=list(COVERAGES), default="full", help="a Monaspace family's characters (default: full)")
     p.add_argument("--faces", default=",".join(MONO_FACES), help="a Monaspace family's faces (default: all four)")
-    p.add_argument("--out", metavar="FILE", help="where to write the module (needed for all but the two lib/ui holds)")
+    p.add_argument("--out", metavar="FILE", help="where to write the module (needed for all but the one lib/ui holds)")
     p.add_argument("--check", action="store_true", help="exit 1 if the module isn't what the sources give")
-    p.add_argument("--cases", action="store_true", help="also write the family's test in tests/ui (needs uharfbuzz)")
+    p.add_argument("--cases", action="store_true", help="also write tests/ui/mylamono_test.my (needs uharfbuzz)")
     a = p.parse_args()
     directory = a.fetch or a.src
     if not directory:
         p.error("--fetch DIR or --src DIR")
     names = [n for n in MONO_FACES if n in a.faces.split(",")]
     whole = a.coverage == "full" and len(names) == len(MONO_FACES)
+    if set(a.faces.split(",")) - set(MONO_FACES) or "regular" not in names:
+        p.error(f"--faces takes {', '.join(MONO_FACES)}, regular among them")
+    if not a.out and not (a.family == "neon" and whole):
+        p.error("--out FILE: lib/ui holds neon's four faces in full only")
+    if a.cases and a.out:
+        p.error("--cases is for the module lib/ui holds")
     if a.family == "firacode":
         if not whole:
             p.error("--coverage and --faces are for Monaspace's families")
         if a.fetch:
             fetch(a.fetch)
         faces = {key: subset(source_face(directory, key)) for key in FACES}
-        text, path, cases, cases_path = module(faces), a.out or MODULE, cases_module, CASES_FILE
     else:
-        if set(a.faces.split(",")) - set(MONO_FACES) or "regular" not in names:
-            p.error(f"--faces takes {', '.join(MONO_FACES)}, regular among them")
-        if not a.out and not (a.family == "neon" and whole):
-            p.error("--out FILE: lib/ui holds neon's four faces in full only")
-        if a.cases and a.out:
-            p.error("--cases is for the module lib/ui holds")
         archives = mono_archives(directory, bool(a.fetch))
         faces = {key: mono_face(archives, a.family, key, a.coverage) for key in names}
-        path = a.out or MONO_MODULE
-        text = mono_module(a.family, a.coverage, faces, path)
-        cases, cases_path = mono_cases_module, MONO_CASES_FILE
+    path = a.out or MODULE
+    text = module(a.family, a.coverage, faces, path)
     current = open(path, encoding="utf-8").read() if os.path.exists(path) else ""
     if a.check:
         if current != text:
@@ -570,9 +489,9 @@ def main() -> None:
     for key, data in faces.items():
         print(f"{key}: {len(data)} bytes, sha256 {sha256(data)}")
     if a.cases:
-        with open(cases_path, "w", encoding="utf-8") as fh:
-            fh.write(cases(faces))
-        print(f"gen_ui_font: wrote {cases_path}")
+        with open(CASES_FILE, "w", encoding="utf-8") as fh:
+            fh.write(cases_module(faces))
+        print(f"gen_ui_font: wrote {CASES_FILE}")
 
 
 if __name__ == "__main__":

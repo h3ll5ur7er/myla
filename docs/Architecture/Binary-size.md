@@ -63,7 +63,7 @@ The to-do list (`examples/ui_todo.my`) on x86-64 Linux after the round, 2,357,89
 | | Bytes | When it runs |
 | --- | ---: | --- |
 | AT-SPI bridge and std.dbus | 289,928 | a desktop with an accessibility bus (D490) |
-| The carried font, two faces | 206,185 | the program names no font, or its font isn't found; always in a page |
+| The carried font (Fira Code's two faces then) | 206,185 | the program names no font, or its font isn't found; always in a page |
 | Automation server (std.json, the audit, the PNG of a screenshot) | 190,410 | `MYLA_UI_AUTOMATION` (D434) |
 | std.i18n, three locales, lib/ui's catalogs | 152,310 | a message is shown; of it the locales `de-CH` and `en-US` 20,444, lib/ui's catalogs and what only they use 95,920 |
 | Deep copies of values crossing tasks | 130,048 | such a value is shared |
@@ -98,7 +98,18 @@ What each step took from the to-do list, in that order of targets:
 
 - The symbol table and the name section: [[MYLA-1738]], a decision.
 - The parts a run turns on by an environment variable or finds on the desktop can't go without a build that says so: [[MYLA-1739]], a decision.
-- The carried font as compressed text: about 60 KB less for a decompression at each start that uses it ([[MYLA-1740]]).
+- The carried font as compressed text: done with Myla Mono (below).
 - Functions that are the same but for their names (instances over types of one layout) made one: 30 KB of x86-64's code, 69 KB of aarch64's as it was. Not worth the risk to what tells functions apart (their positions, gdb's names).
 - aarch64's code is still 1.9 times x86-64's: every temporary has a frame cell there ([[MYLA-1736]]).
 - `as -O` picks shorter encodings: 26 KB of x86-64's code, on the machine's own assembler only.
+
+## Myla Mono
+
+The carried font became Myla Mono ([[MYLA-1762]]): four faces instead of two, with Vietnamese, Greek and Cyrillic, 518 KB as deflated base-95 text where Fira Code's were 203 KB stored; std.compress's inflate, which a program that decodes no PNG didn't carry; and the table of `unicode.compose` (6 KB, [[MYLA-1764]]). Bytes before and after, with what else changed in that branch:
+
+| Program | x86-64 Linux | aarch64 Linux | x86-64 Windows | wasm32 |
+| --- | ---: | ---: | ---: | ---: |
+| `ui_todo` | 2,779,936 → 3,137,528 | 4,650,528 → 5,045,520 | 2,079,744 → 2,432,512 | 2,902,166 → 3,284,252 |
+| Genbeya Lite | 3,936,368 → 4,293,296 | 6,611,464 → 7,005,744 | 3,006,464 → 3,359,232 | 4,137,391 → 4,517,968 |
+
+`myla` went from 11,934,464 to 11,781,848 bytes and `myla-lsp` from 10,144,264 to 9,957,248: they carry `lib/`, which held Myla Mono's module already and no longer has Fira Code's.

@@ -700,7 +700,7 @@ A size that must hold text should come from the font: `e.text_height(f: Font = .
 
 ## Fonts
 
-A program that names no font draws with the one that comes with the library, so it looks the same on every computer. Its name is `CARRIED_FAMILY`; it is a font of fixed width.
+A program that names no font draws with Myla Mono (`CARRIED_FAMILY`), so it looks the same on every computer. It is a font of fixed width with real bold and italic letters, Latin (Vietnamese too), Greek and Cyrillic, and ligatures in code. It adds about 0.5 MB to a program.
 
 ```myla fragment
 let system = ui.options().font_family("")            // the system's usual font
@@ -714,18 +714,12 @@ A name or file that isn't found leaves the font as it was.
 | --- | --- |
 | `Typeface` | a family: `regular`, `bold`, `italic`, `bold_italic` (each may be missing and is then imitated), `monospaced`, `ligatures` |
 | `typeface(regular, bold = None, italic = None, bold_italic = None, ligatures: [str] = ["calt"]) -> Typeface` | a family from fonts of [[Language/Standard-library/Font]] |
-| `carried() -> Typeface`, `carried_regular()` | the font that comes with the library; keep it, making it takes a moment |
+| `carried() -> Typeface`, `carried_regular()` | the font that comes with the library; keep it, making it takes a moment. `myla_mono()` in `ui.mylamono` is the same |
 | `file_typeface(path: str) -> Option<Typeface>` | the family in a file (in `ui.app`) |
 | `is_monospaced(f) -> bool` | whether all characters have the same width |
-| `tf.styled(bold: bool, italic: bool) -> Drawn` | the font of a family for a style, and what has to be imitated: `face`, `index`, `strike`, `slant` |
-
-**Myla Mono** (`ui.mylamono`, made by `myla_mono()`) is a second font for programs, with Latin (Vietnamese too), Greek and Cyrillic letters, real italics and ligatures. It isn't part of `import ui`, because it adds about 0.5 MB to a program:
-
-```myla fragment
-from ui.mylamono import myla_mono
-
-let o = ui.options().typeface(myla_mono())
-```
+| `tf.styled(bold: bool, italic: bool) -> Drawn` | the font of a family for a style, and what has to be imitated: `index` (0 regular, 1 bold, 2 italic, 3 bold italic), `strike`, `slant` |
+| `tf.face(index: int) -> Option<Font>`, `tf.has(index: int) -> bool` | the font of that number; whether the family has one |
+| `tf.unpacked() -> Typeface`, `tf.is_packed(index: int) -> bool` | the family with every font decoded; whether one isn't yet. `carried()` leaves `bold`, `italic` and `bold_italic` empty until text needs them, so ask with `face` |
 
 `.ligatures(on: bool = true)` on a view lets text join signs such as `->` or `!=`, or with `false` keeps code from doing so.
 

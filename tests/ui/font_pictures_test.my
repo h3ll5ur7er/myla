@@ -1,11 +1,9 @@
-// Pictures with the font the tools carry (MYLA-1283, MYLA-1331), natively
-// only (tests/burn/test_ui.py's NATIVE_ONLY): Fira Code's Regular and real
-// Bold, its ligatures in code, its box-drawing glyphs. A gallery of
-// controls, a Markdown page (bold headings, code spans and a fenced block
-// with ligatures, a sketch in box-drawing characters) and the editor with
-// line numbers, monospaced, light and dark at scales 1 and 2. And Myla Mono
-// (`ui.mylamono`, MYLA-1761), which a program imports: its real italics,
-// Vietnamese, Greek and Cyrillic, healing in text and ligatures in code.
+// Pictures with the font the tools carry, Myla Mono (MYLA-1762), natively
+// only (tests/burn/test_ui.py's NATIVE_ONLY). A gallery of controls, a
+// Markdown page (bold headings, code spans and a fenced block with
+// ligatures, a sketch in box-drawing characters) and the editor with line
+// numbers, monospaced, light and dark at scales 1 and 2. And a page with its
+// bold, italic and bold italic faces, Vietnamese, Greek and Cyrillic.
 // `build/myla test tests/ui/font_pictures_test.my --stdlib lib --native`;
 // `MYLA_PIN_PICTURES=1` accepts new pictures. With MYLA_FONT_SHOTS set to a
 // directory, each picture is written there too.
@@ -14,7 +12,6 @@ import std.fs as fs
 import std.png as png
 import std.process as process
 import ui
-from ui.mylamono import myla_mono
 from ui import Model, Context, Job, View, TestApp, Theme, light, dark, vstack, hstack, text, button, toggle, text_field,
     slider, divider, spacer, circle, markdown, text_editor
 
@@ -73,7 +70,7 @@ impl Model<Msg, ()> for Gallery {
     }
 }
 
-const PAGE: str = "# Fira Code in lib/ui\n\nText in the **carried font**, *italic sheared*, ~~struck~~ and `a -> b != c` in code.\n\n## Ligatures\n\n```myla\nfun f(a: int) -> bool {\n    return a >= 0 && a != 10 // www\n}\nlet c = a -> b => c != d >= e === f\n```\n\n### A sketch\n\n```\n┌──────────┐    ┌──────────┐\n│  model   │───▶│   view   │\n└──────────┘    └────┬─────┘\n      ▲              ▼\n      └── update ◀── event\n░▒▓█ blocks\n```\n\n- one\n- [x] ticked\n"
+const PAGE: str = "# The carried font\n\nText in the **carried font**, *its italic*, ~~struck~~ and `a -> b != c` in code.\n\n## Ligatures\n\n```myla\nfun f(a: int) -> bool {\n    return a >= 0 && a != 10 // www\n}\nlet c = a -> b => c != d >= e === f\n```\n\n### A sketch\n\n```\n┌──────────┐    ┌──────────┐\n│  model   │───▶│   view   │\n└──────────┘    └────┬─────┘\n      ▲              ▼\n      └── update ◀── event\n░▒▓█ blocks\n```\n\n- one\n- [x] ticked\n"
 
 struct Doc {
     source: str,
@@ -93,7 +90,7 @@ impl Model<Msg, ()> for Doc {
 
 const MONO_PAGE: str = "# Myla Mono in lib/ui\n\nA window: **bold**, *a fine italic*, ***both***; swimming, filming.\n\nNhững miền đất, *Ελληνικά*, **Съешь ещё**, Größe.\n\n```myla\nfun f(a: int) -> bool {\n    return a >= 0 && a != 10 // www\n}\n```\n"
 
-const SOURCE: str = "// an editor with Fira Code\nfun clamp(x: int, lo: int, hi: int) -> int {\n    if x <= lo { return lo }\n    if x >= hi { return hi }\n    return x // lo < x < hi\n}\n\nlet ok = a != b && c == d || e === f\nlet f = (x) => x |> g\n"
+const SOURCE: str = "// an editor in code\nfun clamp(x: int, lo: int, hi: int) -> int {\n    if x <= lo { return lo }\n    if x >= hi { return hi }\n    return x // lo < x < hi\n}\n\nlet ok = a != b && c == d || e === f\nlet f = (x) => x |> g\n"
 
 struct Editor {
     text: str,
@@ -150,9 +147,8 @@ fun a_markdown_page() {
 }
 
 #test
-fun a_page_in_the_other_font() {
-    let a = ui.test(Doc { source: MONO_PAGE }, ()).typeface(myla_mono()).size(520, 280).scale(2.0)
-    check(a, "font-mono-light-2x")
+fun its_faces_and_scripts() {
+    check(carried(ui.test(Doc { source: MONO_PAGE }, ()), 520, 280, light(), 2.0), "font-mono-light-2x")
 }
 
 // A list and a tree whose rows take their default height, which comes

@@ -162,5 +162,5 @@ scripts/check-seed.sh       # the seed still bootstraps the sources; a new one o
 
 ## Third-party material
 
-- `lib/ui/firacode.my`: a subset of Fira Code 6.2 (Regular, Bold) by The Fira Code Project Authors, the font lib/ui draws with when a program names none, under the SIL Open Font License 1.1 (`lib/ui/fonts/OFL.txt`; sources and hashes in `lib/ui/fonts/README.md`).
+- `lib/ui/mylamono.my`: Myla Mono, a renamed subset of Monaspace Neon 1.400 by GitHub and Lettermatic, the font lib/ui draws with when a program names none, under the SIL Open Font License 1.1 (`lib/ui/fonts/OFL-monaspace.txt`; sources and hashes in `lib/ui/fonts/README.md`).
 - `tests/burn/data/images/`: the image and font corpus of the tests, each file's source and licence in its `LICENSES.md` (Myla Test Sans, a renamed subset of Liberation Sans, under the OFL).

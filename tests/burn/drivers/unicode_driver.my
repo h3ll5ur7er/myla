@@ -132,6 +132,22 @@ fun char_lines(line: str) -> str {
     return sb.build()
 }
 
+// The code points of `s`, each but the first composed with what the ones
+// before it came to, or added to them where it doesn't compose.
+fun composed(s: str) -> str {
+    var out: [char] = []
+    for c in s {
+        if out.len() > 0 {
+            if let Some(both) = unicode.compose(out[^1], c) {
+                out[out.len() - 1] = both
+                continue
+            }
+        }
+        out.push(c)
+    }
+    return out.map((c) => f"{c as int:X}").join(" ")
+}
+
 fun main() {
     let args = process.args()
     let mode = if args.len() > 1 { args[1] } else { "graphemes" }
@@ -148,6 +164,8 @@ fun main() {
             println(graphemes(text_of(line)))
         } else if mode == "lines" {
             println(lines(text_of(line)))
+        } else if mode == "compose" {
+            println(composed(text_of(line)))
         } else if mode == "raw" {
             println(graphemes(line) + "|" + lines(line) + "|" + unicode.to_upper(line) + "|" + unicode.to_title(line) + "|" + unicode.fold(line))
         } else {

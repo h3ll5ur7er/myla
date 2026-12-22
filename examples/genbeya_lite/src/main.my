@@ -161,7 +161,7 @@ async fun main() {
         }
         return
     }
-    // the font the tools carry (Fira Code, MYLA-1283)
+    // the font the tools carry (Myla Mono, MYLA-1762)
     let o = options().title("Genbeya Lite").size(1280, 800)
     match window.open(o.title, o.width, o.height) {
         Ok(w) => {

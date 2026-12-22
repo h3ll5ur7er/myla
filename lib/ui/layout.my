@@ -232,6 +232,9 @@ fun env_fp(e: Env) -> uint64 {
     if let Some(b) = e.faces.bold_italic {
         h = face_fp(h.add_i32(3), b)
     }
+    for p in e.faces.packed {
+        h = h.add_i32(p.index).add_i32(p.length)
+    }
     return h.finish()
 }
 

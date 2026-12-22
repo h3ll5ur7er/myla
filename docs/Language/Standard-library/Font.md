@@ -233,6 +233,8 @@ A `Font` has the fields `family`, `style`, `weight` (100 thin to 900 black), `it
 | `render_glyph(f: Font, g: int, px: float32, dx: float32 = 0.0) -> Mask` | one sign as a mask, placed relative to the pen on the baseline |
 | `glyphs_of(f: Font, text: str) -> [int]`, `substitute(f: Font, gs: [int]) -> [int]` | the signs of a text; signs with the font's replacements made |
 
+A letter followed by a combining accent, `e\u{301}`, is drawn as the one letter `é` when the font has it.
+
 (The fields `data` and `lookups` are the font's own; `MAX_DEPTH` is how deeply signs may be made of other signs.)
 
 ## Pitfalls
