@@ -11,7 +11,7 @@ import std.fs as fs
 import std.image as image
 import std.window as window
 from std.task import Group, TaskId
-from std.window import Window, Event, Waker, FrameColors
+from std.window import Window, Event, Waker, FrameColors, TextInput
 from std.image import Image8
 from .theme import Theme, Color, light
 from .view import View, Action, Env, Live, Announcement, env_for, empty
@@ -617,6 +617,47 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
         }
     }
 
+    // Whether an input method's composition is shown.
+    fun composing(self) -> bool {
+        return self.ui.composition().is_some()
+    }
+
+    // Where text is typed in the window now, in its pixels, for the input
+    // method: None while what is focused takes no text.
+    fun text_place(var self) -> Option<TextInput> {
+        if self.stale() {
+            self.rebuild()
+        }
+        let (r, secure, many) = self.ui.text_place(self.nodes)?
+        let k = self.env.scale
+        return Some(TextInput { x: (r.x * k).round() as int, y: (r.y * k).round() as int, width: (r.width * k).ceil() as int,
+                                height: (r.height * k).ceil() as int, secure: secure, multiline: many })
+    }
+
+    // The window's input method brought up to date with the frame painted: a
+    // composition whose element lost the focus (or its text) to the program
+    // ended, the caret's place told, and the input method made to forget
+    // what the tree composes no more (docs/Architecture/UI/Input-methods.md).
+    priv async fun tell_input(var self, win: Window) -> Window {
+        var w = win
+        if self.ui.composes_astray() {
+            var ui = self.ui
+            let acts = ui.end_composition(self.nodes, self.env.scale)
+            self.ui = ui
+            self.look_dirty = true
+            for a in acts {
+                await a.fire()
+            }
+        }
+        if !self.stale() {
+            w.set_text_input(self.text_place())
+        }
+        if w.composing() && !self.composing() {
+            w.cancel_composition()
+        }
+        return w
+    }
+
     // The slots' writes the actions just fired asked for (MYLA-1474,
     // D391): each value stored by its element, and the last views matched
     // again at the next frame (the look is dirty, not the model). A write
@@ -1017,6 +1058,7 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
                             if rs.len() > 0 {
                                 let shown = w.present(img, rs)
                             }
+                            w = await rt.tell_input(w)
                         }
                         if rt.hub_on() {
                             // the tree after the frame, to the bridges
@@ -1040,6 +1082,10 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
                         rt.tick(w.now())
                         await rt.event(e)
                         await rt.clip_with(w)
+                        if w.composing() && !rt.composing() {
+                            // what a click or a key ended here ends there
+                            w.cancel_composition()
+                        }
                         // the pointer's shape, given when it changes
                         if rt.ui.cursor != w.cursor() {
                             w.set_cursor(rt.ui.cursor)

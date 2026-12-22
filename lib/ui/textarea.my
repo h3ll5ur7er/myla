@@ -32,7 +32,7 @@ from std.font import TextLine, CaretStop, Placed, TextLayout
 import std.image as image
 import std.unicode as unicode
 import std.list as list_m
-from std.window import Event, Key, Button, Modifiers, Cursor
+from std.window import Event, Key, Button, Modifiers, Cursor, Composition
 from .geometry import Rect, Size, Proposal, rect, size, num
 from .theme import Color, Theme
 from .fonts import Typeface
@@ -43,7 +43,7 @@ from .element import Matcher
 from .events import Interaction, hit, find, EditCommand, EditPort
 from .menu import text_menu
 from .scroll import ScrollState, ScrollInfo, ScrollAxes, fresh_state, clamped, revealed
-from .textfield import word_before, word_after, word_at, printable, BLINK_NS
+from .textfield import word_before, word_after, word_at, printable, underlines, spot_in, BLINK_NS
 from .controls import faded
 from .richtext import GlyphRun, glyph_run, DocState, ParaLayout, ParaPlaced, RichSel, TextPos, DocText
 
@@ -428,6 +428,20 @@ pub struct AreaState {
     priv by: int,
     priv by_lo: Pos,
     priv by_hi: Pos,
+    // what an input method is composing in it (MYLA-1870)
+    priv pre: Option<Composing>,
+}
+
+// A composition in an editor: its text stands in `lines` at `at`, so that it
+// is laid out, wrapped and scrolled to as text is, in place of `removed`,
+// the selection from `anchor` to `caret`. It is no edit: the history and the
+// program don't see it, and `uncompose` takes it out again.
+struct Composing {
+    c: Composition,
+    at: Pos,
+    removed: str,
+    anchor: Pos,
+    caret: Pos,
 }
 
 // What the editors and the documents keep, by element (internal; in
@@ -557,7 +571,7 @@ pub fun new_area(value: str) -> AreaState {
                        row: 17.0, cell: 8.0, gutter: 0.0, wrap_w: 0.0, wrap_px: 0, params: "", rows: list_m.filled(ls.len(), 0),
                        tops: [], tops_ok: false, avg: 7.0, measured_w: 0.0, measured_b: 0, widest: 0.0, cache: [:],
                        text_x: 0.0, text_y: 0.0, view: rect(0.0, 0.0, 0.0, 0.0), since: 0i64, undo: [], redo: [], kept: 0,
-                       escaped: false, reveal: false, by: 1, by_lo: end, by_hi: end }
+                       escaped: false, reveal: false, by: 1, by_lo: end, by_hi: end, pre: None }
 }
 
 // Lines built beyond each edge of the viewport, and on a first frame.
@@ -588,6 +602,59 @@ fun digits(n: int) -> int {
 }
 
 impl AreaState {
+    // `c` composed in place of what was before (none for an empty text).
+    priv fun compose(var self, given: Composition, now: int64) {
+        self.uncompose()
+        var c = given
+        if c.text.contains("\n") {
+            c.text = c.text.replace("\n", " ")
+        }
+        if c.text.len() > 0 {
+            let (lo, hi) = self.span()
+            let p = Composing { c: c, at: lo, removed: text_between(self.lines, lo, hi), anchor: self.anchor, caret: self.caret }
+            self.splice(lo, hi, c.text)
+            self.go(pos(lo.line, lo.at + c.caret), false, now)
+            self.goal = -1.0
+            self.pre = Some(p)
+        }
+    }
+
+    // What is composed taken out: the text and the selection as they were.
+    priv fun uncompose(var self) {
+        if let Some(p) = self.pre {
+            self.pre = None
+            self.splice(p.at, end_of(p.at, p.c.text), p.removed)
+            self.anchor = p.anchor
+            self.caret = p.caret
+        }
+    }
+
+    // The editor without what is composed in it, as the program knows it.
+    priv fun settled(self) -> AreaState {
+        if self.pre.is_none() {
+            return self
+        }
+        var out = self
+        out.uncompose()
+        return out
+    }
+
+    // Where a list of candidates stands: at the start of what is composed
+    // (or of the part being converted), else at the caret; in the window's
+    // points, within the editor.
+    priv fun spot(self) -> Rect {
+        var st = self
+        let at = match self.pre {
+            Some(p) => pos(p.at.line, p.at.at + spot_in(p.c))
+            None => self.caret
+        }
+        let b = st.caret_box(at)
+        let v = self.view
+        let x = (self.text_x + b.x).clamp(v.x, v.max_x().max(v.x))
+        let y = (self.text_y + b.y).clamp(v.y, (v.max_y() - b.height).max(v.y))
+        return rect(x, y, 1.0, b.height)
+    }
+
     // The selection as the semantic tree holds it: its anchor and caret as
     // byte offsets in the text, and the text selected (bounded).
     priv fun selection_info(self) -> ((int, int), str) {
@@ -676,6 +743,7 @@ impl AreaState {
         }
         self.value = given
         self.sent = given
+        self.uncompose()
         self.lines = split_lines(given)
         self.rows = list_m.filled(self.lines.len(), 0)
         self.tops_ok = false
@@ -1467,7 +1535,8 @@ impl Engine {
                             self.place(kid, e, cr, index, depth + 1, inner)
                             var n = self.nodes[ri]
                             n.role = Role.Text
-                            n.label = f"{st.caret.line + 1}:{unicode.grapheme_count(st.lines[st.caret.line][:st.caret.at]) + 1}"
+                            let told = st.settled()
+                            n.label = f"{told.caret.line + 1}:{unicode.grapheme_count(told.lines[told.caret.line][:told.caret.at]) + 1}"
                             if focused && st.anchor == st.caret && !e.hidden {
                                 let since = if e.now >= st.since { e.now - st.since } else { 0i64 }
                                 let turn = since / BLINK_NS
@@ -1493,7 +1562,7 @@ impl Engine {
         self.scroll.states[eid] = ss
         self.scroll.text.areas[whole] = st
         return AreaPlaced { pre: [Op.PushClip(Outline { rect: r, radius: 0.0, oval: false })], post: self.bars(eid, ss, true, e, inner),
-                            role: Role.TextArea, label: spec.placeholder, value: bounded(st.lines),
+                            role: Role.TextArea, label: spec.placeholder, value: bounded(st.settled().lines),
                             handler: Handler.Scroller(ScrollInfo { eid: eid, x: ss.x, y: ss.y, axes: axes, view: r }), focusable: !e.disabled,
                             states: state_bit(AccessState.MultiLine) | state_bit(if spec.read_only { AccessState.ReadOnly } else { AccessState.Editable }) }
     }
@@ -1539,11 +1608,40 @@ impl AreaState {
         let ink = th.color(Color.Text)
         if self.lines[i].len() > 0 {
             ops.push(Op.Glyphs(glyph_run(self.lines[i], l, self.text_x, top, k, ink)))
+            if let Some(p) = self.pre {
+                if p.at.line == i {
+                    ops.extend(self.compose_ops(p, l, top, ink))
+                }
+            }
         } else if i == 0 && self.lines.len() == 1 && spec.placeholder.len() > 0 {
             ops.push(Op.Text(TextRun { text: spec.placeholder, px: self.px, rect: rect(self.text_x, top, text_area.width, self.row),
                                        color: th.color(Color.SecondaryText), wrap: 1000000000.0, lines: 1 }))
         }
         ops.push(Op.PopClip)
+        return ops
+    }
+}
+
+impl AreaState {
+    // The lines under what `p` composes, on the line laid out as `l` with its
+    // top at `top`: one a row it runs over.
+    priv fun compose_ops(self, p: Composing, l: font.TextLayout, top: float, ink: image.Color) -> [Op] {
+        let k = self.scale
+        var ops: [Op] = []
+        for (a, b, thick) in underlines(p.c) {
+            let lo = p.at.at + a
+            let hi = p.at.at + b
+            for row in l.text_lines {
+                if row.end <= lo || row.start >= hi {
+                    continue
+                }
+                let last = l.stops[l.stop_index(lo.max(row.start))]
+                let x0 = (last.x as float) / k
+                // to the row's end, where it goes on in the next
+                let x1 = if hi >= row.end { ((row.x + row.advance) as float) / k } else { (l.stops[l.stop_index(hi)].x as float) / k }
+                ops.push(fill(rect(self.text_x + x0, top + (row.baseline as float) / k + 2.0, x1 - x0, thick), ink))
+            }
+        }
         return ops
     }
 }
@@ -1597,16 +1695,7 @@ impl Interaction {
                 if w < 0 {
                     return None
                 }
-                var st = self.scroll.text.areas[w]
-                let typed = printable(s)
-                if !st.editable || typed.len() == 0 {
-                    return Some([])
-                }
-                let (lo, hi) = st.span()
-                let acts = st.replace(lo, hi, typed, TYPING, self.now)
-                st.escaped = false
-                self.put_area(w, st)
-                return Some(acts)
+                return Some(self.area_text(w, s))
             }
             PointerButton(Left, true, px, py) => {
                 let i = hit(nodes, px / k, py / k)
@@ -1706,6 +1795,25 @@ impl Interaction {
             }
             _ => { return None }
         }
+    }
+
+    // Text typed into the editor `w`: it replaces the selection, and ends
+    // what was composed.
+    priv fun area_text(var self, w: int, s: str) -> [Action] {
+        var st = self.scroll.text.areas[w]
+        if st.pre.is_some() {
+            st.uncompose()
+            self.put_area(w, st)
+        }
+        let typed = printable(s)
+        if !st.editable || typed.len() == 0 {
+            return []
+        }
+        let (lo, hi) = st.span()
+        let acts = st.replace(lo, hi, typed, TYPING, self.now)
+        st.escaped = false
+        self.put_area(w, st)
+        return acts
     }
 
     // A key pressed while the editor `w` has the focus; None for one it

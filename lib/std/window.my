@@ -29,6 +29,7 @@ import .image as image
 import .term as term
 import .fs as fs
 import .num as num
+import .int as int_m // clamp, max
 import .str as str_m // find, split, trim, starts_with, ends_with
 import .option as option_m // unwrap_or
 from .platform import TARGET
@@ -58,8 +59,12 @@ pub enum Event {
     // a key pressed (true) or released (false), by its meaning in the
     // keyboard's layout
     Key(Key, Modifiers, bool)
-    // the characters a key press typed, after the layout
+    // the characters a key press typed, after the layout, or an input
+    // method's finished text, which takes the place of what it was composing
     Text(str)
+    // the text an input method is composing now, in place of the last one;
+    // an empty one ends it
+    Compose(Composition)
     // the pointer, in pixels from the top left
     PointerMove(float, float)
     // a button pressed (true) or released, where the pointer is
@@ -72,6 +77,78 @@ pub enum Event {
     // the window's `Waker` was woken: one or more `wake()`s since the last
     // `Wake`
     Wake
+}
+
+// Text being composed by an input method, not yet typed: shown underlined
+// where the typed text will stand. `caret` is the place of the caret in
+// `text`, `target` the part being converted (its start and end, (0, 0) for
+// none), both in bytes. `keep` says what to do when something else ends the
+// composition, such as a click: type the text, or drop it.
+#derive(Eq)
+pub struct Composition {
+    text: str,
+    caret: int,
+    target: (int, int),
+    keep: bool,
+}
+
+// The text `text` being composed, with the caret at its end, or `caret`
+// bytes in.
+pub fun composition(text: str, caret: int = -1, target: (int, int) = (0, 0), keep: bool = true) -> Composition {
+    let at = (c: int) => {
+        var i = c.clamp(0, text.len())
+        while i > 0 && i < text.len() && (text[i] & 192u8) == 128u8 {
+            i -= 1
+        }
+        return i
+    }
+    let end = if caret < 0 { text.len() } else { at(caret) }
+    return Composition { text: text, caret: end, target: (at(target.0), at(target.1.max(target.0))), keep: keep }
+}
+
+// Where text is being typed in a window: the box of the caret, in pixels
+// from the top left, for the input method's list of candidates to stand
+// beside.
+#derive(Eq)
+pub struct TextInput {
+    x: int,
+    y: int,
+    width: int,
+    height: int,
+    // a password: nothing is composed in it
+    secure: bool,
+    multiline: bool,
+}
+
+// A key as an X server sends it, for an input method: its symbol at the
+// level the modifiers choose, its code, the state of the modifiers and the
+// buttons.
+#derive(Eq)
+pub struct RawKey {
+    symbol: int64,
+    code: int,
+    state: int,
+    pressed: bool,
+}
+
+// What an input method beside a window is told: where text is typed (`None`:
+// nowhere now), with the caret's box on the screen; whether the window has
+// the keyboard's focus; that the composition is to be dropped.
+#derive(Eq)
+pub enum InputNotice {
+    Input(Option<TextInput>)
+    Focused(bool)
+    Reset
+}
+
+// An input method's client beside an X11 window (lib/ui's is ui/ibus.my):
+// `key` says whether the input method takes a key press or release, which
+// then is no event; `events` brings what it composes and types; `tell` tells
+// it what changed. Whoever puts events in must wake the window.
+pub struct InputMethod {
+    key: async (RawKey) -> bool,
+    events: task.Channel<Event>,
+    tell: async (InputNotice) -> (),
 }
 
 // A key, by its meaning: a character's key is that character, lower-case
@@ -307,6 +384,7 @@ impl Format for Event {
             Frame(t) => f"frame {t}"
             Key(k, m, pressed) => f"key {modifiers_prefix(m)}{key_name(k)} {down_up(pressed)}"
             Text(s) => f"text {s}"
+            Compose(c) => f"compose {c.caret} {c.target.0} {c.target.1} {if c.keep { "keep" } else { "drop" }} {c.text}"
             PointerMove(x, y) => f"move {x} {y}"
             PointerButton(b, pressed, x, y) => f"button {button_name(b)} {down_up(pressed)} {x} {y}"
             Scroll(dx, dy) => f"scroll {dx} {dy}"
@@ -373,6 +451,11 @@ fun parse_whole(s: str) -> Option<int> {
 #test("move 1 2 3")["error: 'move' takes 2 values"]
 #test("key hyper+a down")["error: bad key 'hyper+a'"]
 #test("frame x")["error: bad number 'x'"]
+#test("compose 4 0 0 keep tiê n")["compose 4 0 0 keep tiê n"]
+#test("compose 1 0 3 drop に")["compose 0 0 3 drop に"] // the caret at a character's start
+#test("compose 0 0 0 keep ")["compose 0 0 0 keep "]
+#test("compose 0 0 0 keep")["compose 0 0 0 keep "]
+#test("compose 0 keep x")["error: 'compose' takes 4 values and a text"]
 fun event_round_trip(line: str) -> str {
     return match parse_event(line) {
         Ok(e) => f"{e}"
@@ -387,6 +470,9 @@ pub fun parse_event(line: str) -> Result<Event, str> {
     let rest = if sp < 0 { "" } else { line[sp + 1:] }
     if word == "text" {
         return Ok(Event.Text(rest))
+    }
+    if word == "compose" {
+        return parse_compose(rest)
     }
     var args: [str] = []
     for a in rest.split(" ") {
@@ -458,6 +544,32 @@ pub fun parse_event(line: str) -> Result<Event, str> {
             _ => Err(f"focus is in or out, not '{args[0]}'")
         }
     }
+}
+
+// The rest of a `compose` line: the caret, the target's start and end, `keep`
+// or `drop`, then the text, spaces and all.
+fun parse_compose(rest: str) -> Result<Event, str> {
+    let bad = "'compose' takes 4 values and a text"
+    var nums: [int] = []
+    var s = rest
+    for i in 0..3 {
+        let at = s.find(" ").unwrap_or(-1)
+        if at < 0 {
+            return Err(bad)
+        }
+        match parse_whole(s[0:at]) {
+            Some(n) => { nums.push(n) }
+            None => { return Err(bad) }
+        }
+        s = s[at + 1:]
+    }
+    let at = s.find(" ").unwrap_or(s.len())
+    let how = s[0:at]
+    if how != "keep" && how != "drop" {
+        return Err(bad)
+    }
+    let text = if at < s.len() { s[at + 1:] } else { "" }
+    return Ok(Event.Compose(composition(text, nums[0].max(0), (nums[1], nums[2]), how == "keep")))
 }
 
 // The events of a text, one a line; empty lines and lines starting with
@@ -788,6 +900,25 @@ pub struct Window {
     // the pointer's shape asked for, and the frame's colours
     priv cursor: Cursor,
     priv colors: FrameColors,
+    priv typing: Typing,
+}
+
+// What a window knows of the text typed in it: where (`None`: nowhere),
+// whether the program ever said (until then the system's own way with an
+// input method is left alone), whether a composition is under way, and on
+// X11 the input method's client, what it was last told, and a reset it
+// still has to hear of.
+struct Typing {
+    input: Option<TextInput>,
+    said: bool,
+    composing: bool,
+    method: Option<InputMethod>,
+    told: Option<TextInput>,
+    reset: bool,
+}
+
+fun no_typing() -> Typing {
+    return Typing { input: None, said: false, composing: false, method: None, told: None, reset: false }
 }
 
 // A picture of `w` by `h` RGBA pixels, white.
@@ -805,7 +936,7 @@ pub fun headless(width: int, height: int, scale: float) -> Window {
                        board: Board { clipboard: "", selection: "" }, origin: (0, 0) }
     return Window { backend: Backend.InMemory(h), width: width, height: height, scale: scale, title: "",
                     frame_wanted: false, clock: Clock.Virtual(0), closed: false, wakes: None, cursor: Cursor.Arrow,
-                    colors: no_frame_colors() }
+                    colors: no_frame_colors(), typing: no_typing() }
 }
 
 // Opens a window, `width` by `height` pixels large. `NoDisplay` without a
@@ -847,7 +978,7 @@ pub fun open(title: str, width: int, height: int) -> Result<Window, WindowError>
                          width: width, height: height, scale: scale, next_frame: 0, presented: 0, origin: None }
     return Ok(Window { backend: Backend.X11(xw), width: width, height: height, scale: scale, title: title,
                        frame_wanted: false, clock: Clock.System, closed: false, wakes: None, cursor: Cursor.Arrow,
-                       colors: no_frame_colors() })
+                       colors: no_frame_colors(), typing: no_typing() })
 }
 
 // A window of Windows' own (std.window_windows over std.platform):
@@ -869,7 +1000,7 @@ fun open_win32(title: str, width: int, height: int) -> Result<Window, WindowErro
                            primary: "" }
     return Ok(Window { backend: Backend.Win32(ww), width: width, height: height, scale: scale, title: title,
                        frame_wanted: false, clock: Clock.System, closed: false, wakes: None, cursor: Cursor.Arrow,
-                       colors: no_frame_colors() })
+                       colors: no_frame_colors(), typing: no_typing() })
 }
 
 // A window in a web page (std.window_page over std.platform's imports of
@@ -899,7 +1030,7 @@ fun open_page(title: str, width: int, height: int) -> Result<Window, WindowError
     pw.shown = blank_picture(pw.width, pw.height)
     return Ok(Window { backend: Backend.Web(pw), width: pw.width, height: pw.height, scale: pw.scale, title: title,
                        frame_wanted: false, clock: Clock.System, closed: false, wakes: None, cursor: Cursor.Arrow,
-                       colors: no_frame_colors() })
+                       colors: no_frame_colors(), typing: no_typing() })
 }
 
 // std.window_x11's error as a window's.
@@ -1860,6 +1991,8 @@ impl Window {
                     Web(_) => {}
                 }
             }
+            Compose(c) => { self.typing.composing = c.text.len() > 0 }
+            Text(_) => { self.typing.composing = false }
             _ => {}
         }
     }
@@ -2170,6 +2303,39 @@ impl Window {
     // The shape `set_cursor` asked for last (`Arrow` at first).
     fun cursor(self) -> Cursor {
         return self.cursor
+    }
+
+    // Where text is typed now: the box of the caret, or `None` while no text
+    // can be typed. Call it whenever that changes. From the first call on,
+    // what an input method composes comes as `Event.Compose` and is the
+    // program's to show; it composes only while there is a place to type,
+    // and not in a secret one.
+    fun set_text_input(var self, input: Option<TextInput>) {
+        if self.closed || (self.typing.said && self.typing.input == input) {
+            return
+        }
+        self.typing.said = true
+        self.typing.input = input
+    }
+
+    // The place `set_text_input` was last given.
+    fun text_input(self) -> Option<TextInput> {
+        return self.typing.input
+    }
+
+    // Whether an input method is composing: the last `Compose` had a text
+    // and no `Text` came after it.
+    fun composing(self) -> bool {
+        return self.typing.composing
+    }
+
+    // Ends the composition under way without typing it: the input method
+    // forgets it. For a program that typed or dropped the text itself.
+    fun cancel_composition(var self) {
+        self.typing.composing = false
+        if self.closed {
+            return
+        }
     }
 
     // Colours the window's frame where the system allows it; elsewhere nothing

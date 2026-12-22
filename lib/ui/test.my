@@ -14,7 +14,7 @@ import std.test as stdtest
 from std.json import Json, ToJson, FromJson
 from std.task import Group
 import std.window as window
-from std.window import Window, Event, Key, Button, Modifiers, Cursor, no_modifiers
+from std.window import Window, Event, Key, Button, Modifiers, Cursor, no_modifiers, composition
 from std.image import Image8, Layout
 from .theme import Theme, Color, light
 from .app import Model, Runtime, runtime_with
@@ -454,6 +454,21 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
     async fun type_into(var self, q: Query, s: str) {
         await self.press(q)
         await self.send(Event.Text(s))
+    }
+
+    // What an input method shows while it composes: `text` underlined where
+    // the typed text will stand, with the caret `caret` bytes in (at its end
+    // without it) and the part `target` being converted. It isn't typed yet;
+    // `compose("")` ends it. With `keep` false, a click drops it instead of
+    // typing it.
+    async fun compose(var self, text: str, caret: int = -1, target: (int, int) = (0, 0), keep: bool = true) {
+        await self.send(Event.Compose(composition(text, caret, target, keep)))
+    }
+
+    // The text an input method types in the end, in place of what it was
+    // composing.
+    async fun commit(var self, text: str) {
+        await self.send(Event.Text(text))
     }
 
     // A key pressed and released.
