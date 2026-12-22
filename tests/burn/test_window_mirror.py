@@ -43,7 +43,6 @@ import shutil
 import socket
 import subprocess
 import tempfile
-import time
 import unittest
 
 from ._native import CAN_BUILD_NATIVE, SKIP_REASON
@@ -103,16 +102,13 @@ def automation_tree(binary: str, size: tuple[int, int] | None = None) -> dict:
     where the examples' test font isn't (as on a page: the font the tools
     carry). With `size` (its points), at scale 2 as a page's at a device
     scale factor of 2 is (a headless window is the size asked for in
-    pixels: a resize to twice that first)."""
+    pixels: it is resized to `size` first)."""
     with tempfile.TemporaryDirectory() as cwd:
         env = dict(os.environ, MYLA_WINDOW="headless", MYLA_UI_AUTOMATION="127.0.0.1:0")
         env.pop("MYLA_WINDOW_SCALE", None)
         env.pop("MYLA_WINDOW_EVENTS", None)
         if size is not None:
-            events = os.path.join(cwd, "events.txt")
-            with open(events, "w", encoding="utf-8") as fh:
-                fh.write(f"resize {2 * size[0]} {2 * size[1]} 2\n")
-            env.update(MYLA_WINDOW_SCALE="2", MYLA_WINDOW_EVENTS=events)
+            env.update(MYLA_WINDOW_SCALE="2")
         proc = subprocess.Popen([binary, "show"], cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, env=env)
         try:
@@ -128,12 +124,11 @@ def automation_tree(binary: str, size: tuple[int, int] | None = None) -> dict:
                     return json.loads(f.readline())
 
                 window = ask({"hello": {"protocol": 2}})["hello"]["windows"][0]
-                # the server answers from the first frame on, which on a loaded
-                # machine comes before the resize
-                end = time.monotonic() + 60
-                while size is not None and (window["width"], window["height"]) != size and time.monotonic() < end:
-                    time.sleep(0.02)
-                    window = ask({"hello": {"protocol": 2}})["hello"]["windows"][0]
+                if size is not None:
+                    # answered after its frame (as an event given at the start
+                    # the resize could come after the tree, on a loaded machine)
+                    said = ask({"resize": {"width": size[0], "height": size[1], "scale": 2}})
+                    assert said == {"ok": True}, said
                 nodes = ask({"tree": True})["tree"]["nodes"]
                 ask({"close": True})
             proc.communicate(timeout=60)
