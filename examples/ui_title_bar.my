@@ -15,6 +15,7 @@ import ui
 from ui import by, Model, Context, Job, View, Preview, TitleBar, WindowInfo, vstack, hstack, text, spacer, text_field, menu_button, item, with_env, title_bar, window_title, list
 from ui import light, dark, options, run_on, run_with
 
+#test()[["Aarau", "Basel", "Bern", "Biel", "Chur", "Lausanne", "Lugano", "Luzern", "Zug", "Zürich"]]
 fun towns() -> [str] {
     return ["Aarau", "Basel", "Bern", "Biel", "Chur", "Lausanne", "Lugano", "Luzern", "Zug", "Zürich"]
 }

@@ -1772,7 +1772,6 @@ impl X11Window {
             return
         }
         var b = known
-        let (x, y) = b.at
         match r {
             Move => { self.drag(b, x11_wm.MOVE) }
             Resize(edge) => { self.drag(b, edge_number(edge)) }
