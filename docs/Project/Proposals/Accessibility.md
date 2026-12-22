@@ -5,6 +5,9 @@ The design round of the second half of step 4 of the GUI plan's order ([[Project
 [TOC]
 
 > [!NOTE]
+> **Status (2026-12-22).** Windows' bridge is built, in review ([[MYLA-1591]], [[Architecture/UI/Windows-accessibility]]): UI Automation's providers rather than MSAA first (D554, proposed, in place of D454's order), answered by a task to which the runtime hands each call, so what this page calls the hard part (threads, assembly for every COM method) came out as 1 KB of routines. Next are the owner's check ([[MYLA-1592]]) and the text pattern ([[MYLA-1593]]).
+
+> [!NOTE]
 > **Status (2026-12-10).** The bridges' prerequisites in std are built, in review: `std.dbus` ([[MYLA-1584]], [[Language/Standard-library/Dbus]]), the probe's peer made a module (the wire format both ways, `AUTH EXTERNAL` with the new `std.process.uid()`, a connection task with async calls, signals, subscriptions, exported objects with `Properties`, `Introspectable` and `Peer`; tested against a private `dbus-daemon`, `dbus-send` and `gdbus`, and a hostile bus), and std.window's `origin()` ([[MYLA-1590]]: X11's TranslateCoordinates and ConfigureNotify; Windows' ClientToScreen, [[MYLA-1615]]; headless; `None` in a page). The AT-SPI2 bridge itself ([[MYLA-1585]]) is next. The browser's mirror is built, in review ([[MYLA-1588]], [[MYLA-1589]], [[Architecture/UI#the-browsers-mirror]]): lib/ui starts it on every page's window, Chromium's tree of it is tested against the automation protocol's for the website's demos at scales 1 and 2, presses, toggles, focus and text come back as actions by element number, fields are `<input>`s and `<textarea>`s; what a screen reader says is [[MYLA-1592]]'s check, a screen reader's own caret moves [[MYLA-1685]].
 
 > [!NOTE]

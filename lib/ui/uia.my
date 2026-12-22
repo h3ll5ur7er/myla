@@ -1,0 +1,1282 @@
+// The Windows accessibility bridge: UI Automation's provider interfaces
+// (docs/Architecture/UI/Windows-accessibility.md).
+//
+// A bridge of `ui/access.my` (an `async (AccessPort) -> ()`) that the run's
+// loop starts by itself for a window of Windows' (`ON_WINDOWS`). Every
+// element is a COM object of std.window_com's with a fixed set of
+// interfaces; a screen reader's calls arrive as `ComCall`s and are answered
+// by this bridge's task from the latest snapshot, never by the UI task; an
+// action goes back to the loop as `port.act`. The system's first question
+// for the window's root turns listening on; from then on each update's
+// changes become UI Automation's events.
+//
+// The answers and the events are pure functions of the snapshot
+// (`UiaTree.answer`, `uia_events`), the same on every target, tested
+// without Windows; the last part of the file makes them into COM's values.
+// What isn't verified against a real screen reader is marked "(unverified)".
+
+import std.task as task
+import std.window_com as com
+from std.window_com import ComServer, ComCall
+from std.platform import TARGET
+from .access import AccessPort, Snapshot, Update, Change
+from .events import Semantic
+from .view import Role, AccessState, AccessAction, Live
+
+// Whether the target has UI Automation. lib/ui's loop asks before it starts
+// the bridge, so that the compiler leaves it out of every other target's
+// program.
+pub const ON_WINDOWS: bool = TARGET == "x86_64-windows"
+
+// How long a caller waits for an answer at most, and how long the first
+// call waits for the loop's first snapshot, in ms.
+const ANSWER_MS: int = 2000
+const FIRST_SNAPSHOT_MS: int = 1500
+
+// ---- UI Automation's numbers (UIAutomationClient.h, UIAutomationCore.h) ------
+
+// The interfaces of an element's object, in the order of its cells.
+pub const I_SIMPLE: int = 0
+pub const I_FRAGMENT: int = 1
+pub const I_ROOT: int = 2
+pub const I_INVOKE: int = 3
+pub const I_TOGGLE: int = 4
+pub const I_VALUE: int = 5
+pub const I_RANGE: int = 6
+pub const I_EXPAND: int = 7
+pub const I_SELECTION: int = 8
+pub const I_SELECTION_ITEM: int = 9
+pub const I_SCROLL_ITEM: int = 10
+
+const CT_BUTTON: int = 50000
+const CT_CHECK_BOX: int = 50002
+const CT_EDIT: int = 50004
+const CT_HYPERLINK: int = 50005
+const CT_IMAGE: int = 50006
+const CT_LIST_ITEM: int = 50007
+const CT_LIST: int = 50008
+const CT_MENU: int = 50009
+const CT_MENU_ITEM: int = 50011
+const CT_PROGRESS_BAR: int = 50012
+const CT_RADIO_BUTTON: int = 50013
+const CT_SLIDER: int = 50015
+const CT_SPINNER: int = 50016
+const CT_TAB: int = 50018
+const CT_TAB_ITEM: int = 50019
+const CT_TEXT: int = 50020
+const CT_TOOL_TIP: int = 50022
+const CT_TREE: int = 50023
+const CT_TREE_ITEM: int = 50024
+const CT_GROUP: int = 50026
+const CT_WINDOW: int = 50032
+const CT_PANE: int = 50033
+const CT_SEPARATOR: int = 50038
+
+const P_NAME: int = 30005
+const P_IS_KEYBOARD_FOCUSABLE: int = 30009
+const P_IS_ENABLED: int = 30010
+const P_HELP_TEXT: int = 30013
+const P_CULTURE: int = 30015
+const P_FRAMEWORK_ID: int = 30024
+const P_VALUE: int = 30045
+const P_VALUE_READ_ONLY: int = 30046
+const P_RANGE_VALUE: int = 30047
+const P_EXPAND_STATE: int = 30070
+const P_IS_SELECTED: int = 30079
+const P_TOGGLE_STATE: int = 30086
+
+const EV_TOOL_TIP_OPENED: int = 20000
+const EV_MENU_OPENED: int = 20003
+const EV_FOCUS_CHANGED: int = 20005
+const EV_MENU_CLOSED: int = 20007
+const EV_ELEMENT_SELECTED: int = 20012
+const EV_WINDOW_OPENED: int = 20016
+const EV_LIVE_REGION_CHANGED: int = 20024
+
+// HRESULTs besides std.window_com's.
+const E_NOT_ENABLED: int64 = 2147746304i64               // 0x80040200
+const E_NOT_AVAILABLE: int64 = 2147746305i64             // 0x80040201
+const E_INVALID_OPERATION: int64 = 2148734217i64         // 0x80131509
+
+// The IIDs as the two words a GUID is in memory.
+#test(4842080974166386897i64, 5535665969555990150i64)[0]
+#test(0i64, 5044031582654955712i64)[0] // IUnknown: the object itself
+#test(2415099101012346644i64, 0i64)[-1]
+#test(5415099101012346644i64, -1502125087059647046i64)[10]
+fun interface_of(a: int64, b: int64) -> int {
+    let known = [
+        (4842080974166386897i64, 5535665969555990150i64),       // IRawElementProviderSimple d6dd68d1-86fd-4332-8666-9abedea2d24c
+        (4871913319327743400i64, -8683615002298706030i64),      // IRawElementProviderFragment f7063da8-8359-439c-9297-bbc5299a7d87
+        (4659443921805173413i64, 6384795256795089798i64),       // IRawElementProviderFragmentRoot 620ce2a5-ab8f-40a9-86cb-de3c75599b58
+        (5161936124347462219i64, -6730218529709304908i64),      // IInvokeProvider 54fcb24b-e18e-47a2-b4d3-eccbe77599a2
+        (4844963852851350480i64, -7923944295846234456i64),      // IToggleProvider 56d00bd0-c4f4-433c-a836-1a52a57e0892
+        (4756205499418104192i64, 5401745849384268977i64),       // IValueProvider c7935180-6fb3-4201-b174-7df73adbf64a
+        (5084902518133914351i64, 3692189904267895215i64),       // IRangeValueProvider 36dc7aef-33e6-4691-afe1-2be7274b3d33
+        (5375269016158327717i64, 2642866811043590796i64),       // IExpandCollapseProvider d847d3a5-cab0-4a98-8c32-ecb45c59ad24
+        (5247885298977407919i64, 7557387042277701309i64),       // ISelectionProvider fb8b03af-3bdf-48d4-bd36-1a65793be168
+        (4984836986889754632i64, -5591270498470131804i64),      // ISelectionItemProvider 2acad808-b2d4-452d-a407-91ff1ad167b2
+        (5415099101012346644i64, -1502125087059647046i64),      // IScrollItemProvider 2360c714-4bf1-4b26-ba65-9b21316127eb
+    ]
+    if a == 0 && b == 5044031582654955712i64 {
+        return I_SIMPLE
+    }
+    for i in 0..known.len() {
+        if known[i] == (a, b) {
+            return i
+        }
+    }
+    return -1
+}
+
+// The interface of the pattern `id` (`GetPatternProvider`), -1 for one no
+// element has (the window's, the text pattern: MYLA-1593).
+#test(10000)[3]
+#test(10002)[5]
+#test(10017)[10]
+#test(10014)[-1]
+fun pattern_interface(id: int) -> int {
+    return match id {
+        10000 => I_INVOKE
+        10001 => I_SELECTION
+        10002 => I_VALUE
+        10003 => I_RANGE
+        10005 => I_EXPAND
+        10010 => I_SELECTION_ITEM
+        10015 => I_TOGGLE
+        10017 => I_SCROLL_ITEM
+        _ => -1
+    }
+}
+
+// ---- answers -----------------------------------------------------------------
+
+// What an answer gives its caller: nothing (a method without a result), an
+// empty value, a number, a truth, a text, a box on the screen (x, y, width,
+// height), another element's interface, elements (their first interface), an
+// element's runtime id, the window's own provider, a language.
+#derive(Eq)
+pub enum UiaValue {
+    Nothing
+    Empty
+    Int(int)
+    Bool(bool)
+    Real(float)
+    Text(str)
+    Box(float, float, float, float)
+    Element(int, int)
+    Elements([int])
+    RuntimeId(int)
+    Host
+    Language(str)
+}
+
+impl Format for UiaValue {
+    fun format(self, spec: str) -> str {
+        return match self {
+            Nothing => "nothing"
+            Empty => "empty"
+            Int(n) => f"{n}"
+            Bool(b) => f"{b}"
+            Real(x) => f"{x}"
+            Text(s) => "\"" + s + "\""
+            Box(x, y, w, h) => f"box {x} {y} {w} {h}"
+            Element(e, i) => f"element {e} interface {i}"
+            Elements(es) => "elements " + es.map((e) => f"{e}").join(" ")
+            RuntimeId(e) => f"runtime id {e}"
+            Host => "host"
+            Language(s) => f"language {s}"
+        }
+    }
+}
+
+// A method's answer: its HRESULT, its value, and what the loop is asked to
+// do (an element, an action, its text).
+#derive(Eq)
+pub struct UiaAnswer {
+    result: int64,
+    value: UiaValue,
+    act: Option<(int, AccessAction, str)>,
+}
+
+fun gives(v: UiaValue) -> UiaAnswer {
+    return UiaAnswer { result: com.S_OK, value: v, act: None }
+}
+
+fun fails(result: int64) -> UiaAnswer {
+    return UiaAnswer { result: result, value: UiaValue.Empty, act: None }
+}
+
+// The action `a` on `s` where it offers one, answered at once: refused as
+// "not enabled" for a disabled element, else as an operation it hasn't.
+fun acts(s: Semantic, a: AccessAction, text: str = "") -> UiaAnswer {
+    if s.can(a) {
+        return UiaAnswer { result: com.S_OK, value: UiaValue.Nothing, act: Some((s.eid, a, text)) }
+    }
+    return UiaAnswer { result: if s.disabled { E_NOT_ENABLED } else { E_INVALID_OPERATION }, value: UiaValue.Nothing, act: None }
+}
+
+// ---- the tree as UI Automation sees it ------------------------------------------
+
+// What the bridge answers from: the latest snapshot, the client area's
+// place on the screen, whether the window has the keyboard's focus; the
+// elements' places in the snapshot by number, and by parent their
+// children's numbers (decorations, `Shape`, left out).
+pub struct UiaTree {
+    snap: Snapshot,
+    origin: (int, int),
+    active: bool,
+    priv at: [int: int],
+    priv kids: [int: [int]],
+}
+
+// The tree of the snapshot `snap`.
+pub fun uia_tree(snap: Snapshot, origin: Option<(int, int)>, active: bool) -> UiaTree {
+    var at: [int: int] = [:]
+    var kids: [int: [int]] = [:]
+    for i in 0..snap.nodes.len() {
+        let s = snap.nodes[i]
+        if s.role != Role.Shape {
+            at[s.eid] = i
+            var ks = kids.get_or(s.parent, [])
+            ks.push(s.eid)
+            kids[s.parent] = ks
+        }
+    }
+    return UiaTree { snap: snap, origin: origin.unwrap_or((0, 0)), active: active, at: at, kids: kids }
+}
+
+// An empty tree: the window before the loop sent a snapshot.
+pub fun no_tree() -> UiaTree {
+    return uia_tree(Snapshot { title: "", width: 0.0, height: 0.0, scale: 1.0, focus: 0, nodes: [], lang: "" }, None, false)
+}
+
+// A secure field's text as dots.
+fun dots(s: str) -> str {
+    return "\u{2022}".repeat(s.chars().len())
+}
+
+// The toggle state: 0 off, 1 on, 2 neither.
+fun toggle_state(s: Semantic) -> int {
+    return if s.has(AccessState.Mixed) { 2 } else if s.has(AccessState.Checked) { 1 } else { 0 }
+}
+
+impl UiaTree {
+    // The element `eid`: None for the window (0), a decoration, or one the
+    // snapshot hasn't.
+    fun element(self, eid: int) -> Option<Semantic> {
+        return match self.at.get(eid) {
+            Some(i) => Some(self.snap.nodes[i])
+            None => None
+        }
+    }
+
+    // The children of `eid` (0: the window's), in order.
+    fun children(self, eid: int) -> [int] {
+        return self.kids.get_or(eid, [])
+    }
+
+    // The nearest element around `s` of one of `roles`, 0 for none.
+    priv fun around(self, s: Semantic, roles: [Role]) -> int {
+        var p = s.parent
+        while let Some(q) = self.element(p) {
+            if roles.contains(q.role) {
+                return p
+            }
+            p = q.parent
+        }
+        return 0
+    }
+
+    // The picker whose segment `s` is, if it is one: what can be pressed
+    // in a picker.
+    priv fun picker_of(self, s: Semantic) -> Option<Semantic> {
+        if !s.can(AccessAction.Press) {
+            return None
+        }
+        return self.element(self.around(s, [Role.Picker]))
+    }
+
+    // What `Selection` chooses among in the list, tab list or picker `eid`:
+    // the rows, tabs or segments whose nearest one it is.
+    priv fun items(self, eid: int) -> [Semantic] {
+        var out: [Semantic] = []
+        for s in self.snap.nodes {
+            if s.role != Role.Shape && self.container_of(s) == eid {
+                out.push(s)
+            }
+        }
+        return out
+    }
+
+    // The list, tab list or picker the item `s` belongs to, -1 for what is
+    // no item.
+    priv fun container_of(self, s: Semantic) -> int {
+        if s.role == Role.Row || s.role == Role.Tab {
+            return self.around(s, [Role.List, Role.TabList])
+        }
+        return match self.picker_of(s) {
+            Some(p) => p.eid
+            None => -1
+        }
+    }
+
+    priv fun is_selected(self, s: Semantic) -> bool {
+        if let Some(p) = self.picker_of(s) {
+            return s.label == p.value
+        }
+        return s.has(AccessState.Selected)
+    }
+
+    // The element a client is told has the focus, 0 for none: lib/ui's own,
+    // but where that is a list, a tab list or a picker with something
+    // selected, the item selected, which is what the arrow keys move and a
+    // person wants to hear.
+    fun focus(self) -> int {
+        let Some(s) = self.element(self.snap.focus) else {
+            return 0
+        }
+        if self.offers(s.eid, I_SELECTION) {
+            for k in self.items(s.eid) {
+                if self.is_selected(k) {
+                    return k.eid
+                }
+            }
+        }
+        return s.eid
+    }
+
+    // The element's name: its label, a text's words; an item without a
+    // label is named by what is in it, as a browser names an option or a
+    // tree's item (a screen reader reads an item by its name alone).
+    priv fun name_of(self, s: Semantic) -> str {
+        if s.label.len() > 0 {
+            return s.label
+        }
+        if s.role == Role.Text {
+            return s.value
+        }
+        return if s.role == Role.Row { self.words_in(s.eid).join(" ") } else { "" }
+    }
+
+    priv fun words_in(self, eid: int) -> [str] {
+        var out: [str] = []
+        for k in self.children(eid) {
+            if let Some(s) = self.element(k) {
+                let own = if s.label.len() == 0 && s.role == Role.Text { s.value } else { s.label }
+                if own.len() > 0 {
+                    out.push(own)
+                } else {
+                    out.extend(self.words_in(k))
+                }
+            }
+        }
+        return out
+    }
+
+    priv fun is_tree(self, eid: int) -> bool {
+        for k in self.children(eid) {
+            if let Some(s) = self.element(k) {
+                if s.role == Role.Row && s.level > 0 {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    // The element's control type. What can be pressed is a button whatever
+    // it looks like (a tappable text, a stepper's minus), a picker's
+    // segment a radio button, as in the browser's mirror.
+    fun control_type(self, s: Semantic) -> int {
+        if s.can(AccessAction.Press) {
+            if self.picker_of(s).is_some() {
+                return CT_RADIO_BUTTON
+            }
+            if s.role == Role.Text || s.role == Role.Group || s.role == Role.Image {
+                return CT_BUTTON
+            }
+        }
+        return match s.role {
+            Group => CT_GROUP
+            Text => CT_TEXT
+            Image => CT_IMAGE
+            Shape => CT_GROUP
+            Button => CT_BUTTON
+            Toggle => CT_CHECK_BOX
+            TextField => CT_EDIT
+            Slider => CT_SLIDER
+            Separator => CT_SEPARATOR
+            Stepper => CT_SPINNER
+            Picker => CT_GROUP
+            Progress => CT_PROGRESS_BAR
+            Link => CT_HYPERLINK
+            ScrollView => CT_PANE
+            List => if self.is_tree(s.eid) { CT_TREE } else { CT_LIST }
+            Row => if s.level > 0 { CT_TREE_ITEM } else { CT_LIST_ITEM }
+            Menu => CT_MENU
+            MenuItem => CT_MENU_ITEM
+            Dialog => CT_WINDOW
+            Tooltip => CT_TOOL_TIP
+            TextArea => CT_EDIT
+            Tab => CT_TAB_ITEM
+            TabList => CT_TAB
+        }
+    }
+
+    // Whether the element is one a person meets: a layout's group with
+    // no name that takes nothing is in the raw tree only, which screen
+    // readers don't walk.
+    fun is_control(self, s: Semantic) -> bool {
+        let plain = s.role == Role.Group || s.role == Role.ScrollView
+        return !plain || s.label.len() > 0 || s.has(AccessState.Focusable) || s.can(AccessAction.Press)
+    }
+
+    // The text of `Value`: a field's (a secure one's as dots), or what a
+    // control says its value is ("50 %").
+    priv fun value_text(self, s: Semantic) -> str {
+        return if s.has(AccessState.Secure) { dots(s.value) } else { s.value }
+    }
+
+    // Whether the element has the interface `i`.
+    fun offers(self, eid: int, i: int) -> bool {
+        if i == I_SIMPLE || i == I_FRAGMENT {
+            return true
+        }
+        if i == I_ROOT {
+            return eid == 0
+        }
+        let Some(s) = self.element(eid) else {
+            return false
+        }
+        return match i {
+            // (a disabled one still says what it would do)
+            3 => (s.can(AccessAction.Press) && self.picker_of(s).is_none())
+                || (s.disabled && (s.role == Role.Button || s.role == Role.Link || s.role == Role.MenuItem))
+            4 => s.role == Role.Toggle || s.can(AccessAction.Toggle) || s.has(AccessState.Checked) || s.has(AccessState.Mixed)
+            // (what a list or a scroll view says is where it is scrolled to)
+            5 => s.role == Role.TextField || s.role == Role.TextArea
+                || (s.value.len() > 0 && s.role != Role.Text && s.role != Role.List && s.role != Role.ScrollView && s.role != Role.Row)
+            6 => s.range.is_some()
+            7 => s.has(AccessState.Expandable)
+            8 => s.role == Role.List || s.role == Role.TabList || s.role == Role.Picker
+            9 => self.container_of(s) >= 0
+            10 => s.can(AccessAction.ScrollIntoView)
+            _ => false
+        }
+    }
+
+    // The element's box on the screen in pixels (0: the client area's).
+    priv fun box_of(self, eid: int) -> (float, float, float, float) {
+        let k = self.snap.scale
+        let ox = self.origin.0 as float
+        let oy = self.origin.1 as float
+        return match self.element(eid) {
+            Some(s) => ((s.rect.x * k).round() + ox, (s.rect.y * k).round() + oy, (s.rect.width * k).round(), (s.rect.height * k).round())
+            None => (ox, oy, (self.snap.width * k).round(), (self.snap.height * k).round())
+        }
+    }
+
+    // Whether nothing of the element shows: its box out of the window, or
+    // out of something that scrolls around it.
+    priv fun offscreen(self, s: Semantic) -> bool {
+        let r = s.rect
+        var x = r.x.max(0.0)
+        var y = r.y.max(0.0)
+        var x2 = (r.x + r.width).min(self.snap.width)
+        var y2 = (r.y + r.height).min(self.snap.height)
+        var p = s.parent
+        while let Some(q) = self.element(p) {
+            if q.role == Role.ScrollView || q.role == Role.List || q.role == Role.TextArea {
+                x = x.max(q.rect.x)
+                y = y.max(q.rect.y)
+                x2 = x2.min(q.rect.x + q.rect.width)
+                y2 = y2.min(q.rect.y + q.rect.height)
+            }
+            p = q.parent
+        }
+        return x2 <= x || y2 <= y
+    }
+
+    // The topmost element under the screen's point (the last drawn), else
+    // the window.
+    priv fun at_point(self, x: float, y: float) -> int {
+        var i = self.snap.nodes.len() - 1
+        while i >= 0 {
+            let s = self.snap.nodes[i]
+            if s.role != Role.Shape && !self.offscreen(s) {
+                let (bx, by, bw, bh) = self.box_of(s.eid)
+                if x >= bx && y >= by && x < bx + bw && y < by + bh {
+                    return s.eid
+                }
+            }
+            i -= 1
+        }
+        return 0
+    }
+
+    // The language of `eid`: its own, else that of the nearest element
+    // around it that says one, else the window's.
+    priv fun lang_of(self, eid: int) -> str {
+        var e = eid
+        while let Some(s) = self.element(e) {
+            if s.lang.len() > 0 {
+                return s.lang
+            }
+            e = s.parent
+        }
+        return self.snap.lang
+    }
+
+    // The element `Navigate` gives from `eid`: 0 the parent, 1 the next
+    // sibling, 2 the one before, 3 the first child, 4 the last.
+    priv fun beside(self, eid: int, direction: int) -> UiaValue {
+        let there = (e: int) => UiaValue.Element(e, I_FRAGMENT)
+        if direction >= 3 {
+            let ks = self.children(eid)
+            if ks.len() == 0 {
+                return UiaValue.Empty
+            }
+            return there(if direction == 3 { ks[0] } else { ks[^1] })
+        }
+        let Some(s) = self.element(eid) else {
+            return UiaValue.Empty           // the window's: its host's
+        }
+        // (a decoration around an element isn't in the tree: the window then)
+        let parent = if self.at.contains(s.parent) { s.parent } else { 0 }
+        if direction == 0 {
+            return there(parent)
+        }
+        let ks = self.children(s.parent)
+        for i in 0..ks.len() {
+            if ks[i] == eid {
+                let j = if direction == 1 { i + 1 } else { i - 1 }
+                return if j >= 0 && j < ks.len() { there(ks[j]) } else { UiaValue.Empty }
+            }
+        }
+        return UiaValue.Empty
+    }
+
+    // The property `id` of `eid`: `Empty` for one it hasn't, for which UI
+    // Automation has a default (the window's: what its host provider says).
+    fun property(self, eid: int, id: int) -> UiaValue {
+        if id == P_FRAMEWORK_ID {
+            return UiaValue.Text("Myla")
+        }
+        if id == P_CULTURE {
+            let l = self.lang_of(eid)
+            return if l.len() > 0 { UiaValue.Language(l) } else { UiaValue.Empty }
+        }
+        let Some(s) = self.element(eid) else {
+            return match id {
+                30003 => UiaValue.Int(CT_WINDOW)
+                30005 => UiaValue.Text(self.snap.title)
+                30010 | 30016 | 30017 => UiaValue.Bool(true)
+                _ => UiaValue.Empty
+            }
+        }
+        let some_int = (n: int) => if n > 0 { UiaValue.Int(n) } else { UiaValue.Empty }
+        return match id {
+            30003 => UiaValue.Int(self.control_type(s))    // ControlType
+            30005 => UiaValue.Text(self.name_of(s))    // Name
+            30008 => UiaValue.Bool(self.active && eid == self.focus())    // HasKeyboardFocus
+            30009 => UiaValue.Bool(s.has(AccessState.Focusable) || eid == self.focus())    // IsKeyboardFocusable
+            30010 => UiaValue.Bool(!s.disabled)    // IsEnabled
+            30011 => UiaValue.Text(s.id)    // AutomationId
+            30013 => UiaValue.Text(s.hint)    // HelpText
+            30016 => UiaValue.Bool(self.is_control(s))    // IsControlElement
+            30017 => UiaValue.Bool(self.is_control(s) && s.role != Role.Separator)    // IsContentElement: what only divides is none
+            30019 => UiaValue.Bool(s.has(AccessState.Secure))    // IsPassword
+            30022 => UiaValue.Bool(self.offscreen(s))    // IsOffscreen
+            30023 => if s.role == Role.Slider { UiaValue.Int(1) } else { UiaValue.Empty }    // Orientation
+            30102 => if s.has(AccessState.Busy) { UiaValue.Text("busy=true") } else { UiaValue.Empty }    // AriaProperties
+            30135 => match s.live {    // LiveSetting
+                Off => UiaValue.Empty
+                Polite => UiaValue.Int(1)
+                Assertive => UiaValue.Int(2)
+            }
+            30152 => some_int(s.index)    // PositionInSet
+            30153 => some_int(s.count)    // SizeOfSet
+            30154 => if s.role == Role.Row { some_int(s.level) } else { UiaValue.Empty }    // Level
+            30173 => if s.role != Role.Row && s.level > 0 { UiaValue.Int(80050 + s.level.min(9)) } else { UiaValue.Empty }    // HeadingLevel (1: 80051)
+            30174 => if s.role == Role.Dialog { UiaValue.Bool(true) } else { UiaValue.Empty }    // IsDialog
+            // (the patterns' properties are asked of the patterns; these are
+            // for the events that say one changed)
+            30045 => UiaValue.Text(self.value_text(s))    // Value.Value
+            30046 => UiaValue.Bool(!s.can(AccessAction.SetText))    // Value.IsReadOnly
+            30047 => match s.range {    // RangeValue.Value
+                Some(r) => UiaValue.Real(r.now)
+                None => UiaValue.Empty
+            }
+            30070 => UiaValue.Int(if s.has(AccessState.Expanded) { 1 } else { 0 })    // ExpandCollapseState
+            30079 => UiaValue.Bool(self.is_selected(s))    // SelectionItem.IsSelected
+            30086 => UiaValue.Int(toggle_state(s))    // ToggleState
+            _ => UiaValue.Empty
+        }
+    }
+
+    // A method of `eid`'s object called: `i` its interface, `slot` its place
+    // in the interface's vtable (3 the first after IUnknown's), `n` its
+    // first argument where that is a number, `text` where it is a text, `x`
+    // and `y` where they are doubles.
+    fun answer(self, eid: int, i: int, slot: int, n: int = 0, text: str = "", x: float = 0.0, y: float = 0.0) -> UiaAnswer {
+        let known = eid == 0 || self.at.contains(eid)
+        if i == I_SIMPLE && slot == 3 {
+            return gives(UiaValue.Int(2))             // ProviderOptions_ServerSideProvider
+        }
+        if !known {
+            return fails(E_NOT_AVAILABLE)
+        }
+        if i == I_SIMPLE {
+            return match slot {
+                4 => {
+                    let p = pattern_interface(n)
+                    gives(if p >= 0 && self.offers(eid, p) { UiaValue.Element(eid, p) } else { UiaValue.Empty })
+                }
+                5 => gives(self.property(eid, n))
+                6 => gives(if eid == 0 { UiaValue.Host } else { UiaValue.Empty })
+                _ => fails(com.E_NOT_IMPLEMENTED)
+            }
+        }
+        if i == I_FRAGMENT {
+            return match slot {
+                3 => gives(self.beside(eid, n))
+                4 => gives(if eid == 0 { UiaValue.Empty } else { UiaValue.RuntimeId(eid) })
+                5 => {
+                    let (bx, by, bw, bh) = self.box_of(eid)
+                    gives(UiaValue.Box(bx, by, bw, bh))
+                }
+                6 => gives(UiaValue.Empty)            // no other window inside
+                7 => match self.element(eid) {
+                    // (an item takes the focus with its list)
+                    Some(s) => match self.element(if s.can(AccessAction.Focus) { eid } else { self.container_of(s) }) {
+                        Some(f) => acts(f, AccessAction.Focus)
+                        None => acts(s, AccessAction.Focus)
+                    }
+                    None => gives(UiaValue.Nothing)
+                }
+                8 => gives(UiaValue.Element(0, I_ROOT))
+                _ => fails(com.E_NOT_IMPLEMENTED)
+            }
+        }
+        if i == I_ROOT {
+            return match slot {
+                3 => gives(UiaValue.Element(self.at_point(x, y), I_FRAGMENT))
+                4 => {
+                    let f = self.focus()
+                    gives(if f > 0 { UiaValue.Element(f, I_FRAGMENT) } else { UiaValue.Empty })
+                }
+                _ => fails(com.E_NOT_IMPLEMENTED)
+            }
+        }
+        let Some(s) = self.element(eid) else {
+            return fails(E_INVALID_OPERATION)
+        }
+        return self.pattern(s, i, slot, text, x)
+    }
+
+    // A method of one of the patterns' interfaces.
+    priv fun pattern(self, s: Semantic, i: int, slot: int, text: str, x: float) -> UiaAnswer {
+        if i == I_INVOKE {
+            return acts(s, AccessAction.Press)
+        }
+        if i == I_TOGGLE {
+            if slot == 3 {
+                return acts(s, if s.can(AccessAction.Toggle) { AccessAction.Toggle } else { AccessAction.Press })
+            }
+            return gives(UiaValue.Int(toggle_state(s)))
+        }
+        if i == I_VALUE {
+            return match slot {
+                3 => acts(s, AccessAction.SetText, text)
+                4 => gives(UiaValue.Text(self.value_text(s)))
+                _ => gives(UiaValue.Bool(!s.can(AccessAction.SetText)))
+            }
+        }
+        if i == I_RANGE {
+            let Some(r) = s.range else {
+                return fails(E_INVALID_OPERATION)
+            }
+            if slot == 3 {
+                if s.can(AccessAction.SetValue) && (x < r.min || x > r.max || x != x) {
+                    return fails(com.E_INVALID_ARG)
+                }
+                return acts(s, AccessAction.SetValue, f"{x}")
+            }
+            return gives(match slot {
+                4 => UiaValue.Real(r.now)
+                5 => UiaValue.Bool(!s.can(AccessAction.SetValue))
+                6 => UiaValue.Real(r.max)
+                7 => UiaValue.Real(r.min)
+                _ => UiaValue.Real(r.step)          // both changes: the keys' step
+            })
+        }
+        if i == I_EXPAND {
+            let open = s.has(AccessState.Expanded)
+            if slot == 5 {
+                return gives(UiaValue.Int(if open { 1 } else { 0 }))
+            }
+            let wanted = slot == 3
+            if open == wanted {
+                return gives(UiaValue.Nothing)
+            }
+            if s.role == Role.Button {
+                // a menu's button: opened as its key does, closed by a press
+                return acts(s, if wanted { AccessAction.ShowMenu } else { AccessAction.Press })
+            }
+            return acts(s, if wanted { AccessAction.Expand } else { AccessAction.Collapse })
+        }
+        if i == I_SELECTION {
+            if slot == 3 {
+                return gives(UiaValue.Elements(self.items(s.eid).filter((k) => self.is_selected(k)).map((k) => k.eid)))
+            }
+            // (whether a list takes more than one isn't in the tree: no)
+            return gives(UiaValue.Bool(slot == 5 && s.role != Role.List))
+        }
+        if i == I_SELECTION_ITEM {
+            return match slot {
+                // Select, AddToSelection
+                3 | 4 => {
+                    if self.is_selected(s) { gives(UiaValue.Nothing) } else { acts(s, if s.can(AccessAction.Select) { AccessAction.Select } else { AccessAction.Press }) }
+                }
+                5 => if self.is_selected(s) { fails(E_INVALID_OPERATION) } else { gives(UiaValue.Nothing) }
+                6 => gives(UiaValue.Bool(self.is_selected(s)))
+                _ => {
+                    let c = self.container_of(s)
+                    gives(if c > 0 { UiaValue.Element(c, I_SIMPLE) } else { UiaValue.Empty })
+                }
+            }
+        }
+        if i == I_SCROLL_ITEM {
+            return acts(s, AccessAction.ScrollIntoView)
+        }
+        return fails(com.E_NOT_IMPLEMENTED)
+    }
+
+    // The tree as text, an element a line indented by its depth: its
+    // control type, its name, the patterns it has ("raw" for what isn't in
+    // the control view), for tests and the documentation's dump.
+    fun dump(self) -> str {
+        return self.dump_into(0, 1, [f"{CT_WINDOW} \"{self.snap.title}\""]).join("\n")
+    }
+
+    priv fun dump_into(self, eid: int, depth: int, lines: [str]) -> [str] {
+        var out = lines
+        for k in self.children(eid) {
+            if let Some(s) = self.element(k) {
+                var line = "  ".repeat(depth) + f"{self.control_type(s)} {self.property(k, P_NAME)}"
+                if !self.is_control(s) {
+                    line += " raw"
+                }
+                for i in I_INVOKE..I_SCROLL_ITEM + 1 {
+                    if self.offers(k, i) {
+                        line += " " + ["invoke", "toggle", "value", "range", "expand", "selection", "item", "scroll-item"][i - I_INVOKE]
+                    }
+                }
+                out.push(line)
+                out = self.dump_into(k, depth + 1, out)
+            }
+        }
+        return out
+    }
+}
+
+// ---- events -------------------------------------------------------------------
+
+// An event of UI Automation's: an automation event of an element (0: the
+// window), a property that changed (from, to), an element's children that
+// changed, something said.
+#derive(Eq)
+pub enum UiaEvent {
+    Raised(int, int)
+    Property(int, int, UiaValue, UiaValue)
+    Children(int)
+    Said(int, bool, str)
+}
+
+impl Format for UiaEvent {
+    fun format(self, spec: str) -> str {
+        return match self {
+            Raised(e, id) => f"event {id} on {e}"
+            Property(e, id, a, b) => f"property {id} of {e}: {a} -> {b}"
+            Children(e) => f"children of {e}"
+            Said(e, now, text) => f"said {if now { "assertive" } else { "polite" }} on {e}: {text}"
+        }
+    }
+}
+
+// The events of an update's changes, `t` the tree after it and `was` the one
+// before: children that came or went once a parent, a menu, a dialog or a
+// tooltip opened, names, values, states, numbers, the focus, what was said,
+// the window's title; then the focus, when it moved or the window became
+// active.
+pub fun uia_events(t: UiaTree, was: UiaTree, changes: [Change]) -> [UiaEvent] {
+    var out: [UiaEvent] = []
+    let changed = (e: int, id: int) => UiaEvent.Property(e, id, was.property(e, id), t.property(e, id))
+    // (a decoration isn't in the tree, and what is in one is the window's)
+    let shown = (e: int) => if t.element(e).is_some() { e } else { 0 }
+    for c in changes {
+        match c {
+            Added(s) => {
+                if s.role != Role.Shape {
+                    let ev = UiaEvent.Children(shown(s.parent))
+                    if !out.contains(ev) {
+                        out.push(ev)
+                    }
+                    match s.role {
+                        Menu => { out.push(UiaEvent.Raised(s.eid, EV_MENU_OPENED)) }
+                        Dialog => { out.push(UiaEvent.Raised(s.eid, EV_WINDOW_OPENED)) }
+                        Tooltip => { out.push(UiaEvent.Raised(s.eid, EV_TOOL_TIP_OPENED)) }
+                        _ => {}
+                    }
+                }
+            }
+            Removed(e, p) => {
+                if let Some(s) = was.element(e) {
+                    let ev = UiaEvent.Children(shown(p))
+                    if !out.contains(ev) {
+                        out.push(ev)
+                    }
+                    if s.role == Role.Menu {
+                        out.push(UiaEvent.Raised(0, EV_MENU_CLOSED))
+                    }
+                }
+            }
+            Named(e, _) => { out.push(changed(e, P_NAME)) }
+            Described(e, _) => { out.push(changed(e, P_HELP_TEXT)) }
+            Valued(e, v) => {
+                if t.offers(e, I_VALUE) {
+                    out.push(changed(e, P_VALUE))
+                }
+                if let Some(s) = t.element(e) {
+                    if s.role == Role.Picker {
+                        // its segment chosen
+                        for k in t.items(e) {
+                            if t.is_selected(k) {
+                                out.push(UiaEvent.Raised(k.eid, EV_ELEMENT_SELECTED))
+                            }
+                        }
+                    }
+                }
+            }
+            Edited(e, _, _, _) => { out.push(changed(e, P_VALUE)) }
+            States(e, gained, lost) => {
+                var ids: [int] = []
+                for s in gained.concat(lost) {
+                    let id = match s {
+                        Disabled => P_IS_ENABLED
+                        Checked | Mixed => P_TOGGLE_STATE
+                        Selected => P_IS_SELECTED
+                        Expanded => P_EXPAND_STATE
+                        ReadOnly => P_VALUE_READ_ONLY
+                        Focusable => P_IS_KEYBOARD_FOCUSABLE
+                        _ => 0
+                    }
+                    if id != 0 && !ids.contains(id) {
+                        ids.push(id)
+                        out.push(changed(e, id))
+                    }
+                }
+                if gained.contains(AccessState.Selected) {
+                    out.push(UiaEvent.Raised(e, EV_ELEMENT_SELECTED))
+                }
+            }
+            Ranged(e, r) => { out.push(changed(e, P_RANGE_VALUE)) }
+            // (the caret and the selection are the text pattern's, MYLA-1593)
+            Caret(_, _) => {}
+            // (below: an item selected moves it too)
+            Focus(_, _) => {}
+            Said(a) => { out.push(UiaEvent.Said(shown(a.eid), a.live == Live.Assertive, a.text)) }
+            Title(_) => { out.push(changed(0, P_NAME)) }
+        }
+    }
+    let f = t.focus()
+    if t.active && f > 0 && (!was.active || f != was.focus()) {
+        out.push(UiaEvent.Raised(f, EV_FOCUS_CHANGED))
+    }
+    return out
+}
+
+// ---- the values as COM's, and the bridge ---------------------------------------
+
+// The variant types used (VT_*).
+const VT_EMPTY: int64 = 0
+const VT_I4: int = 3
+const VT_R8: int = 5
+const VT_BSTR: int64 = 8
+const VT_BOOL: int64 = 11
+const VT_UNKNOWN: int = 13
+
+// The system's functions the bridge calls, found when the system first asks
+// for the window's root: a program nobody reads never loads
+// uiautomationcore.dll or oleaut32.dll. 0 for one this Windows hasn't.
+struct Functions {
+    alloc_text: int64,              // SysAllocStringLen
+    free_text: int64,               // SysFreeString
+    make_array: int64,              // SafeArrayCreateVector
+    host_provider: int64,           // UiaHostProviderFromHwnd
+    return_provider: int64,         // UiaReturnRawElementProvider
+    raise_event: int64,             // UiaRaiseAutomationEvent
+    raise_property: int64,          // UiaRaiseAutomationPropertyChangedEvent
+    raise_structure: int64,         // UiaRaiseStructureChangedEvent
+    raise_notification: int64,      // UiaRaiseNotificationEvent (Windows 10, 1709)
+    locale_id: int64,               // LocaleNameToLCID
+    com_begin: int64,               // CoInitializeEx
+    com_end: int64,                 // CoUninitialize
+}
+
+fun find_functions() -> Functions {
+    let uia = (name: str) => com.function("uiautomationcore.dll", name)
+    let ole = (name: str) => com.function("oleaut32.dll", name)
+    return Functions {
+        alloc_text: ole("SysAllocStringLen"), free_text: ole("SysFreeString"), make_array: ole("SafeArrayCreateVector"),
+        host_provider: uia("UiaHostProviderFromHwnd"), return_provider: uia("UiaReturnRawElementProvider"),
+        raise_event: uia("UiaRaiseAutomationEvent"), raise_property: uia("UiaRaiseAutomationPropertyChangedEvent"),
+        raise_structure: uia("UiaRaiseStructureChangedEvent"), raise_notification: uia("UiaRaiseNotificationEvent"),
+        locale_id: com.function("kernel32.dll", "LocaleNameToLCID"),
+        com_begin: com.function("ole32.dll", "CoInitializeEx"), com_end: com.function("ole32.dll", "CoUninitialize") }
+}
+
+// The bridge's state: the server and the window, the tree and whether a
+// snapshot came, the system's functions once asked for, the elements'
+// objects by number, the events that wait for the batch going on, and what
+// that batch holds until it is done (texts, memory, objects' references).
+actor Provider {
+    server: ComServer,
+    hwnd: int64,
+    tree: UiaTree,
+    have: bool,
+    sys: Option<Functions>,
+    objects: [int: int64],
+    waiting: [UiaEvent],
+    texts: [int64],
+    memory: [int64],
+    held: [int64],
+}
+
+impl Provider {
+    // The system asks for the root: whether for the first time. The
+    // function that hands it over is known from then on, unless this Windows
+    // hasn't got it.
+    fun open(var self) -> bool {
+        if self.sys.is_some() {
+            return false
+        }
+        let f = find_functions()
+        self.sys = Some(f)
+        if f.return_provider != 0 && f.alloc_text != 0 && f.make_array != 0 {
+            self.server.set_opener(f.return_provider)
+            return true
+        }
+        return false
+    }
+
+    fun ready(self) -> bool {
+        return self.have
+    }
+
+    // The object of the element `eid` (0: the window's), made when it is
+    // first asked for.
+    priv fun object(var self, eid: int) -> int64 {
+        if eid == 0 {
+            return self.server.root()
+        }
+        if let Some(o) = self.objects.get(eid) {
+            return o
+        }
+        let o = self.server.object(eid)
+        self.objects[eid] = o
+        return o
+    }
+
+    // The interface `i` of `eid` with a reference more, its new holder's.
+    priv fun handed(var self, eid: int, i: int) -> int64 {
+        let o = self.object(eid)
+        let n = com.references(o, 1)
+        return com.cell(o, i)
+    }
+
+    // `v` as the two words of a VARIANT.
+    priv fun variant(var self, v: UiaValue, f: Functions) -> (int64, int64) {
+        return match v {
+            Int(n) => (VT_I4 as int64, (n as int64) & 4294967295i64)
+            Bool(b) => (VT_BOOL, if b { 65535i64 } else { 0i64 })
+            Real(x) => (VT_R8 as int64, com.bits(x))
+            Text(s) => (VT_BSTR, com.bstr(f.alloc_text, s))
+            Language(tag) => {
+                let name = com.bstr(f.alloc_text, tag)
+                let id = if f.locale_id != 0 { com.call(f.locale_id, [name, 0]) & 4294967295i64 } else { 0i64 }
+                let n = com.call(f.free_text, [name])
+                // (4096: a locale without a number)
+                if id == 0 || id == 4096 { (VT_EMPTY, 0i64) } else { (VT_I4 as int64, id) }
+            }
+            _ => (VT_EMPTY, 0i64)
+        }
+    }
+
+    // The call `c` answered; what it asks of the loop.
+    fun answer(var self, c: ComCall) -> Option<(int, AccessAction, str)> {
+        let Some(f) = self.sys else {
+            let late = self.server.answer(c, E_NOT_AVAILABLE, [])
+            return None
+        }
+        if c.slot == 0 {
+            // QueryInterface(IID, where)
+            let (g, h) = com.guid_at(c.a)
+            let i = interface_of(g, h)
+            if i < 0 || !self.tree.offers(c.id, i) {
+                let no = self.server.answer(c, com.E_NO_INTERFACE, [(c.b, 8, 0)])
+                return None
+            }
+            let n = com.references(c.object, 1)
+            if !self.server.answer(c, com.S_OK, [(c.b, 8, com.cell(c.object, i))]) {
+                let back = com.references(c.object, -1)
+            }
+            return None
+        }
+        let text = if c.cell == I_VALUE && c.slot == 3 { com.text_at(c.a) } else { "" }
+        let n = if c.a >= 0 && c.a <= 2147483647 { c.a as int } else { (c.a & 1048575) as int }
+        let a = self.tree.answer(c.id, c.cell, c.slot, n, text, c.x, c.y)
+        // where the value goes: the last argument
+        let at = if c.cell == I_ROOT && c.slot == 3 {
+            c.c
+        } else if (c.cell == I_SIMPLE && (c.slot == 4 || c.slot == 5)) || (c.cell == I_FRAGMENT && c.slot == 3) {
+            c.b
+        } else {
+            c.a
+        }
+        var out: [(int64, int, int64)] = []
+        // the references given with the answer, taken back if nobody waits
+        var given: [int64] = []
+        if c.cell == I_SIMPLE && c.slot == 5 {
+            let (vt, v) = self.variant(a.value, f)
+            out = [(at, 8, vt), (at + 8, 8, v)]
+        } else {
+            match a.value {
+                Nothing => {}
+                Empty => { out.push((at, 8, 0)) }
+                Int(v) => { out.push((at, 4, v as int64)) }
+                Bool(v) => { out.push((at, 4, if v { 1i64 } else { 0i64 })) }
+                Real(v) => { out.push((at, 8, com.bits(v))) }
+                Text(s) => { out.push((at, 8, com.bstr(f.alloc_text, s))) }
+                Box(x, y, w, h) => {
+                    out = [(at, 8, com.bits(x)), (at + 8, 8, com.bits(y)), (at + 16, 8, com.bits(w)), (at + 24, 8, com.bits(h))]
+                }
+                Element(e, i) => {
+                    given.push(self.object(e))
+                    out.push((at, 8, self.handed(e, i)))
+                }
+                Elements(es) => {
+                    var ps: [int64] = []
+                    for e in es {
+                        given.push(self.object(e))
+                        ps.push(self.handed(e, I_SIMPLE))
+                    }
+                    out.push((at, 8, com.array(f.make_array, VT_UNKNOWN, 8, ps)))
+                }
+                // UiaAppendRuntimeId (3): the window's id goes before it
+                RuntimeId(e) => { out.push((at, 8, com.array(f.make_array, VT_I4, 4, [3i64, e as int64]))) }
+                Host => {
+                    let p = com.words([0i64])
+                    let r = com.call(f.host_provider, [self.hwnd, p])
+                    out.push((at, 8, com.word_at(p)))
+                    com.release(p)
+                }
+                Language(_) => { out.push((at, 8, 0)) }
+            }
+        }
+        if a.result != com.S_OK && a.value == UiaValue.Empty && c.cell != I_SIMPLE && c.cell != I_FRAGMENT && c.cell != I_ROOT {
+            // (a failed method of a pattern may have no result to write)
+            out = []
+        }
+        if !self.server.answer(c, a.result, out) {
+            for o in given {
+                let back = com.references(o, -1)
+            }
+            return None
+        }
+        return a.act
+    }
+
+    // The update `u` taken: its events queued (none for the first one: a
+    // client that just came asks for what it wants), the objects of
+    // elements that are gone and nobody holds freed.
+    fun take(var self, u: Update) {
+        let was = self.tree
+        let first = !self.have
+        self.tree = uia_tree(u.snapshot, u.origin, u.active)
+        self.have = true
+        self.waiting.extend(uia_events(self.tree, if first { self.tree } else { was }, u.changes))
+        for e in self.objects.keys() {
+            if self.tree.element(e).is_none() {
+                let o = self.objects[e]
+                if com.references(o) == 0 {
+                    self.objects.remove(e)
+                    com.free(o)
+                }
+            }
+        }
+        self.flush()
+    }
+
+    // The events that wait given to the system, once the ones before are
+    // done with: on a thread of the system's, as it may ask the elements
+    // while it takes them, which this actor answers.
+    fun flush(var self) {
+        let Some(f) = self.sys else {
+            self.waiting = []
+            return
+        }
+        if !self.server.idle() {
+            return
+        }
+        for t in self.texts {
+            let r = com.call(f.free_text, [t])
+        }
+        for p in self.memory {
+            com.release(p)
+        }
+        for o in self.held {
+            let r = com.references(o, -1)
+        }
+        self.texts = []
+        self.memory = []
+        self.held = []
+        if self.waiting.len() == 0 {
+            return
+        }
+        var calls: [[int64]] = [[f.com_begin, 0, 0]]
+        for e in self.waiting {
+            if let Some(c) = self.event_call(e, f) {
+                calls.push(c)
+            }
+        }
+        calls.push([f.com_end])
+        self.waiting = []
+        let sent = self.server.post(calls)
+    }
+
+    // The provider of `eid`, held until the batch is done.
+    priv fun provider(var self, eid: int) -> int64 {
+        let p = self.handed(eid, I_SIMPLE)
+        self.held.push(self.object(eid))
+        return p
+    }
+
+    // A VARIANT of `v` in memory, held until the batch is done.
+    priv fun variant_memory(var self, v: UiaValue, f: Functions) -> int64 {
+        let (vt, w) = self.variant(v, f)
+        if vt == VT_BSTR {
+            self.texts.push(w)
+        }
+        let p = com.words([vt, w, 0i64])
+        self.memory.push(p)
+        return p
+    }
+
+    // The call that raises `e`, None for one this Windows hasn't.
+    priv fun event_call(var self, e: UiaEvent, f: Functions) -> Option<[int64]> {
+        return match e {
+            Raised(eid, id) => Some([f.raise_event, self.provider(eid), id as int64])
+            Property(eid, id, a, b) => {
+                let old = self.variant_memory(a, f)
+                Some([f.raise_property, self.provider(eid), id as int64, old, self.variant_memory(b, f)])
+            }
+            // StructureChangeType_ChildrenInvalidated, which names no child
+            Children(eid) => Some([f.raise_structure, self.provider(eid), 2, 0, 0])
+            Said(eid, now, text) => {
+                if f.raise_notification == 0 {
+                    // before 1709: the live region is read again
+                    Some([f.raise_event, self.provider(eid), EV_LIVE_REGION_CHANGED as int64])
+                } else {
+                    let t = com.bstr(f.alloc_text, text)
+                    let id = com.bstr(f.alloc_text, "myla.announcement")
+                    self.texts.extend([t, id])
+                    // NotificationKind_Other; NotificationProcessing_ImportantAll
+                    // for what interrupts, _All for what waits its turn
+                    Some([f.raise_notification, self.provider(eid), 4, if now { 0i64 } else { 2i64 }, t, id])
+                }
+            }
+        }
+    }
+
+    // The run is over: the system let go of the window's objects, and
+    // whoever still holds one is told it is not there.
+    fun close(var self) {
+        if let Some(f) = self.sys {
+            if f.return_provider != 0 && self.server.idle() {
+                let r = self.server.post([[f.return_provider, self.hwnd, 0, 0, 0]])
+            }
+        }
+        self.server.close()
+    }
+}
+
+// The bridge of the window whose HWND is `hwnd`: it answers the system's
+// calls and raises the updates' events until the run ends. A window that
+// isn't there, or a Windows without UI Automation, ends it without a word.
+pub fun uia_bridge(hwnd: int64) -> async (AccessPort) -> () {
+    return async (port: AccessPort) => await provide(hwnd, port)
+}
+
+async fun provide(hwnd: int64, port: AccessPort) {
+    let Ok(server) = com.serve(hwnd, ANSWER_MS) else {
+        return
+    }
+    let p = Provider { server: server, hwnd: hwnd, tree: no_tree(), have: false, sys: None, objects: [:], waiting: [],
+                       texts: [], memory: [], held: [] }
+    // whoever looked at the window before now found nothing in it: told that
+    // the focus is here, a screen reader looks again (unverified). (On a
+    // thread of the system's: the listener may ask while it is told.)
+    let notify = com.function("user32.dll", "NotifyWinEvent")
+    if notify != 0 {
+        // EVENT_OBJECT_FOCUS of OBJID_CLIENT
+        let told = server.post([[notify, 32773, hwnd, -4, 0]])
+    }
+    let ready = task.notifier()
+    async let served = serve_calls(server, p, port, ready)
+    while true {
+        let Some(u) = await port.next() else {
+            break
+        }
+        await p.take(u)
+        ready.notify_all()
+    }
+    await p.close()
+    task.cancel(served)
+    await served
+}
+
+// The system's calls answered as they come. The first question for the root
+// turns listening on; the first call that needs the tree waits for the
+// loop's first snapshot.
+async fun serve_calls(server: ComServer, p: Provider, port: AccessPort, ready: task.Notifier) {
+    while !task.cancelled() {
+        await server.wait()
+        if task.cancelled() {
+            return
+        }
+        let calls = server.take()
+        // (a batch of events may be done)
+        await p.flush()
+        for c in calls {
+            if c.slot == com.OPEN {
+                if await p.open() {
+                    await port.listen()
+                }
+                let r = server.answer(c, com.S_OK, [])
+                continue
+            }
+            // what the system asks of the root while it is handed over needs
+            // no tree
+            let plain = c.slot == 0 || (c.cell == I_SIMPLE && (c.slot == 3 || c.slot == 6))
+            var waited = 0
+            while !plain && !(await p.ready()) && waited < FIRST_SNAPSHOT_MS && !task.cancelled() {
+                let woke = await ready.wait_timeout(20)
+                waited += 20
+            }
+            if let Some((eid, a, text)) = await p.answer(c) {
+                await port.act(eid, a, text)
+            }
+        }
+    }
+}
