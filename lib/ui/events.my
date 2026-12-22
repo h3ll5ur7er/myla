@@ -20,6 +20,7 @@ from .textarea import bounded
 from std.json import Json
 from .local import SlotQueue, is_local_tag, is_view_tag
 from std.i18n import Message
+from .titlebar import FrameWorld, frame_world, edge_cursor, is_window_button, MOVES_TAG, WINDOW_BUTTON_TAG, MAXIMIZE_TAG
 
 // The interaction state (internal): pressed, hovered, focused, the element
 // holding the pointer, the text fields' editing state. `clicks` counts the
@@ -57,12 +58,14 @@ pub struct Interaction {
     slots: [int: Json],
     priv slot_queue: SlotQueue,
     priv locals: [int: Json],
+    // the window's own frame, where the program draws it (ui/titlebar.my)
+    frame: FrameWorld,
 }
 
 pub fun interaction() -> Interaction {
     return Interaction { marks: no_marks(), capture: 0, fields: [:], changed: false, now: 0i64, shift: false, scroll: scroll_world(), overlay: overlay_world(),
                          clicks: 0, click_at: 0i64, click_x: 0.0, click_y: 0.0, by: 1, by_lo: 0, by_hi: 0,
-                         copy_out: None, paste_into: 0, cursor: Cursor.Arrow, slots: [:], slot_queue: None, locals: [:] }.with_edits()
+                         copy_out: None, paste_into: 0, cursor: Cursor.Arrow, slots: [:], slot_queue: None, locals: [:], frame: frame_world() }.with_edits()
 }
 
 // The editing commands a text view takes, for a program's menu or palette
@@ -439,7 +442,7 @@ pub fun click_count(last: int, then: int64, lx: float, ly: float, now: int64, x:
     return last + 1
 }
 
-fun takes_input(n: Node) -> bool {
+pub fun takes_input(n: Node) -> bool {
     return match n.handler {
         Inert => false
         _ => true
@@ -474,15 +477,21 @@ pub fun find(nodes: [Node], eid: int) -> int {
     return -1
 }
 
-// The elements that take focus, in the order they are drawn.
+// The elements that take focus, in the order they are drawn; a window's
+// own buttons last, so that Tab starts with what the window is for.
 pub fun focus_order(nodes: [Node]) -> [int] {
     var out: [int] = []
-    for n in nodes {
-        if n.focusable {
-            out.push(n.eid)
+    var last: [int] = []
+    for i in 0..nodes.len() {
+        if nodes[i].focusable {
+            if is_window_button(nodes, i) {
+                last.push(nodes[i].eid)
+            } else {
+                out.push(nodes[i].eid)
+            }
         }
     }
-    return out
+    return out.concat(last)
 }
 
 // The next element to focus after `current` (`back`: before it), wrapping.
@@ -610,6 +619,11 @@ impl Interaction {
     // editor and text that can be selected the I-beam; a link the hand;
     // anything else (buttons too, as desktop toolkits do) the arrow.
     priv fun cursor_at(self, nodes: [Node], x: float, y: float) -> Cursor {
+        if self.capture == 0 && !self.scroll.dnd.active && self.scroll.panes.held == 0 {
+            if let Some(e) = self.frame.edge(x, y) {
+                return edge_cursor(e)
+            }
+        }
         let d = self.scroll.dnd
         if d.active && !d.keyboard {
             return if d.over > 0 && !d.accepted { Cursor.NotAllowed } else { Cursor.Move }
@@ -718,6 +732,10 @@ impl Interaction {
         // ends it, not a popover under it; no shortcut fires), and so does a
         // divider held; a press on a draggable, a divider or a disclosure
         // mark inside the top layer is theirs; then the layers; then the rest
+        if self.frame.bare() {
+            // the window's title bar and edges before all of it
+            if let Some(done) = self.frame_event(nodes, e, k) { return done }
+        }
         if let Some(done) = self.drag_held(nodes, e, k) { return done }
         if let Some(done) = self.pane_held(nodes, e, k) { return done }
         if let Some(done) = self.overlay_event(nodes, e, k) { return done }
@@ -1053,7 +1071,7 @@ pub fun semantics_with(nodes: [Node], marks: Marks, sel: (Node) -> Picked) -> [S
         if tongue.len() > 0 {
             tongues[i] = tongue
         }
-        if n.tag == CLICKS_TAG || n.tag == CURSOR_TAG || n.tag == FOCUS_TAG || n.tag == EDIT_MENU_TAG || is_local_tag(n.tag) {
+        if n.tag == CLICKS_TAG || n.tag == CURSOR_TAG || n.tag == FOCUS_TAG || n.tag == EDIT_MENU_TAG || n.tag == MOVES_TAG || n.tag == WINDOW_BUTTON_TAG || n.tag == MAXIMIZE_TAG || is_local_tag(n.tag) {
             // `.on_double_click`'s wrapper, a text's own menu and a slot
             // (`local`) aren't elements of their own here: an id set on
             // them is their first child's (the view they wrap)

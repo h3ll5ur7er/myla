@@ -1,0 +1,327 @@
+// A title bar of the program's own (MYLA-1431): the bar the library draws and
+// one a program composes, dragged, double-clicked and its buttons pressed
+// through the test driver; the window's edges; what the bar shows of the
+// window's state; its buttons to the keyboard, to assistive technology and in
+// every language; the parts Windows is told; and a headless window's run.
+
+import std.test as t
+import std.window as window
+from std.window import Event, Key, Button, Cursor, Modifiers, WindowRequest, WindowEdge, WindowPart, WindowState, no_modifiers
+import ui
+from ui import by, Model, Context, Job, View, TestApp, TitleBar, TitleBarState, WindowButtonState, Color, AccessAction, vstack, hstack, text, button, text_field, spacer, title_bar, window_title, window_buttons, with_env, item, menu_button
+
+#derive(Eq)
+enum Msg { Name(str), Go, Ask(bool) }
+
+struct Notes {
+    name: str,
+    went: int,
+    asking: bool,
+    composed: bool,
+}
+
+fun notes(composed: bool) -> Notes {
+    return Notes { name: "", went: 0, asking: false, composed: composed }
+}
+
+impl Model<Msg, ()> for Notes {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Name(s) => { self.name = s }
+            Go => { self.went += 1 }
+            Ask(b) => { self.asking = b }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        let content = vstack(alignment: .Leading) {
+            text(f"went {self.went}")
+            button("Ask", cx.send(.Ask(true)))
+        }
+        .padding(16)
+        .alert("Sure?", "It can't be undone.", is_presented: cx.bind(self.asking, Msg.Ask)) {
+            ui.alert_button("Yes", cx.send(.Go), role: .Default)
+        }
+        if !self.composed {
+            return content
+        }
+        return vstack(spacing: 0, alignment: .Leading) {
+            title_bar {
+                menu_button("File") { item("Go", cx.send(.Go)) }
+                text("Untitled").id("doc")
+                spacer()
+                text_field("Search", cx.bind(self.name, Msg.Name)).frame(width: 90)
+            }
+            content
+        }
+        .fill(alignment: .TopLeading)
+    }
+}
+
+fun drawn() -> TestApp<Notes, Msg, ()> {
+    return ui.test(notes(false), ()).title_bar(TitleBar.Drawn, title: "Notes")
+}
+
+fun composed() -> TestApp<Notes, Msg, ()> {
+    return ui.test(notes(true), ()).title_bar(TitleBar.Own, title: "Notes")
+}
+
+#test
+async fun the_drawn_bar_shows_the_title_and_the_buttons() {
+    var a = drawn()
+    t.expect(a.exists(by.text("Notes")))
+    t.expect(a.find(by.label("Minimise")).rect.y < 40.0)
+    // minimise, maximise, close, from the left
+    let x = (l: str, app: TestApp<Notes, Msg, ()>) => {
+        var b = app
+        return b.find(by.label(l)).rect.x
+    }
+    t.expect(x("Minimise", a) < x("Maximise", a) && x("Maximise", a) < x("Close", a))
+    // the program's views below it
+    t.expect(a.find(by.text("went 0")).rect.y >= 40.0)
+    t.expect(ui.findings_text(a.audit()) == "")
+}
+
+#test
+async fun the_buttons_ask_the_window() {
+    var a = drawn()
+    await a.press(by.label("Minimise"))
+    t.expect(a.window_requests() == [WindowRequest.Minimize])
+    await a.press(by.label("Maximise"))
+    t.expect(a.window_requests() == [WindowRequest.Minimize, WindowRequest.Maximize])
+    // the driver's window is maximised now, so the button puts it back
+    t.expect(!a.exists(by.label("Maximise")))
+    await a.press(by.label("Restore"))
+    t.expect(a.exists(by.label("Maximise")))
+    await a.press(by.label("Close"))
+    t.expect(a.window_requests()[2:] == [WindowRequest.Restore, WindowRequest.Close])
+}
+
+#test
+async fun a_drag_moves_and_a_double_click_maximises() {
+    var a = drawn()
+    // a click alone asks for nothing
+    await a.send(Event.PointerMove(60.0, 20.0))
+    await a.send(Event.PointerButton(Button.Left, true, 60.0, 20.0))
+    await a.send(Event.PointerMove(62.0, 20.0))
+    t.expect(a.window_requests() == [])
+    // past a few points it is a drag, which the system carries on
+    await a.send(Event.PointerMove(68.0, 20.0))
+    t.expect(a.window_requests() == [WindowRequest.Move])
+    await a.send(Event.PointerMove(80.0, 30.0))
+    t.expect(a.window_requests().len() == 1)
+    a.advance(600)
+    await a.pointer_drag(60.0, 20.0, 60.0, 20.0, n: 2)
+    t.expect(a.window_requests() == [WindowRequest.Move, WindowRequest.Maximize])
+    a.advance(600)
+    await a.pointer_drag(60.0, 20.0, 60.0, 20.0, n: 2)
+    t.expect(a.window_requests()[2:] == [WindowRequest.Restore])
+    await a.send(Event.PointerButton(Button.Right, true, 60.0, 20.0))
+    t.expect(a.window_requests()[3:] == [WindowRequest.Menu(60, 20)])
+}
+
+#test
+async fun what_is_in_the_bar_keeps_its_clicks() {
+    var a = composed()
+    await a.type_into(by.label("Search"), "tea")
+    t.expect(a.model().name == "tea")
+    await a.press(by.label("File"))
+    // the menu open, a press on the bar closes it and does no more
+    t.expect(a.exists(by.label("Go")))
+    await a.pointer_drag(150.0, 20.0, 170.0, 20.0)
+    t.expect(!a.exists(by.label("Go")))
+    t.expect(a.window_requests() == [])
+    // a text in the bar isn't a control: it moves the window
+    a.advance(600)
+    let r = a.find(by.id("doc")).rect
+    await a.pointer_drag(r.x + 4.0, r.y + 4.0, r.x + 30.0, r.y + 4.0)
+    t.expect(a.window_requests() == [WindowRequest.Move])
+}
+
+#test
+async fun a_dialog_doesnt_hold_the_window() {
+    var a = drawn()
+    await a.press(by.label("Ask"))
+    t.expect(a.exists(by.label("Yes")))
+    a.advance(600)
+    await a.pointer_drag(60.0, 20.0, 90.0, 20.0)
+    await a.press(by.label("Minimise"))
+    t.expect(a.window_requests() == [WindowRequest.Move, WindowRequest.Minimize])
+    t.expect(a.exists(by.label("Yes")))
+}
+
+#test
+async fun the_edges_resize() {
+    var a = drawn().size(300, 200)
+    let edges = [(1.0, 100.0, WindowEdge.Left, Cursor.ResizeHorizontal), (298.0, 100.0, WindowEdge.Right, Cursor.ResizeHorizontal),
+                 (150.0, 198.0, WindowEdge.Bottom, Cursor.ResizeVertical), (150.0, 1.0, WindowEdge.Top, Cursor.ResizeVertical),
+                 (2.0, 2.0, WindowEdge.TopLeft, Cursor.ResizeTopLeft), (299.0, 199.0, WindowEdge.BottomRight, Cursor.ResizeTopLeft),
+                 (299.0, 3.0, WindowEdge.TopRight, Cursor.ResizeTopRight), (3.0, 196.0, WindowEdge.BottomLeft, Cursor.ResizeTopRight)]
+    var want: [WindowRequest] = []
+    for (x, y, edge, shape) in edges {
+        await a.send(Event.PointerMove(x, y))
+        t.expect(a.cursor() == shape)
+        await a.send(Event.PointerButton(Button.Left, true, x, y))
+        want.push(WindowRequest.Resize(edge))
+        t.expect(a.window_requests() == want)
+    }
+    // the pointer inside: an arrow again; a maximised window has no edges
+    await a.send(Event.PointerMove(150.0, 100.0))
+    t.expect(a.cursor() == Cursor.Arrow)
+    await a.press(by.label("Maximise"))
+    await a.send(Event.PointerMove(1.0, 100.0))
+    t.expect(a.cursor() == Cursor.Arrow)
+}
+
+#test
+async fun the_bar_leaves_out_what_the_system_has_or_cant_do() {
+    var a = drawn()
+    await a.send(Event.State(WindowState { maximized: false, framed: false, can_minimize: false, can_maximize: false }))
+    t.expect(!a.exists(by.label("Minimise")) && !a.exists(by.label("Maximise")) && a.exists(by.label("Close")))
+    // double-clicking doesn't ask for what can't be
+    await a.pointer_drag(60.0, 20.0, 60.0, 20.0, n: 2)
+    t.expect(a.window_requests() == [])
+    // the system's frame is there after all: no second bar, no edges
+    await a.send(Event.State(WindowState { maximized: false, framed: true, can_minimize: true, can_maximize: true }))
+    t.expect(!a.exists(by.label("Close")) && !a.exists(by.text("Notes")))
+    await a.send(Event.PointerMove(1.0, 100.0))
+    t.expect(a.cursor() == Cursor.Arrow)
+    // a program's own views in the bar stay
+    var b = composed()
+    await b.send(Event.State(WindowState { maximized: false, framed: true, can_minimize: true, can_maximize: true }))
+    t.expect(!b.exists(by.label("Close")) && b.exists(by.label("Search")))
+}
+
+#test
+async fun with_the_systems_title_bar_nothing_is_drawn_twice() {
+    var a = ui.test(notes(true), ())
+    t.expect(!a.exists(by.label("Close")) && a.exists(by.label("Search")))
+    await a.pointer_drag(150.0, 20.0, 190.0, 20.0)
+    t.expect(a.window_requests() == [])
+}
+
+#test
+async fun the_keyboard_and_assistive_technology_reach_the_buttons() {
+    var a = drawn()
+    // the window's buttons come after the program's controls
+    await a.key(Key.Tab)
+    t.expect(a.find(by.label("Ask")).focused)
+    await a.key(Key.Tab)
+    t.expect(a.find(by.label("Minimise")).focused)
+    await a.key(Key.Tab)
+    await a.key(Key.Enter)
+    t.expect(a.window_requests() == [WindowRequest.Maximize])
+    await a.act(by.label("Close"), AccessAction.Press)
+    t.expect(a.window_requests()[1:] == [WindowRequest.Close])
+    // a click on them leaves the focus where it was
+    var b = drawn()
+    await b.key(Key.Tab)
+    await b.press(by.label("Minimise"))
+    t.expect(b.find(by.label("Ask")).focused)
+}
+
+#test
+async fun the_buttons_speak_the_windows_language() {
+    for (tag, name) in [("en-US", "Minimize"), ("de-CH", "Minimieren"), ("fr", "Réduire"), ("it-CH", "Riduci a icona"), ("vi", "Thu nhỏ")] {
+        var a = drawn().locale(tag)
+        t.expect(a.exists(by.label(name)), tag)
+    }
+    var q = drawn().size(480, 240).locale("qps")
+    for f in q.language_audit() {
+        // the program's own texts aren't messages; the bar's are, its title
+        // is the program's, and nothing in it is cut
+        t.expect(f"{f}".contains("went") || f"{f}".contains("Ask"), f"{f}")
+    }
+}
+
+fun plain_bar(s: TitleBarState) -> View {
+    return hstack {
+        s.buttons
+        text(if s.active { "active" } else { "inactive" })
+        text(if s.maximized { "large" } else { "small" })
+        s.content
+    }
+    .frame(height: 30)
+}
+
+fun letter(s: WindowButtonState) -> View {
+    return text(match s.button {
+        Minimize => "_"
+        Maximize => if s.maximized { "v" } else { "^" }
+        Close => "x"
+    })
+    .frame(width: 24, height: 24)
+}
+
+#test
+async fun a_style_draws_the_bar_from_the_windows_state() {
+    // the styles are inherited: set around the whole, they reach the bar
+    var a = ui.test(Styled { n: 0 }, ()).title_bar(TitleBar.Drawn, title: "Notes")
+    t.expect(a.exists(by.text("active")) && a.exists(by.text("small")))
+    await a.send(Event.Focus(false))
+    await a.press(by.label("Maximise"))
+    t.expect(a.exists(by.text("inactive")) && a.exists(by.text("large")))
+    // the style's own names for its buttons don't replace the library's
+    t.expect(a.find(by.label("Close")).rect.width == 24.0)
+}
+
+struct Styled { n: int }
+
+impl Model<Msg, ()> for Styled {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return text("body").title_bar_style(plain_bar).window_button_style(letter)
+    }
+}
+
+#test
+async fun windows_is_told_the_parts() {
+    var a = composed().size(480, 240)
+    let parts = a.window_parts()
+    let at = (x: float, y: float) => {
+        var found = WindowPart.Content
+        for (p, r) in parts {
+            if x >= r.x as float && x < (r.x + r.w) as float && y >= r.y as float && y < (r.y + r.h) as float {
+                found = p
+            }
+        }
+        return found
+    }
+    let middle = (l: str, app: TestApp<Notes, Msg, ()>) => {
+        var b = app
+        let r = b.find(by.label(l)).rect
+        return (r.x + r.width / 2.0, r.y + r.height / 2.0)
+    }
+    let (sx, sy) = middle("Search", a)
+    let (mx, my) = middle("Maximise", a)
+    let (cx, cy) = middle("Close", a)
+    t.expect(at(sx, sy) == WindowPart.Content && at(mx, my) == WindowPart.MaximizeButton && at(cx, cy) == WindowPart.Content)
+    t.expect(at(4.0, 20.0) == WindowPart.Caption && at(150.0, 100.0) == WindowPart.Content)
+}
+
+// A headless window's run: the options open it without a frame, the requests
+// reach the window, its close button ends the run.
+#test
+async fun a_run_works_the_window() {
+    let o = ui.options().title("Notes").size(300, 200).title_bar(TitleBar.Drawn)
+    var w = window.headless(300, 200, 1.0, framed: false)
+    w.set_title("Notes")
+    let click = (x: float, y: float) => [Event.PointerMove(x, y), Event.PointerButton(Button.Left, true, x, y), Event.PointerButton(Button.Left, false, x, y)]
+    // the buttons are 46 wide, from the right edge: close, maximise, minimise
+    for e in click(300.0 - 46.0 * 2.5, 20.0).concat(click(300.0 - 46.0 * 1.5, 20.0)).concat(click(300.0 - 23.0, 20.0)) {
+        w.inject(e)
+    }
+    w.inject(Event.Text("never read"))
+    let first: [Msg] = []
+    let (_, end) = await ui.run_on(notes(false), (), o, first, w)
+    t.expect(end.requested() == [WindowRequest.Minimize, WindowRequest.Maximize, WindowRequest.Close])
+    // the parts are told after each frame, of a window without a frame
+    let (_, bare) = await ui.run_on(notes(false), (), o, first, window.headless(300, 200, 1.0, framed: false))
+    t.expect(bare.parts().len() > 0)
+    let (_, framed) = await ui.run_on(notes(false), (), o, first, window.headless(300, 200, 1.0))
+    t.expect(framed.parts().len() == 0)
+}

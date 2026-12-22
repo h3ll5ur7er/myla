@@ -16,6 +16,13 @@ ok = OK
 palette_prompt = Befehl eingeben
 palette_none = Keine passenden Befehle
 
+## A window's title bar
+
+window_minimize = Minimieren
+window_maximize = Maximieren
+window_restore = Wiederherstellen
+window_close = Schliessen
+
 ## Key names, as a menu shows a shortcut (Ctrl+Shift+P): the names printed on a Swiss keyboard's keys, which are the English ones (the owner, 2026-12-10)
 
 key_ctrl = Ctrl

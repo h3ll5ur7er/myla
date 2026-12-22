@@ -23,6 +23,7 @@ from .events import EditPort
 from .menu import text_menu
 from .lang import Labelled, Label, percent_text
 from .view import labelled, labelled_all
+from .titlebar import TitleBarState, WindowButtonState, WindowButton, MOVES_TAG, window_button_tag
 
 // ---- what a style is given ----------------------------------------------
 
@@ -115,19 +116,24 @@ pub struct Styles {
     priv picker: (PickerState) -> View,
     priv progress: (ProgressState) -> View,
     priv link: (LinkState) -> View,
+    // a title bar and its buttons (ui/titlebar.my): None for the usual look
+    priv title_bar: Option<(TitleBarState) -> View>,
+    priv window_button: Option<(WindowButtonState) -> View>,
 }
 
 pub fun default_styles() -> Styles {
     return Styles { toggle: switch_toggle, field: rounded_field, slider: standard_slider, stepper: standard_stepper,
-                    picker: segmented_picker, progress: bar_progress, link: underlined_link }
+                    picker: segmented_picker, progress: bar_progress, link: underlined_link,
+                    title_bar: None, window_button: None }
 }
 
 // ---- the controls' kinds ---------------------------------------------------
 
-// A shape drawn with lines (a check mark, a minus, a plus) in the
-// foreground colour, scaled to its box.
+// A shape drawn with lines (a check mark, a minus, a plus, a cross, a
+// square, two squares over each other) in the foreground colour, scaled to
+// its box.
 #derive(Eq, Hash)
-pub enum MarkShape { Check, Minus, Plus }
+pub enum MarkShape { Check, Minus, Plus, Cross, Square, Squares }
 
 // A stepper's settings.
 pub struct StepperSpec {
@@ -163,6 +169,10 @@ pub enum Ctl {
     Pointer(Cursor)
     // `.focused(b)`: the binding's value, its writes of true and false
     Focus(bool, Action, Action)
+    // `.moves_window()`, and the wrapper of a button of the window's
+    // (ui/titlebar.my)
+    Moves
+    WindowButton(WindowButton)
 }
 
 // The tag of `.cursor`'s wrapper, which the semantic tree passes over.
@@ -188,6 +198,8 @@ pub fun control_tag(c: Ctl) -> str {
         Clicks(_) => CLICKS_TAG
         Pointer(_) => CURSOR_TAG
         Focus(_, _, _) => FOCUS_TAG
+        Moves => MOVES_TAG
+        WindowButton(b) => window_button_tag(b)
     }
 }
 
@@ -291,8 +303,8 @@ pub fun link<L: Labelled>(title: L, action: Action) -> View {
     return labelled(title, (s: str) => view_of(Kind.Control(Ctl.Link(s, action), [])))
 }
 
-// A check mark, a minus or a plus, drawn with lines in the foreground
-// colour across its box.
+// A check mark, a minus, a plus, a cross or a square, drawn with lines in
+// the foreground colour across its box.
 pub fun mark(shape: MarkShape) -> View {
     return view_of(Kind.Control(Ctl.Mark(shape), []))
 }
@@ -305,7 +317,7 @@ pub fun track(fraction: float, filled: View, rest: View, thumb: View) -> View {
 
 // ---- modifiers ---------------------------------------------------------------
 
-fun styled(v: View, f: (Styles) -> Styles) -> View {
+pub fun styled(v: View, f: (Styles) -> Styles) -> View {
     var out = v
     out.mods.push(Mod.Style(f))
     return out
@@ -799,6 +811,10 @@ fun mark_points(m: MarkShape, r: Rect) -> [[Point]] {
         Check => [[at(0.1, 0.55), at(0.4, 0.85), at(0.92, 0.18)]]
         Minus => [[at(0.0, 0.5), at(1.0, 0.5)]]
         Plus => [[at(0.0, 0.5), at(1.0, 0.5)], [at(0.5, 0.0), at(0.5, 1.0)]]
+        Cross => [[at(0.0, 0.0), at(1.0, 1.0)], [at(1.0, 0.0), at(0.0, 1.0)]]
+        Square => [[at(0.0, 0.0), at(1.0, 0.0), at(1.0, 1.0), at(0.0, 1.0), at(0.0, 0.0)]]
+        Squares => [[at(0.0, 0.25), at(0.75, 0.25), at(0.75, 1.0), at(0.0, 1.0), at(0.0, 0.25)],
+                    [at(0.25, 0.25), at(0.25, 0.0), at(1.0, 0.0), at(1.0, 0.75), at(0.75, 0.75)]]
     }
 }
 
@@ -942,7 +958,7 @@ impl Engine {
                         return part(Role.Group, "", "", Handler.Inert, false)
                     }
                     Mark(m) => {
-                        var out = part(Role.Shape, match m { Check => "", Minus => "-", Plus => "+" }, "", Handler.Inert, false)
+                        var out = part(Role.Shape, match m { Minus => "-", Plus => "+", _ => "" }, "", Handler.Inert, false)
                         if !e.hidden {
                             let w = (r.width.min(r.height) / 7.0).max(1.5)
                             for line in mark_points(m, r) {
@@ -986,6 +1002,10 @@ impl Engine {
                         if v.eid > 0 {
                             self.overlay.next_binds[v.eid] = (on, gain, lose)
                         }
+                        return part(Role.Group, "", "", Handler.Inert, false)
+                    }
+                    Moves | WindowButton(_) => {
+                        self.place_look(kids, e, r, index, depth, clip)
                         return part(Role.Group, "", "", Handler.Inert, false)
                     }
                     Clicks(a) => {

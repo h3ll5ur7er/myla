@@ -1,2 +1,5 @@
-### lib/ui's own words in American English: nothing differs from en-GB, the
-### reference, which gives them all (its dates and numbers are en-US's).
+### lib/ui's own words in American English: what differs from en-GB, the
+### reference, which gives the rest (dates and numbers are en-US's).
+
+window_minimize = Minimize
+window_maximize = Maximize

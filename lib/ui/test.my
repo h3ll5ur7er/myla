@@ -14,7 +14,7 @@ import std.test as stdtest
 from std.json import Json, ToJson, FromJson
 from std.task import Group
 import std.window as window
-from std.window import Window, Event, Key, Button, Modifiers, Cursor, no_modifiers
+from std.window import Window, Event, Key, Button, Modifiers, Cursor, WindowRequest, WindowPart, no_modifiers
 from std.image import Image8, Layout
 from .theme import Theme, Color, light
 from .app import Model, Runtime, runtime_with
@@ -26,6 +26,7 @@ from .shortcuts import conflicts
 from .view import AccessAction, Announcement
 import .access as access
 from .access import AccessPort
+from .titlebar import TitleBar, BarPlan, bar_plan, system_bar
 from .audit import Finding, audit_of, labels_of, language_audit_of
 from std.i18n import Catalog
 
@@ -47,6 +48,11 @@ pub struct TestApp<S, M, D> {
     // a headless window for the clipboard (MYLA-1215): the app's own, or
     // shared with another's (`share_clipboard`)
     priv win: Window,
+    // the title bar asked for (`title_bar`)
+    priv bar: BarPlan,
+    // `win` is the run's own (the automation server's driver), whose loop
+    // asks it and takes its events
+    priv served: bool,
 }
 
 // The test font if it is where tests run (the repository's root), else
@@ -69,7 +75,7 @@ pub fun test<S: Model<M, D>, M, D>(model: S, deps: D) -> TestApp<S, M, D> {
     rt.hearing = true
     rt.keep_said = true
     return TestApp { rt: rt, theme: light(), face: face,
-                     faces: typeface(face), width: 320, height: 240, scale: 1.0, clock_ms: 0i64, win: window.headless(1, 1, 1.0) }
+                     faces: typeface(face), width: 320, height: 240, scale: 1.0, clock_ms: 0i64, win: window.headless(1, 1, 1.0), bar: system_bar(), served: false }
 }
 
 impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
@@ -83,6 +89,7 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
         t.rt.set_lang(self.rt.lang())
         t.rt.hearing = true
         t.rt.keep_said = true
+        t.rt.frame_of(self.win, self.bar)
         return t
     }
 
@@ -115,6 +122,45 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
         t.face = tf.regular
         t.faces = tf
         return t.remake()
+    }
+
+    // Tests a program that asks for this title bar in its options, in a window
+    // with the title `title`. Without it the system draws the title bar.
+    fun title_bar(self, t: TitleBar, title: str = "") -> TestApp<S, M, D> {
+        var a = self
+        a.bar = bar_plan(t)
+        a.win = window.headless(1, 1, 1.0, framed: !a.bar.own)
+        a.win.set_title(title)
+        return a.remake()
+    }
+
+    // What the window was asked to do so far, by its title bar, its edges and
+    // `e.window.request`: `.Move`, `.Minimize`, …. It becomes maximised when
+    // asked, but keeps its size.
+    fun window_requests(self) -> [WindowRequest] {
+        return self.win.requested()
+    }
+
+    // Which parts of the window are its title bar to the system, in pixels
+    // (Windows is told them); the last at a point counts.
+    fun window_parts(var self) -> [(WindowPart, image.Rect)] {
+        self.fresh()
+        return self.rt.ui.window_parts(self.rt.nodes, self.scale)
+    }
+
+    // The window given what was asked of it, and what it says to that.
+    priv async fun ask_window(var self) {
+        if self.served {
+            return
+        }
+        for r in await self.rt.ui.frame.taken() {
+            self.win.request(r)
+        }
+        while let Some(e) = await self.win.next_event() {
+            if let State(_) = e {
+                await self.rt.event(e)
+            }
+        }
     }
 
     // The window's size in points.
@@ -184,6 +230,7 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
     async fun send(var self, e: Event) {
         await self.rt.event(e)
         await self.rt.clip_with(self.win)
+        await self.ask_window()
         let n = await self.rt.drain()
         await self.rt.publish("")
     }
@@ -206,6 +253,7 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
             stdtest.fail(f"{q}: {why}")
         }
         await self.rt.clip_with(self.win)
+        await self.ask_window()
         let n = await self.rt.drain()
         await self.rt.publish("")
     }

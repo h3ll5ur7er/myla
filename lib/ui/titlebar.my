@@ -1,0 +1,538 @@
+// A title bar of the program's own (docs/Architecture/UI/Title-bar.md):
+// `title_bar` and its parts, on a window opened without the system's frame
+// (`options().title_bar(…)`). The bar is an ordinary view; `.moves_window()`
+// on it (or on any view) makes it the window's handle, and the window's
+// buttons ask the window. What the system's frame does otherwise is here
+// too: the edges that resize, the double click, the system's menu.
+//
+// The interaction's part (`FrameWorld`, `Interaction.frame_event`) turns
+// presses into `WindowRequest`s, which the run's loop gives the window. On
+// Windows the system does most of it itself, from the parts
+// (`Interaction.window_parts`) it is told after each frame.
+
+import std.task as task
+import std.image as image
+import std.window as window
+from std.window import Event, Button, Cursor, WindowState, WindowRequest, WindowEdge, WindowPart
+from .geometry import Rect, Alignment, rect
+from .theme import Color, Font
+from .view import View, Kind, Mod, Env, Action, ButtonState, view_of, no_action, plain_text, text, button_view, empty, hstack, vstack, zstack, divider, with_env, rectangle
+from .controls import Ctl, Styles, MarkShape, mark, styled
+from .layout import Node, Handler
+from .events import Interaction, hit, find, takes_input
+from .overlay import LayerKind
+import .messages as words
+
+// Who draws the window's title bar.
+#derive(Eq, Hash)
+pub enum TitleBar {
+    // the system
+    System
+    // the library: the title and the window's buttons, above your views
+    Drawn
+    // your views: put a `title_bar` where you want it
+    Own
+}
+
+// A button that every window has.
+#derive(Eq, Hash)
+pub enum WindowButton { Minimize, Maximize, Close }
+
+// The window as its views see it: `with_env((e) => … e.window …)`.
+pub struct WindowInfo {
+    title: str,
+    // it has the keyboard; the system's title bars fade when it hasn't
+    active: bool,
+    maximized: bool,
+    // something else draws the title bar and the window's buttons: the
+    // system, or the browser
+    framed: bool,
+    can_minimize: bool,
+    can_maximize: bool,
+    priv queue: Option<task.Channel<WindowRequest>>,
+}
+
+impl WindowInfo {
+    // An action that asks the window for something: `e.window.request(.Close)`.
+    fun request(self, r: WindowRequest) -> Action {
+        let Some(ch) = self.queue else {
+            return no_action()
+        }
+        return Action { fire: async () => {
+            let sent = await ch.send(r)
+        } }
+    }
+}
+
+// The window of an environment without a run.
+pub fun no_window() -> WindowInfo {
+    return WindowInfo { title: "", active: true, maximized: false, framed: true, can_minimize: false, can_maximize: false, queue: None }
+}
+
+// What a title bar's style is given: what is in the bar, the window's
+// buttons (nothing where the system has them), the bar's height, and the
+// window's state.
+pub struct TitleBarState {
+    content: View,
+    buttons: View,
+    height: int,
+    active: bool,
+    maximized: bool,
+}
+
+// What the style of a window's button is given.
+pub struct WindowButtonState {
+    button: WindowButton,
+    // the maximise button puts the window back
+    maximized: bool,
+    active: bool,
+    pressed: bool,
+    hovered: bool,
+    focused: bool,
+}
+
+// ---- the views ------------------------------------------------------------
+
+// A title bar: what you put into it, then the window's buttons; the window's
+// title when you put nothing into it. Dragging it moves the window and a
+// double click maximises it, except on the controls inside. Where the system
+// draws a title bar, only what you put into this one is left of it.
+pub fun title_bar(height: int = 40, children: [View] = []) -> View {
+    return with_env((e) => {
+        let w = e.window
+        if w.framed && children.len() == 0 {
+            return empty()
+        }
+        let content = if children.len() > 0 { hstack(spacing: 8, children: children) } else { window_title() }
+        let draw = e.styles.title_bar.unwrap_or(standard_title_bar)
+        return draw(TitleBarState { content: content, buttons: if w.framed { empty() } else { window_buttons() }, height: height,
+                                    active: w.active, maximized: w.maximized }).moves_window()
+    })
+}
+
+// The window's title, on one line.
+pub fun window_title() -> View {
+    return with_env((e) => plain_text(e.window.title).verbatim().line_limit(1))
+}
+
+// Minimise, maximise or restore, and close: those that work here. Nothing
+// where the system has them.
+pub fun window_buttons() -> View {
+    return with_env((e) => {
+        let w = e.window
+        if w.framed {
+            return empty()
+        }
+        return hstack(spacing: 0) {
+            if w.can_minimize {
+                window_button(.Minimize)
+            }
+            if w.can_maximize {
+                window_button(.Maximize)
+            }
+            window_button(.Close)
+        }
+    })
+}
+
+// One of the window's buttons, with its name for a screen reader.
+pub fun window_button(b: WindowButton) -> View {
+    return with_env((e) => {
+        let w = e.window
+        let (name, r) = match b {
+            Minimize => (words.window_minimize(), WindowRequest.Minimize)
+            Maximize => if w.maximized { (words.window_restore(), WindowRequest.Restore) } else { (words.window_maximize(), WindowRequest.Maximize) }
+            Close => (words.window_close(), WindowRequest.Close)
+        }
+        let draw = e.styles.window_button.unwrap_or(standard_window_button)
+        let v = button_view(empty(), w.request(r))
+            .button_style((s: ButtonState) => draw(WindowButtonState { button: b, maximized: w.maximized, active: w.active,
+                                                                       pressed: s.pressed, hovered: s.hovered, focused: s.focused }))
+            .accessibility_label(name)
+        return view_of(Kind.Control(Ctl.WindowButton(b), [v]))
+    })
+}
+
+impl View {
+    // Makes the view a handle of the window, as a title bar is: dragging it
+    // moves the window, a double click maximises it, and a right click opens
+    // the system's menu where there is one. Controls inside keep their
+    // clicks. It does nothing where the system draws the title bar.
+    fun moves_window(self) -> View {
+        return view_of(Kind.Control(Ctl.Moves, [self]))
+    }
+
+    // Draws the title bars inside with `f`.
+    fun title_bar_style(self, f: (TitleBarState) -> View) -> View {
+        return styled(self, (s: Styles) => {
+            var o = s
+            o.title_bar = Some(f)
+            return o
+        })
+    }
+
+    // Draws the window's buttons inside with `f`.
+    fun window_button_style(self, f: (WindowButtonState) -> View) -> View {
+        return styled(self, (s: Styles) => {
+            var o = s
+            o.window_button = Some(f)
+            return o
+        })
+    }
+}
+
+// ---- the looks ------------------------------------------------------------
+
+// The usual title bar: the content, then the buttons at the right end, on the
+// surface colour with a line below; the text faded while another window has
+// the keyboard.
+pub fun standard_title_bar(s: TitleBarState) -> View {
+    return vstack(spacing: 0) {
+        hstack(spacing: 0) {
+            s.content
+                .padding(h: 12, v: 0)
+                .fill(alignment: .Leading)
+            s.buttons
+        }
+        .frame(height: s.height - 1)
+        divider()
+    }
+    .foreground(if s.active { Color.Text } else { Color.SecondaryText })
+    .background(Color.Surface)
+}
+
+// The usual button of a window: a sign on no ground of its own; on a grey
+// one while the pointer is over it, on red for the one that closes.
+pub fun standard_window_button(s: WindowButtonState) -> View {
+    let sign = match s.button {
+        Minimize => MarkShape.Minus
+        Maximize => if s.maximized { MarkShape.Squares } else { MarkShape.Square }
+        Close => MarkShape.Cross
+    }
+    let closing = s.button == WindowButton.Close && (s.hovered || s.pressed)
+    let ground = if closing { if s.pressed { Color.Rgb(160, 32, 22) } else { Color.Rgb(196, 43, 28) } } else if s.pressed { Color.Border } else if s.hovered { Color.Control } else { Color.Clear }
+    return mark(sign)
+        .foreground(if closing { Color.Rgb(255, 255, 255) } else if s.active || s.hovered { Color.Text } else { Color.SecondaryText })
+        .frame(width: 10, height: 10)
+        .fill()
+        .frame(width: 46)
+        .background(ground)
+        .border(if s.focused { Color.Accent } else { Color.Clear }, width: 2)
+}
+
+// ---- the window around the program's views ----------------------------------
+
+// The tags of the wrappers, which the semantic tree passes over.
+pub const MOVES_TAG: str = "moves_window"
+pub const WINDOW_BUTTON_TAG: str = "window_button"
+pub const MAXIMIZE_TAG: str = "window_button_maximize"
+
+pub fun window_button_tag(b: WindowButton) -> str {
+    return if b == WindowButton.Maximize { MAXIMIZE_TAG } else { WINDOW_BUTTON_TAG }
+}
+
+// How a run's title bar is made (internal): `own`, the window has no frame of
+// the system's; `make`, the bar the library puts above the body. Made by
+// `bar_plan` where a program asks for it, so that no other program carries
+// the bar.
+pub struct BarPlan {
+    own: bool,
+    make: Option<() -> View>,
+}
+
+pub fun system_bar() -> BarPlan {
+    return BarPlan { own: false, make: None }
+}
+
+pub fun bar_plan(t: TitleBar) -> BarPlan {
+    return match t {
+        System => system_bar()
+        Drawn => BarPlan { own: true, make: Some(() => title_bar()) }
+        Own => BarPlan { own: true, make: None }
+    }
+}
+
+// The body `v` as the window shows it: below the library's bar, which takes
+// what `v` sets for everything inside (a theme, a language, a style), and
+// with a line around it where nobody else draws one (`line`; its room is
+// always there, so that a window maximised keeps its elements).
+pub fun framed_body(v: View, make: Option<() -> View>, line: bool) -> View {
+    var inside = v.fill()
+    if let Some(f) = make {
+        var bar = f()
+        for m in v.mods {
+            match m {
+                SetTheme(_) | Locale(_) | Messages(_, _) | Style(_) | SetFont(_) | Environment(_, _) => { bar.mods.push(m) }
+                _ => {}
+            }
+        }
+        inside = vstack(spacing: 0, children: [bar, inside])
+    }
+    return zstack(children: [inside]).border(if line { Color.Border } else { Color.Clear })
+}
+
+// How near its edge the pointer resizes a window, and how far from a corner
+// it takes both edges, in points.
+const EDGE: float = 5.0
+const CORNER: float = 14.0
+
+// How far a press on the bar moves before it drags the window, so that a
+// double click stays one.
+const SLOP: float = 4.0
+
+// The edge of a window of `w` by `h` points at (`x`, `y`).
+#test(2.0, 100.0, 300.0, 200.0)[Some(WindowEdge.Left)]
+#test(12.0, 1.0, 300.0, 200.0)[Some(WindowEdge.TopLeft)]
+#test(1.0, 190.0, 300.0, 200.0)[Some(WindowEdge.BottomLeft)]
+#test(150.0, 199.0, 300.0, 200.0)[Some(WindowEdge.Bottom)]
+#test(12.0, 12.0, 300.0, 200.0)[None]          // in the corner, but not at an edge
+#test(-1.0, 50.0, 300.0, 200.0)[None]          // outside
+pub fun edge_at(x: float, y: float, w: float, h: float) -> Option<WindowEdge> {
+    if x < 0.0 || y < 0.0 || x >= w || y >= h || (x >= EDGE && y >= EDGE && x < w - EDGE && y < h - EDGE) {
+        return None
+    }
+    let left = x < CORNER
+    let right = x >= w - CORNER
+    if y < CORNER && (left || right) {
+        return Some(if left { WindowEdge.TopLeft } else { WindowEdge.TopRight })
+    }
+    if y >= h - CORNER && (left || right) {
+        return Some(if left { WindowEdge.BottomLeft } else { WindowEdge.BottomRight })
+    }
+    return Some(if y < EDGE { WindowEdge.Top } else if y >= h - EDGE { WindowEdge.Bottom } else if x < EDGE { WindowEdge.Left } else { WindowEdge.Right })
+}
+
+pub fun edge_cursor(e: WindowEdge) -> Cursor {
+    return match e {
+        Left | Right => Cursor.ResizeHorizontal
+        Top | Bottom => Cursor.ResizeVertical
+        TopLeft | BottomRight => Cursor.ResizeTopLeft
+        TopRight | BottomLeft => Cursor.ResizeTopRight
+    }
+}
+
+// What a window without the system's frame keeps (internal; in
+// `Interaction.frame`): whether it is one, whether its edges are lib/ui's to
+// resize by (Windows has borders of its own), its size in points, its state
+// and title, a press on the bar that may become a drag, and the requests: of
+// events (`asked`) and of actions (`queue`).
+pub struct FrameWorld {
+    own: bool,
+    edges: bool,
+    priv width: float,
+    priv height: float,
+    state: WindowState,
+    active: bool,
+    title: str,
+    priv press: Option<(float, float)>,
+    priv asked: [WindowRequest],
+    priv queue: Option<task.Channel<WindowRequest>>,
+}
+
+pub fun frame_world() -> FrameWorld {
+    let ch: task.Channel<WindowRequest> = task.unbounded()
+    return FrameWorld { own: false, edges: true, width: 0.0, height: 0.0,
+                        state: WindowState { maximized: false, framed: true, can_minimize: true, can_maximize: true }, active: true,
+                        title: "", press: None, asked: [], queue: Some(ch) }
+}
+
+impl FrameWorld {
+    // Whether the program draws the frame: it asked to, and the system
+    // agreed.
+    priv fun bare(self) -> bool {
+        return self.own && !self.state.framed
+    }
+
+    // The window for the views' environment.
+    priv fun info(self) -> WindowInfo {
+        let s = self.state
+        return WindowInfo { title: self.title, active: self.active, maximized: s.maximized, framed: !self.bare(),
+                            can_minimize: s.can_minimize, can_maximize: s.can_maximize, queue: self.queue }
+    }
+
+    // The edge at (`x`, `y`) points that the pointer resizes by.
+    priv fun edge(self, x: float, y: float) -> Option<WindowEdge> {
+        return if self.bare() && self.edges && !self.state.maximized { edge_at(x, y, self.width, self.height) } else { None }
+    }
+
+    // The requests made since the last call.
+    priv async fun taken(var self) -> [WindowRequest] {
+        var out = self.asked
+        self.asked = []
+        if let Some(ch) = self.queue {
+            while let Ok(r) = await ch.try_recv() {
+                out.push(r)
+            }
+        }
+        return out
+    }
+}
+
+// Whether the node `i` is a button of the window's.
+pub fun is_window_button(nodes: [Node], i: int) -> bool {
+    if i < 0 || nodes[i].parent < 0 {
+        return false
+    }
+    let tag = nodes[nodes[i].parent].tag
+    return tag == WINDOW_BUTTON_TAG || tag == MAXIMIZE_TAG
+}
+
+// The window's title bar in points: its handles, what takes input over them,
+// the maximise button, in the order drawn, so that the last at a point
+// counts.
+fun bar_parts(nodes: [Node]) -> [(WindowPart, Rect)] {
+    var out: [(WindowPart, Rect)] = []
+    for n in nodes {
+        if n.hidden {
+            continue
+        }
+        var part = WindowPart.Content
+        if n.tag == MOVES_TAG {
+            part = WindowPart.Caption
+        } else if n.tag == MAXIMIZE_TAG {
+            part = WindowPart.MaximizeButton
+        } else if out.len() == 0 || !takes_input(n) || (n.parent >= 0 && nodes[n.parent].tag == MAXIMIZE_TAG) {
+            // (the maximise button's own node lies in its wrapper)
+            continue
+        }
+        let r = n.rect.intersect(n.clip)
+        if r.width > 0.0 && r.height > 0.0 {
+            out.push((part, r))
+        }
+    }
+    return out
+}
+
+impl Interaction {
+    // The title bar's parts now, those a layer covers among them. While a
+    // menu or a popover is open the whole window is the program's: a press
+    // on the bar closes it.
+    priv fun parts_now(self, nodes: [Node]) -> [(WindowPart, Rect)] {
+        if !self.frame.bare() {
+            return []
+        }
+        var out = bar_parts(nodes)
+        if out.len() == 0 {
+            return out
+        }
+        for l in self.overlay.layers {
+            if l.kind != LayerKind.Tooltip {
+                out.push((WindowPart.Content, if l.modal { l.rect } else { rect(0.0, 0.0, self.frame.width, self.frame.height) }))
+            }
+        }
+        return out
+    }
+
+    // The parts in pixels at the scale `k`, for the window.
+    priv fun window_parts(self, nodes: [Node], k: float) -> [(WindowPart, image.Rect)] {
+        var out: [(WindowPart, image.Rect)] = []
+        for (p, r) in self.parts_now(nodes) {
+            let x = (r.x * k).round() as int
+            let y = (r.y * k).round() as int
+            out.push((p, image.rect(x, y, (r.max_x() * k).round() as int - x, (r.max_y() * k).round() as int - y)))
+        }
+        return out
+    }
+
+    priv fun on_caption(self, nodes: [Node], x: float, y: float) -> bool {
+        var found = WindowPart.Content
+        for (p, r) in self.parts_now(nodes) {
+            if r.contains(x, y) {
+                found = p
+            }
+        }
+        return found == WindowPart.Caption
+    }
+
+    // Whether the window's frame lets the event through to a layer: one that
+    // isn't modal takes the presses outside it, to close.
+    priv fun closes_by_press(self) -> bool {
+        let top = self.top_layer()
+        return top >= 0 && !self.overlay.layers[top].modal
+    }
+
+    // What the event `e` is to the window's frame, before anything in the
+    // window sees it: a press at an edge or on the bar, a drag of it, the
+    // window's buttons (which work while a dialog is open, as the system's
+    // do, and leave the focus where it is). None: not the frame's.
+    priv fun frame_event(var self, nodes: [Node], e: Event, k: float) -> Option<[Action]> {
+        let none: [Action] = []
+        let m = self.marks
+        match e {
+            PointerButton(Left, true, px, py) => {
+                let x = px / k
+                let y = py / k
+                self.frame.press = None
+                if let Some(edge) = self.frame.edge(x, y) {
+                    self.frame.asked.push(WindowRequest.Resize(edge))
+                    return Some(none)
+                }
+                if self.closes_by_press() {
+                    return None
+                }
+                let i = hit(nodes, x, y)
+                if is_window_button(nodes, i) {
+                    self.capture = nodes[i].eid
+                    self.mark(nodes[i].eid, nodes[i].eid, m.focused)
+                    return Some(none)
+                }
+                if !self.on_caption(nodes, x, y) {
+                    return None
+                }
+                if self.clicks == 2 {
+                    if self.frame.state.can_maximize {
+                        self.frame.asked.push(if self.frame.state.maximized { WindowRequest.Restore } else { WindowRequest.Maximize })
+                    }
+                } else {
+                    self.frame.press = Some((x, y))
+                }
+                return Some(none)
+            }
+            PointerMove(px, py) => {
+                if let Some((x, y)) = self.frame.press {
+                    if (px / k - x).abs() > SLOP || (py / k - y).abs() > SLOP {
+                        // from here on the pointer is the system's
+                        self.frame.press = None
+                        self.clicks = 0
+                        self.frame.asked.push(WindowRequest.Move)
+                    }
+                    return Some(none)
+                }
+                if self.capture == 0 && self.top_layer() >= 0 {
+                    let i = hit(nodes, px / k, py / k)
+                    if is_window_button(nodes, i) {
+                        self.mark(m.pressed, nodes[i].eid, m.focused)
+                        return Some(none)
+                    }
+                }
+                return None
+            }
+            PointerButton(Left, false, px, py) => {
+                if self.frame.press.is_some() {
+                    self.frame.press = None
+                    return Some(none)
+                }
+                let i = find(nodes, self.capture)
+                if !is_window_button(nodes, i) {
+                    return None
+                }
+                self.capture = 0
+                self.mark(0, m.hovered, m.focused)
+                if let Tap(a) = nodes[i].handler {
+                    if nodes[i].rect.contains(px / k, py / k) {
+                        return Some([a])
+                    }
+                }
+                return Some(none)
+            }
+            PointerButton(Right, true, px, py) => {
+                if self.closes_by_press() || !self.on_caption(nodes, px / k, py / k) {
+                    return None
+                }
+                self.frame.asked.push(WindowRequest.Menu(px.round() as int, py.round() as int))
+                return Some(none)
+            }
+            _ => { return None }
+        }
+    }
+}

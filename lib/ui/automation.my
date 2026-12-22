@@ -35,6 +35,7 @@ from std.ioerror import IoError
 from std.platform import SOCKETS
 import .by as by
 from .app import Model, Runtime
+from .titlebar import system_bar
 from .test import TestApp
 from .by import Query, matches, query_of
 from .events import Semantic, semantics_of, tree_text
@@ -659,7 +660,7 @@ fun driver<S: Model<M, D>, M, D>(rt: Runtime<S, M, D>, w: Window) -> TestApp<S, 
     let k = rt.env.scale
     return TestApp { rt: rt, theme: rt.env.theme, face: rt.env.faces.regular, faces: rt.env.faces,
                      width: ((rt.width as float) / k) as int, height: ((rt.height as float) / k) as int, scale: k,
-                     clock_ms: 0i64, win: w }
+                     clock_ms: 0i64, win: w, bar: system_bar(), served: true }
 }
 
 // The run's state as a request leaves it: the server, the runtime, the
