@@ -233,7 +233,7 @@ After an identifier callee (`f`, `m.f`, `x.method`), `<` starts type arguments o
 | struct | `Point { x, y: 0 }` (fields may be left out; no `..`) |
 | or | `1 \| 2 \| 3`, `Some(0) \| None` |
 
-A bare name that is a unit variant of the scrutinee's enum matches that variant; any other bare name binds, so a **misspelled unit variant becomes a catch-all** binding (the checker then usually reports the following arms unreachable).
+A bare name that is a unit variant of the scrutinee's enum matches that variant; any other bare name binds, so a **misspelled unit variant becomes a catch-all** binding, with a warning when it is within two edits of a variant and starts with a capital (`'Gren' is no variant of 'Color' but a new name, …`) (the checker then usually reports the following arms unreachable).
 
 ## Things Rust and Swift programmers get wrong (front end)
 

@@ -257,6 +257,8 @@ A warning doesn't stop anything; it points at code that is probably wrong.
 
 `#allow(unused_result)` above a function, method or `impl` silences one there. Errors can't be allowed.
 
+A pattern's name that is nearly a variant's (`Gren => …` for `Green`) and a line that starts with `-` are warned of too. These have no name for `#allow`: write what you meant.
+
 ### A dropped Result
 
 ```myla

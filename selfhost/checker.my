@@ -255,6 +255,41 @@ fun is_internal_name(name: str) -> bool {
     return false
 }
 
+// The one of the variants `names` that `n`, a name in a pattern, is likely a
+// misspelling of (D542); "" for none. A name with a capital is one: values
+// are named in lower case, so any variant within two edits (one for a name
+// of three letters) counts. A name in lower case is a value's unless it is
+// the variant's but for the case: `none`, `green` (`warn_near_variant` lets
+// `err` pass beside a variant `Err(…)`, whose value it may well name).
+#test("Gren", ["Red", "Green"])["Green"]
+#test("Rde", ["Red", "Green"])["Red"]
+#test("Bleu", ["Red", "Blue"])["Blue"]
+#test("Rest", ["Red", "Blue"])["Red"]
+#test("Rest", ["Green", "Blue"])[""]
+#test("X", ["Y"])[""] // one letter says nothing
+#test("green", ["Red", "Green"])["Green"]
+#test("gren", ["Red", "Green"])[""]
+#test("%list", ["List"])[""] // the compiler's own
+fun near_variant(n: str, names: [str]) -> str {
+    if n.len() < 3 { return "" }
+    let capital = n[0] >= 'A' && n[0] <= 'Z'
+    let limit = if n.len() == 3 { 1 } else { 2 }
+    var best = ""
+    var best_d = limit + 1
+    for v in names {
+        if !capital {
+            if v.to_lower() == n { return v }
+            continue
+        }
+        let d = edit_distance(n, v)
+        if d < best_d {
+            best = v
+            best_d = d
+        }
+    }
+    return best
+}
+
 // A help line naming the candidate closest to `name`, if one is within a third
 // of its length in edits; the alphabetically first of equally close ones
 // (types.py: _did_you_mean).
@@ -7529,6 +7564,7 @@ impl Checker {
                             if payload.len() > 0 { return Err(terr_at(pat.line, pat.col, pat.sp, format("variant '{}.{}' carries a payload; write '{}(...)' to match it", en, n, n))) }
                             return Ok(0)
                         }
+                        self.warn_near_variant(pat, n, en)
                         if !self.define_at(n, t, false, pat.line, pat.col, pat.sp) { return Err(terr_at(pat.line, pat.col, pat.sp, format("'{}' is bound more than once in this pattern", n))) }
                         Ok(0)
                     },
@@ -7854,10 +7890,12 @@ impl Checker {
 
     fun check_redundant(self, arms: [MatchArm], st: Type) -> Result<int32, CheckErr> {
         var saw_irrefutable = false
+        // the help for the arm that matches everything, a misspelt variant (D542)
+        var help: [Note] = []
         var covered: [str] = []        // enum variants covered in full so far
         var rows: [[NPat]] = []
         for arm in arms {
-            if saw_irrefutable { return Err(terr_at(arm.line, arm.col, arm.sp, "unreachable match arm (a previous arm already matches everything)")) }
+            if saw_irrefutable { return Err(with_notes(terr_at(arm.line, arm.col, arm.sp, "unreachable match arm (a previous arm already matches everything)"), help)) }
             let has_guard = match arm.guard { Some(g) => true, None => false }
             let row = [self.norm_pat(arm.pattern, st)]
             var vs: [str] = []
@@ -7871,7 +7909,20 @@ impl Checker {
             if has_guard { continue }
             for v in vs { if !contains_str(covered, v) { covered.push(v) } }
             rows.push(row)
-            if self.irrefutable(arm.pattern, st) { saw_irrefutable = true }
+            if self.irrefutable(arm.pattern, st) {
+                saw_irrefutable = true
+                match arm.pattern.kind {
+                    PatternKind.PBind(n) => {
+                        match st {
+                            Type.TEnum(tn, args) => {
+                                for h in self.near_variant_help(n, tn) { help.push(Note { label: h.label, msg: format("'{}' is a new name, which matches everything: {}", n, h.msg), line: 0, col: 0, sp: no_span() }) }
+                            },
+                            _ => {},
+                        }
+                    },
+                    _ => {},
+                }
+            }
         }
         return Ok(0)
     }
@@ -12392,6 +12443,28 @@ impl Checker {
     fun in_entry_file(self) -> bool {
         let files = self.lazy_bodies.files
         return files.len() < 2 || self.cur_decl < files[1].0
+    }
+
+    // A name `n` in a pattern of the enum `en` that matches every value but
+    // is nearly one of its variants (`near_variant`; D542, MYLA-1785): a
+    // warning, once per place. Not in the standard library.
+    fun warn_near_variant(var self, at: Pattern, n: str, en: str) {
+        if self.in_std() && !self.in_entry_file() { return }
+        let help = self.near_variant_help(n, en)
+        if help.len() == 0 { return }
+        let msg = format("'{}' is no variant of '{}' but a new name, which matches every value here", n, unqualified(en))
+        for w in self.warnings { if w.msg == msg && w.line == at.line && w.col == at.col { return } }
+        self.warnings.push(CheckErr { line: at.line, col: at.col, sp: at.sp, msg: msg, decl: self.cur_decl, notes: help })
+    }
+
+    // The help for such a name; none for another.
+    fun near_variant_help(self, n: str, en: str) -> [Note] {
+        let near = near_variant(n, self.enum_variant_names(en))
+        if near == "" { return [] }
+        let payload = match self.enum_variant_payload(en, [], near) { Some(p) => p.len(), None => 0 }
+        if payload > 0 && n[0] >= 'a' { return [] }
+        let written = if payload > 0 { "." + near + "(…)" } else { "." + near }
+        return [Note { label: "help", msg: format("did you mean '{}'? To match every value, write '_' or another name", written), line: 0, col: 0, sp: no_span() }]
     }
 
     // A call of a `__` primitive outside the standard library: allowed, with
