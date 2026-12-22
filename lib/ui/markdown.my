@@ -736,7 +736,7 @@ fun spans_of(xs: [Inline], bold: bool, italic: bool, strike: bool, size: Option<
             Strike(ys) => { out.extend(spans_of(ys, bold, italic, true, size)) }
             // the window's font on its background: on the digits' grid, wide letters
             // (m, w) would overlap in prose in a proportional face; the
-            // carried Fira Code is monospaced, and its ligatures are code's
+            // carried Myla Mono is monospaced, and its ligatures are code's
             Code(t) => { out.push(styled(span(t), bold, italic, strike, size).code().background(Color.Control)) }
             Link(u, ys) => {
                 for s in spans_of(ys, bold, italic, strike, size) {

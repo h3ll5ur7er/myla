@@ -33,16 +33,18 @@ I18N = "examples/i18n_cli/src/main.my"
 TODO = "examples/ui_todo.my"
 
 # (program, target): bytes, as `myla build` writes it (2026-12-22, MYLA-1731
-# to MYLA-1735)
+# to MYLA-1735; the to-do list's with Myla Mono as the font a UI program
+# carries, MYLA-1762: four faces, 518 KB deflated, where Fira Code's two were
+# 203 KB, and std.compress's inflate)
 SIZES = {
     ("hello", "x86_64-linux"): 23_976,
     ("hello", "wasm32-wasi"): 23_863,
     (I18N, "x86_64-linux"): 268_424,
     (I18N, "wasm32-wasi"): 383_782,
-    (TODO, "x86_64-linux"): 2_757_928,
-    (TODO, "aarch64-linux"): 4_611_992,
-    (TODO, "x86_64-windows"): 2_058_752,
-    (TODO, "wasm32-wasi"): 2_869_583,
+    (TODO, "x86_64-linux"): 3_137_528,
+    (TODO, "aarch64-linux"): 5_045_520,
+    (TODO, "x86_64-windows"): 2_432_512,
+    (TODO, "wasm32-wasi"): 3_284_252,
 }
 MARGIN = 1.05
 TOOLS = {"x86_64-linux": ("as", "ld"), "aarch64-linux": ("clang", "ld.lld"), "wasm32-wasi": ("clang", "wasm-ld"),

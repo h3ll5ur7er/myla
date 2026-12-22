@@ -149,7 +149,7 @@ async fun the_palette_and_the_alert_over_the_board() {
 
 // ---- in the font the tools carry (MYLA-1420) --------------------------------
 // The pictures above use the test font, which every layout was tuned with;
-// a window draws with Fira Code, wider and with taller lines, so its main
+// a window draws with Myla Mono, wider and with taller lines, so its main
 // states and a card in each state are pinned in it too (`carried_*.png`).
 
 // `start` in the carried font, as `sized` makes it in the test font.

@@ -7,10 +7,10 @@
 // broken into lines here: by std.unicode's line-break opportunities across
 // the whole paragraph, each run measured with its own font and size, the
 // pieces of a line placed on one baseline (the tallest ascent). A bold run
-// is drawn with the family's bold face (the carried Fira Code has one), else
+// is drawn with the family's bold face (the carried Myla Mono has one), else
 // twice a fraction of a pixel apart; an italic run in its italic face, else,
-// as with Fira Code and the test font, the glyph outlines are sheared
-// ("synthesized", as a browser does without the face).
+// as with the test font, the glyph outlines are sheared ("synthesized", as a
+// browser does without the face).
 
 import std.draw as draw
 import std.font as font
@@ -98,7 +98,7 @@ impl Painter {
         }
         let ci = if g.face < self.cache.len() { g.face } else { 0 }
         if g.slant != 0.0 {
-            let f = [self.face, self.faces.bold, self.faces.italic, self.faces.bold_italic][g.face].unwrap_or(regular)
+            let f = self.face_at(g.face).unwrap_or(regular)
             let clip = self.canvas.clip_bounds()
             let s = f.scale(g.layout.px)
             let sh = shear(g.slant as float32)
@@ -120,6 +120,7 @@ impl Painter {
         if self.cache.len() == 0 {
             return
         }
+        self.load_face(ci)
         let ms = self.cache[ci].masks(g.layout, x, y)
         self.canvas.fill_masks(ms, paint)
         if g.bold > 0.0 {
@@ -179,7 +180,7 @@ impl Span {
         return s
     }
 
-    // Code: drawn with the face's ligatures (Fira Code's `->`, `!=`, `===`)
+    // Code: drawn with the face's ligatures (Myla Mono's `->`, `!=`, `===`)
     // unless `.ligatures(false)` is above; Markdown's code spans and blocks
     // are.
     fun code(self, yes: bool = true) -> Span {
@@ -474,7 +475,7 @@ impl Engine {
     // face for its style, with its ligatures for code (`ligatures_on`).
     priv fun run_layout(var self, text: str, px: float, sp: Span, e: Env) -> font.TextLayout {
         let style = e.faces.styled(sp.bold, sp.italic)
-        var face = if style.index == 0 { e.face } else { style.face }
+        var face = if style.index == 0 { e.face } else { self.scroll.text.face_of(e.faces, style.index) }
         let liga = ligatures_on(e, sp.code)
         if liga {
             if let Some(f) = face {

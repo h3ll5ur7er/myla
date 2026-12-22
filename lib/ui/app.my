@@ -205,7 +205,7 @@ pub trait Model<M, D> {
 // the font: faces given (`face`, with a bold one or not, or a whole
 // `typeface`), a file to read
 // (`font_path`), a family of the system's fonts (`family`, "" its sans
-// serif), else the font the tools carry (Fira Code, `ui.fonts`), so a
+// serif), else the font the tools carry (Myla Mono, `ui.fonts`), so a
 // program looks the same on every machine.
 pub struct Options {
     title: str,
@@ -855,6 +855,7 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
         let bg = self.env.theme.color(Color.Window)
         // painted in place: a copy of the painter would share the canvas, and
         // the first change would copy all its pixels
+        self.painter.share(self.ui.scroll.text.decoded)
         for r in painted {
             self.painter.paint_region(self.nodes, bg, r)
         }

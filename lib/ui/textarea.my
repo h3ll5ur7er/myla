@@ -35,6 +35,7 @@ import std.list as list_m
 from std.window import Event, Key, Button, Modifiers, Cursor
 from .geometry import Rect, Size, Proposal, rect, size, num
 from .theme import Color, Theme
+from .fonts import Typeface
 from .view import View, Kind, Env, Action, Role, view_of, zstack, AccessState, state_bit
 from .binding import Binding
 from .layout import Engine, Node, Op, Outline, TextRun, Handler, bitmap_scale
@@ -444,6 +445,9 @@ pub struct TextWorld {
     priv link_owner: [int: (int, int)],
     // faces with their ligatures on (`code_face`), by `face_key`
     priv code: [str: font.Font],
+    // the typeface's packed faces decoded so far, by number (`face_of`);
+    // the painter takes them over (`Painter.share`)
+    decoded: [int: font.Font],
     // what the last layout (`frame`, the engine's count) placed: the
     // paragraphs where their text is, by element, and the actions of
     // `.on_double_click` views (ui/controls.my)
@@ -480,7 +484,7 @@ pub struct TextWorld {
 }
 
 pub fun text_world() -> TextWorld {
-    return TextWorld { areas: [:], docs: [:], runs: [:], paras: [:], tables: [:], link_owner: [:], code: [:],
+    return TextWorld { areas: [:], docs: [:], runs: [:], paras: [:], tables: [:], link_owner: [:], code: [:], decoded: [:],
                        frame: -1, placed: [:], doubles: [:], sels: [:], active: 0, held: 0, scope: 0, texts: [:],
                        pending: None, pend_x: 0.0, pend_y: 0.0, edits: None, clip: true, can: [:], last_text: 0, cursors: [:] }
 }
@@ -496,9 +500,23 @@ impl TextWorld {
         }
     }
 
-    // `f` with its ligatures on (`Typeface.ligatures`: Fira Code's are
-    // `calt`, and keep a glyph and a caret stop a character), made once a
-    // face.
+    // The face number `index` of `tf` (`Typeface.styled`), one it holds
+    // packed decoded once.
+    priv fun face_of(var self, tf: Typeface, index: int) -> Option<font.Font> {
+        if let Some(known) = self.decoded.get(index) {
+            return Some(known)
+        }
+        let f = tf.face(index)
+        if let Some(made) = f {
+            if tf.is_packed(index) {
+                self.decoded[index] = made
+            }
+        }
+        return f
+    }
+
+    // `f` with its ligatures on (`Typeface.ligatures`, which keep a glyph
+    // and a caret stop a character), made once a face.
     priv fun code_face(var self, f: font.Font, ligatures: [str]) -> font.Font {
         let key = f"{face_key(f)}|{ligatures.join("+")}"
         if let Some(known) = self.code.get(key) {
@@ -1112,19 +1130,18 @@ fun word_starts(before: str, s: str) -> bool {
 // its substituted glyph. The result is a std.font layout, so its carets,
 // clicks and selections work as for any other.
 pub fun cell_layout(face: Option<font.Font>, text: str, px: float32, cell: float32, cols: int, spacing: float32, ascent: float32, descent: float32) -> font.TextLayout {
-    // the substituted glyph of the character at each byte (-1: the face's own)
-    var sub: [int] = []
+    // the glyph of the character at each byte (-1: none, as for a mark
+    // drawn with the letter before it)
+    var at_byte: [int] = []
     if let Some(f) = face {
-        if f.lookups.len() > 0 {
-            sub = list_m.filled(text.len() + 1, -1)
-            let gs = font.glyphs_of(f, text)
-            var at = 0
-            var ci = 0
-            for c in text {
-                sub[at] = gs[ci]
-                at += c_len(c)
-                ci += 1
-            }
+        at_byte = list_m.filled(text.len() + 1, -1)
+        let gs = font.glyphs_of(f, text)
+        var at = 0
+        var ci = 0
+        for c in text {
+            at_byte[at] = gs[ci]
+            at += c_len(c)
+            ci += 1
         }
     }
     var starts: [int] = []
@@ -1202,8 +1219,8 @@ pub fun cell_layout(face: Option<font.Font>, text: str, px: float32, cell: float
                 let w = widths[q].max(1)
                 var off = starts[q]
                 for c in text[starts[q]:end_q] {
-                    if (c as int) > 32 {
-                        let g = if sub.len() > 0 && sub[off] >= 0 { sub[off] } else { f.glyph(c) }
+                    let g = at_byte[off]
+                    if (c as int) > 32 && g >= 0 {
                         let a = (f.advance(g) as float32) * f.scale(px)
                         glyphs.push(Placed { glyph: g, x: x + ((w as float32) * cell - a) / 2.0f32, y: ascent + (r as float32) * spacing, offset: off, face: 0 })
                     }

@@ -142,7 +142,7 @@ Methods of `View`, each returning a changed copy. Those that wrap see the box of
 | `button_style(f: (ButtonState) -> View)` | inherits | The style of the buttons inside |
 | `theme(t: Theme)` | inherits | The theme inside (the window's own background stays the run's) |
 | `environment(name: str, value: str)` | inherits | A value for everything inside, read with `with_env` (`env.values`) |
-| `ligatures(on: bool = true)` | inherits | The face's ligatures (the carried Fira Code's `->`, `!=`, `===`, `//`, which keep a caret stop a character) on for every editor inside, or (`false`) off for everything inside. Without it, code takes them (Markdown's code spans and blocks, a span marked `code()`, a monospaced editor) and other text doesn't |
+| `ligatures(on: bool = true)` | inherits | The face's ligatures (the carried font's `->`, `!=`, `===`, `//`, which keep a caret stop a character) on for every editor inside, or (`false`) off for everything inside. Without it, code takes them (Markdown's code spans and blocks, a span marked `code()`, a monospaced editor) and other text doesn't |
 | `accessibility_label(s: str)` | the view | Its name to assistive technology: what a screen reader says and `by.label` finds, in place of its text. An `image`, a `button_view` of an icon have none without it. On a text field it wins over the placeholder, which then becomes its description: the name is the label, else the placeholder |
 | `accessibility_hint(s: str)` | the view | Its description (`Semantic.hint`): said after its name and role |
 | `accessibility_hidden(yes: bool = true)` | the view | It and what is inside it left out of the semantic tree, still drawn and taking input: decoration (an icon beside a text that says the same). `hidden()` hides it from the eye too |
@@ -261,7 +261,7 @@ Many lines of a binding's text ([[Architecture/UI#the-text-editor]]): kept as li
 | `text_editor(b: Binding<str>, placeholder: str = "") -> View` | The editor. An edit sends the whole text; a value the program gives that isn't the one sent replaces it (the caret kept where it can be, the history dropped). Role `TextArea`, its label the placeholder, its value the text's first 1,000 bytes (then `…`); a child `caret` whose label is the caret's line and column, from 1 (`caret "3:7"`) |
 | `wraps(yes: bool = true)` | A method of `View`, on an editor: lines wrap at its width (the default), else it scrolls sideways, a quarter of the view at a time |
 | `line_numbers(yes: bool = true)` | On an editor: the lines' numbers in a gutter, the caret's line's darker |
-| `monospaced(yes: bool = true)` | On an editor: each grapheme cluster in a cell as wide as the font's digits (two for a wide one, a tab to the next fourth), its glyph centred: in a monospaced face (the carried Fira Code) the face as it is, in another the window's font on a grid. A monospaced editor takes the face's ligatures unless `.ligatures(false)` is above it; any editor does under `.ligatures(true)` |
+| `monospaced(yes: bool = true)` | On an editor: each grapheme cluster in a cell as wide as the font's digits (two for a wide one, a tab to the next fourth), its glyph centred: in a monospaced face (the carried font) the face as it is, in another the window's font on a grid. A monospaced editor takes the face's ligatures unless `.ligatures(false)` is above it; any editor does under `.ligatures(true)` |
 | `read_only(yes: bool = true)` | On an editor: selectable and focusable, not editable |
 | `keeps_indent(yes: bool = true)` | On an editor: whether Enter starts the new line with the indentation of the line before (it does by default) |
 | `text_editor_style(f: (TextEditorState) -> View)` | On an editor: its look. `TextEditorState { content: View, focused, hovered, enabled, editable, empty: bool }`; `content` is the text, its caret, selection and scroll bars. The built-in `framed_editor` (the default: the surface colour, a hairline border, the accent's 2 points while focused, the text 5 points in so that it scrolls by moving pixels) and `plain_editor` |
@@ -270,7 +270,7 @@ Many lines of a binding's text ([[Architecture/UI#the-text-editor]]): kept as li
 
 | Item | Does |
 | --- | --- |
-| `span(text: str) -> Span` | A span of text. Its methods give styled copies: `bold()`, `italic()`, `monospaced()`, `code()` (the face's ligatures, unless `.ligatures(false)` is above), `font(f: Font)` (a text style's size), `color(c: Color)`, `background(c: Color)`, `strike()`, `underline()`, `link(target: str)`. Bold is the family's bold face where it has one (the carried font has), else synthesized (the glyphs struck twice a fraction of a pixel apart); italic is the family's italic face where it has one, else the outlines sheared (Fira Code and the test font have none) |
+| `span(text: str) -> Span` | A span of text. Its methods give styled copies: `bold()`, `italic()`, `monospaced()`, `code()` (the face's ligatures, unless `.ligatures(false)` is above), `font(f: Font)` (a text style's size), `color(c: Color)`, `background(c: Color)`, `strike()`, `underline()`, `link(target: str)`. Bold is the family's bold face where it has one (the carried font has), else synthesized (the glyphs struck twice a fraction of a pixel apart); italic is the family's italic face where it has one, else the outlines sheared (the carried font has one, the test font has none) |
 | `rich_text(spans: [Span], on_link: (str) -> Action = ignore_link) -> View` | The spans broken into lines together, at std.unicode's line-break opportunities, a word longer than a line between clusters; each line's spans on one baseline. Role `Text` (its label the whole text); each link a `Link` node (its label the link's text, its value its target) that the pointer and Tab reach, a click and Enter firing `on_link(target)` |
 | `markdown(source: str, on_link: (str) -> Action = ignore_link, on_tick: (int) -> Action = ignore_tick) -> View` | A Markdown page that scrolls, of which only the rows that show are built: headings, paragraphs, emphasis, strong, strikethrough, code spans and fenced blocks (monospaced on a background), lists nested and numbered, task boxes (a `Toggle` labelled by its item, which fires `on_tick` with its line, from 1), quotes, rules, tables (columns sized by their content, cells wrapped), links, autolinks, `[[wiki links]]` (their target as written), `[TOC]` (the headings of levels 2 and 3, links to `#slug`), front matter as a code block, raw HTML as text |
 | `parse_markdown(source: str) -> [Block]` | The page as a tree: `enum Block { Heading(int, [Inline]), Para([Inline]), Code(str, [str]), Quote([Block]), List(bool, int, [Item]), Rule, Table([int], [[[Inline]]]), Html([str]), Toc }`, `struct Item { task: int, line: int, blocks: [Block] }`, `enum Inline { Text(str), Emph([Inline]), Strong([Inline]), Strike([Inline]), Code(str), Link(str, [Inline]), Wiki(str) }` |
@@ -447,11 +447,11 @@ Points are `float` inside the framework and whole at the API.
 | `struct Options { title: str, width: int, height: int, theme: Theme, face: Option<font.Font>, bold_face: Option<font.Font>, font_path: str, family: Option<str>, system_frame: bool }` | How a run starts |
 | `o.system_frame(yes: bool = true)` | The window's frame (title bar, border) left in the system's colours; by default a run gives it the theme's: dark for a dark theme, the title bar in its surface colour, where the platform takes them |
 | `frame_colors_of(t: Theme) -> FrameColors` | The frame colours a run gives the window for the theme `t` (std.window's `FrameColors`): dark when its window colour is darker than its text, the surface's, the text's and the border's colours |
-| `options() -> Options` | Title `"Myla"`, 480 by 320 points, light, the font the tools carry (Fira Code Regular and Bold, `ui.fonts`): the same pictures on every machine |
+| `options() -> Options` | Title `"Myla"`, 480 by 320 points, light, the font the tools carry (Myla Mono, `ui.fonts`): the same pictures on every machine |
 | `o.title(t: str)`, `o.size(w: int, h: int)`, `o.theme(t: Theme)` | Each an `Options` changed |
 | `o.face(f: font.Font, bold: Option<font.Font> = None)` | Faces given: `f`, and `bold` for bold text (None: bold synthesized from `f`) |
 | `o.font_file(path: str)` | The font of a file: a `.ttf`, or a `.ttc` whose first face is the regular one and whose faces of the same family of weight 600 or more, and italic ones, are the bold and italic ones |
-| `o.typeface(tf: Typeface)` | A whole family: `o.typeface(myla_mono())` with `from ui.mylamono import myla_mono` |
+| `o.typeface(tf: Typeface)` | A whole family: `o.typeface(typeface(Some(regular), italic: Some(slanted)))` |
 | `o.font_family(name: str)` | A family of the system's fonts by name (`""`: the system's sans serif, std.font's `default_families`), its face nearest weight 400 and, when there is one of 600 or more, its bold face, and its italic faces. A file or a family not found leaves the carried font |
 | `run<S: Model<M, D>, M, D>(model: S, deps: D) -> Result<S, window.WindowError>` | `async`: the model run in a window of its own with the default options, until it is closed: the model as it ended |
 | `run_with<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first: [M]) -> Result<S, window.WindowError>` | `async`: the same with options; `first` are messages applied before the first frame |
@@ -466,20 +466,21 @@ Points are `float` inside the framework and whole at the API.
 
 ## Fonts: `ui.fonts`
 
-The faces lib/ui draws text with ([[Architecture/UI#fonts]]). The tools carry a subset of Fira Code 6.2, Regular and Bold (`ui.firacode`, written by `scripts/gen_ui_font.py`; sources and the SIL Open Font License in `lib/ui/fonts/`): a program that names no font draws with it. It has no italic face (an italic is sheared) and is monospaced.
+The faces lib/ui draws text with. A program that names no font draws with Myla Mono, a monospaced font with real bold and italic faces, the letters of Latin (Vietnamese included), Greek and Cyrillic, and ligatures in code. It is a subset of GitHub's Monaspace Neon under the SIL Open Font License and part of every program that opens a window (about 0.5 MB).
 
 | Item | Does |
 | --- | --- |
-| `struct Typeface { regular: Option<font.Font>, bold: Option<font.Font>, italic: Option<font.Font>, bold_italic: Option<font.Font>, monospaced: bool, ligatures: [str] }` | A family: its regular face (None: std.draw's bitmap font), a bold face (None: bold synthesized), an italic and a bold italic one (None: slanted), whether every character has one advance, and the font features code is drawn with |
+| `struct Typeface { regular: Option<font.Font>, bold: Option<font.Font>, italic: Option<font.Font>, bold_italic: Option<font.Font>, monospaced: bool, ligatures: [str] }` | A family: its regular face (None: std.draw's bitmap font), a bold face (None: bold synthesized), an italic and a bold italic one (None: slanted), whether every character has one advance, and the font features code is drawn with. A font module's bold and italic faces are decoded when text first needs them and None until then: `face` gives them |
 | `typeface(regular: Option<font.Font>, bold: Option<font.Font> = None, italic: Option<font.Font> = None, bold_italic: Option<font.Font> = None, ligatures: [str] = ["calt"]) -> Typeface` | A family from its faces, `monospaced` worked out (`is_monospaced(f: font.Font) -> bool`: "i", "M", "0" and " " of one advance) |
-| `myla_mono() -> Typeface` | In `ui.mylamono`, which `import ui` doesn't bring: the font Myla Mono in four faces, with Vietnamese, Greek and Cyrillic, and ligatures. Making it takes a moment, so keep it. It adds about 0.5 MB to a program |
+| `myla_mono() -> Typeface` | In `ui.mylamono`: what `carried` returns |
 | `tf.styled(bold: bool, italic: bool) -> Drawn` | A method of `Typeface`: the face nearest a style, the slope first, then the weight |
-| `struct Drawn { face: Option<font.Font>, index: int, strike: bool, slant: bool }` | That face, its number (0 regular, 1 bold, 2 italic, 3 bold italic), and what it lacks: struck twice for bold, slanted for italic |
-| `packed_face(digits: str, n: int, on: [str]) -> font.Font` | A face of a generated font module; not for programs |
-| `carried() -> Typeface`, `carried_regular() -> font.Font` | The carried font, decoded at the call (about 1 ms a face natively, 0.45 s interpreted): keep it |
-| `CARRIED_FAMILY` | `"Fira Code"` |
+| `tf.face(index: int) -> Option<font.Font>`, `tf.has(index: int) -> bool`, `tf.is_packed(index: int) -> bool` | Methods of `Typeface`: the family's face number `index` (0 regular, 1 bold, 2 italic, 3 bold italic), decoded at the call if it wasn't yet; whether it has one; whether `face` has to decode it |
+| `tf.unpacked() -> Typeface` | A method of `Typeface`: the same family with every face decoded, so that `bold`, `italic` and `bold_italic` are there |
+| `struct Drawn { index: int, strike: bool, slant: bool }` | That face's number (0 regular, 1 bold, 2 italic, 3 bold italic), and what it lacks: struck twice for bold, slanted for italic |
+| `packed(index: int, digits: str, length: int, features: [str]) -> PackedFace`, `packed_typeface(faces: [PackedFace], ligatures: [str]) -> Typeface` | A face as a generated font module holds it, and the typeface of such a module |
+| `carried() -> Typeface`, `carried_regular() -> font.Font` | The carried font, its regular face decoded at the call (about 2 ms natively, half a second interpreted): keep it |
+| `CARRIED_FAMILY` | `"Myla Mono"` |
 | `decode95(s: str, n: int) -> [uint8]` | `n` bytes from base-95 digits as the generator writes them (five digits, the byte `32 + digit`, for four bytes, big-endian) |
-| `REGULAR`, `REGULAR_LEN`, `BOLD`, `BOLD_LEN` (`ui.firacode`) | The faces' digits and lengths in bytes |
 
 ## Testing: `ui.test` and `ui.by`
 
