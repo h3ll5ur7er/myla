@@ -88,6 +88,7 @@ type error: unknown function 'nope'
 ## Built since the first design
 
 - [[Architecture/Project-tool]]: `myla` as a project tool like cargo, with a manifest (`myla.toml`), path and Git dependencies and the commands `new`, `build`, `run`, `test`, `check`, `fetch` and `clean` (D73, [[MYLA-64]]).
+- [[Architecture/Binary-size]]: what a binary carries and why, `scripts/size_report.py`, and the bounds on a few programs' sizes.
 - [[Architecture/IR]]: the mid-level IR between the checker and the self-hosted backend: three-address code on basic blocks with explicit reference counting and a verifier; every function goes through it since [[MYLA-107]] (D79, D85).
 
 - The runtime in Myla (`std.rt` over `std.platform`, [[MYLA-162]], D117) and backends of Myla's own for Linux on aarch64 ([[MYLA-163]]) and wasm32 on WASI ([[MYLA-158]], D125), with the checker and interpreter in a page: [[Architecture/Native-backend]]. What they taught: [[Project/Reflection-2026-11]].
