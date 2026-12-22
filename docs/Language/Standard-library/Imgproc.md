@@ -29,7 +29,7 @@ The picture is always the first argument, so the functions can be chained with `
 | --- | --- |
 | `resize<S: Sample>(img: Image<S>, w: int, h: int, filter: Filter = Filter.Bilinear) -> Image<S>` | the picture in a new size |
 | `thumbnail<S: Sample>(img: Image<S>, max_w: int, max_h: int, filter: Filter = Filter.Area) -> Image<S>` | made smaller to fit, without distortion; never larger |
-| `rotate<S: Sample>(img: Image<S>, degrees: float32, fill: Color = black, expand: bool = false) -> Image<S>` | turned counterclockwise around its centre; `expand` makes room for the corners |
+| `rotate<S: Sample>(img: Image<S>, degrees: float32, fill: Color = …, expand: bool = false) -> Image<S>` | turned counterclockwise around its centre; `expand` makes room for the corners, `fill` is their colour (transparent black unless you say so) |
 | `pad<S: Sample>(img: Image<S>, top: int, right: int, bottom: int, left: int, border: Border = …) -> Image<S>` | with a margin |
 
 For turns by 90 degrees and for cropping, use the methods of the picture itself.
