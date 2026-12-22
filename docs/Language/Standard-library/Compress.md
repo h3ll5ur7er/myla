@@ -40,9 +40,9 @@ The unpacking functions all look like `gunzip(b: [uint8], max_output: int = 2147
 import std.compress as compress
 
 fun main() {
-    let bomb = compress.gzip("0".repeat(1000000).bytes())
-    print(bomb.len() < 2000)
-    if let Err(e) = compress.gunzip(bomb, max_output: 65536) { print(e) }
+    let bomb = compress.gzip("0".repeat(20000).bytes())
+    print(bomb.len() < 200)
+    if let Err(e) = compress.gunzip(bomb, max_output: 4096) { print(e) }
 }
 // output:
 // true

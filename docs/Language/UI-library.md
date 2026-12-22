@@ -1016,7 +1016,7 @@ An `Env` comes from `env(theme, scale, face)` or `env_for(theme, scale, faces: T
 
 ## Geometry
 
-Positions and sizes that the library gives you are `float` points, `x` to the right and `y` down.
+Positions and sizes that the library gives you are `float` points, `x` to the right and `y` down. Sizes, rectangles, positions in rich text and queries can be printed (they have a `format`).
 
 | Type | Has |
 | --- | --- |

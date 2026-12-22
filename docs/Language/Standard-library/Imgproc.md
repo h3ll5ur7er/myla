@@ -8,15 +8,15 @@ import std.imgproc as imgproc
 from std.image import Image8, Layout
 
 fun main() {
-    let photo: Image8 = image.new(400, 300, Layout.Rgb, 120)
-    let half = imgproc.resize(photo, 200, 150)
+    let photo: Image8 = image.new(40, 30, Layout.Rgb, 120)
+    let half = imgproc.resize(photo, 20, 15)
     print(f"{half.width} x {half.height}")
-    let icon = photo |> imgproc.thumbnail(64, 64) |> imgproc.gray()
+    let icon = photo |> imgproc.thumbnail(8, 8) |> imgproc.gray()
     print(f"{icon.width} x {icon.height}, {icon.layout}")
 }
 // output:
-// 200 x 150
-// 64 x 48, gray
+// 20 x 15
+// 8 x 6, gray
 ```
 
 The picture is always the first argument, so the functions can be chained with `|>`. Each gives a new picture and leaves the old one alone. The later sections are for recognizing things in pictures (computer vision).
@@ -53,19 +53,19 @@ from std.image import Image8, Layout
 from std.vector32 import vec2
 
 fun main() {
-    let photo: Image8 = image.new(200, 200, Layout.Rgb, 90)
-    let corners = [vec2(20.0, 30.0), vec2(180.0, 10.0), vec2(190.0, 180.0), vec2(10.0, 160.0)]
-    let page = [vec2(0.0, 0.0), vec2(99.0, 0.0), vec2(99.0, 139.0), vec2(0.0, 139.0)]
+    let photo: Image8 = image.new(40, 40, Layout.Rgb, 90)
+    let corners = [vec2(4.0, 6.0), vec2(36.0, 2.0), vec2(38.0, 36.0), vec2(2.0, 32.0)]
+    let page = [vec2(0.0, 0.0), vec2(19.0, 0.0), vec2(19.0, 27.0), vec2(0.0, 27.0)]
     match imgproc.perspective_from(corners, page) {
         Some(m) => {
-            let flat = imgproc.warp_perspective(photo, m, 100, 140)
-            print(f"{flat.width} x {flat.height}, {flat.color_at(50, 70)}")
+            let flat = imgproc.warp_perspective(photo, m, 20, 28)
+            print(f"{flat.width} x {flat.height}, {flat.color_at(10, 14)}")
         }
         None => print("the corners lie on a line")
     }
 }
 // output:
-// 100 x 140, #5a5a5aff
+// 20 x 28, #5a5a5aff
 ```
 
 | Function | Gives |
