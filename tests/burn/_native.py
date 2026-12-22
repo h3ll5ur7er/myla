@@ -282,13 +282,13 @@ def selfhost_run(path: str, args=None, cwd: str | None = None) -> tuple[str, str
 
 
 # std's handles are private to the standard library (`priv`, MYLA-1484), so no
-# program can build one by hand; what the runtime does with one that names
-# nothing, or another's descriptor, is still held to what it was, through a
-# module of std's own.
-FORGE = """import std.net as net
-import std.signal as signal
+# program can build one by hand or read its number; what the runtime does with
+# one that names nothing, or another's descriptor, is still held to what it
+# was, through a module of std's own.
+FORGE = """from std.http import Client
 from std.net import TcpListener, TcpStream
 from std.signal import Signals
+from std.task import Notifier
 
 pub fun signals(handle: int) -> Signals {
     return Signals { handle: handle }
@@ -301,13 +301,29 @@ pub fun stream(handle: int) -> TcpStream {
 pub fun listener(handle: int) -> TcpListener {
     return TcpListener { handle: handle, timeout_ms: 10 }
 }
+
+pub fun handle_of(s: TcpStream) -> int {
+    return s.handle
+}
+
+pub fun notifier_id(n: Notifier) -> int64 {
+    return n.id
+}
+
+// The handle of the connection `c` keeps for its next request, -1 for none.
+pub fun kept_handle(c: Client) -> int {
+    return match c.conn {
+        Some(w) => w.stream.handle
+        None => -1
+    }
+}
 """
 
 
 @contextlib.contextmanager
 def forging_std(*modules: str):
     """Runs within use a copy of the standard library with `std.forge`, which
-    builds handles by hand (FORGE); `modules`: the test modules whose own
+    builds handles by hand and reads them (FORGE); `modules`: the test modules whose own
     STDLIB_ROOT is that copy's meanwhile."""
     with tempfile.TemporaryDirectory() as tmp:
         root = os.path.join(tmp, "lib")

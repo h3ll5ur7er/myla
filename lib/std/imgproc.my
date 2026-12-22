@@ -164,7 +164,7 @@ pub struct Extremes {
 pub struct Integral {
     width: int,
     height: int,
-    priv sums: [float64],
+    sums: [float64],
 }
 
 impl Integral {
