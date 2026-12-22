@@ -1,14 +1,15 @@
 // lib/ui's own words (MYLA-1637, D485): a text's context menu, the
 // shortcuts' key names, the command palette and an alert's OK are the `ui`
 // domain's messages, in the window's language (en-GB, the reference;
-// en-US; de-CH); a program adds a locale lib/ui lacks by giving the `ui`
+// en-US; de-CH; fr, it and vi, with Switzerland's key names in fr-CH and
+// it-CH); a program adds a locale lib/ui lacks by giving the `ui`
 // domain catalogs of its own, lib/ui's beside them. Trees and labels on
 // both runners.
 
 import std.test as t
 import std.i18n as i18n
 from std.i18n import Catalog, Source
-import std.locale_fr as fr
+import std.locale_it as it
 import ui
 from ui import by, Model, Context, Job, View, Role, vstack, text, text_field, button, command
 from std.window import Key
@@ -104,19 +105,54 @@ async fun the_palette_and_an_alert_in_swiss_german() {
     t.expect(!a.model().asking)
 }
 
-// lib/ui has no French: a program adds it, its `ui` catalog lib/ui's
-// locales and its own (`myla i18n check` checks the file against lib/ui's
-// reference, lib/ui/locales/en-GB.ftl).
-const UI_FR: str = "cut = Couper\ncopy = Copier\npaste = Coller\nselect_all = Tout sélectionner\nkey_ctrl = Ctrl\n"
+// Each language's words, and the shortcuts as its keyboards name the keys:
+// a Swiss keyboard's keys are the same in German, French and Italian.
+async fun words_in(tag: str, menu: str, prompt: str, none: str, keys: str) {
+    var a = app(tag)
+    t.expect_eq(a.lang_tag(), tag)
+    await a.secondary_press(by.id("name"))
+    t.expect_eq(items(a), menu)
+    var p = app(tag)
+    p.rt.apply(Msg.Palette(true))
+    t.expect_eq(p.find(by.id("palette-query")).label, prompt)
+    t.expect(drawn(p, keys), f"{tag}: {keys}")
+    await p.type_into(by.id("palette-query"), "zz")
+    t.expect_eq(p.find(by.message(ui.messages.palette_none())).label, none)
+}
 
-fun ui_with_french(tags: [str]) -> Catalog {
-    return i18n.catalog_of(ui.UI_DOMAIN, tags, ui.messages.sources().concat([Source { tag: "fr", text: UI_FR, locale: fr.locale }]), ui.messages.REFERENCE)
+#test
+async fun french_and_swiss_french() {
+    let menu = "Couper, Copier, Coller, Tout sélectionner"
+    await words_in("fr", menu, "Saisissez une commande", "Aucune commande correspondante", "Ctrl+Maj+S")
+    await words_in("fr-CH", menu, "Saisissez une commande", "Aucune commande correspondante", "Ctrl+Shift+S")
+}
+
+#test
+async fun italian_and_swiss_italian() {
+    let menu = "Taglia, Copia, Incolla, Seleziona tutto"
+    await words_in("it", menu, "Digita un comando", "Nessun comando corrispondente", "Ctrl+Maiusc+S")
+    await words_in("it-CH", menu, "Digita un comando", "Nessun comando corrispondente", "Ctrl+Shift+S")
+}
+
+#test
+async fun vietnamese() {
+    await words_in("vi", "Cắt, Sao chép, Dán, Chọn tất cả", "Nhập lệnh", "Không có lệnh nào phù hợp", "Ctrl+Shift+S")
+}
+
+// lib/ui has no Spanish: a program adds it, its `ui` catalog lib/ui's
+// locales and its own (`myla i18n check` checks the file against lib/ui's
+// reference, lib/ui/locales/en-GB.ftl); std has no Spanish numbers, so it
+// takes another locale's.
+const UI_ES: str = "cut = Cortar\ncopy = Copiar\npaste = Pegar\nselect_all = Seleccionar todo\nkey_ctrl = Ctrl\n"
+
+fun ui_with_spanish(tags: [str]) -> Catalog {
+    return i18n.catalog_of(ui.UI_DOMAIN, tags, ui.messages.sources().concat([Source { tag: "es", text: UI_ES, locale: it.locale }]), ui.messages.REFERENCE)
 }
 
 #test
 async fun a_program_adds_a_locale_lib_ui_lacks() {
-    var a = app("fr").messages(ui.UI_DOMAIN, ui_with_french)
+    var a = app("es").messages(ui.UI_DOMAIN, ui_with_spanish)
     await a.secondary_press(by.id("name"))
-    t.expect_eq(items(a), "Couper, Copier, Coller, Tout sélectionner")
-    t.expect_eq(a.lang_tag(), "fr")
+    t.expect_eq(items(a), "Cortar, Copiar, Pegar, Seleccionar todo")
+    t.expect_eq(a.lang_tag(), "es")
 }

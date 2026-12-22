@@ -607,6 +607,34 @@ pub fun literal(s: str) -> str {
     return sb.build()
 }
 
+// A catalog's text as the module carries it: without its comments, which
+// are the translators' (a binary holds the rest), and the blank lines
+// between its messages. A `#` at a line's start is always a comment; a
+// blank line before an indented one is a pattern's.
+#test("# c\n\na = A\r\n## d\n\n\nb =\n    x\n\n    # y\n}\n")["a = A\nb =\n    x\n\n    # y\n}\n"]
+fun carried_text(text: str) -> str {
+    var sb = StringBuilder(text.len())
+    var blank = 0
+    for line in text.replace("\r\n", "\n").split("\n") {
+        if line.starts_with("#") {
+            continue
+        }
+        if line.trim().len() == 0 {
+            blank += 1
+            continue
+        }
+        if line.starts_with(" ") {
+            for _ in 0..blank {
+                sb.append("\n")
+            }
+        }
+        blank = 0
+        sb.append(line)
+        sb.append("\n")
+    }
+    return sb.build()
+}
+
 // A pattern on one line, for the module's comments.
 #test([Part.Text("No files"), Part.Var("n", 1)])["No files{$n}"]
 pub fun one_line(ps: [Part]) -> str {
@@ -748,7 +776,7 @@ pub fun module_text(s: Setup, cats: [Catalog], sigs: [Signature]) -> str {
     }
     sb.append("    ]\n}\n")
     for c in cats {
-        sb.append(f"\n// {dir}/{c.tag}.ftl\nconst {const_name(c.tag)}: str = {literal(c.text.replace("\r\n", "\n"))}\n")
+        sb.append(f"\n// {dir}/{c.tag}.ftl\nconst {const_name(c.tag)}: str = {literal(carried_text(c.text))}\n")
     }
     return sb.build()
 }
