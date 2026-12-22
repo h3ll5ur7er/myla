@@ -224,9 +224,9 @@ fun note_at(src: str, toks: [Token], line: int32, col: int32, sp: SrcSpan) -> Op
                         let args = text_between(lines, toks, close + 1, end)
                         var msg = ""
                         if how == "call" {
-                            msg = format("in a call's arguments `{}` is a call of '{}' with the type arguments `{}` (D186); for two comparisons, write `({} < {}), {} > {}`", whole, callee, text_between(lines, toks, k + 2, close - 1), callee, left, right, args)
+                            msg = format("in a call's arguments `{}` is a call of '{}' with the type arguments `{}`; for two comparisons, write `({} < {}), {} > {}`", whole, callee, text_between(lines, toks, k + 2, close - 1), callee, left, right, args)
                         } else {
-                            msg = format("in a list, map or tuple literal `{}` is two comparisons, `{} < {}` and `{} > {}` (D186); for a call with type arguments, give it a `let` of its own: `let v = {}`", whole, callee, left, right, args, whole)
+                            msg = format("in a list, map or tuple literal `{}` is two comparisons, `{} < {}` and `{} > {}`; for a call with type arguments, give it a `let` of its own: `let v = {}`", whole, callee, left, right, args, whole)
                         }
                         return Some(Note { label: "note", msg: msg, line: first.line, col: first.column, sp: SrcSpan { sline: first.line, scol: first.column, eline: last.eline, ecol: last.ecol } })
                     }

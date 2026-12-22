@@ -1596,7 +1596,7 @@ impl Parser {
         // starts a statement with one is a block's first (after `{` or `;`,
         // D315 leaves the line break), which is refused; `{ .A }` on one
         // line is a block's value
-        if k == TokenKind.DOT && (self.pos == 0 || self.toks[self.pos - 1].kind == TokenKind.NEWLINE) { self.fail_at(self.peek(), "a statement can't start with '.': a line that starts with '.' continues the line before it (D315), and a block's first line has none to continue; write 'E.Name' for a variant (D318)") }
+        if k == TokenKind.DOT && (self.pos == 0 || self.toks[self.pos - 1].kind == TokenKind.NEWLINE) { self.fail_at(self.peek(), "a statement can't start with '.': a line that starts with '.' continues the line before it, and a block's first line has none to continue; write 'E.Name' for a variant") }
         return self.assign_or_expr()
     }
 
@@ -3362,7 +3362,7 @@ impl Parser {
 struct StateField { line: int32, col: int32, sp: SrcSpan, name: str, ty: Option<TypeExpr>, init: Expr }
 
 // What `state` outside a view is (D419).
-const STATE_OUTSIDE: str = "'state' declares a view's state, among its members: 'view name(…) { state f = initial … body { … } }' (D419)"
+const STATE_OUTSIDE: str = "'state' declares a view's state, among its members: 'view name(…) { state f = initial … body { … } }'"
 
 // The operator of `action { … }` (D421): `Binary(ACTION_BLOCK, Hole,
 // Lambda([], …, block))`, as a call's trailing block is kept.
@@ -3677,7 +3677,7 @@ impl Parser {
         for h in helpers {
             let sp = SrcSpan { sline: h.line, scol: h.col, eline: h.line, ecol: h.col + 3 }
             if has_name(seen, h.name) {
-                self.note_error(h.line, h.col, sp, format("the helper '{}' has the name of a state field of the view '{}': a helper can't share a state field's name (D420)", h.name, view))
+                self.note_error(h.line, h.col, sp, format("the helper '{}' has the name of a state field of the view '{}': a helper can't share a state field's name", h.name, view))
             } else if has_name(pnames, h.name) {
                 self.note_error(h.line, h.col, sp, format("the helper '{}' has the name of a parameter of the view '{}'", h.name, view))
             } else if h.name == "body" {
@@ -3997,7 +3997,7 @@ impl Parser {
         let v = match self.view {
             Some(x) => x,
             None => {
-                self.fail(d.line, d.column, sp, format("'${}' binds a state field of a view, and this code isn't in a view (D424)", first.lexeme))
+                self.fail(d.line, d.column, sp, format("'${}' binds a state field of a view, and this code isn't in a view", first.lexeme))
                 return self.mk_expr(d.line, d.column, ExprKind.Hole)
             },
         }

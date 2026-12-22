@@ -5383,7 +5383,7 @@ impl Checker {
                 StmtKind.ForS(v, lo, hi, body, it) => StmtKind.ForS(v, lo, hi, self.collect_block(body, list, elem, action)?, it),
                 StmtKind.ReturnS(v, bec) => {
                     let word = if bec { "become" } else { "return" }
-                    if action { return Err(terr_at(st.line, st.col, st.sp, format("an action block can't '{}': its statements run when the action fires, and its 'Action' statements fire after its writes (D421)", word))) }
+                    if action { return Err(terr_at(st.line, st.col, st.sp, format("an action block can't '{}': its statements run when the action fires, and its 'Action' statements fire after its writes", word))) }
                     return Err(terr_at(st.line, st.col, st.sp, format("a collecting block can't '{}': it isn't a function's body, it gives the list", word)))
                 },
                 _ => st.kind,
@@ -5447,7 +5447,7 @@ impl Checker {
                 self.rewrites[e.id] = x
                 return Ok(None)
             }
-            if c.action { return Err(terr_at(x.line, x.col, x.sp, format("a statement of an action block gives a '{}': only an 'Action', which fires after the block's writes, or no value can stand there (D421)", type_name(t)))) }
+            if c.action { return Err(terr_at(x.line, x.col, x.sp, format("a statement of an action block gives a '{}': only an 'Action', which fires after the block's writes, or no value can stand there", type_name(t)))) }
             return Err(terr_at(x.line, x.col, x.sp, format("a statement of a block collecting '{}' gives a '{}': only a '{}', a '{}' or no value can stand there", type_name(lt), type_name(t), type_name(c.elem), type_name(lt))))
         }
         let target = Expr { id: self.fresh_id(), line: x.line, col: x.col, sp: x.sp, kind: ExprKind.Name(c.list) }
@@ -6908,7 +6908,7 @@ impl Checker {
                     // where a function type is expected, the function that builds it (D319)
                     let callee = Expr { id: self.fresh_id(), line: e.line, col: e.col, sp: e.sp, kind: ExprKind.GetField(target, field) }
                     match self.variant_value(e, callee, payload.len(), expected)? { Some(ft) => { return Ok(ft) }, None => {} }
-                    let help = Note { label: "help", msg: "as a value it is the function that builds it where a function type is expected: an argument, an annotated 'let', a field (D319)", line: 0, col: 0, sp: no_span() }
+                    let help = Note { label: "help", msg: "as a value it is the function that builds it where a function type is expected: an argument, an annotated 'let', a field", line: 0, col: 0, sp: no_span() }
                     return Err(with_notes(terr_at(e.line, e.col, e.sp, format("variant '{}.{}' takes {} argument(s); call it like '{}.{}(...)'", enum_name, field, payload.len(), enum_name, field)), [help]))
                 }
                 let ei = self.enum_idx(enum_name)
@@ -9443,7 +9443,7 @@ impl Checker {
                     self.bounds_cur = []
                     self.key_ctx = false
                     let role = view_role(fd.attributes)
-                    if role == "body" || role == "view" { return Err(terr_at(fd.line, fd.col, fd.sp, format("the body of the view '{}' must end with the view it shows (D419)", view_of_decl(fd.attributes)))) }
+                    if role == "body" || role == "view" { return Err(terr_at(fd.line, fd.col, fd.sp, format("the body of the view '{}' must end with the view it shows", view_of_decl(fd.attributes)))) }
                     return Err(terr_at(fd.line, fd.col, fd.sp, format("function '{}' may finish without returning a '{}'", fd.name, opt_type_name(sig.ret))))
                 }
             },
@@ -9742,16 +9742,14 @@ struct Serial {
     table: str,
     table_word: str,
     has_null: bool,
-    // the decision that gave the format its derive
-    decision: str,
 }
 
 fun json_serial() -> Serial {
-    return Serial { name: "Json", method: "json", title: "JSON", table: "Object", table_word: "an object", has_null: true, decision: "D172" }
+    return Serial { name: "Json", method: "json", title: "JSON", table: "Object", table_word: "an object", has_null: true }
 }
 
 fun toml_serial() -> Serial {
-    return Serial { name: "Toml", method: "toml", title: "TOML", table: "Table", table_word: "a table", has_null: false, decision: "D176" }
+    return Serial { name: "Toml", method: "toml", title: "TOML", table: "Table", table_word: "a table", has_null: false }
 }
 
 // The source of the derived impls of `f` (`impl ToJson` and `impl
@@ -10209,7 +10207,7 @@ impl Checker {
     // (D182) or a standard library module's, whose file the program doesn't
     // change, nor is its position one of the program's files (MYLA-507).
     fun record_beside_impl(var self, decl: Decl, name: str, derive: str, full: str, shown: str) -> Result<int32, CheckErr> {
-        let module = if name == "Option" || name == "Result" { "the prelude (D182)" } else { std_module_of(name) }
+        let module = if name == "Option" || name == "Result" { "the prelude" } else { std_module_of(name) }
         if module != "" {
             for d in self.impl_decls {
                 match impl_target_name(d, full) {
@@ -10477,13 +10475,13 @@ impl Checker {
             _ => "",
         }
         if name == "std$net$TcpStream" && trnm == "std$io$Pollable" {
-            return [Note { label: "help", msg: "in a task, read a TCP stream's lines with 'net.line_reader(s)' and 'await r.read_line_async()' (D180)", line: 0, col: 0, sp: no_span() }]
+            return [Note { label: "help", msg: "in a task, read a TCP stream's lines with 'net.line_reader(s)' and 'await r.read_line_async()'", line: 0, col: 0, sp: no_span() }]
         }
         for f in [json_serial(), toml_serial()] {
             match self.serial_prefix(f) {
                 Some(pre) => {
                     if name != "" && (trnm == f"{pre}To{f.name}" || trnm == f"{pre}From{f.name}") {
-                        return [Note { label: "help", msg: f"'#derive({f.name})' on '{name}' gives it 'To{f.name}' and 'From{f.name}' ({f.decision})", line: 0, col: 0, sp: no_span() }]
+                        return [Note { label: "help", msg: f"'#derive({f.name})' on '{name}' gives it 'To{f.name}' and 'From{f.name}'", line: 0, col: 0, sp: no_span() }]
                     }
                 },
                 None => {},
@@ -10930,7 +10928,7 @@ fun exprs_roots(xs: [Expr]) -> [str] {
 // Assigning the state field `n` of a view where it is only read: in its
 // body or helper, or a lambda that isn't an action block (D421).
 fun state_assign_err(at: Expr, n: str) -> CheckErr {
-    return with_notes(terr_at(at.line, at.col, at.sp, format("'{}' is the view's state: it changes only in an action block, whose code runs when the action fires", n)), [Note { label: "help", msg: format("write 'action {{ {} = … }}', or a block after a button or a modifier that takes an action: 'button(\"…\") {{ {} = … }}' (D421)", n, n), line: 0, col: 0, sp: no_span() }])
+    return with_notes(terr_at(at.line, at.col, at.sp, format("'{}' is the view's state: it changes only in an action block, whose code runs when the action fires", n)), [Note { label: "help", msg: format("write 'action {{ {} = … }}', or a block after a button or a modifier that takes an action: 'button(\"…\") {{ {} = … }}'", n, n), line: 0, col: 0, sp: no_span() }])
 }
 
 impl Checker {
@@ -10977,7 +10975,7 @@ impl Checker {
     // An action block assigning `n`, which isn't a state field of its view.
     fun action_assign_err(self, at: Expr, n: str) -> CheckErr {
         if self.state_struct() == "" {
-            return with_notes(terr_at(at.line, at.col, at.sp, format("an action block outside a view has no state to change: '{}' is a variable it captures, a copy of its own", n)), [Note { label: "help", msg: "state a view keeps is a 'state' of a 'view' (D419); a change for the program goes through an action, 'cx.send(…)'", line: 0, col: 0, sp: no_span() }])
+            return with_notes(terr_at(at.line, at.col, at.sp, format("an action block outside a view has no state to change: '{}' is a variable it captures, a copy of its own", n)), [Note { label: "help", msg: "state a view keeps is a 'state' of a 'view'; a change for the program goes through an action, 'cx.send(…)'", line: 0, col: 0, sp: no_span() }])
         }
         return with_notes(terr_at(at.line, at.col, at.sp, format("an action block changes only its view's state, and '{}' isn't a state field of the view: the block holds a copy of it", n)), [Note { label: "help", msg: format("to keep '{}' between events, make it a 'state' of the view; a change for the program goes through an action, 'cx.send(…)'", n), line: 0, col: 0, sp: no_span() }])
     }
@@ -11043,7 +11041,7 @@ impl Checker {
                     ok = false
                     var at = Field { line: decl.line, col: decl.col, sp: decl.sp, name: fd.name, ty: TypeExpr { id: 0, line: 0, col: 0, sp: no_span(), kind: TypeKind.TRef("", []) }, is_priv: false }
                     for w in written { if w.name == fd.name { at = w } }
-                    self.record(with_notes(terr_at(at.line, at.col, at.sp, format("the state '{}' of the view '{}' has type '{}', which a view can't keep: a state's type must be ToJson and FromJson, as a slot's is (D426){}", fd.name, view, type_name(fd.ty), serial_note(json_serial(), fd.ty))), [Note { label: "help", msg: "'#derive(Json)' on a struct or enum gives it both; a function or a tuple has no JSON form", line: 0, col: 0, sp: no_span() }]))?
+                    self.record(with_notes(terr_at(at.line, at.col, at.sp, format("the state '{}' of the view '{}' has type '{}', which a view can't keep: a state's type must be ToJson and FromJson{}", fd.name, view, type_name(fd.ty), serial_note(json_serial(), fd.ty))), [Note { label: "help", msg: "'#derive(Json)' on a struct or enum gives it both; a function or a tuple has no JSON form", line: 0, col: 0, sp: no_span() }]))?
                 }
                 fields.push((fd.name, fd.ty))
             }
@@ -11885,7 +11883,7 @@ impl Checker {
             }
             if attr.name != "test" { return Err(terr_at(attr.line, attr.col, attr.sp, format("attribute '#{}' can't be applied to a method (a method takes only '#test', '#allow' and '#track_caller')", attr.name))) }
             if self.actors.contains(key) { return Err(terr_at(attr.line, attr.col, attr.sp, "'#test' can't run an actor method (its receiver is an actor, not a value)")) }
-            if fd.is_async { return Err(terr_at(attr.line, attr.col, attr.sp, "'#test' can't run an async method (test it through an async test function, D162)")) }
+            if fd.is_async { return Err(terr_at(attr.line, attr.col, attr.sp, "'#test' can't run an async method (call it in an 'async fun' that is a '#test')")) }
             if fd.type_params.len() > 0 { return Err(terr_at(attr.line, attr.col, attr.sp, "attribute '#test' cannot be applied to a generic method (it has no single concrete instantiation)")) }
             self.check_test_attr(fd, attr)?
         }
@@ -12369,7 +12367,7 @@ impl Checker {
         if self.in_std() || self.primitives { return }
         for i in lone_minus(stmts) {
             let s = stmts[i]
-            self.warnings.push(CheckErr { line: s.line, col: s.col, sp: s.sp, msg: "a line that starts with '-' is a statement of its own: the line before doesn't go on, and this value is dropped (D315)", decl: self.cur_decl, notes: [Note { label: "help", msg: "to subtract it, put the '-' at the end of the line before", line: 0, col: 0, sp: no_span() }] })
+            self.warnings.push(CheckErr { line: s.line, col: s.col, sp: s.sp, msg: "a line that starts with '-' is a statement of its own: the line before doesn't go on, and this value is dropped", decl: self.cur_decl, notes: [Note { label: "help", msg: "to subtract it, put the '-' at the end of the line before", line: 0, col: 0, sp: no_span() }] })
         }
     }
 
@@ -15139,12 +15137,12 @@ impl Reads {
 
 // A builtin that is a method called as a function (`push(xs, v)`): its
 // function form went (D103, MYLA-221); the error names the method.
-#test(expr_of("push"), "push")[CheckErr { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 5 }, msg: "'push' is a method: call it as 'x.push(…)'", decl: -1, notes: [Note { label: "help", msg: "`scripts/to_methods.py FILE` rewrites a file's calls", line: 0, col: 0, sp: no_span() }] }]
-#test(expr_of("len"), "len")[CheckErr { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 4 }, msg: "'len' is a method: call it as 'x.len()'", decl: -1, notes: [Note { label: "help", msg: "`scripts/to_methods.py FILE` rewrites a file's calls", line: 0, col: 0, sp: no_span() }] }] // a method of the receiver alone
+#test(expr_of("push"), "push")[CheckErr { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 5 }, msg: "'push' is a method: call it as 'x.push(…)'", decl: -1, notes: [Note { label: "help", msg: "the first argument goes before the dot: 'push(xs, v)' is written 'xs.push(v)'", line: 0, col: 0, sp: no_span() }] }]
+#test(expr_of("len"), "len")[CheckErr { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 4 }, msg: "'len' is a method: call it as 'x.len()'", decl: -1, notes: [Note { label: "help", msg: "the first argument goes before the dot: 'push(xs, v)' is written 'xs.push(v)'", line: 0, col: 0, sp: no_span() }] }] // a method of the receiver alone
 fun function_form(at: Expr, name: str) -> CheckErr {
     var msg = format("'{}' is a method: call it as 'x.{}(…)'", name, name)
     if is_receiver_only_method(name) { msg = format("'{}' is a method: call it as 'x.{}()'", name, name) }
-    return with_notes(terr_at(at.line, at.col, at.sp, msg), [Note { label: "help", msg: "`scripts/to_methods.py FILE` rewrites a file's calls", line: 0, col: 0, sp: no_span() }])
+    return with_notes(terr_at(at.line, at.col, at.sp, msg), [Note { label: "help", msg: "the first argument goes before the dot: 'push(xs, v)' is written 'xs.push(v)'", line: 0, col: 0, sp: no_span() }])
 }
 
 // The error for a builtin method called with other than its `n` arguments

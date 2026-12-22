@@ -438,7 +438,7 @@ SUPERSEDED: dict[str, str] = {
     "match_arm_without_value": "err 4 14 4:14-4:15 type: match arms have incompatible types '()' and 'int32'",
     "unit_test_46": "err 8 14 8:14-8:15 type: match arms have incompatible types '()' and 'int32'",
     # D162: an async function takes cases; an async method still doesn't
-    "unit_test_165": "err 5 5 5:5-5:25 type: '#test' can't run an async method (test it through an async test function, D162)",
+    "unit_test_165": "err 5 5 5:5-5:25 type: '#test' can't run an async method (call it in an 'async fun' that is a '#test')",
     # D161: a method takes '#allow' too
     "unit_test_164": "err 5 5 5:5-5:10 type: attribute '#main' can't be applied to a method (a method takes only '#test', '#allow' and '#track_caller')",
     # D163 (MYLA-313): map keys are the Eq + Hash types; tuples and lists are Eq (and Hash) when
@@ -452,7 +452,7 @@ SUPERSEDED: dict[str, str] = {
     # D319 (MYLA-991): the message has a help note
     "variant_needs_arguments": ("err 4 14 4:13-4:16 type: variant 'E.A' takes 1 argument(s); call it like 'E.A(...)'\n"
                                 "help - - -: as a value it is the function that builds it where a function type is "
-                                "expected: an argument, an annotated 'let', a field (D319)"),
+                                "expected: an argument, an annotated 'let', a field"),
     "unit_test_144": "err 1 9 1:9-1:12 type: cannot derive 'Ord': only 'Eq', 'Hash', 'Json' and 'Toml' are derivable",
     "unit_test_156": "ok",
     # MYLA-379: a generic type derives `Eq` (its impl bounded by `T: Eq`)

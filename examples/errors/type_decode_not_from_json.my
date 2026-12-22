@@ -1,5 +1,5 @@
 //~ type error: type 'Point' does not satisfy the bound 'T: FromJson' required by 'decode'
-//~ help: '#derive(Json)' on 'Point' gives it 'ToJson' and 'FromJson' (D172)
+//~ help: '#derive(Json)' on 'Point' gives it 'ToJson' and 'FromJson'
 // `json.decode<T>` needs `T: FromJson`; the help names the derive (D172).
 import std.json as json
 
