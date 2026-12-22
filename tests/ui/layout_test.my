@@ -183,3 +183,27 @@ fun a_label_of_one_word_is_never_broken() {
     let p = text("a Labels").frame(width: 20, alignment: .TopLeading)
     test.expect(layout_of(p, 20, 100, e)[0].rect.height > 17.0 * 2.0)
 }
+
+// A row with room for its labels keeps each on its line: the padded one
+// here (a button's) can shrink less, so it chose first, but was offered half
+// the row, less than its line, and wrapped though the row was as wide as
+// both.
+#test
+fun a_label_does_not_wrap_where_its_row_has_room() {
+    let e = with_font()
+    let padded = () => text("Hello world").padding(h: 20)
+    let plain = () => text("Hello world x").line_limit(1)
+    let row = () => hstack(spacing: 0) {
+        padded()
+        plain()
+    }
+    let one = layout_of(padded(), 400, 100, e)[0].rect.width
+    let other = layout_of(plain(), 400, 100, e)[0].rect.width
+    let there = layout_of(row(), (one + other) as int, 40, e)
+    test.expect_eq(there[1].rect.width, one)
+    test.expect_eq(there[1].rect.height, 17.0)
+    test.expect_eq(there[2].rect.width, other)
+    // without the room the shares are as before: it wraps
+    let less = layout_of(row(), (one + other) as int - 10, 40, e)
+    test.expect(less[1].rect.height > 17.0)
+}
