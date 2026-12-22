@@ -345,6 +345,7 @@ EXPECTED = {
     "ui_converter.my": "100 °C = 212 °F, 1 pictures\n",
     "ui_settings.my": "Ada: dark, notifications on, sounds on at 40 %, text 15 pt, 1 pictures\n",
     "ui_timer.my": "1 s, 0:00.0 left, running false\n",
+    "ui_title_bar.my": "maximize\nmove\ntrue\n",
     "ui_notes.my": "Welcome, Ideas, Groceries; 3 saved in 1 write, 0 unsaved\n",
 }
 

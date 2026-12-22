@@ -905,6 +905,16 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
         self.look_dirty = true
     }
 
+    // The window `win` asked for what the title bar, the edges and the
+    // program's actions want of it; the window again.
+    async fun ask_window(var self, win: Window) -> Window {
+        var w = win
+        for r in await self.ui.frame.taken() {
+            w.request(r)
+        }
+        return w
+    }
+
     // The window's title changed.
     priv fun titled(var self, t: str) {
         self.ui.frame.title = t
@@ -1127,9 +1137,7 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
             }
         }
         // what the title bar and the program's actions ask of the window
-        for r in await rt.ui.frame.taken() {
-            w.request(r)
-        }
+        w = await rt.ask_window(w)
         if let Some(title) = rt.title {
             let t = title(rt.model)
             if t != w.title() {

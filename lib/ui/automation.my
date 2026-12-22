@@ -705,13 +705,20 @@ fun hello_answer(k: float, w: Window) -> str {
 }
 
 // A window as `hello` and `windows` give it: its number (lib/ui has one
-// window a run: 0), title, size in points, scale, whether it is headless.
+// window a run: 0), title, size in points, scale, whether it is headless;
+// one without the system's frame also its state and, headless, what its
+// title bar asked of it.
 fun window_json(k: float, w: Window) -> Json {
     let (pw, ph) = w.size()
-    return json.obj([("id", Json.Int(0i64)), ("title", json.text(w.title())),
-                     ("width", Json.Int((((pw as float) / k) as int) as int64)),
-                     ("height", Json.Int((((ph as float) / k) as int) as int64)), ("scale", Json.Float(k)),
-                     ("headless", Json.Bool(w.is_headless()))])
+    var fields = [("id", Json.Int(0i64)), ("title", json.text(w.title())),
+                  ("width", Json.Int((((pw as float) / k) as int) as int64)),
+                  ("height", Json.Int((((ph as float) / k) as int) as int64)), ("scale", Json.Float(k)),
+                  ("headless", Json.Bool(w.is_headless()))]
+    if !w.state().framed {
+        fields.push(("state", json.text(f"{Event.State(w.state())}")))
+        fields.push(("requests", json.arr(w.requested().map((r) => json.text(f"{r}")))))
+    }
+    return json.obj(fields)
 }
 
 // The frame that follows, painted and shown when anything changed; the
@@ -720,6 +727,7 @@ async fun painted<S: Model<M, D>, M, D>(start: Served<S, M, D>, g: Group<()>) ->
     var st = start
     let n = await st.rt.drain()
     await st.rt.start_jobs(g)
+    st.win = await st.rt.ask_window(st.win)
     st.rt.tick(st.win.now())
     if st.rt.dirty() {
         let (img, rs) = st.rt.frame()

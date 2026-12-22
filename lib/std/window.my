@@ -165,6 +165,35 @@ pub enum WindowRequest {
     Menu(int, int)
 }
 
+impl Format for WindowEdge {
+    fun format(self, spec: str) -> str {
+        return match self {
+            TopLeft => "top-left"
+            Top => "top"
+            TopRight => "top-right"
+            Right => "right"
+            BottomRight => "bottom-right"
+            Bottom => "bottom"
+            BottomLeft => "bottom-left"
+            Left => "left"
+        }
+    }
+}
+
+impl Format for WindowRequest {
+    fun format(self, spec: str) -> str {
+        return match self {
+            Move => "move"
+            Resize(edge) => f"resize {edge}"
+            Minimize => "minimize"
+            Maximize => "maximize"
+            Restore => "restore"
+            Close => "close"
+            Menu(x, y) => f"menu {x} {y}"
+        }
+    }
+}
+
 // What a part of a window without the system's frame is to the system, for
 // `Window.set_parts`.
 #derive(Eq, Hash)

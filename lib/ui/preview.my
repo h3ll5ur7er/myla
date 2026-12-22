@@ -29,6 +29,7 @@ from .paint import painter_for
 from .layout import NEVER
 from .events import Semantic, semantics, semantics_of, slot_around, view_slot_around
 from .local import state_path, json_with
+from .titlebar import TitleBar, BarPlan, bar_plan, system_bar
 from .by import Query, matches
 from std.json import Json, ToJson
 import std.io as io
@@ -103,16 +104,16 @@ pub struct Preview {
 
 // The preview of `model` with `deps`: the whole app loop runs in it, and
 // its controls work.
-pub fun preview<S: Model<M, D>, M, D>(model: S, deps: D) -> Preview {
+pub fun preview<S: Model<M, D>, M, D>(model: S, deps: D, title_bar: TitleBar = TitleBar.System) -> Preview {
     let first: [M] = []
-    return preview_with(model, deps, first)
+    return preview_with(model, deps, first, title_bar: title_bar)
 }
 
 // `preview`, the messages `first` applied before the first frame (a job a
 // model starts at once: a ticking clock).
-pub fun preview_with<S: Model<M, D>, M, D>(model: S, deps: D, first: [M]) -> Preview {
+pub fun preview_with<S: Model<M, D>, M, D>(model: S, deps: D, first: [M], title_bar: TitleBar = TitleBar.System) -> Preview {
     return Preview { theme: None, locale: None, width: 0, height: 0, scale: 0.0, slots: [], run: async (s: Session, slots: [SlotStart]) => {
-        await serve_slots<S, M, D>(model, deps, first, slots, s)
+        await serve_slots<S, M, D>(model, deps, first, slots, s, bar: bar_plan(title_bar))
     } }
 }
 
@@ -253,10 +254,10 @@ pub async fun serve_model<S: Model<M, D>, M, D>(model: S, deps: D, first: [M], s
 }
 
 // `serve_model`, the slots `slots` started after the messages `first`.
-pub async fun serve_slots<S: Model<M, D>, M, D>(model: S, deps: D, first: [M], slots: [SlotStart], s: Session) {
+pub async fun serve_slots<S: Model<M, D>, M, D>(model: S, deps: D, first: [M], slots: [SlotStart], s: Session, bar: BarPlan = system_bar()) {
     let px = pixels(s.width, s.scale)
     let py = pixels(s.height, s.scale)
-    var w = window.headless(px, py, s.scale)
+    var w = window.headless(px, py, s.scale, framed: !bar.own)
     // the frame clock is real time from the start (a caret blinks, a
     // progress bar moves)
     let t0 = time.now_ns()
@@ -267,6 +268,7 @@ pub async fun serve_slots<S: Model<M, D>, M, D>(model: S, deps: D, first: [M], s
     }
     // the window's first event, its size, is the runtime's already
     let sized = await w.next_event()
+    rt.frame_of(w, bar)
     // every post to the inbox wakes the loop as the host's commands do
     rt.cx.waker = Some(Waker { n: s.bell })
     for m in first {
@@ -380,6 +382,14 @@ async fun preview_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Windo
         }
         let n = await rt.drain()
         await rt.start_jobs(g)
+        // the title bar's requests and what the window says to them (a
+        // preview has nothing to close: the button does nothing)
+        w = await rt.ask_window(w)
+        while let Some(e) = await w.next_event() {
+            if let State(_) = e {
+                await rt.event(e)
+            }
+        }
         rt.tick(w.now())
         if rt.dirty() {
             let (img, rs) = rt.frame()

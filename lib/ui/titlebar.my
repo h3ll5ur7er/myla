@@ -252,23 +252,23 @@ pub fun bar_plan(t: TitleBar) -> BarPlan {
     }
 }
 
-// The body `v` as the window shows it: below the library's bar, which takes
-// what `v` sets for everything inside (a theme, a language, a style), and
-// with a line around it where nobody else draws one (`line`; its room is
-// always there, so that a window maximised keeps its elements).
+// The body `v` as the window shows it: below the library's bar, with a line
+// around both where nobody else draws one (`line`; its room is always
+// there, so that a window maximised keeps its elements). What `v` sets for
+// everything inside (a theme, a language, a style) holds for these too.
 pub fun framed_body(v: View, make: Option<() -> View>, line: bool) -> View {
-    var inside = v.fill()
-    if let Some(f) = make {
-        var bar = f()
-        for m in v.mods {
-            match m {
-                SetTheme(_) | Locale(_) | Messages(_, _) | Style(_) | SetFont(_) | Environment(_, _) => { bar.mods.push(m) }
-                _ => {}
-            }
-        }
-        inside = vstack(spacing: 0, children: [bar, inside])
+    let inside = match make {
+        Some(bar) => vstack(spacing: 0, children: [bar(), v.fill()])
+        None => v.fill()
     }
-    return zstack(children: [inside]).border(if line { Color.Border } else { Color.Clear })
+    var out = zstack(children: [inside]).border(if line { Color.Border } else { Color.Clear })
+    for m in v.mods {
+        match m {
+            SetTheme(_) | Locale(_) | Messages(_, _) | Style(_) | SetFont(_) | Environment(_, _) => { out.mods.push(m) }
+            _ => {}
+        }
+    }
+    return out
 }
 
 // How near its edge the pointer resizes a window, and how far from a corner

@@ -153,9 +153,7 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
         if self.served {
             return
         }
-        for r in await self.rt.ui.frame.taken() {
-            self.win.request(r)
-        }
+        self.win = await self.rt.ask_window(self.win)
         while let Some(e) = await self.win.next_event() {
             if let State(_) = e {
                 await self.rt.event(e)
