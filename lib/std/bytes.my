@@ -717,11 +717,11 @@ pub struct MsbBitReader {
     next: int,      // the next byte to load
     acc: uint64,    // the bytes loaded, the last in the low 8 bits
     n: int,         // the low `n` bits of `acc` (at most 63) are loaded and not read
-    jpeg: bool,
-    end: int,       // the data ends at `end`: `data.len()`, or a marker
-    extra: int,     // bytes from `next` to `end` that are no data (stuffing)
-    mark: int,      // the marker at `end` (its second byte), or -1
-    mark_pos: int,  // where it is (its 0xFF before the code), or `data.len()`
+    priv jpeg: bool,
+    priv end: int,       // the data ends at `end`: `data.len()`, or a marker
+    priv extra: int,     // bytes from `next` to `end` that are no data (stuffing)
+    priv mark: int,      // the marker at `end` (its second byte), or -1
+    priv mark_pos: int,  // where it is (its 0xFF before the code), or `data.len()`
 }
 
 // `start` moved into `0..data.len()`.
@@ -759,7 +759,7 @@ impl MsbBitReader {
     // JPEG: the end of the segment from `next` on, its marker, and the bytes
     // in it that are no data: each 0x00 after a 0xFF, and fill bytes 0xFF
     // before it. A 0xFF (or a run of them) at the very end is no data either.
-    fun find_end(var self) {
+    priv fun find_end(var self) {
         let d = self.data
         let len = d.len()
         var i = self.next
@@ -1051,8 +1051,8 @@ pub struct MsbBitWriter {
     out: [uint8],
     acc: uint64,    // the low `n` bits are written and not yet a byte
     n: int,
-    jpeg: bool,
-    total: int64,   // the bits written, padding included
+    priv jpeg: bool,
+    priv total: int64,   // the bits written, padding included
 }
 
 #test()[MsbBitWriter { out: [], acc: 0u64, n: 0, jpeg: false, total: 0i64 }]
@@ -1125,7 +1125,7 @@ pub struct LsbBitWriter {
     out: [uint8],
     acc: uint64,    // the low `n` bits are written and not yet a byte; the rest 0
     n: int,
-    total: int64,
+    priv total: int64,
 }
 
 #test()[LsbBitWriter { out: [], acc: 0u64, n: 0, total: 0i64 }]

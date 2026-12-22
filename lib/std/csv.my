@@ -352,20 +352,20 @@ const CHUNK: int = 65536
 // `Iterator` of `Result<[str], CsvError>`: `Ok` for each record, one `Err`
 // if the text is broken or the stream fails, then nothing.
 pub struct CsvStreamReader<R> {
-    src: [R],            // the stream, as `std.io`'s `Buffered` keeps it
-    rd: Reader,          // the bytes read and not yet used, from rd.i on
-    eof: bool,           // the stream has ended
-    done: bool,          // the end, or an error, given
-    first: int,          // the first read's size
-    chunk: int,          // the next read's size
-    io: Option<IoError>,
+    priv src: [R],            // the stream, as `std.io`'s `Buffered` keeps it
+    priv rd: Reader,          // the bytes read and not yet used, from rd.i on
+    priv eof: bool,           // the stream has ended
+    priv done: bool,          // the end, or an error, given
+    priv first: int,          // the first read's size
+    priv chunk: int,          // the next read's size
+    priv io: Option<IoError>,
     // a record that reaches the end of rd's bytes waits for more: the bytes
     // read since are gathered in `more`, and `scan` says, from them alone,
     // whether the record has ended in them (M17)
-    waiting: bool,
-    more: StringBuilder,
-    scan: int,
-    tries: int64,        // how many times a record was read (for the tests)
+    priv waiting: bool,
+    priv more: StringBuilder,
+    priv scan: int,
+    priv tries: int64,        // how many times a record was read (for the tests)
 }
 
 // A reader of the records the stream `r` holds.
@@ -481,7 +481,7 @@ impl<R: Read> CsvStreamReader<R> {
     }
 
     // The bytes a waiting record gathered, after the reader's.
-    fun take_more(var self) {
+    priv fun take_more(var self) {
         self.rd.refill(self.more.build())
         self.more = StringBuilder()
         self.waiting = false
@@ -493,7 +493,7 @@ impl<R: Read> CsvStreamReader<R> {
     }
 
     // The next chunk of the stream after the bytes not yet used.
-    fun fill(var self) -> Result<(), CsvError> {
+    priv fun fill(var self) -> Result<(), CsvError> {
         var r = self.src.pop()
         let got = r.read(self.chunk)
         self.src.push(r)

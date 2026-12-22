@@ -57,11 +57,9 @@ pub fun with_mirror(bs: [(async (AccessPort) -> (), bool)], w: Window) -> [(asyn
     }
 }
 
-// The mirror's bridge. (Its body is a block: MYLA-1600.)
+// The mirror's bridge.
 fun mirror_bridge(m: page.Mirror) -> async (AccessPort) -> () {
-    return async (port: AccessPort) => {
-        await keep(m, port)
-    }
+    return async (port: AccessPort) => await keep(m, port)
 }
 
 // Each update copied into the page, while the actions taken there go to

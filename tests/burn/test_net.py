@@ -37,6 +37,7 @@ from ._native import (BUILD_TARGET,
     TEST_TARGET,
     Program,
     build_and_run_full,
+    forging_std,
     linux_only,
     native_build,
     run_argv,
@@ -674,7 +675,7 @@ Other(9)
 # D181 (the 2026-11-09 review's M13): a copy of a closed stream, listener or
 # UDP socket, and one built by hand, reach nothing; before, the copy wrote
 # into and closed whichever socket got the descriptor next
-STALE = PRELUDE + """fun said(r: Result<int, IoError>) -> str {
+STALE = "import std.forge as forge\n" + PRELUDE + """fun said(r: Result<int, IoError>) -> str {
     return match r {
         Ok(n) => f"Ok({n})"
         Err(e) => cause(e)
@@ -724,9 +725,9 @@ fun main() {
         Err(e) => print(f"b's server end read: {cause(e)}")
     }
     // a stream, a listener and a UDP socket built by hand
-    var forged = TcpStream { handle: 4, read_ms: -1, write_ms: -1 }
+    var forged = forge.stream(4)
     print(f"forged write: {said(forged.write(bytes.from_str("x")))}")
-    var forged_l = TcpListener { handle: 3, timeout_ms: 10 }
+    var forged_l = forge.listener(3)
     match forged_l.accept() {
         Ok(s) => print("accepted")
         Err(e) => print(f"forged accept: {cause(e)}")
@@ -1268,7 +1269,8 @@ class Tcp(unittest.TestCase):
                         self.assertEqual((out, err, proc.returncode), ("late\n", "", 0))
 
     def test_a_closed_or_made_up_handle_reaches_nothing(self):
-        self.assertEqual(run_both(STALE), (STALE_OUT, "", 0))
+        with forging_std():
+            self.assertEqual(run_both(STALE), (STALE_OUT, "", 0))
 
     def test_a_listener_and_a_client_in_two_programs(self):
         # each side interpreted and built, against the other's two forms

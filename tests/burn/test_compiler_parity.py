@@ -10,7 +10,7 @@ import unittest
 from tests.burn._targets import program_excuse
 from tests.burn._tools import STDLIB_ROOT, peak_memory, selfhost_tool
 from tests.burn._native import (CAN_BUILD_NATIVE, HOST_TARGET, SKIP_REASON, TEST_TARGET, Program, build_and_run, build_and_run_full, interpret,
-                                native_build, run_argv, run_file_both_now, selfhost_run, shown, write_program)
+                                native_build, run_argv, run_file_both_now, selfhost_run, shown, wine_run, write_program)
 
 PROGRAMS = {
     # H13 (MYLA-792, MYLA-715): a constant made of an imported constant, or of
@@ -11153,6 +11153,67 @@ fun main() {
 }
 """
 
+UNIT_ASYNC_LAMBDAS = """import std.task as task
+
+struct P {
+    name: str,
+    ch: task.Channel<int>,
+}
+
+async fun show(p: P) {
+    let sent = await p.ch.send(3)
+    print(p.name)
+}
+
+async fun count(n: int) {
+    print(n)
+}
+
+fun note(n: int) {
+    print(n)
+}
+
+async fun double(n: int) -> int {
+    return n * 2
+}
+
+// a function value and a struct captured
+fun wrap(f: async (P) -> (), x: P) -> async () -> () {
+    return async () => await f(x)
+}
+
+// the result a type parameter, `()` at one use
+fun later<T>(f: async () -> T) -> async () -> T {
+    return async () => await f()
+}
+
+#main
+async fun main() {
+    let p = P { name: "shown", ch: task.unbounded() }
+    let b = wrap(show, p)
+    await b()
+    let c: async () -> () = async () => await count(1)
+    await c()
+    let d: async (int) -> () = async (n: int) => await count(n + 1)
+    await d(1)
+    let e = later(c)
+    await e()
+    let f = later(async () => await double(4))
+    print(await f())
+    let g: async () -> () = async () => note(5)
+    await g()
+    let h: async () -> () = async () => await task.sleep(1)
+    await h()
+    let done = await task.group(async (g: task.Group<()>) => {
+        let id = await g.spawn(async () => await count(6))
+        return 0
+    })
+    async let k = c()
+    await k
+    print(done)
+}
+"""
+
 TRAIT_FUNCTIONS_ZERO = """// the trait, its impl for a built-in type and generic code over it (D172)
 pub trait Zero {
     fun zero() -> Self
@@ -11451,6 +11512,32 @@ class TestCompilerParity(unittest.TestCase):
                                     capture_output=True, text=True, timeout=600)
             self.assertEqual((tested.stdout, tested.returncode), ("PASS  start #1\n\n1/1 passed.\n", 0), tested.stderr)
 
+    def test_the_entry_module_s_main_called_past_a_local_named_main(self):
+        # MYLA-1554: the entry point too (it kept its name, and the call met
+        # the local: `cannot call a value of type 'int32'`): a `main` the
+        # loader qualifies is marked `#main`. It is still no case of its own
+        # for `myla test`, and still entered once
+        for main_attr in ("", "#main\n"):
+            with self.subTest(main_attr=main_attr), tempfile.TemporaryDirectory() as tmp:
+                write_program(tmp, "import .a as a\n\n"
+                                   "pub fun again(main: int) {\n    print(main)\n"
+                                   "    if main == 0 {\n        a.main()\n    }\n}\n", "b.my")
+                main = write_program(tmp, "import .b as b\n\n#test()[1]\npub fun one() -> int {\n    return 1\n}\n\n"
+                                          "#test()[2]\nfun called() -> int {\n    b.again(0)\n    return 2\n}\n\n"
+                                          + main_attr + "pub fun main() {\n    print(one())\n    b.again(one())\n}\n", "a.my")
+                self.assertEqual(run_file_both_now(main), ("1\n1\n", "", 0))
+                tested = subprocess.run([selfhost_tool("main"), "test", main, "--stdlib", STDLIB_ROOT],
+                                        capture_output=True, text=True, timeout=600)
+                self.assertEqual((tested.stdout, tested.returncode), ("PASS  one #1\nPASS  called #1\n\n2/2 passed.\n", 0), tested.stderr)
+
+    def test_an_expression_bodied_async_lambda_without_a_result(self):
+        # MYLA-1600, MYLA-1616: `async () => await f(x)` of a unit `f` was the
+        # internal error "a function used as a value" where tasks take turns:
+        # its body became `return <the await>`, which has no value
+        with tempfile.TemporaryDirectory() as tmp:
+            main = write_program(tmp, UNIT_ASYNC_LAMBDAS)
+            self.assertEqual(run_file_both_now(main), ("shown\n1\n2\n1\n8\n5\n6\n1\n0\n", "", 0))
+
     def test_json_derive_across_modules(self):
         # D172 (MYLA-385): `#derive(Json)` in a module whose names the loader
         # qualifies (`geo$Point`), its types fields of a derived struct in
@@ -11676,7 +11763,7 @@ class TestCompilerParity(unittest.TestCase):
         # others under their emulator; None: built only (x86-64 Linux's has
         # none, on a Windows or aarch64 host)
         runners = {"x86_64-linux": None, "aarch64-linux": ["qemu-aarch64"],
-                   "wasm32-wasi": ["node", os.path.join(root, "tools", "wasm", "run.mjs")], "x86_64-windows": ["wine"]}
+                   "wasm32-wasi": ["node", os.path.join(root, "tools", "wasm", "run.mjs")], "x86_64-windows": wine_run() or ["wine"]}
         if HOST_TARGET in runners:
             runners[HOST_TARGET] = []
         tools = {"x86_64-linux": ["as", "ld"], "aarch64-linux": ["clang", "ld.lld"], "wasm32-wasi": ["clang", "wasm-ld"],

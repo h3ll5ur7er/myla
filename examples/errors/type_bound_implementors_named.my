@@ -1,0 +1,28 @@
+//~ type error: type 'int32' does not satisfy the bound 'L: Labelled' required by 'text': 'Labelled' is implemented for 'str' and 'Message'
+//~ span: text(count)
+//~ help: write it as text, in an f-string: f"{count}"
+// A bound's error names the types that implement its trait when they are few
+// (MYLA-1700), and how to make a str of the argument where a str is one.
+struct Message { key: str }
+
+trait Labelled {
+    fun label(self) -> str
+}
+
+impl Labelled for str {
+    fun label(self) -> str { return self }
+}
+
+impl Labelled for Message {
+    fun label(self) -> str { return self.key }
+}
+
+fun text<L: Labelled>(label: L) -> str {
+    return label.label()
+}
+
+fun main() {
+    let count = 5
+    print(text("clicks"))
+    print(text(count))
+}

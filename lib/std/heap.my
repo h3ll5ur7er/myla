@@ -22,9 +22,9 @@
 
 pub struct Heap<T> {
     // The heap: each element comes before its children, at 2i + 1 and 2i + 2
-    items: [T],
+    priv items: [T],
     // Whether the greatest comes first
-    max: bool,
+    priv max: bool,
 }
 
 // An empty heap that gives the least value first.
@@ -142,7 +142,7 @@ impl<T: Ord> Heap<T> {
     // the element at `i` may be out of place: moves the children that come
     // before it up, then puts it in the hole they leave. The heap's own step,
     // which `pop` and `of` take.
-    fun sift_down(var self, i: int, n: int) {
+    priv fun sift_down(var self, i: int, n: int) {
         let x = self.items[i]
         let max = self.max
         // A hole from `half` on has no child: compared so, `2 * hole + 1`
@@ -175,7 +175,7 @@ impl<T: Ord> Heap<T> {
 // A heap's elements one at a time, in `pop`'s order: a copy of the heap
 // that each step pops. A copy of the iterator keeps its own position.
 pub struct HeapIter<T> {
-    h: Heap<T>,
+    priv h: Heap<T>,
 }
 
 impl<T: Ord> Iterator<T> for HeapIter<T> {
@@ -188,9 +188,9 @@ impl<T: Ord> Iterator<T> for HeapIter<T> {
 // priority come out in no set order.
 pub struct KeyedHeap<T> {
     // The priorities, a heap
-    prio: [int64],
+    priv prio: [int64],
     // The value of each priority
-    vals: [T],
+    priv vals: [T],
 }
 
 // An empty keyed heap.

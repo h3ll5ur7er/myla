@@ -949,13 +949,9 @@ pub fun frame_colors_of(t: Theme) -> FrameColors {
     return FrameColors { dark: lum(bg) < lum(fg), caption: Some(t.color(Color.Surface)), text: Some(fg), border: Some(t.color(Color.Border)) }
 }
 
-// The task of the bridge `f` with its port. (Its body is a block: an
-// expression-bodied `async () => await f(port)` with a struct argument
-// isn't lowered natively, MYLA-1600.)
+// The task of the bridge `f` with its port.
 fun bridge_task(f: async (AccessPort) -> (), port: AccessPort) -> async () -> () {
-    return async () => {
-        await f(port)
-    }
+    return async () => await f(port)
 }
 
 // The UI task's loop in the group `g`.

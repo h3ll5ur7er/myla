@@ -1,0 +1,7 @@
+(struct "Numbers" [(field "n" (tref "int" []))] [] [] false)
+(struct "Words" [(field "w" (tref "str" []))] [] [] false)
+(trait "Source" [(fun "next" [] (tref "T" []) nil [] [] "self" false)] [(tp "T" [])] false)
+(impl (tref "Numbers" []) [(fun "next" [] (tref "int" []) (block [(return (getfield (name "self") "n"))]) [] [] "self" false)] [] "Source" [(tref "int" [])])
+(impl (tref "Words" []) [(fun "next" [] (tref "str" []) (block [(return (getfield (name "self") "w"))]) [] [] "self" false)] [] "Source" [(tref "str" [])])
+(fun "first" [(param "s" (tref "S" []))] (tref "T" []) (block [(return (call (getfield (name "s") "next") []))]) [] [(tp "S" [(bound "Source" [(tref "T" [])])]) (tp "T" [])] nil false)
+(fun "main" [] nil (block [(exprstmt (call (name "print") [(call (name "first") [(structlit "Numbers" [(finit "n" (int 1 nil false))])])])) (exprstmt (call (name "print") [(call (name "first") [(bool true)])]))]) [] [] nil false)

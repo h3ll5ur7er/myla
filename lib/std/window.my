@@ -780,19 +780,19 @@ enum Backend {
 // A window: made by `open` or `headless`, owned by the program. A copy
 // keeps its own size, events and picture: keep one.
 pub struct Window {
-    backend: Backend,
-    width: int,
-    height: int,
-    scale: float,
-    title: str,
-    frame_wanted: bool,
-    clock: Clock,
-    closed: bool,
-    wakes: Option<Wakes>,
+    priv backend: Backend,
+    priv width: int,
+    priv height: int,
+    priv scale: float,
+    priv title: str,
+    priv frame_wanted: bool,
+    priv clock: Clock,
+    priv closed: bool,
+    priv wakes: Option<Wakes>,
     // the pointer's shape asked for, and the frame's colours (MYLA-1043,
     // MYLA-1432)
-    cursor: Cursor,
-    colors: FrameColors,
+    priv cursor: Cursor,
+    priv colors: FrameColors,
 }
 
 // A picture of `w` by `h` RGBA pixels, white.
@@ -1591,7 +1591,7 @@ impl Window {
     // then the window looks afresh from now on. Wakes that come between the
     // look and the new listener are in this one `Wake` (they happened
     // before it is given, so their messages are there to be read).
-    fun woken(var self) -> bool {
+    priv fun woken(var self) -> bool {
         match self.wakes {
             Some(k) => {
                 if k.seen.notified() {
@@ -1607,7 +1607,7 @@ impl Window {
     // The waker's notifier and a listener of it taken now, before the
     // window looks for its events: a wake after this ends the wait that
     // follows at once (the lost wake-up). `None` without a waker.
-    fun bell(self) -> Option<Wakes> {
+    priv fun bell(self) -> Option<Wakes> {
         return match self.wakes {
             Some(k) => Some(Wakes { n: k.n, seen: k.n.listen() })
             None => None
@@ -1667,7 +1667,7 @@ impl Window {
     // one), then a wake; else the task waits for records (the canvas's
     // descriptor, through the poller: on a page the host's `poll_oneoff`
     // suspends the program until the page has an event for it).
-    async fun next_page(var self, pw: PageWindow) -> Option<Event> {
+    priv async fun next_page(var self, pw: PageWindow) -> Option<Event> {
         var st = pw
         while true {
             let bell = self.bell()
@@ -1718,7 +1718,7 @@ impl Window {
     // it returns: the records taken, then a frame when one is due; else the
     // task waits for records (std.platform's event, through the poller), or
     // sleeps until the frame asked for is due.
-    async fun next_win32(var self, ww: Win32Window) -> Option<Event> {
+    priv async fun next_win32(var self, ww: Win32Window) -> Option<Event> {
         var st = ww
         while true {
             let bell = self.bell()
@@ -1781,7 +1781,7 @@ impl Window {
 
     // `next_event` of the X11 window `xw`, the window's backend again when
     // it returns.
-    async fun next_x11(var self, xw: X11Window) -> Option<Event> {
+    priv async fun next_x11(var self, xw: X11Window) -> Option<Event> {
         var st = xw
         while true {
             let bell = self.bell()
@@ -1862,7 +1862,7 @@ impl Window {
     }
 
     // The window's state after giving the event `e`.
-    fun took(var self, e: Event) {
+    priv fun took(var self, e: Event) {
         match e {
             Resize(w, h, s) => {
                 self.width = w
@@ -2077,7 +2077,7 @@ impl Window {
         }
     }
 
-    async fun put_text(var self, primary: bool, text: str) -> Result<(), WindowError> {
+    priv async fun put_text(var self, primary: bool, text: str) -> Result<(), WindowError> {
         if self.closed {
             return Err(WindowError.Closed)
         }
@@ -2127,7 +2127,7 @@ impl Window {
         }
     }
 
-    async fun get_text(var self, primary: bool) -> Result<str, WindowError> {
+    priv async fun get_text(var self, primary: bool) -> Result<str, WindowError> {
         if self.closed {
             return Err(WindowError.Closed)
         }
@@ -2324,10 +2324,10 @@ impl Window {
     // The top-left corner of the window's client area on the screen, in
     // device pixels (MYLA-1590): X11's from the window manager's
     // ConfigureNotify or a TranslateCoordinates round trip, a headless
-    // window's where `set_origin` put it ((0, 0) at first). `None` where the
+    // window's where `set_origin` put it ((0, 0) at first), Windows' asked
+    // for at each call (`ClientToScreen`, MYLA-1615). `None` where the
     // system doesn't say: in a page (a browser tells no page where its
-    // canvas is on the screen), on Windows until std.platform calls
-    // `ClientToScreen` (MYLA-1615), and on a closed window.
+    // canvas is on the screen), and on a closed window.
     fun origin(var self) -> Option<(int, int)> {
         if self.closed {
             return None
@@ -2352,7 +2352,7 @@ impl Window {
                     Err(_) => None
                 }
             }
-            Win32(_) => { return None }
+            Win32(ww) => { return ww.win.origin() }
             Web(_) => { return None }
         }
     }

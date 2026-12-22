@@ -81,8 +81,6 @@ fun main() {
 | `b.is_subset(other) -> bool`, `b.is_disjoint(other) -> bool` | Whether every integer of `b` is in `other`; whether they share none |
 | `b.cleared() -> BitSet` | An empty set of `b`'s kind and size |
 
-`used`, `past`, `trim` and `reserve` are the set's own steps (the words in use; whether the set can't hold an integer; the zero words dropped; room made), public only because a method can't be private yet ([[MYLA-433]]); a program has no need of them.
-
 ## Visiting the integers
 
 `for i in b.iter()` visits them in order, without the list `b.items()` makes ([[MYLA-553]]): `b.iter()` is a `BitSetIter`, an `Iterator<int>` (D171) that holds the set as it was and a copy of which keeps its own position, so it goes into a pipeline of [[Language/Standard-library/Iter|std.iter]] too, `b.iter() |> iter.filter((i) => i % 2 == 0) |> iter.count()`. `next_from` does without either:

@@ -56,10 +56,10 @@ struct Comp {
 // std.path's anchor: `/`, on Windows also a drive or a UNC share; `""` for
 // a relative pattern) and its components after that.
 pub struct Pattern {
-    absolute: bool,
-    root: str,
-    comps: [Comp],
-    globstars: int,
+    priv absolute: bool,
+    priv root: str,
+    priv comps: [Comp],
+    priv globstars: int,
 }
 
 // The code point of the UTF-8 character at `i` of `s` and its length in

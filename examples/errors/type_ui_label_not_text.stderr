@@ -1,0 +1,6 @@
+type error: type 'int32' does not satisfy the bound 'L: Labelled' required by 'text': 'Labelled' is implemented for 'str', 'i18n.Message' and 'lang.Label'
+  --> examples/errors/type_ui_label_not_text.my:9:21
+  |
+9 |     return view.text(clicks)
+  |            ^^^^^^^^^^^^^^^^^
+help: write it as text, in an f-string: f"{clicks}"

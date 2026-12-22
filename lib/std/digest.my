@@ -367,11 +367,11 @@ impl Hex {
 // ---- MD5 (RFC 1321)
 
 pub struct Md5 {
-    blk: Block32,
-    a: uint32,
-    b: uint32,
-    c: uint32,
-    d: uint32,
+    priv blk: Block32,
+    priv a: uint32,
+    priv b: uint32,
+    priv c: uint32,
+    priv d: uint32,
 }
 
 pub fun new_md5() -> Md5 {
@@ -398,7 +398,7 @@ impl Md5 {
         return h.hex()
     }
 
-    fun compress(var self) {
+    priv fun compress(var self) {
         let w = self.blk.w
         let m0 = w[0]
         let m1 = w[1]
@@ -561,7 +561,7 @@ impl Md5 {
         self.d = self.d.wrapping_add(d)
     }
 
-    fun close(var self) {
+    priv fun close(var self) {
         if self.blk.pad() {
             self.compress()
             self.blk.clear()
@@ -570,11 +570,11 @@ impl Md5 {
         self.compress()
     }
 
-    fun bytes(self) -> [uint8] {
+    priv fun bytes(self) -> [uint8] {
         return le_bytes([self.a, self.b, self.c, self.d])
     }
 
-    fun hex(self) -> str {
+    priv fun hex(self) -> str {
         var x = new_hex()
         x.le32(self.a)
         x.le32(self.b)
@@ -638,12 +638,12 @@ pub fun md5_hex(s: str) -> str {
 // ---- SHA-1 (FIPS 180-4, 6.1)
 
 pub struct Sha1 {
-    blk: Block32,
-    a: uint32,
-    b: uint32,
-    c: uint32,
-    d: uint32,
-    e: uint32,
+    priv blk: Block32,
+    priv a: uint32,
+    priv b: uint32,
+    priv c: uint32,
+    priv d: uint32,
+    priv e: uint32,
 }
 
 pub fun new_sha1() -> Sha1 {
@@ -669,7 +669,7 @@ impl Sha1 {
         return h.hex()
     }
 
-    fun compress(var self) {
+    priv fun compress(var self) {
         let w = self.blk.w
         var w0 = w[0]
         var w1 = w[1]
@@ -1010,7 +1010,7 @@ impl Sha1 {
         self.e = self.e.wrapping_add(e)
     }
 
-    fun close(var self) {
+    priv fun close(var self) {
         if self.blk.pad() {
             self.compress()
             self.blk.clear()
@@ -1019,11 +1019,11 @@ impl Sha1 {
         self.compress()
     }
 
-    fun bytes(self) -> [uint8] {
+    priv fun bytes(self) -> [uint8] {
         return be_bytes([self.a, self.b, self.c, self.d, self.e], 5)
     }
 
-    fun hex(self) -> str {
+    priv fun hex(self) -> str {
         var x = new_hex()
         x.be32(self.a)
         x.be32(self.b)
@@ -1083,16 +1083,16 @@ pub fun sha1_hex(s: str) -> str {
 
 // SHA-256, or SHA-224 (other initial values, 7 words of output).
 pub struct Sha256 {
-    blk: Block32,
-    a: uint32,
-    b: uint32,
-    c: uint32,
-    d: uint32,
-    e: uint32,
-    f: uint32,
-    g: uint32,
-    h: uint32,
-    words: int,
+    priv blk: Block32,
+    priv a: uint32,
+    priv b: uint32,
+    priv c: uint32,
+    priv d: uint32,
+    priv e: uint32,
+    priv f: uint32,
+    priv g: uint32,
+    priv h: uint32,
+    priv words: int,
 }
 
 pub fun new_sha256() -> Sha256 {
@@ -1133,7 +1133,7 @@ impl Sha256 {
         return h.hex()
     }
 
-    fun compress(var self) {
+    priv fun compress(var self) {
         let w = self.blk.w
         var w0 = w[0]
         var w1 = w[1]
@@ -1593,7 +1593,7 @@ impl Sha256 {
         self.h = self.h.wrapping_add(h)
     }
 
-    fun close(var self) {
+    priv fun close(var self) {
         if self.blk.pad() {
             self.compress()
             self.blk.clear()
@@ -1602,11 +1602,11 @@ impl Sha256 {
         self.compress()
     }
 
-    fun bytes(self) -> [uint8] {
+    priv fun bytes(self) -> [uint8] {
         return be_bytes([self.a, self.b, self.c, self.d, self.e, self.f, self.g, self.h], self.words)
     }
 
-    fun hex(self) -> str {
+    priv fun hex(self) -> str {
         var x = new_hex()
         x.be32(self.a)
         x.be32(self.b)
@@ -1738,16 +1738,16 @@ fun sha512_maj(a: uint64, b: uint64, c: uint64) -> uint64 {
 
 // SHA-512, or SHA-384 (other initial values, 6 words of output).
 pub struct Sha512 {
-    blk: Block64,
-    a: uint64,
-    b: uint64,
-    c: uint64,
-    d: uint64,
-    e: uint64,
-    f: uint64,
-    g: uint64,
-    h: uint64,
-    words: int,
+    priv blk: Block64,
+    priv a: uint64,
+    priv b: uint64,
+    priv c: uint64,
+    priv d: uint64,
+    priv e: uint64,
+    priv f: uint64,
+    priv g: uint64,
+    priv h: uint64,
+    priv words: int,
 }
 
 pub fun new_sha512() -> Sha512 {
@@ -1788,7 +1788,7 @@ impl Sha512 {
         return h.hex()
     }
 
-    fun compress(var self) {
+    priv fun compress(var self) {
         let w = self.blk.w
         var w0 = w[0]
         var w1 = w[1]
@@ -2417,7 +2417,7 @@ impl Sha512 {
         self.h = self.h.wrapping_add(h)
     }
 
-    fun close(var self) {
+    priv fun close(var self) {
         if self.blk.pad() {
             self.compress()
             self.blk.clear()
@@ -2426,11 +2426,11 @@ impl Sha512 {
         self.compress()
     }
 
-    fun bytes(self) -> [uint8] {
+    priv fun bytes(self) -> [uint8] {
         return be_bytes64([self.a, self.b, self.c, self.d, self.e, self.f, self.g, self.h], self.words)
     }
 
-    fun hex(self) -> str {
+    priv fun hex(self) -> str {
         var x = new_hex()
         x.be64(self.a)
         x.be64(self.b)

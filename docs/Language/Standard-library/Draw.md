@@ -99,8 +99,7 @@ The rasteriser computes, for every pixel, the area of it inside the outline: for
 ## Canvas
 
 ```myla fragment
-pub struct Canvas { image: Image8, transform: Mat3, clip: Rect, stack: [CanvasState], scratch: [float64], clip_mask: Mask,
-    masked: bool, ox: int, oy: int, layers: [Layer], cleared: [uint8], cleared_color: Color }
+pub struct Canvas { image: Image8, transform: Mat3, clip: Rect, masked: bool }   // and what only std.draw reaches
 pub fun canvas(img: Image8) -> Canvas            // any layout, converted to RGBA
 pub fun blank(width: int, height: int, background: Color) -> Canvas
 ```

@@ -108,3 +108,15 @@ The conventions (D164): operations on built-in types are methods (`s.split(",")`
 | `std.imgproc` | [[Language/Standard-library/Imgproc]] | Image processing over `Image<S>`: colour and point operations, Pillow-exact `resize`, warps, separable filters, Huang's median, Sobel and Canny, morphology, Harris and Shi-Tomasi corners, template matching, connected components, the distance transform, MSE, PSNR and SSIM; contours (Suzuki-Abe) and shapes, Hough lines, segments and circles, FAST, ORB and matching, RANSAC homographies, pyramidal Lucas-Kanade, bilateral, watershed, CLAHE |
 | `std.args` | [[Language/Standard-library/Args]] | Command-line arguments: a declarative spec of flags, options, positionals and subcommands, parsing, the generated help |
 | `std.rt` | [[Language/Standard-library/Rt]] | The runtime in Myla; not for programs |
+
+## What is private
+
+The standard library is a package of its own ([[Language/Modules#private-fields-and-methods]], D395): what its types keep for themselves is `priv` ([[MYLA-1484]]), so a program can't read or write it, call it, nor build such a type by a struct literal; it takes one from the module's functions (`cache.new(4)`, `net.connect(…)`). Private are
+
+- handles and what goes with them: `task.Notifier`, `Listener`, `Channel` and `Group`, `net`'s sockets and listeners, `signal.Signals`, `window.Window` and its backends, `dbus.Bus` and `Subscription`, `process.Command` and `Child`;
+- a collection's storage: `Deque`, `Heap`, `KeyedHeap`, `Set`, `SortedMap`, `SortedSet`, `BitSet`, `Lru`, `Memo`, `UnionFind`, `BigInt`, and every iterator's state;
+- the state of readers, writers and hashers: `io.Buffered`, `BufferedWriter`, `MemoryStream`, the streams of `std.compress`, `std.csv`, `std.archive` and `std.xml`, `net.LineReader`, `std.digest`'s hashers;
+- what a program compiles or builds step by step: `regex.Regex`, `glob.Pattern`, `args.Spec`, `http.Router`, `font.Font`'s table offsets, `i18n.Catalog`, `draw.Canvas`'s scratch and layers;
+- the steps of a public method (`Heap.sift_down`, `Lru.unlink`, `Buffered.take_line`).
+
+These stay public although a program seldom needs them: the bit and byte readers' and writers' `data`, `pos`, `next`, `acc`, `n` and `out` (a hot loop's, [[Language/Standard-library/Bytes#in-a-hot-loop]]), `http.Headers.items`, `net.Resolver`'s settings, `text.Scanner`'s `text` and `pos`, the descriptors `fs.File.fd` and `io.FdStream.fd`, `draw.Path.segs`, `draw.Canvas`'s `image`, `transform`, `clip` and `masked`, `font.Font.data` and `lookups`, `i18n.Locale.data`, `imgproc.Integral.sums`, `process.Command.argv`, `task.TaskId.n`, `window.Waker.n`. Types that are plain data (`http.Request`, `time.DateTime`, `image.Image`, an error's position) have no private field.

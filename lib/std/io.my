@@ -274,8 +274,8 @@ impl Pollable for FdStream {
 // Bytes in memory and a cursor: read from them, write into them (over what
 // is there, and on past the end), seek in them.
 pub struct MemoryStream {
-    data: [uint8],
-    pos: int32,
+    priv data: [uint8],
+    priv pos: int32,
 }
 
 // An empty memory stream.
@@ -313,7 +313,7 @@ impl MemoryStream {
     }
 
     // Where a read of `n` bytes from the cursor ends.
-    fun read_end(self, n: int32) -> int32 {
+    priv fun read_end(self, n: int32) -> int32 {
         let len = self.data.len()
         if n <= 0 || self.pos >= len { return self.pos }
         if n < len - self.pos { return self.pos + n }
@@ -321,7 +321,7 @@ impl MemoryStream {
     }
 
     // Zeros from the end up to the cursor, after a seek past the end.
-    fun fill_gap(var self) {
+    priv fun fill_gap(var self) {
         while self.data.len() < self.pos {
             self.data.push(0)
         }
@@ -408,10 +408,10 @@ impl Seek for MemoryStream {
 // can't call the method of a field whose type is a type parameter
 // (`self.inner.read(n)`, MYLA-338's report).
 pub struct Buffered<R> {
-    src: [R],
-    buf: str,      // bytes read but not returned yet: buf[pos..]
-    pos: int32,
-    eof: bool,     // the input has ended
+    priv src: [R],
+    priv buf: str,      // bytes read but not returned yet: buf[pos..]
+    priv pos: int32,
+    priv eof: bool,     // the input has ended
 }
 
 // A buffered reader of the stream `r`.
@@ -435,7 +435,7 @@ pub fun reader(fd: int32) -> Reader {
 
 impl<R: Read> Buffered<R> {
     // One read of the stream, of up to `n` bytes.
-    fun pull_bytes(var self, n: int32) -> Result<[uint8], IoError> {
+    priv fun pull_bytes(var self, n: int32) -> Result<[uint8], IoError> {
         var r = self.src.pop()
         let got = r.read(n)
         self.src.push(r)
@@ -443,7 +443,7 @@ impl<R: Read> Buffered<R> {
     }
 
     // `pull_bytes`, the bytes as text.
-    fun pull(var self, n: int32) -> Result<str, IoError> {
+    priv fun pull(var self, n: int32) -> Result<str, IoError> {
         let b = self.pull_bytes(n)?        // not inside the call: MYLA-338's report
         return Ok(text_of(b, 0, b.len()))
     }
@@ -480,7 +480,7 @@ impl<R: Read> Buffered<R> {
     // The offset of the first "\n" in the buffer from `start` on, or -1
     // (by std.str's `find_from`, which the interpreter runs without a step
     // a byte, MYLA-546).
-    fun newline_from(self, start: int32) -> int32 {
+    priv fun newline_from(self, start: int32) -> int32 {
         return match self.buf.find_from("\n", start) {
             Some(i) => i
             None => -1
@@ -488,7 +488,7 @@ impl<R: Read> Buffered<R> {
     }
 
     // The line up to `end`, past the "\n" there if there is one.
-    fun take_line(var self, end: int32) -> str {
+    priv fun take_line(var self, end: int32) -> str {
         let line = slice(self.buf, self.pos, end)
         if end < self.buf.len() { self.pos = end + 1 } else { self.pos = end }
         return line
@@ -747,8 +747,8 @@ impl<R: Read + Pollable> Buffered<R> {
 // a pipe, a socket or a decompressor may: for the tests of code that reads
 // streams, which must not count on a read giving all it asked for.
 pub struct ShortReads<R> {
-    src: [R],
-    most: int32,
+    priv src: [R],
+    priv most: int32,
 }
 
 // The stream `r` read at most `most` bytes at a time (at least 1).
@@ -786,9 +786,9 @@ const WRITE_BUFFER: int32 = 8192
 // `into_inner`. Nothing flushes it at the end of a program: flush it. The
 // stream is the one element of `sink`, as `Buffered`'s is of `src`.
 pub struct BufferedWriter<W> {
-    sink: [W],
-    buf: StringBuilder,
-    cap: int32,
+    priv sink: [W],
+    priv buf: StringBuilder,
+    priv cap: int32,
 }
 
 // A buffered writer to `w`, with a buffer of 8 KiB.
@@ -805,7 +805,7 @@ pub fun buffered_writer_with<W: Write>(w: W, capacity: int32) -> BufferedWriter<
 
 impl<W: Write> BufferedWriter<W> {
     // One write of `b` to the stream.
-    fun push_out(var self, b: [uint8]) -> Result<int, IoError> {
+    priv fun push_out(var self, b: [uint8]) -> Result<int, IoError> {
         var w = self.sink.pop()
         let r = w.write(b)
         self.sink.push(w)
@@ -821,7 +821,7 @@ impl<W: Write> BufferedWriter<W> {
     }
 
     // The buffer passed on, without flushing the stream.
-    fun drain(var self) -> Result<(), IoError> {
+    priv fun drain(var self) -> Result<(), IoError> {
         if self.buf.len() == 0 { return Ok(()) }
         self.push_out(bytes_of(self.buf.build()))?
         self.buf = StringBuilder(self.cap)
@@ -831,7 +831,7 @@ impl<W: Write> BufferedWriter<W> {
     // Room for `n` more bytes: the buffer passed on if they don't fit;
     // whether they go in it (false: they are as many as it holds, or more,
     // and go straight on).
-    fun make_room(var self, n: int32) -> Result<bool, IoError> {
+    priv fun make_room(var self, n: int32) -> Result<bool, IoError> {
         if n <= self.cap - self.buf.len() { return Ok(true) }
         self.drain()?
         return Ok(n < self.cap)
