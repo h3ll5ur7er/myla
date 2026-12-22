@@ -86,7 +86,7 @@ pub fun substitute(f: Font, gs: [int]) -> [int]   // glyphs (-1: not the face's)
 pub fun glyphs_of(f: Font, text: str) -> [int]    // a glyph a character, f's features applied
 ```
 
-Some fonts can replace signs by others, for example to draw `->` as one arrow (ligatures) or a zero with a slash. `f.features()` lists the names of what a font offers, `f.with_features(tags)` gives the font with some of them switched on, such as `["calt"]`. `layout` then uses them. Only replacements that keep one sign for each character work, so positions in the text stay right; the fonts of a font set after the first aren't replaced.
+Some fonts can replace signs by others, for example to draw `->` as one arrow (ligatures) or a zero with a slash. `f.features()` lists the names of what a font offers, `f.with_features(tags)` gives the font with some of them switched on, such as `["calt"]`. `layout` then uses them. The result always has one sign for each character, so positions in the text stay right; a font whose `fi` is a single sign keeps its two letters; the fonts of a font set after the first aren't replaced.
 
 ## Glyph masks
 

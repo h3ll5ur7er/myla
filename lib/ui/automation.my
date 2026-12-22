@@ -651,7 +651,7 @@ fun after(ms: int) -> int64 {
 // test driver's actions, done on them.
 fun driver<S: Model<M, D>, M, D>(rt: Runtime<S, M, D>, w: Window) -> TestApp<S, M, D> {
     let k = rt.env.scale
-    return TestApp { rt: rt, theme: rt.env.theme, face: rt.env.faces.regular, bold_face: rt.env.faces.bold,
+    return TestApp { rt: rt, theme: rt.env.theme, face: rt.env.faces.regular, faces: rt.env.faces,
                      width: ((rt.width as float) / k) as int, height: ((rt.height as float) / k) as int, scale: k,
                      clock_ms: 0i64, win: w }
 }

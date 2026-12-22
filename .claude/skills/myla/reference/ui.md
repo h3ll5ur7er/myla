@@ -92,7 +92,7 @@ Sizes are whole points (`int`). A size that must hold text is made of the font's
 
 ## Fonts
 
-A program that names no font draws with the font the tools carry: Fira Code 6.2's Regular and Bold (`ui.fonts`, a subset in `lib/ui/firacode.my`): monospaced, real bold, italics sheared (it has none), ligatures in code (Markdown's code, `span(..).code()`, a monospaced editor). Another: `ui.options().font_file(path)`, `.face(f, bold: b)`, `.font_family("DejaVu Sans")`. `ui.test` keeps the test font (pinned pictures); `.typeface(ui.carried())` tests in the carried font.
+A program that names no font draws with the font the tools carry: Fira Code 6.2's Regular and Bold (`ui.fonts`, a subset in `lib/ui/firacode.my`): monospaced, real bold, italics sheared (it has none), ligatures in code (Markdown's code, `span(..).code()`, a monospaced editor). Another: `ui.options().font_file(path)`, `.face(f, bold: b)`, `.font_family("DejaVu Sans")`, or a whole typeface with real italics, `.typeface(myla_mono())` with `from ui.mylamono import myla_mono` (Vietnamese, Greek, Cyrillic too; about 545 KB more). `ui.test` keeps the test font (pinned pictures); `.typeface(ui.carried())` tests in the carried font.
 
 ## The driver (`ui.test(model, deps)`)
 

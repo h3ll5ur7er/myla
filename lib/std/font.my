@@ -1140,20 +1140,23 @@ impl Pen {
 
 // --- glyph substitution (GSUB) ---------------------------------------------------
 
-// OpenType's GSUB table, as far as substitutions that keep one glyph a
+// OpenType's GSUB table, as far as substitutions that end with one glyph a
 // character go (MYLA-1283): Fira Code's ligatures (`calt`) replace each
 // character of `->` or `===` by a glyph of the same advance, the last one
 // drawing the whole ligature and the others empty, so a layout keeps a
-// glyph and a caret stop a character. Read: the script list (Latin's
-// default language system, else the default script's, else the first
-// script's), the feature list, the lookup list, extension subtables (type
-// 7), single substitutions (type 1, formats 1 and 2) and chained contexts
-// (type 6, formats 1 to 3) with coverage and class definition tables of
-// both formats. Not read: lookups that change the number of glyphs
-// (multiple, ligature: types 2 and 4), alternates (3), unchained contexts
-// (5) and reverse chaining (8), which are skipped, and lookup flags (a
-// lookup that skips marks or ligatures matches them here: Fira Code's
-// `calt` has no flags).
+// glyph and a caret stop a character. Monaspace's (`liga`, `ss01` to
+// `ss10`, MYLA-1760) join the characters into one glyph and split that into
+// empty ones and itself, which comes to the same. Read: the script list
+// (Latin's default language system, else the default script's, else the
+// first script's), the feature list, the lookup list, extension subtables
+// (type 7), single (type 1), multiple (2) and ligature (4) substitutions,
+// contexts (5) and chained contexts (6) of every format, with coverage and
+// class definition tables of both formats. A cluster of characters that
+// ends with more or fewer glyphs than characters (`fi` as one glyph) keeps
+// its characters' own glyphs. Not read: alternates (3), reverse chaining
+// (8) and a multiple substitution by nothing, which are skipped, and lookup
+// flags (a lookup that skips marks or ligatures matches them here:
+// MYLA-1414).
 
 // A 16-bit number at `o`, 0 past `end` (a broken table reads as empty).
 #test([1u8, 2u8], 0, 2)[258]
@@ -1205,22 +1208,30 @@ fun coverage_index(b: [uint8], end: int, cov: int, g: int) -> int {
     return -1
 }
 
-// The glyphs of the coverage table at `cov`.
+// The glyphs of the coverage table at `cov`, ascending as the format asks:
+// one that isn't after those before it is left out, so that a broken
+// table's ranges don't repeat (65,535 of all glyphs took seconds).
 #test([0u8, 1u8, 0u8, 2u8, 0u8, 5u8, 0u8, 9u8], 8, 0)[[5, 9]]
 #test([0u8, 2u8, 0u8, 1u8, 0u8, 10u8, 0u8, 12u8, 0u8, 0u8], 10, 0)[[10, 11, 12]]
+#test([0u8, 2u8, 0u8, 2u8, 0u8, 10u8, 0u8, 12u8, 0u8, 0u8, 0u8, 10u8, 0u8, 12u8, 0u8, 0u8], 16, 0)[[10, 11, 12]] // ranges that overlap
+#test([0u8, 2u8, 255u8, 255u8, 0u8, 10u8, 0u8, 12u8, 0u8, 0u8], 10, 0)[[10, 11, 12]] // more ranges than the table has
 fun covered(b: [uint8], end: int, cov: int) -> [int] {
     let format = rd16(b, cov, end)
     let n = rd16(b, cov + 2, end)
+    let size = if format == 1 { 2 } else { 6 }
     var out: [int] = []
+    var next = 0
     for k in 0..n {
-        if format == 1 {
-            out.push(rd16(b, cov + 4 + 2 * k, end))
-        } else if format == 2 {
-            let r = cov + 4 + 6 * k
-            for g in rd16(b, r, end)..rd16(b, r + 2, end) + 1 {
-                out.push(g)
-            }
+        let r = cov + 4 + size * k
+        if r + size > end || format < 1 || format > 2 {
+            break
         }
+        let first = at_least(rd16(b, r, end), next)
+        let last = if format == 1 { rd16(b, r, end) } else { rd16(b, r + 2, end) }
+        for g in first..last + 1 {
+            out.push(g)
+        }
+        next = at_least(last + 1, next)
     }
     return out
 }
@@ -1258,12 +1269,23 @@ fun class_of(b: [uint8], end: int, cd: int, g: int) -> int {
 
 // What the substitution works on: the face's bytes and GSUB table, its
 // lookup list, and the glyphs (-1 for a character that isn't a glyph of
-// the face: no context matches across it).
+// the face: no context matches across it). `at` is the character each
+// glyph's cluster starts at. The glyphs never grow past `most`, and
+// contexts apply at most `nested_left` lookups, so that a broken font's
+// rules come to an end.
 struct Substitution {
     b: [uint8],
     end: int,
     list: int,
     gs: [int],
+    at: [int],
+    most: int,
+    nested_left: int,
+}
+
+fun substitution(b: [uint8], end: int, list: int, gs: [int]) -> Substitution {
+    let n = gs.len()
+    return Substitution { b: b, end: end, list: list, gs: gs, at: [for i in 0..n { i }], most: 8 * n + 64, nested_left: 64 * n + 16384 }
 }
 
 impl Substitution {
@@ -1273,7 +1295,7 @@ impl Substitution {
     }
 
     // The lookup at `lk` applied at glyph `i`: the glyphs it consumed (an
-    // input sequence's length), 0 when no subtable matched.
+    // input sequence's length, as substituted), 0 when no subtable matched.
     fun apply(var self, lk: int, i: int, depth: int) -> int {
         if depth > 8 || i < 0 || i >= self.gs.len() || self.gs[i] < 0 {
             return 0
@@ -1287,7 +1309,14 @@ impl Substitution {
                 t = rd16(self.b, st + 2, self.end)
                 st = st + (u32at_or0(self.b, st + 4, self.end) as int)
             }
-            let used = if t == 1 { self.single(st, i) } else if t == 6 { self.chained(st, i, depth) } else { 0 }
+            let used = match t {
+                1 => self.single(st, i)
+                2 => self.multiple(st, i)
+                4 => self.ligature(st, i)
+                5 => self.contextual(st, i, depth)
+                6 => self.chained(st, i, depth)
+                _ => 0
+            }
             if used > 0 {
                 return used
             }
@@ -1313,6 +1342,102 @@ impl Substitution {
             return 1
         }
         return 0
+    }
+
+    // The table of the coverage's glyph `g` in a subtable at `st` whose
+    // coverage's offset is its second number and whose count and offsets
+    // of tables, one a covered glyph, are its third and next; 0 for none.
+    fun table_for(self, st: int, g: int) -> int {
+        let ci = coverage_index(self.b, self.end, st + rd16(self.b, st + 2, self.end), g)
+        if ci < 0 || ci >= rd16(self.b, st + 4, self.end) {
+            return 0
+        }
+        let off = rd16(self.b, st + 6 + 2 * ci, self.end)
+        return if off == 0 { 0 } else { st + off }
+    }
+
+    // A multiple substitution at `st` applied at glyph `i`: the glyphs that
+    // stand for it, all of its cluster.
+    fun multiple(var self, st: int, i: int) -> int {
+        let seq = self.table_for(st, self.gs[i])
+        let n = if seq == 0 { 0 } else { rd16(self.b, seq, self.end) }
+        if n == 0 || self.gs.len() + n - 1 > self.most {
+            return 0
+        }
+        let old = self.gs.len()
+        for _ in 1..n {
+            self.gs.push(0)
+            self.at.push(0)
+        }
+        var j = old - 1
+        while j > i {
+            self.gs[j + n - 1] = self.gs[j]
+            self.at[j + n - 1] = self.at[j]
+            j -= 1
+        }
+        for k in 0..n {
+            self.gs[i + k] = rd16(self.b, seq + 2 + 2 * k, self.end)
+            self.at[i + k] = self.at[i]
+        }
+        return n
+    }
+
+    // A ligature substitution at `st` applied at glyph `i`: its set's first
+    // ligature whose components follow, one glyph for all their clusters.
+    fun ligature(var self, st: int, i: int) -> int {
+        let set = self.table_for(st, self.gs[i])
+        if set == 0 {
+            return 0
+        }
+        for k in 0..rd16(self.b, set, self.end) {
+            let lig = set + rd16(self.b, set + 2 + 2 * k, self.end)
+            let n = rd16(self.b, lig + 2, self.end)
+            var same = n > 0
+            var c = 1
+            while same && c < n {
+                same = self.matches(i + c, rd16(self.b, lig + 2 + 2 * c, self.end), 0)
+                c += 1
+            }
+            if same {
+                self.join(i, n, rd16(self.b, lig, self.end))
+                return 1
+            }
+        }
+        return 0
+    }
+
+    // The `n` glyphs from `i` replaced by `g`.
+    fun join(var self, i: int, n: int, g: int) {
+        let first = self.at[i]
+        let last = self.at[i + n - 1]
+        self.gs[i] = g
+        for j in i + n..self.gs.len() {
+            self.gs[j - n + 1] = self.gs[j]
+            // the rest of the last one's cluster is this one's now
+            self.at[j - n + 1] = if self.at[j] == last { first } else { self.at[j] }
+        }
+        for _ in 1..n {
+            let g1 = self.gs.pop()
+            let a1 = self.at.pop()
+        }
+    }
+
+    // A glyph a character: each cluster's glyphs where there are as many as
+    // it has characters, else those of `plain`, the characters' own.
+    fun settled(self, plain: [int]) -> [int] {
+        var out: [int] = []
+        var j = 0
+        while j < self.gs.len() {
+            let start = self.at[j]
+            var k = j + 1
+            while k < self.gs.len() && self.at[k] == start {
+                k += 1
+            }
+            let to = if k < self.gs.len() { self.at[k] } else { plain.len() }
+            out.extend(if k - j == to - start { self.gs[j:k] } else { plain[start:to] })
+            j = k
+        }
+        return out
     }
 
     // Whether the glyph at `pos` is there and matches `want` by `how`: 0
@@ -1359,19 +1484,75 @@ impl Substitution {
                 return 0
             }
         }
-        self.nested(p3, i, depth)
-        return if ic > 0 { ic } else { 1 }
+        return self.nested(rd16(b, p3, e), p3 + 2, i, ic, depth)
     }
 
-    // The lookup records at `recs` (a count, then a sequence index and a
-    // lookup index each) applied from glyph `i`.
-    fun nested(var self, recs: int, i: int, depth: int) {
-        let n = rd16(self.b, recs, self.end)
+    // The `n` lookup records at `recs` (a sequence index and a lookup index
+    // each) applied in the input of `len` glyphs from glyph `i`: its length
+    // after them, at least 1.
+    fun nested(var self, n: int, recs: int, i: int, len: int, depth: int) -> int {
+        var now = at_least(len, 1)
         for k in 0..n {
-            let seq = rd16(self.b, recs + 2 + 4 * k, self.end)
-            let index = rd16(self.b, recs + 4 + 4 * k, self.end)
-            let used = self.apply(self.lookup_at(index), i + seq, depth + 1)
+            if self.nested_left <= 0 {
+                break
+            }
+            self.nested_left -= 1
+            let seq = rd16(self.b, recs + 4 * k, self.end)
+            let index = rd16(self.b, recs + 2 + 4 * k, self.end)
+            if seq < now {
+                let before = self.gs.len()
+                let used = self.apply(self.lookup_at(index), i + seq, depth + 1)
+                now = at_least(at_least(now + self.gs.len() - before, seq), 1)
+            }
         }
+        return now
+    }
+
+    // A context substitution at `st` applied at glyph `i`: a chained one's
+    // input alone.
+    fun contextual(var self, st: int, i: int, depth: int) -> int {
+        let b = self.b
+        let e = self.end
+        let format = rd16(b, st, e)
+        let g = self.gs[i]
+        if format == 1 || format == 2 {
+            let ci = coverage_index(b, e, st + rd16(b, st + 2, e), g)
+            if ci < 0 {
+                return 0
+            }
+            let input = if format == 2 { class_table(b, e, st, st + 4) } else { 0 }
+            let sets = st + 2 + 2 * format
+            let which = if format == 2 { class_of(b, e, input, g) } else { ci }
+            let off = if which < rd16(b, sets, e) { rd16(b, sets + 2 + 2 * which, e) } else { 0 }
+            if off == 0 {
+                return 0
+            }
+            let set = st + off
+            for r in 0..rd16(b, set, e) {
+                let rule = set + rd16(b, set + 2 + 2 * r, e)
+                let ic = rd16(b, rule, e)
+                var same = ic > 0
+                var k = 1
+                while same && k < ic {
+                    same = self.matches(i + k, rd16(b, rule + 2 + 2 * k, e), input)
+                    k += 1
+                }
+                if same {
+                    return self.nested(rd16(b, rule + 2, e), rule + 2 + 2 * ic, i, ic, depth)
+                }
+            }
+            return 0
+        }
+        let ic = rd16(b, st + 2, e)
+        if format != 3 || ic == 0 {
+            return 0
+        }
+        for k in 0..ic {
+            if !self.matches(i + k, st + rd16(b, st + 6 + 2 * k, e), -1) {
+                return 0
+            }
+        }
+        return self.nested(rd16(b, st + 4, e), st + 6 + 2 * ic, i, ic, depth)
     }
 
     // A chained context substitution at `st` applied at glyph `i`.
@@ -1439,11 +1620,16 @@ impl Substitution {
                     return 0
                 }
             }
-            self.nested(p3, i, depth)
-            return ic
+            return self.nested(rd16(b, p3, e), p3 + 2, i, ic, depth)
         }
         return 0
     }
+}
+
+#test(2, 3)[3]
+#test(4, 3)[4]
+fun at_least(a: int, b: int) -> int {
+    return if a < b { b } else { a }
 }
 
 // The class definition table whose offset from `st` is at `at`; for
@@ -1557,7 +1743,7 @@ impl Font {
         }
         indices.sort()
         let words = (self.glyph_count + 31) / 32
-        let s = Substitution { b: b, end: e, list: ll, gs: [] }
+        let s = substitution(b, e, ll, [])
         for li in indices {
             let lk = s.lookup_at(li)
             var bits: [uint32] = []
@@ -1573,8 +1759,12 @@ impl Font {
                     st = st + (u32at_or0(b, st + 4, e) as int)
                 }
                 var cov = -1
-                if t == 1 || (t == 6 && rd16(b, st, e) != 3) {
+                if t == 1 || t == 2 || t == 4 || ((t == 5 || t == 6) && rd16(b, st, e) != 3) {
                     cov = st + rd16(b, st + 2, e)
+                } else if t == 5 {
+                    if rd16(b, st + 2, e) > 0 {
+                        cov = st + rd16(b, st + 6, e)
+                    }
                 } else if t == 6 {
                     let p = st + 4 + 2 * rd16(b, st + 2, e)
                     if rd16(b, p, e) > 0 {
@@ -1608,20 +1798,18 @@ fun tag_text(b: [uint8], o: int) -> str {
 // The glyphs `gs` (-1 for a character not in the face) with the lookups of
 // the face's features (`with_features`) applied in turn, each over the
 // whole sequence from its start, as OpenType's shaping does; without
-// features, `gs`.
+// features, `gs`. As many glyphs as `gs` has: characters joined into fewer
+// glyphs or split into more keep their own.
 pub fun substitute(f: Font, gs: [int]) -> [int] {
     if f.lookups.len() == 0 {
         return gs
     }
     let words = (f.glyph_count + 31) / 32
-    var s = Substitution { b: f.data, end: f.gsub_end, list: 0, gs: gs }
-    let g = f.gsub
-    s.list = g + rd16(f.data, g + 8, f.gsub_end)
-    let n = gs.len()
+    var s = substitution(f.data, f.gsub_end, f.gsub + rd16(f.data, f.gsub + 8, f.gsub_end), gs)
     for li in 0..f.lookups.len() {
         let base = li * words
         var i = 0
-        while i < n {
+        while i < s.gs.len() {
             let gl = s.gs[i]
             var used = 0
             if gl >= 0 && gl < f.glyph_count && ((f.starts[base + (gl >> 5)] >> ((gl & 31) as uint32)) & 1u32) != 0u32 {
@@ -1630,7 +1818,7 @@ pub fun substitute(f: Font, gs: [int]) -> [int] {
             i += if used > 0 { used } else { 1 }
         }
     }
-    return s.gs
+    return s.settled(gs)
 }
 
 // The glyphs of `text`'s characters in `f`, its features applied (-1 for a
@@ -3644,6 +3832,56 @@ fun scaled_component_offsets() {
         let (lo, hi) = f.outline(g).expect("a composite").bounds().expect("points")
         let (wlo, whi) = want[g - 1]
         assert(lo.distance(wlo) < 0.01f32 && hi.distance(whi) < 0.01f32)
+    }
+}
+
+// A GSUB table (made with fontTools) over glyphs 1 to 12, f i hyphen greater
+// empty f_i hyphen_greater a b c A B: `liga` joins f and i (a ligature, type
+// 4); `ss01` joins a hyphen and a greater in an unchained context (type 5,
+// format 1), then splits the ligature into `empty` and itself (a multiple
+// substitution, type 2), as Monaspace makes its ligatures; `ss02` is a
+// context by classes (format 2), `ss03` one by coverages (format 3), `ss04`
+// makes three glyphs of c. The glyphs expected are HarfBuzz's where a
+// cluster ends with a glyph a character.
+fun gsub_face() -> Font {
+    let hex = "00010000000a00240012000144464c54003a00080036003e0046004e0056005e0066006e00056c696761006473733031007c73733032006a7373303300707373303400760064000000040000000100760001000000010068000400000001006e000500000001006e000200000001006e0005000000010076000500000001007a000200000001005e00000001000200000001000500000001000600000001000700000002000300040000ffff0005000000010002000300040001005400030001005c000100420001004e0001003e0001004c0001003a0001004a000100500001004e00010054000200580064000200000054000300020001004c00520001000100010056000100580001005a000100020008000900010001000100010001000300010001000700020005000700010001000a0003000a000a000a000100320001000100080001000100090001000800030001000200030007000200040006000200020002000100040000000000030002000200030000000100010001"
+    let digit = (c: uint8) => if c >= 'a' { (c - 'a') + 10u8 } else { c - '0' }
+    var b: [uint8] = []
+    for i in 0..hex.len() / 2 {
+        b.push(digit(hex[2 * i]) * 16u8 + digit(hex[2 * i + 1]))
+    }
+    var f = empty_font()
+    f.glyph_count = 13
+    f.data = b
+    f.gsub_end = b.len()
+    return f
+}
+
+#test
+fun substitutions_that_join_and_split_glyphs() {
+    // the table stands at 2, as 0 is a face without one
+    var f = gsub_face()
+    var b = [0u8, 0u8]
+    b.extend(f.data)
+    f.data = b
+    f.gsub = 2
+    f.gsub_end = b.len()
+    for (tags, gs, want) in [
+        (["ss01"], [8, 3, 4, 9], [8, 5, 7, 9]),
+        (["ss01"], [3, 4, 3, 4], [5, 7, 5, 7]),
+        (["ss01"], [3, 3, 4], [3, 5, 7]),
+        (["ss01"], [3, -1, 4], [3, -1, 4]),
+        (["ss02"], [8, 9, 10], [11, 12, 10]),
+        (["ss02"], [8, 9, 9], [8, 9, 9]),
+        (["ss03"], [8, 9], [8, 12]),
+        // one glyph for two characters, or three for one: the characters
+        // keep their own, and what comes after keeps its place
+        (["liga"], [1, 2], [1, 2]),
+        (["liga", "ss01"], [1, 2, 3, 4], [1, 2, 5, 7]),
+        (["ss01", "ss04"], [10, 3, 4], [10, 5, 7]),
+    ] {
+        let got = substitute(f.with_features(tags), gs)
+        assert(got == want, f"{tags.join("+")}")
     }
 }
 

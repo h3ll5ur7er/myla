@@ -438,7 +438,7 @@ pub struct AreaState {
 pub struct TextWorld {
     areas: [int: AreaState],
     priv docs: [int: DocState],
-    priv runs: [(str, float32, bool, bool, bool): font.TextLayout],
+    priv runs: [(str, float32, bool, int, bool): font.TextLayout],
     priv paras: [str: ParaLayout],
     priv tables: [str: [float]],
     priv link_owner: [int: (int, int)],
@@ -496,15 +496,15 @@ impl TextWorld {
         }
     }
 
-    // `f` with its contextual alternates on (`calt`: Fira Code's
-    // ligatures, which keep a glyph and a caret stop a character), made
-    // once a face.
-    priv fun code_face(var self, f: font.Font) -> font.Font {
-        let key = face_key(f)
+    // `f` with its ligatures on (`Typeface.ligatures`: Fira Code's are
+    // `calt`, and keep a glyph and a caret stop a character), made once a
+    // face.
+    priv fun code_face(var self, f: font.Font, ligatures: [str]) -> font.Font {
+        let key = f"{face_key(f)}|{ligatures.join("+")}"
         if let Some(known) = self.code.get(key) {
             return known
         }
-        let made = f.with_features(["calt"])
+        let made = f.with_features(ligatures)
         self.code[key] = made
         return made
     }
@@ -1372,7 +1372,7 @@ impl Engine {
         var code: Option<font.Font> = None
         if let Some(f) = e.face {
             if ligatures_on(e, spec.mono) {
-                code = Some(self.scroll.text.code_face(f))
+                code = Some(self.scroll.text.code_face(f, e.faces.ligatures))
             }
         }
         st.configure(e, spec, r.width, code)
