@@ -16,12 +16,13 @@
 // `{"e": eid, "p": parent, "r": role, "n": name, "v": value, "d":
 // description, "b": [x, y, w, h], "s": states, "a": actions, "l": level,
 // "i": index, "c": count, "g": [min, max, step, now], "k": [anchor,
-// caret], "id": id}` (states and actions as `state_bit`'s and
+// caret], "id": id, "la": its language where it isn't the one around it}` (states and actions as `state_bit`'s and
 // `action_bit`'s bits, boxes in the window's points, the selection in
 // characters; members that are empty, zero or none left out); an update
 // is `{"whole": 1, "add": [elements], "gone": [eids], "set": [{"e": eid,
 // and the members that changed}], "order": [every eid in order, after
 // elements came or went], "focus": eid, "size": [w, h], "title": t,
+// "lang": the window's language, a tag as `de-CH`,
 // "said": [[text, "polite" | "assertive"]]}`, the members present only
 // when they say something. The diff's `Added` and `Removed` say which
 // elements came and went; the members of the others are compared here,
@@ -210,6 +211,9 @@ pub fun element_json(s: Semantic) -> str {
     if s.id.len() > 0 {
         out.push("\"id\":" + json_text(s.id))
     }
+    if s.lang.len() > 0 {
+        out.push("\"la\":" + json_text(s.lang))
+    }
     return "{" + out.join(",") + "}"
 }
 
@@ -256,6 +260,9 @@ pub fun changed_members(a: Semantic, b: Semantic) -> [str] {
     if a.id != b.id {
         out.push("\"id\":" + json_text(b.id))
     }
+    if a.lang != b.lang {
+        out.push("\"la\":" + json_text(b.lang))
+    }
     return out
 }
 
@@ -298,6 +305,7 @@ pub fun encode(u: Update, last: Option<Snapshot>) -> str {
         }
         out.push("\"whole\":1")
         out.push("\"title\":" + json_text(snap.title))
+        out.push("\"lang\":" + json_text(snap.lang))
         out.push(f"\"size\":[{num(snap.width)},{num(snap.height)}]")
         out.push(f"\"focus\":{snap.focus}")
         out.push("\"add\":[" + all.join(",") + "]")
@@ -352,6 +360,9 @@ pub fun encode(u: Update, last: Option<Snapshot>) -> str {
         }
         if snap.title != before.title {
             out.push("\"title\":" + json_text(snap.title))
+        }
+        if snap.lang != before.lang {
+            out.push("\"lang\":" + json_text(snap.lang))
         }
     }
     if said.len() > 0 {

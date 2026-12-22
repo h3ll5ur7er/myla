@@ -82,7 +82,7 @@ function dumpDom(page) {
     for (const el of document.querySelectorAll('[data-myla-mirror] [data-eid]')) {
       const r = el.getBoundingClientRect();
       const attrs = {};
-      for (const a of el.attributes) if (a.name === 'role' || a.name.startsWith('aria-') || a.name === 'tabindex') attrs[a.name] = a.value;
+      for (const a of el.attributes) if (a.name === 'role' || a.name.startsWith('aria-') || a.name === 'tabindex' || a.name === 'lang') attrs[a.name] = a.value;
       const centre = [r.left + r.width / 2, r.top + r.height / 2];
       const hit = r.width > 0 && r.height > 0 && centre[0] >= cr.left && centre[0] < cr.right && centre[1] >= cr.top && centre[1] < cr.bottom
         ? document.elementFromPoint(centre[0], centre[1]) : c;
@@ -94,7 +94,7 @@ function dumpDom(page) {
     }
     const root = document.querySelector('[data-myla-mirror]');
     return { elements: out, canvasHidden: c.getAttribute('aria-hidden'), root: root && { role: root.getAttribute('role'),
-      label: root.getAttribute('aria-label') }, scale: k };
+      label: root.getAttribute('aria-label'), lang: root.getAttribute('lang') }, scale: k };
   });
 }
 
@@ -306,9 +306,11 @@ async function kindsScene(page) {
   const save = await eidOf(page, 'button', 'Save');
   await clickEl(page, save);
   await until(page, () => window.windowHost.mirror.model.said.length >= 2, null, 'what was said');
+  // at once: a line leaves the live region after 5 s, which a loaded machine's
+  // `settle` can take
+  r.polite = await page.evaluate(() => [...document.querySelector('[data-myla-live=polite]').children].map((l) => l.textContent));
   await settle(page);
   r.said = await page.evaluate(() => window.windowHost.mirror.model.said);
-  r.polite = await page.evaluate(() => [...document.querySelector('[data-myla-live=polite]').children].map((l) => l.textContent));
   // a picker's segment chosen through the mirror
   const large = await eidOf(page, 'radio', 'L');
   await clickEl(page, large);

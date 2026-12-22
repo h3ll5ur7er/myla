@@ -242,3 +242,56 @@ async fun the_recorder_finds_a_message_by_its_key() {
         t.expect_eq(f"{p}", "by.id(\"plain\")")
     }
 }
+
+// ---- the language to assistive technology (MYLA-1718) -------------------------
+
+struct Quotes {
+    n: int,
+}
+
+// A window in the reference with a part in Swiss German, whose own part is
+// English again, a slot between them, and a menu opened from the German one.
+impl Model<Msg, ()> for Quotes {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return vstack {
+            text(m("title")).id("title")
+            vstack {
+                text(m("cancel")).id("cancel")
+                ui.local("open", false) { (b) => text(m("open")).id("open") }
+                text("plain").locale("en").id("english")
+                text("same").locale("de-CH").id("same")
+                menu_button(m("name")) { item(m("first"), cx.send(.Copy)) }.id("menu")
+            }
+            .locale("de-CH")
+            .id("german")
+        }
+        .messages(DOMAIN, catalog_for)
+    }
+}
+
+#test
+async fun an_element_says_its_language_where_it_changes() {
+    var a = ui.test(Quotes { n: 0 }, ())
+    let p = a.listen()
+    await a.settle()
+    let us = await p.poll()
+    t.expect_eq(us[0].snapshot.lang, "en-GB")
+    t.expect_eq(a.find(by.id("title")).lang, "")
+    // the negotiated tag, on the element where it changes alone
+    t.expect_eq(a.find(by.id("german")).lang, "de-CH")
+    t.expect_eq(a.find(by.id("cancel")).lang, "")
+    t.expect_eq(a.find(by.id("open")).lang, "")
+    t.expect_eq(a.find(by.id("same")).lang, "")
+    t.expect_eq(a.find(by.id("english")).lang, "en-GB")
+    // a layer's elements are the window's: it says the language it was opened in
+    await a.press(by.id("menu"))
+    t.expect_eq(a.find(by.role(Role.Menu)).lang, "de-CH")
+    // a language nobody has a catalog for is the one shown, not the one asked for
+    var f = app().locale("fr")
+    t.expect_eq(f.find(by.id("title")).label, "Files")
+    t.expect_eq(f.lang_tag(), "en-GB")
+}

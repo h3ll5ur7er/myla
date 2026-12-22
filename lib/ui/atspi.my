@@ -557,6 +557,24 @@ pub fun no_snapshot() -> Snapshot {
     return Snapshot { title: "", width: 0.0, height: 0.0, scale: 1.0, focus: 0, nodes: [], lang: "" }
 }
 
+// A language tag as the POSIX locale AT-SPI's clients read (`language`,
+// `_REGION`): a script or a variant has no place in it.
+#test("de-CH")["de_CH"]
+#test("en")["en"]
+#test("zh-Hant-TW")["zh_TW"]
+#test("es-419")["es"]
+#test("qps")["qps"]
+#test("")[""]
+fun posix_locale(tag: str) -> str {
+    let parts = tag.split("-")
+    for p in parts[1:] {
+        if p.len() == 2 {
+            return parts[0] + "_" + p
+        }
+    }
+    return parts[0]
+}
+
 // The object path of the element `eid` (0: the window).
 #test(12)["/org/a11y/atspi/accessible/12"]
 pub fun path_of(eid: int) -> str {
@@ -840,6 +858,22 @@ impl AtspiTree {
         }
     }
 
+    // The language of the element `eid`: its own, else that of the nearest
+    // element around it that says one, else the window's.
+    priv fun lang_of(self, eid: int) -> str {
+        var at = eid
+        while at > 0 {
+            let Some(s) = self.element(at) else {
+                break
+            }
+            if s.lang.len() > 0 {
+                return s.lang
+            }
+            at = s.parent
+        }
+        return self.snap.lang
+    }
+
     // A property's value (`Properties.Get`).
     fun property(self, path: str, iface: str, name: str) -> Reply {
         let eid = eid_of(path)
@@ -853,7 +887,7 @@ impl AtspiTree {
                 "Description" => Reply.Return([Value.Str(match s { Some(x) => x.hint, None => "" })])
                 "Parent" => Reply.Return([self.parent_ref(eid)])
                 "ChildCount" => Reply.Return([Value.Int32(self.child_count(eid))])
-                "Locale" => Reply.Return([Value.Str("")])
+                "Locale" => Reply.Return([Value.Str(posix_locale(self.lang_of(eid)))])
                 "AccessibleId" => Reply.Return([Value.Str(match s { Some(x) => x.id, None => "" })])
                 "HelpText" => Reply.Return([Value.Str("")])
                 _ => Reply.Error(dbus.ERROR_UNKNOWN_PROPERTY, f"no property {name}")
@@ -1002,7 +1036,8 @@ impl AtspiTree {
         }
         if iface == APPLICATION {
             return match member {
-                "GetLocale" => ok([Value.Str("")])
+                // (whichever category is asked for: the window has one language)
+                "GetLocale" => ok([Value.Str(posix_locale(self.snap.lang))])
                 "GetApplicationBusAddress" => ok([Value.Str("")])
                 _ => refused(dbus.ERROR_UNKNOWN_METHOD, f"no {member}")
             }

@@ -92,6 +92,7 @@ What assistive technology needs of an element ([[MYLA-1580]], D451) came later w
 | `index`, `count` | Only on a list's row: its place from 1 and the list's count, the rows not built included |
 | `hint`, `live` | Only when set: the description (`.accessibility_hint`), `polite` or `assertive` (`.live`) |
 | `message` | Only when its label came from a message ([[MYLA-1636]]): `{"domain", "key", "args"}`, each argument `[name, {"int"|"float"|"str"|"time": value}]` |
+| `lang` | Only where its locale isn't the one around it: the tag, `de-CH` ([[MYLA-1718]]) |
 | `payload` | Only on a drag source: the text it carries, which is not its label ([[MYLA-1670]]) |
 
 A toggle's, a tab's, a row's, a menu item's, a disclosure mark's, an indeterminate progress bar's and a draggable's state is no longer a word in `value` (`"on"`, `"selected"`, `"busy"`, …): it is in `states`.

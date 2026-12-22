@@ -235,7 +235,7 @@ class InBrowser(unittest.TestCase):
                 ax = by_eid([n for n in run["ax"]["nodes"] if not n["ignored"] or n["role"] in (None, "generic", "none")])
                 self.assertEqual(run["dom"]["canvasHidden"], "true")
                 self.assertFalse(run["ax"]["canvasInTree"])
-                self.assertEqual(run["dom"]["root"], {"role": "region", "label": tree["window"]["title"]})
+                self.assertEqual(run["dom"]["root"], {"role": "region", "label": tree["window"]["title"], "lang": "en-GB"})
                 self.assertEqual(run["ax"]["region"], tree["window"]["title"])
                 self.assertEqual(sorted(dom), sorted(n["eid"] for n in tree["nodes"]))
                 for n in tree["nodes"]:
@@ -258,6 +258,8 @@ class InBrowser(unittest.TestCase):
             self.assertLessEqual(abs(got - w), 1.0, f"{where}: box {el['box']} for {want}")
         if n["w"] > 0 and n["h"] > 0:
             self.assertIn(el["hit"], ("canvas", None), f"{where}: the pointer finds a mirror element")
+        self.assertEqual(el["attrs"].get("lang", ""), "de-CH" if n["id"] == "greeting" else "", where)
+        self.assertEqual(n.get("lang", ""), el["attrs"].get("lang", ""), where)
         states = set(n["states"])
         role = ARIA[n["kind"]]
         if n["kind"] == "Text" and n.get("level", 0) > 0:

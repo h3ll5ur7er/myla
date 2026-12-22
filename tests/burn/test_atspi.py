@@ -314,6 +314,20 @@ class Libatspi(unittest.TestCase):
             self.assertEqual((status, out), (0, "ended with 2 items\n"), err)
             self.assertNotIn("myla-ui-atspi", err)
 
+    def test_the_language_reaches_libatspi(self) -> None:
+        for given, want in (("de-CH", "de_CH"), ("C", "en_GB")):
+            with self.subTest(locale=given), a11y_bus() as address:
+                s = Served({"AT_SPI_BUS_ADDRESS": address, "MYLA_LOCALE": given})
+                client = Client(address)
+                try:
+                    s.hello()
+                    walked = client.ask("walk ui_todo")
+                    self.assertIsInstance(walked, list, walked)
+                    self.assertEqual({e["locale"] for e in walked}, {want})
+                finally:
+                    client.close()
+                    s.end()
+
     def test_actions_typing_and_their_events(self) -> None:
         with a11y_bus() as address:
             s = self.session(address)

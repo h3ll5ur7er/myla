@@ -165,6 +165,11 @@ impl Lang {
         }
     }
 
+    // Where the catalog `tag` reads is kept (internal).
+    priv fun main_key(self) -> str {
+        return catalog_key(if self.main.len() > 0 && self.speaks(self.main) { self.main } else { UI_DOMAIN }, self.tags)
+    }
+
     // The catalog whose locale formats numbers and dates: the program's
     // first domain's, else lib/ui's own.
     priv fun main_catalog(self) -> Catalog {

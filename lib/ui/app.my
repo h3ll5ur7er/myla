@@ -30,7 +30,7 @@ import .record as record
 from .access import AccessHub, AccessPort, no_hub, bridges_off
 from .mirror import with_mirror
 import .atspi as atspi
-from .lang import Lang, Label, Labelled, lang_of, catalog_key, UI_DOMAIN
+from .lang import Lang, Label, Labelled, lang_of
 from .view import env_inside
 import std.i18n as i18n
 from std.i18n import Message, Catalog, Locale
@@ -876,16 +876,13 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
     // for `de_CH.UTF-8`), its main catalog made once and kept.
     fun lang_tag(var self) -> str {
         let l = self.cx.lang
-        let d = if l.main.len() > 0 && l.speaks(l.main) { l.main } else { UI_DOMAIN }
-        let key = catalog_key(d, l.tags)
+        let key = l.main_key()
         if let Some(c) = self.cats.get(key) {
             return c.tag
         }
-        if let Some(c) = l.catalog(d) {
-            self.cats[key] = c
-            return c.tag
-        }
-        return ""
+        let c = l.main_catalog()
+        self.cats[key] = c
+        return c.tag
     }
 }
 
